@@ -6,6 +6,7 @@ import {
 } from "@tearleads/crypto";
 import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
 import { createTestTrustedUserIdentity } from "../../../test/helpers/data/trustedUserIdentity";
+import { ProjectionDependencyUnavailableError } from "../../data/shared/dependencyUnavailable";
 import { DatabaseUnavailableError } from "../../data/sqlite/availability/databaseUnavailable";
 import type { DeviceSignerResolver } from "../../data/trustedUserIdentity";
 import { createDocumentWriterPublicKeyResolver } from "./writerKeys";
@@ -239,4 +240,11 @@ test("a header under a device name resolves that device's key", async () => {
   await expect(resolverWith(undefined)(header)).rejects.toBeInstanceOf(
     KeyingVerificationError,
   );
+  // A chain that could not be read fails the pass, so it runs again: a null
+  // here would reject the header for good.
+  await expect(
+    resolverWith(async () => {
+      throw new ProjectionDependencyUnavailableError("offline");
+    })(header),
+  ).rejects.toBeInstanceOf(ProjectionDependencyUnavailableError);
 });

@@ -3,6 +3,7 @@ import {
   parseArtifactSigner,
 } from "@tearleads/crypto";
 import type { DocumentWriterPublicKeyResolver } from "../../data/documents/shared/types";
+import { ProjectionDependencyUnavailableError } from "../../data/shared/dependencyUnavailable";
 import {
   isDatabaseTransactionBusyError,
   isDatabaseUnavailableError,
@@ -18,6 +19,12 @@ interface DocumentWriterPublicKeyRuntime {
     readonly log: (message: string) => void;
   };
 }
+
+/**
+ * The writer's device chain could not be read. Kept apart from the identity
+ * read's own unavailability, which this resolver answers with null.
+ */
+class DeviceChainUnavailable extends ProjectionDependencyUnavailableError {}
 
 export function createDocumentWriterPublicKeyResolver(input: {
   readonly logPrefix: string;
@@ -83,6 +90,10 @@ async function resolveWriterPublicKey(input: {
         deviceId: cited.deviceId,
         signingKeyFingerprint: input.authorFingerprint,
         stateHash: cited.stateHash,
+      }).catch((error: unknown) => {
+        throw error instanceof ProjectionDependencyUnavailableError
+          ? new DeviceChainUnavailable(error.message)
+          : error;
       });
     }
 
@@ -95,7 +106,12 @@ async function resolveWriterPublicKey(input: {
 
     return identity.signingPublicKey;
   } catch (error) {
-    if (error instanceof KeyingVerificationError) {
+    // A device chain that could not be read says nothing about the writer:
+    // the pass fails and runs again, where a null would reject the header.
+    if (
+      error instanceof KeyingVerificationError ||
+      error instanceof DeviceChainUnavailable
+    ) {
       throw error;
     }
     // A vanished database is infrastructure loss, not an unresolvable writer.

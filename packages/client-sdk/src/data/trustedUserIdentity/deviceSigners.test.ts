@@ -236,3 +236,74 @@ test("a server that never reaches its head is unavailable", async () => {
     resolve(identity, await citation(laptop, 1)),
   ).rejects.toBeInstanceOf(ProjectionDependencyUnavailableError);
 });
+
+test("citations arriving together verify the chain once", async () => {
+  const { reads, resolve } = server(() => links);
+  const keys = await Promise.all([
+    resolve(identity, await citation(laptop, 3)),
+    resolve(identity, await citation(phone, 1)),
+    resolve(identity, await citation(tablet, 2)),
+  ]);
+  expect(keys).toEqual([
+    laptop.signingKeyPair.signingPublicKey,
+    phone.signingKeyPair.signingPublicKey,
+    tablet.signingKeyPair.signingPublicKey,
+  ]);
+  expect(reads).toEqual([0]);
+});
+
+test("a failed read does not fail the read waiting behind it", async () => {
+  let attempts = 0;
+  const resolve = createDeviceSignerResolver({
+    loadPage: async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new ProjectionDependencyUnavailableError("offline");
+      }
+      return { head: { version: 3, stateHash: hashes[2] ?? "" }, links };
+    },
+  });
+  const citations = [await citation(laptop, 3), await citation(tablet, 2)];
+  const [first, second] = await Promise.allSettled(
+    citations.map((cited) => resolve(identity, cited)),
+  );
+  expect(first).toMatchObject({ status: "rejected" });
+  expect(second).toEqual({
+    status: "fulfilled",
+    value: tablet.signingKeyPair.signingPublicKey,
+  });
+});
+
+test("a head may not shrink or change between the pages of one read", async () => {
+  const heads = (second: { version: number; stateHash: string }) => {
+    let page = 0;
+    return createDeviceSignerResolver({
+      loadPage: async (_userId, afterVersion) => {
+        page += 1;
+        return {
+          head:
+            page === 1 ? { version: 3, stateHash: hashes[2] ?? "" } : second,
+          links: links.slice(afterVersion, afterVersion + 1),
+        };
+      },
+    });
+  };
+  const wanted = await citation(laptop, 3);
+  // The first page announced three states; the second says there are two.
+  expect(
+    await refusal(
+      heads({ version: 2, stateHash: hashes[1] ?? "" })(identity, wanted),
+    ),
+  ).toBe("rollback");
+  // Three states still, and another third state.
+  expect(
+    await refusal(
+      heads({ version: 3, stateHash: "d".repeat(64) })(identity, wanted),
+    ),
+  ).toBe("equivocation");
+  // A larger head is a chain that grew; links that never reach it leave
+  // the read unfinished, which is not a refusal.
+  await expect(
+    heads({ version: 9, stateHash: "d".repeat(64) })(identity, wanted),
+  ).rejects.toBeInstanceOf(ProjectionDependencyUnavailableError);
+});

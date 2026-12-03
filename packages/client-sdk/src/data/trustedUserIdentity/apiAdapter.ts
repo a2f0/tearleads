@@ -57,6 +57,12 @@ export function createApiUserDeviceChainSource(
         afterVersion,
         { reportErrors: false },
       );
+      if (!page.ok && (page.kind === "json" || page.kind === "shape")) {
+        throw new KeyingVerificationError(
+          "invalid_shape",
+          `Device chain response is malformed for ${userId}`,
+        );
+      }
       if (!page.ok) {
         throw new ProjectionDependencyUnavailableError(
           `Device chain of ${userId} is unavailable: ${page.message}`,

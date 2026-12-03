@@ -61,6 +61,12 @@ export function createRuntimeIdentityResolution(
       },
       operation,
     );
+  const deviceSigners = createDeviceSignerResolver(
+    createApiUserDeviceChainSource(dependencies.api),
+  );
+  // A rolled-back or forked chain is reported like a changed identity.
+  const deviceSigner: DeviceSignerResolver = (identity, citation) =>
+    report(identity.userId, () => deviceSigners(identity, citation));
   const resolveTrustedUserIdentity: TrustedUserIdentityResolver = Object.assign(
     (userId: string) =>
       report(userId, () => trustedUserIdentityService.resolve(userId)),
@@ -81,9 +87,7 @@ export function createRuntimeIdentityResolution(
           options,
         );
       },
-      deviceSigner: createDeviceSignerResolver(
-        createApiUserDeviceChainSource(dependencies.api),
-      ),
+      deviceSigner,
     },
   );
   return { trustedUserIdentityService, resolveTrustedUserIdentity };

@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import type { ApiClient, RequestFailure } from "@tearleads/api-client";
-import { createApiUserIdentitySource } from "./apiAdapter";
+import { ProjectionDependencyUnavailableError } from "../shared/dependencyUnavailable";
+import {
+  createApiUserDeviceChainSource,
+  createApiUserIdentitySource,
+} from "./apiAdapter";
 
 type IdentityApi = Pick<
   ApiClient,
@@ -72,4 +76,46 @@ test("identity API adapter delegates scoped cache invalidation", () => {
   source.invalidate("user-1");
 
   expect(evicted).toEqual(["user-1"]);
+});
+
+function chainApi(
+  failure: { kind: RequestFailure["kind"]; status: number | null } | null,
+): Pick<ApiClient, "getUserDeviceChainResult"> {
+  return {
+    getUserDeviceChainResult: async (userId) =>
+      failure
+        ? {
+            ...failure,
+            message: "request failed",
+            method: "GET",
+            ok: false,
+            path: `/auth/device-states/${userId}`,
+            report: () => undefined,
+            statusText: "",
+          }
+        : { data: { head: null, links: [] }, ok: true },
+  };
+}
+
+test("the device chain adapter serves a page and tells malformed from unreachable", async () => {
+  await expect(
+    createApiUserDeviceChainSource(chainApi(null)).loadPage("user-1", 0),
+  ).resolves.toEqual({ head: null, links: [] });
+  for (const kind of ["json", "shape"] as const) {
+    await expect(
+      createApiUserDeviceChainSource(chainApi({ kind, status: 200 })).loadPage(
+        "user-1",
+        0,
+      ),
+    ).rejects.toMatchObject({ code: "invalid_shape" });
+  }
+  for (const failure of [
+    { kind: "http", status: 503 },
+    { kind: "http", status: 404 },
+    { kind: "network", status: null },
+  ] as const) {
+    await expect(
+      createApiUserDeviceChainSource(chainApi(failure)).loadPage("user-1", 0),
+    ).rejects.toBeInstanceOf(ProjectionDependencyUnavailableError);
+  }
 });
