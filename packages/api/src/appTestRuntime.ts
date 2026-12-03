@@ -6,6 +6,7 @@ import { getDefaultApiServiceRuntime } from "./services/runtime";
 
 export { initializeApiDatabase } from "@tearleads/api-shared/postgres";
 export { createMemoryBlobObjectStore } from "./adapters/blobObjectStore";
+export { createSignedMemoryBlobObjectStore } from "./adapters/signedMemoryBlobObjectStore";
 export {
   createDestroySession,
   createDestroyUserSession,

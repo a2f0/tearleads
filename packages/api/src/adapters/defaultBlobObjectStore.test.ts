@@ -1,45 +1,85 @@
-import { expect, spyOn, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { DeleteObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import {
-  blobObjectBytes,
-  readBlobObjectText,
-} from "../../test/helpers/blobObjectStore";
+import { readBlobObjectText } from "../../test/helpers/blobObjectStore";
 import { sha256Hex } from "../utils/sha256";
-import { createDefaultBlobObjectStore } from "./defaultBlobObjectStore";
+import type { BlobObjectStore } from "./blobObjectStore";
+import {
+  closeLocalBlobObjectStore,
+  createDefaultBlobObjectStore,
+} from "./defaultBlobObjectStore";
 
-test("default blob object store uses memory when unconfigured", async () => {
-  const store = createDefaultBlobObjectStore({});
+const openedLocalStores: BlobObjectStore[] = [];
+
+afterEach(() => {
+  for (const store of openedLocalStores.splice(0)) {
+    closeLocalBlobObjectStore(store);
+  }
+});
+
+function createTrackedStore(env: Record<string, string | undefined>) {
+  const store = createDefaultBlobObjectStore(env);
+  openedLocalStores.push(store);
+  return store;
+}
+
+test("default blob object store uses local signed S3 when unconfigured", async () => {
+  const store = createTrackedStore({});
+  expect(store).toHaveProperty("createUploadPartUrl");
+  expect(store).toHaveProperty("createDownloadUrl");
+  expect(store).not.toHaveProperty("uploadPart");
+
+  const bytes = new TextEncoder().encode("runtime-default");
   const { uploadId } = await store.createMultipartUpload({
     key: "blob-stages/runtime-default",
   });
-  if (!store.uploadPart) throw new Error("Expected API part uploads");
-  const part = await store.uploadPart({
-    body: {
-      byteLength: 15,
-      bytes: blobObjectBytes("runtime-default"),
-      sha256: await sha256Hex("runtime-default"),
-    },
+  if (!store.createUploadPartUrl || !store.createDownloadUrl) {
+    throw new Error("Expected signed upload and download URLs");
+  }
+  const contentMd5 = createHash("md5").update(bytes).digest("base64");
+  const signedUpload = await store.createUploadPartUrl({
+    byteLength: bytes.byteLength,
+    contentMd5,
+    expiresIn: 60,
     key: "blob-stages/runtime-default",
     partNumber: 1,
     uploadId,
   });
+  const uploadResponse = await fetch(signedUpload.url, {
+    body: bytes,
+    headers: {
+      "Content-MD5": contentMd5,
+      "Content-Type": "application/octet-stream",
+    },
+    method: "PUT",
+  });
+  expect(uploadResponse.status).toBe(200);
+  const etag = uploadResponse.headers.get("etag");
+  if (!etag) throw new Error("Expected ETag from local S3 server");
 
   const completed = await store.completeMultipartUpload({
     expected: {
-      byteLength: new TextEncoder().encode("runtime-default").byteLength,
-      sha256: await sha256Hex("runtime-default"),
+      byteLength: bytes.byteLength,
+      sha256: sha256Hex(bytes),
     },
     key: "blob-stages/runtime-default",
-    parts: [{ etag: part.etag, partNumber: part.partNumber }],
+    parts: [{ etag, partNumber: 1 }],
     uploadId,
   });
 
   expect(await readBlobObjectText(store, "blob-stages/runtime-default")).toBe(
     "runtime-default",
   );
+  const signedDownload = await store.createDownloadUrl({
+    expiresIn: 60,
+    key: "blob-stages/runtime-default",
+  });
+  const downloadResponse = await fetch(signedDownload.url);
+  expect(downloadResponse.status).toBe(200);
+  expect(await downloadResponse.text()).toBe("runtime-default");
   expect(completed).toEqual({
-    byteLength: new TextEncoder().encode("runtime-default").byteLength,
-    sha256: await sha256Hex("runtime-default"),
+    byteLength: bytes.byteLength,
+    sha256: sha256Hex(bytes),
   });
 });
 
@@ -145,4 +185,107 @@ test("default blob object store rejects invalid S3 boolean env values", () => {
       BLOB_OBJECT_STORE_S3_REGION: "us-east-1",
     }),
   ).toThrow("Invalid boolean environment value: sometimes");
+});
+
+test("default local S3 blob store opens no socket until first use", () => {
+  const serveSpy = spyOn(Bun, "serve");
+  try {
+    const store = createDefaultBlobObjectStore({});
+    expect(store.createUploadPartUrl).toBeFunction();
+    expect(serveSpy).not.toHaveBeenCalled();
+  } finally {
+    serveSpy.mockRestore();
+  }
+});
+
+test("default local S3 blob store advertises configured or emulator-reachable public endpoints", async () => {
+  const explicitStore = createTrackedStore({
+    BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT: "http://192.168.1.42:4567",
+  });
+  const explicitUpload = await explicitStore.createUploadPartUrl?.({
+    byteLength: 4,
+    contentMd5: "AAAAAAAAAAAAAAAAAAAAAA==",
+    expiresIn: 60,
+    key: "org/blob-1",
+    partNumber: 1,
+    uploadId: "upload-1",
+  });
+  expect(new URL(explicitUpload?.url ?? "").origin).toBe(
+    "http://192.168.1.42:4567",
+  );
+
+  const emulatorStore = createTrackedStore({
+    API_IDENTITY_TRUST_DOMAIN: "http://10.0.2.2:3001",
+  });
+  const emulatorUpload = await emulatorStore.createUploadPartUrl?.({
+    byteLength: 4,
+    contentMd5: "AAAAAAAAAAAAAAAAAAAAAA==",
+    expiresIn: 60,
+    key: "org/blob-2",
+    partNumber: 1,
+    uploadId: "upload-2",
+  });
+  const emulatorUrl = new URL(emulatorUpload?.url ?? "");
+  expect(emulatorUrl.hostname).toBe("10.0.2.2");
+  expect(Number(emulatorUrl.port)).toBeGreaterThan(0);
+
+  // Non-emulator non-loopback trust domains do not rewrite loopback endpoints.
+  const otherDomainStore = createTrackedStore({
+    API_IDENTITY_TRUST_DOMAIN: "https://api.example.test",
+  });
+  const otherUpload = await otherDomainStore.createUploadPartUrl?.({
+    byteLength: 4,
+    contentMd5: "AAAAAAAAAAAAAAAAAAAAAA==",
+    expiresIn: 60,
+    key: "org/blob-3",
+    partNumber: 1,
+    uploadId: "upload-3",
+  });
+  expect(new URL(otherUpload?.url ?? "").hostname).toBe("127.0.0.1");
+
+  expect(() =>
+    createDefaultBlobObjectStore({ BLOB_OBJECT_STORE_LOCAL_PORT: "99999" }),
+  ).toThrow("Invalid BLOB_OBJECT_STORE_LOCAL_PORT value: 99999");
+  expect(() =>
+    createDefaultBlobObjectStore({
+      BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT: "ftp://10.0.2.2:4567",
+    }),
+  ).toThrow(
+    "Invalid BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT value: ftp://10.0.2.2:4567",
+  );
+});
+
+test("default local S3 blob store enforces API_CORS_ORIGINS allowlist and wildcard", async () => {
+  const allowlistedStore = createTrackedStore({
+    API_CORS_ORIGINS: "https://app.example.test, https://admin.example.test",
+  });
+  const allowlistedUrl = await allowlistedStore.createDownloadUrl?.({
+    expiresIn: 60,
+    key: "org/blob",
+  });
+  if (!allowlistedUrl) throw new Error("Expected download URL");
+  const allowedOrigin = await fetch(allowlistedUrl.url, {
+    method: "OPTIONS",
+    headers: { Origin: "https://app.example.test" },
+  });
+  expect(allowedOrigin.headers.get("access-control-allow-origin")).toBe(
+    "https://app.example.test",
+  );
+  const blockedOrigin = await fetch(allowlistedUrl.url, {
+    method: "OPTIONS",
+    headers: { Origin: "http://127.0.0.1:3100" },
+  });
+  expect(blockedOrigin.headers.get("access-control-allow-origin")).toBeNull();
+
+  const wildcardStore = createTrackedStore({ API_CORS_ORIGINS: "*" });
+  const wildcardUrl = await wildcardStore.createDownloadUrl?.({
+    expiresIn: 60,
+    key: "org/blob",
+  });
+  if (!wildcardUrl) throw new Error("Expected download URL");
+  const wildcardResponse = await fetch(wildcardUrl.url, {
+    method: "OPTIONS",
+    headers: { Origin: "https://anywhere.example" },
+  });
+  expect(wildcardResponse.headers.get("access-control-allow-origin")).toBe("*");
 });

@@ -34,5 +34,5 @@ test("signs the configured S3 object and prefix for exactly five minutes", async
     .toISOString()
     .replace(/[-:]|\.\d{3}/gu, "");
   expect(url.searchParams.get("X-Amz-Date")).toBe(signedAt);
-  expect(createDefaultBlobObjectStore({}).createDownloadUrl).toBeUndefined();
+  expect(createDefaultBlobObjectStore({}).createDownloadUrl).toBeFunction();
 });

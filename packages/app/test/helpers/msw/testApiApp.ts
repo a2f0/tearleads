@@ -31,8 +31,11 @@ function getOrCreateTestProcessState(): AppTestProcessState {
 
 const testProcessState = getOrCreateTestProcessState();
 
+export const TEST_BLOB_STORAGE_ORIGIN = "http://blob-storage.local";
+
 interface TestApiApp {
   fetch: (request: Request) => Promise<Response>;
+  fetchBlobStorage: (request: Request) => Promise<Response>;
 }
 
 export async function ensureTestApiApp(): Promise<TestApiApp> {
@@ -48,7 +51,7 @@ export async function ensureTestApiApp(): Promise<TestApiApp> {
         createDestroySession,
         createDestroyUserSession,
         createListUserSessions,
-        createMemoryBlobObjectStore,
+        createSignedMemoryBlobObjectStore,
         createRequireAuth,
         createRouteApp,
         createSessionTokenIssuer,
@@ -82,9 +85,9 @@ export async function ensureTestApiApp(): Promise<TestApiApp> {
         "API session module missing createListUserSessions export.",
       );
     }
-    if (typeof createMemoryBlobObjectStore !== "function") {
+    if (typeof createSignedMemoryBlobObjectStore !== "function") {
       throw new Error(
-        "API app test runtime module missing createMemoryBlobObjectStore export.",
+        "API app test runtime module missing createSignedMemoryBlobObjectStore export.",
       );
     }
     if (typeof createRequireAuth !== "function") {
@@ -106,8 +109,11 @@ export async function ensureTestApiApp(): Promise<TestApiApp> {
         await eventRouter.publish(event);
       },
     };
+    const blobObjectStore = createSignedMemoryBlobObjectStore({
+      origin: TEST_BLOB_STORAGE_ORIGIN,
+    });
     const runtime = {
-      blobObjectStore: createMemoryBlobObjectStore(),
+      blobObjectStore,
       db,
       documentSyncCursorHmacKey: "tearleads-test-document-sync-cursor-hmac-key",
       eventPublisher,
@@ -148,6 +154,8 @@ export async function ensureTestApiApp(): Promise<TestApiApp> {
 
     return {
       fetch: (request: Request) => routeApp.fetch(request),
+      fetchBlobStorage: (request: Request) =>
+        blobObjectStore.handleSignedRequest(request),
     };
   })();
 

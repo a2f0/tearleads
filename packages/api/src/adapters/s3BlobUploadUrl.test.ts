@@ -40,5 +40,5 @@ test("signs the prefixed multipart identity, length and MD5 for five minutes", a
       .toISOString()
       .replace(/[-:]|\.\d{3}/gu, ""),
   );
-  expect(createDefaultBlobObjectStore({}).createUploadPartUrl).toBeUndefined();
+  expect(createDefaultBlobObjectStore({}).createUploadPartUrl).toBeFunction();
 });
