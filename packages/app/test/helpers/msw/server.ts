@@ -37,6 +37,7 @@ export {
 export {
   getProxiedApiNetworkActivitySnapshot,
   listProxiedApiRequests,
+  listProxiedStorageRequests,
 } from "./proxiedApi";
 
 interface ResetMockServerOptions {

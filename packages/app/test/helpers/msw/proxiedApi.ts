@@ -6,6 +6,7 @@ import {
 import { ensureTestApiApp } from "./testApiApp";
 
 const proxiedApiRequests: ProxiedApiRequest[] = [];
+const proxiedStorageRequests: ProxiedApiRequest[] = [];
 
 interface ProxiedApiNetworkActivitySnapshot {
   activeRequestCount: number;
@@ -114,6 +115,10 @@ export function listProxiedApiRequests(): ReadonlyArray<ProxiedApiRequest> {
   return [...proxiedApiRequests];
 }
 
+export function listProxiedStorageRequests(): ReadonlyArray<ProxiedApiRequest> {
+  return [...proxiedStorageRequests];
+}
+
 function toHeadersObject(headers: Headers): Record<string, string> {
   return Object.fromEntries(headers as unknown as Iterable<[string, string]>);
 }
@@ -194,7 +199,12 @@ export async function proxyRequestToBlobStorage(
             body: requestBody,
           });
     const response = await apiApp.fetchBlobStorage(forwarded);
-    const responseBytes = new Uint8Array(await response.arrayBuffer());
+    const { record, responseBytes } = await recordProxiedApiResponse({
+      request,
+      requestBody,
+      response,
+    });
+    proxiedStorageRequests.push(record);
     return new HttpResponse(
       responseBytes.byteLength > 0 ? responseBytes : null,
       {
@@ -210,4 +220,5 @@ export async function proxyRequestToBlobStorage(
 export function clearProxiedApiRequests(): void {
   activeProxiedApiRequests.clear();
   proxiedApiRequests.length = 0;
+  proxiedStorageRequests.length = 0;
 }

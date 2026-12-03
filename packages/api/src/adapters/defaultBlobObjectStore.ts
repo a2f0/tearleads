@@ -1,6 +1,7 @@
 import { S3Client, type S3ClientConfig } from "@aws-sdk/client-s3";
+import { readApiCorsOrigins } from "../corsOrigins";
 import type { BlobObjectStore } from "./blobObjectStore";
-import { startLocalS3Server } from "./localS3Server";
+import { type LocalS3CorsPolicy, startLocalS3Server } from "./localS3Server";
 import { createS3BlobDownloadUrl } from "./s3BlobDownloadUrl";
 import { createS3BlobObjectStore } from "./s3BlobObjectStore";
 import { createS3BlobUploadUrl } from "./s3BlobUploadUrl";
@@ -8,7 +9,13 @@ import { createS3BlobUploadUrl } from "./s3BlobUploadUrl";
 type BlobObjectStoreKind = "memory" | "s3";
 
 interface BlobObjectStoreEnv {
+  readonly API_CORS_ORIGINS?: string | undefined;
+  readonly API_IDENTITY_TRUST_DOMAIN?: string | undefined;
+  readonly API_PUBLIC_ORIGIN?: string | undefined;
   readonly BLOB_OBJECT_STORE?: string | undefined;
+  readonly BLOB_OBJECT_STORE_LOCAL_HOST?: string | undefined;
+  readonly BLOB_OBJECT_STORE_LOCAL_PORT?: string | undefined;
+  readonly BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT?: string | undefined;
   readonly BLOB_OBJECT_STORE_S3_ACCESS_KEY_ID?: string | undefined;
   readonly BLOB_OBJECT_STORE_S3_BUCKET?: string | undefined;
   readonly BLOB_OBJECT_STORE_S3_ENDPOINT?: string | undefined;
@@ -173,30 +180,104 @@ function createPrefixedBlobObjectStore(
 function createS3BackedBlobObjectStore(input: {
   readonly bucket: string;
   readonly clientConfig: S3ClientConfig;
+  readonly presignClientConfig?: S3ClientConfig | undefined;
 }): BlobObjectStore &
   Required<Pick<BlobObjectStore, "createDownloadUrl" | "createUploadPartUrl">> {
   const client = new S3Client(input.clientConfig);
+  const presignClient = input.presignClientConfig
+    ? new S3Client(input.presignClientConfig)
+    : client;
   return {
     ...createS3BlobObjectStore({ bucket: input.bucket, client }),
     createDownloadUrl: createS3BlobDownloadUrl({
       bucket: input.bucket,
-      client,
+      client: presignClient,
     }),
     createUploadPartUrl: createS3BlobUploadUrl({
       bucket: input.bucket,
-      client,
+      client: presignClient,
     }),
   };
 }
 
+function readLocalPort(env: BlobObjectStoreEnv): number {
+  const raw = readBlobObjectStoreEnv(env, "BLOB_OBJECT_STORE_LOCAL_PORT");
+  if (raw === undefined) {
+    return 0;
+  }
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65_535) {
+    throw new Error(`Invalid BLOB_OBJECT_STORE_LOCAL_PORT value: ${raw}`);
+  }
+  return parsed;
+}
+
+function readConfiguredPublicEndpoint(
+  env: BlobObjectStoreEnv,
+): { readonly endpoint: string; readonly origin: string } | undefined {
+  const raw = readBlobObjectStoreEnv(
+    env,
+    "BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT",
+  );
+  if (raw === undefined) {
+    return undefined;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(
+      `Invalid BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT value: ${raw}`,
+    );
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `Invalid BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT value: ${raw}`,
+    );
+  }
+  return { endpoint: raw.replace(/\/+$/u, ""), origin: parsed.origin };
+}
+
+function deriveClientReachableHost(env: BlobObjectStoreEnv): string | null {
+  for (const key of ["API_IDENTITY_TRUST_DOMAIN", "API_PUBLIC_ORIGIN"]) {
+    const raw = readBlobObjectStoreEnv(env, key);
+    if (!raw) continue;
+    try {
+      const { hostname } = new URL(raw);
+      if (hostname && hostname !== "127.0.0.1" && hostname !== "localhost") {
+        return hostname;
+      }
+    } catch {
+      // Ignore malformed unrelated origin env values here; their own readers validate them.
+    }
+  }
+  return null;
+}
+
+function readLocalCorsPolicy(env: BlobObjectStoreEnv): LocalS3CorsPolicy {
+  const configured = readBlobObjectStoreEnv(env, "API_CORS_ORIGINS");
+  return configured === undefined ? "local" : readApiCorsOrigins(env);
+}
+
 /**
- * Lazily starts an unref'd loopback S3 server on first use so local dev and
- * real-HTTP test harnesses run the exact same S3Client + SigV4 presigned URL
- * path as staging and production without requiring Docker/LocalStack or
- * opening sockets on module import.
+ * Lazily starts an unref'd in-process S3 server on first use so local dev and
+ * real-HTTP test harnesses exercise S3Client, path-style multipart XML,
+ * presigned URL issuance, Content-MD5, and expiry checks without requiring
+ * Docker/LocalStack or opening sockets on module import. (SigV4 HMAC
+ * verification and storage-side 5 MiB nonfinal-part enforcement remain
+ * S3/R2-only.)
  */
-function createLocalS3BlobObjectStore(): BlobObjectStore &
+function createLocalS3BlobObjectStore(
+  env: BlobObjectStoreEnv,
+): BlobObjectStore &
   Required<Pick<BlobObjectStore, "createDownloadUrl" | "createUploadPartUrl">> {
+  const hostname =
+    readBlobObjectStoreEnv(env, "BLOB_OBJECT_STORE_LOCAL_HOST") ?? "127.0.0.1";
+  const port = readLocalPort(env);
+  const configuredPublic = readConfiguredPublicEndpoint(env);
+  const derivedHost = deriveClientReachableHost(env);
+  const corsOrigins = readLocalCorsPolicy(env);
+
   let resolvedStore:
     | (BlobObjectStore &
         Required<
@@ -206,17 +287,32 @@ function createLocalS3BlobObjectStore(): BlobObjectStore &
 
   function store() {
     if (!resolvedStore) {
-      const server = startLocalS3Server({ unref: true });
+      const server = startLocalS3Server({
+        corsOrigins,
+        extraAllowedOrigin: configuredPublic?.origin,
+        hostname,
+        port,
+        unref: true,
+      });
+      const publicEndpoint =
+        configuredPublic?.endpoint ??
+        (derivedHost
+          ? `http://${derivedHost}:${server.port}`
+          : server.endpoint);
+      const baseConfig: S3ClientConfig = {
+        credentials: { accessKeyId: "local", secretAccessKey: "local" },
+        forcePathStyle: true,
+        region: "us-east-1",
+        requestChecksumCalculation: "WHEN_REQUIRED",
+        responseChecksumValidation: "WHEN_REQUIRED",
+      };
       resolvedStore = createS3BackedBlobObjectStore({
         bucket: "local",
-        clientConfig: {
-          credentials: { accessKeyId: "local", secretAccessKey: "local" },
-          endpoint: server.endpoint,
-          forcePathStyle: true,
-          region: "us-east-1",
-          requestChecksumCalculation: "WHEN_REQUIRED",
-          responseChecksumValidation: "WHEN_REQUIRED",
-        },
+        clientConfig: { ...baseConfig, endpoint: server.endpoint },
+        presignClientConfig:
+          publicEndpoint === server.endpoint
+            ? undefined
+            : { ...baseConfig, endpoint: publicEndpoint },
       });
     }
     return resolvedStore;
@@ -239,7 +335,7 @@ export function createDefaultBlobObjectStore(
 ): BlobObjectStore {
   const kind = readBlobObjectStoreKind(env);
   if (kind === "memory") {
-    return createLocalS3BlobObjectStore();
+    return createLocalS3BlobObjectStore(env);
   }
   const bucket = requireBlobObjectStoreEnv(
     env,

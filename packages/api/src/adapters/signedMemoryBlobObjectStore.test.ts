@@ -141,3 +141,44 @@ test("rejects unknown, expired, length-mismatched, and MD5-mismatched signed upl
     clock.mockRestore();
   }
 });
+
+test("rejects unknown, expired, missing-object download tokens and unsupported routes", async () => {
+  const store = createSignedMemoryBlobObjectStore();
+  const now = Date.now();
+  const clock = spyOn(Date, "now").mockReturnValue(now);
+  try {
+    const signedDownload = await store.createDownloadUrl({
+      expiresIn: 10,
+      key: "missing-key",
+    });
+
+    expect(
+      (
+        await store.handleSignedRequest(
+          new Request("http://blob-storage.local/download?token=unknown"),
+        )
+      ).status,
+    ).toBe(403);
+
+    expect(
+      (await store.handleSignedRequest(new Request(signedDownload.url))).status,
+    ).toBe(404);
+
+    clock.mockReturnValue(now + 10_000);
+    expect(
+      (await store.handleSignedRequest(new Request(signedDownload.url))).status,
+    ).toBe(403);
+
+    expect(
+      (
+        await store.handleSignedRequest(
+          new Request("http://blob-storage.local/other?token=x", {
+            method: "POST",
+          }),
+        )
+      ).status,
+    ).toBe(404);
+  } finally {
+    clock.mockRestore();
+  }
+});

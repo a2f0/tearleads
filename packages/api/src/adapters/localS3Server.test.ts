@@ -13,7 +13,7 @@ function md5Base64(bytes: Uint8Array): string {
   return createHash("md5").update(bytes).digest("base64");
 }
 
-test("answers browser CORS preflights and exposes ETag on part uploads", async () => {
+test("answers local dev CORS preflights, omits foreign origins, and exposes ETag", async () => {
   const server = startLocalS3Server();
   activeServer = server;
 
@@ -26,13 +26,27 @@ test("answers browser CORS preflights and exposes ETag on part uploads", async (
     },
   });
   expect(preflight.status).toBe(204);
-  expect(preflight.headers.get("access-control-allow-origin")).toBe("*");
+  expect(preflight.headers.get("access-control-allow-origin")).toBe(
+    "http://127.0.0.1:3100",
+  );
   expect(preflight.headers.get("access-control-allow-headers")).toContain(
     "content-md5",
   );
   expect(preflight.headers.get("access-control-expose-headers")).toContain(
     "ETag",
   );
+
+  const foreignPreflight = await fetch(`${server.endpoint}/local/org/blob-1`, {
+    method: "OPTIONS",
+    headers: {
+      "Access-Control-Request-Method": "PUT",
+      Origin: "https://untrusted.example",
+    },
+  });
+  expect(foreignPreflight.status).toBe(204);
+  expect(
+    foreignPreflight.headers.get("access-control-allow-origin"),
+  ).toBeNull();
 
   const init = await fetch(`${server.endpoint}/local/org/blob-1?uploads`, {
     method: "POST",
@@ -51,19 +65,28 @@ test("answers browser CORS preflights and exposes ETag on part uploads", async (
       headers: {
         "Content-MD5": md5Base64(payload),
         "Content-Type": "application/octet-stream",
+        Origin: "http://10.0.2.2:3100",
       },
       body: payload,
     },
   );
   expect(put.status).toBe(200);
-  expect(put.headers.get("access-control-allow-origin")).toBe("*");
+  expect(put.headers.get("access-control-allow-origin")).toBe(
+    "http://10.0.2.2:3100",
+  );
   expect(put.headers.get("access-control-expose-headers")).toContain("ETag");
   expect(put.headers.get("etag")).toBeTruthy();
+  // Request recording is opt-in so long-running dev servers do not grow unboundedly.
+  expect(server.requests()).toEqual([]);
 });
 
-test("rejects expired presigned URLs, bad MD5, mismatched keys, and mismatched ETags", async () => {
-  const server = startLocalS3Server();
+test("rejects expired presigned URLs, bad MD5, mismatched keys, missing/wrong ETags, and malformed URIs", async () => {
+  const server = startLocalS3Server({ recordRequests: true });
   activeServer = server;
+
+  const malformed = await fetch(`${server.endpoint}/local/%E0%A4%A`);
+  expect(malformed.status).toBe(400);
+  expect(await malformed.text()).toContain("<Code>InvalidURI</Code>");
 
   const init = await fetch(`${server.endpoint}/local/org/key-a?uploads`, {
     method: "POST",
@@ -114,12 +137,22 @@ test("rejects expired presigned URLs, bad MD5, mismatched keys, and mismatched E
   );
   expect(put.status).toBe(200);
 
-  const badComplete = await fetch(
+  const missingEtagComplete = await fetch(
+    `${server.endpoint}/local/org/key-a?uploadId=${uploadId}`,
+    {
+      method: "POST",
+      body: "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber></Part></CompleteMultipartUpload>",
+    },
+  );
+  expect(missingEtagComplete.status).toBe(400);
+
+  const wrongEtagComplete = await fetch(
     `${server.endpoint}/local/org/key-a?uploadId=${uploadId}`,
     {
       method: "POST",
       body: `<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>"wrong"</ETag></Part></CompleteMultipartUpload>`,
     },
   );
-  expect(badComplete.status).toBe(400);
+  expect(wrongEtagComplete.status).toBe(400);
+  expect(server.requests().length).toBeGreaterThan(0);
 });

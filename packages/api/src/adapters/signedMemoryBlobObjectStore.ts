@@ -152,6 +152,17 @@ async function handleDownloadRequest(
   });
 }
 
+function pruneExpiredGrants<T extends { readonly expiresAtMs: number }>(
+  grants: Map<string, T>,
+  now: number,
+): void {
+  for (const [token, grant] of grants) {
+    if (now >= grant.expiresAtMs) {
+      grants.delete(token);
+    }
+  }
+}
+
 /**
  * In-memory blob store backed by synthetic signed URLs for in-process test
  * harnesses (such as MSW), so tests exercise the same direct-to-storage upload
@@ -177,8 +188,10 @@ export function createSignedMemoryBlobObjectStore(
     listParts: memory.listParts,
 
     async createDownloadUrl({ expiresIn, key }) {
+      const now = Date.now();
+      pruneExpiredGrants(downloadGrants, now);
       const token = crypto.randomUUID();
-      const expiresAtMs = Date.now() + expiresIn * 1000;
+      const expiresAtMs = now + expiresIn * 1000;
       downloadGrants.set(token, { expiresAtMs, key });
       return {
         expiresAt: new Date(expiresAtMs).toISOString(),
@@ -187,8 +200,10 @@ export function createSignedMemoryBlobObjectStore(
     },
 
     async createUploadPartUrl(input) {
+      const now = Date.now();
+      pruneExpiredGrants(uploadGrants, now);
       const token = crypto.randomUUID();
-      const expiresAtMs = Date.now() + input.expiresIn * 1000;
+      const expiresAtMs = now + input.expiresIn * 1000;
       uploadGrants.set(token, { ...input, expiresAtMs });
       return {
         expiresAt: new Date(expiresAtMs).toISOString(),

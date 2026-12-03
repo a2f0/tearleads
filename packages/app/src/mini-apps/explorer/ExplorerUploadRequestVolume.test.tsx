@@ -7,6 +7,7 @@ import {
 import { registerAndWaitForUserId } from "../../../test/helpers/identityPaneTestUtils";
 import {
   listProxiedApiRequests,
+  listProxiedStorageRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../test/helpers/msw/server";
@@ -123,6 +124,7 @@ test(
     await waitForPersonalBootstrap();
 
     const uploadRequestStartIndex = listProxiedApiRequests().length;
+    const storageRequestStartIndex = listProxiedStorageRequests().length;
     uploadExplorerFile(view, explorer, "/", createTinySvgImageFile());
 
     // The upload import is fire-and-forget; wait until the attachment blob has
@@ -167,6 +169,15 @@ test(
         },
       },
     );
+    const storageRequests = listProxiedStorageRequests().slice(
+      storageRequestStartIndex,
+    );
+    expect(
+      storageRequests.map(
+        (request) =>
+          `${request.method} ${new URL(request.url).pathname} ${request.status}`,
+      ),
+    ).toEqual(["PUT /upload-part 200"]);
 
     view.unmount();
   },

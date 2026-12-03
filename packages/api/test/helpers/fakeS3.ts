@@ -4,12 +4,11 @@ import {
 } from "../../src/adapters/localS3Server";
 
 /**
- * An S3 impostor for Worker tests: path-style multipart uploads, object reads
- * and deletes, with the XML answers the SDK parses. Requests are not
- * authenticated; `requests` records what the client sent.
+ * Recording wrapper around `startLocalS3Server` for S3 transport tests that
+ * assert exact request sequences and stored object maps.
  */
 export type FakeS3 = LocalS3Server;
 
 export function startFakeS3(): FakeS3 {
-  return startLocalS3Server();
+  return startLocalS3Server({ recordRequests: true });
 }

@@ -168,3 +168,57 @@ test("default blob object store rejects invalid S3 boolean env values", () => {
     }),
   ).toThrow("Invalid boolean environment value: sometimes");
 });
+
+test("default local S3 blob store opens no socket until first use", () => {
+  const serveSpy = spyOn(Bun, "serve");
+  try {
+    const store = createDefaultBlobObjectStore({});
+    expect(store.createUploadPartUrl).toBeFunction();
+    expect(serveSpy).not.toHaveBeenCalled();
+  } finally {
+    serveSpy.mockRestore();
+  }
+});
+
+test("default local S3 blob store advertises configured or emulator-reachable public endpoints", async () => {
+  const explicitStore = createDefaultBlobObjectStore({
+    BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT: "http://192.168.1.42:4567",
+  });
+  const explicitUpload = await explicitStore.createUploadPartUrl?.({
+    byteLength: 4,
+    contentMd5: "AAAAAAAAAAAAAAAAAAAAAA==",
+    expiresIn: 60,
+    key: "org/blob-1",
+    partNumber: 1,
+    uploadId: "upload-1",
+  });
+  expect(new URL(explicitUpload?.url ?? "").origin).toBe(
+    "http://192.168.1.42:4567",
+  );
+
+  const emulatorStore = createDefaultBlobObjectStore({
+    API_IDENTITY_TRUST_DOMAIN: "http://10.0.2.2:3001",
+  });
+  const emulatorUpload = await emulatorStore.createUploadPartUrl?.({
+    byteLength: 4,
+    contentMd5: "AAAAAAAAAAAAAAAAAAAAAA==",
+    expiresIn: 60,
+    key: "org/blob-2",
+    partNumber: 1,
+    uploadId: "upload-2",
+  });
+  const emulatorUrl = new URL(emulatorUpload?.url ?? "");
+  expect(emulatorUrl.hostname).toBe("10.0.2.2");
+  expect(Number(emulatorUrl.port)).toBeGreaterThan(0);
+
+  expect(() =>
+    createDefaultBlobObjectStore({ BLOB_OBJECT_STORE_LOCAL_PORT: "99999" }),
+  ).toThrow("Invalid BLOB_OBJECT_STORE_LOCAL_PORT value: 99999");
+  expect(() =>
+    createDefaultBlobObjectStore({
+      BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT: "ftp://10.0.2.2:4567",
+    }),
+  ).toThrow(
+    "Invalid BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT value: ftp://10.0.2.2:4567",
+  );
+});
