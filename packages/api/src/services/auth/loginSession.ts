@@ -95,7 +95,9 @@ export async function openLoginSession(
   ) {
     await revoke(issued.sessionId);
     issued = await open(standing.twoFactorRequiredOrganizationIds);
-    standing = issued.standing ?? standing;
+    // Read again: the first standing predates the reissued session.
+    standing =
+      issued.standing ?? (await readUserStanding(runtime, input.userId));
   }
   if (standing.suspended) {
     await revoke(issued.sessionId);

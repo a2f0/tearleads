@@ -1,6 +1,6 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { userDevices, users } from "@tearleads/api-shared/schema";
-import { and, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
+import { and, eq, isNull, or, type SQL, sql } from "drizzle-orm";
 
 /**
  * The user a sign-in key belongs to: the one whose root signing key it is, or
@@ -16,9 +16,11 @@ export function signInKeyOwner(
 ): SQL {
   const condition = or(
     eq(users.fingerprint, fingerprint),
-    inArray(
+    // A scalar subquery, so the planner reads users by primary key for this
+    // arm. The unique index on device signing keys makes it one row at most.
+    eq(
       users.id,
-      executor
+      sql`(${executor
         .select({ userId: userDevices.userId })
         .from(userDevices)
         .where(
@@ -26,7 +28,8 @@ export function signInKeyOwner(
             eq(userDevices.signingKeyFingerprint, fingerprint),
             isNull(userDevices.removedVersion),
           ),
-        ),
+        )
+        .limit(1)})`,
     ),
   );
   if (!condition) throw new Error("A sign-in key condition has two arms");

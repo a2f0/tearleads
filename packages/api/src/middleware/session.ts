@@ -370,7 +370,7 @@ export function createIsLiveUserSession(
     if (data?.id !== input.sessionId || data.userId !== input.userId) {
       return false;
     }
-    return !(await isUserSuspended?.(input.userId));
+    return !(await isUserSuspended?.(input.userId, data.deviceId));
   };
 }
 

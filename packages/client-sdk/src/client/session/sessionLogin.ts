@@ -121,24 +121,16 @@ function requestSignIn(
 }
 
 /**
- * Sign-ins whose device key the server did not know, so the root key signed
- * in instead. Enrollment runs for these even on a renewal: a removed install
- * finds its removal there and stops offering the key.
- */
-const deviceKeyRefused = new WeakSet<object>();
-
-/**
  * Whether the server answered the sign-in "unknown key": at the challenge,
  * or at the verify when the device was removed between the two.
  */
 function challengeKeyUnknown(api: ApiClient): boolean {
-  return [challengeOperation, verifyOperation].some(
-    (operation) =>
-      api.getRequestFailure({
-        method: operation.method,
-        path: operation.path,
-      })?.status === 404,
-  );
+  const failure = (operation: Parameters<ApiClient["getRequestFailure"]>[0]) =>
+    api.getRequestFailure({ method: operation.method, path: operation.path });
+  // A challenge that succeeded cleared its entry, so one that is present is
+  // this attempt's, and the verify entry is then a leftover from another.
+  const challenge = failure(challengeOperation);
+  return (challenge ?? failure(verifyOperation))?.status === 404;
 }
 
 /**
@@ -150,7 +142,8 @@ function challengeKeyUnknown(api: ApiClient): boolean {
  * is answered as unknown and the sign-in falls back to the root key, which
  * the install still holds until pairing replaces this path (#3503). Only that
  * answer falls back: an unreachable server or any other refusal is the
- * sign-in's answer, as it would be for the root key.
+ * sign-in's answer, as it would be for the root key. `refused` reports that
+ * the server did not know the device key and the root key was used instead.
  */
 async function signInWithInstallKey(
   dependencies: SessionDependencies,
@@ -166,23 +159,27 @@ async function signInWithInstallKey(
           return null;
         });
   // A newer sign-in replaced this one while the key was read.
-  if (!root.isCurrent()) return null;
-  if (!deviceKey) return requestSignIn(dependencies.api, session, root);
+  if (!root.isCurrent()) return { authentication: null, refused: false };
+  const withRoot = async (refused: boolean) => ({
+    authentication: await requestSignIn(dependencies.api, session, root),
+    refused,
+  });
+  if (!deviceKey) return withRoot(false);
   const signedIn = await requestSignIn(dependencies.api, session, {
     ...root,
     ...deviceKey,
   });
   if (signedIn || !root.isCurrent() || !challengeKeyUnknown(dependencies.api)) {
-    return signedIn;
+    return { authentication: signedIn, refused: false };
   }
-  const fallback = await requestSignIn(dependencies.api, session, root);
-  if (fallback) deviceKeyRefused.add(fallback);
-  return fallback;
+  return withRoot(true);
 }
 
 /**
  * Enrolls this install in the user's device chain. A renewal keeps the
- * enrollment of the sign-in it renews, unless its device key was refused. The sign-in check login held ended when
+ * enrollment of the sign-in it renews, unless its device key was refused,
+ * which the caller reports as not a renewal: a removed install finds its
+ * removal there and stops offering the key. The sign-in check login held ended when
  * the context committed, so enrollment gets one for the session it belongs to.
  */
 async function enrollAfterSignIn(
@@ -197,7 +194,7 @@ async function enrollAfterSignIn(
   const { identitySnapshot, renewal } = signIn;
   const { encapsulationKeyPair, signingKeyPair } = identitySnapshot;
   if (!dependencies.enrollDevice) return;
-  if (renewal && !deviceKeyRefused.has(authentication)) return;
+  if (renewal) return;
   if (!encapsulationKeyPair || !signingKeyPair) return;
   // Committing the context notified listeners; one of them may already have
   // signed out or replaced this sign-in, which enrollment must not outlive.
@@ -257,19 +254,17 @@ async function runAuthentication(
   dependencies.log(
     challengeHex ? "Authenticating with challenge..." : "Authenticating...",
   );
-  const authentication = await signInWithInstallKey(dependencies, session, {
+  const signedIn = await signInWithInstallKey(dependencies, session, {
     fingerprint,
     isCurrent,
     privateKey: signingKeyPair.signingPrivateKey,
     signIn,
     snapshotAtStart,
   });
-
+  const { authentication, refused } = signedIn;
   const identityCurrent = () =>
     isCurrent() && dependencies.identity.snapshot === identitySnapshot;
-  if (!identityCurrent()) {
-    return false;
-  }
+  if (!identityCurrent()) return false;
 
   if (!authentication) {
     session.clearAuthentication(renewal);
@@ -329,7 +324,7 @@ async function runAuthentication(
   });
   await enrollAfterSignIn(dependencies, session, authentication, {
     identitySnapshot,
-    renewal,
+    renewal: renewal && !refused,
   });
   dependencies.log("Authentication successful");
   return true;

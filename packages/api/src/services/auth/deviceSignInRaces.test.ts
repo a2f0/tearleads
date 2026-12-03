@@ -15,7 +15,10 @@ import {
   createRegistrationRequest,
   createServiceTestRuntime,
 } from "../../../test/helpers/serviceRuntime";
+import { createRecordActivityUnlessSuspended } from "../../middleware/userActivity";
+import { isUserSuspended } from "../../middleware/userSuspension";
 import { createChallenge } from "./createChallenge";
+import { openLoginSession } from "./loginSession";
 import { registerUser } from "./registration";
 import {
   commitUserDeviceState,
@@ -135,4 +138,72 @@ test("a retried removal sweeps the removed device's sessions again", async () =>
   );
   expect(retried.head).toMatchObject({ userId, version: 2 });
   expect(destroyed).toEqual(["phone-session"]);
+});
+
+function removeDevice(userId: string, deviceId: string) {
+  return db
+    .update(userDevices)
+    .set({ removedVersion: 2 })
+    .where(
+      and(eq(userDevices.userId, userId), eq(userDevices.deviceId, deviceId)),
+    );
+}
+
+test("standing reads name only the devices the chain holds active", async () => {
+  const { laptop, phone, userId } = await enrolledUser();
+  const record = createRecordActivityUnlessSuspended(db);
+  const active = async () =>
+    [
+      ...(await record({ lastActiveAt: Date.now(), userId })).activeDeviceIds,
+    ].sort();
+  expect(await active()).toEqual([laptop.deviceId, phone.deviceId].sort());
+  // Websocket liveness asks the same of a device's session.
+  expect(await isUserSuspended(userId, phone.deviceId)).toBe(false);
+
+  await removeDevice(userId, phone.deviceId);
+
+  expect(await active()).toEqual([laptop.deviceId]);
+  expect(await isUserSuspended(userId, phone.deviceId)).toBe(true);
+  expect(await isUserSuspended(userId, laptop.deviceId)).toBe(false);
+  // A root session names no device.
+  expect(await isUserSuspended(userId, null)).toBe(false);
+});
+
+test("a reissued session is checked against a fresh standing", async () => {
+  const { phone, runtime, userId } = await enrolledUser();
+  const revoked: string[] = [];
+  let opened = 0;
+  runtime.sessionTokenIssuer.createSession = async () => {
+    opened += 1;
+    if (opened > 1) return { sessionId: "second", token: "second" };
+    // The first standing still holds the device and names a requirement the
+    // sign-in had not read, so the session is reissued; the device is
+    // removed before the second session exists and its stamp fails.
+    await removeDevice(userId, phone.deviceId);
+    return {
+      sessionId: "first",
+      token: "first",
+      standing: {
+        activeDeviceIds: [phone.deviceId],
+        suspended: false,
+        twoFactorEnabled: false,
+        twoFactorRequiredOrganizationIds: [crypto.randomUUID()],
+      },
+    };
+  };
+  runtime.sessionTokenIssuer.revokeSession = async ({ sessionId }) => {
+    revoked.push(sessionId);
+    return true;
+  };
+
+  const session = await openLoginSession(runtime, {
+    deviceId: phone.deviceId,
+    fingerprint: "a".repeat(64),
+    twoFactorRequiredOrganizationIds: [],
+    twoFactorVerified: false,
+    userId,
+  });
+
+  expect(session.status).toBe("device_removed");
+  expect(revoked).toEqual(["first", "second"]);
 });

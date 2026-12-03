@@ -24,34 +24,50 @@ async function harness(options: {
   unknown?: readonly string[];
   /** Fingerprints whose sign-in fails because the server is unreachable. */
   unreachable?: readonly string[];
+  /** Fingerprints removed between the challenge and the verify. */
+  removedAtVerify?: readonly string[];
+  /** A verify failure left behind by an earlier, unrelated sign-in. */
+  staleVerifyStatus?: number;
   deviceKey?: typeof deviceKey | null | "throws";
   enrollDevice?: DeviceEnroller;
 }) {
   const attempts: { fingerprint: string; privateKey: Uint8Array }[] = [];
   const errors: unknown[] = [];
-  let challengeStatus: number | null = null;
+  // The failures the client holds per operation: a success clears its own.
+  const failures = new Map<string, number>();
+  if (options.staleVerifyStatus) {
+    failures.set("/auth/verify", options.staleVerifyStatus);
+  }
   const sign = async (fingerprint: string, privateKey: Uint8Array) => {
     attempts.push({ fingerprint, privateKey });
-    challengeStatus = options.unknown?.includes(fingerprint)
+    const challenge = options.unknown?.includes(fingerprint)
       ? 404
       : options.unreachable?.includes(fingerprint)
         ? 503
         : null;
+    if (challenge) {
+      failures.set("/auth/challenge", challenge);
+      return null;
+    }
+    failures.delete("/auth/challenge");
+    if (options.removedAtVerify?.includes(fingerprint)) {
+      failures.set("/auth/verify", 404);
+      return null;
+    }
+    failures.delete("/auth/verify");
     // A fresh response each time, as the real client returns.
-    return challengeStatus === null ? { ...signedIn } : null;
+    return { ...signedIn };
   };
   const api = createApi({
     authenticate: sign,
     authenticateWithChallenge: sign,
   });
-  // The failure the client records for the last challenge request.
-  api.getRequestFailure = () =>
-    challengeStatus === null
+  api.getRequestFailure = ({ path }) => {
+    const status = failures.get(path);
+    return status === undefined
       ? null
-      : createMockRequestFailure({
-          message: "refused",
-          status: challengeStatus,
-        });
+      : createMockRequestFailure({ message: "refused", status });
+  };
   const created = createSessionHarness({
     api,
     enrollDevice: options.enrollDevice,
@@ -155,4 +171,28 @@ test("a renewal whose device key was refused enrolls again", async () => {
   await accepted.session.login();
   await accepted.session.renewExpired();
   expect(enrolled).toEqual(["user-1", "user-1", "user-1"]);
+});
+
+test("a device removed between challenge and verify falls back to the root key", async () => {
+  const { attempts, identity, session } = await harness({
+    deviceKey,
+    removedAtVerify: [deviceKey.fingerprint],
+  });
+  await expect(session.login()).resolves.toBe(true);
+  expect(attempts.map((attempt) => attempt.fingerprint)).toEqual([
+    deviceKey.fingerprint,
+    identity.signingFingerprint ?? "",
+  ]);
+});
+
+test("another sign-in's leftover verify refusal does not excuse an outage", async () => {
+  const { attempts, session } = await harness({
+    deviceKey,
+    staleVerifyStatus: 404,
+    unreachable: [deviceKey.fingerprint],
+  });
+  await expect(session.login()).resolves.toBe(false);
+  expect(attempts.map((attempt) => attempt.fingerprint)).toEqual([
+    deviceKey.fingerprint,
+  ]);
 });
