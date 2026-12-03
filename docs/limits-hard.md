@@ -282,8 +282,11 @@ because another device must write first. No limit above makes a reader wait on
 another device: a reader resolves a retired parent pin through retained
 history, and an update the reader's own Loro runtime cannot read holds back
 later updates only until the reader's own retries and restarts settle it
-([runtime attempts](#loro-runtime)). The following exceptions can leave a
-writer waiting on another authorized member:
+([runtime attempts](#loro-runtime)). A writer whose stale-bundle heal is
+refused because its history is behind the committed frontier does not wait
+either: it pulls and heals again
+([edge case 24](./sync/edge-cases.md#edge-cases)). The following exceptions
+can leave a writer waiting on another authorized member:
 
 - **Carried descendant rekeys past 64.** Levels beyond the parent-first prefix
   stay stale after the rotation commits. A writer granted only below such a
@@ -300,14 +303,6 @@ writer waiting on another authorized member:
   The trade avoids exposing inaccessible folders'
   [grant](./glossary/access.md#grant) lists.
   Ordinary writes need only one writable link while the bundle is current.
-- **A heal from behind.** A device with queued writes and a stale
-  [content-key bundle](./glossary/keys.md#content-key-bundle) heals by
-  rotating, and its [rotation baseline](./glossary/keys.md#rotation-baseline)
-  must cover the committed frontier. A device whose history is behind is
-  refused with `document_sync_checkpoint_coverage_conflict` on every pass:
-  the refused request serves nothing, and each pass plans the same heal.
-  Its writes wait until another member rotates, or it discards local edits
-  and pulls.
 - **A baseline the server serves in part.** A reader fails the pass on a
   served rotation baseline that breaks a
   [group rule](./sync/document-rotation-baselines.md#reader-checks), instead

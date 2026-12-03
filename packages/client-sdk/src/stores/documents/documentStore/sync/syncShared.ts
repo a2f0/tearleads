@@ -29,9 +29,9 @@ import {
   persistCreatedRemoteDocument,
 } from "./createdDocumentPersistence";
 import {
-  isDocumentPeerRestorePullNeeded,
+  isDocumentStorePullOwed,
   shouldDeferDocumentStoreQueuedWrites,
-} from "./peerRestorePark";
+} from "./queuedWriteDeferral";
 import {
   type DocumentStoreSyncGeneration,
   isDocumentStoreSyncGenerationCurrent,
@@ -161,7 +161,7 @@ export function shouldSkipCleanScheduledDocumentSync(input: {
   pendingUpdates: readonly PendingUpdateRecord[];
   state: DocumentStoreState;
 }): boolean {
-  if (isDocumentPeerRestorePullNeeded(input.state)) return false;
+  if (isDocumentStorePullOwed(input.state)) return false;
   const hasActivePendingUpdates =
     input.pendingUpdates.length > 0 &&
     !shouldDeferDocumentStoreQueuedWrites(input.state);

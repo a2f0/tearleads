@@ -35,6 +35,7 @@ import {
   canRecoverDocumentUpdateIdConflict,
   canRetryDocumentSyncConflict,
   handleUpstreamDeletedDocumentSyncFailure,
+  healAwaitsPull,
   type RemoteDocumentDeletionHandler,
   shouldRetrySyncWithFreshWriterProjection,
   type TerminalSubmitFailureHandler,
@@ -88,19 +89,11 @@ type DocumentSyncAttemptSubmission =
   | "cancelled"
   | "blocked";
 
-async function resolveFailedDocumentSyncAction(input: {
-  attempt: number;
-  canRebaseOntoFreshPeer?: boolean | undefined;
-  documentId: string;
-  failure: DocumentSyncSubmitFailure;
-  maxAttempts: number;
-  onInlineRepairRefused?: (() => void) | undefined;
-  onRemoteDocumentDeleted?: RemoteDocumentDeletionHandler | undefined;
-  onSyncTrace?: DocumentSyncTraceEmitter | undefined;
-  onTerminalSubmitFailure?: TerminalSubmitFailureHandler | undefined;
-  pendingUpdates: readonly PendingUpdateRecord[];
-  replansStagedBaseline: boolean;
-}): Promise<FailedDocumentSyncAction> {
+async function resolveFailedDocumentSyncAction(
+  input: Parameters<typeof classifyFailedDocumentSyncAction>[0] & {
+    onSyncTrace?: DocumentSyncTraceEmitter | undefined;
+  },
+): Promise<FailedDocumentSyncAction> {
   const action = await classifyFailedDocumentSyncAction(input);
   traceSubmitFailed(input.onSyncTrace, {
     action:
@@ -124,6 +117,8 @@ async function classifyFailedDocumentSyncAction(input: {
   onRemoteDocumentDeleted?: RemoteDocumentDeletionHandler | undefined;
   onTerminalSubmitFailure?: TerminalSubmitFailureHandler | undefined;
   pendingUpdates: readonly PendingUpdateRecord[];
+  /** Answers a heal refused for coverage; see `RemoteDocumentSyncPass`. */
+  pullBeforeHeal?: (() => boolean) | undefined;
   /** The refusal left a staged baseline that planning again answers. */
   replansStagedBaseline: boolean;
 }): Promise<FailedDocumentSyncAction> {
@@ -189,6 +184,9 @@ async function classifyFailedDocumentSyncAction(input: {
     return { failure: input.failure, kind: "rebase_peer", refusal };
   }
 
+  // The host pulls what its history lacks and heals again: nothing terminal.
+  if (healAwaitsPull(input.failure, input.pullBeforeHeal)) return "stop";
+
   input.failure.report();
   await input.onTerminalSubmitFailure?.(input.failure);
   return "stop";
@@ -207,6 +205,7 @@ async function submitDocumentSyncAttempt(input: {
   onTerminalSubmitFailure?: TerminalSubmitFailureHandler | undefined;
   pendingUpdates: readonly PendingUpdateRecord[];
   plan: DocumentSyncPlan;
+  pullBeforeHeal?: (() => boolean) | undefined;
   /** Settles a staged baseline; true when planning again answers. */
   settleBaselineCommit?:
     | ((outcome: DocumentSyncSubmitFailure | { ok: true }) => Promise<boolean>)
@@ -259,6 +258,7 @@ async function submitDocumentSyncAttempt(input: {
     onSyncTrace: input.onSyncTrace,
     onTerminalSubmitFailure: input.onTerminalSubmitFailure,
     pendingUpdates: input.pendingUpdates,
+    pullBeforeHeal: input.pullBeforeHeal,
     replansStagedBaseline,
   });
 }

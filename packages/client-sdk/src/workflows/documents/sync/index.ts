@@ -80,6 +80,7 @@ async function submitPlannedSyncAttempt(args: {
       onTerminalSubmitFailure: args.sync.onTerminalSubmitFailure,
       pendingUpdates: args.pendingUpdates,
       plan: args.materializedPlan.plan,
+      pullBeforeHeal: args.sync.pullBeforeHeal,
       settleBaselineCommit: (outcome) =>
         settleSyncBaselineCommit({
           apiClient: args.sync.apiClient,

@@ -130,10 +130,12 @@ test("consumers that cannot heal reject a stale content-key bundle outright", as
 });
 
 // The server refuses a heal whose baseline does not cover the committed
-// frontier. Nothing on this device can answer that within the pass, so the
-// first refusal is terminal and the queued update keeps its id for a later
-// pass: it is not re-keyed, and no other baseline is built to resubmit.
-test("a heal refused for its baseline's coverage is a terminal submit failure", async () => {
+// frontier, and a refused request serves no update. Nothing answers that
+// within the pass, so the first refusal ends it and the queued update keeps
+// its id: it is not re-keyed, and no other baseline is built to resubmit.
+async function syncHealRefusedForCoverage(
+  pullBeforeHeal?: (() => boolean) | undefined,
+) {
   // The server marks the bundle stale; the container path itself is current,
   // so the pass verifies and records it as any sync does.
   const fixture = await createMaterializedSyncFixture();
@@ -148,6 +150,7 @@ test("a heal refused for its baseline's coverage is a terminal submit failure", 
   const abandonedReasons: string[] = [];
   const rekeyedIds: string[] = [];
   const traceLines: string[] = [];
+  let reported = 0;
   const { close, execSql } = await createTestExecSql("heal-coverage-refusal");
 
   try {
@@ -160,11 +163,17 @@ test("a heal refused for its baseline's coverage is a terminal submit failure", 
         },
         syncDocumentResult: async (_documentId, request) => {
           submittedRequests.push(request);
-          return createMockRequestFailure({
+          const failure = createMockRequestFailure({
             code: DOCUMENT_SYNC_ERROR_CODES.checkpointCoverageConflict,
             message: `POST /documents/${documentId}/sync: 409 : Document content-key rotation baseline does not cover the committed frontier`,
             status: 409,
           });
+          return {
+            ...failure,
+            report: () => {
+              reported += 1;
+            },
+          };
         },
       }),
       author: fixture.author,
@@ -178,6 +187,7 @@ test("a heal refused for its baseline's coverage is a terminal submit failure", 
         terminalFailures.push(failure);
       },
       pendingUpdates: [pendingUpdate],
+      pullBeforeHeal,
       rekeyPendingUpdate: async (_execSql, id) => {
         rekeyedIds.push(id);
         return crypto.randomUUID();
@@ -196,16 +206,51 @@ test("a heal refused for its baseline's coverage is a terminal submit failure", 
     expect(rest).toEqual([]);
     expect(baseline?.baselineSegmentCount).toBe(1);
     expect(queued?.id).toBe(pendingUpdate.id);
-    expect(terminalFailures.map((failure) => failure.code)).toEqual([
-      DOCUMENT_SYNC_ERROR_CODES.checkpointCoverageConflict,
-    ]);
-    expect(terminalFailures[0]?.status).toBe(409);
     expect(abandonedReasons).toEqual(["the sync submit failed terminally"]);
     expect(rekeyedIds).toEqual([]);
     expect(traceLines.at(-1)).toBe(
       `document sync submit failed document=${documentId} status=409 code=${DOCUMENT_SYNC_ERROR_CODES.checkpointCoverageConflict} action=stop`,
     );
+    return { reported, terminalFailures };
   } finally {
     close();
   }
+}
+
+test("a heal refused for its baseline's coverage is a terminal submit failure", async () => {
+  const { reported, terminalFailures } = await syncHealRefusedForCoverage();
+
+  expect(terminalFailures.map((failure) => failure.code)).toEqual([
+    DOCUMENT_SYNC_ERROR_CODES.checkpointCoverageConflict,
+  ]);
+  expect(terminalFailures[0]?.status).toBe(409);
+  expect(reported).toBe(1);
+});
+
+// A host that pulls before it heals again answers the refusal, so the pass
+// records and reports nothing: the queued update is not a failed write.
+test("a host that pulls first answers a heal refused for coverage", async () => {
+  let asked = 0;
+  const { reported, terminalFailures } = await syncHealRefusedForCoverage(
+    () => {
+      asked += 1;
+      return true;
+    },
+  );
+
+  expect(asked).toBe(1);
+  expect(terminalFailures).toEqual([]);
+  expect(reported).toBe(0);
+});
+
+// The host already pulled and was refused again: pulling did not help.
+test("a heal refused for coverage stays terminal when the host declines to pull", async () => {
+  const { reported, terminalFailures } = await syncHealRefusedForCoverage(
+    () => false,
+  );
+
+  expect(terminalFailures.map((failure) => failure.code)).toEqual([
+    DOCUMENT_SYNC_ERROR_CODES.checkpointCoverageConflict,
+  ]);
+  expect(reported).toBe(1);
 });

@@ -67,6 +67,8 @@ interface SyncRemoteContainerMetadataInput {
   pendingUpdates: readonly PendingUpdateRecord[];
   persistedState: ContainerMetadataState["record"];
   policyOperation: PrincipalPolicyOperation;
+  /** Answers a heal refused for coverage by asking for a pull-only pass. */
+  pullBeforeHeal?: SyncRemoteDocumentRequest["pullBeforeHeal"];
   pullContinuation?: ContainerMetadataState["pullContinuation"];
   /** Moves the live metadata off peers the server refused as another user's. */
   rebaseOntoFreshPeer?: DocumentPeerRebaser | undefined;
@@ -201,6 +203,7 @@ export async function syncRemoteContainerMetadata(
       pendingUpdates: input.pendingUpdates,
       persistedState: input.persistedState,
       processedThroughUpdateId,
+      pullBeforeHeal: input.pullBeforeHeal,
       pullContinuation: input.pullContinuation ?? undefined,
       pullRecoveryRequired:
         input.persistedState.pullContinuationRecoveryRequired === true,
