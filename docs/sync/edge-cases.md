@@ -39,11 +39,13 @@ recovery signal, the Sync Status tray's "Sync now", Explorer's Outgoing /
 Incoming / Sync Lanes Refresh, the write queue's "Retry sync" action, or (for
 permission failures — document writes and parked document moves alike) the
 org-access-restored signal, which is gated on recorded failure evidence. An app
-restart re-attempts everything retriable. Three bounded timers exist alongside
-those triggers: the `1,000ms` cooldown on failed lane re-arms and busy SQLite
-refusals, a `60,000ms` watermarked HTTP catch-up poll while online and
-authenticated without an acknowledged WebSocket, and the 2-minute hold expiry
-on a re-homed system-slot create (row 26).
+restart re-attempts everything retriable. Bounded timers also run alongside
+those triggers, including the `1,000ms` cooldown on failed lane re-arms and busy
+SQLite refusals, a `60,000ms` watermarked HTTP catch-up poll while online and
+authenticated without an acknowledged WebSocket, the 2-minute hold expiry on a
+re-homed system-slot create (row 26), accepted-move settlement retries,
+dormant-metadata restoration sweep backoff, and attachment-byte reclaim
+deferral.
 
 ## Queue statuses
 
@@ -118,7 +120,7 @@ org-access-restored signal, manual "Retry sync", or once per app launch.
 | 31 | Local edits, relinks, or deletions racing a document's first remote create | Multiple queued pre-create updates merge before a seeded create. A local edit queued while `documentId` is still `null` adopts the newly committed remote id inside the serialized SQL mutation and preserves optimistic snapshot text/structured fields instead of discarding or regressing the edit. A concurrent relink wins and leaves the newly created remote copy orphaned; a pre-create durable existence check aborts the create if the document was already deleted locally. | working as designed |
 | 32 | Pull continuation rejected by the server (`InvalidDocumentSyncPullContinuationError`) | Durably clears `pull_continuation`, sets `pullContinuationRecoveryRequired`, reloads durable history, and restarts the pull from scratch while withholding queued writes (bypassing routine pull holds) until the full pull completes. | working as designed |
 | 33 | `409 document_unlink_rotation_baseline_stale` or `409 document_link_attachments_changed` on a queued document move/link | A stale unlink rotation proof triggers one full-history re-proof and retry; attachment binding drift re-lists bindings and retries. | working as designed |
-| 34 | Foreign container create conflict (`ForeignContainerCreateError`) | If a listed remote container matching a pending local create id was signed by another user, belongs to another organization, or is an organization root, the client refuses adoption, reports a security incident, and permanently parks the create intent as `blocked`. | working as designed |
+| 34 | Foreign container create conflict (`ForeignContainerCreateError`) | If a listed remote container matching a pending local create id was signed by another user, belongs to another organization, or is an organization root, the client refuses adoption, reports a security incident, and permanently parks the create intent with a recorded refusal error (surfaced as `error` in Outgoing) without retrying. | working as designed |
 
 ## Related recovery docs
 
