@@ -7,11 +7,12 @@ revocation, pairing by public key, and per-device signers.
 
 ## The idea in brief
 
-Before this work every device of a user held the same keys, all derived from
-the 24-word recovery phrase. Losing one device meant its keys could not be
-taken away without changing the user's identity for everyone.
+Today every device of a user acts with the same keys, all derived from the
+24-word recovery phrase. Losing one device means its keys cannot be taken away
+without changing the user's identity for everyone.
 
-Now a user has three kinds of key:
+This work gives a user three kinds of key. Until its later stages ship (see
+[Status](#status)), devices still act with the seed-derived keys:
 
 - A **root identity**, derived from the recovery phrase. Peers pin it, and it
   never changes.

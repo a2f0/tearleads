@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="470" viewBox="0 0 720 470" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title>Root identity, device keys, and the key epoch</title>
-  <desc>The recovery phrase derives a root signing key and a root recovery key. Each device has its own random signing and encapsulation keys. One random secret per key epoch derives the user encryption key and the keyring seal key, and a device-label key, and is wrapped to every active device and to the root recovery key.</desc>
+  <desc>The recovery phrase derives a root signing key and a root recovery key. Each device has its own random signing and encapsulation keys. One random secret per key epoch derives the user encryption key, the keyring seal key, and a device-label key, and is wrapped to every active device and to the root recovery key.</desc>
   <defs>
     <marker id="user-device-keys-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
@@ -24,7 +24,7 @@
   <text x="16" y="28" class="colhead">Root identity · derived from the recovery phrase</text>
   <rect x="16" y="44" width="200" height="64" rx="4" class="box"/>
   <text x="30" y="68" class="name">Recovery phrase</text>
-  <text x="30" y="89" class="meta">24 words, kept offline</text>
+  <text x="30" y="89" class="meta">24 words · the paper backup</text>
   <rect x="260" y="44" width="200" height="64" rx="4" class="box"/>
   <text x="274" y="68" class="name">Root signing key</text>
   <text x="274" y="89" class="meta">ML-DSA-87 · signs genesis</text>
@@ -49,7 +49,7 @@
   <text x="16" y="328" class="colhead">Key epoch · one secret, replaced when a device is removed</text>
   <rect x="16" y="344" width="200" height="64" rx="4" class="box"/>
   <text x="30" y="368" class="name">User encryption key</text>
-  <text x="30" y="389" class="meta">ML-KEM-1024 · wraps target it</text>
+  <text x="30" y="389" class="meta">ML-KEM-1024 · what wraps target</text>
   <rect x="260" y="344" width="200" height="64" rx="4" class="box"/>
   <text x="274" y="368" class="name">Keyring seal key</text>
   <text x="274" y="389" class="meta">AES-256-GCM · earlier epochs</text>
