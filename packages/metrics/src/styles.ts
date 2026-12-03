@@ -161,6 +161,7 @@ ${scopeRules(scopes)}
 .bar-fill-test{background:var(--chart-test);height:100%;display:block}
 .area-row>summary{list-style:none;cursor:pointer}
 .area-row>summary::-webkit-details-marker{display:none}
+.area-row>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .area-label{display:flex;align-items:center;gap:7px;min-width:0}
 .area-caret{width:6px;height:6px;flex:none;margin:0 1px;border-right:1.5px solid var(--ink-3);border-bottom:1.5px solid var(--ink-3);transform:rotate(-45deg)}
 .area-row[open]>summary .area-caret{transform:rotate(45deg)}
