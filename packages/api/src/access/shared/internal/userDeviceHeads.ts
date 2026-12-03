@@ -1,6 +1,13 @@
-import type { DatabaseSession } from "@tearleads/api-shared/postgres";
+import type {
+  DatabaseSession,
+  DatabaseTransaction,
+} from "@tearleads/api-shared/postgres";
 import { userDeviceStates } from "@tearleads/api-shared/schema";
 import { and, inArray, sql } from "drizzle-orm";
+import {
+  acquireTransactionLock,
+  advisoryLockKey,
+} from "../../../utils/transactionLocks";
 
 export interface CurrentUserDeviceHead {
   readonly userId: string;
@@ -47,6 +54,35 @@ export function forgetCurrentUserDeviceHead(
   userId: string,
 ): void {
   transactionUserDeviceHeads.get(executor)?.delete(userId);
+}
+
+/**
+ * Acquires shared transaction advisory locks on `user-device-chain:<userId>`
+ * in sorted user-id order so concurrent device-chain commits (which take the
+ * matching exclusive lock in `lockUserDeviceChain`) cannot advance a user's
+ * key epoch between reading the head and committing wraps that target it.
+ */
+export async function lockUserDeviceChainsShared(
+  tx: DatabaseTransaction,
+  userIds: readonly string[],
+): Promise<void> {
+  for (const userId of [...new Set(userIds)].sort()) {
+    const digest = new DataView(
+      await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(`user-device-chain:${userId}`),
+      ),
+    );
+    const keys = [
+      digest.getInt32(0, false),
+      digest.getInt32(4, false),
+    ] as const;
+    await acquireTransactionLock(tx, advisoryLockKey(keys), "shared", () =>
+      tx.execute(
+        sql`select pg_advisory_xact_lock_shared(${keys[0]}, ${keys[1]})`,
+      ),
+    );
+  }
 }
 
 /**

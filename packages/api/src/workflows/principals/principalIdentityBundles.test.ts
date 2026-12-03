@@ -55,7 +55,7 @@ for (const changed of [
   });
 }
 
-test("registry checking uses one set read for distinct member identities", async () => {
+test("registry checking uses two set reads (users and device heads) for distinct member identities", async () => {
   const { bundle } = await createIdentityBoundPolicy();
   expect(
     new Set(bundle.projection.map((member) => member.identityBundleFingerprint))

@@ -271,7 +271,7 @@ async function attemptRemoval(
     stored !== null &&
     stored.status !== "removed" &&
     standing(authored.progress, stored.deviceId) === "removed";
-  if (!thisInstall) {
+  if (!thisInstall && stored?.status === "enrolled") {
     input.onEnrolledKeyEpochSecrets?.(keyEpochSecrets);
   }
   return { status: "removed", thisInstall };

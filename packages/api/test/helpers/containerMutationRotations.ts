@@ -39,6 +39,8 @@ import { refreshContainerMutationPrincipal } from "./containerMutationPrincipalR
 import { loadVerifiedPrincipalPolicy } from "./principalPolicy";
 import { principalPolicyRefs } from "./principalPolicyRefs";
 
+type WireRecord = Record<string, unknown>;
+
 export function asVerifiedContainerManifest(
   bundle: AccessManifestBundleWire,
 ): VerifiedContainerAccessManifest {
@@ -168,7 +170,7 @@ function buildTargetWraps(
     return createContainerKeyWrap({
       containerKeyEpochId,
       recipientKind: target.recipientKind,
-      recipientId: target.recipientId,
+      recipientId: parent?.containerId ?? target.recipientId,
       recipientKeyEpochId:
         parent?.containerKeyEpochId ?? target.recipientKeyEpochId,
       recipientKeyFingerprint:
@@ -283,7 +285,7 @@ export async function buildRevokeRequest(input: {
   );
 
   return {
-    event: event.event as unknown as Record<string, unknown>,
+    event: event.event as unknown as WireRecord,
     body: body as unknown,
     expectedManifestHash: bundle.manifestHash,
     previousManifestRef: containerManifestRef(input.previous),
@@ -291,15 +293,12 @@ export async function buildRevokeRequest(input: {
       input.previousContainerPath,
     ),
     principalPolicyRefs: principalPolicyRefs(principalPolicies),
-    keyEpoch: keyEpoch as unknown as Record<string, unknown>,
-    keyring: keyring as unknown as Record<string, unknown>,
-    predecessorBridge: predecessorBridge as unknown as Record<string, unknown>,
-    wraps: wraps as unknown as Record<string, unknown>[],
+    keyEpoch: keyEpoch as unknown as WireRecord,
+    keyring: keyring as unknown as WireRecord,
+    predecessorBridge: predecessorBridge as unknown as WireRecord,
+    wraps: wraps as unknown as WireRecord[],
     parentKekRef: parentKekRef(input.parentKekState),
-    userRecipientKeys: userRecipientKeys as unknown as Record<
-      string,
-      unknown
-    >[],
+    userRecipientKeys: userRecipientKeys as unknown as WireRecord[],
   };
 }
 
@@ -382,7 +381,7 @@ export async function buildRekeyRequest(input: {
     bundle.manifestHash,
   );
   return {
-    event: event.event as unknown as Record<string, unknown>,
+    event: event.event as unknown as WireRecord,
     body: body as unknown,
     expectedManifestHash: bundle.manifestHash,
     previousManifestRef: containerManifestRef(input.previous),
@@ -390,15 +389,12 @@ export async function buildRekeyRequest(input: {
       input.previousContainerPath,
     ),
     principalPolicyRefs: principalPolicyRefs(principalPolicies),
-    keyEpoch: keyEpoch as unknown as Record<string, unknown>,
-    keyring: keyring as unknown as Record<string, unknown>,
-    predecessorBridge: predecessorBridge as unknown as Record<string, unknown>,
-    wraps: wraps as unknown as Record<string, unknown>[],
+    keyEpoch: keyEpoch as unknown as WireRecord,
+    keyring: keyring as unknown as WireRecord,
+    predecessorBridge: predecessorBridge as unknown as WireRecord,
+    wraps: wraps as unknown as WireRecord[],
     parentKekRef: parentKekRef(input.parentKekState),
-    userRecipientKeys: userRecipientKeys as unknown as Record<
-      string,
-      unknown
-    >[],
+    userRecipientKeys: userRecipientKeys as unknown as WireRecord[],
   };
 }
 
@@ -467,19 +463,19 @@ export async function buildMoveRequest(input: {
     manifest: bundle,
     parentKekState: input.destinationParentKekState,
   });
-  const wraps = [
-    createContainerKeyWrap({
-      containerKeyEpochId,
-      recipientKind: "container",
-      recipientId: input.destinationParentKekState.containerId,
-      recipientKeyEpochId: input.destinationParentKekState.containerKeyEpochId,
-      recipientKeyFingerprint: input.destinationParentKekState.keyEpochHash,
-      wrapManifestHash: bundle.manifestHash,
-    }),
-  ];
-
+  const { userRecipientKeys } = refreshContainerMutationPrincipal({
+    currentPrincipalPolicies: principalPolicies,
+    currentRecipientTargets: input.previousKekState.recipientTargets,
+    currentReferencedPrincipalHeads: previous.state.referencedPrincipalHeads,
+  });
+  const wraps = buildTargetWraps(
+    containerKeyEpochId,
+    input.destinationParentKekState,
+    input.previousKekState.recipientTargets,
+    bundle.manifestHash,
+  );
   return {
-    event: event.event as unknown as Record<string, unknown>,
+    event: event.event as unknown as WireRecord,
     body: body as unknown,
     expectedManifestHash: bundle.manifestHash,
     previousManifestRef: containerManifestRef(input.previous),
@@ -490,11 +486,11 @@ export async function buildMoveRequest(input: {
       input.destinationParentPath,
     ),
     principalPolicyRefs: principalPolicyRefs(principalPolicies),
-    keyEpoch: keyEpoch as unknown as Record<string, unknown>,
-    keyring: keyring as unknown as Record<string, unknown>,
-    predecessorBridge: predecessorBridge as unknown as Record<string, unknown>,
-    wraps: wraps as unknown as Record<string, unknown>[],
+    keyEpoch: keyEpoch as unknown as WireRecord,
+    keyring: keyring as unknown as WireRecord,
+    predecessorBridge: predecessorBridge as unknown as WireRecord,
+    wraps: wraps as unknown as WireRecord[],
     parentKekRef: parentKekRef(input.destinationParentKekState),
-    userRecipientKeys: [],
+    userRecipientKeys: userRecipientKeys as unknown as WireRecord[],
   };
 }

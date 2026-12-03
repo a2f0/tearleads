@@ -50,6 +50,54 @@ type AdmissionRuntimeService = Pick<
   "identityLinks" | "sessionGeneration" | "workflowInput"
 >;
 
+async function resolveRosterUserEncryptionKeyFingerprint(input: {
+  readonly admittingExecSql: ExecSql;
+  readonly reference: {
+    readonly userDeviceStateHash: string;
+    readonly userKeyEpoch: number;
+  };
+  readonly runtime: ReturnType<typeof currentOrganizationMutation>["runtime"];
+  readonly service: AdmissionRuntimeService;
+  readonly userId: string;
+}): Promise<string | null> {
+  const pin = await input.service.identityLinks.loadAdmissionPin(
+    input.userId,
+    input.admittingExecSql,
+  );
+  if (!pin) return null;
+  const userDeviceChain =
+    input.runtime.resolveTrustedUserIdentity.userDeviceChain;
+  if (!userDeviceChain) {
+    throw new ProjectionDependencyUnavailableError(
+      `User device chain resolver is unavailable for ${input.userId}`,
+    );
+  }
+  const progress = await userDeviceChain(pin.identity, {
+    stateHash: input.reference.userDeviceStateHash,
+  });
+  if (!progress) {
+    throw new ProjectionDependencyUnavailableError(
+      `User device chain is unavailable for ${input.userId}`,
+    );
+  }
+  const resolved = resolveUserEncryptionKey(
+    progress,
+    input.reference.userKeyEpoch,
+  );
+  if (!resolved) return null;
+  return userDeviceChainMatchesReference({
+    progress,
+    reference: {
+      userId: input.userId,
+      userDeviceStateHash: input.reference.userDeviceStateHash,
+      userKeyEpoch: input.reference.userKeyEpoch,
+      keyFingerprint: resolved.userEncryptionKeyFingerprint,
+    },
+  })
+    ? resolved.userEncryptionKeyFingerprint
+    : null;
+}
+
 export function createRosterAdmissionEvidence(
   service: AdmissionRuntimeService,
   admittingExecSql: ExecSql,
@@ -106,39 +154,13 @@ export function createRosterAdmissionEvidence(
     },
     loadStateEnvelopes: (state) =>
       loadServedStateEnvelopes(runtime.apiClient, state),
-    async resolveUserEncryptionKeyFingerprint(userId, reference) {
-      const pin = await service.identityLinks.loadAdmissionPin(
-        userId,
+    resolveUserEncryptionKeyFingerprint: (userId, reference) =>
+      resolveRosterUserEncryptionKeyFingerprint({
         admittingExecSql,
-      );
-      if (!pin) return null;
-      const userDeviceChain =
-        runtime.resolveTrustedUserIdentity.userDeviceChain;
-      if (!userDeviceChain) {
-        throw new ProjectionDependencyUnavailableError(
-          `User device chain resolver is unavailable for ${userId}`,
-        );
-      }
-      const progress = await userDeviceChain(pin.identity, {
-        stateHash: reference.userDeviceStateHash,
-      });
-      if (!progress) return null;
-      const resolved = resolveUserEncryptionKey(
-        progress,
-        reference.userKeyEpoch,
-      );
-      if (!resolved) return null;
-      return userDeviceChainMatchesReference({
-        progress,
-        reference: {
-          userId,
-          userDeviceStateHash: reference.userDeviceStateHash,
-          userKeyEpoch: reference.userKeyEpoch,
-          keyFingerprint: resolved.userEncryptionKeyFingerprint,
-        },
-      })
-        ? resolved.userEncryptionKeyFingerprint
-        : null;
-    },
+        reference,
+        runtime,
+        service,
+        userId,
+      }),
   };
 }

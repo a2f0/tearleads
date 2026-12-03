@@ -79,6 +79,22 @@ function applySetScope(
  * are ignored so late async completions cannot wipe or replace the current
  * session's keys.
  */
+function equalSecretKeyLists(
+  left: readonly Uint8Array[],
+  right: readonly Uint8Array[],
+): boolean {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    const a = left[i];
+    const b = right[i];
+    if (!a || !b || a.length !== b.length) return false;
+    for (let j = 0; j < a.length; j += 1) {
+      if (a[j] !== b[j]) return false;
+    }
+  }
+  return true;
+}
+
 export function transitionUserEncryptionKeys(
   state: UserEncryptionKeysState,
   event: UserEncryptionKeysEvent,
@@ -99,9 +115,13 @@ export function transitionUserEncryptionKeys(
   ) {
     return state;
   }
-  return {
-    status: "enrolled",
-    scope: event.scope,
-    keys: event.keys.length > 0 ? [...event.keys] : EMPTY_SECRET_KEYS,
-  };
+  const nextKeys = event.keys.length > 0 ? [...event.keys] : EMPTY_SECRET_KEYS;
+  if (
+    state.status === "enrolled" &&
+    sameEncryptionScope(state.scope, event.scope) &&
+    equalSecretKeyLists(state.keys, nextKeys)
+  ) {
+    return state;
+  }
+  return { status: "enrolled", scope: event.scope, keys: nextKeys };
 }

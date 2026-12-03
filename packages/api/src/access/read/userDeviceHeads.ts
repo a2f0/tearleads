@@ -4,6 +4,7 @@ export {
   loadCurrentUserDeviceHead,
   loadCurrentUserDeviceHeads,
   loadUserDeviceStatesByHash,
+  lockUserDeviceChainsShared,
   rememberCurrentUserDeviceHead,
   type StoredUserDeviceStateRef,
   userDeviceStateRefKey,

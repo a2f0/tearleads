@@ -42,6 +42,14 @@ test("transitions cleanly across set_scope, adopt_enrolled, and mark_removed", (
     scope: SCOPE_A,
     keys: [key1],
   });
+  // Re-adopting identical keys for the same scope is a referential no-op.
+  expect(
+    transitionUserEncryptionKeys(state, {
+      type: "adopt_enrolled",
+      scope: SCOPE_A,
+      keys: [new Uint8Array([1, 2, 3])],
+    }),
+  ).toBe(state);
 
   state = transitionUserEncryptionKeys(state, {
     type: "mark_removed",

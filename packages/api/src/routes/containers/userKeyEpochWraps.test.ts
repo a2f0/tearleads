@@ -16,6 +16,11 @@ import {
 } from "../../../test/helpers/api";
 import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
 import {
+  buildMoveRequest,
+  buildRekeyRequest,
+  buildRevokeRequest,
+} from "../../../test/helpers/containerMutationRotations";
+import {
   accessManifestFromResponse,
   createChild,
   expectMutationSuccess,
@@ -237,4 +242,133 @@ test("stored historical container user wraps remain valid for writer projections
     });
     expect(syncRes.status, await syncRes.clone().text()).toBe(200);
   }
+});
+
+test("container.grant carries over an unchanged stale direct-user recipient while revoke, rekey, and move reject stale user wraps with 409", async () => {
+  const owner = createTestUser();
+  const bob = createTestUser();
+  const carol = createTestUser();
+  await registerAndAuthenticate(owner);
+  await registerAndAuthenticate(bob);
+  await registerAndAuthenticate(carol);
+
+  const root = await bootstrapRoot(owner);
+  const child = await createChild({
+    parent: root.bundle,
+    parentKekState: root.kekState,
+    signer: owner,
+  });
+  const childBundle = accessManifestFromResponse(child);
+  const childKekState = kekStateFromResponse(child);
+  const destination = await createChild({
+    parent: root.bundle,
+    parentKekState: root.kekState,
+    signer: owner,
+  });
+  const destinationBundle = accessManifestFromResponse(destination);
+  const destinationKekState = kekStateFromResponse(destination);
+
+  // Share child with Bob at Bob's epoch 1.
+  const shareBob = await expectMutationSuccess(
+    await postMutation({
+      path: `/containers/${child.containerId}/share`,
+      request: await buildContainerGrantRequest({
+        accessLevel: "write",
+        parentKekState: root.kekState,
+        previous: childBundle,
+        previousContainerPath: [root.bundle, childBundle],
+        previousKekState: childKekState,
+        recipient: bob,
+        signer: owner,
+      }),
+      token: owner.token,
+    }),
+  );
+  const bobSharedBundle = accessManifestFromResponse(shareBob);
+  const bobSharedKekState = kekStateFromResponse(shareBob);
+
+  // Advance Bob from userKeyEpoch 1 -> 2.
+  const rotatedBob = await rotateUserKeyEpoch(bob);
+  expect(rotatedBob.userKeyEpoch).toBe(2);
+
+  // Adding Carol (at Carol's current epoch 1) carries over Bob's unchanged
+  // epoch-1 recipient key and must succeed.
+  const shareCarol = await expectMutationSuccess(
+    await postMutation({
+      path: `/containers/${child.containerId}/share`,
+      request: await buildContainerGrantRequest({
+        accessLevel: "read",
+        containerManifestHistory: [childBundle],
+        parentKekState: root.kekState,
+        previous: bobSharedBundle,
+        previousContainerPath: [root.bundle, bobSharedBundle],
+        previousKekState: bobSharedKekState,
+        recipient: carol,
+        signer: owner,
+      }),
+      token: owner.token,
+    }),
+  );
+  const bothSharedBundle = accessManifestFromResponse(shareCarol);
+  const bothSharedKekState = kekStateFromResponse(shareCarol);
+
+  // Rotating events (revoke, rekey, move) mint a brand-new container KEK and
+  // must reject any retained direct-user recipient still targeting stale
+  // epoch-1 keys with 409 state_stale.
+  const staleRevokeReq = await buildRevokeRequest({
+    parentKekState: root.kekState,
+    previous: bothSharedBundle,
+    previousContainerPath: [root.bundle, bothSharedBundle],
+    previousKekState: bothSharedKekState,
+    revokedUser: carol,
+    signer: owner,
+  });
+  const revokeRes = await postMutation({
+    path: `/containers/${child.containerId}/revoke`,
+    request: staleRevokeReq,
+    token: owner.token,
+  });
+  expect(revokeRes.status).toBe(409);
+  expect(await revokeRes.json()).toEqual({
+    code: CONTAINER_MUTATION_ERROR_CODES.stateStale,
+    error: "Recipient user key fingerprint is stale",
+  });
+
+  const staleRekeyReq = await buildRekeyRequest({
+    parentKekState: root.kekState,
+    previous: bothSharedBundle,
+    previousContainerPath: [root.bundle, bothSharedBundle],
+    previousKekState: bothSharedKekState,
+    signer: owner,
+  });
+  const rekeyRes = await postMutation({
+    path: `/containers/${child.containerId}/rekey`,
+    request: staleRekeyReq,
+    token: owner.token,
+  });
+  expect(rekeyRes.status).toBe(409);
+  expect(await rekeyRes.json()).toEqual({
+    code: CONTAINER_MUTATION_ERROR_CODES.stateStale,
+    error: "Recipient user key fingerprint is stale",
+  });
+
+  const staleMoveReq = await buildMoveRequest({
+    destinationParent: destinationBundle,
+    destinationParentKekState: destinationKekState,
+    destinationParentPath: [root.bundle, destinationBundle],
+    previous: bothSharedBundle,
+    previousContainerPath: [root.bundle, bothSharedBundle],
+    previousKekState: bothSharedKekState,
+    signer: owner,
+  });
+  const moveRes = await postMutation({
+    path: `/containers/${child.containerId}/move`,
+    request: staleMoveReq,
+    token: owner.token,
+  });
+  expect(moveRes.status).toBe(409);
+  expect(await moveRes.json()).toEqual({
+    code: CONTAINER_MUTATION_ERROR_CODES.stateStale,
+    error: "Recipient user key fingerprint is stale",
+  });
 });

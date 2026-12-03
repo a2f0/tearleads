@@ -26,6 +26,7 @@ import {
 import {
   loadCurrentUserDeviceHeads,
   loadUserDeviceStatesByHash,
+  lockUserDeviceChainsShared,
   userDeviceStateRefKey,
 } from "../../../../access/read/userDeviceHeads";
 import { ContainerMutationError, mutationStateStale } from "../errors";
@@ -327,6 +328,7 @@ async function assertUserRecipientKeysCurrent(
   }
 
   const userIds = [...new Set(userRecipientKeys.map((key) => key.userId))];
+  await lockUserDeviceChainsShared(executor, userIds);
   const currentHeads = await loadCurrentUserDeviceHeads(executor, userIds);
   const citedStates = await loadNonHeadCitedUserDeviceStates(
     executor,
