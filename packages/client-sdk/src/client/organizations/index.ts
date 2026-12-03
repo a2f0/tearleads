@@ -22,7 +22,10 @@ import {
   createOrganizationDataUsageCoordinator,
   type OrganizationDataUsageCoordinator,
 } from "./organizationDataUsage";
-import { loadOrganizationGroupPresentationDetails } from "./organizationGroupPresentation";
+import {
+  loadOrganizationGroupMembers,
+  loadOrganizationGroupPresentationDetails,
+} from "./organizationGroupPresentation";
 import {
   createOrganizationMemberships,
   type OrganizationContentReconciler,
@@ -358,26 +361,12 @@ class OrganizationsService implements Organizations {
     return this.readModelCoordinator.loadLocal();
   }
 
-  async loadGroupMembers(groupId: string) {
-    const runtime = this.runtimeService.workflowInput();
-    const organizationId = authenticatedOrganizationId(runtime);
-    if (!organizationId || groupId.length === 0) {
-      return null;
-    }
-
-    const local = await this.readModelCoordinator.loadLocalGroupMembers(
+  loadGroupMembers(groupId: string) {
+    return loadOrganizationGroupMembers({
       groupId,
-      organizationId,
-    );
-    if (local !== null) {
-      return local;
-    }
-
-    await this.readModelCoordinator.reconcile(organizationId);
-    return this.readModelCoordinator.loadLocalGroupMembers(
-      groupId,
-      organizationId,
-    );
+      readModelCoordinator: this.readModelCoordinator,
+      runtime: this.runtimeService.workflowInput(),
+    });
   }
 
   loadGroupPresentationDetails(groupId: string, beforeVersion?: number) {

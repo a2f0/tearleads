@@ -254,8 +254,8 @@ test("folder creation, document linking, unlinking and trash have separate reque
       // Validate history before accepting the local unlink; its durable
       // intent's replay reuses that proof and warm organization policy while
       // the document is unchanged. No attachment listing: the device holds no
-      // attachment row for the document. Compact v2 grants and citations leave
-      // 17.4 KB sent and 15.5 KB received; keep ~10% response headroom.
+      // attachment row for the document. Compact v2 grants and body
+      // `knownCitations` leave ~18.9 KB sent and 15.5 KB received.
       total: 4,
       bodyBytes: { request: 19_200, response: 17_000 },
       byRequest: {
@@ -293,7 +293,8 @@ test("folder creation, document linking, unlinking and trash have separate reque
       // The first write into Trash reads its projection, and the unlink leg
       // reuses the unchanged document's rotation proof (no sync or document
       // projection). Compact v2 grants, authored KEK citations, and
-      // held-directory citations leave 26.2 KB sent and 3.1 KB received.
+      // held-directory body `knownCitations` keep sent bytes within 28.0 KB
+      // and received bytes within 3.6 KB.
       total: 4,
       bodyBytes: { request: 28_000, response: 3_600 },
       byRequest: {
@@ -330,7 +331,7 @@ test("folder creation, document linking, unlinking and trash have separate reque
     budget: {
       // Subtree interest and read-path policy warmers keep an ungranted folder
       // move to Trash to one policy check, one document projection, the move,
-      // and one sync (measured 4, down from 10; 15.7 KB sent, 6.6 KB received).
+      // and one sync (measured 4, down from 10; body `knownCitations` included).
       total: 4,
       bodyBytes: { request: 17_800, response: 7_400 },
       byRequest: {
@@ -364,7 +365,7 @@ test("folder creation, document linking, unlinking and trash have separate reque
     budget: {
       // Subtree interest, batched container writer projections, and read-path
       // policy warmers keep restoring the folder to root to 5 calls (down from
-      // 11; 17.8 KB sent including body knownCitations, 9.6 KB received).
+      // 11; body `knownCitations` included on both projection queries).
       total: 5,
       bodyBytes: { request: 20_000, response: 10_600 },
       byRequest: {

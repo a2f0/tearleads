@@ -248,25 +248,45 @@ testApiClient("accepts the global database-unavailable failure", async () => {
 });
 
 testApiClient("rejects malformed coded writer-projection absence", async () => {
+  let errorText = "";
   server.use(
     http.post(`${apiBaseUrl}/documents/writer-projections/query`, () =>
-      HttpResponse.json(
-        { code: DOCUMENT_NOT_FOUND_ERROR_CODE, error: "" },
-        { status: 404, statusText: "Not Found" },
-      ),
+      HttpResponse.json({
+        bundles: {},
+        omittedBundles: [],
+        policyEvidenceByOrganization: {},
+        results: [
+          {
+            documentId: "document-1",
+            failure: {
+              code: DOCUMENT_NOT_FOUND_ERROR_CODE,
+              error: errorText,
+              status: 404,
+            },
+          },
+        ],
+      }),
     ),
   );
   const client = new ApiClient(apiBaseUrl);
 
-  const result = await client.getDocumentWriterProjectionResult("document-1", {
+  const malformed = await client.getDocumentWriterProjectionResult(
+    "document-1",
+    { reportErrors: false },
+  );
+  expect(malformed).toMatchObject({ kind: "shape", ok: false, status: 200 });
+  expect(malformed.ok ? undefined : malformed.code).toBeUndefined();
+
+  errorText = "Document not found";
+  const valid = await client.getDocumentWriterProjectionResult("document-1", {
     reportErrors: false,
   });
-
-  expect(result).toMatchObject({ ok: false, status: 404 });
-  expect(result.ok ? undefined : result.code).toBeUndefined();
-  expect(result.ok ? "" : result.message).toContain(
-    "Invalid failure response body",
-  );
+  expect(valid).toMatchObject({
+    code: DOCUMENT_NOT_FOUND_ERROR_CODE,
+    kind: "http",
+    ok: false,
+    status: 404,
+  });
 });
 
 testApiClient(

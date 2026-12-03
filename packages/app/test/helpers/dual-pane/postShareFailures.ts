@@ -81,6 +81,42 @@ function stableDocumentCreateConflictId(
     : null;
 }
 
+function parseWriterProjectionQueryResults(
+  request: ProxiedApiRequest,
+): readonly Record<string, unknown>[] | null {
+  const path = pathOf(request);
+  if (
+    request.method !== "POST" ||
+    (path !== "/containers/writer-projections/query" &&
+      path !== "/documents/writer-projections/query")
+  ) {
+    return null;
+  }
+  if (!request.responseBody) return null;
+  try {
+    const parsed: unknown = JSON.parse(request.responseBody);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const results = Reflect.get(parsed, "results");
+    if (!Array.isArray(results)) return null;
+    return results.filter(
+      (item): item is Record<string, unknown> =>
+        typeof item === "object" && item !== null,
+    );
+  } catch {
+    return null;
+  }
+}
+
+function hasWriterProjectionBatchFailure(request: ProxiedApiRequest): boolean {
+  const results = parseWriterProjectionQueryResults(request);
+  if (!results) return false;
+  return results.some(
+    (item) =>
+      typeof Reflect.get(item, "failure") === "object" &&
+      Reflect.get(item, "failure") !== null,
+  );
+}
+
 /**
  * The conflict is resolved only when the same session later succeeds at a
  * request for that document (its sync or writer projection, which adoption
@@ -107,7 +143,15 @@ function isAdoptedDocumentCreateConflict(
         typeof parsed === "object" && parsed !== null
           ? Reflect.get(parsed, "documentIds")
           : null;
-      return Array.isArray(ids) && ids.includes(documentId);
+      if (!Array.isArray(ids) || !ids.includes(documentId)) return false;
+      const results = parseWriterProjectionQueryResults(request);
+      if (!results) return false;
+      return results.some(
+        (item) =>
+          Reflect.get(item, "documentId") === documentId &&
+          "projection" in item &&
+          !("failure" in item),
+      );
     } catch {
       return false;
     }
@@ -139,7 +183,9 @@ export function listUnresolvedPostShareFailures(
   requests: readonly ProxiedApiRequest[],
 ): ProxiedApiRequest[] {
   const unresolved = requests.filter((request, index) => {
-    if (request.status < 400) return false;
+    if (request.status < 400) {
+      return hasWriterProjectionBatchFailure(request);
+    }
     if (
       isRetryableDocumentSyncFailure(request) &&
       hasLaterSuccessfulRetry(requests, index)

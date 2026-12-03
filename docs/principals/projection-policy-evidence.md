@@ -199,11 +199,12 @@ any eviction.
 
 ### Directory payload citations
 
-The same header may also cite, as `d:<state hash>`, up to 8
-(`KNOWN_DIRECTORY_HINT_LIMIT`) organization states whose directory payloads the
-device holds in its verified policy bundles (`principal_policy_bundles`), its
-current organization state first, then the most recently stored. These sit
-beside the 48 manifest and KEK-level hints and never take their place. The API
+`knownCitations.directories` may also cite up to 64
+(`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`) organization states whose
+directory payloads the device holds in its verified policy bundles
+(`principal_policy_bundles`), its current organization state first, then the
+most recently stored. These sit beside the 512 manifest and 512 KEK-level hints
+and never take their place. The API
 client cites a held payload only when its signed state recomputes to the state
 hash and the payload's bytes hash to the `payloadCiphertextHash` that state
 signs; the state hash commits that payload hash, so a refill is exactly the

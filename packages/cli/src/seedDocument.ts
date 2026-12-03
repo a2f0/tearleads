@@ -61,7 +61,6 @@ async function findSeedPlacement(run: SeedRun, documentId: string) {
   const { sdk } = session;
   const head = await run.lookup(documentId, undefined, session.userId);
   if (head === "not-found") {
-    session.recordExpectedSeedFailure("missing head");
     return undefined;
   }
   if (

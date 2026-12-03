@@ -68,7 +68,7 @@ Writer projections cite each manifest by hash. A projection query may list, in
 its `knownCitations` body field, manifest hashes whose verified bundles the
 device durably holds; the API omits exactly those it would have served and names
 them in `omittedBundles`. The device refills each omission from the bytes it
-it cited and verifies the rebuilt projection as if it had arrived whole, so a
+cited and verifies the rebuilt projection as if it had arrived whole, so a
 held bundle is evidence bytes, never a verification result. `Read` checks the
 two rules that keep honest reads available whatever the device evicted: cite
 only held bytes (`CiteHeldBytes`) and omit only what was cited

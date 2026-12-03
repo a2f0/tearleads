@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { KeyingVerificationError } from "@tearleads/crypto";
 import { createMockApiClient, createTestExecSql } from "@tearleads/test-utils";
 import {
   organizationReadModelOrganizationId,
@@ -117,6 +118,61 @@ test("loadGroupMembers reconciles once on local miss and serves subsequent reads
       organizationReadModelOrganizationId,
       organizationReadModelOrganizationId,
     ]);
+  } finally {
+    close();
+  }
+});
+
+test("loadGroupMembers reports security incidents and returns null when reconcile rejects", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "organizations-load-group-members-reconcile-error",
+  );
+  const incidents: Array<{
+    readonly error: unknown;
+    readonly context: unknown;
+  }> = [];
+  const baseWorkflowInput = createWorkflowInputFixture({
+    apiClient: createMockApiClient({
+      async getOrganizationReadModelResult() {
+        throw new KeyingVerificationError(
+          "signature_mismatch",
+          "Tampered organization read model",
+        );
+      },
+    }),
+    auth: {
+      isAuthenticated: true,
+      organizationId: organizationReadModelOrganizationId,
+      userId: organizationReadModelUserId,
+    },
+    execSql,
+  });
+  const workflowInput: InternalWorkflowRuntimeInput = {
+    ...baseWorkflowInput,
+    util: {
+      ...baseWorkflowInput.util,
+      reportSecurityIncident: async (error, context) => {
+        incidents.push({ context, error });
+      },
+    },
+  };
+  const organizations = createOrganizations(
+    createInternalRuntimeFixture(() => workflowInput),
+    () => {
+      throw new Error("No organization is resumed in this test");
+    },
+  );
+
+  try {
+    await expect(organizations.loadGroupMembers(GROUP_ID)).resolves.toBeNull();
+    expect(incidents).toHaveLength(1);
+    expect(incidents[0]?.error).toBeInstanceOf(KeyingVerificationError);
+    expect(incidents[0]?.context).toMatchObject({
+      objectId: organizationReadModelOrganizationId,
+      objectKind: "principal",
+      operation: "organization.read_model.reconcile",
+      organizationId: organizationReadModelOrganizationId,
+    });
   } finally {
     close();
   }

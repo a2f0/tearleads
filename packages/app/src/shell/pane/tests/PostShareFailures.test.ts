@@ -59,6 +59,9 @@ test("an adopted stable-id create conflict is resolved", () => {
       request({
         method: "POST",
         requestBody: JSON.stringify({ documentIds: [SELF_CONTACT] }),
+        responseBody: JSON.stringify({
+          results: [{ documentId: SELF_CONTACT, projection: {} }],
+        }),
         url: "/documents/writer-projections/query",
       }),
     ]),
@@ -82,6 +85,25 @@ test("a create conflict without same-session adoption stays a failure", () => {
   expect(listUnresolvedPostShareFailures([conflict, failedSync])).toEqual([
     conflict,
     failedSync,
+  ]);
+  const failedProjection = request({
+    method: "POST",
+    requestBody: JSON.stringify({ documentIds: [SELF_CONTACT] }),
+    responseBody: JSON.stringify({
+      results: [
+        {
+          documentId: SELF_CONTACT,
+          failure: { error: "Forbidden", status: 403 },
+        },
+      ],
+    }),
+    url: "/documents/writer-projections/query",
+  });
+  expect(listUnresolvedPostShareFailures([conflict, failedProjection])).toEqual(
+    [conflict, failedProjection],
+  );
+  expect(listUnresolvedPostShareFailures([failedProjection])).toEqual([
+    failedProjection,
   ]);
   // Adoption must follow the conflict, not precede it.
   expect(listUnresolvedPostShareFailures([documentSync(), conflict])).toEqual([
