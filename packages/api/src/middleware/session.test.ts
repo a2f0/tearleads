@@ -64,8 +64,10 @@ const authorized = { headers: { Authorization: `Bearer ${TOKEN}` } };
 function standing(
   suspended: boolean,
   twoFactorRequiredOrganizationIds: readonly string[] = [],
+  activeDeviceIds: readonly string[] = [],
 ) {
   return {
+    activeDeviceIds,
     suspended,
     twoFactorEnabled: false,
     twoFactorRequiredOrganizationIds,
@@ -234,4 +236,31 @@ test("a failing standing check and stamp fails the request instead of admitting 
   }).request("/", authorized);
 
   expect(response.status).toBe(500);
+});
+
+test("the throttled activity path ends a removed device's session", async () => {
+  const deviceId = "44444444-4444-4444-8444-444444444444";
+  const deviceSession = JSON.stringify({
+    ...JSON.parse(storedSessionJson(0)),
+    deviceId,
+  });
+  // The removal's own session sweep missed this session.
+  const removed = await activityApp(deviceSession, async () =>
+    standing(false, [], []),
+  ).request("/", authorized);
+  expect(removed.status).toBe(401);
+  expect(await removed.json()).toEqual({
+    code: SESSION_ERROR_CODES.refreshRequired,
+    error: "Device removed",
+  });
+
+  // A device the chain still holds, and a root session, stand.
+  const active = await activityApp(deviceSession, async () =>
+    standing(false, [], [deviceId]),
+  ).request("/", authorized);
+  expect(active.status).toBe(200);
+  const root = await activityApp(storedSessionJson(0), async () =>
+    standing(false, [], []),
+  ).request("/", authorized);
+  expect(root.status).toBe(200);
 });

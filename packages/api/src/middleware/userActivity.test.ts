@@ -34,6 +34,7 @@ async function insertUser(): Promise<string> {
 
 const notSuspended = {
   suspended: false,
+  activeDeviceIds: [],
   twoFactorEnabled: false,
   twoFactorRequiredOrganizationIds: [],
 };

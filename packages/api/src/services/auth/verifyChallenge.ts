@@ -123,25 +123,6 @@ async function requireSecondFactor(
   throw new VerifyChallengeError(message, reason);
 }
 
-async function isActiveDevice(
-  runtime: ApiServiceRuntime,
-  userId: string,
-  deviceId: string,
-): Promise<boolean> {
-  const [device] = await runtime.db
-    .select({ deviceId: userDevices.deviceId })
-    .from(userDevices)
-    .where(
-      and(
-        eq(userDevices.userId, userId),
-        eq(userDevices.deviceId, deviceId),
-        isNull(userDevices.removedVersion),
-      ),
-    )
-    .limit(1);
-  return device !== undefined;
-}
-
 /** Stores the session, refusing it if the standing changed since sign-in. */
 async function openVerifiedSession(
   runtime: ApiServiceRuntime,
@@ -162,19 +143,7 @@ async function openVerifiedSession(
     ...rest,
   });
   if (session.status === "suspended") throw suspendedError();
-  if (
-    session.status === "open" &&
-    standing.deviceId &&
-    !(await isActiveDevice(runtime, standing.userId, standing.deviceId))
-  ) {
-    // The device was removed while this sign-in was in flight. A removal
-    // sweeps the device's sessions after it commits, so one that committed
-    // since sign-in read the device may have swept before this session
-    // existed; reading again now leaves no window between them.
-    await runtime.sessionTokenIssuer.revokeSession({
-      sessionId: session.sessionId,
-      userId: standing.userId,
-    });
+  if (session.status === "device_removed") {
     throw new VerifyChallengeError(
       "Unknown fingerprint",
       "unknown_fingerprint",

@@ -254,7 +254,9 @@ holds active. A removed device's key is unknown to both.
 A session opened by a device key records that device's id. Committing a state
 that removes a device ends that device's sessions once the state is stored,
 and a sign-in in flight during the removal is rechecked after its session is
-stored, so no session survives the removal. Whichever key signed in, the
+stored. The periodic check every session already gets for suspension also
+refuses a device session whose device the chain no longer holds, so a session
+the sweep missed ends within one activity interval. Whichever key signed in, the
 session records the user's root signing fingerprint, because signed artifacts
 are still compared with it.
 

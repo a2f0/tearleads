@@ -3,7 +3,10 @@ import {
   type LoginSecondFactor,
   TwoFactorLoginError,
 } from "@tearleads/api-client";
-import { challengeOperation } from "@tearleads/validators/operation";
+import {
+  challengeOperation,
+  verifyOperation,
+} from "@tearleads/validators/operation";
 import {
   requireUserIdentityAvailable,
   type SessionIdentityAcknowledgments,
@@ -124,13 +127,18 @@ function requestSignIn(
  */
 const deviceKeyRefused = new WeakSet<object>();
 
-/** Whether the server answered the last challenge request "unknown key". */
+/**
+ * Whether the server answered the sign-in "unknown key": at the challenge,
+ * or at the verify when the device was removed between the two.
+ */
 function challengeKeyUnknown(api: ApiClient): boolean {
-  const failure = api.getRequestFailure({
-    method: challengeOperation.method,
-    path: challengeOperation.path,
-  });
-  return failure?.status === 404;
+  return [challengeOperation, verifyOperation].some(
+    (operation) =>
+      api.getRequestFailure({
+        method: operation.method,
+        path: operation.path,
+      })?.status === 404,
+  );
 }
 
 /**
