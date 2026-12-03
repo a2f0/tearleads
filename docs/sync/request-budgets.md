@@ -15,7 +15,7 @@ the two dual-pane sharing fixtures keep a few requests of scheduling
 headroom. They are not retry limits or outage caps, and they do not
 claim that larger organizations, paginated listings, larger attachments or
 failures cost the same. Separate tests cover
-[failure convergence](./sync-interruption-safety.md) and bounded retry.
+[failure convergence](./interruption-safety.md) and bounded retry.
 
 ## Measurement
 
