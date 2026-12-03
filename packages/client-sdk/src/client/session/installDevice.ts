@@ -123,8 +123,11 @@ export function createUserDevices(
     "api" | "database" | "identityTrustDomain" | "session"
   > & {
     readonly identity: Pick<Identity, "snapshot">;
-    /** This install removed its own device: its device key signs no more. */
-    readonly onSelfRemoved: () => void;
+    /**
+     * This install is no longer a device of the chain, as the session with
+     * `authToken` found out: the device key that session holds signs no more.
+     */
+    readonly onSelfRemoved: (authToken: string | null) => void;
   },
 ): UserDevices {
   const input = (): DeviceEnrollmentInput => {
@@ -163,9 +166,11 @@ export function createUserDevices(
   return {
     list: async () => listUserDevices(input()),
     remove: async (deviceId) => {
+      // The session the removal runs in: a later sign-in keeps its own key.
+      const { authToken } = dependencies.session();
       const outcome = await removeUserDevice(input(), deviceId);
       if (outcome.status === "removed" && outcome.thisInstall) {
-        dependencies.onSelfRemoved();
+        dependencies.onSelfRemoved(authToken);
       }
       return outcome;
     },
@@ -199,6 +204,11 @@ export class InstallDeviceKeyHolder {
 
   for(session: DeviceKeySession): InstallDeviceKey | null {
     return this.opened(session) ? (this.held?.key ?? null) : null;
+  }
+
+  /** Forgets the key the session with `authToken` opened, if it holds it. */
+  forgetSession(authToken: string | null): void {
+    if (this.held?.session.authToken === authToken) this.held = null;
   }
 
   /** Forgets the key unless `session` is the one it opened. */

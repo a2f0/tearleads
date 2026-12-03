@@ -12,7 +12,11 @@ import {
   saveUserDeviceEnrollment,
 } from "../../data/trustedUserIdentity";
 import type { Identity } from "../identity";
-import { createInstallDeviceHooks, createUserDevices } from "./installDevice";
+import {
+  createInstallDeviceHooks,
+  createUserDevices,
+  InstallDeviceKeyHolder,
+} from "./installDevice";
 import type { Session } from "./sessionTypes";
 
 const identityTrustDomain = "https://api.example.test";
@@ -135,7 +139,7 @@ test("managing devices needs a signed-in session with its identity", async () =>
     const state = {
       authenticated: true,
       identity: snapshot,
-      selfRemovals: 0,
+      selfRemovals: [] as (string | null)[],
       status: "ready" as "ready" | "idle",
     };
     const devices = createUserDevices({
@@ -152,11 +156,12 @@ test("managing devices needs a signed-in session with its identity", async () =>
         },
       },
       identityTrustDomain: laptop.input.identityTrustDomain,
-      onSelfRemoved: () => {
-        state.selfRemovals += 1;
+      onSelfRemoved: (authToken) => {
+        state.selfRemovals.push(authToken);
       },
       session: () =>
         ({
+          authToken: "session-token",
           captureSignIn: () => () => true,
           isAuthenticated: state.authenticated,
           userId: laptop.input.userId,
@@ -190,13 +195,31 @@ test("managing devices needs a signed-in session with its identity", async () =>
       status: "removed",
       thisInstall: false,
     });
-    expect(state.selfRemovals).toBe(0);
+    expect(state.selfRemovals).toEqual([]);
     await expect(devices.remove(own?.deviceId ?? "")).resolves.toEqual({
       status: "removed",
       thisInstall: true,
     });
-    expect(state.selfRemovals).toBe(1);
+    // Named by the session that ran the removal, so a later sign-in's key
+    // is not the one dropped.
+    expect(state.selfRemovals).toEqual(["session-token"]);
   } finally {
     user.close();
   }
+});
+
+test("forgetting a session's device key leaves another session's alone", () => {
+  const holder = new InstallDeviceKeyHolder();
+  const key = {
+    deviceName: `device:11111111-1111-4111-8111-111111111111:${"c".repeat(64)}`,
+    fingerprint: "d".repeat(64),
+    privateKey: new Uint8Array([1]),
+  };
+  const session = { authToken: "newer", rootFingerprint: "a".repeat(64) };
+  holder.adopt(key, session);
+  // A removal that ran in an earlier session reports its own token.
+  holder.forgetSession("older");
+  expect(holder.for(session)).toEqual(key);
+  holder.forgetSession("newer");
+  expect(holder.for(session)).toBeNull();
 });

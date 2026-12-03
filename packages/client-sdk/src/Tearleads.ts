@@ -199,8 +199,7 @@ export class Tearleads {
       database: this.database,
       identity: this.identity,
       identityTrustDomain,
-      onSelfRemoved: () =>
-        this.deviceKeys.keepOnlyFor({ authToken: null, rootFingerprint: null }),
+      onSelfRemoved: (authToken) => this.deviceKeys.forgetSession(authToken),
       session: () => this.session,
     });
     this.userIdentities = createUserIdentities({

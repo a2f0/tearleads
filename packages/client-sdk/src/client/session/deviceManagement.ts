@@ -41,7 +41,10 @@ export interface UserDeviceSummary {
 export type RemoveUserDeviceOutcome =
   | {
       readonly status: "removed";
-      /** The device removed was this install's own. */
+      /**
+       * This install is no longer a device of the chain: the device removed
+       * was its own, or the chain had already removed its device.
+       */
       readonly thisInstall: boolean;
     }
   /** The chain holds no such active device, so there is nothing to remove. */
@@ -91,18 +94,19 @@ async function readOwnChain(input: Deadlined) {
       "The server no longer serves this user's device chain",
     );
   }
-  // A removed install keeps no checkpoint, only its device id: a chain that
-  // holds that device active again was rolled back behind the removal.
+  // A removed install keeps no checkpoint, only its device id. The chain it
+  // is served must record that removal: one that is missing, that predates
+  // the device, or that holds it active was rolled back or forked.
   if (
     stored?.status === "removed" &&
-    progress?.devices.some(
+    !progress?.devices.some(
       (device) =>
-        device.deviceId === stored.deviceId && device.removedVersion === null,
+        device.deviceId === stored.deviceId && device.removedVersion !== null,
     )
   ) {
     throw new KeyingVerificationError(
       "rollback",
-      "The served device chain undoes this install's removal",
+      "The served device chain does not record this install's removal",
     );
   }
   return { progress, stored };
@@ -127,55 +131,59 @@ export async function listUserDevices(
     }));
 }
 
+/** Whether the chain holds `deviceId` as an active device. */
+function isActive(progress: UserDeviceChainProgress, deviceId: string) {
+  return progress.devices.some(
+    (device) => device.deviceId === deviceId && device.removedVersion === null,
+  );
+}
+
 /**
- * Brings this install's own enrollment up to the committed removal: forgotten
- * when the device removed is its own, and otherwise holding the new key
- * epoch's secret and the new head. Returns whether the device was its own.
+ * Brings this install's own enrollment up to the committed state. An install
+ * the chain no longer holds forgets its keys, whether this removal or an
+ * earlier one dropped it; one it still holds stores the new key epoch's
+ * secret and the new head.
  */
 async function recordRemoval(
   input: Deadlined,
-  removed: {
-    readonly deviceId: string;
+  committed: {
     readonly keyEpochSecrets: readonly Uint8Array[];
     readonly progress: UserDeviceChainProgress;
   },
-): Promise<boolean> {
+): Promise<void> {
   const stored = await loadUserDeviceEnrollment(input.execSql, scopeOf(input));
-  if (!stored || stored.status === "removed") {
-    return stored?.deviceId === removed.deviceId;
-  }
-  const thisInstall = stored.deviceId === removed.deviceId;
-  if (!thisInstall && stored.status !== "enrolled") return false;
+  if (!stored || stored.status === "removed") return;
+  const held = isActive(committed.progress, stored.deviceId);
+  // A pending install the chain never named has nothing to bring up to date.
+  if (held && stored.status !== "enrolled") return;
   await saveUserDeviceEnrollment(
     input.execSql,
     scopeOf(input),
-    thisInstall
-      ? { status: "removed", deviceId: stored.deviceId }
-      : {
+    held
+      ? {
           ...stored,
-          keyEpochSecrets: removed.keyEpochSecrets,
-          checkpoint: userDeviceStateCheckpoint(removed.progress),
-        },
+          keyEpochSecrets: committed.keyEpochSecrets,
+          checkpoint: userDeviceStateCheckpoint(committed.progress),
+        }
+      : { status: "removed", deviceId: stored.deviceId },
     () => {
       if (!input.isCurrent()) throw new Unavailable("the sign-in ended");
     },
   );
-  return thisInstall;
 }
 
 /**
  * The removal is committed whatever happens to this install's own record of
  * it. A record another sign-in wrote first, or one a sign-in that ended could
  * not write, is settled by the next sign-in's enrollment, which reads the
- * chain again. Only this install's own id is read then, to say whose device
- * went.
+ * chain again.
  */
 async function recordCommittedRemoval(
   input: Deadlined,
-  removed: Parameters<typeof recordRemoval>[1],
-): Promise<boolean> {
+  committed: Parameters<typeof recordRemoval>[1],
+): Promise<void> {
   try {
-    return await recordRemoval(input, removed);
+    await recordRemoval(input, committed);
   } catch (error) {
     // Anything else that fails in a sign-in that is still current is a
     // fault of this install's own store, and is the caller's to see.
@@ -185,7 +193,6 @@ async function recordCommittedRemoval(
     ) {
       throw error;
     }
-    return false;
   }
 }
 
@@ -194,7 +201,7 @@ async function attemptRemoval(
   input: Deadlined,
   deviceId: string,
 ): Promise<RemoveUserDeviceOutcome | null> {
-  const { progress } = await readOwnChain(input);
+  const { progress, stored } = await readOwnChain(input);
   const device = progress?.devices.find(
     (candidate) => candidate.deviceId === deviceId,
   );
@@ -241,11 +248,15 @@ async function attemptRemoval(
   ) {
     throw new Unavailable("the server reported a head it was not sent");
   }
-  const thisInstall = await recordCommittedRemoval(input, {
-    deviceId,
+  await recordCommittedRemoval(input, {
     keyEpochSecrets,
     progress: authored.progress,
   });
+  // Decided from the committed chain, not from the record just attempted.
+  const thisInstall =
+    stored !== null &&
+    stored.status !== "removed" &&
+    !isActive(authored.progress, stored.deviceId);
   return { status: "removed", thisInstall };
 }
 

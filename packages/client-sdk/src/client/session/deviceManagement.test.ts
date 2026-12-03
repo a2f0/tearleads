@@ -222,3 +222,85 @@ test("a chain that undoes this install's removal is refused", async () => {
     user.close();
   }
 });
+
+test("a removed install trusts only a chain that records its removal", async () => {
+  const { laptop, laptopId, user } = await twoInstalls("unrecorded-removal");
+  try {
+    const before = [...user.server.bundles];
+    await removeUserDevice(laptop.input, laptopId);
+    const serve = async (bundles: typeof before) => {
+      user.server.bundles.length = 0;
+      user.server.progress = null;
+      for (const bundle of bundles) {
+        await user.server.api.commitUserDeviceStateResult(bundle);
+      }
+    };
+    // No chain at all, and a chain from before the laptop was ever added.
+    await serve([]);
+    await expect(listUserDevices(laptop.input)).rejects.toBeInstanceOf(
+      KeyingVerificationError,
+    );
+    await expect(
+      removeUserDevice(laptop.input, crypto.randomUUID()),
+    ).rejects.toBeInstanceOf(KeyingVerificationError);
+    await serve(before.slice(0, 1));
+    const [genesis] = before;
+    if (!genesis) throw new Error("expected a genesis");
+    // The genesis names the laptop as active: that is no record either.
+    await expect(listUserDevices(laptop.input)).rejects.toBeInstanceOf(
+      KeyingVerificationError,
+    );
+  } finally {
+    user.close();
+  }
+});
+
+test("an install another device already removed erases its keys instead of taking new ones", async () => {
+  const { laptop, laptopId, phone, phoneId, user } = await twoInstalls("gone");
+  try {
+    const tablet = await user.install("gone-tablet");
+    await tablet.enroll();
+    const tabletId = (await tablet.held())?.deviceId ?? "";
+    // The phone removes the laptop, which has not signed in since and still
+    // believes it is enrolled. On a root-key session it removes the tablet.
+    await removeUserDevice(phone.input, laptopId);
+    expect((await laptop.held())?.status).toBe("enrolled");
+    await expect(removeUserDevice(laptop.input, tabletId)).resolves.toEqual({
+      status: "removed",
+      thisInstall: true,
+    });
+    expect(await laptop.stored()).toEqual({
+      status: "removed",
+      deviceId: laptopId,
+    });
+    expect(await listUserDevices(phone.input)).toMatchObject([
+      { deviceId: phoneId, isThisInstall: true },
+    ]);
+  } finally {
+    user.close();
+  }
+});
+
+test("an install that removes itself knows it even if it cannot record it", async () => {
+  const { laptop, laptopId, user } = await twoInstalls("self-unrecorded");
+  try {
+    // Removing itself ends its own session before the record is written.
+    let ended = false;
+    user.server.beforeNextCommit = async () => {
+      queueMicrotask(() => {
+        ended = true;
+      });
+    };
+    await expect(
+      removeUserDevice({ ...laptop.input, isCurrent: () => !ended }, laptopId),
+    ).resolves.toEqual({ status: "removed", thisInstall: true });
+    // The next sign-in's enrollment finds the removal and erases the keys.
+    expect((await laptop.held())?.status).toBe("enrolled");
+    await expect(laptop.enroll()).resolves.toEqual({
+      status: "removed",
+      deviceId: laptopId,
+    });
+  } finally {
+    user.close();
+  }
+});
