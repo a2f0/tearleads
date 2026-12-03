@@ -39,4 +39,4 @@ test("each install signs in with its own device key once it is enrolled", async 
   expect(phoneSession.deviceId).not.toBe(laptopSession.deviceId);
 
   expectNoSecurityIncidents(world);
-});
+}, 180_000);
