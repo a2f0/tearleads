@@ -11,12 +11,7 @@ import {
   submitJournaledPrincipalMutation,
 } from "./principalMutationJournalSession";
 
-test.each([
-  "compound",
-  "group-create",
-  "group-delete",
-  "organization",
-] as const)(
+test.each(["compound", "group-create", "group-delete"] as const)(
   "a custom transport's wrong receipt kind preserves the %s journal",
   async (kind) => {
     const fixture = await principalMutationJournalFixture();
@@ -39,9 +34,7 @@ test.each([
               groupId,
               request: { organizationPolicy: request.organizationPolicy },
             }
-          : kind === "organization"
-            ? { kind, groupId: null, request: request.organizationPolicy }
-            : fixture.mutation;
+          : fixture.mutation;
     const context = {
       ...fixture,
       execSql: sqlite.execSql,
@@ -51,7 +44,12 @@ test.each([
         ok: true as const,
         data:
           kind === "compound"
-            ? fixture.response.organizationPolicy
+            ? {
+                deleted: true as const,
+                groupId,
+                organizationId: fixture.scope.organizationId,
+                organizationPolicy: fixture.response.organizationPolicy,
+              }
             : fixture.response,
       }),
     };

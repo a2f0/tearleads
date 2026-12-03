@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
-import { isContainerMutationResponse } from "@tearleads/validators/response";
+import {
+  isContainerCreateWithMetadataDocumentResponse,
+  isContainerMutationResponse,
+} from "@tearleads/validators/response";
 import invariant from "invariant";
 import { authenticate } from "../../../../test/helpers/authenticate";
 import {
@@ -8,6 +11,7 @@ import {
   buildBind,
   stageBlob,
 } from "../../../../test/helpers/blobAttachmentKit";
+import { withMetadataDocumentForCreate } from "../../../../test/helpers/containerCreateRequests";
 import { buildContainerGrantRequest } from "../../../../test/helpers/containerGrantMutation";
 import { buildChildCreateRequest } from "../../../../test/helpers/containerMutationArtifactKit";
 import {
@@ -27,22 +31,27 @@ test("writing a destination does not authorize rebinding a private existing blob
     await authenticate(user);
   }
   let root = await bootstrapRoot(owner);
-  const created = await routeApp.request("/containers", {
+  const created = await routeApp.request("/containers/with-metadata-document", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${owner.token}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(
-      await buildChildCreateRequest({ root, signer: owner }),
+      await withMetadataDocumentForCreate({
+        container: await buildChildCreateRequest({ root, signer: owner }),
+        parent: root.bundle,
+        signer: owner,
+      }),
     ),
   });
   expect(created.status).toBe(200);
-  const child = await created.json();
+  const createdBody = await created.json();
   invariant(
-    isContainerMutationResponse(child),
+    isContainerCreateWithMetadataDocumentResponse(createdBody),
     "expected destination container",
   );
+  const child = createdBody.container;
   const granted = await routeApp.request(
     `/containers/${child.containerId}/share`,
     {

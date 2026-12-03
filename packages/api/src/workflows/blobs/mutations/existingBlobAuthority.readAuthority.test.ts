@@ -4,6 +4,7 @@ import { computeBlobContentKeyTargetHash } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import {
   type ContainerMutationResponse,
+  isContainerCreateWithMetadataDocumentResponse,
   isContainerMutationResponse,
 } from "@tearleads/validators/response";
 import invariant from "invariant";
@@ -13,6 +14,7 @@ import {
   buildBind,
   stageBlob,
 } from "../../../../test/helpers/blobAttachmentKit";
+import { withMetadataDocumentForCreate } from "../../../../test/helpers/containerCreateRequests";
 import { buildContainerGrantRequest } from "../../../../test/helpers/containerGrantMutation";
 import { buildChildCreateRequest } from "../../../../test/helpers/containerMutationArtifactKit";
 import { buildRekeyRequest } from "../../../../test/helpers/containerMutationRotations";
@@ -55,11 +57,30 @@ async function createSharedChild(input: {
   root: StoredRootFixture;
 }): Promise<ContainerMutationResponse> {
   const { owner, root } = input;
-  const child = await postJson(
-    owner,
-    "/containers",
-    await buildChildCreateRequest({ root, signer: owner }),
+  const createdResponse = await routeApp.request(
+    "/containers/with-metadata-document",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${owner.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(
+        await withMetadataDocumentForCreate({
+          container: await buildChildCreateRequest({ root, signer: owner }),
+          parent: root.bundle,
+          signer: owner,
+        }),
+      ),
+    },
   );
+  expect(createdResponse.status).toBe(200);
+  const createdJson = await createdResponse.json();
+  invariant(
+    isContainerCreateWithMetadataDocumentResponse(createdJson),
+    "expected container response",
+  );
+  const child = createdJson.container;
   return postJson(
     owner,
     `/containers/${child.containerId}/share`,

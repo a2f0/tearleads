@@ -1,8 +1,8 @@
 import { expect } from "bun:test";
 import {
+  commitOrganizationGroupPolicyOperation,
   getPrincipalPolicyOperation,
   isGetPrincipalPolicyOperationResponse,
-  putPrincipalPolicyOperation,
 } from "@tearleads/validators/operation";
 import { http, passthrough } from "msw";
 import { createPrincipalPolicyBundleResponse } from "../test/helpers/apiClientTestFactories";
@@ -42,7 +42,7 @@ for (const method of ["GET", "PUT"] as const) {
           operation:
             method === "GET"
               ? getPrincipalPolicyOperation
-              : putPrincipalPolicyOperation,
+              : commitOrganizationGroupPolicyOperation,
           validator: (value): value is Record<string, unknown> =>
             typeof value === "object" && value !== null,
           options: { reportErrors: false },

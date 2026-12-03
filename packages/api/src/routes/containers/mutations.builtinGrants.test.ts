@@ -5,8 +5,12 @@ import {
 } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { isContainerCreateWithMetadataDocumentResponse } from "@tearleads/validators/response";
 import invariant from "invariant";
-import { buildCreateRequest } from "../../../test/helpers/containerCreateRequests";
+import {
+  buildCreateRequest,
+  withMetadataDocumentForCreate,
+} from "../../../test/helpers/containerCreateRequests";
 import {
   organizationIdForContainer,
   storeLegacyDirectUserGrantMutation,
@@ -22,6 +26,7 @@ import {
   createChild,
   expectMutationSuccess,
   kekStateFromResponse,
+  postJson,
   postMutation,
   test,
 } from "../../../test/helpers/containerMutationRoutes";
@@ -33,6 +38,7 @@ import { putGroupPrincipalPolicy } from "../../../test/helpers/groupPolicyContai
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { buildGroupMembershipContainerMutations } from "../../../test/helpers/organizationMembershipGrants";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
 
 test("Admins rotation rekeys its built-in grant without changing access", async () => {
   const owner = createTestUser();
@@ -187,13 +193,21 @@ test("roster-profile container allows rekey under root and rejects move or direc
     signer: owner,
     systemSlot: rosterSlot,
   });
-  const roster = await expectMutationSuccess(
-    await postMutation({
-      path: "/containers",
-      request: rosterCreateRequest,
-      token: owner.token,
+  const rosterCreateResponse = await postJson({
+    path: "/containers/with-metadata-document",
+    request: await withMetadataDocumentForCreate({
+      container: rosterCreateRequest,
+      parent: root.bundle,
+      signer: owner,
     }),
-  );
+    token: owner.token,
+  });
+  expect(rosterCreateResponse.status).toBe(200);
+  const rosterCreateBody = await rosterCreateResponse.json();
+  if (!isContainerCreateWithMetadataDocumentResponse(rosterCreateBody)) {
+    throw new Error("Expected composite container create response");
+  }
+  const roster = await withStoredContainerMutation(rosterCreateBody.container);
 
   // Rekeying a compliant roster-profile container under root succeeds.
   const rekeyed = await expectMutationSuccess(
@@ -241,15 +255,20 @@ test("roster-profile container allows rekey under root and rejects move or direc
   });
   expect(moveResponse.status).toBe(400);
 
-  const nonRootCreateResponse = await postMutation({
-    path: "/containers",
-    request: await buildCreateRequest({
-      containerId: crypto.randomUUID(),
+  const nonRootCreateResponse = await postJson({
+    path: "/containers/with-metadata-document",
+    request: await withMetadataDocumentForCreate({
+      container: await buildCreateRequest({
+        containerId: crypto.randomUUID(),
+        parent: destinationBundle,
+        parentContainerPath: [root.bundle, destinationBundle],
+        parentKekState: destinationKek,
+        signer: owner,
+        systemSlot: rosterSlot,
+      }),
       parent: destinationBundle,
       parentContainerPath: [root.bundle, destinationBundle],
-      parentKekState: destinationKek,
       signer: owner,
-      systemSlot: rosterSlot,
     }),
     token: owner.token,
   });
@@ -283,10 +302,10 @@ test("a pre-existing roster-profile container with multiple stray direct grants 
   const organizationId = await organizationIdForContainer(
     owner.rootContainerId,
   );
-  const roster = await expectMutationSuccess(
-    await postMutation({
-      path: "/containers",
-      request: await buildCreateRequest({
+  const rosterResp = await postJson({
+    path: "/containers/with-metadata-document",
+    request: await withMetadataDocumentForCreate({
+      container: await buildCreateRequest({
         containerId: crypto.randomUUID(),
         parent: root.bundle,
         parentKekState: root.kekState,
@@ -294,9 +313,17 @@ test("a pre-existing roster-profile container with multiple stray direct grants 
         systemSlot:
           organizationRosterProfileContainerSystemSlot(organizationId),
       }),
-      token: owner.token,
+      parent: root.bundle,
+      signer: owner,
     }),
-  );
+    token: owner.token,
+  });
+  expect(rosterResp.status).toBe(200);
+  const rosterRespBody = await rosterResp.json();
+  if (!isContainerCreateWithMetadataDocumentResponse(rosterRespBody)) {
+    throw new Error("Expected composite container create response");
+  }
+  const roster = await withStoredContainerMutation(rosterRespBody.container);
   const rosterBundle = accessManifestFromResponse(roster);
   const firstGrantRequest = await buildGrantRequest({
     parentKekState: root.kekState,

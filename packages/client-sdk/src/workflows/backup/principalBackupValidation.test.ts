@@ -45,7 +45,11 @@ test.each([
   [
     "principalMutationJournal",
     "serialized_request",
-    { kind: "organization", groupId: null, request: legacyRequest },
+    {
+      kind: "group-delete",
+      groupId: backupHead.principalId,
+      request: { organizationPolicy: legacyRequest },
+    },
   ],
   [
     "organizationProvisioningAttempts",

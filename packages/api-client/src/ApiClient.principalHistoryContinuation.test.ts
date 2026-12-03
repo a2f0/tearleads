@@ -299,7 +299,10 @@ testApiClient(
       "organization",
       organizationId,
     );
-    const committed = principalPolicyAcknowledgementFor(bundle);
+    const committed = {
+      groupPolicy: principalPolicyAcknowledgementFor(bundle),
+      organizationPolicy: principalPolicyAcknowledgementFor(bundle),
+    };
     server.use(
       http.get(
         `${apiBaseUrl}/principals/organization/:principalId/policy`,
@@ -310,24 +313,21 @@ testApiClient(
             : HttpResponse.json(principalPolicyPageResponse(bundle));
         },
       ),
-      http.put(
-        `${apiBaseUrl}/principals/organization/:principalId/policy`,
-        () => {
-          writes += 1;
-          return writes === 1
-            ? HttpResponse.json(pending, { status: 202 })
-            : HttpResponse.json(committed);
-        },
-      ),
+      http.put(path, () => {
+        writes += 1;
+        return writes === 1
+          ? HttpResponse.json(pending, { status: 202 })
+          : HttpResponse.json(committed);
+      }),
     );
     expect(
       await client.getCurrentPrincipalPolicy("organization", organizationId),
     ).toEqual(bundle);
     expect(
-      await client.putPrincipalPolicy(
-        "organization",
+      await client.commitOrganizationGroupPolicy(
         organizationId,
-        createPrincipalPolicyRequest(),
+        groupId,
+        request(),
       ),
     ).toEqual(committed);
     expect([reads, writes]).toEqual([2, 2]);

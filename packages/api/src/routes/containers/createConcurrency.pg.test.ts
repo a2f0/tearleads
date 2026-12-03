@@ -5,10 +5,11 @@ import {
   organizationReadModelHeads,
 } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
-import type { ContainerMutationRequest } from "@tearleads/validators/request";
+import type { ContainerCreateWithMetadataDocumentRequest } from "@tearleads/validators/request";
 import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
+import { withMetadataDocumentForCreate } from "../../../test/helpers/containerCreateRequests";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
 import {
   asVerifiedContainerManifest,
@@ -24,11 +25,11 @@ import { routeApp } from "../../routeApp";
 const concurrencyTimeoutMs = 30_000;
 
 function postCreate(input: {
-  readonly request: ContainerMutationRequest;
+  readonly request: ContainerCreateWithMetadataDocumentRequest;
   readonly token: string;
 }): Promise<Response> {
   return Promise.resolve(
-    routeApp.request("/containers", {
+    routeApp.request("/containers/with-metadata-document", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${input.token}`,
@@ -46,7 +47,11 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     await registerUser(owner);
     await authenticate(owner);
     const root = await bootstrapRoot(owner);
-    const request = await buildChildCreateRequest({ root, signer: owner });
+    const request = await withMetadataDocumentForCreate({
+      container: await buildChildCreateRequest({ root, signer: owner }),
+      parent: root.bundle,
+      signer: owner,
+    });
     const organizationId = asVerifiedContainerManifest(root.bundle).state
       .organizationId;
 
@@ -94,7 +99,9 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       error: "Container manifest already exists",
     });
 
-    const { objectId } = request.event as { readonly objectId: unknown };
+    const { objectId } = request.container.event as {
+      readonly objectId: unknown;
+    };
     const containerId = String(objectId);
     expect(
       await db

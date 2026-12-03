@@ -13,7 +13,10 @@ import {
 } from "@tearleads/validators/containerSystemSlot";
 import { and, eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { signAndCheckContainerEvent } from "../../../test/helpers/containerCreateRequests";
+import {
+  signAndCheckContainerEvent,
+  withMetadataDocumentForCreate,
+} from "../../../test/helpers/containerCreateRequests";
 import { createTestContainerKekId } from "../../../test/helpers/containerKekMaterial";
 import {
   createContainerKeyEpoch,
@@ -35,6 +38,7 @@ import {
   createChild,
   expectMutationSuccess,
   kekStateFromResponse,
+  postJson,
   postMutation,
   test,
 } from "../../../test/helpers/containerMutationRoutes";
@@ -133,7 +137,7 @@ async function buildCustomMetadataContainerRequest(input: {
   };
 }
 
-test("POST /containers refuses Trash under the organization metadata root and keeps the slot free for the data root", async () => {
+test("POST /containers/with-metadata-document refuses Trash under the organization metadata root and keeps the slot free for the data root", async () => {
   const owner = createTestUser();
   const organizationId = await registerAndAuthenticateWithOrganization(owner);
   const dataRoot = await bootstrapRoot(owner);
@@ -164,23 +168,28 @@ test("POST /containers refuses Trash under the organization metadata root and ke
   if (!metaBundle || !metaKek) throw new Error("Expected metadata root bundle");
 
   const trashSlot = deriveOrganizationTrashSystemSlot(organizationId);
+  const metaRootBundle = {
+    event: metaBundle.event as unknown as Record<string, unknown>,
+    manifest: metaBundle.manifest as unknown as Record<string, unknown>,
+    manifestHash: metaBundle.manifestHash,
+    state: metaBundle.state as unknown as Record<string, unknown>,
+  };
   const badTrashReq = await buildChildCreateRequest({
     root: {
-      bundle: {
-        event: metaBundle.event as unknown as Record<string, unknown>,
-        manifest: metaBundle.manifest as unknown as Record<string, unknown>,
-        manifestHash: metaBundle.manifestHash,
-        state: metaBundle.state as unknown as Record<string, unknown>,
-      },
+      bundle: metaRootBundle,
       kekState: metaKek as unknown as typeof dataRoot.kekState,
       principalPolicies: dataRoot.principalPolicies,
     },
     signer: owner,
     systemSlot: trashSlot,
   });
-  const badRes = await postMutation({
-    path: "/containers",
-    request: badTrashReq,
+  const badRes = await postJson({
+    path: "/containers/with-metadata-document",
+    request: await withMetadataDocumentForCreate({
+      container: badTrashReq,
+      parent: metaRootBundle,
+      signer: owner,
+    }),
     token: owner.token,
   });
   expect(badRes.status).toBe(400);
@@ -190,9 +199,13 @@ test("POST /containers refuses Trash under the organization metadata root and ke
     signer: owner,
     systemSlot: trashSlot,
   });
-  const goodRes = await postMutation({
-    path: "/containers",
-    request: goodTrashReq,
+  const goodRes = await postJson({
+    path: "/containers/with-metadata-document",
+    request: await withMetadataDocumentForCreate({
+      container: goodTrashReq,
+      parent: dataRoot.bundle,
+      signer: owner,
+    }),
     token: owner.token,
   });
   expect(goodRes.status).toBe(200);
@@ -318,14 +331,23 @@ test("canonical lowercase UUIDs and int4 bounds return HTTP 400 across container
     owner,
     root,
   });
-  const upperMetaRes = await routeApp.request("/containers", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
+  const upperMetaRes = await routeApp.request(
+    "/containers/with-metadata-document",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${owner.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(
+        await withMetadataDocumentForCreate({
+          container: upperMetaReq,
+          parent: root.bundle,
+          signer: owner,
+        }),
+      ),
     },
-    body: JSON.stringify(upperMetaReq),
-  });
+  );
   expect(upperMetaRes.status).toBe(400);
 
   const nonUuidMetaReq = await buildCustomMetadataContainerRequest({
@@ -334,14 +356,23 @@ test("canonical lowercase UUIDs and int4 bounds return HTTP 400 across container
     owner,
     root,
   });
-  const nonUuidMetaRes = await routeApp.request("/containers", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
+  const nonUuidMetaRes = await routeApp.request(
+    "/containers/with-metadata-document",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${owner.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(
+        await withMetadataDocumentForCreate({
+          container: nonUuidMetaReq,
+          parent: root.bundle,
+          signer: owner,
+        }),
+      ),
     },
-    body: JSON.stringify(nonUuidMetaReq),
-  });
+  );
   expect(nonUuidMetaRes.status).toBe(400);
 
   const badSyncRes = await routeApp.request("/documents/not-a-uuid/sync", {

@@ -1,17 +1,11 @@
-import type {
-  ApiDatabase,
-  DatabaseTransaction,
-} from "@tearleads/api-shared/postgres";
+import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import type { PrincipalPolicyMutationResponse } from "@tearleads/validators/response";
 import {
   getCurrentPrincipalState,
   listContainerGrantsForState,
   type StoredPrincipalState,
 } from "../../access/read/principalStateStore";
-import { assertOrganizationTwoFactorStanding } from "../../utils/requestTwoFactorStanding";
 import { reconcileOrganizationBillingSeats } from "../billing/organizationSeats";
-import { toMutationError } from "../containers/mutations/errors";
-import { OrganizationManagerError } from "../organizations/errors";
 import { pruneRegainedAccessTombstones } from "../regainedAccessTombstones";
 import { listPrincipalPolicyAccessGainNotificationUserIds } from "./accessGainNotifications";
 import {
@@ -25,9 +19,7 @@ import {
 } from "./groupReferenceLock";
 import { assertPrincipalOrganizationIsSyncEntitled } from "./organizationSync";
 import { applyPrincipalContainerRematerializations } from "./principalContainerRematerialization";
-import { runPrincipalHistoryTransaction } from "./principalHistoryTransaction";
 import { lockPrincipalMutationInTransaction } from "./principalMutationLock";
-import { principalOrganizationPolicyOutcome } from "./principalOrganizationPolicyOutcome";
 import { toPrincipalPolicyMutationResponse } from "./principalPolicyAcknowledgement";
 import { assertPolicyAuthorityConstraints } from "./principalPolicyAuthorityConstraints";
 import {
@@ -40,12 +32,7 @@ import {
   syncRosterForStoredPrincipalState,
 } from "./principalPolicyRosterSync";
 import { listUserIdsReachableFromPrincipalState } from "./principalStateReachability";
-import {
-  assertStandalonePrincipalPolicyWrite,
-  PrincipalPolicyError,
-  principalPolicyErrorFromContainerMutation,
-  toPrincipalPolicyError,
-} from "./shared";
+import { PrincipalPolicyError } from "./shared";
 import { storeVerifiedPrincipalPolicyInTransaction } from "./storeVerifiedPrincipalPolicy";
 
 export type { PutPrincipalPolicyInput } from "./principalPolicyMutationAuthorization";
@@ -370,49 +357,4 @@ async function applyPrincipalPolicyTransitionEffects(input: {
         principalType: input.policy.expectedPrincipalType,
       }),
   };
-}
-
-export async function runPutPrincipalPolicyWorkflow(
-  db: ApiDatabase,
-  input: PutPrincipalPolicyInput,
-  identityTrustDomain: string,
-): Promise<PutPrincipalPolicyResult> {
-  assertPutPrincipalPolicyRouteBinding(input);
-  assertStandalonePrincipalPolicyWrite(input.expectedPrincipalType);
-
-  try {
-    if (input.expectedPrincipalType === "organization") {
-      assertOrganizationTwoFactorStanding(input.expectedPrincipalId);
-    }
-    return await runPrincipalHistoryTransaction(db, async (tx) => {
-      const outcome = await principalOrganizationPolicyOutcome(tx, input);
-      if (outcome.response)
-        return {
-          policy: outcome.response,
-          reactivatedTwoFactorRequiredUserIds: [],
-          sharedWithYouUserIds: [],
-        };
-      const result = await putPrincipalPolicyInTransaction(
-        tx,
-        input,
-        identityTrustDomain,
-      );
-      await outcome.save(result.policy);
-      return result;
-    });
-  } catch (error) {
-    const containerMutationError = toMutationError(error);
-    if (containerMutationError) {
-      throw principalPolicyErrorFromContainerMutation(containerMutationError);
-    }
-    if (error instanceof OrganizationManagerError) {
-      throw new PrincipalPolicyError(error.message, error.status, error.code);
-    }
-    const principalPolicyError = toPrincipalPolicyError(error);
-    if (principalPolicyError) {
-      throw principalPolicyError;
-    }
-
-    throw error;
-  }
 }

@@ -39,6 +39,7 @@ import { withStoredContainerMutation } from "../../../test/helpers/storedContain
 import { routeApp } from "../../routeApp";
 import { PURGED_DOCUMENT_ID_RESERVED } from "../../workflows/billing/purgedObjectReservations";
 import { deleteContainer } from "../../workflows/containers/deleteContainer";
+import { createContainerOutcome } from "../../workflows/containers/mutations/createContainer";
 
 async function shareRoot(
   root: StoredRootFixture,
@@ -307,23 +308,23 @@ test("uncreated recovered metadata doc blocks non-owner lazy create and retires 
     metadataDocumentId: crypto.randomUUID(),
   });
 
-  // Owner recreates only the container first; its metadata document reservation stays
-  // because purged_document_peer_owners holds Bob's pre-purge peer snapshot.
+  // Simulate a pre-existing recovered container row whose metadata document was
+  // not yet created so deleteContainer and lazy POST /documents keep covering
+  // unconsumed document reservations and peer-owner snapshots.
   const folderReq = await buildChildCreateRequest({
     containerId: folderId,
     metadataDocumentId: metadataDocId,
     root: replacementRoot,
     signer: owner,
   });
-  const folderRes = await routeApp.request("/containers", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(folderReq),
-  });
-  expect(folderRes.status).toBe(200);
+  await db.transaction((executor) =>
+    createContainerOutcome({
+      executor,
+      fingerprint: owner.fingerprint,
+      request: folderReq,
+      userId: owner.userId,
+    }),
+  );
   expect(await reservationsOf([folderId, metadataDocId])).toEqual([
     `document:${metadataDocId} ${owner.userId} ${originalOrgId}`,
   ]);
@@ -375,18 +376,30 @@ test("uncreated recovered metadata doc blocks non-owner lazy create and retires 
     root: secondReplacementRoot,
     signer: owner,
   });
-  const recreateRes = await routeApp.request("/containers", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(recreateReq),
+  const recreateMetaReq = await buildMetadataDocumentCreateRequest({
+    containerId: folderId,
+    containerRequest: recreateReq,
+    parent: secondReplacementRoot.bundle,
+    signer: owner,
   });
+  const recreateRes = await routeApp.request(
+    "/containers/with-metadata-document",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${owner.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        container: recreateReq,
+        metadataDocument: recreateMetaReq,
+      }),
+    },
+  );
   expect(recreateRes.status).toBe(409);
 }, 60_000);
 
-test("two-step recovery (POST /containers then owner POST /documents) restores peer owners and blocks hijacking", async () => {
+test("two-step recovery (container create then owner POST /documents) restores peer owners and blocks hijacking", async () => {
   const bobPeer = "8484";
   const { folderId, metadataDocId, owner, replacementRoot, writer } =
     await createPurgedFolderWithWriterSpan({
@@ -401,18 +414,14 @@ test("two-step recovery (POST /containers then owner POST /documents) restores p
     root: replacementRoot,
     signer: owner,
   });
-  expect(
-    (
-      await routeApp.request("/containers", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${owner.token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(folderReq),
-      })
-    ).status,
-  ).toBe(200);
+  await db.transaction((executor) =>
+    createContainerOutcome({
+      executor,
+      fingerprint: owner.fingerprint,
+      request: folderReq,
+      userId: owner.userId,
+    }),
+  );
 
   const ownerMetaReq = await buildMetadataDocumentCreateRequest({
     containerId: folderId,

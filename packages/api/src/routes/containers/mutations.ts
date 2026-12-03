@@ -1,7 +1,6 @@
 import type { AccessEventType } from "@tearleads/crypto";
 import {
   type ContainerMutationPathParams,
-  createContainerOperation,
   createContainerWithMetadataDocumentOperation,
   deleteContainerOperation,
   moveContainerOperation,
@@ -54,14 +53,11 @@ interface ContainerMutationsRouteDeps {
 }
 
 type ContainerMutationOperation =
-  | typeof createContainerOperation
   | typeof moveContainerOperation
   | typeof rekeyContainerOperation
   | typeof revokeContainerOperation;
 
-type ContainerMutationRouteParams =
-  | Record<string, never>
-  | ContainerMutationPathParams;
+type ContainerMutationRouteParams = ContainerMutationPathParams;
 
 interface AddContainerMutationRouteInput extends ContainerMutationsRouteDeps {
   readonly expectedEventType: AccessEventType;
@@ -358,11 +354,6 @@ export function createContainerMutationsRoute({
     },
   );
 
-  addContainerMutationRoute({
-    ...routeDeps,
-    expectedEventType: "container.create",
-    operation: createContainerOperation,
-  });
   addShareContainerRoute(routeDeps);
   addContainerMutationRoute({
     ...routeDeps,

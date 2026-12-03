@@ -96,11 +96,22 @@ for (const first of ["link", "delete"] as const) {
             },
       );
 
-      // The loser left nothing behind: a link row exists exactly when the
-      // link won (and then its container is still live).
+      // The loser left nothing behind: a link row for `created.id` exists
+      // alongside the child's own metadata document when the link won (and
+      // nothing remains when the container delete won).
+      const childMetadataDocumentId = (
+        child.accessManifest.state as { readonly metadataDocumentId: string }
+      ).metadataDocumentId;
       expect(
-        await listDocumentsCurrentlyLinkedToContainers([child.containerId], db),
-      ).toEqual(first === "link" ? [created.id] : []);
+        (
+          await listDocumentsCurrentlyLinkedToContainers(
+            [child.containerId],
+            db,
+          )
+        ).sort(),
+      ).toEqual(
+        first === "link" ? [childMetadataDocumentId, created.id].sort() : [],
+      );
 
       // Either way the document stays readable through its current heads.
       const projection = await routeApp.request(

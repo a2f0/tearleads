@@ -5,22 +5,8 @@ import {
 } from "../../test/helpers/stripePayloadFetch";
 import {
   cancelSubscriptionAtPeriodEnd,
-  createPortalSession,
   findLiveOrgSubscription,
 } from "./stripeSubscriptionManagement";
-
-test("portal session returns the hosted url", async () => {
-  const { fetchImpl, requests } = fakeFetch([
-    { body: { url: "https://billing.stripe.com/p/session" } },
-  ]);
-  const url = await createPortalSession(
-    { customerId: "cus_1", returnUrl: "https://app.example/billing" },
-    { env: ENV, fetchImpl },
-  );
-
-  expect(url).toBe("https://billing.stripe.com/p/session");
-  expect(requests[0]?.body).toContain("customer=cus_1");
-});
 
 test("cancelling schedules the end of the paid period, not an instant stop", async () => {
   // `cancel_at_period_end` keeps the sync the buyer already paid for, and lets

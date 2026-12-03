@@ -27,11 +27,12 @@ import type {
   ContainerMutationRequest,
 } from "@tearleads/validators/request";
 import {
-  isContainerMutationResponse,
+  isContainerCreateWithMetadataDocumentResponse,
   isPrincipalPolicyStaleErrorResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
+import { withMetadataDocumentForCreate } from "../../../test/helpers/containerCreateRequests";
 import { createTestContainerKekId } from "../../../test/helpers/containerKekMaterial";
 import { parentKekRef } from "../../../test/helpers/containerKeying";
 import { containerManifestRef } from "../../../test/helpers/containerManifestRefs";
@@ -345,7 +346,7 @@ async function buildChildCreateRequest(input: {
   };
 }
 
-test("POST /containers accepts owner create after Admins policy advances", async () => {
+test("POST /containers/with-metadata-document accepts owner create after Admins policy advances", async () => {
   const owner = createTestUser();
   const peer = createTestUser();
   await registerAndAuthenticate(owner);
@@ -355,29 +356,39 @@ test("POST /containers accepts owner create after Admins policy advances", async
   const root = await bootstrapRoot(owner);
 
   const containerId = crypto.randomUUID();
-  const response = await routeApp.request("/containers", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${owner.token}`,
+  const response = await routeApp.request(
+    "/containers/with-metadata-document",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${owner.token}`,
+      },
+      body: JSON.stringify(
+        await withMetadataDocumentForCreate({
+          container: await buildChildCreateRequest({
+            containerId,
+            parent: root.bundle,
+            parentKekState: root.kekState,
+            signer: owner,
+          }),
+          parent: root.bundle,
+          signer: owner,
+        }),
+      ),
     },
-    body: JSON.stringify(
-      await buildChildCreateRequest({
-        containerId,
-        parent: root.bundle,
-        parentKekState: root.kekState,
-        signer: owner,
-      }),
-    ),
-  });
+  );
 
   expect(response.status).toBe(200);
   const body = await response.json();
-  invariant(isContainerMutationResponse(body), "expected container response");
-  expect(body.containerId).toBe(containerId);
+  invariant(
+    isContainerCreateWithMetadataDocumentResponse(body),
+    "expected container response",
+  );
+  expect(body.container.containerId).toBe(containerId);
 }, 10_000);
 
-test("POST /containers returns current Admins policy when submitted policy is stale", async () => {
+test("POST /containers/with-metadata-document returns current Admins policy when submitted policy is stale", async () => {
   const owner = createTestUser();
   const peer = createTestUser();
   await registerAndAuthenticate(owner);
@@ -387,22 +398,29 @@ test("POST /containers returns current Admins policy when submitted policy is st
   await advanceAdminPolicy({ owner, peer });
   const currentRoot = await bootstrapRoot(owner);
 
-  const response = await routeApp.request("/containers", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${owner.token}`,
+  const response = await routeApp.request(
+    "/containers/with-metadata-document",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${owner.token}`,
+      },
+      body: JSON.stringify(
+        await withMetadataDocumentForCreate({
+          container: await buildChildCreateRequest({
+            containerId: crypto.randomUUID(),
+            parent: currentRoot.bundle,
+            parentKekState: currentRoot.kekState,
+            principalPolicies: [staleRoot.adminPolicy],
+            signer: owner,
+          }),
+          parent: currentRoot.bundle,
+          signer: owner,
+        }),
+      ),
     },
-    body: JSON.stringify(
-      await buildChildCreateRequest({
-        containerId: crypto.randomUUID(),
-        parent: currentRoot.bundle,
-        parentKekState: currentRoot.kekState,
-        principalPolicies: [staleRoot.adminPolicy],
-        signer: owner,
-      }),
-    ),
-  });
+  );
 
   expect(response.status).toBe(409);
   const body = await response.json();

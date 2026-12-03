@@ -4,20 +4,18 @@ import {
   commitOrganizationGroupPolicyOperation,
   getPrincipalMemberEnvelopesOperation,
   getPrincipalPolicyOperation,
-  putPrincipalPolicyOperation,
 } from "./principals";
 
-test("principal policy OpenAPI documents both shared operations", () => {
+test("principal policy OpenAPI documents the shared read operation", () => {
   const policyPath =
     openApiDocument.paths["/principals/{principalType}/{principalId}/policy"];
   const getPolicy = policyPath?.get;
-  const putPolicy = policyPath?.put;
-  if (getPolicy === undefined || putPolicy?.requestBody === undefined) {
-    throw new Error("Principal policy OpenAPI operations are missing");
+  if (getPolicy === undefined) {
+    throw new Error("Principal policy OpenAPI operation is missing");
   }
 
   expect(getPolicy.operationId).toBe("principals.policy.get");
-  expect(putPolicy.operationId).toBe("principals.policy.update");
+  expect(policyPath?.put).toBeUndefined();
   expect(getPolicy.parameters).toHaveLength(6);
   expect(getPolicy.parameters[0]).toMatchObject({
     in: "path",
@@ -64,36 +62,7 @@ test("principal policy OpenAPI documents both shared operations", () => {
     "500",
     "503",
   ]);
-  expect(Object.keys(putPolicy.responses)).toEqual([
-    "200",
-    "202",
-    "400",
-    "401",
-    "402",
-    "403",
-    "404",
-    "409",
-    "500",
-    "503",
-  ]);
-  expect(
-    putPolicy.requestBody.content["application/json"]?.schema.required,
-  ).toEqual([
-    "encryptedPayload",
-    "grants",
-    "memberEnvelopes",
-    "projection",
-    "state",
-  ]);
-  expect(
-    Reflect.get(
-      putPolicy.requestBody.content["application/json"]?.schema.properties ??
-        {},
-      "containerMutations",
-    ),
-  ).toMatchObject({ maxItems: 0, type: "array" });
   expect(getPolicy.security).toEqual([{ bearerAuth: [] }]);
-  expect(putPolicy.security).toEqual([{ bearerAuth: [] }]);
 });
 
 test("principal member envelope OpenAPI requires one exact state hash", () => {
@@ -140,7 +109,6 @@ test("principal preparation contracts require rollback and changing progress", (
   };
   for (const operation of [
     getPrincipalPolicyOperation,
-    putPrincipalPolicyOperation,
     commitOrganizationGroupPolicyOperation,
     getPrincipalMemberEnvelopesOperation,
   ]) {

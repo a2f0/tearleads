@@ -185,22 +185,27 @@ export async function buildMetadataDocumentCreateRequest(input: {
   readonly containerId: string;
   readonly containerRequest: ContainerMutationRequest;
   readonly parent: AccessManifestBundleWire;
+  readonly parentContainerPath?: readonly AccessManifestBundleWire[];
   readonly signer: TestUser;
 }): Promise<DocumentCreateRequest> {
+  const parentPath = input.parentContainerPath ?? [input.parent];
   const parentState = asVerifiedContainerManifest(input.parent).state;
   const containerBody = input.containerRequest.body as {
     readonly containerKeyEpochId: string;
     readonly containerKeyPublicKey: string;
+    readonly directGrants?: ContainerAccessManifestState["directGrants"];
     readonly metadataDocumentId: string;
     readonly parentContainerId: string;
     readonly parentManifestHash: string;
+    readonly referencedPrincipalHeads?: ContainerAccessManifestState["referencedPrincipalHeads"];
+    readonly systemSlot?: string | null;
   };
   const containerEventHash = await computeAccessEventHash(
     input.containerRequest.event as unknown as AccessEvent,
   );
   const childState = {
     containerKeyPublicKey: containerBody.containerKeyPublicKey,
-    systemSlot: null,
+    systemSlot: containerBody.systemSlot ?? null,
     version: 1,
     containerId: input.containerId,
     organizationId: parentState.organizationId,
@@ -211,8 +216,8 @@ export async function buildMetadataDocumentCreateRequest(input: {
     parentManifestHash: containerBody.parentManifestHash,
     metadataDocumentId: containerBody.metadataDocumentId,
     containerKeyEpochId: containerBody.containerKeyEpochId,
-    directGrants: [],
-    referencedPrincipalHeads: [],
+    directGrants: containerBody.directGrants ?? [],
+    referencedPrincipalHeads: containerBody.referencedPrincipalHeads ?? [],
   };
   // The request carries the hash; the manifest is derived from the state.
   const childBundle: AccessManifestBundleWire = {
@@ -251,8 +256,10 @@ export async function buildMetadataDocumentCreateRequest(input: {
       organizationId: parentState.organizationId,
       previousManifestHash: null,
       dependencyManifestHashes: [
-        input.parent.manifestHash,
-        target.containerManifestHash,
+        ...new Set([
+          ...parentPath.map((manifest) => manifest.manifestHash),
+          target.containerManifestHash,
+        ]),
       ],
       bodyHash: await computeAccessEventBodyHash(
         body as unknown as KeyingCanonicalJson,
@@ -284,15 +291,18 @@ export async function buildMetadataDocumentCreateRequest(input: {
       body: body as unknown,
       expectedManifestHash: manifestHash,
       targetContainerPathRefs: [
-        {
-          containerId: parentState.containerId,
-          manifestHash: input.parent.manifestHash,
-        },
+        ...parentPath.map((manifest) => ({
+          containerId: asVerifiedContainerManifest(manifest).state.containerId,
+          manifestHash: manifest.manifestHash,
+        })),
         {
           containerId: target.containerId,
           manifestHash: childBundle.manifestHash,
         },
       ],
+      ...(input.containerRequest.principalPolicyRefs.length > 0
+        ? { principalPolicyRefs: input.containerRequest.principalPolicyRefs }
+        : {}),
       contentKeyBundle: {
         contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
         contentKeyEpoch: 1,
@@ -311,4 +321,38 @@ export async function buildMetadataDocumentCreateRequest(input: {
     },
     manifest,
   );
+}
+
+export async function withMetadataDocumentForCreate(input: {
+  readonly container: ContainerMutationRequest;
+  readonly parent: AccessManifestBundleWire;
+  readonly parentContainerPath?: readonly AccessManifestBundleWire[];
+  readonly signer: TestUser;
+}): Promise<{
+  readonly container: ContainerMutationRequest;
+  readonly metadataDocument: DocumentCreateRequest;
+  readonly systemSlot?: string;
+}> {
+  const containerId = Reflect.get(input.container.event, "objectId");
+  if (typeof containerId !== "string") {
+    throw new Error("Expected container event objectId");
+  }
+  const systemSlot =
+    typeof input.container.body === "object" && input.container.body !== null
+      ? Reflect.get(input.container.body, "systemSlot")
+      : undefined;
+  const metadataDocument = await buildMetadataDocumentCreateRequest({
+    containerId,
+    containerRequest: input.container,
+    parent: input.parent,
+    ...(input.parentContainerPath === undefined
+      ? {}
+      : { parentContainerPath: input.parentContainerPath }),
+    signer: input.signer,
+  });
+  return {
+    container: input.container,
+    metadataDocument,
+    ...(typeof systemSlot === "string" ? { systemSlot } : {}),
+  };
 }

@@ -10,7 +10,7 @@ import { BILLING_ERROR_CODES } from "@tearleads/validators/billing";
 import { DOCUMENT_NOT_FOUND_ERROR_CODE } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import {
-  createContainerMutationRequest,
+  createContainerCreateWithMetadataDocumentRequest,
   createDocumentSyncRequest,
 } from "../test/helpers/apiClientTestFactories";
 import {
@@ -303,7 +303,7 @@ testApiClient(
   "legacy requests notify from validated operation failures",
   async () => {
     server.use(
-      http.post(`${apiBaseUrl}/containers`, () =>
+      http.post(`${apiBaseUrl}/containers/with-metadata-document`, () =>
         HttpResponse.json(
           {
             error: "Organization cannot sync",
@@ -321,10 +321,13 @@ testApiClient(
     });
 
     await expect(
-      client.createContainerResult(createContainerMutationRequest(), {
-        expectedPaymentRequiredOrganizationId: "organization-1",
-        reportErrors: false,
-      }),
+      client.createContainerWithMetadataDocumentResult(
+        createContainerCreateWithMetadataDocumentRequest(),
+        {
+          expectedPaymentRequiredOrganizationId: "organization-1",
+          reportErrors: false,
+        },
+      ),
     ).resolves.toMatchObject({ ok: false, status: 402 });
 
     expect(blockedOrganizations).toEqual(["organization-1"]);
@@ -335,7 +338,7 @@ testApiClient(
   "notifies from a validated payment target when its error is blank",
   async () => {
     server.use(
-      http.post(`${apiBaseUrl}/containers`, () =>
+      http.post(`${apiBaseUrl}/containers/with-metadata-document`, () =>
         HttpResponse.json(
           {
             error: "   ",
@@ -352,8 +355,8 @@ testApiClient(
       blockedOrganizations.push(organizationId);
     });
 
-    const result = await client.createContainerResult(
-      createContainerMutationRequest(),
+    const result = await client.createContainerWithMetadataDocumentResult(
+      createContainerCreateWithMetadataDocumentRequest(),
       {
         expectedPaymentRequiredOrganizationId: "organization-1",
         reportErrors: false,
@@ -372,7 +375,7 @@ testApiClient(
   "validates payment failures without an organization callback binding",
   async () => {
     server.use(
-      http.post(`${apiBaseUrl}/containers`, () =>
+      http.post(`${apiBaseUrl}/containers/with-metadata-document`, () =>
         HttpResponse.json(
           {
             error: "Organization cannot sync",
@@ -389,8 +392,8 @@ testApiClient(
       blockedOrganizations.push(organizationId);
     });
 
-    const result = await client.createContainerResult(
-      createContainerMutationRequest(),
+    const result = await client.createContainerWithMetadataDocumentResult(
+      createContainerCreateWithMetadataDocumentRequest(),
       { reportErrors: false },
     );
 

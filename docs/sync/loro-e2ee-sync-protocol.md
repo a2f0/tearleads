@@ -108,7 +108,6 @@ Attachment write routes:
 
 Access write routes are the signed `/containers` mutation family:
 
-- `POST /containers`
 - `POST /containers/with-metadata-document`
 - `POST /containers/:containerId/share`
 - `POST /containers/:containerId/revoke`

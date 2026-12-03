@@ -5,7 +5,6 @@ import {
   claimNativeOrganizationSubscriptionOperation,
   createStripeCheckoutOperation,
   createStripeCheckoutSessionOperation,
-  createStripePortalOperation,
   getOrganizationBillingHistoryOperation,
   getOrganizationBillingManagementUrlOperation,
   getOrganizationBillingOperation,
@@ -124,16 +123,6 @@ export class BillingArea {
       createStripeCheckoutSessionOperation,
       checkout.checkoutSession.body(priceId, returnUrl),
       options,
-    );
-  }
-
-  /** Opens Stripe's subscription-management portal for the organization. */
-  createStripePortal(organizationId: string, returnUrl: string) {
-    return this.context.send(
-      checkout.portal,
-      checkout.portal.path(organizationId),
-      createStripePortalOperation,
-      checkout.portal.body(returnUrl),
     );
   }
 

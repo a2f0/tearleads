@@ -8,10 +8,13 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { buildCreateRequest } from "../../../test/helpers/containerCreateRequests";
+import {
+  buildCreateRequest,
+  withMetadataDocumentForCreate,
+} from "../../../test/helpers/containerCreateRequests";
 import {
   createChild,
-  postMutation,
+  postJson,
   test,
 } from "../../../test/helpers/containerMutationRoutes";
 import {
@@ -25,7 +28,7 @@ import {
 } from "../../../test/helpers/organizationBilling";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 
-test("POST /containers is rejected with 402 when the organization cannot sync", async () => {
+test("POST /containers/with-metadata-document is rejected with 402 when the organization cannot sync", async () => {
   const owner = createTestUser();
   await registerAndAuthenticate(owner);
   const root = await bootstrapRoot(owner);
@@ -38,14 +41,18 @@ test("POST /containers is rejected with 402 when the organization cannot sync", 
   await setTestOrganizationBillingLocal(ownerRow.organizationId);
 
   const containerId = crypto.randomUUID();
-  const request = await buildCreateRequest({
-    containerId,
+  const request = await withMetadataDocumentForCreate({
+    container: await buildCreateRequest({
+      containerId,
+      parent: root.bundle,
+      parentKekState: root.kekState,
+      signer: owner,
+    }),
     parent: root.bundle,
-    parentKekState: root.kekState,
     signer: owner,
   });
-  const response = await postMutation({
-    path: "/containers",
+  const response = await postJson({
+    path: "/containers/with-metadata-document",
     request,
     token: owner.token,
   });
@@ -64,7 +71,7 @@ test("POST /containers is rejected with 402 when the organization cannot sync", 
   expect(containerRows).toHaveLength(0);
 });
 
-test("POST /containers rejects an active organization user without a sync seat", async () => {
+test("POST /containers/with-metadata-document rejects an active organization user without a sync seat", async () => {
   const owner = createTestUser();
   await registerAndAuthenticate(owner);
   const root = await bootstrapRoot(owner);
@@ -86,14 +93,18 @@ test("POST /containers rejects an active organization user without a sync seat",
     .where(eq(organizationBilling.organizationId, ownerRow.organizationId));
 
   const containerId = crypto.randomUUID();
-  const request = await buildCreateRequest({
-    containerId,
+  const request = await withMetadataDocumentForCreate({
+    container: await buildCreateRequest({
+      containerId,
+      parent: root.bundle,
+      parentKekState: root.kekState,
+      signer: owner,
+    }),
     parent: root.bundle,
-    parentKekState: root.kekState,
     signer: owner,
   });
-  const response = await postMutation({
-    path: "/containers",
+  const response = await postJson({
+    path: "/containers/with-metadata-document",
     request,
     token: owner.token,
   });

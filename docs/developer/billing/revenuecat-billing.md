@@ -223,11 +223,10 @@ mirroring the resulting entitlement lifecycle:
   /organizations/:id/billing/stripe/checkout-session` (hosted fallback, also
   given the chosen `priceId`, returning `200 { url: null }` when Stripe
   checkout is unconfigured), `POST /organizations/:id/billing/stripe/plan`
-  ([plan changes](#changing-plans)), `POST
-  /organizations/:id/billing/stripe/cancel`, and `POST
-  /organizations/:id/billing/stripe/portal` live in
+  ([plan changes](#changing-plans)), and `POST
+  /organizations/:id/billing/stripe/cancel` live in
   [`stripeCheckout.ts`](../../../packages/api/src/routes/billing/stripeCheckout.ts).
-  Return URLs for hosted checkout and portal sessions are validated against
+  Return URLs for hosted checkout sessions are validated against
   `API_BILLING_RETURN_ORIGINS` (required when `NODE_ENV=production`, `http(s)`
   origins only).
 - The client does not supply a seat count. The checkout eligibility workflow

@@ -93,7 +93,7 @@ Session, so neither can be paid alongside the other
 ([attempt rules](revenuecat-billing.md#direct-stripe-checkout-server-side)).
 A refusal returns to the form with a notice; a plan the server no longer
 offers closes the form and reloads the plans, as at Pay.
-Return URLs share the portal route's origin validation.
+Return URLs are validated against the configured billing return origins.
 
 ## Subscription management
 
@@ -156,7 +156,7 @@ cancel them from newest to oldest as each ceases to be active, or contact
 support for the older Customer; do not describe the no-code link as a
 multi-organization subscription chooser.
 
-Cancellation and the optional portal resolve the live `sub_…` by exact `orgId`
+Cancellation resolves the live `sub_…` by exact `orgId`
 metadata instead of trusting `organization_billing.provider_subscription_id`.
 RevenueCat may store an `si_…` subscription-item id there. The metadata match is
 rechecked so a pooled customer cannot expose another organization's billing.
@@ -165,8 +165,3 @@ For a [native-store](revenuecat-native-stores.md) subscription, the panel opens
 RevenueCat's exact management URL, which routes to the App Store or Play
 subscription page. The server never tries to cancel a store subscription through
 Stripe.
-
-`POST /organizations/:id/billing/stripe/portal` mints an authenticated Stripe
-portal session (`ApiClient.createStripePortal`); the billing panel does not
-use it. A portal session must be minted on click because its URL is
-short-lived.

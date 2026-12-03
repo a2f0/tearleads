@@ -6,6 +6,7 @@ import { authenticate } from "../../../test/helpers/authenticate";
 import {
   buildCreateRequest,
   buildMetadataDocumentCreateRequest,
+  withMetadataDocumentForCreate,
 } from "../../../test/helpers/containerCreateRequests";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
 import {
@@ -86,20 +87,27 @@ test("a root writer can create folders but cannot mint a system destination", as
     kekState: await kekStateFromContainerResponse(shared),
   };
   for (const systemSlot of [null, `sys_v1_${"a".repeat(43)}`]) {
-    const response = await routeApp.request("/containers", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${writer.token}`,
+    const response = await routeApp.request(
+      "/containers/with-metadata-document",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${writer.token}`,
+        },
+        body: JSON.stringify(
+          await withMetadataDocumentForCreate({
+            container: await buildChildCreateRequest({
+              root: sharedRoot,
+              signer: writer,
+              systemSlot,
+            }),
+            parent: sharedRoot.bundle,
+            signer: writer,
+          }),
+        ),
       },
-      body: JSON.stringify(
-        await buildChildCreateRequest({
-          root: sharedRoot,
-          signer: writer,
-          systemSlot,
-        }),
-      ),
-    });
+    );
     expect(response.status).toBe(systemSlot === null ? 200 : 403);
   }
 });
@@ -141,24 +149,32 @@ test("a read-only root recipient can verify destination roles", async () => {
   expect(body.path.at(-1)?.state).toMatchObject({ parentContainerId: null });
   const shared = await granted.json();
   invariant(isContainerMutationResponse(shared), "expected shared root");
-  const mutation = await routeApp.request("/containers", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${reader.token}`,
+  const readerRootBundle = await accessManifestFromContainerResponse(shared);
+  const mutation = await routeApp.request(
+    "/containers/with-metadata-document",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${reader.token}`,
+      },
+      body: JSON.stringify(
+        await withMetadataDocumentForCreate({
+          container: await buildChildCreateRequest({
+            root: {
+              ...root,
+              bundle: readerRootBundle,
+              kekState: await kekStateFromContainerResponse(shared),
+            },
+            signer: reader,
+            systemSlot: null,
+          }),
+          parent: readerRootBundle,
+          signer: reader,
+        }),
+      ),
     },
-    body: JSON.stringify(
-      await buildChildCreateRequest({
-        root: {
-          ...root,
-          bundle: await accessManifestFromContainerResponse(shared),
-          kekState: await kekStateFromContainerResponse(shared),
-        },
-        signer: reader,
-        systemSlot: null,
-      }),
-    ),
-  });
+  );
   expect(mutation.status).toBe(403);
 });
 
@@ -168,17 +184,21 @@ test("duplicate signed system slots return a conflict", async () => {
   await authenticate(owner);
   const root = await bootstrapRoot(owner);
   const requests = await Promise.all(
-    [0, 1].map(() =>
-      buildChildCreateRequest({
-        root,
+    [0, 1].map(async () =>
+      withMetadataDocumentForCreate({
+        container: await buildChildCreateRequest({
+          root,
+          signer: owner,
+          systemSlot: `sys_v1_${"d".repeat(43)}`,
+        }),
+        parent: root.bundle,
         signer: owner,
-        systemSlot: `sys_v1_${"d".repeat(43)}`,
       }),
     ),
   );
   const responses = await Promise.all(
     requests.map((request) =>
-      routeApp.request("/containers", {
+      routeApp.request("/containers/with-metadata-document", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -202,19 +222,26 @@ test("a create for a taken system slot returns a final conflict without SQL", as
   const statuses: number[] = [];
   let refusal: unknown = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const request = await buildChildCreateRequest({
-      root,
+    const request = await withMetadataDocumentForCreate({
+      container: await buildChildCreateRequest({
+        root,
+        signer: owner,
+        systemSlot,
+      }),
+      parent: root.bundle,
       signer: owner,
-      systemSlot,
     });
-    const response = await routeApp.request("/containers", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${owner.token}`,
+    const response = await routeApp.request(
+      "/containers/with-metadata-document",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${owner.token}`,
+        },
+        body: JSON.stringify(request),
       },
-      body: JSON.stringify(request),
-    });
+    );
     statuses.push(response.status);
     if (response.status === 409) refusal = await response.json();
   }

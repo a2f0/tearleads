@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import {
-  containerCreate,
   containerCreateWithMetadataDocument,
   containerDelete,
   containerMove,
@@ -11,13 +10,6 @@ import {
 } from "./mutations";
 
 test("container mutation client metadata derives from shared operations", () => {
-  expect(containerCreate).toMatchObject({
-    method: "POST",
-    path: "/containers",
-  });
-  expect(containerCreate.isRequest).toBeDefined();
-  expect(containerCreate.isResponse).toBeDefined();
-
   expect(containerCreateWithMetadataDocument).toMatchObject({
     method: "POST",
     path: "/containers/with-metadata-document",

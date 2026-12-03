@@ -7,7 +7,11 @@ import {
   sealPrincipalMutation,
 } from "./principalMutationJournal";
 
-test.each(["unsupported", "organization-group", "creation-target"] as const)(
+test.each([
+  "unsupported",
+  "group-delete-missing-target",
+  "creation-target",
+] as const)(
   "an authenticated %s journal refuses an invalid operation route",
   async (failure) => {
     const fixture = await principalMutationJournalFixture();
@@ -16,11 +20,11 @@ test.each(["unsupported", "organization-group", "creation-target"] as const)(
     const mutation =
       failure === "unsupported"
         ? { ...fixture.mutation, kind: "unsupported" }
-        : failure === "organization-group"
+        : failure === "group-delete-missing-target"
           ? {
-              kind: "organization",
-              groupId,
-              request: request.organizationPolicy,
+              kind: "group-delete",
+              groupId: null,
+              request: { organizationPolicy: request.organizationPolicy },
             }
           : {
               kind: "group-create",

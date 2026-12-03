@@ -10,8 +10,9 @@ import type {
   AccessManifestBundleWire,
   ContainerMutationRequest,
 } from "@tearleads/validators/request";
-import { isContainerMutationResponse } from "@tearleads/validators/response";
+import { isContainerCreateWithMetadataDocumentResponse } from "@tearleads/validators/response";
 import { routeApp } from "../../src/routeApp";
+import { buildMetadataDocumentCreateRequest } from "./containerCreateRequests";
 import { createTestContainerKekMaterial } from "./containerKekMaterial";
 import { parentKekRef } from "./containerKeying";
 import { containerManifestRefs } from "./containerManifestRefs";
@@ -131,22 +132,32 @@ export async function createChildContainerFixture(
     parentKekRef: parentKekRef(input.parent.kekState),
     userRecipientKeys: [],
   };
-  const response = await routeApp.request("/containers", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${input.signer.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(request),
+  const metadataDocument = await buildMetadataDocumentCreateRequest({
+    containerId,
+    containerRequest: request,
+    parent: parentBundle,
+    parentContainerPath,
+    signer: input.signer,
   });
+  const response = await routeApp.request(
+    "/containers/with-metadata-document",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${input.signer.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ container: request, metadataDocument }),
+    },
+  );
 
   expect(response.status).toBe(200);
   const created = await response.json();
-  if (!isContainerMutationResponse(created))
-    throw new Error("Expected a container mutation acknowledgement");
+  if (!isContainerCreateWithMetadataDocumentResponse(created))
+    throw new Error("Expected a container-with-metadata acknowledgement");
   return {
     containerKeyEpochId,
     plaintextKek,
-    response: await withStoredContainerMutation(created),
+    response: await withStoredContainerMutation(created.container),
   };
 }

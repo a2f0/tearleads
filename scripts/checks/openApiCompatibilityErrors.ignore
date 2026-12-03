@@ -1,0 +1,10 @@
+# #3559; remove after merge to main.
+# Greenfield API surface cleanup (unused endpoints; flag day, no compatibility
+# shim): remove POST /containers,
+# POST /organizations/{organizationId}/billing/stripe/portal, and
+# PUT /principals/{principalType}/{principalId}/policy, which have zero
+# production callers. Delete these exact diagnostics, and this file, in the
+# follow-up metrics PR once main contains this contract.
+POST /containers api path removed without deprecation
+POST /organizations/{organizationId}/billing/stripe/portal api path removed without deprecation
+PUT /principals/{principalType}/{principalId}/policy api removed without deprecation

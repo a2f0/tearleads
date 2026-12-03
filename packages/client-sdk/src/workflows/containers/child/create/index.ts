@@ -24,7 +24,6 @@ import {
   resolveContainerKekEpochId,
   signContainerCreateEvent,
 } from "../../../../data/containers/shared/events";
-import { acknowledgeContainerMutation } from "../../../../data/containers/shared/mutationAcknowledgement";
 import {
   containerKekParentRef,
   containerManifestRef,
@@ -35,11 +34,9 @@ import {
 } from "../../../../data/containers/shared/projection";
 import type {
   BuildContainerCreatePlanInput,
-  ContainerCreateApi,
   ContainerCreatePlan,
   ContainerCreatePlanContext,
   ContainerMutationAuthor,
-  CreateRemoteContainerResult,
   MaterializedContainerCreatePlan,
 } from "../../../../data/containers/shared/types";
 import { assertContainerKekPathCurrent } from "../../../../data/documents/shared/containerKek";
@@ -50,25 +47,13 @@ import {
 } from "../../../../data/documents/shared/projection/projectionVerificationOptions";
 import {
   collectContainerWriterProjectionPrincipalPolicies,
-  nullOnProjectionVerificationCancellation,
-  type ProjectionUserKeyResolver,
   type ReferencedPrincipalPolicyWarmer,
-  requireProjectionUserKeyResolver,
 } from "../../../../data/keyingProjectionVerification";
 import { openPrincipalPolicyBundleReader } from "../../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import type { PrincipalPolicyCurrentEvidence } from "../../../../data/principalContracts/principalPolicyEvidence";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
-import { PrincipalPolicyRepairBudget } from "../../../principals/policyRepairBudget";
-import type { ContainerMutationCollaborators } from "../../containerMutationCollaborators";
 import { containerMutationRequestCore } from "../mutationRequestCore";
 import { requireUnwrappedKek } from "../rotation/rotationContext";
-import {
-  type ContainerCreateRepairState,
-  type RemoteContainerCreateInput,
-  type RemoteContainerCreateRequest,
-  repairContainerCreateFailure,
-  submitRemoteContainerCreate,
-} from "./createSubmission";
 
 function assertContainerCreatePlanInput(input: {
   containerKey: Uint8Array;
@@ -364,137 +349,3 @@ export async function buildMaterializedContainerCreatePlan(
 }
 
 export { childContainerWriterProjectionFromCreatePlan } from "./createProjection";
-
-async function createRemoteContainerWithRepairs(input: {
-  readonly containerId: string;
-  readonly containerKey: Uint8Array;
-  readonly eventId: string;
-  readonly metadataDocumentId: string;
-  readonly parentProjection: ContainerWriterProjectionResponse;
-  readonly request: RemoteContainerCreateInput;
-  readonly resolveProjectionUserKey: ProjectionUserKeyResolver;
-  readonly signedAt: string;
-}): Promise<{
-  readonly acknowledged: boolean;
-  readonly result: CreateRemoteContainerResult;
-} | null> {
-  let parentProjection = input.parentProjection;
-  const repairState: ContainerCreateRepairState = {
-    didRepairStaleParent: false,
-    policyRepairs: new PrincipalPolicyRepairBudget(),
-  };
-  for (;;) {
-    const materializedPlan = await buildMaterializedContainerCreatePlan({
-      author: input.request.author,
-      containerId: input.containerId,
-      containerKey: input.containerKey,
-      containerKeyEpochId: input.request.containerKeyEpochId,
-      eventId: input.eventId,
-      execSql: input.request.execSql,
-      metadataDocumentId: input.metadataDocumentId,
-      parentProjection,
-      parentSecretKey: input.request.parentSecretKey,
-      resolveProjectionUserKey: input.resolveProjectionUserKey,
-      signedAt: input.signedAt,
-      stillCurrent: input.request.stillCurrent,
-      warmReferencedPrincipalPolicies:
-        input.request.warmReferencedPrincipalPolicies,
-    });
-    const submitted = await submitRemoteContainerCreate({
-      apiClient: input.request.apiClient,
-      plan: materializedPlan.plan,
-      stillCurrent: input.request.stillCurrent,
-    });
-    if (!submitted) return null;
-    if (!submitted.ok) {
-      const repair = await repairContainerCreateFailure({
-        apiClient: input.request.apiClient,
-        failure: submitted,
-        parentContainerId: input.request.parentContainerId,
-        parentProjection,
-        state: repairState,
-        warmReferencedPrincipalPolicies:
-          input.request.warmReferencedPrincipalPolicies,
-        stillCurrent: input.request.stillCurrent,
-      });
-      if (repair.kind === "retry") {
-        parentProjection = repair.parentProjection;
-        continue;
-      }
-      if (repair.kind === "unavailable") {
-        return null;
-      }
-      submitted.report();
-      return null;
-    }
-    const acknowledged = await acknowledgeContainerMutation({
-      execSql: input.request.execSql,
-      plan: materializedPlan.plan,
-      response: submitted.response,
-      stillCurrent: input.request.stillCurrent,
-    });
-    return {
-      acknowledged,
-      result: {
-        containerKey: materializedPlan.containerKey,
-        containerId: submitted.response.containerId,
-        metadataDocumentId: materializedPlan.plan.metadataDocumentId,
-        plan: materializedPlan.plan,
-        response: submitted.response,
-      },
-    };
-  }
-}
-
-async function createRemoteContainerOutcome(
-  input: RemoteContainerCreateInput,
-): Promise<{
-  readonly acknowledged: boolean;
-  readonly result: CreateRemoteContainerResult;
-} | null> {
-  const resolveProjectionUserKey = requireProjectionUserKeyResolver(
-    input.resolveProjectionUserKey,
-    "Remote container create",
-  );
-  const parentProjection =
-    input.parentProjection ??
-    (await input.apiClient.getContainerWriterProjection(
-      input.parentContainerId,
-      { stillCurrent: input.stillCurrent },
-    ));
-  if (!parentProjection) {
-    return null;
-  }
-  return nullOnProjectionVerificationCancellation(() =>
-    createRemoteContainerWithRepairs({
-      containerId: input.containerId ?? crypto.randomUUID(),
-      containerKey:
-        input.containerKey ?? crypto.getRandomValues(new Uint8Array(32)),
-      eventId: input.eventId ?? crypto.randomUUID(),
-      metadataDocumentId: input.metadataDocumentId ?? crypto.randomUUID(),
-      parentProjection,
-      request: input,
-      resolveProjectionUserKey,
-      signedAt: input.signedAt ?? new Date().toISOString(),
-    }),
-  );
-}
-
-export async function createRemoteContainer(
-  collaborators: Pick<
-    ContainerMutationCollaborators<ContainerCreateApi>,
-    "api" | "encapsulationSecretKey" | "execSql"
-  >,
-  request: RemoteContainerCreateRequest,
-): Promise<CreateRemoteContainerResult | null> {
-  const input: RemoteContainerCreateInput = {
-    ...request,
-    apiClient: collaborators.api,
-    execSql: collaborators.execSql,
-    parentSecretKey: collaborators.encapsulationSecretKey,
-  };
-  const outcome = await createRemoteContainerOutcome(input);
-  return outcome?.acknowledged && input.stillCurrent?.() !== false
-    ? outcome.result
-    : null;
-}

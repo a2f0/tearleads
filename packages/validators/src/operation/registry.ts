@@ -23,7 +23,6 @@ import {
 } from "./blobBytes";
 import { getBlobDownloadOperation } from "./blobDownloads";
 import {
-  createContainerOperation,
   createContainerWithMetadataDocumentOperation,
   deleteContainerOperation,
   moveContainerOperation,
@@ -101,7 +100,6 @@ import {
   commitOrganizationGroupPolicyOperation,
   getPrincipalMemberEnvelopesOperation,
   getPrincipalPolicyOperation,
-  putPrincipalPolicyOperation,
 } from "./principals";
 import { getProjectionPolicyHistoryOperation } from "./projectionPolicyHistory";
 import {
@@ -131,7 +129,6 @@ import {
   changeStripePlanOperation,
   createStripeCheckoutOperation,
   createStripeCheckoutSessionOperation,
-  createStripePortalOperation,
   getStripeCheckoutOptionsOperation,
 } from "./stripeCheckout";
 import {
@@ -201,7 +198,6 @@ export const protocolOperations: readonly [
   typeof getContainerKekLogOperation,
   typeof listContainerDocumentLanesOperation,
   typeof listContainerParentLanesOperation,
-  typeof createContainerOperation,
   typeof createContainerWithMetadataDocumentOperation,
   typeof deleteContainerOperation,
   typeof moveContainerOperation,
@@ -223,7 +219,6 @@ export const protocolOperations: readonly [
   typeof getStripeCheckoutOptionsOperation,
   typeof createStripeCheckoutOperation,
   typeof createStripeCheckoutSessionOperation,
-  typeof createStripePortalOperation,
   typeof cancelStripeSubscriptionOperation,
   typeof changeStripePlanOperation,
   typeof getOrganizationDataUsageOperation,
@@ -245,7 +240,6 @@ export const protocolOperations: readonly [
   typeof getPrincipalMemberEnvelopesOperation,
   typeof getProjectionPolicyHistoryOperation,
   typeof commitOrganizationGroupPolicyOperation,
-  typeof putPrincipalPolicyOperation,
   typeof listRootIdentitiesOperation,
   typeof listRootOrganizationsOperation,
   typeof getRootOrganizationDataUsageOperation,
@@ -308,7 +302,6 @@ export const protocolOperations: readonly [
   getContainerKekLogOperation,
   listContainerDocumentLanesOperation,
   listContainerParentLanesOperation,
-  createContainerOperation,
   createContainerWithMetadataDocumentOperation,
   deleteContainerOperation,
   moveContainerOperation,
@@ -330,7 +323,6 @@ export const protocolOperations: readonly [
   getStripeCheckoutOptionsOperation,
   createStripeCheckoutOperation,
   createStripeCheckoutSessionOperation,
-  createStripePortalOperation,
   cancelStripeSubscriptionOperation,
   changeStripePlanOperation,
   getOrganizationDataUsageOperation,
@@ -352,7 +344,6 @@ export const protocolOperations: readonly [
   getPrincipalMemberEnvelopesOperation,
   getProjectionPolicyHistoryOperation,
   commitOrganizationGroupPolicyOperation,
-  putPrincipalPolicyOperation,
   listRootIdentitiesOperation,
   listRootOrganizationsOperation,
   getRootOrganizationDataUsageOperation,

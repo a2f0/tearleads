@@ -1,10 +1,6 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import {
-  attachmentBindings,
-  blobs,
-  documents,
-} from "@tearleads/api-shared/schema";
+import { attachmentBindings, blobs } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import type { AccessManifestBundleWire } from "@tearleads/validators/request";
 import { eq, sql } from "drizzle-orm";
@@ -49,10 +45,6 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     const metadataDocumentId = childManifest.state.metadataDocumentId;
     const blobId = crypto.randomUUID();
 
-    await db.insert(documents).values({
-      createdByFingerprint: owner.fingerprint,
-      id: metadataDocumentId,
-    });
     await db.insert(blobs).values({
       byteLength: 1,
       id: blobId,

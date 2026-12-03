@@ -1,21 +1,24 @@
 import { expect, test } from "bun:test";
 import {
-  isStripeReturnUrlRequest,
-  StripeReturnUrlRequestSchema,
+  isStripeCheckoutSessionRequest,
+  StripeCheckoutSessionRequestSchema,
 } from "./stripeCheckout";
 
-test("Stripe return URL requests preserve extensions and input identity", () => {
+test("Stripe checkout-session requests preserve extensions and input identity", () => {
   const input = {
+    priceId: "price_1",
     returnUrl: "https://app.example/billing",
     futureRequestField: true,
   };
-  const result = StripeReturnUrlRequestSchema.safeParse(input);
+  const result = StripeCheckoutSessionRequestSchema.safeParse(input);
 
   expect(result.success).toBe(true);
   if (result.success) {
     expect(result.data as unknown).toBe(input);
   }
-  expect(isStripeReturnUrlRequest(input)).toBe(true);
-  expect(isStripeReturnUrlRequest({})).toBe(false);
-  expect(isStripeReturnUrlRequest({ returnUrl: 5 })).toBe(false);
+  expect(isStripeCheckoutSessionRequest(input)).toBe(true);
+  expect(isStripeCheckoutSessionRequest({})).toBe(false);
+  expect(
+    isStripeCheckoutSessionRequest({ priceId: "price_1", returnUrl: 5 }),
+  ).toBe(false);
 });

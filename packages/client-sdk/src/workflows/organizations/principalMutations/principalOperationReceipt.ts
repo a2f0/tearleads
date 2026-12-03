@@ -6,8 +6,6 @@ import {
   isCommitOrganizationGroupPolicyResponse,
   isCreateOrganizationGroupResponse,
   isDeleteOrganizationGroupResponse,
-  isPrincipalPolicyMutationResponse,
-  type PrincipalPolicyMutationResponse,
 } from "@tearleads/validators/response";
 import type { AuthoredPrincipalMutation } from "../../../data/principals/principalMutationJournal";
 import { acknowledgeInitialGroupPolicy } from "../groupPolicy/groupPolicyMutationAcknowledgement";
@@ -17,8 +15,7 @@ import { assertAuthoredPrincipalMutationReceipt } from "./principalMutationRecei
 export type PrincipalMutationResponse =
   | CommitOrganizationGroupPolicyResponse
   | CreateOrganizationGroupResponse
-  | DeleteOrganizationGroupResponse
-  | PrincipalPolicyMutationResponse;
+  | DeleteOrganizationGroupResponse;
 
 /** Match both the operation's route and its exact authored policy artifacts. */
 export async function assertAuthoredPrincipalOperationReceipt(
@@ -29,13 +26,6 @@ export async function assertAuthoredPrincipalOperationReceipt(
     case "compound":
       if (!isCommitOrganizationGroupPolicyResponse(response)) break;
       return assertAuthoredPrincipalMutationReceipt(mutation.request, response);
-    case "organization":
-      if (!isPrincipalPolicyMutationResponse(response)) break;
-      await acknowledgedPrincipalPolicyCurrent({
-        request: mutation.request,
-        response,
-      });
-      return;
     case "group-create":
       if (!isCreateOrganizationGroupResponse(response)) break;
       await acknowledgeInitialGroupPolicy({

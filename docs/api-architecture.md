@@ -56,7 +56,6 @@ Write surfaces:
 | Turn two-factor off | `POST /auth/two-factor/disable` | `TwoFactorConfirmationRequest` |
 | Replace two-factor recovery codes | `POST /auth/two-factor/recovery-codes` | `TwoFactorConfirmationRequest` |
 | Commit the next [user device state](./developer/user-device-state.md#api) | `PUT /auth/device-state` | `CommitUserDeviceStateRequest` |
-| Store signed organization policy and member envelopes atomically (rejects `group`; group updates use `policy-commit`) | `PUT /principals/:principalType/:principalId/policy` | `OrganizationPrincipalPolicyRequest` |
 | Create an organization | `POST /organizations` | `CreateOrganizationRequest` |
 | Update the organization profile | `PUT /organizations/:organizationId/profile` | `UpdateOrganizationProfileRequest` |
 | Atomically advance a group policy and its signed organization-directory head | `PUT /organizations/:organizationId/groups/:groupId/policy-commit` | `CommitOrganizationGroupPolicyRequest` |
@@ -65,7 +64,6 @@ Write surfaces:
 | Bind encrypted roster profile document | `PUT /organizations/:organizationId/roster/:userId` | `UpdateOrganizationRosterEntryRequest` |
 | Require two-factor authentication of a member | `PUT /organizations/:organizationId/roster/:userId/two-factor` | `UpdateOrganizationRosterTwoFactorRequest` |
 | Create container with metadata document | `POST /containers/with-metadata-document` | `ContainerCreateWithMetadataDocumentRequest` |
-| Create container | `POST /containers` | `ContainerMutationRequest` |
 | Share container | `POST /containers/:containerId/share` | `ContainerMutationRequest` |
 | Revoke container grant | `POST /containers/:containerId/revoke` | `ContainerRotationRequest` |
 | Rekey container | `POST /containers/:containerId/rekey` | `ContainerRotationRequest` |

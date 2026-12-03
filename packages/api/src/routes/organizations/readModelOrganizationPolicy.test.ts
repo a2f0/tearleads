@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { users } from "@tearleads/api-shared/schema";
+import { organizations, users } from "@tearleads/api-shared/schema";
 import { generateKemSeedAndKeyPair, toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import {
+  isCommitOrganizationGroupPolicyResponse,
   isOrganizationReadModelResponse,
   isPrincipalPolicyBundleResponse,
-  isPrincipalPolicyMutationResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
@@ -96,22 +96,49 @@ test("organization policy transitions publish strict policy-head deltas", async 
     memberEnvelopes,
   });
 
-  const putPath = `/principals/organization/${organizationId}/policy`;
+  const [organization] = await db
+    .select({ adminGroupId: organizations.adminGroupId })
+    .from(organizations)
+    .where(eq(organizations.id, organizationId))
+    .limit(1);
+  invariant(organization, "expected organization");
+  const adminPolicyResponse = await routeApp.request(
+    `/principals/group/${organization.adminGroupId}/policy`,
+    { headers: authorization },
+  );
+  const currentAdminPolicy = await adminPolicyResponse.json();
+  invariant(
+    isPrincipalPolicyBundleResponse(currentAdminPolicy),
+    "expected admin group policy bundle",
+  );
+  const currentAdminGroupRequest = {
+    state: currentAdminPolicy.currentState,
+    encryptedPayload: currentAdminPolicy.currentPayload,
+    projection: currentAdminPolicy.currentProjection,
+    grants: currentAdminPolicy.currentGrants,
+    memberEnvelopes: currentAdminPolicy.currentMemberEnvelopes.envelopes,
+  };
+
+  const putPath = `/organizations/${organizationId}/groups/${organization.adminGroupId}/policy-commit`;
   const putInit = {
     method: "PUT",
     headers: {
       ...authorization,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(successor),
+    body: JSON.stringify({
+      groupPolicy: currentAdminGroupRequest,
+      organizationPolicy: successor,
+    }),
   };
   const putResponse = await routeApp.request(putPath, putInit);
   expect(putResponse.status).toBe(200);
-  const storedSuccessor = await putResponse.json();
+  const storedCommit = await putResponse.json();
   invariant(
-    isPrincipalPolicyMutationResponse(storedSuccessor),
+    isCommitOrganizationGroupPolicyResponse(storedCommit),
     "expected stored organization policy successor",
   );
+  const storedSuccessor = storedCommit.organizationPolicy;
 
   const deltaResponse = await routeApp.request(
     readModelPath(organizationId, snapshot.nextCursor),
@@ -153,8 +180,11 @@ test("organization policy transitions publish strict policy-head deltas", async 
   const rejectedResponse = await routeApp.request(putPath, {
     ...putInit,
     body: JSON.stringify({
-      ...successor,
-      state: { ...successor.state, signature: "invalid-signature" },
+      groupPolicy: currentAdminGroupRequest,
+      organizationPolicy: {
+        ...successor,
+        state: { ...successor.state, signature: "invalid-signature" },
+      },
     }),
   });
   expect(rejectedResponse.status).toBe(403);

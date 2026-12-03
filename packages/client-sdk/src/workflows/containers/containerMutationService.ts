@@ -1,6 +1,8 @@
 import type { CreateRemoteContainerResult } from "../../data/containers/shared/types";
-import { createRemoteContainer } from "./child/create";
-import type { RemoteContainerCreateRequest } from "./child/create/createSubmission";
+import {
+  createRemoteContainer,
+  type RemoteContainerCreateRequest,
+} from "./child/create/createRemote";
 import {
   type AppliedContainerMove,
   type MoveRemoteContainerRequest,

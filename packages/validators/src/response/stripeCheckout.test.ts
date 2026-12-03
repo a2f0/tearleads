@@ -4,7 +4,6 @@ import {
   isStripeCheckoutIntentResponse,
   isStripeCheckoutOptionsResponse,
   isStripeCheckoutSessionResponse,
-  isStripePortalResponse,
   StripeCheckoutOptionsResponseSchema,
 } from "./stripeCheckout";
 
@@ -117,13 +116,4 @@ test("accepts and rejects checkout-session responses", () => {
   expect(isStripeCheckoutSessionResponse({})).toBe(false);
   expect(isStripeCheckoutSessionResponse({ url: 5 })).toBe(false);
   expect(isStripeCheckoutSessionResponse(null)).toBe(false);
-});
-
-test("accepts and rejects portal responses", () => {
-  expect(
-    isStripePortalResponse({ portalUrl: "https://billing.stripe.com/x" }),
-  ).toBe(true);
-  expect(isStripePortalResponse({ portalUrl: null })).toBe(true);
-  expect(isStripePortalResponse({})).toBe(false);
-  expect(isStripePortalResponse({ portalUrl: 5 })).toBe(false);
 });

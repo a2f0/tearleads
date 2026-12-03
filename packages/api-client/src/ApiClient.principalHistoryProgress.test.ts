@@ -14,7 +14,9 @@ import {
 import { ApiClient } from "./ApiClient";
 
 const id = "11111111-1111-4111-8111-111111111111";
+const groupId = "22222222-2222-4222-8222-222222222222";
 const path = `${apiBaseUrl}/principals/organization/:principalId/policy`;
+const commitPath = `${apiBaseUrl}/organizations/:organizationId/groups/:groupId/policy-commit`;
 const pending = (step: number) => ({
   code: "principal_history_preparation_pending",
   committed: false,
@@ -35,25 +37,34 @@ for (const method of ["GET", "PUT"] as const) {
       client.setOnError(() => {
         failures += 1;
       });
-      const handler = method === "GET" ? http.get : http.put;
       server.use(
-        handler(path, () => {
-          calls += 1;
-          controller.abort();
-          return HttpResponse.json(pending(1), { status: 202 });
-        }),
+        method === "GET"
+          ? http.get(path, () => {
+              calls += 1;
+              controller.abort();
+              return HttpResponse.json(pending(1), { status: 202 });
+            })
+          : http.put(commitPath, () => {
+              calls += 1;
+              controller.abort();
+              return HttpResponse.json(pending(1), { status: 202 });
+            }),
       );
       const options = { signal: controller.signal };
       const result =
         method === "GET"
           ? await client.getCurrentPrincipalPolicy("organization", id, options)
-          : await client.putPrincipalPolicy(
-              "organization",
+          : await client.commitOrganizationGroupPolicyResult(
               id,
-              createPrincipalPolicyRequest(),
+              groupId,
+              {
+                groupPolicy: createPrincipalPolicyRequest(),
+                organizationPolicy: createPrincipalPolicyRequest(),
+              },
               options,
             );
-      expect(result).toBeNull();
+      if (method === "GET") expect(result).toBeNull();
+      else expect(result).toMatchObject({ ok: false, kind: "outcome-unknown" });
       expect(calls).toBe(1);
       expect(failures).toBe(0);
     },

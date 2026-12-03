@@ -24,7 +24,6 @@ stable across later [grants](../glossary/access.md#grant), recitations, and
 
 Signed container mutation routes are:
 
-- `POST /containers`
 - `POST /containers/with-metadata-document`
 - `POST /containers/:containerId/share`
 - `POST /containers/:containerId/revoke`
@@ -32,7 +31,7 @@ Signed container mutation routes are:
 - `POST /containers/:containerId/move`
 - `POST /containers/:containerId/recite` (`ContainerReciteRequest`)
 
-Create (`POST /containers`) and share use `ContainerMutationRequest`; the three
+Share uses `ContainerMutationRequest`; the three
 rotation routes (`revoke`, `rekey`, `move`) use `ContainerRotationRequest`,
 which adds optional carried descendant `containerRekeys[]` (up to
 `MAX_ROTATION_CONTAINER_REKEYS`, 64). The container with

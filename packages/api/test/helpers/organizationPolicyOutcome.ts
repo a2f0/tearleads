@@ -28,16 +28,5 @@ export async function prepareOrganizationPolicyAdvance(
     memberEnvelopes: original.currentMemberEnvelopes.envelopes,
     containerMutations: [],
   };
-  return {
-    body,
-    path: `/principals/organization/${organizationId}/policy`,
-    init: {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${actor.token}`,
-      },
-      body: JSON.stringify(body),
-    },
-  };
+  return { body };
 }

@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import {
-  createContainerOperation,
   createContainerWithMetadataDocumentOperation,
   deleteContainerOperation,
   moveContainerOperation,
@@ -15,7 +14,6 @@ import type { ApiServiceRuntime } from "../services/runtime";
 import { createContainerMutationsRoute } from "./containers/mutations";
 
 const containerOperations = [
-  createContainerOperation,
   createContainerWithMetadataDocumentOperation,
   deleteContainerOperation,
   moveContainerOperation,
@@ -62,11 +60,6 @@ test("container mutations authenticate before boundary parsing", async () => {
 test("container mutations reject invalid bodies at the HTTP boundary", async () => {
   const route = createRoute((_c, next) => next());
   const requests = [
-    route.request("/containers", {
-      body: "{}",
-      headers: { "Content-Type": "application/json" },
-      method: createContainerOperation.method,
-    }),
     route.request("/containers/with-metadata-document", {
       body: "{}",
       headers: { "Content-Type": "application/json" },
@@ -88,10 +81,10 @@ test("container mutations reject invalid bodies at the HTTP boundary", async () 
 
 test("container mutations return JSON for malformed request bodies", async () => {
   const route = createRoute((_c, next) => next());
-  const response = await route.request("/containers", {
+  const response = await route.request("/containers/with-metadata-document", {
     body: "{",
     headers: { "Content-Type": "application/json" },
-    method: createContainerOperation.method,
+    method: createContainerWithMetadataDocumentOperation.method,
   });
 
   expect(response.status).toBe(400);

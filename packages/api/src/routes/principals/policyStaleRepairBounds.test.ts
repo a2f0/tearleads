@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import { isPrincipalPolicyStaleErrorResponse } from "@tearleads/validators/response";
 import invariant from "invariant";
+import { withMetadataDocumentForCreate } from "../../../test/helpers/containerCreateRequests";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { seedLongPrincipalHistory } from "../../../test/helpers/longPrincipalHistory";
@@ -17,7 +18,11 @@ test("stale create replies keep response bytes and per-request database work bou
   await registerAndAuthenticateUsers(owner);
   const root = await bootstrapRoot(owner);
   const request = JSON.stringify(
-    await buildChildCreateRequest({ root, signer: owner }),
+    await withMetadataDocumentForCreate({
+      container: await buildChildCreateRequest({ root, signer: owner }),
+      parent: root.bundle,
+      signer: owner,
+    }),
   );
   const groupId = root.principalPolicies[0]?.principalId;
   invariant(groupId, "Expected Admins policy");
@@ -36,15 +41,18 @@ test("stale create replies keep response bytes and per-request database work bou
       });
       let completed = false;
       for (let attempt = 0; attempt < 20; attempt++) {
-        const response = await fetch(new URL("/containers", server.url), {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${owner.token}`,
+        const response = await fetch(
+          new URL("/containers/with-metadata-document", server.url),
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${owner.token}`,
+            },
+            body: request,
+            signal: AbortSignal.timeout(15_000),
           },
-          body: request,
-          signal: AbortSignal.timeout(15_000),
-        });
+        );
         const text = await response.text();
         if (response.status === 202) continue;
         expect(response.status, text).toBe(409);

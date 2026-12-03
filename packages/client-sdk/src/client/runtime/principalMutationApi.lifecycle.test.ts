@@ -11,7 +11,7 @@ for (const [nullable, interruption] of [
   [false, "deadline"],
   [true, "deadline"],
 ] as const) {
-  test.each(["group-create", "group-delete", "organization"] as const)(
+  test.each(["group-create", "group-delete"] as const)(
     `runtime ${nullable ? "nullable" : "result"} %s replays saved HTTP bytes after interruption and generation replacement (${interruption})`,
     async (kind) => {
       const fixture = await principalMutationJournalFixture();
@@ -47,16 +47,10 @@ for (const [nullable, interruption] of [
         organizationId,
         organizationPolicy: fixture.response.organizationPolicy,
       };
-      const response =
-        kind === "group-create"
-          ? creation
-          : kind === "group-delete"
-            ? deleted
-            : fixture.response.organizationPolicy;
+      const response = kind === "group-create" ? creation : deleted;
       const invalid = structuredClone(response);
       if ("group" in invalid) invalid.group.groupId = crypto.randomUUID();
-      else if ("groupId" in invalid) invalid.groupId = crypto.randomUUID();
-      else invalid.head.stateHash = "substituted-state-hash";
+      else invalid.groupId = crypto.randomUUID();
       const invalidReceipts = [invalid];
       if ("group" in response) {
         for (const field of ["memberCount", "keyEpoch"] as const) {
@@ -67,22 +61,15 @@ for (const [nullable, interruption] of [
         const builtin = structuredClone(response);
         builtin.group.isBuiltin = true;
         invalidReceipts.push(builtin);
-      } else if ("groupId" in response) {
+      } else {
         const changed = structuredClone(response);
         changed.organizationId = crypto.randomUUID();
         invalidReceipts.push(changed);
       }
       const expectedBody = JSON.stringify(
-        kind === "group-create"
-          ? createRequest
-          : kind === "group-delete"
-            ? deletion
-            : request.organizationPolicy,
+        kind === "group-create" ? createRequest : deletion,
       );
-      const expectedPath =
-        kind === "organization"
-          ? `/principals/organization/${organizationId}/policy`
-          : `/organizations/${organizationId}/groups${kind === "group-delete" ? `/${groupId}` : ""}`;
+      const expectedPath = `/organizations/${organizationId}/groups${kind === "group-delete" ? `/${groupId}` : ""}`;
       const committed = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
       const bodies: string[] = [];
@@ -126,21 +113,11 @@ for (const [nullable, interruption] of [
       const remove = nullable
         ? first.deleteOrganizationGroup
         : first.deleteOrganizationGroupResult;
-      const put = nullable
-        ? first.putPrincipalPolicy
-        : first.putPrincipalPolicyResult;
       let watchdog: ReturnType<typeof setTimeout> | undefined;
       const sent =
         kind === "group-create"
           ? create(organizationId, createRequest, options)
-          : kind === "group-delete"
-            ? remove(organizationId, groupId, deletion, options)
-            : put(
-                "organization",
-                organizationId,
-                request.organizationPolicy,
-                options,
-              );
+          : remove(organizationId, groupId, deletion, options);
       // Attach rejection handling before aborting the in-flight request.
       const outcome = sent.catch((error: unknown) => error);
       try {

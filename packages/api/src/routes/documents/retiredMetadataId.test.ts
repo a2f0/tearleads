@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import { authenticate } from "../../../test/helpers/authenticate";
+import { withMetadataDocumentForCreate } from "../../../test/helpers/containerCreateRequests";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
 import { postDocumentPurge } from "../../../test/helpers/documentPurge";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
@@ -9,7 +10,6 @@ import {
   bootstrapRoot,
   createDocument,
   createDocumentRequest,
-  kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
@@ -31,19 +31,6 @@ test("a deleted container's metadata document ID cannot start a new document his
       },
       body: JSON.stringify(request),
     });
-  const created = await postDocument(
-    await createDocumentRequest({
-      owner,
-      documentId,
-      root: {
-        ...root,
-        bundle: child.accessManifest,
-        kekState: await kekStateFromContainerResponse(child),
-      },
-      containerPath: [root.bundle, child.accessManifest],
-    }),
-  );
-  expect(created.status).toBe(200);
   const deleted = await routeApp.request(`/containers/${child.containerId}`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${owner.token}` },
@@ -56,20 +43,27 @@ test("a deleted container's metadata document ID cannot start a new document his
   expect(await recreated.json()).toEqual({
     error: "Document ID belongs to a deleted container",
   });
-  const newContainer = await routeApp.request("/containers", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
+  const newContainer = await routeApp.request(
+    "/containers/with-metadata-document",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${owner.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(
+        await withMetadataDocumentForCreate({
+          container: await buildChildCreateRequest({
+            root,
+            signer: owner,
+            metadataDocumentId: documentId,
+          }),
+          parent: root.bundle,
+          signer: owner,
+        }),
+      ),
     },
-    body: JSON.stringify(
-      await buildChildCreateRequest({
-        root,
-        signer: owner,
-        metadataDocumentId: documentId,
-      }),
-    ),
-  });
+  );
   expect(newContainer.status).toBe(409);
   expect(await newContainer.json()).toEqual({
     error: "Container metadata document already exists",
@@ -90,20 +84,27 @@ test("a purged document ID cannot become a new container's metadata document", a
   });
   expect(purged.status, await purged.clone().text()).toBe(200);
 
-  const newContainer = await routeApp.request("/containers", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
+  const newContainer = await routeApp.request(
+    "/containers/with-metadata-document",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${owner.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(
+        await withMetadataDocumentForCreate({
+          container: await buildChildCreateRequest({
+            root,
+            signer: owner,
+            metadataDocumentId: created.id,
+          }),
+          parent: root.bundle,
+          signer: owner,
+        }),
+      ),
     },
-    body: JSON.stringify(
-      await buildChildCreateRequest({
-        root,
-        signer: owner,
-        metadataDocumentId: created.id,
-      }),
-    ),
-  });
+  );
   expect(newContainer.status).toBe(409);
   expect(await newContainer.json()).toEqual({
     error: "Container metadata document was permanently purged",

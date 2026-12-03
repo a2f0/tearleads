@@ -150,12 +150,11 @@ claim that the operation rolled back. Only a valid 202 preparation response or
 the validated `principal_history_preparation_unavailable` 503 proves rollback,
 and only the 202 permits the continuation loop.
 
-`ApiClient.putPrincipalPolicyResult` and `commitOrganizationGroupPolicyResult`
-retain that classification for callers preserving authored requests. Their
-convenience methods still return a value or null; default error callbacks report
-the final outcome classification once, after transport errors are classified.
-The HTTP acceptance probe independently enforces a 15-second deadline on every
-request, including writes.
+`ApiClient.commitOrganizationGroupPolicyResult` retains that classification for
+callers preserving authored requests. Its convenience method still returns a
+value or null; default error callbacks report the final outcome classification
+once, after transport errors are classified. The HTTP acceptance probe
+independently enforces a 15-second deadline on every request, including writes.
 
 ## Mutation acknowledgements
 

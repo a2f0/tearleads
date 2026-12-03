@@ -6,12 +6,8 @@ import {
   isCommitOrganizationGroupPolicyOperationResponse,
   isGetPrincipalMemberEnvelopesOperationResponse,
   isGetPrincipalPolicyOperationResponse,
-  isPutPrincipalPolicyOperationRequest,
-  isPutPrincipalPolicyOperationResponse,
-  operationRequestPath,
   operationRequestPathWithQuery,
   type PrincipalPolicyPageQuery,
-  putPrincipalPolicyOperation,
 } from "@tearleads/validators/operation";
 
 export const commitOrganizationGroupPolicy = {
@@ -59,17 +55,5 @@ export const getPrincipalMemberEnvelopes = {
       { principalId, principalType },
       { stateHash },
     );
-  },
-};
-
-export const putPrincipalPolicy = {
-  isRequest: isPutPrincipalPolicyOperationRequest,
-  isResponse: isPutPrincipalPolicyOperationResponse,
-  method: putPrincipalPolicyOperation.method,
-  path(principalType: "organization", principalId: string) {
-    return operationRequestPath(putPrincipalPolicyOperation, {
-      principalId,
-      principalType,
-    });
   },
 };

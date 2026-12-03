@@ -79,7 +79,7 @@ test.each(["create", "share", "rekey", "revoke", "move"] as const)(
           ? fixture.destination
           : fixture.source;
       },
-      createContainerResult: denySubmission,
+      createContainerWithMetadataDocumentResult: denySubmission,
       shareContainer: denySubmission,
       rekeyContainer: denySubmission,
       revokeContainer: denySubmission,

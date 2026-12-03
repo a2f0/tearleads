@@ -6,7 +6,6 @@ import {
   type DeleteOrganizationGroupRequest,
   DeleteOrganizationGroupRequestSchema,
   type OrganizationPrincipalPolicyRequest,
-  OrganizationPrincipalPolicyRequestSchema,
 } from "@tearleads/validators/request";
 import { isUuidV4String } from "@tearleads/validators/util";
 
@@ -25,11 +24,6 @@ export type AuthoredPrincipalMutation =
       readonly kind: "group-delete";
       readonly groupId: string;
       readonly request: DeleteOrganizationGroupRequest;
-    }
-  | {
-      readonly kind: "organization";
-      readonly groupId: null;
-      readonly request: OrganizationPrincipalPolicyRequest;
     };
 
 interface SignerScope {
@@ -48,18 +42,6 @@ export function readPrincipalMutation(
   const groupId: unknown = Reflect.get(value, "groupId");
   const kind: unknown = Reflect.get(value, "kind");
   const body: unknown = Reflect.get(value, "request");
-  if (kind === "organization") {
-    if (groupId !== null)
-      throw new Error("Organization journal target differs");
-    const request = OrganizationPrincipalPolicyRequestSchema.parse(body);
-    assertStateScope(
-      request.state,
-      "organization",
-      scope.organizationId,
-      scope,
-    );
-    return { kind, groupId, request };
-  }
   if (typeof groupId !== "string" || !isUuidV4String(groupId))
     throw new Error("Principal mutation journal group target is invalid");
   if (kind === "group-create") {

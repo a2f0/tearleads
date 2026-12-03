@@ -3,7 +3,10 @@ import type { VerifiedDocumentLinkSetManifest } from "@tearleads/crypto";
 import { emptyVersionVector } from "@tearleads/loro";
 import { createTestUser } from "@tearleads/test-utils";
 import type { AccessManifestBundleWire } from "@tearleads/validators/request";
-import { isContainerMutationResponse } from "@tearleads/validators/response";
+import {
+  isContainerCreateWithMetadataDocumentResponse,
+  isContainerMutationResponse,
+} from "@tearleads/validators/response";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
 import {
@@ -11,6 +14,7 @@ import {
   buildBind,
   stageBlob,
 } from "../../../test/helpers/blobAttachmentKit";
+import { withMetadataDocumentForCreate } from "../../../test/helpers/containerCreateRequests";
 import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
@@ -49,12 +53,20 @@ async function organizationWithSharedChild() {
   const root = await bootstrapRoot(owner);
   const created = await postAs(
     owner.token,
-    "/containers",
-    await buildChildCreateRequest({ root, signer: owner }),
+    "/containers/with-metadata-document",
+    await withMetadataDocumentForCreate({
+      container: await buildChildCreateRequest({ root, signer: owner }),
+      parent: root.bundle,
+      signer: owner,
+    }),
   );
   expect(created.status).toBe(200);
-  const child = await created.json();
-  invariant(isContainerMutationResponse(child), "expected child container");
+  const createdBody = await created.json();
+  invariant(
+    isContainerCreateWithMetadataDocumentResponse(createdBody),
+    "expected child container",
+  );
+  const child = createdBody.container;
   const childManifest = await accessManifestFromContainerResponse(child);
   const granted = await postAs(
     owner.token,

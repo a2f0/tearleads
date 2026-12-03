@@ -69,17 +69,6 @@ export class PrincipalPolicyArea {
     return this.policies.get(...args);
   }
 
-  putPrincipalPolicy(...args: Parameters<PrincipalPolicyRequests["put"]>) {
-    return this.policies.put(...args);
-  }
-
-  /** Preserves unknown outcomes for authored organization directory writes. */
-  putPrincipalPolicyResult(
-    ...args: Parameters<PrincipalPolicyRequests["putResult"]>
-  ) {
-    return this.policies.putResult(...args);
-  }
-
   commitOrganizationGroupPolicy(
     organizationId: string,
     groupId: string,

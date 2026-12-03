@@ -1,12 +1,8 @@
 import { test } from "bun:test";
-import type {
-  ContainerCreateWithMetadataDocumentRequest,
-  ContainerMutationRequest,
-} from "../request";
+import type { ContainerCreateWithMetadataDocumentRequest } from "../request";
 import type {
   ContainerCreateWithMetadataDocumentResponse,
   ContainerDeleteResponse,
-  ContainerMutationResponse,
 } from "../response";
 import type { operations, paths } from "./generatedOpenApi";
 
@@ -40,11 +36,6 @@ type NormalizeWireType<Value> = Value extends readonly (infer Item)[]
       }
     : Value;
 
-type CreateOperation = operations["containers.create"];
-type CreateRequest =
-  CreateOperation["requestBody"]["content"]["application/json"];
-type CreateResponse =
-  CreateOperation["responses"][200]["content"]["application/json"];
 type MetadataOperation = operations["containers.withMetadataDocument.create"];
 type MetadataRequest =
   MetadataOperation["requestBody"]["content"]["application/json"];
@@ -57,20 +48,6 @@ type DeleteResponse =
 function assertType<Condition extends true>(_condition?: Condition): void {}
 
 test("generated OpenAPI types match container mutation contracts", () => {
-  assertType<IsEqual<paths["/containers"]["post"], CreateOperation>>();
-  assertType<
-    IsAssignable<
-      NormalizeWireType<CreateRequest>,
-      NormalizeWireType<ContainerMutationRequest>
-    >
-  >();
-  assertType<
-    IsAssignable<
-      NormalizeWireType<CreateResponse>,
-      NormalizeWireType<ContainerMutationResponse>
-    >
-  >();
-
   assertType<
     IsEqual<
       paths["/containers/with-metadata-document"]["post"],

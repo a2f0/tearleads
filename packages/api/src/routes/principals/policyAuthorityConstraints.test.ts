@@ -112,20 +112,45 @@ async function prepareOrganizationPolicySuccessor(input: {
   return { currentState, organizationId, successor };
 }
 
-function putOrganizationPolicy(input: {
+async function putOrganizationPolicy(input: {
   readonly actor: ReturnType<typeof createTestUser>;
   readonly organizationId: string;
   readonly successor: Awaited<ReturnType<typeof createSignedSuccessor>>;
 }) {
+  const [organization] = await db
+    .select({ adminGroupId: organizations.adminGroupId })
+    .from(organizations)
+    .where(eq(organizations.id, input.organizationId))
+    .limit(1);
+  invariant(organization, "expected organization");
+  const adminState = await getCurrentPrincipalState(
+    "group",
+    organization.adminGroupId,
+    db,
+  );
+  invariant(adminState, "expected Admins policy");
+  const adminPolicy = await getPrincipalPolicyForStateWithExecutor(
+    db,
+    adminState,
+  );
   return routeApp.request(
-    `/principals/organization/${input.organizationId}/policy`,
+    `/organizations/${input.organizationId}/groups/${organization.adminGroupId}/policy-commit`,
     {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${input.actor.token}`,
       },
-      body: JSON.stringify(input.successor),
+      body: JSON.stringify({
+        groupPolicy: {
+          state: adminPolicy.currentState,
+          encryptedPayload: adminPolicy.currentPayload,
+          projection: adminPolicy.currentProjection,
+          grants: adminPolicy.currentGrants,
+          memberEnvelopes: adminPolicy.currentMemberEnvelopes.envelopes,
+        },
+        organizationPolicy: input.successor,
+      }),
     },
   );
 }
@@ -233,17 +258,11 @@ test("PUT policy rejects an organization descriptor with the wrong reserved grou
     payloadCiphertext,
   });
 
-  const response = await routeApp.request(
-    `/principals/organization/${organizationId}/policy`,
-    {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${actor.token}`,
-      },
-      body: JSON.stringify(successor),
-    },
-  );
+  const response = await putOrganizationPolicy({
+    actor,
+    organizationId,
+    successor,
+  });
 
   expect(response.status).toBe(400);
   expect(await response.json()).toEqual({

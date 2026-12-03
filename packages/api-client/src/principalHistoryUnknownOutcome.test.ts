@@ -2,7 +2,6 @@ import { expect } from "bun:test";
 import {
   commitOrganizationGroupPolicyOperation,
   getPrincipalPolicyOperation,
-  putPrincipalPolicyOperation,
 } from "@tearleads/validators/operation";
 import { HttpResponse, http } from "msw";
 import { createPrincipalPolicyRequest } from "../test/helpers/apiClientTestFactories";
@@ -56,7 +55,7 @@ for (const method of ["GET", "PUT"] as const) {
             operation:
               method === "GET"
                 ? getPrincipalPolicyOperation
-                : putPrincipalPolicyOperation,
+                : commitOrganizationGroupPolicyOperation,
             validator: (value): value is Record<string, unknown> =>
               typeof value === "object" && value !== null,
             options: { reportErrors: false },
@@ -106,20 +105,26 @@ for (const status of [200, 401, 408, 409, 499, 502]) {
 }
 
 testApiClient(
-  "the public organization write result preserves an unknown outcome",
+  "the public group policy commit result preserves an unknown outcome",
   async () => {
     let calls = 0;
     server.use(
-      http.put(`${apiBaseUrl}/principals/organization/:id/policy`, () => {
-        calls += 1;
-        return HttpResponse.error();
-      }),
+      http.put(
+        `${apiBaseUrl}/organizations/:organizationId/groups/:groupId/policy-commit`,
+        () => {
+          calls += 1;
+          return HttpResponse.error();
+        },
+      ),
     );
     const client = new ApiClient(apiBaseUrl);
-    const result = await client.putPrincipalPolicyResult(
-      "organization",
+    const result = await client.commitOrganizationGroupPolicyResult(
       "11111111-1111-4111-8111-111111111111",
-      createPrincipalPolicyRequest(),
+      "22222222-2222-4222-8222-222222222222",
+      {
+        groupPolicy: createPrincipalPolicyRequest(),
+        organizationPolicy: createPrincipalPolicyRequest(),
+      },
       { reportErrors: false },
     );
     expect(result).toMatchObject({ ok: false, kind: "outcome-unknown" });

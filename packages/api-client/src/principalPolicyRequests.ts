@@ -3,13 +3,11 @@ import {
   createOrganizationGroupOperation,
   deleteOrganizationGroupOperation,
   getPrincipalMemberEnvelopesOperation,
-  putPrincipalPolicyOperation,
 } from "@tearleads/validators/operation";
 import type {
   CommitOrganizationGroupPolicyRequest,
   CreateOrganizationGroupWithPolicyRequest,
   DeleteOrganizationGroupRequest,
-  OrganizationPrincipalPolicyRequest,
 } from "@tearleads/validators/request";
 import type {
   CurrentPrincipalMemberEnvelopesResponse,
@@ -32,7 +30,6 @@ import { deleteOrganizationGroup } from "./routes/organizations/deleteGroup";
 import {
   commitOrganizationGroupPolicy,
   getPrincipalMemberEnvelopes,
-  putPrincipalPolicy,
 } from "./routes/principals/policy";
 import type { RequestResult, RequestResultOptions } from "./types";
 
@@ -122,33 +119,6 @@ export class PrincipalPolicyRequests {
     return Object.keys(options).length > 0
       ? request()
       : dedupedRequest(this.cache, key, request);
-  }
-
-  put(...args: Parameters<PrincipalPolicyRequests["putResult"]>) {
-    return this.putResult(...args).then((result) =>
-      result.ok ? result.data : null,
-    );
-  }
-
-  putResult(
-    principalType: "organization",
-    principalId: string,
-    input: OrganizationPrincipalPolicyRequest,
-    options: RequestResultOptions = {},
-  ) {
-    const key = JSON.stringify([principalType, principalId]);
-    this.cache.delete(key);
-    return principalHistoryRequest(this.runtime, {
-      path: putPrincipalPolicy.path(principalType, principalId),
-      validator: putPrincipalPolicy.isResponse,
-      method: putPrincipalPolicy.method,
-      body: JSON.stringify(input),
-      options: {
-        expectedPaymentRequiredOrganizationId: principalId,
-        ...options,
-      },
-      operation: putPrincipalPolicyOperation,
-    }).finally(() => this.cache.delete(key));
   }
 
   createResult(

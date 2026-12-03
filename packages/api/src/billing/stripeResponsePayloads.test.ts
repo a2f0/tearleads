@@ -9,7 +9,6 @@ import { getStripeSyncOption, StripeApiError } from "./stripeApi";
 import { createCheckoutSession } from "./stripeCheckoutSession";
 import {
   cancelSubscriptionAtPeriodEnd,
-  createPortalSession,
   findLiveOrgSubscription,
 } from "./stripeSubscriptionManagement";
 
@@ -76,26 +75,6 @@ describe("single-field responses", () => {
     expect(
       await cancelSubscriptionAtPeriodEnd("sub_1", { env: ENV, fetchImpl }),
     ).toEqual({ cancelAt: at });
-  });
-
-  const urlCases: ReadonlyArray<readonly [unknown, string | null]> = [
-    [{ url: "https://stripe.test/x", id: "bps_1" }, "https://stripe.test/x"],
-    [{ url: "" }, null],
-    [{ url: 5 }, null],
-    [{ url: { href: "https://stripe.test/x" } }, null],
-    [{}, null],
-    [null, null],
-    [["https://stripe.test/x"], null],
-  ];
-
-  test.each(urlCases)("portal response %j reads %p", async (body, url) => {
-    const { fetchImpl } = queuedFetch([body]);
-    expect(
-      await createPortalSession(
-        { customerId: "cus_1", returnUrl: "https://app.test/billing" },
-        { env: ENV, fetchImpl },
-      ),
-    ).toBe(url);
   });
 
   const sessionCases: ReadonlyArray<

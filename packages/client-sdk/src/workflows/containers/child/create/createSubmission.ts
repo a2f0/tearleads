@@ -1,47 +1,16 @@
-import type {
-  ContainerMutationResponse,
-  ContainerWriterProjectionResponse,
-} from "@tearleads/validators/response";
+import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import { isStaleParentContainerPathFailure } from "../../../../data/containers/shared/mutationFailures";
 import type {
   ContainerCreateApi,
-  ContainerCreatePlan,
-  ContainerMutationAuthor,
   ContainerMutationSubmitFailure,
 } from "../../../../data/containers/shared/types";
-import type {
-  ProjectionUserKeyResolver,
-  ReferencedPrincipalPolicyWarmer,
-} from "../../../../data/keyingProjectionVerification";
-import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
+import type { ReferencedPrincipalPolicyWarmer } from "../../../../data/keyingProjectionVerification";
 import { recoverPrincipalPolicyRepair } from "../../../principals/policyRepair";
 import type { PrincipalPolicyRepairBudget } from "../../../principals/policyRepairBudget";
 
 export interface ContainerCreateRepairState {
   didRepairStaleParent: boolean;
   policyRepairs: PrincipalPolicyRepairBudget;
-}
-
-export interface RemoteContainerCreateRequest {
-  author: ContainerMutationAuthor;
-  containerId?: string | undefined;
-  containerKey?: Uint8Array | undefined;
-  containerKeyEpochId?: string | undefined;
-  eventId?: string | undefined;
-  metadataDocumentId?: string | undefined;
-  parentContainerId: string;
-  parentProjection?: ContainerWriterProjectionResponse | undefined;
-  resolveProjectionUserKey: ProjectionUserKeyResolver;
-  signedAt?: string | undefined;
-  stillCurrent?: (() => boolean) | undefined;
-  warmReferencedPrincipalPolicies?: ReferencedPrincipalPolicyWarmer | undefined;
-}
-
-export interface RemoteContainerCreateInput
-  extends RemoteContainerCreateRequest {
-  apiClient: ContainerCreateApi;
-  execSql: ExecSql;
-  parentSecretKey: Uint8Array;
 }
 
 type ContainerCreateFailureRepair =
@@ -51,31 +20,6 @@ type ContainerCreateFailureRepair =
       readonly kind: "retry";
       readonly parentProjection: ContainerWriterProjectionResponse;
     };
-
-export async function submitRemoteContainerCreate(input: {
-  readonly apiClient: ContainerCreateApi;
-  readonly plan: ContainerCreatePlan;
-  readonly stillCurrent?: (() => boolean) | undefined;
-}): Promise<
-  | {
-      readonly ok: true;
-      readonly response: ContainerMutationResponse;
-    }
-  | ContainerMutationSubmitFailure
-  | null
-> {
-  if (input.stillCurrent?.() === false) return null;
-  const result = await input.apiClient.createContainerResult(
-    input.plan.request,
-    {
-      expectedPaymentRequiredOrganizationId: input.plan.state.organizationId,
-      reportErrors: false,
-      // A signed create must not renew or replay for a retired caller.
-      stillCurrent: input.stillCurrent,
-    },
-  );
-  return result.ok ? { ok: true, response: result.data } : result;
-}
 
 export async function repairContainerCreateFailure(input: {
   readonly apiClient: ContainerCreateApi;
