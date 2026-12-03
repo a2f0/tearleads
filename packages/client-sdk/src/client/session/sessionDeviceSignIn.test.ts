@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+import { createMockRequestFailure } from "@tearleads/test-utils";
 import { setGeneratedIdentity } from "../../../test/helpers/data/clientTestSupport";
 import { createApi, createSessionHarness } from "./session.testFixtures";
+import type { DeviceEnroller } from "./sessionTypes";
 
 const signedIn = {
   authenticated: true,
@@ -20,19 +22,39 @@ const deviceKey = {
 async function harness(options: {
   /** Fingerprints the server answers as unknown. */
   unknown?: readonly string[];
+  /** Fingerprints whose sign-in fails because the server is unreachable. */
+  unreachable?: readonly string[];
   deviceKey?: typeof deviceKey | null | "throws";
+  enrollDevice?: DeviceEnroller;
 }) {
   const attempts: { fingerprint: string; privateKey: Uint8Array }[] = [];
   const errors: unknown[] = [];
+  let challengeStatus: number | null = null;
   const sign = async (fingerprint: string, privateKey: Uint8Array) => {
     attempts.push({ fingerprint, privateKey });
-    return options.unknown?.includes(fingerprint) ? null : signedIn;
+    challengeStatus = options.unknown?.includes(fingerprint)
+      ? 404
+      : options.unreachable?.includes(fingerprint)
+        ? 503
+        : null;
+    // A fresh response each time, as the real client returns.
+    return challengeStatus === null ? { ...signedIn } : null;
   };
+  const api = createApi({
+    authenticate: sign,
+    authenticateWithChallenge: sign,
+  });
+  // The failure the client records for the last challenge request.
+  api.getRequestFailure = () =>
+    challengeStatus === null
+      ? null
+      : createMockRequestFailure({
+          message: "refused",
+          status: challengeStatus,
+        });
   const created = createSessionHarness({
-    api: createApi({
-      authenticate: sign,
-      authenticateWithChallenge: sign,
-    }),
+    api,
+    enrollDevice: options.enrollDevice,
     deviceSignInKey: async () => {
       if (options.deviceKey === "throws") throw new Error("database busy");
       return options.deviceKey ?? null;
@@ -94,4 +116,43 @@ test("a failed device key lookup is logged and the root key signs in", async () 
   expect(attempts.map((attempt) => attempt.fingerprint)).toEqual([
     identity.signingFingerprint ?? "",
   ]);
+});
+
+test("an unreachable server does not fall back to the root key", async () => {
+  const { attempts, session } = await harness({
+    deviceKey,
+    unreachable: [deviceKey.fingerprint],
+  });
+  await expect(session.login()).resolves.toBe(false);
+  expect(attempts.map((attempt) => attempt.fingerprint)).toEqual([
+    deviceKey.fingerprint,
+  ]);
+  expect(session.isAuthenticated).toBe(false);
+});
+
+test("a renewal whose device key was refused enrolls again", async () => {
+  const enrolled: string[] = [];
+  const refused = await harness({
+    deviceKey,
+    unknown: [deviceKey.fingerprint],
+    enrollDevice: async ({ userId }) => {
+      enrolled.push(userId);
+    },
+  });
+  await refused.session.login();
+  expect(enrolled).toEqual(["user-1"]);
+  // The device key is refused again at renewal, so enrollment runs again
+  // and can find the removal; an accepted key leaves a renewal alone.
+  await expect(refused.session.renewExpired()).resolves.toBe(true);
+  expect(enrolled).toEqual(["user-1", "user-1"]);
+
+  const accepted = await harness({
+    deviceKey,
+    enrollDevice: async ({ userId }) => {
+      enrolled.push(userId);
+    },
+  });
+  await accepted.session.login();
+  await accepted.session.renewExpired();
+  expect(enrolled).toEqual(["user-1", "user-1", "user-1"]);
 });

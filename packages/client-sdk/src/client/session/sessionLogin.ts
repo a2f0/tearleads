@@ -3,6 +3,7 @@ import {
   type LoginSecondFactor,
   TwoFactorLoginError,
 } from "@tearleads/api-client";
+import { challengeOperation } from "@tearleads/validators/operation";
 import {
   requireUserIdentityAvailable,
   type SessionIdentityAcknowledgments,
@@ -117,15 +118,31 @@ function requestSignIn(
 }
 
 /**
+ * Sign-ins whose device key the server did not know, so the root key signed
+ * in instead. Enrollment runs for these even on a renewal: a removed install
+ * finds its removal there and stops offering the key.
+ */
+const deviceKeyRefused = new WeakSet<object>();
+
+/** Whether the server answered the last challenge request "unknown key". */
+function challengeKeyUnknown(api: ApiClient): boolean {
+  const failure = api.getRequestFailure({
+    method: challengeOperation.method,
+    path: challengeOperation.path,
+  });
+  return failure?.status === 404;
+}
+
+/**
  * Signs in with this install's device key when it is enrolled, and otherwise
  * with the root key in `root`. A challenge handed to the sign-in was issued
  * to the root key at registration, so it is answered with that key.
  *
  * The server knows no key it has removed, so a removed install's device key
  * is answered as unknown and the sign-in falls back to the root key, which
- * the install still holds until pairing replaces this path (#3503).
- * Enrollment then finds the removal. A refusal that is not "unknown key",
- * such as a suspension or a missing second factor, is the sign-in's answer.
+ * the install still holds until pairing replaces this path (#3503). Only that
+ * answer falls back: an unreachable server or any other refusal is the
+ * sign-in's answer, as it would be for the root key.
  */
 async function signInWithInstallKey(
   dependencies: SessionDependencies,
@@ -140,19 +157,24 @@ async function signInWithInstallKey(
           dependencies.logError("Device sign-in key unavailable", error);
           return null;
         });
-  if (deviceKey && root.isCurrent()) {
-    const signedIn = await requestSignIn(dependencies.api, session, {
-      ...root,
-      ...deviceKey,
-    });
-    if (signedIn || !root.isCurrent()) return signedIn;
+  // A newer sign-in replaced this one while the key was read.
+  if (!root.isCurrent()) return null;
+  if (!deviceKey) return requestSignIn(dependencies.api, session, root);
+  const signedIn = await requestSignIn(dependencies.api, session, {
+    ...root,
+    ...deviceKey,
+  });
+  if (signedIn || !root.isCurrent() || !challengeKeyUnknown(dependencies.api)) {
+    return signedIn;
   }
-  return requestSignIn(dependencies.api, session, root);
+  const fallback = await requestSignIn(dependencies.api, session, root);
+  if (fallback) deviceKeyRefused.add(fallback);
+  return fallback;
 }
 
 /**
  * Enrolls this install in the user's device chain. A renewal keeps the
- * enrollment of the sign-in it renews. The sign-in check login held ended when
+ * enrollment of the sign-in it renews, unless its device key was refused. The sign-in check login held ended when
  * the context committed, so enrollment gets one for the session it belongs to.
  */
 async function enrollAfterSignIn(
@@ -166,7 +188,8 @@ async function enrollAfterSignIn(
 ): Promise<void> {
   const { identitySnapshot, renewal } = signIn;
   const { encapsulationKeyPair, signingKeyPair } = identitySnapshot;
-  if (renewal || !dependencies.enrollDevice) return;
+  if (!dependencies.enrollDevice) return;
+  if (renewal && !deviceKeyRefused.has(authentication)) return;
   if (!encapsulationKeyPair || !signingKeyPair) return;
   // Committing the context notified listeners; one of them may already have
   // signed out or replaced this sign-in, which enrollment must not outlive.

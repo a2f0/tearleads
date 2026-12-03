@@ -14,7 +14,7 @@ interface InstallDeviceDependencies {
   readonly api: ApiClient;
   /** The user this install's trust store binds a root signing key to. */
   readonly boundUserId: (rootFingerprint: string) => Promise<string | null>;
-  readonly database: Database;
+  readonly database: Pick<Database, "execSql" | "status">;
   readonly identityTrustDomain: string | null;
   readonly log: (message: string) => void;
   /** The session, which is created after these hooks are. */
