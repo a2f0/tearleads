@@ -21,7 +21,13 @@ import {
 } from "../../test/helpers/keyingWriterProjectionKit";
 import { buildRootRevokeRequest } from "../../test/helpers/keyingWriterProjectionRevoke";
 import { registerUser } from "../../test/helpers/registerUser";
-import { decodeServedDocumentProjection } from "../../test/helpers/servedWriterProjection";
+import {
+  decodeServedContainerProjection,
+  decodeServedDocumentProjection,
+  decodeServedDocumentProjectionItem,
+  queryContainerWriterProjectionRequest,
+  queryDocumentWriterProjectionRequest,
+} from "../../test/helpers/servedWriterProjection";
 import { withStoredContainerMutation } from "../../test/helpers/storedContainerMutation";
 import { routeApp } from "../routeApp";
 
@@ -73,13 +79,9 @@ test("read-only document sync works for a user with read access to a linked cont
   );
   expect(shareResponse.status).toBe(200);
 
-  const projectionResponse = await routeApp.request(
-    `/documents/${created.id}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${recipient.token}`,
-      },
-    },
+  const projectionResponse = await queryDocumentWriterProjectionRequest(
+    created.id,
+    recipient.token,
   );
   expect(projectionResponse.status).toBe(200);
   const projection = decodeServedDocumentProjection(
@@ -134,7 +136,7 @@ test("read-only document sync works for a user with read access to a linked cont
   expect(stateChangingReadSyncResponse.status).toBe(400);
 }, 10_000);
 
-test("GET /documents/:documentId/writer-projection blocks revoked users after root KEK rotation", async () => {
+test("POST /documents/writer-projections/query blocks revoked users after root KEK rotation", async () => {
   const owner = createTestUser();
   const recipient = createTestUser();
   await registerUser(owner);
@@ -165,15 +167,15 @@ test("GET /documents/:documentId/writer-projection blocks revoked users after ro
   expect(isContainerMutationResponse(sharedBody)).toBe(true);
   const shared = await withStoredContainerMutation(sharedBody);
 
-  const recipientSharedProjectionResponse = await routeApp.request(
-    `/containers/${root.kekState.containerId}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${recipient.token}`,
-      },
-    },
-  );
+  const recipientSharedProjectionResponse =
+    await queryContainerWriterProjectionRequest(
+      root.kekState.containerId,
+      recipient.token,
+    );
   expect(recipientSharedProjectionResponse.status).toBe(200);
+  decodeServedContainerProjection(
+    await recipientSharedProjectionResponse.json(),
+  );
 
   const revokeRequest = await buildRootRevokeRequest({
     previous: await accessManifestFromContainerResponse(shared),
@@ -219,13 +221,9 @@ test("GET /documents/:documentId/writer-projection blocks revoked users after ro
     }),
   ]);
 
-  const ownerProjectionResponse = await routeApp.request(
-    `/documents/${created.id}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-      },
-    },
+  const ownerProjectionResponse = await queryDocumentWriterProjectionRequest(
+    created.id,
+    owner.token,
   );
   expect(ownerProjectionResponse.status).toBe(200);
   const ownerProjection = decodeServedDocumentProjection(
@@ -239,18 +237,20 @@ test("GET /documents/:documentId/writer-projection blocks revoked users after ro
     }),
   ]);
 
-  const recipientProjectionResponse = await routeApp.request(
-    `/documents/${created.id}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${recipient.token}`,
-      },
-    },
-  );
-  expect(recipientProjectionResponse.status).toBe(403);
+  const recipientProjectionResponse =
+    await queryDocumentWriterProjectionRequest(created.id, recipient.token);
+  expect(recipientProjectionResponse.status).toBe(200);
+  expect(
+    decodeServedDocumentProjectionItem(
+      await recipientProjectionResponse.json(),
+    ),
+  ).toMatchObject({
+    documentId: created.id,
+    failure: expect.objectContaining({ status: 403 }),
+  });
 }, 10_000);
 
-test("GET /documents/:documentId/writer-projection refreshes same-epoch root share targets", async () => {
+test("POST /documents/writer-projections/query refreshes same-epoch root share targets", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
@@ -297,13 +297,9 @@ test("GET /documents/:documentId/writer-projection refreshes same-epoch root sha
   invariant(storedBundleBeforeProjection, "expected content-key bundle row");
   expect(storedBundleBeforeProjection.targetHash).toBe(created.targetHash);
 
-  const projectionResponse = await routeApp.request(
-    `/documents/${created.id}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${recipient.token}`,
-      },
-    },
+  const projectionResponse = await queryDocumentWriterProjectionRequest(
+    created.id,
+    recipient.token,
   );
 
   expect(projectionResponse.status).toBe(200);

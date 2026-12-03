@@ -12,7 +12,10 @@ import {
   createDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { decodeServedDocumentProjection } from "../../../test/helpers/servedWriterProjection";
+import {
+  decodeServedDocumentProjection,
+  queryDocumentWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { listDocumentContentWriteDependencyHashes } from "../../access/read/contentWriteDependencies";
 import { routeApp } from "../../routeApp";
 
@@ -68,9 +71,9 @@ test("a write retains its advanced linked head independently of the original lin
   expect(
     await listDocumentContentWriteDependencyHashes(created.id, db),
   ).toEqual([rekey.bundle.manifestHash]);
-  const response = await routeApp.request(
-    `/documents/${created.id}/writer-projection`,
-    { headers },
+  const response = await queryDocumentWriterProjectionRequest(
+    created.id,
+    owner.token,
   );
   expect(response.status).toBe(200);
   const projection = decodeServedDocumentProjection(await response.json());

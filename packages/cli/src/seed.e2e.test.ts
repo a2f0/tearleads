@@ -79,15 +79,25 @@ test("seed uploads the pinned dataset and a fresh device can read it", async () 
           listedBindings.add(path);
         }
       }
-      if (
-        raceCreates &&
-        response.status === 404 &&
-        path.endsWith("/writer-projection")
-      ) {
-        missingPaths.push(path);
-        firstMissing.resolve();
-        if (missingPaths.length === 2) missing.resolve();
-        await missing.promise;
+      if (raceCreates && path === "/documents/writer-projections/query") {
+        const body = (await response
+          .clone()
+          .json()
+          .catch(() => null)) as {
+          results?: Array<{
+            documentId?: string;
+            failure?: { status?: number };
+          }>;
+        } | null;
+        const missingIds = (body?.results ?? [])
+          .filter((item) => item.failure?.status === 404 && item.documentId)
+          .map((item) => item.documentId as string);
+        if (missingIds.length > 0) {
+          missingPaths.push(...missingIds);
+          firstMissing.resolve();
+          if (missingPaths.length >= 2) missing.resolve();
+          await missing.promise;
+        }
       }
       return response;
     },

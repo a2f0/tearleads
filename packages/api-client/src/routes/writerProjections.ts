@@ -1,6 +1,4 @@
 import {
-  getContainerWriterProjectionOperation,
-  getDocumentWriterProjectionOperation,
   operationRequestPath,
   queryContainerWriterProjectionsOperation,
   queryDocumentWriterProjectionsOperation,
@@ -16,7 +14,7 @@ import {
 } from "@tearleads/validators/response";
 
 // Validators run on the decoded projection: the transport resolves the wire's
-// manifest-hash citations into bundles first (writerProjectionRequests).
+// manifest-hash citations into bundles first (writerProjectionBatchRequests).
 // A writer projection is consumed by its leaf: callers wrap keys under
 // whatever container or document the response describes. Binding the
 // validator to the requested id makes a projection for any other object an
@@ -59,12 +57,6 @@ export const containerWriterProjection = {
       isContainerWriterProjectionResponse(value) &&
       containerProjectionDescribes(value, containerId);
   },
-  method: getContainerWriterProjectionOperation.method,
-  path(containerId: string) {
-    return operationRequestPath(getContainerWriterProjectionOperation, {
-      containerId,
-    });
-  },
 };
 
 export const documentWriterProjection = {
@@ -81,12 +73,6 @@ export const documentWriterProjection = {
       value.authorizingContainerPaths.every((projection) =>
         containerProjectionDescribes(projection, projection.containerId),
       );
-  },
-  method: getDocumentWriterProjectionOperation.method,
-  path(documentId: string) {
-    return operationRequestPath(getDocumentWriterProjectionOperation, {
-      documentId,
-    });
   },
 };
 

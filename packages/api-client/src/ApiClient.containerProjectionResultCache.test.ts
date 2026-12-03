@@ -1,5 +1,4 @@
 import { expect } from "bun:test";
-import { encodeContainerWriterProjection } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import { createContainerWriterProjectionResponse } from "../test/helpers/apiClientTestFactories";
 import {
@@ -10,6 +9,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { encodeSingleContainerProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 type ContainerWriterProjection = ReturnType<
@@ -69,14 +69,14 @@ testApiClient(
       organizationId: `${baseNewerProjection.organizationId}-newer`,
     };
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           fetchStarted.resolve();
           await finishFetch.promise;
           return HttpResponse.json(
-            encodeContainerWriterProjection(staleProjection),
+            encodeSingleContainerProjectionBatch(staleProjection),
           );
         },
       ),
@@ -98,9 +98,9 @@ testApiClient(
 
     expect(requestSummaries(calls)).toEqual([
       {
-        body: null,
-        input: `${apiBaseUrl}/containers/container-1/writer-projection`,
-        method: "GET",
+        body: JSON.stringify({ containerIds: ["container-1"] }),
+        input: `${apiBaseUrl}/containers/writer-projections/query`,
+        method: "POST",
       },
     ]);
   },
@@ -114,8 +114,8 @@ testApiClient(
     const finishFetch = createDeferred<void>();
     const staleProjection = createContainerWriterProjectionResponse();
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           if (calls.length === 1) {
@@ -123,7 +123,7 @@ testApiClient(
             await finishFetch.promise;
           }
           return HttpResponse.json(
-            encodeContainerWriterProjection(staleProjection),
+            encodeSingleContainerProjectionBatch(staleProjection),
           );
         },
       ),
@@ -153,12 +153,12 @@ testApiClient(
     const calls: CapturedHttpCall[] = [];
     const newerProjection = createContainerWriterProjectionResponse();
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           return HttpResponse.json(
-            encodeContainerWriterProjection(
+            encodeSingleContainerProjectionBatch(
               createContainerWriterProjectionResponse(),
             ),
           );
@@ -198,13 +198,15 @@ testApiClient(
     const finishFetch = createDeferred<void>();
     const projection = createContainerWriterProjectionResponse();
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           fetchStarted.resolve();
           await finishFetch.promise;
-          return HttpResponse.json(encodeContainerWriterProjection(projection));
+          return HttpResponse.json(
+            encodeSingleContainerProjectionBatch(projection),
+          );
         },
       ),
     );
@@ -248,19 +250,19 @@ testApiClient(
       organizationId: `${baseFreshProjection.organizationId}-fresh`,
     };
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           if (calls.length === 1) {
             fetchStarted.resolve();
             await finishFirstFetch.promise;
             return HttpResponse.json(
-              encodeContainerWriterProjection(staleProjection),
+              encodeSingleContainerProjectionBatch(staleProjection),
             );
           }
           return HttpResponse.json(
-            encodeContainerWriterProjection(freshProjection),
+            encodeSingleContainerProjectionBatch(freshProjection),
           );
         },
       ),
@@ -300,19 +302,19 @@ testApiClient(
       organizationId: `${baseNewProjection.organizationId}-new`,
     };
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           if (calls.length === 1) {
             firstStarted.resolve();
             await finishFirst.promise;
             return HttpResponse.json(
-              encodeContainerWriterProjection(oldProjection),
+              encodeSingleContainerProjectionBatch(oldProjection),
             );
           }
           return HttpResponse.json(
-            encodeContainerWriterProjection(newProjection),
+            encodeSingleContainerProjectionBatch(newProjection),
           );
         },
       ),
@@ -361,14 +363,14 @@ testApiClient(
       organizationId: `${basePrimedProjection.organizationId}-primed`,
     };
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           fetchStarted.resolve();
           await finishFetch.promise;
           return HttpResponse.json(
-            encodeContainerWriterProjection(staleProjection),
+            encodeSingleContainerProjectionBatch(staleProjection),
           );
         },
       ),

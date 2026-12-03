@@ -174,11 +174,11 @@ test(
           "POST /documents/:documentId/sync": 3,
           // Measured 1: a crawl lists every parent lane in one request.
           "POST /containers/parent-lanes/query": 1,
-          "GET /containers/:containerId/writer-projection": 1,
+          "POST /containers/writer-projections/query": 1,
           // Provisioning commits the root's metadata, so no device-first copy
           // is replayed through a document projection. Discovery reuses the
           // signed heads of the seeded profile documents.
-          "GET /documents/:documentId/writer-projection": 0,
+          "POST /documents/writer-projections/query": 0,
           "GET /organization-memberships": 1,
           "GET /organizations/:organizationId/billing": 1,
           "POST /auth/register": 1,
@@ -242,7 +242,7 @@ test(
           "GET /principals/group/:groupId/policy": 0,
           // Provisioning seeds the organization profile document's signed
           // head, so discovery needs no projection or public history for it.
-          "GET /documents/:documentId/writer-projection": 0,
+          "POST /documents/writer-projections/query": 0,
           "GET /principals/history": 0,
           // One batched listing covers every lane of the new organization.
           "POST /containers/documents/query": 1,

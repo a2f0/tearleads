@@ -32,12 +32,10 @@ import {
   isDeleteOrganizationGroupResponse,
   isOrganizationDataUsageResponse,
   isOrganizationDirectoryUserResponse,
-  isOrganizationGroupMembersResponse,
   isOrganizationProfileResponse,
   isOrganizationReadModelResponse,
   OrganizationDataUsageResponseSchema,
   OrganizationDirectoryUserResponseSchema,
-  OrganizationGroupMembersResponseSchema,
   OrganizationPresentationFailureResponseSchema,
   OrganizationProfileResponseSchema,
   OrganizationReadModelFailureResponseSchema,
@@ -227,28 +225,6 @@ export const deleteOrganizationGroupOperation = defineJsonOperation({
   ],
 });
 
-export const listOrganizationGroupMembersOperation = defineJsonOperation({
-  auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 500],
-  id: "organizations.groups.members.list",
-  summary: "List organization group members",
-  description:
-    "Lists the members of an organization group from its current signed policy. Any organization member may call it.",
-  method: "GET",
-  params: OrganizationGroupPathParamsSchema,
-  path: "/organizations/{organizationId}/groups/{groupId}/members",
-  responses: {
-    200: OrganizationGroupMembersResponseSchema,
-  },
-});
-
 export const updateOrganizationProfileOperation = defineJsonOperation({
   auth: "session",
   body: UpdateOrganizationProfileRequestSchema,
@@ -333,8 +309,6 @@ export const isGetOrganizationDataUsageOperationResponse =
   isOrganizationDataUsageResponse;
 export const isGetOrganizationReadModelOperationResponse =
   isOrganizationReadModelResponse;
-export const isListOrganizationGroupMembersOperationResponse =
-  isOrganizationGroupMembersResponse;
 export const isUpdateOrganizationProfileOperationRequest =
   isUpdateOrganizationProfileRequest;
 export const isUpdateOrganizationProfileOperationResponse =

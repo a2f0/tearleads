@@ -10,16 +10,8 @@ export interface ProxiedApiRequest {
   url: string;
 }
 
-function countKnownManifests(
-  header: string | null,
-  requestBody: string | null,
-): number {
-  let count = header
-    ? header
-        .split(",")
-        .map((entry) => entry.trim())
-        .filter((entry) => entry.length > 0).length
-    : 0;
+function countKnownManifests(requestBody: string | null): number {
+  let count = 0;
   if (requestBody) {
     try {
       const parsed: unknown = JSON.parse(requestBody);
@@ -52,10 +44,7 @@ export async function recordProxiedApiResponse(input: {
   return {
     record: {
       authorization: input.request.headers.get("authorization"),
-      knownManifestsCount: countKnownManifests(
-        input.request.headers.get("x-known-manifests"),
-        decodedRequestBody,
-      ),
+      knownManifestsCount: countKnownManifests(decodedRequestBody),
       method: input.request.method,
       requestBody: decodedRequestBody,
       requestBodyBytes: input.requestBody?.byteLength ?? 0,

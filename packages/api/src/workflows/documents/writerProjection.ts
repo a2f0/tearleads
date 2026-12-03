@@ -1,7 +1,4 @@
-import type {
-  ApiDatabase,
-  DatabaseSession,
-} from "@tearleads/api-shared/postgres";
+import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import type { DocumentLinkSetManifestState } from "@tearleads/crypto";
 import type {
   AccessManifestBundleWireResponse,
@@ -13,14 +10,7 @@ import {
   DocumentKekTargetError,
   resolveCurrentDocumentKekTargets,
 } from "../../access/read/documentKekTargets";
-import { recordDocumentManifestObservationInTransaction } from "../../access/write/documentManifestObservationStore";
-import {
-  type ContainerWriterProjectionContext,
-  createContainerWriterProjectionContext,
-} from "../containers/writerProjection";
-import { flushVerificationMarkersAfterRead } from "../containers/writerProjection/verificationMarkers";
-import { runPrincipalHistoryTransaction } from "../principals/principalHistoryTransaction";
-import { loadObservedDocumentManifestBundle } from "./documentManifestBundle";
+import type { ContainerWriterProjectionContext } from "../containers/writerProjection";
 import {
   toContentKeyBundleResponse,
   toDocumentKekTargetsResponse,
@@ -38,7 +28,6 @@ import {
   loadDocumentContainerDependencyMaterial,
   loadDocumentManifestHistory,
 } from "./writerProjectionManifestDependencies";
-import { loadDocumentProjectionPolicyEvidence } from "./writerProjectionPolicyEvidence";
 
 export { DocumentWriterProjectionError } from "./writerProjectionError";
 
@@ -199,66 +188,4 @@ export async function resolveDocumentWriterProjectionWithoutPolicyEvidence(input
       authorizingContainerPaths,
     },
   };
-}
-
-async function resolveDocumentWriterProjection(input: {
-  readonly documentManifest: AccessManifestBundleWireResponse;
-  readonly containerProjectionContext: ContainerWriterProjectionContext;
-  readonly documentId: string;
-  readonly executor: DatabaseSession;
-  readonly userId: string;
-}): Promise<DocumentWriterProjectionResponse> {
-  const { organizationId, projection } =
-    await resolveDocumentWriterProjectionWithoutPolicyEvidence(input);
-  return {
-    ...projection,
-    policyEvidence: await loadDocumentProjectionPolicyEvidence({
-      executor: input.executor,
-      organizationId,
-      userId: input.userId,
-      ...projection,
-    }),
-  };
-}
-
-export async function runDocumentWriterProjectionWorkflow(
-  db: ApiDatabase,
-  input: {
-    readonly documentId: string;
-    readonly userId: string;
-  },
-): Promise<DocumentWriterProjectionResponse> {
-  const { markers, projection } = await runPrincipalHistoryTransaction(
-    db,
-    async (tx) => {
-      const containerProjectionContext =
-        createContainerWriterProjectionContext(tx);
-      const { bundle: documentManifest, observed } =
-        await loadObservedDocumentManifestBundle(
-          tx,
-          input.documentId,
-          input.userId,
-          containerProjectionContext.verificationMarkers,
-        );
-      const projection = await resolveDocumentWriterProjection({
-        documentManifest,
-        containerProjectionContext,
-        documentId: input.documentId,
-        executor: tx,
-        userId: input.userId,
-      });
-      if (!observed)
-        await recordDocumentManifestObservationInTransaction(tx, {
-          documentId: input.documentId,
-          manifestHash: projection.documentManifest.manifestHash,
-          userId: input.userId,
-        });
-      return {
-        markers: containerProjectionContext.verificationMarkers,
-        projection,
-      };
-    },
-  );
-  await flushVerificationMarkersAfterRead(markers, db);
-  return projection;
 }

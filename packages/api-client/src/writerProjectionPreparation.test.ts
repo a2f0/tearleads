@@ -1,8 +1,4 @@
 import { expect } from "bun:test";
-import {
-  encodeContainerWriterProjection,
-  encodeDocumentWriterProjection,
-} from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import {
   createContainerWriterProjectionResponse,
@@ -13,6 +9,10 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  encodeSingleContainerProjectionBatch,
+  encodeSingleDocumentProjectionBatch,
+} from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 import type { RequestResult } from "./types";
 
@@ -23,9 +23,9 @@ for (const kind of ["container", "document"] as const) {
       : createDocumentWriterProjectionResponse();
   const served = (projection: ReturnType<typeof fixture>) =>
     "documentId" in projection
-      ? encodeDocumentWriterProjection(projection)
-      : encodeContainerWriterProjection(projection);
-  const path = `${apiBaseUrl}/${kind}s/:id/writer-projection`;
+      ? encodeSingleDocumentProjectionBatch(projection)
+      : encodeSingleContainerProjectionBatch(projection);
+  const path = `${apiBaseUrl}/${kind}s/writer-projections/query`;
   const read = async (
     client: ApiClient,
   ): Promise<RequestResult<ReturnType<typeof fixture>>> =>
@@ -52,7 +52,7 @@ for (const kind of ["container", "document"] as const) {
       const projection = fixture();
       let calls = 0;
       server.use(
-        http.get(path, () => {
+        http.post(path, () => {
           calls += 1;
           return HttpResponse.json(calls === 1 ? pending : served(projection), {
             status: calls === 1 ? 202 : 200,
@@ -76,7 +76,7 @@ for (const kind of ["container", "document"] as const) {
     async () => {
       let calls = 0;
       server.use(
-        http.get(path, () => {
+        http.post(path, () => {
           calls += 1;
           return HttpResponse.json(
             { ...pending, committed: true },
@@ -99,7 +99,7 @@ for (const kind of ["container", "document"] as const) {
       const client = new ApiClient(apiBaseUrl);
       client.setAuthToken("first-user");
       server.use(
-        http.get(path, () => {
+        http.post(path, () => {
           calls += 1;
           client.setAuthToken("different-user");
           return HttpResponse.json(pending, { status: 202 });

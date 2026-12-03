@@ -1,10 +1,9 @@
 import { expect } from "bun:test";
 import {
   documentSyncOperation,
-  getDocumentWriterProjectionOperation,
+  queryDocumentWriterProjectionsOperation,
   updateOrganizationProfileOperation,
 } from "@tearleads/validators/operation";
-import { encodeDocumentWriterProjection } from "@tearleads/validators/response";
 import { http } from "msw";
 import {
   createDocumentSyncRequest,
@@ -16,8 +15,13 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { encodeSingleDocumentProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 import { ApiRequestMetrics } from "./apiRequestMetrics";
+import {
+  resourceRequestActivity,
+  withResourceRequestActivity,
+} from "./resourceRequestActivity";
 
 const projection = createDocumentWriterProjectionResponse();
 const organizationId = "11111111-1111-4111-8111-111111111111";
@@ -30,9 +34,9 @@ for (const target of [
       client.syncDocument(projection.documentId, createDocumentSyncRequest()),
   },
   {
-    operation: getDocumentWriterProjectionOperation,
+    operation: queryDocumentWriterProjectionsOperation,
     resourceId: projection.documentId,
-    response: encodeDocumentWriterProjection(projection),
+    response: encodeSingleDocumentProjectionBatch(projection),
     request: (client: ApiClient) =>
       client.getDocumentWriterProjection(projection.documentId),
   },
@@ -146,5 +150,68 @@ testApiClient(
     }
     expect(await result).toMatchObject({ ok: false, kind: "cancelled" });
     expect(active()).toBe(false);
+  },
+);
+
+testApiClient(
+  "multi-id resource activity tracks all ids and unwinds partial releases if beginResource throws",
+  async () => {
+    const metrics = new ApiRequestMetrics();
+    const ids = ["doc-a", "doc-b", "doc-c"] as const;
+    await withResourceRequestActivity(ids, {}, async (options) => {
+      options[resourceRequestActivity].start(
+        metrics,
+        "alice",
+        queryDocumentWriterProjectionsOperation,
+      );
+      for (const id of ids) {
+        expect(
+          metrics.isResourceInFlight(
+            "alice",
+            queryDocumentWriterProjectionsOperation,
+            id,
+          ),
+        ).toBe(true);
+      }
+    });
+    for (const id of ids) {
+      expect(
+        metrics.isResourceInFlight(
+          "alice",
+          queryDocumentWriterProjectionsOperation,
+          id,
+        ),
+      ).toBe(false);
+    }
+
+    const originalBegin = metrics.beginResource.bind(metrics);
+    let calls = 0;
+    const throwingMetrics = Object.assign(new ApiRequestMetrics(), {
+      beginResource(
+        identity: string | null,
+        operation: typeof queryDocumentWriterProjectionsOperation,
+        resourceId: string,
+      ) {
+        calls += 1;
+        if (calls === 2) throw new Error("metrics failure");
+        return originalBegin(identity, operation, resourceId);
+      },
+    });
+    await expect(
+      withResourceRequestActivity(["doc-1", "doc-2"], {}, async (options) => {
+        options[resourceRequestActivity].start(
+          throwingMetrics,
+          "alice",
+          queryDocumentWriterProjectionsOperation,
+        );
+      }),
+    ).rejects.toThrow("metrics failure");
+    expect(
+      metrics.isResourceInFlight(
+        "alice",
+        queryDocumentWriterProjectionsOperation,
+        "doc-1",
+      ),
+    ).toBe(false);
   },
 );

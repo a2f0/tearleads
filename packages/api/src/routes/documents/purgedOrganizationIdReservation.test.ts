@@ -91,13 +91,13 @@ test("another owner device adopts what the first device recovered", async () => 
       const lines = recovery.responses.filter(
         (line) =>
           line.startsWith("POST /documents ") ||
-          line.startsWith(`GET /documents/${recovery.documentId}/`),
+          line.startsWith("POST /documents/writer-projections/query "),
       );
       expect(lines[0]).toBe(
         `POST /documents 409 {"code":"document_manifest_already_exists","error":"Document manifest already exists"}`,
       );
       expect(lines[1]).toStartWith(
-        `GET /documents/${recovery.documentId}/writer-projection 200 `,
+        "POST /documents/writer-projections/query 200 ",
       );
       expect(second.terminalFailures).toEqual([]);
       expect(await storedDocumentOrganization(recovery.documentId)).toBe(

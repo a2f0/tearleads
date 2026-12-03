@@ -15,7 +15,10 @@ import {
 } from "./keyingWriterProjectionKit";
 import { buildRootRevokeRequest } from "./keyingWriterProjectionRevoke";
 import { registerUser } from "./registerUser";
-import { decodeServedDocumentProjection } from "./servedWriterProjection";
+import {
+  decodeServedDocumentProjectionItem,
+  queryDocumentWriterProjectionRequest,
+} from "./servedWriterProjection";
 import { withStoredContainerMutation } from "./storedContainerMutation";
 
 /**
@@ -90,21 +93,18 @@ export async function getWriterProjection(
   owner: TestUser,
   documentId: string,
 ): Promise<{ response: Response; projection: unknown }> {
-  const response = await routeApp.request(
-    `/documents/${documentId}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-      },
-    },
+  const response = await queryDocumentWriterProjectionRequest(
+    documentId,
+    owner.token,
   );
-  const projection: unknown = await response.json();
+  const body: unknown = await response.json();
+  if (response.status !== 200) {
+    return { response, projection: body };
+  }
+  const item = decodeServedDocumentProjectionItem(body);
   return {
     response,
-    projection:
-      response.status === 200
-        ? decodeServedDocumentProjection(projection)
-        : projection,
+    projection: "failure" in item ? item.failure : item.projection,
   };
 }
 

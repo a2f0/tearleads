@@ -40,7 +40,11 @@ test.each([
           return new Response(null, { status: 503 });
         }
         const response = await routeApp.fetch(request);
-        if (watch && path.endsWith("/writer-projection") && switchDatabase) {
+        if (
+          watch &&
+          path.endsWith("/writer-projections/query") &&
+          switchDatabase
+        ) {
           const change = switchDatabase;
           switchDatabase = undefined;
           change();

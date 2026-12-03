@@ -97,10 +97,10 @@ Read surfaces:
 | Read the caller's device key envelopes | `GET /auth/device-state/keys` |
 | List containers by parent lane | `POST /containers/parent-lanes/query` |
 | List container documents by lane | `POST /containers/documents/query` |
-| Get container writer projection | `GET /containers/:containerId/writer-projection` |
+| Query container writer projections | `POST /containers/writer-projections/query` |
 | Page a container's KEK rotation log | `GET /containers/:containerId/kek-log` |
 | Get a re-shared container's replacement lineage | `GET /containers/:containerId/replacement-authorizations/:replacesOrganizationId` |
-| Get document writer projection | `GET /documents/:documentId/writer-projection` |
+| Query document writer projections | `POST /documents/writer-projections/query` |
 | Get staged rotation-baseline status | `GET /documents/:documentId/baseline-stages/:baselineId` |
 | Get a document purge proof | `GET /documents/:documentId/purge` |
 | Get document edit attribution | `GET /documents/:documentId/attribution` |
@@ -115,11 +115,10 @@ Read surfaces:
 | Page organization policy history | `GET /organizations/:organizationId/policy-history` |
 | Get organization data usage | `GET /organizations/:organizationId/data-usage` |
 | Page organization pending blob deletions | `GET /organizations/:organizationId/blobs/pending-deletion` |
-| List organization group members | `GET /organizations/:organizationId/groups/:groupId/members` |
 | Reconcile the organization read model | `GET /organizations/:organizationId/read-model` |
 
-The [organization](./glossary/principals.md#organization) directory and group
-list have no routes of their own; clients read them from the
+The [organization](./glossary/principals.md#organization) directory, group list,
+and group memberships have no routes of their own; clients read them from the
 [organization read-model feed](./sync/organization-read-model-sync.md).
 
 The [document sync request](./sync/document-link-and-sync-protocol.md) names protocol

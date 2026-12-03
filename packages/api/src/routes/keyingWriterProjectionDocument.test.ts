@@ -29,23 +29,23 @@ import {
 } from "../../test/helpers/keyingWriterProjectionKit";
 import { moveContainer } from "../../test/helpers/keyingWriterProjectionMove";
 import { registerUser } from "../../test/helpers/registerUser";
-import { decodeServedDocumentProjection } from "../../test/helpers/servedWriterProjection";
+import {
+  decodeServedDocumentProjection,
+  decodeServedDocumentProjectionItem,
+  queryDocumentWriterProjectionRequest,
+} from "../../test/helpers/servedWriterProjection";
 import { routeApp } from "../routeApp";
 
-test("GET /documents/:documentId/writer-projection returns document targets and authorizing paths", async () => {
+test("POST /documents/writer-projections/query returns document targets and authorizing paths", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
   const root = await bootstrapRoot(owner);
   const created = await createDocument({ owner, root });
 
-  const projectionResponse = await routeApp.request(
-    `/documents/${created.id}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-      },
-    },
+  const projectionResponse = await queryDocumentWriterProjectionRequest(
+    created.id,
+    owner.token,
   );
 
   expect(projectionResponse.status).toBe(200);
@@ -68,28 +68,29 @@ test("GET /documents/:documentId/writer-projection returns document targets and 
   expect(projection.authorizingContainerPaths).toHaveLength(1);
 });
 
-test("GET /documents/:documentId/writer-projection emits the coded document_not_found 404 for an unknown document", async () => {
+test("POST /documents/writer-projections/query emits the coded document_not_found 404 for an unknown document", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
+  const missingId = crypto.randomUUID();
 
-  const response = await routeApp.request(
-    `/documents/${crypto.randomUUID()}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-      },
-    },
+  const response = await queryDocumentWriterProjectionRequest(
+    missingId,
+    owner.token,
   );
 
-  expect(response.status).toBe(404);
-  expect(await response.json()).toEqual({
-    code: "document_not_found",
-    error: "Document not found",
+  expect(response.status).toBe(200);
+  expect(decodeServedDocumentProjectionItem(await response.json())).toEqual({
+    documentId: missingId,
+    failure: {
+      code: "document_not_found",
+      error: "Document not found",
+      status: 404,
+    },
   });
 });
 
-test("GET /documents/:documentId/writer-projection rejects tampered content-key targets", async () => {
+test("POST /documents/writer-projections/query rejects tampered content-key targets", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
@@ -114,19 +115,21 @@ test("GET /documents/:documentId/writer-projection rejects tampered content-key 
       ),
     );
 
-  const projectionResponse = await routeApp.request(
-    `/documents/${created.id}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-      },
-    },
+  const projectionResponse = await queryDocumentWriterProjectionRequest(
+    created.id,
+    owner.token,
   );
 
-  expect(projectionResponse.status).toBe(409);
+  expect(projectionResponse.status).toBe(200);
+  expect(
+    decodeServedDocumentProjectionItem(await projectionResponse.json()),
+  ).toMatchObject({
+    documentId: created.id,
+    failure: expect.objectContaining({ status: 409 }),
+  });
 });
 
-test("GET /documents/:documentId/writer-projection rejects stale document KEK targets", async () => {
+test("POST /documents/writer-projections/query rejects stale document KEK targets", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
@@ -139,23 +142,25 @@ test("GET /documents/:documentId/writer-projection rejects stale document KEK ta
     manifestHash: created.manifestHash,
   });
 
-  const projectionResponse = await routeApp.request(
-    `/documents/${created.id}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-      },
-    },
+  const projectionResponse = await queryDocumentWriterProjectionRequest(
+    created.id,
+    owner.token,
   );
 
-  expect(projectionResponse.status).toBe(409);
-  expect(await projectionResponse.json()).toEqual({
-    code: "document_projection_kek_targets_unavailable",
-    error: "Container manifest head missing",
+  expect(projectionResponse.status).toBe(200);
+  expect(
+    decodeServedDocumentProjectionItem(await projectionResponse.json()),
+  ).toEqual({
+    documentId: created.id,
+    failure: {
+      code: "document_projection_kek_targets_unavailable",
+      error: "Container manifest head missing",
+      status: 409,
+    },
   });
 });
 
-test("GET /documents/:documentId/writer-projection rejects malformed stored document state", async () => {
+test("POST /documents/writer-projections/query rejects malformed stored document state", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
@@ -172,16 +177,18 @@ test("GET /documents/:documentId/writer-projection rejects malformed stored docu
     })
     .where(eq(accessManifests.manifestHash, created.manifestHash));
 
-  const projectionResponse = await routeApp.request(
-    `/documents/${created.id}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-      },
-    },
+  const projectionResponse = await queryDocumentWriterProjectionRequest(
+    created.id,
+    owner.token,
   );
 
-  expect(projectionResponse.status).toBe(409);
+  expect(projectionResponse.status).toBe(200);
+  expect(
+    decodeServedDocumentProjectionItem(await projectionResponse.json()),
+  ).toMatchObject({
+    documentId: created.id,
+    failure: expect.objectContaining({ status: 409 }),
+  });
 });
 
 /** An owner's document linked to its root and to one child container. */
@@ -217,16 +224,12 @@ async function linkDocumentToChild() {
   return { child, createdDocument, owner, root };
 }
 
-test("GET /documents/:documentId/writer-projection returns multi-linked container paths", async () => {
+test("POST /documents/writer-projections/query returns multi-linked container paths", async () => {
   const { child, createdDocument, owner, root } = await linkDocumentToChild();
 
-  const projectionResponse = await routeApp.request(
-    `/documents/${createdDocument.id}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-      },
-    },
+  const projectionResponse = await queryDocumentWriterProjectionRequest(
+    createdDocument.id,
+    owner.token,
   );
 
   expect(projectionResponse.status).toBe(200);
@@ -274,7 +277,7 @@ test("GET /documents/:documentId/writer-projection returns multi-linked containe
   );
 });
 
-test("GET /documents/:documentId/writer-projection serves healthy linked paths and rejects when none remain", async () => {
+test("POST /documents/writer-projections/query serves healthy linked paths and rejects when none remain", async () => {
   const { child, createdDocument, owner, root } = await linkDocumentToChild();
 
   const destinationParent = await createChildContainer({
@@ -314,11 +317,9 @@ test("GET /documents/:documentId/writer-projection serves healthy linked paths a
     .set({ wrappedPredecessorKey: "not-base64" })
     .where(eq(containerKeyEpochs.id, movedChildKekId));
 
-  const healthyPathResponse = await routeApp.request(
-    `/documents/${createdDocument.id}/writer-projection`,
-    {
-      headers: { Authorization: `Bearer ${owner.token}` },
-    },
+  const healthyPathResponse = await queryDocumentWriterProjectionRequest(
+    createdDocument.id,
+    owner.token,
   );
   expect(healthyPathResponse.status).toBe(200);
   const healthyPathProjection = decodeServedDocumentProjection(
@@ -342,16 +343,20 @@ test("GET /documents/:documentId/writer-projection serves healthy linked paths a
     .set({ recipientKeyFingerprint: "corrupt-fingerprint" })
     .where(eq(containerKeyWraps.containerKeyEpochId, movedChildKekId));
 
-  const noHealthyPathResponse = await routeApp.request(
-    `/documents/${createdDocument.id}/writer-projection`,
-    {
-      headers: { Authorization: `Bearer ${owner.token}` },
-    },
+  const noHealthyPathResponse = await queryDocumentWriterProjectionRequest(
+    createdDocument.id,
+    owner.token,
   );
-  expect(noHealthyPathResponse.status).toBe(409);
-  await expect(noHealthyPathResponse.json()).resolves.toEqual({
-    code: DOCUMENT_PROJECTION_ERROR_CODES.containerConflict,
-    error:
-      "container key wrap.recipientKeyFingerprint must be a 64-character lowercase hex hash",
+  expect(noHealthyPathResponse.status).toBe(200);
+  expect(
+    decodeServedDocumentProjectionItem(await noHealthyPathResponse.json()),
+  ).toEqual({
+    documentId: createdDocument.id,
+    failure: {
+      code: DOCUMENT_PROJECTION_ERROR_CODES.containerConflict,
+      error:
+        "container key wrap.recipientKeyFingerprint must be a 64-character lowercase hex hash",
+      status: 409,
+    },
   });
 });

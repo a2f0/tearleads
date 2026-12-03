@@ -15,8 +15,8 @@ test.each(SCOPE_RETIREMENTS)(
       `document-adoption-scope-${change}`,
     );
     const server = createExpiringApiServer({
-      method: "GET",
-      path: new RegExp(`^/documents/${documentId}/writer-projection$`),
+      method: "POST",
+      path: /^\/documents\/writer-projections\/query$/,
     });
     let current = true;
     try {
@@ -39,8 +39,9 @@ test.each(SCOPE_RETIREMENTS)(
       server.release();
       expect(await adopted).toBeNull();
       expect(server.requests).toEqual([
-        `GET /documents/${documentId}/writer-projection`,
+        "POST /documents/writer-projections/query",
       ]);
+      expect(server.bodies).toEqual([{ documentIds: [documentId] }]);
       expect(server.renewals.count).toBe(0);
     } finally {
       server.stop();

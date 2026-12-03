@@ -87,9 +87,9 @@ export function isDocumentWriterProjectionStaleContentBundleFailure(
   request: ProxiedApiRequest,
 ): boolean {
   return (
-    request.method === "GET" &&
-    request.status === 409 &&
-    /^\/documents\/[^/]+\/writer-projection$/u.test(requestPath(request.url)) &&
+    request.method === "POST" &&
+    request.status === 200 &&
+    requestPath(request.url) === "/documents/writer-projections/query" &&
     request.responseBody.includes("Document content-key bundle is stale")
   );
 }

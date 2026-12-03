@@ -21,8 +21,8 @@ import { shareRemoteContainerWithGroup } from "./shareWithGroup";
 const HELD_REQUESTS = {
   POST: { method: "POST", path: /^\/containers\/[^/]+\/share$/ },
   "projection read": {
-    method: "GET",
-    path: /^\/containers\/[^/]+\/writer-projection$/,
+    method: "POST",
+    path: /^\/containers\/writer-projections\/query$/,
   },
 } as const;
 
@@ -95,7 +95,7 @@ for (const [held, request] of Object.entries(HELD_REQUESTS)) {
               data: parent.projection,
             }),
             getContainerWriterProjection:
-              request.method === "GET"
+              held === "projection read"
                 ? server.api.getContainerWriterProjection
                 : async () => parent.projection,
             getCurrentPrincipalPolicy: async (principalType) =>
@@ -103,7 +103,7 @@ for (const [held, request] of Object.entries(HELD_REQUESTS)) {
                 ? scenario.organizationPolicy
                 : scenario.groupPolicy,
             shareContainer:
-              request.method === "POST"
+              held === "POST"
                 ? server.api.shareContainer
                 : async () => {
                     throw new Error("A retired read must not reach the share");
@@ -133,10 +133,15 @@ for (const [held, request] of Object.entries(HELD_REQUESTS)) {
         server.release();
         expect(await shared).toBeNull();
         expect(server.requests).toEqual([
-          request.method === "POST"
+          held === "POST"
             ? `POST /containers/${parent.projection.containerId}/share`
-            : `GET /containers/${parent.projection.containerId}/writer-projection`,
+            : "POST /containers/writer-projections/query",
         ]);
+        if (held === "projection read") {
+          expect(server.bodies).toEqual([
+            { containerIds: [parent.projection.containerId] },
+          ]);
+        }
         expect(server.renewals.count).toBe(0);
       } finally {
         server.stop();

@@ -25,8 +25,6 @@ import {
   ContainerShareResponseSchema,
   ContainerSummaryResponseSchema,
   ContainerSyncTombstoneResponseSchema,
-  ContainerWriterProjectionErrorResponseSchema,
-  ContainerWriterProjectionWireResponseSchema,
   ListContainerDocumentsResponseSchema,
   ListContainerParentLanesResponseSchema,
   ListContainersResponseSchema,
@@ -295,25 +293,6 @@ describeSchema(
     containerManifestHistory:
       "Manifest citations of the level, kept so the response's bundle bookkeeping stays exact.",
   },
-);
-
-describeSchema(
-  ContainerWriterProjectionWireResponseSchema,
-  "A container writer projection: the signed manifests on its path and the KEK levels a client needs to read and write under it. Every manifest is carried once in `bundles` and cited by hash.",
-  {
-    bundles: "Signed manifest bundles keyed by manifest hash.",
-    omittedBundles:
-      "Cited hashes left out because the request said the client holds them.",
-    containerKeks: "One KEK level for each manifest in `path`.",
-    path: "Manifest hashes from the organization's root to this container.",
-    policyEvidence:
-      "Public principal policy history the cited manifests depend on.",
-  },
-);
-
-describeSchema(
-  ContainerWriterProjectionErrorResponseSchema,
-  "The API's stored state for the projection failed its own consistency checks.",
 );
 
 describeSchema(

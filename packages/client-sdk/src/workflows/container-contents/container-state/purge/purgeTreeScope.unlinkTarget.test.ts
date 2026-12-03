@@ -185,8 +185,8 @@ for (const restoreDuringPreparation of [false, true]) {
                 ? { ok: true, data: writerProjection }
                 : createMockRequestFailure({
                     message: "unavailable",
-                    method: "GET",
-                    path: "/documents/writer-projection",
+                    method: "POST",
+                    path: "/documents/writer-projections/query",
                     status: 503,
                   }),
             purgeDocument: async () => {

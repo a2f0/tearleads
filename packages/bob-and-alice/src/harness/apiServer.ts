@@ -59,19 +59,8 @@ function countKnownCitationsInBody(requestBody: string): number {
   }
 }
 
-function countKnownManifests(
-  header: string | null,
-  requestBody: string | null,
-): number {
-  const fromHeader = header
-    ? header
-        .split(",")
-        .map((item) => item.trim())
-        .filter((item) => item.length > 0).length
-    : 0;
-  return (
-    fromHeader + (requestBody ? countKnownCitationsInBody(requestBody) : 0)
-  );
+function countKnownManifests(requestBody: string | null): number {
+  return requestBody ? countKnownCitationsInBody(requestBody) : 0;
 }
 
 function isUncompressedJson(headers: Headers): boolean {
@@ -108,10 +97,7 @@ async function serve(
     sink({
       authorization: request.headers.get("authorization"),
       durationMs,
-      knownManifestsCount: countKnownManifests(
-        request.headers.get("x-known-manifests"),
-        requestBody,
-      ),
+      knownManifestsCount: countKnownManifests(requestBody),
       method: request.method,
       requestBody,
       requestBodyBytes: requestBytes,

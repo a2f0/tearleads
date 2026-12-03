@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { createMockApiClient } from "@tearleads/test-utils";
-import type { OrganizationGroupMembersResponse } from "@tearleads/validators/response";
 import {
   containers,
   groupId,
@@ -12,13 +11,14 @@ import { ProjectionDependencyUnavailableError } from "../../data/shared/dependen
 import { unavailableExecSql } from "../../data/sqlite/sqlSchema";
 import {
   buildOrganizationGroupPolicyHistory,
+  type OrganizationGroupMembers,
   type OrganizationGroupPolicyHistory,
 } from "../../workflows/organizations";
 import type { InternalWorkflowRuntimeInput } from "../runtime/workflowRuntime";
 import { loadOrganizationGroupPresentationDetails } from "./organizationGroupPresentation";
 import type { OrganizationReadModelCoordinator } from "./organizationReadModelCoordinator";
 
-const projectedMembers: OrganizationGroupMembersResponse = {
+const projectedMembers: OrganizationGroupMembers = {
   organizationId,
   groupId,
   members: [{ userId: "projected-user", role: "admin" }],
@@ -43,7 +43,7 @@ function runtimeWith(
 }
 
 function coordinatorWithMembers(
-  members: OrganizationGroupMembersResponse | null,
+  members: OrganizationGroupMembers | null,
   calls: string[],
   policyHistory: OrganizationGroupPolicyHistory | null = projectedPolicyHistory,
   policyHistoryError?: Error | undefined,

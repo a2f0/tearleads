@@ -10,7 +10,6 @@ import type {
   DeleteOrganizationGroupResponse,
   OrganizationDataUsageResponse,
   OrganizationDirectoryUserResponse,
-  OrganizationGroupMembersResponse,
   OrganizationProfileResponse,
   OrganizationReadModelResponse,
 } from "@tearleads/validators/response";
@@ -21,7 +20,6 @@ import {
   OrganizationManagerError,
   OrganizationReadModelCursorError,
 } from "../../workflows/organizations/errors";
-import { runListOrganizationGroupMembersWorkflow } from "../../workflows/organizations/groupMembers";
 import { runDeleteOrganizationGroupWorkflow } from "../../workflows/organizations/groups";
 import { runUpdateOrganizationProfileWorkflow } from "../../workflows/organizations/profileMutation";
 import { runGetOrganizationReadModelWorkflow } from "../../workflows/organizations/readModelFeed";
@@ -178,19 +176,5 @@ export async function deleteOrganizationGroup(
     sessionUserId,
     input,
     resolveApiIdentityTrustDomain(runtime.identityTrustDomain, requestUrl),
-  );
-}
-
-export async function listOrganizationGroupMembers(
-  runtime: ApiServiceRuntime,
-  organizationId: string,
-  groupId: string,
-  sessionUserId: string,
-): Promise<OrganizationGroupMembersResponse> {
-  return runListOrganizationGroupMembersWorkflow(
-    runtime.db,
-    organizationId,
-    groupId,
-    sessionUserId,
   );
 }

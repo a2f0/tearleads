@@ -17,7 +17,6 @@ import { openStore, type StoreRequest } from "./storage/openStore";
 import { disabledTracer, type Tracer } from "./trace";
 
 type ExpectedSeedFailure =
-  | "missing head"
   | "verified purge"
   | "recovered stale target"
   | "refused stale bind";
@@ -95,12 +94,11 @@ function describeLoggedError(message: string | Error, cause: unknown): string {
 }
 
 /**
- * The endpoint each expected failure is counted against: typed absences,
- * verified purges, successful stale-target retries, and binds refused for a
- * newer document that the importer pulled for and retried.
+ * The endpoint each expected HTTP failure is counted against: verified purges,
+ * successful stale-target retries, and binds refused for a newer document that
+ * the importer pulled for and retried.
  */
 const EXPECTED_SEED_FAILURE_ENDPOINTS: Record<ExpectedSeedFailure, string> = {
-  "missing head": "GET /documents/{documentId}/writer-projection",
   "recovered stale target": "POST /documents",
   "refused stale bind": "POST /blobs/{blobId}/attachment-bindings",
   "verified purge": "POST /documents",

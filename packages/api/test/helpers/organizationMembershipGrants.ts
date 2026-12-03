@@ -23,7 +23,6 @@ import type {
 import { isContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { routeApp } from "../../src/routeApp";
 import { buildPrincipalGrantRefreshRequest } from "./containerGrantRefresh";
 import {
   asVerifiedContainerManifest,
@@ -32,15 +31,18 @@ import {
 import { buildRootContainerRekeyMutation } from "./containerRekey";
 import { loadVerifiedPrincipalPolicy } from "./principalPolicy";
 import { recoverRegisteredRootKek } from "./registeredRootKek";
-import { decodeServedContainerProjection } from "./servedWriterProjection";
+import {
+  decodeServedContainerProjection,
+  queryContainerWriterProjectionRequest,
+} from "./servedWriterProjection";
 
 async function loadDecryptableGroupRoot(input: {
   actor: TestUser;
   containerId: string;
 }) {
-  const response = await routeApp.request(
-    `/containers/${input.containerId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${input.actor.token}` } },
+  const response = await queryContainerWriterProjectionRequest(
+    input.containerId,
+    input.actor.token,
   );
   invariant(response.ok, await response.clone().text());
   const projection = decodeServedContainerProjection(await response.json());

@@ -1,20 +1,19 @@
 import { expect, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020";
-import { knownManifestsHeaderRefinement } from "../knownManifestsRefinements";
 import {
   CONTAINER_NOT_FOUND_ERROR_CODE,
+  ContainerWriterProjectionBatchFailureSchema,
   DOCUMENT_NOT_FOUND_ERROR_CODE,
   DOCUMENT_PROJECTION_ERROR_CODES,
   DOCUMENT_SYNC_ERROR_CODES,
-  DocumentWriterProjectionErrorResponseSchema,
-  encodeContainerWriterProjection,
-  encodeDocumentWriterProjection,
+  DocumentWriterProjectionBatchFailureSchema,
+  encodeContainerWriterProjectionBatch,
+  encodeDocumentWriterProjectionBatch,
 } from "../response";
 import {
-  formatKnownManifestHints,
-  parseKnownManifestHints,
-} from "../util/knownManifestWire";
-import { writerProjectionResponseRuntimeRefinements } from "../writerProjectionRefinements";
+  containerWriterProjectionQueryRuntimeRefinements,
+  documentWriterProjectionQueryRuntimeRefinements,
+} from "../writerProjectionRefinements";
 import { openApiDocument } from "./openApi";
 import {
   createContainerWriterProjectionResponse,
@@ -22,206 +21,170 @@ import {
   jsonRoundTrip,
 } from "./openApiTestFixtures";
 import {
-  getContainerWriterProjectionOperation,
-  getDocumentWriterProjectionOperation,
-  isGetContainerWriterProjectionOperationResponse,
-  isGetDocumentWriterProjectionOperationResponse,
+  isQueryContainerWriterProjectionsOperationResponse,
+  isQueryDocumentWriterProjectionsOperationResponse,
+  queryContainerWriterProjectionsOperation,
+  queryDocumentWriterProjectionsOperation,
 } from "./writerProjections";
 
-test("known-manifest hints accept only bounded, unique typed digests", () => {
-  const hash = (index: number) => index.toString(16).padStart(64, "0");
-  const accepts = (value: string) =>
-    getContainerWriterProjectionOperation.headers.safeParse({
-      "x-known-manifests": value,
-    }).success;
-  expect(accepts(`m:${hash(1)}`)).toBe(true);
-  expect(accepts(`k:${hash(1)}`)).toBe(true);
-  // A manifest and a level may share a digest; the type keeps them apart.
-  expect(accepts(`m:${hash(1)},k:${hash(1)}`)).toBe(true);
-  expect(
-    accepts(
-      Array.from({ length: 48 }, (_, index) =>
-        index % 2 === 0 ? `m:${hash(index)}` : `k:${hash(index)}`,
-      ).join(","),
-    ),
-  ).toBe(true);
-  expect(
-    accepts(
-      Array.from({ length: 49 }, (_, index) => `m:${hash(index)}`).join(","),
-    ),
-  ).toBe(false);
-  expect(accepts(hash(1))).toBe(false);
-  expect(accepts(`x:${hash(1)}`)).toBe(false);
-  expect(accepts(`m:${hash(1)},m:${hash(1)}`)).toBe(false);
-  expect(accepts(`m:${hash(255).toUpperCase()}`)).toBe(false);
-  expect(accepts(`m:${hash(1)},`)).toBe(false);
-  expect(accepts("")).toBe(false);
-  expect(accepts("untrusted")).toBe(false);
-  expect(
-    getContainerWriterProjectionOperation.headers.safeParse({}).success,
-  ).toBe(true);
-  expect(
-    parseKnownManifestHints(`k:${hash(2)},m:${hash(3)},k:${hash(4)}`),
-  ).toEqual({
-    manifests: [hash(3)],
-    kekLevels: [hash(2), hash(4)],
-    directories: [],
-  });
-  expect(
-    formatKnownManifestHints({
-      manifests: [hash(3)],
-      kekLevels: [hash(2)],
-      directories: [hash(5)],
-    }),
-  ).toBe(`k:${hash(2)},m:${hash(3)},d:${hash(5)}`);
-});
-
-test("directory hints have their own bound beside the manifest hints", () => {
-  const hash = (index: number) => index.toString(16).padStart(64, "0");
-  const accepts = (value: string) =>
-    getContainerWriterProjectionOperation.headers.safeParse({
-      "x-known-manifests": value,
-    }).success;
-  const typed = (prefix: string, count: number, offset = 0) =>
-    Array.from(
-      { length: count },
-      (_, index) => `${prefix}:${hash(index + offset)}`,
-    );
-  // A full manifest quota and a full directory quota fit one header.
-  const full = [...typed("m", 48), ...typed("d", 8, 100)].join(",");
-  expect(accepts(full)).toBe(true);
-  expect(parseKnownManifestHints(full)?.directories).toHaveLength(8);
-  // A directory never takes a manifest's place, nor the reverse.
-  expect(accepts([...typed("m", 48), ...typed("d", 9, 100)].join(","))).toBe(
-    false,
-  );
-  expect(accepts([...typed("m", 49), ...typed("d", 7, 100)].join(","))).toBe(
-    false,
-  );
-  expect(accepts(`d:${hash(1)},d:${hash(1)}`)).toBe(false);
-  expect(accepts(`d:${hash(255).toUpperCase()}`)).toBe(false);
-  // A directory and a manifest may share a digest; the type keeps them apart.
-  expect(parseKnownManifestHints(`d:${hash(1)},m:${hash(1)}`)).toEqual({
-    manifests: [hash(1)],
-    kekLevels: [],
-    directories: [hash(1)],
-  });
-});
-
-test("writer projection operations own their complete wire metadata", () => {
-  expect(getContainerWriterProjectionOperation).toMatchObject({
+test("writer projection query operations own their complete wire metadata", () => {
+  expect(queryContainerWriterProjectionsOperation).toMatchObject({
     auth: "session",
-    failureStatuses: [400, 401, 403, 404, 409, 500, 503],
-    method: "GET",
-    path: "/containers/{containerId}/writer-projection",
-    runtimeRefinements: [
-      ...writerProjectionResponseRuntimeRefinements,
-      knownManifestsHeaderRefinement,
-    ],
+    failureStatuses: [400, 401, 500, 503],
+    method: "POST",
+    path: "/containers/writer-projections/query",
+    runtimeRefinements: [...containerWriterProjectionQueryRuntimeRefinements],
   });
-  expect(getDocumentWriterProjectionOperation).toMatchObject({
+  expect(queryDocumentWriterProjectionsOperation).toMatchObject({
     auth: "session",
-    failureStatuses: [400, 401, 403, 404, 409, 500, 503],
-    method: "GET",
-    path: "/documents/{documentId}/writer-projection",
-    runtimeRefinements: [
-      ...writerProjectionResponseRuntimeRefinements,
-      knownManifestsHeaderRefinement,
-    ],
+    failureStatuses: [400, 401, 500, 503],
+    method: "POST",
+    path: "/documents/writer-projections/query",
+    runtimeRefinements: [...documentWriterProjectionQueryRuntimeRefinements],
   });
   expect(
-    getContainerWriterProjectionOperation.failureResponses[404].safeParse({
+    ContainerWriterProjectionBatchFailureSchema.safeParse({
       code: CONTAINER_NOT_FOUND_ERROR_CODE,
       error: "Container not found",
+      status: 404,
     }).success,
   ).toBe(true);
   expect(
-    getDocumentWriterProjectionOperation.failureResponses[404].safeParse({
+    DocumentWriterProjectionBatchFailureSchema.safeParse({
       code: DOCUMENT_NOT_FOUND_ERROR_CODE,
       error: "Document not found",
+      status: 404,
     }).success,
   ).toBe(true);
 });
 
-test("writer projection operation guards validate the hash-cited wire", () => {
-  const container = encodeContainerWriterProjection(
-    createContainerWriterProjectionResponse(),
-  );
-  expect(isGetContainerWriterProjectionOperationResponse(container)).toBe(true);
+test("writer projection query guards validate the hash-cited batch wire", () => {
+  const { policyEvidence: containerEvidence, ...containerPath } =
+    createContainerWriterProjectionResponse();
+  const containerBatch = encodeContainerWriterProjectionBatch({
+    policyEvidenceByOrganization: {
+      [containerPath.organizationId]: containerEvidence,
+    },
+    results: [
+      { containerId: containerPath.containerId, projection: containerPath },
+    ],
+  });
   expect(
-    isGetDocumentWriterProjectionOperationResponse(
-      encodeDocumentWriterProjection(createDocumentWriterProjectionResponse()),
-    ),
+    isQueryContainerWriterProjectionsOperationResponse(containerBatch),
   ).toBe(true);
-  // A decoded projection is not the wire shape.
+  const { policyEvidence: documentEvidence, ...documentProjection } =
+    createDocumentWriterProjectionResponse();
+  const organizationId =
+    documentProjection.authorizingContainerPaths[0]?.organizationId ?? "org-1";
+  const documentBatch = encodeDocumentWriterProjectionBatch({
+    policyEvidenceByOrganization: { [organizationId]: documentEvidence },
+    results: [
+      {
+        documentId: documentProjection.documentId,
+        organizationId,
+        projection: documentProjection,
+      },
+    ],
+  });
+  expect(isQueryDocumentWriterProjectionsOperationResponse(documentBatch)).toBe(
+    true,
+  );
   expect(
-    isGetContainerWriterProjectionOperationResponse(
-      createContainerWriterProjectionResponse(),
-    ),
-  ).toBe(false);
-  expect(
-    isGetContainerWriterProjectionOperationResponse({
-      ...container,
-      containerKeks: [],
+    isQueryContainerWriterProjectionsOperationResponse({
+      ...containerBatch,
+      bundles: {},
     }),
   ).toBe(false);
 });
 
-test("document writer projection conflict codes remain explicit", () => {
+test("document writer projection batch failure codes remain explicit", () => {
   for (const code of [
     ...Object.values(DOCUMENT_PROJECTION_ERROR_CODES),
-    DOCUMENT_SYNC_ERROR_CODES.conflict,
-    DOCUMENT_SYNC_ERROR_CODES.stateStale,
-    DOCUMENT_SYNC_ERROR_CODES.updateIdConflict,
+    DOCUMENT_NOT_FOUND_ERROR_CODE,
   ]) {
     expect(
-      DocumentWriterProjectionErrorResponseSchema.safeParse({
+      DocumentWriterProjectionBatchFailureSchema.safeParse({
         code,
         error: "Projection conflict",
+        status: 409,
       }).success,
     ).toBe(true);
   }
   expect(
-    DocumentWriterProjectionErrorResponseSchema.safeParse({
+    DocumentWriterProjectionBatchFailureSchema.safeParse({
       code: DOCUMENT_SYNC_ERROR_CODES.checkpointCoverageConflict,
       error: "Sync-only conflict",
+      status: 409,
     }).success,
   ).toBe(false);
   expect(
-    DocumentWriterProjectionErrorResponseSchema.safeParse({
+    DocumentWriterProjectionBatchFailureSchema.safeParse({
       code: "unknown",
       error: "Projection conflict",
+      status: 409,
     }).success,
   ).toBe(false);
 });
 
 test("OpenAPI declares the runtime-only path, KEK count, and bundle invariants", () => {
   const operation =
-    openApiDocument.paths["/containers/{containerId}/writer-projection"]?.get;
+    openApiDocument.paths["/containers/writer-projections/query"]?.post;
   const responseSchema =
     operation?.responses["200"]?.content?.["application/json"]?.schema;
   if (responseSchema === undefined) {
-    throw new Error("Container writer projection response schema is missing");
+    throw new Error(
+      "Container writer projection query response schema missing",
+    );
   }
 
   expect(operation?.["x-tearleads-runtime-refinements"]).toEqual([
-    ...writerProjectionResponseRuntimeRefinements,
-    knownManifestsHeaderRefinement,
+    ...containerWriterProjectionQueryRuntimeRefinements,
   ]);
 
-  const wire = encodeContainerWriterProjection(
-    createContainerWriterProjectionResponse(),
-  );
+  const { policyEvidence, ...containerPath } =
+    createContainerWriterProjectionResponse();
+  const wire = encodeContainerWriterProjectionBatch({
+    policyEvidenceByOrganization: {
+      [containerPath.organizationId]: policyEvidence,
+    },
+    results: [
+      { containerId: containerPath.containerId, projection: containerPath },
+    ],
+  });
+  const firstResult = wire.results[0];
+  if (!firstResult || "failure" in firstResult) {
+    throw new Error("Expected container batch projection item");
+  }
   const validate = new Ajv2020({ strict: true }).compile(responseSchema);
   for (const mismatched of [
-    { ...wire, containerKeks: [] },
+    {
+      ...wire,
+      results: [
+        {
+          ...firstResult,
+          projection: { ...firstResult.projection, containerKeks: [] },
+        },
+      ],
+    },
     { ...wire, bundles: {} },
-    { ...wire, path: ["uncited-elsewhere"] },
+    {
+      ...wire,
+      results: [
+        {
+          ...firstResult,
+          projection: {
+            ...firstResult.projection,
+            path: ["uncited-elsewhere"],
+          },
+        },
+      ],
+    },
   ].map(jsonRoundTrip)) {
     expect(validate(mismatched)).toBe(true);
     expect(
-      getContainerWriterProjectionOperation.responses[200].safeParse(mismatched)
-        .success,
+      queryContainerWriterProjectionsOperation.responses[200].safeParse(
+        mismatched,
+      ).success,
     ).toBe(false);
   }
 });

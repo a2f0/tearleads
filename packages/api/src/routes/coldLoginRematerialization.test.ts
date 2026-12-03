@@ -29,7 +29,10 @@ import {
 } from "../../test/helpers/registeredRootKek";
 import { registerAndAuthenticate } from "../../test/helpers/registerUser";
 import { grantRootThroughRotatedReadGroup } from "../../test/helpers/rotatedReadGroupGrant";
-import { decodeServedDocumentProjection } from "../../test/helpers/servedWriterProjection";
+import {
+  decodeServedDocumentProjection,
+  queryDocumentWriterProjectionRequest,
+} from "../../test/helpers/servedWriterProjection";
 import { routeApp } from "../routeApp";
 
 type GrantKind = "direct user" | "rotated group";
@@ -175,9 +178,9 @@ for (const grantKind of ["direct user", "rotated group"] as const) {
       created.documentId,
     );
 
-    const projectionResponse = await routeApp.request(
-      `/documents/${created.documentId}/writer-projection`,
-      { headers: { Authorization: `Bearer ${reader.token}` } },
+    const projectionResponse = await queryDocumentWriterProjectionRequest(
+      created.documentId,
+      reader.token,
     );
     expect(projectionResponse.status).toBe(200);
     const projection = decodeServedDocumentProjection(

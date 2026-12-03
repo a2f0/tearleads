@@ -1,8 +1,12 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { MAX_WRITER_PROJECTION_BATCH_ITEMS } from "@tearleads/validators/request";
-import type {
-  AccessManifestBundleWireResponse,
-  ProjectionPolicyEvidenceResponse,
+import {
+  type AccessManifestBundleWireResponse,
+  CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
+  type ContainerWriterProjectionBatchFailure,
+  DOCUMENT_PROJECTION_ERROR_CODES,
+  type DocumentWriterProjectionBatchFailure,
+  type ProjectionPolicyEvidenceResponse,
 } from "@tearleads/validators/response";
 import { loadProjectionPolicyEvidence } from "./projectionPolicyEvidence";
 import { projectionPolicyReferences } from "./projectionPolicyReferences";
@@ -19,11 +23,6 @@ export interface BatchOrgEvidenceAcc {
   readonly bundles: AccessManifestBundleWireResponse[];
   readonly groupObjectIds: Map<string, Set<string>>;
   readonly primaryObjectId: string;
-}
-
-export interface BatchOrgPolicyFailure {
-  readonly error: string;
-  readonly status: 403 | 409;
 }
 
 /**
@@ -63,13 +62,35 @@ export function recordBatchOrgBundles(
   }
 }
 
-export async function loadBatchOrgPolicyEvidence(input: {
-  readonly byOrg: ReadonlyMap<string, BatchOrgEvidenceAcc>;
-  readonly objectKind: "container" | "document";
-  readonly tx: DatabaseTransaction;
-  readonly userId: string;
-}): Promise<{
-  readonly failedOrgs: ReadonlyMap<string, BatchOrgPolicyFailure>;
+function classifyBatchOrgPolicyError(
+  error: unknown,
+): { readonly message: string; readonly status: 403 | 409 } | null {
+  if (
+    !(error instanceof PrincipalPolicyError) ||
+    error.status === 500 ||
+    error.status === 503
+  ) {
+    return null;
+  }
+  return {
+    message: error.message,
+    status: error.status === 403 ? 403 : 409,
+  };
+}
+
+async function loadBatchOrgPolicyEvidenceWithMapper<F>(
+  input: {
+    readonly byOrg: ReadonlyMap<string, BatchOrgEvidenceAcc>;
+    readonly objectKind: "container" | "document";
+    readonly tx: DatabaseTransaction;
+    readonly userId: string;
+  },
+  toFailure: (failure: {
+    readonly message: string;
+    readonly status: 403 | 409;
+  }) => F,
+): Promise<{
+  readonly failedOrgs: ReadonlyMap<string, F>;
   readonly policyEvidenceByOrganization: Record<
     string,
     ProjectionPolicyEvidenceResponse
@@ -79,7 +100,7 @@ export async function loadBatchOrgPolicyEvidence(input: {
     string,
     ProjectionPolicyEvidenceResponse
   > = {};
-  const failedOrgs = new Map<string, BatchOrgPolicyFailure>();
+  const failedOrgs = new Map<string, F>();
   for (const [organizationId, acc] of input.byOrg) {
     const [, ...rawAdditional] = [...acc.authorizedObjectIds];
     const additionalObjectIds = rawAdditional.slice(
@@ -106,15 +127,80 @@ export async function loadBatchOrgPolicyEvidence(input: {
           },
         });
     } catch (error) {
-      if (error instanceof PrincipalPolicyError && error.status !== 500) {
-        failedOrgs.set(organizationId, {
-          error: error.message,
-          status: error.status === 403 ? 403 : 409,
-        });
+      const classified = classifyBatchOrgPolicyError(error);
+      if (classified) {
+        failedOrgs.set(organizationId, toFailure(classified));
         continue;
       }
       throw error;
     }
   }
   return { failedOrgs, policyEvidenceByOrganization };
+}
+
+export function loadBatchOrgPolicyEvidence(input: {
+  readonly byOrg: ReadonlyMap<string, BatchOrgEvidenceAcc>;
+  readonly objectKind: "container";
+  readonly tx: DatabaseTransaction;
+  readonly userId: string;
+}): Promise<{
+  readonly failedOrgs: ReadonlyMap<
+    string,
+    ContainerWriterProjectionBatchFailure
+  >;
+  readonly policyEvidenceByOrganization: Record<
+    string,
+    ProjectionPolicyEvidenceResponse
+  >;
+}>;
+export function loadBatchOrgPolicyEvidence(input: {
+  readonly byOrg: ReadonlyMap<string, BatchOrgEvidenceAcc>;
+  readonly objectKind: "document";
+  readonly tx: DatabaseTransaction;
+  readonly userId: string;
+}): Promise<{
+  readonly failedOrgs: ReadonlyMap<
+    string,
+    DocumentWriterProjectionBatchFailure
+  >;
+  readonly policyEvidenceByOrganization: Record<
+    string,
+    ProjectionPolicyEvidenceResponse
+  >;
+}>;
+export function loadBatchOrgPolicyEvidence(input: {
+  readonly byOrg: ReadonlyMap<string, BatchOrgEvidenceAcc>;
+  readonly objectKind: "container" | "document";
+  readonly tx: DatabaseTransaction;
+  readonly userId: string;
+}): Promise<{
+  readonly failedOrgs: ReadonlyMap<
+    string,
+    ContainerWriterProjectionBatchFailure | DocumentWriterProjectionBatchFailure
+  >;
+  readonly policyEvidenceByOrganization: Record<
+    string,
+    ProjectionPolicyEvidenceResponse
+  >;
+}> {
+  if (input.objectKind === "container") {
+    return loadBatchOrgPolicyEvidenceWithMapper(input, ({ message, status }) =>
+      status === 403
+        ? { error: message, status }
+        : {
+            code: CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
+            error: message,
+            status,
+          },
+    );
+  }
+  return loadBatchOrgPolicyEvidenceWithMapper(input, ({ message, status }) =>
+    status === 403
+      ? { error: message, status }
+      : {
+          code: DOCUMENT_PROJECTION_ERROR_CODES.stateInvalid,
+          error: message,
+          status,
+        },
+  );
 }

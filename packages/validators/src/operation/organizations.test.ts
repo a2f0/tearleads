@@ -17,7 +17,6 @@ import {
   ErrorResponseSchema,
   OrganizationDataUsageResponseSchema,
   OrganizationDirectoryUserResponseSchema,
-  OrganizationGroupMembersResponseSchema,
   OrganizationPresentationFailureResponseSchema,
   OrganizationProfileResponseSchema,
   OrganizationProvisioningResponseSchema,
@@ -42,7 +41,6 @@ import {
   deleteOrganizationGroupOperation,
   getOrganizationDataUsageOperation,
   getOrganizationReadModelOperation,
-  listOrganizationGroupMembersOperation,
   OrganizationGroupPathParamsSchema,
   OrganizationPathParamsSchema,
   OrganizationRosterPathParamsSchema,
@@ -255,14 +253,6 @@ test("organization management operations own their HTTP contracts", () => {
     500: ErrorResponseSchema,
     503: PrincipalHistoryPreparationFailureResponseSchema,
   });
-  expect(listOrganizationGroupMembersOperation).toMatchObject({
-    auth: "session",
-    failureStatuses: [400, 401, 403, 404, 500, 503],
-    id: "organizations.groups.members.list",
-    method: "GET",
-    params: OrganizationGroupPathParamsSchema,
-    responses: { 200: OrganizationGroupMembersResponseSchema },
-  });
   expect(updateOrganizationProfileOperation).toMatchObject({
     auth: "session",
     body: UpdateOrganizationProfileRequestSchema,
@@ -293,12 +283,6 @@ test("organization management paths derive from shared operations", () => {
       organizationId,
     }),
   ).toBe(`/organizations/${organizationId}/groups/${groupId}`);
-  expect(
-    operationRequestPath(listOrganizationGroupMembersOperation, {
-      groupId,
-      organizationId,
-    }),
-  ).toBe(`/organizations/${organizationId}/groups/${groupId}/members`);
   expect(
     operationRequestPath(updateOrganizationProfileOperation, {
       organizationId,

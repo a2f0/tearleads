@@ -34,7 +34,8 @@ test("a container keying conflict surfaces as a coded 409", async () => {
     .where(eq(containerKeyEpochs.id, root.kekState.containerKeyEpochId));
 
   const { response, projection } = await getWriterProjection(owner, created.id);
-  expect(response.status).toBe(409);
+  expect(response.status).toBe(200);
+  expect(projection).toMatchObject({ status: 409 });
   // The corrupted epoch is caught by whichever dependency reads it first
   // (the KEK-targets resolver today); the contract is that every 409 this
   // route emits carries one of the stable projection codes.
@@ -64,7 +65,8 @@ test("a denied projection stays a plain 403 without a projection code", async ()
     outsider,
     created.id,
   );
-  expect(response.status).toBe(403);
+  expect(response.status).toBe(200);
+  expect(projection).toMatchObject({ status: 403 });
   expect(
     projection && typeof projection === "object" && "code" in projection
       ? projection.code

@@ -75,8 +75,8 @@ for (const [entry, load] of Object.entries(SHARE_LOADS)) {
     `a ${entry} projection read that expires after %s is not renewed or replayed`,
     async (change) => {
       const server = createExpiringApiServer({
-        method: "GET",
-        path: /^\/containers\/[^/]+\/writer-projection$/,
+        method: "POST",
+        path: /^\/containers\/writer-projections\/query$/,
       });
       const containerState = createTestContainerState({
         id: CONTAINER_ID,
@@ -97,8 +97,9 @@ for (const [entry, load] of Object.entries(SHARE_LOADS)) {
         server.release();
         expect(await loaded).toBeOneOf([null, false]);
         expect(server.requests).toEqual([
-          `GET /containers/${CONTAINER_ID}/writer-projection`,
+          "POST /containers/writer-projections/query",
         ]);
+        expect(server.bodies).toEqual([{ containerIds: [CONTAINER_ID] }]);
         expect(server.renewals.count).toBe(0);
         expect(containerState.containerWriterProjection ?? null).toBeNull();
       } finally {

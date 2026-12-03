@@ -52,8 +52,17 @@ test.each(["container", "document"] as const)(
     const app = createRouteApp({});
     app.onError(createApiErrorHandler((error) => captured.push(error)));
     const request = () =>
-      app.request(`/${kind}s/${objectId}/writer-projection`, {
-        headers: { Authorization: `Bearer ${owner.token}` },
+      app.request(`/${kind}s/writer-projections/query`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${owner.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(
+          kind === "container"
+            ? { containerIds: [objectId] }
+            : { documentIds: [objectId] },
+        ),
       });
     try {
       const response = await request();

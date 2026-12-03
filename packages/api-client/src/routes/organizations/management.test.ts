@@ -2,13 +2,11 @@ import { expect, test } from "bun:test";
 import {
   createOrganizationGroupOperation,
   deleteOrganizationGroupOperation,
-  listOrganizationGroupMembersOperation,
   updateOrganizationProfileOperation,
   updateOrganizationRosterEntryOperation,
 } from "@tearleads/validators/operation";
 import { createOrganizationGroup } from "./createGroup";
 import { deleteOrganizationGroup } from "./deleteGroup";
-import { listOrganizationGroupMembers } from "./groupMembers";
 import { updateOrganizationProfile } from "./profile";
 import { updateOrganizationRosterEntry } from "./roster";
 
@@ -28,12 +26,6 @@ test("organization management client metadata derives from shared operations", (
   });
   expect(deleteOrganizationGroup.path(organizationId, groupId)).toBe(
     `/organizations/${organizationId}/groups/${groupId}`,
-  );
-  expect(listOrganizationGroupMembers).toMatchObject({
-    method: listOrganizationGroupMembersOperation.method,
-  });
-  expect(listOrganizationGroupMembers.path(organizationId, groupId)).toBe(
-    `/organizations/${organizationId}/groups/${groupId}/members`,
   );
   expect(updateOrganizationProfile).toMatchObject({
     method: updateOrganizationProfileOperation.method,

@@ -24,6 +24,12 @@ import {
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
 import {
+  decodeServedContainerProjection,
+  decodeServedDocumentProjection,
+  queryContainerWriterProjectionRequest,
+  queryDocumentWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
+import {
   prefetchBlobKekTargets,
   resolveCurrentBlobKekTargets,
 } from "../../access/read/blobKekTargets";
@@ -133,12 +139,18 @@ test("ancestor rotation keeps recovery projections and document reads available 
     throw new Error("Expected strict target refusal");
   expect(strictError.message).toContain("parent edge is stale");
 
-  for (const path of [
-    `/containers/${child.containerId}/writer-projection`,
-    `/documents/${created.id}/writer-projection`,
-  ]) {
-    expect((await routeApp.request(path, { headers })).status).toBe(200);
-  }
+  const childProjection = await queryContainerWriterProjectionRequest(
+    child.containerId,
+    owner.token,
+  );
+  expect(childProjection.status).toBe(200);
+  decodeServedContainerProjection(await childProjection.json());
+  const documentProjection = await queryDocumentWriterProjectionRequest(
+    created.id,
+    owner.token,
+  );
+  expect(documentProjection.status).toBe(200);
+  decodeServedDocumentProjection(await documentProjection.json());
   const attachments = await routeApp.request(
     `/documents/${created.id}/attachments`,
     { headers },

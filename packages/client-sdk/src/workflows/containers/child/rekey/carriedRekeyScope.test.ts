@@ -17,8 +17,8 @@ test.each(SCOPE_RETIREMENTS)(
     const fixture = await createRotatedAncestorFixture();
     const database = await createTestExecSql(`carried-rekey-scope-${change}`);
     const server = createExpiringApiServer({
-      method: "GET",
-      path: /^\/containers\/child\/writer-projection$/,
+      method: "POST",
+      path: /^\/containers\/writer-projections\/query$/,
     });
     let current = true;
     try {
@@ -60,8 +60,9 @@ test.each(SCOPE_RETIREMENTS)(
       // A retired caller ends in the cancellation verification would raise.
       expect(isProjectionVerificationCancelledError(await rotated)).toBe(true);
       expect(server.requests).toEqual([
-        "GET /containers/child/writer-projection",
+        "POST /containers/writer-projections/query",
       ]);
+      expect(server.bodies).toEqual([{ containerIds: ["child"] }]);
       expect(server.renewals.count).toBe(0);
       // Only the refused rotation was submitted; nothing was resubmitted.
       expect(containers.submissions).toEqual([[rootId]]);

@@ -2,7 +2,6 @@ import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import { createOrganizationCreateRoute } from "./create";
 import { createOrganizationDataUsageRoute } from "./dataUsage";
-import { createOrganizationGroupsRoute } from "./groups";
 import { createOrganizationMutationsRoute } from "./mutations";
 import { createOrganizationPendingBlobDeletionsRoute } from "./pendingBlobDeletions";
 import { createOrganizationPolicyHistoryRoute } from "./policyHistory";
@@ -20,7 +19,6 @@ export function createOrganizationsRouter(deps: OrganizationRosterRouteDeps) {
     "/",
     createOrganizationPendingBlobDeletionsRoute(deps),
   );
-  organizationsRouter.route("/", createOrganizationGroupsRoute(deps));
   organizationsRouter.route("/", createOrganizationMutationsRoute(deps));
   organizationsRouter.route("/", createOrganizationProfileRoute(deps));
   organizationsRouter.route("/", createOrganizationReadModelRoute(deps));

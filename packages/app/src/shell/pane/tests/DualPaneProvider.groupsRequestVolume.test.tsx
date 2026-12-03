@@ -46,7 +46,6 @@ const ADMIN_GROUP_OPEN_REQUEST_BUDGET: ProxiedApiRequestBudget = {
     "GET /auth/two-factor": 1,
     "GET /organizations/:organizationId/read-model": 1,
     "GET /organizations/:organizationId/groups/:groupId/containers": 0,
-    "GET /organizations/:organizationId/groups/:groupId/members": 0,
     "GET /principals/group/:groupId/policy": 0,
     "GET /organizations/:organizationId/directory": 0,
     "GET /organizations/:organizationId/data-usage": 0,
@@ -73,15 +72,14 @@ const ADMIN_GROUP_MUTATION_REQUEST_BUDGET = {
   // for a real 409 stale-target refresh, spaced recitation, or uncoalesced
   // projection. Preparation continuations are counted below.
   total: 32,
-  bodyBytes: { request: 132_000, response: 465_000 },
+  bodyBytes: { request: 136_000, response: 465_000 },
   byRequest: {
     "GET /principals/history": 0,
     "GET /containers": 0,
     "POST /containers/parent-lanes/query": 4,
     "GET /principals/group/:groupId/policy": 3,
     "POST /containers/documents/query": 3,
-    "GET /documents/:documentId/writer-projection": 5,
-    "POST /documents/writer-projections/query": 2,
+    "POST /documents/writer-projections/query": 7,
     // Measured 5 singular + 1 batched pull, all read-only.
     "POST /documents/:documentId/sync": 7,
     "POST /documents/pulls/query": 2,
@@ -91,10 +89,8 @@ const ADMIN_GROUP_MUTATION_REQUEST_BUDGET = {
     "GET /organizations/:organizationId/read-model": 0,
     "GET /organization-memberships": 1,
     "GET /organizations/:organizationId/groups/:groupId/containers": 0,
-    "GET /organizations/:organizationId/groups/:groupId/members": 0,
-    // Measured 2 batched queries + 1 singular projection; keep dual-pane headroom.
-    "POST /containers/writer-projections/query": 3,
-    "GET /containers/:containerId/writer-projection": 4,
+    // Measured 3 batched/single projection queries; keep dual-pane headroom.
+    "POST /containers/writer-projections/query": 7,
     "GET /organizations/:organizationId/directory": 0,
     "GET /organizations/:organizationId/groups": 0,
     "GET /organizations/:organizationId/data-usage": 0,
@@ -267,8 +263,8 @@ test(
         // peer's read-only sync is in flight. A real stale-target response
         // requires one fresh projection; do not grant that allowance when
         // no conflict occurred, or relax the total/byte budgets.
-        "GET /documents/:documentId/writer-projection":
-          5 + staleTargetRefreshCount(mutationRequests),
+        "POST /documents/writer-projections/query":
+          7 + staleTargetRefreshCount(mutationRequests),
       },
     });
     // The extra settle rounds are read-only; a membership add still writes

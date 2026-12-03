@@ -17,8 +17,8 @@ test.each(SCOPE_RETIREMENTS)(
       `document-create-projection-scope-${change}`,
     );
     const server = createExpiringApiServer({
-      method: "GET",
-      path: /^\/containers\/[^/]+\/writer-projection$/,
+      method: "POST",
+      path: /^\/containers\/writer-projections\/query$/,
     });
     const recordedFailures: unknown[] = [];
     let submissions = 0;
@@ -50,7 +50,10 @@ test.each(SCOPE_RETIREMENTS)(
       server.release();
       expect(await created).toBeNull();
       expect(server.requests).toEqual([
-        "GET /containers/scoped-create-container/writer-projection",
+        "POST /containers/writer-projections/query",
+      ]);
+      expect(server.bodies).toEqual([
+        { containerIds: ["scoped-create-container"] },
       ]);
       expect(server.renewals.count).toBe(0);
       expect(recordedFailures).toEqual([]);

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import {
-  ContainerWriterProjectionWireResponseSchema,
-  DocumentWriterProjectionWireResponseSchema,
+  QueryContainerWriterProjectionsWireResponseSchema,
+  QueryDocumentWriterProjectionsWireResponseSchema,
 } from "@tearleads/validators/response";
 import { authenticate } from "../../test/helpers/authenticate";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
@@ -14,13 +14,12 @@ import { registerUser } from "../../test/helpers/registerUser";
 import {
   decodeServedContainerProjection,
   decodeServedDocumentProjection,
+  queryContainerWriterProjectionRequest,
+  queryDocumentWriterProjectionRequest,
 } from "../../test/helpers/servedWriterProjection";
-import { routeApp } from "../routeApp";
 
-async function served(path: string, token: string): Promise<unknown> {
-  const response = await routeApp.request(path, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+async function served(responsePromise: Promise<Response>): Promise<unknown> {
+  const response = await responsePromise;
   expect(response.status, await response.clone().text()).toBe(200);
   return response.json();
 }
@@ -33,18 +32,21 @@ test("a document projection serves each manifest once and cites it by hash", asy
   const created = await createDocument({ owner, root });
 
   const body = await served(
-    `/documents/${created.id}/writer-projection`,
-    owner.token,
+    queryDocumentWriterProjectionRequest(created.id, owner.token),
   );
-  const wire = DocumentWriterProjectionWireResponseSchema.parse(body);
+  const wire = QueryDocumentWriterProjectionsWireResponseSchema.parse(body);
+  const item = wire.results[0];
+  if (!item || "failure" in item) {
+    throw new Error("Expected a served document projection");
+  }
   const rootHash = root.bundle.manifestHash;
   // The root manifest is cited by the authorizing path and by the document
   // manifest's dependency path, but travels once.
-  expect(wire.documentManifest).toBe(created.manifestHash);
-  expect(wire.authorizingContainerPaths.map(({ path }) => path)).toEqual([
-    [rootHash],
-  ]);
-  expect(wire.documentManifestContainerPaths).toEqual([[rootHash]]);
+  expect(item.projection.documentManifest).toBe(created.manifestHash);
+  expect(
+    item.projection.authorizingContainerPaths.map(({ path }) => path),
+  ).toEqual([[rootHash]]);
+  expect(item.projection.documentManifestContainerPaths).toEqual([[rootHash]]);
   expect(Object.keys(wire.bundles).sort()).toEqual(
     [rootHash, created.manifestHash].sort(),
   );
@@ -69,20 +71,27 @@ test("a container projection cites its path and KEK history by hash", async () =
   const child = await createChildContainer({ parent: root, signer: owner });
 
   const body = await served(
-    `/containers/${child.containerId}/writer-projection`,
-    owner.token,
+    queryContainerWriterProjectionRequest(child.containerId, owner.token),
   );
-  const wire = ContainerWriterProjectionWireResponseSchema.parse(body);
-  expect(wire.path).toEqual([
+  const wire = QueryContainerWriterProjectionsWireResponseSchema.parse(body);
+  const item = wire.results[0];
+  if (!item || "failure" in item) {
+    throw new Error("Expected a served container projection");
+  }
+  expect(item.projection.path).toEqual([
     root.bundle.manifestHash,
     child.accessManifest.manifestHash,
   ]);
   const cited = new Set([
-    ...wire.path,
-    ...wire.containerKeks.flatMap((kek) => kek.containerManifestHistory),
+    ...item.projection.path,
+    ...item.projection.containerKeks.flatMap(
+      (kek) => kek.containerManifestHistory,
+    ),
   ]);
   expect(new Set(Object.keys(wire.bundles))).toEqual(cited);
 
   const decoded = decodeServedContainerProjection(body);
-  expect(decoded.path.map((bundle) => bundle.manifestHash)).toEqual(wire.path);
+  expect(decoded.path.map((bundle) => bundle.manifestHash)).toEqual(
+    item.projection.path,
+  );
 });

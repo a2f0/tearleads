@@ -19,6 +19,8 @@ import { registerUser } from "../../test/helpers/registerUser";
 import {
   decodeServedContainerProjection,
   decodeServedDocumentProjection,
+  queryContainerWriterProjectionRequest,
+  queryDocumentWriterProjectionRequest,
 } from "../../test/helpers/servedWriterProjection";
 import { withStoredContainerMutation } from "../../test/helpers/storedContainerMutation";
 import { routeApp } from "../routeApp";
@@ -147,9 +149,9 @@ async function loadContainerProjection(
   containerId: string,
   owner: TestUser,
 ): Promise<{ readonly kekHistories: string[][]; readonly path: string[] }> {
-  const response = await routeApp.request(
-    `/containers/${containerId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const response = await queryContainerWriterProjectionRequest(
+    containerId,
+    owner.token,
   );
   expect(response.status, await response.clone().text()).toBe(200);
   const body = decodeServedContainerProjection(await response.json());
@@ -244,11 +246,9 @@ test("a document authored through a newer parent grant verifies from its signed 
     recipient: await registerReader(),
     signer: owner,
   });
-  const response = await routeApp.request(
-    `/documents/${document.id}/writer-projection`,
-    {
-      headers: { Authorization: `Bearer ${bob.token}` },
-    },
+  const response = await queryDocumentWriterProjectionRequest(
+    document.id,
+    bob.token,
   );
   expect(response.status, await response.clone().text()).toBe(200);
   const projection = decodeServedDocumentProjection(await response.json());
@@ -295,7 +295,7 @@ test("POST /containers/:containerId/share refuses a path that does not start at 
   expect(await response.text()).toContain("does not start at a root container");
 });
 
-test("GET /containers/:containerId/writer-projection serves the ancestor heads a child event cites", async () => {
+test("POST /containers/writer-projections/query serves the ancestor heads a child event cites", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
@@ -377,7 +377,7 @@ test("a child can be moved after its parent's head advanced and its projection s
   expect(childHistory).toContain(parent2.bundle.manifestHash);
 });
 
-test("GET /documents/:documentId/writer-projection serves the ancestor heads its container events cite", async () => {
+test("POST /documents/writer-projections/query serves the ancestor heads its container events cite", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
@@ -396,9 +396,9 @@ test("GET /documents/:documentId/writer-projection serves the ancestor heads its
     },
   });
 
-  const response = await routeApp.request(
-    `/documents/${document.id}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const response = await queryDocumentWriterProjectionRequest(
+    document.id,
+    owner.token,
   );
 
   expect(response.status, await response.clone().text()).toBe(200);

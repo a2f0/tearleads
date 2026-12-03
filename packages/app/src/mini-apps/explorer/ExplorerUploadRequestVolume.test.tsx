@@ -84,7 +84,7 @@ const EXPLORER_SINGLE_FILE_UPLOAD_REQUEST_BUDGET: ProxiedApiRequestBudget = {
     // With system bootstrap decoupled from Explorer startup, the upload path may
     // be the first writer to need the root container projection in this settled
     // test window.
-    "GET /containers/:containerId/writer-projection": 1,
+    "POST /containers/writer-projections/query": 1,
     // Nothing lists the active container after this session's own upload.
     // A hint for the document was what listed it, and none reaches the
     // author: the bind's `document_update_created` names its origin session,
@@ -149,10 +149,9 @@ test(
     const projectionResponseBytes = uploadRequests
       .filter(
         (request) =>
-          request.method === "GET" &&
-          /^\/containers\/[^/]+\/writer-projection$/u.test(
-            new URL(request.url, "http://localhost").pathname,
-          ),
+          request.method === "POST" &&
+          new URL(request.url, "http://localhost").pathname ===
+            "/containers/writer-projections/query",
       )
       .reduce((sum, request) => sum + request.responseBodyBytes, 0);
     expectProxiedApiRequestBudget(

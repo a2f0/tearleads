@@ -10,9 +10,18 @@ import { createRemoteDocumentServiceFixture } from "../../../../test/helpers/wor
 import { isProjectionVerificationCancelledError } from "../../../data/keyingProjectionVerification";
 
 const HELD_REQUESTS = {
-  "writer-projection read": { method: "GET", path: "writer-projection" },
-  POST: { method: "POST", path: "purge" },
-  "proof read": { method: "GET", path: "purge" },
+  "writer-projection read": {
+    method: "POST",
+    path: () => "/documents/writer-projections/query",
+  },
+  POST: {
+    method: "POST",
+    path: (documentId: string) => `/documents/${documentId}/purge`,
+  },
+  "proof read": {
+    method: "GET",
+    path: (documentId: string) => `/documents/${documentId}/purge`,
+  },
 } as const;
 
 for (const [held, request] of Object.entries(HELD_REQUESTS)) {
@@ -25,9 +34,10 @@ for (const [held, request] of Object.entries(HELD_REQUESTS)) {
       const { close, execSql } = await createTestExecSql(
         `document-purge-scope-${held}-${change}`,
       );
+      const expectedPath = request.path(documentId);
       const server = createExpiringApiServer({
         method: request.method,
-        path: new RegExp(`^/documents/${documentId}/${request.path}$`),
+        path: new RegExp(`^${expectedPath}$`),
       });
       let current = true;
       let verifiedPurges = 0;
@@ -81,9 +91,10 @@ for (const [held, request] of Object.entries(HELD_REQUESTS)) {
         server.release();
         // Each retired step cancels the pass rather than failing the purge.
         expect(isProjectionVerificationCancelledError(await purged)).toBe(true);
-        expect(server.requests).toEqual([
-          `${request.method} /documents/${documentId}/${request.path}`,
-        ]);
+        expect(server.requests).toEqual([`${request.method} ${expectedPath}`]);
+        if (held === "writer-projection read") {
+          expect(server.bodies).toEqual([{ documentIds: [documentId] }]);
+        }
         expect(server.renewals.count).toBe(0);
         expect(verifiedPurges).toBe(0);
       } finally {
@@ -110,8 +121,8 @@ test.each(SCOPE_RETIREMENTS)(
       `document-purge-scope-submit-${change}`,
     );
     const server = createExpiringApiServer({
-      method: "GET",
-      path: new RegExp(`^/containers/${containerId}/writer-projection$`),
+      method: "POST",
+      path: /^\/containers\/writer-projections\/query$/,
     });
     let current = true;
     const stillCurrent = () => current;
@@ -157,8 +168,9 @@ test.each(SCOPE_RETIREMENTS)(
       server.release();
       expect(isProjectionVerificationCancelledError(await purged)).toBe(true);
       expect(server.requests).toEqual([
-        `GET /containers/${containerId}/writer-projection`,
+        "POST /containers/writer-projections/query",
       ]);
+      expect(server.bodies).toEqual([{ containerIds: [containerId] }]);
       expect(server.renewals.count).toBe(0);
       expect(submissions).toBe(0);
       expect(verifiedPurges).toBe(0);

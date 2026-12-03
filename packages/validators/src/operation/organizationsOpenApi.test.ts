@@ -141,10 +141,6 @@ test("organization management OpenAPI documents shared contracts", () => {
   const deleteGroup =
     openApiDocument.paths["/organizations/{organizationId}/groups/{groupId}"]
       ?.delete;
-  const groupMembers =
-    openApiDocument.paths[
-      "/organizations/{organizationId}/groups/{groupId}/members"
-    ]?.get;
   const updateProfile =
     openApiDocument.paths["/organizations/{organizationId}/profile"]?.put;
   const updateRoster =
@@ -153,7 +149,6 @@ test("organization management OpenAPI documents shared contracts", () => {
   if (
     createGroup?.requestBody === undefined ||
     deleteGroup === undefined ||
-    groupMembers === undefined ||
     updateProfile?.requestBody === undefined ||
     updateRoster?.requestBody === undefined
   ) {
@@ -182,7 +177,6 @@ test("organization management OpenAPI documents shared contracts", () => {
   expect(deleteGroup.operationId).toBe("organizations.groups.delete");
   expect(deleteGroup.parameters[0]).toMatchObject({ name: "organizationId" });
   expect(deleteGroup.parameters[1]).toMatchObject({ name: "groupId" });
-  expect(groupMembers.operationId).toBe("organizations.groups.members.list");
   expect(updateProfile.operationId).toBe("organizations.profile.update");
   expect(
     updateProfile.requestBody.content["application/json"]?.schema.required,
@@ -193,7 +187,6 @@ test("organization management OpenAPI documents shared contracts", () => {
   for (const operation of [
     createGroup,
     deleteGroup,
-    groupMembers,
     updateProfile,
     updateRoster,
   ]) {

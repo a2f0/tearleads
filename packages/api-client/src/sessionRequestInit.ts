@@ -1,7 +1,6 @@
 import {
   documentSyncOperation,
   getBlobBytesOperation,
-  getDocumentWriterProjectionOperation,
   type HttpOperation,
   logoutOperation,
   queryContainerWriterProjectionsOperation,
@@ -45,7 +44,6 @@ export function sessionRequestInit(
 }
 
 const verificationLimits = new Map<HttpOperation, MetadataLimit>([
-  [getDocumentWriterProjectionOperation, "writer-projection"],
   [queryContainerWriterProjectionsOperation, "writer-projection"],
   [queryDocumentWriterProjectionsOperation, "writer-projection"],
   [documentSyncOperation, "document-sync"],

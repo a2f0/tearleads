@@ -1,8 +1,5 @@
 import { expect } from "bun:test";
-import {
-  encodeContainerWriterProjection,
-  type WriterProjectionListing,
-} from "@tearleads/validators/response";
+import type { WriterProjectionListing } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import { createContainerWriterProjectionResponse } from "../test/helpers/apiClientTestFactories";
 import {
@@ -10,6 +7,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { encodeSingleContainerProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 import type { VerifiedManifestCitations } from "./verifiedManifestCitations";
 
@@ -18,9 +16,9 @@ testApiClient(
   async () => {
     const projection = createContainerWriterProjectionResponse();
     server.use(
-      http.get(`${apiBaseUrl}/containers/:containerId/writer-projection`, () =>
+      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () =>
         HttpResponse.json(
-          encodeContainerWriterProjection(projection, new Set()),
+          encodeSingleContainerProjectionBatch(projection, new Set()),
         ),
       ),
     );

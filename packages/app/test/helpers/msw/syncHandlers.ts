@@ -49,12 +49,6 @@ export const syncHandlers = [
       }),
   ),
 
-  http.get(
-    "http://localhost:3001/containers/:containerId/writer-projection",
-    () => {
-      return HttpResponse.json({ error: "Not Found" }, { status: 404 });
-    },
-  ),
   http.post(
     "http://localhost:3001/containers/writer-projections/query",
     async ({ request }) => {
@@ -97,12 +91,6 @@ export const syncHandlers = [
   http.post("http://localhost:3001/documents/pulls/query", () => {
     return HttpResponse.json({ error: "Unauthorized" }, { status: 401 });
   }),
-  http.get(
-    "http://localhost:3001/documents/:documentId/writer-projection",
-    () => {
-      return HttpResponse.json({ error: "Not Found" }, { status: 404 });
-    },
-  ),
   http.post(
     "http://localhost:3001/documents/writer-projections/query",
     async ({ request }) => {

@@ -5,9 +5,9 @@ import {
 } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import {
-  ContainerWriterProjectionWireResponseSchema,
-  DocumentWriterProjectionWireResponseSchema,
   isRegistrationResponse,
+  QueryContainerWriterProjectionsWireResponseSchema,
+  QueryDocumentWriterProjectionsWireResponseSchema,
 } from "@tearleads/validators/response";
 import { submitRegistration } from "../../test/helpers/api";
 import { authenticate } from "../../test/helpers/authenticate";
@@ -17,12 +17,13 @@ import {
   createDocument,
 } from "../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../test/helpers/registerUser";
-import { routeApp } from "../routeApp";
+import {
+  queryContainerWriterProjectionRequest,
+  queryDocumentWriterProjectionRequest,
+} from "../../test/helpers/servedWriterProjection";
 
-async function served(path: string, token: string): Promise<unknown> {
-  const response = await routeApp.request(path, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+async function served(responsePromise: Promise<Response>): Promise<unknown> {
+  const response = await responsePromise;
   expect(response.status, await response.clone().text()).toBe(200);
   return response.json();
 }
@@ -49,17 +50,16 @@ test("acknowledgements name the digest of the bundle a projection serves", async
   const child = await createChildContainer({ parent: root, signer: owner });
   const created = await createDocument({ owner, root });
 
-  const container = ContainerWriterProjectionWireResponseSchema.parse(
+  const container = QueryContainerWriterProjectionsWireResponseSchema.parse(
     await served(
-      `/containers/${child.containerId}/writer-projection`,
-      owner.token,
+      queryContainerWriterProjectionRequest(child.containerId, owner.token),
     ),
   );
   const childHash = child.accessManifest.manifestHash;
   expect(child.bundleDigest).toBe(await digestOf(container.bundles[childHash]));
 
-  const document = DocumentWriterProjectionWireResponseSchema.parse(
-    await served(`/documents/${created.id}/writer-projection`, owner.token),
+  const document = QueryDocumentWriterProjectionsWireResponseSchema.parse(
+    await served(queryDocumentWriterProjectionRequest(created.id, owner.token)),
   );
   expect(created.bundleDigest).toBe(
     await digestOf(document.bundles[created.manifestHash]),
@@ -82,13 +82,19 @@ test("registration names the digest of the root bundle a projection serves", asy
   owner.rootContainerId = registration.rootContainerId;
   await authenticate(owner);
 
-  const root = ContainerWriterProjectionWireResponseSchema.parse(
+  const root = QueryContainerWriterProjectionsWireResponseSchema.parse(
     await served(
-      `/containers/${registration.rootContainerId}/writer-projection`,
-      owner.token,
+      queryContainerWriterProjectionRequest(
+        registration.rootContainerId,
+        owner.token,
+      ),
     ),
   );
-  const [rootHash] = root.path;
+  const item = root.results[0];
+  if (!item || "failure" in item) {
+    throw new Error("Expected a root container projection");
+  }
+  const [rootHash] = item.projection.path;
   expect(registration.rootBundleDigest).toBe(
     await digestOf(rootHash ? root.bundles[rootHash] : undefined),
   );

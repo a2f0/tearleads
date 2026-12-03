@@ -11,8 +11,8 @@ test.each(SCOPE_RETIREMENTS)(
   async (change) => {
     const documentId = crypto.randomUUID();
     const server = createExpiringApiServer({
-      method: "GET",
-      path: new RegExp(`^/documents/${documentId}/writer-projection$`),
+      method: "POST",
+      path: /^\/documents\/writer-projections\/query$/,
     });
     let current = true;
     const failures: unknown[] = [];
@@ -39,8 +39,9 @@ test.each(SCOPE_RETIREMENTS)(
       expect(await moved).toBeNull();
       expect(failures).toEqual([]);
       expect(server.requests).toEqual([
-        `GET /documents/${documentId}/writer-projection`,
+        "POST /documents/writer-projections/query",
       ]);
+      expect(server.bodies).toEqual([{ documentIds: [documentId] }]);
       expect(server.renewals.count).toBe(0);
     } finally {
       server.stop();

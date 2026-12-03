@@ -5,8 +5,10 @@ import {
 } from "@tearleads/validators/operation";
 import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
 import {
+  type ContainerWriterProjectionResponse,
   type DecodedContainerWriterProjectionBatchItem,
   type DecodedDocumentWriterProjectionBatchItem,
+  type DocumentWriterProjectionResponse,
   decodeContainerWriterProjectionBatch,
   decodeDocumentWriterProjectionBatch,
   type HeldProjectionCitations,
@@ -16,6 +18,7 @@ import {
 import type { ApiRequestRuntime } from "./apiRequestRuntime";
 import { principalHistoryRequest } from "./principalHistoryRequest";
 import { PrincipalHistoryRequestContext } from "./principalHistoryRequestContext";
+import { withResourceRequestActivity } from "./resourceRequestActivity";
 import {
   containerWriterProjectionsBatch,
   documentWriterProjectionsBatch,
@@ -165,27 +168,114 @@ export function citedDocumentProjectionBatchRead(
   documentIds: readonly string[],
   options: RequestResultOptions = {},
 ): Promise<RequestResult<readonly DecodedDocumentWriterProjectionBatchItem[]>> {
-  return runCitedBatchRead(
+  return withResourceRequestActivity(documentIds, options, (trackedOptions) =>
+    runCitedBatchRead(
+      runtime,
+      citations,
+      {
+        buildBody: (knownCitations) =>
+          JSON.stringify({
+            documentIds,
+            ...(knownCitations ? { knownCitations } : {}),
+          }),
+        decode: (value, held) =>
+          decodeDocumentWriterProjectionBatch(
+            value,
+            held.bundles,
+            held.kekLevels,
+            held.directories,
+          ),
+        operation: queryDocumentWriterProjectionsOperation,
+        path: documentWriterProjectionsBatch.path,
+        targets: documentIds.map((id) => ({ id, kind: "document" as const })),
+        validator: documentWriterProjectionsBatch.isResponseFor(documentIds),
+      },
+      trackedOptions,
+    ),
+  );
+}
+
+type SingleBatchItem<T> =
+  | { readonly projection: T }
+  | {
+      readonly failure: {
+        readonly code?: string | undefined;
+        readonly error: string;
+        readonly status: number;
+      };
+    };
+
+function unwrapSingleBatchItem<T>(
+  runtime: ApiRequestRuntime,
+  path: string,
+  id: string,
+  result: RequestResult<readonly SingleBatchItem<T>[]>,
+  options: RequestResultOptions,
+): RequestResult<T> {
+  if (!result.ok) return result;
+  const [item] = result.data;
+  if (!item) {
+    return runtime.responseRequest.reportFailure({
+      kind: "shape",
+      message: `POST ${path}: Missing projection result for ${id}`,
+      method: "POST",
+      options,
+      path,
+      status: 200,
+      statusText: "OK",
+    });
+  }
+  if ("projection" in item) return { data: item.projection, ok: true };
+  return runtime.responseRequest.reportFailure({
+    ...(item.failure.code === undefined ? {} : { code: item.failure.code }),
+    kind: "http",
+    message: `POST ${path}: ${item.failure.status} (${item.failure.error})`,
+    method: "POST",
+    options,
+    path,
+    status: item.failure.status,
+    statusText: "",
+  });
+}
+
+export async function singleContainerProjectionRead(
+  runtime: ApiRequestRuntime,
+  citations: VerifiedManifestCitations | null,
+  target: ContainerBatchTarget,
+  options: RequestResultOptions = {},
+): Promise<RequestResult<ContainerWriterProjectionResponse>> {
+  const result = await citedContainerProjectionBatchRead(
     runtime,
     citations,
-    {
-      buildBody: (knownCitations) =>
-        JSON.stringify({
-          documentIds,
-          ...(knownCitations ? { knownCitations } : {}),
-        }),
-      decode: (value, held) =>
-        decodeDocumentWriterProjectionBatch(
-          value,
-          held.bundles,
-          held.kekLevels,
-          held.directories,
-        ),
-      operation: queryDocumentWriterProjectionsOperation,
-      path: documentWriterProjectionsBatch.path,
-      targets: documentIds.map((id) => ({ id, kind: "document" as const })),
-      validator: documentWriterProjectionsBatch.isResponseFor(documentIds),
-    },
+    { targets: [target] },
+    options,
+  );
+  return unwrapSingleBatchItem(
+    runtime,
+    containerWriterProjectionsBatch.path,
+    target.id,
+    result,
+    options,
+  );
+}
+
+export async function singleDocumentProjectionRead(
+  runtime: ApiRequestRuntime,
+  citations: VerifiedManifestCitations | null,
+  documentId: string,
+  options: RequestResultOptions = {},
+): Promise<RequestResult<DocumentWriterProjectionResponse>> {
+  const result = await citedDocumentProjectionBatchRead(
+    runtime,
+    citations,
+    [documentId],
+    options,
+  );
+  return unwrapSingleBatchItem(
+    runtime,
+    documentWriterProjectionsBatch.path,
+    documentId,
+    result,
     options,
   );
 }

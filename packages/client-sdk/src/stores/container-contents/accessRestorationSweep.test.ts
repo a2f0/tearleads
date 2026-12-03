@@ -220,10 +220,10 @@ test("restoration waits for hydration and preserves metadata despite unsigned ab
         return {
           ...(status === 404 ? { code: CONTAINER_NOT_FOUND_ERROR_CODE } : {}),
           kind: "http" as const,
-          message: `GET projection failed with ${status}`,
-          method: "GET" as const,
+          message: `POST projection failed with ${status}`,
+          method: "POST" as const,
           ok: false as const,
-          path: `/containers/${containerId}/writer-projection`,
+          path: "/containers/writer-projections/query",
           report: () => {},
           status,
           statusText: status === 404 ? "Not Found" : "Forbidden",

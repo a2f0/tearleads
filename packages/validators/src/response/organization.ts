@@ -165,16 +165,6 @@ export type OrganizationGroupMemberResponse = z.infer<
   typeof OrganizationGroupMemberResponseSchema
 >;
 
-export const OrganizationGroupMembersResponseSchema = loosePlainObject({
-  groupId: z.string(),
-  members: arraySchema(OrganizationGroupMemberResponseSchema),
-  organizationId: z.string(),
-});
-
-export type OrganizationGroupMembersResponse = z.infer<
-  typeof OrganizationGroupMembersResponseSchema
->;
-
 const OrganizationGroupContainerResponseShape = {
   accessLevel: OrganizationGroupContainerAccessLevelSchema,
   containerId: z.string(),
@@ -304,12 +294,6 @@ export function isOrganizationGroupMemberResponse(
   value: unknown,
 ): value is OrganizationGroupMemberResponse {
   return OrganizationGroupMemberResponseSchema.safeParse(value).success;
-}
-
-export function isOrganizationGroupMembersResponse(
-  value: unknown,
-): value is OrganizationGroupMembersResponse {
-  return OrganizationGroupMembersResponseSchema.safeParse(value).success;
 }
 
 export function isOrganizationGroupContainerResponse(

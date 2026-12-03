@@ -15,8 +15,8 @@ test.each(SCOPE_RETIREMENTS)(
     const { author, resolveProjectionUserKey, secretKey, writerProjection } =
       await createMaterializedSyncFixture();
     const server = createExpiringApiServer({
-      method: "GET",
-      path: /^\/documents\/[^/]+\/writer-projection$/,
+      method: "POST",
+      path: /^\/documents\/writer-projections\/query$/,
     });
     const { close, execSql } = await createTestExecSql(
       `attachment-projection-scope-${change}`,
@@ -50,7 +50,10 @@ test.each(SCOPE_RETIREMENTS)(
       server.release();
       expect(await uploaded).toBeNull();
       expect(server.requests).toEqual([
-        `GET /documents/${writerProjection.documentId}/writer-projection`,
+        "POST /documents/writer-projections/query",
+      ]);
+      expect(server.bodies).toEqual([
+        { documentIds: [writerProjection.documentId] },
       ]);
       expect(server.renewals.count).toBe(0);
       expect(stages).toBe(0);

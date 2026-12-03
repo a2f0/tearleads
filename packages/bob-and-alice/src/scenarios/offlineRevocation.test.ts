@@ -54,12 +54,30 @@ test("an offline outbox survives restart, blocks revoked writes, and recovers af
   // The honest client is refused while preparing the write, before it can
   // submit its persisted outbox. Absence of an outgoing request alone is weak.
   expect(
-    attempts.some(
-      ({ method, path, status }) =>
-        method === "GET" &&
-        path === `/documents/${document.documentId}/writer-projection` &&
-        status === 403,
-    ),
+    attempts.some(({ method, path, status, responseBody }) => {
+      if (
+        method !== "POST" ||
+        path !== "/documents/writer-projections/query" ||
+        status !== 200 ||
+        typeof responseBody !== "object" ||
+        responseBody === null
+      ) {
+        return false;
+      }
+      const results = Reflect.get(responseBody, "results");
+      return (
+        Array.isArray(results) &&
+        results.some(
+          (item) =>
+            typeof item === "object" &&
+            item !== null &&
+            Reflect.get(item, "documentId") === document.documentId &&
+            typeof Reflect.get(item, "failure") === "object" &&
+            Reflect.get(item, "failure") !== null &&
+            Reflect.get(Reflect.get(item, "failure"), "status") === 403,
+        )
+      );
+    }),
   ).toBe(true);
   expect(attempts.filter(documentWrite(document.documentId))).toHaveLength(0);
   expect(

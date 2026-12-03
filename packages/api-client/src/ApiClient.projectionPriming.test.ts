@@ -12,6 +12,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { encodeSingleDocumentProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 testApiClient(
@@ -19,11 +20,15 @@ testApiClient(
   async () => {
     const calls: CapturedHttpCall[] = [];
     server.use(
-      http.get(
-        `${apiBaseUrl}/documents/:documentId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/documents/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
-          return HttpResponse.json(createDocumentWriterProjectionResponse());
+          return HttpResponse.json(
+            encodeSingleDocumentProjectionBatch(
+              createDocumentWriterProjectionResponse(),
+            ),
+          );
         },
       ),
     );
@@ -51,11 +56,15 @@ testApiClient(
   async () => {
     const calls: CapturedHttpCall[] = [];
     server.use(
-      http.get(
-        `${apiBaseUrl}/documents/:documentId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/documents/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
-          return HttpResponse.json(createDocumentWriterProjectionResponse());
+          return HttpResponse.json(
+            encodeSingleDocumentProjectionBatch(
+              createDocumentWriterProjectionResponse(),
+            ),
+          );
         },
       ),
       http.post(

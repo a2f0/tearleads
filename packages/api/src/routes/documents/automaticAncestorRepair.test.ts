@@ -14,8 +14,11 @@ import {
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
 import { registerUser } from "../../../test/helpers/registerUser";
+import {
+  decodeServedContainerProjectionItem,
+  queryContainerWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
-import { routeApp } from "../../routeApp";
 
 test.each([
   "owner",
@@ -98,13 +101,18 @@ test.each([
           recipientUserId: writer.userId,
         });
         expect(shared).not.toBeNull();
-        const parentRead = await routeApp.request(
-          `/containers/${rootId}/writer-projection`,
-          {
-            headers: { Authorization: `Bearer ${writer.token}` },
-          },
+        const parentRead = await queryContainerWriterProjectionRequest(
+          rootId,
+          writer.token,
         );
-        expect([403, 404]).toContain(parentRead.status);
+        expect(parentRead.status).toBe(200);
+        const parentItem = decodeServedContainerProjectionItem(
+          await parentRead.json(),
+        );
+        if (!("failure" in parentItem)) {
+          throw new Error("Expected a refusal for unreadable ancestor");
+        }
+        expect([403, 404]).toContain(parentItem.failure.status);
       }
       const rootProjection =
         await context.common.apiClient.getContainerWriterProjection(rootId);

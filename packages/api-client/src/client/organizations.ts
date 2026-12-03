@@ -2,7 +2,6 @@ import {
   createOrganizationOperation,
   getOrganizationDataUsageOperation,
   getOrganizationReadModelOperation,
-  listOrganizationGroupMembersOperation,
   listOrganizationMembershipsOperation,
   listOrganizationPendingBlobDeletionsOperation,
   type PendingBlobDeletionsQuery,
@@ -31,7 +30,6 @@ import type { OrganizationLeaveRequest } from "@tearleads/validators/util";
 import { bindPrototypeMethods } from "../requestInternals";
 import { withResourceRequestActivity } from "../resourceRequestActivity";
 import { getOrganizationDataUsage as organizationDataUsage } from "../routes/organizations/dataUsage";
-import { listOrganizationGroupMembers as groupMembers } from "../routes/organizations/groupMembers";
 import {
   withdrawOrganizationLeaveRequest as leaveRequestDelete,
   requestOrganizationLeave as leaveRequestPut,
@@ -188,14 +186,6 @@ export class OrganizationArea {
           input,
           options,
         ),
-    );
-  }
-
-  listOrganizationGroupMembers(organizationId: string, groupId: string) {
-    return this.context.send(
-      groupMembers,
-      groupMembers.path(organizationId, groupId),
-      listOrganizationGroupMembersOperation,
     );
   }
 }

@@ -34,7 +34,10 @@ import {
   replacePurgedOrganization,
   reservationsOf,
 } from "../../../test/helpers/purgedOrganizationRecovery";
-import { decodeServedContainerProjection } from "../../../test/helpers/servedWriterProjection";
+import {
+  decodeServedContainerProjection,
+  queryContainerWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
 import { deleteContainer } from "../containers/deleteContainer";
 import { runStartOrganizationTrialWorkflow } from "./organizationBilling";
@@ -133,9 +136,9 @@ test("shared organization purge clears deleted container key material while reta
     orgReq.organizationId,
     admin.userId,
   );
-  const rootProjRes = await routeApp.request(
-    `/containers/${orgReq.rootContainerId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${admin.token}` } },
+  const rootProjRes = await queryContainerWriterProjectionRequest(
+    orgReq.rootContainerId,
+    admin.token,
   );
   expect(rootProjRes.status).toBe(200);
   const rootProj = decodeServedContainerProjection(await rootProjRes.json());

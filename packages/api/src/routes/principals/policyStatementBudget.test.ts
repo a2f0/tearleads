@@ -38,7 +38,7 @@ async function counted(actor: TestUser, path: string) {
   return counter.statements;
 }
 
-test("warm policy, group member, and billing reads stay within their statement budgets", async () => {
+test("warm policy and billing reads stay within their statement budgets", async () => {
   const owner = createTestUser();
   await registerAndAuthenticateUsers(owner);
   const organizationId = await getDefaultOrganizationId(owner.userId);
@@ -52,32 +52,23 @@ test("warm policy, group member, and billing reads stay within their statement b
     owner,
     `/principals/group/${adminGroupId}/policy`,
   );
-  const groupMembers = await counted(
-    owner,
-    `/organizations/${organizationId}/groups/${adminGroupId}/members`,
-  );
   const billing = await counted(
     owner,
     `/organizations/${organizationId}/billing`,
   );
 
   // Measured with PGlite / SQLite (Postgres equals SQLite): organization
-  // policy 14 / 16, group policy 16 / 18, group members 22 / 24 and billing
-  // 22 / 24 before the policy-read batch; then 12 / 14, 13 / 15, 19 / 21 and
-  // 19 / 21 once current heads, the group tombstone and organization lookup,
-  // the stored progress hint, and immutable organization rows were each read
-  // once per request. Single-entry/artifact and proof-node batching now use
-  // 7 / 9, 8 / 10, 13 / 15 and 13 / 15 respectively. Group members read the
-  // group, its current head and that head's members in one statement and no
-  // longer load users: 10 / 12.
+  // policy 14 / 16, group policy 16 / 18, and billing 22 / 24 before the
+  // policy-read batch; then 12 / 14, 13 / 15, and 19 / 21 once current heads,
+  // the group tombstone and organization lookup, the stored progress hint, and
+  // immutable organization rows were each read once per request.
+  // Single-entry/artifact and proof-node batching now use 7 / 9, 8 / 10, and
+  // 13 / 15 respectively.
   expect(organizationPolicy).toBeLessThanOrEqual(
     7 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
   expect(groupPolicy).toBeLessThanOrEqual(
     8 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
-  );
-  expect(groupMembers).toBeLessThanOrEqual(
-    10 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
   expect(billing).toBeLessThanOrEqual(
     13 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),

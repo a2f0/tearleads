@@ -11,6 +11,10 @@ import {
   createDocumentRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
+import {
+  decodeServedDocumentProjectionItem,
+  queryDocumentWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
 import { clearProcessVerificationMarkers } from "../../workflows/containers/writerProjection/verificationMarkers";
 import * as markStoredDocument from "../../workflows/documents/markStoredDocumentManifest";
@@ -40,11 +44,18 @@ async function projectionSignatureChecks(
 ): Promise<{ readonly checks: number; readonly status: number }> {
   const verify = spyOn(crypto, "verifySignedAccessEvent");
   try {
-    const response = await routeApp.request(
-      `/documents/${documentId}/writer-projection`,
-      { headers: { Authorization: `Bearer ${token}` } },
+    const response = await queryDocumentWriterProjectionRequest(
+      documentId,
+      token,
     );
-    return { checks: verify.mock.calls.length, status: response.status };
+    if (response.status !== 200) {
+      return { checks: verify.mock.calls.length, status: response.status };
+    }
+    const item = decodeServedDocumentProjectionItem(await response.json());
+    return {
+      checks: verify.mock.calls.length,
+      status: "failure" in item ? item.failure.status : 200,
+    };
   } finally {
     verify.mockRestore();
   }

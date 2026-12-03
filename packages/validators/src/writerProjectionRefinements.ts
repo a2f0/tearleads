@@ -32,7 +32,7 @@ export const documentWriterProjectionQueryResponseUniqueIdsRefinement = {
   id: "response.document-writer-projection-query-unique-ids",
 } as const;
 
-export const writerProjectionResponseRuntimeRefinements = [
+const writerProjectionResponseRuntimeRefinements = [
   containerWriterProjectionPathKekCountRefinement,
   organizationProvisioningContainerKeyringRefinement,
   writerProjectionManifestBundlesRefinement,

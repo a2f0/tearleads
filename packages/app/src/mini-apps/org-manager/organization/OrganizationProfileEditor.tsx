@@ -6,7 +6,7 @@ import {
 } from "@tearleads/client-sdk";
 import {
   documentSyncOperation,
-  getDocumentWriterProjectionOperation,
+  queryDocumentWriterProjectionsOperation,
   updateOrganizationProfileOperation,
 } from "@tearleads/validators/operation";
 import { useEffect, useMemo, useState } from "react";
@@ -198,7 +198,7 @@ export function OrganizationProfileEditor({
       ) ||
       apiRequests.isResourceInFlight(
         signingFingerprint,
-        getDocumentWriterProjectionOperation,
+        queryDocumentWriterProjectionsOperation,
         documentId,
       ) ||
       apiRequests.isResourceInFlight(

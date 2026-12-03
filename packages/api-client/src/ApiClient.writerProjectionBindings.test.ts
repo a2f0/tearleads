@@ -3,10 +3,6 @@ import type {
   ContainerWriterProjectionResponse,
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
-import {
-  encodeContainerWriterProjection,
-  encodeDocumentWriterProjection,
-} from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import {
   createContainerWriterProjectionResponse,
@@ -17,6 +13,10 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  encodeSingleContainerProjectionBatch,
+  encodeSingleDocumentProjectionBatch,
+} from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 // Each id binding is exercised on its own: a projection relabeled everywhere
@@ -82,8 +82,8 @@ async function fetchContainerProjection(
   served: ContainerWriterProjectionResponse,
 ) {
   server.use(
-    http.get(`${apiBaseUrl}/containers/:containerId/writer-projection`, () =>
-      HttpResponse.json(encodeContainerWriterProjection(served)),
+    http.post(`${apiBaseUrl}/containers/writer-projections/query`, () =>
+      HttpResponse.json(encodeSingleContainerProjectionBatch(served)),
     ),
   );
   return new ApiClient(apiBaseUrl).getContainerWriterProjection(REQUESTED);
@@ -93,8 +93,8 @@ async function fetchDocumentProjection(
   served: DocumentWriterProjectionResponse,
 ) {
   server.use(
-    http.get(`${apiBaseUrl}/documents/:documentId/writer-projection`, () =>
-      HttpResponse.json(encodeDocumentWriterProjection(served)),
+    http.post(`${apiBaseUrl}/documents/writer-projections/query`, () =>
+      HttpResponse.json(encodeSingleDocumentProjectionBatch(served)),
     ),
   );
   return new ApiClient(apiBaseUrl).getDocumentWriterProjection(REQUESTED);
@@ -107,7 +107,7 @@ async function fetchServed<T>(
   read: () => Promise<T>,
 ): Promise<T> {
   server.use(
-    http.get(`${apiBaseUrl}/${route}/:id/writer-projection`, () =>
+    http.post(`${apiBaseUrl}/${route}/writer-projections/query`, () =>
       HttpResponse.json(wire),
     ),
   );
@@ -158,7 +158,7 @@ testApiClient(
     }
     // A served state that names another container is overridden: the
     // decoded state takes its id from the hash-committed manifest.
-    const forged = Object(encodeContainerWriterProjection(relabeled));
+    const forged = Object(encodeSingleContainerProjectionBatch(relabeled));
     Reflect.set(
       forged.bundles[leaf.manifestHash].state,
       "containerId",
@@ -251,7 +251,7 @@ testApiClient(
     for (const [binding, served] of Object.entries(variants)) {
       expect(await fetchDocumentProjection(served), binding).toBeNull();
     }
-    const forged = Object(encodeDocumentWriterProjection(relabeled));
+    const forged = Object(encodeSingleDocumentProjectionBatch(relabeled));
     Reflect.set(
       forged.bundles[relabeled.documentManifest.manifestHash].state,
       "documentId",

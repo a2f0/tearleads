@@ -15,7 +15,7 @@ import {
   getUpdateVersionVectors,
 } from "@tearleads/loro";
 import { createTestUser } from "@tearleads/test-utils";
-import { DocumentWriterProjectionWireResponseSchema } from "@tearleads/validators/response";
+import { QueryDocumentWriterProjectionsWireResponseSchema } from "@tearleads/validators/response";
 import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
 import {
   coldRematerializeEncryptedDocument,
@@ -41,6 +41,11 @@ import {
   createSdkRemoteDocument as createRemoteDocument,
   syncSdkRemoteDocument as syncRemoteDocument,
 } from "../../../test/helpers/sdkRemoteDocuments";
+import {
+  decodeServedContainerProjectionItem,
+  queryContainerWriterProjectionRequest,
+  queryDocumentWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
 
 test("an organization member verifies a document's inaccessible sibling-container citation", async () => {
@@ -155,28 +160,38 @@ test("an organization member verifies a document's inaccessible sibling-containe
     expect((await getPolicy(reader, "group", sibling.groupId)).status).toBe(
       200,
     );
-    const inaccessible = await routeApp.request(
-      `/containers/${sibling.response.containerId}/writer-projection`,
-      {
-        headers: { Authorization: `Bearer ${reader.token}` },
-      },
+    const inaccessible = await queryContainerWriterProjectionRequest(
+      sibling.response.containerId,
+      reader.token,
     );
-    expect(inaccessible.status).toBe(403);
-    const served = await routeApp.request(
-      `/documents/${created.documentId}/writer-projection`,
-      { headers: { Authorization: `Bearer ${reader.token}` } },
+    expect(inaccessible.status).toBe(200);
+    expect(
+      decodeServedContainerProjectionItem(await inaccessible.json()),
+    ).toMatchObject({
+      containerId: sibling.response.containerId,
+      failure: expect.objectContaining({ status: 403 }),
+    });
+    const served = await queryDocumentWriterProjectionRequest(
+      created.documentId,
+      reader.token,
     );
     expect(served.status).toBe(200);
-    const projection = DocumentWriterProjectionWireResponseSchema.parse(
+    const wire = QueryDocumentWriterProjectionsWireResponseSchema.parse(
       await served.json(),
     );
-    expectPublicProjectionPolicyEvidence(projection.policyEvidence);
+    const policyEvidence = wire.policyEvidenceByOrganization[organizationId];
+    if (!policyEvidence)
+      throw new Error("Expected organization policy evidence");
+    const item = wire.results[0];
+    if (!item || "failure" in item)
+      throw new Error("Expected a served document projection");
+    expectPublicProjectionPolicyEvidence(policyEvidence);
     expect(
-      projection.policyEvidence.groups.some(
+      policyEvidence.groups.some(
         (group) => group.head.principalId === sibling.groupId,
       ),
     ).toBe(true);
-    for (const path of projection.authorizingContainerPaths)
+    for (const path of item.projection.authorizingContainerPaths)
       expect(path).not.toHaveProperty("policyEvidence");
 
     const recovered = await coldRematerializeEncryptedDocument({

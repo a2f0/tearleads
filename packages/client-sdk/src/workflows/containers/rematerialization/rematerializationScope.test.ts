@@ -98,8 +98,8 @@ for (const [held, { containerId, preceding }] of Object.entries(HELD_READS)) {
     async (change) => {
       const fixture = await strandedLevelFixture(`${held}-${change}`);
       const server = createExpiringApiServer({
-        method: "GET",
-        path: new RegExp(`^/containers/${containerId}/writer-projection$`),
+        method: "POST",
+        path: /^\/containers\/writer-projections\/query$/,
       });
       const served = fixture.input.apiClient;
       let current = true;
@@ -138,8 +138,9 @@ for (const [held, { containerId, preceding }] of Object.entries(HELD_READS)) {
           true,
         );
         expect(server.requests).toEqual([
-          `GET /containers/${containerId}/writer-projection`,
+          "POST /containers/writer-projections/query",
         ]);
+        expect(server.bodies).toEqual([{ containerIds: [containerId] }]);
         expect(server.renewals.count).toBe(0);
       } finally {
         server.stop();

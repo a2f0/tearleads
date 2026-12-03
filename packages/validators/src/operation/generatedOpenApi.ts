@@ -701,26 +701,6 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/containers/{containerId}/writer-projection": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get a container writer projection
-         * @description Returns everything a client needs to read and write under a container: the signed manifests on its authorizing container path, each path level's container KEK wraps and keyring, and the key targets. Requires current read access; write authority is checked again when a write commits. A 202 asks the client to retry the identical request after the server prepares policy history, and the `x-known-manifests` header lets a client skip manifests, KEK levels and directory payloads it already holds.
-         */
-        get: operations["containers.writerProjection.get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/containers/documents/query": {
         parameters: {
             query?: never;
@@ -1063,26 +1043,6 @@ export type paths = {
          * @description Removes a container from a document's link set through a signed `document.unlink` event and rotates the document content key. The request must carry a rotation baseline covering every committed update, unless the document has none. Requires write access; stale heads, a missing baseline, or incomplete rewraps return 409.
          */
         post: operations["documents.unlink"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/documents/{documentId}/writer-projection": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get a document writer projection
-         * @description Returns everything a client needs to read and write a document: its document link-set manifest history, the authorizing container paths with their KEK wraps and keyrings, and the key targets. Requires current read access; write authority is checked again when a write commits. A vanished container is reported as 409, never 404, because 404 here means the document itself was deleted.
-         */
-        get: operations["documents.writerProjection.get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1508,26 +1468,6 @@ export type paths = {
          * @description Deletes a group through a signed organization policy successor that drops it from the directory, leaving a tombstone so its id can never be reused. Only organization administrators may call it. A 202 asks for the identical request to be retried after preparation; a 503 with `committed: false` and code `principal_history_preparation_unavailable` proves nothing was written.
          */
         delete: operations["organizations.groups.delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/organizations/{organizationId}/groups/{groupId}/members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List organization group members
-         * @description Lists the members of an organization group from its current signed policy. Any organization member may call it.
-         */
-        get: operations["organizations.groups.members.list"];
-        put?: never;
-        post?: never;
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2883,54 +2823,6 @@ export type components = {
             /** @enum {number} */
             status: 403 | 404 | 409;
         };
-        /** @description The API's stored state for the projection failed its own consistency checks. */
-        ContainerWriterProjectionErrorResponse: {
-            /** @constant */
-            code: "container_projection_state_invalid";
-            error: string;
-        } & {
-            [key: string]: unknown;
-        };
-        /** @description A container writer projection: the signed manifests on its path and the KEK levels a client needs to read and write under it. Every manifest is carried once in `bundles` and cited by hash. */
-        ContainerWriterProjectionWireResponse: {
-            /** @description Signed manifest bundles keyed by manifest hash. */
-            bundles: {
-                [key: string]: components["schemas"]["ServedAccessManifestBundleWireResponse"];
-            };
-            containerId: string;
-            /** @description One KEK level for each manifest in `path`. */
-            containerKeks: (components["schemas"]["CitedContainerKekLevel"] | ({
-                accessManifestHash: string;
-                containerId: string;
-                containerKeyEpoch: number;
-                containerKeyEpochId: string;
-                containerManifestHistory: string[];
-                keyEpoch: {
-                    [key: string]: unknown;
-                };
-                keyEpochHash: string;
-                keyring: components["schemas"]["ContainerKekKeyringWireRecord"] | null;
-                keyTargetHash: string;
-                parentContainerKeyEpochId: string | null;
-                recipientTargets: {
-                    [key: string]: unknown;
-                }[];
-                wraps: {
-                    [key: string]: unknown;
-                }[];
-            } & {
-                [key: string]: unknown;
-            }))[];
-            /** @description Cited hashes left out because the request said the client holds them. */
-            omittedBundles: string[];
-            organizationId: string;
-            /** @description Manifest hashes from the organization's root to this container. */
-            path: string[];
-            /** @description Public principal policy history the cited manifests depend on. */
-            policyEvidence: components["schemas"]["ProjectionPolicyEvidenceWireResponse"];
-        } & {
-            [key: string]: unknown;
-        };
         /** @description A new group's id and first signed policy. */
         CreateOrganizationGroupRequest: {
             groupId: string;
@@ -3738,70 +3630,6 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
-        /** @description A refused document writer projection; a missing container is reported as a conflict, never as the document's absence. */
-        DocumentWriterProjectionErrorResponse: {
-            code: ("document_projection_container_conflict" | "document_projection_container_unavailable" | "document_projection_content_key_bundle_missing" | "document_projection_head_missing" | "document_projection_kek_targets_unavailable" | "document_projection_state_invalid") | ("document_sync_conflict" | "document_sync_state_stale" | "document_sync_update_id_conflict");
-            error: string;
-        } & {
-            [key: string]: unknown;
-        };
-        /** @description A document writer projection: its link-set history, authorizing container paths with KEK levels, and key targets. Every manifest is carried once in `bundles` and cited by hash. */
-        DocumentWriterProjectionWireResponse: {
-            /** @description Each linked container's path from the root, with one KEK level per manifest. */
-            authorizingContainerPaths: ({
-                containerId: string;
-                containerKeks: (components["schemas"]["CitedContainerKekLevel"] | ({
-                    accessManifestHash: string;
-                    containerId: string;
-                    containerKeyEpoch: number;
-                    containerKeyEpochId: string;
-                    containerManifestHistory: string[];
-                    keyEpoch: {
-                        [key: string]: unknown;
-                    };
-                    keyEpochHash: string;
-                    keyring: components["schemas"]["ContainerKekKeyringWireRecord"] | null;
-                    keyTargetHash: string;
-                    parentContainerKeyEpochId: string | null;
-                    recipientTargets: {
-                        [key: string]: unknown;
-                    }[];
-                    wraps: {
-                        [key: string]: unknown;
-                    }[];
-                } & {
-                    [key: string]: unknown;
-                }))[];
-                organizationId: string;
-                path: string[];
-            } & {
-                [key: string]: unknown;
-            })[];
-            /** @description Signed manifest bundles keyed by manifest hash. */
-            bundles: {
-                [key: string]: components["schemas"]["ServedAccessManifestBundleWireResponse"];
-            };
-            contentKeyBundle: components["schemas"]["DocumentContentKeyBundleResponse"];
-            /**
-             * @description Present only when the stored content-key bundle targets superseded KEKs and must be rewrapped.
-             * @constant
-             */
-            contentKeyBundleStale?: true;
-            documentContainerManifestHistory: string[];
-            documentId: string;
-            documentKekTargets: components["schemas"]["DocumentKekTargetsResponse"];
-            /** @description Hash of the current document link-set manifest. */
-            documentManifest: string;
-            documentManifestContainerPaths: string[][];
-            /** @description Hashes of earlier document link-set manifests. */
-            documentManifestHistory: string[];
-            /** @description Cited hashes left out because the request said the client holds them. */
-            omittedBundles: string[];
-            /** @description Public principal policy history the cited manifests depend on. */
-            policyEvidence: components["schemas"]["ProjectionPolicyEvidenceWireResponse"];
-        } & {
-            [key: string]: unknown;
-        };
         /** @description The plain error envelope: a human-readable message for diagnostics, never for program decisions. */
         ErrorResponse: {
             error: string;
@@ -4179,22 +4007,6 @@ export type components = {
             memberCount: number;
             stateHash: string;
             version: number;
-        } & {
-            [key: string]: unknown;
-        };
-        /** @description One member of a group and their role. */
-        OrganizationGroupMemberResponse: {
-            /** @enum {string} */
-            role: "member" | "admin";
-            userId: string;
-        } & {
-            [key: string]: unknown;
-        };
-        /** @description The members of a group from its current signed policy. */
-        OrganizationGroupMembersResponse: {
-            groupId: string;
-            members: components["schemas"]["OrganizationGroupMemberResponse"][];
-            organizationId: string;
         } & {
             [key: string]: unknown;
         };
@@ -4947,7 +4759,7 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
-        /** @description Public principal policy history as served: a directory payload whose organization state the request cited as held (`d:` in `x-known-manifests`) is null, and the client fills it from the bytes it cited. */
+        /** @description Public principal policy history as served: a directory payload whose organization state the request cited as held (`knownCitations.directories`) is null, and the client fills it from the bytes it cited. */
         ProjectionPolicyEvidenceWireResponse: {
             groups: components["schemas"]["PrincipalPolicyHistorySourceResponse"][];
             organization: components["schemas"]["PrincipalPolicyHistorySourceResponse"] | null;
@@ -8977,102 +8789,6 @@ export interface operations {
             };
         };
     };
-    "containers.writerProjection.get": {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-known-manifests"?: string;
-            };
-            path: {
-                containerId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ContainerWriterProjectionWireResponse"];
-                };
-            };
-            /** @description Accepted */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PrincipalHistoryPreparationResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionFailureResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ContainerNotFoundErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ContainerWriterProjectionErrorResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     "containers.documentLanes.query": {
         parameters: {
             query?: never;
@@ -10858,102 +10574,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentMutationFailureResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    "documents.writerProjection.get": {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-known-manifests"?: string;
-            };
-            path: {
-                documentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentWriterProjectionWireResponse"];
-                };
-            };
-            /** @description Accepted */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PrincipalHistoryPreparationResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionFailureResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentNotFoundErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentWriterProjectionErrorResponse"];
                 };
             };
             /** @description Internal Server Error */
@@ -12806,83 +12426,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PrincipalHistoryPreparationFailureResponse"];
-                };
-            };
-        };
-    };
-    "organizations.groups.members.list": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                groupId: string;
-                organizationId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OrganizationGroupMembersResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionFailureResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

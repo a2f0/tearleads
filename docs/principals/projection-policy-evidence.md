@@ -120,9 +120,15 @@ back), in the local
 `verified_access_manifest_bundles` table, keyed by manifest hash, and each
 verified container KEK level as a typed row keyed by the domain-separated hash
 of its canonical wire bytes (one level per container, its latest). A later
-projection GET for any object may send an `x-known-manifests` header listing
-[up to 48](../limits-hard.md#container-keying) of those typed digests
-(`KNOWN_MANIFEST_HINT_LIMIT`, `m:` for bundles, `k:` for levels): the latest
+projection query (`POST /containers/writer-projections/query` or
+`POST /documents/writer-projections/query`) may send `knownCitations` in its
+JSON body listing [up to 512](../limits-hard.md#container-keying) manifest
+hashes (`manifests`) and KEK-level digests (`kekLevels`)
+(`MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS`) plus up to 64 organization
+directory state hashes (`directories`,
+`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`); each target in the batch
+contributes up to 48 manifest/KEK citations (`KNOWN_MANIFEST_HINT_LIMIT`) and
+8 directory citations (`KNOWN_DIRECTORY_HINT_LIMIT`): the latest
 level of each container its projection walks first, then the requested object's
 own lineage, then the lineages of the containers its projection walks (its local
 ancestors, or the containers a document is linked to, listed in, or describes as
@@ -195,11 +201,13 @@ any eviction.
 
 ### Directory payload citations
 
-The same header may also cite, as `d:<state hash>`, up to 8
-(`KNOWN_DIRECTORY_HINT_LIMIT`) organization states whose directory payloads the
-device holds in its verified policy bundles (`principal_policy_bundles`), its
-current organization state first, then the most recently stored. These sit
-beside the 48 manifest and KEK-level hints and never take their place. The API
+`knownCitations.directories` may cite up to 64
+(`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`) organization states per batch
+request (up to 8 per target via `KNOWN_DIRECTORY_HINT_LIMIT`) whose directory
+payloads the device holds in its verified policy bundles
+(`principal_policy_bundles`), its current organization state first, then the
+most recently stored. These sit beside the 512 manifest and 512 KEK-level hints
+and never take their place. The API
 client cites a held payload only when its signed state recomputes to the state
 hash and the payload's bytes hash to the `payloadCiphertextHash` that state
 signs; the state hash commits that payload hash, so a refill is exactly the

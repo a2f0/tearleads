@@ -4,7 +4,6 @@ import {
   isOrganizationContainerGrantsResponse,
   isOrganizationDirectoryResponse,
   isOrganizationGroupContainersResponse,
-  isOrganizationGroupMembersResponse,
   isOrganizationProfileResponse,
   isOrganizationUserDetailResponse,
 } from "./index";
@@ -86,15 +85,6 @@ test("organization manager responses", () => {
       groups: [{ groupId: "group-1", currentState: { memberCount: -1 } }],
     }),
   ).toBe(false);
-
-  expect(
-    isOrganizationGroupMembersResponse({
-      organizationId: "org-1",
-      groupId: "group-1",
-      members: [{ userId: "user-1", role: "admin" }],
-    }),
-  ).toBe(true);
-  expect(isOrganizationGroupMembersResponse(null)).toBe(false);
 
   expect(
     isOrganizationGroupContainersResponse({

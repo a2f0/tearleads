@@ -14,6 +14,10 @@ import {
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
+import {
+  decodeServedContainerProjection,
+  queryContainerWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
 
 const share = (token: string, id: string, request: ContainerMutationRequest) =>
@@ -226,7 +230,7 @@ test("a child share succeeds after its parent head advanced twice", async () => 
   expect(cs.status, ct.slice(0, 400)).toBe(200);
 });
 
-// Read-first ordering: a writer-projection GET warms both the child's creation
+// Read-first ordering: a writer-projection query warms both the child's creation
 // manifest and the current parent head into the process-wide verification cache
 // before either share runs, so `verifyBundle` short-circuits on both.
 test("a child share succeeds after a projection read warmed the cache", async () => {
@@ -244,11 +248,12 @@ test("a child share succeeds after a projection read warmed the cache", async ()
   const child = await createChildContainer({ parent: root, signer: owner });
   const childBundle = await accessManifestFromContainerResponse(child);
 
-  const warmed = await routeApp.request(
-    `/containers/${child.containerId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const warmed = await queryContainerWriterProjectionRequest(
+    child.containerId,
+    owner.token,
   );
-  expect(warmed.status, await warmed.text()).toBe(200);
+  expect(warmed.status, await warmed.clone().text()).toBe(200);
+  decodeServedContainerProjection(await warmed.json());
 
   const rootShare = await share(
     owner.token,

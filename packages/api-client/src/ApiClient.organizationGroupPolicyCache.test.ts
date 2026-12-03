@@ -16,6 +16,10 @@ import {
   principalPolicyBundleResponseFor,
   principalPolicyPageResponse,
 } from "../test/helpers/principalPolicyPage";
+import {
+  encodeSingleContainerProjectionBatch,
+  encodeSingleDocumentProjectionBatch,
+} from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 const organizationId = "11111111-1111-4111-8111-111111111111";
@@ -96,13 +100,21 @@ async function assertMutationEvictsInFlightPolicyReads(
         );
       },
     ),
-    http.get(`${apiBaseUrl}/containers/:containerId/writer-projection`, () => {
+    http.post(`${apiBaseUrl}/containers/writer-projections/query`, () => {
       containerProjectionReads += 1;
-      return HttpResponse.json(createContainerWriterProjectionResponse());
+      return HttpResponse.json(
+        encodeSingleContainerProjectionBatch(
+          createContainerWriterProjectionResponse(),
+        ),
+      );
     }),
-    http.get(`${apiBaseUrl}/documents/:documentId/writer-projection`, () => {
+    http.post(`${apiBaseUrl}/documents/writer-projections/query`, () => {
       documentProjectionReads += 1;
-      return HttpResponse.json(createDocumentWriterProjectionResponse());
+      return HttpResponse.json(
+        encodeSingleDocumentProjectionBatch(
+          createDocumentWriterProjectionResponse(),
+        ),
+      );
     }),
     http.post(`${apiBaseUrl}/organizations/:organizationId/groups`, () =>
       HttpResponse.json(groupMutationResponse(groupId, fresh.organization)),

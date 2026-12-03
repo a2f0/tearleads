@@ -30,7 +30,6 @@ import {
   CitingProjectionCache,
   evictWriterProjectionsCiting,
 } from "../writerProjectionCitations";
-import { writerProjectionRequests } from "../writerProjectionRequests";
 
 // A joinable in-flight writer-projection result fetch, pinned to the value
 // slot and per-key invalidation stamp it started against. A caller may join
@@ -124,12 +123,8 @@ export class ApiClientContext {
     this.streamingDownloads = instrumentation?.streamingDownloads === true;
     bindPrototypeMethods(this, ApiClientContext.prototype);
     this.runtime = new ApiRequestRuntime(baseUrl, sessionPolicy);
-    const projectionRequests = writerProjectionRequests(
-      this.runtime,
-      () => this.verifiedManifestCitations,
-    );
-    this.request = projectionRequests.request;
-    this.requestResult = projectionRequests.requestResult;
+    this.request = this.runtime.request;
+    this.requestResult = this.runtime.requestResult;
     this.transport = createOperationTransport(this.runtime.responseRequest);
     this.documentAttributionRequests = new DocumentAttributionRequests(
       this.transport,

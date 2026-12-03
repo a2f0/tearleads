@@ -17,7 +17,10 @@ import {
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { decodeServedContainerProjection } from "../../../test/helpers/servedWriterProjection";
+import {
+  decodeServedContainerProjection,
+  queryContainerWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
 
 test("composite creation rejects a slot different from its signed state", async () => {
@@ -140,9 +143,9 @@ test("a read-only root recipient can verify destination roles", async () => {
     },
   );
   expect(granted.status).toBe(200);
-  const projection = await routeApp.request(
-    `/containers/${owner.rootContainerId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${reader.token}` } },
+  const projection = await queryContainerWriterProjectionRequest(
+    owner.rootContainerId,
+    reader.token,
   );
   expect(projection.status).toBe(200);
   const body = decodeServedContainerProjection(await projection.json());

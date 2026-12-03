@@ -16,7 +16,10 @@ import {
   createDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { decodeServedDocumentProjection } from "../../../test/helpers/servedWriterProjection";
+import {
+  decodeServedDocumentProjection,
+  queryDocumentWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { listDocumentContentWriteDependencyHashes } from "../../access/read/contentWriteDependencies";
 import { routeApp } from "../../routeApp";
 
@@ -95,11 +98,9 @@ test("the API requires exact signed write paths and retains their dependency bun
   ).toEqual([root.bundle.manifestHash]);
 
   // The refused child citation must never enter the retained proof bundle.
-  const projectionResponse = await routeApp.request(
-    `/documents/${created.id}/writer-projection`,
-    {
-      headers: { Authorization: `Bearer ${owner.token}` },
-    },
+  const projectionResponse = await queryDocumentWriterProjectionRequest(
+    created.id,
+    owner.token,
   );
   expect(projectionResponse.status).toBe(200);
   const material = decodeServedDocumentProjection(

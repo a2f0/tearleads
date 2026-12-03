@@ -5,17 +5,27 @@ import {
   createDocumentWriterProjectionResponse,
   jsonRoundTrip,
 } from "../operation/openApiTestFixtures";
-import { toServedAccessManifestBundle } from "../util";
-import type { ContainerWriterProjectionResponse } from "./container";
+import {
+  type ServedAccessManifestBundleWireResponse,
+  toServedAccessManifestBundle,
+} from "../util";
+import type {
+  ContainerKekWireLevel,
+  ContainerWriterProjectionResponse,
+} from "./container";
 import type { DocumentWriterProjectionResponse } from "./documentMutation";
+import type { HeldDirectoryPayloads } from "./policyEvidenceWire";
+import {
+  decodeContainerWriterProjectionBatch,
+  decodeDocumentWriterProjectionBatch,
+  encodeContainerWriterProjectionBatch,
+  encodeDocumentWriterProjectionBatch,
+} from "./writerProjectionBatchWire";
 import {
   acceptDecodedProjection,
   containerKekWireLevel,
-  decodeContainerWriterProjection,
-  decodeDocumentWriterProjection,
   deriveDecodedProjection,
-  encodeContainerWriterProjection,
-  encodeDocumentWriterProjection,
+  type HeldKekLevelDigest,
   heldBundlesUsedBy,
   heldDirectoriesUsedBy,
   heldKekLevelsUsedBy,
@@ -59,10 +69,82 @@ function documentProjection(): DocumentWriterProjectionResponse {
   };
 }
 
-test("each distinct manifest travels once and every position cites it", () => {
-  const wire = jsonRoundTrip(
-    encodeDocumentWriterProjection(documentProjection()),
+function encodeSingleContainer(
+  projection: ContainerWriterProjectionResponse,
+  known: ReadonlySet<string> = new Set(),
+  heldLevel?: HeldKekLevelDigest,
+  heldDirectories: ReadonlySet<string> = new Set(),
+) {
+  const { policyEvidence, ...path } = projection;
+  return encodeContainerWriterProjectionBatch({
+    heldDirectories,
+    ...(heldLevel === undefined ? {} : { heldLevel }),
+    known,
+    policyEvidenceByOrganization: { [path.organizationId]: policyEvidence },
+    results: [{ containerId: path.containerId, projection: path }],
+  });
+}
+
+function decodeSingleContainer(
+  value: unknown,
+  held: ReadonlyMap<string, ServedAccessManifestBundleWireResponse> = new Map(),
+  heldLevels: ReadonlyMap<string, ContainerKekWireLevel> = new Map(),
+  heldDirectories: HeldDirectoryPayloads = new Map(),
+): ContainerWriterProjectionResponse | null {
+  const items = decodeContainerWriterProjectionBatch(
+    value,
+    held,
+    heldLevels,
+    heldDirectories,
   );
+  const first = items?.[0];
+  if (!first || "failure" in first) return null;
+  return first.projection;
+}
+
+function encodeSingleDocument(
+  projection: DocumentWriterProjectionResponse,
+  known: ReadonlySet<string> = new Set(),
+  heldLevel?: HeldKekLevelDigest,
+  heldDirectories: ReadonlySet<string> = new Set(),
+) {
+  const { policyEvidence, ...compact } = projection;
+  const organizationId =
+    compact.authorizingContainerPaths[0]?.organizationId ?? "organization-1";
+  return encodeDocumentWriterProjectionBatch({
+    heldDirectories,
+    ...(heldLevel === undefined ? {} : { heldLevel }),
+    known,
+    policyEvidenceByOrganization: { [organizationId]: policyEvidence },
+    results: [
+      {
+        documentId: compact.documentId,
+        organizationId,
+        projection: compact,
+      },
+    ],
+  });
+}
+
+function decodeSingleDocument(
+  value: unknown,
+  held: ReadonlyMap<string, ServedAccessManifestBundleWireResponse> = new Map(),
+  heldLevels: ReadonlyMap<string, ContainerKekWireLevel> = new Map(),
+  heldDirectories: HeldDirectoryPayloads = new Map(),
+): DocumentWriterProjectionResponse | null {
+  const items = decodeDocumentWriterProjectionBatch(
+    value,
+    held,
+    heldLevels,
+    heldDirectories,
+  );
+  const first = items?.[0];
+  if (!first || "failure" in first) return null;
+  return first.projection;
+}
+
+test("each distinct manifest travels once and every position cites it", () => {
+  const wire = jsonRoundTrip(encodeSingleDocument(documentProjection()));
   expect(Object.keys(Reflect.get(Object(wire), "bundles")).sort()).toEqual([
     "document",
     "document-genesis",
@@ -71,22 +153,23 @@ test("each distinct manifest travels once and every position cites it", () => {
     "root",
     "root-genesis",
   ]);
-  expect(Reflect.get(Object(wire), "documentManifest")).toBe("document");
-  expect(Reflect.get(Object(wire), "documentManifestContainerPaths")).toEqual([
+  const firstItem = Reflect.get(Object(wire), "results")[0]?.projection;
+  expect(firstItem?.documentManifest).toBe("document");
+  expect(firstItem?.documentManifestContainerPaths).toEqual([
     ["root", "leaf"],
     ["root", "leaf-genesis"],
   ]);
-  expect(decodeDocumentWriterProjection(wire)).toEqual(documentProjection());
+  expect(decodeSingleDocument(wire)).toEqual(documentProjection());
   expect(
-    decodeContainerWriterProjection(
-      jsonRoundTrip(encodeContainerWriterProjection(containerProjection())),
+    decodeSingleContainer(
+      jsonRoundTrip(encodeSingleContainer(containerProjection())),
     ),
   ).toEqual(containerProjection());
 });
 
 test("decoded positions are independent copies of one bundle", () => {
-  const decoded = decodeContainerWriterProjection(
-    jsonRoundTrip(encodeContainerWriterProjection(containerProjection())),
+  const decoded = decodeSingleContainer(
+    jsonRoundTrip(encodeSingleContainer(containerProjection())),
   );
   const root = decoded?.path[0];
   const cited = decoded?.containerKeks[1]?.containerManifestHistory[0];
@@ -98,7 +181,7 @@ test("decoded positions are independent copies of one bundle", () => {
 });
 
 test("an inconsistent bundle map fails closed", () => {
-  const wire = encodeContainerWriterProjection(containerProjection());
+  const wire = encodeSingleContainer(containerProjection());
   const { leaf, ...withoutLeaf } = wire.bundles;
   if (!leaf) throw new Error("leaf bundle missing");
   for (const bundles of [
@@ -114,34 +197,40 @@ test("an inconsistent bundle map fails closed", () => {
     ),
   ]) {
     expect(
-      decodeContainerWriterProjection(jsonRoundTrip({ ...wire, bundles })),
+      decodeSingleContainer(jsonRoundTrip({ ...wire, bundles })),
     ).toBeNull();
   }
-  expect(decodeContainerWriterProjection(jsonRoundTrip(wire))).not.toBeNull();
+  expect(decodeSingleContainer(jsonRoundTrip(wire))).not.toBeNull();
   // A decoded projection is not accepted as the wire shape.
-  expect(decodeContainerWriterProjection(containerProjection())).toBeNull();
+  expect(decodeSingleContainer(containerProjection())).toBeNull();
 });
 
 test("a document's bundle map must cover every cited list", () => {
-  const wire = encodeDocumentWriterProjection(documentProjection());
+  const wire = encodeSingleDocument(documentProjection());
   const { "document-genesis": _history, ...withoutHistory } = wire.bundles;
   expect(
-    decodeDocumentWriterProjection(
-      jsonRoundTrip({ ...wire, bundles: withoutHistory }),
-    ),
+    decodeSingleDocument(jsonRoundTrip({ ...wire, bundles: withoutHistory })),
   ).toBeNull();
+  const first = wire.results[0];
+  if (!first || "failure" in first) throw new Error("expected item");
   expect(
-    decodeDocumentWriterProjection(
-      jsonRoundTrip({ ...wire, documentManifest: "missing" }),
+    decodeSingleDocument(
+      jsonRoundTrip({
+        ...wire,
+        results: [
+          {
+            ...first,
+            projection: { ...first.projection, documentManifest: "missing" },
+          },
+        ],
+      }),
     ),
   ).toBeNull();
 });
 
 test("a request's known hashes are cited but not served", () => {
   const known = new Set(["root", "leaf-genesis", "never-cited"]);
-  const wire = jsonRoundTrip(
-    encodeDocumentWriterProjection(documentProjection(), known),
-  );
+  const wire = jsonRoundTrip(encodeSingleDocument(documentProjection(), known));
   expect(Object.keys(Reflect.get(Object(wire), "bundles")).sort()).toEqual([
     "document",
     "document-genesis",
@@ -153,17 +242,15 @@ test("a request's known hashes are cited but not served", () => {
     "leaf-genesis",
   ]);
   // Rebuilding needs the exact bytes the request cited.
-  expect(decodeDocumentWriterProjection(wire)).toBeNull();
+  expect(decodeSingleDocument(wire)).toBeNull();
   const held = new Map([
     ["root", toServedAccessManifestBundle(bundle("root"))],
     ["leaf-genesis", toServedAccessManifestBundle(bundle("leaf-genesis"))],
   ]);
-  expect(decodeDocumentWriterProjection(wire, held)).toEqual(
-    documentProjection(),
-  );
+  expect(decodeSingleDocument(wire, held)).toEqual(documentProjection());
   // A held bundle stored under another hash fills nothing.
   expect(
-    decodeDocumentWriterProjection(
+    decodeSingleDocument(
       wire,
       new Map([
         ...held,
@@ -174,14 +261,11 @@ test("a request's known hashes are cited but not served", () => {
 });
 
 test("an omission must be cited, unique, and not also served", () => {
-  const wire = encodeContainerWriterProjection(
-    containerProjection(),
-    new Set(["root"]),
-  );
+  const wire = encodeSingleContainer(containerProjection(), new Set(["root"]));
   const held = new Map([
     ["root", toServedAccessManifestBundle(bundle("root"))],
   ]);
-  expect(decodeContainerWriterProjection(jsonRoundTrip(wire), held)).toEqual(
+  expect(decodeSingleContainer(jsonRoundTrip(wire), held)).toEqual(
     containerProjection(),
   );
   for (const omittedBundles of [
@@ -190,7 +274,7 @@ test("an omission must be cited, unique, and not also served", () => {
     ["root", "leaf"],
   ]) {
     expect(
-      decodeContainerWriterProjection(
+      decodeSingleContainer(
         jsonRoundTrip({ ...wire, omittedBundles }),
         new Map([
           ...held,
@@ -201,7 +285,7 @@ test("an omission must be cited, unique, and not also served", () => {
   }
   const { omittedBundles: _omitted, ...withoutOmissions } = wire;
   expect(
-    decodeContainerWriterProjection(jsonRoundTrip(withoutOmissions), held),
+    decodeSingleContainer(jsonRoundTrip(withoutOmissions), held),
   ).toBeNull();
 });
 
@@ -245,26 +329,23 @@ test("a served state omits what the bundle's signed bytes name", () => {
   const [kek] = projection.containerKeks;
   if (!kek) throw new Error("fixture KEK missing");
   projection.containerKeks = [{ ...kek, containerManifestHistory: [] }];
-  const wire = jsonRoundTrip(encodeContainerWriterProjection(projection));
+  const wire = jsonRoundTrip(encodeSingleContainer(projection));
   expect(Reflect.get(Reflect.get(Object(wire), "bundles"), "root")).toEqual({
     ...signed,
     state: { directGrants: [] },
   });
-  expect(decodeContainerWriterProjection(wire)?.path).toEqual([stored]);
+  expect(decodeSingleContainer(wire)?.path).toEqual([stored]);
   // The signed bytes win over a served copy of the same field.
   const forged = Object(jsonRoundTrip(wire));
   Reflect.set(forged.bundles.root.state, "containerKeyPublicKey", "forged");
-  expect(decodeContainerWriterProjection(forged)?.path).toEqual([stored]);
+  expect(decodeSingleContainer(forged)?.path).toEqual([stored]);
 });
 
 test("a projection derived from a decoded one answers for it", () => {
-  const wire = encodeContainerWriterProjection(
-    containerProjection(),
-    new Set(["root"]),
-  );
+  const wire = encodeSingleContainer(containerProjection(), new Set(["root"]));
   const root = toServedAccessManifestBundle(bundle("root"));
   const held = new Map([["root", root]]);
-  const decoded = decodeContainerWriterProjection(jsonRoundTrip(wire), held);
+  const decoded = decodeSingleContainer(jsonRoundTrip(wire), held);
   if (!decoded) throw new Error("projection did not decode");
   expect(heldBundlesUsedBy(decoded)).toEqual([root]);
   const sliced = deriveDecodedProjection(decoded, {
@@ -294,10 +375,7 @@ test("a projection derived from a decoded one answers for it", () => {
 });
 
 test("refusing a projection refuses others rebuilt from the same held bytes", () => {
-  const wire = encodeContainerWriterProjection(
-    containerProjection(),
-    new Set(["root"]),
-  );
+  const wire = encodeSingleContainer(containerProjection(), new Set(["root"]));
   // Bytes no other test in this file refuses.
   const root = bundle("root");
   const held = toServedAccessManifestBundle({
@@ -305,7 +383,7 @@ test("refusing a projection refuses others rebuilt from the same held bytes", ()
     event: { ...root.event, eventHash: "shared-held-bytes" },
   });
   const decode = () =>
-    decodeContainerWriterProjection(
+    decodeSingleContainer(
       jsonRoundTrip(wire),
       new Map([["root", structuredClone(held)]]),
     );
@@ -351,14 +429,14 @@ test("held KEK levels and directories track usage, derivation, rejection, and ac
       ],
     },
   };
-  const wire = encodeContainerWriterProjection(
+  const wire = encodeSingleContainer(
     withDir,
     new Set(),
     (kek) => (kek === kek0 ? levelDigest : null),
     new Set([dirStateHash]),
   );
   const decode = () =>
-    decodeContainerWriterProjection(
+    decodeSingleContainer(
       jsonRoundTrip(wire),
       new Map(),
       new Map([[levelDigest, structuredClone(heldLevel)]]),

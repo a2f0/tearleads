@@ -1,9 +1,7 @@
 import { test } from "bun:test";
 import type {
-  ContainerWriterProjectionWireResponse,
-  DocumentNotFoundErrorResponse,
-  DocumentWriterProjectionErrorResponse,
-  DocumentWriterProjectionWireResponse,
+  QueryContainerWriterProjectionsWireResponse,
+  QueryDocumentWriterProjectionsWireResponse,
 } from "../response";
 import type { operations, paths } from "./generatedOpenApi";
 
@@ -37,54 +35,38 @@ type NormalizeWireType<Value> = Value extends readonly (infer Item)[]
       }
     : Value;
 
-type ContainerOperation = operations["containers.writerProjection.get"];
-type ContainerResponse =
-  ContainerOperation["responses"][200]["content"]["application/json"];
-type DocumentOperation = operations["documents.writerProjection.get"];
-type DocumentResponse =
-  DocumentOperation["responses"][200]["content"]["application/json"];
-type DocumentNotFoundResponse =
-  DocumentOperation["responses"][404]["content"]["application/json"];
-type DocumentConflictResponse =
-  DocumentOperation["responses"][409]["content"]["application/json"];
+type ContainerQueryOperation = operations["containers.writerProjections.query"];
+type ContainerQueryResponse =
+  ContainerQueryOperation["responses"][200]["content"]["application/json"];
+type DocumentQueryOperation = operations["documents.writerProjections.query"];
+type DocumentQueryResponse =
+  DocumentQueryOperation["responses"][200]["content"]["application/json"];
 
 function assertType<Condition extends true>(_condition?: Condition): void {}
 
-test("generated OpenAPI types match writer projection contracts", () => {
+test("generated OpenAPI types match writer projection query contracts", () => {
   assertType<
     IsEqual<
-      paths["/containers/{containerId}/writer-projection"]["get"],
-      ContainerOperation
+      paths["/containers/writer-projections/query"]["post"],
+      ContainerQueryOperation
     >
   >();
   assertType<
     IsAssignable<
-      NormalizeWireType<ContainerResponse>,
-      NormalizeWireType<ContainerWriterProjectionWireResponse>
+      NormalizeWireType<ContainerQueryResponse>,
+      NormalizeWireType<QueryContainerWriterProjectionsWireResponse>
     >
   >();
   assertType<
     IsEqual<
-      paths["/documents/{documentId}/writer-projection"]["get"],
-      DocumentOperation
+      paths["/documents/writer-projections/query"]["post"],
+      DocumentQueryOperation
     >
   >();
   assertType<
     IsAssignable<
-      NormalizeWireType<DocumentResponse>,
-      NormalizeWireType<DocumentWriterProjectionWireResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<DocumentNotFoundResponse>,
-      NormalizeWireType<DocumentNotFoundErrorResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<DocumentConflictResponse>,
-      NormalizeWireType<DocumentWriterProjectionErrorResponse>
+      NormalizeWireType<DocumentQueryResponse>,
+      NormalizeWireType<QueryDocumentWriterProjectionsWireResponse>
     >
   >();
 });

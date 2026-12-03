@@ -7,9 +7,10 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
+import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
 import {
-  DocumentWriterProjectionWireResponseSchema,
   isCitedContainerKekLevel,
+  QueryDocumentWriterProjectionsWireResponseSchema,
 } from "@tearleads/validators/response";
 import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
 import { writerResolver } from "../../../test/helpers/coldSdkRematerialization";
@@ -60,28 +61,43 @@ test("real document projections cite held manifests through links, rotations and
     hostname: "127.0.0.1",
     port: 0,
     fetch: async (request) => {
-      if (/^\/containers\/[^/]+\/recite$/.test(new URL(request.url).pathname)) {
-        recitedContainerIds.push(new URL(request.url).pathname);
+      const pathname = new URL(request.url).pathname;
+      if (/^\/containers\/[^/]+\/recite$/.test(pathname)) {
+        recitedContainerIds.push(pathname);
       }
+      const isDocumentQuery =
+        request.method === "POST" &&
+        pathname === "/documents/writer-projections/query";
+      const requestBody = isDocumentQuery
+        ? ((await request.clone().json()) as {
+            knownCitations?: KnownProjectionCitationsRequest;
+          })
+        : null;
       const response = await routeApp.fetch(request);
-      if (
-        response.ok &&
-        /^\/documents\/[^/]+\/writer-projection$/.test(
-          new URL(request.url).pathname,
-        )
-      ) {
-        const wire = DocumentWriterProjectionWireResponseSchema.parse(
+      if (response.ok && isDocumentQuery) {
+        const wire = QueryDocumentWriterProjectionsWireResponseSchema.parse(
           await response.clone().json(),
         );
+        const item = wire.results[0];
+        if (!item || "failure" in item) {
+          throw new Error("Expected a served document projection");
+        }
+        const kc = requestBody?.knownCitations;
+        const hinted = Boolean(
+          kc &&
+            ((kc.manifests?.length ?? 0) > 0 ||
+              (kc.kekLevels?.length ?? 0) > 0 ||
+              (kc.directories?.length ?? 0) > 0),
+        );
         samples.push({
-          hinted: request.headers.has("x-known-manifests"),
+          hinted,
           served: Object.keys(wire.bundles).length,
           omitted: wire.omittedBundles.length,
-          documentHistory: wire.documentManifestHistory.length,
-          citedLevels: wire.authorizingContainerPaths
+          documentHistory: item.projection.documentManifestHistory.length,
+          citedLevels: item.projection.authorizingContainerPaths
             .flatMap((path) => path.containerKeks)
             .filter(isCitedContainerKekLevel).length,
-          levels: wire.authorizingContainerPaths.flatMap(
+          levels: item.projection.authorizingContainerPaths.flatMap(
             (path) => path.containerKeks,
           ).length,
         });

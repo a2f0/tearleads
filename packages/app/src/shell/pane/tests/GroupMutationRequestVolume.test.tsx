@@ -54,7 +54,7 @@ test("group creation and adding a peer have separate request budgets", async () 
         total: group === "first" ? 4 : 3,
         byRequest: {
           "GET /principals/history": 0,
-          "GET /containers/:containerId/writer-projection":
+          "POST /containers/writer-projections/query":
             group === "first" ? 2 : 1,
           "GET /organizations/:organizationId/read-model": 0,
           "GET /principals/group/:groupId/policy": 0,
@@ -111,9 +111,8 @@ test("group creation and adding a peer have separate request budgets", async () 
         total: group === "first" ? 17 : 3,
         byRequest: {
           "GET /principals/history": 0,
-          "GET /containers/:containerId/writer-projection": 1,
           "POST /containers/writer-projections/query":
-            group === "first" ? 1 : 0,
+            group === "first" ? 2 : 1,
           // The commit's response carries the delta, on a first add too.
           "GET /organizations/:organizationId/read-model": 0,
           "GET /organization-memberships": group === "first" ? 1 : 0,
@@ -124,14 +123,12 @@ test("group creation and adding a peer have separate request budgets", async () 
           "PUT /organizations/:organizationId/groups/:groupId/policy-commit": 1,
           // Measured 1. A concurrent policy advance can require a fresh
           // post-create proof, which is the first add's one call of headroom.
-          "GET /documents/:documentId/writer-projection":
-            group === "first" ? 2 : 0,
+          "POST /documents/writer-projections/query": group === "first" ? 2 : 0,
           "POST /documents/:documentId/sync": group === "first" ? 2 : 0,
           "POST /containers/parent-lanes/query": group === "first" ? 1 : 0,
           "POST /containers/documents/query": group === "first" ? 1 : 0,
           "GET /organizations/:organizationId/billing":
             group === "first" ? 1 : 0,
-          "GET /organizations/:organizationId/groups/:groupId/members": 0,
         },
       },
       mutations: [

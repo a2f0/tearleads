@@ -28,8 +28,8 @@ test.each(SCOPE_RETIREMENTS)(
       updatedAt: "2026-11-22T00:00:00.000Z",
     };
     const server = createExpiringApiServer({
-      method: "GET",
-      path: new RegExp(`^/containers/${listed.id}/writer-projection$`),
+      method: "POST",
+      path: /^\/containers\/writer-projections\/query$/,
     });
     const { close, execSql } = await createTestExecSql(
       `destination-scope-${change}`,
@@ -59,8 +59,9 @@ test.each(SCOPE_RETIREMENTS)(
       server.release();
       expect(await verified).toBeNull();
       expect(server.requests).toEqual([
-        `GET /containers/${listed.id}/writer-projection`,
+        "POST /containers/writer-projections/query",
       ]);
+      expect(server.bodies).toEqual([{ containerIds: [listed.id] }]);
       expect(server.renewals.count).toBe(0);
     } finally {
       server.stop();

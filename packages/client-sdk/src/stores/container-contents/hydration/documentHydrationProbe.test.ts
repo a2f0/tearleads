@@ -362,13 +362,13 @@ test("an undiscovered probe requires a signed purge proof to destroy local state
     const runtime = createDocumentsWorkflowRuntime({
       apiClient: createMockApiClient({
         getDocumentPurgeProof: async () => purgeProof,
-        getDocumentWriterProjectionResult: async (documentId) => ({
+        getDocumentWriterProjectionResult: async () => ({
           code: "document_not_found",
           kind: "http",
-          message: `GET /documents/${documentId}/writer-projection: 404 Not Found`,
-          method: "GET",
+          message: "POST /documents/writer-projections/query: 404 Not Found",
+          method: "POST",
           ok: false,
-          path: `/documents/${documentId}/writer-projection`,
+          path: "/documents/writer-projections/query",
           report: () => undefined,
           status: 404,
           statusText: "Not Found",

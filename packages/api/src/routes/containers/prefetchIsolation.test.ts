@@ -7,6 +7,11 @@ import {
 } from "@tearleads/api-shared/schema";
 import { and, eq } from "drizzle-orm";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
+import {
+  decodeServedContainerProjection,
+  decodeServedContainerProjectionItem,
+  queryContainerWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
 
 for (const corruption of [
@@ -18,10 +23,11 @@ for (const corruption of [
     const tree = await createOwnedTree(0);
     try {
       const child = await tree.createChild(tree.rootId);
-      const headers = { Authorization: `Bearer ${tree.owner.token}` };
       const project = (id: string) =>
-        routeApp.request(`/containers/${id}/writer-projection`, { headers });
-      expect((await project(child)).status).toBe(200);
+        queryContainerWriterProjectionRequest(id, tree.owner.token);
+      const warm = await project(child);
+      expect(warm.status).toBe(200);
+      decodeServedContainerProjection(await warm.json());
       const [epoch] = await db
         .select()
         .from(containerKeyEpochs)
@@ -43,15 +49,21 @@ for (const corruption of [
           .where(eq(containerKeyEpochs.id, epoch.id));
       }
       const refused = await project(child);
-      const body = await refused.json();
-      expect(refused.status).toBe(409);
-      expect(body.code).toBe("container_projection_state_invalid");
+      expect(refused.status).toBe(200);
+      const item = decodeServedContainerProjectionItem(await refused.json());
+      if (!("failure" in item)) {
+        throw new Error("Expected a per-item failure for corrupted container");
+      }
+      expect(item.failure.status).toBe(409);
+      expect(item.failure.code).toBe("container_projection_state_invalid");
       if (corruption === "missing-epoch")
-        expect(body.error).toBe("Container KEK epoch missing");
+        expect(item.failure.error).toBe("Container KEK epoch missing");
       else if (corruption === "malformed-parent-binding")
-        expect(body.error).toMatch(/parent|epoch/i);
-      else expect(body.error).toMatch(/wrap|recipient/i);
-      expect((await project(tree.rootId)).status).toBe(200);
+        expect(item.failure.error).toMatch(/parent|epoch/i);
+      else expect(item.failure.error).toMatch(/wrap|recipient/i);
+      const sibling = await project(tree.rootId);
+      expect(sibling.status).toBe(200);
+      decodeServedContainerProjection(await sibling.json());
     } finally {
       tree.close();
     }

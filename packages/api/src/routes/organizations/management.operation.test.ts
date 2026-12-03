@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import {
   createOrganizationGroupOperation,
   deleteOrganizationGroupOperation,
-  listOrganizationGroupMembersOperation,
   operationRoutePath,
   updateOrganizationProfileOperation,
   updateOrganizationRosterEntryOperation,
@@ -11,19 +10,16 @@ import {
 import type { MiddlewareHandler } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import type { ApiServiceRuntime } from "../../services/runtime";
-import { createOrganizationGroupsRoute } from "./groups";
 import { createOrganizationMutationsRoute } from "./mutations";
 import { createOrganizationProfileRoute } from "./profile";
 import { createOrganizationRosterRoute } from "./roster";
 
-const groupId = "22222222-2222-4222-8222-222222222222";
 const organizationId = "11111111-1111-4111-8111-111111111111";
 const userId = "33333333-3333-4333-8333-333333333333";
 
 function createRoutes(requireAuth: MiddlewareHandler<SessionEnv>) {
   const deps = { requireAuth, runtime: {} as ApiServiceRuntime };
   return {
-    groups: createOrganizationGroupsRoute(deps),
     mutations: createOrganizationMutationsRoute(deps),
     profile: createOrganizationProfileRoute(deps),
     roster: createOrganizationRosterRoute({
@@ -39,7 +35,6 @@ function createRoutes(requireAuth: MiddlewareHandler<SessionEnv>) {
 test("organization management routes register from shared operations", () => {
   const routes = createRoutes((_c, next) => next());
   const registrations = [
-    ...routes.groups.routes,
     ...routes.mutations.routes,
     ...routes.profile.routes,
     ...routes.roster.routes,
@@ -47,7 +42,6 @@ test("organization management routes register from shared operations", () => {
   for (const operation of [
     createOrganizationGroupOperation,
     deleteOrganizationGroupOperation,
-    listOrganizationGroupMembersOperation,
     updateOrganizationProfileOperation,
     updateOrganizationRosterEntryOperation,
     updateOrganizationRosterTwoFactorOperation,
@@ -111,10 +105,6 @@ test("organization management rejects invalid path parameters at the HTTP bounda
     `/organizations/${organizationId}/groups/invalid`,
     { method: deleteOrganizationGroupOperation.method },
   );
-  const membersResponse = await routes.groups.request(
-    `/organizations/invalid/groups/${groupId}/members`,
-    { method: listOrganizationGroupMembersOperation.method },
-  );
   const profileResponse = await routes.profile.request(
     "/organizations/invalid/profile",
     {
@@ -135,21 +125,13 @@ test("organization management rejects invalid path parameters at the HTTP bounda
   expect(await deleteResponse.json()).toEqual({
     error: "Invalid organization group route",
   });
-  expect(await membersResponse.json()).toEqual({
-    error: "Invalid organization group route",
-  });
   expect(await profileResponse.json()).toEqual({
     error: "Invalid organizationId",
   });
   expect(await rosterResponse.json()).toEqual({
     error: "Invalid roster route",
   });
-  for (const response of [
-    deleteResponse,
-    membersResponse,
-    profileResponse,
-    rosterResponse,
-  ]) {
+  for (const response of [deleteResponse, profileResponse, rosterResponse]) {
     expect(response.status).toBe(400);
   }
 });

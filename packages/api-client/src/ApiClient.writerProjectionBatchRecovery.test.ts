@@ -1,8 +1,6 @@
 import { expect } from "bun:test";
 import {
-  encodeContainerWriterProjection,
   encodeContainerWriterProjectionBatch,
-  encodeDocumentWriterProjection,
   encodeDocumentWriterProjectionBatch,
 } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
@@ -18,6 +16,10 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  encodeSingleContainerProjectionBatch,
+  encodeSingleDocumentProjectionBatch,
+} from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 function containerFixture(id: string) {
@@ -105,30 +107,20 @@ testApiClient(
     const cSignedOut = containerFixture("signed-out-c-1");
     const postStarted = createDeferred<void>();
     const gate = createDeferred<void>();
-    let fallbackGetCalls = 0;
+    let postCalls = 0;
 
     server.use(
       http.post(
         `${apiBaseUrl}/containers/writer-projections/query`,
         async () => {
-          postStarted.resolve();
-          await gate.promise;
-          return HttpResponse.json(
-            encodeContainerWriterProjectionBatch({
-              policyEvidenceByOrganization: {
-                [cSignedOut.organizationId]: cSignedOut.policyEvidence,
-              },
-              results: [
-                { containerId: cSignedOut.containerId, projection: cSignedOut },
-              ],
-            }),
-          );
-        },
-      ),
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
-        () => {
-          fallbackGetCalls += 1;
+          postCalls += 1;
+          if (postCalls === 1) {
+            postStarted.resolve();
+            await gate.promise;
+            return HttpResponse.json(
+              encodeSingleContainerProjectionBatch(cSignedOut),
+            );
+          }
           return HttpResponse.json({ error: "missing" }, { status: 404 });
         },
       ),
@@ -147,12 +139,12 @@ testApiClient(
     await client.getContainerWriterProjectionResult(cSignedOut.containerId, {
       reportErrors: false,
     });
-    expect(fallbackGetCalls).toBe(1);
+    expect(postCalls).toBe(2);
   },
 );
 
 testApiClient(
-  "document coalescer falls back per entry to singular GET on shape failures and surfaces 405 without fallback",
+  "document coalescer falls back per entry to 1-item POST on shape failures and surfaces 405 without fallback",
   async () => {
     const c1 = containerFixture("doc-fb-c-1");
     const d1 = documentFixture("doc-fb-1", c1);
@@ -161,21 +153,20 @@ testApiClient(
       [d1.documentId, d1],
       [d2.documentId, d2],
     ]);
-    let getCalls = 0;
+    let singleFallbackCalls = 0;
 
     server.use(
-      http.post(`${apiBaseUrl}/documents/writer-projections/query`, () =>
-        HttpResponse.json({ error: "Method not allowed" }, { status: 405 }),
-      ),
-      http.get(
-        `${apiBaseUrl}/documents/:documentId/writer-projection`,
-        ({ params }) => {
-          getCalls += 1;
-          const id = String(Reflect.get(params, "documentId"));
-          const match = byId.get(id);
-          if (!match)
-            return HttpResponse.json({ error: "missing" }, { status: 404 });
-          return HttpResponse.json(encodeDocumentWriterProjection(match));
+      http.post(
+        `${apiBaseUrl}/documents/writer-projections/query`,
+        async ({ request }) => {
+          const body = (await request.json()) as { documentIds: string[] };
+          if (body.documentIds.length === 1) {
+            singleFallbackCalls += 1;
+          }
+          return HttpResponse.json(
+            { error: "Method not allowed" },
+            { status: 405 },
+          );
         },
       ),
     );
@@ -191,11 +182,24 @@ testApiClient(
     ]);
     expect(m1).toMatchObject({ ok: false, status: 405 });
     expect(m2).toMatchObject({ ok: false, status: 405 });
-    expect(getCalls).toBe(0);
+    expect(singleFallbackCalls).toBe(0);
 
     server.use(
-      http.post(`${apiBaseUrl}/documents/writer-projections/query`, () =>
-        HttpResponse.json({ malformed: true }, { status: 200 }),
+      http.post(
+        `${apiBaseUrl}/documents/writer-projections/query`,
+        async ({ request }) => {
+          const body = (await request.json()) as { documentIds: string[] };
+          if (body.documentIds.length > 1) {
+            return HttpResponse.json({ malformed: true }, { status: 200 });
+          }
+          singleFallbackCalls += 1;
+          const id = body.documentIds[0] ?? "";
+          const match = byId.get(id);
+          if (!match) {
+            return HttpResponse.json({ error: "missing" }, { status: 404 });
+          }
+          return HttpResponse.json(encodeSingleDocumentProjectionBatch(match));
+        },
       ),
     );
     const [r1, r2] = await Promise.all([
@@ -208,12 +212,12 @@ testApiClient(
     ]);
     expect(r1).toEqual({ data: d1, ok: true });
     expect(r2).toEqual({ data: d2, ok: true });
-    expect(getCalls).toBe(2);
+    expect(singleFallbackCalls).toBe(2);
   },
 );
 
 testApiClient(
-  "queryContainerWriterProjections bounds multi-slice concurrency and per-slice fallback GET concurrency",
+  "queryContainerWriterProjections bounds multi-slice concurrency and per-slice fallback POST concurrency",
   async () => {
     const items = Array.from({ length: 70 }, (_, idx) =>
       containerFixture(`multi-slice-c-${idx}`),
@@ -222,13 +226,31 @@ testApiClient(
     let inFlightSlices = 0;
     let peakSlices = 0;
     let sliceIndex = 0;
-    let inFlightFallbackGets = 0;
-    let peakFallbackGets = 0;
+    let inFlightFallbackPosts = 0;
+    let peakFallbackPosts = 0;
 
     server.use(
       http.post(
         `${apiBaseUrl}/containers/writer-projections/query`,
         async ({ request }) => {
+          const body = (await request.json()) as { containerIds: string[] };
+          if (body.containerIds.length === 1) {
+            inFlightFallbackPosts += 1;
+            peakFallbackPosts = Math.max(
+              peakFallbackPosts,
+              inFlightFallbackPosts,
+            );
+            await new Promise((resolve) => setTimeout(resolve, 2));
+            inFlightFallbackPosts -= 1;
+            const id = body.containerIds[0] ?? "";
+            const match = byId.get(id);
+            if (!match) {
+              return HttpResponse.json({ error: "missing" }, { status: 404 });
+            }
+            return HttpResponse.json(
+              encodeSingleContainerProjectionBatch(match),
+            );
+          }
           sliceIndex += 1;
           const currentSlice = sliceIndex;
           inFlightSlices += 1;
@@ -238,7 +260,6 @@ testApiClient(
           if (currentSlice === 2) {
             return HttpResponse.json({ malformed: true }, { status: 200 });
           }
-          const body = (await request.json()) as { containerIds: string[] };
           const first = items[0];
           if (!first) throw new Error("missing first fixture");
           return HttpResponse.json(
@@ -255,21 +276,6 @@ testApiClient(
           );
         },
       ),
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
-        async ({ params }) => {
-          inFlightFallbackGets += 1;
-          peakFallbackGets = Math.max(peakFallbackGets, inFlightFallbackGets);
-          await new Promise((resolve) => setTimeout(resolve, 2));
-          inFlightFallbackGets -= 1;
-          const id = String(Reflect.get(params, "containerId"));
-          const match = byId.get(id);
-          if (!match) {
-            return HttpResponse.json({ error: "missing" }, { status: 404 });
-          }
-          return HttpResponse.json(encodeContainerWriterProjection(match));
-        },
-      ),
     );
 
     const client = new ApiClient(apiBaseUrl);
@@ -278,7 +284,7 @@ testApiClient(
     );
     expect(resolved.size).toBe(70);
     expect(peakSlices).toBeLessThanOrEqual(2);
-    expect(peakFallbackGets).toBeLessThanOrEqual(4);
+    expect(peakFallbackPosts).toBeLessThanOrEqual(4);
   },
 );
 
@@ -302,12 +308,6 @@ testApiClient(
     });
     const batchDocIds: string[][] = [];
     server.use(
-      http.get(`${apiBaseUrl}/documents/:documentId/writer-projection`, () =>
-        HttpResponse.json(
-          { error: "unexpected singular GET" },
-          { status: 500 },
-        ),
-      ),
       http.post(
         `${apiBaseUrl}/documents/writer-projections/query`,
         async ({ request }) => {

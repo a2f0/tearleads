@@ -14,8 +14,9 @@ import { registerUser } from "../../test/helpers/registerUser";
 import {
   decodeServedContainerProjection,
   decodeServedDocumentProjection,
+  queryContainerWriterProjectionRequest,
+  queryDocumentWriterProjectionRequest,
 } from "../../test/helpers/servedWriterProjection";
-import { routeApp } from "../routeApp";
 
 test("SDK document sync commits an inline root rekey against post-rekey targets", async () => {
   const owner = createTestUser();
@@ -30,13 +31,13 @@ test("SDK document sync commits an inline root rekey against post-rekey targets"
     owner,
   });
 
-  const rootResponse = await routeApp.request(
-    `/containers/${root.kekState.containerId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const rootResponse = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    owner.token,
   );
-  const documentResponse = await routeApp.request(
-    `/documents/${synced.documentId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const documentResponse = await queryDocumentWriterProjectionRequest(
+    synced.documentId,
+    owner.token,
   );
   const rootProjection = decodeServedContainerProjection(
     await rootResponse.json(),

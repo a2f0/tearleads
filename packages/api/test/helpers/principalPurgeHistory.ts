@@ -22,7 +22,7 @@ import {
   getPolicy,
   registerAndAuthenticateUsers,
 } from "./principalPolicyReadFixtures";
-import { projectionRouteRequest } from "./projectionRouteHistory";
+import { projectionContainerQueryRequest } from "./projectionRouteHistory";
 import { withStoredContainerMutation } from "./storedContainerMutation";
 
 export async function createLongPurgeHistoryFixture(versions: number) {
@@ -62,8 +62,8 @@ export async function createLongPurgeHistoryFixture(versions: number) {
     .select({ id: containers.id })
     .from(containers)
     .where(eq(containers.organizationId, organizationId))) {
-    const prepared = await projectionRouteRequest(
-      `/containers/${container.id}/writer-projection`,
+    const prepared = await projectionContainerQueryRequest(
+      container.id,
       owner.token,
     );
     expect(prepared.status, await prepared.clone().text()).toBe(200);

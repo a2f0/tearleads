@@ -1,20 +1,14 @@
-import { expect } from "bun:test";
+import { expect, spyOn } from "bun:test";
 import { computeContainerKekLevelDigest } from "@tearleads/crypto";
-import {
-  getContainerWriterProjectionOperation,
-  operationRequestPath,
-} from "@tearleads/validators/operation";
+import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
 import {
   type ContainerWriterProjectionResponse,
-  type ContainerWriterProjectionWireResponse,
   containerKekWireLevel,
-  encodeContainerWriterProjection,
+  type DecodedContainerWriterProjectionBatchItem,
+  type QueryContainerWriterProjectionsWireResponse,
   rejectDecodedProjection,
 } from "@tearleads/validators/response";
-import {
-  parseKnownManifestHints,
-  toServedAccessManifestBundle,
-} from "@tearleads/validators/util";
+import { toServedAccessManifestBundle } from "@tearleads/validators/util";
 import { HttpResponse, http } from "msw";
 import { createContainerWriterProjectionResponse } from "../test/helpers/apiClientTestFactories";
 import {
@@ -23,10 +17,12 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { encodeSingleContainerProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 import { ApiRequestRuntime } from "./apiRequestRuntime";
+import { containerWriterProjectionsBatch } from "./routes/writerProjections";
 import type { VerifiedManifestCitations } from "./verifiedManifestCitations";
-import { writerProjectionRequests } from "./writerProjectionRequests";
+import { singleContainerProjectionRead } from "./writerProjectionBatchRequests";
 
 const LEAF = "a".repeat(64);
 const GENESIS = "b".repeat(64);
@@ -77,17 +73,26 @@ function held(...hashes: string[]): VerifiedManifestCitations {
   };
 }
 
+async function readKnownCitations(
+  request: Request,
+): Promise<KnownProjectionCitationsRequest | undefined> {
+  const body = (await request.json()) as {
+    readonly knownCitations?: KnownProjectionCitationsRequest;
+  };
+  return body.knownCitations;
+}
+
 function serve(omit: (known: ReadonlySet<string>) => ReadonlySet<string>) {
-  const hints: (string | null)[] = [];
+  const hints: Array<KnownProjectionCitationsRequest | undefined> = [];
   server.use(
-    http.get(
-      `${apiBaseUrl}/containers/:containerId/writer-projection`,
-      ({ request }) => {
-        const header = request.headers.get("x-known-manifests");
-        hints.push(header);
-        const known = new Set(parseKnownManifestHints(header ?? "")?.manifests);
+    http.post(
+      `${apiBaseUrl}/containers/writer-projections/query`,
+      async ({ request }) => {
+        const knownCitations = await readKnownCitations(request);
+        hints.push(knownCitations);
+        const known = new Set(knownCitations?.manifests);
         return HttpResponse.json(
-          encodeContainerWriterProjection(projection(), omit(known)),
+          encodeSingleContainerProjectionBatch(projection(), omit(known)),
         );
       },
     ),
@@ -104,7 +109,7 @@ testApiClient(
     expect(
       await client.getContainerWriterProjection(projection().containerId),
     ).toEqual(projection());
-    expect(hints).toEqual([`m:${LEAF},m:${GENESIS}`]);
+    expect(hints).toEqual([{ manifests: [LEAF, GENESIS] }]);
   },
 );
 
@@ -122,7 +127,7 @@ testApiClient(
     expect(
       await client.getContainerWriterProjection(projection().containerId),
     ).toEqual(projection());
-    expect(hints).toEqual([`m:${LEAF}`, null]);
+    expect(hints).toEqual([{ manifests: [LEAF] }, undefined]);
     expect(reported).toEqual([]);
   },
 );
@@ -150,25 +155,28 @@ testApiClient(
     client.setVerifiedManifestCitations(null);
     client.clearWriterProjectionCaches();
     await client.getContainerWriterProjection(projection().containerId);
-    expect(hints).toEqual([null, null, null]);
+    expect(hints).toEqual([undefined, undefined, undefined]);
   },
 );
 
 function recordAuthorizedHints() {
-  const seen: { authorization: string | null; hint: string | null }[] = [];
+  const seen: {
+    authorization: string | null;
+    hint: KnownProjectionCitationsRequest | undefined;
+  }[] = [];
   server.use(
-    http.get(
-      `${apiBaseUrl}/containers/:containerId/writer-projection`,
-      ({ request }) => {
-        const hint = request.headers.get("x-known-manifests");
+    http.post(
+      `${apiBaseUrl}/containers/writer-projections/query`,
+      async ({ request }) => {
+        const hint = await readKnownCitations(request);
         seen.push({
           authorization: request.headers.get("authorization"),
           hint,
         });
         return HttpResponse.json(
-          encodeContainerWriterProjection(
+          encodeSingleContainerProjectionBatch(
             projection(),
-            new Set(parseKnownManifestHints(hint ?? "")?.manifests),
+            new Set(hint?.manifests),
           ),
         );
       },
@@ -208,17 +216,21 @@ testApiClient(
 testApiClient(
   "an account switch before the complete refetch cancels it",
   async () => {
-    const seen: string[] = [];
+    const seen: Array<{
+      authorization: string | null;
+      knownCitations: KnownProjectionCitationsRequest | undefined;
+    }> = [];
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
-        ({ request }) => {
-          seen.push(
-            `${request.headers.get("authorization")} ${request.headers.get("x-known-manifests") ?? "-"}`,
-          );
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
+        async ({ request }) => {
+          seen.push({
+            authorization: request.headers.get("authorization"),
+            knownCitations: await readKnownCitations(request),
+          });
           // Omits a manifest the request never cited: a rebuild gap.
           return HttpResponse.json(
-            encodeContainerWriterProjection(
+            encodeSingleContainerProjectionBatch(
               projection(),
               new Set([LEAF, GENESIS]),
             ),
@@ -228,56 +240,68 @@ testApiClient(
     );
     const runtime = new ApiRequestRuntime(apiBaseUrl);
     runtime.setAuthToken("first-user");
-    const { requestResult } = writerProjectionRequests(runtime, () =>
-      held(LEAF),
-    );
-    const result = await requestResult(
-      operationRequestPath(getContainerWriterProjectionOperation, {
-        containerId: projection().containerId,
-      }),
-      // The unusable answer arrives; the account changes before the refetch.
-      (value): value is unknown => {
-        if (value === null) runtime.setAuthToken("second-user");
-        return value !== null;
-      },
-      "GET",
-      undefined,
-      { reportErrors: false },
-      getContainerWriterProjectionOperation,
-    );
-    expect(result).toMatchObject({ kind: "cancelled", ok: false });
-    expect(seen).toEqual([`Bearer first-user m:${LEAF}`]);
+    const originalIsResponseFor = containerWriterProjectionsBatch.isResponseFor;
+    // The unusable answer arrives; the account changes before the refetch.
+    const validatorSpy = spyOn(
+      containerWriterProjectionsBatch,
+      "isResponseFor",
+    ).mockImplementation((ids) => {
+      const validate = originalIsResponseFor(ids);
+      return (
+        value,
+      ): value is readonly DecodedContainerWriterProjectionBatchItem[] => {
+        const ok = validate(value);
+        if (!ok) runtime.setAuthToken("second-user");
+        return ok;
+      };
+    });
+    try {
+      const result = await singleContainerProjectionRead(
+        runtime,
+        held(LEAF),
+        { id: projection().containerId },
+        { reportErrors: false },
+      );
+      expect(result).toMatchObject({ kind: "cancelled", ok: false });
+      expect(seen).toEqual([
+        {
+          authorization: "Bearer first-user",
+          knownCitations: { manifests: [LEAF] },
+        },
+      ]);
+    } finally {
+      validatorSpy.mockRestore();
+    }
   },
 );
 
 function serveLevels(
   stub: (
-    wire: ContainerWriterProjectionWireResponse,
+    wire: QueryContainerWriterProjectionsWireResponse,
     kekLevels: readonly string[],
-  ) => ContainerWriterProjectionWireResponse,
+  ) => QueryContainerWriterProjectionsWireResponse,
 ) {
-  const hints: (string | null)[] = [];
+  const hints: Array<KnownProjectionCitationsRequest | undefined> = [];
   server.use(
-    http.get(
-      `${apiBaseUrl}/containers/:containerId/writer-projection`,
+    http.post(
+      `${apiBaseUrl}/containers/writer-projections/query`,
       async ({ request }) => {
-        const header = request.headers.get("x-known-manifests");
-        hints.push(header);
-        const parsed = parseKnownManifestHints(header ?? "");
+        const knownCitations = await readKnownCitations(request);
+        hints.push(knownCitations);
         const digest = await computeContainerKekLevelDigest(
           containerKekWireLevel(projection().containerKeks[0] ?? never()),
         );
-        const wire = encodeContainerWriterProjection(
+        const wire = encodeSingleContainerProjectionBatch(
           projection(),
-          new Set(parsed?.manifests),
+          new Set(knownCitations?.manifests),
           (kek) =>
             digest !== null &&
-            parsed?.kekLevels.includes(digest) &&
+            knownCitations?.kekLevels?.includes(digest) &&
             kek.containerId === projection().containerId
               ? digest
               : null,
         );
-        return HttpResponse.json(stub(wire, parsed?.kekLevels ?? []));
+        return HttpResponse.json(stub(wire, knownCitations?.kekLevels ?? []));
       },
     ),
   );
@@ -305,9 +329,41 @@ testApiClient(
     const digest = await computeContainerKekLevelDigest(
       containerKekWireLevel(projection().containerKeks[0] ?? never()),
     );
-    expect(hints).toEqual([`k:${digest}`]);
+    expect(hints).toEqual([{ kekLevels: [digest ?? never()] }]);
   },
 );
+
+type BatchContainerKeks = Extract<
+  QueryContainerWriterProjectionsWireResponse["results"][number],
+  { readonly projection: unknown }
+>["projection"]["containerKeks"];
+
+function withStubbedKeks(
+  wire: QueryContainerWriterProjectionsWireResponse,
+  mapKeks: (keks: BatchContainerKeks) => BatchContainerKeks,
+  keepBundleHash?: string,
+): QueryContainerWriterProjectionsWireResponse {
+  const results = wire.results.map((item) =>
+    "projection" in item
+      ? {
+          ...item,
+          projection: {
+            ...item.projection,
+            containerKeks: mapKeks(item.projection.containerKeks),
+          },
+        }
+      : item,
+  );
+  const bundles =
+    keepBundleHash === undefined
+      ? wire.bundles
+      : Object.fromEntries(
+          Object.entries(wire.bundles).filter(
+            ([hash]) => hash === keepBundleHash,
+          ),
+        );
+  return { ...wire, bundles, results };
+}
 
 testApiClient(
   "a level stub with an updated manifest history refills from held bytes without refetching",
@@ -315,16 +371,15 @@ testApiClient(
     const hints = serveLevels((wire, kekLevels) =>
       kekLevels.length === 0
         ? wire
-        : {
-            ...wire,
-            containerKeks: wire.containerKeks.map(() => ({
-              levelDigest: kekLevels[0] ?? never(),
-              containerManifestHistory: [LEAF],
-            })),
-            bundles: Object.fromEntries(
-              Object.entries(wire.bundles).filter(([hash]) => hash === LEAF),
-            ),
-          },
+        : withStubbedKeks(
+            wire,
+            (keks) =>
+              keks.map(() => ({
+                levelDigest: kekLevels[0] ?? never(),
+                containerManifestHistory: [LEAF],
+              })),
+            LEAF,
+          ),
     );
     const client = new ApiClient(apiBaseUrl);
     client.setVerifiedManifestCitations(heldLevel());
@@ -347,16 +402,15 @@ testApiClient(
     const hints = serveLevels((wire, kekLevels) =>
       kekLevels.length === 0
         ? wire
-        : {
-            ...wire,
-            containerKeks: wire.containerKeks.map(() => ({
-              levelDigest: kekLevels[0] ?? never(),
-              containerManifestHistory: [GENESIS],
-            })),
-            bundles: Object.fromEntries(
-              Object.entries(wire.bundles).filter(([hash]) => hash === LEAF),
-            ),
-          },
+        : withStubbedKeks(
+            wire,
+            (keks) =>
+              keks.map(() => ({
+                levelDigest: kekLevels[0] ?? never(),
+                containerManifestHistory: [GENESIS],
+              })),
+            LEAF,
+          ),
     );
     const client = new ApiClient(apiBaseUrl);
     client.setVerifiedManifestCitations(heldLevel());
@@ -366,7 +420,7 @@ testApiClient(
       await client.getContainerWriterProjection(projection().containerId),
     ).toEqual(projection());
     expect(hints).toHaveLength(2);
-    expect(hints[1]).toBeNull();
+    expect(hints[1]).toBeUndefined();
     expect(reported).toEqual([]);
   },
 );
@@ -377,20 +431,19 @@ testApiClient(
     const hints = serveLevels((wire, kekLevels) =>
       kekLevels.length === 0
         ? wire
-        : {
-            ...wire,
-            containerKeks: wire.containerKeks.map((kek) => ({
+        : withStubbedKeks(wire, (keks) =>
+            keks.map((kek) => ({
               levelDigest: "c".repeat(64),
               containerManifestHistory: kek.containerManifestHistory,
             })),
-          },
+          ),
     );
     const client = new ApiClient(apiBaseUrl);
     client.setVerifiedManifestCitations(heldLevel());
     expect(
       await client.getContainerWriterProjection(projection().containerId),
     ).toEqual(projection());
-    expect(hints[1]).toBeNull();
+    expect(hints[1]).toBeUndefined();
   },
 );
 
@@ -409,7 +462,7 @@ testApiClient(
     expect(
       await client.getContainerWriterProjection(projection().containerId),
     ).toEqual(projection());
-    expect(hints).toEqual([null]);
+    expect(hints).toEqual([undefined]);
   },
 );
 
@@ -427,7 +480,7 @@ testApiClient(
     expect(
       await client.getContainerWriterProjection(projection().containerId),
     ).toBe(first);
-    expect(hints).toEqual([`m:${LEAF}`]);
+    expect(hints).toEqual([{ manifests: [LEAF] }]);
     // The verifier refused it after it took held bundles; the store dropped
     // the cited rows, so the next read cites nothing and fetches them.
     rejectDecodedProjection(first);
@@ -435,6 +488,6 @@ testApiClient(
     expect(
       await client.getContainerWriterProjection(projection().containerId),
     ).toEqual(projection());
-    expect(hints).toEqual([`m:${LEAF}`, null]);
+    expect(hints).toEqual([{ manifests: [LEAF] }, undefined]);
   },
 );

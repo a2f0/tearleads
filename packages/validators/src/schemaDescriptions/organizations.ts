@@ -25,7 +25,6 @@ import {
   OrganizationDirectoryUserResponseSchema,
   OrganizationGroupCurrentStateResponseSchema,
   OrganizationGroupMemberResponseSchema,
-  OrganizationGroupMembersResponseSchema,
   OrganizationGroupSummaryResponseSchema,
   OrganizationMembershipResponseSchema,
   OrganizationMembershipsResponseSchema,
@@ -177,7 +176,7 @@ describeSchema(
 
 describeSchema(
   ProjectionPolicyEvidenceWireResponseSchema,
-  "Public principal policy history as served: a directory payload whose organization state the request cited as held (`d:` in `x-known-manifests`) is null, and the client fills it from the bytes it cited.",
+  "Public principal policy history as served: a directory payload whose organization state the request cited as held (`knownCitations.directories`) is null, and the client fills it from the bytes it cited.",
 );
 
 describeSchema(
@@ -378,11 +377,6 @@ describeSchema(
 describeSchema(
   OrganizationGroupMemberResponseSchema,
   "One member of a group and their role.",
-);
-
-describeSchema(
-  OrganizationGroupMembersResponseSchema,
-  "The members of a group from its current signed policy.",
 );
 
 describeSchema(
