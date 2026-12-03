@@ -186,6 +186,15 @@ test("a one-session command reports expiry without reauthenticating", async () =
   );
 });
 
+/** An error's message with every cause's, outermost first. */
+function errorChain(error: unknown): string {
+  const messages: string[] = [];
+  for (let at = error; at; at = at instanceof Error ? at.cause : null) {
+    messages.push(String(at));
+  }
+  return messages.join("\n");
+}
+
 test("revokes the issued session when local identity pinning fails after verification", async () => {
   const { seedPhrase } = await registerCliTestAccount(apiBaseUrl);
   const db = await localDatabase.openLocalDatabase();
@@ -220,8 +229,11 @@ test("revokes the issued session when local identity pinning fails after verific
   } finally {
     dbOpen.mockRestore();
   }
-  expect(String(failure)).toContain("Local pin storage failed");
-  expect(String(failure)).not.toContain("session may remain");
+  // The device-key lookup before sign-in already prepared the local tables,
+  // so the first statement after verify is the pin's transaction, whose
+  // driver error the query layer wraps.
+  expect(errorChain(failure)).toContain("Local pin storage failed");
+  expect(errorChain(failure)).not.toContain("session may remain");
   expect(requests.filter((request) => request.includes("/auth/"))).toEqual([
     "POST /auth/challenge",
     "POST /auth/verify",
