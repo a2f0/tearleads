@@ -59,9 +59,12 @@ export interface SessionDependencies {
   enrollDevice?: DeviceEnroller | undefined;
   /** This install's device sign-in key; absent in bare test harnesses. */
   deviceSignInKey?: DeviceSignInKeyLookup | undefined;
-  /** Told which key each sign-in used, for signing the install's artifacts. */
+  /**
+   * Told the key each committed sign-in used, for signing the install's
+   * artifacts in the session that sign-in opened.
+   */
   deviceKeys?:
-    | { adopt(key: InstallDeviceKey | null, userId: string): void }
+    | { adopt(key: InstallDeviceKey | null, authToken: string): void }
     | undefined;
   /** Seeds what a new organization's committed bootstrap already proves. */
   primeProvisionedState?: ProvisionedStatePrimer | undefined;

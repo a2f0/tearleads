@@ -146,7 +146,8 @@ function requestString(record: unknown, key: string): string {
 
 /**
  * The signer an access event names, as a request carries it. A record that
- * names none resolves no key; its own parser then refuses its shape.
+ * names none resolves no key, so the request is refused as forbidden before
+ * its own parser reads its shape.
  */
 export function requestEventSigner(event: unknown): RequestSigner {
   return {

@@ -17,11 +17,7 @@ import {
 import { readCommitCheckpoint } from "../../../documents/commitLsn";
 import type { ParsedDocumentVersionFrontier } from "../../../documents/documentUpdateStore";
 import { appendAttachmentBindDocumentSync } from "../../documents/mutations";
-import {
-  loadRequestSignerPublicKey,
-  requestEventSigner,
-  requestHeaderSigner,
-} from "../../signerPublicKey";
+import { loadRequestSignerPublicKey } from "../../signerPublicKey";
 import {
   type AttachmentAuthorizationProof,
   applyAttachmentContainerRekeys,
@@ -31,6 +27,7 @@ import {
   readBindRequestSession,
   verifyAttachmentAuthorizationProof,
 } from "./authorization";
+import { bindRequestSigners } from "./bindRequestSigners";
 import { registerAttachmentBlobs } from "./blobAuditRegistry";
 import { lockBlobMutationRows } from "./blobMutationLocks";
 import {
@@ -264,12 +261,8 @@ async function verifyAndLockBindAuthorization(
   tx: DatabaseTransaction,
 ) {
   // These queries share one transaction connection, so run sequentially.
-  const { stagedBlob } = input.request;
   const signingPublicKey = await loadRequestSignerPublicKey(tx, {
-    signers: [
-      requestEventSigner(input.request.event),
-      ...(stagedBlob ? [requestHeaderSigner(stagedBlob.writeHeader)] : []),
-    ],
+    signers: bindRequestSigners(input.request),
     userId: input.userId,
     error: (message, status) => new BlobMutationError(message, status),
   });

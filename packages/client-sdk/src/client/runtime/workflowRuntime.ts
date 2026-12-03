@@ -389,7 +389,7 @@ function createRuntimeInputFactory(
     auth = reuseIfShallowEqual(auth, sessionAuthInput(dependencies));
     crypto = reuseIfShallowEqual(crypto, {
       artifactSigner:
-        dependencies.deviceKeys?.for(dependencies.session.userId) ?? null,
+        dependencies.deviceKeys?.for(dependencies.session.authToken) ?? null,
       encapsulationKeyPair: dependencies.identity.encapsulationKeyPair,
       signingFingerprint: dependencies.identity.signingFingerprint,
       signingKeyPair: dependencies.identity.signingKeyPair,

@@ -32,6 +32,7 @@ async function harness(options: {
   staleVerifyStatus?: number;
   deviceKey?: typeof deviceKey | null | "throws";
   enrollDevice?: DeviceEnroller;
+  onUserIdentityAvailable?: () => Promise<void>;
 }) {
   const attempts: { fingerprint: string; privateKey: Uint8Array }[] = [];
   const errors: unknown[] = [];
@@ -74,6 +75,7 @@ async function harness(options: {
   const created = createSessionHarness({
     api,
     deviceKeys,
+    onUserIdentityAvailable: options.onUserIdentityAvailable,
     enrollDevice: options.enrollDevice,
     deviceSignInKey: async () => {
       if (options.deviceKey === "throws") throw new Error("database busy");
@@ -90,7 +92,7 @@ async function harness(options: {
     attempts,
     errors,
     /** The key the install signs its artifacts with in this session. */
-    artifactSigner: () => deviceKeys.for(created.session.userId),
+    artifactSigner: () => deviceKeys.for(created.session.authToken),
   };
 }
 
@@ -134,11 +136,27 @@ test("a device key the server no longer knows falls back to the root key", async
   expect(artifactSigner()).toBeNull();
 });
 
-test("a device key signs only while its user's session holds", async () => {
+test("a device key signs only in the session it opened", async () => {
   const { artifactSigner, session } = await harness({ deviceKey });
   await session.login();
   expect(artifactSigner()).toEqual(deviceKey);
-  session.setContext({ authToken: null, isAuthenticated: false, userId: null });
+  // Signed out, and then a session the host restored for the same user:
+  // neither was opened by the device key.
+  session.setContext({ authToken: null, isAuthenticated: false });
+  expect(artifactSigner()).toBeNull();
+  session.setContext({ authToken: "restored-token", isAuthenticated: true });
+  expect(artifactSigner()).toBeNull();
+});
+
+test("a sign-in that is refused after the server answered adopts no key", async () => {
+  const { artifactSigner, session } = await harness({
+    deviceKey,
+    onUserIdentityAvailable: async () => {
+      throw new Error("Local pin storage failed");
+    },
+  });
+  await expect(session.login()).rejects.toThrow();
+  expect(session.isAuthenticated).toBe(false);
   expect(artifactSigner()).toBeNull();
 });
 
