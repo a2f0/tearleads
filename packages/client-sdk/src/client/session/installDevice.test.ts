@@ -6,11 +6,13 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
+import { createUser } from "../../../test/helpers/client/deviceEnrollmentFixtures";
 import {
   type HeldUserDeviceEnrollment,
   saveUserDeviceEnrollment,
 } from "../../data/trustedUserIdentity";
-import { createInstallDeviceHooks } from "./installDevice";
+import type { Identity } from "../identity";
+import { createInstallDeviceHooks, createUserDevices } from "./installDevice";
 import type { Session } from "./sessionTypes";
 
 const identityTrustDomain = "https://api.example.test";
@@ -118,5 +120,83 @@ test("no key without a bound user, a ready database, or a trust domain", async (
     expect(await device.key()).toBeNull();
   } finally {
     device.close();
+  }
+});
+
+test("managing devices needs a signed-in session with its identity", async () => {
+  const user = await createUser();
+  try {
+    const laptop = await user.install("guards");
+    await laptop.enroll();
+    const snapshot = {
+      encapsulationKeyPair: laptop.input.rootRecoveryKeyPair,
+      signingKeyPair: laptop.input.rootSigningKeyPair,
+    } as Identity["snapshot"];
+    const state = {
+      authenticated: true,
+      identity: snapshot,
+      selfRemovals: 0,
+      status: "ready" as "ready" | "idle",
+    };
+    const devices = createUserDevices({
+      api: laptop.input.api as ApiClient,
+      database: {
+        execSql: laptop.input.execSql,
+        get status() {
+          return state.status;
+        },
+      },
+      identity: {
+        get snapshot() {
+          return state.identity;
+        },
+      },
+      identityTrustDomain: laptop.input.identityTrustDomain,
+      onSelfRemoved: () => {
+        state.selfRemovals += 1;
+      },
+      session: () =>
+        ({
+          captureSignIn: () => () => true,
+          isAuthenticated: state.authenticated,
+          userId: laptop.input.userId,
+        }) as Session,
+    });
+    const [own] = await devices.list();
+    expect(own).toMatchObject({ isThisInstall: true });
+
+    state.authenticated = false;
+    await expect(devices.list()).rejects.toThrow(
+      "Managing devices needs a signed-in session",
+    );
+    state.authenticated = true;
+    state.status = "idle";
+    await expect(devices.remove(own?.deviceId ?? "")).rejects.toThrow(
+      "Managing devices needs a signed-in session",
+    );
+    state.status = "ready";
+    state.identity = { ...snapshot, signingKeyPair: null };
+    await expect(devices.list()).rejects.toThrow(
+      "Managing devices needs a signed-in session",
+    );
+    state.identity = snapshot;
+
+    // Removing another device is not a self-removal; removing its own is,
+    // and tells the host so its device key signs no more.
+    const phone = await user.install("guards-phone");
+    await phone.enroll();
+    const phoneId = (await phone.held())?.deviceId ?? "";
+    await expect(devices.remove(phoneId)).resolves.toEqual({
+      status: "removed",
+      thisInstall: false,
+    });
+    expect(state.selfRemovals).toBe(0);
+    await expect(devices.remove(own?.deviceId ?? "")).resolves.toEqual({
+      status: "removed",
+      thisInstall: true,
+    });
+    expect(state.selfRemovals).toBe(1);
+  } finally {
+    user.close();
   }
 });

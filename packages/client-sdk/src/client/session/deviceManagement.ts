@@ -11,6 +11,7 @@ import {
 import {
   loadUserDeviceEnrollment,
   saveUserDeviceEnrollment,
+  UserDeviceEnrollmentConflictError,
 } from "../../data/trustedUserIdentity";
 import {
   type Deadlined,
@@ -38,7 +39,11 @@ export interface UserDeviceSummary {
 }
 
 export type RemoveUserDeviceOutcome =
-  | { readonly status: "removed" }
+  | {
+      readonly status: "removed";
+      /** The device removed was this install's own. */
+      readonly thisInstall: boolean;
+    }
   /** The chain holds no such active device, so there is nothing to remove. */
   | { readonly status: "not_active" }
   | { readonly status: "unavailable"; readonly reason: string };
@@ -86,6 +91,20 @@ async function readOwnChain(input: Deadlined) {
       "The server no longer serves this user's device chain",
     );
   }
+  // A removed install keeps no checkpoint, only its device id: a chain that
+  // holds that device active again was rolled back behind the removal.
+  if (
+    stored?.status === "removed" &&
+    progress?.devices.some(
+      (device) =>
+        device.deviceId === stored.deviceId && device.removedVersion === null,
+    )
+  ) {
+    throw new KeyingVerificationError(
+      "rollback",
+      "The served device chain undoes this install's removal",
+    );
+  }
   return { progress, stored };
 }
 
@@ -103,14 +122,15 @@ export async function listUserDevices(
     .map((device) => ({
       deviceId: device.deviceId,
       addedAt: device.addedAt,
-      isThisInstall: device.deviceId === stored?.deviceId,
+      isThisInstall:
+        stored?.status !== "removed" && device.deviceId === stored?.deviceId,
     }));
 }
 
 /**
  * Brings this install's own enrollment up to the committed removal: forgotten
  * when the device removed is its own, and otherwise holding the new key
- * epoch's secret and the new head.
+ * epoch's secret and the new head. Returns whether the device was its own.
  */
 async function recordRemoval(
   input: Deadlined,
@@ -119,32 +139,54 @@ async function recordRemoval(
     readonly keyEpochSecrets: readonly Uint8Array[];
     readonly progress: UserDeviceChainProgress;
   },
-): Promise<void> {
+): Promise<boolean> {
   const stored = await loadUserDeviceEnrollment(input.execSql, scopeOf(input));
-  if (!stored || stored.status === "removed") return;
-  const assertCurrent = () => {
-    if (!input.isCurrent()) throw new Unavailable("the sign-in ended");
-  };
-  if (stored.deviceId === removed.deviceId) {
-    await saveUserDeviceEnrollment(
-      input.execSql,
-      scopeOf(input),
-      { status: "removed", deviceId: stored.deviceId },
-      assertCurrent,
-    );
-    return;
+  if (!stored || stored.status === "removed") {
+    return stored?.deviceId === removed.deviceId;
   }
-  if (stored.status !== "enrolled") return;
+  const thisInstall = stored.deviceId === removed.deviceId;
+  if (!thisInstall && stored.status !== "enrolled") return false;
   await saveUserDeviceEnrollment(
     input.execSql,
     scopeOf(input),
-    {
-      ...stored,
-      keyEpochSecrets: removed.keyEpochSecrets,
-      checkpoint: userDeviceStateCheckpoint(removed.progress),
+    thisInstall
+      ? { status: "removed", deviceId: stored.deviceId }
+      : {
+          ...stored,
+          keyEpochSecrets: removed.keyEpochSecrets,
+          checkpoint: userDeviceStateCheckpoint(removed.progress),
+        },
+    () => {
+      if (!input.isCurrent()) throw new Unavailable("the sign-in ended");
     },
-    assertCurrent,
   );
+  return thisInstall;
+}
+
+/**
+ * The removal is committed whatever happens to this install's own record of
+ * it. A record another sign-in wrote first, or one a sign-in that ended could
+ * not write, is settled by the next sign-in's enrollment, which reads the
+ * chain again. Only this install's own id is read then, to say whose device
+ * went.
+ */
+async function recordCommittedRemoval(
+  input: Deadlined,
+  removed: Parameters<typeof recordRemoval>[1],
+): Promise<boolean> {
+  try {
+    return await recordRemoval(input, removed);
+  } catch (error) {
+    // Anything else that fails in a sign-in that is still current is a
+    // fault of this install's own store, and is the caller's to see.
+    if (
+      input.isCurrent() &&
+      !(error instanceof UserDeviceEnrollmentConflictError)
+    ) {
+      throw error;
+    }
+    return false;
+  }
 }
 
 /** One attempt: null when the chain moved underneath it and it must rerun. */
@@ -193,17 +235,18 @@ async function attemptRemoval(
   }
   const committed = userDeviceStateCheckpoint(authored.progress);
   if (
+    result.data.head.userId !== committed.userId ||
     result.data.head.version !== committed.version ||
     result.data.head.stateHash !== committed.stateHash
   ) {
     throw new Unavailable("the server reported a head it was not sent");
   }
-  await recordRemoval(input, {
+  const thisInstall = await recordCommittedRemoval(input, {
     deviceId,
     keyEpochSecrets,
     progress: authored.progress,
   });
-  return { status: "removed" };
+  return { status: "removed", thisInstall };
 }
 
 /**
@@ -225,6 +268,10 @@ export async function removeUserDevice(
     if (error instanceof KeyingVerificationError) throw error;
     if (error instanceof Unavailable) {
       return { status: "unavailable", reason: error.message };
+    }
+    // A statement refused because the sign-in ended, before any commit.
+    if (!caller.isCurrent()) {
+      return { status: "unavailable", reason: "the sign-in ended" };
     }
     throw error;
   }

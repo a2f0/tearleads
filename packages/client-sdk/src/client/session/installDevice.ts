@@ -122,16 +122,17 @@ export function createUserDevices(
     InstallDeviceDependencies,
     "api" | "database" | "identityTrustDomain" | "session"
   > & {
-    readonly identity: Pick<
-      Identity,
-      "encapsulationKeyPair" | "signingKeyPair"
-    >;
+    readonly identity: Pick<Identity, "snapshot">;
+    /** This install removed its own device: its device key signs no more. */
+    readonly onSelfRemoved: () => void;
   },
 ): UserDevices {
   const input = (): DeviceEnrollmentInput => {
     const { database, identity, identityTrustDomain } = dependencies;
     const session = dependencies.session();
-    const { encapsulationKeyPair, signingKeyPair } = identity;
+    // One identity for the whole operation: a swap ends it.
+    const identitySnapshot = identity.snapshot;
+    const { encapsulationKeyPair, signingKeyPair } = identitySnapshot;
     const { execSql } = database;
     if (
       !execSql ||
@@ -150,7 +151,10 @@ export function createUserDevices(
       // Bound to this sign-in: a statement after it ends is refused.
       execSql: sessionLifetime(session).bind(execSql),
       identityTrustDomain,
-      isCurrent: () => signedIn() && database.execSql === execSql,
+      isCurrent: () =>
+        signedIn() &&
+        database.execSql === execSql &&
+        identity.snapshot === identitySnapshot,
       rootRecoveryKeyPair: encapsulationKeyPair,
       rootSigningKeyPair: signingKeyPair,
       userId: session.userId,
@@ -158,7 +162,13 @@ export function createUserDevices(
   };
   return {
     list: async () => listUserDevices(input()),
-    remove: async (deviceId) => removeUserDevice(input(), deviceId),
+    remove: async (deviceId) => {
+      const outcome = await removeUserDevice(input(), deviceId);
+      if (outcome.status === "removed" && outcome.thisInstall) {
+        dependencies.onSelfRemoved();
+      }
+      return outcome;
+    },
   };
 }
 

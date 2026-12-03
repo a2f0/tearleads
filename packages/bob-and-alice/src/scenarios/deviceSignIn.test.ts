@@ -187,6 +187,7 @@ test("a removed device loses its session and its device key", async () => {
 
   await expect(laptop.sdk.devices.remove(phoneId)).resolves.toEqual({
     status: "removed",
+    thisInstall: false,
   });
   expect(await laptop.sdk.devices.list()).toMatchObject([
     { deviceId: laptopId, isThisInstall: true },
@@ -215,4 +216,5 @@ test("a removed device loses its session and its device key", async () => {
   expect(await signedInAgain.sdk.devices.list()).toMatchObject([
     { deviceId: laptopId, isThisInstall: false },
   ]);
+  expectNoSecurityIncidents(world);
 }, 300_000);

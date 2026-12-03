@@ -49,6 +49,7 @@ test("removing a device drops it and starts a key epoch it cannot open", async (
     const before = await laptop.held();
     await expect(removeUserDevice(laptop.input, phoneId)).resolves.toEqual({
       status: "removed",
+      thisInstall: false,
     });
     expect(await listUserDevices(laptop.input)).toMatchObject([
       { deviceId: laptopId, isThisInstall: true },
@@ -84,6 +85,7 @@ test("an install that removes itself forgets its keys", async () => {
   try {
     await expect(removeUserDevice(laptop.input, laptopId)).resolves.toEqual({
       status: "removed",
+      thisInstall: true,
     });
     expect(await laptop.stored()).toEqual({
       status: "removed",
@@ -92,6 +94,10 @@ test("an install that removes itself forgets its keys", async () => {
     expect(await listUserDevices(laptop.input)).toMatchObject([
       { deviceId: phoneId, isThisInstall: false },
     ]);
+    // Removed and asked again: nothing to remove, and nothing held to say so.
+    await expect(removeUserDevice(laptop.input, laptopId)).resolves.toEqual({
+      status: "not_active",
+    });
   } finally {
     user.close();
   }
@@ -122,6 +128,7 @@ test("a removal that loses a race to another commit reads again and lands", asyn
     user.server.beforeNextCommit = () => tablet.enroll();
     await expect(removeUserDevice(laptop.input, phoneId)).resolves.toEqual({
       status: "removed",
+      thisInstall: false,
     });
     const devices = await listUserDevices(laptop.input);
     expect(devices).toHaveLength(2);
@@ -162,6 +169,55 @@ test("a chain rolled back behind this install's checkpoint is refused", async ()
     await expect(listUserDevices(laptop.input)).rejects.toBeInstanceOf(
       KeyingVerificationError,
     );
+  } finally {
+    user.close();
+  }
+});
+
+test("a removal stands when the install's own record of it cannot be written", async () => {
+  const { laptop, laptopId, phoneId, user } = await twoInstalls("unrecorded");
+  try {
+    // The sign-in ends once the removal is committed, before it is recorded.
+    let ended = false;
+    user.server.beforeNextCommit = async () => {
+      queueMicrotask(() => {
+        ended = true;
+      });
+    };
+    const outcome = await removeUserDevice(
+      { ...laptop.input, isCurrent: () => !ended },
+      phoneId,
+    );
+    expect(outcome.status).toBe("removed");
+    expect(user.server.progress?.head.version).toBe(3);
+    // The next sign-in's enrollment reads the chain and catches up.
+    await expect(laptop.enroll()).resolves.toEqual({
+      status: "enrolled",
+      deviceId: laptopId,
+    });
+    expect((await laptop.held())?.checkpoint).toMatchObject({ version: 3 });
+  } finally {
+    user.close();
+  }
+});
+
+test("a chain that undoes this install's removal is refused", async () => {
+  const { laptop, laptopId, phone, user } = await twoInstalls("undone");
+  try {
+    const before = [...user.server.bundles];
+    await removeUserDevice(laptop.input, laptopId);
+    expect(await laptop.stored()).toMatchObject({ status: "removed" });
+    // The server goes back to the chain that still held the laptop.
+    user.server.bundles.length = 0;
+    user.server.progress = null;
+    for (const bundle of before) {
+      await user.server.api.commitUserDeviceStateResult(bundle);
+    }
+    await expect(listUserDevices(laptop.input)).rejects.toBeInstanceOf(
+      KeyingVerificationError,
+    );
+    // Another install, which never saw the removal, has nothing to compare.
+    expect(await listUserDevices(phone.input)).toHaveLength(2);
   } finally {
     user.close();
   }

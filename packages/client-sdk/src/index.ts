@@ -14,8 +14,6 @@ export {
   LEGAL_TERMS_VERSION,
 } from "@tearleads/validators/legalTerms";
 export type {
-  /** Verified organization display page with an optional older-page cursor. */
-  // Persistence notifications distinguish placement changes from content saves.
   AbandonOrganizationPolicyMutationInput,
   AddOrganizationGroupUserInput,
   BlobInfo,
@@ -177,6 +175,7 @@ export type {
   OrganizationMemberships,
   OrganizationPolicyGrantChange,
   OrganizationPolicyGroupChange,
+  /** Verified organization display page with an optional older-page cursor. */
   OrganizationPolicyHistory,
   OrganizationPolicyHistoryEntry,
   OrganizationProfile,
@@ -190,6 +189,7 @@ export type {
   PendingWriteQueueOperationBlockedReason,
   PendingWriteQueueOperationKind,
   PendingWriteQueueOperationStatus,
+  // Persistence notifications distinguish placement changes from content saves.
   PersistedDocumentListener,
   PinCodeBrowserLocalKeyringOptions,
   PinCodeWrappingKeyKeystoreOptions,

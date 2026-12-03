@@ -191,15 +191,17 @@ export class Tearleads {
     this.root = createRoot(rootRuntimeOf(runtime, this.session));
     // Writes and moves an organization refused for a missing second factor
     // stayed queued; retry them once this session passes one.
+    this.twoFactor = createTwoFactor(this.apiClient, this.session, {
+      onSessionVerified: () => requestAllDomainSyncLanes(this.domainScope),
+    });
     this.devices = createUserDevices({
       api: this.apiClient,
       database: this.database,
       identity: this.identity,
       identityTrustDomain,
+      onSelfRemoved: () =>
+        this.deviceKeys.keepOnlyFor({ authToken: null, rootFingerprint: null }),
       session: () => this.session,
-    });
-    this.twoFactor = createTwoFactor(this.apiClient, this.session, {
-      onSessionVerified: () => requestAllDomainSyncLanes(this.domainScope),
     });
     this.userIdentities = createUserIdentities({
       getOrganizationId: () => this.session.organizationId,
