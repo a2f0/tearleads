@@ -1,6 +1,9 @@
 import type { RequestResult } from "@tearleads/api-client";
 import type { CreateOrganizationRequest } from "@tearleads/validators/request";
-import type { CreateOrganizationResponse } from "@tearleads/validators/response";
+import {
+  type CreateOrganizationResponse,
+  USER_KEY_EPOCH_STALE_ERROR_CODE,
+} from "@tearleads/validators/response";
 
 export type OrganizationCreationState = {
   readonly request: CreateOrganizationRequest;
@@ -39,7 +42,7 @@ export function transitionOrganizationCreation(
     result &&
     result.kind === "http" &&
     result.status === 409 &&
-    result.code === "user_key_epoch_stale"
+    result.code === USER_KEY_EPOCH_STALE_ERROR_CODE
   ) {
     // Replays are checked before the live user-key-epoch check on the server,
     // so this 409 certifies the request did not commit and may be rebuilt.

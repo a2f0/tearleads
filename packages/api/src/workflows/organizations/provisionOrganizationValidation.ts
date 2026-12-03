@@ -3,6 +3,7 @@ import type {
   OrganizationProvisioningRequest,
   PutPrincipalPolicyRequest,
 } from "@tearleads/validators/request";
+import { USER_KEY_EPOCH_STALE_ERROR_CODE } from "@tearleads/validators/response";
 import { OrganizationManagerError } from "./errors";
 import { assertCreatedGroupPolicyName } from "./groupPolicyName";
 import { parseOrganizationAuthorityDescriptor } from "./organizationAuthorityDescriptor";
@@ -89,7 +90,7 @@ function validateInitialPolicyBundle(input: {
       throw new OrganizationProvisioningError(
         `${label} member envelope targets a stale user key epoch`,
         409,
-        "user_key_epoch_stale",
+        USER_KEY_EPOCH_STALE_ERROR_CODE,
       );
     }
     throw new OrganizationProvisioningError(

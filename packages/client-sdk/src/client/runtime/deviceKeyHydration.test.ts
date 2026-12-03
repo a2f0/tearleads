@@ -47,6 +47,7 @@ test("hydrate before device enrollment is saved marks unenrolled and retries enr
       api: user.server.api,
       currentScope: () => scope,
       database: readyDatabase(laptop.input.execSql),
+      deferredEnrollmentRetryDelaysMs: [25],
       deviceKeys,
       getIdentity: () => ({
         encapsulationKeyPair: laptop.input.rootRecoveryKeyPair,
@@ -55,7 +56,7 @@ test("hydrate before device enrollment is saved marks unenrolled and retries enr
       identityTrustDomain,
       retryEnrollment: async () => {
         retried += 1;
-        return undefined;
+        return "enrolled";
       },
     });
 
@@ -67,10 +68,10 @@ test("hydrate before device enrollment is saved marks unenrolled and retries enr
     expect(deviceKeys.encryptionSecretKeysFor(scope)).toEqual([]);
     expect(retried).toBe(0);
 
-    // Explicit reconnect retry invokes retryEnrollment once for unenrolled installs.
-    hydrator.retryUnenrolled(scope);
-    await flushMicrotasks();
+    // Restored online sessions automatically fire the scheduled deferred retry.
+    await new Promise((resolve) => setTimeout(resolve, 60));
     expect(retried).toBe(1);
+    hydrator.dispose();
   } finally {
     user.close();
   }

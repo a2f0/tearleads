@@ -227,6 +227,9 @@ async function hydrateEnrollmentKeys(input: {
   readonly onEnrolledKeysReady?:
     | ((scope: DeviceEncryptionKeyScope, keyEpochCount: number) => void)
     | undefined;
+  readonly onUnenrolled?:
+    | ((scope: DeviceEncryptionKeyScope) => void)
+    | undefined;
   readonly allowEnrollmentRetry: boolean;
   readonly retryEnrollment?:
     | ((
@@ -271,6 +274,7 @@ async function hydrateEnrollmentKeys(input: {
       input.onEnrolledKeysReady ?? (() => undefined),
     );
   }
+  input.onUnenrolled?.(input.scope);
   return undefined;
 }
 
@@ -283,6 +287,9 @@ function createHydrateRunner(input: {
     scope: DeviceEncryptionKeyScope,
     keyEpochCount: number,
   ) => void;
+  readonly onUnenrolled?:
+    | ((scope: DeviceEncryptionKeyScope) => void)
+    | undefined;
   readonly retryEnrollment?:
     | ((
         scope: DeviceEncryptionKeyScope,
@@ -336,6 +343,7 @@ function createHydrateRunner(input: {
       execSql,
       identityTrustDomain,
       onEnrolledKeysReady: input.onEnrolledKeysReady,
+      onUnenrolled: input.onUnenrolled,
       retryEnrollment: input.retryEnrollment,
       scope,
       userId: scope.userId,
@@ -455,12 +463,15 @@ export function createUserEncryptionKeyHydrator(
       }),
     );
   }
+  let scheduleDeferred: ((scope: DeviceEncryptionKeyScope) => void) | null =
+    null;
   const runHydrate = createHydrateRunner({
     currentScope: input.currentScope,
     database: input.database,
     deviceKeys: input.deviceKeys,
     identityTrustDomain: input.identityTrustDomain,
     onEnrolledKeysReady,
+    onUnenrolled: (scope) => scheduleDeferred?.(scope),
     retryEnrollment: input.retryEnrollment,
   });
   const deferredRetry = createDeferredEnrollmentRetryScheduler({
@@ -469,6 +480,7 @@ export function createUserEncryptionKeyHydrator(
     deviceKeys: input.deviceKeys,
     retry: (scope) => runHydrate(scope, true),
   });
+  scheduleDeferred = deferredRetry.schedule;
   return {
     dispose() {
       deferredRetry.dispose();
