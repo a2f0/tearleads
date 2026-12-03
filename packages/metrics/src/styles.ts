@@ -159,6 +159,17 @@ ${scopeRules(scopes)}
 .bar-track{height:6px;background:var(--surface-muted);border-radius:999px;overflow:hidden;display:flex}
 .bar-fill{background:var(--accent);height:100%;display:block}
 .bar-fill-test{background:var(--chart-test);height:100%;display:block}
+.area-row>summary{list-style:none;cursor:pointer}
+.area-row>summary::-webkit-details-marker{display:none}
+.area-row>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.area-label{display:flex;align-items:center;gap:7px;min-width:0}
+.area-caret{width:6px;height:6px;flex:none;margin:0 1px;border-right:1.5px solid var(--ink-3);border-bottom:1.5px solid var(--ink-3);transform:rotate(-45deg)}
+.area-row[open]>summary .area-caret{transform:rotate(45deg)}
+.area-endpoints{list-style:none;margin:0 0 10px 7px;padding:2px 0 2px 12px;border-left:2px solid var(--line);font-size:12px;line-height:1.6}
+.area-endpoints li{display:flex;gap:8px}
+.area-method{flex:none;width:7ch;color:var(--ink-3);font-weight:600}
+.area-path{color:var(--ink);overflow-wrap:anywhere}
+.section-api .two-col-charts{align-items:start}
 .data-table{width:100%;border-collapse:collapse;font-size:12.5px}
 .data-table th,.data-table td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 .data-table th{font-size:11.5px;color:var(--ink-3);font-weight:600}

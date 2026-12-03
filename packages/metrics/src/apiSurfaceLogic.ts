@@ -152,6 +152,8 @@ export interface ApiAreaSummary {
   readonly area: string;
   readonly endpoints: number;
   readonly methods: Readonly<Record<string, number>>;
+  /** The area's endpoints, in the order they were given. */
+  readonly endpointList: readonly string[];
 }
 
 export interface ApiSurfaceSummary {
@@ -169,28 +171,31 @@ export function summarizeEndpoints(
   endpoints: readonly string[],
 ): ApiSurfaceSummary {
   const methods: Record<string, number> = {};
-  const areas = new Map<string, Record<string, number>>();
+  const areas = new Map<
+    string,
+    { readonly methods: Record<string, number>; readonly list: string[] }
+  >();
   const paths = new Set<string>();
   for (const endpoint of endpoints) {
     const { method, path } = splitEndpoint(endpoint);
     paths.add(path);
     increment(methods, method);
     const area = endpointArea(endpoint);
-    const areaMethods = areas.get(area) ?? {};
-    increment(areaMethods, method);
-    areas.set(area, areaMethods);
+    const entry = areas.get(area) ?? { methods: {}, list: [] };
+    increment(entry.methods, method);
+    entry.list.push(endpoint);
+    areas.set(area, entry);
   }
-  const total = (record: Readonly<Record<string, number>>): number =>
-    Object.values(record).reduce((sum, count) => sum + count, 0);
   return {
     endpoints: endpoints.length,
     paths: paths.size,
     methods,
     areas: [...areas.entries()]
-      .map(([area, areaMethods]) => ({
+      .map(([area, entry]) => ({
         area,
-        endpoints: total(areaMethods),
-        methods: areaMethods,
+        endpoints: entry.list.length,
+        methods: entry.methods,
+        endpointList: entry.list,
       }))
       .sort(
         (left, right) =>

@@ -102,6 +102,17 @@ function renderKpis(days: readonly ResolvedApiSurfaceDay[]): string {
   ].join("\n");
 }
 
+function renderAreaEndpoints(endpoints: readonly string[]): string {
+  const items = endpoints
+    .map((endpoint) => {
+      const { method, path } = splitEndpoint(endpoint);
+      return `<li><code class="area-method">${escapeHtml(method)}</code><code class="area-path">${escapeHtml(path)}</code></li>`;
+    })
+    .join("");
+  return `<ul class="area-endpoints">${items}</ul>`;
+}
+
+/** One disclosure per area: its bar is the summary, its endpoints the body. */
 function renderAreaBreakdown(latest: ResolvedApiSurfaceDay): string {
   const { areas } = summarizeEndpoints(latest.endpointList);
   const maxCount = Math.max(1, ...areas.map((area) => area.endpoints));
@@ -112,10 +123,10 @@ function renderAreaBreakdown(latest: ResolvedApiSurfaceDay): string {
         .join(" · ");
       const tip = `${area.area} — ${area.endpoints} endpoints (${methods})`;
       const width = ((area.endpoints / maxCount) * 100).toFixed(2);
-      return `<div class="bar-row" tabindex="0" aria-label="${escapeHtml(tip)}"><div class="bar-meta"><code class="bar-name">${escapeHtml(area.area)}</code><span class="bar-num">${escapeHtml(`${area.endpoints} · ${methods}`)}</span></div><div class="bar-track"><span class="bar-fill" style="width:${width}%"></span></div></div>`;
+      return `<details class="area-row"><summary class="bar-row" aria-label="${escapeHtml(tip)}"><span class="bar-meta"><span class="area-label"><span class="area-caret" aria-hidden="true"></span><code class="bar-name">${escapeHtml(area.area)}</code></span><span class="bar-num">${escapeHtml(`${area.endpoints} · ${methods}`)}</span></span><span class="bar-track"><span class="bar-fill" style="width:${width}%"></span></span></summary>${renderAreaEndpoints(area.endpointList)}</details>`;
     })
     .join("\n");
-  return `<section class="panel"><div class="panel-head"><div><h3>Endpoints by area</h3><p class="muted">Latest snapshot grouped by first path segment, with each area's HTTP methods.</p></div></div><div id="api-area-bars">${rows}</div></section>`;
+  return `<section class="panel"><div class="panel-head"><div><h3>Endpoints by area</h3><p class="muted">Latest snapshot grouped by first path segment, with each area's HTTP methods. Select an area to list its endpoints.</p></div></div><div id="api-area-bars">${rows}</div></section>`;
 }
 
 function renderMethodTable(latest: ResolvedApiSurfaceDay): string {

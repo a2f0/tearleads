@@ -132,6 +132,22 @@ describe("apiSurface", () => {
     expect(html).toContain("All endpoints");
     expect(html).toContain("GET endpoints");
     expect(html).toContain('<code class="bar-name">/auth</code>');
+    const authArea = html.slice(
+      html.indexOf('<details class="area-row">'),
+      html.indexOf("</details>") + "</details>".length,
+    );
+    expect(authArea).toContain('aria-label="/auth — 2 endpoints (POST 2)"');
+    // <summary> admits only phrasing content.
+    expect(
+      authArea.slice(
+        authArea.indexOf("<summary"),
+        authArea.indexOf("</summary>"),
+      ),
+    ).not.toContain("<div");
+    expect(authArea).toContain(
+      '<ul class="area-endpoints"><li><code class="area-method">POST</code><code class="area-path">/auth/challenge</code></li><li><code class="area-method">POST</code><code class="area-path">/auth/verify</code></li></ul>',
+    );
+    expect(authArea).not.toContain("/documents");
     expect(html).toContain("(2 days)");
     const newest = html.indexOf("GET /documents/{documentId}");
     const oldest = html.indexOf("<code>GET /</code>");

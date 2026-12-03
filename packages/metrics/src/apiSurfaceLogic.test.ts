@@ -141,9 +141,24 @@ describe("apiSurfaceLogic", () => {
           area: "/auth",
           endpoints: 3,
           methods: { POST: 1, DELETE: 1, GET: 1 },
+          endpointList: [
+            "POST /auth/challenge",
+            "DELETE /auth/sessions/{sessionId}",
+            "GET /auth/sessions/{sessionId}",
+          ],
         },
-        { area: "/", endpoints: 1, methods: { GET: 1 } },
-        { area: "/documents", endpoints: 1, methods: { POST: 1 } },
+        {
+          area: "/",
+          endpoints: 1,
+          methods: { GET: 1 },
+          endpointList: ["GET /"],
+        },
+        {
+          area: "/documents",
+          endpoints: 1,
+          methods: { POST: 1 },
+          endpointList: ["POST /documents"],
+        },
       ],
     });
     expect(orderedMethodCounts({ DELETE: 1, POST: 1, GET: 1 })).toEqual([
