@@ -276,6 +276,8 @@ a root sign-in.
 
 ## Device signers
 
+![A signed access event or write header carries a device name its signature covers. A name of the form device, device id, state hash resolves the signer from the user's device chain, verified from the root identity: the device must have been active in the cited state, and its device signing key is the key. Any other name is the user's root signing key. The API also requires the device of an artifact submitted now to be active now; an artifact stored earlier needs only the citation.](../diagrams/device-signers.svg)
+
 An access event's `signerDeviceId` and a write header's `writerDeviceId` are
 names the signer chooses and the signature covers. A device names itself and
 the chain state it signed under there, as `device:<deviceId>:<stateHash>`
@@ -346,6 +348,8 @@ sign-ins it serves: it keeps no stored checkpoint of another user's chain, so
 a rollback is detected until the app restarts and not after.
 
 ## Managing devices
+
+![Removing a device, in three lanes. The remaining install signs the next state of the chain, which drops the device and opens a new key epoch, and stores the new epoch's secret. The API verifies and stores the state, ends the removed device's sessions, and refuses its key for signing in and for signing artifacts. The removed install's next sign-in with its device key is refused; it signs in with the root key, reads the chain, finds its removal, and erases its device keys.](../diagrams/device-removal.svg)
 
 `tearleads.devices`
 ([`deviceManagement.ts`](../../packages/client-sdk/src/client/session/deviceManagement.ts))
