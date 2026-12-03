@@ -19,13 +19,18 @@ import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { resolveSeedAccount } from "./seedAccount";
 import { createSeedRun, seedContinuityDocument } from "./seedDocument";
 import { seedFolders } from "./seedFolders";
+import {
+  expectFolderRecords,
+  readFolderDocuments,
+} from "./seedFolders.testUtils";
 import { memberRecoveryKey, seedRoster } from "./seedRoster";
 import { type CliSession, withSession } from "./session";
 
 type FolderNodes = Awaited<ReturnType<typeof loadFolderTree>>["nodes"];
 
 let apiBaseUrl = "";
-// Sign-ins during the folder step: each is a member signing in to add a line.
+// Sign-ins during the folder step: each is a member signing in to add a line
+// to a note or their fields and rows to a file.
 let countSignIns = false;
 let signIns = 0;
 
@@ -119,6 +124,12 @@ async function familyFixture() {
     (text, { text: line }) => appendNoteAddition(text, line) ?? text,
     note.document.text ?? "",
   );
+  // Each file addition is one member edit, made in its own sign-in.
+  const records = family.files.filter(({ additions }) => additions.length > 0);
+  const edits = records.reduce((sum, file) => sum + file.additions.length, 0);
+  if (edits === 0) {
+    throw new Error("The pinned dataset needs a Family file members add to.");
+  }
   const totals = {
     folders: folders.length,
     notes: folders.reduce((sum, item) => sum + item.notes.length, 0),
@@ -126,7 +137,16 @@ async function familyFixture() {
     calendars: folders.reduce((sum, item) => sum + item.calendars.length, 0),
     grants: folders.reduce((sum, item) => sum + item.grants.length, 0),
   };
-  return { album, calendar, expectedText, family, note, totals };
+  return {
+    album,
+    calendar,
+    edits,
+    expectedText,
+    family,
+    note,
+    records,
+    totals,
+  };
 }
 
 function rootFolder(session: CliSession, nodes: FolderNodes, name: string) {
@@ -177,37 +197,6 @@ async function groupAccess(sdk: Tearleads, name: string, folderId: string) {
     .map(({ accessLevel }) => accessLevel);
 }
 
-/** All documents in `folderId`, deduplicated by local id, synced, and opened. */
-async function readFolderDocuments(sdk: Tearleads, folderId: string) {
-  const rows = new Map<
-    string,
-    NonNullable<
-      Awaited<
-        ReturnType<typeof sdk.containerContents.discoverContainerDocuments>
-      >
-    >[number]
-  >();
-  for (;;) {
-    const batch =
-      await sdk.containerContents.discoverContainerDocuments(folderId);
-    if (!batch?.length) break;
-    for (const row of batch) rows.set(row.id, row);
-  }
-  const opened = [];
-  for (const row of rows.values()) {
-    if (!row.documentId) continue;
-    const store = sdk.containerContents.documentLinks().openDocument({
-      containerId: folderId,
-      localId: row.id,
-      documentId: row.documentId,
-    });
-    expect(await store.ensureInitialized()).toBe(true);
-    expect(await store.requestRemoteSyncAndWait()).toBe(true);
-    opened.push({ row, snapshot: store.getSnapshot() });
-  }
-  return opened;
-}
-
 /** The folder's one note: its summary, synced text, and distinct writers. */
 async function readFolderNoteFromOpened(
   sdk: Tearleads,
@@ -239,23 +228,34 @@ async function readFolderNote(sdk: Tearleads, folderId: string) {
 }
 
 test("seedFolders shares each folder with its groups, seeds notes, calendars, and album photos", async () => {
-  const { album, calendar, expectedText, family, note, totals } =
-    await familyFixture();
+  const {
+    album,
+    calendar,
+    edits,
+    expectedText,
+    family,
+    note,
+    records,
+    totals,
+  } = await familyFixture();
   const { seedPhrase } = await registerCliTestAccount(apiBaseUrl);
 
   expect(await seedFamily(seedPhrase, true, "2026-12-01")).toEqual({
     ...totals,
     additions: note.additions.length,
+    edits,
     moved: 0,
     left: 0,
-    signIns: note.additions.length,
+    signIns: note.additions.length + edits,
   });
   // A rerun on a later day reuses the folders and calendar despite newer
-  // relative dates, keeps the grants, and sees every line already in the note.
+  // relative dates, keeps the grants, and sees every line already in the note
+  // and every member's fields and rows already in the files.
   expect(await seedFamily(seedPhrase, true, "2027-01-15")).toEqual({
     ...totals,
     grants: 0,
     additions: 0,
+    edits: 0,
     moved: 0,
     left: 0,
     signIns: 0,
@@ -281,6 +281,8 @@ test("seedFolders shares each folder with its groups, seeds notes, calendars, an
     expect(writers.has(userId)).toBe(true);
     expect(writers.size).toBe(1 + note.additions.length);
 
+    await expectFolderRecords(sdk, userId, familyDocs, records);
+
     const albumId = rootFolder(session, nodes, album.name);
     expect(await groupAccess(sdk, family.name, albumId)).toEqual(["write"]);
     const albumDocs = await readFolderDocuments(sdk, albumId);
@@ -291,7 +293,7 @@ test("seedFolders shares each folder with its groups, seeds notes, calendars, an
 }, 300_000);
 
 test("a note the owner moved out of its folder stays unshared, without lines", async () => {
-  const { family, note, totals } = await familyFixture();
+  const { edits, family, note, totals } = await familyFixture();
   const { seedPhrase } = await registerCliTestAccount(apiBaseUrl);
   // A plain seed writes the note in the folder, with no grant and no lines.
   expect(await seedFamily(seedPhrase, false)).toMatchObject({
@@ -319,13 +321,15 @@ test("a note the owner moved out of its folder stays unshared, without lines", a
   });
 
   // The seed shares its own folder but keeps the note where the owner put
-  // it, so no member signs in to add a line to the moved note.
+  // it, so no member signs in to add a line to the moved note; they still
+  // add to the files left in the folder.
   expect(await seedFamily(seedPhrase)).toEqual({
     ...totals,
     additions: 0,
+    edits,
     moved: 1,
     left: 0,
-    signIns: 0,
+    signIns: edits,
   });
   await asOwner(seedPhrase, async (session) => {
     const { sdk } = session;
@@ -338,7 +342,7 @@ test("a note the owner moved out of its folder stays unshared, without lines", a
 }, 300_000);
 
 test("a folder of the user's own by the dataset's name is left alone", async () => {
-  const { expectedText, family, note, totals } = await familyFixture();
+  const { edits, expectedText, family, note, totals } = await familyFixture();
   const { spec, datasetSha256, readAttachment } = await loadContinuityAssets();
   const other = continuityDocuments(spec).find(
     (document) => document.kind === "note",
@@ -372,14 +376,16 @@ test("a folder of the user's own by the dataset's name is left alone", async () 
   expect(await seedFamily(seedPhrase)).toEqual({
     ...totals,
     additions: note.additions.length,
+    edits,
     moved: 0,
     left: 0,
-    signIns: note.additions.length,
+    signIns: note.additions.length + edits,
   });
   expect(await seedFamily(seedPhrase)).toEqual({
     ...totals,
     grants: 0,
     additions: 0,
+    edits: 0,
     moved: 0,
     left: 0,
     signIns: 0,
@@ -438,6 +444,7 @@ test("a seed folder the owner moved out of the root is left whole", async () => 
     calendars: 0,
     grants: 0,
     additions: 0,
+    edits: 0,
     moved: 0,
     left: 1,
     signIns: 0,

@@ -196,7 +196,7 @@ A changed seed manifest can produce a new set of documents.
 ### Roster and groups
 
 `seed --roster` also seeds the dataset's organization groups (today a Family
-group of three relatives). Each member gets an account whose recovery key is
+group of four relatives). Each member gets an account whose recovery key is
 derived from yours and the member's Continuity ID, so no one else can derive
 it and every run reaches the same accounts. The command signs in as each
 member to make their identity link, verifies the link as an Org Manager admin
@@ -206,18 +206,18 @@ A rerun finds the same members and changes nothing. Like the document import,
 the roster step fails when one of your session's requests fails or the SDK
 logs an error, because a read it waited on may then be partial.
 
-With the roster in place, the command then shares each dataset folder with
-the groups the dataset names (the Family folder gets a write grant to the
-Family group), skipping a grant your organization already holds. A grant you
-removed from the seed's folder is given back on the next `--roster` run, along
-with anything you have put in that folder since. Each member
-then signs in again to add their own line to the folder's note, so the note
-has several authors for Get Info's attribution and for History. A line already
-in the note is not added twice, and a rerun signs no member in for a line you
-can already see. Only the seed's own folder is shared: if you move its note
-elsewhere, the note keeps its place, nothing is shared, and the note gets no
-member lines; the command says so. Without `--roster` the folders and their
-notes are made, but no grant or member line is.
+With the roster in place, the command then shares each dataset folder with the
+groups the dataset names (the Family folder gets a write grant to the Family
+group), skipping a grant your organization already holds. A grant you removed
+from the seed's folder is given back on the next `--roster` run, along with
+anything you have put in that folder since. Each member then signs in again to
+add their own line to the folder's note, so the note has several authors for
+Get Info's attribution and for History, and adds the same way to its records:
+an insurance policy's fields, a tracker's readings, and a to-do list's items. A
+rerun adds nothing a document already has and signs no member in for it. Only
+the seed's own folder is shared: a document you moved elsewhere keeps its
+place, unshared and without member additions; the command says so. Without
+`--roster` no grant or member addition is made.
 
 Each member takes a seat in your organization, so on a billed organization
 this raises the seat count. The screenshot run passes `--roster`; leave it

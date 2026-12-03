@@ -175,12 +175,27 @@
           {
             "name": "note-history",
             "label": "Note history",
-            "alt": "A shared note's history at its latest change, naming the family member who uploaded it."
+            "alt": "A shared note's history at its latest change, with an activity lane for each of five family members and the name of the one who uploaded it."
           },
           {
             "name": "note-history-earlier",
             "label": "Note history, earlier change",
-            "alt": "A shared note's history stepped back to an earlier family member's addition."
+            "alt": "A shared note's history stepped back to an earlier family member's addition, with that member's lane marked."
+          },
+          {
+            "name": "record-blame",
+            "label": "Record authorship",
+            "alt": "Document Info for a shared home insurance policy, with each field beside the family member who last set it."
+          },
+          {
+            "name": "todo-list-detail",
+            "label": "Shared to-do list",
+            "alt": "A shared to-do list whose completed items each show when they were finished and by which family member."
+          },
+          {
+            "name": "todo-list-history",
+            "label": "To-do list history",
+            "alt": "A shared to-do list's history at its latest change, with an activity lane for each family member who added to it."
           },
           {
             "name": "contact-detail",

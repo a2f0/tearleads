@@ -6,6 +6,7 @@ import { FAMILY_SCREENS } from "./familyScreens";
 import { GET_INFO_SCREENS } from "./getInfoScreens";
 import { HOUSEHOLD_SCREENS } from "./householdScreens";
 import { assertImagesDecoded } from "./imageReadiness";
+import { SHARED_RECORD_SCREENS } from "./sharedRecordScreens";
 
 type OpenDetail = (scope: Page | Locator) => Promise<void>;
 
@@ -55,6 +56,7 @@ export const DETAIL_SCREENS: readonly DetailScreen[] = [
   ...HOUSEHOLD_SCREENS,
   ...GET_INFO_SCREENS,
   ...FAMILY_SCREENS,
+  ...SHARED_RECORD_SCREENS,
   {
     name: "note-detail",
     route: "/app/notes",

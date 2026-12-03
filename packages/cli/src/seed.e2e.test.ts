@@ -177,7 +177,7 @@ test("seed uploads the pinned dataset and a fresh device can read it", async () 
       // The dataset's folders are reported after its documents.
       expect(log.stdout).toEqual([
         `Synced ${documents.length} Continuity documents to your staging account.`,
-        "Seeded 2 folders with 1 note, 3 files, and 1 calendar.",
+        "Seeded 2 folders with 1 note, 6 files, and 1 calendar.",
       ]);
       log.stdout.length = 0;
     };

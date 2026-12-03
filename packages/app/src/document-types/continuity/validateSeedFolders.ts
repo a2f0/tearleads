@@ -3,6 +3,7 @@ import {
   nonEmptyString,
   optionalArray,
   record,
+  strings,
 } from "./seedSpecValues";
 import { validSeedCalendars } from "./validateSeedCalendars";
 
@@ -65,15 +66,55 @@ function validNotes(notes: unknown, authors: ReadonlySet<unknown>) {
   });
 }
 
+/** What the folder check needs to know about a file's kind. */
+interface SeedFileRules {
+  /** Whether the file itself, apart from its additions, is valid. */
+  readonly file: (value: unknown) => boolean;
+  /** Whether a file of this kind has rows. */
+  readonly rows: (kind: unknown) => boolean;
+}
+
+// A file's additions are written by members too, so they fail early for the
+// same reason a note's do. Each one sets a field or appends a row; a member
+// may add more than once, as each addition is its own change in the history.
+function validFiles(
+  files: unknown,
+  authors: ReadonlySet<unknown>,
+  rules: SeedFileRules,
+) {
+  return optionalArray(files, (file) => {
+    if (!record(file) || !rules.file(file)) return false;
+    const { additions, kind } = file;
+    return optionalArray(additions, (addition) => {
+      if (!record(addition)) return false;
+      const { author, fields, rows } = addition;
+      return (
+        authors.has(author) &&
+        (fields === undefined || strings(fields)) &&
+        optionalArray(
+          rows,
+          (row) =>
+            rules.rows(kind) &&
+            record(row) &&
+            strings(row) &&
+            Object.keys(row).length > 0,
+        ) &&
+        ((record(fields) && Object.keys(fields).length > 0) ||
+          (Array.isArray(rows) && rows.length > 0))
+      );
+    });
+  });
+}
+
 /**
  * Folders have distinct plain names; each grant names a seeded group once,
- * with read or write access; and each note addition's author is a member of
- * a group the folder grants write.
+ * with read or write access; and each note or file addition's author is a
+ * member of a group the folder grants write.
  */
 export function validSeedFolders(
   folders: unknown,
   groups: readonly unknown[],
-  validFile: (value: unknown) => boolean,
+  rules: SeedFileRules,
 ): boolean {
   const groupNames = new Set(
     groups.flatMap((group) => {
@@ -86,16 +127,14 @@ export function validSeedFolders(
     optionalArray(folders, (folder) => {
       if (!record(folder)) return false;
       const { calendars, files, name, grants, notes } = folder;
+      const authors = writers(Array.isArray(grants) ? grants : [], groups);
       return (
         nonEmptyString(name) &&
         name.trim() === name &&
         !name.includes("/") &&
         validGrants(grants, groupNames) &&
-        validNotes(
-          notes,
-          writers(Array.isArray(grants) ? grants : [], groups),
-        ) &&
-        optionalArray(files, validFile) &&
+        validNotes(notes, authors) &&
+        validFiles(files, authors, rules) &&
         validSeedCalendars(calendars)
       );
     }) &&

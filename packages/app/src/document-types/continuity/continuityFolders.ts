@@ -2,14 +2,30 @@ import {
   resolveSeedCalendarDocument,
   type SeedCalendarDateOptions,
 } from "./seedCalendar";
-import { type SeedDocument, seedFileDocument } from "./seedDocuments";
-import type { SeedFolderAccess, SeedNoteAddition, SeedSpec } from "./seedTypes";
+import {
+  type SeedDocument,
+  seedFileDocument,
+  seedFileRows,
+} from "./seedDocuments";
+import type {
+  SeedFileAddition,
+  SeedFolderAccess,
+  SeedNoteAddition,
+  SeedSpec,
+} from "./seedTypes";
 
 export interface ContinuityFolderNote {
   /** The owner's note, written like any other fixture. */
   readonly document: SeedDocument;
   /** Lines group members append as themselves, in order. */
   readonly additions: readonly SeedNoteAddition[];
+}
+
+export interface ContinuityFolderFile {
+  /** The owner's file, written like any other fixture. */
+  readonly document: SeedDocument;
+  /** Fields and rows group members add as themselves, in order. */
+  readonly additions: readonly SeedFileAddition[];
 }
 
 export interface ContinuityFolder {
@@ -19,7 +35,7 @@ export interface ContinuityFolder {
     readonly access: SeedFolderAccess;
   }[];
   readonly notes: readonly ContinuityFolderNote[];
-  readonly files: readonly SeedDocument[];
+  readonly files: readonly ContinuityFolderFile[];
   readonly calendars: readonly SeedDocument[];
 }
 
@@ -40,9 +56,17 @@ export function continuityFolders(
       },
       additions: note.additions ?? [],
     })),
-    files: (folder.files ?? []).map((file, fileIndex) =>
-      seedFileDocument(file, `folder/${folderIndex}/file/${fileIndex}`),
-    ),
+    files: (folder.files ?? []).map(({ additions, ...file }, fileIndex) => ({
+      document: seedFileDocument(
+        file,
+        `folder/${folderIndex}/file/${fileIndex}`,
+      ),
+      additions: (additions ?? []).map(({ author, fields, rows }) => ({
+        author,
+        ...(fields ? { fields } : {}),
+        ...(rows ? { rows: seedFileRows(file.kind, rows) ?? [] } : {}),
+      })),
+    })),
     calendars: (folder.calendars ?? []).map((calendar, calendarIndex) =>
       resolveSeedCalendarDocument(
         calendar,
@@ -72,4 +96,40 @@ export function appendNoteAddition(
   if (containsLines(text, addition.split("\n"))) return null;
   if (text.length === 0 || text.endsWith("\n")) return `${text}${addition}`;
   return `${text}\n${addition}`;
+}
+
+/**
+ * What `addition` would still change in a file that holds `fields` and
+ * `rows`: the fields that differ and the rows no stored row matches cell for
+ * cell. Null when the file already has all of it, so a rerun adds nothing
+ * twice and keeps whatever else the file became.
+ */
+export function pendingFileAddition(
+  current: {
+    readonly fields: Readonly<Record<string, string>>;
+    readonly rows: readonly {
+      readonly fields: Readonly<Record<string, string>>;
+    }[];
+  },
+  addition: Pick<SeedFileAddition, "fields" | "rows">,
+): {
+  readonly fields: Readonly<Record<string, string>>;
+  readonly rows: readonly Readonly<Record<string, string>>[];
+} | null {
+  const fields = Object.fromEntries(
+    Object.entries(addition.fields ?? {}).filter(
+      ([key, value]) => current.fields[key] !== value,
+    ),
+  );
+  const rows = (addition.rows ?? []).filter(
+    (row) =>
+      !current.rows.some((stored) =>
+        Object.entries(row).every(
+          ([cell, value]) => stored.fields[cell] === value,
+        ),
+      ),
+  );
+  return Object.keys(fields).length === 0 && rows.length === 0
+    ? null
+    : { fields, rows };
 }

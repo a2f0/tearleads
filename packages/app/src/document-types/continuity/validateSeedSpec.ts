@@ -12,8 +12,15 @@ import {
 import type { SeedSpec } from "./seedTypes";
 import { validSeedFolders } from "./validateSeedFolders";
 
-// Rows are tracker readings, calendar events, or a passcode's extra attributes.
-const ROW_KINDS = new Set(["weight", "blood_pressure", "passcode", "calendar"]);
+// Rows are tracker readings, calendar events, to-do items, or a passcode's
+// extra attributes.
+const ROW_KINDS = new Set([
+  "weight",
+  "blood_pressure",
+  "passcode",
+  "calendar",
+  "todo_list",
+]);
 
 function attachment(value: unknown): boolean {
   if (!record(value)) return false;
@@ -102,9 +109,9 @@ export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
     groups,
     folders,
   } = value;
-  if (schemaVersion !== 6 || !nonEmptyString(identitySeedPhrase))
+  if (schemaVersion !== 7 || !nonEmptyString(identitySeedPhrase))
     throw new Error(
-      "Unsupported or invalid Continuity seed: expected schemaVersion 6 and an identity seed phrase",
+      "Unsupported or invalid Continuity seed: expected schemaVersion 7 and an identity seed phrase",
     );
   if (
     !optionalArray(contacts, (item) => {
@@ -144,11 +151,10 @@ export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
   if (!distinct(contactIds) || !validGroups(groups, namedContactIds))
     throw new Error("Invalid seed contact ids or groups");
   if (
-    !validSeedFolders(
-      folders,
-      Array.isArray(groups) ? groups : [],
-      validSeedFile,
-    )
+    !validSeedFolders(folders, Array.isArray(groups) ? groups : [], {
+      file: validSeedFile,
+      rows: (kind) => ROW_KINDS.has(String(kind)),
+    })
   )
     throw new Error("Invalid seed folders, grants, files, calendars, or notes");
 }

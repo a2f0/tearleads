@@ -50,8 +50,8 @@ export interface SeedFile {
   readonly fields?: Readonly<Record<string, string>>;
   readonly attachments: readonly SeedAttachment[];
   /**
-   * First-class document rows: tracker readings, or a passcode's extra
-   * attributes (`name`, `value`, and `protected: "true"` when masked).
+   * First-class document rows: tracker readings, to-do items, or a passcode's
+   * extra attributes (`name`, `value`, and `protected: "true"` when masked).
    */
   readonly rows?: readonly Readonly<Record<string, string>>[];
 }
@@ -72,6 +72,22 @@ export interface SeedNoteAddition {
 /** A folder note: the owner writes `text`, then each addition follows it. */
 export interface SeedFolderNote extends SeedNote {
   readonly additions?: readonly SeedNoteAddition[];
+}
+
+/**
+ * What a group member changes in a folder file, signed in as themselves: the
+ * structured fields they set and the rows they append.
+ */
+export interface SeedFileAddition {
+  /** The member's contact `id`; a group that can write must include them. */
+  readonly author: string;
+  readonly fields?: Readonly<Record<string, string>>;
+  readonly rows?: readonly Readonly<Record<string, string>>[];
+}
+
+/** A folder file: the owner writes it, then each addition follows in order. */
+export interface SeedFolderFile extends SeedFile {
+  readonly additions?: readonly SeedFileAddition[];
 }
 
 export type SeedFolderAccess = "read" | "write";
@@ -140,12 +156,12 @@ export interface SeedFolder {
     readonly access: SeedFolderAccess;
   }[];
   readonly notes?: readonly SeedFolderNote[];
-  readonly files?: readonly SeedFile[];
+  readonly files?: readonly SeedFolderFile[];
   readonly calendars?: readonly SeedCalendar[];
 }
 
 export interface SeedSpec {
-  readonly schemaVersion: 6;
+  readonly schemaVersion: 7;
   /**
    * Fixed BIP39 seed phrase of the account the screenshot run seeds and signs
    * in as. Its deterministic signing key makes the Contacts system slot,

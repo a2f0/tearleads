@@ -239,7 +239,11 @@ Family photos, tools and appliances with multiple photos and purchase receipts,
 and populated weight and blood pressure charts are captured as well.
 Capture assertions use Continuity's expected names, note text, document titles,
 and image counts. The Family folder's shared note supplies the authorship and
-History captures, with lines from four family members.
+History captures, with lines from four family members and a History lane for
+each writer. Beside it, three records those members add to show attribution
+for other structures: an insurance policy's fields, a blood pressure
+tracker's readings, and a to-do list's completed items. The reading's
+attribution is captured on every layout but left out of the gallery.
 
 The capture writes `.screenshots/<layout>/<theme>/<screen>.png`, with layouts
 `web`, `ipad`, and `mobile` and themes `light` and `dark`; it replaces files

@@ -120,7 +120,8 @@ starts empty, and a Playwright setup project
 `tearleads register` and then `tearleads seed --roster` against it with the
 Continuity identity's recovery key on stdin (each with `--accept-terms`, since
 both create accounts on that throwaway API), so the Org Manager captures show
-the Family group and its members on the roster. The CLI verifies the pinned Continuity
+the Family group and its members on the roster, and the Family folder's note
+and records carry what each member added. The CLI verifies the pinned Continuity
 manifest and seed contract before writing anything. The capture then imports
 that identity into a fresh browser, signs in, and waits for the app to download
 the seeded documents before capturing desktop, tablet, and phone layouts in
