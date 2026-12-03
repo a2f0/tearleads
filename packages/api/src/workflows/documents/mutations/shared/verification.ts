@@ -29,7 +29,7 @@ import { createContainerWriterProjectionContext } from "../../../containers/writ
 import { toManifestBundleResponse } from "../../../containers/writerProjection/records";
 import type { ContainerWriterProjectionContext } from "../../../containers/writerProjection/types";
 import { loadPrincipalPoliciesForContainerPaths } from "../../../principals/principalPolicyProjection";
-import { loadSignerPublicKey } from "../../../signerPublicKey";
+import { loadArtifactSignerPublicKey } from "../../../signerPublicKey";
 import {
   StoredDocumentManifestError,
   verifyStoredDocumentManifest,
@@ -95,8 +95,9 @@ export async function verifyDocumentEvent(input: {
   const verifiedEvent = await verifySignedAccessEvent({
     body: readKeyingCanonicalJson(input.body, "Document access event body"),
     event,
-    signerPublicKey: await loadSignerPublicKey(input.executor, {
+    signerPublicKey: await loadArtifactSignerPublicKey(input.executor, {
       ...input,
+      artifact: { deviceName: event.signerDeviceId },
       error: (message, status) => new DocumentMutationError(message, status),
     }),
   });

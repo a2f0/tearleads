@@ -29,7 +29,7 @@ import { sha256Hex } from "../../../utils/sha256";
  * (`utils/storedManifestGraph.ts`) or signer resolution. Bumping retires every
  * marker, so histories re-verify under the new rules.
  */
-const STORED_HISTORY_VERIFICATION_REVISION = 2;
+const STORED_HISTORY_VERIFICATION_REVISION = 3;
 
 const MARKER_DOMAIN = "tearleads.access-manifest-verification.v1";
 

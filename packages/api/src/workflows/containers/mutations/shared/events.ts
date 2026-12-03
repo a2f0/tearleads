@@ -7,7 +7,7 @@ import {
 import type { ContainerMutationRequest } from "@tearleads/validators/request";
 import { readProjectionAccessEvent } from "../../../../keyingProjectionRecords";
 import { uniqueSortedStrings } from "../../../../utils/array";
-import { loadSignerPublicKey } from "../../../signerPublicKey";
+import { loadArtifactSignerPublicKey } from "../../../signerPublicKey";
 import { ContainerMutationError, mutationShapeError } from "../errors";
 import type { MutateContainerInput } from "../types";
 
@@ -47,8 +47,9 @@ export async function verifyMutationEvent(
       "Container mutation event body",
     ),
     event,
-    signerPublicKey: await loadSignerPublicKey(executor, {
+    signerPublicKey: await loadArtifactSignerPublicKey(executor, {
       ...input,
+      artifact: { deviceName: event.signerDeviceId },
       error: (message, status) => new ContainerMutationError(message, status),
     }),
   });

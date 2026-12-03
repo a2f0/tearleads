@@ -17,7 +17,7 @@ import {
   loadPrincipalAuthorizationPoliciesForReferences,
   PrincipalPolicyProjectionError,
 } from "../../principals/principalPolicyProjection";
-import { loadSignerPublicKey } from "../../signerPublicKey";
+import { loadStoredAccessEventSigner } from "../../signerPublicKey";
 import { toVerifiedContainerManifest } from "./records";
 import {
   type ContainerWriterProjectionContext,
@@ -112,12 +112,11 @@ async function loadStoredEventSigner(
   input: StoredManifestVerificationInput,
   parsed: VerifiedContainerAccessManifest,
 ): Promise<Uint8Array> {
-  return loadSignerPublicKey(
+  return loadStoredAccessEventSigner(
     input.context.executor,
     {
       error: () => integrityError("access event signer is inconsistent"),
-      fingerprint: parsed.event.event.signerKeyFingerprint,
-      userId: parsed.event.event.signerUserId,
+      event: parsed.event.event,
     },
     input.context.signerByUserId,
   );

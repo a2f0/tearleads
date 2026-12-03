@@ -27,7 +27,7 @@ import {
   type AccessManifestVerificationMarkerStore,
   hasAccessManifestVerificationMarker,
 } from "../containers/writerProjection/verificationMarkers";
-import { loadSignerPublicKey } from "../signerPublicKey";
+import { loadStoredAccessEventSigner } from "../signerPublicKey";
 
 const storedDocumentLinkSetStateSchema = projectionRecord({
   version: projectionVersion,
@@ -75,13 +75,11 @@ export async function loadStoredDocumentEventSigner(input: {
   readonly error: (message: string) => Error;
   readonly manifest: VerifiedDocumentLinkSetManifest;
 }): Promise<Uint8Array> {
-  const event = input.manifest.event;
-  return loadSignerPublicKey(
+  return loadStoredAccessEventSigner(
     input.context.executor,
     {
       error: () => input.error("access event signer is inconsistent"),
-      fingerprint: event.event.signerKeyFingerprint,
-      userId: event.event.signerUserId,
+      event: input.manifest.event.event,
     },
     input.context.signerByUserId,
   );

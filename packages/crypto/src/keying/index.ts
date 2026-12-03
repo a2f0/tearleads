@@ -62,6 +62,11 @@ export {
   derivePrincipalRecipientKeyEpochId,
 } from "./containerKek/recipientTargets";
 export {
+  type ArtifactSigner,
+  deviceSignerName,
+  parseArtifactSigner,
+} from "./core/artifactSigner";
+export {
   computeDocumentBaselineSegmentsDigest,
   type DocumentBaselineSegmentDigestEntry,
   extendDocumentBaselineSegmentsDigest,

@@ -6,7 +6,7 @@ import {
 } from "@tearleads/crypto";
 import { getStoredAccessEventByObjectType } from "../../../access/read/accessManifestStore";
 import { keyingVerificationHttpStatus } from "../../../keyingProjectionRecords";
-import { loadSignerPublicKey } from "../../signerPublicKey";
+import { loadStoredAccessEventSigner } from "../../signerPublicKey";
 import { authorizeDocumentPurgeProof } from "./documentPurgeProofAuthorization";
 import { DocumentMutationError } from "./errors";
 
@@ -15,10 +15,9 @@ async function verifyStoredPurgeEvent(input: {
   readonly event: VerifiedAccessEvent;
   readonly executor: DatabaseSession;
 }): Promise<VerifiedAccessEvent> {
-  const signerPublicKey = await loadSignerPublicKey(input.executor, {
+  const signerPublicKey = await loadStoredAccessEventSigner(input.executor, {
     error: (message, status) => new DocumentMutationError(message, status),
-    fingerprint: input.event.event.signerKeyFingerprint,
-    userId: input.event.event.signerUserId,
+    event: input.event.event,
   });
   const verified = await verifySignedAccessEvent({
     body: input.event.body,
