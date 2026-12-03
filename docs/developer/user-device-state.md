@@ -23,7 +23,7 @@ A signed, append-only **device chain** says which device keys act for the
 root identity and which user encryption key is current. Anyone can check the
 chain against the root identity they already pinned.
 
-![The recovery phrase derives a root signing key and a root recovery key. Each device has its own random signing and encapsulation keys. One random secret per key epoch derives the user encryption key and the keyring seal key, and is wrapped to every active device and to the root recovery key.](../diagrams/user-device-keys.svg)
+![The recovery phrase derives a root signing key and a root recovery key. Each device has its own random signing and encapsulation keys. One random secret per key epoch derives the user encryption key, the keyring seal key, and a device-label key, and is wrapped to every active device and to the root recovery key.](../diagrams/user-device-keys.svg)
 
 ## Status
 
@@ -45,8 +45,8 @@ take away its access; that arrives with the later stages.
 | A group member rotating a shared group's key after their own device is removed | Not started |
 | Protocol models and multi-device scenarios | Not started |
 
-Because the last four rows are not built, the recovery phrase is still stored
-on each device, and an install can still add itself to the chain with it.
+Until pairing and revocation ship, the recovery phrase is still stored on each
+device, and an install can still add itself to the chain with it.
 
 ## Two tiers of keys
 
@@ -241,7 +241,7 @@ since sign-in will look a device up by it.
 
 ## Enrollment
 
-![After a sign-in the install reads and verifies its user's chain. With no chain, the root signs a genesis for new device keys. If the chain names the install, it unwraps every key epoch with its device key. If the chain does not name it, the root adds new device keys through the recovery key. The stored enrollment moves from pending to enrolled, and to removed when the chain no longer names the device.](../diagrams/device-enrollment.svg)
+![After a sign-in the install reads and verifies its user's chain. With no chain, the root signs a genesis for new device keys. If the chain names the install, it unwraps every key epoch with its device key. If the chain never named it, the root adds new device keys through the recovery key. If the chain named it and no longer does, it erases its keys and stays removed. The stored enrollment moves from pending to enrolled, and from either to removed.](../diagrams/device-enrollment.svg)
 
 After a sign-in that is not a renewal, the SDK enrolls the install
 ([`deviceEnrollment.ts`](../../packages/client-sdk/src/client/session/deviceEnrollment.ts)):
