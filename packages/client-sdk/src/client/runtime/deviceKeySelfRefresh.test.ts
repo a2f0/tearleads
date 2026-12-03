@@ -198,3 +198,63 @@ test("scheduleDeferredEnrollmentRetry retries boundedly while online after a tra
     user.close();
   }
 });
+
+test("deferred enrollment retry ignores late completions from a superseded scope and deduplicates concurrent schedules", async () => {
+  const {
+    initialDeferredEnrollmentRetryState,
+    transitionDeferredEnrollmentRetry,
+  } = await import("./deferredEnrollmentRetryState");
+
+  let state = initialDeferredEnrollmentRetryState();
+  state = transitionDeferredEnrollmentRetry(state, {
+    maxAttempts: 2,
+    nextRequestId: 1,
+    scopeKey: "scope-a",
+    type: "schedule",
+  });
+  expect(state).toEqual({
+    attempt: 1,
+    requestId: 1,
+    scopeKey: "scope-a",
+    status: "waiting",
+  });
+
+  state = transitionDeferredEnrollmentRetry(state, {
+    requestId: 1,
+    type: "timer_fired",
+  });
+  expect(state.status).toBe("retrying");
+
+  // Scheduling the same scope while retrying is a no-op (no parallel retry chain).
+  const dupSchedule = transitionDeferredEnrollmentRetry(state, {
+    maxAttempts: 2,
+    nextRequestId: 2,
+    scopeKey: "scope-a",
+    type: "schedule",
+  });
+  expect(dupSchedule).toBe(state);
+
+  // Switching to scope-b starts a fresh attempt budget with requestId 3.
+  state = transitionDeferredEnrollmentRetry(state, {
+    maxAttempts: 2,
+    nextRequestId: 3,
+    scopeKey: "scope-b",
+    type: "schedule",
+  });
+  expect(state).toEqual({
+    attempt: 1,
+    requestId: 3,
+    scopeKey: "scope-b",
+    status: "waiting",
+  });
+
+  // Late completion from scope-a (requestId 1) does NOT disturb scope-b.
+  const afterLate = transitionDeferredEnrollmentRetry(state, {
+    maxAttempts: 2,
+    nextRequestId: 4,
+    requestId: 1,
+    retryAgain: true,
+    type: "retry_settled",
+  });
+  expect(afterLate).toBe(state);
+});

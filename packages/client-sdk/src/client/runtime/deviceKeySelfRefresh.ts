@@ -14,6 +14,12 @@ import type {
 } from "../session/installDevice";
 import type { Session } from "../session/sessionTypes";
 import type { Database } from "./database";
+import {
+  type DeferredEnrollmentRetryEvent,
+  type DeferredEnrollmentRetryState,
+  initialDeferredEnrollmentRetryState,
+  transitionDeferredEnrollmentRetry,
+} from "./deferredEnrollmentRetryState";
 import type { InternalRuntime } from "./workflowRuntime";
 
 const MAX_SELF_CHAIN_PAGES = 256;
@@ -112,6 +118,8 @@ export function createPendingRotationRetryScheduler(input: {
   };
 }
 
+const SELF_REFRESH_COOLDOWN_MS = 5_000;
+
 export function createSelfKeyRefresher(input: {
   readonly currentScope: () => DeviceEncryptionKeyScope;
   readonly deviceKeys: InstallDeviceKeyHolder;
@@ -126,6 +134,8 @@ export function createSelfKeyRefresher(input: {
 }): (scope: DeviceEncryptionKeyScope) => Promise<readonly Uint8Array[]> {
   let selfRefreshKey: string | null = null;
   let selfRefreshPromise: Promise<readonly Uint8Array[]> | null = null;
+  let lastFinishedKey: string | null = null;
+  let lastFinishedAt = 0;
   return (scope) => {
     if (!scope.userId || !sameHydrationScope(input.currentScope(), scope)) {
       return Promise.resolve(input.deviceKeys.encryptionSecretKeysFor(scope));
@@ -137,6 +147,12 @@ export function createSelfKeyRefresher(input: {
     ]);
     if (selfRefreshKey === key && selfRefreshPromise) {
       return selfRefreshPromise;
+    }
+    if (
+      lastFinishedKey === key &&
+      Date.now() - lastFinishedAt < SELF_REFRESH_COOLDOWN_MS
+    ) {
+      return Promise.resolve(input.deviceKeys.encryptionSecretKeysFor(scope));
     }
     selfRefreshKey = key;
     const run = fetchVerifiedSelfDeviceChain({
@@ -150,6 +166,8 @@ export function createSelfKeyRefresher(input: {
       })
       .catch(() => input.deviceKeys.encryptionSecretKeysFor(scope))
       .finally(() => {
+        lastFinishedKey = key;
+        lastFinishedAt = Date.now();
         if (selfRefreshKey === key) {
           selfRefreshKey = null;
           selfRefreshPromise = null;
@@ -217,71 +235,97 @@ export function createDeferredEnrollmentRetryScheduler(input: {
   >;
 }) {
   const delays = input.delaysMs ?? DEFAULT_DEFERRED_ENROLLMENT_RETRY_DELAYS_MS;
+  let state: DeferredEnrollmentRetryState =
+    initialDeferredEnrollmentRetryState();
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let activeScopeKey: string | null = null;
-  let attempt = 0;
-  let disposed = false;
+  let nextRequestId = 1;
 
-  const cancel = () => {
+  const cancelTimer = () => {
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
     }
   };
 
-  const scheduleNext = (scope: DeviceEncryptionKeyScope, scopeKey: string) => {
-    if (disposed || attempt >= delays.length) return;
-    const delayMs = delays[attempt];
+  const apply = (
+    event: DeferredEnrollmentRetryEvent,
+    scope?: DeviceEncryptionKeyScope,
+  ) => {
+    const next = transitionDeferredEnrollmentRetry(state, event);
+    if (next === state) return;
+    state = next;
+    cancelTimer();
+    if (next.status === "waiting" && scope) {
+      armTimer(scope, next.requestId, next.attempt);
+    }
+  };
+
+  const armTimer = (
+    scope: DeviceEncryptionKeyScope,
+    requestId: number,
+    attempt: number,
+  ) => {
+    const delayMs = delays[attempt - 1];
     if (delayMs === undefined) return;
-    attempt += 1;
-    cancel();
     timer = setTimeout(() => {
       timer = null;
+      apply({ requestId, type: "timer_fired" });
+      if (state.status !== "retrying" || state.requestId !== requestId) return;
       if (
-        disposed ||
-        activeScopeKey !== scopeKey ||
-        !sameHydrationScope(input.currentScope(), scope)
+        !sameHydrationScope(input.currentScope(), scope) ||
+        (input.deviceKeys.hasUserEncryptionKeysFor(scope) &&
+          !input.deviceKeys.isUnenrolledFor(scope))
       ) {
-        return;
-      }
-      if (
-        input.deviceKeys.hasUserEncryptionKeysFor(scope) &&
-        !input.deviceKeys.isUnenrolledFor(scope)
-      ) {
+        apply({
+          maxAttempts: delays.length,
+          nextRequestId: nextRequestId++,
+          requestId,
+          retryAgain: false,
+          type: "retry_settled",
+        });
         return;
       }
       void input
         .retry(scope)
-        .then((status) => {
-          if (status === "unavailable") {
-            scheduleNext(scope, scopeKey);
-          }
-        })
-        .catch(() => {
-          scheduleNext(scope, scopeKey);
+        .then(
+          (status) => status === "unavailable",
+          () => true,
+        )
+        .then((retryAgain) => {
+          apply(
+            {
+              maxAttempts: delays.length,
+              nextRequestId: nextRequestId++,
+              requestId,
+              retryAgain,
+              type: "retry_settled",
+            },
+            scope,
+          );
         });
     }, delayMs);
   };
 
   return {
     dispose() {
-      disposed = true;
-      activeScopeKey = null;
-      cancel();
+      apply({ type: "dispose" });
     },
     schedule(scope: DeviceEncryptionKeyScope) {
-      if (disposed || !sameHydrationScope(input.currentScope(), scope)) return;
+      if (!sameHydrationScope(input.currentScope(), scope)) return;
       const scopeKey = JSON.stringify([
         scope.databaseId,
         scope.rootFingerprint,
         scope.userId,
       ]);
-      if (activeScopeKey !== scopeKey) {
-        activeScopeKey = scopeKey;
-        attempt = 0;
-      }
-      if (timer !== null) return;
-      scheduleNext(scope, scopeKey);
+      apply(
+        {
+          maxAttempts: delays.length,
+          nextRequestId: nextRequestId++,
+          scopeKey,
+          type: "schedule",
+        },
+        scope,
+      );
     },
   };
 }

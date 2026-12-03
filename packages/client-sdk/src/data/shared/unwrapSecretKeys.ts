@@ -75,15 +75,23 @@ export function deriveUserEncryptionSecretKeys(
   return keys;
 }
 
-async function secretKeyFingerprint(secretKey: Uint8Array): Promise<string> {
+const secretKeyFingerprintCache = new WeakMap<Uint8Array, Promise<string>>();
+
+function secretKeyFingerprint(secretKey: Uint8Array): Promise<string> {
+  const cached = secretKeyFingerprintCache.get(secretKey);
+  if (cached) return cached;
   if (secretKey.length !== ML_KEM1024_SECRET_KEY_BYTES) {
-    throw new Error("ML-KEM-1024 secret key has invalid length");
+    return Promise.reject(
+      new Error("ML-KEM-1024 secret key has invalid length"),
+    );
   }
   const publicKey = secretKey.slice(
     ML_KEM1024_PK_OFFSET,
     ML_KEM1024_PK_OFFSET + ML_KEM1024_PUBLIC_KEY_BYTES,
   );
-  return toFingerprint(publicKey);
+  const promise = toFingerprint(publicKey);
+  secretKeyFingerprintCache.set(secretKey, promise);
+  return promise;
 }
 
 async function findMatchingSecretKey(
