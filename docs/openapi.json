@@ -741,7 +741,7 @@
             "minLength": 64,
             "pattern": "^[0-9a-f]+$",
             "type": "string",
-            "description": "Lowercase hex SHA-256 fingerprint of the identity's ML-DSA-87 signing public key."
+            "description": "Lowercase hex SHA-256 fingerprint of the ML-DSA-87 public key signing in: the identity's root signing key, or an active device's."
           }
         },
         "required": [
@@ -15212,6 +15212,18 @@
           "createdAt": {
             "type": "string"
           },
+          "deviceId": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The device whose key signed in; null when the root identity signed in."
+          },
           "id": {
             "maxLength": 64,
             "minLength": 64,
@@ -15491,7 +15503,7 @@
       "post": {
         "operationId": "auth.challenge",
         "summary": "Request an auth challenge",
-        "description": "Starts sign-in for a registered identity: the server stores a short-lived random challenge for the signing key fingerprint, and the client signs it and sends the signature to `POST /auth/verify`. No session is needed; an unknown fingerprint returns 404.",
+        "description": "Starts sign-in for a registered identity: the server stores a short-lived random challenge for the signing key fingerprint, and the client signs it and sends the signature to `POST /auth/verify`. The key is the identity's root signing key or the signing key of a device its device chain holds active. No session is needed; an unknown fingerprint, or a removed device's, returns 404.",
         "tags": [
           "Auth"
         ],
@@ -16674,7 +16686,7 @@
       "post": {
         "operationId": "auth.verify",
         "summary": "Verify an auth challenge",
-        "description": "Completes sign-in by checking the challenge signature, bound to the API origin, against the identity's registered signing key, then opens a session and returns its bearer token plus the first WebSocket ticket. Each challenge can be used once. A suspended identity's valid signature is refused with 403 and code `account_suspended`, which clients treat as terminal. An identity with two-factor authentication turned on also needs an authenticator or recovery code, or a device trust token from an earlier sign-in that asked to remember the device: without one the valid signature gets 401 `two_factor_required`, a wrong code 401 `two_factor_invalid`, and repeated wrong codes 429 `two_factor_locked`.",
+        "description": "Completes sign-in by checking the challenge signature, bound to the API origin, against the identity's root signing key or its active device's signing key, then opens a session, bound to that device when a device signed in, and returns its bearer token plus the first WebSocket ticket. Each challenge can be used once. A suspended identity's valid signature is refused with 403 and code `account_suspended`, which clients treat as terminal. An identity with two-factor authentication turned on also needs an authenticator or recovery code, or a device trust token from an earlier sign-in that asked to remember the device: without one the valid signature gets 401 `two_factor_required`, a wrong code 401 `two_factor_invalid`, and repeated wrong codes 429 `two_factor_locked`.",
         "tags": [
           "Auth"
         ],

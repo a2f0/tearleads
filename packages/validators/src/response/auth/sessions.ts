@@ -4,10 +4,12 @@ import {
   loosePlainObject,
   nonEmptyStringSchema,
   sha256HexStringSchema,
+  uuidV4StringSchema,
 } from "../../schema";
 
 export const UserSessionResponseSchema = loosePlainObject({
   createdAt: z.string(),
+  deviceId: uuidV4StringSchema.nullable().optional(),
   id: sha256HexStringSchema,
   ipAddresses: arraySchema(nonEmptyStringSchema),
   isCurrent: z.boolean(),

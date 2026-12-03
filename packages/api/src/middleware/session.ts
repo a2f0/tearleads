@@ -80,6 +80,7 @@ export interface SessionEnv {
 export interface UserSessionSummary {
   id: string;
   fingerprint: string;
+  deviceId: string | null;
   createdAt: number;
   ipAddresses: string[];
   isCurrent: boolean;
@@ -315,6 +316,7 @@ export function createListUserSessions(
 
             return {
               id: data.id,
+              deviceId: data.deviceId ?? null,
               fingerprint: data.fingerprint,
               createdAt: data.createdAt,
               ipAddresses: data.ipAddresses,
@@ -448,6 +450,7 @@ export function createSessionTokenIssuer(
     const ipAddress = normalizeRequestIpAddress(data.ipAddress);
     const session: SessionData = {
       createdAt: data.createdAt,
+      deviceId: data.deviceId ?? null,
       fingerprint: data.fingerprint,
       id: bytesToHex(generateChallenge(32)),
       ipAddresses: ipAddress ? [ipAddress] : [],

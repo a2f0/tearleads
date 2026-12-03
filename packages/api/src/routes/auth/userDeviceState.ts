@@ -12,6 +12,7 @@ import {
   commitUserDeviceState,
   getUserDeviceChain,
   getUserDeviceKeys,
+  type UserDeviceSessionStore,
   UserDeviceStateNotFoundError,
   UserDeviceStateRequestError,
 } from "../../services/auth/userDeviceState";
@@ -24,6 +25,7 @@ import { respondToStatusError } from "../errorResponse";
 interface UserDeviceStateRouteDeps {
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
   readonly runtime: ApiServiceRuntime;
+  readonly sessions: UserDeviceSessionStore;
 }
 
 async function answer(
@@ -47,6 +49,7 @@ async function answer(
 export function createUserDeviceStateRoute({
   requireAuth,
   runtime,
+  sessions,
 }: UserDeviceStateRouteDeps) {
   const route = new Hono<SessionEnv>();
 
@@ -59,7 +62,11 @@ export function createUserDeviceStateRoute({
       answer(c, () =>
         commitUserDeviceState(
           runtime,
-          c.get("session").userId,
+          sessions,
+          {
+            sessionToken: c.get("sessionToken"),
+            userId: c.get("session").userId,
+          },
           c.req.valid("json"),
         ),
       ),

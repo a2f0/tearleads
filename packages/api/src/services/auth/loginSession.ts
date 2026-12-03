@@ -53,6 +53,7 @@ export async function openLoginSession(
   runtime: ApiServiceRuntime,
   input: {
     readonly fingerprint: string;
+    readonly deviceId?: string | null | undefined;
     readonly ipAddress?: string | null | undefined;
     /** Read with the user row; ignored once a second factor passed. */
     readonly twoFactorRequiredOrganizationIds: readonly string[];
@@ -63,6 +64,7 @@ export async function openLoginSession(
   const open = (twoFactorRequiredOrganizationIds: readonly string[]) =>
     runtime.sessionTokenIssuer.createSession({
       createdAt: Date.now(),
+      deviceId: input.deviceId ?? null,
       fingerprint: input.fingerprint,
       ipAddress: input.ipAddress,
       twoFactorRequiredOrganizationIds,

@@ -38,8 +38,8 @@ import {
   type SecurityIncidents,
 } from "./client/securityIncidents";
 import { createSession, sessionLifetime } from "./client/session";
-import { enrollUserDevice } from "./client/session/deviceEnrollment";
-import type { DeviceEnroller, Session } from "./client/session/sessionTypes";
+import { createInstallDeviceHooks } from "./client/session/installDevice";
+import type { Session } from "./client/session/sessionTypes";
 import { createTwoFactor, type TwoFactor } from "./client/twoFactor";
 import {
   type DocumentProjectorRegistry,
@@ -212,39 +212,6 @@ export class Tearleads {
     });
   }
 
-  /**
-   * Device enrollment never decides a sign-in: it is skipped without a local
-   * database or a stable trust domain, an unreachable server is only logged,
-   * and a chain that fails verification is thrown to the session, which logs
-   * it as an error.
-   */
-  private async enrollDevice(
-    input: Parameters<DeviceEnroller>[0],
-    identityTrustDomain: string | null,
-  ): Promise<void> {
-    const { execSql } = this.database;
-    if (
-      !execSql ||
-      this.database.status !== "ready" ||
-      identityTrustDomain === null
-    ) {
-      return;
-    }
-    const outcome = await enrollUserDevice({
-      ...input,
-      api: this.apiClient,
-      // Bound to this sign-in: a statement after it ends is refused.
-      execSql: sessionLifetime(this.session).bind(execSql),
-      identityTrustDomain,
-      isCurrent: () => input.isCurrent() && this.database.execSql === execSql,
-    });
-    if (outcome.status === "unavailable") {
-      this.log(`Device enrollment deferred: ${outcome.reason}`);
-    } else if (outcome.status === "removed") {
-      this.log("This device was removed from the account's device chain");
-    }
-  }
-
   /** Trust callbacks reach the workflow runtime, which is created later. */
   private createClientSession(
     options: TearleadsOptions,
@@ -261,7 +228,14 @@ export class Tearleads {
       logError: this.logError,
       boundUserIdForSigningKey: (signingKeyFingerprint) =>
         this.boundUserId(signingKeyFingerprint),
-      enrollDevice: (input) => this.enrollDevice(input, identityTrustDomain),
+      ...createInstallDeviceHooks({
+        api: this.apiClient,
+        boundUserId: (fingerprint) => this.boundUserId(fingerprint),
+        database: this.database,
+        identityTrustDomain,
+        log: this.log,
+        session: () => this.session,
+      }),
       onUserIdentityAvailable: (...args) => this.pinLocalUserIdentity(...args),
       primeProvisionedState: (input) => this.primeProvisionedState(input),
       provisionedSystemContainers: options.provisionedSystemContainers,

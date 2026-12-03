@@ -28,18 +28,20 @@ chain against the root identity they already pinned.
 
 ## Status
 
-The chain exists and every install enrolls in it, but **nothing depends on it
-yet**. The API still authenticates the seed-derived signing key, every signed
-artifact is still signed with it, and wraps still target the seed-derived
-encapsulation key. Removing a device from the chain therefore does not yet
-take away its access; that arrives with the later stages.
+The chain exists, every install enrolls in it, and an enrolled install signs
+in with its device key. **Access does not depend on the chain yet.** Every
+signed artifact is still signed with the seed-derived signing key, and wraps
+still target the seed-derived encapsulation key. Removing a device ends its
+sessions and stops its device key signing in, but an install that still holds
+the recovery phrase can sign in with the root key; taking that away arrives
+with the later stages.
 
 | Stage | State |
 | --- | --- |
 | Signed format, verifier, and authoring in [`packages/crypto`](../../packages/crypto/src/keying/userDeviceState/) | Shipped |
 | API stores and serves chains, verifying every state (see [API](#api)) | Shipped |
 | The SDK enrolls each install after a sign-in (see [Enrollment](#enrollment)) | Shipped |
-| Sign-in with a device key, and sessions bound to a device | Not started |
+| Sign-in with a device key, and sessions bound to a device (see [Sign-in](#sign-in)) | Shipped |
 | Signed artifacts made with device keys and citing a state hash | Not started |
 | Wraps that target the user encryption key | Not started |
 | Pairing by public key, device revocation, and the recovery phrase kept off devices | Not started |
@@ -242,6 +244,29 @@ only the head row keeps envelopes and a keyring, which move forward on each
 commit. `user_devices` projects every device a chain has held and the
 versions it was active for. A device signing key is unique across all users,
 since sign-in will look a device up by it.
+
+## Sign-in
+
+`POST /auth/challenge` and `POST /auth/verify` accept the fingerprint of either
+kind of signing key: the identity's root key, or the key of a device the chain
+holds active. A removed device's key is unknown to both.
+
+A session opened by a device key records that device's id. Committing a state
+that removes a device ends that device's sessions once the state is stored,
+and a sign-in in flight during the removal is rechecked after its session is
+stored, so no session survives the removal. Whichever key signed in, the
+session records the user's root signing fingerprint, because signed artifacts
+are still compared with it.
+
+The SDK signs in with the install's device key once its stored enrollment is
+`enrolled`
+([`installDevice.ts`](../../packages/client-sdk/src/client/session/installDevice.ts)).
+It uses the root key for the first sign-in after registration, whose challenge
+was issued to the root key, and when the server does not know the device key.
+That second fallback is what lets a removed install sign in again with the
+root key it still holds; pairing by public key, a later stage, removes it.
+`tearleads.session.listSessions()` reports each session's `deviceId`, null for
+a root sign-in.
 
 ## Enrollment
 

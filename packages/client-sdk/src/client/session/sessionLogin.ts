@@ -117,6 +117,40 @@ function requestSignIn(
 }
 
 /**
+ * Signs in with this install's device key when it is enrolled, and otherwise
+ * with the root key in `root`. A challenge handed to the sign-in was issued
+ * to the root key at registration, so it is answered with that key.
+ *
+ * The server knows no key it has removed, so a removed install's device key
+ * is answered as unknown and the sign-in falls back to the root key, which
+ * the install still holds until pairing replaces this path (#3503).
+ * Enrollment then finds the removal. A refusal that is not "unknown key",
+ * such as a suspension or a missing second factor, is the sign-in's answer.
+ */
+async function signInWithInstallKey(
+  dependencies: SessionDependencies,
+  session: Parameters<typeof authenticateSession>[1],
+  root: Parameters<typeof requestSignIn>[2],
+) {
+  const deviceKey = root.signIn.challengeHex
+    ? null
+    : await dependencies
+        .deviceSignInKey?.(root.fingerprint)
+        .catch((error: unknown) => {
+          dependencies.logError("Device sign-in key unavailable", error);
+          return null;
+        });
+  if (deviceKey && root.isCurrent()) {
+    const signedIn = await requestSignIn(dependencies.api, session, {
+      ...root,
+      ...deviceKey,
+    });
+    if (signedIn || !root.isCurrent()) return signedIn;
+  }
+  return requestSignIn(dependencies.api, session, root);
+}
+
+/**
  * Enrolls this install in the user's device chain. A renewal keeps the
  * enrollment of the sign-in it renews. The sign-in check login held ended when
  * the context committed, so enrollment gets one for the session it belongs to.
@@ -192,7 +226,7 @@ async function runAuthentication(
   dependencies.log(
     challengeHex ? "Authenticating with challenge..." : "Authenticating...",
   );
-  const authentication = await requestSignIn(dependencies.api, session, {
+  const authentication = await signInWithInstallKey(dependencies, session, {
     fingerprint,
     isCurrent,
     privateKey: signingKeyPair.signingPrivateKey,

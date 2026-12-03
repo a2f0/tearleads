@@ -56,6 +56,7 @@ export function createSessionHarness(
     identity?: Identity | undefined;
     logger?: TestLogger | undefined;
     boundUserIdForSigningKey?: SessionDependencies["boundUserIdForSigningKey"];
+    deviceSignInKey?: SessionDependencies["deviceSignInKey"];
     enrollDevice?: SessionDependencies["enrollDevice"];
     onUserIdentityAvailable?: SessionDependencies["onUserIdentityAvailable"];
     reportSecurityIncident?: SecurityIncidentReporter | undefined;
@@ -80,6 +81,7 @@ export function createSessionHarness(
       logError: logger.logError,
       boundUserIdForSigningKey:
         options.boundUserIdForSigningKey ?? (async () => null),
+      deviceSignInKey: options.deviceSignInKey,
       enrollDevice: options.enrollDevice,
       onUserIdentityAvailable:
         options.onUserIdentityAvailable ?? (async () => undefined),

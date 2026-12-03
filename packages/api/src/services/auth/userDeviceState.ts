@@ -21,15 +21,54 @@ export {
   UserDeviceStateRequestError,
 } from "../../workflows/auth/userDevices/commit";
 
-/** Appends one state to the caller's own chain. */
+/** The session operations a device removal needs. */
+export interface UserDeviceSessionStore {
+  readonly destroyUserSession: (input: {
+    sessionId: string;
+    userId: string;
+  }) => Promise<boolean>;
+  readonly listUserSessions: (input: {
+    currentToken: string;
+    userId: string;
+  }) => Promise<
+    readonly { readonly id: string; readonly deviceId: string | null }[]
+  >;
+}
+
+/**
+ * Appends one state to the caller's own chain. A device the state removes
+ * loses its sessions as soon as the state is stored: its key can no longer
+ * sign in, and what it already signed in with stops working too.
+ */
 export async function commitUserDeviceState(
   runtime: ApiServiceRuntime,
-  userId: string,
+  sessions: UserDeviceSessionStore,
+  caller: { readonly sessionToken: string; readonly userId: string },
   request: CommitUserDeviceStateRequest,
 ): Promise<CommitUserDeviceStateResponse> {
-  return {
-    head: await runCommitUserDeviceStateWorkflow(runtime.db, userId, request),
-  };
+  const { head, removedDeviceIds } = await runCommitUserDeviceStateWorkflow(
+    runtime.db,
+    caller.userId,
+    request,
+  );
+  if (removedDeviceIds.length > 0) {
+    const removed = new Set(removedDeviceIds);
+    const open = await sessions.listUserSessions({
+      currentToken: caller.sessionToken,
+      userId: caller.userId,
+    });
+    await Promise.all(
+      open
+        .filter((session) => session.deviceId && removed.has(session.deviceId))
+        .map((session) =>
+          sessions.destroyUserSession({
+            sessionId: session.id,
+            userId: caller.userId,
+          }),
+        ),
+    );
+  }
+  return { head };
 }
 
 export async function getUserDeviceChain(

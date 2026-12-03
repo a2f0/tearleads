@@ -11,6 +11,7 @@ export function userSessionsFromResponse(
   return response.sessions.map(
     ({
       createdAt,
+      deviceId,
       id,
       ipAddresses,
       isCurrent,
@@ -19,6 +20,7 @@ export function userSessionsFromResponse(
       signingKeyFingerprint,
     }) => ({
       createdAt,
+      deviceId: deviceId ?? null,
       id,
       ipAddresses,
       isCurrent,

@@ -50,7 +50,7 @@ describeSchema(
   "Asks for a sign-in challenge for a registered identity.",
   {
     fingerprint:
-      "Lowercase hex SHA-256 fingerprint of the identity's ML-DSA-87 signing public key.",
+      "Lowercase hex SHA-256 fingerprint of the ML-DSA-87 public key signing in: the identity's root signing key, or an active device's.",
   },
 );
 
@@ -152,6 +152,8 @@ describeSchema(
   UserSessionResponseSchema,
   "One of the signed-in user's live sessions.",
   {
+    deviceId:
+      "The device whose key signed in; null when the root identity signed in.",
     id: "Session id, used to sign the session out.",
     ipAddresses: "IP addresses the session has been used from.",
     isCurrent: "True for the session that made this request.",

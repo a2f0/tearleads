@@ -89,6 +89,13 @@ Authentication uses challenge signing:
 4. Authenticated mutation routes require the session user and fingerprint to
    match the signer fields embedded in signed access events or write headers.
 
+The signing key is the identity's root signing key or the signing key of a
+device its [device chain](../developer/user-device-state.md) holds active. A
+device's session is bound to that device: removing the device from the chain
+ends its sessions and its key no longer signs in. Either way the session
+records the root key's fingerprint, which is what step 4 compares, because
+signed artifacts are still made with the root key.
+
 An identity can add a second factor: a TOTP authenticator (RFC 6238, SHA-1,
 six digits, thirty-second steps, one step of drift) with ten single-use
 recovery codes, managed under `/auth/two-factor`. The server keeps the secret

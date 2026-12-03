@@ -19,6 +19,12 @@ const ipAddressesSchema = z.custom<string[]>(
 const sessionDataSchema = z.custom<Record<string, unknown>>(isPlainObject).pipe(
   z.object({
     createdAt: z.number().refine(isNonNegativeSafeInteger),
+    /**
+     * The device whose key signed in (#3503), or null when the root identity
+     * signed in. Absent on a session stored before sessions recorded it.
+     */
+    deviceId: z.string().refine(isUuidV4String).nullable().optional(),
+    /** The user's root signing key fingerprint, whichever key signed in. */
     fingerprint: z.string().refine(isSha256HexString),
     id: sessionIdSchema,
     ipAddresses: ipAddressesSchema,
@@ -60,6 +66,7 @@ export function sessionTwoFactorStanding(
 export interface SessionCreateInput extends SessionTwoFactorStanding {
   userId: string;
   fingerprint: string;
+  deviceId?: string | null | undefined;
   createdAt: number;
   ipAddress?: string | null | undefined;
 }

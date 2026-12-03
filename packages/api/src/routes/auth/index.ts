@@ -35,7 +35,14 @@ export function createAuthRouter({
 
   auth.route("/", createChallengeRoute(runtime));
   auth.route("/", createUserIdentityRoute({ requireAuth, runtime }));
-  auth.route("/", createUserDeviceStateRoute({ requireAuth, runtime }));
+  auth.route(
+    "/",
+    createUserDeviceStateRoute({
+      requireAuth,
+      runtime,
+      sessions: { destroyUserSession, listUserSessions },
+    }),
+  );
   auth.route("/", createRegisterRoute(runtime));
   auth.route("/", createVerifyRoute(runtime, publicOrigin));
   auth.route("/", createLogoutRoute({ destroySession, requireAuth }));
