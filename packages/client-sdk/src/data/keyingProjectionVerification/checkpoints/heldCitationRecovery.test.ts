@@ -3,11 +3,13 @@ import { KeyingVerificationError } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
   containerKekWireLevel,
-  decodeContainerWriterProjection,
-  encodeContainerWriterProjection,
   isRejectedDecodedProjection,
 } from "@tearleads/validators/response";
 import { createParentProjection } from "../../../../test/helpers/data/containerFixtures";
+import {
+  decodeSingleContainerProjection,
+  encodeSingleContainerProjection,
+} from "../../../../test/helpers/data/heldBundleFixtures";
 import {
   loadVerifiedManifestCitations,
   verifiedManifestBundleRows,
@@ -32,8 +34,8 @@ test("verifyWithHeldBundleRecovery rejects uncited projections, drops refused KE
 
     // 1. Uncited projection refused by verifier MUST still be marked rejected so
     //    CitingProjectionCache evicts it instead of serving the tampered object.
-    const uncited = decodeContainerWriterProjection(
-      encodeContainerWriterProjection(base),
+    const uncited = decodeSingleContainerProjection(
+      encodeSingleContainerProjection(base),
     );
     if (!uncited) throw new Error("Expected decoded uncited projection");
     await expect(
@@ -132,13 +134,13 @@ test("verifyWithHeldBundleRecovery rejects uncited projections, drops refused KE
         ],
       },
     };
-    const wire = encodeContainerWriterProjection(
+    const wire = encodeSingleContainerProjection(
       withDir,
       new Set(),
       (kek) => (kek === kek0 ? levelRow.manifestHash : null),
       new Set([dirStateHash]),
     );
-    const citedProjection = decodeContainerWriterProjection(
+    const citedProjection = decodeSingleContainerProjection(
       wire,
       new Map(),
       new Map([[levelRow.manifestHash, heldLevel]]),
@@ -214,13 +216,13 @@ test("verifyWithHeldBundleRecovery rejects uncited projections, drops refused KE
     ).rejects.toThrow("Document head mismatch");
     expect(isRejectedDecodedProjection(uncitedCheckProjection)).toBe(true);
 
-    const dirOnlyWire = encodeContainerWriterProjection(
+    const dirOnlyWire = encodeSingleContainerProjection(
       withDir,
       new Set(),
       undefined,
       new Set([dirStateHash]),
     );
-    const dirCited = decodeContainerWriterProjection(
+    const dirCited = decodeSingleContainerProjection(
       dirOnlyWire,
       new Map(),
       new Map(),

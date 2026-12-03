@@ -29,9 +29,11 @@ test("apiServer and trace forward to opt-in scenario profiling sinks", async () 
     headers: {
       authorization: "Bearer test-token",
       "content-type": "application/json",
-      "x-known-manifests": "m1, m2",
     },
-    body: JSON.stringify({ userId: "nonexistent-user" }),
+    body: JSON.stringify({
+      userId: "nonexistent-user",
+      knownCitations: { manifests: ["m1", "m2"] },
+    }),
   });
   expect(response.status).toBeGreaterThanOrEqual(400);
   expect(observedHttp).toHaveLength(1);

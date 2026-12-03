@@ -8,7 +8,6 @@ import { createTestUser } from "@tearleads/test-utils";
 import {
   isCreateOrganizationGroupResponse,
   isDeleteOrganizationGroupResponse,
-  isOrganizationGroupMembersResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
@@ -21,7 +20,6 @@ import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organiz
 import { requestAfterPrincipalPreparation } from "../../../test/helpers/principalPreparationRequest";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
-import { routeApp } from "../../routeApp";
 
 test("org manager routes let admins create empty externally-administered groups", async () => {
   const actor = createTestUser();
@@ -58,20 +56,14 @@ test("org manager routes let admins create empty externally-administered groups"
   expect(createBody.group.isBuiltin).toBe(false);
   expect(createBody.group.currentState?.memberCount).toBe(0);
 
-  const membersResponse = await routeApp.request(
-    `/organizations/${organizationId}/groups/${groupId}/members`,
-    {
-      method: "GET",
-      headers: { Authorization: `Bearer ${actor.token}` },
-    },
+  const snapshot = await loadOrganizationReadModelSnapshot(
+    actor,
+    organizationId,
   );
-  expect(membersResponse.status).toBe(200);
-  const membersBody = await membersResponse.json();
-  invariant(
-    isOrganizationGroupMembersResponse(membersBody),
-    "expected organization group members response",
+  const groupMembership = snapshot.lanes.groupMemberships.groups.find(
+    (group) => group.groupId === groupId,
   );
-  expect(membersBody.members).toEqual([]);
+  expect(groupMembership?.members).toEqual([]);
 });
 
 test("org manager group creation rejects a stale signed Admins authority head", async () => {
@@ -157,26 +149,18 @@ test("org manager routes create and list groups with members", async () => {
   expect(createBody.group.isBuiltin).toBe(false);
   expect(createBody.group.currentState?.memberCount).toBe(1);
 
-  const listBody = (
-    await loadOrganizationReadModelSnapshot(actor, organizationId)
-  ).lanes.groups;
+  const snapshot = await loadOrganizationReadModelSnapshot(
+    actor,
+    organizationId,
+  );
+  const listBody = snapshot.lanes.groups;
   expect(listBody.groups.map((group) => group.groupId)).toContain(groupId);
   expect(listBody.groups.every((group) => !("name" in group))).toBe(true);
 
-  const membersResponse = await routeApp.request(
-    `/organizations/${organizationId}/groups/${groupId}/members`,
-    {
-      method: "GET",
-      headers: { Authorization: `Bearer ${actor.token}` },
-    },
+  const groupMembership = snapshot.lanes.groupMemberships.groups.find(
+    (group) => group.groupId === groupId,
   );
-  expect(membersResponse.status).toBe(200);
-  const membersBody = await membersResponse.json();
-  invariant(
-    isOrganizationGroupMembersResponse(membersBody),
-    "expected organization group members response",
-  );
-  expect(membersBody.members).toEqual([
+  expect(groupMembership?.members).toEqual([
     { userId: actor.userId, role: "admin" },
   ]);
 

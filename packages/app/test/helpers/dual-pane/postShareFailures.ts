@@ -96,10 +96,22 @@ function isAdoptedDocumentCreateConflict(
   const repeats = requests.filter(
     (request) => stableDocumentCreateConflictId(request) === documentId,
   ).length;
-  const adoptionPaths = new Set([
-    `/documents/${documentId}/sync`,
-    `/documents/${documentId}/writer-projection`,
-  ]);
+  const isAdoptionRequest = (request: ProxiedApiRequest): boolean => {
+    const path = pathOf(request);
+    if (path === `/documents/${documentId}/sync`) return true;
+    if (path !== "/documents/writer-projections/query" || !request.requestBody)
+      return false;
+    try {
+      const parsed: unknown = JSON.parse(request.requestBody);
+      const ids =
+        typeof parsed === "object" && parsed !== null
+          ? Reflect.get(parsed, "documentIds")
+          : null;
+      return Array.isArray(ids) && ids.includes(documentId);
+    } catch {
+      return false;
+    }
+  };
   return (
     repeats === 1 &&
     requests
@@ -108,7 +120,7 @@ function isAdoptedDocumentCreateConflict(
         (request) =>
           request.authorization === conflict.authorization &&
           isSuccess(request) &&
-          adoptionPaths.has(pathOf(request)),
+          isAdoptionRequest(request),
       )
   );
 }

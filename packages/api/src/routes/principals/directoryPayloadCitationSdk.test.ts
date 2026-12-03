@@ -2,9 +2,10 @@ import { expect, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
 import { buildMaterializedContainerRekeyPlan } from "@tearleads/client-sdk";
 import { createTestUser } from "@tearleads/test-utils";
+import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
 import {
-  ContainerWriterProjectionWireResponseSchema,
   PrincipalPolicyBundleResponseSchema,
+  QueryContainerWriterProjectionsWireResponseSchema,
 } from "@tearleads/validators/response";
 import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
@@ -29,24 +30,34 @@ test("the real SDK verifies a projection whose cited directory payload was refil
     await (await getPolicy(owner, "organization", organizationId)).json(),
   );
   const cited = organization.currentState.stateHash;
-  const served: { hint: string | null; omitted: number }[] = [];
+  const served: {
+    directories: readonly string[] | undefined;
+    omitted: number;
+  }[] = [];
   let tamper = false;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch: async (request) => {
+      const isQuery =
+        request.method === "POST" &&
+        new URL(request.url).pathname ===
+          "/containers/writer-projections/query";
+      const requestBody = isQuery
+        ? ((await request.clone().json()) as {
+            knownCitations?: KnownProjectionCitationsRequest;
+          })
+        : null;
       const response = await routeApp.fetch(request);
-      if (
-        !new URL(request.url).pathname.endsWith("/writer-projection") ||
-        response.status !== 200
-      )
-        return response;
-      const value = ContainerWriterProjectionWireResponseSchema.parse(
+      if (!isQuery || response.status !== 200) return response;
+      const value = QueryContainerWriterProjectionsWireResponseSchema.parse(
         await response.json(),
       );
-      const payloads = value.policyEvidence.organizationPayloads;
+      const payloads =
+        value.policyEvidenceByOrganization[organizationId]
+          ?.organizationPayloads ?? [];
       served.push({
-        hint: request.headers.get("x-known-manifests"),
+        directories: requestBody?.knownCitations?.directories,
         omitted: payloads.filter(({ payload }) => payload === null).length,
       });
       if (tamper)
@@ -86,7 +97,7 @@ test("the real SDK verifies a projection whose cited directory payload was refil
   };
   try {
     const projection = await read();
-    expect(served[0]?.hint).toContain(`d:${cited}`);
+    expect(served[0]?.directories).toContain(cited);
     expect(served[0]?.omitted).toBe(1);
     expect(
       projection.policyEvidence.organizationPayloads.find(

@@ -1,8 +1,3 @@
-import {
-  getContainerWriterProjectionOperation,
-  getDocumentWriterProjectionOperation,
-  type HttpOperation,
-} from "@tearleads/validators/operation";
 import type {
   ContainerWriterProjectionResponse,
   DocumentWriterProjectionResponse,
@@ -13,7 +8,9 @@ import { boundedMetadata } from "../boundedMetadataResponse";
 import { bindPrototypeMethods, cachedRequest } from "../requestInternals";
 import {
   containerWriterProjection,
+  containerWriterProjectionsBatch,
   documentWriterProjection,
+  documentWriterProjectionsBatch,
 } from "../routes/writerProjections";
 import { retiredRequest } from "../sessionResponse";
 import { SharedRequestScope } from "../sharedRequestScope";
@@ -22,7 +19,11 @@ import {
   type RequestResult,
   type RequestResultOptions,
 } from "../types";
-import type { ContainerBatchTarget } from "../writerProjectionBatchRequests";
+import {
+  type ContainerBatchTarget,
+  singleContainerProjectionRead,
+  singleDocumentProjectionRead,
+} from "../writerProjectionBatchRequests";
 import { primeWriterProjectionSlot } from "../writerProjectionPrime";
 import type {
   ApiClientContext,
@@ -50,14 +51,15 @@ type ContainerWriterProjectionReadOptions =
     };
 
 interface ProjectionRead<T> {
+  readonly batchPath: string;
   readonly cacheKey: string;
   readonly coalesce: (
     stillCurrent: () => boolean,
     fallbackSingle: () => Promise<RequestResult<T>>,
   ) => Promise<RequestResult<T>>;
-  readonly path: string;
-  readonly validator: (value: unknown) => value is T;
-  readonly failureOperation: HttpOperation;
+  readonly singleRead: (
+    options: RequestResultOptions,
+  ) => Promise<RequestResult<T>>;
 }
 
 /**
@@ -98,7 +100,7 @@ export class WriterProjectionArea {
     read: ProjectionRead<T>,
     options: RequestResultOptions,
   ): Promise<RequestResult<T>> {
-    const { cacheKey, path, validator, failureOperation } = read;
+    const { batchPath, cacheKey, singleRead } = read;
     // Request-affecting options make the response caller-specific: run the
     // request directly with the caller's options, join no shared fetch, and
     // never publish the outcome to the shared caches. Reporting-only and
@@ -108,13 +110,8 @@ export class WriterProjectionArea {
       options.headers !== undefined ||
       options.retryOnSessionExpired !== undefined
     ) {
-      return this.context.requestResult(
-        path,
-        validator,
-        "GET",
-        undefined,
+      return singleRead(
         options.signal ? { ...options, [privateRead]: true } : options,
-        failureOperation,
       );
     }
 
@@ -123,7 +120,7 @@ export class WriterProjectionArea {
     // while the fetch is in flight: failures are shared, never cached, so a
     // later retry refetches. An in-flight fetch is joinable only while the
     // value slot and per-key invalidation stamp it started against are
-    // unchanged: a prime, a completed plain GET, or an eviction of THIS id
+    // unchanged: a prime, a completed plain read, or an eviction of THIS id
     // that lands mid-flight makes the older fetch unadoptable, so a later
     // caller reads the current cache state (or fetches fresh) instead of
     // joining a fetch that predates it — while invalidations of other ids
@@ -173,7 +170,7 @@ export class WriterProjectionArea {
     return shared.then((result) => {
       // A caller that retired gets a cancellation, whatever the fetch found.
       if (options.stillCurrent?.() === false)
-        return retiredRequest("GET", path);
+        return retiredRequest("POST", batchPath);
       if (!result.ok && options.reportErrors !== false) result.report();
       return result;
     });
@@ -186,17 +183,11 @@ export class WriterProjectionArea {
   // re-cached.
   private async fetchWriterProjectionResult<T>(
     cache: BoundedCache<Promise<T | null>>,
-    {
-      cacheKey,
-      coalesce,
-      path,
-      validator,
-      failureOperation,
-    }: ProjectionRead<T>,
+    { batchPath, cacheKey, coalesce, singleRead }: ProjectionRead<T>,
     stillCurrent: () => boolean,
   ): Promise<RequestResult<T>> {
     const session = this.context.runtime.responseRequest.sessionSignal?.();
-    const retired = () => retiredRequest("GET", path);
+    const retired = () => retiredRequest("POST", batchPath);
     // The sign-in ended or every caller sharing this fetch retired.
     const isRetired = () => session?.aborted === true || !stillCurrent();
     let cached = cache.get(cacheKey);
@@ -222,14 +213,7 @@ export class WriterProjectionArea {
     // request-affecting can be smuggled into the shared fetch.
     const invalidationStamp = cache.invalidationStamp(cacheKey);
     const result = await coalesce(stillCurrent, () =>
-      this.context.requestResult(
-        path,
-        validator,
-        "GET",
-        undefined,
-        { reportErrors: false, stillCurrent },
-        failureOperation,
-      ),
+      singleRead({ reportErrors: false, stillCurrent }),
     );
 
     // A retired fetch confirmed nothing, so it leaves the cache as it was.
@@ -270,16 +254,14 @@ export class WriterProjectionArea {
       }).then((result) => (result.ok ? result.data : null));
 
     const listing = options?.listing;
-    return cachedRequest(this.containers.cache, containerId, () =>
-      this.context.request(
-        containerWriterProjection.path(containerId),
-        containerWriterProjection.isResponseFor(containerId),
-        containerWriterProjection.method,
-        undefined,
-        listing ? { projectionListing: listing } : undefined,
-        getContainerWriterProjectionOperation,
-      ),
-    );
+    return cachedRequest(this.containers.cache, containerId, async () => {
+      const result = await singleContainerProjectionRead(
+        this.context.runtime,
+        this.context.verifiedManifestCitations,
+        { id: containerId, listing },
+      );
+      return result.ok ? result.data : null;
+    });
   }
 
   getContainerWriterProjectionResult(
@@ -289,6 +271,7 @@ export class WriterProjectionArea {
     return this.writerProjectionResult(
       this.containers,
       {
+        batchPath: containerWriterProjectionsBatch.path,
         cacheKey: containerId,
         coalesce: (stillCurrent, fallbackSingle) =>
           this.batchCoalescer.readContainer(
@@ -296,9 +279,13 @@ export class WriterProjectionArea {
             stillCurrent,
             fallbackSingle,
           ),
-        path: containerWriterProjection.path(containerId),
-        validator: containerWriterProjection.isResponseFor(containerId),
-        failureOperation: getContainerWriterProjectionOperation,
+        singleRead: (readOptions) =>
+          singleContainerProjectionRead(
+            this.context.runtime,
+            this.context.verifiedManifestCitations,
+            { id: containerId },
+            readOptions,
+          ),
       },
       options,
     );
@@ -340,16 +327,14 @@ export class WriterProjectionArea {
             : undefined,
       }).then((result) => (result.ok ? result.data : null));
 
-    return cachedRequest(this.documents.cache, documentId, () =>
-      this.context.request(
-        documentWriterProjection.path(documentId),
-        documentWriterProjection.isResponseFor(documentId),
-        documentWriterProjection.method,
-        undefined,
-        undefined,
-        getDocumentWriterProjectionOperation,
-      ),
-    );
+    return cachedRequest(this.documents.cache, documentId, async () => {
+      const result = await singleDocumentProjectionRead(
+        this.context.runtime,
+        this.context.verifiedManifestCitations,
+        documentId,
+      );
+      return result.ok ? result.data : null;
+    });
   }
 
   getDocumentWriterProjectionResult(
@@ -359,6 +344,7 @@ export class WriterProjectionArea {
     return this.writerProjectionResult(
       this.documents,
       {
+        batchPath: documentWriterProjectionsBatch.path,
         cacheKey: documentId,
         coalesce: (stillCurrent, fallbackSingle) =>
           this.batchCoalescer.readDocument(
@@ -366,9 +352,13 @@ export class WriterProjectionArea {
             stillCurrent,
             fallbackSingle,
           ),
-        path: documentWriterProjection.path(documentId),
-        validator: documentWriterProjection.isResponseFor(documentId),
-        failureOperation: getDocumentWriterProjectionOperation,
+        singleRead: (readOptions) =>
+          singleDocumentProjectionRead(
+            this.context.runtime,
+            this.context.verifiedManifestCitations,
+            documentId,
+            readOptions,
+          ),
       },
       options,
     );
@@ -377,7 +367,7 @@ export class WriterProjectionArea {
   /**
    * Seed the writer-projection cache from a mutation response the client just
    * authored, so the next read resolves locally instead of a cold
-   * `GET /documents/:documentId/writer-projection`. The seed is the same
+   * `POST /documents/writer-projections/query`. The seed is the same
    * material a fresh fetch returns (create/link/sync responses carry the
    * manifest, content-key bundle, and KEK targets; authorizing paths are the
    * projection the client supplied). No-op when a fetch is in flight or the
@@ -403,7 +393,7 @@ export class WriterProjectionArea {
    * Container counterpart of {@link primeDocumentWriterProjection}: seed the
    * container writer-projection cache from a create the client just authored so
    * the next write under that container (a child folder, a document) resolves
-   * locally instead of a cold `GET /containers/:containerId/writer-projection`.
+   * locally instead of a cold `POST /containers/writer-projections/query`.
    * The seed is the same material a fresh fetch returns — the create plan's
    * authorizing path and container KEKs — validated by the caller against the
    * create response before priming. No-op when a fetch is in flight or the slot

@@ -27,8 +27,6 @@ import {
   DocumentSyncPullPageResponseSchema,
   DocumentSyncResponseSchema,
   DocumentSyncUpdateResponseSchema,
-  DocumentWriterProjectionErrorResponseSchema,
-  DocumentWriterProjectionWireResponseSchema,
 } from "../response";
 
 describeSchema(
@@ -341,29 +339,6 @@ describeSchema(
     reclaimedBlobStorageKeys:
       "Object-store keys reclaimed during the request; currently always empty, because reclamation is deferred.",
   },
-);
-
-describeSchema(
-  DocumentWriterProjectionWireResponseSchema,
-  "A document writer projection: its link-set history, authorizing container paths with KEK levels, and key targets. Every manifest is carried once in `bundles` and cited by hash.",
-  {
-    bundles: "Signed manifest bundles keyed by manifest hash.",
-    omittedBundles:
-      "Cited hashes left out because the request said the client holds them.",
-    authorizingContainerPaths:
-      "Each linked container's path from the root, with one KEK level per manifest.",
-    contentKeyBundleStale:
-      "Present only when the stored content-key bundle targets superseded KEKs and must be rewrapped.",
-    documentManifest: "Hash of the current document link-set manifest.",
-    documentManifestHistory: "Hashes of earlier document link-set manifests.",
-    policyEvidence:
-      "Public principal policy history the cited manifests depend on.",
-  },
-);
-
-describeSchema(
-  DocumentWriterProjectionErrorResponseSchema,
-  "A refused document writer projection; a missing container is reported as a conflict, never as the document's absence.",
 );
 
 describeSchema(

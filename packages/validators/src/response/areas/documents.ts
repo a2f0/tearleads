@@ -62,8 +62,6 @@ export {
   DocumentSyncUpdateResponseSchema,
   type DocumentWriterProjectionResponse,
   DocumentWriterProjectionResponseSchema,
-  type DocumentWriterProjectionWireResponse,
-  DocumentWriterProjectionWireResponseSchema,
   documentKekTargetsFromContentKeyBundle,
   isDocumentContentKeyBundleResponse,
   isDocumentCreateResponse,
@@ -74,7 +72,6 @@ export {
   isDocumentPurgeResponse,
   isDocumentSyncResponse,
   isDocumentWriterProjectionResponse,
-  isDocumentWriterProjectionWireResponse,
 } from "../documentMutation";
 export {
   DOCUMENT_MUTATION_ERROR_CODES,
@@ -111,8 +108,6 @@ export {
   DocumentSyncErrorResponseSchema,
   type DocumentSyncStateStaleErrorResponse,
   DocumentSyncStateStaleErrorResponseSchema,
-  type DocumentWriterProjectionErrorResponse,
-  DocumentWriterProjectionErrorResponseSchema,
   isDocumentPeerRebaseErrorCode,
   isDocumentSyncErrorCode,
   isDocumentSyncErrorResponse,

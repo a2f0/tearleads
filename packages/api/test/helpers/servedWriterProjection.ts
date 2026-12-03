@@ -1,28 +1,97 @@
+import type {
+  QueryContainerWriterProjectionsRequest,
+  QueryDocumentWriterProjectionsRequest,
+} from "@tearleads/validators/request";
 import {
   type ContainerWriterProjectionResponse,
+  type DecodedContainerWriterProjectionBatchItem,
+  type DecodedDocumentWriterProjectionBatchItem,
   type DocumentWriterProjectionResponse,
-  decodeContainerWriterProjection,
-  decodeDocumentWriterProjection,
+  decodeContainerWriterProjectionBatch,
+  decodeDocumentWriterProjectionBatch,
 } from "@tearleads/validators/response";
+import { routeApp } from "../../src/routeApp";
+
+export async function queryContainerWriterProjectionRequest(
+  containerId: string,
+  token: string,
+  extra?: Omit<QueryContainerWriterProjectionsRequest, "containerIds">,
+): Promise<Response> {
+  return routeApp.request("/containers/writer-projections/query", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      containerIds: [containerId],
+      ...extra,
+    }),
+  });
+}
+
+export async function queryDocumentWriterProjectionRequest(
+  documentId: string,
+  token: string,
+  extra?: Omit<QueryDocumentWriterProjectionsRequest, "documentIds">,
+): Promise<Response> {
+  return routeApp.request("/documents/writer-projections/query", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      documentIds: [documentId],
+      ...extra,
+    }),
+  });
+}
+
+/** Decodes a single-item batch container writer projection response (success or failure). */
+export function decodeServedContainerProjectionItem(
+  value: unknown,
+): DecodedContainerWriterProjectionBatchItem {
+  const items = decodeContainerWriterProjectionBatch(value);
+  if (items?.length !== 1 || !items[0]) {
+    throw new Error("Expected a single-item container writer projection batch");
+  }
+  return items[0];
+}
+
+/** Decodes a single-item batch document writer projection response (success or failure). */
+export function decodeServedDocumentProjectionItem(
+  value: unknown,
+): DecodedDocumentWriterProjectionBatchItem {
+  const items = decodeDocumentWriterProjectionBatch(value);
+  if (items?.length !== 1 || !items[0]) {
+    throw new Error("Expected a single-item document writer projection batch");
+  }
+  return items[0];
+}
 
 /** Resolves a served projection's manifest-hash citations, as clients do. */
 export function decodeServedContainerProjection(
   value: unknown,
 ): ContainerWriterProjectionResponse {
-  const projection = decodeContainerWriterProjection(value);
-  if (!projection) {
-    throw new Error("Expected a served container writer projection");
+  const item = decodeServedContainerProjectionItem(value);
+  if ("failure" in item) {
+    throw new Error(
+      `Expected a served container writer projection, got ${item.failure.status}: ${item.failure.error}`,
+    );
   }
-  return projection;
+  return item.projection;
 }
 
 /** Resolves a served projection's manifest-hash citations, as clients do. */
 export function decodeServedDocumentProjection(
   value: unknown,
 ): DocumentWriterProjectionResponse {
-  const projection = decodeDocumentWriterProjection(value);
-  if (!projection) {
-    throw new Error("Expected a served document writer projection");
+  const item = decodeServedDocumentProjectionItem(value);
+  if ("failure" in item) {
+    throw new Error(
+      `Expected a served document writer projection, got ${item.failure.status}: ${item.failure.error}`,
+    );
   }
-  return projection;
+  return item.projection;
 }

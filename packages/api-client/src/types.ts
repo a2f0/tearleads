@@ -7,7 +7,6 @@ import type {
   DocumentBaselineStageErrorCode,
   DocumentPeerFrontier,
   ReferencedPrincipalStateResponse,
-  WriterProjectionListing,
 } from "@tearleads/validators/response";
 import type { boundedMetadata, MetadataLimit } from "./boundedMetadataResponse";
 import type { ApiNetworkError } from "./networkFailure";
@@ -43,12 +42,6 @@ export interface RequestResultOptions {
   /** Called after this request or a concurrent request renews the same session. */
   readonly onSessionRenewed?: (() => void) | undefined;
   readonly retryOnSessionExpired?: boolean | "renew-only" | undefined;
-  /**
-   * Writer-projection reads only: where a listing placed the container, so
-   * an unplaced container can cite its listed parent's held bytes. It
-   * changes which hashes the read cites, never what the read accepts.
-   */
-  readonly projectionListing?: WriterProjectionListing | undefined;
   /**
    * Group creates, group policy commits and shares only: the organization
    * read-model cursor the caller holds. The response then carries the

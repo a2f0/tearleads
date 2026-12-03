@@ -1,0 +1,14 @@
+# #3559; remove after merge to main.
+# Greenfield API surface cleanup (redundant endpoints; flag day, no
+# compatibility shim): remove
+# GET /containers/{containerId}/writer-projection,
+# GET /documents/{documentId}/writer-projection, and
+# GET /organizations/{organizationId}/groups/{groupId}/members, whose
+# capabilities are served by POST /containers/writer-projections/query,
+# POST /documents/writer-projections/query, and
+# GET /organizations/{organizationId}/read-model. Delete these exact
+# diagnostics, and this file, in the follow-up metrics PR once main contains
+# this contract.
+GET /containers/{containerId}/writer-projection api path removed without deprecation
+GET /documents/{documentId}/writer-projection api path removed without deprecation
+GET /organizations/{organizationId}/groups/{groupId}/members api path removed without deprecation

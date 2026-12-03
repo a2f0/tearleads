@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import {
-  getContainerWriterProjectionOperation,
-  getDocumentWriterProjectionOperation,
   operationRoutePath,
+  queryContainerWriterProjectionsOperation,
+  queryDocumentWriterProjectionsOperation,
 } from "@tearleads/validators/operation";
 import type { MiddlewareHandler } from "hono";
 import type { SessionEnv } from "../middleware/session";
@@ -16,11 +16,11 @@ test("writer projection routes register from shared operations", () => {
   const requireAuth: MiddlewareHandler<SessionEnv> = (_c, next) => next();
   const routes = [
     {
-      operation: getContainerWriterProjectionOperation,
+      operation: queryContainerWriterProjectionsOperation,
       route: createContainerWriterProjectionRoute({ requireAuth, runtime }),
     },
     {
-      operation: getDocumentWriterProjectionOperation,
+      operation: queryDocumentWriterProjectionsOperation,
       route: createDocumentWriterProjectionRoute({ requireAuth, runtime }),
     },
   ];
@@ -40,17 +40,21 @@ test("writer projection routes authenticate before boundary parsing", async () =
     c.json({ error: "Unauthorized" }, 401);
   const routes = [
     {
-      path: "/containers/container-1/writer-projection",
+      path: "/containers/writer-projections/query",
       route: createContainerWriterProjectionRoute({ requireAuth, runtime }),
     },
     {
-      path: "/documents/document-1/writer-projection",
+      path: "/documents/writer-projections/query",
       route: createDocumentWriterProjectionRoute({ requireAuth, runtime }),
     },
   ];
 
   for (const { path, route } of routes) {
-    const response = await route.request(path, { method: "GET" });
+    const response = await route.request(path, {
+      body: "{}",
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: "Unauthorized" });
   }

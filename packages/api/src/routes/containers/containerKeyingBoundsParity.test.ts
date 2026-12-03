@@ -54,7 +54,10 @@ import {
   registerAndAuthenticateWithOrganization,
   registerUser,
 } from "../../../test/helpers/registerUser";
-import { decodeServedContainerProjection } from "../../../test/helpers/servedWriterProjection";
+import {
+  decodeServedContainerProjection,
+  queryContainerWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { MAX_SAME_EPOCH_MANIFEST_HISTORY } from "../../access/read/containerKekStore";
 import { routeApp } from "../../routeApp";
 import { verifyContainerKekFromRequest } from "../../workflows/containers/mutations/shared/containerKek";
@@ -157,9 +160,9 @@ test("POST /containers/with-metadata-document refuses Trash under the organizati
     .limit(1);
   if (!metadataRow) throw new Error("Expected registered metadata root");
 
-  const metaProjRes = await routeApp.request(
-    `/containers/${metadataRow.id}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const metaProjRes = await queryContainerWriterProjectionRequest(
+    metadataRow.id,
+    owner.token,
   );
   expect(metaProjRes.status).toBe(200);
   const metaProj = decodeServedContainerProjection(await metaProjRes.json());

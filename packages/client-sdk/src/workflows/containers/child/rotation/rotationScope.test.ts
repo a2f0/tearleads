@@ -42,7 +42,7 @@ function heldPath(
 ): string {
   return held.kind === "POST"
     ? `/containers/${CHILD_ID}/${rotation}`
-    : `/containers/${held.containerId}/writer-projection`;
+    : "/containers/writer-projections/query";
 }
 
 /**
@@ -67,7 +67,7 @@ async function retiredRotation(
     [destination.projection.containerId, destination.projection],
   ]);
   const server = createExpiringApiServer({
-    method: held.kind === "POST" ? "POST" : "GET",
+    method: "POST",
     path: new RegExp(`^${heldPath(rotation, held)}$`),
   });
   let current = true;
@@ -113,6 +113,7 @@ async function retiredRotation(
     server.retire(change);
     server.release();
     return {
+      bodies: server.bodies,
       requests: server.requests,
       renewals: server.renewals.count,
       result: await rotated,
@@ -130,15 +131,16 @@ for (const rotation of ROTATIONS) {
     test.each(SCOPE_RETIREMENTS)(
       `a ${rotation} ${label} that expires after %s is not renewed or replayed`,
       async (change) => {
-        const { requests, renewals, result } = await retiredRotation(
+        const { bodies, requests, renewals, result } = await retiredRotation(
           rotation,
           held,
           change,
         );
         expect(result).toBeNull();
-        expect(requests).toEqual([
-          `${held.kind === "POST" ? "POST" : "GET"} ${heldPath(rotation, held)}`,
-        ]);
+        expect(requests).toEqual([`POST ${heldPath(rotation, held)}`]);
+        if (held.kind === "projection read") {
+          expect(bodies).toEqual([{ containerIds: [held.containerId] }]);
+        }
         expect(renewals).toBe(0);
       },
     );

@@ -33,8 +33,9 @@ import { createPagedColdPolicyWarmer } from "./pagedColdPolicyWarmer";
 import { getPolicy } from "./principalPolicyReadFixtures";
 import { withProjectionHistoryRecovery } from "./projectionHistoryRecovery";
 import {
+  projectionContainerQueryRequest,
+  projectionDocumentQueryRequest,
   projectionRouteHistory,
-  projectionRouteRequest,
 } from "./projectionRouteHistory";
 import { routeSdkCreateContainerWithMetadataDocumentResult } from "./routeSdkContainerCreate";
 import {
@@ -91,10 +92,7 @@ export function createRouteSdkClient(token: string) {
     getContainerWriterProjection: async (containerId: string) => {
       const value = decodeServedContainerProjection(
         await requireJson(
-          await projectionRouteRequest(
-            `/containers/${containerId}/writer-projection`,
-            token,
-          ),
+          await projectionContainerQueryRequest(containerId, token),
           "container writer projection",
         ),
       );
@@ -123,10 +121,7 @@ export function createRouteSdkClient(token: string) {
       }
       const value = decodeServedDocumentProjection(
         await requireJson(
-          await projectionRouteRequest(
-            `/documents/${documentId}/writer-projection`,
-            token,
-          ),
+          await projectionDocumentQueryRequest(documentId, token),
           "document writer projection",
         ),
       );

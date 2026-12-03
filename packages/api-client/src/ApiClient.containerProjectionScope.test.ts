@@ -9,7 +9,7 @@ import {
 } from "../test/helpers/apiClientTestHarness";
 import { ApiClient } from "./ApiClient";
 
-const projectionPath = `${apiBaseUrl}/containers/:containerId/writer-projection`;
+const projectionPath = `${apiBaseUrl}/containers/writer-projections/query`;
 
 /** A host can retire a caller by switching organization or by signing in again. */
 const retirements = {
@@ -29,7 +29,7 @@ for (const [name, retire] of Object.entries(retirements)) {
       const release = createDeferred<void>();
       let gets = 0;
       server.use(
-        http.get(projectionPath, async () => {
+        http.post(projectionPath, async () => {
           gets += 1;
           entered.resolve();
           await release.promise;

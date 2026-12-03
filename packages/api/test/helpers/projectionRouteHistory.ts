@@ -3,14 +3,18 @@ import { getProjectionPolicyHistoryOperation } from "@tearleads/validators/opera
 import { PrincipalPolicySnapshotPageResponseSchema } from "@tearleads/validators/response";
 import { routeApp } from "../../src/routeApp";
 
-export async function projectionRouteRequest(
+async function projectionRouteRequest(
   path: string,
   token: string,
+  init?: RequestInit,
 ): Promise<Response> {
   const progress = new Set<string>();
+  const headers = new Headers(init?.headers);
+  headers.set("Authorization", `Bearer ${token}`);
   for (let attempt = 0; attempt < 2048; attempt++) {
     const response = await routeApp.request(path, {
-      headers: { Authorization: `Bearer ${token}` },
+      ...init,
+      headers,
     });
     if (response.status !== 202) return response;
     const pending = getProjectionPolicyHistoryOperation.responses[202].parse(
@@ -21,6 +25,28 @@ export async function projectionRouteRequest(
     progress.add(pending.progressToken);
   }
   throw new Error("Projection preparation exceeded the fixture budget");
+}
+
+export function projectionContainerQueryRequest(
+  containerId: string,
+  token: string,
+): Promise<Response> {
+  return projectionRouteRequest("/containers/writer-projections/query", token, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ containerIds: [containerId] }),
+  });
+}
+
+export function projectionDocumentQueryRequest(
+  documentId: string,
+  token: string,
+): Promise<Response> {
+  return projectionRouteRequest("/documents/writer-projections/query", token, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ documentIds: [documentId] }),
+  });
 }
 
 export function projectionRouteHistory(

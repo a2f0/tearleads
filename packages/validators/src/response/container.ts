@@ -19,23 +19,11 @@ import {
   CONTAINER_KEK_WRAPS_PER_EPOCH_LIMIT,
   ContainerKekKeyringWireRecordSchema,
 } from "../util";
-import {
-  containerWriterProjectionPathKekCountRefinement,
-  writerProjectionManifestBundlesRefinement,
-} from "../writerProjectionRefinements";
+import { containerWriterProjectionPathKekCountRefinement } from "../writerProjectionRefinements";
 import { EffectiveAccessLevelSchema } from "./accessLevel";
-import {
-  containerKeyingPathReferences,
-  ManifestBundlesSchema,
-  ManifestHashReferenceSchema,
-  OmittedManifestBundlesSchema,
-  refineManifestBundleReferences,
-} from "./manifestBundleReferences";
+import { ManifestHashReferenceSchema } from "./manifestBundleReferences";
 import { ReferencedPrincipalStateResponseSchema } from "./principalReference";
-import {
-  ProjectionPolicyEvidenceResponseSchema,
-  ProjectionPolicyEvidenceWireResponseSchema,
-} from "./projectionPolicyEvidence";
+import { ProjectionPolicyEvidenceResponseSchema } from "./projectionPolicyEvidence";
 import { SyncWatermarkSchema } from "./syncWatermark";
 
 /**
@@ -289,10 +277,6 @@ export type ContainerDeleteResponse = z.infer<
 
 export const CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE =
   "container_projection_state_invalid";
-export const ContainerWriterProjectionErrorResponseSchema = loosePlainObject({
-  code: z.literal(CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE),
-  error: z.string(),
-});
 
 const containerKeyingPathShape = {
   containerId: z.string(),
@@ -358,35 +342,6 @@ export const ContainerKeyingPathWireResponseSchema =
   );
 export type ContainerKeyingPathWireResponse = z.infer<
   typeof ContainerKeyingPathWireResponseSchema
->;
-
-/**
- * The served shape: manifest positions cite `bundles` by hash, except hashes
- * the request declared already held, which `omittedBundles` lists instead.
- */
-export const ContainerWriterProjectionWireResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject({
-      bundles: ManifestBundlesSchema,
-      omittedBundles: OmittedManifestBundlesSchema,
-      ...containerKeyingPathWireShape,
-      policyEvidence: ProjectionPolicyEvidenceWireResponseSchema,
-    }).superRefine((projection, context) => {
-      refineContainerKeyingPath(projection, context);
-      refineManifestBundleReferences(
-        projection,
-        containerKeyingPathReferences(projection),
-        context,
-      );
-    }),
-    [
-      containerWriterProjectionPathKekCountRefinement,
-      writerProjectionManifestBundlesRefinement,
-    ],
-  );
-
-export type ContainerWriterProjectionWireResponse = z.infer<
-  typeof ContainerWriterProjectionWireResponseSchema
 >;
 
 export const ContainerSummaryResponseSchema = loosePlainObject({
@@ -456,10 +411,4 @@ export function isContainerWriterProjectionResponse(
   value: unknown,
 ): value is ContainerWriterProjectionResponse {
   return ContainerWriterProjectionResponseSchema.safeParse(value).success;
-}
-
-export function isContainerWriterProjectionWireResponse(
-  value: unknown,
-): value is ContainerWriterProjectionWireResponse {
-  return ContainerWriterProjectionWireResponseSchema.safeParse(value).success;
 }

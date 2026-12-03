@@ -22,8 +22,8 @@ export type ProjectionPolicyEvidenceResponse = z.infer<
 
 /**
  * The served evidence: a directory payload is `null` exactly when the
- * request cited its organization state as held (`d:` in
- * `x-known-manifests`); decoding fills it from the cited bytes.
+ * request cited its organization state as held (`knownCitations.directories`);
+ * decoding fills it from the cited bytes.
  */
 export const ProjectionPolicyEvidenceWireResponseSchema = loosePlainObject({
   organization: PrincipalPolicyHistorySourceResponseSchema.nullable(),

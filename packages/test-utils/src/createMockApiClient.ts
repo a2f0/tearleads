@@ -64,7 +64,6 @@ export function createMockApiClient(
       ),
     }),
     listDocumentAttachments: async () => null,
-    listOrganizationGroupMembers: async () => null,
     moveContainer: async () => null,
     createOrganizationGroup: async () => null,
     commitOrganizationGroupPolicy: async () => null,
@@ -183,8 +182,8 @@ export function createMockApiClient(
           ? { data, ok: true }
           : mockRequestFailure({
               message: "Mock document writer projection unavailable",
-              method: "GET",
-              path: `/documents/${documentId}/writer-projection`,
+              method: "POST",
+              path: "/documents/writer-projections/query",
             });
       };
     derivedDefaults.add(getDocumentWriterProjectionResult);
@@ -200,8 +199,8 @@ export function createMockApiClient(
           ? { data, ok: true }
           : mockRequestFailure({
               message: "Mock container writer projection unavailable",
-              method: "GET",
-              path: `/containers/${containerId}/writer-projection`,
+              method: "POST",
+              path: "/containers/writer-projections/query",
             });
       };
     derivedDefaults.add(getContainerWriterProjectionResult);

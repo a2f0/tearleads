@@ -39,7 +39,10 @@ import {
   waitForPostgresLockWait,
 } from "../../../test/helpers/postgresConcurrency";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { decodeServedContainerProjection } from "../../../test/helpers/servedWriterProjection";
+import {
+  decodeServedContainerProjection,
+  queryContainerWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
 import { runStartOrganizationTrialWorkflow } from "../../workflows/billing/organizationBilling";
 
@@ -93,9 +96,9 @@ async function loadRootFixture(input: {
   readonly ownerToken: string;
   readonly rootContainerId: string;
 }): Promise<StoredRootFixture> {
-  const response = await routeApp.request(
-    `/containers/${input.rootContainerId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${input.ownerToken}` } },
+  const response = await queryContainerWriterProjectionRequest(
+    input.rootContainerId,
+    input.ownerToken,
   );
   const value = decodeServedContainerProjection(await response.json());
   if (!response.ok || !isContainerWriterProjectionResponse(value)) {

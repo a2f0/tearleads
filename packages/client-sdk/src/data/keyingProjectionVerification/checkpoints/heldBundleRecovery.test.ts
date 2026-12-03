@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
-  decodeContainerWriterProjection,
-  encodeContainerWriterProjection,
   isRejectedDecodedProjection,
   rejectDecodedProjection,
 } from "@tearleads/validators/response";
@@ -12,6 +10,8 @@ import {
 } from "@tearleads/validators/util";
 import {
   CONTAINER_ID,
+  decodeSingleContainerProjection,
+  encodeSingleContainerProjection,
   jsonRoundTrip,
   seededFixture,
   seedWrongRow,
@@ -75,9 +75,9 @@ test("a wrong seeded bundle is refused once, dropped, and the next read verifies
     );
     expect([...held.values()]).toEqual([wrong]);
     // The read cites the seeded row, so the server omits the leaf.
-    const cited = decodeContainerWriterProjection(
+    const cited = decodeSingleContainerProjection(
       jsonRoundTrip(
-        encodeContainerWriterProjection(
+        encodeSingleContainerProjection(
           fixture.projection,
           new Set([leaf.manifestHash]),
         ),
@@ -95,8 +95,8 @@ test("a wrong seeded bundle is refused once, dropped, and the next read verifies
     ).toEqual([]);
     expect(
       await verify(
-        decodeContainerWriterProjection(
-          jsonRoundTrip(encodeContainerWriterProjection(fixture.projection)),
+        decodeSingleContainerProjection(
+          jsonRoundTrip(encodeSingleContainerProjection(fixture.projection)),
         ),
       ),
     ).toHaveLength(1);

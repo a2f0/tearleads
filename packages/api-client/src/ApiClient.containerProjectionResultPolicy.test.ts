@@ -1,5 +1,4 @@
 import { expect } from "bun:test";
-import { encodeContainerWriterProjection } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import { createContainerWriterProjectionResponse } from "../test/helpers/apiClientTestFactories";
 import {
@@ -10,6 +9,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { encodeSingleContainerProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 testApiClient(
@@ -18,8 +18,8 @@ testApiClient(
     const calls: CapturedHttpCall[] = [];
     const finishFetch = createDeferred<void>();
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           await finishFetch.promise;
@@ -63,8 +63,8 @@ testApiClient(
     const finishFetch = createDeferred<void>();
     const reportedErrors: string[] = [];
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           await finishFetch.promise;
@@ -102,8 +102,8 @@ testApiClient(
     const finishFetch = createDeferred<void>();
     const reportedErrors: string[] = [];
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           await finishFetch.promise;
@@ -146,12 +146,14 @@ testApiClient(
     const seenHeaders: Array<string | null> = [];
     const projection = createContainerWriterProjectionResponse();
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           seenHeaders.push(request.headers.get("x-caller-specific"));
-          return HttpResponse.json(encodeContainerWriterProjection(projection));
+          return HttpResponse.json(
+            encodeSingleContainerProjectionBatch(projection),
+          );
         },
       ),
     );
@@ -183,8 +185,8 @@ testApiClient(
     const projection = createContainerWriterProjectionResponse();
     let denyFetch = true;
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           if (denyFetch) {
@@ -193,7 +195,9 @@ testApiClient(
               { status: 402, statusText: "Payment Required" },
             );
           }
-          return HttpResponse.json(encodeContainerWriterProjection(projection));
+          return HttpResponse.json(
+            encodeSingleContainerProjectionBatch(projection),
+          );
         },
       ),
     );
@@ -223,8 +227,8 @@ testApiClient(
     const release = Promise.withResolvers<void>();
     let requests = 0;
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
         async () => {
           requests++;
           started.resolve();

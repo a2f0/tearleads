@@ -24,6 +24,10 @@ import {
   grantRootThroughRotatedReadGroup,
   revokeRootRotatedReadGroup,
 } from "../../../test/helpers/rotatedReadGroupGrant";
+import {
+  decodeServedContainerProjection,
+  queryContainerWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { clearAccessManifestVerificationMarkers } from "../../../test/helpers/verificationMarkers";
 import { routeApp } from "../../routeApp";
 
@@ -214,14 +218,15 @@ test("purge proof preserves historical signer membership after group deletion", 
   // Model a new API process: historical verification must use the retained
   // signed public snapshot, not cached full policy material erased on delete.
   await clearAccessManifestVerificationMarkers();
-  const freshProjectionResponse = await routeApp.request(
-    `/containers/${root.kekState.containerId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const freshProjectionResponse = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    owner.token,
   );
   expect(
     freshProjectionResponse.status,
     await freshProjectionResponse.clone().text(),
   ).toBe(200);
+  decodeServedContainerProjection(await freshProjectionResponse.json());
 
   const proofResponse = await routeApp.request(
     `/documents/${created.id}/purge`,

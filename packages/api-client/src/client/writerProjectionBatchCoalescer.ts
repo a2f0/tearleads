@@ -5,8 +5,8 @@ import type {
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
 import {
-  containerWriterProjection,
-  documentWriterProjection,
+  containerWriterProjectionsBatch,
+  documentWriterProjectionsBatch,
 } from "../routes/writerProjections";
 import { retiredRequest } from "../sessionResponse";
 import { SharedRequestScope } from "../sharedRequestScope";
@@ -27,10 +27,10 @@ const MAX_CONCURRENT_CONTAINER_QUERY_SLICES = 2;
 const FALLBACK_SINGLE_CONCURRENCY = 4;
 
 interface QueuedRead<T> {
+  readonly batchPath: string;
   readonly fallbackSingle: () => Promise<RequestResult<T>>;
   readonly id: string;
   readonly resolve: (result: RequestResult<T>) => void;
-  readonly singlePath: string;
   readonly stillCurrent: () => boolean;
 }
 
@@ -82,10 +82,10 @@ export class WriterProjectionBatchCoalescer {
   ): Promise<RequestResult<ContainerWriterProjectionResponse>> {
     return new Promise((resolve) => {
       this.containerQueue.push({
+        batchPath: containerWriterProjectionsBatch.path,
         fallbackSingle,
         id: containerId,
         resolve,
-        singlePath: containerWriterProjection.path(containerId),
         stillCurrent,
       });
       if (!this.containerFlushScheduled) {
@@ -117,10 +117,10 @@ export class WriterProjectionBatchCoalescer {
   ): Promise<RequestResult<DocumentWriterProjectionResponse>> {
     return new Promise((resolve) => {
       this.documentQueue.push({
+        batchPath: documentWriterProjectionsBatch.path,
         fallbackSingle,
         id: documentId,
         resolve,
-        singlePath: documentWriterProjection.path(documentId),
         stillCurrent,
       });
       this.documentFlusher.scheduleIfReady();
@@ -198,6 +198,7 @@ export class WriterProjectionBatchCoalescer {
           await this.fallbackContainerSlice(
             slice,
             result,
+            options.includeMetadataDocument === true,
             fallbackSingle,
             isRetired,
             out,
@@ -250,6 +251,7 @@ export class WriterProjectionBatchCoalescer {
     result: {
       readonly kind: string;
     },
+    includeMetadataDocument: boolean,
     fallbackSingle:
       | ((
           target: ContainerBatchTarget,
@@ -258,7 +260,11 @@ export class WriterProjectionBatchCoalescer {
     isRetired: () => boolean,
     out: Map<string, DecodedContainerWriterProjectionBatchItem>,
   ): Promise<void> {
-    if (!fallbackSingle || result.kind !== "shape") {
+    if (
+      !fallbackSingle ||
+      result.kind !== "shape" ||
+      (slice.length <= 1 && !includeMetadataDocument)
+    ) {
       return;
     }
     await runBoundedConcurrency(
@@ -288,7 +294,7 @@ export class WriterProjectionBatchCoalescer {
     const active: QueuedRead<T>[] = [];
     for (const entry of drained) {
       if (!entry.stillCurrent()) {
-        entry.resolve(retiredRequest("GET", entry.singlePath));
+        entry.resolve(retiredRequest("POST", entry.batchPath));
       } else {
         active.push(entry);
       }
@@ -337,14 +343,14 @@ export class WriterProjectionBatchCoalescer {
       scope.current,
     );
     if (!batchResult.ok) {
-      // Single-item shape faults fall back per entry so valid siblings isolate cleanly.
-      if (batchResult.kind === "shape") {
+      // Multi-item shape faults fall back per entry so valid siblings isolate cleanly.
+      if (batchResult.kind === "shape" && chunk.length > 1) {
         await Promise.all(
           chunk.map(async (entry) =>
             entry.resolve(
               entry.stillCurrent()
                 ? await entry.fallbackSingle()
-                : retiredRequest("GET", entry.singlePath),
+                : retiredRequest("POST", entry.batchPath),
             ),
           ),
         );
@@ -366,15 +372,15 @@ export class WriterProjectionBatchCoalescer {
     batchResult: Extract<RequestResult<never>, { readonly ok: false }>,
   ): RequestResult<T> {
     if (!entry.stillCurrent() || batchResult.kind === "cancelled") {
-      return retiredRequest("GET", entry.singlePath);
+      return retiredRequest("POST", entry.batchPath);
     }
     return this.context.runtime.responseRequest.reportFailure({
       ...(batchResult.code === undefined ? {} : { code: batchResult.code }),
       kind: batchResult.kind,
-      message: `GET ${entry.singlePath}: ${batchResult.message}`,
-      method: "GET",
+      message: batchResult.message,
+      method: "POST",
       options: { reportErrors: false },
-      path: entry.singlePath,
+      path: entry.batchPath,
       status: batchResult.status,
       statusText: batchResult.statusText,
       suppressNetworkNotification: true,
@@ -386,7 +392,7 @@ export class WriterProjectionBatchCoalescer {
     item: BatchItem<T> | undefined,
   ): Promise<void> {
     if (!entry.stillCurrent()) {
-      entry.resolve(retiredRequest("GET", entry.singlePath));
+      entry.resolve(retiredRequest("POST", entry.batchPath));
       return;
     }
     if (!item) {
@@ -401,10 +407,10 @@ export class WriterProjectionBatchCoalescer {
               ? {}
               : { code: item.failure.code }),
             kind: "http",
-            message: `GET ${entry.singlePath}: ${item.failure.status} (${item.failure.error})`,
-            method: "GET",
+            message: `POST ${entry.batchPath}: ${item.failure.status} (${item.failure.error})`,
+            method: "POST",
             options: { reportErrors: false },
-            path: entry.singlePath,
+            path: entry.batchPath,
             status: item.failure.status,
             statusText: "",
           }),

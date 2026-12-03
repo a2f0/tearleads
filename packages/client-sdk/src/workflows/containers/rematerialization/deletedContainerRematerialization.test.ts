@@ -39,8 +39,8 @@ test("a deleted signed grant does not block rotation of the remaining live grant
                 status: 404,
                 code: CONTAINER_NOT_FOUND_ERROR_CODE,
                 message: "Container not found",
-                method: "GET",
-                path: `/containers/${id}/writer-projection`,
+                method: "POST",
+                path: "/containers/writer-projections/query",
                 report: () => {},
                 statusText: "Not Found",
               };

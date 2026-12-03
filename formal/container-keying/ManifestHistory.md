@@ -14,9 +14,9 @@ that reaching a verification budget never prevents revocation.
 | `Rekey` / `RotationAllowed` | a rekey or revoke starts a new key; its own minting resolves only its parent's targets through `assertParentKekStateCurrent`, so its own overflow never refuses it |
 | `Recite` | `deriveUnrotatedContainerManifestState` refuses a recite at or past `MAX_CONTAINER_RECITATION_EPOCH` (512), an absolute epoch ceiling a rekey does not reset |
 | `held` / `Evict` | `writeVerifiedManifestBundlesInTransaction` stores bundles in the transaction that finalizes their projection's checkpoints, bounded and pruned oldest first; damaged rows are dropped by `loadVerifiedManifestCitations` |
-| `Citable` / `CiteHeldBytes` | `heldManifestCitations` copies the exact stored bytes a request cites, at most `KNOWN_MANIFEST_HINT_LIMIT` hashes, plus at most `KNOWN_DIRECTORY_HINT_LIMIT` held directory payloads that hash to their own signed organization states |
-| `Omitted` / `OmitOnlyCited` | `encodeContainerWriterProjection` and `encodeDocumentWriterProjection` omit only hashes (and directory payloads of states) the request cited, after the ordinary build, authorization and stored-evidence verification |
-| `Rebuilds` / `RefetchUncited` | `decodeContainerWriterProjection` and `decodeDocumentWriterProjection` fill omissions, directory payloads included, only from the cited bytes; a gap makes `citedProjectionRead` refetch once with no hints |
+| `Citable` / `CiteHeldBytes` | `heldManifestCitationsBatch` copies the exact stored bytes a request cites, at most `MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS` hashes, plus at most `MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS` held directory payloads that hash to their own signed organization states |
+| `Omitted` / `OmitOnlyCited` | `encodeContainerWriterProjectionBatch` and `encodeDocumentWriterProjectionBatch` omit only hashes (and directory payloads of states) the request cited, after the ordinary build, authorization and stored-evidence verification |
+| `Rebuilds` / `RefetchUncited` | `decodeContainerWriterProjectionBatch` and `decodeDocumentWriterProjectionBatch` fill omissions, directory payloads included, only from the cited bytes; a gap makes `runCitedBatchRead` refetch once with no hints |
 
 The model abstracts one valid object history, with complete retained evidence
 and an authorized actor. A device's durable verified-bundle table is the set
@@ -64,10 +64,10 @@ Document ancestor queries share a request-local binary ancestor index: indexing
 N manifests uses O(N log N) time and space, and each indexed lineage query
 takes O(log N). The index expands only down to requested floors.
 
-Writer projections cite each manifest by hash. A projection read may
-list, in `x-known-manifests`, up to 48 manifest hashes whose verified bundles
-the device durably holds; the API omits exactly those it would have served and
-names them in `omittedBundles`. The device refills each omission from the bytes
+Writer projections cite each manifest by hash. A projection query may list, in
+its `knownCitations` body field, manifest hashes whose verified bundles the
+device durably holds; the API omits exactly those it would have served and names
+them in `omittedBundles`. The device refills each omission from the bytes it
 it cited and verifies the rebuilt projection as if it had arrived whole, so a
 held bundle is evidence bytes, never a verification result. `Read` checks the
 two rules that keep honest reads available whatever the device evicted: cite

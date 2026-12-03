@@ -10,6 +10,10 @@ import {
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
+import {
+  decodeServedContainerProjection,
+  queryContainerWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
 
 test("a writer cannot relabel user KEK recipients and poison the shared head", async () => {
@@ -74,9 +78,10 @@ test("a writer cannot relabel user KEK recipients and poison the shared head", a
   // The rejected transaction did not advance the head: the original signed
   // request still commits, and the owner can read the resulting projection.
   expect((await post(writer.token, "rekey", rekey.request)).status).toBe(200);
-  const projection = await routeApp.request(
-    `/containers/${root.kekState.containerId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const projection = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    owner.token,
   );
   expect(projection.status).toBe(200);
+  decodeServedContainerProjection(await projection.json());
 });

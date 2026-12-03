@@ -249,7 +249,7 @@ testApiClient("accepts the global database-unavailable failure", async () => {
 
 testApiClient("rejects malformed coded writer-projection absence", async () => {
   server.use(
-    http.get(`${apiBaseUrl}/documents/:documentId/writer-projection`, () =>
+    http.post(`${apiBaseUrl}/documents/writer-projections/query`, () =>
       HttpResponse.json(
         { code: DOCUMENT_NOT_FOUND_ERROR_CODE, error: "" },
         { status: 404, statusText: "Not Found" },

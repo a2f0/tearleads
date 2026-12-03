@@ -21,15 +21,42 @@ import {
   createDocument,
 } from "../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../test/helpers/registerUser";
+import {
+  decodeServedContainerProjection,
+  decodeServedContainerProjectionItem,
+  decodeServedDocumentProjection,
+  decodeServedDocumentProjectionItem,
+  queryContainerWriterProjectionRequest,
+  queryDocumentWriterProjectionRequest,
+} from "../../test/helpers/servedWriterProjection";
 import { routeApp } from "../routeApp";
 
-async function expectIntegrityConflict(response: Response): Promise<void> {
-  expect(response.status).toBe(409);
-  expect(await response.json()).toEqual(
-    expect.objectContaining({
+async function expectContainerIntegrityConflict(
+  response: Response,
+): Promise<void> {
+  expect(response.status).toBe(200);
+  expect(
+    decodeServedContainerProjectionItem(await response.json()),
+  ).toMatchObject({
+    failure: expect.objectContaining({
       error: expect.stringContaining("failed integrity verification"),
+      status: 409,
     }),
-  );
+  });
+}
+
+async function expectDocumentIntegrityConflict(
+  response: Response,
+): Promise<void> {
+  expect(response.status).toBe(200);
+  expect(
+    decodeServedDocumentProjectionItem(await response.json()),
+  ).toMatchObject({
+    failure: expect.objectContaining({
+      error: expect.stringContaining("failed integrity verification"),
+      status: 409,
+    }),
+  });
 }
 
 test("container projection rejects a database-injected user grant", async () => {
@@ -58,12 +85,12 @@ test("container projection rejects a database-injected user grant", async () => 
     })
     .where(eq(accessManifests.manifestHash, root.bundle.manifestHash));
 
-  const response = await routeApp.request(
-    `/containers/${root.kekState.containerId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const response = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    owner.token,
   );
 
-  await expectIntegrityConflict(response);
+  await expectContainerIntegrityConflict(response);
 });
 
 test("document projection rejects a database-injected link", async () => {
@@ -83,12 +110,12 @@ test("document projection rejects a database-injected link", async () => {
     })
     .where(eq(accessManifests.manifestHash, created.manifestHash));
 
-  const response = await routeApp.request(
-    `/documents/${created.id}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const response = await queryDocumentWriterProjectionRequest(
+    created.id,
+    owner.token,
   );
 
-  await expectIntegrityConflict(response);
+  await expectDocumentIntegrityConflict(response);
 });
 
 test("container projection maps a tampered principal policy to 409", async () => {
@@ -114,12 +141,12 @@ test("container projection maps a tampered principal policy to 409", async () =>
       ),
     );
 
-  const response = await routeApp.request(
-    `/containers/${root.kekState.containerId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const response = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    owner.token,
   );
 
-  await expectIntegrityConflict(response);
+  await expectContainerIntegrityConflict(response);
 });
 
 test("container projection rejects a signer key edit after caching", async () => {
@@ -127,12 +154,13 @@ test("container projection rejects a signer key edit after caching", async () =>
   await registerUser(owner);
   await authenticate(owner);
   const root = await bootstrapRoot(owner);
-  const projectionPath = `/containers/${root.kekState.containerId}/writer-projection`;
 
-  const verifiedResponse = await routeApp.request(projectionPath, {
-    headers: { Authorization: `Bearer ${owner.token}` },
-  });
+  const verifiedResponse = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    owner.token,
+  );
   expect(verifiedResponse.status).toBe(200);
+  decodeServedContainerProjection(await verifiedResponse.json());
 
   const replacementSigner = createTestUser();
   await db
@@ -144,10 +172,11 @@ test("container projection rejects a signer key edit after caching", async () =>
     })
     .where(eq(users.id, owner.userId));
 
-  const response = await routeApp.request(projectionPath, {
-    headers: { Authorization: `Bearer ${owner.token}` },
-  });
-  await expectIntegrityConflict(response);
+  const response = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    owner.token,
+  );
+  await expectContainerIntegrityConflict(response);
 });
 
 test("document projection rejects a stored event signature edit", async () => {
@@ -156,22 +185,24 @@ test("document projection rejects a stored event signature edit", async () => {
   await authenticate(owner);
   const root = await bootstrapRoot(owner);
   const created = await createDocument({ owner, root });
-  const projectionPath = `/documents/${created.id}/writer-projection`;
 
-  const verifiedResponse = await routeApp.request(projectionPath, {
-    headers: { Authorization: `Bearer ${owner.token}` },
-  });
+  const verifiedResponse = await queryDocumentWriterProjectionRequest(
+    created.id,
+    owner.token,
+  );
   expect(verifiedResponse.status).toBe(200);
+  decodeServedDocumentProjection(await verifiedResponse.json());
 
   await db
     .update(accessEvents)
     .set({ signature: "tampered-signature" })
     .where(eq(accessEvents.eventHash, created.accessManifest.event.eventHash));
 
-  const response = await routeApp.request(projectionPath, {
-    headers: { Authorization: `Bearer ${owner.token}` },
-  });
-  await expectIntegrityConflict(response);
+  const response = await queryDocumentWriterProjectionRequest(
+    created.id,
+    owner.token,
+  );
+  await expectDocumentIntegrityConflict(response);
 });
 
 test("child projection accepts a historical parent pin after parent share", async () => {
@@ -202,9 +233,10 @@ test("child projection accepts a historical parent pin after parent share", asyn
   );
   expect(shareResponse.status).toBe(200);
 
-  const projectionResponse = await routeApp.request(
-    `/containers/${child.containerId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const projectionResponse = await queryContainerWriterProjectionRequest(
+    child.containerId,
+    owner.token,
   );
   expect(projectionResponse.status).toBe(200);
+  decodeServedContainerProjection(await projectionResponse.json());
 });

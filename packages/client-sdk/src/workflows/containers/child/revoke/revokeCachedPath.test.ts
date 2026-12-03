@@ -7,12 +7,10 @@ import {
 } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
 import type { ContainerRotationRequest } from "@tearleads/validators/request";
-import {
-  CONTAINER_MUTATION_ERROR_CODES,
-  encodeContainerWriterProjection,
-} from "@tearleads/validators/response";
+import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import { createRecipientIdentityResolver } from "../../../../../test/helpers/data/containerFixtures";
 import { createContainerServer } from "../../../../../test/helpers/data/containerMutationServer";
+import { encodeSingleContainerProjection } from "../../../../../test/helpers/data/heldBundleFixtures";
 import { createRotatedAncestorFixture } from "../../../../../test/helpers/workflows/ancestorRotationRecovery";
 import { createContainerMutationServiceFixture } from "../../../../../test/helpers/workflows/containerMutationServiceFixture";
 import { KeyingCheckpointRepository } from "../../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
@@ -171,13 +169,30 @@ test.each(["submission", "planning"] as const)(
     const http = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      fetch: (request) => {
-        const id = new URL(request.url).pathname.split("/")[2] ?? "";
+      fetch: async (request) => {
+        const body = (await request.json()) as {
+          readonly containerIds?: readonly string[];
+        };
+        const id = body.containerIds?.[0] ?? "";
         if (id === "child") childFetches += 1;
         const projection = server.project(id);
         return projection
-          ? Response.json(encodeContainerWriterProjection(projection))
-          : new Response(null, { status: 404 });
+          ? Response.json(encodeSingleContainerProjection(projection))
+          : Response.json({
+              bundles: {},
+              omittedBundles: [],
+              policyEvidenceByOrganization: {},
+              results: [
+                {
+                  containerId: id,
+                  failure: {
+                    code: "container_not_found",
+                    error: "Container not found",
+                    status: 404,
+                  },
+                },
+              ],
+            });
       },
     });
     const cached = new ApiClient(http.url.origin);

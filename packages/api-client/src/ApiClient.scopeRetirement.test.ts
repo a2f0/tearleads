@@ -1,8 +1,5 @@
 import { expect } from "bun:test";
-import {
-  encodeDocumentWriterProjection,
-  SESSION_ERROR_CODES,
-} from "@tearleads/validators/response";
+import { SESSION_ERROR_CODES } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import { createDocumentWriterProjectionResponse } from "../test/helpers/apiClientTestFactories";
 import {
@@ -11,11 +8,12 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { encodeSingleDocumentProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 import { ApiRequestMetrics } from "./apiRequestMetrics";
 import type { ApiNetworkError } from "./networkFailure";
 
-const projectionPath = `${apiBaseUrl}/documents/:documentId/writer-projection`;
+const projectionPath = `${apiBaseUrl}/documents/writer-projections/query`;
 const expired = () =>
   HttpResponse.json(
     { code: SESSION_ERROR_CODES.refreshRequired, error: "Expired session" },
@@ -51,10 +49,12 @@ testApiClient(
     const release = createDeferred<void>();
     let gets = 0;
     server.use(
-      http.get(projectionPath, async () => {
+      http.post(projectionPath, async () => {
         gets += 1;
         await release.promise;
-        return HttpResponse.json(encodeDocumentWriterProjection(projection));
+        return HttpResponse.json(
+          encodeSingleDocumentProjectionBatch(projection),
+        );
       }),
     );
     const client = new ApiClient(apiBaseUrl);
@@ -89,7 +89,7 @@ for (const [name, retire] of Object.entries(retirements)) {
       const release = createDeferred<void>();
       let gets = 0;
       server.use(
-        http.get(projectionPath, async () => {
+        http.post(projectionPath, async () => {
           gets += 1;
           entered.resolve();
           await release.promise;
@@ -129,14 +129,16 @@ testApiClient(
     const release = createDeferred<void>();
     let gets = 0;
     server.use(
-      http.get(projectionPath, async () => {
+      http.post(projectionPath, async () => {
         gets += 1;
         if (gets === 1) {
           entered.resolve();
           await release.promise;
           return expired();
         }
-        return HttpResponse.json(encodeDocumentWriterProjection(projection));
+        return HttpResponse.json(
+          encodeSingleDocumentProjectionBatch(projection),
+        );
       }),
     );
     const { client, renewals } = renewingClient();
@@ -167,14 +169,16 @@ testApiClient(
     const release = createDeferred<void>();
     let gets = 0;
     server.use(
-      http.get(projectionPath, async () => {
+      http.post(projectionPath, async () => {
         gets += 1;
         if (gets === 1) {
           entered.resolve();
           await release.promise;
           return expired();
         }
-        return HttpResponse.json(encodeDocumentWriterProjection(projection));
+        return HttpResponse.json(
+          encodeSingleDocumentProjectionBatch(projection),
+        );
       }),
     );
     const { client, renewals } = renewingClient();

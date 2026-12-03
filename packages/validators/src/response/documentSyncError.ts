@@ -199,24 +199,3 @@ export const DocumentProjectionErrorCodeSchema = z.literal([
 export type DocumentProjectionErrorCode = z.infer<
   typeof DocumentProjectionErrorCodeSchema
 >;
-
-// Preserve the writer-projection route's existing sync-code surface. Rotation
-// checkpoint coverage is a document-sync submission concern and must not leak
-// into this read endpoint merely because both responses share this module.
-const DocumentWriterProjectionSyncErrorCodeSchema = z.literal([
-  DOCUMENT_SYNC_ERROR_CODES.conflict,
-  DOCUMENT_SYNC_ERROR_CODES.stateStale,
-  DOCUMENT_SYNC_ERROR_CODES.updateIdConflict,
-]);
-
-export const DocumentWriterProjectionErrorResponseSchema = z.looseObject({
-  code: z.union([
-    DocumentProjectionErrorCodeSchema,
-    DocumentWriterProjectionSyncErrorCodeSchema,
-  ]),
-  error: z.string().min(1),
-});
-
-export type DocumentWriterProjectionErrorResponse = z.infer<
-  typeof DocumentWriterProjectionErrorResponseSchema
->;

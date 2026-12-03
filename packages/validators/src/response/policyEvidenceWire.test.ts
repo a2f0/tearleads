@@ -4,16 +4,18 @@ import {
   createDocumentWriterProjectionResponse,
   jsonRoundTrip,
 } from "../operation/openApiTestFixtures";
-import { ContainerWriterProjectionWireResponseSchema } from "./container";
-import { DocumentWriterProjectionWireResponseSchema } from "./documentMutation";
 import type { PrincipalStatePayloadResponse } from "./principalSnapshot";
 import type { ProjectionPolicyEvidenceResponse } from "./projectionPolicyEvidence";
 import {
-  decodeContainerWriterProjection,
-  decodeDocumentWriterProjection,
-  encodeContainerWriterProjection,
-  encodeDocumentWriterProjection,
-} from "./writerProjectionWire";
+  decodeContainerWriterProjectionBatch,
+  decodeDocumentWriterProjectionBatch,
+  encodeContainerWriterProjectionBatch,
+  encodeDocumentWriterProjectionBatch,
+} from "./writerProjectionBatchWire";
+import {
+  QueryContainerWriterProjectionsWireResponseSchema,
+  QueryDocumentWriterProjectionsWireResponseSchema,
+} from "./writerProjectionQuery";
 
 const CURRENT = "c".repeat(64);
 const OLDER = "d".repeat(64);
@@ -47,41 +49,54 @@ test("a cited directory payload travels as null and refills from the cited bytes
     ...createContainerWriterProjectionResponse(),
     policyEvidence: evidence(),
   };
-  const wire = ContainerWriterProjectionWireResponseSchema.parse(
+  const { policyEvidence, ...path } = projection;
+  const wire = QueryContainerWriterProjectionsWireResponseSchema.parse(
     jsonRoundTrip(
-      encodeContainerWriterProjection(
-        projection,
-        new Set(),
-        undefined,
-        new Set([CURRENT, UNKNOWN]),
-      ),
+      encodeContainerWriterProjectionBatch({
+        heldDirectories: new Set([CURRENT, UNKNOWN]),
+        policyEvidenceByOrganization: {
+          [path.organizationId]: policyEvidence,
+        },
+        results: [{ containerId: path.containerId, projection: path }],
+      }),
     ),
   );
   // Only the cited state is omitted; an unknown hash changes nothing.
   expect(
-    wire.policyEvidence.organizationPayloads.map(({ payload }) => payload),
+    wire.policyEvidenceByOrganization[
+      path.organizationId
+    ]?.organizationPayloads.map(({ payload }) => payload),
   ).toEqual([null, payload(OLDER)]);
   const held = new Map([[CURRENT, payload(CURRENT)]]);
-  const decoded = decodeContainerWriterProjection(
+  const decoded = decodeContainerWriterProjectionBatch(
     wire,
     new Map(),
     new Map(),
     held,
   );
-  expect(decoded).toEqual(projection);
+  const first = decoded?.[0];
+  if (!first || "failure" in first) throw new Error("expected decoded item");
+  expect(first.projection).toEqual(projection);
   // Each refill is its own copy of the cited bytes.
-  expect(decoded?.policyEvidence.organizationPayloads[0]?.payload).not.toBe(
-    held.get(CURRENT),
-  );
+  expect(
+    first.projection.policyEvidence.organizationPayloads[0]?.payload,
+  ).not.toBe(held.get(CURRENT));
   // Without the cited bytes the response is unusable and the caller refetches
   // in full. Bytes held under the wrong state are caught by the reader, which
   // checks every payload against its state's signed payloadCiphertextHash.
-  expect(decodeContainerWriterProjection(wire)).toBeNull();
+  expect(decodeContainerWriterProjectionBatch(wire)).toBeNull();
   // Nothing cited: every payload travels.
   expect(
-    ContainerWriterProjectionWireResponseSchema.parse(
-      jsonRoundTrip(encodeContainerWriterProjection(projection)),
-    ).policyEvidence,
+    QueryContainerWriterProjectionsWireResponseSchema.parse(
+      jsonRoundTrip(
+        encodeContainerWriterProjectionBatch({
+          policyEvidenceByOrganization: {
+            [path.organizationId]: policyEvidence,
+          },
+          results: [{ containerId: path.containerId, projection: path }],
+        }),
+      ),
+    ).policyEvidenceByOrganization[path.organizationId],
   ).toEqual(projection.policyEvidence);
 });
 
@@ -90,26 +105,37 @@ test("document projections omit and refill cited directory payloads", () => {
     ...createDocumentWriterProjectionResponse(),
     policyEvidence: evidence(),
   };
-  const wire = DocumentWriterProjectionWireResponseSchema.parse(
+  const { policyEvidence, ...compact } = projection;
+  const organizationId =
+    compact.authorizingContainerPaths[0]?.organizationId ?? "organization-1";
+  const wire = QueryDocumentWriterProjectionsWireResponseSchema.parse(
     jsonRoundTrip(
-      encodeDocumentWriterProjection(
-        projection,
-        new Set(),
-        undefined,
-        new Set([OLDER]),
-      ),
+      encodeDocumentWriterProjectionBatch({
+        heldDirectories: new Set([OLDER]),
+        policyEvidenceByOrganization: { [organizationId]: policyEvidence },
+        results: [
+          {
+            documentId: compact.documentId,
+            organizationId,
+            projection: compact,
+          },
+        ],
+      }),
     ),
   );
   expect(
-    wire.policyEvidence.organizationPayloads.map(({ payload }) => payload),
-  ).toEqual([payload(CURRENT), null]);
-  expect(
-    decodeDocumentWriterProjection(
-      wire,
-      new Map(),
-      new Map(),
-      new Map([[OLDER, payload(OLDER)]]),
+    wire.policyEvidenceByOrganization[organizationId]?.organizationPayloads.map(
+      ({ payload }) => payload,
     ),
-  ).toEqual(projection);
-  expect(decodeDocumentWriterProjection(wire)).toBeNull();
+  ).toEqual([payload(CURRENT), null]);
+  const decoded = decodeDocumentWriterProjectionBatch(
+    wire,
+    new Map(),
+    new Map(),
+    new Map([[OLDER, payload(OLDER)]]),
+  );
+  const first = decoded?.[0];
+  if (!first || "failure" in first) throw new Error("expected decoded item");
+  expect(first.projection).toEqual(projection);
+  expect(decodeDocumentWriterProjectionBatch(wire)).toBeNull();
 });

@@ -1,62 +1,74 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
-import { ContainerWriterProjectionWireResponseSchema } from "@tearleads/validators/response";
-import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
+import {
+  type KnownProjectionCitationsRequest,
+  MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS,
+} from "@tearleads/validators/request";
+import { QueryContainerWriterProjectionsWireResponseSchema } from "@tearleads/validators/response";
+import {
+  asVerifiedContainerManifest,
+  bootstrapRoot,
+} from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
-import { routeApp } from "../../routeApp";
+import { queryContainerWriterProjectionRequest } from "../../../test/helpers/servedWriterProjection";
 
 test("a projection read omits exactly the directory payloads whose states it cites", async () => {
   const owner = createTestUser();
   await registerAndAuthenticateUsers(owner);
   const root = await bootstrapRoot(owner);
-  const read = async (hint?: string) => {
-    const response = await routeApp.request(
-      `/containers/${root.kekState.containerId}/writer-projection`,
-      {
-        headers: {
-          Authorization: `Bearer ${owner.token}`,
-          ...(hint === undefined ? {} : { "x-known-manifests": hint }),
-        },
-      },
+  const organizationId = asVerifiedContainerManifest(root.bundle).state
+    .organizationId;
+  const read = async (knownCitations?: KnownProjectionCitationsRequest) => {
+    const response = await queryContainerWriterProjectionRequest(
+      root.kekState.containerId,
+      owner.token,
+      knownCitations === undefined ? undefined : { knownCitations },
     );
     expect(response.status).toBe(200);
-    return ContainerWriterProjectionWireResponseSchema.parse(
+    return QueryContainerWriterProjectionsWireResponseSchema.parse(
       await response.json(),
     );
   };
   const full = await read();
-  const payloads = full.policyEvidence.organizationPayloads;
+  const fullEvidence = full.policyEvidenceByOrganization[organizationId];
+  if (!fullEvidence) throw new Error("Expected organization policy evidence");
+  const payloads = fullEvidence.organizationPayloads;
   const [directory] = payloads;
   if (!directory?.payload) throw new Error("Expected a directory payload");
   const cited = directory.reference.stateHash;
   // An unknown state hash changes nothing.
-  const omitted = await read(`d:${cited},d:${"0".repeat(64)}`);
-  expect(omitted.policyEvidence.organizationPayloads).toEqual(
+  const omitted = await read({ directories: [cited, "0".repeat(64)] });
+  const omittedEvidence = omitted.policyEvidenceByOrganization[organizationId];
+  if (!omittedEvidence)
+    throw new Error("Expected organization policy evidence");
+  expect(omittedEvidence.organizationPayloads).toEqual(
     payloads.map((entry) =>
       entry.reference.stateHash === cited ? { ...entry, payload: null } : entry,
     ),
   );
   // The sources, heads and bundles still travel as for any reader.
-  expect(omitted.policyEvidence.organization?.head).toEqual(
-    full.policyEvidence.organization?.head,
+  expect(omittedEvidence.organization?.head).toEqual(
+    fullEvidence.organization?.head,
   );
   expect(omitted.bundles).toEqual(full.bundles);
   expect(omitted.omittedBundles).toEqual([]);
-  // A directory hint is not a manifest hint: the same hash under `m:`
+  // A directory hint is not a manifest hint: the same hash under `manifests`
   // omits no payload.
   expect(
-    (await read(`m:${cited}`)).policyEvidence.organizationPayloads,
+    (await read({ manifests: [cited] })).policyEvidenceByOrganization[
+      organizationId
+    ]?.organizationPayloads,
   ).toEqual(payloads);
-  // More than eight directory hints is a malformed header.
-  const refused = await routeApp.request(
-    `/containers/${root.kekState.containerId}/writer-projection`,
+  // Exceeding the directory hint bound is rejected at the HTTP boundary.
+  const refused = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    owner.token,
     {
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "x-known-manifests": Array.from(
-          { length: 9 },
-          (_, index) => `d:${index.toString(16).padStart(64, "0")}`,
-        ).join(","),
+      knownCitations: {
+        directories: Array.from(
+          { length: MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS + 1 },
+          (_, index) => index.toString(16).padStart(64, "0"),
+        ),
       },
     },
   );

@@ -257,13 +257,13 @@ test("folder creation, document linking, unlinking and trash have separate reque
       // attachment row for the document. Compact v2 grants and citations leave
       // 17.4 KB sent and 15.5 KB received; keep ~10% response headroom.
       total: 4,
-      bodyBytes: { request: 17_650, response: 17_000 },
+      bodyBytes: { request: 19_200, response: 17_000 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
         "GET /principals/history": 0,
         "GET /documents/:documentId/attachments": 0,
-        "GET /documents/:documentId/writer-projection": 1,
+        "POST /documents/writer-projections/query": 1,
         "POST /documents/:documentId/sync": 1,
         "POST /documents/:documentId/unlink": 1,
       },
@@ -295,14 +295,14 @@ test("folder creation, document linking, unlinking and trash have separate reque
       // projection). Compact v2 grants, authored KEK citations, and
       // held-directory citations leave 26.2 KB sent and 3.1 KB received.
       total: 4,
-      bodyBytes: { request: 26_700, response: 3_600 },
+      bodyBytes: { request: 28_000, response: 3_600 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
         "GET /principals/history": 0,
         "GET /documents/:documentId/attachments": 0,
-        "GET /containers/:containerId/writer-projection": 1,
-        "GET /documents/:documentId/writer-projection": 0,
+        "POST /containers/writer-projections/query": 1,
+        "POST /documents/writer-projections/query": 0,
         "POST /documents/:documentId/link": 1,
         "POST /documents/:documentId/sync": 0,
         "POST /documents/:documentId/unlink": 1,
@@ -332,14 +332,14 @@ test("folder creation, document linking, unlinking and trash have separate reque
       // move to Trash to one policy check, one document projection, the move,
       // and one sync (measured 4, down from 10; 15.7 KB sent, 6.6 KB received).
       total: 4,
-      bodyBytes: { request: 16_300, response: 7_400 },
+      bodyBytes: { request: 17_800, response: 7_400 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
         "GET /principals/history": 0,
         "POST /containers/documents/query": 0,
-        "GET /containers/:containerId/writer-projection": 0,
-        "GET /documents/:documentId/writer-projection": 1,
+        "POST /containers/writer-projections/query": 0,
+        "POST /documents/writer-projections/query": 1,
         "GET /organizations/:organizationId/read-model": 0,
         "POST /containers/:containerId/move": 1,
         "POST /containers/parent-lanes/query": 0,
@@ -366,15 +366,14 @@ test("folder creation, document linking, unlinking and trash have separate reque
       // policy warmers keep restoring the folder to root to 5 calls (down from
       // 11; 17.8 KB sent including body knownCitations, 9.6 KB received).
       total: 5,
-      bodyBytes: { request: 18_500, response: 10_600 },
+      bodyBytes: { request: 20_000, response: 10_600 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
         "GET /principals/history": 0,
         "POST /containers/documents/query": 0,
-        "GET /containers/:containerId/writer-projection": 0,
         "POST /containers/writer-projections/query": 1,
-        "GET /documents/:documentId/writer-projection": 1,
+        "POST /documents/writer-projections/query": 1,
         "GET /organizations/:organizationId/read-model": 0,
         "POST /containers/:containerId/move": 1,
         "POST /containers/parent-lanes/query": 0,

@@ -1,0 +1,123 @@
+import { expect, test } from "bun:test";
+import { createMockApiClient, createTestExecSql } from "@tearleads/test-utils";
+import {
+  organizationReadModelOrganizationId,
+  organizationReadModelSnapshot,
+  organizationReadModelUserId,
+} from "../../../test/helpers/data/organizationReadModelProjectionFixtures";
+import {
+  createInternalRuntimeFixture,
+  createWorkflowInputFixture,
+} from "../../../test/helpers/workflows/internalRuntimeFixtures";
+import type { InternalWorkflowRuntimeInput } from "../runtime/workflowRuntime";
+import { createOrganizations } from ".";
+
+const GROUP_ID = `group-${organizationReadModelOrganizationId}`;
+
+test("loadGroupMembers returns null without an authenticated organization or groupId", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "organizations-load-group-members-unauthenticated",
+  );
+  let readModelRequests = 0;
+  let auth: Partial<InternalWorkflowRuntimeInput["auth"]> = {
+    isAuthenticated: false,
+    organizationId: organizationReadModelOrganizationId,
+    userId: organizationReadModelUserId,
+  };
+  const organizations = createOrganizations(
+    createInternalRuntimeFixture(() =>
+      createWorkflowInputFixture({
+        apiClient: createMockApiClient({
+          async getOrganizationReadModelResult() {
+            readModelRequests += 1;
+            return { data: organizationReadModelSnapshot(), ok: true };
+          },
+        }),
+        auth,
+        execSql,
+      }),
+    ),
+    () => {
+      throw new Error("No organization is resumed in this test");
+    },
+  );
+
+  try {
+    await expect(organizations.loadGroupMembers(GROUP_ID)).resolves.toBeNull();
+
+    auth = {
+      isAuthenticated: true,
+      organizationId: null,
+      userId: organizationReadModelUserId,
+    };
+    await expect(organizations.loadGroupMembers(GROUP_ID)).resolves.toBeNull();
+
+    auth = {
+      isAuthenticated: true,
+      organizationId: organizationReadModelOrganizationId,
+      userId: organizationReadModelUserId,
+    };
+    await expect(organizations.loadGroupMembers("")).resolves.toBeNull();
+
+    expect(readModelRequests).toBe(0);
+  } finally {
+    close();
+  }
+});
+
+test("loadGroupMembers reconciles once on local miss and serves subsequent reads locally", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "organizations-load-group-members-cache-and-reconcile",
+  );
+  const requestedOrganizations: string[] = [];
+  const workflowInput = createWorkflowInputFixture({
+    apiClient: createMockApiClient({
+      async getOrganizationReadModelResult(organizationId) {
+        requestedOrganizations.push(organizationId);
+        return { data: organizationReadModelSnapshot(), ok: true };
+      },
+    }),
+    auth: {
+      isAuthenticated: true,
+      organizationId: organizationReadModelOrganizationId,
+      userId: organizationReadModelUserId,
+    },
+    execSql,
+  });
+  const organizations = createOrganizations(
+    createInternalRuntimeFixture(() => workflowInput),
+    () => {
+      throw new Error("No organization is resumed in this test");
+    },
+  );
+
+  try {
+    // Cold local store: reconciles the organization read model once and re-reads locally.
+    const fetched = await organizations.loadGroupMembers(GROUP_ID);
+    expect(fetched).toEqual({
+      groupId: GROUP_ID,
+      members: [{ role: "admin", userId: organizationReadModelUserId }],
+      organizationId: organizationReadModelOrganizationId,
+    });
+    expect(requestedOrganizations).toEqual([
+      organizationReadModelOrganizationId,
+    ]);
+
+    // Warm local store: returns cached local group members with 0 reconcile/network calls.
+    const cached = await organizations.loadGroupMembers(GROUP_ID);
+    expect(cached).toEqual(fetched);
+    expect(requestedOrganizations).toEqual([
+      organizationReadModelOrganizationId,
+    ]);
+
+    // Unknown group reconciles once and returns null when still absent.
+    const missing = await organizations.loadGroupMembers("missing-group");
+    expect(missing).toBeNull();
+    expect(requestedOrganizations).toEqual([
+      organizationReadModelOrganizationId,
+      organizationReadModelOrganizationId,
+    ]);
+  } finally {
+    close();
+  }
+});

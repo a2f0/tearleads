@@ -20,6 +20,10 @@ import {
   createDocumentRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
+import {
+  decodeServedDocumentProjection,
+  queryDocumentWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
 import {
   BlobMutationError,
@@ -219,11 +223,12 @@ test("a stored envelope with an unrecognized metadata key still projects", async
     })
     .where(eq(documentContentKeyTargets.id, stored.id));
 
-  const projection = await routeApp.request(
-    `/documents/${document.id}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const projection = await queryDocumentWriterProjectionRequest(
+    document.id,
+    owner.token,
   );
   const body = await projection.text();
   expect({ status: projection.status, body }).toMatchObject({ status: 200 });
   expect(body).toContain('"unrecognized":"carried"');
+  decodeServedDocumentProjection(JSON.parse(body));
 });

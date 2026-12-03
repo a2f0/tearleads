@@ -1,7 +1,4 @@
-import type {
-  ApiDatabase,
-  DatabaseSession,
-} from "@tearleads/api-shared/postgres";
+import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { gatherWithExecutor } from "@tearleads/api-shared/postgres";
 import type {
   ContainerAccessLevel,
@@ -9,14 +6,9 @@ import type {
 } from "@tearleads/crypto";
 import {
   CONTAINER_NOT_FOUND_ERROR_CODE,
-  CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
   type ContainerKeyingPathResponse,
-  type ContainerWriterProjectionResponse,
 } from "@tearleads/validators/response";
 import { uniqueSortedStrings } from "../../utils/array";
-import { runPrincipalHistoryTransaction } from "../principals/principalHistoryTransaction";
-import { loadProjectionPolicyEvidence } from "../principals/projectionPolicyEvidence";
-import { PrincipalPolicyError } from "../principals/shared";
 import {
   asContainerWriterProjectionError,
   buildContainerAccessProjection,
@@ -42,7 +34,6 @@ import {
   type ContainerWriterProjectionContext,
   ContainerWriterProjectionError,
 } from "./writerProjection/types";
-import { flushVerificationMarkersAfterRead } from "./writerProjection/verificationMarkers";
 
 export type {
   ContainerAccessProjection,
@@ -85,7 +76,7 @@ export async function buildContainerKeyingPathFromAccess(input: {
   // verifies a descendant's historical parent pin without exposing keys to
   // the API. The client opens that pin using the parent's sealed keyring.
   // New writes still require current parent epochs throughout the path.
-  const containerKeks: ContainerWriterProjectionResponse["containerKeks"] = [];
+  const containerKeks: ContainerKeyingPathResponse["containerKeks"] = [];
   for (const index of access.verifiedPath.keys()) {
     const kekState = containerKekStates[index];
     if (!kekState) {
@@ -136,38 +127,6 @@ export async function resolveContainerReaderKeyingPath(input: {
     ...input,
     minimumAccessLevel: "read",
   });
-}
-
-async function resolveContainerReaderProjection(
-  input: Parameters<typeof resolveContainerReaderKeyingPath>[0],
-): Promise<ContainerWriterProjectionResponse> {
-  const path = await resolveContainerReaderKeyingPath(input);
-  try {
-    return {
-      ...path,
-      policyEvidence: await loadProjectionPolicyEvidence({
-        executor: input.executor,
-        scope: {
-          organizationId: path.organizationId,
-          userId: input.userId,
-          objectKind: "container",
-          objectId: input.containerId,
-        },
-        bundles: [
-          ...path.path,
-          ...path.containerKeks.flatMap((kek) => kek.containerManifestHistory),
-        ],
-      }),
-    };
-  } catch (error) {
-    if (error instanceof PrincipalPolicyError)
-      throw new ContainerWriterProjectionError(
-        error.message,
-        409,
-        CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
-      );
-    throw error;
-  }
 }
 
 export async function resolveContainerAccessProjection(input: {
@@ -331,30 +290,4 @@ export async function resolveContainerAccessProjectionBatch(input: {
   }
 
   return results;
-}
-
-export async function runContainerWriterProjectionWorkflow(
-  db: ApiDatabase,
-  input: {
-    readonly containerId: string;
-    readonly userId: string;
-  },
-): Promise<ContainerWriterProjectionResponse> {
-  const { markers, projection } = await runPrincipalHistoryTransaction(
-    db,
-    async (tx) => {
-      const context = createContainerWriterProjectionContext(tx);
-      return {
-        markers: context.verificationMarkers,
-        projection: await resolveContainerReaderProjection({
-          containerId: input.containerId,
-          context,
-          executor: tx,
-          userId: input.userId,
-        }),
-      };
-    },
-  );
-  await flushVerificationMarkersAfterRead(markers, db);
-  return projection;
 }

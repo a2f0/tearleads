@@ -46,7 +46,10 @@ for (const held of HELD_REQUESTS) {
       const server = createExpiringApiServer(
         held === "POST"
           ? { method: "POST", path: /^\/containers\/with-metadata-document$/ }
-          : { method: "GET", path: /^\/containers\/[^/]+\/writer-projection$/ },
+          : {
+              method: "POST",
+              path: /^\/containers\/writer-projections\/query$/,
+            },
       );
       const heldRead = held === "parent read" ? 1 : 2;
       let reads = 0;
@@ -89,8 +92,13 @@ for (const held of HELD_REQUESTS) {
         expect(server.requests).toEqual([
           held === "POST"
             ? "POST /containers/with-metadata-document"
-            : `GET /containers/${parent.projection.containerId}/writer-projection`,
+            : "POST /containers/writer-projections/query",
         ]);
+        if (held !== "POST") {
+          expect(server.bodies).toEqual([
+            { containerIds: [parent.projection.containerId] },
+          ]);
+        }
         expect(server.renewals.count).toBe(0);
         // Only the refetch follows a (refused) submission.
         expect(submissions).toBe(held === "stale-path refetch" ? 1 : 0);

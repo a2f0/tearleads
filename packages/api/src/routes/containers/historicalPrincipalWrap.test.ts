@@ -30,6 +30,10 @@ import {
   createManagedPrincipalWrap,
   grantRootThroughRotatedReadGroup,
 } from "../../../test/helpers/rotatedReadGroupGrant";
+import {
+  decodeServedContainerProjection,
+  queryContainerWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
 
 test("writer projections retain the old principal citation of an unchanged key wrap", async () => {
@@ -214,11 +218,10 @@ test("writer projections retain the old principal citation of an unchanged key w
     },
   });
   expect(refreshed.status, await refreshed.clone().text()).toBe(200);
-  const response = await routeApp.request(
-    `/containers/${previous.state.containerId}/writer-projection`,
-    {
-      headers: { Authorization: `Bearer ${owner.token}` },
-    },
+  const response = await queryContainerWriterProjectionRequest(
+    previous.state.containerId,
+    owner.token,
   );
   expect(response.status, await response.clone().text()).toBe(200);
+  decodeServedContainerProjection(await response.json());
 });

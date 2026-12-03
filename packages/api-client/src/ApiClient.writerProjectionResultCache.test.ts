@@ -1,5 +1,4 @@
 import { expect } from "bun:test";
-import { encodeDocumentWriterProjection } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import {
   createDocumentSyncRequest,
@@ -14,6 +13,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { encodeSingleDocumentProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 type DocumentWriterProjection = ReturnType<
@@ -64,14 +64,14 @@ testApiClient(
       },
     };
     server.use(
-      http.get(
-        `${apiBaseUrl}/documents/:documentId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/documents/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           fetchStarted.resolve();
           await finishFetch.promise;
           return HttpResponse.json(
-            encodeDocumentWriterProjection(staleProjection),
+            encodeSingleDocumentProjectionBatch(staleProjection),
           );
         },
       ),
@@ -93,9 +93,9 @@ testApiClient(
 
     expect(requestSummaries(calls)).toEqual([
       {
-        body: null,
-        input: `${apiBaseUrl}/documents/document-1/writer-projection`,
-        method: "GET",
+        body: JSON.stringify({ documentIds: ["document-1"] }),
+        input: `${apiBaseUrl}/documents/writer-projections/query`,
+        method: "POST",
       },
     ]);
   },
@@ -109,19 +109,19 @@ function useSpanningSyncProjectionHandlers(input: {
   staleProjection: ReturnType<typeof createDocumentWriterProjectionResponse>;
 }) {
   server.use(
-    http.get(
-      `${apiBaseUrl}/documents/:documentId/writer-projection`,
+    http.post(
+      `${apiBaseUrl}/documents/writer-projections/query`,
       async ({ request }) => {
         input.getCalls.push(await captureHttpCall(request));
         if (input.getCalls.length === 1) {
           input.fetchStarted();
           await input.finishFirstGet;
           return HttpResponse.json(
-            encodeDocumentWriterProjection(input.staleProjection),
+            encodeSingleDocumentProjectionBatch(input.staleProjection),
           );
         }
         return HttpResponse.json(
-          encodeDocumentWriterProjection(input.freshProjection),
+          encodeSingleDocumentProjectionBatch(input.freshProjection),
         );
       },
     ),
@@ -211,14 +211,14 @@ testApiClient(
       },
     };
     server.use(
-      http.get(
-        `${apiBaseUrl}/documents/:documentId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/documents/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           fetchStarted.resolve();
           await finishFetch.promise;
           return HttpResponse.json(
-            encodeDocumentWriterProjection(staleProjection),
+            encodeSingleDocumentProjectionBatch(staleProjection),
           );
         },
       ),
@@ -257,8 +257,8 @@ testApiClient(
     const finishFetch = createDeferred<void>();
     const newerProjection = createDocumentWriterProjectionResponse();
     server.use(
-      http.get(
-        `${apiBaseUrl}/documents/:documentId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/documents/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           fetchStarted.resolve();
@@ -287,9 +287,9 @@ testApiClient(
 
     expect(requestSummaries(calls)).toEqual([
       {
-        body: null,
-        input: `${apiBaseUrl}/documents/document-1/writer-projection`,
-        method: "GET",
+        body: JSON.stringify({ documentIds: ["document-1"] }),
+        input: `${apiBaseUrl}/documents/writer-projections/query`,
+        method: "POST",
       },
     ]);
   },
@@ -302,14 +302,14 @@ testApiClient(
     const finish = createDeferred<void>();
     let reads = 0;
     server.use(
-      http.get(
-        `${apiBaseUrl}/documents/:documentId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/documents/writer-projections/query`,
         async () => {
           if (++reads === 1) {
             started.resolve();
             await finish.promise;
             return HttpResponse.json(
-              encodeDocumentWriterProjection(
+              encodeSingleDocumentProjectionBatch(
                 createDocumentWriterProjectionResponse(),
               ),
             );
@@ -320,8 +320,8 @@ testApiClient(
     );
     const client = new ApiClient(apiBaseUrl);
     const entry = {
-      method: "GET" as const,
-      path: "/documents/document-1/writer-projection",
+      method: "POST" as const,
+      path: "/documents/writer-projections/query",
     };
     const privateRead = client.getDocumentWriterProjection("document-1", {
       signal: new AbortController().signal,

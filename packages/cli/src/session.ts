@@ -100,7 +100,7 @@ function describeLoggedError(message: string | Error, cause: unknown): string {
  * newer document that the importer pulled for and retried.
  */
 const EXPECTED_SEED_FAILURE_ENDPOINTS: Record<ExpectedSeedFailure, string> = {
-  "missing head": "GET /documents/{documentId}/writer-projection",
+  "missing head": "POST /documents/writer-projections/query",
   "recovered stale target": "POST /documents",
   "refused stale bind": "POST /blobs/{blobId}/attachment-bindings",
   "verified purge": "POST /documents",

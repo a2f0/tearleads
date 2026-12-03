@@ -1,17 +1,10 @@
 import { expect, spyOn } from "bun:test";
-import {
-  getContainerWriterProjectionOperation,
-  operationRequestPath,
-} from "@tearleads/validators/operation";
+import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
 import {
   type ContainerWriterProjectionResponse,
   containerKekWireLevel,
-  encodeContainerWriterProjection,
 } from "@tearleads/validators/response";
-import {
-  parseKnownManifestHints,
-  toServedAccessManifestBundle,
-} from "@tearleads/validators/util";
+import { toServedAccessManifestBundle } from "@tearleads/validators/util";
 import { HttpResponse, http } from "msw";
 import { createContainerWriterProjectionResponse } from "../test/helpers/apiClientTestFactories";
 import {
@@ -20,13 +13,14 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { encodeSingleContainerProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 import { ApiRequestRuntime } from "./apiRequestRuntime";
 import {
   MANIFEST_CITATION_DEADLINE_MS,
   type VerifiedManifestCitations,
 } from "./verifiedManifestCitations";
-import { writerProjectionRequests } from "./writerProjectionRequests";
+import { singleContainerProjectionRead } from "./writerProjectionBatchRequests";
 
 const LEAF = "a".repeat(64);
 
@@ -38,17 +32,20 @@ function projection(): ContainerWriterProjectionResponse {
 }
 
 function serve() {
-  const hints: (string | null)[] = [];
+  const hints: Array<KnownProjectionCitationsRequest | undefined> = [];
   server.use(
-    http.get(
-      `${apiBaseUrl}/containers/:containerId/writer-projection`,
-      ({ request }) => {
-        const hint = request.headers.get("x-known-manifests");
+    http.post(
+      `${apiBaseUrl}/containers/writer-projections/query`,
+      async ({ request }) => {
+        const body = (await request.json()) as {
+          readonly knownCitations?: KnownProjectionCitationsRequest;
+        };
+        const hint = body.knownCitations;
         hints.push(hint);
         return HttpResponse.json(
-          encodeContainerWriterProjection(
+          encodeSingleContainerProjectionBatch(
             projection(),
-            new Set(parseKnownManifestHints(hint ?? "")?.manifests),
+            new Set(hint?.manifests),
           ),
         );
       },
@@ -87,7 +84,7 @@ testApiClient(
       settled: true,
       value: { ok: true, data: projection() },
     });
-    expect(hints).toEqual([null]);
+    expect(hints).toEqual([undefined]);
   },
 );
 
@@ -111,7 +108,7 @@ testApiClient(
         await client.getContainerWriterProjection(projection().containerId),
       ).toEqual(projection());
     }
-    expect(hints).toEqual([null, null]);
+    expect(hints).toEqual([undefined, undefined]);
   },
 );
 
@@ -136,7 +133,7 @@ testApiClient(
     late.resolve();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(read).toEqual({ settled: true, value: projection() });
-    expect(hints).toEqual([null]);
+    expect(hints).toEqual([undefined]);
   },
 );
 
@@ -146,22 +143,17 @@ testApiClient(
     const hints = serve();
     const citing = createDeferred<void>();
     const runtime = new ApiRequestRuntime(apiBaseUrl);
-    const { requestResult } = writerProjectionRequests(runtime, () => ({
-      cite: () => {
-        citing.resolve();
-        return new Promise(() => {});
-      },
-    }));
     const controller = new AbortController();
-    const pending = requestResult(
-      operationRequestPath(getContainerWriterProjectionOperation, {
-        containerId: projection().containerId,
-      }),
-      (value): value is unknown => value !== null,
-      "GET",
-      undefined,
+    const pending = singleContainerProjectionRead(
+      runtime,
+      {
+        cite: () => {
+          citing.resolve();
+          return new Promise(() => {});
+        },
+      },
+      { id: projection().containerId },
       { reportErrors: false, signal: controller.signal },
-      getContainerWriterProjectionOperation,
     );
     await citing.promise;
     controller.abort();
@@ -200,19 +192,12 @@ testApiClient(
         value: { ok: true, data: projection() },
       });
       const runtime = new ApiRequestRuntime(apiBaseUrl);
-      const { requestResult } = writerProjectionRequests(runtime, () => ({
-        cite: async () => [level],
-      }));
       const controller = new AbortController();
-      const pending = requestResult(
-        operationRequestPath(getContainerWriterProjectionOperation, {
-          containerId: projection().containerId,
-        }),
-        (value): value is unknown => value !== null,
-        "GET",
-        undefined,
+      const pending = singleContainerProjectionRead(
+        runtime,
+        { cite: async () => [level] },
+        { id: projection().containerId },
         { reportErrors: false, signal: controller.signal },
-        getContainerWriterProjectionOperation,
       );
       await hashing.promise;
       controller.abort();
@@ -220,7 +205,7 @@ testApiClient(
         settled: true,
         value: expect.objectContaining({ kind: "cancelled", ok: false }),
       });
-      expect(hints).toEqual([null]);
+      expect(hints).toEqual([undefined]);
     } finally {
       digest.mockRestore();
     }

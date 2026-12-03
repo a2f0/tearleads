@@ -10,6 +10,10 @@ import { buildChildCreateRequest } from "../../test/helpers/containerMutationArt
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import { kekStateFromContainerResponse } from "../../test/helpers/keyingWriterProjectionKit";
 import { buildContainerMoveRequest } from "../../test/helpers/keyingWriterProjectionMove";
+import {
+  decodeServedContainerProjection,
+  queryContainerWriterProjectionRequest,
+} from "../../test/helpers/servedWriterProjection";
 import { routeApp } from "../routeApp";
 
 let fixture: Awaited<ReturnType<typeof createContainerDepthFixture>>;
@@ -48,13 +52,12 @@ async function expectPathTooDeep(response: Response) {
 }
 
 async function assertReadable(containerId: string) {
-  const response = await routeApp.request(
-    `/containers/${containerId}/writer-projection`,
-    {
-      headers: { Authorization: `Bearer ${fixture.owner.token}` },
-    },
+  const response = await queryContainerWriterProjectionRequest(
+    containerId,
+    fixture.owner.token,
   );
   expect(response.status, await response.clone().text()).toBe(200);
+  decodeServedContainerProjection(await response.json());
 }
 
 test("each create stores one more than its parent's depth, up to the limit", async () => {

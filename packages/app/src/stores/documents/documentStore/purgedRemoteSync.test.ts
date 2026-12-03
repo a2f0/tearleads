@@ -58,10 +58,10 @@ test("document store preserves local state when a purge proof is unavailable", a
         return {
           code: "document_not_found",
           kind: "http",
-          message: `GET /documents/${documentId}/writer-projection: 404 Not Found: Document not found`,
-          method: "GET",
+          message: `POST /documents/writer-projections/query: 404 (Document not found)`,
+          method: "POST",
           ok: false,
-          path: `/documents/${documentId}/writer-projection`,
+          path: "/documents/writer-projections/query",
           report: () => {
             reportedErrors.push(documentId);
           },

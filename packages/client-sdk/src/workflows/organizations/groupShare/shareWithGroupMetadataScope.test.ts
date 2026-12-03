@@ -90,10 +90,8 @@ test.each(SCOPE_RETIREMENTS)(
     const metadataContainerId = metadata.projection.containerId;
     const database = await createTestExecSql(`group-metadata-scope-${change}`);
     const server = createExpiringApiServer({
-      method: "GET",
-      path: new RegExp(
-        `^/containers/${metadataContainerId}/writer-projection$`,
-      ),
+      method: "POST",
+      path: /^\/containers\/writer-projections\/query$/,
     });
     let current = true;
     try {
@@ -153,8 +151,9 @@ test.each(SCOPE_RETIREMENTS)(
         );
       else expect(outcome.result).toBeNull();
       expect(server.requests).toEqual([
-        `GET /containers/${metadataContainerId}/writer-projection`,
+        "POST /containers/writer-projections/query",
       ]);
+      expect(server.bodies).toEqual([{ containerIds: [metadataContainerId] }]);
       expect(server.renewals.count).toBe(0);
     } finally {
       server.stop();

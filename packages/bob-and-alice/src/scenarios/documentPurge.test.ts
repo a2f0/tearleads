@@ -83,11 +83,28 @@ test("a signed document purge destroys a peer's copy and queued edit, while a ba
   bobDevice.transport.overrideResponses(
     (request) =>
       request.path === `/documents/${kept.documentId}/sync` ||
-      request.path === `/documents/${kept.documentId}/writer-projection`,
-    () =>
-      injectBare404
-        ? Response.json({ error: "Not found" }, { status: 404 })
-        : null,
+      (request.path === "/documents/writer-projections/query" &&
+        typeof request.body === "object" &&
+        request.body !== null &&
+        Array.isArray(Reflect.get(request.body, "documentIds")) &&
+        Reflect.get(request.body, "documentIds").includes(kept.documentId)),
+    (request) => {
+      if (!injectBare404) return null;
+      if (request.path === "/documents/writer-projections/query") {
+        return Response.json({
+          bundles: {},
+          omittedBundles: [],
+          policyEvidenceByOrganization: {},
+          results: [
+            {
+              documentId: kept.documentId,
+              failure: { error: "Not found", status: 404 },
+            },
+          ],
+        });
+      }
+      return Response.json({ error: "Not found" }, { status: 404 });
+    },
   );
 
   const beforeReconnect = bobDevice.transport.history.length;

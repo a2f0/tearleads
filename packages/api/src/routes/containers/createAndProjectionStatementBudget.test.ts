@@ -5,6 +5,10 @@ import {
 } from "@tearleads/api-shared/postgres";
 import { createEncryptedColdDocument } from "../../../test/helpers/coldSdkRematerialization";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
+import {
+  queryContainerWriterProjectionRequest,
+  queryDocumentWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
 
 async function counted<T>(work: () => Promise<T>) {
@@ -40,24 +44,28 @@ test("container create and writer projections stay within their statement budget
       organizationId: tree.organizationId,
       owner: tree.owner,
     });
-    const project = (path: string) =>
+    const project = (call: () => Promise<Response>) =>
       counted(async () => {
-        const response = await routeApp.request(path, {
-          headers: { Authorization: `Bearer ${tree.owner.token}` },
-        });
+        const response = await call();
         return { body: await response.text(), status: response.status };
       });
-    const paths = {
-      document: `/documents/${document.documentId}/writer-projection`,
-      grandchild: `/containers/${grandchild}/writer-projection`,
-      root: `/containers/${tree.rootId}/writer-projection`,
+    const queries = {
+      document: () =>
+        queryDocumentWriterProjectionRequest(
+          document.documentId,
+          tree.owner.token,
+        ),
+      grandchild: () =>
+        queryContainerWriterProjectionRequest(grandchild, tree.owner.token),
+      root: () =>
+        queryContainerWriterProjectionRequest(tree.rootId, tree.owner.token),
     };
     // Warm the process-wide verification markers the first projections record.
-    for (const path of Object.values(paths)) await project(path);
+    for (const query of Object.values(queries)) await project(query);
 
-    const root = await project(paths.root);
-    const nested = await project(paths.grandchild);
-    const documentProjection = await project(paths.document);
+    const root = await project(queries.root);
+    const nested = await project(queries.grandchild);
+    const documentProjection = await project(queries.document);
     for (const projection of [root, nested, documentProjection]) {
       expect(projection.result.status).toBe(200);
     }

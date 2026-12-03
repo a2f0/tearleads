@@ -37,10 +37,10 @@ for (const held of HELD_READS) {
       };
       const path =
         held === "destination probe"
-          ? `/containers/${intent.targetContainerId}/writer-projection`
-          : `/documents/${intent.documentId}/writer-projection`;
+          ? "/containers/writer-projections/query"
+          : "/documents/writer-projections/query";
       const server = createExpiringApiServer({
-        method: "GET",
+        method: "POST",
         path: new RegExp(`^${path}$`),
       });
       const { close, execSql } = await createTestExecSql(
@@ -88,7 +88,12 @@ for (const held of HELD_READS) {
         server.release();
         expect(await refreshed).toBe("abandoned");
         expect(attempts).toBe(1);
-        expect(server.requests).toEqual([`GET ${path}`]);
+        expect(server.requests).toEqual([`POST ${path}`]);
+        expect(server.bodies).toEqual([
+          held === "destination probe"
+            ? { containerIds: [intent.targetContainerId] }
+            : { documentIds: [intent.documentId] },
+        ]);
         expect(server.renewals.count).toBe(0);
       } finally {
         server.stop();

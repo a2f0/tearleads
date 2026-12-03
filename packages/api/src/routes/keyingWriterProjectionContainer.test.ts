@@ -22,26 +22,26 @@ import {
 } from "../../test/helpers/keyingWriterProjectionKit";
 import { moveContainer } from "../../test/helpers/keyingWriterProjectionMove";
 import { registerUser } from "../../test/helpers/registerUser";
-import { decodeServedContainerProjection } from "../../test/helpers/servedWriterProjection";
+import {
+  decodeServedContainerProjection,
+  decodeServedContainerProjectionItem,
+  queryContainerWriterProjectionRequest,
+} from "../../test/helpers/servedWriterProjection";
 import {
   type StoredContainerMutation,
   withStoredContainerMutation,
 } from "../../test/helpers/storedContainerMutation";
 import { routeApp } from "../routeApp";
 
-test("GET /containers/:containerId/writer-projection returns signed path and KEK projection", async () => {
+test("POST /containers/writer-projections/query returns signed path and KEK projection", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
   const root = await bootstrapRoot(owner);
 
-  const response = await routeApp.request(
-    `/containers/${root.kekState.containerId}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-      },
-    },
+  const response = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    owner.token,
   );
 
   expect(response.status).toBe(200);
@@ -63,20 +63,16 @@ test("GET /containers/:containerId/writer-projection returns signed path and KEK
   );
 });
 
-test("GET /containers/:containerId/writer-projection verifies inherited parent KEK edges", async () => {
+test("POST /containers/writer-projections/query verifies inherited parent KEK edges", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
   const root = await bootstrapRoot(owner);
   const child = await createChildContainer({ parent: root, signer: owner });
 
-  const response = await routeApp.request(
-    `/containers/${child.containerId}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-      },
-    },
+  const response = await queryContainerWriterProjectionRequest(
+    child.containerId,
+    owner.token,
   );
 
   expect(response.status).toBe(200);
@@ -91,7 +87,7 @@ test("GET /containers/:containerId/writer-projection verifies inherited parent K
   );
 });
 
-test("GET /containers/:containerId/writer-projection includes historical parent proofs after moving back to root", async () => {
+test("POST /containers/writer-projections/query includes historical parent proofs after moving back to root", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
@@ -130,13 +126,9 @@ test("GET /containers/:containerId/writer-projection includes historical parent 
     signer: owner,
   });
 
-  const response = await routeApp.request(
-    `/containers/${movedChild.containerId}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-      },
-    },
+  const response = await queryContainerWriterProjectionRequest(
+    movedChild.containerId,
+    owner.token,
   );
 
   expect(response.status).toBe(200);
@@ -193,9 +185,9 @@ test("container projections and mutations preserve current KEKs across damaged h
     .set({ wrappedPredecessorKey: "not-base64" })
     .where(eq(containerKeyEpochs.id, firstRekey.kekState.containerKeyEpochId));
 
-  const rootProjectionResponse = await routeApp.request(
-    `/containers/${root.kekState.containerId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const rootProjectionResponse = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    owner.token,
   );
   expect(rootProjectionResponse.status).toBe(200);
   const rootProjection = decodeServedContainerProjection(
@@ -207,9 +199,9 @@ test("container projections and mutations preserve current KEKs across damaged h
     keyring: firstRekey.request.keyring,
   });
 
-  const childProjectionResponse = await routeApp.request(
-    `/containers/${child.containerId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const childProjectionResponse = await queryContainerWriterProjectionRequest(
+    child.containerId,
+    owner.token,
   );
   expect(childProjectionResponse.status).toBe(200);
   const childProjection = decodeServedContainerProjection(
@@ -250,7 +242,7 @@ test("container projections and mutations preserve current KEKs across damaged h
   );
 });
 
-test("GET /containers/:containerId/writer-projection rejects users without read access", async () => {
+test("POST /containers/writer-projections/query rejects users without read access", async () => {
   const owner = createTestUser();
   const outsider = createTestUser();
   await registerUser(owner);
@@ -259,19 +251,21 @@ test("GET /containers/:containerId/writer-projection rejects users without read 
   await authenticate(outsider);
   const root = await bootstrapRoot(owner);
 
-  const response = await routeApp.request(
-    `/containers/${root.kekState.containerId}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${outsider.token}`,
-      },
-    },
+  const response = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    outsider.token,
   );
 
-  expect(response.status).toBe(403);
+  expect(response.status).toBe(200);
+  expect(
+    decodeServedContainerProjectionItem(await response.json()),
+  ).toMatchObject({
+    containerId: root.kekState.containerId,
+    failure: expect.objectContaining({ status: 403 }),
+  });
 });
 
-test("GET /containers/:containerId/writer-projection rejects malformed stored state", async () => {
+test("POST /containers/writer-projections/query rejects malformed stored state", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
@@ -287,19 +281,21 @@ test("GET /containers/:containerId/writer-projection rejects malformed stored st
     })
     .where(eq(accessManifests.manifestHash, root.bundle.manifestHash));
 
-  const response = await routeApp.request(
-    `/containers/${root.kekState.containerId}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-      },
-    },
+  const response = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    owner.token,
   );
 
-  expect(response.status).toBe(409);
+  expect(response.status).toBe(200);
+  expect(
+    decodeServedContainerProjectionItem(await response.json()),
+  ).toMatchObject({
+    containerId: root.kekState.containerId,
+    failure: expect.objectContaining({ status: 409 }),
+  });
 });
 
-test("GET /containers/:containerId/writer-projection rejects tampered stored KEK state", async () => {
+test("POST /containers/writer-projections/query rejects tampered stored KEK state", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
@@ -312,14 +308,16 @@ test("GET /containers/:containerId/writer-projection rejects tampered stored KEK
     })
     .where(eq(containerKeyEpochs.id, root.kekState.containerKeyEpochId));
 
-  const response = await routeApp.request(
-    `/containers/${root.kekState.containerId}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-      },
-    },
+  const response = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    owner.token,
   );
 
-  expect(response.status).toBe(409);
+  expect(response.status).toBe(200);
+  expect(
+    decodeServedContainerProjectionItem(await response.json()),
+  ).toMatchObject({
+    containerId: root.kekState.containerId,
+    failure: expect.objectContaining({ status: 409 }),
+  });
 });

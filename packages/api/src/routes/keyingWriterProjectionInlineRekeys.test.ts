@@ -19,7 +19,10 @@ import {
   createDocumentRequest,
 } from "../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../test/helpers/registerUser";
-import { decodeServedContainerProjection } from "../../test/helpers/servedWriterProjection";
+import {
+  decodeServedContainerProjection,
+  queryContainerWriterProjectionRequest,
+} from "../../test/helpers/servedWriterProjection";
 import { getCurrentContainerKeyEpoch } from "../access/read/containerKekStore";
 import { routeApp } from "../routeApp";
 
@@ -67,13 +70,9 @@ test("POST /documents applies optional container rekeys before target validation
   );
   expect(currentRootEpoch?.id).toBe(rootRekey.kekState.containerKeyEpochId);
 
-  const projectionResponse = await routeApp.request(
-    `/containers/${root.kekState.containerId}/writer-projection`,
-    {
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-      },
-    },
+  const projectionResponse = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    owner.token,
   );
   expect(projectionResponse.status).toBe(200);
   const projection = decodeServedContainerProjection(

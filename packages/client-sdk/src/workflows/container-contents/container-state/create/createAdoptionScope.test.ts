@@ -14,8 +14,8 @@ test.each(SCOPE_RETIREMENTS)(
     const { listedChild, parent } = await createAdoptionScenario();
     const child = await listedChild();
     const server = createExpiringApiServer({
-      method: "GET",
-      path: new RegExp(`^/containers/${child.containerId}/writer-projection$`),
+      method: "POST",
+      path: /^\/containers\/writer-projections\/query$/,
     });
     let current = true;
     try {
@@ -35,8 +35,9 @@ test.each(SCOPE_RETIREMENTS)(
       expect(result.created).toBe(0);
       expect(result.recordedErrors).toEqual([]);
       expect(server.requests).toEqual([
-        `GET /containers/${child.containerId}/writer-projection`,
+        "POST /containers/writer-projections/query",
       ]);
+      expect(server.bodies).toEqual([{ containerIds: [child.containerId] }]);
       expect(server.renewals.count).toBe(0);
     } finally {
       server.stop();

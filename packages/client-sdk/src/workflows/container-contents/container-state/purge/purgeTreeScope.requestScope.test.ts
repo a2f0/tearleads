@@ -21,8 +21,8 @@ test.each(SCOPE_RETIREMENTS)(
       parentId: root.container.id,
     });
     const server = createExpiringApiServer({
-      method: "GET",
-      path: new RegExp(`^/containers/${child.container.id}/writer-projection$`),
+      method: "POST",
+      path: /^\/containers\/writer-projections\/query$/,
     });
     const { close, execSql } = await createTestExecSql(
       `purge-scope-request-${change}`,
@@ -62,8 +62,9 @@ test.each(SCOPE_RETIREMENTS)(
       expect(await allowed).toBe(false);
       expect(logs).toEqual([]);
       expect(server.requests).toEqual([
-        `GET /containers/${child.container.id}/writer-projection`,
+        "POST /containers/writer-projections/query",
       ]);
+      expect(server.bodies).toEqual([{ containerIds: [child.container.id] }]);
       expect(server.renewals.count).toBe(0);
     } finally {
       server.stop();

@@ -29,26 +29,51 @@ test("history verification opts in through shared workflows, including indirect 
   );
   if (!organization) throw new Error("Expected organization policy");
   const root = await bootstrapRoot(actor);
-  for (const [path, status, overrides] of [
-    [`/organizations/${organizationId}/data-usage`, 200, [0]],
-    [
-      `/organizations/${organizationId}/groups/${adminGroupId}/members`,
-      200,
-      [0],
-    ],
-    [`/organizations/${organizationId}/read-model`, 200, [0]],
-    [`/principals/group/${adminGroupId}/policy`, 200, [0]],
-    [
-      `/organizations/${organizationId}/policy-history?stateHash=${organization.stateHash}`,
-      200,
-      [0],
-    ],
-    [`/containers/${root.kekState.containerId}/writer-projection`, 200, [0]],
-    ["/organizations/invalid/data-usage", 400, []],
-    ["/auth/sessions", 200, []],
-  ] as const) {
+  const cases: readonly {
+    body?: string;
+    method?: string;
+    overrides: readonly number[];
+    path: string;
+    status: number;
+  }[] = [
+    {
+      path: `/organizations/${organizationId}/data-usage`,
+      status: 200,
+      overrides: [0],
+    },
+    {
+      path: `/organizations/${organizationId}/read-model`,
+      status: 200,
+      overrides: [0],
+    },
+    {
+      path: `/principals/group/${adminGroupId}/policy`,
+      status: 200,
+      overrides: [0],
+    },
+    {
+      path: `/organizations/${organizationId}/policy-history?stateHash=${organization.stateHash}`,
+      status: 200,
+      overrides: [0],
+    },
+    {
+      path: "/containers/writer-projections/query",
+      method: "POST",
+      body: JSON.stringify({ containerIds: [root.kekState.containerId] }),
+      status: 200,
+      overrides: [0],
+    },
+    { path: "/organizations/invalid/data-usage", status: 400, overrides: [] },
+    { path: "/auth/sessions", status: 200, overrides: [] },
+  ];
+  for (const { path, method, body, status, overrides } of cases) {
     const request = new Request(`http://localhost${path}`, {
-      headers: { Authorization: `Bearer ${actor.token}` },
+      method: method ?? "GET",
+      headers: {
+        Authorization: `Bearer ${actor.token}`,
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body }),
     });
     const timeouts: number[] = [];
     const response = await routeApp.fetch(

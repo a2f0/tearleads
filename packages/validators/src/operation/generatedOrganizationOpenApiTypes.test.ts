@@ -9,7 +9,6 @@ import type {
   CreateOrganizationGroupResponse,
   DeleteOrganizationGroupResponse,
   OrganizationDirectoryUserResponse,
-  OrganizationGroupMembersResponse,
   OrganizationProfileResponse,
   OrganizationReadModelResponse,
   PaymentRequiredErrorResponse,
@@ -59,9 +58,6 @@ type DeleteGroupRequest =
   DeleteGroupOperation["requestBody"]["content"]["application/json"];
 type DeleteGroupResponse =
   DeleteGroupOperation["responses"][200]["content"]["application/json"];
-type GroupMembersOperation = operations["organizations.groups.members.list"];
-type GroupMembersResponse =
-  GroupMembersOperation["responses"][200]["content"]["application/json"];
 type ReadModelOperation = operations["organizations.readModel.get"];
 type ReadModelQuery = NonNullable<ReadModelOperation["parameters"]["query"]>;
 type ReadModelResponse =
@@ -115,18 +111,6 @@ test("generated OpenAPI types match organization management contracts", () => {
     IsAssignable<
       NormalizeWireType<DeleteGroupResponse>,
       NormalizeWireType<DeleteOrganizationGroupResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      paths["/organizations/{organizationId}/groups/{groupId}/members"]["get"],
-      GroupMembersOperation
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GroupMembersResponse>,
-      NormalizeWireType<OrganizationGroupMembersResponse>
     >
   >();
   assertType<

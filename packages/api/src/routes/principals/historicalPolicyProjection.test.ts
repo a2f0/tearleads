@@ -29,9 +29,13 @@ import {
   signGroupSuccessor,
   submitSuccessor,
 } from "../../../test/helpers/rotatedReadGroupGrant";
+import {
+  decodeServedContainerProjectionItem,
+  decodeServedDocumentProjectionItem,
+  queryContainerWriterProjectionRequest,
+  queryDocumentWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { clearAccessManifestVerificationMarkers } from "../../../test/helpers/verificationMarkers";
-import { routeApp } from "../../routeApp";
-
 import { clearProjectionDirectoryBindingsCache } from "../../workflows/principals/projectionDirectoryBindings";
 
 test("a fresh SDK verifies container history after its group is deleted", async () => {
@@ -104,13 +108,17 @@ test("a fresh SDK verifies container history after its group is deleted", async 
   });
   expect(recovered.recoveredText).toBe(COLD_DOCUMENT_TEXT);
   expect(recovered.updateIds).toContain(document.updateId);
-  const denied = await routeApp.request(
-    `/containers/${root.kekState.containerId}/writer-projection`,
-    {
-      headers: { Authorization: `Bearer ${reader.token}` },
-    },
+  const denied = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    reader.token,
   );
-  expect(denied.status).toBe(403);
+  expect(denied.status).toBe(200);
+  expect(
+    decodeServedContainerProjectionItem(await denied.json()),
+  ).toMatchObject({
+    containerId: root.kekState.containerId,
+    failure: expect.objectContaining({ status: 403 }),
+  });
   let historicalDirectoryHash: string | undefined;
   const cold = await createAncestorSdkContext(owner, organizationId, reader);
   try {
@@ -154,23 +162,39 @@ test("a fresh SDK verifies container history after its group is deleted", async 
     );
   // Exercise a cold loader: the warm memo still holds valid immutable proofs.
   clearProjectionDirectoryBindingsCache();
-  for (const [path, code] of [
-    [
-      `/containers/${root.kekState.containerId}/writer-projection`,
-      CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
-    ],
-    [
-      `/documents/${document.documentId}/writer-projection`,
-      DOCUMENT_PROJECTION_ERROR_CODES.stateInvalid,
-    ],
-  ] as const) {
-    const response = await routeApp.request(path, {
-      headers: { Authorization: `Bearer ${owner.token}` },
-    });
-    expect(response.status, await response.clone().text()).toBe(409);
-    expect(await response.json()).toMatchObject({
-      code,
+  const containerConflict = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    owner.token,
+  );
+  expect(containerConflict.status, await containerConflict.clone().text()).toBe(
+    200,
+  );
+  expect(
+    decodeServedContainerProjectionItem(await containerConflict.json()),
+  ).toMatchObject({
+    containerId: root.kekState.containerId,
+    failure: {
+      code: CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
       error: "Projection directory payload hash mismatch",
-    });
-  }
+      status: 409,
+    },
+  });
+
+  const documentConflict = await queryDocumentWriterProjectionRequest(
+    document.documentId,
+    owner.token,
+  );
+  expect(documentConflict.status, await documentConflict.clone().text()).toBe(
+    200,
+  );
+  expect(
+    decodeServedDocumentProjectionItem(await documentConflict.json()),
+  ).toMatchObject({
+    documentId: document.documentId,
+    failure: {
+      code: DOCUMENT_PROJECTION_ERROR_CODES.stateInvalid,
+      error: "Projection directory payload hash mismatch",
+      status: 409,
+    },
+  });
 }, 30_000);

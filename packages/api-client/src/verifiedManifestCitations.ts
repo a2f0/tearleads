@@ -61,23 +61,11 @@ function boundedCitation(
 }
 
 /**
- * The bytes one request cites, copied so a later eviction or mutation of the
- * source cannot change what fills its omissions. Citing only saves bytes, so
- * it never blocks or fails a read: a slow, failing, or abandoned source or
+ * The bytes one batch request cites, copied so a later eviction or mutation of
+ * the source cannot change what fills its omissions. Citing only saves bytes,
+ * so it never blocks or fails a read: a slow, failing, or abandoned source or
  * preparation yields no hints, within one deadline.
  */
-export async function heldManifestCitations(
-  source: VerifiedManifestCitations | null,
-  target: WriterProjectionTarget,
-  signal?: AbortSignal | undefined,
-): Promise<HeldProjectionCitations> {
-  if (!source) return noCitations();
-  return boundedCitation(
-    async () => prepareHeldProjectionCitations(await source.cite(target)),
-    signal,
-  );
-}
-
 export async function heldManifestCitationsBatch(
   source: VerifiedManifestCitations | null,
   targets: readonly WriterProjectionTarget[],

@@ -28,12 +28,28 @@ test("verified purges and moves to newly created folders survive a seed retry", 
       if (req.method === "POST" && path === "/documents") creates++;
       const response = await routeApp.fetch(req);
       if (
-        response.status === 404 &&
-        path === `/documents/${purgedId}/writer-projection`
+        response.ok &&
+        purgedId.length > 0 &&
+        path === "/documents/writer-projections/query"
       ) {
-        const move = beforeMissingHead;
-        beforeMissingHead = undefined;
-        await move?.();
+        const body = (await response
+          .clone()
+          .json()
+          .catch(() => null)) as {
+          results?: Array<{
+            documentId?: string;
+            failure?: { status?: number };
+          }>;
+        } | null;
+        const missed = (body?.results ?? []).some(
+          (item) =>
+            item.documentId === purgedId && item.failure?.status === 404,
+        );
+        if (missed) {
+          const move = beforeMissingHead;
+          beforeMissingHead = undefined;
+          await move?.();
+        }
       }
       if (
         invalidateProof &&

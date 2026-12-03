@@ -32,7 +32,7 @@ import {
 // content-key epoch (see keyingWriterProjectionStaleBundleHeal.test.ts for
 // the epoch-advance invariants).
 
-test("GET /documents/:documentId/writer-projection serves the stale bundle with current targets after a revoke rotates the container key epoch", async () => {
+test("POST /documents/writer-projections/query serves the stale bundle with current targets after a revoke rotates the container key epoch", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);

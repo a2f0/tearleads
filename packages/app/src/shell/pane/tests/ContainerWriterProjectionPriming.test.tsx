@@ -32,7 +32,7 @@ afterEach(async () => {
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 const CONTAINER_WRITER_PROJECTION_PATTERN =
-  /^\/containers\/[^/]+\/writer-projection$/u;
+  /^\/containers\/writer-projections\/query$/u;
 const ORGANIZATION_READ_MODEL_PATTERN = /^\/organizations\/[^/]+\/read-model$/u;
 const CONTAINER_DOCUMENT_FANOUT_PATTERNS = [
   { method: "GET", pattern: /^\/containers$/u },
@@ -40,12 +40,12 @@ const CONTAINER_DOCUMENT_FANOUT_PATTERNS = [
   { method: "POST", pattern: /^\/documents\/[^/]+\/sync$/u },
 ] as const;
 
-function countContainerWriterProjectionGets(
+function countContainerWriterProjectionReads(
   requests: readonly { method: string; url: string }[],
 ): number {
   return requests.filter(
     (request) =>
-      request.method === "GET" &&
+      request.method === "POST" &&
       CONTAINER_WRITER_PROJECTION_PATTERN.test(requestPath(request.url)),
   ).length;
 }
@@ -83,7 +83,7 @@ function expectContainerInfoRequestBoundary(
     `${label} should perform ${expectedReadModelRequestCount} detail-scoped organization feed reconciles.\nrequests=\n${requestSummary}`,
   ).toBe(expectedReadModelRequestCount);
   expect(
-    countContainerWriterProjectionGets(requests),
+    countContainerWriterProjectionReads(requests),
     `${label} should reuse Explorer's cached container writer projection.\nrequests=\n${requestSummary}`,
   ).toBe(0);
   expect(
@@ -102,7 +102,7 @@ async function settle(): Promise<void> {
 // path now primes it (ApiClient.primeContainerWriterProjection from
 // createWithMetadata). So the first write under a just-created container must
 // reuse that primed projection instead of issuing a cold
-// GET /containers/:id/writer-projection — which is what it did before.
+// POST /containers/writer-projections/query — which is what it did before.
 test(
   "writing into a just-created container reuses its primed writer projection",
   async () => {
@@ -123,13 +123,13 @@ test(
     await settle();
 
     const noteWindow = listProxiedApiRequests().slice(beforeNote);
-    const containerProjectionGets =
-      countContainerWriterProjectionGets(noteWindow);
+    const containerProjectionReads =
+      countContainerWriterProjectionReads(noteWindow);
     expect(
-      containerProjectionGets,
+      containerProjectionReads,
       "Creating a note in a just-created container should reuse the primed " +
-        `container writer projection, but it issued ${containerProjectionGets} ` +
-        `GET(s).\nrequests=\n${summarizeProxiedApiRequests(noteWindow)}`,
+        `container writer projection, but it issued ${containerProjectionReads} ` +
+        `query request(s).\nrequests=\n${summarizeProxiedApiRequests(noteWindow)}`,
     ).toBe(0);
     // Sanity: the note was actually created, so the 0 GETs reflects real reuse
     // rather than a skipped write.

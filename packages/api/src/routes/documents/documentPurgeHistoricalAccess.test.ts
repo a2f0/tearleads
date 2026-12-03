@@ -26,6 +26,10 @@ import {
   type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import {
+  decodeServedDocumentProjection,
+  queryDocumentWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
 
 function storedContainerFixture(input: {
@@ -92,11 +96,12 @@ test("a formerly linked replica cannot retrieve an unrelated later purge proof",
     owner,
     root: sharedFirstChild,
   });
-  const formerObservation = await routeApp.request(
-    `/documents/${created.id}/writer-projection`,
-    { headers: { Authorization: `Bearer ${formerReplica.token}` } },
+  const formerObservation = await queryDocumentWriterProjectionRequest(
+    created.id,
+    formerReplica.token,
   );
   expect(formerObservation.status).toBe(200);
+  decodeServedDocumentProjection(await formerObservation.json());
 
   const secondChild = await createChildContainer({
     parent: root,

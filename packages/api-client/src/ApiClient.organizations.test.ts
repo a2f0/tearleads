@@ -278,13 +278,6 @@ testApiClient(
         if (request.url.endsWith("/data-usage")) {
           return HttpResponse.json(organizationDataUsageResponse());
         }
-        if (request.url.endsWith("/members")) {
-          return HttpResponse.json({
-            organizationId: "org-1",
-            groupId: "group-1",
-            members: [],
-          });
-        }
         if (request.url.endsWith(`/roster/${organizationRosterUserId}`)) {
           return HttpResponse.json({
             userId: "user-1",
@@ -391,12 +384,6 @@ testApiClient(
         { organizationPolicy: policyRequest },
       ),
     ).not.toBeNull();
-    expect(
-      await client.listOrganizationGroupMembers(
-        dataUsageOrganizationId,
-        organizationGroupId,
-      ),
-    ).not.toBeNull();
 
     expect(
       calls.map((call) => ({
@@ -429,11 +416,6 @@ testApiClient(
         body: JSON.stringify({ organizationPolicy: policyRequest }),
         input: `${apiBaseUrl}/organizations/${dataUsageOrganizationId}/groups/${organizationGroupId}`,
         method: "DELETE",
-      },
-      {
-        body: null,
-        input: `${apiBaseUrl}/organizations/${dataUsageOrganizationId}/groups/${organizationGroupId}/members`,
-        method: "GET",
       },
     ]);
   },

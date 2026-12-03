@@ -57,8 +57,9 @@ test("an adopted stable-id create conflict is resolved", () => {
     listUnresolvedPostShareFailures([
       conflict,
       request({
-        method: "GET",
-        url: `/documents/${SELF_CONTACT}/writer-projection`,
+        method: "POST",
+        requestBody: JSON.stringify({ documentIds: [SELF_CONTACT] }),
+        url: "/documents/writer-projections/query",
       }),
     ]),
   ).toEqual([]);
@@ -115,9 +116,9 @@ test("other create conflicts are never treated as adoption", () => {
 test("any other failure keeps an adopted conflict in the report", () => {
   const conflict = createConflict();
   const failure = request({
-    method: "GET",
+    method: "POST",
     status: 500,
-    url: "/containers/container/writer-projection",
+    url: "/containers/writer-projections/query",
   });
   expect(
     listUnresolvedPostShareFailures([conflict, documentSync(), failure]),

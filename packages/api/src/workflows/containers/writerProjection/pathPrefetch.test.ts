@@ -15,10 +15,10 @@ import {
   getAccessManifestBundle,
   getContainerAncestorPathRowsWithBundles,
 } from "../../../access/read/accessManifestStore";
+import { runQueryContainerWriterProjectionsWorkflow } from "../queryWriterProjections";
 import {
   resolveContainerAccessProjection,
   resolveContainerAccessProjectionBatch,
-  runContainerWriterProjectionWorkflow,
 } from "../writerProjection";
 import { prefetchContainerAccessPaths } from "./accessPaths";
 import { createContainerWriterProjectionContext } from "./context";
@@ -307,12 +307,16 @@ test("an unreadable or incomplete bundle refuses only its own containers in a pr
         }),
       ).rejects.toMatchObject({ status: 409 });
     });
-    await expect(
-      runContainerWriterProjectionWorkflow(db, {
+    const queried = await runQueryContainerWriterProjectionsWorkflow(db, {
+      containerIds: [tampered],
+      userId,
+    });
+    expect(queried.results).toEqual([
+      expect.objectContaining({
         containerId: tampered,
-        userId,
+        failure: expect.objectContaining({ status: 409 }),
       }),
-    ).rejects.toMatchObject({ status: 409 });
+    ]);
   } finally {
     tree.close();
   }

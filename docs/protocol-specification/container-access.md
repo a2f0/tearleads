@@ -140,29 +140,34 @@ document head as a hash-only snapshot. Clients built before this served shape
 cannot decode it; it ships as a greenfield flag day with no compatibility path
 (#2903).
 
-A projection GET may send `x-known-manifests`: up to 48 unique typed digests of
-bytes the device durably holds verified. `m:<hash>` names a manifest bundle by
-its manifest hash; `k:<digest>` names a container KEK level by a
-domain-separated SHA-256 of its canonical wire JSON (its manifest history cited
-by hash). After its ordinary authorization and stored-evidence verification, the
-API omits the bundle of each listed hash the projection cites and lists those
-hashes in the required `omittedBundles`; every other cited hash travels in
-`bundles`, and unknown hashes are ignored. A KEK level whose served bytes have a
-listed digest travels as `{levelDigest, containerManifestHistory}`, so its
-manifest citations still count; a rotated epoch, a new wrap, or any other change
-gives the level a new digest, and it travels in full. A hash must not be both
-served and omitted, and an omitted hash must be cited. The client fills an
-omitted bundle, and replaces each level stub with its own copy of the held
-level, only from the bytes its request cited, and only when the held level's
-manifest citations equal the stub's; otherwise it refetches once with no hints.
-Hints grant nothing: the projection is authorized, and the rebuilt projection
-validated and verified, exactly as without them.
+A projection query (`POST /containers/writer-projections/query` or
+`POST /documents/writer-projections/query`) may send `knownCitations` in its
+JSON body: unique digests of bytes the device durably holds verified.
+`knownCitations.manifests` names manifest bundles by manifest hash and
+`knownCitations.kekLevels` names container KEK levels by a domain-separated
+SHA-256 of their canonical wire JSON (its manifest history cited by hash), up to
+`MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS` (512) of each. After its ordinary
+authorization and stored-evidence verification, the API omits the bundle of each
+listed hash the projection cites and lists those hashes in the required
+`omittedBundles`; every other cited hash travels in `bundles`, and unknown
+hashes are ignored. A KEK level whose served bytes have a listed digest travels
+as `{levelDigest, containerManifestHistory}`, so its manifest citations still
+count; a rotated epoch, a new wrap, or any other change gives the level a new
+digest, and it travels in full. A hash must not be both served and omitted, and
+an omitted hash must be cited. The client fills an omitted bundle, and replaces
+each level stub with its own copy of the held level, only from the bytes its
+request cited, and only when the held level's manifest citations equal the
+stub's; otherwise it refetches once with no hints. Hints grant nothing: the
+projection is authorized, and the rebuilt projection validated and verified,
+exactly as without them.
 
-Beside those 48, the header may carry up to 8 `d:<state hash>` entries
-(`KNOWN_DIRECTORY_HINT_LIMIT`): organization states whose directory payloads
-the device holds in its verified policy bundles. The client cites one only when
-the payload hashes to the `payloadCiphertextHash` its signed state commits.
-The API serves `policyEvidence.organizationPayloads[].payload` as `null` for
+Beside those, `knownCitations.directories` may carry up to
+`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS` (64) organization state hashes:
+organization states whose directory payloads the device holds in its verified
+policy bundles. The client cites one only when the payload hashes to the
+`payloadCiphertextHash` its signed state commits. The API serves
+`policyEvidenceByOrganization[organizationId].organizationPayloads[].payload` as
+`null` for
 each cited state, and the client fills each null from the payload it cited
 before verifying the evidence as usual; an uncited null makes the response
 unusable, and the client refetches once with no hints (see

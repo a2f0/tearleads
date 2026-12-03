@@ -23,17 +23,17 @@ for (const held of HELD_READS) {
       const containerId = crypto.randomUUID();
       const path =
         held === "document"
-          ? `/documents/${documentId}/writer-projection`
-          : `/containers/${containerId}/writer-projection`;
+          ? "/documents/writer-projections/query"
+          : "/containers/writer-projections/query";
       const server = createExpiringApiServer({
-        method: "GET",
+        method: "POST",
         path: new RegExp(`^${path}$`),
       });
       // The other read fails at once; only the held read decides the outcome.
       const unavailable = async () =>
         createMockRequestFailure({
           message: "Writer projection request failed (503)",
-          method: "GET",
+          method: "POST",
           status: 503,
         });
       const failures: DocumentLinkSetMutationFailure[] = [];
@@ -76,7 +76,12 @@ for (const held of HELD_READS) {
         expect(await relinked).toBeNull();
         // A retired relink reports neither read's failure.
         expect(failures).toEqual([]);
-        expect(server.requests).toEqual([`GET ${path}`]);
+        expect(server.requests).toEqual([`POST ${path}`]);
+        expect(server.bodies).toEqual([
+          held === "document"
+            ? { documentIds: [documentId] }
+            : { containerIds: [containerId] },
+        ]);
         expect(server.renewals.count).toBe(0);
       } finally {
         server.stop();

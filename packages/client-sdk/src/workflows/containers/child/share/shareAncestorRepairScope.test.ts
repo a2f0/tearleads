@@ -30,8 +30,8 @@ for (const [held, read] of Object.entries(HELD_READS)) {
       const fixture = await createRotatedAncestorFixture();
       const database = await createTestExecSql(`share-repair-scope-${change}`);
       const server = createExpiringApiServer({
-        method: "GET",
-        path: /^\/containers\/[^/]+\/writer-projection$/,
+        method: "POST",
+        path: /^\/containers\/writer-projections\/query$/,
       });
       let current = true;
       try {
@@ -88,8 +88,9 @@ for (const [held, read] of Object.entries(HELD_READS)) {
         server.release();
         expect(await shared).toBeNull();
         expect(server.requests).toEqual([
-          `GET /containers/${read.containerId}/writer-projection`,
+          "POST /containers/writer-projections/query",
         ]);
+        expect(server.bodies).toEqual([{ containerIds: [read.containerId] }]);
         expect(server.renewals.count).toBe(0);
         expect(containers.submissions.flat()).not.toContain("share:grandchild");
       } finally {

@@ -10,6 +10,8 @@ export interface Exchange extends ObservedRequest {
   status?: number;
   /** The `code` of a refused response's JSON body. */
   errorCode?: string;
+  /** Parsed uncompressed JSON response body, when present. */
+  responseBody?: unknown;
 }
 
 type Phase = "before-request" | "after-response";
@@ -232,25 +234,28 @@ async function recordResponse(
   response: Response,
 ): Promise<void> {
   exchange.status = response.status;
-  const code = response.ok ? undefined : await errorCode(response);
-  if (code !== undefined) exchange.errorCode = code;
-}
-
-/** The `code` of an uncompressed JSON error body, read from a copy. */
-async function errorCode(response: Response): Promise<string | undefined> {
-  const type = response.headers.get("content-type") ?? "";
-  if (!type.includes("application/json")) return undefined;
-  if (response.headers.has("content-encoding")) return undefined;
-  const body: unknown = await response
-    .clone()
-    .json()
-    .catch(() => null);
-  return typeof body === "object" &&
+  const body = await jsonResponseBody(response);
+  if (body !== undefined) exchange.responseBody = body;
+  if (
+    !response.ok &&
+    typeof body === "object" &&
     body !== null &&
     "code" in body &&
     typeof body.code === "string"
-    ? body.code
-    : undefined;
+  ) {
+    exchange.errorCode = body.code;
+  }
+}
+
+/** Parsed uncompressed JSON body of a response, read from a copy. */
+async function jsonResponseBody(response: Response): Promise<unknown> {
+  const type = response.headers.get("content-type") ?? "";
+  if (!type.includes("application/json")) return undefined;
+  if (response.headers.has("content-encoding")) return undefined;
+  return response
+    .clone()
+    .json()
+    .catch(() => undefined);
 }
 
 export function documentWrite(documentId: string) {

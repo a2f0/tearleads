@@ -3,10 +3,6 @@ import type {
   ContainerWriterProjectionResponse,
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
-import {
-  encodeContainerWriterProjection,
-  encodeDocumentWriterProjection,
-} from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import {
   createContainerWriterProjectionResponse,
@@ -18,6 +14,10 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  encodeSingleContainerProjectionBatch,
+  encodeSingleDocumentProjectionBatch,
+} from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 function projectionCiting(
@@ -36,14 +36,17 @@ function serveProjections(
   respond: (documentId: string) => Promise<void> = async () => {},
 ) {
   server.use(
-    http.get(
-      `${apiBaseUrl}/documents/:documentId/writer-projection`,
-      async ({ params: { documentId: param } }) => {
-        const documentId = String(param);
+    http.post(
+      `${apiBaseUrl}/documents/writer-projections/query`,
+      async ({ request }) => {
+        const body = (await request.json()) as {
+          readonly documentIds: readonly string[];
+        };
+        const documentId = body.documentIds[0] ?? "";
         requested.push(documentId);
         await respond(documentId);
         return HttpResponse.json(
-          encodeDocumentWriterProjection(
+          encodeSingleDocumentProjectionBatch(
             projectionCiting(`container-of-${documentId}`, documentId),
           ),
         );
@@ -164,15 +167,14 @@ testApiClient(
   async () => {
     let fetches = 0;
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
-        () => {
-          fetches += 1;
-          return HttpResponse.json(
-            encodeContainerWriterProjection(childProjectionUnder("ancestor")),
-          );
-        },
-      ),
+      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () => {
+        fetches += 1;
+        return HttpResponse.json(
+          encodeSingleContainerProjectionBatch(
+            childProjectionUnder("ancestor"),
+          ),
+        );
+      }),
     );
     const client = new ApiClient(apiBaseUrl);
     await client.getContainerWriterProjection("child");

@@ -16,8 +16,8 @@ test.each(SCOPE_RETIREMENTS)(
   "a parent projection read that expires after %s does not renew",
   async (change) => {
     const server = createExpiringApiServer({
-      method: "GET",
-      path: /^\/containers\/[^/]+\/writer-projection$/,
+      method: "POST",
+      path: /^\/containers\/writer-projections\/query$/,
     });
     let current = true;
     try {
@@ -32,8 +32,9 @@ test.each(SCOPE_RETIREMENTS)(
       server.release();
       expect(await read).toBeNull();
       expect(server.requests).toEqual([
-        "GET /containers/scoped-parent/writer-projection",
+        "POST /containers/writer-projections/query",
       ]);
+      expect(server.bodies).toEqual([{ containerIds: ["scoped-parent"] }]);
       expect(server.renewals.count).toBe(0);
     } finally {
       server.stop();

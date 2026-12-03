@@ -11,6 +11,11 @@ import {
   buildReciteRequest as request,
   createReciteScenario as scenario,
 } from "../../../test/helpers/containerRecite";
+import {
+  decodeServedContainerProjection,
+  decodeServedContainerProjectionItem,
+  queryContainerWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { withStoredContainerManifest } from "../../../test/helpers/storedContainerMutation";
 import { clearAccessManifestVerificationMarkers } from "../../../test/helpers/verificationMarkers";
 import * as manifestStore from "../../access/read/accessManifestStore";
@@ -49,11 +54,12 @@ async function countProjectionStatements(
 ): Promise<number> {
   const counter = { statements: 0 };
   await withDatabaseStatementCounter(counter, async () => {
-    const response = await routeApp.request(
-      `/containers/${containerId}/writer-projection`,
-      { headers: { Authorization: `Bearer ${token}` } },
+    const response = await queryContainerWriterProjectionRequest(
+      containerId,
+      token,
     );
     expect(response.status, await response.clone().text()).toBe(200);
+    decodeServedContainerProjection(await response.json());
   });
   return counter.statements;
 }
@@ -64,11 +70,12 @@ async function countProjectionSignatureChecks(
 ): Promise<number> {
   const verify = spyOn(crypto, "verifySignedAccessEvent");
   try {
-    const response = await routeApp.request(
-      `/containers/${containerId}/writer-projection`,
-      { headers: { Authorization: `Bearer ${token}` } },
+    const response = await queryContainerWriterProjectionRequest(
+      containerId,
+      token,
     );
     expect(response.status, await response.clone().text()).toBe(200);
+    decodeServedContainerProjection(await response.json());
     return verify.mock.calls.length;
   } finally {
     verify.mockRestore();
@@ -181,11 +188,17 @@ test("a marked head does not hide an edited predecessor row", async () => {
     .update(accessEvents)
     .set({ signature: "invalid" })
     .where(eq(accessEvents.eventHash, predecessor.eventHash));
-  const response = await routeApp.request(
-    `/containers/${child.containerId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const response = await queryContainerWriterProjectionRequest(
+    child.containerId,
+    owner.token,
   );
-  expect(response.status).toBe(409);
+  expect(response.status).toBe(200);
+  expect(
+    decodeServedContainerProjectionItem(await response.json()),
+  ).toMatchObject({
+    containerId: child.containerId,
+    failure: expect.objectContaining({ status: 409 }),
+  });
 }, 120_000);
 
 test("a refused write-time mark rejects the mutation with a conflict", async () => {

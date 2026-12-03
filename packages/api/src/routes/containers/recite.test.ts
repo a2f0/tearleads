@@ -23,7 +23,10 @@ import {
 } from "../../../test/helpers/containerRecite";
 import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizationBilling";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { decodeServedContainerProjection } from "../../../test/helpers/servedWriterProjection";
+import {
+  decodeServedContainerProjection,
+  queryContainerWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import {
   withStoredContainerManifest,
   withStoredContainerMutation,
@@ -97,11 +100,9 @@ test("re-citing an empty child advances its manifest and preserves every KEK row
       .where(eq(containerKeyEpochs.containerId, child.containerId)),
   ).toEqual(epochsBefore);
   expect(await loadWraps()).toEqual(wrapsBefore);
-  const projectionResponse = await routeApp.request(
-    `/containers/${child.containerId}/writer-projection`,
-    {
-      headers: { Authorization: `Bearer ${owner.token}` },
-    },
+  const projectionResponse = await queryContainerWriterProjectionRequest(
+    child.containerId,
+    owner.token,
   );
   expect(
     projectionResponse.status,
@@ -266,9 +267,9 @@ test("the SDK verifies and unwraps an API recitation without new KEK material", 
       (grant) => grant.metadataAccessStateHash === signed.expectedManifestHash,
     ),
   ).toBe(true);
-  const projectionResponse = await routeApp.request(
-    `/containers/${root.kekState.containerId}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const projectionResponse = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    owner.token,
   );
   expect(projectionResponse.status).toBe(200);
   const projection = decodeServedContainerProjection(

@@ -83,8 +83,6 @@ export class ApiClient extends ApiClientAreas {
     this.organizations.updateOrganizationMembership;
   setOrganizationLeaveRequest = this.organizations.setOrganizationLeaveRequest;
   updateOrganizationProfile = this.organizations.updateOrganizationProfile;
-  listOrganizationGroupMembers =
-    this.organizations.listOrganizationGroupMembers;
 
   // Billing: native stores and Stripe.
   getOrganizationBilling = this.billing.getOrganizationBilling;

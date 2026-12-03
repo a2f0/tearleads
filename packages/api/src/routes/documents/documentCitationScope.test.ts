@@ -20,6 +20,10 @@ import {
   createSignedAccessEvent,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
+import {
+  decodeServedDocumentProjection,
+  queryDocumentWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
 
 test("document creation cannot commit an unrelated organization citation", async () => {
@@ -92,13 +96,12 @@ test("document creation cannot commit an unrelated organization citation", async
   expect(refused.status).toBe(400);
   expect(await refused.text()).toContain("outside the signed target scope");
   expect((await post(request)).status).toBe(200);
-  expect(
-    (
-      await routeApp.request(`/documents/${documentId}/writer-projection`, {
-        headers: { Authorization: `Bearer ${owner.token}` },
-      })
-    ).status,
-  ).toBe(200);
+  const projection = await queryDocumentWriterProjectionRequest(
+    documentId,
+    owner.token,
+  );
+  expect(projection.status).toBe(200);
+  decodeServedDocumentProjection(await projection.json());
 });
 
 test("a relink racing an unlink returns retryable stale state", async () => {

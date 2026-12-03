@@ -14,24 +14,30 @@ export interface ResourceRequestActivity {
 /** Start only at fetch dispatch. Release after the response has been read,
  * including on decode failure, cancellation, or an early return. */
 export async function withResourceRequestActivity<TOptions extends object, T>(
-  resourceId: string,
+  resourceIds: string | readonly string[],
   options: TOptions,
   request: (
     options: TOptions & { [resourceRequestActivity]: ResourceRequestActivity },
   ) => Promise<T>,
 ): Promise<T> {
-  let release: (() => void) | undefined;
+  const ids = typeof resourceIds === "string" ? [resourceIds] : resourceIds;
+  let releases: Array<() => void> | undefined;
   const activity: ResourceRequestActivity = {
     start(metrics, identity, operation) {
-      release ??= metrics.beginResource(identity, operation, resourceId);
+      releases ??= ids.map((id) =>
+        metrics.beginResource(identity, operation, id),
+      );
     },
     finish() {
-      const finish = release;
-      release = undefined;
-      try {
-        finish?.();
-      } catch {
-        // A host's instrumentation cannot change a request's outcome.
+      const toRelease = releases;
+      releases = undefined;
+      if (!toRelease) return;
+      for (const finish of toRelease) {
+        try {
+          finish();
+        } catch {
+          // A host's instrumentation cannot change a request's outcome.
+        }
       }
     },
   };

@@ -244,8 +244,8 @@ export async function runQueuedDocumentMoveFixture(input: {
                 }
                 return {
                   kind: "http" as const,
-                  method: "GET" as const,
-                  path: `/containers/${containerId}/writer-projection`,
+                  method: "POST" as const,
+                  path: "/containers/writer-projections/query",
                   statusText: "Forbidden",
                   code: input.containerProjectionFailure?.code,
                   message: input.containerProjectionFailure?.message ?? "",

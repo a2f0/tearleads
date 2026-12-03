@@ -14,6 +14,10 @@ import {
   waitForPostgresLockWait,
 } from "../../../test/helpers/postgresConcurrency";
 import { registerUser } from "../../../test/helpers/registerUser";
+import {
+  decodeServedDocumentProjection,
+  queryDocumentWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { listDocumentsCurrentlyLinkedToContainers } from "../../access/read/currentDocumentLinks";
 import { routeApp } from "../../routeApp";
 
@@ -114,11 +118,12 @@ for (const first of ["link", "delete"] as const) {
       );
 
       // Either way the document stays readable through its current heads.
-      const projection = await routeApp.request(
-        `/documents/${created.id}/writer-projection`,
-        { headers: { Authorization: `Bearer ${owner.token}` } },
+      const projection = await queryDocumentWriterProjectionRequest(
+        created.id,
+        owner.token,
       );
       expect(projection.status, await projection.clone().text()).toBe(200);
+      decodeServedDocumentProjection(await projection.json());
     },
     30_000,
   );

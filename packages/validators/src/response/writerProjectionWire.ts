@@ -9,24 +9,10 @@ import {
   type ContainerKekWireLevel,
   type ContainerKeyingPathResponse,
   type ContainerKeyingPathWireResponse,
-  type ContainerWriterProjectionResponse,
-  type ContainerWriterProjectionWireResponse,
-  ContainerWriterProjectionWireResponseSchema,
   isCitedContainerKekLevel,
 } from "./container";
 import {
-  type DocumentWriterProjectionResponse,
-  type DocumentWriterProjectionWireResponse,
-  DocumentWriterProjectionWireResponseSchema,
-} from "./documentMutation";
-import {
-  decodeProjectionPolicyEvidence,
-  encodeProjectionPolicyEvidence,
-  type HeldDirectoryPayloads,
-} from "./policyEvidenceWire";
-import {
   acceptDecodedProjection,
-  collectUsedDirectories,
   deriveDecodedProjection,
   type HeldDirectoryUsed,
   type HeldKekLevelUsed,
@@ -35,7 +21,6 @@ import {
   heldKekLevelsUsedBy,
   isRejectedDecodedProjection,
   rejectDecodedProjection,
-  withHeldCitations,
 } from "./writerProjectionHeldCitations";
 
 export {
@@ -124,62 +109,6 @@ export function encodeKeyingPath(
 export const noHeldLevels: HeldKekLevelDigest = () => null;
 
 /**
- * Call only after authorization and stored-evidence verification. `known`
- * holds the request's manifest hints; only hashes this projection cites are
- * omitted. `heldLevel` names each KEK level the request holds exactly, and
- * `heldDirectories` the organization states whose directory payloads it
- * holds.
- */
-export function encodeContainerWriterProjection(
-  projection: ContainerWriterProjectionResponse,
-  known: ReadonlySet<string> = new Set(),
-  heldLevel: HeldKekLevelDigest = noHeldLevels,
-  heldDirectories: ReadonlySet<string> = new Set(),
-): ContainerWriterProjectionWireResponse {
-  const citations = bundleCitations(known);
-  const encoded = encodeKeyingPath(projection, citations.cite, heldLevel);
-  return {
-    ...projection,
-    ...encoded,
-    policyEvidence: encodeProjectionPolicyEvidence(
-      projection.policyEvidence,
-      heldDirectories,
-    ),
-    bundles: citations.bundles(),
-    omittedBundles: citations.omitted(),
-  };
-}
-
-/** See {@link encodeContainerWriterProjection}. */
-export function encodeDocumentWriterProjection(
-  projection: DocumentWriterProjectionResponse,
-  known: ReadonlySet<string> = new Set(),
-  heldLevel: HeldKekLevelDigest = noHeldLevels,
-  heldDirectories: ReadonlySet<string> = new Set(),
-): DocumentWriterProjectionWireResponse {
-  const { cite, bundles, omitted } = bundleCitations(known);
-  const authorizingContainerPaths = projection.authorizingContainerPaths.map(
-    (path) => encodeKeyingPath(path, cite, heldLevel),
-  );
-  return {
-    ...projection,
-    policyEvidence: encodeProjectionPolicyEvidence(
-      projection.policyEvidence,
-      heldDirectories,
-    ),
-    authorizingContainerPaths,
-    documentContainerManifestHistory:
-      projection.documentContainerManifestHistory.map(cite),
-    documentManifest: cite(projection.documentManifest),
-    documentManifestContainerPaths:
-      projection.documentManifestContainerPaths.map((path) => path.map(cite)),
-    documentManifestHistory: projection.documentManifestHistory.map(cite),
-    bundles: bundles(),
-    omittedBundles: omitted(),
-  };
-}
-
-/**
  * Served bundles plus the exact held bytes for each omitted hash. An omission
  * the caller cannot fill from `held` (which carries only what its request
  * cited) makes the response unusable. Each bundle's state gets back the
@@ -256,99 +185,4 @@ export function decodeKeyingPath(
       containerManifestHistory: kek.containerManifestHistory.map(resolve),
     })),
   };
-}
-
-/**
- * Null for any wire inconsistency or an omission `held` (bundles),
- * `heldLevels` (KEK levels by digest) or `heldDirectories` (directory
- * payloads by organization state hash) cannot fill; the caller treats either
- * as a shape failure.
- */
-export function decodeContainerWriterProjection(
-  value: unknown,
-  held: ReadonlyMap<string, ServedBundle> = new Map(),
-  heldLevels: HeldLevels = new Map(),
-  heldDirectories: HeldDirectoryPayloads = new Map(),
-): ContainerWriterProjectionResponse | null {
-  const parsed = ContainerWriterProjectionWireResponseSchema.safeParse(value);
-  if (!parsed.success) {
-    return null;
-  }
-  const { bundles, omittedBundles, ...projection } = parsed.data;
-  const usedDirectories = collectUsedDirectories(
-    projection.policyEvidence,
-    heldDirectories,
-  );
-  const policyEvidence = decodeProjectionPolicyEvidence(
-    projection.policyEvidence,
-    heldDirectories,
-  );
-  const resolve = bundleResolver(bundles, omittedBundles, held);
-  const usedLevels = new Map<string, ContainerKekWireLevel>();
-  const path = resolve
-    ? decodeKeyingPath(projection, resolve, heldLevels, usedLevels)
-    : null;
-  return path && policyEvidence
-    ? withHeldCitations(
-        { ...projection, ...path, policyEvidence },
-        omittedBundles,
-        held,
-        usedLevels,
-        usedDirectories,
-      )
-    : null;
-}
-
-/** See {@link decodeContainerWriterProjection}. */
-export function decodeDocumentWriterProjection(
-  value: unknown,
-  held: ReadonlyMap<string, ServedBundle> = new Map(),
-  heldLevels: HeldLevels = new Map(),
-  heldDirectories: HeldDirectoryPayloads = new Map(),
-): DocumentWriterProjectionResponse | null {
-  const parsed = DocumentWriterProjectionWireResponseSchema.safeParse(value);
-  if (!parsed.success) {
-    return null;
-  }
-  const { bundles, omittedBundles, ...projection } = parsed.data;
-  const usedDirectories = collectUsedDirectories(
-    projection.policyEvidence,
-    heldDirectories,
-  );
-  const policyEvidence = decodeProjectionPolicyEvidence(
-    projection.policyEvidence,
-    heldDirectories,
-  );
-  const resolve = bundleResolver(bundles, omittedBundles, held);
-  if (!resolve || !policyEvidence) {
-    return null;
-  }
-  const usedLevels = new Map<string, ContainerKekWireLevel>();
-  const authorizingContainerPaths: ContainerKeyingPathResponse[] = [];
-  for (const path of projection.authorizingContainerPaths) {
-    const decoded = decodeKeyingPath(path, resolve, heldLevels, usedLevels);
-    if (!decoded) return null;
-    authorizingContainerPaths.push(decoded);
-  }
-  const [firstPath, ...otherPaths] = authorizingContainerPaths;
-  if (!firstPath) return null;
-  return withHeldCitations(
-    {
-      ...projection,
-      policyEvidence,
-      authorizingContainerPaths: [firstPath, ...otherPaths],
-      documentContainerManifestHistory:
-        projection.documentContainerManifestHistory.map(resolve),
-      documentManifest: resolve(projection.documentManifest),
-      documentManifestContainerPaths:
-        projection.documentManifestContainerPaths.map((path) =>
-          path.map(resolve),
-        ),
-      documentManifestHistory: projection.documentManifestHistory.map(resolve),
-    },
-    omittedBundles,
-    held,
-    usedLevels,
-    usedDirectories,
-  );
 }

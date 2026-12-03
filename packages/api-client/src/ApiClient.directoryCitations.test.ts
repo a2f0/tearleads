@@ -8,14 +8,12 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import {
-  type ContainerWriterProjectionResponse,
-  encodeContainerWriterProjection,
-  type HeldDirectoryCitation,
-  type PrincipalStatePayloadResponse,
-  type PrincipalStateResponse,
+import type {
+  ContainerWriterProjectionResponse,
+  HeldDirectoryCitation,
+  PrincipalStatePayloadResponse,
+  PrincipalStateResponse,
 } from "@tearleads/validators/response";
-import { parseKnownManifestHints } from "@tearleads/validators/util";
 import { HttpResponse, http } from "msw";
 import { createContainerWriterProjectionResponse } from "../test/helpers/apiClientTestFactories";
 import {
@@ -23,6 +21,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { encodeSingleContainerProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 const ORGANIZATION_ID = "organization-1";
@@ -92,18 +91,21 @@ function serve(
   projection: ContainerWriterProjectionResponse,
   omit: (cited: ReadonlySet<string>) => ReadonlySet<string>,
 ) {
-  const hints: (string | null)[] = [];
+  const hints: Array<readonly string[] | undefined> = [];
   server.use(
-    http.get(
-      `${apiBaseUrl}/containers/:containerId/writer-projection`,
-      ({ request }) => {
-        const header = request.headers.get("x-known-manifests");
-        hints.push(header);
-        const cited = new Set(
-          parseKnownManifestHints(header ?? "")?.directories,
-        );
+    http.post(
+      `${apiBaseUrl}/containers/writer-projections/query`,
+      async ({ request }) => {
+        const body = (await request.json()) as {
+          readonly knownCitations?: {
+            readonly directories?: readonly string[];
+          };
+        };
+        const directories = body.knownCitations?.directories;
+        hints.push(directories);
+        const cited = new Set(directories);
         return HttpResponse.json(
-          encodeContainerWriterProjection(
+          encodeSingleContainerProjectionBatch(
             projection,
             new Set(),
             undefined,
@@ -136,7 +138,7 @@ testApiClient(
     expect(
       await client.getContainerWriterProjection(projection.containerId),
     ).toEqual(projection);
-    expect(hints).toEqual([`d:${directory.state.stateHash}`]);
+    expect(hints).toEqual([[directory.state.stateHash]]);
   },
 );
 
@@ -166,7 +168,7 @@ testApiClient(
     expect(
       await client.getContainerWriterProjection(projection.containerId),
     ).toEqual(projection);
-    expect(hints).toEqual([null]);
+    expect(hints).toEqual([undefined]);
   },
 );
 
@@ -192,7 +194,7 @@ testApiClient(
     expect(
       await client.getContainerWriterProjection(projection.containerId),
     ).toEqual(projection);
-    expect(hints).toEqual([`d:${other.state.stateHash}`, null]);
+    expect(hints).toEqual([[other.state.stateHash], undefined]);
     expect(reported).toEqual([]);
   },
 );

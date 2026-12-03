@@ -1,7 +1,6 @@
 import { expect } from "bun:test";
 import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
 import type { ContainerReciteRequest } from "@tearleads/validators/request";
-import { encodeContainerWriterProjection } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import {
   createContainerMutationResponse,
@@ -13,6 +12,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { encodeSingleContainerProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 testApiClient(
@@ -43,10 +43,10 @@ testApiClient(
     let projectionReads = 0;
     const submittedBodies: (string | null)[] = [];
     server.use(
-      http.get(`${apiBaseUrl}/containers/container-1/writer-projection`, () => {
+      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () => {
         projectionReads += 1;
         return HttpResponse.json(
-          encodeContainerWriterProjection(
+          encodeSingleContainerProjectionBatch(
             createContainerWriterProjectionResponse(),
           ),
         );

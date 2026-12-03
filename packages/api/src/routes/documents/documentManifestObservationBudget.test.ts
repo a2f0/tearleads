@@ -7,7 +7,10 @@ import { documentManifestObservations } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
 import { createEncryptedColdDocument } from "../../../test/helpers/coldSdkRematerialization";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
-import { routeApp } from "../../routeApp";
+import {
+  decodeServedDocumentProjection,
+  queryDocumentWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 
 test("document projections insert only a new served observation for this user and head", async () => {
   const tree = await createOwnedTree(0);
@@ -20,14 +23,12 @@ test("document projections insert only a new served observation for this user an
     const project = async () => {
       const counter = { statements: 0 };
       const response = await withDatabaseStatementCounter(counter, () =>
-        Promise.resolve(
-          routeApp.request(`/documents/${documentId}/writer-projection`, {
-            headers: { Authorization: `Bearer ${tree.owner.token}` },
-          }),
-        ),
+        queryDocumentWriterProjectionRequest(documentId, tree.owner.token),
       );
       expect(response.status).toBe(200);
-      return { body: await response.text(), statements: counter.statements };
+      const body = await response.text();
+      decodeServedDocumentProjection(JSON.parse(body));
+      return { body, statements: counter.statements };
     };
     await project();
     const [observed] = await db
@@ -83,11 +84,16 @@ for (const foreignKey of ["user", "head"] as const) {
         organizationId: tree.organizationId,
         owner: tree.owner,
       });
-      const project = () =>
-        routeApp.request(`/documents/${documentId}/writer-projection`, {
-          headers: { Authorization: `Bearer ${tree.owner.token}` },
-        });
-      expect((await project()).status).toBe(200);
+      const project = async () => {
+        const response = await queryDocumentWriterProjectionRequest(
+          documentId,
+          tree.owner.token,
+        );
+        expect(response.status).toBe(200);
+        decodeServedDocumentProjection(await response.json());
+        return response;
+      };
+      await project();
       const [served] = await db
         .select()
         .from(documentManifestObservations)
@@ -102,7 +108,7 @@ for (const foreignKey of ["user", "head"] as const) {
         manifestHash:
           foreignKey === "head" ? "a-different-head" : served.manifestHash,
       });
-      expect((await project()).status).toBe(200);
+      await project();
       const rows = await db
         .select()
         .from(documentManifestObservations)

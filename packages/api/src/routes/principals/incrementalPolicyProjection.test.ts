@@ -3,9 +3,10 @@ import { ApiClient } from "@tearleads/api-client";
 import { db } from "@tearleads/api-shared/postgres";
 import { buildMaterializedContainerRekeyPlan } from "@tearleads/client-sdk";
 import { createTestUser } from "@tearleads/test-utils";
+import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
 import {
-  ContainerWriterProjectionWireResponseSchema,
   PrincipalPolicyBundleResponseSchema,
+  QueryContainerWriterProjectionsWireResponseSchema,
 } from "@tearleads/validators/response";
 import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
 import { createHeldManifestCitations } from "../../../test/helpers/heldManifestCitations";
@@ -70,26 +71,38 @@ test("real SDK verifies policy successors over cited manifests and recovers cold
     hostname: "127.0.0.1",
     port: 0,
     fetch: async (request) => {
+      const isQuery =
+        request.method === "POST" &&
+        new URL(request.url).pathname ===
+          "/containers/writer-projections/query";
+      const requestBody = isQuery
+        ? ((await request.clone().json()) as {
+            knownCitations?: KnownProjectionCitationsRequest;
+          })
+        : null;
       const response = await routeApp.fetch(request);
       if (response.status === 202) preparations += 1;
-      if (
-        !new URL(request.url).pathname.endsWith("/writer-projection") ||
-        response.status !== 200
-      )
-        return response;
+      if (!isQuery || response.status !== 200) return response;
       const text = await response.clone().text();
-      const value = ContainerWriterProjectionWireResponseSchema.parse(
+      const value = QueryContainerWriterProjectionsWireResponseSchema.parse(
         JSON.parse(text),
+      );
+      const kc = requestBody?.knownCitations;
+      const hinted = Boolean(
+        kc &&
+          ((kc.manifests?.length ?? 0) > 0 ||
+            (kc.kekLevels?.length ?? 0) > 0 ||
+            (kc.directories?.length ?? 0) > 0),
       );
       samples.push({
         bytes: new TextEncoder().encode(text).length,
-        hinted: request.headers.has("x-known-manifests"),
+        hinted,
         omitted: value.omittedBundles.length,
       });
       if (tamper) {
-        if (!value.policyEvidence.organization)
-          throw new Error("Missing policy evidence");
-        const directory = value.policyEvidence.organizationPayloads[0];
+        const evidence = value.policyEvidenceByOrganization[organizationId];
+        if (!evidence?.organization) throw new Error("Missing policy evidence");
+        const directory = evidence.organizationPayloads[0];
         if (!directory?.payload) throw new Error("Missing directory payload");
         directory.payload.ciphertext += " ";
         return Response.json(value);

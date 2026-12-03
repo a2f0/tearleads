@@ -1,10 +1,9 @@
 import { expect } from "bun:test";
 import {
   documentSyncOperation,
-  getDocumentWriterProjectionOperation,
+  queryDocumentWriterProjectionsOperation,
   updateOrganizationProfileOperation,
 } from "@tearleads/validators/operation";
-import { encodeDocumentWriterProjection } from "@tearleads/validators/response";
 import { http } from "msw";
 import {
   createDocumentSyncRequest,
@@ -16,6 +15,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { encodeSingleDocumentProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 import { ApiRequestMetrics } from "./apiRequestMetrics";
 
@@ -30,9 +30,9 @@ for (const target of [
       client.syncDocument(projection.documentId, createDocumentSyncRequest()),
   },
   {
-    operation: getDocumentWriterProjectionOperation,
+    operation: queryDocumentWriterProjectionsOperation,
     resourceId: projection.documentId,
-    response: encodeDocumentWriterProjection(projection),
+    response: encodeSingleDocumentProjectionBatch(projection),
     request: (client: ApiClient) =>
       client.getDocumentWriterProjection(projection.documentId),
   },

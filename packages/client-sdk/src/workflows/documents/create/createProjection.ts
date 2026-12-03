@@ -9,7 +9,7 @@ import type { AcknowledgedDocumentMutation } from "../../../data/documents/share
  * from the container projection the create was authored against plus the
  * manifest, content-key bundle, and KEK targets the acknowledgement committed
  * (built from the signed plan once its hashes matched). This is the
- * same material a cold `GET /documents/:id/writer-projection` would yield, so
+ * same material a cold `POST /documents/writer-projections/query` would yield, so
  * seeding it lets the first read after a create resolve locally. Shared by the
  * plain document-create path and the container-with-metadata-document path,
  * whose metadata document is acknowledged the same way.

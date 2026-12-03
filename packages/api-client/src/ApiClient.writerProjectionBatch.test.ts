@@ -1,6 +1,5 @@
 import { expect } from "bun:test";
 import {
-  encodeContainerWriterProjection,
   encodeContainerWriterProjectionBatch,
   encodeDocumentWriterProjectionBatch,
 } from "@tearleads/validators/response";
@@ -15,6 +14,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { encodeSingleContainerProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 function containerFixture(id: string) {
@@ -59,7 +59,7 @@ function documentFixture(
 }
 
 testApiClient(
-  "concurrent container projection result reads coalesce onto POST /containers/writer-projections/query while single reads stay GET",
+  "concurrent container projection result reads coalesce onto POST /containers/writer-projections/query and single reads send 1-item POSTs",
   async () => {
     const cSolo = containerFixture("container-solo");
     const c1 = containerFixture("container-1");
@@ -68,18 +68,19 @@ testApiClient(
     const seenMethods: string[] = [];
 
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
-        ({ params }) => {
-          seenMethods.push(`GET:${String(Reflect.get(params, "containerId"))}`);
-          return HttpResponse.json(encodeContainerWriterProjection(cSolo));
-        },
-      ),
       http.post(
         `${apiBaseUrl}/containers/writer-projections/query`,
         async ({ request }) => {
           const body = (await request.json()) as { containerIds: string[] };
           seenMethods.push(`POST:${body.containerIds.join(",")}`);
+          if (
+            body.containerIds.length === 1 &&
+            body.containerIds[0] === cSolo.containerId
+          ) {
+            return HttpResponse.json(
+              encodeSingleContainerProjectionBatch(cSolo),
+            );
+          }
           return HttpResponse.json(
             encodeContainerWriterProjectionBatch({
               policyEvidenceByOrganization: {
@@ -130,7 +131,7 @@ testApiClient(
       status: 404,
     });
     expect(seenMethods).toEqual([
-      `GET:${cSolo.containerId}`,
+      `POST:${cSolo.containerId}`,
       `POST:${c1.containerId},${c2.containerId},${missingId}`,
     ]);
   },
@@ -166,9 +167,6 @@ testApiClient(
           }),
         );
       }),
-      http.get(`${apiBaseUrl}/containers/:containerId/writer-projection`, () =>
-        HttpResponse.json({ error: "unexpected GET" }, { status: 500 }),
-      ),
     );
 
     const client = new ApiClient(apiBaseUrl);
@@ -186,38 +184,65 @@ testApiClient(
 
     const cached = await client.getContainerWriterProjection(c1.containerId);
     expect(cached).toEqual(c1);
+    expect(postCalls).toBe(1);
   },
 );
 
+const containerBatchUrl = `${apiBaseUrl}/containers/writer-projections/query`;
+
+async function readContainerIds(request: Request): Promise<string[]> {
+  return ((await request.json()) as { containerIds: string[] }).containerIds;
+}
+
+function serveContainerPostFallback(
+  byId: ReadonlyMap<string, ReturnType<typeof containerFixture>>,
+  onSingle: (id: string) => void,
+) {
+  server.use(
+    http.post(containerBatchUrl, async ({ request }) => {
+      const containerIds = await readContainerIds(request);
+      if (containerIds.length > 1) {
+        return HttpResponse.json({ malformed: true }, { status: 200 });
+      }
+      const id = containerIds[0] ?? "";
+      onSingle(id);
+      const match = byId.get(id);
+      if (!match)
+        return HttpResponse.json({ error: "missing" }, { status: 404 });
+      return HttpResponse.json(encodeSingleContainerProjectionBatch(match));
+    }),
+  );
+}
+
+function serveContainerPostNotFound(onSingle: (id: string) => void) {
+  server.use(
+    http.post(containerBatchUrl, async ({ request }) => {
+      const containerIds = await readContainerIds(request);
+      if (containerIds.length === 1) onSingle(containerIds[0] ?? "");
+      return HttpResponse.json({ error: "Not Found" }, { status: 404 });
+    }),
+  );
+}
+
 testApiClient(
-  "queryContainerWriterProjections falls back per target to GET on shape failure and does not fall back on 404",
+  "queryContainerWriterProjections falls back per target to 1-item POST on shape failure and does not fall back on 404",
   async () => {
     const c1 = containerFixture("container-fallback-1");
     const c2 = containerFixture("container-fallback-2");
-    const getIds: string[] = [];
+    const byId = new Map([
+      [c1.containerId, c1],
+      [c2.containerId, c2],
+    ]);
+    const fallbackIds: string[] = [];
 
-    server.use(
-      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () =>
-        HttpResponse.json({ malformed: true }, { status: 200 }),
-      ),
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
-        ({ params }) => {
-          const id = String(Reflect.get(params, "containerId"));
-          getIds.push(id);
-          return HttpResponse.json(
-            encodeContainerWriterProjection(id === c1.containerId ? c1 : c2),
-          );
-        },
-      ),
-    );
+    serveContainerPostFallback(byId, (id) => fallbackIds.push(id));
 
     const client = new ApiClient(apiBaseUrl);
     const results = await client.queryContainerWriterProjections([
       { id: c1.containerId },
       { id: c2.containerId },
     ]);
-    expect(getIds.sort()).toEqual([c1.containerId, c2.containerId].sort());
+    expect(fallbackIds.sort()).toEqual([c1.containerId, c2.containerId].sort());
     expect(results.get(c1.containerId)).toEqual({
       containerId: c1.containerId,
       projection: c1,
@@ -227,18 +252,14 @@ testApiClient(
       projection: c2,
     });
 
-    getIds.length = 0;
-    server.use(
-      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () =>
-        HttpResponse.json({ error: "Not Found" }, { status: 404 }),
-      ),
-    );
+    fallbackIds.length = 0;
+    serveContainerPostNotFound((id) => fallbackIds.push(id));
     const notFound = await client.queryContainerWriterProjections([
       { id: "container-404-1" },
       { id: "container-404-2" },
     ]);
     expect(notFound.size).toBe(0);
-    expect(getIds).toEqual([]);
+    expect(fallbackIds).toEqual([]);
   },
 );
 
@@ -351,9 +372,9 @@ testApiClient(
       }),
     ]);
     expect(activeRes).toMatchObject({
-      method: "GET",
+      method: "POST",
       ok: false,
-      path: "/containers/fail-1/writer-projection",
+      path: "/containers/writer-projections/query",
       status: 500,
     });
     expect(retiredRes).toMatchObject({ kind: "cancelled", ok: false });
@@ -392,26 +413,13 @@ testApiClient(
           seenKnownCounts.push(count);
           if (count > 0) {
             // Dishonestly omit an unheld manifest hash to trigger shape fallback.
-            const full = encodeContainerWriterProjectionBatch({
-              policyEvidenceByOrganization: {
-                [c1.organizationId]: c1.policyEvidence,
-              },
-              results: [{ containerId: c1.containerId, projection: c1 }],
-            });
             return HttpResponse.json({
-              ...full,
+              ...encodeSingleContainerProjectionBatch(c1),
               bundles: {},
               omittedBundles: ["f".repeat(64)],
             });
           }
-          return HttpResponse.json(
-            encodeContainerWriterProjectionBatch({
-              policyEvidenceByOrganization: {
-                [c1.organizationId]: c1.policyEvidence,
-              },
-              results: [{ containerId: c1.containerId, projection: c1 }],
-            }),
-          );
+          return HttpResponse.json(encodeSingleContainerProjectionBatch(c1));
         },
       ),
     );
@@ -433,7 +441,7 @@ testApiClient(
 );
 
 testApiClient(
-  "coalescer falls back per entry to singular GET on single-item shape failure and surfaces 404 without fallback",
+  "coalescer falls back per entry to 1-item POST on multi-item shape failure and surfaces 404 without fallback",
   async () => {
     const c1 = containerFixture("fallback-c-1");
     const c2 = containerFixture("fallback-c-2");
@@ -441,24 +449,11 @@ testApiClient(
       [c1.containerId, c1],
       [c2.containerId, c2],
     ]);
-    let getCount = 0;
+    let singleFallbackCount = 0;
 
-    server.use(
-      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () =>
-        HttpResponse.json({ error: "Not found" }, { status: 404 }),
-      ),
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
-        ({ params }) => {
-          getCount += 1;
-          const id = String(Reflect.get(params, "containerId"));
-          const match = byId.get(id);
-          if (!match)
-            return HttpResponse.json({ error: "missing" }, { status: 404 });
-          return HttpResponse.json(encodeContainerWriterProjection(match));
-        },
-      ),
-    );
+    serveContainerPostNotFound(() => {
+      singleFallbackCount += 1;
+    });
 
     const client = new ApiClient(apiBaseUrl);
     const [r1, r2] = await Promise.all([
@@ -471,18 +466,16 @@ testApiClient(
     ]);
     expect(r1).toMatchObject({ ok: false, status: 404 });
     expect(r2).toMatchObject({ ok: false, status: 404 });
-    expect(getCount).toBe(0);
+    expect(singleFallbackCount).toBe(0);
 
-    // Shape failure on batch isolates via singular GET fallback.
+    // Shape failure on batch isolates via 1-item POST fallback.
     const c3 = containerFixture("fallback-c-3");
     const c4 = containerFixture("fallback-c-4");
     byId.set(c3.containerId, c3);
     byId.set(c4.containerId, c4);
-    server.use(
-      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () =>
-        HttpResponse.json({ malformed: true }, { status: 200 }),
-      ),
-    );
+    serveContainerPostFallback(byId, () => {
+      singleFallbackCount += 1;
+    });
     const [r3, r4] = await Promise.all([
       client.getContainerWriterProjectionResult(c3.containerId, {
         reportErrors: false,
@@ -493,6 +486,6 @@ testApiClient(
     ]);
     expect(r3).toEqual({ data: c3, ok: true });
     expect(r4).toEqual({ data: c4, ok: true });
-    expect(getCount).toBe(2);
+    expect(singleFallbackCount).toBe(2);
   },
 );

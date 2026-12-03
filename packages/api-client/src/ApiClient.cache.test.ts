@@ -1,8 +1,4 @@
 import { expect } from "bun:test";
-import {
-  encodeContainerWriterProjection,
-  encodeDocumentWriterProjection,
-} from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import {
   createBlobAttachmentBindRequest,
@@ -26,6 +22,10 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  encodeSingleContainerProjectionBatch,
+  encodeSingleDocumentProjectionBatch,
+} from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 testApiClient(
@@ -33,23 +33,23 @@ testApiClient(
   async () => {
     const calls: CapturedHttpCall[] = [];
     server.use(
-      http.get(
-        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           return HttpResponse.json(
-            encodeContainerWriterProjection(
+            encodeSingleContainerProjectionBatch(
               createContainerWriterProjectionResponse(),
             ),
           );
         },
       ),
-      http.get(
-        `${apiBaseUrl}/documents/:documentId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/documents/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           return HttpResponse.json(
-            encodeDocumentWriterProjection(
+            encodeSingleDocumentProjectionBatch(
               createDocumentWriterProjectionResponse(),
             ),
           );
@@ -111,14 +111,14 @@ testApiClient(
       })),
     ).toEqual([
       {
-        body: null,
-        input: `${apiBaseUrl}/containers/container-1/writer-projection`,
-        method: "GET",
+        body: JSON.stringify({ containerIds: ["container-1"] }),
+        input: `${apiBaseUrl}/containers/writer-projections/query`,
+        method: "POST",
       },
       {
-        body: null,
-        input: `${apiBaseUrl}/documents/document-1/writer-projection`,
-        method: "GET",
+        body: JSON.stringify({ documentIds: ["document-1"] }),
+        input: `${apiBaseUrl}/documents/writer-projections/query`,
+        method: "POST",
       },
       {
         body: JSON.stringify(createContainerMutationRequest()),
@@ -126,14 +126,14 @@ testApiClient(
         method: "POST",
       },
       {
-        body: null,
-        input: `${apiBaseUrl}/containers/container-1/writer-projection`,
-        method: "GET",
+        body: JSON.stringify({ containerIds: ["container-1"] }),
+        input: `${apiBaseUrl}/containers/writer-projections/query`,
+        method: "POST",
       },
       {
-        body: null,
-        input: `${apiBaseUrl}/documents/document-1/writer-projection`,
-        method: "GET",
+        body: JSON.stringify({ documentIds: ["document-1"] }),
+        input: `${apiBaseUrl}/documents/writer-projections/query`,
+        method: "POST",
       },
       {
         body: JSON.stringify(createDocumentLinkSetMutationRequest()),
@@ -141,9 +141,9 @@ testApiClient(
         method: "POST",
       },
       {
-        body: null,
-        input: `${apiBaseUrl}/documents/document-1/writer-projection`,
-        method: "GET",
+        body: JSON.stringify({ documentIds: ["document-1"] }),
+        input: `${apiBaseUrl}/documents/writer-projections/query`,
+        method: "POST",
       },
     ]);
   },
@@ -155,12 +155,12 @@ testApiClient(
     const calls: CapturedHttpCall[] = [];
     let failSync = false;
     server.use(
-      http.get(
-        `${apiBaseUrl}/documents/:documentId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/documents/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           return HttpResponse.json(
-            encodeDocumentWriterProjection(
+            encodeSingleDocumentProjectionBatch(
               createDocumentWriterProjectionResponse(),
             ),
           );
@@ -213,13 +213,8 @@ testApiClient(
       })),
     ).toEqual([
       {
-        body: null,
-        input: `${apiBaseUrl}/documents/document-1/writer-projection`,
-        method: "GET",
-      },
-      {
-        body: JSON.stringify(createDocumentSyncRequest()),
-        input: `${apiBaseUrl}/documents/document-1/sync`,
+        body: JSON.stringify({ documentIds: ["document-1"] }),
+        input: `${apiBaseUrl}/documents/writer-projections/query`,
         method: "POST",
       },
       {
@@ -228,9 +223,14 @@ testApiClient(
         method: "POST",
       },
       {
-        body: null,
-        input: `${apiBaseUrl}/documents/document-1/writer-projection`,
-        method: "GET",
+        body: JSON.stringify(createDocumentSyncRequest()),
+        input: `${apiBaseUrl}/documents/document-1/sync`,
+        method: "POST",
+      },
+      {
+        body: JSON.stringify({ documentIds: ["document-1"] }),
+        input: `${apiBaseUrl}/documents/writer-projections/query`,
+        method: "POST",
       },
     ]);
   },
@@ -329,12 +329,12 @@ testApiClient(
     const syncStarted = createDeferred<void>();
     const finishSync = createDeferred<void>();
     server.use(
-      http.get(
-        `${apiBaseUrl}/documents/:documentId/writer-projection`,
+      http.post(
+        `${apiBaseUrl}/documents/writer-projections/query`,
         async ({ request }) => {
           calls.push(await captureHttpCall(request));
           return HttpResponse.json(
-            encodeDocumentWriterProjection(
+            encodeSingleDocumentProjectionBatch(
               createDocumentWriterProjectionResponse(),
             ),
           );
@@ -385,9 +385,9 @@ testApiClient(
         method: "POST",
       },
       {
-        body: null,
-        input: `${apiBaseUrl}/documents/document-1/writer-projection`,
-        method: "GET",
+        body: JSON.stringify({ documentIds: ["document-1"] }),
+        input: `${apiBaseUrl}/documents/writer-projections/query`,
+        method: "POST",
       },
     ]);
   },

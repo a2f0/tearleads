@@ -2,14 +2,19 @@ import { expect, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
 import { buildMaterializedContainerRekeyPlan } from "@tearleads/client-sdk";
 import { createTestUser } from "@tearleads/test-utils";
+import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
 import {
-  ContainerWriterProjectionWireResponseSchema,
   isCitedContainerKekLevel,
+  QueryContainerWriterProjectionsWireResponseSchema,
 } from "@tearleads/validators/response";
 import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
 import { createHeldManifestCitations } from "../../../test/helpers/heldManifestCitations";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
+import {
+  decodeServedContainerProjectionItem,
+  queryContainerWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
 
 test("cited manifest projections verify rotations while hints never grant access", async () => {
@@ -20,7 +25,7 @@ test("cited manifest projections verify rotations while hints never grant access
     tree.organizationId,
   );
   const samples: {
-    hint: string | null;
+    knownCitations: KnownProjectionCitationsRequest | undefined;
     served: number;
     omitted: number;
     citedLevels: number;
@@ -30,21 +35,32 @@ test("cited manifest projections verify rotations while hints never grant access
     hostname: "127.0.0.1",
     port: 0,
     fetch: async (request) => {
+      const isQuery =
+        request.method === "POST" &&
+        new URL(request.url).pathname ===
+          "/containers/writer-projections/query";
+      const requestBody = isQuery
+        ? ((await request.clone().json()) as {
+            knownCitations?: KnownProjectionCitationsRequest;
+          })
+        : null;
       const response = await routeApp.fetch(request);
-      if (
-        response.ok &&
-        new URL(request.url).pathname.endsWith("/writer-projection")
-      ) {
+      if (response.ok && isQuery) {
         const body = await response.clone().text();
-        const wire = ContainerWriterProjectionWireResponseSchema.parse(
+        const wire = QueryContainerWriterProjectionsWireResponseSchema.parse(
           JSON.parse(body),
         );
+        const item = wire.results[0];
+        if (!item || "failure" in item) {
+          throw new Error("Expected a served container projection");
+        }
         samples.push({
-          hint: request.headers.get("x-known-manifests"),
+          knownCitations: requestBody?.knownCitations,
           served: Object.keys(wire.bundles).length,
           omitted: wire.omittedBundles.length,
-          citedLevels: wire.containerKeks.filter(isCitedContainerKekLevel)
-            .length,
+          citedLevels: item.projection.containerKeks.filter(
+            isCitedContainerKekLevel,
+          ).length,
           bytes: body.length,
         });
       }
@@ -70,7 +86,7 @@ test("cited manifest projections verify rotations while hints never grant access
     const first = await read();
     const repeated = await read();
     expect(repeated).toEqual(first);
-    expect(samples[0]).toMatchObject({ hint: null, omitted: 0 });
+    expect(samples[0]).toMatchObject({ knownCitations: undefined, omitted: 0 });
     expect(samples[0]?.served).toBeGreaterThan(1);
     // Every bundle and KEK level the device verified is cited, so none
     // travels again.
@@ -93,28 +109,29 @@ test("cited manifest projections verify rotations while hints never grant access
       citedLevels: 0,
     });
     expect(next.containerKeks[0]?.containerManifestHistory).toHaveLength(2);
-    const hint = samples[2]?.hint;
-    if (!hint) throw new Error("Expected known-manifest hint");
+    const knownCitations = samples[2]?.knownCitations;
+    if (!knownCitations) throw new Error("Expected knownCitations");
     const outsider = createTestUser();
     await registerAndAuthenticateUsers(outsider);
+    const outsiderResponse = await queryContainerWriterProjectionRequest(
+      tree.rootId,
+      outsider.token,
+      { knownCitations },
+    );
+    expect(outsiderResponse.status).toBe(200);
+    expect(
+      decodeServedContainerProjectionItem(await outsiderResponse.json()),
+    ).toMatchObject({
+      containerId: tree.rootId,
+      failure: expect.objectContaining({ status: 403 }),
+    });
     expect(
       (
-        await routeApp.request(`/containers/${tree.rootId}/writer-projection`, {
-          headers: {
-            Authorization: `Bearer ${outsider.token}`,
-            "x-known-manifests": hint,
-          },
-        })
-      ).status,
-    ).toBe(403);
-    expect(
-      (
-        await routeApp.request(`/containers/${tree.rootId}/writer-projection`, {
-          headers: {
-            Authorization: `Bearer ${tree.owner.token}`,
-            "x-known-manifests": "not-a-manifest-hash",
-          },
-        })
+        await queryContainerWriterProjectionRequest(
+          tree.rootId,
+          tree.owner.token,
+          { knownCitations: { manifests: ["not-a-manifest-hash"] } },
+        )
       ).status,
     ).toBe(400);
   } finally {

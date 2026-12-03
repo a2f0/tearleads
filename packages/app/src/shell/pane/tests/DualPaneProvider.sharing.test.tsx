@@ -69,11 +69,10 @@ const OWNER_GRANTED_ROOT_ATTACHMENT_REQUEST_BUDGET: ProxiedApiRequestBudget = {
   // second descendant recitation lands after selectSharedRoot starts (+2
   // parent-lanes/query = +703 request bytes), plus an extra sync/projection.
   total: 41,
-  bodyBytes: { request: 108_000, response: 325_000 },
+  bodyBytes: { request: 115_000, response: 325_000 },
   byRequest: {
     "GET /principals/history": 0,
-    "GET /documents/:documentId/writer-projection": 5,
-    "POST /documents/writer-projections/query": 3,
+    "POST /documents/writer-projections/query": 8,
     "POST /documents/:documentId/sync": 12,
     // Batched discovery: one listing per reconciliation pass (measured 2).
     "POST /containers/documents/query": 3,
@@ -85,10 +84,8 @@ const OWNER_GRANTED_ROOT_ATTACHMENT_REQUEST_BUDGET: ProxiedApiRequestBudget = {
     "POST /containers/parent-lanes/query": 5,
     "GET /auth/user-identity/:userId": 0,
     "POST /auth/ws-ticket": 0,
-    // Concurrent container + metadata projections batch onto POST .../query;
-    // singular GET handles isolated single-container reads.
-    "GET /containers/:containerId/writer-projection": 4,
-    "POST /containers/writer-projections/query": 3,
+    // All container writer projections go through POST .../query.
+    "POST /containers/writer-projections/query": 7,
     "GET /documents/:documentId/attachments": 2,
     "GET /organizations/:organizationId/billing": 0,
     // None: the share's response carries the sharer's delta, which the

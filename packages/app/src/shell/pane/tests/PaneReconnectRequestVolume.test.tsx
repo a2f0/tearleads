@@ -81,9 +81,9 @@ test("a settled pane reconnects with no pending local work", async () => {
         "GET /principals/organization/:organizationId/policy": 0,
         "GET /principals/group/:groupId/policy": 0,
         "GET /principals/history": 0,
-        "GET /containers/:containerId/writer-projection": 0,
+        "POST /containers/writer-projections/query": 0,
         // Each listed head is one this device's creates authored and cached.
-        "GET /documents/:documentId/writer-projection": 0,
+        "POST /documents/writer-projections/query": 0,
         // Unchanged documents (including self contact after #3515 retired
         // pullSystemDocument) skip empty syncs on reconnect.
         "POST /documents/:documentId/sync": 0,
@@ -183,8 +183,7 @@ test("reconnect discovers one folder created by a peer while disconnected", asyn
         "GET /principals/history": 0,
         // The folder the peer created + its metadata document in one query.
         "POST /containers/writer-projections/query": 1,
-        "GET /containers/:containerId/writer-projection": 0,
-        "GET /documents/:documentId/writer-projection": 0,
+        "POST /documents/writer-projections/query": 0,
         // Only the new folder's metadata document syncs.
         "POST /documents/:documentId/sync": 1,
       },

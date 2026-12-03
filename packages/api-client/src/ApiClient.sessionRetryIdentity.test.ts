@@ -274,7 +274,7 @@ testApiClient(
       return false;
     });
     server.use(
-      http.get(`${apiBaseUrl}/documents/fixture/writer-projection`, () => {
+      http.post(`${apiBaseUrl}/documents/writer-projections/query`, () => {
         current = false;
         return expired();
       }),

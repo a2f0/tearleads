@@ -120,9 +120,13 @@ back), in the local
 `verified_access_manifest_bundles` table, keyed by manifest hash, and each
 verified container KEK level as a typed row keyed by the domain-separated hash
 of its canonical wire bytes (one level per container, its latest). A later
-projection GET for any object may send an `x-known-manifests` header listing
-[up to 48](../limits-hard.md#container-keying) of those typed digests
-(`KNOWN_MANIFEST_HINT_LIMIT`, `m:` for bundles, `k:` for levels): the latest
+projection query (`POST /containers/writer-projections/query` or
+`POST /documents/writer-projections/query`) may send `knownCitations` in its
+JSON body listing [up to 512](../limits-hard.md#container-keying) manifest
+hashes (`manifests`) and KEK-level digests (`kekLevels`)
+(`MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS`) plus up to 64 organization
+directory state hashes (`directories`,
+`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`): the latest
 level of each container its projection walks first, then the requested object's
 own lineage, then the lineages of the containers its projection walks (its local
 ancestors, or the containers a document is linked to, listed in, or describes as

@@ -24,7 +24,6 @@ import type {
   updateOrganizationRosterEntry,
 } from "../../workflows/organizations";
 import type { RootRequestOutcome } from "../../workflows/root";
-import type { InternalWorkflowRuntimeInput } from "../runtime/workflowRuntime";
 import type { OrganizationDataUsageCoordinator } from "./organizationDataUsage";
 import type { loadOrganizationGroupPresentationDetails } from "./organizationGroupPresentation";
 import type { OrganizationMemberships } from "./organizationMemberships";
@@ -183,9 +182,7 @@ export interface Organizations {
   >;
   loadGroupMembers: (
     groupId: string,
-  ) => ReturnType<
-    InternalWorkflowRuntimeInput["apiClient"]["listOrganizationGroupMembers"]
-  >;
+  ) => ReturnType<OrganizationReadModelCoordinator["loadLocalGroupMembers"]>;
   loadGroupPresentationDetails(
     groupId: string,
     beforeVersion?: number,

@@ -117,8 +117,13 @@ test("a settled reload skips untouched notes and catches up only the note a peer
     ).toEqual([]);
     expect(
       settledTraffic.filter(
-        ({ method, path }) =>
-          method === "GET" && path === `/documents/${docId}/writer-projection`,
+        ({ method, path, body }) =>
+          method === "POST" &&
+          path === "/documents/writer-projections/query" &&
+          typeof body === "object" &&
+          body !== null &&
+          Array.isArray(Reflect.get(body, "documentIds")) &&
+          Reflect.get(body, "documentIds").includes(docId),
       ),
     ).toEqual([]);
   }

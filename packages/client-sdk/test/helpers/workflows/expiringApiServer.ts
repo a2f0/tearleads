@@ -14,6 +14,7 @@ export function createExpiringApiServer(input: {
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const requests: string[] = [];
+  const bodies: unknown[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -22,6 +23,9 @@ export function createExpiringApiServer(input: {
       if (request.method !== input.method || !input.path.test(pathname))
         return Response.json({ error: "Not found" }, { status: 404 });
       requests.push(`${request.method} ${pathname}`);
+      if (request.headers.get("content-type")?.includes("application/json")) {
+        bodies.push(await request.json().catch(() => null));
+      }
       if (requests.length > 1)
         return Response.json({ error: "Unexpected replay" }, { status: 500 });
       entered.resolve();
@@ -42,6 +46,7 @@ export function createExpiringApiServer(input: {
   });
   return {
     api,
+    bodies,
     entered: entered.promise,
     release: () => release.resolve(),
     renewals,

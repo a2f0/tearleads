@@ -35,11 +35,11 @@ test("createRemoteDocument records a terminal failure when the container project
         },
         getContainerWriterProjectionResult: async () => ({
           kind: "http",
-          method: "GET",
-          path: "/containers",
+          method: "POST",
+          path: "/containers/writer-projections/query",
           statusText: "Payment Required",
           message:
-            "GET /containers/blocked-container/writer-projection: 402 Payment Required",
+            "POST /containers/writer-projections/query: 402 Payment Required",
           ok: false as const,
           report: () => {
             reported += 1;
@@ -67,7 +67,7 @@ test("createRemoteDocument records a terminal failure when the container project
     expect(recordedFailures).toEqual([
       {
         message:
-          "GET /containers/blocked-container/writer-projection: 402 Payment Required",
+          "POST /containers/writer-projections/query: 402 Payment Required",
         status: 402,
       },
     ]);
@@ -169,11 +169,10 @@ test("createRemoteDocument records a terminal failure when the stale-target refe
           }
           return {
             kind: "http",
-            method: "GET",
-            path: "/containers",
+            method: "POST",
+            path: "/containers/writer-projections/query",
             statusText: "Forbidden",
-            message:
-              "GET /containers/stale-then-denied-container/writer-projection: 403 Forbidden",
+            message: "POST /containers/writer-projections/query: 403 Forbidden",
             ok: false as const,
             report: () => undefined,
             status: 403,
@@ -206,8 +205,7 @@ test("createRemoteDocument records a terminal failure when the stale-target refe
     expect(projectionReads).toBe(2);
     expect(recordedFailures).toEqual([
       {
-        message:
-          "GET /containers/stale-then-denied-container/writer-projection: 403 Forbidden",
+        message: "POST /containers/writer-projections/query: 403 Forbidden",
         status: 403,
       },
     ]);

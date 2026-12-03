@@ -358,16 +358,25 @@ class OrganizationsService implements Organizations {
     return this.readModelCoordinator.loadLocal();
   }
 
-  loadGroupMembers(groupId: string) {
+  async loadGroupMembers(groupId: string) {
     const runtime = this.runtimeService.workflowInput();
     const organizationId = authenticatedOrganizationId(runtime);
     if (!organizationId || groupId.length === 0) {
-      return Promise.resolve(null);
+      return null;
     }
 
-    return runtime.apiClient.listOrganizationGroupMembers(
-      organizationId,
+    const local = await this.readModelCoordinator.loadLocalGroupMembers(
       groupId,
+      organizationId,
+    );
+    if (local !== null) {
+      return local;
+    }
+
+    await this.readModelCoordinator.reconcile(organizationId);
+    return this.readModelCoordinator.loadLocalGroupMembers(
+      groupId,
+      organizationId,
     );
   }
 

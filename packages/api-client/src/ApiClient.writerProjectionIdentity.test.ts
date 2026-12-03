@@ -1,8 +1,4 @@
 import { expect } from "bun:test";
-import {
-  encodeContainerWriterProjection,
-  encodeDocumentWriterProjection,
-} from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import {
   createContainerWriterProjectionResponse,
@@ -13,10 +9,14 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  encodeSingleContainerProjectionBatch,
+  encodeSingleDocumentProjectionBatch,
+} from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 
-// A compromised server answering `GET /containers/P/writer-projection` with
-// the genuine projection of another container M would otherwise make the
+// A compromised server answering `POST /containers/writer-projections/query` for
+// P with the genuine projection of another container M would otherwise make the
 // caller wrap a new child's KEK under M's KEK. The projection must describe
 // the object it was requested for.
 
@@ -27,8 +27,8 @@ testApiClient(
     const requestedContainerId = `${substituted.containerId}-requested`;
     const reported: string[] = [];
     server.use(
-      http.get(`${apiBaseUrl}/containers/:containerId/writer-projection`, () =>
-        HttpResponse.json(encodeContainerWriterProjection(substituted)),
+      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () =>
+        HttpResponse.json(encodeSingleContainerProjectionBatch(substituted)),
       ),
     );
 
@@ -61,9 +61,9 @@ testApiClient(
     const substituted = createContainerWriterProjectionResponse();
     const requestedContainerId = `${substituted.containerId}-requested`;
     server.use(
-      http.get(`${apiBaseUrl}/containers/:containerId/writer-projection`, () =>
+      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () =>
         HttpResponse.json(
-          encodeContainerWriterProjection({
+          encodeSingleContainerProjectionBatch({
             ...substituted,
             containerId: requestedContainerId,
           }),
@@ -84,9 +84,9 @@ testApiClient(
     const substituted = createDocumentWriterProjectionResponse();
     const requestedDocumentId = `${substituted.documentId}-requested`;
     server.use(
-      http.get(`${apiBaseUrl}/documents/:documentId/writer-projection`, () =>
+      http.post(`${apiBaseUrl}/documents/writer-projections/query`, () =>
         HttpResponse.json(
-          encodeDocumentWriterProjection({
+          encodeSingleDocumentProjectionBatch({
             ...substituted,
             contentKeyBundle: {
               ...substituted.contentKeyBundle,
@@ -118,9 +118,9 @@ testApiClient(
       throw new Error("Expected an authorizing container path");
     }
     server.use(
-      http.get(`${apiBaseUrl}/documents/:documentId/writer-projection`, () =>
+      http.post(`${apiBaseUrl}/documents/writer-projections/query`, () =>
         HttpResponse.json(
-          encodeDocumentWriterProjection({
+          encodeSingleDocumentProjectionBatch({
             ...projection,
             authorizingContainerPaths: [
               { ...authorizingPath, containerId: "relabeled-container" },
@@ -143,8 +143,8 @@ testApiClient(
     const substituted = createDocumentWriterProjectionResponse();
     const requestedDocumentId = `${substituted.documentId}-requested`;
     server.use(
-      http.get(`${apiBaseUrl}/documents/:documentId/writer-projection`, () =>
-        HttpResponse.json(encodeDocumentWriterProjection(substituted)),
+      http.post(`${apiBaseUrl}/documents/writer-projections/query`, () =>
+        HttpResponse.json(encodeSingleDocumentProjectionBatch(substituted)),
       ),
     );
 

@@ -40,10 +40,6 @@ function normalizeRequestPath(path: string): string {
         "/organizations/:organizationId/groups/:groupId/containers",
       )
       .replace(
-        /^\/organizations\/[^/]+\/groups\/[^/]+\/members$/u,
-        "/organizations/:organizationId/groups/:groupId/members",
-      )
-      .replace(
         /^\/organizations\/[^/]+\/groups\/[^/]+\/policy-commit$/u,
         "/organizations/:organizationId/groups/:groupId/policy-commit",
       )
@@ -74,10 +70,6 @@ function normalizeRequestPath(path: string): string {
         "/principals/organization/:organizationId/policy",
       )
       .replace(
-        /^\/containers\/[^/]+\/writer-projection$/u,
-        "/containers/:containerId/writer-projection",
-      )
-      .replace(
         /^\/containers\/[^/]+\/share$/u,
         "/containers/:containerId/share",
       )
@@ -85,10 +77,6 @@ function normalizeRequestPath(path: string): string {
       .replace(
         /^\/containers\/[^/]+\/recite$/u,
         "/containers/:containerId/recite",
-      )
-      .replace(
-        /^\/documents\/[^/]+\/writer-projection$/u,
-        "/documents/:documentId/writer-projection",
       )
       .replace(/^\/documents\/[^/]+\/sync$/u, "/documents/:documentId/sync")
       .replace(/^\/documents\/[^/]+\/link$/u, "/documents/:documentId/link")

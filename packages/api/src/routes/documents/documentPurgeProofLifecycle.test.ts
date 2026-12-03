@@ -18,6 +18,10 @@ import {
   type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import {
+  decodeServedDocumentProjectionItem,
+  queryDocumentWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
 
 function storedChildFixture(input: {
@@ -249,9 +253,15 @@ test("a purged document cannot be resurrected by replaying its create", async ()
     error: "Document was permanently purged",
   });
 
-  const writerProjectionResponse = await routeApp.request(
-    `/documents/${created.id}/writer-projection`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const writerProjectionResponse = await queryDocumentWriterProjectionRequest(
+    created.id,
+    owner.token,
   );
-  expect(writerProjectionResponse.status).toBe(404);
+  expect(writerProjectionResponse.status).toBe(200);
+  expect(
+    decodeServedDocumentProjectionItem(await writerProjectionResponse.json()),
+  ).toMatchObject({
+    documentId: created.id,
+    failure: expect.objectContaining({ status: 404 }),
+  });
 });
