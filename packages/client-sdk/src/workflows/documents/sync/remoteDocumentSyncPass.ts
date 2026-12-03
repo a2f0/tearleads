@@ -146,7 +146,8 @@ export interface SyncRemoteDocumentRequest {
    * rotation baseline was built from is behind the committed frontier, and
    * a refused request serves no update. Returning true says the host will
    * run a pull-only pass (`deferQueuedWrites`) and then sync again, so the
-   * pass ends without a terminal failure. Without it, or when it returns
+   * pass ends without a terminal failure, abandoned as `heal-awaits-pull`.
+   * Only a request that heals is offered it. Without it, or when it returns
    * false, the refusal is terminal.
    */
   pullBeforeHeal?: (() => boolean) | undefined;

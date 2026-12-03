@@ -16,10 +16,18 @@ import {
  * (`peerRestorePark.ts`), or a heal was refused for coverage and the device
  * pulls before it heals again (`healCatchUpMachine.ts`).
  */
-export function shouldDeferDocumentStoreQueuedWrites(state: object): boolean {
+export function shouldDeferDocumentStoreQueuedWrites(
+  state: object,
+  /**
+   * False for rotation settlement: it sends no heal, has pulled raw history
+   * itself, and is not settled by a sync pass, so only a park withholds its
+   * writes.
+   */
+  passCanHeal = true,
+): boolean {
   return (
     shouldDeferDocumentStoreQueuedWritesWhileParked(state) ||
-    isHealPullNeeded(state)
+    (passCanHeal && isHealPullNeeded(state))
   );
 }
 

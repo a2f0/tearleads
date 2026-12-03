@@ -139,3 +139,15 @@ test("a heal that commits only its baseline starts over", () => {
   ).toBe(false);
   expect(recordHealRefused(state)).toBe(true);
 });
+
+// Rotation settlement sends no heal and no sync pass settles it, so a pull
+// owed to a heal must not withhold the ordinary writes it commits.
+test("a pass that cannot heal defers only for a park", () => {
+  const state = {};
+  expect(recordHealRefused(state)).toBe(true);
+  expect(shouldDeferDocumentStoreQueuedWrites(state)).toBe(true);
+  expect(shouldDeferDocumentStoreQueuedWrites(state, false)).toBe(false);
+
+  expect(recordDocumentPeerRestoreParked(state)).toBe(true);
+  expect(shouldDeferDocumentStoreQueuedWrites(state, false)).toBe(true);
+});

@@ -90,12 +90,14 @@ const BASELINE_STAGE_STATUSES = [
 export type BaselineStageTraceStatus = (typeof BASELINE_STAGE_STATUSES)[number];
 
 type DocumentSyncTraceAction =
+  | "pull-before-heal"
   | "rebase-peer"
   | "recover-update-ids"
   | "retry"
   | "stop";
 
 const TRACE_ACTIONS: ReadonlyArray<DocumentSyncTraceAction> = [
+  "pull-before-heal",
   "rebase-peer",
   "recover-update-ids",
   "retry",

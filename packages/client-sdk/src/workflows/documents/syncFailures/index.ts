@@ -63,6 +63,7 @@ type DocumentWriterProjectionResolution =
 type FailedDocumentSyncAction =
   | "retry"
   | "stop"
+  | "pull-before-heal"
   | {
       readonly kind: "recover_update_id_conflict";
       readonly recoveryPendingUpdatesById: Map<string, PendingUpdateRecord>;
@@ -97,7 +98,7 @@ async function resolveFailedDocumentSyncAction(
   const action = await classifyFailedDocumentSyncAction(input);
   traceSubmitFailed(input.onSyncTrace, {
     action:
-      action === "retry" || action === "stop"
+      typeof action === "string"
         ? action
         : SUBMIT_FAILURE_TRACE_ACTIONS[action.kind],
     code: input.failure.code,
@@ -184,8 +185,9 @@ async function classifyFailedDocumentSyncAction(input: {
     return { failure: input.failure, kind: "rebase_peer", refusal };
   }
 
-  // The host pulls what its history lacks and heals again: nothing terminal.
-  if (healAwaitsPull(input.failure, input.pullBeforeHeal)) return "stop";
+  if (healAwaitsPull(input.failure, input.pullBeforeHeal)) {
+    return "pull-before-heal";
+  }
 
   input.failure.report();
   await input.onTerminalSubmitFailure?.(input.failure);

@@ -351,7 +351,11 @@ export async function requestRemoteDocumentSync(
   });
   if (!isDocumentStoreSyncGenerationCurrent(state, generation)) return null;
   const deferQueuedWrites =
-    pendingUpdates.length > 0 && shouldDeferDocumentStoreQueuedWrites(state);
+    pendingUpdates.length > 0 &&
+    shouldDeferDocumentStoreQueuedWrites(
+      state,
+      input.allowRecoveryBaseline !== false,
+    );
   const synced = await runRemoteDocumentSync(
     input,
     author,
