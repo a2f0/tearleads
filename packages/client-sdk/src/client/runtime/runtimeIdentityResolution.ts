@@ -61,12 +61,12 @@ export function createRuntimeIdentityResolution(
       },
       operation,
     );
-  const deviceSigners = createDeviceSignerResolver(
+  // A refusal here is the refusal of the artifact being verified, so the
+  // workflow verifying it reports it, as it does any other verification
+  // failure of that artifact.
+  const deviceSigner = createDeviceSignerResolver(
     createApiUserDeviceChainSource(dependencies.api),
   );
-  // A rolled-back or forked chain is reported like a changed identity.
-  const deviceSigner: DeviceSignerResolver = (identity, citation) =>
-    report(identity.userId, () => deviceSigners(identity, citation));
   const resolveTrustedUserIdentity: TrustedUserIdentityResolver = Object.assign(
     (userId: string) =>
       report(userId, () => trustedUserIdentityService.resolve(userId)),
