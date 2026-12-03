@@ -135,9 +135,9 @@ describe("stageMultipartBlobAttachment", () => {
     expect(encryptedPartIndices).toEqual([0, 1, 2, 3]);
     expect(uploadedPartNumbers).toEqual([1, 2, 3, 4]);
     expect(maxActiveEncryptions).toBe(2);
-    // A store that cannot sign answered with API sources, so no part, issued
-    // or not, needs its own authorization request.
-    expect(sources).toEqual(["api", "api", "api", "api"]);
+    // The first two parts carry the signed URLs issued on initiation; later
+    // parts carry no pre-issued source and authorize just before upload.
+    expect(sources).toEqual(["signed-url", "signed-url", undefined, undefined]);
   });
 
   test("surfaces the failed binary multipart part number", async () => {

@@ -18,8 +18,14 @@ import { ApiClient } from "./ApiClient";
 import { describeMultipartBlobPart } from "./routes/blobs/multipartUpload";
 
 const stageId = "11111111-1111-4111-8111-111111111111";
+const storageUrl = "https://storage.test/part-upload";
+const futureExpiry = () => new Date(Date.now() + 120_000).toISOString();
 
-function useMemoryPartUpload(calls?: CapturedHttpCall[]) {
+function signedPartSource(url = storageUrl) {
+  return { kind: "signed-url" as const, url, expiresAt: futureExpiry() };
+}
+
+function useSignedPartUpload(calls?: CapturedHttpCall[]) {
   server.use(
     http.post<{ stageId: string; partNumber: string }>(
       `${apiBaseUrl}/blobs/stages/multipart/:stageId/parts/:partNumber/upload`,
@@ -29,10 +35,17 @@ function useMemoryPartUpload(calls?: CapturedHttpCall[]) {
           ...MultipartBlobPartUploadRequestSchema.parse(await request.json()),
           stageId: params.stageId,
           partNumber: Number(params.partNumber),
-          source: { kind: "api" },
+          source: signedPartSource(),
         });
       },
     ),
+    http.put(storageUrl, async ({ request }) => {
+      calls?.push(await captureHttpCall(request));
+      return new HttpResponse(null, {
+        status: 200,
+        headers: { ETag: "etag-1" },
+      });
+    }),
   );
 }
 
@@ -40,7 +53,6 @@ testApiClient("uses blob multipart stage route namespace", async () => {
   const encryptedPartBytes = new TextEncoder().encode("part-2");
   const firstPart = describeMultipartBlobPart(1, encryptedPartBytes);
   const calls: CapturedHttpCall[] = [];
-  let uploadHeaders: Record<string, string | null> | undefined;
   server.use(
     http.all(`${apiBaseUrl}/*`, async ({ request }) => {
       calls.push(await captureHttpCall(request));
@@ -57,23 +69,11 @@ testApiClient("uses blob multipart stage route namespace", async () => {
           uploadedParts: [{ byteLength: 6, etag: "etag-1", partNumber: 1 }],
         });
       }
-      if (request.method === "PUT") {
-        uploadHeaders = {
-          byteLength: request.headers.get("X-Tearleads-Blob-Part-Byte-Length"),
-          sha256: request.headers.get("X-Tearleads-Blob-Part-Sha256"),
-          uploadId: request.headers.get("X-Tearleads-Blob-Upload-Id"),
-        };
-        return HttpResponse.json({
-          part: { byteLength: 6, etag: "etag-1", partNumber: 1 },
-          stageId,
-          uploadId: "upload-1",
-        });
-      }
       return HttpResponse.json({
         byteLength: 12,
         organizationId: "organization-1",
         expiresAt: "2026-05-18T12:00:00.000Z",
-        partUploads: [{ ...firstPart, source: { kind: "api" } }],
+        partUploads: [{ ...firstPart, source: signedPartSource() }],
         sha256: "sha256-1",
         stageId,
         uploadId: "upload-1",
@@ -82,7 +82,7 @@ testApiClient("uses blob multipart stage route namespace", async () => {
     }),
   );
 
-  useMemoryPartUpload(calls);
+  useSignedPartUpload(calls);
   const client = new ApiClient(apiBaseUrl);
   const initiateRequest = {
     organizationId: "organization-1",
@@ -109,7 +109,7 @@ testApiClient("uses blob multipart stage route namespace", async () => {
   expect(
     await client.uploadMultipartBlobPartBytes(stageId, 1, {
       ...partBytesRequest,
-      source: { kind: "api" },
+      source: signedPartSource(),
     }),
   ).not.toBeNull();
 
@@ -143,60 +143,17 @@ testApiClient("uses blob multipart stage route namespace", async () => {
     },
     {
       body: "part-2",
-      input: `${apiBaseUrl}/blobs/stages/multipart/${stageId}/parts/1/bytes`,
+      input: storageUrl,
       method: "PUT",
     },
     {
       body: "part-2",
-      input: `${apiBaseUrl}/blobs/stages/multipart/${stageId}/parts/1/bytes`,
+      input: storageUrl,
       method: "PUT",
     },
   ]);
   expect(calls[3]?.contentType).toBe("application/octet-stream");
-  expect(uploadHeaders).toEqual({
-    byteLength: String(encryptedPartBytes.byteLength),
-    sha256: "2bb41b3bc344d2a5c1f31d662d86d78d7e98198b1eef7be3209d4f85da4ef14d",
-    uploadId: "upload-1",
-  });
 });
-
-testApiClient(
-  "keeps multipart Blob sources intact until encoding",
-  async () => {
-    const encryptedBytes = new Blob(["encrypted-part"]);
-    useMemoryPartUpload();
-    const client = new ApiClient(apiBaseUrl);
-    let capturedBody: Blob | BufferSource | undefined;
-    const transport = Reflect.get(Reflect.get(client, "context"), "transport");
-
-    expect(
-      Reflect.set(
-        transport,
-        "requestBinaryRequest",
-        async (
-          _operation: unknown,
-          input: { readonly body: Blob | BufferSource },
-          options: {
-            readonly encodeBody: (body: Blob | BufferSource) => BodyInit;
-          },
-        ) => {
-          capturedBody = input.body;
-          expect(options.encodeBody(input.body)).toBeInstanceOf(File);
-          return null;
-        },
-      ),
-    ).toBe(true);
-
-    await client.uploadMultipartBlobPartBytes(stageId, 1, {
-      byteLength: encryptedBytes.size,
-      encryptedBytes,
-      sha256: createHash("sha256").update("encrypted-part").digest("hex"),
-      uploadId: "upload-1",
-    });
-
-    expect(capturedBody).toBe(encryptedBytes);
-  },
-);
 
 testApiClient("retains coded multipart stage lookup failures", async () => {
   server.use(
@@ -211,7 +168,7 @@ testApiClient("retains coded multipart stage lookup failures", async () => {
     ),
   );
 
-  useMemoryPartUpload();
+  useSignedPartUpload();
   const client = new ApiClient(apiBaseUrl);
 
   await expect(client.getMultipartBlobStage(stageId)).resolves.toBeNull();
@@ -231,17 +188,16 @@ testApiClient(
   "retains the latest multipart request failure detail",
   async () => {
     server.use(
-      http.put(
-        `${apiBaseUrl}/blobs/stages/multipart/${stageId}/parts/2/bytes`,
+      http.post(
+        `${apiBaseUrl}/blobs/stages/multipart/${stageId}/parts/2/upload`,
         () =>
           HttpResponse.json(
-            { error: "Blob sha256 does not match multipart upload" },
+            { error: "Blob multipart stage is complete" },
             { status: 409, statusText: "Conflict" },
           ),
       ),
     );
 
-    useMemoryPartUpload();
     const client = new ApiClient(apiBaseUrl);
     const encryptedPartBytes = new TextEncoder().encode("part-2");
 
@@ -256,11 +212,11 @@ testApiClient(
     ).resolves.toBeNull();
     expect(
       client.getRequestFailure({
-        method: "PUT",
-        path: `/blobs/stages/multipart/${stageId}/parts/2/bytes`,
+        method: "POST",
+        path: `/blobs/stages/multipart/${stageId}/parts/2/upload`,
       })?.message,
     ).toBe(
-      `PUT /blobs/stages/multipart/${stageId}/parts/2/bytes: 409 Conflict: Blob sha256 does not match multipart upload`,
+      `POST /blobs/stages/multipart/${stageId}/parts/2/upload: 409 Conflict: Blob multipart stage is complete`,
     );
   },
 );
@@ -305,7 +261,6 @@ for (const step of ["initiate", "part", "bind"] as const) {
               sha256,
               encryptedBytes: bytes,
               uploadId: "upload",
-              source: { kind: "api" },
             },
             options,
           ),

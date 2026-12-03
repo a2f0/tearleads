@@ -39,20 +39,14 @@ export type MultipartBlobPartDescriptor = z.infer<
 >;
 
 /**
- * Where a part's bytes go: the API byte route for stores that cannot sign, or
- * a short-lived URL that signs exactly one part of one upload.
+ * Where a part's bytes go: a short-lived signed URL that accepts exactly one
+ * part of one multipart upload directly in object storage.
  */
-export const MultipartBlobPartUploadSourceSchema = z.discriminatedUnion(
-  "kind",
-  [
-    z.strictObject({ kind: z.literal("api") }),
-    z.strictObject({
-      kind: z.literal("signed-url"),
-      url: signedBlobUrlSchema,
-      expiresAt: signedBlobUrlExpirySchema,
-    }),
-  ],
-);
+export const MultipartBlobPartUploadSourceSchema = z.strictObject({
+  kind: z.literal("signed-url"),
+  url: signedBlobUrlSchema,
+  expiresAt: signedBlobUrlExpirySchema,
+});
 
 export type MultipartBlobPartUploadSource = z.infer<
   typeof MultipartBlobPartUploadSourceSchema

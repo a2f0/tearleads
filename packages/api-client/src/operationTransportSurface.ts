@@ -1,7 +1,4 @@
-import {
-  BinaryBodySchema,
-  type HttpOperation,
-} from "@tearleads/validators/operation";
+import type { HttpOperation } from "@tearleads/validators/operation";
 
 /**
  * The low-level transport surfaces the API client implements. Every
@@ -9,24 +6,11 @@ import {
  * registry-wide guard in operationTransportSurface.test.ts fails when an
  * operation shape is claimed by none or by more than one.
  */
-export type OperationTransportSurface =
-  | "binaryRequest"
-  | "binaryResponse"
-  | "json";
+export type OperationTransportSurface = "binaryResponse" | "json";
 
 function supportsJsonSurface(operation: HttpOperation): boolean {
   return (
     (operation.requestMediaType ?? "application/json") === "application/json" &&
-    Object.values(operation.responseMediaTypes ?? {}).every(
-      (mediaType) => mediaType === "application/json",
-    )
-  );
-}
-
-function supportsBinaryRequestSurface(operation: HttpOperation): boolean {
-  return (
-    operation.requestMediaType === "application/octet-stream" &&
-    operation.body === BinaryBodySchema &&
     Object.values(operation.responseMediaTypes ?? {}).every(
       (mediaType) => mediaType === "application/json",
     )
@@ -52,19 +36,16 @@ function supportsBinaryResponseSurface(operation: HttpOperation): boolean {
 const surfacePredicates: Readonly<
   Record<OperationTransportSurface, (operation: HttpOperation) => boolean>
 > = {
-  binaryRequest: supportsBinaryRequestSurface,
   binaryResponse: supportsBinaryResponseSurface,
   json: supportsJsonSurface,
 };
 
 const surfaceLabels: Readonly<Record<OperationTransportSurface, string>> = {
-  binaryRequest: "binary request",
   binaryResponse: "binary response",
   json: "JSON",
 };
 
 const allSurfaces: readonly OperationTransportSurface[] = [
-  "binaryRequest",
   "binaryResponse",
   "json",
 ];

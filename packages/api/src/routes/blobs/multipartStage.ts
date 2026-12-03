@@ -1,14 +1,11 @@
 import {
-  blobWireHeaderKeys,
   getMultipartBlobStageOperation,
   initiateMultipartBlobStageOperation,
   operationRoutePath,
-  uploadMultipartBlobPartBytesOperation,
 } from "@tearleads/validators/operation";
 import type {
   InitiateMultipartBlobStageResponse,
   MultipartBlobStageStatusResponse,
-  UploadMultipartBlobPartResponse,
 } from "@tearleads/validators/response";
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
@@ -17,10 +14,8 @@ import {
   getMultipartBlobStage,
   initiateMultipartBlobStage,
   MultipartBlobStageError,
-  uploadMultipartBlobPartBytes,
 } from "../../services/blobs/multipartStage";
 import type { ApiServiceRuntime } from "../../services/runtime";
-import { headersValidator } from "../../validators/headers";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { respondToStatusError } from "../errorResponse";
@@ -90,62 +85,6 @@ function registerStatusRoute(
   );
 }
 
-function registerPartBytesRoute(
-  route: Hono<SessionEnv>,
-  { requireAuth, runtime }: MultipartBlobStageRouteDeps,
-): void {
-  route.on(
-    uploadMultipartBlobPartBytesOperation.method,
-    operationRoutePath(uploadMultipartBlobPartBytesOperation),
-    requireAuth,
-    pathParamsValidator(uploadMultipartBlobPartBytesOperation.params),
-    headersValidator(uploadMultipartBlobPartBytesOperation.headers),
-    async (c) => {
-      // S3/R2 parts go from the client straight to storage over signed URLs.
-      // Refuse before reading a body, so the API never holds their bytes.
-      const store = runtime.blobObjectStore;
-      if (store.createUploadPartUrl || !store.uploadPart) {
-        return c.json({ error: "Direct multipart uploads are required" }, 409);
-      }
-      const headers = c.req.valid("header");
-      const byteLength = Number(headers[blobWireHeaderKeys.partByteLength]);
-      const sha256 = headers[blobWireHeaderKeys.partSha256];
-      const uploadId = headers[blobWireHeaderKeys.partUploadId];
-
-      // Only the in-memory development store takes parts here, and it keeps
-      // every part in memory anyway, so read the bounded body in one piece.
-      const bodyResult = uploadMultipartBlobPartBytesOperation.body.safeParse(
-        new Uint8Array(await c.req.arrayBuffer()),
-      );
-      if (!bodyResult.success || !(bodyResult.data instanceof Uint8Array)) {
-        return c.json({ error: "Invalid request" }, 400);
-      }
-      const bytes = bodyResult.data;
-
-      const session = c.get("session");
-      const params = c.req.valid("param");
-      const partNumber = Number(params.partNumber);
-      const { stageId } = params;
-
-      try {
-        return c.json<UploadMultipartBlobPartResponse>(
-          await uploadMultipartBlobPartBytes(runtime, {
-            byteLength,
-            bytes,
-            partNumber,
-            sha256,
-            stageId,
-            uploadId,
-            userId: session.userId,
-          }),
-        );
-      } catch (error) {
-        return respondToStatusError(c, error, MultipartBlobStageError);
-      }
-    },
-  );
-}
-
 export function createMultipartBlobStageRoute(
   deps: MultipartBlobStageRouteDeps,
 ) {
@@ -153,7 +92,6 @@ export function createMultipartBlobStageRoute(
 
   registerInitiateRoute(route, deps);
   registerStatusRoute(route, deps);
-  registerPartBytesRoute(route, deps);
 
   return route;
 }

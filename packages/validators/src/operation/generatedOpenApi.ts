@@ -501,26 +501,6 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/blobs/stages/multipart/{stageId}/parts/{partNumber}/bytes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Upload multipart blob part bytes through the API
-         * @description Uploads one part's encrypted bytes through the API, for object stores that cannot sign direct upload URLs. Only the stage's owner may call it, and stores that do sign URLs reject this route. The part's declared byte length and SHA-256 headers must match the bytes sent.
-         */
-        put: operations["blobs.multipartStages.parts.upload"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/blobs/stages/multipart/{stageId}/parts/{partNumber}/upload": {
         parameters: {
             query?: never;
@@ -3812,11 +3792,8 @@ export type components = {
             partNumber: number;
             source: components["schemas"]["MultipartBlobPartUploadSource"];
         };
-        /** @description Where a part's bytes go: the API byte route (`kind: api`) for stores that cannot sign, or a short-lived URL that accepts exactly this part. */
+        /** @description Short-lived signed upload URL that accepts exactly this part directly in object storage. */
         MultipartBlobPartUploadSource: {
-            /** @constant */
-            kind: "api";
-        } | {
             /** Format: date-time */
             expiresAt: string;
             /** @constant */
@@ -5775,14 +5752,6 @@ export type components = {
         UpdateOrganizationRosterTwoFactorRequest: {
             /** @description True to refuse the member's sessions that did not pass a second factor. */
             required: boolean;
-        };
-        /** @description Confirms a part uploaded through the API byte route. */
-        UploadMultipartBlobPartResponse: {
-            part: components["schemas"]["MultipartBlobStagePart"];
-            stageId: string;
-            uploadId: string;
-        } & {
-            [key: string]: unknown;
         };
         /** @description One page of a user's device chain. Clients verify it against the user's pinned root identity before using any key in it. */
         UserDeviceChainResponse: {
@@ -7792,109 +7761,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MultipartBlobStageConflictErrorResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    "blobs.multipartStages.parts.upload": {
-        parameters: {
-            query?: never;
-            header: {
-                "x-tearleads-blob-part-byte-length": string;
-                "x-tearleads-blob-part-sha256": string;
-                "x-tearleads-blob-upload-id": string;
-            };
-            path: {
-                partNumber: number;
-                stageId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/octet-stream": string;
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UploadMultipartBlobPartResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionFailureResponse"];
-                };
-            };
-            /** @description Payment Required */
-            402: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PaymentRequiredErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Internal Server Error */

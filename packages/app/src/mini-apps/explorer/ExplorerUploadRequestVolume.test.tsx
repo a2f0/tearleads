@@ -79,7 +79,6 @@ const EXPLORER_SINGLE_FILE_UPLOAD_REQUEST_BUDGET: ProxiedApiRequestBudget = {
     "POST /documents": 1,
     "POST /blobs/stages/multipart": 1,
     "POST /blobs/stages/multipart/:stageId/parts/:partNumber/upload": 0,
-    "PUT /blobs/stages/multipart/:stageId/parts/:partNumber/bytes": 0,
     "POST /blobs/:blobId/attachment-bindings": 1,
     "POST /documents/:documentId/sync": 0,
     "GET /documents/:documentId/attachments": 0,

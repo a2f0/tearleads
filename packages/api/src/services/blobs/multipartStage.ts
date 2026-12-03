@@ -3,7 +3,6 @@ import type { InitiateMultipartBlobStageRequest } from "@tearleads/validators/re
 import type {
   InitiateMultipartBlobStageResponse,
   MultipartBlobStageStatusResponse,
-  UploadMultipartBlobPartResponse,
 } from "@tearleads/validators/response";
 import { MULTIPART_BLOB_STAGE_ERROR_CODES } from "@tearleads/validators/response";
 import type { MultipartBlobPartUpload } from "@tearleads/validators/util";
@@ -29,7 +28,6 @@ import {
 } from "./multipartPartUpload";
 import {
   type AuthenticatedMultipartBlobStageInput,
-  assertUploadIdMatches,
   loadMultipartBlobStage,
   MultipartBlobStageError,
   toMultipartBlobStageError,
@@ -51,15 +49,6 @@ interface CleanupExpiredBlobStagesResult {
   readonly failedStages: number;
   readonly failures: readonly unknown[];
   readonly scannedStages: number;
-}
-
-interface UploadMultipartBlobPartInput
-  extends AuthenticatedMultipartBlobStageInput {
-  readonly byteLength: number;
-  readonly bytes: Uint8Array;
-  readonly partNumber: number;
-  readonly sha256: string;
-  readonly uploadId: string;
 }
 
 function normalizeCleanupLimit(limit: number | undefined): number {
@@ -190,13 +179,12 @@ export async function cleanupExpiredBlobStages(
 // can hold, checked before the upload exists so no capability is ever issued
 // for a part the stage could not complete with.
 function assertFirstPartsFitStage(
-  runtime: ApiServiceRuntime,
   input: InitiateMultipartBlobStageRequest,
 ): void {
   const partNumbers = new Set<number>();
   let byteLength = 0;
   for (const part of input.firstParts) {
-    assertMultipartPartFitsStage(runtime, input.byteLength, part);
+    assertMultipartPartFitsStage(input.byteLength, part);
     partNumbers.add(part.partNumber);
     byteLength += part.byteLength;
   }
@@ -224,7 +212,7 @@ export async function initiateMultipartBlobStage(
     { now, userId: input.userId },
     (message, status) => new MultipartBlobStageError(message, status),
   );
-  assertFirstPartsFitStage(runtime, input);
+  assertFirstPartsFitStage(input);
   const stageId = crypto.randomUUID();
   const storageKey = storageKeyForBlobStage(organizationId, stageId);
   const expiresAt = new Date(now.getTime() + 60 * 60 * 1000);
@@ -314,55 +302,6 @@ export async function getMultipartBlobStage(
       stageId: stage.id,
       uploadId: stage.uploadId,
       uploadedParts: [...uploadedParts],
-    };
-  } catch (error) {
-    const multipartError = toMultipartBlobStageError(error);
-    if (multipartError) {
-      throw multipartError;
-    }
-    throw error;
-  }
-}
-
-export async function uploadMultipartBlobPartBytes(
-  runtime: ApiServiceRuntime,
-  input: UploadMultipartBlobPartInput,
-): Promise<UploadMultipartBlobPartResponse> {
-  const store = runtime.blobObjectStore;
-  if (store.createUploadPartUrl || !store.uploadPart) {
-    throw new MultipartBlobStageError(
-      "Direct multipart uploads are required",
-      409,
-    );
-  }
-  try {
-    const stage = await loadMultipartBlobStage(runtime, input);
-    if (stage.completedAt !== null) {
-      throw new MultipartBlobStageError(
-        "Blob multipart stage is complete",
-        409,
-      );
-    }
-    assertUploadIdMatches({
-      expectedUploadId: stage.uploadId,
-      uploadId: input.uploadId,
-    });
-
-    const part = await store.uploadPart({
-      body: {
-        byteLength: input.byteLength,
-        bytes: input.bytes,
-        sha256: input.sha256,
-      },
-      key: stage.storageKey,
-      partNumber: input.partNumber,
-      uploadId: stage.uploadId,
-    });
-
-    return {
-      part,
-      stageId: stage.id,
-      uploadId: stage.uploadId,
     };
   } catch (error) {
     const multipartError = toMultipartBlobStageError(error);

@@ -81,7 +81,6 @@ Write surfaces:
 | Discard a staged rotation baseline | `DELETE /documents/:documentId/baseline-stages/:baselineId` | n/a |
 | Initiate multipart blob stage (returns the first parts' upload sources) | `POST /blobs/stages/multipart` | `InitiateMultipartBlobStageRequest` |
 | Authorize a later or renewed direct multipart blob part | `POST /blobs/stages/multipart/:stageId/parts/:partNumber/upload` | `MultipartBlobPartUploadRequest` |
-| Upload multipart blob part for non-signing stores | `PUT /blobs/stages/multipart/:stageId/parts/:partNumber/bytes` | headers plus octet stream |
 | Bind or replace blob attachment (completes a staged upload) | `POST /blobs/:blobId/attachment-bindings` | `BlobAttachmentBindRequest` |
 | Detach blob attachment | `POST /blobs/:blobId/attachment-bindings/:bindingId/detach` | `BlobAttachmentDetachRequest` |
 

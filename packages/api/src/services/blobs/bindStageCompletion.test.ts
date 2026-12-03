@@ -22,11 +22,9 @@ import {
 import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { BlobObjectStoreError } from "../../adapters/blobObjectStore";
+import type { SignedMemoryBlobObjectStore } from "../../adapters/signedMemoryBlobObjectStore";
 import { sha256Hex } from "../../utils/sha256";
-import {
-  initiateMultipartBlobStage,
-  uploadMultipartBlobPartBytes,
-} from "./multipartStage";
+import { initiateMultipartBlobStage } from "./multipartStage";
 
 const runtime = blobAttachmentTestRuntime;
 
@@ -39,22 +37,28 @@ async function bindScenario() {
   return { document, owner, root };
 }
 
-// Stage a real envelope's declared size and digest, uploading `uploaded`
-// (or nothing) as its only part.
+// Seeds one part directly into the in-memory object store (bypassing part-number
+// authorization so storage-level anomalies like extra or missing parts can be tested).
 async function uploadPart(input: {
   readonly bytes: Uint8Array;
   readonly owner: TestUser;
   readonly partNumber: number;
-  readonly stage: { readonly stageId: string; readonly uploadId: string };
+  readonly stage: {
+    readonly organizationId: string;
+    readonly stageId: string;
+    readonly uploadId: string;
+  };
 }): Promise<void> {
-  await uploadMultipartBlobPartBytes(runtime, {
-    byteLength: input.bytes.byteLength,
-    bytes: input.bytes,
+  const store = runtime.blobObjectStore as SignedMemoryBlobObjectStore;
+  await store.uploadPart({
+    body: {
+      byteLength: input.bytes.byteLength,
+      bytes: input.bytes,
+      sha256: sha256Hex(input.bytes),
+    },
+    key: `organizations/${input.stage.organizationId}/blob-stages/${input.stage.stageId}`,
     partNumber: input.partNumber,
-    sha256: sha256Hex(input.bytes),
-    stageId: input.stage.stageId,
     uploadId: input.stage.uploadId,
-    userId: input.owner.userId,
   });
 }
 

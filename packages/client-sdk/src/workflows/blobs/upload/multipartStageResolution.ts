@@ -173,7 +173,7 @@ export async function resolveMultipartStage(
   return resumed
     ? {
         prepared: new Map(),
-        sources: { apiTransport: false, issued: new Map() },
+        sources: { issued: new Map() },
         status: resumed,
       }
     : initiateMultipartStage(input);
