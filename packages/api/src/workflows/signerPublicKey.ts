@@ -1,6 +1,10 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { userDeviceStates, userDevices } from "@tearleads/api-shared/schema";
-import { type ArtifactSigner, parseArtifactSigner } from "@tearleads/crypto";
+import {
+  type AccessEvent,
+  type ArtifactSigner,
+  parseArtifactSigner,
+} from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
 import { and, eq, sql } from "drizzle-orm";
 import {
@@ -26,17 +30,18 @@ export async function assertSignerFingerprintCurrent(
 }
 
 /**
- * What a device key is being asked to have signed:
+ * What a device key is being asked to have signed, with the device name the
+ * artifact cites:
  *
- * - `session`: whatever the session signs next. The device must be active.
- * - `submitted`: an artifact arriving now, whose device name is `cited`. The
- *   device must be active and the citation must hold.
+ * - `submitted`: an artifact arriving now. The device must be active and the
+ *   citation must hold.
  * - `stored`: an artifact accepted earlier. Only the citation must hold, so
  *   what a device signed before its removal still verifies.
  */
-type DeviceSignerUse =
-  | { readonly kind: "session" }
-  | { readonly kind: "stored" | "submitted"; readonly cited: ArtifactSigner };
+interface DeviceSignerUse {
+  readonly kind: "stored" | "submitted";
+  readonly cited: ArtifactSigner;
+}
 
 /**
  * The public key of the user's device whose signing key has `fingerprint`,
@@ -54,21 +59,18 @@ async function loadDeviceSignerKey(
     readonly userId: string;
   },
 ): Promise<Uint8Array | null> {
-  const { use } = input;
-  if (use.kind !== "session" && use.cited.kind !== "device") return null;
-  const cited = use.kind === "session" ? null : use.cited;
-  const citedVersion =
-    cited?.kind === "device"
-      ? sql<string | number | null>`(
-          select ${userDeviceStates.version} from ${userDeviceStates}
-          where ${userDeviceStates.userId} = ${input.userId}
-            and ${userDeviceStates.stateHash} = ${cited.stateHash}
-        )`
-      : sql<null>`null`;
+  const { cited, kind } = input.use;
+  // A device key signs only under its own device's name.
+  if (cited.kind !== "device") return null;
   const [device] = await executor
     .select({
       addedVersion: userDevices.addedVersion,
-      citedVersion,
+      // Null when the user's chain holds no such state.
+      citedVersion: sql<string | number | null>`(
+        select ${userDeviceStates.version} from ${userDeviceStates}
+        where ${userDeviceStates.userId} = ${input.userId}
+          and ${userDeviceStates.stateHash} = ${cited.stateHash}
+      )`,
       deviceId: userDevices.deviceId,
       removedVersion: userDevices.removedVersion,
       signingPublicKey: userDevices.signingPublicKey,
@@ -82,20 +84,18 @@ async function loadDeviceSignerKey(
     )
     .limit(1);
   if (!device) return null;
-  if (use.kind !== "stored" && device.removedVersion !== null) return null;
-  if (cited?.kind === "device") {
-    // A bigint arrives as text, and null when the user's chain holds no
-    // such state.
-    const version =
-      device.citedVersion === null ? null : Number(device.citedVersion);
-    if (
-      cited.deviceId !== device.deviceId ||
-      version === null ||
-      device.addedVersion > version ||
-      (device.removedVersion !== null && device.removedVersion <= version)
-    ) {
-      return null;
-    }
+  if (kind === "submitted" && device.removedVersion !== null) return null;
+  // A driver may hand a bigint back as text; the columns beside it are
+  // already numbers, so compare numbers.
+  const version =
+    device.citedVersion === null ? null : Number(device.citedVersion);
+  if (
+    cited.deviceId !== device.deviceId ||
+    version === null ||
+    device.addedVersion > version ||
+    (device.removedVersion !== null && device.removedVersion <= version)
+  ) {
+    return null;
   }
   return base64ToBytes(device.signingPublicKey);
 }
@@ -109,19 +109,40 @@ export interface SignerArtifact {
 }
 
 /**
- * The public key behind `fingerprint` for `userId`: the user's root signing
- * key, or the signing key of one of their devices (#3503).
- *
- * Without `artifact` this is the key the session signs with, which for a
- * device must be active. With it, the artifact's device name must agree with
- * the key: a root key signs under any name but a device's, and a device key
- * only under its own name citing a state it was active in. A submitted
- * artifact's device must also be active now; a stored one's need not be.
+ * The user's root signing key, when `fingerprint` is its fingerprint. Callers
+ * that check no artifact's device name use this, so a device key is refused:
+ * the key a session signs with, and signed records that carry no device name.
  */
 export async function loadSignerPublicKey(
   executor: DatabaseSession,
   input: {
-    readonly artifact?: SignerArtifact | undefined;
+    readonly error: (message: string, status: 403) => Error;
+    readonly fingerprint: string;
+    readonly userId: string;
+  },
+  requestCache?: SignerCache,
+): Promise<Uint8Array> {
+  const user = await loadSignerRow(executor, input.userId, requestCache);
+  if (!user || user.fingerprint !== input.fingerprint) {
+    throw input.error("Forbidden", 403);
+  }
+
+  return base64ToBytes(user.signingPublicKey);
+}
+
+/**
+ * The public key that signed `artifact` for `userId`: the user's root signing
+ * key, or the signing key of one of their devices (#3503).
+ *
+ * The artifact's device name must agree with the key: a root key signs under
+ * any name but a device's, and a device key only under its own name citing a
+ * state it was active in. A submitted artifact's device must also be active
+ * now; a stored one's need not be.
+ */
+export async function loadArtifactSignerPublicKey(
+  executor: DatabaseSession,
+  input: {
+    readonly artifact: SignerArtifact;
     readonly error: (message: string, status: 403) => Error;
     readonly fingerprint: string;
     readonly userId: string;
@@ -130,20 +151,40 @@ export async function loadSignerPublicKey(
 ): Promise<Uint8Array> {
   const user = await loadSignerRow(executor, input.userId, requestCache);
   if (!user) throw input.error("Forbidden", 403);
-  const cited = input.artifact
-    ? parseArtifactSigner(input.artifact.deviceName)
-    : null;
+  const cited = parseArtifactSigner(input.artifact.deviceName);
   if (user.fingerprint === input.fingerprint) {
-    if (cited?.kind === "device") throw input.error("Forbidden", 403);
+    if (cited.kind === "device") throw input.error("Forbidden", 403);
     return base64ToBytes(user.signingPublicKey);
   }
   const deviceKey = await loadDeviceSignerKey(executor, {
     fingerprint: input.fingerprint,
-    use: cited
-      ? { kind: input.artifact?.stored ? "stored" : "submitted", cited }
-      : { kind: "session" },
+    use: { kind: input.artifact.stored ? "stored" : "submitted", cited },
     userId: input.userId,
   });
   if (!deviceKey) throw input.error("Forbidden", 403);
   return deviceKey;
+}
+
+/** The key that signed an access event stored earlier. */
+export function loadStoredAccessEventSigner(
+  executor: DatabaseSession,
+  input: {
+    readonly error: (message: string, status: 403) => Error;
+    readonly event: Pick<
+      AccessEvent,
+      "signerDeviceId" | "signerKeyFingerprint" | "signerUserId"
+    >;
+  },
+  requestCache?: SignerCache,
+): Promise<Uint8Array> {
+  return loadArtifactSignerPublicKey(
+    executor,
+    {
+      artifact: { deviceName: input.event.signerDeviceId, stored: true },
+      error: input.error,
+      fingerprint: input.event.signerKeyFingerprint,
+      userId: input.event.signerUserId,
+    },
+    requestCache,
+  );
 }

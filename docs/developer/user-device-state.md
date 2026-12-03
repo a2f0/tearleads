@@ -281,28 +281,30 @@ artifact carries today. The name only says which key to look for: the
 signature must still verify under that key, so a root key that names a device
 and a device key under a free name both fail.
 
-The API resolves a signer's key in
-[`signerPublicKey.ts`](../../packages/api/src/workflows/signerPublicKey.ts):
-the user's root key, or the key of one of their devices. Three uses differ in
-what they ask of a device:
+The API resolves an access event's signer in
+[`signerPublicKey.ts`](../../packages/api/src/workflows/signerPublicKey.ts)
+(`loadArtifactSignerPublicKey`): the user's root key, or the key of one of
+their devices. What it asks of a device depends on the artifact:
 
-| Use | Device active now | Citation holds |
+| Artifact | Device active now | Citation holds |
 | --- | --- | --- |
-| The key a session signs with | Required | Not asked |
-| An artifact submitted now | Required | Required |
-| An artifact stored earlier | Not required | Required |
+| Submitted now | Required | Required |
+| Stored earlier | Not required | Required |
 
 A citation holds when it names that device and a state of the same user's
 chain in which the device was active: added at or before it and not yet
 removed. So what a device signed before its removal still verifies, and
 nothing it signs afterwards is accepted.
 
+Every other lookup (`loadSignerPublicKey`) resolves the root key only, so a
+device key is refused wherever no device name is checked: write headers and
+blob attachment events, whose callers resolve the session's key before they
+read the artifact, and policy states, leave requests, and replacement
+authorizations, which carry no device name.
+
 Not yet: sessions still record the root key's fingerprint, so no
-device-signed artifact passes the check that an artifact's signer is the
-session's. Blob attachment events and write headers resolve the session's key
-before they read the artifact, so they do not check a citation yet. The SDK
-neither signs with device keys nor verifies device signers. Policy states,
-leave requests, and replacement authorizations carry no device name.
+device-signed event passes the check that an event's signer is the session's.
+The SDK neither signs with device keys nor verifies device signers.
 
 ## Enrollment
 

@@ -101,16 +101,12 @@ test("a transaction reads each signer row once", async () => {
         await expect(loadSignerPublicKey(tx, input)).resolves.toEqual(
           signingPublicKey,
         );
-      });
-      expect(counter.statements).toBe(1);
-      // A fingerprint that is not the root key's is looked up among the
-      // user's devices, in one more statement, and refused.
-      await withDatabaseStatementCounter(counter, async () => {
+        // A mismatched fingerprint is still refused from the cached row.
         await expect(
           loadSignerPublicKey(tx, { ...input, fingerprint: "other" }),
         ).rejects.toEqual(new SignerAccessError("Forbidden", 403));
       });
-      expect(counter.statements).toBe(2);
+      expect(counter.statements).toBe(1);
     });
 
     // The root executor shares nothing across calls without a request cache.
@@ -162,6 +158,9 @@ test("an authenticated request reads each signer row once on the root executor",
         await expect(loadSignerPublicKey(db, input)).resolves.toEqual(
           signingPublicKey,
         );
+        await expect(
+          loadSignerPublicKey(db, { ...input, fingerprint: "other" }),
+        ).rejects.toEqual(new SignerAccessError("Forbidden", 403));
       });
       expect(counter.statements).toBe(1);
 

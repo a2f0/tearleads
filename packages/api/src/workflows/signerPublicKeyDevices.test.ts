@@ -10,8 +10,11 @@ import {
 import { enrolledUser } from "../../test/helpers/enrolledUser";
 import { verifyMutationEvent } from "./containers/mutations/shared/events";
 import { verifyDocumentEvent } from "./documents/mutations/shared/verification";
-import { loadStoredDocumentEventSigner } from "./documents/storedDocumentHistoryAuth";
-import { loadSignerPublicKey } from "./signerPublicKey";
+import {
+  loadArtifactSignerPublicKey,
+  loadSignerPublicKey,
+  loadStoredAccessEventSigner,
+} from "./signerPublicKey";
 
 const error = (message: string) => new Error(message);
 
@@ -34,9 +37,14 @@ async function history() {
   const key = (publicKey: Uint8Array) => toFingerprint(publicKey);
   const resolve = (
     fingerprint: string,
-    artifact?: { deviceName: string; stored?: boolean },
+    artifact: { deviceName: string; stored?: boolean },
   ) =>
-    loadSignerPublicKey(db, { artifact, error, fingerprint, userId }).then(
+    loadArtifactSignerPublicKey(db, {
+      artifact,
+      error,
+      fingerprint,
+      userId,
+    }).then(
       () => true,
       (refusal: unknown) => {
         // Only a refusal counts: a failed statement is a failed test.
@@ -61,26 +69,30 @@ async function history() {
   };
 }
 
-test("a session signs with the root key or an active device's key", async () => {
-  const { fingerprints, laptop, resolve, userId } = await history();
-  expect(await resolve(fingerprints.root)).toBe(true);
-  expect(await resolve(fingerprints.laptop)).toBe(true);
-  expect(await resolve(fingerprints.phone)).toBe(false);
-  expect(await resolve("f".repeat(64))).toBe(false);
-  await expect(
-    loadSignerPublicKey(db, {
-      error,
-      fingerprint: fingerprints.laptop,
-      userId,
-    }),
-  ).resolves.toEqual(laptop.signingKeyPair.signingPublicKey);
+test("without an artifact only the root key resolves", async () => {
+  const { fingerprints, user, userId } = await history();
+  const rootOnly = (fingerprint: string) =>
+    loadSignerPublicKey(db, { error, fingerprint, userId });
+  await expect(rootOnly(fingerprints.root)).resolves.toEqual(
+    user.signing.signingPublicKey,
+  );
+  // An active device's key signs nothing whose device name goes unchecked.
+  await expect(rootOnly(fingerprints.laptop)).rejects.toThrow("Forbidden");
 });
 
 test("a device key belongs to its own user only", async () => {
   const mine = await history();
   const theirs = await history();
   await expect(
-    loadSignerPublicKey(db, {
+    loadArtifactSignerPublicKey(db, {
+      artifact: {
+        deviceName: deviceSignerName({
+          deviceId: theirs.laptop.deviceId,
+          // A state of the claimed user's own chain, so only the device's
+          // owner stands between the key and the claim.
+          stateHash: mine.hashes[0] ?? "",
+        }),
+      },
       error,
       fingerprint: theirs.fingerprints.laptop,
       userId: mine.userId,
@@ -114,13 +126,21 @@ test("a submitted artifact's device must be active and cite a state it was activ
 });
 
 test("a stored artifact verifies for the states its device was active in", async () => {
-  const { fingerprints, hashes, phone, resolve } = await history();
+  const { fingerprints, hashes, phone, resolve, userId } = await history();
   const [first, second, third] = hashes as [string, string, string];
   const stored = (stateHash: string) => ({
     deviceName: deviceSignerName({ deviceId: phone.deviceId, stateHash }),
     stored: true,
   });
   expect(await resolve(fingerprints.phone, stored(first))).toBe(true);
+  await expect(
+    loadArtifactSignerPublicKey(db, {
+      artifact: stored(first),
+      error,
+      fingerprint: fingerprints.phone,
+      userId,
+    }),
+  ).resolves.toEqual(phone.signingKeyPair.signingPublicKey);
   expect(await resolve(fingerprints.phone, stored(second))).toBe(true);
   // The state that removed it, and anything after.
   expect(await resolve(fingerprints.phone, stored(third))).toBe(false);
@@ -233,10 +253,47 @@ test("submitted container and document events check the signer's device name", a
   ).rejects.toThrow("Forbidden");
 });
 
-test("a stored document event of a removed device resolves by its citation", async () => {
+test("a submitted event signed by a device resolves under that device's session", async () => {
+  const { fingerprints, hashes, laptop, phone, userId } = await history();
+  const [first, , third] = hashes as [string, string, string];
+  const submit = async (
+    device: typeof laptop,
+    fingerprint: string,
+    stateHash: string,
+  ) => {
+    const request = await signedEvent({
+      eventType: "container.grant",
+      fingerprint,
+      privateKey: device.signingKeyPair.signingPrivateKey,
+      signerDeviceId: deviceSignerName({
+        deviceId: device.deviceId,
+        stateHash,
+      }),
+      userId,
+    });
+    // The session a device signed in with, once sessions record its key.
+    return db.transaction((tx) =>
+      verifyMutationEvent(tx, {
+        expectedEventType: "container.grant",
+        fingerprint,
+        request,
+        userId,
+      } as Parameters<typeof verifyMutationEvent>[1]),
+    );
+  };
+
+  const verified = await submit(laptop, fingerprints.laptop, third);
+  expect(verified.event.signerKeyFingerprint).toBe(fingerprints.laptop);
+  // A removed device submits nothing, even citing a state it was active in.
+  await expect(submit(phone, fingerprints.phone, first)).rejects.toThrow(
+    "Forbidden",
+  );
+});
+
+test("a stored event of a removed device resolves by its citation", async () => {
   const { fingerprints, hashes, phone, userId } = await history();
-  const signer = (stateHash: string) =>
-    signedEvent({
+  const signer = async (stateHash: string) => {
+    const { event } = await signedEvent({
       eventType: "document.link",
       fingerprint: fingerprints.phone,
       privateKey: phone.signingKeyPair.signingPrivateKey,
@@ -245,19 +302,13 @@ test("a stored document event of a removed device resolves by its citation", asy
         stateHash,
       }),
       userId,
-    }).then(({ event }) =>
-      loadStoredDocumentEventSigner({
-        context: { executor: db, signerByUserId: new Map() },
-        error: (message: string) => new Error(message),
-        manifest: { event: { event } },
-      } as unknown as Parameters<typeof loadStoredDocumentEventSigner>[0]),
-    );
+    });
+    return loadStoredAccessEventSigner(db, { error, event });
+  };
 
   await expect(signer(hashes[0] ?? "")).resolves.toEqual(
     phone.signingKeyPair.signingPublicKey,
   );
   // The state that removed the phone.
-  await expect(signer(hashes[2] ?? "")).rejects.toThrow(
-    "access event signer is inconsistent",
-  );
+  await expect(signer(hashes[2] ?? "")).rejects.toThrow("Forbidden");
 });
