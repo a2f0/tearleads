@@ -2,20 +2,24 @@ import { createRuntimeCurrentOrganizationMutation } from "../../workflows/organi
 import type { InternalRuntime } from "../runtime/workflowRuntime";
 import { createCurrentPrincipalMutation } from "./currentPrincipalMutations";
 
+export type PersonalOrgRotationOutcome =
+  | { readonly rotated: true }
+  | { readonly rotated: false; readonly reason: string };
+
 /**
  * Rotates the user's personal organization keys (`Admins` and `Members`
  * reserved groups, their directory, and all granted containers including the
  * personal root) after another device is removed from the user's device chain.
  *
- * Rotating runs best-effort after the removal has already committed: if the
- * client goes offline mid-rotation, the removal itself still succeeded and the
- * stale epochs can be rotated later.
+ * Returns whether rotation completed so `devices.remove()` can surface
+ * `personalOrgRotated` to callers if rotation failed or the session ended
+ * before completion.
  */
 export async function rotatePersonalOrganizationAfterDeviceRemoval(input: {
   readonly logError: (message: string | Error, cause?: unknown) => void;
   readonly runtime: InternalRuntime;
   readonly stillCurrent: () => boolean;
-}): Promise<void> {
+}): Promise<PersonalOrgRotationOutcome> {
   const baseSnapshot = input.runtime.workflowInput();
   const organizationId = baseSnapshot.auth.defaultOrganizationId;
   const signerUserId = baseSnapshot.auth.userId;
@@ -30,7 +34,10 @@ export async function rotatePersonalOrganizationAfterDeviceRemoval(input: {
     baseSnapshot.infra.dbStatus !== "ready" ||
     !input.stillCurrent()
   ) {
-    return;
+    return {
+      rotated: false,
+      reason: "Personal organization rotation prerequisites are unavailable",
+    };
   }
 
   const runtime =
@@ -43,7 +50,12 @@ export async function rotatePersonalOrganizationAfterDeviceRemoval(input: {
 
   try {
     const mutateOrg = createRuntimeCurrentOrganizationMutation(runtime);
-    if (!mutateOrg) return;
+    if (!mutateOrg) {
+      return {
+        rotated: false,
+        reason: "Organization mutation runtime is unavailable",
+      };
+    }
     const { adminGroupId, memberGroupId } = await mutateOrg(
       {
         organizationId,
@@ -55,7 +67,9 @@ export async function rotatePersonalOrganizationAfterDeviceRemoval(input: {
         memberGroupId: context.descriptor.memberGroupId,
       }),
     );
-    if (!input.stillCurrent()) return;
+    if (!input.stillCurrent()) {
+      return { rotated: false, reason: "Sign-in ended before rotation" };
+    }
     const mutateCurrent = createCurrentPrincipalMutation({
       organizationId,
       runtime,
@@ -64,14 +78,26 @@ export async function rotatePersonalOrganizationAfterDeviceRemoval(input: {
       signingKeyPair,
       stillCurrent: input.stillCurrent,
     });
-    if (!mutateCurrent) return;
+    if (!mutateCurrent) {
+      return {
+        rotated: false,
+        reason: "Principal mutation runtime is unavailable",
+      };
+    }
     await mutateCurrent(adminGroupId, { kind: "rotate" });
-    if (!input.stillCurrent()) return;
+    if (!input.stillCurrent()) {
+      return { rotated: false, reason: "Sign-in ended during rotation" };
+    }
     await mutateCurrent(memberGroupId, { kind: "rotate" });
+    return { rotated: true };
   } catch (error) {
     input.logError(
       "Personal organization rotation after device removal failed",
       error,
     );
+    return {
+      rotated: false,
+      reason: error instanceof Error ? error.message : String(error),
+    };
   }
 }

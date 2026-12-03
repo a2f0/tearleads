@@ -46,6 +46,11 @@ export type RemoveUserDeviceOutcome =
        * was its own, or the chain had already removed its device.
        */
       readonly thisInstall: boolean;
+      /**
+       * Whether personal organization key rotation completed immediately after
+       * removing another device; omitted when this install removed itself.
+       */
+      readonly personalOrgRotated?: boolean | undefined;
     }
   /** The chain holds no such active device, so there is nothing to remove. */
   | { readonly status: "not_active" }

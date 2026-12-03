@@ -194,12 +194,11 @@ test("POST /auth/register rejects a genesis device signing key already claimed b
   });
   expect(firstResponse.status).toBe(200);
 
-  for (const collidingSigningKeyPair of [
-    firstSigning,
-    firstDevice.signingKeyPair,
-  ]) {
+  for (const mode of ["existingRoot", "existingDevice"] as const) {
     const secondSigning = generateSigningSeedAndKeyPair();
     const secondKem = generateKemSeedAndKeyPair();
+    const collidingSigningKeyPair =
+      mode === "existingRoot" ? firstSigning : firstDevice.signingKeyPair;
     const secondBody = await createRegistrationRequestBody(
       secondSigning.signingPublicKey,
       secondSigning.signingPrivateKey,

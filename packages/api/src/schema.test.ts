@@ -147,6 +147,7 @@ test("access manifest schema stores events, manifests, heads, and projections th
     structuralHash: fixtureHash("structural"),
     grantRoot: fixtureHash("grant-root"),
     referencedPrincipalHeads: [principalHead],
+    referencedUserDeviceHeads: [],
     keyTargetHash: fixtureHash("key-target"),
     manifestHash: containerManifestHash,
     state: manifestState,

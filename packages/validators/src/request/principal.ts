@@ -89,7 +89,7 @@ export type PrincipalStateEncryptedPayloadRequest = z.infer<
 const PrincipalMemberEnvelopeRequestSchema = loosePlainObject({
   kemCipherText: z.string(),
   memberKeyFingerprint: z.string(),
-  userDeviceStateHash: z.string(),
+  userDeviceStateHash: sha256HexStringSchema,
   userId: uuidV4StringSchema,
   userKeyEpoch: boundedPositiveIntegerSchema(MAX_USER_KEY_EPOCH),
   wrappedKey: z.string(),

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   computeContainerKekKeyringHash,
   computeContainerKekMaterialId,
+  deriveUserRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   KeyingVerificationError,
@@ -29,7 +30,11 @@ test("hidden future history cannot bypass a persisted projection head", async ()
     existingUserRecipient: {
       accessLevel: "write",
       publicKey: secondUserKem.publicKey,
-      recipientKeyEpochId: `user:${secondUserId}:epoch:1:${"0".repeat(64)}`,
+      recipientKeyEpochId: deriveUserRecipientKeyEpochId({
+        userId: secondUserId,
+        userDeviceStateHash: "0".repeat(64),
+        userKeyEpoch: 1,
+      }),
       userId: secondUserId,
     },
   });

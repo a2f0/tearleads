@@ -62,6 +62,7 @@ export async function ensureContainerHead(input: {
       structuralHash: await hashOf(`${label}:structural`),
       grantRoot: await hashOf(`${label}:grant-root`),
       referencedPrincipalHeads: [],
+      referencedUserDeviceHeads: [],
       keyTargetHash: await hashOf(`${label}:key-target`),
       manifestHash,
       state: {

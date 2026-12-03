@@ -24,6 +24,7 @@ function manifestRow(id: string, parentContainerId: string | null) {
     structuralHash: "structure",
     grantRoot: "grants",
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
     keyTargetHash: "keys",
     manifestHash: `closure-plan-manifest:${id}`,
     state: {

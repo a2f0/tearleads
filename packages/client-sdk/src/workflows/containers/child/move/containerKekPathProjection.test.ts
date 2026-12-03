@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { generateKemSeedAndKeyPair } from "@tearleads/crypto";
+import {
+  deriveUserRecipientKeyEpochId,
+  generateKemSeedAndKeyPair,
+} from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestExecSql, type TestExecSql } from "@tearleads/test-utils";
 import {
@@ -57,7 +60,11 @@ test("unwrapContainerKekPath rejects projection wraps not justified by the manif
     containerKeyEpochId: parent.parentKekState.containerKeyEpochId,
     containerKek: parent.parentContainerKek,
     publicKey: attackerKeyPair.publicKey,
-    recipientKeyEpochId: `user:${attackerUserId}:epoch:1:${"0".repeat(64)}`,
+    recipientKeyEpochId: deriveUserRecipientKeyEpochId({
+      userId: attackerUserId,
+      userDeviceStateHash: "0".repeat(64),
+      userKeyEpoch: 1,
+    }),
     userId: attackerUserId,
     wrapManifestHash: parent.parentKekState.accessManifestHash,
   });

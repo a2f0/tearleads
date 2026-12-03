@@ -18,6 +18,14 @@ import {
   removeUserDevice,
   type UserDeviceSummary,
 } from "./deviceManagement";
+import {
+  type DeviceEncryptionKeyScope,
+  EMPTY_SECRET_KEYS,
+  initialUserEncryptionKeysState,
+  sameEncryptionScope,
+  transitionUserEncryptionKeys,
+  type UserEncryptionKeysState,
+} from "./installDeviceState";
 import { sessionLifetime } from "./sessionLifetime";
 import type {
   DeviceEnroller,
@@ -108,34 +116,24 @@ export function createInstallDeviceHooks(
           enrolledKeyEpochSecrets = secrets;
         },
       });
-      if (outcome.status === "enrolled" && enrolledKeyEpochSecrets) {
+      const publishKeys = async (secretKeys: readonly Uint8Array[]) => {
         const rootFingerprint = await toFingerprint(
           input.rootSigningKeyPair.signingPublicKey,
         );
-        if (input.isCurrent() && database.execSql === execSql) {
-          dependencies.onUserEncryptionKeysChanged?.(
-            {
-              databaseId: database.id,
-              rootFingerprint,
-              userId: input.userId,
-            },
-            deriveUserEncryptionSecretKeys(enrolledKeyEpochSecrets),
-          );
-        }
+        if (!input.isCurrent() || database.execSql !== execSql) return;
+        dependencies.onUserEncryptionKeysChanged?.(
+          { databaseId: database.id, rootFingerprint, userId: input.userId },
+          secretKeys,
+        );
+      };
+      if (outcome.status === "enrolled" && enrolledKeyEpochSecrets) {
+        await publishKeys(
+          deriveUserEncryptionSecretKeys(enrolledKeyEpochSecrets),
+        );
       } else if (outcome.status === "unavailable") {
         dependencies.log(`Device enrollment deferred: ${outcome.reason}`);
       } else if (outcome.status === "removed") {
-        const rootFingerprint = await toFingerprint(
-          input.rootSigningKeyPair.signingPublicKey,
-        );
-        dependencies.onUserEncryptionKeysChanged?.(
-          {
-            databaseId: database.id,
-            rootFingerprint,
-            userId: input.userId,
-          },
-          [],
-        );
+        await publishKeys([]);
         dependencies.log(
           "This device was removed from the account's device chain",
         );
@@ -180,7 +178,9 @@ export function createUserDevices(
       | undefined;
     /** Runs after a non-self removal commits and local keys have updated. */
     readonly onOtherDeviceRemoved?:
-      | ((stillCurrent: () => boolean) => Promise<void>)
+      | ((
+          stillCurrent: () => boolean,
+        ) => Promise<{ readonly rotated: boolean }>)
       | undefined;
   },
 ): UserDevices {
@@ -258,12 +258,17 @@ export function createUserDevices(
         if (outcome.thisInstall) {
           dependencies.onSelfRemoved(dependencies.session().authToken);
           dependencies.onUserEncryptionKeysChanged?.(scope, []);
-        } else if (updatedKeyEpochSecrets) {
+          return outcome;
+        }
+        if (updatedKeyEpochSecrets) {
           dependencies.onUserEncryptionKeysChanged?.(
             scope,
             deriveUserEncryptionSecretKeys(updatedKeyEpochSecrets),
           );
-          await dependencies.onOtherDeviceRemoved?.(signedIn);
+          const rotation = await dependencies.onOtherDeviceRemoved?.(signedIn);
+          if (rotation !== undefined) {
+            return { ...outcome, personalOrgRotated: rotation.rotated };
+          }
         }
       }
       return outcome;
@@ -275,29 +280,6 @@ export function createUserDevices(
 export interface DeviceKeySession {
   readonly authToken: string | null;
   readonly rootFingerprint: string | null;
-}
-
-/** The local storage + user scope that owns unwrapped user-key-epoch secrets. */
-export interface DeviceEncryptionKeyScope {
-  readonly databaseId: string | null;
-  readonly rootFingerprint: string | null;
-  readonly userId: string | null;
-}
-
-const EMPTY_SECRET_KEYS: readonly Uint8Array[] = [];
-
-function sameEncryptionScope(
-  left: DeviceEncryptionKeyScope,
-  right: DeviceEncryptionKeyScope,
-): boolean {
-  return (
-    left.databaseId !== null &&
-    left.rootFingerprint !== null &&
-    left.userId !== null &&
-    left.databaseId === right.databaseId &&
-    left.rootFingerprint === right.rootFingerprint &&
-    left.userId === right.userId
-  );
 }
 
 /**
@@ -315,10 +297,8 @@ function sameEncryptionScope(
 export class InstallDeviceKeyHolder {
   private held: { key: InstallDeviceKey; session: DeviceKeySession } | null =
     null;
-  private heldEncryption: {
-    keys: readonly Uint8Array[];
-    scope: DeviceEncryptionKeyScope;
-  } | null = null;
+  private encryptionState: UserEncryptionKeysState =
+    initialUserEncryptionKeysState();
   private readonly listeners = new Set<() => void>();
 
   /**
@@ -352,35 +332,30 @@ export class InstallDeviceKeyHolder {
     keys: readonly Uint8Array[],
     scope: DeviceEncryptionKeyScope,
   ): void {
-    if (
-      scope.databaseId === null ||
-      scope.rootFingerprint === null ||
-      scope.userId === null
-    ) {
-      if (this.heldEncryption) {
-        this.heldEncryption = null;
-        this.notify();
-      }
-      return;
-    }
-    const next = keys.length > 0 ? [...keys] : EMPTY_SECRET_KEYS;
-    this.heldEncryption = { keys: next, scope };
+    const next = transitionUserEncryptionKeys(
+      this.encryptionState,
+      keys.length > 0
+        ? { type: "adopt_enrolled", scope, keys }
+        : { type: "mark_removed", scope },
+    );
+    if (next === this.encryptionState) return;
+    this.encryptionState = next;
     this.notify();
   }
 
   hasUserEncryptionKeysFor(scope: DeviceEncryptionKeyScope): boolean {
     return (
-      this.heldEncryption !== null &&
-      sameEncryptionScope(this.heldEncryption.scope, scope)
+      this.encryptionState.status !== "unhydrated" &&
+      sameEncryptionScope(this.encryptionState.scope, scope)
     );
   }
 
   encryptionSecretKeysFor(
     scope: DeviceEncryptionKeyScope,
   ): readonly Uint8Array[] {
-    return this.heldEncryption &&
-      sameEncryptionScope(this.heldEncryption.scope, scope)
-      ? this.heldEncryption.keys
+    return this.encryptionState.status === "enrolled" &&
+      sameEncryptionScope(this.encryptionState.scope, scope)
+      ? this.encryptionState.keys
       : EMPTY_SECRET_KEYS;
   }
 
@@ -399,13 +374,15 @@ export class InstallDeviceKeyHolder {
       this.held = null;
       changed = true;
     }
-    if (
-      encryptionScope &&
-      this.heldEncryption &&
-      !sameEncryptionScope(this.heldEncryption.scope, encryptionScope)
-    ) {
-      this.heldEncryption = null;
-      changed = true;
+    if (encryptionScope) {
+      const next = transitionUserEncryptionKeys(this.encryptionState, {
+        type: "set_scope",
+        scope: encryptionScope,
+      });
+      if (next !== this.encryptionState) {
+        this.encryptionState = next;
+        changed = true;
+      }
     }
     if (changed) this.notify();
   }
@@ -420,4 +397,8 @@ export class InstallDeviceKeyHolder {
   }
 }
 
-export type { RemoveUserDeviceOutcome, UserDeviceSummary };
+export type {
+  DeviceEncryptionKeyScope,
+  RemoveUserDeviceOutcome,
+  UserDeviceSummary,
+};

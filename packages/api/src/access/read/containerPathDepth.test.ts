@@ -22,6 +22,7 @@ beforeAll(async () => {
     structuralHash: "structure",
     grantRoot: "grants",
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
     keyTargetHash: "keys",
     manifestHash: `depth-manifest:${id}`,
     state: {

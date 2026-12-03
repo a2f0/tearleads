@@ -141,7 +141,12 @@ async function recoverAdvancedEpochKeys(input: {
       },
       assertScopeCurrent,
     );
-    input.deviceKeys.adoptUserEncryptionKeys([], input.scope);
+    if (
+      input.database.execSql === execSql &&
+      sameHydrationScope(input.currentScope(), input.scope)
+    ) {
+      input.deviceKeys.adoptUserEncryptionKeys([], input.scope);
+    }
     return;
   }
   const keysResult = await input.api.getUserDeviceKeysResult({

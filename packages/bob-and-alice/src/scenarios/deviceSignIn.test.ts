@@ -192,6 +192,7 @@ test("a removed device loses its session and its device key", async () => {
   ]);
 
   await expect(laptop.sdk.devices.remove(phoneId)).resolves.toEqual({
+    personalOrgRotated: true,
     status: "removed",
     thisInstall: false,
   });
@@ -280,6 +281,7 @@ test("removed device loses access to newly rotated personal root and direct-user
   //    group, Bob's laptop and Alice's laptop MUST still read and write the
   //    existing shared folder.
   await expect(bobLaptop.sdk.devices.remove(bobPhoneId)).resolves.toEqual({
+    personalOrgRotated: true,
     status: "removed",
     thisInstall: false,
   });
@@ -401,6 +403,7 @@ test("removed device loses access to newly rotated personal root and direct-user
   //    Admins group key (which guards the personal root and any new personal
   //    folders).
   await expect(aliceLaptop.sdk.devices.remove(alicePhoneId)).resolves.toEqual({
+    personalOrgRotated: true,
     status: "removed",
     thisInstall: false,
   });

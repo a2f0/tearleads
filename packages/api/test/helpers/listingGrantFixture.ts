@@ -119,6 +119,7 @@ export async function seedListingContainer(input: {
     objectKind: "container",
     organizationId: input.organizationId,
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
     state: { metadataDocumentId },
     structuralHash: "listing-fixture",
     version: 1,

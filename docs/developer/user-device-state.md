@@ -36,10 +36,12 @@ recipient's active user encryption key epoch rather than their root recovery
 key. Policy states, leave requests, and replacement authorizations are still
 signed with the seed-derived signing key. Removing a device ends its sessions,
 rotates the user encryption key epoch (preventing the removed device from
-unwrapping new shares or rotated personal org keys), stops its device key
-signing in, and stops the API accepting what it signs, but an install that
-still holds the recovery phrase can still sign in and sign with the root key;
-taking that away arrives with the later stages.
+unwrapping new shares or rotated personal org keys; `devices.remove()` rotates
+personal organization keys immediately when online and surfaces
+`personalOrgRotated` on the outcome), stops its device key signing in, and
+stops the API accepting what it signs, but an install that still holds the
+recovery phrase can still sign in and sign with the root key; taking that away
+arrives with the later stages.
 
 | Stage | State |
 | --- | --- |

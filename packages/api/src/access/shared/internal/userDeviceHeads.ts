@@ -42,6 +42,13 @@ export function rememberCurrentUserDeviceHead(
   heads.set(head.userId, head);
 }
 
+export function forgetCurrentUserDeviceHead(
+  executor: DatabaseSession,
+  userId: string,
+): void {
+  transactionUserDeviceHeads.get(executor)?.delete(userId);
+}
+
 /**
  * Loads each user's current `user_device_states` head together with the
  * active key epoch's public key (resolved from the epoch-opening row when

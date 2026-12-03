@@ -735,8 +735,7 @@
           "name": "referenced_user_device_heads",
           "type": "jsonb",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
+          "notNull": true
         },
         "key_target_hash": {
           "name": "key_target_hash",

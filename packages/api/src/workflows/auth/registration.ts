@@ -117,6 +117,12 @@ async function claimRegistrationSigningKeys(
   rootFingerprint: string,
   genesisDeviceSigningKeys: readonly string[],
 ): Promise<void> {
+  if (genesisDeviceSigningKeys.includes(rootFingerprint)) {
+    throw new OrganizationProvisioningError(
+      "A device signing key in initialUserDeviceState is already registered",
+      400,
+    );
+  }
   const allSigningKeys = [rootFingerprint, ...genesisDeviceSigningKeys];
   // A signing key names one root identity or one device, never both.
   // Lock the root key and every genesis device key together in sorted

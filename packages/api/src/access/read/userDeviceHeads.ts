@@ -1,5 +1,6 @@
 export {
   type CurrentUserDeviceHead,
+  forgetCurrentUserDeviceHead,
   loadCurrentUserDeviceHead,
   loadCurrentUserDeviceHeads,
   loadUserDeviceStatesByHash,

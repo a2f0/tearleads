@@ -100,7 +100,7 @@ The stored shapes enforce:
 - [Container path](../../glossary/access.md#authorizing-container-path) references
   and direct-user container KEK wraps bind each direct-user recipient to their
   verified `user_device_states` head (`referencedUserDeviceHeads` on container
-  manifests and rotating/granting event bodies, `user:<userId>:epoch:<n>:<stateHash>`
+  manifests and rotating/granting event bodies, `user:<userId>:<n>:<stateHash>`
   on recipient targets). Principal member envelopes similarly commit
   `userDeviceStateHash` and `userKeyEpoch` into `memberEnvelopesRoot`, and
   registration commits the user's genesis `user_device_states` row atomically

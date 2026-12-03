@@ -7432,6 +7432,9 @@
                   "type": "string"
                 },
                 "userDeviceStateHash": {
+                  "maxLength": 64,
+                  "minLength": 64,
+                  "pattern": "^[0-9a-f]+$",
                   "type": "string"
                 },
                 "userId": {
@@ -9601,6 +9604,9 @@
             "description": "Fingerprint of the member's user encryption key the envelope targets."
           },
           "userDeviceStateHash": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
             "type": "string",
             "description": "State hash of the member's user device chain cited for this key epoch."
           },
@@ -10430,6 +10436,9 @@
                   "type": "string"
                 },
                 "userDeviceStateHash": {
+                  "maxLength": 64,
+                  "minLength": 64,
+                  "pattern": "^[0-9a-f]+$",
                   "type": "string"
                 },
                 "userId": {

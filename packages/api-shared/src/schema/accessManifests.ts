@@ -111,8 +111,7 @@ export const accessManifests = pgTable(
       .notNull(),
     referencedUserDeviceHeads: jsonb("referenced_user_device_heads")
       .$type<ReferencedUserDeviceHead[]>()
-      .notNull()
-      .default([]),
+      .notNull(),
     keyTargetHash: text("key_target_hash").notNull(),
     manifestHash: text("manifest_hash").notNull(),
     state: jsonb("state").$type<KeyingCanonicalJson>().notNull(),
