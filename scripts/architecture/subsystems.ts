@@ -48,6 +48,8 @@ export const subsystems: readonly Subsystem[] = [
       `${api}/workflows/blobs/`,
       `${api}/adapters/blobObjectStore.ts`,
       `${api}/adapters/defaultBlobObjectStore.ts`,
+      `${api}/adapters/localS3Server.ts`,
+      `${api}/adapters/signedMemoryBlobObjectStore.ts`,
       `${api}/adapters/s3BlobObjectStore.ts`,
       `${api}/adapters/s3BlobDownloadUrl.ts`,
       `${api}/adapters/s3BlobUploadUrl.ts`,

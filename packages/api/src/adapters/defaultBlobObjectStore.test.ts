@@ -1,45 +1,67 @@
 import { expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { DeleteObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import {
-  blobObjectBytes,
-  readBlobObjectText,
-} from "../../test/helpers/blobObjectStore";
+import { readBlobObjectText } from "../../test/helpers/blobObjectStore";
 import { sha256Hex } from "../utils/sha256";
 import { createDefaultBlobObjectStore } from "./defaultBlobObjectStore";
 
-test("default blob object store uses memory when unconfigured", async () => {
+test("default blob object store uses local signed S3 when unconfigured", async () => {
   const store = createDefaultBlobObjectStore({});
+  expect(store).toHaveProperty("createUploadPartUrl");
+  expect(store).toHaveProperty("createDownloadUrl");
+  expect(store).not.toHaveProperty("uploadPart");
+
+  const bytes = new TextEncoder().encode("runtime-default");
   const { uploadId } = await store.createMultipartUpload({
     key: "blob-stages/runtime-default",
   });
-  if (!store.uploadPart) throw new Error("Expected API part uploads");
-  const part = await store.uploadPart({
-    body: {
-      byteLength: 15,
-      bytes: blobObjectBytes("runtime-default"),
-      sha256: await sha256Hex("runtime-default"),
-    },
+  if (!store.createUploadPartUrl || !store.createDownloadUrl) {
+    throw new Error("Expected signed upload and download URLs");
+  }
+  const contentMd5 = createHash("md5").update(bytes).digest("base64");
+  const signedUpload = await store.createUploadPartUrl({
+    byteLength: bytes.byteLength,
+    contentMd5,
+    expiresIn: 60,
     key: "blob-stages/runtime-default",
     partNumber: 1,
     uploadId,
   });
+  const uploadResponse = await fetch(signedUpload.url, {
+    body: bytes,
+    headers: {
+      "Content-MD5": contentMd5,
+      "Content-Type": "application/octet-stream",
+    },
+    method: "PUT",
+  });
+  expect(uploadResponse.status).toBe(200);
+  const etag = uploadResponse.headers.get("etag");
+  if (!etag) throw new Error("Expected ETag from local S3 server");
 
   const completed = await store.completeMultipartUpload({
     expected: {
-      byteLength: new TextEncoder().encode("runtime-default").byteLength,
-      sha256: await sha256Hex("runtime-default"),
+      byteLength: bytes.byteLength,
+      sha256: sha256Hex(bytes),
     },
     key: "blob-stages/runtime-default",
-    parts: [{ etag: part.etag, partNumber: part.partNumber }],
+    parts: [{ etag, partNumber: 1 }],
     uploadId,
   });
 
   expect(await readBlobObjectText(store, "blob-stages/runtime-default")).toBe(
     "runtime-default",
   );
+  const signedDownload = await store.createDownloadUrl({
+    expiresIn: 60,
+    key: "blob-stages/runtime-default",
+  });
+  const downloadResponse = await fetch(signedDownload.url);
+  expect(downloadResponse.status).toBe(200);
+  expect(await downloadResponse.text()).toBe("runtime-default");
   expect(completed).toEqual({
-    byteLength: new TextEncoder().encode("runtime-default").byteLength,
-    sha256: await sha256Hex("runtime-default"),
+    byteLength: bytes.byteLength,
+    sha256: sha256Hex(bytes),
   });
 });
 

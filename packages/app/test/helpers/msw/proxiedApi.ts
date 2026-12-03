@@ -166,6 +166,47 @@ export async function proxyRequestToApiApp(
   }
 }
 
+export async function proxyRequestToBlobStorage(
+  request: Request,
+): Promise<Response> {
+  const activeRequest: ActiveProxiedApiRequest = {
+    label: `STORAGE ${request.method} ${new URL(request.url).pathname}`,
+    startedAt: Date.now(),
+  };
+  activeProxiedApiRequests.add(activeRequest);
+  try {
+    const apiApp = await ensureTestApiApp();
+    const requestBody =
+      request.method === "GET" ||
+      request.method === "HEAD" ||
+      request.method === "OPTIONS"
+        ? null
+        : await request.arrayBuffer();
+    const forwarded =
+      requestBody === null
+        ? new Request(request.url, {
+            method: request.method,
+            headers: request.headers,
+          })
+        : new Request(request.url, {
+            method: request.method,
+            headers: request.headers,
+            body: requestBody,
+          });
+    const response = await apiApp.fetchBlobStorage(forwarded);
+    const responseBytes = new Uint8Array(await response.arrayBuffer());
+    return new HttpResponse(
+      responseBytes.byteLength > 0 ? responseBytes : null,
+      {
+        status: response.status,
+        headers: toHeadersObject(response.headers),
+      },
+    );
+  } finally {
+    activeProxiedApiRequests.delete(activeRequest);
+  }
+}
+
 export function clearProxiedApiRequests(): void {
   activeProxiedApiRequests.clear();
   proxiedApiRequests.length = 0;

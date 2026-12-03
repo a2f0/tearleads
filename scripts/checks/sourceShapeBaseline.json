@@ -67,6 +67,10 @@
       "lines": 420,
       "bytes": 67234
     },
+    "docs/subsystems.md": {
+      "lines": 139,
+      "bytes": 40120
+    },
     "formal/blob-attachments/StagePromotion.tla": {
       "lines": 503,
       "bytes": 22931
@@ -104,8 +108,8 @@
       "bytes": 16119
     },
     "scripts/architecture/subsystems.ts": {
-      "lines": 620,
-      "bytes": 23920
+      "lines": 622,
+      "bytes": 24018
     }
   },
   "suppressions": {

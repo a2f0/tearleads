@@ -49,9 +49,10 @@ const EXPLORER_SINGLE_FILE_UPLOAD_REQUEST_BUDGET: ProxiedApiRequestBudget = {
   // update, so neither that sync nor its directory discovery read is sent
   // (measured 8 before, 6 after). The create and the attachment upload run in
   // one sync drain and share its policy operation, so one discovery read
-  // serves both (measured 5 in every run). The sixth request is the root
-  // projection read allowed below, for the ordering its comment names.
-  total: 6,
+  // serves both (measured 5 before signed storage, 4 now that part bytes go
+  // directly to object storage). The fifth request is the root projection read
+  // allowed below, for the ordering its comment names.
+  total: 5,
   // Each discovery read names the held directory head and receives that head
   // alone. The carried update moves the sync's 9.7 KB into the bind request.
   // The bind acknowledges its KEK targets by hash instead of echoing them
@@ -77,7 +78,7 @@ const EXPLORER_SINGLE_FILE_UPLOAD_REQUEST_BUDGET: ProxiedApiRequestBudget = {
     "POST /documents": 1,
     "POST /blobs/stages/multipart": 1,
     "POST /blobs/stages/multipart/:stageId/parts/:partNumber/upload": 0,
-    "PUT /blobs/stages/multipart/:stageId/parts/:partNumber/bytes": 1,
+    "PUT /blobs/stages/multipart/:stageId/parts/:partNumber/bytes": 0,
     "POST /blobs/:blobId/attachment-bindings": 1,
     "POST /documents/:documentId/sync": 0,
     "GET /documents/:documentId/attachments": 0,

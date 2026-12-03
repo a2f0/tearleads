@@ -1,8 +1,6 @@
 import { S3Client, type S3ClientConfig } from "@aws-sdk/client-s3";
-import {
-  type BlobObjectStore,
-  createMemoryBlobObjectStore,
-} from "./blobObjectStore";
+import type { BlobObjectStore } from "./blobObjectStore";
+import { startLocalS3Server } from "./localS3Server";
 import { createS3BlobDownloadUrl } from "./s3BlobDownloadUrl";
 import { createS3BlobObjectStore } from "./s3BlobObjectStore";
 import { createS3BlobUploadUrl } from "./s3BlobUploadUrl";
@@ -172,12 +170,76 @@ function createPrefixedBlobObjectStore(
   };
 }
 
+function createS3BackedBlobObjectStore(input: {
+  readonly bucket: string;
+  readonly clientConfig: S3ClientConfig;
+}): BlobObjectStore &
+  Required<Pick<BlobObjectStore, "createDownloadUrl" | "createUploadPartUrl">> {
+  const client = new S3Client(input.clientConfig);
+  return {
+    ...createS3BlobObjectStore({ bucket: input.bucket, client }),
+    createDownloadUrl: createS3BlobDownloadUrl({
+      bucket: input.bucket,
+      client,
+    }),
+    createUploadPartUrl: createS3BlobUploadUrl({
+      bucket: input.bucket,
+      client,
+    }),
+  };
+}
+
+/**
+ * Lazily starts an unref'd loopback S3 server on first use so local dev and
+ * real-HTTP test harnesses run the exact same S3Client + SigV4 presigned URL
+ * path as staging and production without requiring Docker/LocalStack or
+ * opening sockets on module import.
+ */
+function createLocalS3BlobObjectStore(): BlobObjectStore &
+  Required<Pick<BlobObjectStore, "createDownloadUrl" | "createUploadPartUrl">> {
+  let resolvedStore:
+    | (BlobObjectStore &
+        Required<
+          Pick<BlobObjectStore, "createDownloadUrl" | "createUploadPartUrl">
+        >)
+    | undefined;
+
+  function store() {
+    if (!resolvedStore) {
+      const server = startLocalS3Server({ unref: true });
+      resolvedStore = createS3BackedBlobObjectStore({
+        bucket: "local",
+        clientConfig: {
+          credentials: { accessKeyId: "local", secretAccessKey: "local" },
+          endpoint: server.endpoint,
+          forcePathStyle: true,
+          region: "us-east-1",
+          requestChecksumCalculation: "WHEN_REQUIRED",
+          responseChecksumValidation: "WHEN_REQUIRED",
+        },
+      });
+    }
+    return resolvedStore;
+  }
+
+  return {
+    abortMultipartUpload: (input) => store().abortMultipartUpload(input),
+    completeMultipartUpload: (input) => store().completeMultipartUpload(input),
+    createDownloadUrl: (input) => store().createDownloadUrl(input),
+    createMultipartUpload: (input) => store().createMultipartUpload(input),
+    createUploadPartUrl: (input) => store().createUploadPartUrl(input),
+    deleteObject: (key) => store().deleteObject(key),
+    getObjectStream: (key) => store().getObjectStream(key),
+    listParts: (input) => store().listParts(input),
+  };
+}
+
 export function createDefaultBlobObjectStore(
   env: BlobObjectStoreEnv = process.env,
 ): BlobObjectStore {
   const kind = readBlobObjectStoreKind(env);
   if (kind === "memory") {
-    return createMemoryBlobObjectStore();
+    return createLocalS3BlobObjectStore();
   }
   const bucket = requireBlobObjectStoreEnv(
     env,
@@ -222,13 +284,8 @@ export function createDefaultBlobObjectStore(
     clientConfig.credentials = { accessKeyId, secretAccessKey };
   }
 
-  const client = new S3Client(clientConfig);
   return createPrefixedBlobObjectStore(
-    {
-      ...createS3BlobObjectStore({ bucket, client }),
-      createDownloadUrl: createS3BlobDownloadUrl({ bucket, client }),
-      createUploadPartUrl: createS3BlobUploadUrl({ bucket, client }),
-    },
+    createS3BackedBlobObjectStore({ bucket, clientConfig }),
     readBlobObjectStoreKeyPrefix(env),
   );
 }
