@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { SESSION_ERROR_CODES } from "@tearleads/validators/response";
 import { Hono } from "hono";
 import {
+  createIsLiveUserSession,
   createRequireAuth,
   createSessionTokenIssuer,
   type SessionEnv,
@@ -263,4 +264,26 @@ test("the throttled activity path ends a removed device's session", async () => 
     standing(false, [], []),
   ).request("/", authorized);
   expect(root.status).toBe(200);
+});
+
+test("websocket liveness asks about the session's device", async () => {
+  const deviceId = "55555555-5555-4555-8555-555555555555";
+  const stored = JSON.stringify({
+    ...JSON.parse(storedSessionJson(0)),
+    deviceId,
+  });
+  const asked: unknown[] = [];
+  const isLive = createIsLiveUserSession(
+    // The id key reads the token; the token key reads the session.
+    async (key) => (key.endsWith("d".repeat(64)) ? TOKEN : stored),
+    async (userId, device) => {
+      asked.push([userId, device]);
+      return true;
+    },
+  );
+
+  await expect(
+    isLive({ sessionId: "d".repeat(64), userId: ACTIVE_USER_ID }),
+  ).resolves.toBe(false);
+  expect(asked).toEqual([[ACTIVE_USER_ID, deviceId]]);
 });
