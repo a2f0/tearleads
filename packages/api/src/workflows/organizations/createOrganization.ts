@@ -54,10 +54,14 @@ function nativeRestoreRequestSha256(input: CreateOrganizationRequest): string {
  * row rather than the request body.
  */
 async function readProvisioningSigner(
-  db: ApiDatabase,
+  executor: DatabaseTransaction,
   userId: string,
-): Promise<OrganizationProvisioningSigner> {
-  const [user] = await db
+): Promise<
+  OrganizationProvisioningSigner & {
+    readonly requireExactUserDeviceStateHash: false;
+  }
+> {
+  const [user] = await executor
     .select({
       encapsulationKeyFingerprint: users.encapsulationKeyFingerprint,
       fingerprint: users.fingerprint,
@@ -69,13 +73,14 @@ async function readProvisioningSigner(
   if (!user) {
     throw new OrganizationProvisioningError("User not found", 404);
   }
-  const deviceHead = await loadCurrentUserDeviceHead(db, userId);
+  const deviceHead = await loadCurrentUserDeviceHead(executor, userId);
   if (!deviceHead) {
     throw new OrganizationProvisioningError("User device state not found", 409);
   }
   return {
     encapsulationFingerprint: user.encapsulationKeyFingerprint,
     fingerprint: user.fingerprint,
+    requireExactUserDeviceStateHash: false,
     signingPublicKey: base64ToBytes(user.signingPublicKey),
     userDeviceStateHash: deviceHead.stateHash,
     userKeyEpoch: deviceHead.keyEpoch,
@@ -299,24 +304,27 @@ export async function runCreateOrganizationWorkflow(
       400,
     );
   }
-  const signer = await readProvisioningSigner(db, input.userId);
-  await validateOrganizationProvisioningInput(input, signer);
-  // Structural validation only compares claimed fingerprints. A replay must
-  // still prove its signer against the user's current stored public key.
-  if (
-    !(await verifySignedPrincipalState(
-      input.initialOrganizationPolicy.state,
-      signer.signingPublicKey,
-    ))
-  ) {
-    throw new OrganizationProvisioningError("Invalid provisioning signer", 400);
-  }
-  await validateOrganizationReplacementAuthorization(
-    input,
-    signer.signingPublicKey,
-  );
   try {
     return await db.transaction(async (tx) => {
+      const signer = await readProvisioningSigner(tx, input.userId);
+      await validateOrganizationProvisioningInput(input, signer);
+      // Structural validation only compares claimed fingerprints. A replay must
+      // still prove its signer against the user's current stored public key.
+      if (
+        !(await verifySignedPrincipalState(
+          input.initialOrganizationPolicy.state,
+          signer.signingPublicKey,
+        ))
+      ) {
+        throw new OrganizationProvisioningError(
+          "Invalid provisioning signer",
+          400,
+        );
+      }
+      await validateOrganizationReplacementAuthorization(
+        input,
+        signer.signingPublicKey,
+      );
       if (!input.replacesOrganizationId) {
         // Serialize identical create requests before checking the response.
         // A concurrent winner records its replay payload while this request is

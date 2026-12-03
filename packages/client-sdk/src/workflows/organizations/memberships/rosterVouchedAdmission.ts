@@ -40,6 +40,18 @@ export interface RosterAdmissionEvidence {
   /** This device's pin for `userId`, of any provenance, or null. */
   readonly loadPin: (userId: string) => Promise<RosterAdmissionPin | null>;
   /**
+   * Resolves the verified user encryption key fingerprint committed by
+   * `userId`'s device chain at `(userDeviceStateHash, userKeyEpoch)`, pinned
+   * to `userId`'s admitted root identity, or null when unavailable.
+   */
+  readonly resolveUserEncryptionKeyFingerprint: (
+    userId: string,
+    reference: {
+      readonly userDeviceStateHash: string;
+      readonly userKeyEpoch: number;
+    },
+  ) => Promise<string | null>;
+  /**
    * The server's member envelopes for one state, or null when it has none.
    * Unauthenticated: checked here against the state's signed root.
    */
@@ -48,14 +60,27 @@ export interface RosterAdmissionEvidence {
   ) => Promise<CurrentPrincipalMemberEnvelopesResponse | null>;
 }
 
-function memberKeyFingerprint(
-  envelopes: readonly PrincipalMemberEnvelopeResponse[],
-  userId: string,
-): string | null {
-  return (
-    envelopes.find((envelope) => envelope.userId === userId)
-      ?.memberKeyFingerprint ?? null
-  );
+async function assertMemberEnvelopeMatchesUserEncryptionKey(input: {
+  readonly envelopes: readonly PrincipalMemberEnvelopeResponse[];
+  readonly evidence: RosterAdmissionEvidence;
+  readonly message: string;
+  readonly userId: string;
+}): Promise<void> {
+  const envelope = input.envelopes.find((item) => item.userId === input.userId);
+  if (!envelope) {
+    throw new KeyingVerificationError("hash_mismatch", input.message);
+  }
+  const verifiedFingerprint =
+    await input.evidence.resolveUserEncryptionKeyFingerprint(input.userId, {
+      userDeviceStateHash: envelope.userDeviceStateHash,
+      userKeyEpoch: envelope.userKeyEpoch,
+    });
+  if (
+    !verifiedFingerprint ||
+    envelope.memberKeyFingerprint !== verifiedFingerprint
+  ) {
+    throw new KeyingVerificationError("hash_mismatch", input.message);
+  }
 }
 
 // The served list's root; a malformed list (duplicate members, non-canonical
@@ -145,14 +170,12 @@ async function authenticate(
   const envelopes = await evidence.loadStateEnvelopes(start.state);
   if (!envelopes) return false;
   await assertStateEnvelopes(start, envelopes);
-  if (
-    memberKeyFingerprint(envelopes.envelopes, id) !==
-    pin.encapsulationKeyFingerprint
-  )
-    throw new KeyingVerificationError(
-      "hash_mismatch",
-      "Historical Members envelope differs from pinned identity",
-    );
+  await assertMemberEnvelopeMatchesUserEncryptionKey({
+    envelopes: envelopes.envelopes,
+    evidence,
+    message: "Historical Members envelope differs from pinned identity",
+    userId: id,
+  });
   return authenticate(
     start.state.signerUserId,
     signer,
@@ -175,14 +198,12 @@ export async function isRosterVouchedRecipient(
   );
   if (!currentMember) return false;
   assertIdentityCommitment(currentMember.identityBundleFingerprint, recipient);
-  if (
-    memberKeyFingerprint(members.envelopes, userId) !==
-    recipient.encapsulationKeyFingerprint
-  )
-    throw new KeyingVerificationError(
-      "hash_mismatch",
-      "Members envelope differs from pinned identity",
-    );
+  await assertMemberEnvelopeMatchesUserEncryptionKey({
+    envelopes: members.envelopes,
+    evidence,
+    message: "Members envelope differs from pinned identity",
+    userId,
+  });
   const history = createRosterAdmissionHistory(
     members.head,
     evidence.loadHistoryPage,

@@ -208,11 +208,19 @@ function normalizeContainerRevokeAccessEventBody(
       "keyringHash",
       "parentManifestHash",
       "predecessorBridgeHash",
+      "referencedUserDeviceHeads",
       "subjectId",
       "subjectType",
     ],
     "container.revoke event body",
   );
+
+  if (!Array.isArray(record.referencedUserDeviceHeads)) {
+    throwVerification(
+      "invalid_shape",
+      "container.revoke event body.referencedUserDeviceHeads must be an array",
+    );
+  }
 
   return {
     eventType: "container.revoke",
@@ -235,6 +243,9 @@ function normalizeContainerRevokeAccessEventBody(
       "predecessorBridgeHash",
       "container.revoke event body",
     ),
+    referencedUserDeviceHeads: normalizeReferencedUserDeviceHeads(
+      record.referencedUserDeviceHeads,
+    ),
     subjectId: readString(record, "subjectId", "container.revoke event body"),
     subjectType: normalizeContainerGrantSubjectType(
       record.subjectType,
@@ -256,9 +267,17 @@ function normalizeContainerMoveAccessEventBody(
       "parentContainerId",
       "parentManifestHash",
       "predecessorBridgeHash",
+      "referencedUserDeviceHeads",
     ],
     "container.move event body",
   );
+
+  if (!Array.isArray(record.referencedUserDeviceHeads)) {
+    throwVerification(
+      "invalid_shape",
+      "container.move event body.referencedUserDeviceHeads must be an array",
+    );
+  }
 
   return {
     eventType: "container.move",
@@ -279,6 +298,9 @@ function normalizeContainerMoveAccessEventBody(
       record,
       "predecessorBridgeHash",
       "container.move event body",
+    ),
+    referencedUserDeviceHeads: normalizeReferencedUserDeviceHeads(
+      record.referencedUserDeviceHeads,
     ),
   };
 }

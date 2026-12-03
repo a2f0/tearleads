@@ -58,6 +58,7 @@ test("verifyContainerAccessManifest rejects moving a container under its descend
     containerKeyEpochId: "child-key-epoch-2",
     keyringHash: KEYRING_HASH,
     predecessorBridgeHash: PREDECESSOR_BRIDGE_HASH,
+    referencedUserDeviceHeads: child.state.referencedUserDeviceHeads,
   };
   const event = await createVerifiedContainerAccessEvent({
     body,
@@ -132,6 +133,7 @@ test("verifyContainerAccessManifest rejects moves that desync epoch and key", as
     containerKeyEpochId: movedEpochId,
     keyringHash: KEYRING_HASH,
     predecessorBridgeHash: PREDECESSOR_BRIDGE_HASH,
+    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
   };
   const event = await createVerifiedContainerAccessEvent({
     body,
@@ -210,6 +212,7 @@ test("verifyContainerAccessManifest rejects container.move that reuses the previ
     containerKeyEpochId: previous.state.containerKeyEpochId ?? "",
     keyringHash: KEYRING_HASH,
     predecessorBridgeHash: PREDECESSOR_BRIDGE_HASH,
+    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
   };
   const event = await createVerifiedContainerAccessEvent({
     body,

@@ -2,6 +2,8 @@ import type { ApiClient } from "@tearleads/api-client";
 import {
   computeUserIdentityBundleFingerprint,
   KeyingVerificationError,
+  resolveUserEncryptionKey,
+  userDeviceChainMatchesReference,
 } from "@tearleads/crypto";
 import type {
   CurrentPrincipalMemberEnvelopesResponse,
@@ -9,6 +11,7 @@ import type {
 } from "@tearleads/validators/response";
 import { assertProjectionVerificationCurrent } from "../../data/keyingProjectionVerification/types";
 import { requireOrganizationGroupHead } from "../../data/principalContracts/organizationAuthorityDescriptor";
+import { ProjectionDependencyUnavailableError } from "../../data/shared/dependencyUnavailable";
 import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import { loadCurrentOrganizationAuthority } from "../../workflows/organizations/currentOrganizationAuthority";
 import type { RosterAdmissionEvidence } from "../../workflows/organizations/memberships/rosterVouchedAdmission";
@@ -103,5 +106,39 @@ export function createRosterAdmissionEvidence(
     },
     loadStateEnvelopes: (state) =>
       loadServedStateEnvelopes(runtime.apiClient, state),
+    async resolveUserEncryptionKeyFingerprint(userId, reference) {
+      const pin = await service.identityLinks.loadAdmissionPin(
+        userId,
+        admittingExecSql,
+      );
+      if (!pin) return null;
+      const userDeviceChain =
+        runtime.resolveTrustedUserIdentity.userDeviceChain;
+      if (!userDeviceChain) {
+        throw new ProjectionDependencyUnavailableError(
+          `User device chain resolver is unavailable for ${userId}`,
+        );
+      }
+      const progress = await userDeviceChain(pin.identity, {
+        stateHash: reference.userDeviceStateHash,
+      });
+      if (!progress) return null;
+      const resolved = resolveUserEncryptionKey(
+        progress,
+        reference.userKeyEpoch,
+      );
+      if (!resolved) return null;
+      return userDeviceChainMatchesReference({
+        progress,
+        reference: {
+          userId,
+          userDeviceStateHash: reference.userDeviceStateHash,
+          userKeyEpoch: reference.userKeyEpoch,
+          keyFingerprint: resolved.userEncryptionKeyFingerprint,
+        },
+      })
+        ? resolved.userEncryptionKeyFingerprint
+        : null;
+    },
   };
 }

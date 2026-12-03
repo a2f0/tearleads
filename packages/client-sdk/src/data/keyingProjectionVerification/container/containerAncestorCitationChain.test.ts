@@ -131,6 +131,8 @@ test("a move's source path is authorized at the source ancestors it cites", asyn
         containerKeyEpochId: "child-key-2",
         keyringHash: `${"a".repeat(64)}`,
         predecessorBridgeHash: `${"b".repeat(64)}`,
+        referencedUserDeviceHeads:
+          scenario.child1.state.referencedUserDeviceHeads,
       },
       cited: [
         scenario.root2.manifestHash,
@@ -181,6 +183,8 @@ test("a move's source path is authorized at the source ancestors it cites", asyn
         containerKeyEpochId: "child-key-2",
         keyringHash: `${"a".repeat(64)}`,
         predecessorBridgeHash: `${"b".repeat(64)}`,
+        referencedUserDeviceHeads:
+          scenario.child1.state.referencedUserDeviceHeads,
       },
       cited: [
         scenario.root2.manifestHash,
@@ -239,6 +243,7 @@ test("a move must not cite an older source ancestor head than its predecessor ci
       containerKeyEpochId: "child-key-3",
       keyringHash: `${"a".repeat(64)}`,
       predecessorBridgeHash: `${"b".repeat(64)}`,
+      referencedUserDeviceHeads: child2.state.referencedUserDeviceHeads,
     },
     cited: [
       scenario.root1.manifestHash,

@@ -239,6 +239,9 @@ test("verifyContainerAccessManifest requires revokes to advance the KEK epoch", 
     containerKeyEpochId: previous.state.containerKeyEpochId,
     keyringHash: KEYRING_HASH,
     predecessorBridgeHash: PREDECESSOR_BRIDGE_HASH,
+    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads.filter(
+      (head) => head.userId !== "revoked-user",
+    ),
     subjectType: "user",
     subjectId: "revoked-user",
   };

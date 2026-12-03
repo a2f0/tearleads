@@ -12,6 +12,7 @@ import { OrganizationProvisioningError } from "./provisionOrganizationError";
 interface ProvisioningValidationSigner {
   readonly fingerprint: string;
   readonly encapsulationFingerprint: string;
+  readonly requireExactUserDeviceStateHash?: boolean | undefined;
   readonly userDeviceStateHash: string;
   readonly userKeyEpoch: number;
   readonly userEncryptionKeyFingerprint: string;
@@ -71,7 +72,8 @@ function validateInitialPolicyBundle(input: {
   if (
     memberEnvelopes.length !== 1 ||
     onlyMemberEnvelope?.userId !== userId ||
-    onlyMemberEnvelope.userDeviceStateHash !== signer.userDeviceStateHash ||
+    (signer.requireExactUserDeviceStateHash !== false &&
+      onlyMemberEnvelope.userDeviceStateHash !== signer.userDeviceStateHash) ||
     onlyMemberEnvelope.userKeyEpoch !== signer.userKeyEpoch ||
     onlyMemberEnvelope.memberKeyFingerprint !==
       signer.userEncryptionKeyFingerprint

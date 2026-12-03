@@ -277,9 +277,11 @@ function isCarriedUnchangedRecipientKey(input: {
     | undefined;
 }): boolean {
   const { eventType, grantedUserId, key, previousRef } = input;
+  // Rotating events (create, rekey, revoke, move) mint a fresh container KEK
+  // and must wrap every retained direct-user recipient to their current user
+  // key epoch so removed devices cannot unwrap newly minted KEKs.
   return (
-    eventType !== "container.create" &&
-    eventType !== "container.rekey" &&
+    (eventType === "container.grant" || eventType === "container.recite") &&
     grantedUserId !== key.userId &&
     previousRef !== undefined &&
     previousRef.userDeviceStateHash === key.userDeviceStateHash &&

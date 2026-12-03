@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import {
   generateKemSeedAndKeyPair,
   KeyingVerificationError,
-  toFingerprint,
 } from "@tearleads/crypto";
 import { createParentProjection } from "../../../../test/helpers/data/containerFixtures";
 import { createTestTrustedUserIdentityResolver } from "../../../../test/helpers/data/trustedUserIdentity";
@@ -33,7 +32,7 @@ test("a persisted shared root created by another user never absorbs local conten
     existingUserRecipient: {
       accessLevel: "write",
       publicKey: victimKeys.publicKey,
-      recipientKeyEpochId: `user:${victimUserId}:encapsulation:${await toFingerprint(victimKeys.publicKey)}`,
+      recipientKeyEpochId: `user:${victimUserId}:epoch:1:${"0".repeat(64)}`,
       userId: victimUserId,
     },
   });

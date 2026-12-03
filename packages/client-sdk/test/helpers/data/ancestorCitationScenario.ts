@@ -189,6 +189,9 @@ export async function createScenario() {
       containerKeyEpochId: "root-key-2",
       keyringHash: await fixtureHash("ancestor-root-keyring"),
       predecessorBridgeHash: await fixtureHash("ancestor-root-bridge"),
+      referencedUserDeviceHeads: root1.state.referencedUserDeviceHeads.filter(
+        (head) => head.userId !== mallory.userId,
+      ),
       subjectId: mallory.userId,
       subjectType: "user",
     },

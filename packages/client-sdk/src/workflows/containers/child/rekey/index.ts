@@ -1,5 +1,4 @@
 import type {
-  ContainerAccessManifestState,
   ContainerGrantPrincipalHead,
   ContainerKekKeyring,
   ContainerKekKeyringEntry,
@@ -7,7 +6,6 @@ import type {
   ReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 import {
-  compareCanonicalStrings,
   computeAccessManifestHash,
   computeContainerKekKeyringHash,
   computeContainerKekPredecessorBridgeHash,
@@ -46,7 +44,6 @@ import {
 import type { PrincipalPolicyCurrentEvidence } from "../../../../data/principalContracts/principalPolicyEvidence";
 import type { UnwrapSecretKey } from "../../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
-import { resolveCurrentUserEncryptionTarget } from "../../../../data/trustedUserIdentity";
 import {
   sealRotationKeyring,
   verifyKeyringEntriesForSeal,
@@ -60,7 +57,10 @@ import {
   type SignedRotationTarget,
 } from "../rotation/rotationContext";
 import { collectContainerRevokePrincipalPolicies } from "../rotation/rotationPrincipalPolicies";
-import { buildContainerRotationWraps } from "../rotation/rotationWraps";
+import {
+  buildContainerRotationWraps,
+  collectRotationReferencedUserDeviceHeads,
+} from "../rotation/rotationWraps";
 import {
   refreshedPrincipalPolicies,
   refreshedPrincipalReferences,
@@ -263,41 +263,6 @@ async function collectRekeyPrincipalPolicies(
   return principalPolicies;
 }
 
-async function collectRekeyReferencedUserDeviceHeads(
-  previousState: ContainerAccessManifestState,
-  resolveProjectionUserKey: NonNullable<
-    RekeyPlanInput["resolveProjectionUserKey"]
-  >,
-): Promise<ReferencedUserDeviceHead[]> {
-  const directUserIds = [
-    ...new Set(
-      previousState.directGrants
-        .filter((grant) => grant.subjectType === "user")
-        .map((grant) => grant.subjectId),
-    ),
-  ].sort(compareCanonicalStrings);
-  const referencedUserDeviceHeads: ReferencedUserDeviceHead[] = [];
-  for (const userId of directUserIds) {
-    const userIdentity = await resolveProjectionUserKey(userId);
-    if (!userIdentity) {
-      throw new Error(
-        `Container rekey recipient key is missing for direct user grant ${userId}`,
-      );
-    }
-    const targetKey = await resolveCurrentUserEncryptionTarget({
-      identity: userIdentity,
-      userDeviceChain: resolveProjectionUserKey.userDeviceChain,
-    });
-    referencedUserDeviceHeads.push({
-      userId: targetKey.userId,
-      userDeviceStateHash: targetKey.userDeviceStateHash,
-      userKeyEpoch: targetKey.userKeyEpoch,
-      keyFingerprint: targetKey.keyFingerprint,
-    });
-  }
-  return referencedUserDeviceHeads;
-}
-
 export async function buildMaterializedContainerRekeyPlan(
   input: RekeyPlanInput,
 ): Promise<MaterializedContainerRekeyPlan> {
@@ -331,10 +296,12 @@ export async function buildMaterializedContainerRekeyPlan(
     previousState,
     replacementPrincipalPolicy: input.replacementPrincipalPolicy,
   });
-  const referencedUserDeviceHeads = await collectRekeyReferencedUserDeviceHeads(
-    previousState,
-    resolveProjectionUserKey,
-  );
+  const referencedUserDeviceHeads =
+    await collectRotationReferencedUserDeviceHeads({
+      directGrants: previousState.directGrants,
+      operationLabel: "Container rekey",
+      resolveUserKey: resolveProjectionUserKey,
+    });
   const manifestArtifacts = await deriveRekeyManifestArtifacts({
     containerKey,
     author: input.author,

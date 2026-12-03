@@ -79,7 +79,7 @@ test("direct recovery survives principal and envelope caps", async () => {
       containerKeyEpochId,
       recipientKind: "user",
       recipientId: userId,
-      recipientKeyEpochId: `user:${userId}:encapsulation:${recipient.keyFingerprint}`,
+      recipientKeyEpochId: `user:${userId}:epoch:1:${"0".repeat(64)}`,
       recipientKeyFingerprint: recipient.keyFingerprint,
       kemCipherText: bytesToBase64(recipient.kemCipherText),
       wrappedKey: bytesToBase64(recipient.wrappedKey),

@@ -98,6 +98,15 @@ The stored shapes enforce:
   a container mutation return 409 `container_mutation_state_stale` with a fixed
   message, never the driver's statement text.
 - [Container path](../../glossary/access.md#authorizing-container-path) references
+  and direct-user container KEK wraps bind each direct-user recipient to their
+  verified `user_device_states` head (`referencedUserDeviceHeads` on container
+  manifests and rotating/granting event bodies, `user:<userId>:epoch:<n>:<stateHash>`
+  on recipient targets). Principal member envelopes similarly commit
+  `userDeviceStateHash` and `userKeyEpoch` into `memberEnvelopesRoot`, and
+  registration commits the user's genesis `user_device_states` row atomically
+  so every newly created principal and container wrap targets a user encryption
+  key epoch rather than the root recovery key (`0022_user_key_wraps.sql`).
+- [Container path](../../glossary/access.md#authorizing-container-path) references
   resolve against live `containers` rows; a path through a missing container
   fails with 409 `container_unavailable`.
 - Document and blob [content-key](../../glossary/keys.md#content-key) wraps authenticate

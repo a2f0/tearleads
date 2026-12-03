@@ -1,3 +1,4 @@
+import type { UserDeviceChainProgress } from "@tearleads/crypto";
 import {
   runWithSecurityIncidentReporting,
   type SecurityIncidentReporter,
@@ -27,6 +28,9 @@ export function createRuntimeIdentityResolution(
       "encapsulationKeyPair" | "signingKeyPair" | "signingFingerprint"
     >;
     readonly identityTrustDomain: string | null;
+    readonly onOwnUserDeviceChainProgress?:
+      | ((progress: UserDeviceChainProgress) => Promise<void>)
+      | undefined;
     readonly reportSecurityIncident: SecurityIncidentReporter;
     readonly session: Pick<Session, "userId" | "organizationId">;
   },
@@ -67,10 +71,20 @@ export function createRuntimeIdentityResolution(
   // failure of that artifact.
   const {
     resolveDeviceSigner: deviceSigner,
-    resolveUserDeviceChain: userDeviceChain,
+    resolveUserDeviceChain: rawUserDeviceChain,
   } = createUserDeviceChainResolver(
     createApiUserDeviceChainSource(dependencies.api),
   );
+  const userDeviceChain: UserDeviceChainResolver = async (
+    identity,
+    options,
+  ) => {
+    const progress = await rawUserDeviceChain(identity, options);
+    if (progress && progress.userId === dependencies.session.userId) {
+      await dependencies.onOwnUserDeviceChainProgress?.(progress);
+    }
+    return progress;
+  };
   const resolveTrustedUserIdentity: TrustedUserIdentityResolver = Object.assign(
     (userId: string) =>
       report(userId, () => trustedUserIdentityService.resolve(userId)),

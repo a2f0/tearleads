@@ -186,7 +186,6 @@ export async function listCurrentPrincipalMemberRecipients(
     principalId,
     executor,
   );
-
   return recipients;
 }
 
@@ -200,11 +199,7 @@ export async function listCurrentPrincipalMemberEnvelopes(
     principalId,
     executor,
   );
-
-  if (!currentState) {
-    return [];
-  }
-
+  if (!currentState) return [];
   return listPrincipalMemberEnvelopesForState(
     principalType,
     principalId,
@@ -213,7 +208,24 @@ export async function listCurrentPrincipalMemberEnvelopes(
   );
 }
 
+function isCarriedOverEnvelope(
+  envelope: PrincipalMemberEnvelopeInput,
+  carried: PrincipalMemberEnvelopeInput | undefined,
+): boolean {
+  return (
+    carried?.userId === envelope.userId &&
+    carried.userDeviceStateHash === envelope.userDeviceStateHash &&
+    carried.userKeyEpoch === envelope.userKeyEpoch &&
+    carried.memberKeyFingerprint === envelope.memberKeyFingerprint &&
+    carried.kemCipherText === envelope.kemCipherText &&
+    carried.wrappedKey === envelope.wrappedKey
+  );
+}
+
 function buildPrincipalMemberEnvelopeRows(input: {
+  readonly carriedOverEnvelopes?:
+    | ReadonlyMap<string, PrincipalMemberEnvelopeInput>
+    | undefined;
   readonly citedUserStates: ReadonlyMap<string, StoredUserDeviceStateRef>;
   readonly envelopes: PrincipalMemberEnvelopeInput[];
   readonly epoch: number;
@@ -258,13 +270,19 @@ function buildPrincipalMemberEnvelopeRows(input: {
               envelope.userDeviceStateHash,
             ),
           );
+    const carried = isCarriedOverEnvelope(
+      envelope,
+      input.carriedOverEnvelopes?.get(recipientKey),
+    );
     if (
       !citedState ||
       citedState.keyEpoch !== envelope.userKeyEpoch ||
       citedState.userEncryptionKeyFingerprint !==
         envelope.memberKeyFingerprint ||
-      expectedRecipient.userKeyEpoch !== envelope.userKeyEpoch ||
-      expectedRecipient.memberKeyFingerprint !== envelope.memberKeyFingerprint
+      (!carried &&
+        (expectedRecipient.userKeyEpoch !== envelope.userKeyEpoch ||
+          expectedRecipient.memberKeyFingerprint !==
+            envelope.memberKeyFingerprint))
     ) {
       throwPrincipalPolicyValidationError(
         "state_conflict",
@@ -365,10 +383,35 @@ async function loadNonHeadCitedUserStates(
     : new Map<string, StoredUserDeviceStateRef>();
 }
 
+async function loadCarriedOverIfStale(
+  recipients: readonly PrincipalMemberRecipient[],
+  envelopes: readonly PrincipalMemberEnvelopeInput[],
+  loadCarriedOverEnvelopes:
+    | (() => Promise<ReadonlyMap<string, PrincipalMemberEnvelopeInput>>)
+    | undefined,
+): Promise<ReadonlyMap<string, PrincipalMemberEnvelopeInput> | undefined> {
+  if (!loadCarriedOverEnvelopes) return undefined;
+  const recipientsByUserId = new Map(
+    recipients.map((recipient) => [recipient.userId, recipient]),
+  );
+  const needsCheck = envelopes.some((envelope) => {
+    const expected = recipientsByUserId.get(envelope.userId);
+    return (
+      expected !== undefined &&
+      (expected.userKeyEpoch !== envelope.userKeyEpoch ||
+        expected.memberKeyFingerprint !== envelope.memberKeyFingerprint)
+    );
+  });
+  return needsCheck ? loadCarriedOverEnvelopes() : undefined;
+}
+
 export async function replaceCurrentPrincipalMemberEnvelopesInTransaction(
   input: StorePrincipalMemberEnvelopesInput,
   executor: DatabaseTransaction,
   storedProjection?: StoredPrincipalProjection,
+  loadCarriedOverEnvelopes?: () => Promise<
+    ReadonlyMap<string, PrincipalMemberEnvelopeInput>
+  >,
 ): Promise<StoredPrincipalMemberEnvelope[]> {
   const currentState = await getCurrentPrincipalState(
     input.principalType,
@@ -427,7 +470,13 @@ export async function replaceCurrentPrincipalMemberEnvelopesInTransaction(
     recipients,
     input.envelopes,
   );
+  const carriedOverEnvelopes = await loadCarriedOverIfStale(
+    recipients,
+    input.envelopes,
+    loadCarriedOverEnvelopes,
+  );
   const rows = buildPrincipalMemberEnvelopeRows({
+    carriedOverEnvelopes,
     citedUserStates,
     envelopes: input.envelopes,
     epoch,

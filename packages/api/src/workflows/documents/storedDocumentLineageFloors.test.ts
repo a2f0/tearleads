@@ -3,16 +3,14 @@ import { Buffer } from "node:buffer";
 import { createHmac, hkdfSync } from "node:crypto";
 import { db } from "@tearleads/api-shared/postgres";
 import { accessEvents } from "@tearleads/api-shared/schema";
-import type {
-  ContainerAccessManifestState,
-  KeyingCanonicalJson,
-} from "@tearleads/crypto";
 import {
   ACCESS_MANIFEST_VERIFICATION_REVISION,
+  type ContainerAccessManifestState,
   compareCanonicalStrings,
   computeAccessManifestHash,
   deriveContainerAccessManifest,
   isKeyingCanonicalJson,
+  type KeyingCanonicalJson,
   removeReferencedUserDeviceHead,
   serializeKeyingCanonicalJson,
   verifyContainerAccessManifest,
@@ -78,6 +76,10 @@ async function createContainerLineageScenario() {
   await storeVerifiedAccessManifest({ verifiedManifest: c1e1 }, db);
 
   const c1e2KeyEpochId = crypto.randomUUID();
+  const c1e2UserHeads = removeReferencedUserDeviceHead(
+    c1e1.state.referencedUserDeviceHeads,
+    { subjectId: mallory.userId, subjectType: "user" },
+  );
   const c1e2Body = {
     containerKeyEpochId: c1e2KeyEpochId,
     containerKeyPublicKey: containerWrappingPublicKeyForTest(c1e2KeyEpochId),
@@ -85,6 +87,7 @@ async function createContainerLineageScenario() {
     keyringHash: await fixtureHash("stored-lineage-keyring"),
     parentManifestHash: null,
     predecessorBridgeHash: await fixtureHash("stored-lineage-bridge"),
+    referencedUserDeviceHeads: c1e2UserHeads,
     subjectId: mallory.userId,
     subjectType: "user" as const,
   };
@@ -104,10 +107,7 @@ async function createContainerLineageScenario() {
     directGrants: c1e1.state.directGrants.filter(
       (grant) => grant.subjectId !== mallory.userId,
     ),
-    referencedUserDeviceHeads: removeReferencedUserDeviceHead(
-      c1e1.state.referencedUserDeviceHeads,
-      { subjectId: mallory.userId, subjectType: "user" },
-    ),
+    referencedUserDeviceHeads: c1e2UserHeads,
     epoch: 2,
     eventHash: c1e2Event.eventHash,
     previousManifestHash: c1e1.manifestHash,

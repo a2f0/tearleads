@@ -265,6 +265,7 @@ test("POST /containers/:id/move refuses an unrotated move reusing the prior KEK 
     containerKeyPublicKey: childState.containerKeyPublicKey ?? "",
     keyringHash: "0".repeat(64),
     predecessorBridgeHash: "f".repeat(64),
+    referencedUserDeviceHeads: childState.referencedUserDeviceHeads,
   };
   const previousPath = [root.bundle, updatedParentBundle, childBundle];
   const destinationPath = [root.bundle, updatedParentBundle];

@@ -21,12 +21,12 @@ import {
 import {
   createOrganizations,
   type Organizations,
-  rotatePersonalOrganizationAfterDeviceRemoval,
 } from "./client/organizations";
 import { createRoot, type Root, rootRuntimeOf } from "./client/root";
 import { ApiVersion } from "./client/runtime/apiVersion";
 import { Database } from "./client/runtime/database";
 import {
+  createTearleadsDevicesFacade,
   createTearleadsIdentityFacade,
   createUserEncryptionKeyHydrator,
   startAutomaticIdentityProvisioning,
@@ -47,8 +47,6 @@ import {
 import { createSession, sessionLifetime } from "./client/session";
 import {
   createInstallDeviceHooks,
-  createUserDevices,
-  type DeviceEncryptionKeyScope,
   InstallDeviceKeyHolder,
   type UserDevices,
 } from "./client/session/installDevice";
@@ -148,12 +146,8 @@ export class Tearleads {
       apiBaseUrl,
       identityTrustDomain: options.identityTrustDomain,
     });
-    this.userEncryptionKeyHydrator = createUserEncryptionKeyHydrator({
-      currentScope: () => this.currentEncryptionKeyScope(this.session),
-      database: this.database,
-      deviceKeys: this.deviceKeys,
-      identityTrustDomain,
-    });
+    this.userEncryptionKeyHydrator =
+      this.createKeyHydrator(identityTrustDomain);
     const security = this.createSecurityIncidents(identityTrustDomain, options);
     this.securityIncidents = security.incidents;
     this.disposeSecurityIncidents = security.dispose;
@@ -220,26 +214,33 @@ export class Tearleads {
     }
   }
 
+  private createKeyHydrator(
+    identityTrustDomain: string | null,
+  ): UserEncryptionKeyHydrator {
+    return createUserEncryptionKeyHydrator({
+      api: this.apiClient,
+      currentScope: () => this.currentEncryptionKeyScope(this.session),
+      database: this.database,
+      deviceKeys: this.deviceKeys,
+      getIdentity: () => this.identity,
+      identityTrustDomain,
+    });
+  }
+
   private createDevicesFacade(
     identityTrustDomain: string | null,
     runtime: InternalRuntime,
     reportSecurityIncident: SecurityIncidentReporter,
   ): UserDevices {
-    return createUserDevices({
+    return createTearleadsDevicesFacade({
       api: this.apiClient,
       database: this.database,
+      deviceKeys: this.deviceKeys,
       identity: this.identity,
       identityTrustDomain,
-      onOtherDeviceRemoved: (stillCurrent) =>
-        rotatePersonalOrganizationAfterDeviceRemoval({
-          logError: this.logError,
-          runtime,
-          stillCurrent,
-        }),
-      onSelfRemoved: (authToken) => this.deviceKeys.forgetSession(authToken),
-      onUserEncryptionKeysChanged: (scope, secretKeys) =>
-        this.deviceKeys.adoptUserEncryptionKeys(secretKeys, scope),
+      logError: this.logError,
       reportSecurityIncident,
+      runtime,
       session: () => this.session,
     });
   }
@@ -370,6 +371,8 @@ export class Tearleads {
       log: this.log,
       logError: this.logError,
       network: this.network,
+      onOwnUserDeviceChainProgress: (progress) =>
+        this.userEncryptionKeyHydrator.syncChainProgress(progress),
       peerScope: options.peerScope ?? null,
       principalHistoryKeyProvider: options.principalHistoryKeyProvider,
       principalMutationTimeoutMs: options.principalMutationTimeoutMs,
@@ -426,9 +429,7 @@ export class Tearleads {
     };
   }
 
-  private currentEncryptionKeyScope(
-    session: Session,
-  ): DeviceEncryptionKeyScope {
+  private currentEncryptionKeyScope(session: Session) {
     return {
       databaseId: this.database.id,
       rootFingerprint: this.identity.signingFingerprint,

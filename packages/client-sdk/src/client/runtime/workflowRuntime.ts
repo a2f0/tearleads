@@ -1,4 +1,5 @@
 import type { ApiClient } from "@tearleads/api-client";
+import type { UserDeviceChainProgress } from "@tearleads/crypto";
 import type { DocumentProjectorRegistry } from "../../data/documents/documentKinds";
 import { deleteDocumentPlacements } from "../../data/persistence/container-contents/documentContainerProjectionPersistence";
 import type { DocumentPlacementCleanup } from "../../data/persistence/documents/documentsPersistence";
@@ -137,6 +138,9 @@ interface WorkflowRuntimeDependencies {
   log: (message: string) => void;
   logError: (message: string | Error, cause?: unknown) => void;
   network: Network;
+  onOwnUserDeviceChainProgress?:
+    | ((progress: UserDeviceChainProgress) => Promise<void>)
+    | undefined;
   peerScope?: string | null;
   principalHistoryKeyProvider?: PrincipalHistoryKeyProvider | undefined;
   principalMutationTimeoutMs?: number | undefined;

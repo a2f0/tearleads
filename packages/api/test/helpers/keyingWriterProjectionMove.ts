@@ -91,6 +91,7 @@ export async function buildContainerMoveRequest(input: {
     keyringHash,
     predecessorBridgeHash:
       await computeContainerKekPredecessorBridgeHash(predecessorBridge),
+    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
   };
   const event = await createSignedAccessEvent({
     body,

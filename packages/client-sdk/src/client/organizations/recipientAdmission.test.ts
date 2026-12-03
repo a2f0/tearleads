@@ -73,6 +73,7 @@ test("roster evidence that fails verification is recorded before the share fails
         verified: false,
       }),
       loadStateEnvelopes: async () => null,
+      resolveUserEncryptionKeyFingerprint: async () => null,
     },
     organizationId: "org-1",
     reportSecurityIncident: async (error, context) => {

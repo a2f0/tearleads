@@ -206,6 +206,12 @@ export async function buildRevokeRequest(input: {
   if (!revokedGrant.subjectId) {
     throw new Error("buildRevokeRequest requires a revoked grant");
   }
+  const remainingUserHeads =
+    revokedGrant.subjectType === "user"
+      ? previous.state.referencedUserDeviceHeads.filter(
+          (userHead) => userHead.userId !== revokedGrant.subjectId,
+        )
+      : previous.state.referencedUserDeviceHeads;
   const body: ContainerAccessEventBody = {
     containerKeyPublicKey:
       containerWrappingPublicKeyForTest(containerKeyEpochId),
@@ -216,15 +222,14 @@ export async function buildRevokeRequest(input: {
     keyringHash,
     predecessorBridgeHash:
       await computeContainerKekPredecessorBridgeHash(predecessorBridge),
+    referencedUserDeviceHeads: remainingUserHeads,
     subjectType: revokedGrant.subjectType,
     subjectId: revokedGrant.subjectId,
   };
   const event = await createSignedContainerEvent({
     body,
     dependencyManifestHashes: [
-      ...new Set(
-        input.previousContainerPath.map((manifest) => manifest.manifestHash),
-      ),
+      ...new Set(input.previousContainerPath.map((m) => m.manifestHash)),
     ],
     objectId: previous.state.containerId,
     organizationId: previous.state.organizationId,
@@ -250,12 +255,7 @@ export async function buildRevokeRequest(input: {
           principalHead.principalType !== revokedGrant.subjectType ||
           principalHead.principalId !== revokedGrant.subjectId,
       ),
-      referencedUserDeviceHeads:
-        revokedGrant.subjectType === "user"
-          ? previous.state.referencedUserDeviceHeads.filter(
-              (userHead) => userHead.userId !== revokedGrant.subjectId,
-            )
-          : previous.state.referencedUserDeviceHeads,
+      referencedUserDeviceHeads: remainingUserHeads,
     },
     event,
   );
@@ -434,6 +434,7 @@ export async function buildMoveRequest(input: {
     keyringHash,
     predecessorBridgeHash:
       await computeContainerKekPredecessorBridgeHash(predecessorBridge),
+    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
   };
   const paths = [
     ...input.previousContainerPath,

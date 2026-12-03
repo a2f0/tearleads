@@ -112,6 +112,7 @@ function containerManifestEventBody(input: {
       eventType: input.eventType,
       parentContainerId: input.parentContainerId,
       parentManifestHash: input.parentManifestHash,
+      referencedUserDeviceHeads: [],
     };
   }
 

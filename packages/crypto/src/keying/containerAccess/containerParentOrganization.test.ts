@@ -70,6 +70,8 @@ for (const eventType of ["container.create", "container.move"] as const) {
               containerKeyEpochId: "new-key",
               keyringHash: "1".repeat(64),
               predecessorBridgeHash: "0".repeat(64),
+              referencedUserDeviceHeads:
+                previous.state.referencedUserDeviceHeads,
             };
       const creating = eventType === "container.create";
       const event = await createVerifiedContainerAccessEvent({

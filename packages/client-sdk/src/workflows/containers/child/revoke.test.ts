@@ -132,6 +132,7 @@ test("revokeRemoteContainer removes a direct user grant and rotates the KEK", as
     containerKeyEpochId: revoked.plan.containerKeyEpochId,
     keyringHash: body.keyringHash,
     predecessorBridgeHash: body.predecessorBridgeHash,
+    referencedUserDeviceHeads: revoked.plan.state.referencedUserDeviceHeads,
     subjectId: revokedUserId,
     subjectType: "user",
   });

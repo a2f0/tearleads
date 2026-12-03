@@ -237,11 +237,15 @@ async function applyContainerStep(
   if (step.kind === "revoke") {
     if (!granted) return null;
     const rotation = await rotationBody(previous.state.containerId);
+    const remainingHeads = previous.state.referencedUserDeviceHeads.filter(
+      (head) => head.userId !== subjectId,
+    );
     return containerSuccessor({
       body: {
         eventType: "container.revoke",
         parentManifestHash: null,
         ...rotation,
+        referencedUserDeviceHeads: remainingHeads,
         subjectId,
         subjectType: "user",
       },
@@ -253,10 +257,7 @@ async function applyContainerStep(
         directGrants: previous.state.directGrants.filter(
           (grant) => grant.subjectId !== subjectId,
         ),
-        referencedUserDeviceHeads:
-          previous.state.referencedUserDeviceHeads.filter(
-            (head) => head.userId !== subjectId,
-          ),
+        referencedUserDeviceHeads: remainingHeads,
       },
     });
   }

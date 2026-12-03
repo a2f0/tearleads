@@ -16,7 +16,10 @@ import {
 } from "../../../../data/containers/shared/projection";
 import type { ProjectionUserKeyResolver } from "../../../../data/keyingProjectionVerification";
 import type { PrincipalPolicyCurrentEvidence } from "../../../../data/principalContracts/principalPolicyEvidence";
-import { resolveUserEncryptionTargetForReference } from "../../../../data/trustedUserIdentity";
+import {
+  resolveCurrentUserEncryptionTarget,
+  resolveUserEncryptionTargetForReference,
+} from "../../../../data/trustedUserIdentity";
 
 function findPrincipalPolicy(input: {
   operationLabel: string;
@@ -79,6 +82,40 @@ function referenceForUserGrant(input: {
     );
   }
   return reference;
+}
+
+export async function collectRotationReferencedUserDeviceHeads(input: {
+  readonly directGrants: readonly ContainerDirectGrant[];
+  readonly operationLabel: string;
+  readonly resolveUserKey: ProjectionUserKeyResolver;
+}): Promise<ReferencedUserDeviceHead[]> {
+  const directUserIds = [
+    ...new Set(
+      input.directGrants
+        .filter((grant) => grant.subjectType === "user")
+        .map((grant) => grant.subjectId),
+    ),
+  ].sort(compareCanonicalStrings);
+  const referencedUserDeviceHeads: ReferencedUserDeviceHead[] = [];
+  for (const userId of directUserIds) {
+    const userIdentity = await input.resolveUserKey(userId);
+    if (!userIdentity) {
+      throw new Error(
+        `${input.operationLabel} recipient key is missing for direct user grant ${userId}`,
+      );
+    }
+    const targetKey = await resolveCurrentUserEncryptionTarget({
+      identity: userIdentity,
+      userDeviceChain: input.resolveUserKey.userDeviceChain,
+    });
+    referencedUserDeviceHeads.push({
+      userId: targetKey.userId,
+      userDeviceStateHash: targetKey.userDeviceStateHash,
+      userKeyEpoch: targetKey.userKeyEpoch,
+      keyFingerprint: targetKey.keyFingerprint,
+    });
+  }
+  return referencedUserDeviceHeads;
 }
 
 export async function buildContainerRotationWraps(input: {

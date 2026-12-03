@@ -16,13 +16,30 @@ import {
   userDeviceStateRefKey,
 } from "../../access/read/userDeviceHeads";
 
+function envelopeMatchesCarriedOver(
+  envelope: PrincipalStateMemberEnvelope,
+  carried: PrincipalStateMemberEnvelope | undefined,
+): boolean {
+  return (
+    carried !== undefined &&
+    carried.userId === envelope.userId &&
+    carried.userDeviceStateHash === envelope.userDeviceStateHash &&
+    carried.userKeyEpoch === envelope.userKeyEpoch &&
+    carried.memberKeyFingerprint === envelope.memberKeyFingerprint &&
+    carried.kemCipherText === envelope.kemCipherText &&
+    carried.wrappedKey === envelope.wrappedKey
+  );
+}
+
 async function assertMemberEnvelopeMatchesUserDeviceHead(input: {
+  readonly carriedOverEnvelope?: PrincipalStateMemberEnvelope | undefined;
   readonly userId: string;
   readonly envelope: PrincipalStateMemberEnvelope | undefined;
   readonly deviceHead: CurrentUserDeviceHead | undefined;
   readonly citedUserStates: ReadonlyMap<string, StoredUserDeviceStateRef>;
 }): Promise<void> {
-  const { userId, envelope, deviceHead, citedUserStates } = input;
+  const { carriedOverEnvelope, userId, envelope, deviceHead, citedUserStates } =
+    input;
   if (!envelope || !deviceHead) {
     throwPrincipalPolicyValidationError(
       "invalid_artifact",
@@ -54,6 +71,9 @@ async function assertMemberEnvelopeMatchesUserDeviceHead(input: {
       `Principal member envelope identity key mismatch for ${userId}`,
     );
   }
+  if (envelopeMatchesCarriedOver(envelope, carriedOverEnvelope)) {
+    return;
+  }
   const currentEncryptionFingerprint = await toFingerprint(
     base64ToBytes(deviceHead.userEncryptionPublicKey),
   );
@@ -73,6 +93,9 @@ async function assertMemberEnvelopeMatchesUserDeviceHead(input: {
 export async function assertPrincipalIdentityBundles(input: {
   readonly executor: DatabaseSession;
   readonly identityTrustDomain: string;
+  readonly loadCarriedOverEnvelopes?:
+    | (() => Promise<ReadonlyMap<string, PrincipalStateMemberEnvelope>>)
+    | undefined;
   readonly projection: readonly PrincipalProjectionMember[];
   readonly memberEnvelopes: readonly PrincipalStateMemberEnvelope[];
 }): Promise<void> {
@@ -100,6 +123,19 @@ export async function assertPrincipalIdentityBundles(input: {
     nonHeadCitations.length > 0
       ? await loadUserDeviceStatesByHash(input.executor, nonHeadCitations)
       : new Map<string, StoredUserDeviceStateRef>();
+  const hasPotentialStaleEpoch =
+    input.loadCarriedOverEnvelopes !== undefined &&
+    input.memberEnvelopes.some((envelope) => {
+      const head = currentUserDeviceHeads.get(envelope.userId);
+      return (
+        head !== undefined &&
+        (head.keyEpoch !== envelope.userKeyEpoch ||
+          head.userEncryptionKeyFingerprint !== envelope.memberKeyFingerprint)
+      );
+    });
+  const carriedOverEnvelopes = hasPotentialStaleEpoch
+    ? await input.loadCarriedOverEnvelopes?.()
+    : undefined;
   const identities = new Map(keys.map((key) => [key.userId, key]));
   const envelopes = new Map(
     input.memberEnvelopes.map((envelope) => [envelope.userId, envelope]),
@@ -138,6 +174,7 @@ export async function assertPrincipalIdentityBundles(input: {
       );
     }
     await assertMemberEnvelopeMatchesUserDeviceHead({
+      carriedOverEnvelope: carriedOverEnvelopes?.get(member.userId),
       citedUserStates,
       deviceHead: currentUserDeviceHeads.get(member.userId),
       envelope: envelopes.get(member.userId),

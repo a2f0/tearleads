@@ -1,16 +1,40 @@
 import type {
+  AccessEvent,
+  AccessManifest,
   ContainerAccessManifestState,
   ContainerDirectGrant,
   ContainerGrantPrincipalHead,
+  ContainerKekKeyring,
+  ContainerKekPredecessorBridge,
+  ContainerKeyEpoch,
+  ContainerKeyWrap,
+  ContainerRevokeAccessEventBody,
+  ContainerUserRecipientKey,
+  ReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 import {
   computeAccessManifestHash,
   deriveContainerAccessManifest,
-  removeReferencedUserDeviceHead,
 } from "@tearleads/crypto";
-import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
-import { readContainerState } from "../../../data/containers/shared/projection";
+import type {
+  AccessManifestBundleWire,
+  ContainerMutationRequest,
+} from "@tearleads/validators/request";
+import type {
+  ContainerKekResponse,
+  ContainerWriterProjectionResponse,
+} from "@tearleads/validators/response";
+import {
+  containerKekParentRef,
+  readContainerState,
+} from "../../../data/containers/shared/projection";
 import type { ContainerRevokePlan } from "../../../data/containers/shared/types";
+import { readCanonicalRecord } from "../../../data/keying/canonicalJson";
+import type { PrincipalPolicyCurrentEvidence } from "../../../data/principalContracts/principalPolicyEvidence";
+import {
+  containerMutationRequestCore,
+  previousPathRequestFields,
+} from "./mutationRequestCore";
 
 export type ContainerRevokeSubject = Pick<
   ContainerDirectGrant,
@@ -77,6 +101,7 @@ export async function deriveContainerRevokeManifest(input: {
   containerKeyPublicKey: string | null;
   eventHash: string;
   previousManifest: ContainerWriterProjectionResponse["path"][number];
+  referencedUserDeviceHeads: ReferencedUserDeviceHead[];
   revokedSubject: ContainerRevokeSubject;
 }): Promise<Pick<ContainerRevokePlan, "manifest" | "manifestHash" | "state">> {
   const previousState = readContainerState(input.previousManifest);
@@ -101,10 +126,7 @@ export async function deriveContainerRevokeManifest(input: {
       previousState.referencedPrincipalHeads,
       input.revokedSubject,
     ),
-    referencedUserDeviceHeads: removeReferencedUserDeviceHead(
-      previousState.referencedUserDeviceHeads,
-      input.revokedSubject,
-    ),
+    referencedUserDeviceHeads: input.referencedUserDeviceHeads,
   };
   const manifest = await deriveContainerAccessManifest(state);
 
@@ -112,5 +134,37 @@ export async function deriveContainerRevokeManifest(input: {
     manifest,
     manifestHash: await computeAccessManifestHash(manifest),
     state,
+  };
+}
+
+export function buildContainerRevokeRequest(input: {
+  body: ContainerRevokeAccessEventBody;
+  event: AccessEvent;
+  keyEpoch: ContainerKeyEpoch;
+  keyring: ContainerKekKeyring;
+  manifest: AccessManifest;
+  manifestHash: string;
+  parentKek: ContainerKekResponse | null;
+  predecessorBridge: ContainerKekPredecessorBridge;
+  previousManifest: AccessManifestBundleWire;
+  previousProjection: ContainerWriterProjectionResponse;
+  principalPolicies: readonly PrincipalPolicyCurrentEvidence[];
+  userRecipientKeys: readonly ContainerUserRecipientKey[];
+  wraps: readonly ContainerKeyWrap[];
+}): ContainerMutationRequest {
+  return {
+    ...containerMutationRequestCore("revoke", input),
+    ...previousPathRequestFields(
+      input.previousManifest,
+      input.previousProjection,
+    ),
+    predecessorBridge: readCanonicalRecord(
+      input.predecessorBridge,
+      "Container revoke predecessor bridge",
+    ),
+    keyring: readCanonicalRecord(input.keyring, "Container revoke keyring"),
+    parentKekRef: input.parentKek
+      ? containerKekParentRef(input.parentKek)
+      : null,
   };
 }

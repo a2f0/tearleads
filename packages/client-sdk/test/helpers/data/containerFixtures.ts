@@ -191,6 +191,13 @@ export async function createContainerRevokeManifestFixture(input: {
   subjectType: ContainerRevokeAccessEventBody["subjectType"];
   signingPublicKey: Uint8Array;
 }): Promise<VerifiedContainerAccessManifest> {
+  const remainingUserHeads =
+    input.subjectType === "user"
+      ? removeReferencedUserDeviceHead(
+          input.previousManifest.state.referencedUserDeviceHeads,
+          { subjectId: input.subjectId, subjectType: "user" },
+        )
+      : [...input.previousManifest.state.referencedUserDeviceHeads];
   const body: ContainerRevokeAccessEventBody = {
     containerKeyPublicKey:
       input.containerKeyPublicKey ??
@@ -200,6 +207,7 @@ export async function createContainerRevokeManifestFixture(input: {
     containerKeyEpochId: input.containerKeyEpochId,
     keyringHash: input.keyringHash,
     predecessorBridgeHash: input.predecessorBridgeHash,
+    referencedUserDeviceHeads: remainingUserHeads,
     subjectId: input.subjectId,
     subjectType: input.subjectType,
   };
@@ -233,13 +241,7 @@ export async function createContainerRevokeManifestFixture(input: {
               head.principalType !== input.subjectType ||
               head.principalId !== input.subjectId,
           ),
-    referencedUserDeviceHeads:
-      input.subjectType === "user"
-        ? removeReferencedUserDeviceHead(
-            input.previousManifest.state.referencedUserDeviceHeads,
-            { subjectId: input.subjectId, subjectType: "user" },
-          )
-        : [...input.previousManifest.state.referencedUserDeviceHeads],
+    referencedUserDeviceHeads: remainingUserHeads,
   };
   const manifest = await deriveContainerAccessManifest(state);
   const manifestHash = await computeAccessManifestHash(manifest);

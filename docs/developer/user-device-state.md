@@ -28,24 +28,27 @@ chain against the root identity they already pinned.
 
 ## Status
 
-The chain exists, every install enrolls in it, and an enrolled install signs
-in with its device key and signs its access events and write headers with
-it. **Access does not depend on the chain yet.** Policy states, leave
-requests, and replacement authorizations are still signed with the
-seed-derived signing key, and wraps still target the seed-derived
-encapsulation key. Removing a device ends its sessions, stops its device key
+The chain exists, registration commits its genesis state atomically, every
+install enrolls in it, an enrolled install signs in with its device key and
+signs its access events and write headers with it, and user-targeted wraps
+(principal member envelopes and direct-user container KEK wraps) target the
+recipient's active user encryption key epoch rather than their root recovery
+key. Policy states, leave requests, and replacement authorizations are still
+signed with the seed-derived signing key. Removing a device ends its sessions,
+rotates the user encryption key epoch (preventing the removed device from
+unwrapping new shares or rotated personal org keys), stops its device key
 signing in, and stops the API accepting what it signs, but an install that
-still holds the recovery phrase can sign in and sign with the root key; taking
-that away arrives with the later stages.
+still holds the recovery phrase can still sign in and sign with the root key;
+taking that away arrives with the later stages.
 
 | Stage | State |
 | --- | --- |
 | Signed format, verifier, and authoring in [`packages/crypto`](../../packages/crypto/src/keying/userDeviceState/) | Shipped |
-| API stores and serves chains, verifying every state (see [API](#api)) | Shipped |
-| The SDK enrolls each install after a sign-in (see [Enrollment](#enrollment)) | Shipped |
+| API stores and serves chains, verifying every state and committing genesis on registration (see [API](#api)) | Shipped |
+| The SDK enrolls each install (atomically at registration, and on sign-in for additional installs; see [Enrollment](#enrollment)) | Shipped |
 | Sign-in with a device key, and sessions bound to a device (see [Sign-in](#sign-in)) | Shipped |
 | Signed artifacts made with device keys and citing a state hash (see [Device signers](#device-signers)) | Shipped for access events and write headers; policy states, leave requests, and replacement authorizations still use the root key |
-| Wraps that target the user encryption key | Not started |
+| Wraps that target the user encryption key | Shipped |
 | Listing and removing devices from the SDK (see [Managing devices](#managing-devices)) | Shipped |
 | Pairing by public key, a device management view, and the recovery phrase kept off devices | Not started |
 | A group member rotating a shared group's key after their own device is removed | Not started |

@@ -3,6 +3,7 @@ import { db } from "@tearleads/api-shared/postgres";
 import { userDeviceStates, users } from "@tearleads/api-shared/schema";
 import {
   authorUserDeviceState,
+  computeUserIdentityBundleFingerprint,
   createUserKeyEpochSecret,
   deriveUserEncryptionKeyPair,
   generateKemSeedAndKeyPair,
@@ -28,6 +29,7 @@ import {
   userDeviceStateRefKey,
 } from "../../access/read/userDeviceHeads";
 import { toPrincipalPolicyError } from "./shared";
+import { storeVerifiedPrincipalPolicyInTransaction } from "./storeVerifiedPrincipalPolicy";
 
 async function insertBareUser() {
   const userId = crypto.randomUUID();
@@ -312,4 +314,164 @@ test("loadCurrentUserDeviceHeads and loadUserDeviceStatesByHash correlate epoch 
     cited.get(userDeviceStateRefKey(bob.userId, v2StateHash))
       ?.userEncryptionPublicKey,
   ).toBe(bytesToBase64(bob.genesis.userEncryptionKem.publicKey));
+});
+
+test("unchanged-epoch principal policy grant update carries over stale member envelopes after device removal", async () => {
+  const alice = await insertBareUser();
+  const bob = await insertBareUser();
+  const groupPrincipalId = crypto.randomUUID();
+  const groupKem = generateKemSeedAndKeyPair();
+  const identityTrustDomain = "https://api.example.test";
+  const projection = [
+    {
+      userId: alice.userId,
+      role: "admin" as const,
+      identityBundleFingerprint: await computeUserIdentityBundleFingerprint({
+        identityTrustDomain,
+        userId: alice.userId,
+        signingPublicKey: alice.signing.signingPublicKey,
+        encapsulationPublicKey: alice.kem.publicKey,
+      }),
+    },
+    {
+      userId: bob.userId,
+      role: "member" as const,
+      identityBundleFingerprint: await computeUserIdentityBundleFingerprint({
+        identityTrustDomain,
+        userId: bob.userId,
+        signingPublicKey: bob.signing.signingPublicKey,
+        encapsulationPublicKey: bob.kem.publicKey,
+      }),
+    },
+  ];
+  const [aliceWrap, bobWrap] = await wrapDekForRecipients(groupKem.secretKey, [
+    alice.genesis.userEncryptionKem.publicKey,
+    bob.genesis.userEncryptionKem.publicKey,
+  ]);
+  invariant(aliceWrap && bobWrap, "expected member wraps");
+  const initialEnvelopes = [
+    {
+      userId: alice.userId,
+      userDeviceStateHash: alice.genesis.stateHash,
+      userKeyEpoch: 1,
+      memberKeyFingerprint: alice.genesis.userEncryptionKeyFingerprint,
+      kemCipherText: bytesToBase64(aliceWrap.kemCipherText),
+      wrappedKey: bytesToBase64(aliceWrap.wrappedKey),
+    },
+    {
+      userId: bob.userId,
+      userDeviceStateHash: bob.genesis.stateHash,
+      userKeyEpoch: 1,
+      memberKeyFingerprint: bob.genesis.userEncryptionKeyFingerprint,
+      kemCipherText: bytesToBase64(bobWrap.kemCipherText),
+      wrappedKey: bytesToBase64(bobWrap.wrappedKey),
+    },
+  ];
+  const v1Bundle = await signPrincipalStateBundle({
+    principalType: "group",
+    principalId: groupPrincipalId,
+    version: 1,
+    prevStateHash: null,
+    keyEpoch: 1,
+    encapsulationPublicKey: bytesToBase64(groupKem.publicKey),
+    keyFingerprint: await toFingerprint(groupKem.publicKey),
+    members: projection.map(({ userId }) => ({ userId })),
+    memberEnvelopes: initialEnvelopes,
+    projection,
+    payloadCiphertext: JSON.stringify({ name: "Shared" }),
+    signedAt: new Date("2026-04-08T00:00:00.000Z").toISOString(),
+    signerUserId: alice.userId,
+    signerUserKeyFingerprint: alice.fingerprint,
+    signingPrivateKey: alice.signing.signingPrivateKey,
+  });
+  const v1State = await db.transaction((tx) =>
+    storeVerifiedPrincipalPolicyInTransaction(v1Bundle, tx, {
+      identityTrustDomain: "https://api.example.test",
+    }),
+  );
+
+  // Bob removes a device, advancing his userKeyEpoch to 2.
+  const bobV2 = await rotateBareUserKeyEpoch(bob);
+  expect(bobV2.keyEpoch).toBe(2);
+
+  // Sharing a container with the group keeps keyEpoch=1 and carries over the
+  // exact predecessor memberEnvelopes; this must succeed without 409.
+  const v2GrantBundle = await signPrincipalStateBundle({
+    principalType: "group",
+    principalId: groupPrincipalId,
+    version: 2,
+    prevStateHash: v1State.stateHash,
+    keyEpoch: 1,
+    encapsulationPublicKey: bytesToBase64(groupKem.publicKey),
+    keyFingerprint: await toFingerprint(groupKem.publicKey),
+    members: projection.map(({ userId }) => ({ userId })),
+    memberEnvelopes: initialEnvelopes,
+    projection,
+    grants: [{ containerId: crypto.randomUUID(), accessLevel: "write" }],
+    payloadCiphertext: JSON.stringify({ name: "Shared" }),
+    signedAt: new Date("2026-04-08T00:05:00.000Z").toISOString(),
+    signerUserId: alice.userId,
+    signerUserKeyFingerprint: alice.fingerprint,
+    signingPrivateKey: alice.signing.signingPrivateKey,
+  });
+  const v2State = await db.transaction((tx) =>
+    storeVerifiedPrincipalPolicyInTransaction(v2GrantBundle, tx, {
+      identityTrustDomain: "https://api.example.test",
+    }),
+  );
+  expect(v2State.version).toBe(2);
+
+  // Rotating the group key (keyEpoch=2) while still targeting Bob's stale
+  // epoch-1 key must be rejected with 409.
+  const rotatedKem = generateKemSeedAndKeyPair();
+  const [rotAliceWrap, staleRotBobWrap] = await wrapDekForRecipients(
+    rotatedKem.secretKey,
+    [
+      alice.genesis.userEncryptionKem.publicKey,
+      bob.genesis.userEncryptionKem.publicKey,
+    ],
+  );
+  invariant(rotAliceWrap && staleRotBobWrap, "expected rotated wraps");
+  const staleRotationBundle = await signPrincipalStateBundle({
+    principalType: "group",
+    principalId: groupPrincipalId,
+    version: 3,
+    prevStateHash: v2State.stateHash,
+    keyEpoch: 2,
+    encapsulationPublicKey: bytesToBase64(rotatedKem.publicKey),
+    keyFingerprint: await toFingerprint(rotatedKem.publicKey),
+    members: projection.map(({ userId }) => ({ userId })),
+    memberEnvelopes: [
+      {
+        userId: alice.userId,
+        userDeviceStateHash: alice.genesis.stateHash,
+        userKeyEpoch: 1,
+        memberKeyFingerprint: alice.genesis.userEncryptionKeyFingerprint,
+        kemCipherText: bytesToBase64(rotAliceWrap.kemCipherText),
+        wrappedKey: bytesToBase64(rotAliceWrap.wrappedKey),
+      },
+      {
+        userId: bob.userId,
+        userDeviceStateHash: bob.genesis.stateHash,
+        userKeyEpoch: 1,
+        memberKeyFingerprint: bob.genesis.userEncryptionKeyFingerprint,
+        kemCipherText: bytesToBase64(staleRotBobWrap.kemCipherText),
+        wrappedKey: bytesToBase64(staleRotBobWrap.wrappedKey),
+      },
+    ],
+    projection,
+    grants: v2GrantBundle.grants,
+    payloadCiphertext: JSON.stringify({ name: "Shared" }),
+    signedAt: new Date("2026-04-08T00:10:00.000Z").toISOString(),
+    signerUserId: alice.userId,
+    signerUserKeyFingerprint: alice.fingerprint,
+    signingPrivateKey: alice.signing.signingPrivateKey,
+  });
+  await expect(
+    db.transaction((tx) =>
+      storeVerifiedPrincipalPolicyInTransaction(staleRotationBundle, tx, {
+        identityTrustDomain: "https://api.example.test",
+      }),
+    ),
+  ).rejects.toThrow("Principal member envelope user key epoch is stale");
 });

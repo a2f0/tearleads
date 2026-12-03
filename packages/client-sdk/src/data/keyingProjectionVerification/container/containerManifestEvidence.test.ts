@@ -114,6 +114,7 @@ test("required purge evidence reaches every recursive container predecessor", as
     predecessorBridgeHash: await fixtureHash(
       "recursive-evidence-predecessor-bridge",
     ),
+    referencedUserDeviceHeads: initial.state.referencedUserDeviceHeads,
     subjectId: historicalHead.principalId,
     subjectType: "group",
   };

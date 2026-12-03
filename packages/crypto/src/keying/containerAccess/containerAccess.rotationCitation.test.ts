@@ -61,6 +61,8 @@ for (const eventType of ["container.rekey", "container.revoke"] as const) {
           : {
               ...rotation,
               eventType,
+              referencedUserDeviceHeads:
+                previous.state.referencedUserDeviceHeads,
               subjectType: "user",
               subjectId: "absent-user",
             };

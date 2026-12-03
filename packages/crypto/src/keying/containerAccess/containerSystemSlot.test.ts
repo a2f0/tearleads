@@ -153,6 +153,7 @@ for (const accessLevel of ["write", "admin"] as const) {
           containerKeyEpochId: "key-2",
           keyringHash: "a".repeat(64),
           predecessorBridgeHash: "b".repeat(64),
+          referencedUserDeviceHeads: state.referencedUserDeviceHeads,
         };
         const moveEvent = await createVerifiedContainerAccessEvent({
           body: moveBody,

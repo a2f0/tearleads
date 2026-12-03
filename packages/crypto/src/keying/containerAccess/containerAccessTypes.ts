@@ -79,6 +79,7 @@ export interface ContainerRevokeAccessEventBody
   parentManifestHash: string | null;
   keyringHash: string;
   predecessorBridgeHash: string;
+  referencedUserDeviceHeads: ReferencedUserDeviceHead[];
   subjectId: string;
   subjectType: ContainerGrantSubjectType;
 }
@@ -105,6 +106,7 @@ export interface ContainerMoveAccessEventBody
   eventType: "container.move";
   keyringHash: string;
   predecessorBridgeHash: string;
+  referencedUserDeviceHeads: ReferencedUserDeviceHead[];
 }
 
 export type ContainerAccessEventBody =

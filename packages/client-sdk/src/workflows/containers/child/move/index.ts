@@ -240,6 +240,7 @@ async function buildMaterializedContainerMovePlan(
     override: input.containerKeyEpochId,
     predecessorContainerKey,
     previousState,
+    resolveProjectionUserKey: input.resolveProjectionUserKey,
     source,
   });
   const { event, eventHash, keyEpoch, manifest, manifestHash, state } =

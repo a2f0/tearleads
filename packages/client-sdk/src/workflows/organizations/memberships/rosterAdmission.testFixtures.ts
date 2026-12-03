@@ -40,14 +40,25 @@ interface Fixture {
   readonly envelopesByHash: Map<string, PrincipalMemberEnvelopeResponse[]>;
 }
 
+async function userEncryptionFingerprintFor(
+  userId: string,
+  keyLabel: string,
+): Promise<string> {
+  return toFingerprint(
+    new TextEncoder().encode(`user-encryption-key:${userId}:${keyLabel}`),
+  );
+}
+
 async function envelopesFor(
   members: StateSpec["members"],
 ): Promise<PrincipalMemberEnvelopeResponse[]> {
   return Promise.all(
     Object.entries(members).map(async ([userId, keyLabel]) => ({
       kemCipherText: KEM_CIPHERTEXT,
-      memberKeyFingerprint: (await pin(userId, false, keyLabel))
-        .encapsulationKeyFingerprint,
+      memberKeyFingerprint: await userEncryptionFingerprintFor(
+        userId,
+        keyLabel,
+      ),
       userDeviceStateHash: "a".repeat(64),
       userId,
       userKeyEpoch: 1,
@@ -162,6 +173,14 @@ export function evidence(
           }
         : null;
     },
+    async resolveUserEncryptionKeyFingerprint(userId, reference) {
+      if (reference.userDeviceStateHash !== "a".repeat(64)) return null;
+      if (reference.userKeyEpoch !== 1) return null;
+      const entryPin = pins[userId];
+      if (!entryPin) return null;
+      const keyLabel = pinLabels.get(entryPin) ?? GOOD_KEY;
+      return userEncryptionFingerprintFor(userId, keyLabel);
+    },
     ...overrides,
   };
 }
@@ -174,6 +193,7 @@ const encryptionKeys = new Map<
   string,
   ReturnType<typeof generateKemSeedAndKeyPair>
 >();
+const pinLabels = new WeakMap<RosterAdmissionPin, string>();
 
 export async function pin(
   userId: string,
@@ -186,7 +206,7 @@ export async function pin(
   const key = `${userId}:${keyLabel}`;
   const kem = encryptionKeys.get(key) ?? generateKemSeedAndKeyPair();
   encryptionKeys.set(key, kem);
-  return {
+  const created: RosterAdmissionPin = {
     identityBundleFingerprint: await computeUserIdentityBundleFingerprint({
       identityTrustDomain,
       userId,
@@ -197,6 +217,8 @@ export async function pin(
     signingKeyFingerprint: await toFingerprint(signing.signingPublicKey),
     verified,
   };
+  pinLabels.set(created, keyLabel);
+  return created;
 }
 
 export const VERIFIED_ADMIN_A = {
