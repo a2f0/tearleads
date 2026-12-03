@@ -242,3 +242,32 @@ test("a file addition is what the file still lacks, and nothing once it is in", 
     pendingFileAddition(current, { fields: { policyNumber: "CHM-2" } }),
   ).toEqual({ fields: { policyNumber: "CHM-2" }, rows: [] });
 });
+
+test("a field a later addition overwrote is not put back on a rerun", () => {
+  const first = { fields: { agentName: "Lena", agentPhone: "555-0101" } };
+  const second = { fields: { agentName: "Lena Whitlock" } };
+  // A fresh file takes both in order: the first writes its own value.
+  const fresh = { fields: {}, rows: [] };
+  expect(pendingFileAddition(fresh, first, [second])).toEqual({
+    fields: first.fields,
+    rows: [],
+  });
+  // Once both are in, the first has nothing left to write.
+  const seeded = {
+    fields: { agentName: "Lena Whitlock", agentPhone: "555-0101" },
+    rows: [],
+  };
+  expect(pendingFileAddition(seeded, first, [second])).toBeNull();
+  expect(pendingFileAddition(seeded, second)).toBeNull();
+  // Without the later addition, the earlier value would be set again.
+  expect(pendingFileAddition(seeded, first)).toEqual({
+    fields: { agentName: "Lena" },
+    rows: [],
+  });
+  // A value neither addition wrote is still replaced, in order.
+  const edited = { fields: { agentName: "Someone else" }, rows: [] };
+  expect(pendingFileAddition(edited, first, [second])).toEqual({
+    fields: first.fields,
+    rows: [],
+  });
+});

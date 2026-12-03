@@ -74,10 +74,12 @@ export async function expectFolderRecords(
     expect(writers.size).toBe(
       1 + new Set(additions.map(({ author }) => author)).size,
     );
-    // A member's row is theirs: the row names who created it.
+    // A member's row is theirs: it names one of the document's other
+    // writers as who created it.
     const memberRows = snapshot.rows.slice(document.rows?.length ?? 0);
-    expect(memberRows.every(({ createdBy }) => createdBy !== userId)).toBe(
-      true,
-    );
+    for (const { createdBy } of memberRows) {
+      expect(createdBy).not.toBe(userId);
+      expect(writers.has(createdBy)).toBe(true);
+    }
   }
 }

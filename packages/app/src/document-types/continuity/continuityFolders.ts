@@ -102,7 +102,9 @@ export function appendNoteAddition(
  * What `addition` would still change in a file that holds `fields` and
  * `rows`: the fields that differ and the rows no stored row matches cell for
  * cell. Null when the file already has all of it, so a rerun adds nothing
- * twice and keeps whatever else the file became.
+ * twice and keeps whatever else the file became. `later` are the additions
+ * that follow this one: a field one of them has since set to what the file
+ * holds is done too, so a rerun does not put an overwritten value back.
  */
 export function pendingFileAddition(
   current: {
@@ -112,13 +114,20 @@ export function pendingFileAddition(
     }[];
   },
   addition: Pick<SeedFileAddition, "fields" | "rows">,
+  later: readonly Pick<SeedFileAddition, "fields">[] = [],
 ): {
   readonly fields: Readonly<Record<string, string>>;
   readonly rows: readonly Readonly<Record<string, string>>[];
 } | null {
+  const held = (key: string, value: string) =>
+    current.fields[key] === value ||
+    later.some(
+      ({ fields }) =>
+        fields?.[key] !== undefined && fields[key] === current.fields[key],
+    );
   const fields = Object.fromEntries(
     Object.entries(addition.fields ?? {}).filter(
-      ([key, value]) => current.fields[key] !== value,
+      ([key, value]) => !held(key, value),
     ),
   );
   const rows = (addition.rows ?? []).filter(

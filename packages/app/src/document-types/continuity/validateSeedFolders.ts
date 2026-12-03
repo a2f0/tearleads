@@ -91,13 +91,10 @@ function validFiles(
       return (
         authors.has(author) &&
         (fields === undefined || strings(fields)) &&
+        (rows === undefined || rules.rows(kind)) &&
         optionalArray(
           rows,
-          (row) =>
-            rules.rows(kind) &&
-            record(row) &&
-            strings(row) &&
-            Object.keys(row).length > 0,
+          (row) => record(row) && strings(row) && Object.keys(row).length > 0,
         ) &&
         ((record(fields) && Object.keys(fields).length > 0) ||
           (Array.isArray(rows) && rows.length > 0))

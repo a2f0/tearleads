@@ -162,7 +162,8 @@ function todoItems(record: SharedRecordExpectation) {
   return [owned, ...record.additions].flatMap(({ author, rows }) =>
     (rows ?? []).map(({ completedAt, text = "" }) => ({
       author,
-      completed: completedAt !== undefined,
+      // An item is open while its completion time is empty.
+      completed: (completedAt ?? "").trim().length > 0,
       text,
     })),
   );

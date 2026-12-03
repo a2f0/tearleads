@@ -20,10 +20,20 @@ type SeededNote = ContinuityFolder["notes"][number] & {
   readonly containerId: string;
 };
 
+type FileAddition = ContinuityFolder["files"][number]["additions"][number];
+
+/** An addition a file still lacks, with the additions that follow it. */
+interface PendingAddition {
+  readonly addition: FileAddition;
+  readonly later: readonly FileAddition[];
+}
+
 /** A written file, the folder it is in, and the additions it still lacks. */
-type SeededFile = ContinuityFolder["files"][number] & {
+interface SeededFile {
+  readonly document: ContinuityFolder["files"][number]["document"];
   readonly containerId: string;
-};
+  readonly additions: readonly PendingAddition[];
+}
 
 export interface SeededFolders {
   readonly folders: number;
@@ -101,18 +111,18 @@ function fileContent(store: DocumentStore) {
  */
 function applyFileAddition(
   file: SeededFile,
-  addition: SeededFile["additions"][number],
+  { addition, later }: PendingAddition,
 ) {
   return async (store: DocumentStore): Promise<boolean> => {
     const { key, kind } = file.document;
-    const pending = pendingFileAddition(fileContent(store), addition);
+    const pending = pendingFileAddition(fileContent(store), addition, later);
     if (pending === null || kind === "note") return false;
     if (Object.keys(pending.fields).length > 0) {
       await store.setStructuredFields(kind, pending.fields);
     }
     for (const row of pending.rows) await store.addRow(row);
     // A file that is not writable yet refuses a change without an error.
-    if (pendingFileAddition(fileContent(store), addition) !== null) {
+    if (pendingFileAddition(fileContent(store), addition, later) !== null) {
       throw new Error(`${addition.author} could not add to ${key}.`);
     }
     return true;
@@ -190,9 +200,15 @@ async function seedFolderFiles(
       document: file.document,
       // The user may have moved the file out of the folder since.
       containerId: seeded.containerId,
-      additions: file.additions.filter(
-        (addition) => pendingFileAddition(content, addition) !== null,
-      ),
+      additions: file.additions
+        .map((addition, index) => ({
+          addition,
+          later: file.additions.slice(index + 1),
+        }))
+        .filter(
+          ({ addition, later }) =>
+            pendingFileAddition(content, addition, later) !== null,
+        ),
     });
   }
   return written;
@@ -208,16 +224,17 @@ async function addMemberEdits(
   for (const file of files) {
     const { key } = file.document;
     const { documentId } = await seedDocumentIds(run, key);
-    for (const addition of file.additions) {
+    for (const pending of file.additions) {
+      const { author } = pending.addition;
       const edited = await run.session.tracer.span(
-        `add ${key} by ${addition.author}`,
+        `add ${key} by ${author}`,
         () =>
           editAsMember(
             run,
             roster,
             { folderId: file.containerId, documentId, key },
-            addition.author,
-            applyFileAddition(file, addition),
+            author,
+            applyFileAddition(file, pending),
           ),
       );
       if (edited) added += 1;

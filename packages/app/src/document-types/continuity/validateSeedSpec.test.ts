@@ -426,8 +426,9 @@ test("seed folder files take members' fields and rows only from writers", () => 
     [{ ...policy, additions: [{ author: "rosa", fields: {} }] }],
     [{ ...policy, additions: [{ author: "rosa", fields: {}, rows: [] }] }],
     [{ ...policy, additions: [{ ...sets, fields: { policyNumber: 1 } }] }],
-    // Rows belong only to the kinds that have them.
+    // Rows belong only to the kinds that have them, even an empty list.
     [{ ...policy, additions: [adds] }],
+    [{ ...policy, additions: [{ ...sets, rows: [] }] }],
     [{ ...todo, additions: [{ author: "rosa", rows: [{}] }] }],
     [{ ...todo, additions: [{ author: "rosa", rows: [{ text: 1 }] }] }],
     [{ ...todo, additions: [{ author: "rosa", rows: {} }] }],
