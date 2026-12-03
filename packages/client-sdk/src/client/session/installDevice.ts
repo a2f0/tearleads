@@ -4,7 +4,10 @@ import {
   runWithSecurityIncidentReporting,
   type SecurityIncidentReporter,
 } from "../../data/shared/securityIncidents";
-import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
+import {
+  attachSecretKeyRefresh,
+  deriveUserEncryptionSecretKeys,
+} from "../../data/shared/unwrapSecretKeys";
 import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import type { Identity } from "../identity";
 import type { Database } from "../runtime/database";
@@ -175,21 +178,32 @@ type CreateUserDevicesDependencies = Pick<
         secretKeys: readonly Uint8Array[],
       ) => void)
     | undefined;
-  /** Runs after a non-self removal commits and local keys have updated. */
+  /** Runs after a non-self removal commits so personal org rotation is recorded/run. */
   readonly onOtherDeviceRemoved?:
-    | ((
-        stillCurrent: () => boolean,
-        targetKeyEpoch: number,
-      ) => Promise<{ readonly rotated: boolean }>)
+    | ((input: {
+        readonly execSql: Database["execSql"];
+        readonly stillCurrent: () => boolean;
+        readonly targetKeyEpoch: number;
+        readonly userId: string | null;
+      }) => Promise<{ readonly rotated: boolean }>)
     | undefined;
 };
+
+interface CommittedOtherDeviceRemoval {
+  readonly keyEpochSecrets: readonly Uint8Array[] | null;
+  readonly nextKeyEpoch: number;
+}
 
 async function settleRemovedDeviceOutcome(
   dependencies: CreateUserDevicesDependencies,
   outcome: RemoveUserDeviceOutcome,
   scope: DeviceEncryptionKeyScope,
   signedIn: () => boolean,
-  updatedKeyEpochSecrets: readonly Uint8Array[] | null,
+  committedRemoval: CommittedOtherDeviceRemoval | null,
+  removalContext: {
+    readonly execSql: Database["execSql"];
+    readonly userId: string | null;
+  },
 ): Promise<RemoveUserDeviceOutcome> {
   if (outcome.status !== "removed") return outcome;
   if (outcome.thisInstall) {
@@ -199,17 +213,19 @@ async function settleRemovedDeviceOutcome(
     }
     return outcome;
   }
-  if (!updatedKeyEpochSecrets) return outcome;
-  if (signedIn()) {
+  if (!committedRemoval) return outcome;
+  if (committedRemoval.keyEpochSecrets && signedIn()) {
     dependencies.onUserEncryptionKeysChanged?.(
       scope,
-      deriveUserEncryptionSecretKeys(updatedKeyEpochSecrets),
+      deriveUserEncryptionSecretKeys(committedRemoval.keyEpochSecrets),
     );
   }
-  const rotation = await dependencies.onOtherDeviceRemoved?.(
-    signedIn,
-    updatedKeyEpochSecrets.length,
-  );
+  const rotation = await dependencies.onOtherDeviceRemoved?.({
+    execSql: removalContext.execSql,
+    stillCurrent: signedIn,
+    targetKeyEpoch: committedRemoval.nextKeyEpoch,
+    userId: removalContext.userId,
+  });
   return rotation !== undefined
     ? { ...outcome, personalOrgRotated: rotation.rotated }
     : outcome;
@@ -271,18 +287,22 @@ export function createUserDevices(
       // under a new token. A later sign-in decides its own key.
       const session = dependencies.session();
       const signedIn = session.captureSignIn();
+      const removalContext = {
+        execSql: dependencies.database.execSql,
+        userId: session.userId,
+      };
       const scope: DeviceEncryptionKeyScope = {
         databaseId: dependencies.database.id,
         rootFingerprint: dependencies.identity.snapshot.signingFingerprint,
         userId: session.userId,
       };
-      let updatedKeyEpochSecrets: readonly Uint8Array[] | null = null;
+      let committedRemoval: CommittedOtherDeviceRemoval | null = null;
       const outcome = await report(() =>
         removeUserDevice(
           {
             ...input(),
-            onEnrolledKeyEpochSecrets: (secrets) => {
-              updatedKeyEpochSecrets = secrets;
+            onOtherDeviceRemovalCommitted: (committed) => {
+              committedRemoval = committed;
             },
           },
           deviceId,
@@ -293,7 +313,8 @@ export function createUserDevices(
         outcome,
         scope,
         signedIn,
-        updatedKeyEpochSecrets,
+        committedRemoval,
+        removalContext,
       );
     },
   };
@@ -322,7 +343,22 @@ export class InstallDeviceKeyHolder {
     null;
   private encryptionState: UserEncryptionKeysState =
     initialUserEncryptionKeysState();
+  private keyRefresher:
+    | ((scope: DeviceEncryptionKeyScope) => Promise<readonly Uint8Array[]>)
+    | null = null;
   private readonly listeners = new Set<() => void>();
+
+  setUserEncryptionKeyRefresher(
+    refresher:
+      | ((scope: DeviceEncryptionKeyScope) => Promise<readonly Uint8Array[]>)
+      | null,
+  ): void {
+    this.keyRefresher = refresher;
+    if (refresher && this.encryptionState.status === "enrolled") {
+      const { keys, scope } = this.encryptionState;
+      attachSecretKeyRefresh(keys, () => refresher(scope));
+    }
+  }
 
   /**
    * Hears a key being forgotten or user encryption keys updating, so whatever
@@ -362,8 +398,29 @@ export class InstallDeviceKeyHolder {
         : { type: "mark_removed", scope },
     );
     if (next === this.encryptionState) return;
+    if (next.status === "enrolled" && this.keyRefresher) {
+      const refresher = this.keyRefresher;
+      attachSecretKeyRefresh(next.keys, () => refresher(next.scope));
+    }
     this.encryptionState = next;
     this.notify();
+  }
+
+  markUserEncryptionKeysUnenrolled(scope: DeviceEncryptionKeyScope): void {
+    const next = transitionUserEncryptionKeys(this.encryptionState, {
+      type: "mark_unenrolled",
+      scope,
+    });
+    if (next === this.encryptionState) return;
+    this.encryptionState = next;
+    this.notify();
+  }
+
+  isUnenrolledFor(scope: DeviceEncryptionKeyScope): boolean {
+    return (
+      this.encryptionState.status === "unenrolled" &&
+      sameEncryptionScope(this.encryptionState.scope, scope)
+    );
   }
 
   hasUserEncryptionKeysFor(scope: DeviceEncryptionKeyScope): boolean {
@@ -420,6 +477,7 @@ export class InstallDeviceKeyHolder {
   }
 }
 
+export { retryInstallEnrollment } from "./retryInstallEnrollment";
 export type {
   DeviceEncryptionKeyScope,
   RemoveUserDeviceOutcome,

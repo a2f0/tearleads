@@ -5,9 +5,10 @@ import type {
 import { userDeviceStates } from "@tearleads/api-shared/schema";
 import { and, inArray, sql } from "drizzle-orm";
 import {
-  acquireTransactionLock,
   advisoryLockKey,
   advisoryLockPair,
+  recordTransactionLock,
+  transactionHoldsLock,
   userDeviceChainLockName,
 } from "../../../utils/transactionLocks";
 
@@ -68,13 +69,32 @@ export async function lockUserDeviceChainsShared(
   tx: DatabaseTransaction,
   userIds: readonly string[],
 ): Promise<void> {
+  const unheld: Array<{
+    readonly k1: number;
+    readonly k2: number;
+    readonly lockKey: string;
+  }> = [];
   for (const userId of [...new Set(userIds)].sort()) {
-    const keys = await advisoryLockPair(userDeviceChainLockName(userId));
-    await acquireTransactionLock(tx, advisoryLockKey(keys), "shared", () =>
-      tx.execute(
-        sql`select pg_advisory_xact_lock_shared(${keys[0]}, ${keys[1]})`,
-      ),
-    );
+    const pair = await advisoryLockPair(userDeviceChainLockName(userId));
+    const lockKey = advisoryLockKey(pair);
+    if (!transactionHoldsLock(tx, lockKey, "shared")) {
+      unheld.push({ k1: pair[0], k2: pair[1], lockKey });
+    }
+  }
+  if (unheld.length === 0) return;
+  const k1List = sql.join(
+    unheld.map((entry) => sql`${entry.k1}::int4`),
+    sql`, `,
+  );
+  const k2List = sql.join(
+    unheld.map((entry) => sql`${entry.k2}::int4`),
+    sql`, `,
+  );
+  await tx.execute(
+    sql`select pg_advisory_xact_lock_shared(t.k1, t.k2) from unnest(array[${k1List}], array[${k2List}]) with ordinality as t(k1, k2, ord) order by t.ord`,
+  );
+  for (const entry of unheld) {
+    recordTransactionLock(tx, entry.lockKey, "shared");
   }
 }
 

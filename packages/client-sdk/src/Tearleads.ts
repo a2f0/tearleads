@@ -106,6 +106,7 @@ export class Tearleads {
   private readonly userEncryptionKeyHydrator: UserEncryptionKeyHydrator;
   private readonly documentProjectors: DocumentProjectorRegistry;
   private readonly disposeSecurityIncidents: () => void;
+  private readonly disposeDeviceSupport: () => void;
   private retirePrincipalHistoryProtection = () => {};
   // Tracks the storage/identity pair that owns domain-scoped runtime state.
   private domainScopeKey: string | null = null;
@@ -147,6 +148,7 @@ export class Tearleads {
     });
     const deviceSupport = this.createDeviceSupport(identityTrustDomain);
     this.userEncryptionKeyHydrator = deviceSupport.hydrator;
+    this.disposeDeviceSupport = deviceSupport.dispose;
     const security = this.createSecurityIncidents(identityTrustDomain, options);
     this.securityIncidents = security.incidents;
     this.disposeSecurityIncidents = security.dispose;
@@ -171,7 +173,7 @@ export class Tearleads {
       options,
       security.report,
     );
-    deviceSupport.bindRuntime(runtime);
+    deviceSupport.bindRuntime(runtime, this.network);
     this.bindTrustedIdentityRuntime(runtime);
     this.runtime = runtime.publicRuntime;
     this.documents = createDocuments({
@@ -468,6 +470,7 @@ export class Tearleads {
       { databaseId: null, rootFingerprint: null, userId: null },
     );
     const coordinator = getOrCreateDomainSyncCoordinator(this.domainScope);
+    this.disposeDeviceSupport();
     this.disposeSecurityIncidents();
     this.retirePrincipalHistoryProtection();
     this.deviceFirst.dispose();

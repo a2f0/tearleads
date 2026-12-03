@@ -15,6 +15,7 @@ export const EMPTY_SECRET_KEYS: readonly Uint8Array[] = [];
 
 export type UserEncryptionKeysState =
   | { readonly status: "unhydrated"; readonly scope: DeviceEncryptionKeyScope }
+  | { readonly status: "unenrolled"; readonly scope: DeviceEncryptionKeyScope }
   | {
       readonly status: "enrolled";
       readonly scope: DeviceEncryptionKeyScope;
@@ -28,6 +29,10 @@ export type UserEncryptionKeysEvent =
       readonly type: "adopt_enrolled";
       readonly scope: DeviceEncryptionKeyScope;
       readonly keys: readonly Uint8Array[];
+    }
+  | {
+      readonly type: "mark_unenrolled";
+      readonly scope: DeviceEncryptionKeyScope;
     }
   | { readonly type: "mark_removed"; readonly scope: DeviceEncryptionKeyScope };
 
@@ -95,13 +100,38 @@ function equalSecretKeyLists(
   return true;
 }
 
+function isStaleEncryptionScope(
+  currentScope: DeviceEncryptionKeyScope,
+  eventScope: DeviceEncryptionKeyScope,
+): boolean {
+  return (
+    isCompleteEncryptionScope(currentScope) &&
+    !sameEncryptionScope(currentScope, eventScope)
+  );
+}
+
+function applyAdoptEnrolled(
+  state: UserEncryptionKeysState,
+  scope: DeviceEncryptionKeyScope,
+  keys: readonly Uint8Array[],
+): UserEncryptionKeysState {
+  if (isStaleEncryptionScope(state.scope, scope)) return state;
+  const nextKeys = keys.length > 0 ? [...keys] : EMPTY_SECRET_KEYS;
+  if (
+    state.status === "enrolled" &&
+    sameEncryptionScope(state.scope, scope) &&
+    equalSecretKeyLists(state.keys, nextKeys)
+  ) {
+    return state;
+  }
+  return { status: "enrolled", scope, keys: nextKeys };
+}
+
 export function transitionUserEncryptionKeys(
   state: UserEncryptionKeysState,
   event: UserEncryptionKeysEvent,
 ): UserEncryptionKeysState {
-  if (event.type === "set_scope") {
-    return applySetScope(state, event.scope);
-  }
+  if (event.type === "set_scope") return applySetScope(state, event.scope);
   if (!isCompleteEncryptionScope(event.scope)) return state;
   if (event.type === "mark_removed") {
     return sameEncryptionScope(state.scope, event.scope) &&
@@ -109,19 +139,12 @@ export function transitionUserEncryptionKeys(
       ? { status: "removed", scope: event.scope }
       : state;
   }
-  if (
-    isCompleteEncryptionScope(state.scope) &&
-    !sameEncryptionScope(state.scope, event.scope)
-  ) {
-    return state;
+  if (event.type === "mark_unenrolled") {
+    if (isStaleEncryptionScope(state.scope, event.scope)) return state;
+    return state.status === "unenrolled" &&
+      sameEncryptionScope(state.scope, event.scope)
+      ? state
+      : { status: "unenrolled", scope: event.scope };
   }
-  const nextKeys = event.keys.length > 0 ? [...event.keys] : EMPTY_SECRET_KEYS;
-  if (
-    state.status === "enrolled" &&
-    sameEncryptionScope(state.scope, event.scope) &&
-    equalSecretKeyLists(state.keys, nextKeys)
-  ) {
-    return state;
-  }
-  return { status: "enrolled", scope: event.scope, keys: nextKeys };
+  return applyAdoptEnrolled(state, event.scope, event.keys);
 }

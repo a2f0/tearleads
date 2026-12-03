@@ -16,6 +16,28 @@ const ML_KEM1024_PK_OFFSET = 1536;
  */
 export type UnwrapSecretKey = Uint8Array | readonly Uint8Array[];
 
+type SecretKeyRefresher = () => Promise<readonly Uint8Array[]>;
+
+const secretKeyRefreshers = new WeakMap<
+  readonly Uint8Array[],
+  SecretKeyRefresher
+>();
+
+/**
+ * Attaches an on-demand key-epoch refresh callback to a held key list so an
+ * install that survives a device removal performed by another device can fetch
+ * and unwrap newly minted epoch keys mid-session on the first unwrap miss.
+ */
+export function attachSecretKeyRefresh(
+  keys: readonly Uint8Array[],
+  refresh: SecretKeyRefresher,
+): readonly Uint8Array[] {
+  if (keys.length > 0) {
+    secretKeyRefreshers.set(keys, refresh);
+  }
+  return keys;
+}
+
 /** Normalizes a single key or list into a non-mutated array. */
 export function normalizeUnwrapSecretKeys(
   secretKey: UnwrapSecretKey,
@@ -51,27 +73,46 @@ async function secretKeyFingerprint(secretKey: Uint8Array): Promise<string> {
   return toFingerprint(publicKey);
 }
 
-/**
- * Unwraps a recipient entry matching any key in `secretKey`. Matches by key
- * fingerprint first so corrupt ciphertext errors from the matching entry are
- * surfaced directly instead of hidden behind a fallback.
- */
-export async function unwrapDekWithSecretKeys(
+async function findMatchingSecretKey(
   recipients: RecipientEntry[],
-  secretKey: UnwrapSecretKey,
-): Promise<Uint8Array> {
-  const keys = normalizeUnwrapSecretKeys(secretKey);
-  if (keys.length === 1 && keys[0]) {
-    return unwrapDek(recipients, keys[0]);
-  }
+  keys: readonly Uint8Array[],
+): Promise<Uint8Array | null> {
   const fingerprints = new Set(
     recipients.map((recipient) => recipient.keyFingerprint),
   );
   for (const candidate of keys) {
     const fingerprint = await secretKeyFingerprint(candidate);
-    if (fingerprints.has(fingerprint)) {
-      return unwrapDek(recipients, candidate);
-    }
+    if (fingerprints.has(fingerprint)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Unwraps a recipient entry matching any key in `secretKey`. Matches by key
+ * fingerprint first so corrupt ciphertext errors from the matching entry are
+ * surfaced directly instead of hidden behind a fallback. When no held key
+ * matches and a refresh callback is attached, refreshes the install's own
+ * device chain once before failing.
+ */
+export async function unwrapDekWithSecretKeys(
+  recipients: RecipientEntry[],
+  secretKey: UnwrapSecretKey,
+  options?: { readonly allowRefresh?: boolean | undefined },
+): Promise<Uint8Array> {
+  const keys = normalizeUnwrapSecretKeys(secretKey);
+  const refresh =
+    options?.allowRefresh === false || secretKey instanceof Uint8Array
+      ? undefined
+      : secretKeyRefreshers.get(secretKey);
+  if (keys.length === 1 && keys[0] && !refresh) {
+    return unwrapDek(recipients, keys[0]);
+  }
+  const match = await findMatchingSecretKey(recipients, keys);
+  if (match) return unwrapDek(recipients, match);
+  if (refresh) {
+    const refreshed = await refresh();
+    const refreshedMatch = await findMatchingSecretKey(recipients, refreshed);
+    if (refreshedMatch) return unwrapDek(recipients, refreshedMatch);
   }
   throw new Error("No matching recipient entry found for this secret key");
 }

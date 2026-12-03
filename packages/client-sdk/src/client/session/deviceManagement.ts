@@ -271,8 +271,16 @@ async function attemptRemoval(
     stored !== null &&
     stored.status !== "removed" &&
     standing(authored.progress, stored.deviceId) === "removed";
-  if (!thisInstall && stored?.status === "enrolled") {
-    input.onEnrolledKeyEpochSecrets?.(keyEpochSecrets);
+  if (!thisInstall) {
+    const enrolledSecrets =
+      stored?.status === "enrolled" ? keyEpochSecrets : null;
+    if (enrolledSecrets) {
+      input.onEnrolledKeyEpochSecrets?.(enrolledSecrets);
+    }
+    input.onOtherDeviceRemovalCommitted?.({
+      keyEpochSecrets: enrolledSecrets,
+      nextKeyEpoch: authored.bundle.link.state.keyEpoch,
+    });
   }
   return { status: "removed", thisInstall };
 }

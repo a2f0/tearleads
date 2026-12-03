@@ -66,6 +66,13 @@ export interface DeviceEnrollmentInput {
   readonly onEnrolledKeyEpochSecrets?:
     | ((keyEpochSecrets: readonly Uint8Array[]) => void)
     | undefined;
+  /** Internal callback fired when a non-self device removal commits. */
+  readonly onOtherDeviceRemovalCommitted?:
+    | ((input: {
+        readonly keyEpochSecrets: readonly Uint8Array[] | null;
+        readonly nextKeyEpoch: number;
+      }) => void)
+    | undefined;
 }
 
 export type DeviceEnrollmentOutcome =

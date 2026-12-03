@@ -1,0 +1,200 @@
+import type { ApiClient } from "@tearleads/api-client";
+import {
+  type UserDeviceChainProgress,
+  type UserDeviceStateLink,
+  verifyUserDeviceChain,
+} from "@tearleads/crypto";
+import type { Identity } from "../identity";
+import { flushPendingPersonalOrgRotation } from "../organizations";
+import type {
+  DeviceEncryptionKeyScope,
+  InstallDeviceKeyHolder,
+} from "../session/installDevice";
+import type { Database } from "./database";
+import type { InternalRuntime } from "./workflowRuntime";
+
+const MAX_SELF_CHAIN_PAGES = 256;
+
+export type SelfChainApi = Pick<
+  ApiClient,
+  "getUserDeviceChainResult" | "getUserDeviceKeysResult"
+>;
+
+export function sameHydrationScope(
+  left: DeviceEncryptionKeyScope,
+  right: DeviceEncryptionKeyScope,
+): boolean {
+  return (
+    left.databaseId === right.databaseId &&
+    left.rootFingerprint === right.rootFingerprint &&
+    left.userId === right.userId
+  );
+}
+
+/**
+ * Fetches and verifies the signed-in user's own device chain from the API so
+ * an install that survived a removal performed by another device can discover
+ * and unwrap newly minted key epochs mid-session.
+ */
+export async function fetchVerifiedSelfDeviceChain(input: {
+  readonly api: Pick<ApiClient, "getUserDeviceChainResult">;
+  readonly identity: Pick<Identity, "encapsulationKeyPair" | "signingKeyPair">;
+  readonly userId: string;
+}): Promise<UserDeviceChainProgress | null> {
+  const { encapsulationKeyPair, signingKeyPair } = input.identity;
+  if (!encapsulationKeyPair || !signingKeyPair) return null;
+  const links: UserDeviceStateLink[] = [];
+  let afterVersion = 0;
+  for (let page = 0; page < MAX_SELF_CHAIN_PAGES; page += 1) {
+    const res = await input.api.getUserDeviceChainResult(
+      input.userId,
+      afterVersion,
+      { reportErrors: false },
+    );
+    if (!res.ok) return null;
+    if (res.data.links.length === 0) break;
+    links.push(...res.data.links);
+    const lastVersion = res.data.links.at(-1)?.state.version ?? afterVersion;
+    if (lastVersion <= afterVersion) break;
+    afterVersion = lastVersion;
+    if (!res.data.head || afterVersion >= res.data.head.version) break;
+  }
+  if (links.length === 0) return null;
+  const verified = await verifyUserDeviceChain({
+    identity: {
+      rootRecoveryPublicKey: encapsulationKeyPair.publicKey,
+      rootSigningPublicKey: signingKeyPair.signingPublicKey,
+      userId: input.userId,
+    },
+    links,
+  });
+  return verified.ok ? verified.value : null;
+}
+
+export function createPendingRotationRetryScheduler(input: {
+  readonly currentScope: () => DeviceEncryptionKeyScope;
+  readonly database: Database;
+  readonly getRuntime?: (() => InternalRuntime | null) | undefined;
+  readonly identityTrustDomain: string | null;
+  readonly logError?:
+    | ((message: string | Error, cause?: unknown) => void)
+    | undefined;
+}): (scope: DeviceEncryptionKeyScope, keyEpochCount: number) => void {
+  let retryingRotationKey: string | null = null;
+  return (scope, keyEpochCount) => {
+    const runtime = input.getRuntime?.();
+    const identityTrustDomain = input.identityTrustDomain;
+    if (!runtime || !identityTrustDomain || !scope.userId) return;
+    const retryKey = JSON.stringify([
+      scope.databaseId,
+      scope.rootFingerprint,
+      scope.userId,
+      keyEpochCount,
+    ]);
+    if (retryingRotationKey === retryKey) return;
+    retryingRotationKey = retryKey;
+    void flushPendingPersonalOrgRotation({
+      currentKeyEpoch: keyEpochCount,
+      database: input.database,
+      identityTrustDomain,
+      logError: input.logError ?? (() => undefined),
+      runtime,
+      stillCurrent: () => sameHydrationScope(input.currentScope(), scope),
+      userId: scope.userId,
+    })
+      .catch(() => undefined)
+      .finally(() => {
+        if (retryingRotationKey === retryKey) retryingRotationKey = null;
+      });
+  };
+}
+
+export function createSelfKeyRefresher(input: {
+  readonly currentScope: () => DeviceEncryptionKeyScope;
+  readonly deviceKeys: InstallDeviceKeyHolder;
+  readonly getIdentity: () => Pick<
+    Identity,
+    "encapsulationKeyPair" | "signingKeyPair"
+  >;
+  readonly getUserDeviceChainResult: ApiClient["getUserDeviceChainResult"];
+  readonly syncChainProgress: (
+    progress: UserDeviceChainProgress,
+  ) => Promise<void>;
+}): (scope: DeviceEncryptionKeyScope) => Promise<readonly Uint8Array[]> {
+  let selfRefreshKey: string | null = null;
+  let selfRefreshPromise: Promise<readonly Uint8Array[]> | null = null;
+  return (scope) => {
+    if (!scope.userId || !sameHydrationScope(input.currentScope(), scope)) {
+      return Promise.resolve(input.deviceKeys.encryptionSecretKeysFor(scope));
+    }
+    const key = JSON.stringify([
+      scope.databaseId,
+      scope.rootFingerprint,
+      scope.userId,
+    ]);
+    if (selfRefreshKey === key && selfRefreshPromise) {
+      return selfRefreshPromise;
+    }
+    selfRefreshKey = key;
+    const run = fetchVerifiedSelfDeviceChain({
+      api: { getUserDeviceChainResult: input.getUserDeviceChainResult },
+      identity: input.getIdentity(),
+      userId: scope.userId,
+    })
+      .then(async (progress) => {
+        if (progress) await input.syncChainProgress(progress);
+        return input.deviceKeys.encryptionSecretKeysFor(scope);
+      })
+      .catch(() => input.deviceKeys.encryptionSecretKeysFor(scope))
+      .finally(() => {
+        if (selfRefreshKey === key) {
+          selfRefreshKey = null;
+          selfRefreshPromise = null;
+        }
+      });
+    selfRefreshPromise = run;
+    return run;
+  };
+}
+
+export function startAutomaticIdentityProvisioning(input: {
+  readonly database: Database;
+  readonly hasSigningKeyPair: () => boolean;
+  readonly generateIdentity: () => Promise<unknown>;
+  readonly logError: (message: string | Error, cause?: unknown) => void;
+}): void {
+  let provisioned = false;
+  let provisioningPromise: Promise<void> | null = null;
+  let unsubscribe: (() => void) | null = null;
+  const stop = () => {
+    unsubscribe?.();
+    unsubscribe = null;
+  };
+  const maybeProvision = () => {
+    if (provisioned || input.hasSigningKeyPair()) {
+      stop();
+      return;
+    }
+    if (provisioningPromise || input.database.status !== "ready") {
+      return;
+    }
+    provisioningPromise = input
+      .generateIdentity()
+      .then(() => {
+        provisioned = true;
+        stop();
+      })
+      .catch((error: unknown) => {
+        try {
+          input.logError("Automatic identity provisioning failed", error);
+        } catch {
+          // Keep background provisioning failures from surfacing as unhandled rejections.
+        }
+      })
+      .finally(() => {
+        provisioningPromise = null;
+      });
+  };
+  unsubscribe = input.database.subscribe(maybeProvision);
+  void Promise.resolve().then(maybeProvision);
+}

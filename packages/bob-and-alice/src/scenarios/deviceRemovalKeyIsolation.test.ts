@@ -101,10 +101,15 @@ test("removed device loses access to newly rotated personal root, documents, and
   );
   await expectAccess(world, preRemovalDoc);
 
-  // Both Alice and Bob enroll a second device (phone), and we snapshot each
-  // phone's pre-removal epoch-1 encryption secret key as a compromised device
-  // that refuses to erase its keys.
+  // Alice enrolls a laptop, a surviving tablet (3rd device), and a phone;
+  // Bob enrolls a laptop and a phone. We snapshot each phone's pre-removal
+  // epoch-1 encryption secret key as a compromised device that refuses to
+  // erase its keys.
   const aliceLaptop = await world.restartDevice(alice);
+  const aliceTablet = await world.restartDevice(
+    alice,
+    await world.newDevice(alice),
+  );
   const alicePhone = await world.restartDevice(
     alice,
     await world.newDevice(alice),
@@ -251,6 +256,18 @@ test("removed device loses access to newly rotated personal root, documents, and
         world?.documentRef(postRemovalPersonalDoc) ?? never(),
       )) === "personal secret after removal",
     "alice laptop reads personal document created after phone removal",
+  );
+
+  // Alice's surviving 3rd device (tablet) never signs in again after the
+  // removal; it automatically refreshes its own device chain on unwrap miss
+  // and reads the post-removal personal document mid-session.
+  await until(
+    async () =>
+      (await readText(
+        aliceTablet,
+        world?.documentRef(postRemovalPersonalDoc) ?? never(),
+      )) === "personal secret after removal",
+    "alice surviving tablet recovers epoch 2 mid-session and reads personal doc",
   );
 
   // Personal root KEK advanced past the pre-removal epoch, and the new

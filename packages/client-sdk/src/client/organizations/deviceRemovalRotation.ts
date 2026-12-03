@@ -17,6 +17,26 @@ export type PendingPersonalOrgRotationFlushOutcome =
   | { readonly status: "rotated" }
   | { readonly status: "failed"; readonly reason: string };
 
+const inFlightPersonalOrgRotations = new Map<
+  string,
+  Promise<PersonalOrgRotationOutcome>
+>();
+
+function runSingleFlightPersonalOrgRotation(
+  key: string,
+  run: () => Promise<PersonalOrgRotationOutcome>,
+): Promise<PersonalOrgRotationOutcome> {
+  const existing = inFlightPersonalOrgRotations.get(key);
+  if (existing) return existing;
+  const promise = run().finally(() => {
+    if (inFlightPersonalOrgRotations.get(key) === promise) {
+      inFlightPersonalOrgRotations.delete(key);
+    }
+  });
+  inFlightPersonalOrgRotations.set(key, promise);
+  return promise;
+}
+
 /**
  * Rotates the user's personal organization keys (`Admins` and `Members`
  * reserved groups, their directory, and all granted containers including the
@@ -121,6 +141,7 @@ export async function rotatePersonalOrganizationAfterDeviceRemoval(input: {
  */
 export async function recordAndRotatePersonalOrganizationAfterDeviceRemoval(input: {
   readonly database: Pick<Database, "execSql" | "status">;
+  readonly execSql?: Database["execSql"] | undefined;
   readonly identityTrustDomain: string | null;
   readonly logError: (message: string | Error, cause?: unknown) => void;
   readonly runtime: InternalRuntime;
@@ -128,10 +149,17 @@ export async function recordAndRotatePersonalOrganizationAfterDeviceRemoval(inpu
   readonly targetKeyEpoch: number;
   readonly userId: string | null;
 }): Promise<PersonalOrgRotationOutcome> {
-  const execSql = input.database.execSql;
+  if (!input.stillCurrent()) {
+    return {
+      rotated: false,
+      reason: "Sign-in ended before personal organization rotation",
+    };
+  }
+  const execSql = input.execSql ?? input.database.execSql;
   const scope =
     execSql &&
     input.database.status === "ready" &&
+    input.database.execSql === execSql &&
     input.identityTrustDomain &&
     input.userId
       ? {
@@ -151,11 +179,16 @@ export async function recordAndRotatePersonalOrganizationAfterDeviceRemoval(inpu
       );
     });
   }
-  const outcome = await rotatePersonalOrganizationAfterDeviceRemoval({
-    logError: input.logError,
-    runtime: input.runtime,
-    stillCurrent: input.stillCurrent,
-  });
+  const rotationKey = scope
+    ? `${scope.identityTrustDomain}:${scope.userId}`
+    : `anon:${input.userId ?? ""}`;
+  const outcome = await runSingleFlightPersonalOrgRotation(rotationKey, () =>
+    rotatePersonalOrganizationAfterDeviceRemoval({
+      logError: input.logError,
+      runtime: input.runtime,
+      stillCurrent: input.stillCurrent,
+    }),
+  );
   if (outcome.rotated && scope && execSql) {
     await clearPendingPersonalOrgRotation(
       execSql,
@@ -201,11 +234,14 @@ export async function flushPendingPersonalOrgRotation(input: {
   if (pendingEpoch === null || input.currentKeyEpoch < pendingEpoch) {
     return { status: "none" };
   }
-  const outcome = await rotatePersonalOrganizationAfterDeviceRemoval({
-    logError: input.logError,
-    runtime: input.runtime,
-    stillCurrent: input.stillCurrent,
-  });
+  const rotationKey = `${scope.identityTrustDomain}:${scope.userId}`;
+  const outcome = await runSingleFlightPersonalOrgRotation(rotationKey, () =>
+    rotatePersonalOrganizationAfterDeviceRemoval({
+      logError: input.logError,
+      runtime: input.runtime,
+      stillCurrent: input.stillCurrent,
+    }),
+  );
   if (!outcome.rotated) {
     return { status: "failed", reason: outcome.reason };
   }

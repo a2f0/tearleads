@@ -36,12 +36,17 @@ export async function resolveRequiredUserIdentities(input: {
 
 export async function resolveRequiredUserEncryptionTargets(input: {
   readonly identities: readonly TrustedUserIdentity[];
+  readonly refresh?: boolean | undefined;
+  readonly refreshUserIds?: ReadonlySet<string> | undefined;
   readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
 }): Promise<UserEncryptionKeyTarget[]> {
   return Promise.all(
     input.identities.map((identity) =>
       resolveCurrentUserEncryptionTarget({
         identity,
+        refresh:
+          input.refresh === true ||
+          input.refreshUserIds?.has(identity.userId) === true,
         userDeviceChain: input.resolveTrustedUserIdentity.userDeviceChain,
       }),
     ),

@@ -101,7 +101,9 @@ export async function unwrapKeyEnvelopesWithPrincipalPolicies(input: {
   const keyEntries = toKeyEnvelopeEntries(input.envelopes);
 
   try {
-    return await unwrapDekWithSecretKeys(keyEntries, input.secretKey);
+    return await unwrapDekWithSecretKeys(keyEntries, input.secretKey, {
+      allowRefresh: !input.execSql,
+    });
   } catch {
     if (!input.execSql) {
       throw new Error(
@@ -134,7 +136,15 @@ export async function unwrapKeyEnvelopesWithPrincipalPolicies(input: {
     }
   }
 
-  throw new Error(
-    "No matching key envelope entry found for this secret key or cached principal policies",
-  );
+  // Only refresh the install's own device chain if no cached principal policy
+  // matched either, avoiding network fetches for ordinary group-wrapped KEKs.
+  try {
+    return await unwrapDekWithSecretKeys(keyEntries, input.secretKey, {
+      allowRefresh: true,
+    });
+  } catch {
+    throw new Error(
+      "No matching key envelope entry found for this secret key or cached principal policies",
+    );
+  }
 }

@@ -271,6 +271,7 @@ export function resolveUserEncryptionTargetFromProgress(
 
 export async function resolveCurrentUserEncryptionTarget(input: {
   readonly identity: TrustedUserIdentity;
+  readonly refresh?: boolean | undefined;
   readonly userDeviceChain?: UserDeviceChainResolver | undefined;
 }): Promise<UserEncryptionKeyTarget> {
   if (!input.userDeviceChain) {
@@ -278,9 +279,10 @@ export async function resolveCurrentUserEncryptionTarget(input: {
       `User device chain resolver is unavailable for ${input.identity.userId}`,
     );
   }
-  const progress = await input.userDeviceChain(input.identity, {
-    refresh: true,
-  });
+  const progress = await input.userDeviceChain(
+    input.identity,
+    input.refresh ? { refresh: true } : undefined,
+  );
   if (!progress) {
     throw new KeyingVerificationError(
       "missing_dependency",

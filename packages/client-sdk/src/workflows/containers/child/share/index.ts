@@ -287,6 +287,7 @@ export async function shareRemoteContainer(
   const refreshedRecipientUserEncryptionKey =
     await resolveCurrentUserEncryptionTarget({
       identity: recipientIdentity,
+      refresh: true,
       userDeviceChain: resolveTrustedUserIdentity.userDeviceChain,
     });
   if (input.stillCurrent?.() === false) return null;

@@ -178,6 +178,7 @@ async function buildAddMemberPolicyRequest(
   if (!targetUser) throw new Error("Group target identity is unavailable");
   const userEncryptionKeys = await resolveRequiredUserEncryptionTargets({
     identities,
+    refreshUserIds: new Set([targetUserId]),
     resolveTrustedUserIdentity: input.runtime.resolveTrustedUserIdentity,
   });
   const targetUserEncryptionKey = userEncryptionKeys.find(
@@ -234,9 +235,11 @@ async function buildCurrentMutationRequest(
     });
   const resolveEncryptionKeys = (
     identities: Awaited<ReturnType<typeof resolveUsers>>,
+    refresh = false,
   ) =>
     resolveRequiredUserEncryptionTargets({
       identities,
+      refresh,
       resolveTrustedUserIdentity: input.runtime.resolveTrustedUserIdentity,
     });
   const projection = context.currentPolicy.currentProjection;
@@ -249,7 +252,10 @@ async function buildCurrentMutationRequest(
     return buildRemoveGroupUserPolicyRequest({
       ...shared,
       removedUserId: mutation.removedUserId,
-      remainingUserEncryptionKeys: await resolveEncryptionKeys(remainingUsers),
+      remainingUserEncryptionKeys: await resolveEncryptionKeys(
+        remainingUsers,
+        true,
+      ),
       remainingUsers,
     });
   }
@@ -257,7 +263,10 @@ async function buildCurrentMutationRequest(
   if (mutation.kind === "rotate") {
     return buildRotateGroupKeyPolicyRequest({
       ...shared,
-      currentUserEncryptionKeys: await resolveEncryptionKeys(currentUsers),
+      currentUserEncryptionKeys: await resolveEncryptionKeys(
+        currentUsers,
+        true,
+      ),
       currentUsers,
     });
   }
