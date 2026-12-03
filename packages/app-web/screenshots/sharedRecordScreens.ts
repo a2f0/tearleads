@@ -94,8 +94,7 @@ async function openRecordBlame(scope: Scope): Promise<void> {
     });
   }
   // The fields follow the contributors; on a phone, scroll until they show.
-  const [lastField = ""] = [...writers.keys()].map(fieldLabel).sort().slice(-1);
-  await infoValue(panel, lastField).scrollIntoViewIfNeeded();
+  await panel.locator("dd").last().scrollIntoViewIfNeeded();
 }
 
 /** The first reading a member, not the owner, logged. */

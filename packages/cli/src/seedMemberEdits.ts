@@ -48,7 +48,7 @@ export interface SharedTarget {
   readonly key: string;
 }
 
-/** The document as the member's device sees it, once their grant has reached it. */
+/** The document as the member's device sees it, once their write grant has reached it. */
 async function openSharedDocument(
   member: CliSession,
   organizationId: string,
@@ -76,7 +76,10 @@ async function openSharedDocument(
     .openDocument({ containerId: folderId, localId, documentId });
   if (
     !(await store.ensureInitialized()) ||
-    !(await store.requestRemoteSyncAndWait(deadline.signal))
+    !(await store.requestRemoteSyncAndWait(deadline.signal)) ||
+    // A write grant can reach the device after the document does, and a
+    // document that is not writable yet drops an edit without an error.
+    !store.getSnapshot().canWrite
   )
     return null;
   return store;
