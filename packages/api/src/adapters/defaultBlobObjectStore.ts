@@ -13,7 +13,6 @@ interface BlobObjectStoreEnv {
   readonly API_IDENTITY_TRUST_DOMAIN?: string | undefined;
   readonly API_PUBLIC_ORIGIN?: string | undefined;
   readonly BLOB_OBJECT_STORE?: string | undefined;
-  readonly BLOB_OBJECT_STORE_LOCAL_HOST?: string | undefined;
   readonly BLOB_OBJECT_STORE_LOCAL_PORT?: string | undefined;
   readonly BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT?: string | undefined;
   readonly BLOB_OBJECT_STORE_S3_ACCESS_KEY_ID?: string | undefined;
@@ -25,6 +24,16 @@ interface BlobObjectStoreEnv {
   readonly BLOB_OBJECT_STORE_S3_SECRET_ACCESS_KEY?: string | undefined;
   readonly NODE_ENV?: string | undefined;
   readonly [key: string]: string | undefined;
+}
+
+type SignedBlobObjectStore = BlobObjectStore &
+  Required<Pick<BlobObjectStore, "createDownloadUrl" | "createUploadPartUrl">>;
+
+const localStoreClosers = new WeakMap<BlobObjectStore, () => void>();
+
+/** Stops any lazily started local S3 server owned by `store` (for test teardown). */
+export function closeLocalBlobObjectStore(store: BlobObjectStore): void {
+  localStoreClosers.get(store)?.();
 }
 
 function requireBlobObjectStoreEnv(
@@ -181,8 +190,7 @@ function createS3BackedBlobObjectStore(input: {
   readonly bucket: string;
   readonly clientConfig: S3ClientConfig;
   readonly presignClientConfig?: S3ClientConfig | undefined;
-}): BlobObjectStore &
-  Required<Pick<BlobObjectStore, "createDownloadUrl" | "createUploadPartUrl">> {
+}): SignedBlobObjectStore {
   const client = new S3Client(input.clientConfig);
   const presignClient = input.presignClientConfig
     ? new S3Client(input.presignClientConfig)
@@ -214,7 +222,7 @@ function readLocalPort(env: BlobObjectStoreEnv): number {
 
 function readConfiguredPublicEndpoint(
   env: BlobObjectStoreEnv,
-): { readonly endpoint: string; readonly origin: string } | undefined {
+): string | undefined {
   const raw = readBlobObjectStoreEnv(
     env,
     "BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT",
@@ -235,23 +243,24 @@ function readConfiguredPublicEndpoint(
       `Invalid BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT value: ${raw}`,
     );
   }
-  return { endpoint: raw.replace(/\/+$/u, ""), origin: parsed.origin };
+  return raw.replace(/\/+$/u, "");
 }
 
-function deriveClientReachableHost(env: BlobObjectStoreEnv): string | null {
+const ANDROID_EMULATOR_LOOPBACK_HOST = "10.0.2.2";
+
+function usesAndroidEmulatorAlias(env: BlobObjectStoreEnv): boolean {
   for (const key of ["API_IDENTITY_TRUST_DOMAIN", "API_PUBLIC_ORIGIN"]) {
     const raw = readBlobObjectStoreEnv(env, key);
     if (!raw) continue;
     try {
-      const { hostname } = new URL(raw);
-      if (hostname && hostname !== "127.0.0.1" && hostname !== "localhost") {
-        return hostname;
+      if (new URL(raw).hostname === ANDROID_EMULATOR_LOOPBACK_HOST) {
+        return true;
       }
     } catch {
       // Ignore malformed unrelated origin env values here; their own readers validate them.
     }
   }
-  return null;
+  return false;
 }
 
 function readLocalCorsPolicy(env: BlobObjectStoreEnv): LocalS3CorsPolicy {
@@ -260,8 +269,8 @@ function readLocalCorsPolicy(env: BlobObjectStoreEnv): LocalS3CorsPolicy {
 }
 
 /**
- * Lazily starts an unref'd in-process S3 server on first use so local dev and
- * real-HTTP test harnesses exercise S3Client, path-style multipart XML,
+ * Lazily starts an unref'd in-process loopback S3 server on first use so local
+ * dev and real-HTTP test harnesses exercise S3Client, path-style multipart XML,
  * presigned URL issuance, Content-MD5, and expiry checks without requiring
  * Docker/LocalStack or opening sockets on module import. (SigV4 HMAC
  * verification and storage-side 5 MiB nonfinal-part enforcement remain
@@ -269,36 +278,23 @@ function readLocalCorsPolicy(env: BlobObjectStoreEnv): LocalS3CorsPolicy {
  */
 function createLocalS3BlobObjectStore(
   env: BlobObjectStoreEnv,
-): BlobObjectStore &
-  Required<Pick<BlobObjectStore, "createDownloadUrl" | "createUploadPartUrl">> {
-  const hostname =
-    readBlobObjectStoreEnv(env, "BLOB_OBJECT_STORE_LOCAL_HOST") ?? "127.0.0.1";
+): SignedBlobObjectStore {
   const port = readLocalPort(env);
-  const configuredPublic = readConfiguredPublicEndpoint(env);
-  const derivedHost = deriveClientReachableHost(env);
+  const configuredPublicEndpoint = readConfiguredPublicEndpoint(env);
+  const useEmulatorAlias = usesAndroidEmulatorAlias(env);
   const corsOrigins = readLocalCorsPolicy(env);
 
-  let resolvedStore:
-    | (BlobObjectStore &
-        Required<
-          Pick<BlobObjectStore, "createDownloadUrl" | "createUploadPartUrl">
-        >)
-    | undefined;
+  let activeServer: ReturnType<typeof startLocalS3Server> | undefined;
+  let resolvedStore: SignedBlobObjectStore | undefined;
 
-  function store() {
+  function store(): SignedBlobObjectStore {
     if (!resolvedStore) {
-      const server = startLocalS3Server({
-        corsOrigins,
-        extraAllowedOrigin: configuredPublic?.origin,
-        hostname,
-        port,
-        unref: true,
-      });
+      activeServer = startLocalS3Server({ corsOrigins, port, unref: true });
       const publicEndpoint =
-        configuredPublic?.endpoint ??
-        (derivedHost
-          ? `http://${derivedHost}:${server.port}`
-          : server.endpoint);
+        configuredPublicEndpoint ??
+        (useEmulatorAlias
+          ? `http://${ANDROID_EMULATOR_LOOPBACK_HOST}:${activeServer.port}`
+          : activeServer.endpoint);
       const baseConfig: S3ClientConfig = {
         credentials: { accessKeyId: "local", secretAccessKey: "local" },
         forcePathStyle: true,
@@ -308,9 +304,9 @@ function createLocalS3BlobObjectStore(
       };
       resolvedStore = createS3BackedBlobObjectStore({
         bucket: "local",
-        clientConfig: { ...baseConfig, endpoint: server.endpoint },
+        clientConfig: { ...baseConfig, endpoint: activeServer.endpoint },
         presignClientConfig:
-          publicEndpoint === server.endpoint
+          publicEndpoint === activeServer.endpoint
             ? undefined
             : { ...baseConfig, endpoint: publicEndpoint },
       });
@@ -318,16 +314,24 @@ function createLocalS3BlobObjectStore(
     return resolvedStore;
   }
 
-  return {
-    abortMultipartUpload: (input) => store().abortMultipartUpload(input),
-    completeMultipartUpload: (input) => store().completeMultipartUpload(input),
-    createDownloadUrl: (input) => store().createDownloadUrl(input),
-    createMultipartUpload: (input) => store().createMultipartUpload(input),
-    createUploadPartUrl: (input) => store().createUploadPartUrl(input),
-    deleteObject: (key) => store().deleteObject(key),
-    getObjectStream: (key) => store().getObjectStream(key),
-    listParts: (input) => store().listParts(input),
+  const facade: SignedBlobObjectStore = {
+    abortMultipartUpload: async (input) => store().abortMultipartUpload(input),
+    completeMultipartUpload: async (input) =>
+      store().completeMultipartUpload(input),
+    createDownloadUrl: async (input) => store().createDownloadUrl(input),
+    createMultipartUpload: async (input) =>
+      store().createMultipartUpload(input),
+    createUploadPartUrl: async (input) => store().createUploadPartUrl(input),
+    deleteObject: async (key) => store().deleteObject(key),
+    getObjectStream: async (key) => store().getObjectStream(key),
+    listParts: async (input) => store().listParts(input),
   };
+  localStoreClosers.set(facade, () => {
+    activeServer?.stop();
+    activeServer = undefined;
+    resolvedStore = undefined;
+  });
+  return facade;
 }
 
 export function createDefaultBlobObjectStore(

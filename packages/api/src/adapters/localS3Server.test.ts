@@ -127,6 +127,50 @@ test("rejects expired presigned URLs, bad MD5, mismatched keys, missing/wrong ET
   );
   expect(badMd5.status).toBe(400);
 
+  const unsupportedChecksum = await fetch(
+    `${server.endpoint}/local/org/key-a?uploadId=${uploadId}&partNumber=1`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-MD5": md5Base64(payload),
+        "x-amz-checksum-sha256": "abc",
+      },
+      body: payload,
+    },
+  );
+  expect(unsupportedChecksum.status).toBe(501);
+  expect(await unsupportedChecksum.text()).toContain(
+    "<Code>NotImplemented</Code>",
+  );
+
+  const unsupportedAlgorithm = await fetch(
+    `${server.endpoint}/local/org/key-a?uploadId=${uploadId}&partNumber=1`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-MD5": md5Base64(payload),
+        "x-amz-sdk-checksum-algorithm": "CRC32",
+      },
+      body: payload,
+    },
+  );
+  expect(unsupportedAlgorithm.status).toBe(501);
+
+  const invalidPartNumber = await fetch(
+    `${server.endpoint}/local/org/key-a?uploadId=${uploadId}&partNumber=0`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-MD5": md5Base64(payload),
+      },
+      body: payload,
+    },
+  );
+  expect(invalidPartNumber.status).toBe(400);
+  expect(await invalidPartNumber.text()).toContain(
+    "<Code>InvalidArgument</Code>",
+  );
+
   const put = await fetch(
     `${server.endpoint}/local/org/key-a?uploadId=${uploadId}&partNumber=1`,
     {

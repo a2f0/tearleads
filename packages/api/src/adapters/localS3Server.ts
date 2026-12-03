@@ -1,15 +1,14 @@
 import { createHash } from "node:crypto";
 import type { ApiCorsOrigins } from "../corsOrigins";
+import { MAX_UPLOAD_PART_BYTES } from "./blobObjectStore";
 
 /**
- * In-process S3/R2 path-style HTTP server for local development and tests.
- * Supports multipart uploads, presigned part PUTs with Content-MD5 and
- * X-Amz-Date/X-Amz-Expires validation, object reads and deletes, and CORS so
- * local browser/WebView clients can upload and download directly.
+ * In-process loopback S3/R2 path-style HTTP server for local development and
+ * tests. Always binds 127.0.0.1 with bodies capped at MAX_UPLOAD_PART_BYTES so
+ * an unauthenticated development store is never exposed to the network.
  */
 export interface LocalS3Server {
   readonly endpoint: string;
-  readonly hostname: string;
   readonly objects: () => ReadonlyMap<string, Uint8Array<ArrayBuffer>>;
   readonly port: number;
   readonly requests: () => readonly string[];
@@ -21,11 +20,7 @@ export type LocalS3CorsPolicy = ApiCorsOrigins | "local";
 export interface StartLocalS3ServerOptions {
   /** CORS allowlist; defaults to local dev origins so arbitrary web pages cannot access the store. */
   readonly corsOrigins?: LocalS3CorsPolicy | undefined;
-  /** Additional allowed browser origin (e.g. from BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT). */
-  readonly extraAllowedOrigin?: string | undefined;
-  /** Bind hostname; defaults to 127.0.0.1. */
-  readonly hostname?: string | undefined;
-  /** Bind port; defaults to 0 (ephemeral). */
+  /** Bind port on 127.0.0.1; defaults to 0 (ephemeral). */
   readonly port?: number | undefined;
   /** Record request summaries in `requests()`; opt-in so long-running dev servers do not accumulate unbounded history. */
   readonly recordRequests?: boolean | undefined;
@@ -54,7 +49,6 @@ const BASE_CORS_HEADERS: Readonly<Record<string, string>> = {
 function resolveCorsHeaders(
   request: Request,
   policy: LocalS3CorsPolicy,
-  extraAllowedOrigin?: string,
 ): Record<string, string> {
   if (policy === "*") {
     return { ...BASE_CORS_HEADERS, "access-control-allow-origin": "*" };
@@ -65,8 +59,7 @@ function resolveCorsHeaders(
   }
   const allowed =
     policy === "local"
-      ? LOCAL_DEV_ORIGIN_PATTERN.test(origin) ||
-        (extraAllowedOrigin !== undefined && origin === extraAllowedOrigin)
+      ? LOCAL_DEV_ORIGIN_PATTERN.test(origin)
       : policy.includes(origin);
   if (!allowed) {
     return { vary: "Origin" };
@@ -94,10 +87,7 @@ function xml(
 ): Response {
   return new Response(`<?xml version="1.0" encoding="UTF-8"?>\n${body}`, {
     status,
-    headers: new Headers({
-      ...corsHeaders,
-      "content-type": "application/xml",
-    }),
+    headers: new Headers({ ...corsHeaders, "content-type": "application/xml" }),
   });
 }
 
@@ -120,9 +110,7 @@ function etagOf(bytes: Uint8Array): string {
 
 function parseAmzDateMs(value: string): number | null {
   const match = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/u.exec(value);
-  if (!match) {
-    return null;
-  }
+  if (!match) return null;
   const [, year, month, day, hour, minute, second] = match;
   const timestamp = Date.UTC(
     Number(year),
@@ -138,9 +126,7 @@ function parseAmzDateMs(value: string): number | null {
 function isPresignedExpired(params: URLSearchParams): boolean {
   const amzDate = params.get("X-Amz-Date");
   const amzExpires = params.get("X-Amz-Expires");
-  if (amzDate === null || amzExpires === null) {
-    return false;
-  }
+  if (amzDate === null || amzExpires === null) return false;
   const signedAtMs = parseAmzDateMs(amzDate);
   const expiresSeconds = Number(amzExpires);
   if (
@@ -211,10 +197,6 @@ async function handleUploadPart(
     return s3Error("InvalidArgument", 400, corsHeaders);
   }
   const bytes = new Uint8Array(await request.arrayBuffer());
-  const declaredLength = request.headers.get("content-length");
-  if (declaredLength !== null && Number(declaredLength) !== bytes.byteLength) {
-    return s3Error("IncompleteBody", 400, corsHeaders);
-  }
   if (
     request.headers.get("content-md5") !==
     createHash("md5").update(bytes).digest("base64")
@@ -302,9 +284,7 @@ function handleObjectRequest(
     return s3Error("NotImplemented", 501, corsHeaders);
   }
   const object = objects.get(key);
-  if (!object) {
-    return s3Error("NoSuchKey", 404, corsHeaders);
-  }
+  if (!object) return s3Error("NoSuchKey", 404, corsHeaders);
   const responseHeaders: Record<string, string> = {
     ...corsHeaders,
     "content-length": String(object.byteLength),
@@ -313,9 +293,7 @@ function handleObjectRequest(
     etag: etagOf(object),
   };
   const cacheControl = params.get("response-cache-control");
-  if (cacheControl !== null) {
-    responseHeaders["cache-control"] = cacheControl;
-  }
+  if (cacheControl !== null) responseHeaders["cache-control"] = cacheControl;
   return new Response(request.method === "HEAD" ? null : object, {
     status: 200,
     headers: new Headers(responseHeaders),
@@ -387,7 +365,6 @@ function recordRequest(requests: string[], method: string, url: URL): void {
 
 function createLocalS3Handler(options: {
   readonly corsOrigins: LocalS3CorsPolicy;
-  readonly extraAllowedOrigin?: string | undefined;
   readonly recordRequests: boolean;
 }): {
   readonly fetch: (request: Request) => Promise<Response>;
@@ -400,11 +377,7 @@ function createLocalS3Handler(options: {
   let nextUpload = 1;
 
   async function fetch(request: Request): Promise<Response> {
-    const corsHeaders = resolveCorsHeaders(
-      request,
-      options.corsOrigins,
-      options.extraAllowedOrigin,
-    );
+    const corsHeaders = resolveCorsHeaders(request, options.corsOrigins);
     if (request.method === "OPTIONS") {
       return new Response(null, {
         status: 204,
@@ -413,14 +386,10 @@ function createLocalS3Handler(options: {
     }
     const url = new URL(request.url);
     const parsed = parseBucketAndKey(url.pathname);
-    if (!parsed) {
-      return s3Error("InvalidURI", 400, corsHeaders);
-    }
+    if (!parsed) return s3Error("InvalidURI", 400, corsHeaders);
     const { bucket, key } = parsed;
     const params = url.searchParams;
-    if (options.recordRequests) {
-      recordRequest(requests, request.method, url);
-    }
+    if (options.recordRequests) recordRequest(requests, request.method, url);
     if (isPresignedExpired(params)) {
       return s3Error("AccessDenied", 403, corsHeaders);
     }
@@ -449,11 +418,7 @@ function createLocalS3Handler(options: {
     return handleObjectRequest(request, key, params, objects, corsHeaders);
   }
 
-  return {
-    fetch,
-    objects: () => objects,
-    requests: () => requests,
-  };
+  return { fetch, objects: () => objects, requests: () => requests };
 }
 
 export function startLocalS3Server(
@@ -464,25 +429,20 @@ export function startLocalS3Server(
       "Local S3 blob object store requires Bun.serve; configure BLOB_OBJECT_STORE=s3 in deployed runtimes",
     );
   }
-  const hostname = options.hostname ?? "127.0.0.1";
   const handler = createLocalS3Handler({
     corsOrigins: options.corsOrigins ?? "local",
-    extraAllowedOrigin: options.extraAllowedOrigin,
     recordRequests: options.recordRequests ?? false,
   });
   const server = Bun.serve({
     port: options.port ?? 0,
-    hostname,
+    hostname: "127.0.0.1",
+    maxRequestBodySize: MAX_UPLOAD_PART_BYTES,
     fetch: handler.fetch,
   });
-  if (options.unref) {
-    server.unref();
-  }
+  if (options.unref) server.unref();
   const port = server.port ?? 0;
-  const connectHost = hostname === "0.0.0.0" ? "127.0.0.1" : hostname;
   return {
-    endpoint: `http://${connectHost}:${port}`,
-    hostname,
+    endpoint: `http://127.0.0.1:${port}`,
     objects: handler.objects,
     port,
     requests: handler.requests,

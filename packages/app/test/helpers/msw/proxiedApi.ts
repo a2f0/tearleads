@@ -48,18 +48,22 @@ async function waitForProxiedApiRequestsToDrain(
   }
 }
 
+function completedRequestCount(): number {
+  return proxiedApiRequests.length + proxiedStorageRequests.length;
+}
+
 async function waitForProxiedApiNetworkIdle(
   timeoutMs = 500,
   quietMs = 50,
 ): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
-  let lastRequestCount = proxiedApiRequests.length;
+  let lastRequestCount = completedRequestCount();
   let quietStartedAt = Date.now();
 
   while (Date.now() <= deadline) {
     await waitForProxiedApiRequestsToDrain(deadline);
 
-    const nextRequestCount = proxiedApiRequests.length;
+    const nextRequestCount = completedRequestCount();
     if (
       activeProxiedApiRequests.size === 0 &&
       nextRequestCount === lastRequestCount
@@ -86,7 +90,7 @@ async function waitForProxiedApiNetworkIdle(
 export function getProxiedApiNetworkActivitySnapshot(): ProxiedApiNetworkActivitySnapshot {
   return {
     activeRequestCount: activeProxiedApiRequests.size,
-    completedRequestCount: proxiedApiRequests.length,
+    completedRequestCount: completedRequestCount(),
   };
 }
 
@@ -123,6 +127,30 @@ function toHeadersObject(headers: Headers): Record<string, string> {
   return Object.fromEntries(headers as unknown as Iterable<[string, string]>);
 }
 
+async function cloneRequestForForwarding(request: Request): Promise<{
+  readonly forwarded: Request;
+  readonly requestBody: ArrayBuffer | null;
+}> {
+  const requestBody =
+    request.method === "GET" ||
+    request.method === "HEAD" ||
+    request.method === "OPTIONS"
+      ? null
+      : await request.arrayBuffer();
+  const forwarded =
+    requestBody === null
+      ? new Request(request.url, {
+          method: request.method,
+          headers: request.headers,
+        })
+      : new Request(request.url, {
+          method: request.method,
+          headers: request.headers,
+          body: requestBody,
+        });
+  return { forwarded, requestBody };
+}
+
 export async function proxyRequestToApiApp(
   request: Request,
   options: TestApiAppHandlerOptions = {},
@@ -135,22 +163,8 @@ export async function proxyRequestToApiApp(
   try {
     await options.holdRequest?.(request);
     const apiApp = await ensureTestApiApp();
-    const requestBody =
-      request.method === "GET" || request.method === "HEAD"
-        ? null
-        : await request.arrayBuffer();
-    const proxiedRequest =
-      request.method === "GET" || request.method === "HEAD"
-        ? new Request(request.url, {
-            method: request.method,
-            headers: request.headers,
-          })
-        : new Request(request.url, {
-            method: request.method,
-            headers: request.headers,
-            body: requestBody,
-          });
-    const response = await apiApp.fetch(proxiedRequest);
+    const { forwarded, requestBody } = await cloneRequestForForwarding(request);
+    const response = await apiApp.fetch(forwarded);
     if (options.responseDelayMs !== undefined && options.responseDelayMs > 0) {
       await delay(options.responseDelayMs);
     }
@@ -181,23 +195,7 @@ export async function proxyRequestToBlobStorage(
   activeProxiedApiRequests.add(activeRequest);
   try {
     const apiApp = await ensureTestApiApp();
-    const requestBody =
-      request.method === "GET" ||
-      request.method === "HEAD" ||
-      request.method === "OPTIONS"
-        ? null
-        : await request.arrayBuffer();
-    const forwarded =
-      requestBody === null
-        ? new Request(request.url, {
-            method: request.method,
-            headers: request.headers,
-          })
-        : new Request(request.url, {
-            method: request.method,
-            headers: request.headers,
-            body: requestBody,
-          });
+    const { forwarded, requestBody } = await cloneRequestForForwarding(request);
     const response = await apiApp.fetchBlobStorage(forwarded);
     const { record, responseBytes } = await recordProxiedApiResponse({
       request,

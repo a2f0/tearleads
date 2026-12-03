@@ -263,11 +263,12 @@ Use `BLOB_OBJECT_STORE` to select blob storage:
 - `memory` or unset outside production: in-process loopback S3 server backed by
   memory (`127.0.0.1` on an ephemeral port, started lazily on first use),
   issuing signed upload and download URLs so local development exercises the
-  direct-to-storage client flow without Docker or LocalStack. Clients must be
-  able to reach the advertised endpoint (by default `127.0.0.1`); for Android
-  emulators (`10.0.2.2`) or LAN devices, either set
-  `API_IDENTITY_TRUST_DOMAIN`/`API_PUBLIC_ORIGIN` to the reachable host or
-  configure the local S3 env vars below.
+  direct-to-storage client flow without Docker or LocalStack. The listener is
+  loopback-only (matching the development API's loopback policy); for Android
+  emulators (`10.0.2.2`), setting `API_IDENTITY_TRUST_DOMAIN` or
+  `API_PUBLIC_ORIGIN` to `10.0.2.2` automatically advertises `10.0.2.2` on the
+  bound port, and port-forwarded setups can override the advertised endpoint
+  with the env vars below.
 - `s3`: S3-compatible object store.
 
 When `NODE_ENV=production`, `BLOB_OBJECT_STORE` must be set explicitly.
@@ -275,11 +276,11 @@ When `NODE_ENV=production`, `BLOB_OBJECT_STORE` must be set explicitly.
 Local in-process S3 env vars (used when `BLOB_OBJECT_STORE` is `memory` or
 unset):
 
-- `BLOB_OBJECT_STORE_LOCAL_HOST` (defaults to `127.0.0.1`; set `0.0.0.0` or a
-  LAN interface for physical devices)
-- `BLOB_OBJECT_STORE_LOCAL_PORT` (defaults to `0` for an ephemeral port)
+- `BLOB_OBJECT_STORE_LOCAL_PORT` (defaults to `0` for an ephemeral port on
+  `127.0.0.1`)
 - `BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT` (optional base URL signed into
-  client upload/download URLs, such as `http://10.0.2.2:4567`)
+  client upload/download URLs, such as `http://10.0.2.2:4567` or a forwarded
+  origin)
 
 S3 env vars:
 
