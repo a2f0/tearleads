@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
-import { KeyingVerificationError } from "@tearleads/crypto";
-import { createUser } from "../../../test/helpers/client/deviceEnrollmentFixtures";
+import {
+  generateUserDeviceKeys,
+  KeyingVerificationError,
+} from "@tearleads/crypto";
+import {
+  createUser,
+  identityTrustDomain,
+} from "../../../test/helpers/client/deviceEnrollmentFixtures";
+import { saveUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import { listUserDevices, removeUserDevice } from "./deviceManagement";
 
 /** A user whose laptop and phone are both enrolled. */
@@ -299,6 +306,43 @@ test("an install that removes itself knows it even if it cannot record it", asyn
     await expect(laptop.enroll()).resolves.toEqual({
       status: "removed",
       deviceId: laptopId,
+    });
+  } finally {
+    user.close();
+  }
+});
+
+test("an install still waiting to enroll stays waiting when it removes a device", async () => {
+  const { laptopId, phoneId, user } = await twoInstalls("pending");
+  try {
+    // A third install made its keys and has not reached the chain yet.
+    const tablet = await user.install("pending-tablet");
+    const keys = generateUserDeviceKeys();
+    await saveUserDeviceEnrollment(
+      tablet.input.execSql,
+      { identityTrustDomain, userId: tablet.input.userId },
+      {
+        ...keys,
+        status: "pending",
+        keyEpochSecrets: [crypto.getRandomValues(new Uint8Array(32))],
+        checkpoint: null,
+      },
+      () => {},
+    );
+    const pending = await tablet.held();
+    expect(pending?.status).toBe("pending");
+
+    await expect(removeUserDevice(tablet.input, phoneId)).resolves.toEqual({
+      status: "removed",
+      thisInstall: false,
+    });
+    expect(await tablet.held()).toEqual(pending);
+    // It still lists the chain, and still enrolls.
+    expect(await listUserDevices(tablet.input)).toMatchObject([
+      { deviceId: laptopId, isThisInstall: false },
+    ]);
+    await expect(tablet.enroll()).resolves.toMatchObject({
+      status: "enrolled",
     });
   } finally {
     user.close();

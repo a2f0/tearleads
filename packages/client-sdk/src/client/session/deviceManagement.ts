@@ -131,18 +131,27 @@ export async function listUserDevices(
     }));
 }
 
-/** Whether the chain holds `deviceId` as an active device. */
-function isActive(progress: UserDeviceChainProgress, deviceId: string) {
-  return progress.devices.some(
-    (device) => device.deviceId === deviceId && device.removedVersion === null,
+/**
+ * Where the chain stands on `deviceId`: holding it active, recording its
+ * removal, or never having named it.
+ */
+function standing(
+  progress: UserDeviceChainProgress,
+  deviceId: string,
+): "active" | "removed" | "unknown" {
+  const device = progress.devices.find(
+    (candidate) => candidate.deviceId === deviceId,
   );
+  if (!device) return "unknown";
+  return device.removedVersion === null ? "active" : "removed";
 }
 
 /**
  * Brings this install's own enrollment up to the committed state. An install
- * the chain no longer holds forgets its keys, whether this removal or an
- * earlier one dropped it; one it still holds stores the new key epoch's
- * secret and the new head.
+ * whose removal the chain records forgets its keys, whether this removal or
+ * an earlier one dropped it. An enrolled install the chain still holds stores
+ * the new key epoch's secret and the new head. An install the chain never
+ * named is still waiting to enroll, and is left as it is.
  */
 async function recordRemoval(
   input: Deadlined,
@@ -153,13 +162,13 @@ async function recordRemoval(
 ): Promise<void> {
   const stored = await loadUserDeviceEnrollment(input.execSql, scopeOf(input));
   if (!stored || stored.status === "removed") return;
-  const held = isActive(committed.progress, stored.deviceId);
-  // A pending install the chain never named has nothing to bring up to date.
-  if (held && stored.status !== "enrolled") return;
+  const own = standing(committed.progress, stored.deviceId);
+  if (own === "unknown") return;
+  if (own === "active" && stored.status !== "enrolled") return;
   await saveUserDeviceEnrollment(
     input.execSql,
     scopeOf(input),
-    held
+    own === "active"
       ? {
           ...stored,
           keyEpochSecrets: committed.keyEpochSecrets,
@@ -256,7 +265,7 @@ async function attemptRemoval(
   const thisInstall =
     stored !== null &&
     stored.status !== "removed" &&
-    !isActive(authored.progress, stored.deviceId);
+    standing(authored.progress, stored.deviceId) === "removed";
   return { status: "removed", thisInstall };
 }
 

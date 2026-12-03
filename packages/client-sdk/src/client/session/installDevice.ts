@@ -166,11 +166,12 @@ export function createUserDevices(
   return {
     list: async () => listUserDevices(input()),
     remove: async (deviceId) => {
-      // The session the removal runs in: a later sign-in keeps its own key.
-      const { authToken } = dependencies.session();
+      // The sign-in the removal runs in, which a verified renewal keeps
+      // under a new token. A later sign-in decides its own key.
+      const signedIn = dependencies.session().captureSignIn();
       const outcome = await removeUserDevice(input(), deviceId);
-      if (outcome.status === "removed" && outcome.thisInstall) {
-        dependencies.onSelfRemoved(authToken);
+      if (outcome.status === "removed" && outcome.thisInstall && signedIn()) {
+        dependencies.onSelfRemoved(dependencies.session().authToken);
       }
       return outcome;
     },

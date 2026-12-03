@@ -139,7 +139,9 @@ test("managing devices needs a signed-in session with its identity", async () =>
     const state = {
       authenticated: true,
       identity: snapshot,
+      authToken: "session-token",
       selfRemovals: [] as (string | null)[],
+      signedIn: true,
       status: "ready" as "ready" | "idle",
     };
     const devices = createUserDevices({
@@ -161,8 +163,8 @@ test("managing devices needs a signed-in session with its identity", async () =>
       },
       session: () =>
         ({
-          authToken: "session-token",
-          captureSignIn: () => () => true,
+          authToken: state.authToken,
+          captureSignIn: () => () => state.signedIn,
           isAuthenticated: state.authenticated,
           userId: laptop.input.userId,
         }) as Session,
@@ -196,13 +198,16 @@ test("managing devices needs a signed-in session with its identity", async () =>
       thisInstall: false,
     });
     expect(state.selfRemovals).toEqual([]);
-    await expect(devices.remove(own?.deviceId ?? "")).resolves.toEqual({
+    // The session is renewed under a new token while the removal runs.
+    const removal = devices.remove(own?.deviceId ?? "");
+    state.authToken = "renewed-token";
+    await expect(removal).resolves.toEqual({
       status: "removed",
       thisInstall: true,
     });
-    // Named by the session that ran the removal, so a later sign-in's key
-    // is not the one dropped.
-    expect(state.selfRemovals).toEqual(["session-token"]);
+    // Named by the sign-in that ran the removal, under the token it holds
+    // now.
+    expect(state.selfRemovals).toEqual(["renewed-token"]);
   } finally {
     user.close();
   }
@@ -222,4 +227,49 @@ test("forgetting a session's device key leaves another session's alone", () => {
   expect(holder.for(session)).toEqual(key);
   holder.forgetSession("newer");
   expect(holder.for(session)).toBeNull();
+});
+
+test("a sign-in replaced during a self-removal drops no key", async () => {
+  const user = await createUser();
+  try {
+    const laptop = await user.install("superseded");
+    await laptop.enroll();
+    const state = { dropped: 0, signedIn: true };
+    const devices = createUserDevices({
+      api: laptop.input.api as ApiClient,
+      database: { execSql: laptop.input.execSql, status: "ready" },
+      identity: {
+        snapshot: {
+          encapsulationKeyPair: laptop.input.rootRecoveryKeyPair,
+          signingKeyPair: laptop.input.rootSigningKeyPair,
+        } as Identity["snapshot"],
+      },
+      identityTrustDomain: laptop.input.identityTrustDomain,
+      onSelfRemoved: () => {
+        state.dropped += 1;
+      },
+      session: () =>
+        ({
+          authToken: "token",
+          captureSignIn: () => () => state.signedIn,
+          isAuthenticated: true,
+          userId: laptop.input.userId,
+        }) as Session,
+    });
+    const [own] = await devices.list();
+    // Another sign-in takes over once the removal is committed. The key it
+    // holds is its own to decide.
+    user.server.beforeNextCommit = async () => {
+      queueMicrotask(() => {
+        state.signedIn = false;
+      });
+    };
+    await expect(devices.remove(own?.deviceId ?? "")).resolves.toMatchObject({
+      status: "removed",
+      thisInstall: true,
+    });
+    expect(state.dropped).toBe(0);
+  } finally {
+    user.close();
+  }
 });
