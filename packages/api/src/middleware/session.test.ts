@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { SESSION_ERROR_CODES } from "@tearleads/validators/response";
 import { Hono } from "hono";
 import {
+  createIsLiveUserSession,
   createRequireAuth,
   createSessionTokenIssuer,
   type SessionEnv,
@@ -64,8 +65,10 @@ const authorized = { headers: { Authorization: `Bearer ${TOKEN}` } };
 function standing(
   suspended: boolean,
   twoFactorRequiredOrganizationIds: readonly string[] = [],
+  activeDeviceIds: readonly string[] = [],
 ) {
   return {
+    activeDeviceIds,
     suspended,
     twoFactorEnabled: false,
     twoFactorRequiredOrganizationIds,
@@ -234,4 +237,53 @@ test("a failing standing check and stamp fails the request instead of admitting 
   }).request("/", authorized);
 
   expect(response.status).toBe(500);
+});
+
+test("the throttled activity path ends a removed device's session", async () => {
+  const deviceId = "44444444-4444-4444-8444-444444444444";
+  const deviceSession = JSON.stringify({
+    ...JSON.parse(storedSessionJson(0)),
+    deviceId,
+  });
+  // The removal's own session sweep missed this session.
+  const removed = await activityApp(deviceSession, async () =>
+    standing(false, [], []),
+  ).request("/", authorized);
+  expect(removed.status).toBe(401);
+  expect(await removed.json()).toEqual({
+    code: SESSION_ERROR_CODES.refreshRequired,
+    error: "Device removed",
+  });
+
+  // A device the chain still holds, and a root session, stand.
+  const active = await activityApp(deviceSession, async () =>
+    standing(false, [], [deviceId]),
+  ).request("/", authorized);
+  expect(active.status).toBe(200);
+  const root = await activityApp(storedSessionJson(0), async () =>
+    standing(false, [], []),
+  ).request("/", authorized);
+  expect(root.status).toBe(200);
+});
+
+test("websocket liveness asks about the session's device", async () => {
+  const deviceId = "55555555-5555-4555-8555-555555555555";
+  const stored = JSON.stringify({
+    ...JSON.parse(storedSessionJson(0)),
+    deviceId,
+  });
+  const asked: unknown[] = [];
+  const isLive = createIsLiveUserSession(
+    // The id key reads the token; the token key reads the session.
+    async (key) => (key.endsWith("d".repeat(64)) ? TOKEN : stored),
+    async (userId, device) => {
+      asked.push([userId, device]);
+      return true;
+    },
+  );
+
+  await expect(
+    isLive({ sessionId: "d".repeat(64), userId: ACTIVE_USER_ID }),
+  ).resolves.toBe(false);
+  expect(asked).toEqual([[ACTIVE_USER_ID, deviceId]]);
 });

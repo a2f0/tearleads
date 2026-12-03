@@ -343,6 +343,7 @@ describe("session", () => {
     await expect(session.listSessions()).resolves.toEqual([
       {
         createdAt: "2026-05-22T10:00:00.000Z",
+        deviceId: null,
         id: "a".repeat(64),
         ipAddresses: ["198.51.100.10"],
         isCurrent: true,

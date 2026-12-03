@@ -1,6 +1,7 @@
 import { users } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
 import {
+  activeDeviceIdsSql,
   sameOrganizationIds,
   twoFactorEnabledSql,
   twoFactorRequiredOrganizationIdsSql,
@@ -18,11 +19,13 @@ async function readUserStanding(
       suspendedAt: users.suspendedAt,
       twoFactorEnabled: twoFactorEnabledSql,
       twoFactorRequiredOrganizationIds: twoFactorRequiredOrganizationIdsSql,
+      activeDeviceIds: activeDeviceIdsSql,
     })
     .from(users)
     .where(eq(users.id, userId))
     .limit(1);
   return {
+    activeDeviceIds: row?.activeDeviceIds ?? [],
     suspended: Boolean(row?.suspendedAt),
     twoFactorEnabled: Boolean(row?.twoFactorEnabled),
     twoFactorRequiredOrganizationIds:
@@ -36,6 +39,7 @@ export type LoginSession =
       readonly sessionId: string;
       readonly token: string;
     }
+  | { readonly status: "device_removed" }
   | { readonly status: "suspended" }
   | { readonly status: "two_factor_required" };
 
@@ -53,6 +57,7 @@ export async function openLoginSession(
   runtime: ApiServiceRuntime,
   input: {
     readonly fingerprint: string;
+    readonly deviceId?: string | null | undefined;
     readonly ipAddress?: string | null | undefined;
     /** Read with the user row; ignored once a second factor passed. */
     readonly twoFactorRequiredOrganizationIds: readonly string[];
@@ -63,6 +68,7 @@ export async function openLoginSession(
   const open = (twoFactorRequiredOrganizationIds: readonly string[]) =>
     runtime.sessionTokenIssuer.createSession({
       createdAt: Date.now(),
+      deviceId: input.deviceId ?? null,
       fingerprint: input.fingerprint,
       ipAddress: input.ipAddress,
       twoFactorRequiredOrganizationIds,
@@ -89,7 +95,9 @@ export async function openLoginSession(
   ) {
     await revoke(issued.sessionId);
     issued = await open(standing.twoFactorRequiredOrganizationIds);
-    standing = issued.standing ?? standing;
+    // Read again: the first standing predates the reissued session.
+    standing =
+      issued.standing ?? (await readUserStanding(runtime, input.userId));
   }
   if (standing.suspended) {
     await revoke(issued.sessionId);
@@ -98,6 +106,13 @@ export async function openLoginSession(
   if (!input.twoFactorVerified && standing.twoFactorEnabled) {
     await revoke(issued.sessionId);
     return { status: "two_factor_required" };
+  }
+  // The device was removed while this sign-in was in flight. A removal
+  // sweeps the device's sessions after it commits, so one that committed
+  // since sign-in read the device may have swept before this session existed.
+  if (input.deviceId && !standing.activeDeviceIds.includes(input.deviceId)) {
+    await revoke(issued.sessionId);
+    return { status: "device_removed" };
   }
   return { sessionId: issued.sessionId, status: "open", token: issued.token };
 }

@@ -57,7 +57,7 @@ export const challengeOperation = defineJsonOperation({
   id: "auth.challenge",
   summary: "Request an auth challenge",
   description:
-    "Starts sign-in for a registered identity: the server stores a short-lived random challenge for the signing key fingerprint, and the client signs it and sends the signature to `POST /auth/verify`. No session is needed; an unknown fingerprint returns 404.",
+    "Starts sign-in for a registered identity: the server stores a short-lived random challenge for the signing key fingerprint, and the client signs it and sends the signature to `POST /auth/verify`. The key is the identity's root signing key or the signing key of a device its device chain holds active. No session is needed; an unknown fingerprint, or a removed device's, returns 404.",
   method: "POST",
   params: AuthPathParamsSchema,
   path: "/auth/challenge",
@@ -81,7 +81,7 @@ export const verifyOperation = defineJsonOperation({
   id: "auth.verify",
   summary: "Verify an auth challenge",
   description:
-    "Completes sign-in by checking the challenge signature, bound to the API origin, against the identity's registered signing key, then opens a session and returns its bearer token plus the first WebSocket ticket. Each challenge can be used once. A suspended identity's valid signature is refused with 403 and code `account_suspended`, which clients treat as terminal. An identity with two-factor authentication turned on also needs an authenticator or recovery code, or a device trust token from an earlier sign-in that asked to remember the device: without one the valid signature gets 401 `two_factor_required`, a wrong code 401 `two_factor_invalid`, and repeated wrong codes 429 `two_factor_locked`.",
+    "Completes sign-in by checking the challenge signature, bound to the API origin, against the identity's root signing key or its active device's signing key, then opens a session, bound to that device when a device signed in, and returns its bearer token plus the first WebSocket ticket. Each challenge can be used once. A suspended identity's valid signature is refused with 403 and code `account_suspended`, which clients treat as terminal. An identity with two-factor authentication turned on also needs an authenticator or recovery code, or a device trust token from an earlier sign-in that asked to remember the device: without one the valid signature gets 401 `two_factor_required`, a wrong code 401 `two_factor_invalid`, and repeated wrong codes 429 `two_factor_locked`.",
   method: "POST",
   params: AuthPathParamsSchema,
   path: "/auth/verify",

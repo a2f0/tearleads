@@ -22,6 +22,17 @@ export type DeviceEnroller = (input: {
   readonly isCurrent: () => boolean;
 }) => Promise<void>;
 
+/**
+ * The key an enrolled install signs in with: its own device key (#3503), or
+ * null when this install is not enrolled for the identity's user.
+ */
+export type DeviceSignInKeyLookup = (
+  rootSigningFingerprint: string,
+) => Promise<{
+  readonly fingerprint: string;
+  readonly privateKey: Uint8Array;
+} | null>;
+
 export interface SessionDependencies {
   identityTrustDomain: string | null;
   api: ApiClient;
@@ -38,6 +49,8 @@ export interface SessionDependencies {
    * fails the sign-in; absent in bare test harnesses.
    */
   enrollDevice?: DeviceEnroller | undefined;
+  /** This install's device sign-in key; absent in bare test harnesses. */
+  deviceSignInKey?: DeviceSignInKeyLookup | undefined;
   /** Seeds what a new organization's committed bootstrap already proves. */
   primeProvisionedState?: ProvisionedStatePrimer | undefined;
   /** App-owned system containers provisioned with each new organization. */
@@ -155,6 +168,11 @@ export interface RegisterIdentityOptions {
 
 export interface UserSession {
   readonly createdAt: string;
+  /**
+   * The device whose key signed this session in, or null when the root
+   * identity's key did.
+   */
+  readonly deviceId: string | null;
   readonly id: string;
   readonly ipAddresses: string[];
   readonly isCurrent: boolean;

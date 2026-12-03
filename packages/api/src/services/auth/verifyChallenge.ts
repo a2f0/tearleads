@@ -1,4 +1,9 @@
-import { containers, users, userTwoFactor } from "@tearleads/api-shared/schema";
+import {
+  containers,
+  userDevices,
+  users,
+  userTwoFactor,
+} from "@tearleads/api-shared/schema";
 import {
   authChallengeSigningBytes,
   toFingerprint,
@@ -16,6 +21,7 @@ import {
 } from "../../workflows/auth/twoFactor/store";
 import type { ApiServiceRuntime } from "../runtime";
 import { openLoginSession } from "./loginSession";
+import { signInKeyOwner } from "./signInKey";
 
 interface VerifyChallengeInput {
   /** The origin this API expects challenges to be signed for. */
@@ -122,17 +128,27 @@ async function openVerifiedSession(
   runtime: ApiServiceRuntime,
   input: VerifyChallengeInput,
   standing: {
+    readonly deviceId: string | null;
+    /** The session records the user's root key, whichever key signed in. */
+    readonly rootFingerprint: string;
     readonly twoFactorRequiredOrganizationIds: readonly string[];
     readonly twoFactorVerified: boolean;
     readonly userId: string;
   },
 ): Promise<{ readonly sessionId: string; readonly token: string }> {
+  const { rootFingerprint, ...rest } = standing;
   const session = await openLoginSession(runtime, {
-    fingerprint: input.fingerprint,
+    fingerprint: rootFingerprint,
     ipAddress: input.ipAddress,
-    ...standing,
+    ...rest,
   });
   if (session.status === "suspended") throw suspendedError();
+  if (session.status === "device_removed") {
+    throw new VerifyChallengeError(
+      "Unknown fingerprint",
+      "unknown_fingerprint",
+    );
+  }
   if (session.status === "two_factor_required") {
     // Two-factor was turned on while this sign-in was in flight.
     const [message, reason] = secondFactorRefusals.required;
@@ -141,28 +157,22 @@ async function openVerifiedSession(
   return session;
 }
 
-export async function verifyChallenge(
-  runtime: ApiServiceRuntime,
-  input: VerifyChallengeInput,
-): Promise<VerifyChallengeResult> {
-  const challengeHex = await runtime.keyValueStore.getdel(
-    `challenge:${input.fingerprint}`,
-  );
-  if (!challengeHex) {
-    throw new VerifyChallengeError(
-      "Challenge expired or not found",
-      "challenge_not_found",
-    );
-  }
-
-  // The root container joins the user row: `containers_org_root_idx` is a
-  // unique partial index, so the join yields at most one row.
+/**
+ * The user a sign-in key belongs to, with what sign-in decides on. The root
+ * container joins the user row: `containers_org_root_idx` is a unique partial
+ * index, so the join yields at most one row.
+ */
+async function loadSignInUser(runtime: ApiServiceRuntime, fingerprint: string) {
   const [user] = await runtime.db
     .select({
       defaultOrganizationId: users.defaultOrganizationId,
       id: users.id,
       isRoot: users.isRoot,
       rootContainerId: containers.id,
+      // Null unless an active device's key is the one signing in.
+      deviceId: userDevices.deviceId,
+      deviceSigningPublicKey: userDevices.signingPublicKey,
+      fingerprint: users.fingerprint,
       signingPublicKey: users.signingPublicKey,
       suspendedAt: users.suspendedAt,
       twoFactorEnabledAt: twoFactorRecordColumns.enabledAt,
@@ -182,8 +192,34 @@ export async function verifyChallenge(
       ),
     )
     .leftJoin(userTwoFactor, eq(userTwoFactor.userId, users.id))
-    .where(eq(users.fingerprint, input.fingerprint))
+    .leftJoin(
+      userDevices,
+      and(
+        eq(userDevices.userId, users.id),
+        eq(userDevices.signingKeyFingerprint, fingerprint),
+        isNull(userDevices.removedVersion),
+      ),
+    )
+    .where(signInKeyOwner(runtime.db, fingerprint))
     .limit(1);
+  return user;
+}
+
+export async function verifyChallenge(
+  runtime: ApiServiceRuntime,
+  input: VerifyChallengeInput,
+): Promise<VerifyChallengeResult> {
+  const challengeHex = await runtime.keyValueStore.getdel(
+    `challenge:${input.fingerprint}`,
+  );
+  if (!challengeHex) {
+    throw new VerifyChallengeError(
+      "Challenge expired or not found",
+      "challenge_not_found",
+    );
+  }
+
+  const user = await loadSignInUser(runtime, input.fingerprint);
 
   if (!user) {
     throw new VerifyChallengeError(
@@ -192,7 +228,10 @@ export async function verifyChallenge(
     );
   }
 
-  const publicKey = base64ToBytes(user.signingPublicKey);
+  // A device signs in with its own key (#3503); the root identity with its.
+  const publicKey = base64ToBytes(
+    user.deviceSigningPublicKey ?? user.signingPublicKey,
+  );
   // Defense in depth: the query matches the fingerprint column, but auth should
   // fail closed if stored signing key material ever drifts from that binding.
   if ((await toFingerprint(publicKey)) !== input.fingerprint) {
@@ -225,6 +264,8 @@ export async function verifyChallenge(
     joinedTwoFactorRecord(user),
   );
   const session = await openVerifiedSession(runtime, input, {
+    deviceId: user.deviceId,
+    rootFingerprint: user.fingerprint,
     twoFactorRequiredOrganizationIds: user.twoFactorRequiredOrganizationIds,
     twoFactorVerified: secondFactor.status === "verified",
     userId: user.id,

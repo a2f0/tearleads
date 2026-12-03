@@ -23,6 +23,12 @@ import {
   type UserDeviceChainHead,
 } from "./store";
 
+/** A committed state: the new head and the devices that state removed. */
+export interface UserDeviceStateCommit {
+  readonly head: UserDeviceChainHead;
+  readonly removedDeviceIds: readonly string[];
+}
+
 /** A refused device-state commit, with its HTTP status and stable code. */
 export class UserDeviceStateRequestError extends Error {
   constructor(
@@ -81,6 +87,16 @@ function headOf(progress: UserDeviceChainProgress): UserDeviceChainHead {
   };
 }
 
+/** The head, and the devices the head state itself removed. */
+function committed(progress: UserDeviceChainProgress): UserDeviceStateCommit {
+  return {
+    head: headOf(progress),
+    removedDeviceIds: progress.devices
+      .filter((device) => device.removedVersion === progress.head.version)
+      .map((device) => device.deviceId),
+  };
+}
+
 /**
  * Whether `bundle` is the stored head itself, in canonical form: the state
  * with its signature, the keys it introduced, the envelopes, and the keyring.
@@ -135,13 +151,15 @@ async function commitInTransaction(
   tx: DatabaseTransaction,
   userId: string,
   bundle: UserDeviceStateBundle,
-): Promise<UserDeviceChainHead> {
+): Promise<UserDeviceStateCommit> {
   await lockUserDeviceChain(tx, userId);
   const identity = await loadUserRootIdentity(tx, userId);
   if (!identity) throw new UserDeviceStateNotFoundError("User not found");
   const progress = await loadUserDeviceChainProgress(tx, userId);
   if (progress && (await isStoredHead(tx, progress, bundle))) {
-    return headOf(progress);
+    // A retry sweeps again: the first attempt may have stored the state and
+    // failed before ending the removed devices' sessions.
+    return committed(progress);
   }
   const verified = await verifyUserDeviceStateBundle({
     identity,
@@ -171,7 +189,7 @@ async function commitInTransaction(
     link: bundle.link,
     verified: verified.value,
   });
-  return headOf(next);
+  return committed(next);
 }
 
 /**
@@ -183,7 +201,7 @@ export async function runCommitUserDeviceStateWorkflow(
   db: ApiDatabase,
   userId: string,
   bundle: UserDeviceStateBundle,
-): Promise<UserDeviceChainHead> {
+): Promise<UserDeviceStateCommit> {
   if (bundle.link.state.userId !== userId) {
     throw new UserDeviceStateRequestError(
       "user_device_state_unauthorized",

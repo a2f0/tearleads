@@ -305,7 +305,7 @@ export const identitySessionClientSurface = [
   `${sdk}/client/twoFactor/index.ts`,
   `${sdk}/client/identity/keyPackage.ts`,
   `${sdk}/client/identity/userIdentities.ts`,
-  `${sdk}/client/session/deviceEnrollment.ts`,
+  `${sdk}/client/session/installDevice.ts`,
   `${sdk}/client/session/sessionRecoveryErrors.ts`,
   `${sdk}/client/session/sessionRootAuthority.ts`,
   `${sdk}/client/session/sessionTypes.ts`,

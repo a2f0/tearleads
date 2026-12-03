@@ -4,6 +4,7 @@ import {
 } from "@tearleads/api-shared/postgres";
 import {
   organizationRosterEntries,
+  userDevices,
   users,
   userTwoFactor,
 } from "@tearleads/api-shared/schema";
@@ -34,6 +35,8 @@ export interface UserStanding {
   readonly twoFactorEnabled: boolean;
   /** Organizations whose administrators require two-factor sign-in. */
   readonly twoFactorRequiredOrganizationIds: readonly string[];
+  /** Devices the user's device chain holds active (#3503). */
+  readonly activeDeviceIds: readonly string[];
 }
 
 /** Resolves the user's standing, stamping activity when not suspended. */
@@ -63,6 +66,17 @@ export const twoFactorRequiredOrganizationIdsSql = sql<string[]>`coalesce((
     and ${qualified(roster, roster.twoFactorRequired)}
 ), '{}'::text[])`;
 
+/**
+ * The devices the user row in scope holds active, as a correlated subquery.
+ * A chain holds at most 32 at once, read through the table's primary key.
+ */
+export const activeDeviceIdsSql = sql<string[]>`coalesce((
+  select array_agg(${qualified(userDevices, userDevices.deviceId)}::text)
+  from ${userDevices}
+  where ${qualified(userDevices, userDevices.userId)} = ${qualified(users, users.id)}
+    and ${qualified(userDevices, userDevices.removedVersion)} is null
+), '{}'::text[])`;
+
 /** Whether the user row in scope has two-factor turned on. */
 export const twoFactorEnabledSql = sql<boolean>`exists (
   select 1 from ${userTwoFactor}
@@ -88,12 +102,22 @@ export function sameOrganizationIds(
  */
 export function sessionStandingRefusal(
   session: {
+    readonly deviceId?: string | null | undefined;
     readonly twoFactorRequiredOrganizationIds: readonly string[];
     readonly twoFactorVerified: boolean;
   },
   standing: UserStanding,
 ): string | null {
   if (standing.suspended) return "Account suspended";
+  // A device's session stands only while the chain holds the device. The
+  // removal's own sweep ends it sooner; this is what holds if that sweep
+  // failed.
+  if (
+    session.deviceId &&
+    !standing.activeDeviceIds.includes(session.deviceId)
+  ) {
+    return "Device removed";
+  }
   if (!session.twoFactorVerified && standing.twoFactorEnabled) {
     return "Two-factor sign-in required";
   }
@@ -116,7 +140,8 @@ export function sessionStandingRefusal(
  * suspended, moves `last_active_at` forward, never back. A suspended
  * user's row keeps its timestamp, and a user that does not exist reads as not
  * suspended, as the separate read did. A session that a suspension's sweep
- * failed to revoke is still refused within one activity interval.
+ * failed to revoke is still refused within one activity interval, and so is
+ * a removed device's session that the removal's sweep missed.
  */
 export function createRecordActivityUnlessSuspended(
   db: DatabaseSession,
@@ -137,8 +162,10 @@ export function createRecordActivityUnlessSuspended(
         suspendedAt: users.suspendedAt,
         twoFactorEnabled: twoFactorEnabledSql,
         twoFactorRequiredOrganizationIds: twoFactorRequiredOrganizationIdsSql,
+        activeDeviceIds: activeDeviceIdsSql,
       });
     return {
+      activeDeviceIds: row?.activeDeviceIds ?? [],
       suspended: Boolean(row?.suspendedAt),
       twoFactorEnabled: Boolean(row?.twoFactorEnabled),
       twoFactorRequiredOrganizationIds:
