@@ -103,7 +103,6 @@ export async function setUpAdminGroupRoot() {
     containerId: ROOT_CONTAINER_ID,
     containerKey,
     metadataDocumentId: "root-metadata-document",
-    recipientEncapsulationPublicKey: memberKem.publicKey,
     signedAt: SIGNED_AT,
   });
   expect(

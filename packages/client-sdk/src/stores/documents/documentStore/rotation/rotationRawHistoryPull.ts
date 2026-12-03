@@ -126,6 +126,25 @@ type RawRotationPullInput = Parameters<
  * them, and the pull asks for one update while the scope isolates updates a
  * death left (#3194).
  */
+function createRemoteDocumentServiceForRawRotation(
+  runtime: DocumentStoreState["runtime"],
+): RemoteDocumentService {
+  const encapsulationSecretKey = unwrapSecretKeysFromRuntimeCrypto(
+    runtime.crypto,
+  );
+  if (!encapsulationSecretKey) {
+    throw new Error(
+      "Rotation raw-history recovery requires active user encryption keys",
+    );
+  }
+  return new RemoteDocumentService({
+    api: runtime.apiClient,
+    encapsulationSecretKey,
+    execSql: runtime.infra.execSql,
+    isRemoteSyncBlocked: runtime.util.isRemoteSyncBlocked,
+  });
+}
+
 async function pullRawRotationPage(
   input: RawRotationPullInput,
   page: ReturnType<typeof assertRotationRecoveryPrerequisites> & {
@@ -137,7 +156,7 @@ async function pullRawRotationPage(
     >[0]["writerProjection"];
   },
 ) {
-  const { author, documentId, encapsulationKeyPair } = page;
+  const { author, documentId } = page;
   const { planningRecord, pullContinuation, writerProjection } = page;
   const maxPageUpdates = await claimThenReadDocumentRotationPageLimit({
     documentId,
@@ -152,14 +171,9 @@ async function pullRawRotationPage(
     let abandonReason: string | null = null;
     // Each page reads the live runtime, as the bag it replaced did; the key
     // stays the one the prerequisites checked.
-    const remoteDocuments = new RemoteDocumentService({
-      api: input.state.runtime.apiClient,
-      encapsulationSecretKey:
-        unwrapSecretKeysFromRuntimeCrypto(input.state.runtime.crypto) ??
-        encapsulationKeyPair.secretKey,
-      execSql: input.state.runtime.infra.execSql,
-      isRemoteSyncBlocked: input.state.runtime.util.isRemoteSyncBlocked,
-    });
+    const remoteDocuments = createRemoteDocumentServiceForRawRotation(
+      input.state.runtime,
+    );
     const synced = await remoteDocuments.syncRemoteDocument({
       author,
       documentId,

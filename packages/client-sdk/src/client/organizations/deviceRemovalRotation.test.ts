@@ -1,8 +1,18 @@
 import { expect, test } from "bun:test";
 import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
+import { createTestExecSql } from "@tearleads/test-utils";
+import {
+  clearPendingPersonalOrgRotation,
+  loadPendingPersonalOrgRotation,
+  markPendingPersonalOrgRotation,
+} from "../../data/trustedUserIdentity";
 import { PrincipalPolicyService } from "../../workflows/principals/principalPolicyService";
 import type { InternalRuntime } from "../runtime/workflowRuntime";
-import { rotatePersonalOrganizationAfterDeviceRemoval } from "./deviceRemovalRotation";
+import {
+  flushPendingPersonalOrgRotation,
+  recordAndRotatePersonalOrganizationAfterDeviceRemoval,
+  rotatePersonalOrganizationAfterDeviceRemoval,
+} from "./deviceRemovalRotation";
 
 function stubRuntime(overrides?: {
   readonly defaultOrganizationId?: string | null;
@@ -101,4 +111,69 @@ test("rotatePersonalOrganizationAfterDeviceRemoval logs and returns rotated: fal
   expect(logged[0]?.message).toBe(
     "Personal organization rotation after device removal failed",
   );
+});
+
+test("recordAndRotatePersonalOrganizationAfterDeviceRemoval persists a pending marker on failure and flush retries it", async () => {
+  const { close, execSql } = await createTestExecSql("pending-org-rotation");
+  try {
+    const scope = {
+      identityTrustDomain: "https://api.example.test",
+      userId: "user-1",
+    };
+    const logged: Array<{ message: string | Error; cause: unknown }> = [];
+    const database = { execSql, status: "ready" as const };
+
+    // Immediate rotation fails while offline -> durable marker stays at epoch 2.
+    const outcome = await recordAndRotatePersonalOrganizationAfterDeviceRemoval(
+      {
+        database,
+        identityTrustDomain: scope.identityTrustDomain,
+        logError: (message, cause) => logged.push({ message, cause }),
+        runtime: stubRuntime(),
+        stillCurrent: () => true,
+        targetKeyEpoch: 2,
+        userId: scope.userId,
+      },
+    );
+    expect(outcome.rotated).toBe(false);
+    expect(await loadPendingPersonalOrgRotation(execSql, scope)).toBe(2);
+
+    // Flushing before the install holds epoch 2 is a no-op and preserves the marker.
+    const premature = await flushPendingPersonalOrgRotation({
+      currentKeyEpoch: 1,
+      database,
+      identityTrustDomain: scope.identityTrustDomain,
+      logError: (message, cause) => logged.push({ message, cause }),
+      runtime: stubRuntime(),
+      stillCurrent: () => true,
+      userId: scope.userId,
+    });
+    expect(premature).toEqual({ status: "none" });
+    expect(await loadPendingPersonalOrgRotation(execSql, scope)).toBe(2);
+
+    // Flushing once epoch 2 keys are held attempts rotation and leaves the marker
+    // intact if the retry still fails.
+    const failedRetry = await flushPendingPersonalOrgRotation({
+      currentKeyEpoch: 2,
+      database,
+      identityTrustDomain: scope.identityTrustDomain,
+      logError: (message, cause) => logged.push({ message, cause }),
+      runtime: stubRuntime(),
+      stillCurrent: () => true,
+      userId: scope.userId,
+    });
+    expect(failedRetry.status).toBe("failed");
+    expect(await loadPendingPersonalOrgRotation(execSql, scope)).toBe(2);
+
+    // Recording a newer removal (epoch 3) raises the marker, and clearing epoch 2
+    // does not erase epoch 3; clearing epoch 3 removes the marker.
+    await markPendingPersonalOrgRotation(execSql, scope, 3);
+    expect(await loadPendingPersonalOrgRotation(execSql, scope)).toBe(3);
+    await clearPendingPersonalOrgRotation(execSql, scope, 2);
+    expect(await loadPendingPersonalOrgRotation(execSql, scope)).toBe(3);
+    await clearPendingPersonalOrgRotation(execSql, scope, 3);
+    expect(await loadPendingPersonalOrgRotation(execSql, scope)).toBeNull();
+  } finally {
+    close();
+  }
 });

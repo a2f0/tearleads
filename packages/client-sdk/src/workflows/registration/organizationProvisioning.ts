@@ -196,7 +196,6 @@ export async function buildOrganizationProvisioningArtifacts(
     adminGroup: initialAdminGroup,
     author,
     bootstrap,
-    recipientEncapsulationPublicKey: input.userEncryptionKey.publicKey,
     rootContainerId: input.rootContainerId,
     targetSecretKey: input.userEncryptionKeyPair.secretKey,
   });

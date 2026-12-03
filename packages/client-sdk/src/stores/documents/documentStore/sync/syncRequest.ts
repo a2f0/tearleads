@@ -198,12 +198,14 @@ function documentImportJudge(
 
 function createRemoteDocumentServiceForSync(
   runtime: DocumentStoreState["runtime"],
-  fallbackSecretKey: Uint8Array,
-): RemoteDocumentService {
+): RemoteDocumentService | null {
+  const encapsulationSecretKey = unwrapSecretKeysFromRuntimeCrypto(
+    runtime.crypto,
+  );
+  if (!encapsulationSecretKey) return null;
   return new RemoteDocumentService({
     api: runtime.apiClient,
-    encapsulationSecretKey:
-      unwrapSecretKeysFromRuntimeCrypto(runtime.crypto) ?? fallbackSecretKey,
+    encapsulationSecretKey,
     execSql: runtime.infra.execSql,
     isRemoteSyncBlocked: runtime.util.isRemoteSyncBlocked,
   });
@@ -222,10 +224,8 @@ function runRemoteDocumentSync(
   const writerProjectionGenerationAtStart = state.writerProjectionGeneration;
   state.awaitingAncestorRepair = false;
   // The generation's API client and executor with the pass's key.
-  const remoteDocuments = createRemoteDocumentServiceForSync(
-    runtime,
-    input.encapsulationKeyPair.secretKey,
-  );
+  const remoteDocuments = createRemoteDocumentServiceForSync(runtime);
+  if (!remoteDocuments) return Promise.resolve(null);
   return remoteDocuments.syncRemoteDocument({
     author,
     // Heal a stale content-key bundle from this full-history snapshot. Rotation

@@ -206,8 +206,7 @@ async function syncSingleContainerMetadata(input: {
   policyOperation: PrincipalPolicyOperation;
   syncContainerMetadata?: SyncContainerMetadata | undefined;
 }) {
-  const { containerState, encapsulationKeyPair, host, isCurrent, state } =
-    input;
+  const { containerState, host, isCurrent, state } = input;
   const metadataDocumentId = containerState.record.documentId;
   const readExecSql = state.runtime.infra.execSql;
   const owedReadBefore = await resolveInitialOwedMetadataRead(
@@ -223,9 +222,10 @@ async function syncSingleContainerMetadata(input: {
       readMetadataSyncSeq(state.metadataSyncSignalSeqById, metadataDocumentId),
     );
   }
-  const targetSecretKey =
-    unwrapSecretKeysFromRuntimeCrypto(state.runtime.crypto) ??
-    encapsulationKeyPair.secretKey;
+  const targetSecretKey = unwrapSecretKeysFromRuntimeCrypto(
+    state.runtime.crypto,
+  );
+  if (!targetSecretKey) return;
   const synced = await (
     input.syncContainerMetadata ?? syncContainerMetadataState
   )({

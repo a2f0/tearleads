@@ -26,9 +26,8 @@ import { createRoot, type Root, rootRuntimeOf } from "./client/root";
 import { ApiVersion } from "./client/runtime/apiVersion";
 import { Database } from "./client/runtime/database";
 import {
-  createTearleadsDevicesFacade,
+  createTearleadsDeviceSupport,
   createTearleadsIdentityFacade,
-  createUserEncryptionKeyHydrator,
   startAutomaticIdentityProvisioning,
   type UserEncryptionKeyHydrator,
 } from "./client/runtime/deviceKeyHydration";
@@ -146,8 +145,8 @@ export class Tearleads {
       apiBaseUrl,
       identityTrustDomain: options.identityTrustDomain,
     });
-    this.userEncryptionKeyHydrator =
-      this.createKeyHydrator(identityTrustDomain);
+    const deviceSupport = this.createDeviceSupport(identityTrustDomain);
+    this.userEncryptionKeyHydrator = deviceSupport.hydrator;
     const security = this.createSecurityIncidents(identityTrustDomain, options);
     this.securityIncidents = security.incidents;
     this.disposeSecurityIncidents = security.dispose;
@@ -172,6 +171,7 @@ export class Tearleads {
       options,
       security.report,
     );
+    deviceSupport.bindRuntime(runtime);
     this.bindTrustedIdentityRuntime(runtime);
     this.runtime = runtime.publicRuntime;
     this.documents = createDocuments({
@@ -191,11 +191,7 @@ export class Tearleads {
     this.twoFactor = createTwoFactor(this.apiClient, this.session, {
       onSessionVerified: () => requestAllDomainSyncLanes(this.domainScope),
     });
-    this.devices = this.createDevicesFacade(
-      identityTrustDomain,
-      runtime,
-      security.report,
-    );
+    this.devices = deviceSupport.createDevices(runtime, security.report);
     this.userIdentities = createUserIdentities({
       getOrganizationId: () => this.session.organizationId,
       reportSecurityIncident: security.report,
@@ -214,33 +210,15 @@ export class Tearleads {
     }
   }
 
-  private createKeyHydrator(
-    identityTrustDomain: string | null,
-  ): UserEncryptionKeyHydrator {
-    return createUserEncryptionKeyHydrator({
+  private createDeviceSupport(identityTrustDomain: string | null) {
+    return createTearleadsDeviceSupport({
       api: this.apiClient,
       currentScope: () => this.currentEncryptionKeyScope(this.session),
       database: this.database,
       deviceKeys: this.deviceKeys,
       getIdentity: () => this.identity,
       identityTrustDomain,
-    });
-  }
-
-  private createDevicesFacade(
-    identityTrustDomain: string | null,
-    runtime: InternalRuntime,
-    reportSecurityIncident: SecurityIncidentReporter,
-  ): UserDevices {
-    return createTearleadsDevicesFacade({
-      api: this.apiClient,
-      database: this.database,
-      deviceKeys: this.deviceKeys,
-      identity: this.identity,
-      identityTrustDomain,
       logError: this.logError,
-      reportSecurityIncident,
-      runtime,
       session: () => this.session,
     });
   }

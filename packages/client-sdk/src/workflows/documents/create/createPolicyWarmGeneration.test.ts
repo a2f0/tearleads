@@ -65,7 +65,6 @@ test("expired document create does not fetch or cache a refreshed group policy",
     containerId,
     containerKey: crypto.getRandomValues(new Uint8Array(32)),
     metadataDocumentId: `${containerId}-metadata`,
-    recipientEncapsulationPublicKey: memberKem.publicKey,
     signedAt: SIGNED_AT,
   });
   const initialProjection = rootContainerWriterProjectionFromCreatePlan(

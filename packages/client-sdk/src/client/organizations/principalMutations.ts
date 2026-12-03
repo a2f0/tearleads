@@ -297,7 +297,7 @@ export async function revokeOrganizationGrant(
   input: PrincipalMutationRuntime & OrganizationGrantRef,
 ) {
   const signingContext = requireSigningContext(input);
-  const encapsulationKeyPair = requireEncapsulationKeyPair(input.runtime);
+  requireEncapsulationKeyPair(input.runtime);
   if (input.runtime.infra.dbStatus !== "ready") {
     throw new Error("Organization local database is unavailable");
   }
@@ -334,14 +334,20 @@ export async function revokeOrganizationGrant(
           ).response;
           return { readModel, receipt, startedIn };
         }
+        const encapsulationSecretKey = unwrapSecretKeysFromRuntimeCrypto(
+          input.runtime.crypto,
+        );
+        if (!encapsulationSecretKey) {
+          throw new ProjectionDependencyUnavailableError(
+            "User encryption keys are unavailable",
+          );
+        }
         const receipt = await revokeOrganizationContainerGrant({
           stillCurrent: input.stillCurrent,
           containerId: input.containerId,
           containers: new ContainerMutationService({
             api: input.runtime.apiClient,
-            encapsulationSecretKey:
-              unwrapSecretKeysFromRuntimeCrypto(input.runtime.crypto) ??
-              encapsulationKeyPair.secretKey,
+            encapsulationSecretKey,
             execSql: input.runtime.infra.execSql,
             reportSecurityIncident: input.runtime.util.reportSecurityIncident,
             resolveTrustedUserIdentity:

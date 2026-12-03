@@ -309,7 +309,6 @@ export async function buildRootContainerCreatePlan(input: {
   containerId: string;
   containerKey?: Uint8Array | undefined;
   metadataDocumentId: string;
-  recipientEncapsulationPublicKey?: Uint8Array | undefined;
   recipientUserEncryptionKey?: UserEncryptionKeyTarget | undefined;
   signedAt?: string | undefined;
 }): Promise<MaterializedContainerCreatePlan> {

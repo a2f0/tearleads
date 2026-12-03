@@ -13,7 +13,10 @@ import {
 import type { TearleadsOptions } from "../../TearleadsOptions";
 import type { Blobs } from "../blobs";
 import { createIdentity, type Identity } from "../identity";
-import { rotatePersonalOrganizationAfterDeviceRemoval } from "../organizations";
+import {
+  flushPendingPersonalOrgRotation,
+  recordAndRotatePersonalOrganizationAfterDeviceRemoval,
+} from "../organizations";
 import {
   createUserDevices,
   type DeviceEncryptionKeyScope,
@@ -42,11 +45,15 @@ export function createTearleadsDevicesFacade(input: {
     database: input.database,
     identity: input.identity,
     identityTrustDomain: input.identityTrustDomain,
-    onOtherDeviceRemoved: (stillCurrent) =>
-      rotatePersonalOrganizationAfterDeviceRemoval({
+    onOtherDeviceRemoved: (stillCurrent, targetKeyEpoch) =>
+      recordAndRotatePersonalOrganizationAfterDeviceRemoval({
+        database: input.database,
+        identityTrustDomain: input.identityTrustDomain,
         logError: input.logError,
         runtime: input.runtime,
         stillCurrent,
+        targetKeyEpoch,
+        userId: input.session().userId,
       }),
     onSelfRemoved: (authToken) => input.deviceKeys.forgetSession(authToken),
     onUserEncryptionKeysChanged: (scope, secretKeys) =>
@@ -54,6 +61,41 @@ export function createTearleadsDevicesFacade(input: {
     reportSecurityIncident: input.reportSecurityIncident,
     session: input.session,
   });
+}
+
+export function createTearleadsDeviceSupport(input: {
+  readonly api: ApiClient;
+  readonly currentScope: () => DeviceEncryptionKeyScope;
+  readonly database: Database;
+  readonly deviceKeys: InstallDeviceKeyHolder;
+  readonly getIdentity: () => Identity;
+  readonly identityTrustDomain: string | null;
+  readonly logError: (message: string | Error, cause?: unknown) => void;
+  readonly session: () => Session;
+}) {
+  let internalRuntime: InternalRuntime | null = null;
+  return {
+    bindRuntime(runtime: InternalRuntime) {
+      internalRuntime = runtime;
+    },
+    createDevices(
+      runtime: InternalRuntime,
+      reportSecurityIncident: Parameters<
+        typeof createUserDevices
+      >[0]["reportSecurityIncident"],
+    ): UserDevices {
+      return createTearleadsDevicesFacade({
+        ...input,
+        identity: input.getIdentity(),
+        reportSecurityIncident,
+        runtime,
+      });
+    },
+    hydrator: createUserEncryptionKeyHydrator({
+      ...input,
+      getRuntime: () => internalRuntime,
+    }),
+  };
 }
 
 export function createTearleadsIdentityFacade(input: {
@@ -104,6 +146,9 @@ async function recoverAdvancedEpochKeys(input: {
     "encapsulationKeyPair" | "signingKeyPair"
   >;
   readonly identityTrustDomain: string;
+  readonly onEnrolledKeysReady?:
+    | ((scope: DeviceEncryptionKeyScope, keyEpochCount: number) => void)
+    | undefined;
   readonly progress: UserDeviceChainProgress;
   readonly scope: DeviceEncryptionKeyScope;
 }): Promise<void> {
@@ -191,6 +236,7 @@ async function recoverAdvancedEpochKeys(input: {
       deriveUserEncryptionSecretKeys(keyEpochSecrets),
       input.scope,
     );
+    input.onEnrolledKeysReady?.(input.scope, keyEpochSecrets.length);
   }
 }
 
@@ -200,6 +246,9 @@ async function hydrateEnrollmentKeys(input: {
   readonly deviceKeys: InstallDeviceKeyHolder;
   readonly execSql: NonNullable<Database["execSql"]>;
   readonly identityTrustDomain: string;
+  readonly onEnrolledKeysReady?:
+    | ((scope: DeviceEncryptionKeyScope, keyEpochCount: number) => void)
+    | undefined;
   readonly scope: DeviceEncryptionKeyScope;
   readonly userId: string;
 }): Promise<void> {
@@ -219,6 +268,47 @@ async function hydrateEnrollmentKeys(input: {
       ? deriveUserEncryptionSecretKeys(enrollment.keyEpochSecrets)
       : [];
   input.deviceKeys.adoptUserEncryptionKeys(secretKeys, input.scope);
+  if (secretKeys.length > 0) {
+    input.onEnrolledKeysReady?.(input.scope, secretKeys.length);
+  }
+}
+
+function createPendingRotationRetryScheduler(input: {
+  readonly currentScope: () => DeviceEncryptionKeyScope;
+  readonly database: Database;
+  readonly getRuntime?: (() => InternalRuntime | null) | undefined;
+  readonly identityTrustDomain: string | null;
+  readonly logError?:
+    | ((message: string | Error, cause?: unknown) => void)
+    | undefined;
+}): (scope: DeviceEncryptionKeyScope, keyEpochCount: number) => void {
+  let retryingRotationKey: string | null = null;
+  return (scope, keyEpochCount) => {
+    const runtime = input.getRuntime?.();
+    const identityTrustDomain = input.identityTrustDomain;
+    if (!runtime || !identityTrustDomain || !scope.userId) return;
+    const retryKey = JSON.stringify([
+      scope.databaseId,
+      scope.rootFingerprint,
+      scope.userId,
+      keyEpochCount,
+    ]);
+    if (retryingRotationKey === retryKey) return;
+    retryingRotationKey = retryKey;
+    void flushPendingPersonalOrgRotation({
+      currentKeyEpoch: keyEpochCount,
+      database: input.database,
+      identityTrustDomain,
+      logError: input.logError ?? (() => undefined),
+      runtime,
+      stillCurrent: () => sameHydrationScope(input.currentScope(), scope),
+      userId: scope.userId,
+    })
+      .catch(() => undefined)
+      .finally(() => {
+        if (retryingRotationKey === retryKey) retryingRotationKey = null;
+      });
+  };
 }
 
 export function createUserEncryptionKeyHydrator(input: {
@@ -230,11 +320,16 @@ export function createUserEncryptionKeyHydrator(input: {
     Identity,
     "encapsulationKeyPair" | "signingKeyPair"
   >;
+  readonly getRuntime?: (() => InternalRuntime | null) | undefined;
   readonly identityTrustDomain: string | null;
+  readonly logError?:
+    | ((message: string | Error, cause?: unknown) => void)
+    | undefined;
 }): UserEncryptionKeyHydrator {
   let hydratingScopeKey: string | null = null;
   let syncingEpochKey: string | null = null;
   let syncingEpochPromise: Promise<void> | null = null;
+  const onEnrolledKeysReady = createPendingRotationRetryScheduler(input);
   return {
     hydrate(scope) {
       const execSql = input.database.execSql;
@@ -263,6 +358,7 @@ export function createUserEncryptionKeyHydrator(input: {
         deviceKeys: input.deviceKeys,
         execSql,
         identityTrustDomain,
+        onEnrolledKeysReady,
         scope,
         userId: scope.userId,
       })
@@ -297,6 +393,7 @@ export function createUserEncryptionKeyHydrator(input: {
       const run = recoverAdvancedEpochKeys({
         ...input,
         identityTrustDomain,
+        onEnrolledKeysReady,
         progress,
         scope,
       })

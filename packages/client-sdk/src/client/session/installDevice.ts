@@ -156,33 +156,67 @@ export interface UserDevices {
   remove(deviceId: string): Promise<RemoveUserDeviceOutcome>;
 }
 
+type CreateUserDevicesDependencies = Pick<
+  InstallDeviceDependencies,
+  "api" | "database" | "identityTrustDomain" | "session"
+> & {
+  readonly identity: Pick<Identity, "snapshot">;
+  /** Records a chain that fails verification as a security incident. */
+  readonly reportSecurityIncident: SecurityIncidentReporter;
+  /**
+   * This install is no longer a device of the chain, as the session with
+   * `authToken` found out: the device key that session holds signs no more.
+   */
+  readonly onSelfRemoved: (authToken: string | null) => void;
+  /** Called when a non-self removal advances this install's user key epochs. */
+  readonly onUserEncryptionKeysChanged?:
+    | ((
+        scope: DeviceEncryptionKeyScope,
+        secretKeys: readonly Uint8Array[],
+      ) => void)
+    | undefined;
+  /** Runs after a non-self removal commits and local keys have updated. */
+  readonly onOtherDeviceRemoved?:
+    | ((
+        stillCurrent: () => boolean,
+        targetKeyEpoch: number,
+      ) => Promise<{ readonly rotated: boolean }>)
+    | undefined;
+};
+
+async function settleRemovedDeviceOutcome(
+  dependencies: CreateUserDevicesDependencies,
+  outcome: RemoveUserDeviceOutcome,
+  scope: DeviceEncryptionKeyScope,
+  signedIn: () => boolean,
+  updatedKeyEpochSecrets: readonly Uint8Array[] | null,
+): Promise<RemoveUserDeviceOutcome> {
+  if (outcome.status !== "removed") return outcome;
+  if (outcome.thisInstall) {
+    if (signedIn()) {
+      dependencies.onSelfRemoved(dependencies.session().authToken);
+      dependencies.onUserEncryptionKeysChanged?.(scope, []);
+    }
+    return outcome;
+  }
+  if (!updatedKeyEpochSecrets) return outcome;
+  if (signedIn()) {
+    dependencies.onUserEncryptionKeysChanged?.(
+      scope,
+      deriveUserEncryptionSecretKeys(updatedKeyEpochSecrets),
+    );
+  }
+  const rotation = await dependencies.onOtherDeviceRemoved?.(
+    signedIn,
+    updatedKeyEpochSecrets.length,
+  );
+  return rotation !== undefined
+    ? { ...outcome, personalOrgRotated: rotation.rotated }
+    : outcome;
+}
+
 export function createUserDevices(
-  dependencies: Pick<
-    InstallDeviceDependencies,
-    "api" | "database" | "identityTrustDomain" | "session"
-  > & {
-    readonly identity: Pick<Identity, "snapshot">;
-    /** Records a chain that fails verification as a security incident. */
-    readonly reportSecurityIncident: SecurityIncidentReporter;
-    /**
-     * This install is no longer a device of the chain, as the session with
-     * `authToken` found out: the device key that session holds signs no more.
-     */
-    readonly onSelfRemoved: (authToken: string | null) => void;
-    /** Called when a non-self removal advances this install's user key epochs. */
-    readonly onUserEncryptionKeysChanged?:
-      | ((
-          scope: DeviceEncryptionKeyScope,
-          secretKeys: readonly Uint8Array[],
-        ) => void)
-      | undefined;
-    /** Runs after a non-self removal commits and local keys have updated. */
-    readonly onOtherDeviceRemoved?:
-      | ((
-          stillCurrent: () => boolean,
-        ) => Promise<{ readonly rotated: boolean }>)
-      | undefined;
-  },
+  dependencies: CreateUserDevicesDependencies,
 ): UserDevices {
   const input = (): DeviceEnrollmentInput => {
     const { database, identity, identityTrustDomain } = dependencies;
@@ -254,24 +288,13 @@ export function createUserDevices(
           deviceId,
         ),
       );
-      if (outcome.status === "removed" && signedIn()) {
-        if (outcome.thisInstall) {
-          dependencies.onSelfRemoved(dependencies.session().authToken);
-          dependencies.onUserEncryptionKeysChanged?.(scope, []);
-          return outcome;
-        }
-        if (updatedKeyEpochSecrets) {
-          dependencies.onUserEncryptionKeysChanged?.(
-            scope,
-            deriveUserEncryptionSecretKeys(updatedKeyEpochSecrets),
-          );
-          const rotation = await dependencies.onOtherDeviceRemoved?.(signedIn);
-          if (rotation !== undefined) {
-            return { ...outcome, personalOrgRotated: rotation.rotated };
-          }
-        }
-      }
-      return outcome;
+      return settleRemovedDeviceOutcome(
+        dependencies,
+        outcome,
+        scope,
+        signedIn,
+        updatedKeyEpochSecrets,
+      );
     },
   };
 }

@@ -253,16 +253,17 @@ function buildPrincipalMemberEnvelopeRows(input: {
         `Principal member envelope targets unknown member ${recipientKey}`,
       );
     }
-    const citedState =
+    const citedState:
+      | {
+          readonly keyEpoch: number;
+          readonly userEncryptionKeyFingerprint: string;
+        }
+      | undefined =
       expectedRecipient.userDeviceStateHash === envelope.userDeviceStateHash
         ? {
             keyEpoch: expectedRecipient.userKeyEpoch,
-            stateHash: expectedRecipient.userDeviceStateHash,
             userEncryptionKeyFingerprint:
               expectedRecipient.memberKeyFingerprint,
-            userEncryptionPublicKey: expectedRecipient.encapsulationPublicKey,
-            userId: expectedRecipient.userId,
-            version: 0,
           }
         : input.citedUserStates.get(
             userDeviceStateRefKey(

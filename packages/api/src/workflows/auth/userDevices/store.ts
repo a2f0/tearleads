@@ -23,7 +23,7 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   forgetCurrentUserDeviceHead,
   rememberCurrentUserDeviceHead,
-} from "../../../access/read/userDeviceHeads";
+} from "../../../access/write/userDeviceHeads";
 import { booleanExpression } from "../../../utils/postgresSql";
 import {
   acquireTransactionLock,

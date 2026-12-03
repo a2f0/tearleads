@@ -70,7 +70,6 @@ export async function createCurrentGrantConfirmationFixture() {
     author,
     containerId,
     metadataDocumentId: crypto.randomUUID(),
-    recipientEncapsulationPublicKey: keyPair.publicKey,
   });
   const projection = {
     ...rootContainerWriterProjectionFromCreatePlan(root.plan),

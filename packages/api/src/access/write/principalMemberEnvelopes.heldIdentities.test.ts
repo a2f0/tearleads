@@ -149,8 +149,9 @@ function membersOf(
 
 // Each case replaces the wraps of its own fresh state: wraps already stored
 // for a state are returned without a recipient read.
-test("member recipients come from the identity rows a transaction holds", async () => {
-  // Every member's identity row is held: no read of `users` at all.
+test("member recipients are resolved from user_device_states when every member row is held", async () => {
+  // Even when every member's identity row is held, recipient keys come from
+  // user_device_states with no read of `users`.
   const fixture = await groupFixture();
   const allHeld = await replaceHolding(fixture, fixture.userIds);
   expect(allHeld.usersSelects).toEqual([]);

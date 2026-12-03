@@ -639,10 +639,14 @@ device a host persists with the session. See
 `tearleads.devices` lists and removes the devices of the signed-in user's
 [device chain](../user-device-state.md): `list()` returns each active device
 as a `UserDeviceSummary` (`deviceId`, `addedAt`, `isThisInstall`), and
-`remove(deviceId)` returns a `RemoveUserDeviceOutcome` (`removed`,
-`not_active`, or `unavailable`). The root entry point exports those types and
-the facade's type, `UserDevices`. Sessions report the device that opened them
-as `UserSession.deviceId`.
+`remove(deviceId)` returns a `RemoveUserDeviceOutcome` (`removed` with
+`thisInstall` and optional `personalOrgRotated`, `not_active`, or
+`unavailable`). The root entry point exports those types and the facade's type,
+`UserDevices`. Sessions report the device that opened them as
+`UserSession.deviceId`. Direct-user root container plans built with
+`buildRootContainerCreatePlan` accept `recipientUserEncryptionKey` targeting
+the recipient's active user encryption key epoch rather than a root recovery
+key.
 
 ## Package Contract
 

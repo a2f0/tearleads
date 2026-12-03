@@ -231,12 +231,14 @@ async function hasDurableDocumentForCreate(
 
 function createRemoteDocumentServiceForCreate(
   runtime: DocumentStoreState["runtime"],
-  fallbackSecretKey: Uint8Array,
-): RemoteDocumentService {
+): RemoteDocumentService | null {
+  const encapsulationSecretKey = unwrapSecretKeysFromRuntimeCrypto(
+    runtime.crypto,
+  );
+  if (!encapsulationSecretKey) return null;
   return new RemoteDocumentService({
     api: runtime.apiClient,
-    encapsulationSecretKey:
-      unwrapSecretKeysFromRuntimeCrypto(runtime.crypto) ?? fallbackSecretKey,
+    encapsulationSecretKey,
     execSql: runtime.infra.execSql,
     isRemoteSyncBlocked: runtime.util.isRemoteSyncBlocked,
     logError: runtime.util.logError,
@@ -247,7 +249,7 @@ export async function ensureRemoteDocument(
   state: DocumentStoreState,
   currentDoc: DocumentState,
   nextRecord: DocumentRecord | null,
-  encapsulationKeyPair: EncapsulationKeyPair,
+  _encapsulationKeyPair: EncapsulationKeyPair,
   policyOperation: PrincipalPolicyOperation,
   generation?: DocumentStoreSyncGeneration,
   seed?: CreateSeed,
@@ -301,10 +303,8 @@ export async function ensureRemoteDocument(
 
   const writerProjectionGeneration = state.writerProjectionGeneration;
   // The runtime this create read before its awaits, with the pass's key.
-  const remoteDocuments = createRemoteDocumentServiceForCreate(
-    runtime,
-    encapsulationKeyPair.secretKey,
-  );
+  const remoteDocuments = createRemoteDocumentServiceForCreate(runtime);
+  if (!remoteDocuments) return nextRecord;
   const created = await remoteDocuments.createRemoteDocument({
     author,
     containerId: runtime.state.containerId,
