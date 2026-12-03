@@ -301,9 +301,46 @@ test("a head may not shrink or change between the pages of one read", async () =
       heads({ version: 3, stateHash: "d".repeat(64) })(identity, wanted),
     ),
   ).toBe("equivocation");
+  // The same head with another state, on a page that brings no links.
+  let page = 0;
+  const silent = createDeviceSignerResolver({
+    loadPage: async (_userId, afterVersion) => {
+      page += 1;
+      return page === 1
+        ? {
+            head: { version: 3, stateHash: hashes[2] ?? "" },
+            links: links.slice(afterVersion, afterVersion + 1),
+          }
+        : { head: { version: 3, stateHash: "d".repeat(64) }, links: [] };
+    },
+  });
+  expect(await refusal(silent(identity, wanted))).toBe("equivocation");
   // A larger head is a chain that grew; links that never reach it leave
   // the read unfinished, which is not a refusal.
   await expect(
     heads({ version: 9, stateHash: "d".repeat(64) })(identity, wanted),
   ).rejects.toBeInstanceOf(ProjectionDependencyUnavailableError);
+});
+
+test("a chain verified under one root is not held for another", async () => {
+  const { reads, resolve } = server(() => links);
+  await resolve(identity, await citation(laptop, 3));
+  // The same user under another trusted root: the held chain is not its.
+  const other = createUserRoot(root.identity.userId);
+  const replaced = createTestTrustedUserIdentity({
+    encapsulationKeyFingerprint: await toFingerprint(
+      other.identity.rootRecoveryPublicKey,
+    ),
+    encapsulationPublicKey: other.identity.rootRecoveryPublicKey,
+    signingKeyFingerprint: await toFingerprint(
+      other.identity.rootSigningPublicKey,
+    ),
+    signingPublicKey: other.identity.rootSigningPublicKey,
+    userId: root.identity.userId,
+  });
+  await expect(
+    resolve(replaced, await citation(laptop, 3)),
+  ).rejects.toBeInstanceOf(KeyingVerificationError);
+  // It was read again from the start, and refused for its root.
+  expect(reads).toEqual([0, 0]);
 });

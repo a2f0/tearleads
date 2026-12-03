@@ -47,6 +47,26 @@ test("a session-bound resolver reads device chains only for its own sign-in", as
   );
 });
 
+test("a sign-in that ends while a chain is read gets no key", async () => {
+  let ended = false;
+  const signIn = {
+    epoch: 1,
+    guard: () => () => {
+      if (ended) throw new Error("the sign-in ended");
+    },
+  };
+  const bound = bindSessionIdentityResolver(
+    resolverWith(async () => {
+      ended = true;
+      return deviceKey;
+    }),
+    signIn,
+  )();
+  await expect(bound.deviceSigner?.(identity, citation)).rejects.toThrow(
+    "the sign-in ended",
+  );
+});
+
 test("a resolver that reads no device chains offers no device signer", () => {
   const signIn = { epoch: 1, guard: () => () => undefined };
   expect(

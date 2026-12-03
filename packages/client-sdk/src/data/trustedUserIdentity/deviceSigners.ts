@@ -72,6 +72,26 @@ function servedHead(
   return null;
 }
 
+/**
+ * Checks a page's head against the one an earlier page of the same read
+ * announced. A chain may grow during a read; it may not shrink, to nothing
+ * more to add or to a smaller head, or announce another state at that head.
+ */
+function assertHeadFollows(
+  userId: string,
+  earlier: ChainHead | null,
+  head: ChainHead | null,
+): void {
+  if (!earlier) return;
+  if (!head || head.version < earlier.version) throw rollback(userId);
+  if (
+    head.version === earlier.version &&
+    head.stateHash !== earlier.stateHash
+  ) {
+    throw equivocation(userId);
+  }
+}
+
 /** Whether `progress` holds every head a read's pages announced. */
 function reachedHeads(
   userId: string,
@@ -111,11 +131,7 @@ async function extendChain(
       progress?.stateHashes.length ?? 0,
     );
     const head = servedHead(userId, page, progress);
-    // A chain may grow during a read; it may not shrink, to nothing more to
-    // add or to a smaller head. A different state at a version an earlier
-    // page announced is caught once it is reached.
-    const announced = heads.at(-1)?.version ?? 0;
-    if ((head?.version ?? 0) < announced) throw rollback(userId);
+    assertHeadFollows(userId, heads.at(-1) ?? null, head);
     if (!head) return progress;
     heads.push(head);
     if (page.links.length === 0) break;
@@ -170,7 +186,14 @@ export function createDeviceSignerResolver(
     return read;
   };
   return async (identity, citation) => {
-    const key = `${identity.identityTrustDomain}\n${identity.userId}`;
+    // A chain is verified from one root, so it is held for that root: the
+    // same user under another trusted root starts from nothing.
+    const key = [
+      identity.identityTrustDomain,
+      identity.userId,
+      identity.signingKeyFingerprint,
+      identity.encapsulationKeyFingerprint,
+    ].join("\n");
     const held = chains.get(key);
     const progress = held?.stateHashes.includes(citation.stateHash)
       ? held

@@ -127,7 +127,10 @@ export function bindSessionIdentityResolver(
     if (deviceSigner) {
       const guarded: DeviceSignerResolver = async (identity, citation) => {
         guard();
-        return deviceSigner(identity, citation);
+        const key = await deviceSigner(identity, citation);
+        // The sign-in may have ended while the chain was read.
+        guard();
+        return key;
       };
       Object.assign(bound, { deviceSigner: guarded });
     }
