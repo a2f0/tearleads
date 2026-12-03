@@ -10,6 +10,7 @@ import {
   settleDocumentSyncLoroWindow,
 } from "../../../../workflows/documents";
 import type { PrincipalPolicyOperation } from "../../../../workflows/principals/principalPolicyService";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../../../workflows/shared/runtimeInput";
 import { requestDocumentStoreSync } from "../../registry";
 import { awaitInitializationForSync } from "../initialization";
 import { listPendingUpdates } from "../persistence";
@@ -48,6 +49,7 @@ function canRunScheduledSync(state: DocumentStoreState): boolean {
     state.runtime.state.online &&
     state.runtime.auth.isAuthenticated &&
     state.runtime.crypto.encapsulationKeyPair !== null &&
+    unwrapSecretKeysFromRuntimeCrypto(state.runtime.crypto) !== null &&
     resolveDocumentCreateAuthor(state.runtime) !== null
   );
 }

@@ -15,6 +15,7 @@ import {
 } from "../../../../workflows/documents";
 import { reportDocumentSyncQuarantine } from "../../../../workflows/documents/sync/reportDocumentSyncQuarantine";
 import type { PrincipalPolicyOperation } from "../../../../workflows/principals/principalPolicyService";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../../../workflows/shared/runtimeInput";
 import { chainIdentityWrite } from "../identityWriteChain";
 import {
   type DocumentState,
@@ -228,6 +229,20 @@ async function hasDurableDocumentForCreate(
   return false;
 }
 
+function createRemoteDocumentServiceForCreate(
+  runtime: DocumentStoreState["runtime"],
+  fallbackSecretKey: Uint8Array,
+): RemoteDocumentService {
+  return new RemoteDocumentService({
+    api: runtime.apiClient,
+    encapsulationSecretKey:
+      unwrapSecretKeysFromRuntimeCrypto(runtime.crypto) ?? fallbackSecretKey,
+    execSql: runtime.infra.execSql,
+    isRemoteSyncBlocked: runtime.util.isRemoteSyncBlocked,
+    logError: runtime.util.logError,
+  });
+}
+
 export async function ensureRemoteDocument(
   state: DocumentStoreState,
   currentDoc: DocumentState,
@@ -286,13 +301,10 @@ export async function ensureRemoteDocument(
 
   const writerProjectionGeneration = state.writerProjectionGeneration;
   // The runtime this create read before its awaits, with the pass's key.
-  const remoteDocuments = new RemoteDocumentService({
-    api: runtime.apiClient,
-    encapsulationSecretKey: encapsulationKeyPair.secretKey,
-    execSql: runtime.infra.execSql,
-    isRemoteSyncBlocked: runtime.util.isRemoteSyncBlocked,
-    logError: runtime.util.logError,
-  });
+  const remoteDocuments = createRemoteDocumentServiceForCreate(
+    runtime,
+    encapsulationKeyPair.secretKey,
+  );
   const created = await remoteDocuments.createRemoteDocument({
     author,
     containerId: runtime.state.containerId,

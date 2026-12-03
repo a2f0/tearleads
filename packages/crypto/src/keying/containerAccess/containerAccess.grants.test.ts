@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
 import { createVerifiedContainerAccessEvent } from "../access/accessEvent.testFixtures";
+import { createReferencedUserDeviceHead } from "../containerKek/containerUserRecipientKey.testFixtures";
 import { containerWrappingPublicKeyForTest } from "../containerKek/containerWrapping.testFixtures";
 import { fixtureHash } from "../core/canonical.testFixtures";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
@@ -38,6 +39,8 @@ test("verifyContainerAccessManifest rejects a forged API-only grant row", async 
     signer: adminSigning,
     signerUserId: adminUserId,
   });
+  const aliceHead = await createReferencedUserDeviceHead(aliceUserId);
+  const bobHead = await createReferencedUserDeviceHead(bobUserId);
   const body: ContainerAccessEventBody = {
     containerKeyPublicKey: previous.state.containerKeyPublicKey,
     eventType: "container.grant",
@@ -48,6 +51,7 @@ test("verifyContainerAccessManifest rejects a forged API-only grant row", async 
       accessLevel: "read",
     },
     referencedPrincipalHead: null,
+    referencedUserDeviceHead: aliceHead,
   };
   const event = await createVerifiedContainerAccessEvent({
     body,
@@ -70,6 +74,11 @@ test("verifyContainerAccessManifest rejects a forged API-only grant row", async 
         subjectId: bobUserId,
         accessLevel: "read",
       },
+    ],
+    referencedUserDeviceHeads: [
+      ...previous.state.referencedUserDeviceHeads,
+      aliceHead,
+      bobHead,
     ],
   };
   const forgedManifest = await deriveContainerAccessManifest(forgedState);
@@ -109,6 +118,7 @@ test("verifyContainerAccessManifest rejects container grants signed by non-admin
     signer: adminSigning,
     signerUserId: adminUserId,
   });
+  const aliceHead = await createReferencedUserDeviceHead(aliceUserId);
   const body: ContainerAccessEventBody = {
     containerKeyPublicKey: previous.state.containerKeyPublicKey,
     eventType: "container.grant",
@@ -119,6 +129,7 @@ test("verifyContainerAccessManifest rejects container grants signed by non-admin
       accessLevel: "read",
     },
     referencedPrincipalHead: null,
+    referencedUserDeviceHead: aliceHead,
   };
   const event = await createVerifiedContainerAccessEvent({
     body,
@@ -134,6 +145,10 @@ test("verifyContainerAccessManifest rejects container grants signed by non-admin
     previousManifestHash: previous.manifestHash,
     eventHash: event.eventHash,
     directGrants: [...previous.state.directGrants, body.grant],
+    referencedUserDeviceHeads: [
+      ...previous.state.referencedUserDeviceHeads,
+      aliceHead,
+    ],
   });
 
   const result = await verifyContainerAccessManifest({
@@ -170,6 +185,7 @@ test("container managed-principal grants commit matching principal heads", async
     containerKeyEpochId: "container-key-epoch-1",
     directGrants: [groupGrant],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
   };
 
   await expect(deriveContainerAccessManifest(state)).rejects.toThrow(

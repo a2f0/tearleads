@@ -11,6 +11,7 @@ import {
   principalPolicyBundleFromInitialPolicy,
   referencedPrincipalStateFromBundle,
 } from "../../../../test/helpers/data/principalPolicyBundles";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { cacheReferencedPolicies } from "../../../../test/helpers/workflows/policyCacheFixtures";
 import { PrincipalPolicyBundleRepository } from "../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import { buildInitialOrganizationPolicyRequest } from "../../../data/principals/organizationPolicyRequest";
@@ -94,6 +95,10 @@ test("principal policy sync authorizes empty group bundles from verified organiz
         memberGroupId: "members-group-1",
         organizationId,
         signingKeyPair,
+        userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+          publicKey: encapsulationKeyPair.publicKey,
+          userId: signerUserId,
+        }),
         userId: signerUserId,
       }),
     });

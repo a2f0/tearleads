@@ -23,6 +23,7 @@ import {
   projectionAccessManifestRecord,
   projectionContainerAccessManifestSchema,
   projectionContainerGrantPrincipalHeadsSchema,
+  projectionReferencedUserDeviceHeadSchema,
   projectionVerifiedAccessEventRecord,
   readProjectionVerifiedAccessEvent,
 } from "../../../keyingProjectionRecords";
@@ -66,6 +67,7 @@ const containerAccessStateSchema = projectionRecord({
   containerKeyPublicKey: projectionString,
   directGrants: z.array(containerDirectGrantSchema),
   referencedPrincipalHeads: projectionContainerGrantPrincipalHeadsSchema,
+  referencedUserDeviceHeads: z.array(projectionReferencedUserDeviceHeadSchema),
 });
 
 type ContainerAccessStateFields = z.output<typeof containerAccessStateSchema>;

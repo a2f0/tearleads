@@ -4101,7 +4101,9 @@ export type components = {
             memberEnvelopes: ({
                 kemCipherText: string;
                 memberKeyFingerprint: string;
+                userDeviceStateHash: string;
                 userId: string;
+                userKeyEpoch: number;
                 wrappedKey: string;
             } & {
                 [key: string]: unknown;
@@ -4568,13 +4570,17 @@ export type components = {
             /** @description Changes when preparation advances; clients stop after three identical tokens in a row. */
             progressToken: string;
         };
-        /** @description A member envelope: the principal's key for one key epoch, encapsulated to one member's key. */
+        /** @description A member envelope: the principal's key for one key epoch, encapsulated to one member's user encryption key. */
         PrincipalMemberEnvelopeResponse: {
-            /** @description ML-KEM-1024 encapsulation to the member's public key. */
+            /** @description ML-KEM-1024 encapsulation to the member's user encryption key. */
             kemCipherText: string;
-            /** @description Fingerprint of the member key the envelope targets. */
+            /** @description Fingerprint of the member's user encryption key the envelope targets. */
             memberKeyFingerprint: string;
+            /** @description State hash of the member's user device chain cited for this key epoch. */
+            userDeviceStateHash: string;
             userId: string;
+            /** @description Key epoch on the member's user device chain whose user encryption key this envelope targets. */
+            userKeyEpoch: number;
             /** @description The principal's key for this epoch, encrypted under the encapsulated secret. */
             wrappedKey: string;
         } & {
@@ -4827,7 +4833,9 @@ export type components = {
             memberEnvelopes: ({
                 kemCipherText: string;
                 memberKeyFingerprint: string;
+                userDeviceStateHash: string;
                 userId: string;
+                userKeyEpoch: number;
                 wrappedKey: string;
             } & {
                 [key: string]: unknown;
@@ -5006,7 +5014,7 @@ export type components = {
         RegistrationRequest: {
             /** @description The Privacy Policy and Terms of Service revision the user agreed to before registering: the documents' shared effective date (`YYYY-MM-DD`). The API registers only the current revision and records it, with the time of registration, on the identity. */
             acceptedLegalTermsVersion: string;
-            /** @description Base64 ML-KEM-1024 public key that key material is wrapped to. */
+            /** @description Base64 ML-KEM-1024 root recovery public key that key epochs are wrapped to for cold recovery. */
             encapsulationPublicKey: string;
             initialAdminGroup: components["schemas"]["CreateOrganizationGroupRequest"];
             initialMemberGroup: components["schemas"]["CreateOrganizationGroupRequest"];
@@ -5019,6 +5027,8 @@ export type components = {
             initialRosterProfileDocument?: components["schemas"]["ProvisionedDocumentRequest"];
             /** @description The organization's other system containers, such as Trash, each with its metadata document. */
             initialSystemContainers?: components["schemas"]["ProvisionedSystemContainerRequest"][];
+            /** @description Genesis signed user device state bundle enrolling the registering install's first device and opening user key epoch 1. */
+            initialUserDeviceState: components["schemas"]["CommitUserDeviceStateRequest"];
             organizationId: string;
             rootContainerId: string;
             /** @description Base64 ML-DSA-87 public key that signs the identity's events and sign-in challenges. */

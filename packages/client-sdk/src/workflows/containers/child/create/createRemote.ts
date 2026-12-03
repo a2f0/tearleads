@@ -20,6 +20,7 @@ import {
   requireProjectionUserKeyResolver,
 } from "../../../../data/keyingProjectionVerification";
 import { KeyingCheckpointRepository } from "../../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
+import type { UnwrapSecretKey } from "../../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
 import { PrincipalPolicyRepairBudget } from "../../../principals/policyRepairBudget";
 import type { ContainerMutationCollaborators } from "../../containerMutationCollaborators";
@@ -49,7 +50,7 @@ export interface RemoteContainerCreateRequest {
 interface RemoteContainerCreateInput extends RemoteContainerCreateRequest {
   apiClient: ContainerCreateApi;
   execSql: ExecSql;
-  parentSecretKey: Uint8Array;
+  parentSecretKey: UnwrapSecretKey;
 }
 
 async function buildMetadataDocumentPlanForCreate(input: {

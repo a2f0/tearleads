@@ -6,6 +6,7 @@ import {
   type ContainerUserRecipientKey,
   compareCanonicalStrings,
   type ReferencedPrincipalHead,
+  type ReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 import type { ContainerKekResponse } from "@tearleads/validators/response";
 import {
@@ -15,6 +16,7 @@ import {
 } from "../../../../data/containers/shared/projection";
 import type { ProjectionUserKeyResolver } from "../../../../data/keyingProjectionVerification";
 import type { PrincipalPolicyCurrentEvidence } from "../../../../data/principalContracts/principalPolicyEvidence";
+import { resolveUserEncryptionTargetForReference } from "../../../../data/trustedUserIdentity";
 
 function findPrincipalPolicy(input: {
   operationLabel: string;
@@ -63,6 +65,22 @@ function referenceForManagedGrant(input: {
   return { ...reference, principalType: "group" };
 }
 
+function referenceForUserGrant(input: {
+  grant: ContainerDirectGrant;
+  operationLabel: string;
+  state: ContainerAccessManifestState;
+}): ReferencedUserDeviceHead {
+  const reference = input.state.referencedUserDeviceHeads.find(
+    (candidate) => candidate.userId === input.grant.subjectId,
+  );
+  if (!reference) {
+    throw new Error(
+      `${input.operationLabel} referenced user device head is missing for ${input.grant.subjectId}`,
+    );
+  }
+  return reference;
+}
+
 export async function buildContainerRotationWraps(input: {
   containerKey: Uint8Array;
   containerKeyEpochId: string;
@@ -104,12 +122,24 @@ export async function buildContainerRotationWraps(input: {
           `${input.operationLabel} recipient key is missing for direct user grant ${grant.subjectId}`,
         );
       }
+      const reference = referenceForUserGrant({
+        grant,
+        operationLabel: input.operationLabel,
+        state: input.state,
+      });
+      const targetKey = await resolveUserEncryptionTargetForReference({
+        identity: userKey,
+        reference,
+        userDeviceChain: input.resolveUserKey.userDeviceChain,
+      });
       const recipient = await wrapContainerKeyToRootUser({
         containerKey: input.containerKey,
         containerKeyEpochId: input.containerKeyEpochId,
         manifestHash: input.manifestHash,
-        recipientEncapsulationPublicKey: userKey.encapsulationPublicKey,
+        recipientEncapsulationPublicKey: targetKey.publicKey,
+        userDeviceStateHash: targetKey.userDeviceStateHash,
         userId: grant.subjectId,
+        userKeyEpoch: targetKey.userKeyEpoch,
       });
       userRecipientKeys.push(recipient.userRecipientKey);
       wraps.push(recipient.wrap);

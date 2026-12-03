@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
 import { createVerifiedContainerAccessEvent } from "../access/accessEvent.testFixtures";
+import { createReferencedUserDeviceHead } from "../containerKek/containerUserRecipientKey.testFixtures";
 import { containerWrappingPublicKeyForTest } from "../containerKek/containerWrapping.testFixtures";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import type { ContainerAccessEventBody } from "../index";
@@ -41,6 +42,7 @@ test("verifyContainerAccessManifest accepts writer rekeys without grant changes"
     keyringHash: KEYRING_HASH,
     predecessorBridgeHash: PREDECESSOR_BRIDGE_HASH,
     referencedPrincipalHeads: previous.state.referencedPrincipalHeads,
+    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
   };
   const event = await createVerifiedContainerAccessEvent({
     body,
@@ -105,6 +107,7 @@ test("verifyContainerAccessManifest rejects rekeys that change grants", async ()
     keyringHash: KEYRING_HASH,
     predecessorBridgeHash: PREDECESSOR_BRIDGE_HASH,
     referencedPrincipalHeads: previous.state.referencedPrincipalHeads,
+    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
   };
   const event = await createVerifiedContainerAccessEvent({
     body,
@@ -128,6 +131,10 @@ test("verifyContainerAccessManifest rejects rekeys that change grants", async ()
         subjectId: aliceUserId,
         accessLevel: "read",
       },
+    ],
+    referencedUserDeviceHeads: [
+      ...previous.state.referencedUserDeviceHeads,
+      await createReferencedUserDeviceHead(aliceUserId),
     ],
   });
 
@@ -168,6 +175,7 @@ test("verifyContainerAccessManifest rejects rekeys that reuse the current KEK ep
     keyringHash: KEYRING_HASH,
     predecessorBridgeHash: PREDECESSOR_BRIDGE_HASH,
     referencedPrincipalHeads: previous.state.referencedPrincipalHeads,
+    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
   };
   const event = await createVerifiedContainerAccessEvent({
     body,
@@ -225,6 +233,7 @@ test("verifyContainerAccessManifest rejects rekeys that reuse the wrapping key",
     keyringHash: KEYRING_HASH,
     predecessorBridgeHash: PREDECESSOR_BRIDGE_HASH,
     referencedPrincipalHeads: previous.state.referencedPrincipalHeads,
+    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
   };
   const event = await createVerifiedContainerAccessEvent({
     body,

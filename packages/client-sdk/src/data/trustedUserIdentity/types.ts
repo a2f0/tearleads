@@ -1,3 +1,4 @@
+import type { UserDeviceChainProgress } from "@tearleads/crypto";
 import type { ExecSql } from "../sqlite/sqlSchema";
 
 export const TRUSTED_USER_IDENTITY_FORMAT_VERSION = 1;
@@ -126,6 +127,35 @@ export type DeviceSignerResolver = (
   citation: DeviceSignerCitation,
 ) => Promise<Uint8Array>;
 
+/** Options for resolving a user's verified device chain. */
+export interface UserDeviceChainResolveOptions {
+  /** When set, return cached progress if it already includes this stateHash. */
+  readonly stateHash?: string | undefined;
+  /** When true, always check the server for links past the held head. */
+  readonly refresh?: boolean | undefined;
+}
+
+/**
+ * Resolves a user's verified device chain from their trusted root identity.
+ * Returns null only when the server reports the user has no chain.
+ */
+export type UserDeviceChainResolver = (
+  identity: TrustedUserIdentity,
+  options?: UserDeviceChainResolveOptions | undefined,
+) => Promise<UserDeviceChainProgress | null>;
+
+/**
+ * A user's verified user-key-epoch encryption target, derived from their
+ * signed device chain. Wraps target `publicKey` (never the root recovery key).
+ */
+export interface UserEncryptionKeyTarget {
+  readonly userId: string;
+  readonly userDeviceStateHash: string;
+  readonly userKeyEpoch: number;
+  readonly keyFingerprint: string;
+  readonly publicKey: Uint8Array;
+}
+
 /**
  * Within one structural check: an existing pin, this user's own local keys,
  * or a first-sight candidate that is staged rather than pinned.
@@ -167,6 +197,11 @@ export type TrustedUserIdentityResolver = ((
    * device-signed artifact does not verify.
    */
   readonly deviceSigner?: DeviceSignerResolver;
+  /**
+   * Resolves the verified device chain for a user this resolver returned.
+   * Absent on a resolver that cannot read device chains.
+   */
+  readonly userDeviceChain?: UserDeviceChainResolver;
 };
 
 export interface TrustedUserIdentityServiceDependencies {

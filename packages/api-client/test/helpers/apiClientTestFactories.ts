@@ -433,6 +433,8 @@ export function createPrincipalPolicyRequest(): PutPrincipalPolicyRequest {
     memberEnvelopes: [
       {
         userId: "550e8400-e29b-41d4-a716-446655440002",
+        userDeviceStateHash: "a".repeat(64),
+        userKeyEpoch: 1,
         memberKeyFingerprint: "member-fingerprint",
         kemCipherText: "kem-ciphertext",
         wrappedKey: "wrapped-key",

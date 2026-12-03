@@ -12,6 +12,9 @@ import { OrganizationProvisioningError } from "./provisionOrganizationError";
 interface ProvisioningValidationSigner {
   readonly fingerprint: string;
   readonly encapsulationFingerprint: string;
+  readonly userDeviceStateHash: string;
+  readonly userKeyEpoch: number;
+  readonly userEncryptionKeyFingerprint: string;
 }
 
 /**
@@ -68,7 +71,10 @@ function validateInitialPolicyBundle(input: {
   if (
     memberEnvelopes.length !== 1 ||
     onlyMemberEnvelope?.userId !== userId ||
-    onlyMemberEnvelope.memberKeyFingerprint !== signer.encapsulationFingerprint
+    onlyMemberEnvelope.userDeviceStateHash !== signer.userDeviceStateHash ||
+    onlyMemberEnvelope.userKeyEpoch !== signer.userKeyEpoch ||
+    onlyMemberEnvelope.memberKeyFingerprint !==
+      signer.userEncryptionKeyFingerprint
   ) {
     throw new OrganizationProvisioningError(
       `${label} member envelope must wrap the registering user`,

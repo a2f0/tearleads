@@ -26,6 +26,7 @@ import {
 } from "../../../data/keyingProjectionVerification";
 import { isContainerCreatePending } from "../../../data/persistence/documents/pendingContainerCreate";
 import { openPrincipalPolicyBundleReader } from "../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import { recordDocumentAuthorAccessFailure } from "../authorAccessFailure";
 import type { RemoteDocumentCollaborators } from "../remote/remoteDocumentCollaborators";
@@ -65,7 +66,7 @@ export async function buildMaterializedDocumentCreatePlan(
     knownContainerKeks?: ReadonlyMap<string, Uint8Array> | undefined;
     persistVerificationCheckpoints?: boolean | undefined;
     signedAt?: string | undefined;
-    targetSecretKey: Uint8Array;
+    targetSecretKey: UnwrapSecretKey;
   } & ProjectionVerificationOptions,
 ): Promise<MaterializedDocumentCreatePlan> {
   const contentKey =
@@ -155,7 +156,7 @@ async function buildMaterializedDocumentCreatePlanWithFreshProjection(input: {
   resolveProjectionUserKey: ProjectionUserKeyResolver;
   signedAt?: string | undefined;
   stillCurrent?: (() => boolean) | undefined;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
   warmReferencedPrincipalPolicies?: ReferencedPrincipalPolicyWarmer | undefined;
 }): Promise<MaterializedDocumentCreatePlanWithProjection | null> {
   const buildWithProjection = async (
@@ -455,11 +456,8 @@ export async function createRemoteDocument(
       plannedSubmission.retriedStaleTarget,
     );
 
-  // A stable documentId means a retry after a lost create response re-submits
-  // the same id; the server then reports the manifest already exists. That is
-  // not a failure — the first attempt committed. Adopt the existing remote
-  // document instead of leaking a duplicate. Requires the stable id we sent, so
-  // we can fetch its projection back.
+  // A stable documentId retries idempotently after a lost create response; adopt
+  // the existing remote document when the manifest already exists.
   const stableDocumentId = input.documentId;
   if (
     stableDocumentId &&
@@ -483,14 +481,8 @@ export async function createRemoteDocument(
         warmReferencedPrincipalPolicies: input.warmReferencedPrincipalPolicies,
       }),
     );
-    if (adopted) {
-      return adopted;
-    }
-    // A conflict is the expected, benign outcome of an idempotent retry after a
-    // lost create response. If adoption cannot complete yet (e.g. the writer
-    // projection fetch failed transiently), do not surface the conflict as a UI
-    // error — the sync engine retries and adopts it on a later tick.
-    return null;
+    // Benign conflict: if adoption cannot finish yet, let a later sync tick retry.
+    return adopted ?? null;
   }
 
   // Create-only callers handle the refusal directly, including a verified purge.

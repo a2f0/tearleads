@@ -5,6 +5,7 @@ import {
   groupPolicyNameMismatch as mismatch,
   readGroupPolicyPayloadName as readName,
 } from "../../../src/data/principals/principalPolicyRequest";
+import { createSyntheticUserEncryptionKeyTarget } from "./userEncryptionKeyFixtures";
 
 export function testGroupMetadataKey(organizationId = "organization-1") {
   return {
@@ -15,11 +16,20 @@ export function testGroupMetadataKey(organizationId = "organization-1") {
   };
 }
 
-export function buildInitialGroupPolicyRequest(
+export async function buildInitialGroupPolicyRequest(
   input: Parameters<typeof buildGroup>[0],
 ) {
+  const creatorUserEncryptionKey =
+    input.creatorUserEncryptionKey ??
+    (input.includeSignerAsAdmin !== false && input.creatorEncapsulationKeyPair
+      ? await createSyntheticUserEncryptionKeyTarget({
+          publicKey: input.creatorEncapsulationKeyPair.publicKey,
+          userId: input.signerUserId,
+        })
+      : undefined);
   return buildGroup({
     ...input,
+    ...(creatorUserEncryptionKey ? { creatorUserEncryptionKey } : {}),
     ...(input.name === "Admins"
       ? { builtinRole: "admins" as const }
       : input.name === "Members"

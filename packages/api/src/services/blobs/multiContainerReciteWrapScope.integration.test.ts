@@ -114,24 +114,24 @@ test("SDK decrypts multi-container attachment after inaccessible sibling recite 
     reportSecurityIncident: async () => undefined,
     resolveProjectionUserKey,
     resolveTrustedUserIdentity: resolveProjectionUserKey,
-    targetSecretKey: alice.kem.secretKey,
+    targetSecretKey: alice.userEncryptionKem.secretKey,
     warmReferencedPrincipalPolicies: aliceWarm,
   };
   const aliceBlobs = new BlobAttachmentService({
     api: aliceApi,
-    encapsulationSecretKey: alice.kem.secretKey,
+    encapsulationSecretKey: alice.userEncryptionKem.secretKey,
     execSql: aliceDb.execSql,
     reportSecurityIncident: aliceCommon.reportSecurityIncident,
   });
   const bobBlobs = new BlobAttachmentService({
     api: bobApi,
-    encapsulationSecretKey: bob.kem.secretKey,
+    encapsulationSecretKey: bob.userEncryptionKem.secretKey,
     execSql: bobDb.execSql,
     reportSecurityIncident: async () => undefined,
   });
   const containers = new ContainerMutationService({
     api: aliceApi,
-    encapsulationSecretKey: alice.kem.secretKey,
+    encapsulationSecretKey: alice.userEncryptionKem.secretKey,
     execSql: aliceDb.execSql,
     reportSecurityIncident: aliceCommon.reportSecurityIncident,
     resolveTrustedUserIdentity: resolveProjectionUserKey,
@@ -264,7 +264,7 @@ test("SDK decrypts multi-container attachment after inaccessible sibling recite 
       execSql: bobDb.execSql,
       projection: c3Proj,
       resolveProjectionUserKey,
-      secretKey: bob.kem.secretKey,
+      secretKey: bob.userEncryptionKem.secretKey,
       warmReferencedPrincipalPolicies: bobWarm,
     });
     const c3Key = c3Keys.get(c3Kek.containerKeyEpochId);

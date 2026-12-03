@@ -8,6 +8,66 @@ import {
 } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
 import { listRegisteredUserIdentityKeys } from "../../access/read/principalIdentityBundles";
+import {
+  type CurrentUserDeviceHead,
+  loadCurrentUserDeviceHeads,
+  loadUserDeviceStatesByHash,
+  type StoredUserDeviceStateRef,
+  userDeviceStateRefKey,
+} from "../../access/read/userDeviceHeads";
+
+async function assertMemberEnvelopeMatchesUserDeviceHead(input: {
+  readonly userId: string;
+  readonly envelope: PrincipalStateMemberEnvelope | undefined;
+  readonly deviceHead: CurrentUserDeviceHead | undefined;
+  readonly citedUserStates: ReadonlyMap<string, StoredUserDeviceStateRef>;
+}): Promise<void> {
+  const { userId, envelope, deviceHead, citedUserStates } = input;
+  if (!envelope || !deviceHead) {
+    throwPrincipalPolicyValidationError(
+      "invalid_artifact",
+      `Principal member envelope identity key mismatch for ${userId}`,
+    );
+  }
+  const citedState =
+    deviceHead.stateHash === envelope.userDeviceStateHash
+      ? deviceHead
+      : citedUserStates.get(
+          userDeviceStateRefKey(envelope.userId, envelope.userDeviceStateHash),
+        );
+  if (!citedState) {
+    throwPrincipalPolicyValidationError(
+      "invalid_artifact",
+      `Principal member envelope identity key mismatch for ${userId}`,
+    );
+  }
+  const citedEncryptionFingerprint = await toFingerprint(
+    base64ToBytes(citedState.userEncryptionPublicKey),
+  );
+  if (
+    citedState.keyEpoch !== envelope.userKeyEpoch ||
+    citedState.userEncryptionKeyFingerprint !== citedEncryptionFingerprint ||
+    envelope.memberKeyFingerprint !== citedEncryptionFingerprint
+  ) {
+    throwPrincipalPolicyValidationError(
+      "invalid_artifact",
+      `Principal member envelope identity key mismatch for ${userId}`,
+    );
+  }
+  const currentEncryptionFingerprint = await toFingerprint(
+    base64ToBytes(deviceHead.userEncryptionPublicKey),
+  );
+  if (
+    deviceHead.keyEpoch !== envelope.userKeyEpoch ||
+    deviceHead.userEncryptionKeyFingerprint !== currentEncryptionFingerprint ||
+    envelope.memberKeyFingerprint !== currentEncryptionFingerprint
+  ) {
+    throwPrincipalPolicyValidationError(
+      "state_conflict",
+      `Principal member envelope user key epoch is stale for ${userId}`,
+    );
+  }
+}
 
 /** Validate every admission against actual registered keys, not unsigned fingerprint columns. */
 export async function assertPrincipalIdentityBundles(input: {
@@ -18,10 +78,28 @@ export async function assertPrincipalIdentityBundles(input: {
 }): Promise<void> {
   if (!input.identityTrustDomain)
     throw new Error("Principal policy identity trust domain is required");
+  const memberUserIds = input.projection.map((member) => member.userId);
   const keys = await listRegisteredUserIdentityKeys(
     input.executor,
-    input.projection.map((member) => member.userId),
+    memberUserIds,
   );
+  const currentUserDeviceHeads = await loadCurrentUserDeviceHeads(
+    input.executor,
+    memberUserIds,
+  );
+  const nonHeadCitations = input.memberEnvelopes
+    .filter((envelope) => {
+      const head = currentUserDeviceHeads.get(envelope.userId);
+      return !head || head.stateHash !== envelope.userDeviceStateHash;
+    })
+    .map((envelope) => ({
+      stateHash: envelope.userDeviceStateHash,
+      userId: envelope.userId,
+    }));
+  const citedUserStates =
+    nonHeadCitations.length > 0
+      ? await loadUserDeviceStatesByHash(input.executor, nonHeadCitations)
+      : new Map<string, StoredUserDeviceStateRef>();
   const identities = new Map(keys.map((key) => [key.userId, key]));
   const envelopes = new Map(
     input.memberEnvelopes.map((envelope) => [envelope.userId, envelope]),
@@ -59,14 +137,11 @@ export async function assertPrincipalIdentityBundles(input: {
         `Principal member identity bundle mismatch for ${member.userId}`,
       );
     }
-    if (
-      envelopes.get(member.userId)?.memberKeyFingerprint !==
-      encapsulationFingerprint
-    ) {
-      throwPrincipalPolicyValidationError(
-        "invalid_artifact",
-        `Principal member envelope identity key mismatch for ${member.userId}`,
-      );
-    }
+    await assertMemberEnvelopeMatchesUserDeviceHead({
+      citedUserStates,
+      deviceHead: currentUserDeviceHeads.get(member.userId),
+      envelope: envelopes.get(member.userId),
+      userId: member.userId,
+    });
   }
 }

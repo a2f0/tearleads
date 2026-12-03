@@ -1,7 +1,17 @@
 export interface SyncRuntimeStatus {
-  crypto: { encapsulationKeyPair: unknown };
+  crypto: {
+    encapsulationKeyPair: unknown;
+    userEncryptionSecretKeys?: readonly Uint8Array[] | undefined;
+  };
   auth: { isAuthenticated: boolean };
   state: { online: boolean };
+}
+
+function hasDecryptionKeys(crypto: SyncRuntimeStatus["crypto"]): boolean {
+  if (crypto.userEncryptionSecretKeys !== undefined) {
+    return crypto.userEncryptionSecretKeys.length > 0;
+  }
+  return Boolean(crypto.encapsulationKeyPair);
 }
 
 export function didRegainSyncPrerequisites<TRuntime extends SyncRuntimeStatus>(
@@ -12,7 +22,7 @@ export function didRegainSyncPrerequisites<TRuntime extends SyncRuntimeStatus>(
     (!previousRuntime.state.online && nextRuntime.state.online) ||
     (!previousRuntime.auth.isAuthenticated &&
       nextRuntime.auth.isAuthenticated) ||
-    (!previousRuntime.crypto.encapsulationKeyPair &&
-      !!nextRuntime.crypto.encapsulationKeyPair)
+    (!hasDecryptionKeys(previousRuntime.crypto) &&
+      hasDecryptionKeys(nextRuntime.crypto))
   );
 }

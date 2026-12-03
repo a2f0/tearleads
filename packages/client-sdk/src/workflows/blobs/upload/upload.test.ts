@@ -301,7 +301,7 @@ test("uploadDocumentAttachment rejects substituted KEK material before staging",
   const response = createResponse(materializedCreate.plan);
   const tamperedProjection = await substituteFirstProjectionUserWrapMaterial({
     projection: parent.projection,
-    publicKey: parent.encapsulationPublicKey,
+    publicKey: parent.userEncryptionPublicKey,
     userId: parent.userId,
   });
   const writerProjection: DocumentWriterProjectionResponse = {

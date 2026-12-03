@@ -5,10 +5,14 @@ import type {
   ContainerKeyWrap,
   ContainerUserRecipientKey,
   ReferencedPrincipalHead,
+  ReferencedUserDeviceHead,
   VerifiedAccessEvent,
   VerifiedContainerAccessManifest,
 } from "@tearleads/crypto";
-import { computeKeyingDomainHash } from "@tearleads/crypto";
+import {
+  computeKeyingDomainHash,
+  deriveUserRecipientKeyEpochId,
+} from "@tearleads/crypto";
 import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
 
 export async function containerKekStoreFixtureHash(
@@ -27,12 +31,31 @@ export async function createContainerKekStoreManifestFixture(input: {
   readonly organizationId?: string;
   readonly previousManifestHash?: string | null;
   readonly referencedPrincipalHeads?: readonly ReferencedPrincipalHead[];
+  readonly referencedUserDeviceHeads?: readonly ReferencedUserDeviceHead[];
   readonly salt?: string;
 }): Promise<VerifiedContainerAccessManifest> {
   const organizationId = input.organizationId ?? crypto.randomUUID();
   const eventHash = await containerKekStoreFixtureHash(
     `${input.salt ?? input.containerId}:event:${input.epoch ?? 1}`,
   );
+  const referencedUserDeviceHeads: ReferencedUserDeviceHead[] =
+    input.referencedUserDeviceHeads
+      ? [...input.referencedUserDeviceHeads]
+      : await Promise.all(
+          input.directGrants
+            .filter((grant) => grant.subjectType === "user")
+            .map(async (grant) => {
+              const userKey = await createContainerKekStoreUserKey(
+                grant.subjectId,
+              );
+              return {
+                userId: userKey.userId,
+                userDeviceStateHash: userKey.userDeviceStateHash,
+                userKeyEpoch: userKey.userKeyEpoch,
+                keyFingerprint: userKey.recipientKeyFingerprint,
+              };
+            }),
+        );
   const manifest: AccessManifest = {
     version: 1,
     objectKind: "container",
@@ -48,6 +71,7 @@ export async function createContainerKekStoreManifestFixture(input: {
       `${input.containerId}:grant-root`,
     ),
     referencedPrincipalHeads: [...(input.referencedPrincipalHeads ?? [])],
+    referencedUserDeviceHeads,
     keyTargetHash: await containerKekStoreFixtureHash(
       `${input.containerId}:key-target`,
     ),
@@ -80,6 +104,7 @@ export async function createContainerKekStoreManifestFixture(input: {
       containerKeyEpochId: input.containerKeyEpochId,
       directGrants: [...input.directGrants],
       referencedPrincipalHeads: [...(input.referencedPrincipalHeads ?? [])],
+      referencedUserDeviceHeads,
     },
   } as unknown as VerifiedContainerAccessManifest;
 }
@@ -88,10 +113,20 @@ export async function createContainerKekStoreUserKey(
   userId: string,
 ): Promise<ContainerUserRecipientKey> {
   const recipientKeyFingerprint = await containerKekStoreFixtureHash(userId);
+  const userDeviceStateHash = await containerKekStoreFixtureHash(
+    `${userId}:user-device-state`,
+  );
+  const userKeyEpoch = 1;
   return {
     userId,
+    userDeviceStateHash,
+    userKeyEpoch,
     recipientKeyFingerprint,
-    recipientKeyEpochId: `user:${userId}:encapsulation:${recipientKeyFingerprint}`,
+    recipientKeyEpochId: deriveUserRecipientKeyEpochId({
+      userId,
+      userDeviceStateHash,
+      userKeyEpoch,
+    }),
   };
 }
 

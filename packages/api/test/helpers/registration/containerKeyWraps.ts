@@ -4,6 +4,7 @@ import {
   type ContainerKeyWrap,
   type ContainerUserRecipientKey,
   derivePrincipalRecipientKeyEpochId,
+  deriveUserRecipientKeyEpochId,
   wrapDekForRecipients,
 } from "@tearleads/crypto";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
@@ -13,6 +14,8 @@ export async function wrapRootContainerKeyForUser(input: {
   containerKeyEpochId: string;
   encapsulationPublicKey: Uint8Array;
   manifestHash: string;
+  userDeviceStateHash: string;
+  userKeyEpoch: number;
   userId: string;
 }): Promise<{
   recipientTarget: ContainerKekRecipientTarget;
@@ -28,7 +31,13 @@ export async function wrapRootContainerKeyForUser(input: {
 
   const userRecipientKey: ContainerUserRecipientKey = {
     userId: input.userId,
-    recipientKeyEpochId: `user:${input.userId}:encapsulation:${recipient.keyFingerprint}`,
+    userDeviceStateHash: input.userDeviceStateHash,
+    userKeyEpoch: input.userKeyEpoch,
+    recipientKeyEpochId: deriveUserRecipientKeyEpochId({
+      userId: input.userId,
+      userDeviceStateHash: input.userDeviceStateHash,
+      userKeyEpoch: input.userKeyEpoch,
+    }),
     recipientKeyFingerprint: recipient.keyFingerprint,
   };
   const recipientTarget: ContainerKekRecipientTarget = {

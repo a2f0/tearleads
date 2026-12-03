@@ -67,6 +67,10 @@
       "lines": 420,
       "bytes": 67234
     },
+    "docs/subsystems.md": {
+      "lines": 139,
+      "bytes": 40033
+    },
     "formal/blob-attachments/StagePromotion.tla": {
       "lines": 503,
       "bytes": 22931
@@ -100,8 +104,8 @@
       "bytes": 40943
     },
     "packages/crypto/src/index.ts": {
-      "lines": 502,
-      "bytes": 16119
+      "lines": 514,
+      "bytes": 16530
     },
     "scripts/architecture/subsystems.ts": {
       "lines": 620,

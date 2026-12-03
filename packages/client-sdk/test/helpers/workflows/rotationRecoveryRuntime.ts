@@ -16,7 +16,7 @@ import { createDomainScope } from "../../../src/data/shared/domainScope";
 import type { createRemoteHistoryFixture } from "../../../src/stores/documents/documentStore/documentStore.testFixtures";
 import type { DocumentsRuntime } from "../../../src/stores/documents/types";
 import { BlobAttachmentService } from "../../../src/workflows/blobs/blobAttachmentService";
-import { createTestTrustedUserIdentity } from "../data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../data/trustedUserIdentity";
 import { withPrincipalPolicies } from "./principalPolicyServiceFixture";
 
 /** Persist content as one durable checkpoint with no history tail. */
@@ -150,15 +150,12 @@ export function createRotationRecoveryRuntime(input: {
       documentProjectors: defaultDocumentProjectorRegistry,
       execSql: input.execSql,
     },
-    resolveTrustedUserIdentity: async (userId: string) =>
-      userId === author.signerUserId
-        ? createTestTrustedUserIdentity({
-            encapsulationPublicKey: publicKey,
-            signingKeyFingerprint: author.signerKeyFingerprint,
-            signingPublicKey: signingPublicKey,
-            userId,
-          })
-        : null,
+    resolveTrustedUserIdentity: createTestTrustedUserIdentityResolver({
+      encapsulationPublicKey: publicKey,
+      signingKeyFingerprint: author.signerKeyFingerprint,
+      signingPublicKey,
+      userId: author.signerUserId,
+    }),
     state: {
       containerId: "source-container",
       domainScope: createDomainScope(),

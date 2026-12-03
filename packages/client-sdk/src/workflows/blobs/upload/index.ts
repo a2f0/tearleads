@@ -52,6 +52,7 @@ import { uniqueSortedStrings } from "../../../data/documents/shared/readers";
 import type { DocumentCreateAuthor } from "../../../data/documents/shared/types";
 import { readCanonicalRecord } from "../../../data/keying/canonicalJson";
 import { requireProjectionUserKeyResolver } from "../../../data/keyingProjectionVerification";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import { resolveBlobMutationWriterProjection } from "../verification/writerProjection";
 import { resolveMultipartUploadOptions } from "./automaticMultipartUpload";
@@ -79,7 +80,7 @@ async function buildBlobAttachmentMaterial(
     partSize: number;
     source: BlobByteSource;
     sourceSnapshot?: BlobSourceSnapshot | undefined;
-    targetSecretKey: Uint8Array;
+    targetSecretKey: UnwrapSecretKey;
     writerProjection?: UploadDocumentAttachmentRequest["writerProjection"];
   } & ProjectionVerificationOptions,
 ): Promise<BlobAttachmentMaterial | null> {

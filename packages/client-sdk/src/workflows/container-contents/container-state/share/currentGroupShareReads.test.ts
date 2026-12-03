@@ -5,7 +5,10 @@ import { createAuthor } from "../../../../../test/helpers/data/containerFixtures
 import { createLocalAuthorityRecoveryFixture } from "../../../../../test/helpers/data/principalAuthorityLocal";
 import { signedAuthorityRecoveryHistory } from "../../../../../test/helpers/data/principalAuthorityRecovery";
 import { principalPolicyHead } from "../../../../../test/helpers/data/principalPolicyFixtures";
-import { createTestTrustedUserIdentity } from "../../../../../test/helpers/data/trustedUserIdentity";
+import {
+  createTestTrustedUserIdentity,
+  createTestTrustedUserIdentityLookupResolver,
+} from "../../../../../test/helpers/data/trustedUserIdentity";
 import { createShareTestRuntime } from "../../../../../test/helpers/workflows/groupShareScenario";
 import { withPrincipalPolicies } from "../../../../../test/helpers/workflows/principalPolicyServiceFixture";
 import { createTestContainerState } from "../containerState.testFixtures";
@@ -127,7 +130,9 @@ for (const head of ["current", "wrong"] as const) {
         expectedGroupHead,
         expectedOrganizationId: history.organizationId,
         groupId: history.group.currentState.principalId,
-        resolveProjectionUserKey: async () => f.identity,
+        resolveProjectionUserKey: createTestTrustedUserIdentityLookupResolver(
+          () => f.identity,
+        ),
         runtime: f.runtime,
       });
       if (head === "wrong")

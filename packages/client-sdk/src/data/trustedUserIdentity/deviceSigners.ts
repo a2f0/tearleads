@@ -1,12 +1,21 @@
 import {
   KeyingVerificationError,
+  type ReferencedUserDeviceHead,
+  referencedUserDeviceHeadFromProgress,
   resolveUserDeviceSigner,
+  resolveUserEncryptionKey,
   type UserDeviceChainProgress,
   type UserDeviceStateLink,
+  userDeviceChainMatchesReference,
   verifyUserDeviceChain,
 } from "@tearleads/crypto";
 import { ProjectionDependencyUnavailableError } from "../shared/dependencyUnavailable";
-import type { DeviceSignerResolver, TrustedUserIdentity } from "./types";
+import type {
+  DeviceSignerResolver,
+  TrustedUserIdentity,
+  UserDeviceChainResolver,
+  UserEncryptionKeyTarget,
+} from "./types";
 
 /** One served page of a user's device chain, oldest link first. */
 export interface UserDeviceChainPage {
@@ -150,30 +159,38 @@ async function extendChain(
 }
 
 /**
- * Resolves device signers from each user's chain, verified from the user's
- * trusted root identity and held for the life of the resolver. A citation of
- * a state not yet held reads the links the server has added since.
+ * Resolves device chains and device signers from each user's chain, verified
+ * from the user's trusted root identity and held for the life of the resolver.
+ * A citation of a state not yet held, or a refresh request, reads the links
+ * the server has added since.
  *
  * Reads of one user's chain run one at a time, each extending what the last
- * verified, so two citations arriving together cannot verify two histories.
+ * verified, so two requests arriving together cannot verify two histories.
  */
-export function createDeviceSignerResolver(
-  source: UserDeviceChainSource,
-): DeviceSignerResolver {
+export function createUserDeviceChainResolver(source: UserDeviceChainSource): {
+  readonly resolveDeviceSigner: DeviceSignerResolver;
+  readonly resolveUserDeviceChain: UserDeviceChainResolver;
+} {
   const chains = new Map<string, UserDeviceChainProgress>();
   const reads = new Map<string, Promise<unknown>>();
-  /** The chain holding `stateHash`, reading what the server added if needed. */
-  const chainHolding = (
+  const chainKey = (identity: TrustedUserIdentity) =>
+    [
+      identity.identityTrustDomain,
+      identity.userId,
+      identity.signingKeyFingerprint,
+      identity.encapsulationKeyFingerprint,
+    ].join("\n");
+
+  const readChain = (
     key: string,
     identity: TrustedUserIdentity,
-    stateHash: string,
-  ) => {
+    satisfiedBy: (held: UserDeviceChainProgress | null) => boolean,
+  ): Promise<UserDeviceChainProgress | null> => {
     const read = (reads.get(key) ?? Promise.resolve())
       .catch(() => undefined)
       .then(async () => {
         const held = chains.get(key) ?? null;
-        // The read this one waited for may already have brought the state.
-        if (held?.stateHashes.includes(stateHash)) return held;
+        if (satisfiedBy(held)) return held;
         const extended = await extendChain(source, identity, held);
         if (extended) chains.set(key, extended);
         return extended;
@@ -185,19 +202,33 @@ export function createDeviceSignerResolver(
     read.then(forget, forget);
     return read;
   };
-  return async (identity, citation) => {
-    // A chain is verified from one root, so it is held for that root: the
-    // same user under another trusted root starts from nothing.
-    const key = [
-      identity.identityTrustDomain,
-      identity.userId,
-      identity.signingKeyFingerprint,
-      identity.encapsulationKeyFingerprint,
-    ].join("\n");
-    const held = chains.get(key);
-    const progress = held?.stateHashes.includes(citation.stateHash)
-      ? held
-      : await chainHolding(key, identity, citation.stateHash);
+
+  const resolveUserDeviceChain: UserDeviceChainResolver = async (
+    identity,
+    options,
+  ) => {
+    const key = chainKey(identity);
+    const held = chains.get(key) ?? null;
+    const stateHash = options?.stateHash;
+    const refresh = options?.refresh === true;
+    if (!refresh) {
+      if (stateHash && held?.stateHashes.includes(stateHash)) return held;
+      if (!stateHash && held) return held;
+    }
+    return readChain(key, identity, (current) => {
+      if (refresh) return false;
+      if (stateHash) return current?.stateHashes.includes(stateHash) ?? false;
+      return current !== null;
+    });
+  };
+
+  const resolveDeviceSigner: DeviceSignerResolver = async (
+    identity,
+    citation,
+  ) => {
+    const progress = await resolveUserDeviceChain(identity, {
+      stateHash: citation.stateHash,
+    });
     if (!progress) {
       throw new KeyingVerificationError(
         "missing_dependency",
@@ -207,5 +238,100 @@ export function createDeviceSignerResolver(
     const signer = resolveUserDeviceSigner({ ...citation, progress });
     if (!signer.ok) throw signer.error;
     return signer.value.signingPublicKey;
+  };
+
+  return { resolveDeviceSigner, resolveUserDeviceChain };
+}
+
+export function createDeviceSignerResolver(
+  source: UserDeviceChainSource,
+): DeviceSignerResolver {
+  return createUserDeviceChainResolver(source).resolveDeviceSigner;
+}
+
+export function resolveUserEncryptionTargetFromProgress(
+  progress: UserDeviceChainProgress,
+): UserEncryptionKeyTarget {
+  const head = referencedUserDeviceHeadFromProgress(progress);
+  const resolved = resolveUserEncryptionKey(progress);
+  if (!resolved) {
+    throw new KeyingVerificationError(
+      "missing_dependency",
+      `${progress.userId} has no active user encryption key`,
+    );
+  }
+  return {
+    userId: head.userId,
+    userDeviceStateHash: head.userDeviceStateHash,
+    userKeyEpoch: head.userKeyEpoch,
+    keyFingerprint: head.keyFingerprint,
+    publicKey: resolved.userEncryptionPublicKey,
+  };
+}
+
+export async function resolveCurrentUserEncryptionTarget(input: {
+  readonly identity: TrustedUserIdentity;
+  readonly userDeviceChain?: UserDeviceChainResolver | undefined;
+}): Promise<UserEncryptionKeyTarget> {
+  if (!input.userDeviceChain) {
+    throw new ProjectionDependencyUnavailableError(
+      `User device chain resolver is unavailable for ${input.identity.userId}`,
+    );
+  }
+  const progress = await input.userDeviceChain(input.identity, {
+    refresh: true,
+  });
+  if (!progress) {
+    throw new KeyingVerificationError(
+      "missing_dependency",
+      `${input.identity.userId} has no device chain`,
+    );
+  }
+  return resolveUserEncryptionTargetFromProgress(progress);
+}
+
+export async function resolveUserEncryptionTargetForReference(input: {
+  readonly identity: TrustedUserIdentity;
+  readonly reference: ReferencedUserDeviceHead;
+  readonly userDeviceChain?: UserDeviceChainResolver | undefined;
+}): Promise<UserEncryptionKeyTarget> {
+  if (!input.userDeviceChain) {
+    throw new ProjectionDependencyUnavailableError(
+      `User device chain resolver is unavailable for ${input.identity.userId}`,
+    );
+  }
+  const progress = await input.userDeviceChain(input.identity, {
+    stateHash: input.reference.userDeviceStateHash,
+  });
+  if (!progress) {
+    throw new KeyingVerificationError(
+      "missing_dependency",
+      `${input.identity.userId} has no device chain`,
+    );
+  }
+  if (
+    !userDeviceChainMatchesReference({ progress, reference: input.reference })
+  ) {
+    throw new KeyingVerificationError(
+      "object_mismatch",
+      `User device reference does not match verified chain for ${input.identity.userId}`,
+    );
+  }
+  const resolved = resolveUserEncryptionKey(
+    progress,
+    input.reference.userKeyEpoch,
+  );
+  if (!resolved) {
+    throw new KeyingVerificationError(
+      "missing_dependency",
+      `${input.identity.userId} has no user encryption key for epoch ${input.reference.userKeyEpoch}`,
+    );
+  }
+  return {
+    userId: input.reference.userId,
+    userDeviceStateHash: input.reference.userDeviceStateHash,
+    userKeyEpoch: input.reference.userKeyEpoch,
+    keyFingerprint: input.reference.keyFingerprint,
+    publicKey: resolved.userEncryptionPublicKey,
   };
 }

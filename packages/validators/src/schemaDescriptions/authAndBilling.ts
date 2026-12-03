@@ -105,7 +105,9 @@ describeSchema(
     acceptedLegalTermsVersion:
       "The Privacy Policy and Terms of Service revision the user agreed to before registering: the documents' shared effective date (`YYYY-MM-DD`). The API registers only the current revision and records it, with the time of registration, on the identity.",
     encapsulationPublicKey:
-      "Base64 ML-KEM-1024 public key that key material is wrapped to.",
+      "Base64 ML-KEM-1024 root recovery public key that key epochs are wrapped to for cold recovery.",
+    initialUserDeviceState:
+      "Genesis signed user device state bundle enrolling the registering install's first device and opening user key epoch 1.",
     signingPublicKey:
       "Base64 ML-DSA-87 public key that signs the identity's events and sign-in challenges.",
     initialSystemContainers:

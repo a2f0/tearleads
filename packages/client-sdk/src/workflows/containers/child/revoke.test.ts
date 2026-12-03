@@ -5,6 +5,7 @@ import {
   type ContainerUserRecipientKey,
   computeContainerKekKeyringHash,
   computeContainerKekPredecessorBridgeHash,
+  deriveUserRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
   type KeyingCanonicalJson,
   normalizeContainerKekKeyring,
@@ -29,17 +30,30 @@ import {
   createRecipientIdentityResolver,
   SIGNED_AT,
 } from "../../../../test/helpers/data/containerFixtures";
+import { TEST_SYNTHETIC_USER_DEVICE_STATE_HASH } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { createContainerMutationServiceFixture } from "../../../../test/helpers/workflows/containerMutationServiceFixture";
 
 test("revokeRemoteContainer removes a direct user grant and rotates the KEK", async () => {
   const revokedUserId = "user-2";
   const revokedUserKeyPair = generateKemSeedAndKeyPair();
-  const revokedUserKeyEpochId = `user:${revokedUserId}:encapsulation:${await toFingerprint(revokedUserKeyPair.publicKey)}`;
+  const revokedUserFingerprint = await toFingerprint(
+    revokedUserKeyPair.publicKey,
+  );
+  const revokedUserDeviceHead = {
+    keyFingerprint: revokedUserFingerprint,
+    userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+    userId: revokedUserId,
+    userKeyEpoch: 1,
+  };
+  const revokedUserKeyEpochId = deriveUserRecipientKeyEpochId(
+    revokedUserDeviceHead,
+  );
   const parent = await createParentProjection({
     existingUserRecipient: {
       accessLevel: "read",
       publicKey: revokedUserKeyPair.publicKey,
       recipientKeyEpochId: revokedUserKeyEpochId,
+      userDeviceHead: revokedUserDeviceHead,
       userId: revokedUserId,
     },
   });
@@ -50,6 +64,7 @@ test("revokeRemoteContainer removes a direct user grant and rotates the KEK", as
   const submittedRequests: ContainerMutationRequest[] = [];
   const mutationResponses: ContainerMutationResponse[] = [];
   const database = await createTestExecSql("remote-container-revoke");
+  const ownerResolver = createParentProjectionUserKeyResolver(parent);
   const resolveRevokedUserKey = createRecipientIdentityResolver({
     encapsulationPublicKey: revokedUserKeyPair.publicKey,
     signingKeyFingerprint: parent.author.signerKeyFingerprint,
@@ -80,10 +95,22 @@ test("revokeRemoteContainer removes a direct user grant and rotates the KEK", as
       subjectId: revokedUserId,
       subjectType: "user",
     },
-    resolveProjectionUserKey: async (userId) =>
-      userId === revokedUserId
-        ? resolveRevokedUserKey(userId)
-        : createParentProjectionUserKeyResolver(parent)(userId),
+    resolveProjectionUserKey: Object.assign(
+      async (userId: string) =>
+        userId === revokedUserId
+          ? resolveRevokedUserKey(userId)
+          : ownerResolver(userId),
+      {
+        userDeviceChain: async (
+          identity: Parameters<
+            NonNullable<typeof ownerResolver.userDeviceChain>
+          >[0],
+        ) =>
+          identity.userId === revokedUserId
+            ? (resolveRevokedUserKey.userDeviceChain?.(identity) ?? null)
+            : (ownerResolver.userDeviceChain?.(identity) ?? null),
+      },
+    ),
     signedAt: SIGNED_AT,
   });
 

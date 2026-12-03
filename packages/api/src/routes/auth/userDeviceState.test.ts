@@ -15,7 +15,7 @@ import {
   UserDeviceChainFixture,
 } from "@tearleads/crypto/user-device-state-test-fixtures";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, inArray } from "drizzle-orm";
 import {
   commitUserDeviceState,
   fetchUserDeviceChain,
@@ -50,6 +50,14 @@ beforeAll(async () => {
   await registerAndAuthenticate(alice);
   await registerAndAuthenticate(bob);
   await registerAndAuthenticate(carol);
+  // Registration now commits genesis v1 atomically; clear these users'
+  // genesis rows so this suite keeps exercising the empty-chain and genesis
+  // PUT /auth/device-state paths directly.
+  const userIds = [alice.userId, bob.userId, carol.userId];
+  await db.delete(userDevices).where(inArray(userDevices.userId, userIds));
+  await db
+    .delete(userDeviceStates)
+    .where(inArray(userDeviceStates.userId, userIds));
   chain = chainFor(alice);
   laptop = generateUserDeviceKeys();
   phone = generateUserDeviceKeys();
@@ -437,35 +445,26 @@ test("a root signing key cannot be claimed as a device key", async () => {
 });
 
 test("the root identity recovers a chain with no device left", async () => {
-  // Alice has lost every device: the root removes the last one, and the
-  // recovery key still unwraps the key epoch from what the server stores.
   expect((await commitNext({ remove: [laptop] })).status).toBe(200);
   const response = await fetchUserDeviceKeys(alice.token);
   expect(response.headers.get("Cache-Control")).toBe("private, no-store");
-  const served = await response.json();
-  expect(served.keyEnvelopes).toHaveLength(1);
+  const { keyEnvelopes, sealedUserKeyring } = await response.json();
+  expect(keyEnvelopes).toHaveLength(1);
   const emptied = chain.links.at(-1);
   if (!emptied) throw new Error("missing link");
   const verified = await verifyUserDeviceStateBundle({
     identity: chain.identity,
     progress: await progressThrough(chain.links.length - 1),
-    bundle: {
-      link: emptied,
-      keyEnvelopes: served.keyEnvelopes,
-      sealedUserKeyring: served.sealedUserKeyring,
-    },
+    bundle: { link: emptied, keyEnvelopes, sealedUserKeyring },
   });
   if (!verified.ok) throw verified.error;
   expect(verified.value.progress.head.devices).toEqual([]);
-  expect(
-    await recoverUserKeyEpochSecrets({
-      verified: verified.value,
-      deviceId: null,
-      secretKey: alice.kem.secretKey,
-    }),
-  ).toEqual(chain.secrets);
-
-  // The root then enrolls a replacement device.
+  const recovered = await recoverUserKeyEpochSecrets({
+    verified: verified.value,
+    deviceId: null,
+    secretKey: alice.kem.secretKey,
+  });
+  expect(recovered).toEqual(chain.secrets);
   expect((await commitNext({ add: [generateUserDeviceKeys()] })).status).toBe(
     200,
   );
@@ -490,5 +489,8 @@ test("a chain is paged in order with each page's own device keys", async () => {
       identity: chain.identity,
       links: pages.flat(),
     }),
-  ).toEqual({ ok: true, value: chain.verified });
+  ).toEqual({
+    ok: true,
+    value: chain.verified,
+  });
 });

@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import { LEGAL_TERMS_VERSION } from "../legalTerms";
 import {
   ML_DSA87_PUBLIC_KEY_BYTES,
+  ML_DSA87_SIGNATURE_BYTES,
   ML_KEM1024_PUBLIC_KEY_BYTES,
+  USER_DEVICE_STATE_SUITE,
 } from "../util";
 import {
   isCreateOrganizationRequest,
@@ -61,6 +63,8 @@ test("isRegistrationRequest", () => {
     memberEnvelopes: [
       {
         userId: userId,
+        userDeviceStateHash: "b".repeat(64),
+        userKeyEpoch: 1,
         memberKeyFingerprint: "member-key-fingerprint",
         kemCipherText: "kem-ciphertext",
         wrappedKey: "wrapped-key",
@@ -109,6 +113,54 @@ test("isRegistrationRequest", () => {
   // A seed carries its update alone; the API rebuilds the sync from the
   // document it seeds.
   const createInitialSync = () => ({ outgoingUpdates: [initialUpdate] });
+  const validInitialUserDeviceState = {
+    link: {
+      state: {
+        suite: USER_DEVICE_STATE_SUITE as typeof USER_DEVICE_STATE_SUITE,
+        userId,
+        version: 1,
+        prevStateHash: null,
+        keyEpoch: 1,
+        rootSigningKeyFingerprint: "a".repeat(64),
+        rootRecoveryKeyFingerprint: "b".repeat(64),
+        userEncryptionKeyFingerprint: "c".repeat(64),
+        devices: [
+          {
+            deviceId: "550e8400-e29b-41d4-a716-446655440010",
+            signingKeyFingerprint: "d".repeat(64),
+            encapsulationKeyFingerprint: "e".repeat(64),
+            addedAt: "2026-04-07T00:00:00.000Z",
+            encryptedLabel: null,
+          },
+        ],
+        keyEnvelopesHash: "f".repeat(64),
+        sealedUserKeyringHash: null,
+        signedAt: "2026-04-07T00:00:00.000Z",
+        signerKind: "root" as const,
+        signerDeviceId: null,
+        signerKeyFingerprint: "a".repeat(64),
+        signature: base64Bytes(ML_DSA87_SIGNATURE_BYTES),
+      },
+      addedDeviceKeys: [
+        {
+          deviceId: "550e8400-e29b-41d4-a716-446655440010",
+          signingPublicKey: VALID_SIGNING_PUBLIC_KEY,
+          encapsulationPublicKey: VALID_ENCAPSULATION_PUBLIC_KEY,
+        },
+      ],
+      userEncryptionPublicKey: VALID_ENCAPSULATION_PUBLIC_KEY,
+    },
+    keyEnvelopes: [
+      {
+        recipientKind: "recovery" as const,
+        deviceId: null,
+        recipientKeyFingerprint: "b".repeat(64),
+        kemCipherText: base64Bytes(1568),
+        wrappedKey: base64Bytes(48),
+      },
+    ],
+    sealedUserKeyring: null,
+  };
   const createValidRequest = (overrides: Record<string, unknown> = {}) => {
     const request = {
       acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
@@ -117,6 +169,7 @@ test("isRegistrationRequest", () => {
       rootContainerId: "550e8400-e29b-41d4-a716-446655440000",
       signingPublicKey: VALID_SIGNING_PUBLIC_KEY,
       encapsulationPublicKey: VALID_ENCAPSULATION_PUBLIC_KEY,
+      initialUserDeviceState: validInitialUserDeviceState,
       initialAdminGroup: validInitialAdminGroup,
       initialMemberGroup: validInitialMemberGroup,
       initialOrganizationPolicy: validInitialOrganizationPolicy,

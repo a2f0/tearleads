@@ -39,6 +39,7 @@ import {
   type ReferencedPrincipalPolicyWarmer,
   verifyContainerKekProjectionKeyring,
 } from "../../../../data/keyingProjectionVerification";
+import type { UnwrapSecretKey } from "../../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
 import { requireUnwrappedKek } from "../rotation/rotationContext";
 import {
@@ -70,8 +71,11 @@ async function materializeRecipientWrap(input: {
       containerKeyEpochId: input.containerKeyEpochId,
       manifestHash: input.manifestHash,
       recipientEncapsulationPublicKey:
-        input.recipient.recipientEncapsulationPublicKey,
+        input.recipient.userEncryptionKey.publicKey,
+      userDeviceStateHash:
+        input.recipient.userEncryptionKey.userDeviceStateHash,
       userId: input.recipient.subjectId,
+      userKeyEpoch: input.recipient.userEncryptionKey.userKeyEpoch,
     });
     return {
       recipientTarget: shareRecipient.recipientTarget,
@@ -118,7 +122,7 @@ interface BuildMaterializedContainerSharePlanInput {
   resolveProjectionUserKey: ProjectionUserKeyResolver;
   signedAt?: string | undefined;
   stillCurrent?: (() => boolean) | undefined;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
   warmReferencedPrincipalPolicies?: ReferencedPrincipalPolicyWarmer | undefined;
 }
 
@@ -144,12 +148,23 @@ async function buildShareTransition(input: {
     input.recipient.subjectType === "user"
       ? null
       : referencedPrincipalHeadFromPolicy(input.recipient.principalPolicy);
+  const referencedUserDeviceHead =
+    input.recipient.subjectType === "user"
+      ? {
+          userId: input.recipient.userEncryptionKey.userId,
+          userDeviceStateHash:
+            input.recipient.userEncryptionKey.userDeviceStateHash,
+          userKeyEpoch: input.recipient.userEncryptionKey.userKeyEpoch,
+          keyFingerprint: input.recipient.userEncryptionKey.keyFingerprint,
+        }
+      : null;
   const body: ContainerGrantAccessEventBody = {
     eventType: "container.grant",
     containerKeyEpochId: previousState.containerKeyEpochId,
     containerKeyPublicKey: previousState.containerKeyPublicKey,
     grant,
     referencedPrincipalHead,
+    referencedUserDeviceHead,
   };
   const { event, eventHash } = await signContainerMutationEvent({
     author: input.author,
@@ -167,6 +182,7 @@ async function buildShareTransition(input: {
     grant,
     previousManifest: input.targetManifest,
     referencedPrincipalHead,
+    referencedUserDeviceHead,
   });
   return {
     body,

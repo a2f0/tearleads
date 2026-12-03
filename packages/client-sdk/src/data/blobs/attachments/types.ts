@@ -33,6 +33,7 @@ import type {
   ProjectionUserKeyResolver,
   ReferencedPrincipalPolicyWarmer,
 } from "../../keyingProjectionVerification";
+import type { UnwrapSecretKey } from "../../shared/unwrapSecretKeys";
 import type { ExecSql } from "../../sqlite/sqlSchema";
 import type { BlobByteSourceInput, BlobBytes } from "../blobContracts";
 
@@ -312,7 +313,7 @@ export interface DecryptDocumentAttachmentBlobInput {
   expectedSlotId: string;
   execSql: ExecSql;
   resolveProjectionUserKey: ProjectionUserKeyResolver;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
   stillCurrent?: (() => boolean) | undefined;
   warmReferencedPrincipalPolicies?: ReferencedPrincipalPolicyWarmer | undefined;
   writerProjection: DocumentWriterProjectionResponse;

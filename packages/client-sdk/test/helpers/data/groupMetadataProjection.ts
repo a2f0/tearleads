@@ -58,8 +58,13 @@ export async function createTestGroupMetadataProjection(
         ? ("admin" as const)
         : ("read" as const),
   }));
+  const referencedUserDeviceHeads =
+    Reflect.get(source.state, "referencedUserDeviceHeads") ?? [];
   const signedBody = normalizeContainerAccessEventBody(
-    readKeyingCanonicalJson({ ...body, directGrants: grants }, "Creation body"),
+    readKeyingCanonicalJson(
+      { ...body, directGrants: grants, referencedUserDeviceHeads },
+      "Creation body",
+    ),
   );
   if (signedBody.eventType !== "container.create")
     throw new Error("Expected creation body");

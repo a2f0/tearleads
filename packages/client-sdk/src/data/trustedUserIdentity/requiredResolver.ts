@@ -66,6 +66,9 @@ export function requireTrustedUserIdentityResolver(
   if (resolver.deviceSigner) {
     Object.assign(adapter, { deviceSigner: resolver.deviceSigner });
   }
+  if (resolver.userDeviceChain) {
+    Object.assign(adapter, { userDeviceChain: resolver.userDeviceChain });
+  }
   resolverAdaptersByResolver.set(resolver, adapter);
   resolverAdaptersByResolver.set(adapter, adapter);
   return adapter;

@@ -19,6 +19,7 @@ import {
   resolveDocumentCreateAuthor,
 } from "../../../../workflows/documents";
 import type { PrincipalPolicyOperation } from "../../../../workflows/principals/principalPolicyService";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../../../workflows/shared/runtimeInput";
 import { requestDocumentStoreSync } from "../../registry";
 import { parkForAncestorRepair } from "../ancestorRepairPark";
 import { chainIdentityWrite } from "../identityWriteChain";
@@ -195,6 +196,19 @@ function documentImportJudge(
     });
 }
 
+function createRemoteDocumentServiceForSync(
+  runtime: DocumentStoreState["runtime"],
+  fallbackSecretKey: Uint8Array,
+): RemoteDocumentService {
+  return new RemoteDocumentService({
+    api: runtime.apiClient,
+    encapsulationSecretKey:
+      unwrapSecretKeysFromRuntimeCrypto(runtime.crypto) ?? fallbackSecretKey,
+    execSql: runtime.infra.execSql,
+    isRemoteSyncBlocked: runtime.util.isRemoteSyncBlocked,
+  });
+}
+
 function runRemoteDocumentSync(
   input: RequestRemoteDocumentSyncInput,
   author: NonNullable<ReturnType<typeof resolveDocumentCreateAuthor>>,
@@ -208,12 +222,10 @@ function runRemoteDocumentSync(
   const writerProjectionGenerationAtStart = state.writerProjectionGeneration;
   state.awaitingAncestorRepair = false;
   // The generation's API client and executor with the pass's key.
-  const remoteDocuments = new RemoteDocumentService({
-    api: runtime.apiClient,
-    encapsulationSecretKey: input.encapsulationKeyPair.secretKey,
-    execSql: runtime.infra.execSql,
-    isRemoteSyncBlocked: runtime.util.isRemoteSyncBlocked,
-  });
+  const remoteDocuments = createRemoteDocumentServiceForSync(
+    runtime,
+    input.encapsulationKeyPair.secretKey,
+  );
   return remoteDocuments.syncRemoteDocument({
     author,
     // Heal a stale content-key bundle from this full-history snapshot. Rotation

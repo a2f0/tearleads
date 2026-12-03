@@ -252,6 +252,8 @@ export function normalizePrincipalStateWriteInput(
     grants: normalizePrincipalContainerGrants(input.grants),
     memberEnvelopes: input.memberEnvelopes.map((envelope) => ({
       userId: envelope.userId,
+      userDeviceStateHash: envelope.userDeviceStateHash,
+      userKeyEpoch: envelope.userKeyEpoch,
       memberKeyFingerprint: envelope.memberKeyFingerprint,
       kemCipherText: envelope.kemCipherText,
       wrappedKey: envelope.wrappedKey,

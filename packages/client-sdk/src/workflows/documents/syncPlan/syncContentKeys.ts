@@ -24,6 +24,7 @@ import {
 } from "../../../data/documents/shared/sync/documentSyncUpdateIsolation";
 import type { PendingUpdateRecord } from "../../../data/persistence/documents/records";
 import { isKeyingVerificationError } from "../../../data/shared/securityIncidents";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 
 type SyncResponseUpdate = DocumentSyncResponse["updates"][number];
@@ -323,7 +324,7 @@ export async function unwrapDocumentSyncResponseContentKeys(
     /** @internal Validate every decryptable sibling before raw availability wins. */
     onRawHistoryUnavailable?: RawHistoryUnavailableValidator | undefined;
     response: DocumentSyncResponse;
-    targetSecretKey: Uint8Array;
+    targetSecretKey: UnwrapSecretKey;
     writerProjection: DocumentWriterProjectionResponse;
   } & ProjectionVerificationOptions,
 ): Promise<ReadonlyMap<number, Uint8Array>> {

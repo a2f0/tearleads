@@ -32,9 +32,11 @@ import {
 } from "./accessManifestHeadReads";
 import {
   accessManifestReferencedHeads,
+  accessManifestReferencedUserDeviceHeads,
   accessManifestState,
   documentLinkSetState,
   referencedPrincipalHeadsCanonicalJson,
+  referencedUserDeviceHeadsCanonicalJson,
 } from "./accessManifestJson";
 import {
   insertAccessManifestPrincipalProjection,
@@ -78,6 +80,8 @@ async function insertAccessManifest(
       structuralHash: manifest.structuralHash,
       grantRoot: manifest.grantRoot,
       referencedPrincipalHeads: accessManifestReferencedHeads(verifiedManifest),
+      referencedUserDeviceHeads:
+        accessManifestReferencedUserDeviceHeads(verifiedManifest),
       keyTargetHash: manifest.keyTargetHash,
       manifestHash: verifiedManifest.manifestHash,
       state: accessManifestState(verifiedManifest),
@@ -123,6 +127,14 @@ async function ensureStoredAccessManifestMatches(
       ),
       referencedPrincipalHeadsCanonicalJson(
         accessManifestReferencedHeads(verifiedManifest),
+      ),
+    ) ||
+    !canonicalJsonEquals(
+      referencedUserDeviceHeadsCanonicalJson(
+        storedManifest.referencedUserDeviceHeads,
+      ),
+      referencedUserDeviceHeadsCanonicalJson(
+        accessManifestReferencedUserDeviceHeads(verifiedManifest),
       ),
     ) ||
     storedManifest.keyTargetHash !== manifest.keyTargetHash ||

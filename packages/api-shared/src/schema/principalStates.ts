@@ -329,6 +329,8 @@ export const principalMemberEnvelopes = pgTable(
     stateHash: text("state_hash").notNull(),
     epoch: bigint("epoch", { mode: "number" }).notNull(),
     userId: uuid("user_id").notNull(),
+    userDeviceStateHash: text("user_device_state_hash").notNull(),
+    userKeyEpoch: bigint("user_key_epoch", { mode: "number" }).notNull(),
     memberKeyFingerprint: text("member_key_fingerprint").notNull(),
     kemCipherText: text("kem_cipher_text").notNull(),
     wrappedKey: text("wrapped_key").notNull(),
@@ -338,6 +340,10 @@ export const principalMemberEnvelopes = pgTable(
     check(
       "principal_member_envelopes_epoch_range",
       sql`${table.epoch} >= 1 AND ${table.epoch} <= 9007199254740991 AND ${table.epoch} = CAST(${table.epoch} AS BIGINT)`,
+    ),
+    check(
+      "principal_member_envelopes_user_key_epoch_range",
+      sql`${table.userKeyEpoch} >= 1 AND ${table.userKeyEpoch} <= 9007199254740991 AND ${table.userKeyEpoch} = CAST(${table.userKeyEpoch} AS BIGINT)`,
     ),
     uniqueIndex("principal_member_envelopes_state_member_idx").on(
       table.principalType,

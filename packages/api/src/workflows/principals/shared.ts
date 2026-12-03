@@ -151,11 +151,18 @@ export function toPrincipalStatePayloadResponse(input: {
 function toPrincipalMemberEnvelopeResponse(
   envelope: Pick<
     PrincipalMemberEnvelopeRequest,
-    "userId" | "memberKeyFingerprint" | "kemCipherText" | "wrappedKey"
+    | "userId"
+    | "userDeviceStateHash"
+    | "userKeyEpoch"
+    | "memberKeyFingerprint"
+    | "kemCipherText"
+    | "wrappedKey"
   >,
 ): PrincipalMemberEnvelopeResponse {
   return {
     userId: envelope.userId,
+    userDeviceStateHash: envelope.userDeviceStateHash,
+    userKeyEpoch: envelope.userKeyEpoch,
     memberKeyFingerprint: envelope.memberKeyFingerprint,
     kemCipherText: envelope.kemCipherText,
     wrappedKey: envelope.wrappedKey,
@@ -170,7 +177,12 @@ export function toCurrentPrincipalMemberEnvelopesResponse(input: {
   envelopes: ReadonlyArray<
     Pick<
       PrincipalMemberEnvelopeRequest,
-      "userId" | "memberKeyFingerprint" | "kemCipherText" | "wrappedKey"
+      | "userId"
+      | "userDeviceStateHash"
+      | "userKeyEpoch"
+      | "memberKeyFingerprint"
+      | "kemCipherText"
+      | "wrappedKey"
     >
   >;
 }): CurrentPrincipalMemberEnvelopesResponse {

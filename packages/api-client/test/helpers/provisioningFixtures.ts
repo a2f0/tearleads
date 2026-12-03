@@ -6,7 +6,9 @@ import type {
 } from "@tearleads/validators/request";
 import {
   ML_DSA87_PUBLIC_KEY_BYTES,
+  ML_DSA87_SIGNATURE_BYTES,
   ML_KEM1024_PUBLIC_KEY_BYTES,
+  USER_DEVICE_STATE_SUITE,
 } from "@tearleads/validators/util";
 
 const userId = "550e8400-e29b-41d4-a716-446655440001";
@@ -29,7 +31,9 @@ function initialPolicy(
       {
         kemCipherText: "kem-ciphertext",
         memberKeyFingerprint: "member-key-fingerprint",
+        userDeviceStateHash: "b".repeat(64),
         userId,
+        userKeyEpoch: 1,
         wrappedKey: "wrapped-key",
       },
     ],
@@ -78,8 +82,64 @@ function initialDocumentSync(): RegistrationRequest["initialRootMetadataDocument
   };
 }
 
-export function createRegistrationRequestFixture(): RegistrationRequest {
-  const contentKeyBundle = {
+function createInitialUserDeviceStateFixture(
+  validSigningPublicKey: string,
+  validEncapsulationPublicKey: string,
+): RegistrationRequest["initialUserDeviceState"] {
+  return {
+    keyEnvelopes: [
+      {
+        deviceId: null,
+        kemCipherText: bytesToBase64(new Uint8Array(1568).fill(1)),
+        recipientKeyFingerprint: "b".repeat(64),
+        recipientKind: "recovery",
+        wrappedKey: bytesToBase64(new Uint8Array(48).fill(2)),
+      },
+    ],
+    link: {
+      addedDeviceKeys: [
+        {
+          deviceId: "550e8400-e29b-41d4-a716-446655440010",
+          encapsulationPublicKey: validEncapsulationPublicKey,
+          signingPublicKey: validSigningPublicKey,
+        },
+      ],
+      state: {
+        devices: [
+          {
+            addedAt: "2026-08-30T12:00:00.000Z",
+            deviceId: "550e8400-e29b-41d4-a716-446655440010",
+            encapsulationKeyFingerprint: "e".repeat(64),
+            encryptedLabel: null,
+            signingKeyFingerprint: "d".repeat(64),
+          },
+        ],
+        keyEnvelopesHash: "f".repeat(64),
+        keyEpoch: 1,
+        prevStateHash: null,
+        rootRecoveryKeyFingerprint: "b".repeat(64),
+        rootSigningKeyFingerprint: "a".repeat(64),
+        sealedUserKeyringHash: null,
+        signature: bytesToBase64(
+          new Uint8Array(ML_DSA87_SIGNATURE_BYTES).fill(3),
+        ),
+        signedAt: "2026-08-30T12:00:00.000Z",
+        signerDeviceId: null,
+        signerKeyFingerprint: "a".repeat(64),
+        signerKind: "root",
+        suite: USER_DEVICE_STATE_SUITE,
+        userEncryptionKeyFingerprint: "c".repeat(64),
+        userId,
+        version: 1,
+      },
+      userEncryptionPublicKey: validEncapsulationPublicKey,
+    },
+    sealedUserKeyring: null,
+  };
+}
+
+function createRootContentKeyBundleFixture() {
+  return {
     contentKeyCommitment: "c".repeat(64),
     contentKeyEpoch: 1,
     linkSetManifestHash: "document-link-set-hash",
@@ -99,17 +159,33 @@ export function createRegistrationRequestFixture(): RegistrationRequest {
       },
     ],
   };
+}
+
+export function createRegistrationRequestFixture(): RegistrationRequest {
+  const contentKeyBundle = createRootContentKeyBundleFixture();
+  const validSigningPublicKey = bytesToBase64(
+    Uint8Array.from(
+      { length: ML_DSA87_PUBLIC_KEY_BYTES },
+      (_, index) => index % 256,
+    ),
+  );
+  const validEncapsulationPublicKey = bytesToBase64(
+    Uint8Array.from(
+      { length: ML_KEM1024_PUBLIC_KEY_BYTES },
+      (_, index) => index % 256,
+    ),
+  );
+  const initialUserDeviceState = createInitialUserDeviceStateFixture(
+    validSigningPublicKey,
+    validEncapsulationPublicKey,
+  );
   const request: Omit<
     RegistrationRequest,
     "initialOrganizationMetadataContainer"
   > = {
     acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
-    encapsulationPublicKey: bytesToBase64(
-      Uint8Array.from(
-        { length: ML_KEM1024_PUBLIC_KEY_BYTES },
-        (_, index) => index % 256,
-      ),
-    ),
+    encapsulationPublicKey: validEncapsulationPublicKey,
+    initialUserDeviceState,
     initialAdminGroup: {
       groupId: adminGroupId,
       initialGroupPolicy: initialPolicy("group", adminGroupId),

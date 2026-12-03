@@ -69,6 +69,14 @@ export interface SessionDependencies {
           key: InstallDeviceKey | null,
           session: { authToken: string; rootFingerprint: string },
         ): void;
+        adoptUserEncryptionKeys?(
+          keys: readonly Uint8Array[],
+          scope: {
+            readonly databaseId: string | null;
+            readonly rootFingerprint: string | null;
+            readonly userId: string | null;
+          },
+        ): void;
       }
     | undefined;
   /** Seeds what a new organization's committed bootstrap already proves. */

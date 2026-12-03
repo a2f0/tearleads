@@ -5,7 +5,7 @@ import {
   createAuthor,
   createMutationResponseFromRequest,
 } from "../../../../../test/helpers/data/containerFixtures";
-import { createTestTrustedUserIdentity } from "../../../../../test/helpers/data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../../../../../test/helpers/data/trustedUserIdentity";
 import { createCurrentShareMetadataFixture } from "../../../../../test/helpers/workflows/currentShareMetadata";
 import { createShareTestRuntime } from "../../../../../test/helpers/workflows/groupShareScenario";
 import { withPrincipalPolicies } from "../../../../../test/helpers/workflows/principalPolicyServiceFixture";
@@ -22,16 +22,30 @@ test("a container admin outside group authority can rewrap a grant but cannot mi
     organizationId: f.organizationId,
   });
   const keyPair = generateKemSeedAndKeyPair();
-  const identity = createTestTrustedUserIdentity({
+  const authorResolver = createTestTrustedUserIdentityResolver({
     userId: author.signerUserId,
     encapsulationPublicKey: keyPair.publicKey,
     signingPublicKey,
     signingKeyFingerprint: author.signerKeyFingerprint,
   });
-  const resolveUser = async (userId: string) =>
-    userId === author.signerUserId
-      ? identity
-      : f.runtime.resolveTrustedUserIdentity(userId);
+  const resolveUser = Object.assign(
+    async (userId: string) =>
+      userId === author.signerUserId
+        ? authorResolver(userId)
+        : f.runtime.resolveTrustedUserIdentity(userId),
+    {
+      userDeviceChain: async (
+        requested: Parameters<
+          NonNullable<typeof authorResolver.userDeviceChain>
+        >[0],
+      ) =>
+        requested.userId === author.signerUserId
+          ? (authorResolver.userDeviceChain?.(requested) ?? null)
+          : (f.runtime.resolveTrustedUserIdentity.userDeviceChain?.(
+              requested,
+            ) ?? null),
+    },
+  );
   const projection = await createContainerWriterProjectionFixture({
     containerId,
     organizationId: f.organizationId,

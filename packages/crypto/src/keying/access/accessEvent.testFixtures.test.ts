@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
+import { createReferencedUserDeviceHead } from "../containerKek/containerUserRecipientKey.testFixtures";
 import { containerWrappingPublicKeyForTest } from "../containerKek/containerWrapping.testFixtures";
 import { fixtureHash } from "../core/canonical.testFixtures";
 import { verifySignedAccessEvent } from "../index";
@@ -25,6 +26,9 @@ test("a fixture-verified access event equals the verifier's result", async () =>
       parentContainerId: "parent-container",
       parentManifestHash: await fixtureHash("parent-manifest"),
       referencedPrincipalHeads: [],
+      referencedUserDeviceHeads: [
+        await createReferencedUserDeviceHead("user-1"),
+      ],
       systemSlot: null,
     },
     dependencyManifestHashes: [

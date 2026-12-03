@@ -11,7 +11,8 @@ import {
   createParentProjection,
   createParentProjectionUserKeyResolver,
 } from "../../../../../test/helpers/data/containerFixtures";
-import { createTestTrustedUserIdentity } from "../../../../../test/helpers/data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { assertSignedWrappingPublicKey } from "../../../../data/documents/shared/containerKek/containerKekWrapping";
 import { unwrapContainerKekPath } from "../../../../data/documents/shared/projection";
 import { buildMaterializedContainerRekeyPlan } from "../rekey";
@@ -29,14 +30,28 @@ test("a child-only writer repairs its parent wrap without receiving either paren
   });
   const peerKem = generateKemSeedAndKeyPair();
   const ownerResolver = createParentProjectionUserKeyResolver(root);
-  const peerIdentity = await createTestTrustedUserIdentity({
+  const peerResolver = createTestTrustedUserIdentityResolver({
     userId: peer.author.signerUserId,
     signingKeyFingerprint: peer.author.signerKeyFingerprint,
     signingPublicKey: peer.signingPublicKey,
     encapsulationPublicKey: peerKem.publicKey,
   });
-  const resolveProjectionUserKey = async (userId: string) =>
-    userId === peerIdentity.userId ? peerIdentity : ownerResolver(userId);
+  const resolveProjectionUserKey = Object.assign(
+    async (userId: string) =>
+      userId === peer.author.signerUserId
+        ? peerResolver(userId)
+        : ownerResolver(userId),
+    {
+      userDeviceChain: async (
+        identity: Parameters<
+          NonNullable<typeof ownerResolver.userDeviceChain>
+        >[0],
+      ) =>
+        identity.userId === peer.author.signerUserId
+          ? (peerResolver.userDeviceChain?.(identity) ?? null)
+          : (ownerResolver.userDeviceChain?.(identity) ?? null),
+    },
+  );
   const database = await createTestExecSql("public-parent-wrap-author");
   const coldPeer = await createTestExecSql("public-parent-wrap-cold-peer");
   try {
@@ -63,7 +78,10 @@ test("a child-only writer repairs its parent wrap without receiving either paren
       recipient: {
         subjectType: "user",
         subjectId: peer.author.signerUserId,
-        recipientEncapsulationPublicKey: peerKem.publicKey,
+        userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+          publicKey: peerKem.publicKey,
+          userId: peer.author.signerUserId,
+        }),
       },
     });
     const sharedResponse = await createMutationResponseFromRequest(

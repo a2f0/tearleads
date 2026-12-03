@@ -17,6 +17,7 @@ import {
   policyReceiptFromBundle,
   principalPolicyBundleFromState,
 } from "../data/principalPolicyFixtures";
+import { createSyntheticUserEncryptionKeyTarget } from "../data/userEncryptionKeyFixtures";
 import { currentPolicyPublicationFixture } from "./currentPolicyPublication";
 
 export async function initialCurrentPublicationFixture(
@@ -70,6 +71,12 @@ export async function initialCurrentPublicationFixture(
           nextHead: head,
         }),
         adminProjection: history.admin.currentProjection,
+        adminUserEncryptionKeys: [
+          await createSyntheticUserEncryptionKeyTarget({
+            publicKey: identity.encapsulationPublicKey,
+            userId: identity.userId,
+          }),
+        ],
         adminUsers: [identity],
         signerUserId: history.signerUserId,
         signingFingerprint: identity.signingKeyFingerprint,

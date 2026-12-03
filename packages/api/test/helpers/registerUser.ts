@@ -15,6 +15,14 @@ export async function registerUser(user: TestUser): Promise<string> {
     user.signing.signingPublicKey,
     user.signing.signingPrivateKey,
     user.kem.publicKey,
+    {
+      device: user.device,
+      onGenesisStateHash: (stateHash) => {
+        user.userDeviceStateHash = stateHash;
+        user.userKeyEpoch = 1;
+      },
+      userKeyEpochSecret: user.userKeyEpochSecret,
+    },
   );
   if (res.status !== 200) {
     throw new Error(

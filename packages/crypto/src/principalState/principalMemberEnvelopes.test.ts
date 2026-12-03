@@ -17,6 +17,8 @@ function memberEnvelope(input: {
 }): PrincipalStateMemberEnvelope {
   return {
     userId: input.userId,
+    userDeviceStateHash: (input.seed + 16).toString(16).padStart(64, "0"),
+    userKeyEpoch: 1,
     memberKeyFingerprint: input.seed.toString(16).padStart(64, "0"),
     kemCipherText: bytesToBase64(
       new Uint8Array(ML_KEM1024_CIPHERTEXT_BYTES).fill(input.seed),
@@ -96,7 +98,7 @@ test("principal member envelope root matches the protocol golden vector", async 
     userMid,
   ]);
   expect(root).toBe(
-    "2c4ef0599d93306b6b05c38b9fee8c04e69f496dfc992da5e6e68953fb395de2",
+    "9dec0ecef13fadee614033b320268aed941a7db48254390ea7136ede064b4bda",
   );
   // Order independent: normalization sorts before hashing.
   expect(

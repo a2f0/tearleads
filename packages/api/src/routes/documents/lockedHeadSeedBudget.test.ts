@@ -132,8 +132,10 @@ test("provisioning seeds reuse each newly created document's locked paths", asyn
   // document's create re-read its stored head, its absent latest epoch, and
   // the bundle targets it had inserted, and 150 while the two built-in
   // groups were inserted one statement each. That left 149; registration then
-  // gained one statement, the signing-key claim lock (#3503).
+  // gained one statement for the root signing-key claim lock (#3503) and three
+  // for the atomic genesis user-device state (#3580: device key claim lock,
+  // `user_device_states` insert, and `user_devices` insert).
   expect(counter.statements).toBeLessThanOrEqual(
-    150 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    153 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
 }, 30_000);

@@ -361,12 +361,19 @@ test("served bundles that refer to each other under claimed hashes fail instead 
       subjectId: "carol",
       subjectType: "user" as const,
     };
+    const referencedUserDeviceHead = {
+      keyFingerprint: "0".repeat(64),
+      userDeviceStateHash: "a".repeat(64),
+      userId: "carol",
+      userKeyEpoch: 1,
+    };
     const body: ContainerAccessEventBody = {
       containerKeyPublicKey: scenario.root1.state.containerKeyPublicKey,
       eventType: "container.grant",
       containerKeyEpochId: scenario.root1.state.containerKeyEpochId,
       grant,
       referencedPrincipalHead: null,
+      referencedUserDeviceHead,
     };
     const event = await createVerifiedContainerAccessEvent({
       body,
@@ -383,6 +390,10 @@ test("served bundles that refer to each other under claimed hashes fail instead 
       epoch: 2,
       eventHash: event.eventHash,
       previousManifestHash,
+      referencedUserDeviceHeads: [
+        ...scenario.root1.state.referencedUserDeviceHeads,
+        referencedUserDeviceHead,
+      ],
     };
     const manifest = await deriveContainerAccessManifest(state);
     return { event, manifest, state } as VerifiedContainerAccessManifest;

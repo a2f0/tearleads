@@ -140,23 +140,17 @@ test(
           count: 1,
         },
         { method: "POST", path: /^\/documents$/u, count: 1 },
-        // Sign-in enrolls the device: one root-signed genesis (#3503).
-        { method: "PUT", path: /^\/auth\/device-state$/u, count: 1 },
       ],
       budget: {
-        // Held-history recovery, read-path policy warmers, and retiring
-        // pullSystemDocument (#3515) dropped bootstrap from 20 calls to 14
-        // measured in every run (275.2 KB sent, 24.8 KB received); keep one
-        // call of scheduling headroom for a second root-lane sync pass, which
-        // no measured run took. Enrolling the device at the first sign-in
-        // then added two calls, a chain read and the genesis commit (#3503),
-        // which measured 295.0 KB sent in all.
+        // Registration commits the genesis user_device_states row atomically
+        // (#3580), so sign-in only confirms the already-enrolled device
+        // without an extra PUT /auth/device-state round trip.
         total: 17,
-        bodyBytes: { request: 300_000, response: 26_500 },
+        bodyBytes: { request: 315_000, response: 54_000 },
         byRequest: {
           "GET /auth/device-states/:userId": 1,
-          "PUT /auth/device-state": 1,
-          "GET /auth/device-state/keys": 0,
+          "PUT /auth/device-state": 0,
+          "GET /auth/device-state/keys": 1,
           // Measured 1: policy warmer shares the read across post-auth creates.
           "GET /principals/organization/:organizationId/policy": 1,
           "GET /principals/group/:groupId/policy": 0,
@@ -172,8 +166,9 @@ test(
           // self contact's write (provisioning commitLsn and seeded birth
           // fields skip empty read-only syncs). Keep one for a second root pass.
           "POST /documents/:documentId/sync": 3,
-          // Measured 1: a crawl lists every parent lane in one request.
-          "POST /containers/parent-lanes/query": 1,
+          // Measured 1-2: a crawl lists every parent lane in one request, with
+          // one pass of headroom if a root-lane refresh races bootstrap.
+          "POST /containers/parent-lanes/query": 2,
           "POST /containers/writer-projections/query": 1,
           // Provisioning commits the root's metadata, so no device-first copy
           // is replayed through a document projection. Discovery reuses the

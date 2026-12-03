@@ -8,6 +8,8 @@ import {
   computeAccessEventHash,
   computeAccessManifestHash,
   deriveContainerAccessManifest,
+  toFingerprint,
+  upsertReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import { userRecipientKey } from "../../../test/helpers/containerGrantMutation";
@@ -116,6 +118,15 @@ test("POST /containers/:containerId/rekey rejects recipient-set changes", async 
         subjectType: "user",
       },
     ],
+    referencedUserDeviceHeads: upsertReferencedUserDeviceHead(
+      previous.state.referencedUserDeviceHeads,
+      {
+        keyFingerprint: await toFingerprint(owner.userEncryptionKem.publicKey),
+        userDeviceStateHash: owner.userDeviceStateHash,
+        userId: owner.userId,
+        userKeyEpoch: owner.userKeyEpoch,
+      },
+    ),
   };
   const tamperedManifest = await deriveContainerAccessManifest(
     tamperedManifestState,

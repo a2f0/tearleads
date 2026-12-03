@@ -3,7 +3,12 @@ export {
   createApiUserDeviceChainSource,
   createApiUserIdentitySource,
 } from "./apiAdapter";
-export { createDeviceSignerResolver } from "./deviceSigners";
+export {
+  createUserDeviceChainResolver,
+  resolveCurrentUserEncryptionTarget,
+  resolveUserEncryptionTargetForReference,
+  resolveUserEncryptionTargetFromProgress,
+} from "./deviceSigners";
 export { parseIdentityLink } from "./identityLink";
 export { loadPinnedUserIdentity } from "./pinnedIdentity";
 export { requireTrustedUserIdentityResolver } from "./requiredResolver";
@@ -17,6 +22,8 @@ export type {
   TrustedUserIdentity,
   TrustedUserIdentityResolver,
   TrustedUserIdentityService,
+  UserDeviceChainResolver,
+  UserEncryptionKeyTarget,
 } from "./types";
 export {
   type HeldUserDeviceEnrollment,

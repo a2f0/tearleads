@@ -11,12 +11,13 @@ import {
 } from "../../data/trustedUserIdentity";
 import { BlobAttachmentService } from "../blobs/blobAttachmentService";
 import { PrincipalPolicyService } from "../principals/principalPolicyService";
-import type {
-  WorkflowRuntimeAuthInput,
-  WorkflowRuntimeCryptoInput,
-  WorkflowRuntimeInfraInput,
-  WorkflowRuntimeStateInput,
-  WorkflowRuntimeUtilInput,
+import {
+  unwrapSecretKeysFromRuntimeCrypto,
+  type WorkflowRuntimeAuthInput,
+  type WorkflowRuntimeCryptoInput,
+  type WorkflowRuntimeInfraInput,
+  type WorkflowRuntimeStateInput,
+  type WorkflowRuntimeUtilInput,
 } from "../shared/runtimeInput";
 import { readProcessedCursorForVersion } from "./sync/processedCursor";
 
@@ -111,8 +112,9 @@ export function createDocumentsWorkflowRuntimeFromSnapshot(
     apiClient: snapshot.apiClient,
     blobAttachments: new BlobAttachmentService({
       api: snapshot.apiClient,
-      encapsulationSecretKey:
-        snapshot.crypto.encapsulationKeyPair?.secretKey ?? null,
+      encapsulationSecretKey: unwrapSecretKeysFromRuntimeCrypto(
+        snapshot.crypto,
+      ),
       execSql: snapshot.infra.execSql,
       log: snapshot.util.log,
       processedCursorFor: (input) =>

@@ -57,9 +57,23 @@ test.each([true, false])(
               userId: parent.userId,
             },
             infra: { execSql },
-            resolveTrustedUserIdentity: async (userId: string) =>
-              (await owner(userId)) ??
-              (await directory.resolveTrustedUserIdentity(userId)),
+            resolveTrustedUserIdentity: Object.assign(
+              async (userId: string) =>
+                (await owner(userId)) ??
+                (await directory.resolveTrustedUserIdentity(userId)),
+              {
+                userDeviceChain: async (
+                  identity: Parameters<
+                    NonNullable<typeof owner.userDeviceChain>
+                  >[0],
+                ) =>
+                  (await owner.userDeviceChain?.(identity)) ??
+                  (await directory.resolveTrustedUserIdentity.userDeviceChain?.(
+                    identity,
+                  )) ??
+                  null,
+              },
+            ),
             util: { log: () => {}, reportSecurityIncident: async () => {} },
           },
           withCustody ? repairProtectionLease() : undefined,

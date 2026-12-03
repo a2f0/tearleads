@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { execSqlClientFromExecSql } from "../../../test/helpers/data/execSqlClient";
 import { respondToOrganizationProvisioning } from "../../../test/helpers/data/organizationProvisioningResponder";
+import { createEnrolledOrganization as createOrganization } from "../../../test/helpers/workflows/createEnrolledOrganization";
 import {
   createFounder,
   createPrimingRuntime,
@@ -10,7 +11,6 @@ import {
   recoverFoundingGroups,
   runtimeDatabase,
 } from "../../../test/helpers/workflows/provisionedPrincipalHistoryFixtures";
-import { createOrganization } from "./organizationCreation/createOrganization";
 
 test("primed founding heads need only the directory discovery read", async () => {
   const { close, execSql } = await createTestExecSql(

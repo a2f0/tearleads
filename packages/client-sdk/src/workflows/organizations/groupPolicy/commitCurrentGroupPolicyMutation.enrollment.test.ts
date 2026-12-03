@@ -1,5 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { createAuthorityRecoveryFixture } from "../../../../test/helpers/data/principalAuthorityRecovery";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { createRemovalFixture } from "../../../../test/helpers/workflows/groupRemovalCarryFixture";
 import { withPrincipalPolicies } from "../../../../test/helpers/workflows/principalPolicyServiceFixture";
 import { createRuntimeCurrentGroupMutation } from "../principalMutations/runtimeCurrentGroupMutation";
@@ -48,6 +49,12 @@ test.each(["member group", "directory head"] as const)(
           const request = await buildRemoveGroupUserPolicyRequest({
             ...context,
             ...fixture,
+            remainingUserEncryptionKeys: [
+              await createSyntheticUserEncryptionKeyTarget({
+                publicKey: signer.encapsulationPublicKey,
+                userId: signer.userId,
+              }),
+            ],
             remainingUsers: [signer],
           });
           const prepareContainerMutations = async () => ({

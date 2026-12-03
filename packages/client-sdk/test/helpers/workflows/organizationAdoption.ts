@@ -13,12 +13,18 @@ import {
 import { execSqlClientFromExecSql } from "../data/execSqlClient";
 import { respondToOrganizationProvisioning } from "../data/organizationProvisioningResponder";
 import { signedPrincipalPolicyBundle } from "../data/principalPolicyFixtures";
+import { seedTestUserDeviceEnrollment } from "../data/seedUserDeviceEnrollment";
 import { createFounder } from "./provisionedPrincipalHistoryFixtures";
 
 /** Local persistence seam: the response is an echo, not a real API commit. */
 export async function organizationAdoptionFixture() {
   const { execSql, close } = await createTestExecSql("organization-adoption");
   const founder = await createFounder();
+  await seedTestUserDeviceEnrollment(execSql, {
+    encapsulationKeyPair: founder.encapsulationKeyPair,
+    signingKeyPair: founder.signingKeyPair,
+    userId: founder.userId,
+  });
   const requests: CreateOrganizationRequest[] = [];
   const input = {
     identityTrustDomain: "https://api.example.test",

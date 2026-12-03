@@ -74,6 +74,7 @@ export async function createChildContainerFixture(
     containerKeyEpochId,
     directGrants: [],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
   };
   const event = await createSignedAccessEvent({
     body,
@@ -103,6 +104,7 @@ export async function createChildContainerFixture(
       containerKeyEpochId,
       directGrants: [],
       referencedPrincipalHeads: [],
+      referencedUserDeviceHeads: [],
     },
     event,
   );

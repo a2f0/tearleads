@@ -24,6 +24,8 @@ const kekRecipientKindSchema = z.enum(["container", "group", "user"]);
 
 export const containerUserRecipientKeySchema = projectionRecord({
   userId: projectionString,
+  userDeviceStateHash: projectionString,
+  userKeyEpoch: projectionPositiveInteger,
   recipientKeyEpochId: projectionString,
   recipientKeyFingerprint: projectionString,
 });

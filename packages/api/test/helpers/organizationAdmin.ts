@@ -1,10 +1,6 @@
 import { db } from "@tearleads/api-shared/postgres";
 import { organizations } from "@tearleads/api-shared/schema";
-import {
-  generateKemSeedAndKeyPair,
-  toFingerprint,
-  wrapDekForRecipients,
-} from "@tearleads/crypto";
+import { generateKemSeedAndKeyPair, toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { createTestUser, TestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
@@ -16,6 +12,7 @@ import {
 import { groupPolicyPayload } from "./groupPolicyPayload";
 import { addOrganizationMember } from "./organizationMembership";
 import { withGroupMembershipContainerMutations } from "./organizationMembershipGrants";
+import { createPrincipalMemberEnvelopes } from "./principalMemberEnvelopes";
 import {
   loadVerifiedPrincipalPolicy,
   submitOrganizationGroupPolicyCommit,
@@ -117,21 +114,11 @@ export async function prepareUserForAdminGroup(input: {
   ];
 
   const groupKem = generateKemSeedAndKeyPair();
-  const recipients = [input.actor, input.member];
-  const memberEnvelopes = await Promise.all(
-    recipients.map(async (recipient) => {
-      const [wrappedGroupKey] = await wrapDekForRecipients(groupKem.secretKey, [
-        recipient.kem.publicKey,
-      ]);
-      invariant(wrappedGroupKey, "expected principal member envelope");
-      return {
-        userId: recipient.userId,
-        memberKeyFingerprint: await toFingerprint(recipient.kem.publicKey),
-        kemCipherText: bytesToBase64(wrappedGroupKey.kemCipherText),
-        wrappedKey: bytesToBase64(wrappedGroupKey.wrappedKey),
-      };
-    }),
-  );
+  const { memberEnvelopes, stateMembers } =
+    await createPrincipalMemberEnvelopes({
+      principalSecretKey: groupKem.secretKey,
+      projection: nextProjection,
+    });
   const signedState = await signPrincipalStateBundle({
     principalType: "group",
     principalId: organization.adminGroupId,
@@ -140,9 +127,7 @@ export async function prepareUserForAdminGroup(input: {
     keyEpoch: currentState.keyEpoch + 1,
     encapsulationPublicKey: bytesToBase64(groupKem.publicKey),
     keyFingerprint: await toFingerprint(groupKem.publicKey),
-    members: nextProjection.map((projectionMember) => ({
-      userId: projectionMember.userId,
-    })),
+    members: stateMembers,
     projection: nextProjection,
     grants: currentPolicy.grants,
     payloadCiphertext: await groupPolicyPayload(
@@ -227,10 +212,11 @@ export async function prepareUserRemovalFromAdminGroup(input: {
       role: projectionMember.role,
     }));
   const groupKem = generateKemSeedAndKeyPair();
-  const [wrappedGroupKey] = await wrapDekForRecipients(groupKem.secretKey, [
-    input.actor.kem.publicKey,
-  ]);
-  invariant(wrappedGroupKey, "expected principal member envelope");
+  const { memberEnvelopes, stateMembers } =
+    await createPrincipalMemberEnvelopes({
+      principalSecretKey: groupKem.secretKey,
+      projection: nextProjection,
+    });
   const signedState = await signPrincipalStateBundle({
     principalType: "group",
     principalId: organization.adminGroupId,
@@ -239,9 +225,7 @@ export async function prepareUserRemovalFromAdminGroup(input: {
     keyEpoch: currentState.keyEpoch + 1,
     encapsulationPublicKey: bytesToBase64(groupKem.publicKey),
     keyFingerprint: await toFingerprint(groupKem.publicKey),
-    members: nextProjection.map((projectionMember) => ({
-      userId: projectionMember.userId,
-    })),
+    members: stateMembers,
     projection: nextProjection,
     grants: currentPolicy.grants,
     payloadCiphertext: await groupPolicyPayload(
@@ -252,14 +236,7 @@ export async function prepareUserRemovalFromAdminGroup(input: {
     signerUserId: input.actor.userId,
     signerUserKeyFingerprint: input.actor.fingerprint,
     signingPrivateKey: input.actor.signing.signingPrivateKey,
-    memberEnvelopes: [
-      {
-        userId: input.actor.userId,
-        memberKeyFingerprint: await toFingerprint(input.actor.kem.publicKey),
-        kemCipherText: bytesToBase64(wrappedGroupKey.kemCipherText),
-        wrappedKey: bytesToBase64(wrappedGroupKey.wrappedKey),
-      },
-    ],
+    memberEnvelopes,
   });
   return {
     adminGroupId: organization.adminGroupId,

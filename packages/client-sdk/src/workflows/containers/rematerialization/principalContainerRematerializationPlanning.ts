@@ -18,6 +18,7 @@ import { openPrincipalPolicyBundleReader } from "../../../data/persistence/princ
 import type { PrincipalPolicyCurrentEvidence } from "../../../data/principalContracts/principalPolicyEvidence";
 import type { CurrentPolicyReferenceResolver } from "../../../data/principals/currentPolicyReferenceResolver";
 import type { SecurityIncidentReporter } from "../../../data/shared/securityIncidents";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { TrustedUserIdentityResolver } from "../../../data/trustedUserIdentity";
 import {
@@ -62,7 +63,7 @@ export interface PrincipalContainerRematerializationInput {
   readonly stillCurrent?: (() => boolean) | undefined;
   /** Session lifetime for best-effort work after durable acknowledgement. */
   readonly recitationStillCurrent?: (() => boolean) | undefined;
-  readonly targetSecretKey: Uint8Array;
+  readonly targetSecretKey: UnwrapSecretKey;
   readonly warmReferencedPrincipalPolicies?:
     | ReferencedPrincipalPolicyWarmer
     | undefined;

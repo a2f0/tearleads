@@ -13,6 +13,7 @@ import type {
 } from "../../../workflows/container-contents/remoteHydration";
 import { createContainerContentsDocumentsRuntime } from "../../../workflows/container-contents/runtime";
 import type { PrincipalPolicyOperation } from "../../../workflows/principals/principalPolicyService";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../../workflows/shared/runtimeInput";
 import { openDocumentStore, requestDomainDocumentSync } from "../../documents";
 import { relinkDocumentStoreWithCommitSideEffect } from "../../documents/documentStore/internalRelink";
 import { DocumentRemoteWorkBusyError } from "../../documents/documentStore/sync/remoteWork";
@@ -27,11 +28,8 @@ import { createAcceptedMoveRetry } from "./acceptedMoveRetry";
 import {
   findOwedContainerMetadataRead,
   isMetadataQueuedForRead,
-  keptContainerMetadataSignals,
   restoreOwedContainerMetadataReads,
-  settleConsumedMetadataSignals,
-  shouldScheduleMetadataFollowUp,
-  snapshotConsumedMetadataDebtSeq,
+  settleSyncedContainerMetadataSignals,
 } from "./metadataRevalidation";
 import { selectFoldersForMetadataSync } from "./metadataSyncFolderSelection";
 import { syncFoldersTogether } from "./metadataSyncPool";
@@ -225,6 +223,9 @@ async function syncSingleContainerMetadata(input: {
       readMetadataSyncSeq(state.metadataSyncSignalSeqById, metadataDocumentId),
     );
   }
+  const targetSecretKey =
+    unwrapSecretKeysFromRuntimeCrypto(state.runtime.crypto) ??
+    encapsulationKeyPair.secretKey;
   const synced = await (
     input.syncContainerMetadata ?? syncContainerMetadataState
   )({
@@ -238,7 +239,7 @@ async function syncSingleContainerMetadata(input: {
     policyOperation: input.policyOperation,
     resolveProjectionUserKey: state.resolveProjectionUserKey,
     runtime: state.runtime,
-    targetSecretKey: encapsulationKeyPair.secretKey,
+    targetSecretKey,
   });
   if (!isCurrent() || !synced) return;
   if ("missing" in synced) {
@@ -250,47 +251,20 @@ async function syncSingleContainerMetadata(input: {
     return;
   }
 
-  const resolvedDocumentId = metadataDocumentId ?? synced.record.documentId;
-  const documentIds = [metadataDocumentId, synced.record.documentId];
-  const consumedDebtSeqById = snapshotConsumedMetadataDebtSeq(
-    state,
-    documentIds,
-  );
-  const owedRead = await findOwedContainerMetadataRead(state, {
-    documentId: resolvedDocumentId,
-    execSql: readExecSql,
-  });
-  if (!isCurrent()) return;
-  const kept = await keptContainerMetadataSignals({
-    containerState,
-    execSql: readExecSql,
-    owedRead,
-    owedReadBefore,
-    synced,
-  });
-  if (!isCurrent()) return;
-  const settled = await settleConsumedMetadataSignals({
-    consumedDebtSeqById,
+  const settled = await settleSyncedContainerMetadataSignals({
     consumedSeqById,
-    documentIds,
+    containerState,
     isCurrent,
-    keepsSignals: kept.keep,
-    owedRead,
+    metadataDocumentId,
+    owedReadBefore,
     readExecSql,
     state,
+    synced,
   });
-  if (!settled.stillCurrent || !isCurrent()) return;
+  if (!settled) return;
   // Detached candidates settle into containerState while preserving concurrent edits.
   host.updateSnapshot();
-  if (
-    shouldScheduleMetadataFollowUp({
-      debtQueuedAfterCheck: settled.debtQueuedAfterCheck,
-      documentId: resolvedDocumentId,
-      followUp: kept.followUp,
-      shouldRequestFollowupSync: synced.shouldRequestFollowupSync,
-      state,
-    })
-  ) {
+  if (settled.shouldRequestFollowupSync) {
     requestContainerContentsStoreSync(state);
   }
 }
@@ -378,20 +352,34 @@ interface ContainerContentsStoreSyncIterationInput {
   syncContainerMetadata?: SyncContainerMetadata | undefined;
 }
 
-export async function runContainerContentsStoreSyncIteration(
-  input: ContainerContentsStoreSyncIterationInput,
-) {
-  const { host, reconcileRestoredAccess, requestRemoteReconciliation, state } =
-    input;
-  const runtime = state.runtime;
+function isSyncIterationReady(
+  state: ContainerContentsStoreSyncState,
+  runtime: ContainerContentsStoreRuntime,
+): NonNullable<
+  ContainerContentsStoreRuntime["crypto"]["encapsulationKeyPair"]
+> | null {
   const encapsulationKeyPair = runtime.crypto.encapsulationKeyPair;
   if (
     runtime.infra.dbStatus !== "ready" ||
     !state.snapshot.ready ||
     !runtime.state.online ||
     !runtime.auth.isAuthenticated ||
-    !encapsulationKeyPair
+    !encapsulationKeyPair ||
+    !unwrapSecretKeysFromRuntimeCrypto(runtime.crypto)
   ) {
+    return null;
+  }
+  return encapsulationKeyPair;
+}
+
+export async function runContainerContentsStoreSyncIteration(
+  input: ContainerContentsStoreSyncIterationInput,
+) {
+  const { host, reconcileRestoredAccess, requestRemoteReconciliation, state } =
+    input;
+  const runtime = state.runtime;
+  const encapsulationKeyPair = isSyncIterationReady(state, runtime);
+  if (!encapsulationKeyPair) {
     return;
   }
   const domainScope = runtime.state.domainScope;

@@ -48,7 +48,9 @@ async function envelopesFor(
       kemCipherText: KEM_CIPHERTEXT,
       memberKeyFingerprint: (await pin(userId, false, keyLabel))
         .encapsulationKeyFingerprint,
+      userDeviceStateHash: "a".repeat(64),
       userId,
+      userKeyEpoch: 1,
       wrappedKey: WRAPPED_KEY,
     })),
   );

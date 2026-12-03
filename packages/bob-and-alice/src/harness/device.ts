@@ -50,6 +50,7 @@ interface DeviceStorage {
 export class Device {
   private deviceFirstHandle: DeviceFirstContainerContents | null = null;
   private treeStore: ContainerContentsStore | null = null;
+  private readonly unsubscribeRuntime: () => void;
   private retired = false;
 
   private constructor(
@@ -58,7 +59,18 @@ export class Device {
     private readonly storage: DeviceStorage,
     private readonly origin: string,
     private readonly keys: DeviceKeys,
-  ) {}
+  ) {
+    this.unsubscribeRuntime = sdk.runtime.subscribe(() => {
+      if (this.retired) return;
+      if (!this.deviceFirstHandle && !this.treeStore) return;
+      const runtime = this.sdk.containerContents.workflowRuntime();
+      if (this.deviceFirstHandle) {
+        this.deviceFirstHandle.view.updateRuntime(runtime);
+      } else {
+        this.treeStore?.updateRuntime(runtime);
+      }
+    });
+  }
 
   static async register(origin: string, label: string) {
     const keys: DeviceKeys = {
@@ -169,8 +181,9 @@ export class Device {
     if (this.retired) throw new Error(`${this.label} is already retired`);
     const organizationId = this.organizationId;
     const twoFactorDeviceToken = this.sdk.session.snapshot.twoFactorDeviceToken;
-    this.sdk.dispose();
     this.retired = true;
+    this.unsubscribeRuntime();
+    this.sdk.dispose();
     let next: Device | undefined;
     try {
       next = await Device.open(
@@ -215,8 +228,9 @@ export class Device {
       twoFactorDeviceToken: snapshot.twoFactorDeviceToken,
       userId: snapshot.userId,
     };
-    this.sdk.dispose();
     this.retired = true;
+    this.unsubscribeRuntime();
+    this.sdk.dispose();
     let next: Device | undefined;
     try {
       next = await Device.open(
@@ -404,6 +418,7 @@ export class Device {
   dispose(): void {
     if (this.retired) return;
     this.retired = true;
+    this.unsubscribeRuntime();
     this.sdk.dispose();
     this.storage.transport.dispose();
     this.storage.database.close();

@@ -11,6 +11,7 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import type { RegistrationRequest } from "@tearleads/validators/request";
 import { encodeOrganizationAuthorityDescriptor } from "../principalContracts/organizationAuthorityDescriptor";
 import { createPrincipalProjectionMember } from "../principalContracts/principalIdentityCommitments";
+import type { UserEncryptionKeyTarget } from "../trustedUserIdentity";
 
 export async function buildInitialOrganizationPolicyRequest(input: {
   identityTrustDomain: string;
@@ -20,15 +21,18 @@ export async function buildInitialOrganizationPolicyRequest(input: {
   memberGroupId: string;
   organizationId: string;
   signingKeyPair: SigningKeyPair;
+  userEncryptionKey: UserEncryptionKeyTarget;
   userId: string;
 }): Promise<RegistrationRequest["initialOrganizationPolicy"]> {
   const organizationKem = generateKemSeedAndKeyPair();
   const signerUserKeyFingerprint = await toFingerprint(
     input.signingKeyPair.signingPublicKey,
   );
-  const userEncapsulationKeyFingerprint = await toFingerprint(
-    input.encapsulationPublicKey,
-  );
+  if (input.userEncryptionKey.userId !== input.userId) {
+    throw new Error(
+      "Initial organization policy user encryption key does not match user",
+    );
+  }
   const projection = [
     await createPrincipalProjectionMember(
       {
@@ -54,7 +58,7 @@ export async function buildInitialOrganizationPolicyRequest(input: {
   });
   const [memberEnvelope] = await wrapDekForRecipients(
     organizationKem.secretKey,
-    [input.encapsulationPublicKey],
+    [input.userEncryptionKey.publicKey],
   );
 
   if (!memberEnvelope) {
@@ -63,7 +67,9 @@ export async function buildInitialOrganizationPolicyRequest(input: {
   const memberEnvelopes = [
     {
       userId: input.userId,
-      memberKeyFingerprint: userEncapsulationKeyFingerprint,
+      userDeviceStateHash: input.userEncryptionKey.userDeviceStateHash,
+      userKeyEpoch: input.userEncryptionKey.userKeyEpoch,
+      memberKeyFingerprint: memberEnvelope.keyFingerprint,
       kemCipherText: bytesToBase64(memberEnvelope.kemCipherText),
       wrappedKey: bytesToBase64(memberEnvelope.wrappedKey),
     },

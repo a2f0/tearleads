@@ -23,7 +23,8 @@ import {
   createMultipartBlobStageFixture,
 } from "../../../../test/helpers/data/blobUploadFixtures";
 import { createResponse } from "../../../../test/helpers/data/documentResponseFixtures";
-import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { createBlobAttachmentServiceFixture } from "../../../../test/helpers/workflows/blobAttachmentServiceFixture";
 import { stagedBindingSummary } from "../../../../test/helpers/workflows/blobHydrationFixture";
 import { prepareBlobEncryption } from "../../../data/blobs/attachments/crypto";
@@ -43,7 +44,7 @@ async function makeUser(userId: string) {
   const kem = generateKemSeedAndKeyPair();
   const signingKeyFingerprint = await toFingerprint(signing.signingPublicKey);
   return {
-    identity: createTestTrustedUserIdentity({
+    resolver: createTestTrustedUserIdentityResolver({
       encapsulationPublicKey: kem.publicKey,
       signingKeyFingerprint,
       signingPublicKey: signing.signingPublicKey,
@@ -68,13 +69,24 @@ test("rejects blob write authorization citing an unrelated same-org container", 
   const alice = await makeUser("550e8400-e29b-41d4-a716-4466554409a1");
   const bob = await makeUser("550e8400-e29b-41d4-a716-4466554409b2");
   const mallory = await makeUser("550e8400-e29b-41d4-a716-4466554409c3");
-  const identities = new Map([
-    [alice.userId, alice.identity],
-    [bob.userId, bob.identity],
-    [mallory.userId, mallory.identity],
+  const resolvers = new Map([
+    [alice.userId, alice.resolver],
+    [bob.userId, bob.resolver],
+    [mallory.userId, mallory.resolver],
   ]);
-  const resolveProjectionUserKey = async (userId: string) =>
-    identities.get(userId) ?? null;
+  const resolveProjectionUserKey = Object.assign(
+    async (userId: string) => resolvers.get(userId)?.(userId) ?? null,
+    {
+      userDeviceChain: async (identity: { readonly userId: string }) => {
+        const resolver = resolvers.get(identity.userId);
+        return resolver?.userDeviceChain
+          ? resolver.userDeviceChain(
+              identity as Parameters<typeof resolver.userDeviceChain>[0],
+            )
+          : null;
+      },
+    },
+  );
 
   const aliceDb = await createTestExecSql("blob-anchor-alice");
   const bobDb = await createTestExecSql("blob-anchor-bob");
@@ -109,9 +121,12 @@ test("rejects blob write authorization citing an unrelated same-org container", 
       execSql: aliceDb.execSql,
       previousProjection,
       recipient: {
-        recipientEncapsulationPublicKey: recipient.kem.publicKey,
         subjectId: recipient.userId,
         subjectType: "user",
+        userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+          publicKey: recipient.kem.publicKey,
+          userId: recipient.userId,
+        }),
       },
       resolveProjectionUserKey,
       signedAt,

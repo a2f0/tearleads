@@ -12,7 +12,7 @@ import {
   createLinkSetResponseFromRequest,
   createResponse,
 } from "../../../../test/helpers/data/documentFixtures";
-import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../../../../test/helpers/data/trustedUserIdentity";
 import { withPrincipalPolicies } from "../../../../test/helpers/workflows/principalPolicyServiceFixture";
 import { defaultDocumentProjectorRegistry } from "../../../data/documents/documentKinds";
 import { DocumentContainerProjectionRepository as Links } from "../../../data/persistence/container-contents/documentContainerProjectionPersistence";
@@ -66,15 +66,12 @@ test("moveRemoteContainerDocument can replace every existing link with the targe
         (projection) => [projection.containerId, projection],
       ),
     );
-    const resolveProjectionUserKey = async (userId: string) =>
-      userId === author.signerUserId
-        ? createTestTrustedUserIdentity({
-            encapsulationPublicKey: keyPair.publicKey,
-            signingKeyFingerprint: author.signerKeyFingerprint,
-            signingPublicKey,
-            userId,
-          })
-        : null;
+    const resolveProjectionUserKey = createTestTrustedUserIdentityResolver({
+      encapsulationPublicKey: keyPair.publicKey,
+      signingKeyFingerprint: author.signerKeyFingerprint,
+      signingPublicKey,
+      userId: author.signerUserId,
+    });
     const created = await buildMaterializedDocumentCreatePlan({
       author,
       containerProjection: contactsProjection,

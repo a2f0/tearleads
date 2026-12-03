@@ -32,8 +32,10 @@ import {
 import {
   createFixtureUserIdentity,
   createTestTrustedUserIdentity,
+  createTestTrustedUserIdentityLookupResolver,
   trustedUserIdentityFromResponse,
 } from "./trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "./userEncryptionKeyFixtures";
 
 export function policySnapshot(
   bundle: PrincipalPolicyBundleResponse,
@@ -119,6 +121,12 @@ async function advanceDirectoryPolicy(input: {
       currentUserSecretKey: null,
       ...signingFields(input.signer),
       adminProjection: input.admin.currentProjection,
+      adminUserEncryptionKeys: [
+        await createSyntheticUserEncryptionKeyTarget({
+          publicKey: input.signer.creatorEncapsulationKeyPair.publicKey,
+          userId: input.signer.signerUserId,
+        }),
+      ],
       adminUsers: [signerIdentityOf(input.signer)],
       currentPolicy: input.previous,
       descriptor,
@@ -165,6 +173,10 @@ export async function signOrganizationHistory() {
       signingKeyPair,
       userId: signer.signerUserId,
       encapsulationPublicKey: signer.creatorEncapsulationKeyPair.publicKey,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: signer.creatorEncapsulationKeyPair.publicKey,
+        userId: signer.signerUserId,
+      }),
     }),
   );
   const advance = (
@@ -251,12 +263,14 @@ export function organizationHistoryFixtureFrom(history: OrganizationHistory) {
     previous: PrincipalPolicyBundleResponse,
     next: PrincipalPolicyBundleResponse | null,
   ) => advanceDirectoryPolicy({ admin, created, next, previous, signer });
-  const resolveTrustedUserIdentity = async (userId: string) =>
-    userId === signer.signerUserId
-      ? signerIdentity
-      : userId === history.targetUserId
-        ? trustedUserIdentityFromResponse(history.targetIdentityResponse)
-        : null;
+  const resolveTrustedUserIdentity =
+    createTestTrustedUserIdentityLookupResolver((userId: string) =>
+      userId === signer.signerUserId
+        ? signerIdentity
+        : userId === history.targetUserId
+          ? trustedUserIdentityFromResponse(history.targetIdentityResponse)
+          : null,
+    );
   const projectionBundles = [
     initial,
     afterCreation,

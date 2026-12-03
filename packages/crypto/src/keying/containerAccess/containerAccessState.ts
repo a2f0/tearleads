@@ -16,6 +16,11 @@ import {
   throwVerification,
 } from "../core/shared";
 import {
+  normalizeReferencedUserDeviceHeads,
+  referencedUserDeviceKey,
+} from "../userDeviceState/userDeviceHead";
+import type { ReferencedUserDeviceHead } from "../userDeviceState/userDeviceStateTypes";
+import {
   normalizeContainerAccessMetadata,
   normalizeContainerAccessStructural,
   normalizeContainerAccessStructuralState,
@@ -139,13 +144,49 @@ export function assertReferencedPrincipalHeadsMatchDirectGrants(input: {
   }
 }
 
+export function assertReferencedUserDeviceHeadsMatchDirectGrants(input: {
+  readonly directGrants: readonly ContainerDirectGrant[];
+  readonly referencedUserDeviceHeads: readonly ReferencedUserDeviceHead[];
+}): void {
+  const userGrantIds = new Set<string>();
+  for (const grant of input.directGrants) {
+    if (grant.subjectType === "user") {
+      userGrantIds.add(grant.subjectId);
+    }
+  }
+
+  const referencedUserIds = new Set<string>();
+  for (const userHead of input.referencedUserDeviceHeads) {
+    referencedUserIds.add(referencedUserDeviceKey(userHead));
+  }
+
+  for (const userId of userGrantIds) {
+    if (!referencedUserIds.has(userId)) {
+      throwVerification(
+        "missing_dependency",
+        "container access manifest is missing a referenced user device head",
+      );
+    }
+  }
+
+  for (const referencedUserId of referencedUserIds) {
+    if (!userGrantIds.has(referencedUserId)) {
+      throwVerification(
+        "missing_dependency",
+        "container access manifest references a user without a direct grant",
+      );
+    }
+  }
+}
+
 function normalizeContainerAccessGrantState(input: {
   readonly directGrants: unknown;
   readonly label: string;
   readonly referencedPrincipalHeads: unknown;
+  readonly referencedUserDeviceHeads: unknown;
 }): Pick<
   ContainerAccessManifestState,
-  "directGrants" | "referencedPrincipalHeads"
+  "directGrants" | "referencedPrincipalHeads" | "referencedUserDeviceHeads"
 > {
   if (!Array.isArray(input.directGrants)) {
     throwVerification(
@@ -161,17 +202,31 @@ function normalizeContainerAccessGrantState(input: {
     );
   }
 
+  if (!Array.isArray(input.referencedUserDeviceHeads)) {
+    throwVerification(
+      "invalid_shape",
+      `${input.label}.referencedUserDeviceHeads must be an array`,
+    );
+  }
+
   const directGrants = normalizeContainerDirectGrants(input.directGrants);
   const referencedPrincipalHeads = normalizeContainerGrantPrincipalHeads(
     input.referencedPrincipalHeads,
+  );
+  const referencedUserDeviceHeads = normalizeReferencedUserDeviceHeads(
+    input.referencedUserDeviceHeads,
   );
 
   assertReferencedPrincipalHeadsMatchDirectGrants({
     directGrants,
     referencedPrincipalHeads,
   });
+  assertReferencedUserDeviceHeadsMatchDirectGrants({
+    directGrants,
+    referencedUserDeviceHeads,
+  });
 
-  return { directGrants, referencedPrincipalHeads };
+  return { directGrants, referencedPrincipalHeads, referencedUserDeviceHeads };
 }
 
 export function normalizeContainerAccessManifestState(
@@ -193,6 +248,7 @@ export function normalizeContainerAccessManifestState(
       "parentManifestHash",
       "previousManifestHash",
       "referencedPrincipalHeads",
+      "referencedUserDeviceHeads",
       "version",
     ],
     "container access manifest state",
@@ -212,6 +268,7 @@ export function normalizeContainerAccessManifestState(
   const grants = normalizeContainerAccessGrantState({
     directGrants: record.directGrants,
     referencedPrincipalHeads: record.referencedPrincipalHeads,
+    referencedUserDeviceHeads: record.referencedUserDeviceHeads,
     label: "container access manifest state",
   });
 
@@ -309,6 +366,7 @@ export async function deriveContainerAccessManifest(
       normalizedState.directGrants,
     ),
     referencedPrincipalHeads: normalizedState.referencedPrincipalHeads,
+    referencedUserDeviceHeads: normalizedState.referencedUserDeviceHeads,
     keyTargetHash: await computeContainerAccessKeyTargetHash({
       containerKeyEpochId: normalizedState.containerKeyEpochId,
       containerKeyPublicKey: normalizedState.containerKeyPublicKey,

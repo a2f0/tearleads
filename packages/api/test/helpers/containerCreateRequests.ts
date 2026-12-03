@@ -115,6 +115,7 @@ export async function buildCreateRequest(input: {
     containerKeyEpochId,
     directGrants: [],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
   };
   const event = await signAndCheckContainerEvent({
     body,
@@ -143,6 +144,7 @@ export async function buildCreateRequest(input: {
       containerKeyEpochId,
       directGrants: [],
       referencedPrincipalHeads: [],
+      referencedUserDeviceHeads: [],
     },
     event,
   );
@@ -198,6 +200,7 @@ export async function buildMetadataDocumentCreateRequest(input: {
     readonly parentContainerId: string;
     readonly parentManifestHash: string;
     readonly referencedPrincipalHeads?: ContainerAccessManifestState["referencedPrincipalHeads"];
+    readonly referencedUserDeviceHeads?: ContainerAccessManifestState["referencedUserDeviceHeads"];
     readonly systemSlot?: string | null;
   };
   const containerEventHash = await computeAccessEventHash(
@@ -218,6 +221,7 @@ export async function buildMetadataDocumentCreateRequest(input: {
     containerKeyEpochId: containerBody.containerKeyEpochId,
     directGrants: containerBody.directGrants ?? [],
     referencedPrincipalHeads: containerBody.referencedPrincipalHeads ?? [],
+    referencedUserDeviceHeads: containerBody.referencedUserDeviceHeads ?? [],
   };
   // The request carries the hash; the manifest is derived from the state.
   const childBundle: AccessManifestBundleWire = {

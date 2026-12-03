@@ -26,6 +26,7 @@ import { requireProjectionUserKeyResolver } from "../../../data/keyingProjection
 import { documentContainerProjections } from "../../../data/keyingProjectionVerification/document/documentContainerProjections";
 import { assertProjectionVerificationCurrent } from "../../../data/keyingProjectionVerification/types";
 import { ProjectionDependencyUnavailableError } from "../../../data/shared/dependencyUnavailable";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import { createAttachmentProofReader } from "../../blobs/verification/attachmentDecryptor";
 import { createAttachmentKeyAuthenticator } from "../../blobs/verification/attachmentKeyAuthenticator";
@@ -114,7 +115,7 @@ export async function prepareDocumentLinkBlobRewraps(
     execSql: ExecSql;
     refreshListing?: boolean | undefined;
     targetContainerProjection: ContainerWriterProjectionResponse;
-    targetSecretKey: Uint8Array;
+    targetSecretKey: UnwrapSecretKey;
     targets: readonly DocumentContentKeyTarget[];
     writerProjection: DocumentWriterProjectionResponse;
   } & ProjectionVerificationOptions,

@@ -15,6 +15,7 @@ import {
   createPrincipalPolicyOperation,
   type PrincipalPolicyOperation,
 } from "../../../../workflows/principals/principalPolicyService";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../../../workflows/shared/runtimeInput";
 import type { DocumentState, DocumentStoreState } from "../state";
 import {
   type DocumentStoreSyncGeneration,
@@ -153,7 +154,9 @@ async function pullRawRotationPage(
     // stays the one the prerequisites checked.
     const remoteDocuments = new RemoteDocumentService({
       api: input.state.runtime.apiClient,
-      encapsulationSecretKey: encapsulationKeyPair.secretKey,
+      encapsulationSecretKey:
+        unwrapSecretKeysFromRuntimeCrypto(input.state.runtime.crypto) ??
+        encapsulationKeyPair.secretKey,
       execSql: input.state.runtime.infra.execSql,
       isRemoteSyncBlocked: input.state.runtime.util.isRemoteSyncBlocked,
     });

@@ -52,9 +52,23 @@ test("signed purge history uses retained group evidence after group deletion", a
   const { close, execSql } = await createTestExecSql(
     "document-purge-deleted-group-chain",
   );
-  const resolveUserKey = async (userId: string) =>
-    (await fixture.resolveProjectionUserKey(userId)) ??
-    policyFixture.resolveUserKey(userId);
+  const policyUserKeyResolver: typeof fixture.resolveProjectionUserKey =
+    policyFixture.resolveUserKey;
+  const resolveUserKey = Object.assign(
+    async (userId: string) =>
+      (await fixture.resolveProjectionUserKey(userId)) ??
+      policyUserKeyResolver(userId),
+    {
+      userDeviceChain: async (
+        identity: Parameters<
+          NonNullable<typeof fixture.resolveProjectionUserKey.userDeviceChain>
+        >[0],
+      ) =>
+        (await fixture.resolveProjectionUserKey.userDeviceChain?.(identity)) ??
+        (await policyUserKeyResolver.userDeviceChain?.(identity)) ??
+        null,
+    },
+  );
   try {
     await verifyDocumentWriterProjection({
       execSql,

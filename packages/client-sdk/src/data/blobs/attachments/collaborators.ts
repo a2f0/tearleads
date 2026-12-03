@@ -1,4 +1,5 @@
 import type { SecurityIncidentReporter } from "../../shared/securityIncidents";
+import type { UnwrapSecretKey } from "../../shared/unwrapSecretKeys";
 import type { ExecSql } from "../../sqlite/sqlSchema";
 import type {
   BlobAttachmentApi,
@@ -20,7 +21,7 @@ export interface BlobAttachmentCollaborators {
   readonly api: BlobAttachmentServiceApi;
   readonly execSql: ExecSql;
   /** The local identity's encapsulation secret key; null before it has one. */
-  readonly encapsulationSecretKey: Uint8Array | null;
+  readonly encapsulationSecretKey: UnwrapSecretKey | null;
   readonly log?: ((message: string) => void) | undefined;
   /**
    * The processed cursor a bind or detach citing `version` of a document may
@@ -41,7 +42,7 @@ export interface BlobAttachmentCollaborators {
 export function requireEncapsulationSecretKey(
   blobs: BlobAttachmentCollaborators,
   operation: string,
-): Uint8Array {
+): UnwrapSecretKey {
   if (!blobs.encapsulationSecretKey) {
     throw new Error(`${operation} requires an encapsulation key`);
   }

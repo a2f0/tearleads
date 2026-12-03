@@ -82,6 +82,7 @@ export async function storeChildContainerAccessManifest(input: {
   parentContainerId: string;
   parentManifestHash: string;
   referencedPrincipalHeads?: ContainerCreateAccessEventBody["referencedPrincipalHeads"];
+  referencedUserDeviceHeads?: ContainerCreateAccessEventBody["referencedUserDeviceHeads"];
   systemSlot?: ContainerCreateAccessEventBody["systemSlot"];
 }) {
   const containerKeyEpochId = crypto.randomUUID();
@@ -99,6 +100,9 @@ export async function storeChildContainerAccessManifest(input: {
       `${right.principalType}:${right.principalId}`,
     ),
   );
+  const referencedUserDeviceHeads = [
+    ...(input.referencedUserDeviceHeads ?? []),
+  ].sort((left, right) => compareCanonicalStrings(left.userId, right.userId));
   const body: ContainerCreateAccessEventBody = {
     containerKeyPublicKey:
       containerWrappingPublicKeyForTest(containerKeyEpochId),
@@ -110,6 +114,7 @@ export async function storeChildContainerAccessManifest(input: {
     containerKeyEpochId,
     directGrants,
     referencedPrincipalHeads,
+    referencedUserDeviceHeads,
   };
   const { event, eventHash } = await signContainerEvent({
     body,
@@ -136,6 +141,7 @@ export async function storeChildContainerAccessManifest(input: {
     containerKeyEpochId,
     directGrants: body.directGrants,
     referencedPrincipalHeads: body.referencedPrincipalHeads,
+    referencedUserDeviceHeads: body.referencedUserDeviceHeads,
   };
   const manifest = await deriveContainerAccessManifest(state);
   const manifestHash = await computeAccessManifestHash(manifest);

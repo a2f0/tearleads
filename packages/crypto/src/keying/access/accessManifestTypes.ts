@@ -1,5 +1,6 @@
 import { verifiedBrandValue } from "../core/keyingVerifiedBrand";
 import type { ReferencedPrincipalHead } from "../principalPolicy/principalPolicyTypes";
+import type { ReferencedUserDeviceHead } from "../userDeviceState/userDeviceStateTypes";
 import type { AccessObjectKind, VerifiedAccessEvent } from "./accessEventTypes";
 
 export interface AccessManifest {
@@ -13,6 +14,7 @@ export interface AccessManifest {
   structuralHash: string;
   grantRoot: string;
   referencedPrincipalHeads: ReferencedPrincipalHead[];
+  referencedUserDeviceHeads: ReferencedUserDeviceHead[];
   keyTargetHash: string;
 }
 

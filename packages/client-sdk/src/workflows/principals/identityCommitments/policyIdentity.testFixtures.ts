@@ -5,6 +5,7 @@ import {
 } from "@tearleads/crypto";
 import { principalPolicyBundleFromInitialPolicy } from "../../../../test/helpers/data/principalPolicyBundles";
 import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { buildInitialGroupPolicyRequest } from "../../../data/principals/principalPolicyRequest";
 
 export async function identityPolicyFixture() {
@@ -20,6 +21,10 @@ export async function identityPolicyFixture() {
   const request = await buildInitialGroupPolicyRequest({
     identityTrustDomain: identity.identityTrustDomain,
     creatorEncapsulationKeyPair: kem,
+    creatorUserEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      publicKey: kem.publicKey,
+      userId: identity.userId,
+    }),
     signerUserId: identity.userId,
     signingKeyPair: signing,
     signingFingerprint: identity.signingKeyFingerprint,

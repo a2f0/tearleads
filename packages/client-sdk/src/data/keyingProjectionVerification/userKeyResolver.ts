@@ -30,10 +30,12 @@ export function createProjectionUserKeyResolver(
   };
   // Commitment checks stage first sights through this capability. Without it
   // they fall back to `resolve`, which pins unsigned members on first sight.
-  const { deviceSigner, withPinnedIdentities } = resolveTrustedUserIdentity;
+  const { deviceSigner, userDeviceChain, withPinnedIdentities } =
+    resolveTrustedUserIdentity;
   return Object.assign(
     resolve,
     withPinnedIdentities ? { withPinnedIdentities } : {},
     deviceSigner ? { deviceSigner } : {},
+    userDeviceChain ? { userDeviceChain } : {},
   );
 }

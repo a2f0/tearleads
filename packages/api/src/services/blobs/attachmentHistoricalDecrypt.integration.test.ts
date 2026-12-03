@@ -128,18 +128,18 @@ test("SDK decrypts a historical binding after ancestor head changes and document
     reportSecurityIncident: async () => undefined,
     resolveProjectionUserKey,
     resolveTrustedUserIdentity: resolveProjectionUserKey,
-    targetSecretKey: owner.kem.secretKey,
+    targetSecretKey: owner.userEncryptionKem.secretKey,
     warmReferencedPrincipalPolicies,
   };
   const blobs = new BlobAttachmentService({
     api: apiClient,
-    encapsulationSecretKey: owner.kem.secretKey,
+    encapsulationSecretKey: owner.userEncryptionKem.secretKey,
     execSql,
     reportSecurityIncident: common.reportSecurityIncident,
   });
   const containers = new ContainerMutationService({
     api: apiClient,
-    encapsulationSecretKey: owner.kem.secretKey,
+    encapsulationSecretKey: owner.userEncryptionKem.secretKey,
     execSql,
     reportSecurityIncident: common.reportSecurityIncident,
     resolveTrustedUserIdentity: common.resolveTrustedUserIdentity,
@@ -213,7 +213,7 @@ test("SDK decrypts a historical binding after ancestor head changes and document
     const destinationKeys = await unwrapContainerKekPath({
       ...common,
       projection: destination,
-      secretKey: owner.kem.secretKey,
+      secretKey: owner.userEncryptionKem.secretKey,
     });
     const destinationState = await kekStateFromContainerResponse(
       other.response,

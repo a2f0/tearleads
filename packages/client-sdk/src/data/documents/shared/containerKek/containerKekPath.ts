@@ -5,6 +5,7 @@ import type {
 import { isPlainObject as isPlainRecord } from "@tearleads/validators/isPlainObject";
 import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import { unwrapKeyEnvelopesWithPrincipalPolicies } from "../../../principals/principalPolicyCrypto";
+import type { UnwrapSecretKey } from "../../../shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../sqlite/sqlSchema";
 import {
   normalizeContainerKeyWrap,
@@ -69,7 +70,7 @@ function assertProjectionKekMatchesPath(
 
 async function unwrapContainerKekFromPrincipalWraps(input: {
   execSql?: ExecSql | undefined;
-  secretKey: Uint8Array;
+  secretKey: UnwrapSecretKey;
   wraps: readonly ContainerKeyWrap[];
 }): Promise<Uint8Array | null> {
   const envelopes = input.wraps
@@ -167,7 +168,7 @@ async function unwrapContainerKekAtIndex(input: {
   readonly index: number;
   readonly keksByEpochId: Map<string, UnwrappedContainerKek>;
   readonly projection: ContainerWriterProjectionResponse;
-  readonly secretKey: Uint8Array;
+  readonly secretKey: UnwrapSecretKey;
   readonly verifiedByHash: ReadonlyMap<string, VerifiedContainerAccessManifest>;
   readonly verifyBridgeCommitment: boolean;
 }): Promise<{

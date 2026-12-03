@@ -14,7 +14,10 @@ import {
 } from "@tearleads/crypto";
 import type { AccessEventBundleWireResponse } from "@tearleads/validators/util";
 import { z } from "zod";
-import { projectionReferencedPrincipalHeadRecord } from "./keyingProjectionManifestRecords";
+import {
+  projectionReferencedPrincipalHeadRecord,
+  projectionReferencedUserDeviceHeadRecord,
+} from "./keyingProjectionManifestRecords";
 import {
   type ProjectionErrorFactory,
   parseProjection,
@@ -33,6 +36,7 @@ export {
   containerAccessManifestStateRecord,
   documentLinkSetStateRecord,
   projectionReferencedPrincipalHeadRecord,
+  projectionReferencedUserDeviceHeadRecord,
 } from "./keyingProjectionManifestRecords";
 
 /**
@@ -153,6 +157,13 @@ export const projectionContainerGrantPrincipalHeadsSchema = z
       ),
   );
 
+export const projectionReferencedUserDeviceHeadSchema = projectionRecord({
+  userId: projectionString,
+  userDeviceStateHash: projectionString,
+  userKeyEpoch: projectionPositiveInteger,
+  keyFingerprint: projectionString,
+});
+
 const projectionAccessManifestSchema = projectionRecord(
   {
     version: projectionVersion,
@@ -165,6 +176,9 @@ const projectionAccessManifestSchema = projectionRecord(
     structuralHash: projectionString,
     grantRoot: projectionString,
     referencedPrincipalHeads: z.array(projectionReferencedPrincipalHeadSchema),
+    referencedUserDeviceHeads: z.array(
+      projectionReferencedUserDeviceHeadSchema,
+    ),
     keyTargetHash: projectionString,
   },
   ["objectKind", "version"],
@@ -283,6 +297,9 @@ export function projectionAccessManifestRecord(
     grantRoot: manifest.grantRoot,
     referencedPrincipalHeads: manifest.referencedPrincipalHeads.map(
       projectionReferencedPrincipalHeadRecord,
+    ),
+    referencedUserDeviceHeads: manifest.referencedUserDeviceHeads.map(
+      projectionReferencedUserDeviceHeadRecord,
     ),
     keyTargetHash: manifest.keyTargetHash,
   };

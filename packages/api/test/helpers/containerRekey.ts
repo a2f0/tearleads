@@ -18,6 +18,8 @@ import {
   deriveContainerAccessManifest,
   deriveContainerKekWrappingPublicKey,
   derivePrincipalRecipientKeyEpochId,
+  deriveUserRecipientKeyEpochId,
+  parseUserRecipientKeyEpochId,
   signAccessEvent,
   verifyContainerKekState,
   verifySignedAccessEvent,
@@ -119,11 +121,21 @@ function userRecipientKeysFromKekState(
 ): ContainerUserRecipientKey[] {
   return kekState.recipientTargets
     .filter((target) => target.recipientKind === "user")
-    .map((target) => ({
-      userId: target.recipientId,
-      recipientKeyEpochId: target.recipientKeyEpochId,
-      recipientKeyFingerprint: target.recipientKeyFingerprint,
-    }));
+    .map((target) => {
+      const parsed = parseUserRecipientKeyEpochId(target.recipientKeyEpochId);
+      if (!parsed) {
+        throw new Error(
+          `Expected user recipientKeyEpochId, got ${target.recipientKeyEpochId}`,
+        );
+      }
+      return {
+        userId: target.recipientId,
+        userDeviceStateHash: parsed.userDeviceStateHash,
+        userKeyEpoch: parsed.userKeyEpoch,
+        recipientKeyEpochId: target.recipientKeyEpochId,
+        recipientKeyFingerprint: target.recipientKeyFingerprint,
+      };
+    });
 }
 
 function createRecipientKeyWraps(input: {
@@ -155,7 +167,11 @@ export function appendUnexpectedUserWrapToRekey(
       containerKeyEpochId: keyEpoch.id,
       recipientKind: "user",
       recipientId: unexpectedUserId,
-      recipientKeyEpochId: `user:${unexpectedUserId}:encapsulation:${unexpectedFingerprint}`,
+      recipientKeyEpochId: deriveUserRecipientKeyEpochId({
+        userId: unexpectedUserId,
+        userDeviceStateHash: unexpectedFingerprint,
+        userKeyEpoch: 1,
+      }),
       recipientKeyFingerprint: unexpectedFingerprint,
       kemCipherText: `kem:${keyEpoch.id}:${unexpectedUserId}`,
       wrappedKey: `wrapped:${keyEpoch.id}:${unexpectedUserId}`,
@@ -230,6 +246,7 @@ export async function buildRootContainerRekeyMutation(input: {
     predecessorBridgeHash:
       await computeContainerKekPredecessorBridgeHash(predecessorBridge),
     referencedPrincipalHeads,
+    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
   };
   const event = await createSignedContainerRekeyEvent({
     body,

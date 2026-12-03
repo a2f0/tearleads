@@ -3,6 +3,7 @@ import { accessEvents, accessManifests } from "@tearleads/api-shared/schema";
 import type {
   AccessManifest,
   ReferencedPrincipalHead,
+  ReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 import { readKeyingCanonicalJson } from "@tearleads/crypto";
 import { eq, inArray, type SQL } from "drizzle-orm";
@@ -14,6 +15,7 @@ import {
 } from "./accessManifestBundleCache";
 import {
   isReferencedPrincipalHead,
+  isReferencedUserDeviceHead,
   readAccessVersion,
   readJsonArray,
 } from "./accessManifestJson";
@@ -35,6 +37,11 @@ function toStoredAccessManifest(
       row.referencedPrincipalHeads,
       "access manifest referenced principal heads",
       isReferencedPrincipalHead,
+    ),
+    referencedUserDeviceHeads: readJsonArray<ReferencedUserDeviceHead>(
+      row.referencedUserDeviceHeads,
+      "access manifest referenced user device heads",
+      isReferencedUserDeviceHead,
     ),
     keyTargetHash: row.keyTargetHash,
   };

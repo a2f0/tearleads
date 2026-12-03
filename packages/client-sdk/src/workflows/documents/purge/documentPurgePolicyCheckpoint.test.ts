@@ -48,9 +48,23 @@ async function createGroupAuthorizedPurge(input: { execSql: ExecSql }) {
   const fixture = await createMaterializedSyncFixture();
   const policyFixture =
     await createExternallyAuthorizedPrincipalPolicySnapshots();
-  const resolveUserKey = async (userId: string) =>
-    (await fixture.resolveProjectionUserKey(userId)) ??
-    policyFixture.resolveUserKey(userId);
+  const policyUserKeyResolver: typeof fixture.resolveProjectionUserKey =
+    policyFixture.resolveUserKey;
+  const resolveUserKey = Object.assign(
+    async (userId: string) =>
+      (await fixture.resolveProjectionUserKey(userId)) ??
+      policyUserKeyResolver(userId),
+    {
+      userDeviceChain: async (
+        identity: Parameters<
+          NonNullable<typeof fixture.resolveProjectionUserKey.userDeviceChain>
+        >[0],
+      ) =>
+        (await fixture.resolveProjectionUserKey.userDeviceChain?.(identity)) ??
+        (await policyUserKeyResolver.userDeviceChain?.(identity)) ??
+        null,
+    },
+  );
   const policies = await verifyPrincipalPolicySnapshots({
     resolveUserKey,
     snapshots: [policyFixture.subject, policyFixture.admin],

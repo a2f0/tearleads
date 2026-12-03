@@ -80,6 +80,7 @@ async function buildCustomMetadataContainerRequest(input: {
     containerKeyEpochId: kekId,
     directGrants: [],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
   };
   const event = await signAndCheckContainerEvent({
     body,
@@ -105,6 +106,7 @@ async function buildCustomMetadataContainerRequest(input: {
       containerKeyEpochId: kekId,
       directGrants: [],
       referencedPrincipalHeads: [],
+      referencedUserDeviceHeads: [],
     },
     event,
   );
@@ -438,6 +440,9 @@ test("verifyContainerKekFromRequest refuses unrotated container grants once same
     recipient,
     signer: owner,
   });
+  const grantBody = grantRequest.body as {
+    readonly referencedUserDeviceHead: VerifiedContainerAccessManifest["state"]["referencedUserDeviceHeads"][number];
+  };
   const grantManifest: VerifiedContainerAccessManifest = {
     ...childVerified,
     event: {
@@ -455,6 +460,10 @@ test("verifyContainerKekFromRequest refuses unrotated container grants once same
           subjectId: recipient.userId,
           subjectType: "user",
         },
+      ],
+      referencedUserDeviceHeads: [
+        ...childVerified.state.referencedUserDeviceHeads,
+        grantBody.referencedUserDeviceHead,
       ],
       epoch: childVerified.state.epoch + MAX_SAME_EPOCH_MANIFEST_HISTORY,
       previousManifestHash: childVerified.manifestHash,

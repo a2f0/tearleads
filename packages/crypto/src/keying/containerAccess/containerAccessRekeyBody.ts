@@ -8,6 +8,7 @@ import {
   readString,
   throwVerification,
 } from "../core/shared";
+import { normalizeReferencedUserDeviceHeads } from "../userDeviceState/userDeviceHead";
 import type { ContainerRekeyAccessEventBody } from "./containerAccessTypes";
 import { normalizeContainerGrantPrincipalHeads } from "./containerGrantPrincipalHead";
 
@@ -30,14 +31,22 @@ export function normalizeContainerRekeyAccessEventBody(
       "parentManifestHash",
       "predecessorBridgeHash",
       "referencedPrincipalHeads",
+      "referencedUserDeviceHeads",
     ],
     "container.rekey event body",
   );
   const referencedPrincipalHeads = record.referencedPrincipalHeads;
+  const referencedUserDeviceHeads = record.referencedUserDeviceHeads;
   if (!Array.isArray(referencedPrincipalHeads)) {
     throwVerification(
       "invalid_shape",
       "container.rekey event body.referencedPrincipalHeads must be an array",
+    );
+  }
+  if (!Array.isArray(referencedUserDeviceHeads)) {
+    throwVerification(
+      "invalid_shape",
+      "container.rekey event body.referencedUserDeviceHeads must be an array",
     );
   }
 
@@ -71,6 +80,9 @@ export function normalizeContainerRekeyAccessEventBody(
     ),
     referencedPrincipalHeads: normalizeContainerGrantPrincipalHeads(
       referencedPrincipalHeads,
+    ),
+    referencedUserDeviceHeads: normalizeReferencedUserDeviceHeads(
+      referencedUserDeviceHeads,
     ),
   };
 }

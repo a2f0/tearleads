@@ -13,11 +13,9 @@ import {
   signPrincipalStateBundle,
   storePrincipalState,
 } from "../../../test/helpers/principalState";
+import { seedGenesisUserDeviceState } from "../../../test/helpers/userDeviceStateFixtures";
 import { listRegisteredUserIdentityKeys } from "../read/principalIdentityBundles";
 import { replaceCurrentPrincipalMemberEnvelopesInTransaction } from "./principalMemberEnvelopes";
-
-const recipientColumns =
-  '"id", "encapsulation_public_key", "encapsulation_key_fingerprint"';
 
 /** Each `users` select among the traced statements: its columns and binds. */
 function usersSelects(
@@ -41,23 +39,39 @@ async function groupFixture() {
       const kem = generateKemSeedAndKeyPair();
       const signing = generateSigningSeedAndKeyPair();
       const fingerprint = await toFingerprint(signing.signingPublicKey);
-      const memberKeyFingerprint = await toFingerprint(kem.publicKey);
+      const encapsulationKeyFingerprint = await toFingerprint(kem.publicKey);
       await db.insert(users).values({
         defaultOrganizationId: crypto.randomUUID(),
-        encapsulationKeyFingerprint: memberKeyFingerprint,
+        encapsulationKeyFingerprint,
         encapsulationPublicKey: bytesToBase64(kem.publicKey),
         fingerprint,
         id: userId,
         signingPublicKey: bytesToBase64(signing.signingPublicKey),
       });
-      return { fingerprint, kem, memberKeyFingerprint, role, signing, userId };
+      const deviceState = await seedGenesisUserDeviceState({
+        userId,
+        signingPublicKey: signing.signingPublicKey,
+        signingPrivateKey: signing.signingPrivateKey,
+        encapsulationPublicKey: kem.publicKey,
+      });
+      return {
+        fingerprint,
+        kem,
+        userEncryptionKem: deviceState.userEncryptionKem,
+        userDeviceStateHash: deviceState.stateHash,
+        userKeyEpoch: deviceState.keyEpoch,
+        memberKeyFingerprint: deviceState.userEncryptionKeyFingerprint,
+        role,
+        signing,
+        userId,
+      };
     }),
   );
   const [admin] = members;
   if (!admin) throw new Error("Missing admin fixture");
   const wraps = await wrapDekForRecipients(
     groupKem.secretKey,
-    members.map((member) => member.kem.publicKey),
+    members.map((member) => member.userEncryptionKem.publicKey),
   );
   const envelopes = members.map((member, index) => {
     const wrap = wraps[index];
@@ -65,7 +79,9 @@ async function groupFixture() {
     return {
       kemCipherText: bytesToBase64(wrap.kemCipherText),
       memberKeyFingerprint: member.memberKeyFingerprint,
+      userDeviceStateHash: member.userDeviceStateHash,
       userId: member.userId,
+      userKeyEpoch: member.userKeyEpoch,
       wrappedKey: bytesToBase64(wrap.wrappedKey),
     };
   });
@@ -141,25 +157,18 @@ test("member recipients come from the identity rows a transaction holds", async 
   expect(membersOf(allHeld.stored)).toEqual(membersOf(fixture.input.envelopes));
 });
 
-test("member recipients not held are read by their recipient columns alone", async () => {
-  // One is held: the other alone is read, without its signing key.
+test("member recipients are resolved from user_device_states without reading users", async () => {
+  // Whether identity rows are held or not, recipient keys come from
+  // user_device_states rather than users.
   const fixture = await groupFixture();
-  const [held, unread] = fixture.userIds;
-  if (!held || !unread) throw new Error("Missing member fixtures");
+  const [held] = fixture.userIds;
+  if (!held) throw new Error("Missing member fixtures");
   const mixed = await replaceHolding(fixture, [held]);
-  expect(mixed.usersSelects).toEqual([
-    { columns: recipientColumns, params: [unread] },
-  ]);
+  expect(mixed.usersSelects).toEqual([]);
   expect(membersOf(mixed.stored)).toEqual(membersOf(fixture.input.envelopes));
 
-  // None is held: one read of both, as on the root executor.
   const other = await groupFixture();
   const noneHeld = await replaceHolding(other, []);
-  expect(noneHeld.usersSelects.map(({ columns }) => columns)).toEqual([
-    recipientColumns,
-  ]);
-  expect([...(noneHeld.usersSelects[0]?.params ?? [])].sort()).toEqual(
-    [...other.userIds].sort(),
-  );
+  expect(noneHeld.usersSelects).toEqual([]);
   expect(membersOf(noneHeld.stored)).toEqual(membersOf(other.input.envelopes));
 });

@@ -4,6 +4,7 @@ import {
   runWithSecurityIncidentReporting,
   type SecurityIncidentReporter,
 } from "../../data/shared/securityIncidents";
+import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
 import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import type { Identity } from "../identity";
 import type { Database } from "../runtime/database";
@@ -29,9 +30,16 @@ interface InstallDeviceDependencies {
   readonly api: ApiClient;
   /** The user this install's trust store binds a root signing key to. */
   readonly boundUserId: (rootFingerprint: string) => Promise<string | null>;
-  readonly database: Pick<Database, "execSql" | "status">;
+  readonly database: Pick<Database, "execSql" | "id" | "status">;
   readonly identityTrustDomain: string | null;
   readonly log: (message: string) => void;
+  /** Updates in-memory user encryption epoch keys when enrollment settles. */
+  readonly onUserEncryptionKeysChanged?:
+    | ((
+        scope: DeviceEncryptionKeyScope,
+        secretKeys: readonly Uint8Array[],
+      ) => void)
+    | undefined;
   /** The session, which is created after these hooks are. */
   readonly session: () => Session;
 }
@@ -88,6 +96,7 @@ export function createInstallDeviceHooks(
       const ready = store();
       if (!ready) return;
       const { execSql } = ready;
+      let enrolledKeyEpochSecrets: readonly Uint8Array[] | null = null;
       const outcome = await enrollUserDevice({
         ...input,
         api: dependencies.api,
@@ -95,10 +104,38 @@ export function createInstallDeviceHooks(
         execSql: sessionLifetime(dependencies.session()).bind(execSql),
         identityTrustDomain: ready.identityTrustDomain,
         isCurrent: () => input.isCurrent() && database.execSql === execSql,
+        onEnrolledKeyEpochSecrets: (secrets) => {
+          enrolledKeyEpochSecrets = secrets;
+        },
       });
-      if (outcome.status === "unavailable") {
+      if (outcome.status === "enrolled" && enrolledKeyEpochSecrets) {
+        const rootFingerprint = await toFingerprint(
+          input.rootSigningKeyPair.signingPublicKey,
+        );
+        if (input.isCurrent() && database.execSql === execSql) {
+          dependencies.onUserEncryptionKeysChanged?.(
+            {
+              databaseId: database.id,
+              rootFingerprint,
+              userId: input.userId,
+            },
+            deriveUserEncryptionSecretKeys(enrolledKeyEpochSecrets),
+          );
+        }
+      } else if (outcome.status === "unavailable") {
         dependencies.log(`Device enrollment deferred: ${outcome.reason}`);
       } else if (outcome.status === "removed") {
+        const rootFingerprint = await toFingerprint(
+          input.rootSigningKeyPair.signingPublicKey,
+        );
+        dependencies.onUserEncryptionKeysChanged?.(
+          {
+            databaseId: database.id,
+            rootFingerprint,
+            userId: input.userId,
+          },
+          [],
+        );
         dependencies.log(
           "This device was removed from the account's device chain",
         );
@@ -134,6 +171,17 @@ export function createUserDevices(
      * `authToken` found out: the device key that session holds signs no more.
      */
     readonly onSelfRemoved: (authToken: string | null) => void;
+    /** Called when a non-self removal advances this install's user key epochs. */
+    readonly onUserEncryptionKeysChanged?:
+      | ((
+          scope: DeviceEncryptionKeyScope,
+          secretKeys: readonly Uint8Array[],
+        ) => void)
+      | undefined;
+    /** Runs after a non-self removal commits and local keys have updated. */
+    readonly onOtherDeviceRemoved?:
+      | ((stillCurrent: () => boolean) => Promise<void>)
+      | undefined;
   },
 ): UserDevices {
   const input = (): DeviceEnrollmentInput => {
@@ -187,10 +235,36 @@ export function createUserDevices(
     remove: async (deviceId) => {
       // The sign-in the removal runs in, which a verified renewal keeps
       // under a new token. A later sign-in decides its own key.
-      const signedIn = dependencies.session().captureSignIn();
-      const outcome = await report(() => removeUserDevice(input(), deviceId));
-      if (outcome.status === "removed" && outcome.thisInstall && signedIn()) {
-        dependencies.onSelfRemoved(dependencies.session().authToken);
+      const session = dependencies.session();
+      const signedIn = session.captureSignIn();
+      const scope: DeviceEncryptionKeyScope = {
+        databaseId: dependencies.database.id,
+        rootFingerprint: dependencies.identity.snapshot.signingFingerprint,
+        userId: session.userId,
+      };
+      let updatedKeyEpochSecrets: readonly Uint8Array[] | null = null;
+      const outcome = await report(() =>
+        removeUserDevice(
+          {
+            ...input(),
+            onEnrolledKeyEpochSecrets: (secrets) => {
+              updatedKeyEpochSecrets = secrets;
+            },
+          },
+          deviceId,
+        ),
+      );
+      if (outcome.status === "removed" && signedIn()) {
+        if (outcome.thisInstall) {
+          dependencies.onSelfRemoved(dependencies.session().authToken);
+          dependencies.onUserEncryptionKeysChanged?.(scope, []);
+        } else if (updatedKeyEpochSecrets) {
+          dependencies.onUserEncryptionKeysChanged?.(
+            scope,
+            deriveUserEncryptionSecretKeys(updatedKeyEpochSecrets),
+          );
+          await dependencies.onOtherDeviceRemoved?.(signedIn);
+        }
       }
       return outcome;
     },
@@ -203,8 +277,32 @@ export interface DeviceKeySession {
   readonly rootFingerprint: string | null;
 }
 
+/** The local storage + user scope that owns unwrapped user-key-epoch secrets. */
+export interface DeviceEncryptionKeyScope {
+  readonly databaseId: string | null;
+  readonly rootFingerprint: string | null;
+  readonly userId: string | null;
+}
+
+const EMPTY_SECRET_KEYS: readonly Uint8Array[] = [];
+
+function sameEncryptionScope(
+  left: DeviceEncryptionKeyScope,
+  right: DeviceEncryptionKeyScope,
+): boolean {
+  return (
+    left.databaseId !== null &&
+    left.rootFingerprint !== null &&
+    left.userId !== null &&
+    left.databaseId === right.databaseId &&
+    left.rootFingerprint === right.rootFingerprint &&
+    left.userId === right.userId
+  );
+}
+
 /**
- * The device key this install signs access events and write headers with.
+ * The device key this install signs access events and write headers with, plus
+ * the unwrapped user-key-epoch secret keys held for the active enrolled user.
  *
  * A sign-in adopts the key it signed in with as its session commits: a device
  * key the server accepted, or none for the root key. The key is held for that
@@ -217,21 +315,29 @@ export interface DeviceKeySession {
 export class InstallDeviceKeyHolder {
   private held: { key: InstallDeviceKey; session: DeviceKeySession } | null =
     null;
+  private heldEncryption: {
+    keys: readonly Uint8Array[];
+    scope: DeviceEncryptionKeyScope;
+  } | null = null;
   private readonly listeners = new Set<() => void>();
 
   /**
-   * Hears a key being forgotten, so whatever cached it reads again. Adopting
-   * one needs no listener: the session commit that follows it is heard.
+   * Hears a key being forgotten or user encryption keys updating, so whatever
+   * cached runtime crypto reads again.
    */
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
+  private notify(): void {
+    for (const listener of this.listeners) listener();
+  }
+
   private forget(): void {
     if (!this.held) return;
     this.held = null;
-    for (const listener of this.listeners) listener();
+    this.notify();
   }
 
   adopt(key: InstallDeviceKey | null, session: DeviceKeySession): void {
@@ -242,14 +348,66 @@ export class InstallDeviceKeyHolder {
     return this.opened(session) ? (this.held?.key ?? null) : null;
   }
 
+  adoptUserEncryptionKeys(
+    keys: readonly Uint8Array[],
+    scope: DeviceEncryptionKeyScope,
+  ): void {
+    if (
+      scope.databaseId === null ||
+      scope.rootFingerprint === null ||
+      scope.userId === null
+    ) {
+      if (this.heldEncryption) {
+        this.heldEncryption = null;
+        this.notify();
+      }
+      return;
+    }
+    const next = keys.length > 0 ? [...keys] : EMPTY_SECRET_KEYS;
+    this.heldEncryption = { keys: next, scope };
+    this.notify();
+  }
+
+  hasUserEncryptionKeysFor(scope: DeviceEncryptionKeyScope): boolean {
+    return (
+      this.heldEncryption !== null &&
+      sameEncryptionScope(this.heldEncryption.scope, scope)
+    );
+  }
+
+  encryptionSecretKeysFor(
+    scope: DeviceEncryptionKeyScope,
+  ): readonly Uint8Array[] {
+    return this.heldEncryption &&
+      sameEncryptionScope(this.heldEncryption.scope, scope)
+      ? this.heldEncryption.keys
+      : EMPTY_SECRET_KEYS;
+  }
+
   /** Forgets the key the session with `authToken` opened, if it holds it. */
   forgetSession(authToken: string | null): void {
     if (this.held?.session.authToken === authToken) this.forget();
   }
 
-  /** Forgets the key unless `session` is the one it opened. */
-  keepOnlyFor(session: DeviceKeySession): void {
-    if (!this.opened(session)) this.forget();
+  /** Forgets keys that do not belong to `session` / `encryptionScope`. */
+  keepOnlyFor(
+    session: DeviceKeySession,
+    encryptionScope?: DeviceEncryptionKeyScope | undefined,
+  ): void {
+    let changed = false;
+    if (this.held && !this.opened(session)) {
+      this.held = null;
+      changed = true;
+    }
+    if (
+      encryptionScope &&
+      this.heldEncryption &&
+      !sameEncryptionScope(this.heldEncryption.scope, encryptionScope)
+    ) {
+      this.heldEncryption = null;
+      changed = true;
+    }
+    if (changed) this.notify();
   }
 
   private opened(session: DeviceKeySession): boolean {

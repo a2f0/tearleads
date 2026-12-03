@@ -13,6 +13,7 @@ import {
   computeAccessManifestHash,
   deriveContainerAccessManifest,
   isKeyingCanonicalJson,
+  removeReferencedUserDeviceHead,
   serializeKeyingCanonicalJson,
   verifyContainerAccessManifest,
 } from "@tearleads/crypto";
@@ -102,6 +103,10 @@ async function createContainerLineageScenario() {
     containerKeyPublicKey: c1e2Body.containerKeyPublicKey,
     directGrants: c1e1.state.directGrants.filter(
       (grant) => grant.subjectId !== mallory.userId,
+    ),
+    referencedUserDeviceHeads: removeReferencedUserDeviceHead(
+      c1e1.state.referencedUserDeviceHeads,
+      { subjectId: mallory.userId, subjectType: "user" },
     ),
     epoch: 2,
     eventHash: c1e2Event.eventHash,
@@ -470,13 +475,11 @@ test("old-revision verification markers are retired so regressed histories re-ve
       sha256Hex(serializeKeyingCanonicalJson(bundle)),
       Buffer.from(mallory.signing.signingPublicKey).toString("base64"),
     ]);
+    const mac = createHmac("sha256", key)
+      .update(legacyMessage)
+      .digest("base64");
     await updateAccessManifestVerificationMacs(
-      new Map([
-        [
-          d2.manifestHash,
-          createHmac("sha256", key).update(legacyMessage).digest("base64"),
-        ],
-      ]),
+      new Map([[d2.manifestHash, mac]]),
       db,
     );
     await expect(
@@ -489,11 +492,8 @@ test("old-revision verification markers are retired so regressed histories re-ve
       name: StoredDocumentManifestError.name,
     });
   } finally {
-    if (previousSecret === undefined) {
-      delete process.env[secretKey];
-    } else {
-      process.env[secretKey] = previousSecret;
-    }
+    if (previousSecret === undefined) delete process.env[secretKey];
+    else process.env[secretKey] = previousSecret;
     clearProcessVerificationMarkers();
   }
 });

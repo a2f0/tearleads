@@ -3,6 +3,7 @@ import type {
   ContainerAccessManifestState,
   KeyingCanonicalJson,
   ReferencedPrincipalHead,
+  ReferencedUserDeviceHead,
   VerifiedAccessEvent,
   VerifiedDocumentLinkSetManifest,
 } from "@tearleads/crypto";
@@ -11,6 +12,7 @@ import {
   containerAccessManifestStateRecord,
   documentLinkSetStateRecord,
   projectionReferencedPrincipalHeadRecord,
+  projectionReferencedUserDeviceHeadRecord,
 } from "../../../keyingProjectionRecords";
 import { projectionPlainRecord } from "../../../keyingProjectionSchemas";
 
@@ -25,6 +27,14 @@ export function accessManifestReferencedHeads(
 ): ReferencedPrincipalHead[] {
   return manifest.manifest.referencedPrincipalHeads.map((principalHead) => ({
     ...principalHead,
+  }));
+}
+
+export function accessManifestReferencedUserDeviceHeads(
+  manifest: AnyVerifiedAccessManifest,
+): ReferencedUserDeviceHead[] {
+  return manifest.manifest.referencedUserDeviceHeads.map((userHead) => ({
+    ...userHead,
   }));
 }
 
@@ -95,6 +105,12 @@ export function referencedPrincipalHeadsCanonicalJson(
   return principalHeads.map(projectionReferencedPrincipalHeadRecord);
 }
 
+export function referencedUserDeviceHeadsCanonicalJson(
+  userHeads: readonly ReferencedUserDeviceHead[],
+) {
+  return userHeads.map(projectionReferencedUserDeviceHeadRecord);
+}
+
 /**
  * Stored JSON lists are checked, not rebuilt: an item that passes reaches
  * the caller as the stored value itself.
@@ -125,10 +141,25 @@ export function isString(value: unknown): value is string {
   return typeof value === "string";
 }
 
+const storedReferencedUserDeviceHeadSchema = projectionPlainRecord.pipe(
+  z.object({
+    userId: z.string(),
+    userDeviceStateHash: z.string(),
+    userKeyEpoch: anyNumber,
+    keyFingerprint: z.string(),
+  }),
+);
+
 export function isReferencedPrincipalHead(
   value: unknown,
 ): value is ReferencedPrincipalHead {
   return storedReferencedPrincipalHeadSchema.safeParse(value).success;
+}
+
+export function isReferencedUserDeviceHead(
+  value: unknown,
+): value is ReferencedUserDeviceHead {
+  return storedReferencedUserDeviceHeadSchema.safeParse(value).success;
 }
 
 type ContainerDirectGrant =

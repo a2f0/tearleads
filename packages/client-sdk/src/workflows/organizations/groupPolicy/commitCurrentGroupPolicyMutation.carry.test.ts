@@ -6,6 +6,7 @@ import {
   policyBundleAfterMutation,
   policyReceiptFromBundle,
 } from "../../../../test/helpers/data/principalPolicyFixtures";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import {
   createRemovalFixture,
   echoMutation,
@@ -109,6 +110,12 @@ test.each(["carry", "stale"] as const)(
             signerUserId: fixture.signerUserId,
             signingFingerprint: fixture.signingFingerprint,
             signingKeyPair: fixture.signingKeyPair,
+            remainingUserEncryptionKeys: [
+              await createSyntheticUserEncryptionKeyTarget({
+                publicKey: remaining.encapsulationPublicKey,
+                userId: remaining.userId,
+              }),
+            ],
             remainingUsers: [remaining],
             removedUserId: fixture.removedUserId,
           });

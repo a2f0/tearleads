@@ -100,7 +100,7 @@ test("a retried removal sweeps the removed device's sessions again", async () =>
     caller,
     revocation.bundle,
   );
-  expect(retried.head).toMatchObject({ userId, version: 2 });
+  expect(retried.head).toMatchObject({ userId, version: 3 });
   expect(destroyed).toEqual(["phone-session"]);
 });
 

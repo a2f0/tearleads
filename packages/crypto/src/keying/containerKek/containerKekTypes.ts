@@ -75,6 +75,8 @@ export interface ContainerKekKeyringEntry {
 
 export interface ContainerUserRecipientKey {
   userId: string;
+  userDeviceStateHash: string;
+  userKeyEpoch: number;
   recipientKeyEpochId: string;
   recipientKeyFingerprint: string;
 }

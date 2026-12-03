@@ -46,14 +46,12 @@ test("group creation and adding a peer have separate request budgets", async () 
       label: `create ${group} organization group`,
       operation: () => createOrganizationGroup(pane, `Budget ${group} group`),
       budget: {
-        // Measured 4/3 requests in every run (down from 6/4 before
-        // held-history and read-path policy warmers): the create's response
-        // carries the read-model delta, and locally held policy history
-        // eliminates `GET /principals/history` and group-policy reads. No
-        // read moved across the phase boundary, so there is no headroom.
-        total: group === "first" ? 4 : 3,
+        // Creating a group verifies the current admin's user device chain
+        // head for user-key epoch envelopes (#3580): 5/4 requests total.
+        total: group === "first" ? 5 : 4,
         byRequest: {
           "GET /principals/history": 0,
+          "GET /auth/device-states/:userId": 1,
           "POST /containers/writer-projections/query":
             group === "first" ? 2 : 1,
           "GET /organizations/:organizationId/read-model": 0,
@@ -101,16 +99,12 @@ test("group creation and adding a peer have separate request budgets", async () 
         );
       },
       budget: {
-        // The first add enrolls the peer in Members and the custom group in
-        // one write, including metadata discovery, read-only sync, and billing.
-        // The second add reuses the roster membership. Measured 16/3 calls in
-        // every run (down from 28/5 before held-history, read-path warmers,
-        // batched container+metadata projections, and empty-leaf skip), both
-        // panes' requests the same each time. The first add keeps the one call
-        // named below; later adds have no headroom.
-        total: group === "first" ? 17 : 3,
+        // Adding a peer also checks the founder's and peer's current user
+        // device chain heads to target their active user key epochs (#3580).
+        total: group === "first" ? 21 : 5,
         byRequest: {
           "GET /principals/history": 0,
+          "GET /auth/device-states/:userId": group === "first" ? 4 : 2,
           "POST /containers/writer-projections/query":
             group === "first" ? 2 : 1,
           // The commit's response carries the delta, on a first add too.
@@ -160,7 +154,7 @@ test("group creation and adding a peer have separate request budgets", async () 
       `create and add peer to ${group} group`,
       pairStart,
     );
-    expect(combined.length).toBeLessThanOrEqual(group === "first" ? 21 : 6);
+    expect(combined.length).toBeLessThanOrEqual(group === "first" ? 26 : 9);
     expect(
       combined.filter(
         (request) =>

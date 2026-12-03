@@ -4,6 +4,10 @@ import type { PrincipalMemberEnvelopeResponse } from "@tearleads/validators/resp
 import type { SerializedKeyEnvelope } from "@tearleads/validators/util";
 import type { PrincipalKeyEnvelopeCandidate } from "../persistence/principalKeys/principalKeyEnvelopeCandidates";
 import { PrincipalPolicyBundleRepository } from "../persistence/principalPolicy/principalPolicyBundleRepository";
+import {
+  type UnwrapSecretKey,
+  unwrapDekWithSecretKeys,
+} from "../shared/unwrapSecretKeys";
 import type { ExecSql } from "../sqlite/sqlSchema";
 
 interface PrincipalPolicyResolutionContext {
@@ -71,7 +75,7 @@ async function createPrincipalPolicyResolutionContext(
 
 async function unwrapPrincipalSecretKey(
   bundle: PrincipalKeyEnvelopeCandidate,
-  secretKey: Uint8Array,
+  secretKey: UnwrapSecretKey,
 ): Promise<Uint8Array> {
   const principalKey = principalBundleKey(bundle.currentState);
   const memberEnvelopeEntries = toMemberEnvelopeEntries(
@@ -79,7 +83,7 @@ async function unwrapPrincipalSecretKey(
   );
 
   try {
-    return await unwrapDek(memberEnvelopeEntries, secretKey);
+    return await unwrapDekWithSecretKeys(memberEnvelopeEntries, secretKey);
   } catch {
     // No transitive fallback: a principal's envelopes are all addressed to
     // users directly, so if this identity key opens none of them the requester
@@ -92,12 +96,12 @@ async function unwrapPrincipalSecretKey(
 export async function unwrapKeyEnvelopesWithPrincipalPolicies(input: {
   envelopes: ReadonlyArray<SerializedKeyEnvelope>;
   execSql?: ExecSql | undefined;
-  secretKey: Uint8Array;
+  secretKey: UnwrapSecretKey;
 }): Promise<Uint8Array> {
   const keyEntries = toKeyEnvelopeEntries(input.envelopes);
 
   try {
-    return await unwrapDek(keyEntries, input.secretKey);
+    return await unwrapDekWithSecretKeys(keyEntries, input.secretKey);
   } catch {
     if (!input.execSql) {
       throw new Error(

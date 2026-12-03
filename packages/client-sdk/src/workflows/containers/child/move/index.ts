@@ -30,6 +30,7 @@ import {
   type ReferencedPrincipalPolicyWarmer,
   requireProjectionUserKeyResolver,
 } from "../../../../data/keyingProjectionVerification";
+import type { UnwrapSecretKey } from "../../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
 import {
   type ContainerRotationBag,
@@ -62,7 +63,7 @@ async function unwrapMoveContainerKeys(input: {
   previousProjection: ContainerWriterProjectionResponse;
   resolveProjectionUserKey: ProjectionUserKeyResolver;
   stillCurrent?: (() => boolean) | undefined;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
   warmReferencedPrincipalPolicies?: ReferencedPrincipalPolicyWarmer | undefined;
 }): Promise<{
   containerKey: Uint8Array;

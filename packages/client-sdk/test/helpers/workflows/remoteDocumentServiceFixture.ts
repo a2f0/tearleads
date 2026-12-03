@@ -1,5 +1,6 @@
 import type { SyncRemoteDocumentResult } from "../../../src/data/documents/shared/sync/documentSyncTypes";
 import type { CreateRemoteDocumentResult } from "../../../src/data/documents/shared/types";
+import type { UnwrapSecretKey } from "../../../src/data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../src/data/sqlite/sqlSchema";
 import type { RemoteDocumentCreateInput } from "../../../src/workflows/documents/create/remoteDocumentCreateRequest";
 import type {
@@ -17,7 +18,7 @@ import type { RemoteDocumentSyncPass } from "../../../src/workflows/documents/sy
  */
 export function createRemoteDocumentServiceFixture(input: {
   readonly api: Partial<RemoteDocumentServiceApi>;
-  readonly encapsulationSecretKey?: Uint8Array | null | undefined;
+  readonly encapsulationSecretKey?: UnwrapSecretKey | null | undefined;
   readonly execSql: ExecSql;
   readonly isRemoteSyncBlocked?:
     | ((organizationId: string) => boolean)

@@ -99,7 +99,7 @@ test("unwrapContainerKekPath rejects substituted material for committed KEK ids"
   const substituteWrap = await createUserContainerWrap({
     containerKeyEpochId: parent.parentKekState.containerKeyEpochId,
     containerKek: substituteKek,
-    publicKey: parent.encapsulationPublicKey,
+    publicKey: parent.userEncryptionPublicKey,
     recipientKeyEpochId: target.recipientKeyEpochId,
     userId: parent.userId,
     wrapManifestHash: parent.parentKekState.accessManifestHash,

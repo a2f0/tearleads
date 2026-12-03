@@ -101,7 +101,7 @@ test("a cold device verifies every hash-acknowledged write from its stored bytes
     const childKeys = await unwrapContainerKekPath({
       ...common,
       projection: childProjection,
-      secretKey: owner.kem.secretKey,
+      secretKey: owner.userEncryptionKem.secretKey,
     });
     const request = await buildDocumentLinkRequest({
       child: await withStoredContainerMutation(rekeyed.response),
@@ -177,7 +177,7 @@ test("a cold device verifies every hash-acknowledged write from its stored bytes
     const servedChildKeys = await unwrapContainerKekPath({
       ...coldCommon,
       projection: servedChild,
-      secretKey: owner.kem.secretKey,
+      secretKey: owner.userEncryptionKem.secretKey,
     });
     expect([...servedChildKeys.keys()]).toEqual([...childKeys.keys()]);
 
@@ -215,7 +215,7 @@ test("a cold device verifies every hash-acknowledged write from its stored bytes
     expect(
       await new BlobAttachmentService({
         api: fresh,
-        encapsulationSecretKey: owner.kem.secretKey,
+        encapsulationSecretKey: owner.userEncryptionKem.secretKey,
         execSql: coldCommon.execSql,
         reportSecurityIncident: coldCommon.reportSecurityIncident,
       }).decryptDocumentAttachmentBlob({

@@ -32,6 +32,7 @@ import {
   createFixtureUserIdentity,
   fixtureProjectionMember,
 } from "./trustedUserIdentity";
+import { TEST_SYNTHETIC_USER_DEVICE_STATE_HASH } from "./userEncryptionKeyFixtures";
 
 /**
  * One verified group policy over real identities. `removeLastMember` signs a
@@ -56,6 +57,8 @@ export async function principalIdentityPinFixture(
   const kem = generateKemSeedAndKeyPair();
   const memberEnvelope = (member: (typeof members)[number]) => ({
     userId: member.response.userId,
+    userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+    userKeyEpoch: 1,
     memberKeyFingerprint: member.response.encapsulationKeyFingerprint,
     kemCipherText: bytesToBase64(new Uint8Array(ML_KEM1024_CIPHERTEXT_BYTES)),
     wrappedKey: bytesToBase64(

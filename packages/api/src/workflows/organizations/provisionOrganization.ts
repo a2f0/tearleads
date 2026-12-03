@@ -59,6 +59,9 @@ export interface OrganizationProvisioningSigner {
   readonly fingerprint: string;
   readonly encapsulationFingerprint: string;
   readonly signingPublicKey: Uint8Array;
+  readonly userDeviceStateHash: string;
+  readonly userKeyEpoch: number;
+  readonly userEncryptionKeyFingerprint: string;
 }
 
 async function lockProvisioningGroupPrincipalIds(

@@ -13,6 +13,7 @@ import {
 } from "../../documents";
 import type { SubtreePurgeRoot } from "../../documents/purge/subtreePurgeScope";
 import type { PrincipalPolicyOperation } from "../../principals/principalPolicyService";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../shared/runtimeInput";
 import type { ContainerContentsWorkflowRuntime } from "../runtime";
 
 export type ContainerDocumentLinkApi = RemoteDocumentServiceApi;
@@ -87,7 +88,7 @@ export async function relinkRemoteContainerDocument(input: {
     targetContainerId,
   } = input;
   const author = resolveDocumentCreateAuthor(runtime);
-  const targetSecretKey = runtime.crypto.encapsulationKeyPair?.secretKey;
+  const targetSecretKey = unwrapSecretKeysFromRuntimeCrypto(runtime.crypto);
   const execSql = runtime.infra.execSql;
   if (input.isCurrent?.() === false) return null;
   if (!author || !targetSecretKey) {

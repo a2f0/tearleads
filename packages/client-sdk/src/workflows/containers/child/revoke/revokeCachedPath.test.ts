@@ -39,10 +39,26 @@ async function fixture(carry = false) {
   const input = {
     author: chain.input.author,
     containerId: rootId,
-    resolveProjectionUserKey: (userId: string) =>
-      userId === "recipient"
-        ? identity(userId)
-        : chain.input.resolveProjectionUserKey(userId),
+    resolveProjectionUserKey: Object.assign(
+      (userId: string) =>
+        userId === "recipient"
+          ? identity(userId)
+          : chain.input.resolveProjectionUserKey(userId),
+      {
+        userDeviceChain: async (
+          requested: Parameters<
+            NonNullable<
+              typeof chain.input.resolveProjectionUserKey.userDeviceChain
+            >
+          >[0],
+        ) =>
+          requested.userId === "recipient"
+            ? (identity.userDeviceChain?.(requested) ?? null)
+            : (chain.input.resolveProjectionUserKey.userDeviceChain?.(
+                requested,
+              ) ?? null),
+      },
+    ),
   };
   const containers = (
     api: Partial<ContainerMutationServiceApi>,
@@ -133,13 +149,18 @@ test.each([1, 2])(
       }).revokeRemoteContainer({
         ...input,
         revokedSubject: { subjectType: "user", subjectId: "recipient" },
-        resolveProjectionUserKey: async (userId: string) => {
-          if (counts.projections <= unavailablePlans)
-            throw new ProjectionDependencyUnavailableError(
-              "Public history cannot connect to the newer durable checkpoint",
-            );
-          return input.resolveProjectionUserKey(userId);
-        },
+        resolveProjectionUserKey: Object.assign(
+          async (userId: string) => {
+            if (counts.projections <= unavailablePlans)
+              throw new ProjectionDependencyUnavailableError(
+                "Public history cannot connect to the newer durable checkpoint",
+              );
+            return input.resolveProjectionUserKey(userId);
+          },
+          {
+            userDeviceChain: input.resolveProjectionUserKey.userDeviceChain,
+          },
+        ),
       });
       if (unavailablePlans > 1) {
         await expect(revoke).rejects.toMatchObject({

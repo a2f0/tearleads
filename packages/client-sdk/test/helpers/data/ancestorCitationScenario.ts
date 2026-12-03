@@ -1,6 +1,7 @@
 import type {
   ContainerAccessEventBody,
   ContainerAccessManifestState,
+  ReferencedUserDeviceHead,
   VerifiedContainerAccessManifest,
   VerifiedDocumentLinkSetManifest,
 } from "@tearleads/crypto";
@@ -9,6 +10,7 @@ import {
   deriveContainerAccessManifest,
   generateSigningSeedAndKeyPair,
   toFingerprint,
+  upsertReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 import { createVerifiedContainerAccessEvent } from "@tearleads/crypto/access-event-test-fixtures";
 import { fixtureHash } from "@tearleads/crypto/canonical-test-fixtures";
@@ -22,6 +24,7 @@ import { principalPolicyCacheForVerifiedPolicies } from "../../../src/data/keyin
 import { KeyingCheckpointRepository } from "../../../src/data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import { openPrincipalPolicyBundleReader } from "../../../src/data/persistence/principalPolicy/principalPolicyBundleRepository";
 import { createTestTrustedUserIdentity } from "./trustedUserIdentity";
+import { TEST_SYNTHETIC_USER_DEVICE_STATE_HASH } from "./userEncryptionKeyFixtures";
 
 // A child manifest pins the parent it was created under, and successors
 // inherit that pin, so a member revoked from an ancestor could keep signing
@@ -77,13 +80,27 @@ export async function successor(input: {
     signer: input.signer.keyPair,
     signerUserId: input.signer.userId,
   });
+  const overrides = input.state(input.previous.state);
+  const directGrants =
+    overrides.directGrants ?? input.previous.state.directGrants;
+  const directUserIds = new Set(
+    directGrants
+      .filter((grant) => grant.subjectType === "user")
+      .map((grant) => grant.subjectId),
+  );
+  const referencedUserDeviceHeads =
+    overrides.referencedUserDeviceHeads ??
+    input.previous.state.referencedUserDeviceHeads.filter((head) =>
+      directUserIds.has(head.userId),
+    );
   const state: ContainerAccessManifestState = {
     ...input.previous.state,
     // Every body publishes the wrapping key for the epoch it establishes, and
     // a rotation must publish a new one, so the derived state tracks the body
     // rather than inheriting the predecessor's key.
     containerKeyPublicKey: input.body.containerKeyPublicKey,
-    ...input.state(input.previous.state),
+    ...overrides,
+    referencedUserDeviceHeads,
     epoch: input.previous.state.epoch + 1,
     eventHash: event.eventHash,
     previousManifestHash: input.previous.manifestHash,
@@ -100,6 +117,7 @@ export async function successor(input: {
 export async function grantBy(input: {
   readonly cited: readonly string[];
   readonly previous: VerifiedContainerAccessManifest;
+  readonly referencedUserDeviceHead?: ReferencedUserDeviceHead | undefined;
   readonly signer: Signer;
   readonly subjectId: string;
 }): Promise<VerifiedContainerAccessManifest> {
@@ -108,6 +126,13 @@ export async function grantBy(input: {
     subjectId: input.subjectId,
     subjectType: "user" as const,
   };
+  const referencedUserDeviceHead: ReferencedUserDeviceHead =
+    input.referencedUserDeviceHead ?? {
+      keyFingerprint: "0".repeat(64),
+      userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+      userId: input.subjectId,
+      userKeyEpoch: 1,
+    };
   return successor({
     body: {
       containerKeyPublicKey: input.previous.state.containerKeyPublicKey,
@@ -115,6 +140,7 @@ export async function grantBy(input: {
       containerKeyEpochId: input.previous.state.containerKeyEpochId,
       grant,
       referencedPrincipalHead: null,
+      referencedUserDeviceHead,
     },
     cited: input.cited,
     previous: input.previous,
@@ -125,6 +151,10 @@ export async function grantBy(input: {
         `${left.subjectType}:${left.subjectId}`.localeCompare(
           `${right.subjectType}:${right.subjectId}`,
         ),
+      ),
+      referencedUserDeviceHeads: upsertReferencedUserDeviceHead(
+        previous.referencedUserDeviceHeads,
+        referencedUserDeviceHead,
       ),
     }),
   });
@@ -182,6 +212,7 @@ export async function createScenario() {
     containerKeyEpochId: "child-key-1",
     directGrants: [],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
   };
   const child1 = await createContainerManifestFixture({
     containerId: CHILD_ID,
@@ -285,6 +316,7 @@ export async function createGrandchildScenario() {
     containerKeyEpochId: "middle-key-1",
     directGrants: [],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
   };
   const middle = await createContainerManifestFixture({
     containerId: "ancestor-middle",
@@ -315,6 +347,7 @@ export async function createGrandchildScenario() {
     containerKeyEpochId: "leaf-key-1",
     directGrants: [],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
   };
   const leaf = await createContainerManifestFixture({
     containerId: "ancestor-leaf",

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
 import { createVerifiedContainerAccessEvent } from "../access/accessEvent.testFixtures";
+import { createReferencedUserDeviceHead } from "../containerKek/containerUserRecipientKey.testFixtures";
 import { containerWrappingPublicKeyForTest } from "../containerKek/containerWrapping.testFixtures";
 import { fixtureHash } from "../core/canonical.testFixtures";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
@@ -33,6 +34,7 @@ test("verifyContainerAccessManifest accepts a signed child create under a writab
     signer: adminSigning,
     signerUserId: adminUserId,
   });
+  const adminHead = await createReferencedUserDeviceHead(adminUserId);
   const createBody: ContainerCreateAccessEventBody = {
     containerKeyPublicKey:
       containerWrappingPublicKeyForTest("child-key-epoch-1"),
@@ -50,6 +52,7 @@ test("verifyContainerAccessManifest accepts a signed child create under a writab
       },
     ],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [adminHead],
   };
   const event = await createVerifiedContainerAccessEvent({
     body: createBody,
@@ -75,6 +78,7 @@ test("verifyContainerAccessManifest accepts a signed child create under a writab
     containerKeyEpochId: "child-key-epoch-1",
     directGrants: createBody.directGrants,
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [adminHead],
   };
   const manifest = await deriveContainerAccessManifest(state);
   const manifestHash = await computeAccessManifestHash(manifest);
@@ -125,6 +129,7 @@ test("verifyContainerAccessManifest rejects child create signed without parent w
     signer: readerSigning,
     signerUserId: readerUserId,
   });
+  const readerHead = await createReferencedUserDeviceHead(readerUserId);
   const body: ContainerCreateAccessEventBody = {
     containerKeyPublicKey:
       containerWrappingPublicKeyForTest("child-key-epoch-1"),
@@ -142,6 +147,7 @@ test("verifyContainerAccessManifest rejects child create signed without parent w
       },
     ],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [readerHead],
   };
   const event = await createVerifiedContainerAccessEvent({
     body,
@@ -167,6 +173,7 @@ test("verifyContainerAccessManifest rejects child create signed without parent w
     containerKeyEpochId: "child-key-epoch-1",
     directGrants: body.directGrants,
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [readerHead],
   });
 
   const result = await verifyContainerAccessManifest({
@@ -207,6 +214,7 @@ test("verifyContainerAccessManifest rejects parent manifest hash mismatches", as
     containerKeyEpochId: "child-key-epoch-1",
     directGrants: [],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
   };
   const event = await createVerifiedContainerAccessEvent({
     body,
@@ -232,6 +240,7 @@ test("verifyContainerAccessManifest rejects parent manifest hash mismatches", as
     containerKeyEpochId: "child-key-epoch-1",
     directGrants: [],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
   });
 
   const result = await verifyContainerAccessManifest({
@@ -271,6 +280,7 @@ test("parent sharing does not require descendant container manifest rewrites", a
     signerUserId: adminUserId,
   });
   const childManifestHashBeforeParentShare = child.manifestHash;
+  const aliceHead = await createReferencedUserDeviceHead(aliceUserId);
   const body: ContainerAccessEventBody = {
     containerKeyPublicKey: parent.state.containerKeyPublicKey,
     eventType: "container.grant",
@@ -281,6 +291,7 @@ test("parent sharing does not require descendant container manifest rewrites", a
       accessLevel: "read",
     },
     referencedPrincipalHead: null,
+    referencedUserDeviceHead: aliceHead,
   };
   const event = await createVerifiedContainerAccessEvent({
     body,
@@ -296,6 +307,10 @@ test("parent sharing does not require descendant container manifest rewrites", a
     previousManifestHash: parent.manifestHash,
     eventHash: event.eventHash,
     directGrants: [...parent.state.directGrants, body.grant],
+    referencedUserDeviceHeads: [
+      ...parent.state.referencedUserDeviceHeads,
+      aliceHead,
+    ],
   });
   const parentAfterShare = await verifyContainerAccessManifest({
     manifest: parentAfterShareManifest,

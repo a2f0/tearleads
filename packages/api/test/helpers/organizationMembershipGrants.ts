@@ -1,5 +1,4 @@
 import { db } from "@tearleads/api-shared/postgres";
-import { users } from "@tearleads/api-shared/schema";
 import type {
   ContainerKeyEpoch,
   ContainerKeyWrap,
@@ -10,6 +9,7 @@ import {
   makeVerifiedPrincipalPolicy,
   normalizeContainerKekKeyring,
   openContainerKekKeyring,
+  parseUserRecipientKeyEpochId,
   verifyContainerKekState,
   wrapDekForRecipients,
 } from "@tearleads/crypto";
@@ -21,8 +21,8 @@ import type {
   PutPrincipalPolicyRequest,
 } from "@tearleads/validators/request";
 import { isContainerWriterProjectionResponse } from "@tearleads/validators/response";
-import { eq } from "drizzle-orm";
 import invariant from "invariant";
+import { loadCurrentUserDeviceHead } from "../../src/access/read/userDeviceHeads";
 import { buildPrincipalGrantRefreshRequest } from "./containerGrantRefresh";
 import {
   asVerifiedContainerManifest,
@@ -63,11 +63,17 @@ async function loadDecryptableGroupRoot(input: {
     principalPolicies,
     userRecipientKeys: (containerKek.wraps as unknown as ContainerKeyWrap[])
       .filter((wrap) => wrap.recipientKind === "user")
-      .map((wrap) => ({
-        userId: wrap.recipientId,
-        recipientKeyEpochId: wrap.recipientKeyEpochId,
-        recipientKeyFingerprint: wrap.recipientKeyFingerprint,
-      })),
+      .map((wrap) => {
+        const parsed = parseUserRecipientKeyEpochId(wrap.recipientKeyEpochId);
+        invariant(parsed, `expected user recipientKeyEpochId on wrap`);
+        return {
+          userId: wrap.recipientId,
+          userDeviceStateHash: parsed.userDeviceStateHash,
+          userKeyEpoch: parsed.userKeyEpoch,
+          recipientKeyEpochId: wrap.recipientKeyEpochId,
+          recipientKeyFingerprint: wrap.recipientKeyFingerprint,
+        };
+      }),
     wraps: containerKek.wraps as unknown as ContainerKeyWrap[],
   });
   if (!verified.ok) throw verified.error;
@@ -111,13 +117,12 @@ async function wrapContainerMutationKey(input: {
       if (retained) return { ...retained };
       let publicKey: string;
       if (target.recipientKind === "user") {
-        const [recipient] = await db
-          .select({ publicKey: users.encapsulationPublicKey })
-          .from(users)
-          .where(eq(users.id, target.recipientId))
-          .limit(1);
+        const recipient = await loadCurrentUserDeviceHead(
+          db,
+          target.recipientId,
+        );
         invariant(recipient, "expected a direct user recipient");
-        publicKey = recipient.publicKey;
+        publicKey = recipient.userEncryptionPublicKey;
       } else {
         invariant(
           target.recipientKind === "group",

@@ -62,6 +62,10 @@ export interface DeviceEnrollmentInput {
   readonly isCurrent: () => boolean;
   /** How long enrollment may hold a sign-in; defaults to 15 seconds. */
   readonly timeoutMs?: number | undefined;
+  /** Internal callback receiving the unwrapped epoch secrets once enrolled. */
+  readonly onEnrolledKeyEpochSecrets?:
+    | ((keyEpochSecrets: readonly Uint8Array[]) => void)
+    | undefined;
 }
 
 export type DeviceEnrollmentOutcome =
@@ -212,19 +216,24 @@ async function confirm(
 ): Promise<Step> {
   const head = await readVerifiedHead(context.input, progress);
   if (!head) return { kind: "retry", stored };
+  const keyEpochSecrets = await recoverUserKeyEpochSecrets({
+    verified: head,
+    deviceId: stored.deviceId,
+    secretKey: stored.encapsulationKeyPair.secretKey,
+  });
   await save(context, {
     ...stored,
     status: "enrolled",
-    keyEpochSecrets: await recoverUserKeyEpochSecrets({
-      verified: head,
-      deviceId: stored.deviceId,
-      secretKey: stored.encapsulationKeyPair.secretKey,
-    }),
+    keyEpochSecrets,
     checkpoint: userDeviceStateCheckpoint(progress),
   });
+  context.input.onEnrolledKeyEpochSecrets?.(keyEpochSecrets);
   return {
     kind: "done",
-    outcome: { status: "enrolled", deviceId: stored.deviceId },
+    outcome: {
+      status: "enrolled",
+      deviceId: stored.deviceId,
+    },
   };
 }
 
@@ -300,9 +309,13 @@ async function add(
     status: "enrolled",
     checkpoint: userDeviceStateCheckpoint(authored.progress),
   });
+  context.input.onEnrolledKeyEpochSecrets?.(keyEpochSecrets);
   return {
     kind: "done",
-    outcome: { status: "enrolled", deviceId: pending.deviceId },
+    outcome: {
+      status: "enrolled",
+      deviceId: pending.deviceId,
+    },
   };
 }
 

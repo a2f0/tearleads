@@ -15,6 +15,7 @@ import {
   canonicalGroupNameKey,
 } from "../../../data/principals/principalPolicyRequest";
 import type { SecurityIncidentReporter } from "../../../data/shared/securityIncidents";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { TrustedUserIdentityResolver } from "../../../data/trustedUserIdentity";
 import type { createGroupMetadataAccess } from "../groupMetadata/groupMetadataAccess";
@@ -27,6 +28,7 @@ import type { CurrentOrganizationMutationContext } from "../principalMutations/r
 import type { OrganizationGroupSummary } from "../readModel";
 import {
   projectionUserIds,
+  resolveRequiredUserEncryptionTargets,
   resolveRequiredUserIdentities,
 } from "../trustedOrganizationUsers";
 
@@ -35,27 +37,22 @@ export type CreatedCurrentOrganizationGroup = OrganizationGroupSummary & {
   readonly readModel?: OrganizationReadModelDeltaResponse | undefined;
 };
 
-/** Create from bounded current evidence and publish its genuine genesis with the directory. */
-export async function createCurrentOrganizationGroup(input: {
-  readonly apiClient: Pick<
-    OrganizationPrincipalPolicyApi,
-    "createOrganizationGroup"
-  >;
+async function assertUniqueOrganizationGroupName(input: {
   readonly context: CurrentOrganizationMutationContext;
-  readonly identityTrustDomain: string;
-  readonly creatorEncapsulationKeyPair: EncapsulationKeyPair;
   readonly execSql: ExecSql;
   readonly metadataAccess: ReturnType<typeof createGroupMetadataAccess>;
   readonly name: string;
   readonly organizationId: string;
-  readonly reportSecurityIncident: SecurityIncidentReporter;
-  readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
-}): Promise<CreatedCurrentOrganizationGroup> {
+  readonly creatorEncapsulationKeyPair: EncapsulationKeyPair;
+  readonly currentUserSecretKey?: UnwrapSecretKey | null | undefined;
+  readonly identityTrustDomain: string;
+  readonly reportSecurityIncident: SecurityIncidentReporter;
+  readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
+}): Promise<void> {
   const { context } = input;
-  assertProjectionVerificationCurrent(context.stillCurrent);
   const nameKey = canonicalGroupNameKey(input.name);
   // Each current recovery is queued by organization. Retain verified heads one
   // at a time so the walk stays bounded without collecting full group histories.
@@ -78,11 +75,37 @@ export async function createCurrentOrganizationGroup(input: {
       policies: [...group.dependencies, group.policy],
       stillCurrent,
     });
-    if (name !== null && canonicalGroupNameKey(name) === nameKey)
+    if (name !== null && canonicalGroupNameKey(name) === nameKey) {
       throw new Error(
         "Another signed group in this organization already carries this name",
       );
+    }
   }
+}
+
+/** Create from bounded current evidence and publish its genuine genesis with the directory. */
+export async function createCurrentOrganizationGroup(input: {
+  readonly apiClient: Pick<
+    OrganizationPrincipalPolicyApi,
+    "createOrganizationGroup"
+  >;
+  readonly context: CurrentOrganizationMutationContext;
+  readonly identityTrustDomain: string;
+  readonly creatorEncapsulationKeyPair: EncapsulationKeyPair;
+  readonly currentUserSecretKey?: UnwrapSecretKey | null | undefined;
+  readonly execSql: ExecSql;
+  readonly metadataAccess: ReturnType<typeof createGroupMetadataAccess>;
+  readonly name: string;
+  readonly organizationId: string;
+  readonly reportSecurityIncident: SecurityIncidentReporter;
+  readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
+  readonly signerUserId: string;
+  readonly signingFingerprint: string;
+  readonly signingKeyPair: SigningKeyPair;
+}): Promise<CreatedCurrentOrganizationGroup> {
+  const { context } = input;
+  assertProjectionVerificationCurrent(context.stillCurrent);
+  await assertUniqueOrganizationGroupName(input);
   const request = await buildInitialGroupPolicyRequest({
     ...input,
     groupId: crypto.randomUUID(),
@@ -95,23 +118,31 @@ export async function createCurrentOrganizationGroup(input: {
   });
   const head = await groupPolicyMutationHead(request.initialGroupPolicy);
   const adminProjection = context.admins.policy.projection;
+  const adminUsers = await resolveRequiredUserIdentities({
+    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+    userIds: projectionUserIds(adminProjection),
+  });
+  const adminUserEncryptionKeys = await resolveRequiredUserEncryptionTargets({
+    identities: adminUsers,
+    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+  });
   const organizationRequest =
     await buildOrganizationGroupDirectoryPolicyRequest({
       ...input,
       currentPolicy: context.directory.current,
       // Creating a group keeps the admins; the creator's key checks that its
       // envelope still opens the kept directory key.
-      currentUserSecretKey: input.creatorEncapsulationKeyPair.secretKey,
+      currentUserSecretKey:
+        input.currentUserSecretKey ??
+        input.creatorEncapsulationKeyPair.secretKey,
       descriptor: context.descriptor,
       groupHeads: replaceOrganizationGroupHead({
         descriptor: context.descriptor,
         nextHead: head,
       }),
       adminProjection,
-      adminUsers: await resolveRequiredUserIdentities({
-        resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
-        userIds: projectionUserIds(adminProjection),
-      }),
+      adminUserEncryptionKeys,
+      adminUsers,
     });
   assertProjectionVerificationCurrent(context.stillCurrent);
   const stored = await input.apiClient.createOrganizationGroup(

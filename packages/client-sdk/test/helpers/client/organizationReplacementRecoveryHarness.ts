@@ -23,6 +23,7 @@ import {
   setGeneratedIdentity,
 } from "../data/clientTestSupport";
 import { respondToOrganizationProvisioning } from "../data/organizationProvisioningResponder";
+import { seedTestUserDeviceEnrollment } from "../data/seedUserDeviceEnrollment";
 
 function billing(
   organizationId: string,
@@ -63,7 +64,15 @@ export async function createOrganizationReplacementRecoveryHarness(
   const identity = createIdentity({}, noIdentityChange, () => {});
   await setGeneratedIdentity(identity);
   const signingKeyPair = identity.snapshot.signingKeyPair;
-  if (!signingKeyPair) throw new Error("Expected signing identity");
+  const encapsulationKeyPair = identity.snapshot.encapsulationKeyPair;
+  if (!signingKeyPair || !encapsulationKeyPair) {
+    throw new Error("Expected signing identity");
+  }
+  await seedTestUserDeviceEnrollment(execSql, {
+    encapsulationKeyPair,
+    signingKeyPair,
+    userId,
+  });
   const requests: CreateOrganizationRequest[] = [];
   let clearCount = 0;
   const api = {

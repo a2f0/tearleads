@@ -159,7 +159,7 @@ test("group create and group policy commit stay within their statement budgets",
     );
   };
   const rotatedRoute = await routeStatements();
-  const keptRoute = await routeStatements(actor.kem.secretKey);
+  const keptRoute = await routeStatements(actor.userEncryptionKem.secretKey);
 
   expect(create).toBeLessThanOrEqual(
     86 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),

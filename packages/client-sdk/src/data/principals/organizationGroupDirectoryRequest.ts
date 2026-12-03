@@ -16,7 +16,11 @@ import {
   type OrganizationAuthorityDescriptor,
   type OrganizationGroupHead,
 } from "../principalContracts/organizationAuthorityDescriptor";
-import type { TrustedUserIdentity } from "../trustedUserIdentity";
+import type { UnwrapSecretKey } from "../shared/unwrapSecretKeys";
+import type {
+  TrustedUserIdentity,
+  UserEncryptionKeyTarget,
+} from "../trustedUserIdentity";
 import {
   type OrganizationDirectoryCurrentPolicy,
   organizationDirectoryKeying,
@@ -52,10 +56,11 @@ export function replaceOrganizationGroupHead(input: {
  */
 export async function buildOrganizationGroupDirectoryPolicyRequest(input: {
   readonly adminProjection: readonly PrincipalProjectionMemberRequest[];
+  readonly adminUserEncryptionKeys: readonly UserEncryptionKeyTarget[];
   readonly adminUsers: readonly TrustedUserIdentity[];
   readonly currentPolicy: OrganizationDirectoryCurrentPolicy &
     Pick<PrincipalPolicyBundleResponse, "currentState">;
-  readonly currentUserSecretKey: Uint8Array | null;
+  readonly currentUserSecretKey: UnwrapSecretKey | null;
   readonly descriptor: OrganizationAuthorityDescriptor;
   readonly groupHeads: readonly OrganizationGroupHead[];
   readonly signerUserId: string;
@@ -74,6 +79,7 @@ export async function buildOrganizationGroupDirectoryPolicyRequest(input: {
     currentUserSecretKey: input.currentUserSecretKey,
     projection,
     signerUserId: input.signerUserId,
+    userEncryptionKeys: input.adminUserEncryptionKeys,
     users: input.adminUsers,
   });
   const payloadCiphertext = encodeOrganizationAuthorityDescriptor({

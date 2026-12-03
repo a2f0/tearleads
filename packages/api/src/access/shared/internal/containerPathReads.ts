@@ -173,6 +173,7 @@ export async function getContainerAncestorPathRowsWithBundles(
         structuralHash: manifestLateral.structuralHash,
         grantRoot: manifestLateral.grantRoot,
         referencedPrincipalHeads: manifestLateral.referencedPrincipalHeads,
+        referencedUserDeviceHeads: manifestLateral.referencedUserDeviceHeads,
         keyTargetHash: manifestLateral.keyTargetHash,
         manifestHash: manifestLateral.manifestHash,
         state: manifestLateral.state,

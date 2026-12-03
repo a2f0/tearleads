@@ -14,11 +14,9 @@ import type {
 } from "../core/canonicalJsonTypes";
 import {
   assertExactKeys,
-  compareCanonicalStrings,
   expectedObjectKindForEventType,
   normalizeAccessEventType,
   normalizeAccessObjectKind,
-  normalizeManagedPrincipalKind,
   normalizeUniqueSortedStrings,
   readHashString,
   readNullableHashString,
@@ -32,7 +30,19 @@ import {
 } from "../core/shared";
 import { readAccessEventName } from "../core/signedName";
 import type { KeyingVerificationResult } from "../core/verificationError";
-import type { ReferencedPrincipalHead } from "../principalPolicy/principalPolicyTypes";
+import { normalizeReferencedUserDeviceHeads } from "../userDeviceState/userDeviceHead";
+import {
+  normalizeReferencedPrincipalHead,
+  normalizeReferencedPrincipalHeads,
+  referencedPrincipalKey,
+} from "./referencedPrincipalHead";
+
+export {
+  normalizeReferencedPrincipalHead,
+  normalizeReferencedPrincipalHeads,
+  referencedPrincipalKey,
+};
+
 import type {
   AccessEvent,
   UnsignedAccessEvent,
@@ -274,73 +284,6 @@ export async function verifySignedAccessEvent({
   });
 }
 
-export function normalizeReferencedPrincipalHead(
-  value: unknown,
-): ReferencedPrincipalHead {
-  const label = "referenced principal head";
-  const record = assertExactKeys(
-    value,
-    [
-      "keyEpoch",
-      "keyFingerprint",
-      "principalId",
-      "principalType",
-      "stateHash",
-      "version",
-    ],
-    label,
-  );
-
-  const version = readPositiveInteger(record, "version", label);
-  const keyEpoch = readPositiveInteger(record, "keyEpoch", label);
-  if (![version, keyEpoch].every(Number.isSafeInteger))
-    throwVerification(
-      "invalid_shape",
-      "referenced principal head counters must be safe integers",
-    );
-  return {
-    principalType: normalizeManagedPrincipalKind(record.principalType, label),
-    principalId: readString(record, "principalId", label),
-    version,
-    keyEpoch,
-    stateHash: readHashString(record, "stateHash", label),
-    keyFingerprint: readHashString(record, "keyFingerprint", label),
-  };
-}
-
-export function referencedPrincipalKey(
-  principal: ReferencedPrincipalHead,
-): string {
-  return `${principal.principalType}:${principal.principalId}`;
-}
-
-export function normalizeReferencedPrincipalHeads(
-  values: readonly unknown[],
-): ReferencedPrincipalHead[] {
-  const normalizedValues = values
-    .map(normalizeReferencedPrincipalHead)
-    .sort((left, right) =>
-      compareCanonicalStrings(
-        referencedPrincipalKey(left),
-        referencedPrincipalKey(right),
-      ),
-    );
-
-  let previousKey: string | null = null;
-  for (const principalHead of normalizedValues) {
-    const principalKey = referencedPrincipalKey(principalHead);
-    if (previousKey === principalKey) {
-      throwVerification(
-        "duplicate_entry",
-        "access manifest referencedPrincipalHeads contains a duplicate",
-      );
-    }
-    previousKey = principalKey;
-  }
-
-  return normalizedValues;
-}
-
 export function normalizeAccessManifest(value: unknown): AccessManifest {
   const record = assertExactKeys(
     value,
@@ -354,17 +297,26 @@ export function normalizeAccessManifest(value: unknown): AccessManifest {
       "organizationId",
       "previousManifestHash",
       "referencedPrincipalHeads",
+      "referencedUserDeviceHeads",
       "structuralHash",
       "version",
     ],
     "access manifest",
   );
   const referencedPrincipalHeads = record.referencedPrincipalHeads;
+  const referencedUserDeviceHeads = record.referencedUserDeviceHeads;
 
   if (!Array.isArray(referencedPrincipalHeads)) {
     throwVerification(
       "invalid_shape",
       "access manifest.referencedPrincipalHeads must be an array",
+    );
+  }
+
+  if (!Array.isArray(referencedUserDeviceHeads)) {
+    throwVerification(
+      "invalid_shape",
+      "access manifest.referencedUserDeviceHeads must be an array",
     );
   }
 
@@ -384,6 +336,9 @@ export function normalizeAccessManifest(value: unknown): AccessManifest {
     grantRoot: readHashString(record, "grantRoot", "access manifest"),
     referencedPrincipalHeads: normalizeReferencedPrincipalHeads(
       referencedPrincipalHeads,
+    ),
+    referencedUserDeviceHeads: normalizeReferencedUserDeviceHeads(
+      referencedUserDeviceHeads,
     ),
     keyTargetHash: readHashString(record, "keyTargetHash", "access manifest"),
   };

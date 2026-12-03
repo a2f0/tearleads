@@ -19,6 +19,7 @@ import type {
 import { assertProjectionVerificationCurrent } from "../../../data/keyingProjectionVerification/types";
 import { loadContainers } from "../../../data/persistence/container-contents/containerPersistence";
 import type { GroupPolicyNameReader } from "../../../data/principals/principalPolicyRequest";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import { withMetadataRootReload } from "./groupMetadataErrors";
 
@@ -37,7 +38,7 @@ export interface GroupMetadataAccessInput {
   readonly execSql: ExecSql;
   readonly organizationId: string;
   readonly resolveProjectionUserKey: ProjectionUserKeyResolver;
-  readonly targetSecretKey: Uint8Array;
+  readonly targetSecretKey: UnwrapSecretKey;
   readonly stillCurrent?: (() => boolean) | undefined;
   readonly warmReferencedPrincipalPolicies?:
     | ReferencedPrincipalPolicyWarmer

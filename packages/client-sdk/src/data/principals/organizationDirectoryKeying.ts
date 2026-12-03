@@ -2,7 +2,6 @@ import {
   generateKemSeedAndKeyPair,
   normalizePrincipalProjectionMembers,
   toFingerprint,
-  unwrapDek,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type {
@@ -11,7 +10,14 @@ import type {
 } from "@tearleads/validators/request";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import { assertPrincipalIdentityCommitments } from "../principalContracts/principalIdentityCommitments";
-import type { TrustedUserIdentity } from "../trustedUserIdentity";
+import {
+  type UnwrapSecretKey,
+  unwrapDekWithSecretKeys,
+} from "../shared/unwrapSecretKeys";
+import type {
+  TrustedUserIdentity,
+  UserEncryptionKeyTarget,
+} from "../trustedUserIdentity";
 import { principalSecretKeyMatchesState } from "./principalKeyValidation";
 import {
   rewrapProjectionMemberEnvelopes,
@@ -62,7 +68,7 @@ function keptKeying(
  */
 async function heldOrganizationSecret(input: {
   readonly currentPolicy: OrganizationDirectoryCurrentPolicy;
-  readonly currentUserSecretKey: Uint8Array | null;
+  readonly currentUserSecretKey: UnwrapSecretKey | null;
   readonly signerUserId: string;
 }): Promise<Uint8Array | null> {
   if (!input.currentUserSecretKey) return null;
@@ -73,7 +79,7 @@ async function heldOrganizationSecret(input: {
   if (own.length !== 1) return null;
   let secret: Uint8Array;
   try {
-    secret = await unwrapDek(
+    secret = await unwrapDekWithSecretKeys(
       toRecipientEntries(own),
       input.currentUserSecretKey,
     );
@@ -97,11 +103,15 @@ async function heldOrganizationSecret(input: {
 async function assertKeptRecipients(
   input: {
     readonly projection: ReadonlyArray<PrincipalProjectionMemberRequest>;
+    readonly userEncryptionKeys: ReadonlyArray<UserEncryptionKeyTarget>;
     readonly users: ReadonlyArray<TrustedUserIdentity>;
   },
   retained: readonly PrincipalMemberEnvelopeRequest[],
 ): Promise<void> {
   const users = new Map(input.users.map((user) => [user.userId, user]));
+  const encryptionKeys = new Map(
+    input.userEncryptionKeys.map((target) => [target.userId, target]),
+  );
   await assertPrincipalIdentityCommitments({
     authenticated: false,
     projections: [input.projection],
@@ -113,8 +123,8 @@ async function assertKeptRecipients(
   const retainedUsers = new Set(retained.map((envelope) => envelope.userId));
   for (const member of input.projection) {
     if (retainedUsers.has(member.userId)) continue;
-    const user = users.get(member.userId);
-    if (!user || fingerprints.has(user.encapsulationKeyFingerprint))
+    const target = encryptionKeys.get(member.userId);
+    if (!target || fingerprints.has(target.keyFingerprint))
       throw new Error(
         "Organization directory recipients must not share an encapsulation key",
       );
@@ -131,6 +141,7 @@ async function assertKeptRecipients(
 async function rotatedKeying(input: {
   readonly currentPolicy: OrganizationDirectoryCurrentPolicy;
   readonly projection: ReadonlyArray<PrincipalProjectionMemberRequest>;
+  readonly userEncryptionKeys: ReadonlyArray<UserEncryptionKeyTarget>;
   readonly users: ReadonlyArray<TrustedUserIdentity>;
 }): Promise<OrganizationDirectoryKeying> {
   const organizationKem = generateKemSeedAndKeyPair();
@@ -141,6 +152,7 @@ async function rotatedKeying(input: {
     memberEnvelopes: await rewrapProjectionMemberEnvelopes({
       projection: input.projection,
       secretKey: organizationKem.secretKey,
+      userEncryptionKeys: input.userEncryptionKeys,
       users: input.users,
     }),
   };
@@ -150,15 +162,16 @@ async function rotatedKeying(input: {
  * Key material for the next organization directory state. An unchanged admin
  * projection keeps the key, epoch and envelopes; a projection that only adds
  * admins keeps the key and epoch and wraps the held secret for the added
- * admins alone. Any removal or changed member rotates to a fresh key wrapped
- * for every admin, so a removed admin never holds the successor's secret.
+ * admins alone. Any removal, changed member, or rotated admin user-key epoch
+ * rotates to a fresh key wrapped for every admin.
  */
 export async function organizationDirectoryKeying(input: {
   readonly currentPolicy: OrganizationDirectoryCurrentPolicy;
-  readonly currentUserSecretKey: Uint8Array | null;
+  readonly currentUserSecretKey: UnwrapSecretKey | null;
   /** The signing admin; only its envelope is opened to check the key. */
   readonly signerUserId: string;
   readonly projection: ReadonlyArray<PrincipalProjectionMemberRequest>;
+  readonly userEncryptionKeys: ReadonlyArray<UserEncryptionKeyTarget>;
   readonly users: ReadonlyArray<TrustedUserIdentity>;
 }): Promise<OrganizationDirectoryKeying> {
   const previous = new Set(
@@ -179,10 +192,26 @@ export async function organizationDirectoryKeying(input: {
       (envelope): PrincipalMemberEnvelopeRequest => ({
         kemCipherText: envelope.kemCipherText,
         memberKeyFingerprint: envelope.memberKeyFingerprint,
+        userDeviceStateHash: envelope.userDeviceStateHash,
         userId: envelope.userId,
+        userKeyEpoch: envelope.userKeyEpoch,
         wrappedKey: envelope.wrappedKey,
       }),
     );
+  // Rotate if any retained admin's device chain has moved to a newer user key
+  // epoch so removed devices lose access to the directory key too.
+  const encryptionKeysByUserId = new Map(
+    input.userEncryptionKeys.map((target) => [target.userId, target]),
+  );
+  const hasStaleAdminUserEpoch = currentEnvelopes.some((envelope) => {
+    const target = encryptionKeysByUserId.get(envelope.userId);
+    return (
+      !target ||
+      target.userKeyEpoch !== envelope.userKeyEpoch ||
+      target.keyFingerprint !== envelope.memberKeyFingerprint
+    );
+  });
+  if (hasStaleAdminUserEpoch) return rotatedKeying(input);
   // Envelopes that share an encapsulation key are never re-served: rotating
   // re-wraps for every admin, which refuses a shared key as it always has.
   if (
@@ -190,17 +219,6 @@ export async function organizationDirectoryKeying(input: {
       .size !== currentEnvelopes.length
   )
     return rotatedKeying(input);
-  // A key is kept only when the signer's own envelope opens it and it
-  // matches the signed key. Otherwise, or without the signer's key, the write
-  // rotates, which re-wraps a fresh key for every admin. Measured (best of
-  // 25): keeping costs about 3.6 ms of client CPU at any size, rotating 2.0 ms
-  // for one admin, 3.0 ms for two and 6.0 ms for five; API statements and
-  // request bytes are equal. A single admin keeps too, since a held epoch is
-  // what lets a successor cite its predecessor's envelope set (#2903).
-  // Keeping does not check that the signed key is fresh, and need not: the
-  // directory key encrypts no data (the payload is a plain signed descriptor
-  // and grants name only groups or users). Anything that encrypts to it must
-  // first restore rotation on every write or a no-reuse rule.
   const secret = await heldOrganizationSecret(input);
   if (!secret) return rotatedKeying(input);
   await assertKeptRecipients(input, currentEnvelopes);
@@ -211,6 +229,7 @@ export async function organizationDirectoryKeying(input: {
     ...(await rewrapProjectionMemberEnvelopes({
       projection: added,
       secretKey: secret,
+      userEncryptionKeys: input.userEncryptionKeys,
       users: input.users,
     })),
   ]);

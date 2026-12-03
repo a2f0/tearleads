@@ -102,6 +102,7 @@ export async function createChildContainerArtifacts(input: {
           ]
         : [],
     referencedPrincipalHeads: managedHead ? [managedHead] : [],
+    referencedUserDeviceHeads: [],
   };
   const { event, eventHash } = await signRegistrationEvent({
     body,
@@ -136,6 +137,7 @@ export async function createChildContainerArtifacts(input: {
     containerKeyEpochId,
     directGrants: body.directGrants,
     referencedPrincipalHeads: body.referencedPrincipalHeads,
+    referencedUserDeviceHeads: body.referencedUserDeviceHeads,
   };
   const manifest = await deriveContainerAccessManifest(state);
   const manifestHash = await computeAccessManifestHash(manifest);

@@ -13,7 +13,7 @@ import {
 import { createDeviceFirst, type DeviceFirst } from "./client/deviceFirst";
 import { createDocuments, type Documents } from "./client/documents";
 import { logErrorToConsole } from "./client/host/logger";
-import { createIdentity, type Identity } from "./client/identity";
+import type { Identity } from "./client/identity";
 import {
   createUserIdentities,
   type UserIdentities,
@@ -21,10 +21,17 @@ import {
 import {
   createOrganizations,
   type Organizations,
+  rotatePersonalOrganizationAfterDeviceRemoval,
 } from "./client/organizations";
 import { createRoot, type Root, rootRuntimeOf } from "./client/root";
 import { ApiVersion } from "./client/runtime/apiVersion";
 import { Database } from "./client/runtime/database";
+import {
+  createTearleadsIdentityFacade,
+  createUserEncryptionKeyHydrator,
+  startAutomaticIdentityProvisioning,
+  type UserEncryptionKeyHydrator,
+} from "./client/runtime/deviceKeyHydration";
 import { Events } from "./client/runtime/events";
 import { Network } from "./client/runtime/network";
 import { SyncBillingGate } from "./client/runtime/syncBillingGate";
@@ -41,6 +48,7 @@ import { createSession, sessionLifetime } from "./client/session";
 import {
   createInstallDeviceHooks,
   createUserDevices,
+  type DeviceEncryptionKeyScope,
   InstallDeviceKeyHolder,
   type UserDevices,
 } from "./client/session/installDevice";
@@ -98,6 +106,7 @@ export class Tearleads {
 
   private readonly apiClient: ApiClient;
   private readonly deviceKeys = new InstallDeviceKeyHolder();
+  private readonly userEncryptionKeyHydrator: UserEncryptionKeyHydrator;
   private readonly documentProjectors: DocumentProjectorRegistry;
   private readonly disposeSecurityIncidents: () => void;
   private retirePrincipalHistoryProtection = () => {};
@@ -110,8 +119,6 @@ export class Tearleads {
     cause?: unknown,
   ) => void;
   private readonly logHandler: (message: string) => void;
-  private autoIdentityProvisioned = false;
-  private autoIdentityProvisioningPromise: Promise<void> | null = null;
   // Rebound to the workflow runtime once it exists; the session is created first.
   private pinLocalUserIdentity: InternalRuntime["pinLocalUserIdentity"] =
     async () => {
@@ -141,28 +148,24 @@ export class Tearleads {
       apiBaseUrl,
       identityTrustDomain: options.identityTrustDomain,
     });
+    this.userEncryptionKeyHydrator = createUserEncryptionKeyHydrator({
+      currentScope: () => this.currentEncryptionKeyScope(this.session),
+      database: this.database,
+      deviceKeys: this.deviceKeys,
+      identityTrustDomain,
+    });
     const security = this.createSecurityIncidents(identityTrustDomain, options);
     this.securityIncidents = security.incidents;
     this.disposeSecurityIncidents = security.dispose;
     this.network = new Network(options.online);
     this.syncBillingGate = new SyncBillingGate();
     let session: Session | null = null;
-    this.identity = createIdentity(options.identity, this.blobs, this.log, {
-      assertReadyForGeneration: () => {
-        if (this.database.status !== "ready") {
-          throw new Error(
-            "identity.generate requires a ready SQLite database.",
-          );
-        }
-      },
-      bootstrapLocalRootContainer: async (isCurrent) => {
-        if (!session) {
-          throw new Error("identity.generate requires an initialized session.");
-        }
-
-        return session.bootstrapLocalRootContainer(isCurrent);
-      },
-      getUserId: () => session?.userId ?? null,
+    this.identity = createTearleadsIdentityFacade({
+      blobs: this.blobs,
+      database: this.database,
+      getSession: () => session,
+      log: this.log,
+      options,
     });
     session = this.createClientSession(
       options,
@@ -194,15 +197,11 @@ export class Tearleads {
     this.twoFactor = createTwoFactor(this.apiClient, this.session, {
       onSessionVerified: () => requestAllDomainSyncLanes(this.domainScope),
     });
-    this.devices = createUserDevices({
-      api: this.apiClient,
-      database: this.database,
-      identity: this.identity,
+    this.devices = this.createDevicesFacade(
       identityTrustDomain,
-      onSelfRemoved: (authToken) => this.deviceKeys.forgetSession(authToken),
-      reportSecurityIncident: security.report,
-      session: () => this.session,
-    });
+      runtime,
+      security.report,
+    );
     this.userIdentities = createUserIdentities({
       getOrganizationId: () => this.session.organizationId,
       reportSecurityIncident: security.report,
@@ -212,8 +211,37 @@ export class Tearleads {
     this.configureApiClientCallbacks();
 
     if (options.identityProvisioning === "auto") {
-      this.startAutomaticIdentityProvisioning();
+      startAutomaticIdentityProvisioning({
+        database: this.database,
+        generateIdentity: () => this.identity.generate(),
+        hasSigningKeyPair: () => Boolean(this.identity.signingKeyPair),
+        logError: this.logError,
+      });
     }
+  }
+
+  private createDevicesFacade(
+    identityTrustDomain: string | null,
+    runtime: InternalRuntime,
+    reportSecurityIncident: SecurityIncidentReporter,
+  ): UserDevices {
+    return createUserDevices({
+      api: this.apiClient,
+      database: this.database,
+      identity: this.identity,
+      identityTrustDomain,
+      onOtherDeviceRemoved: (stillCurrent) =>
+        rotatePersonalOrganizationAfterDeviceRemoval({
+          logError: this.logError,
+          runtime,
+          stillCurrent,
+        }),
+      onSelfRemoved: (authToken) => this.deviceKeys.forgetSession(authToken),
+      onUserEncryptionKeysChanged: (scope, secretKeys) =>
+        this.deviceKeys.adoptUserEncryptionKeys(secretKeys, scope),
+      reportSecurityIncident,
+      session: () => this.session,
+    });
   }
 
   /** Durable incident records in this database, reported to the host's listener. */
@@ -251,6 +279,8 @@ export class Tearleads {
         database: this.database,
         identityTrustDomain,
         log: this.log,
+        onUserEncryptionKeysChanged: (scope, secretKeys) =>
+          this.deviceKeys.adoptUserEncryptionKeys(secretKeys, scope),
         session: () => this.session,
       }),
       deviceKeys: this.deviceKeys,
@@ -377,6 +407,7 @@ export class Tearleads {
     this.domainScopeKey = this.currentDomainScopeKey();
     this.database.subscribe(() => {
       this.syncDomainScope();
+      this.keepDeviceKeyForSession(session);
     });
     this.identity.subscribe(() => {
       this.syncDomainScope();
@@ -395,11 +426,26 @@ export class Tearleads {
     };
   }
 
-  private keepDeviceKeyForSession(session: Session): void {
-    this.deviceKeys.keepOnlyFor({
-      authToken: session.authToken,
+  private currentEncryptionKeyScope(
+    session: Session,
+  ): DeviceEncryptionKeyScope {
+    return {
+      databaseId: this.database.id,
       rootFingerprint: this.identity.signingFingerprint,
-    });
+      userId: session.userId,
+    };
+  }
+
+  private keepDeviceKeyForSession(session: Session): void {
+    const encryptionScope = this.currentEncryptionKeyScope(session);
+    this.deviceKeys.keepOnlyFor(
+      {
+        authToken: session.authToken,
+        rootFingerprint: this.identity.signingFingerprint,
+      },
+      encryptionScope,
+    );
+    this.userEncryptionKeyHydrator.hydrate(encryptionScope);
   }
 
   private currentDomainScopeKey(): string {
@@ -438,52 +484,14 @@ export class Tearleads {
    * fresh state.
    */
   dispose(): void {
-    this.deviceKeys.keepOnlyFor({ authToken: null, rootFingerprint: null });
+    this.deviceKeys.keepOnlyFor(
+      { authToken: null, rootFingerprint: null },
+      { databaseId: null, rootFingerprint: null, userId: null },
+    );
     const coordinator = getOrCreateDomainSyncCoordinator(this.domainScope);
     this.disposeSecurityIncidents();
     this.retirePrincipalHistoryProtection();
     this.deviceFirst.dispose();
     coordinator.dispose();
-  }
-
-  private startAutomaticIdentityProvisioning(): void {
-    let unsubscribe: (() => void) | null = null;
-    const stopProvisioningListener = () => {
-      unsubscribe?.();
-      unsubscribe = null;
-    };
-    const maybeProvisionIdentity = () => {
-      if (this.autoIdentityProvisioned || this.identity.signingKeyPair) {
-        stopProvisioningListener();
-        return;
-      }
-
-      if (
-        this.autoIdentityProvisioningPromise ||
-        this.database.status !== "ready"
-      ) {
-        return;
-      }
-
-      this.autoIdentityProvisioningPromise = this.identity
-        .generate()
-        .then(() => {
-          this.autoIdentityProvisioned = true;
-          stopProvisioningListener();
-        })
-        .catch((error: unknown) => {
-          try {
-            this.logError("Automatic identity provisioning failed", error);
-          } catch {
-            // Keep background provisioning failures from surfacing as unhandled rejections.
-          }
-        })
-        .finally(() => {
-          this.autoIdentityProvisioningPromise = null;
-        });
-    };
-
-    unsubscribe = this.database.subscribe(maybeProvisionIdentity);
-    void Promise.resolve().then(maybeProvisionIdentity);
   }
 }

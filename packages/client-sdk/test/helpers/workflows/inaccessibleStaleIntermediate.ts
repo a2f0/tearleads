@@ -14,6 +14,10 @@ import {
   createParentProjectionUserKeyResolver,
 } from "../data/containerFixtures";
 import { createTestTrustedUserIdentity } from "../data/trustedUserIdentity";
+import {
+  createTestUserDeviceState,
+  withTestUserDeviceChain,
+} from "../data/userEncryptionKeyFixtures";
 
 /**
  * root -> intermediate -> leaf, with only `leaf` shared (write) to a peer and
@@ -31,6 +35,14 @@ export async function createInaccessibleStaleIntermediateFixture(
     userId: "leaf-writer",
   });
   const peerKem = generateKemSeedAndKeyPair();
+  const peerDevice = await createTestUserDeviceState({
+    encapsulationKeyPair: peerKem,
+    signingKeyPair: {
+      signingPrivateKey: peer.author.signerPrivateKey,
+      signingPublicKey: peer.signingPublicKey,
+    },
+    userId: peer.author.signerUserId,
+  });
   const ownerResolver = createParentProjectionUserKeyResolver(root);
   const peerIdentity = await createTestTrustedUserIdentity({
     userId: peer.author.signerUserId,
@@ -38,8 +50,14 @@ export async function createInaccessibleStaleIntermediateFixture(
     signingPublicKey: peer.signingPublicKey,
     encapsulationPublicKey: peerKem.publicKey,
   });
-  const resolveProjectionUserKey = async (userId: string) =>
-    userId === peerIdentity.userId ? peerIdentity : ownerResolver(userId);
+  const resolveProjectionUserKey = withTestUserDeviceChain(
+    async (userId: string) =>
+      userId === peerIdentity.userId ? peerIdentity : ownerResolver(userId),
+    [
+      { progress: root.userDeviceProgress, userId: root.userId },
+      { progress: peerDevice.progress, userId: peerIdentity.userId },
+    ],
+  );
   const database = await createTestExecSql("inaccessible-intermediate-owner");
   const ownerInput = {
     author: root.author,
@@ -77,7 +95,7 @@ export async function createInaccessibleStaleIntermediateFixture(
       recipient: {
         subjectType: "user",
         subjectId: peer.author.signerUserId,
-        recipientEncapsulationPublicKey: peerKem.publicKey,
+        userEncryptionKey: peerDevice.userEncryptionKey,
       },
     });
     const sharedResponse = await createMutationResponseFromRequest(
@@ -125,7 +143,7 @@ export async function createInaccessibleStaleIntermediateFixture(
       leaf,
       ownerInput,
       peer,
-      peerSecretKey: peerKem.secretKey,
+      peerSecretKey: peerDevice.userEncryptionKeyPair.secretKey,
       resolveProjectionUserKey,
       root,
       rotatedRoot,

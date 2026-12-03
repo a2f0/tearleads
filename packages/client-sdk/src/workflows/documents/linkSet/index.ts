@@ -58,6 +58,7 @@ import type {
 } from "../../../data/documents/shared/types";
 import { readCanonicalRecord } from "../../../data/keying/canonicalJson";
 import type { PrincipalPolicyCache } from "../../../data/keyingProjectionVerification";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import {
   assertSubtreePurgePath,
@@ -334,7 +335,7 @@ export async function buildMaterializedDocumentLinkSetMutationPlan(
     signedAt?: string | undefined;
     signedEvent?: AccessEvent | undefined;
     targetContainerProjection: ContainerWriterProjectionResponse;
-    targetSecretKey: Uint8Array;
+    targetSecretKey: UnwrapSecretKey;
     writerProjection: DocumentWriterProjectionResponse;
   } & ProjectionVerificationOptions,
 ): Promise<MaterializedDocumentLinkSetMutationPlan> {

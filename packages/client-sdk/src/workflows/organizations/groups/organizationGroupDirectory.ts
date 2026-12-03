@@ -20,6 +20,7 @@ import type {
   GroupPolicyNameReader,
 } from "../../../data/principals/principalPolicyRequest";
 import type { SecurityIncidentReporter } from "../../../data/shared/securityIncidents";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { TrustedUserIdentityResolver } from "../../../data/trustedUserIdentity";
 import type { loadOrganizationExternalAdminPolicy } from "../../principals/externalAdminPolicy";
@@ -32,6 +33,7 @@ import type { OrganizationPrincipalPolicyApi } from "../groupPolicy/groupPolicyM
 import { groupPolicyMutationHead } from "../groupPolicy/groupPolicyMutationHead";
 import {
   projectionUserIds,
+  resolveRequiredUserEncryptionTargets,
   resolveRequiredUserIdentities,
 } from "../trustedOrganizationUsers";
 
@@ -61,6 +63,7 @@ export async function commitCreatedGroupToDirectory(input: {
   readonly apiClient: OrganizationPrincipalPolicyApi;
   /** The creator's KEM key; its envelope must open the kept directory key. */
   readonly creatorEncapsulationKeyPair: EncapsulationKeyPair;
+  readonly currentUserSecretKey?: UnwrapSecretKey | null | undefined;
   readonly execSql: ExecSql;
   readonly externalAdminPolicy: NonNullable<
     Awaited<ReturnType<typeof loadOrganizationExternalAdminPolicy>>
@@ -100,12 +103,19 @@ export async function commitCreatedGroupToDirectory(input: {
     resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
     userIds: projectionUserIds(adminProjection),
   });
+  const adminUserEncryptionKeys = await resolveRequiredUserEncryptionTargets({
+    identities: adminUsers,
+    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+  });
   const organizationRequest =
     await buildOrganizationGroupDirectoryPolicyRequest({
       adminProjection,
+      adminUserEncryptionKeys,
       adminUsers,
       currentPolicy: input.externalAdminPolicy.bundle,
-      currentUserSecretKey: input.creatorEncapsulationKeyPair.secretKey,
+      currentUserSecretKey:
+        input.currentUserSecretKey ??
+        input.creatorEncapsulationKeyPair.secretKey,
       descriptor: input.externalAdminPolicy.descriptor,
       groupHeads: [
         ...input.externalAdminPolicy.descriptor.groupHeads,

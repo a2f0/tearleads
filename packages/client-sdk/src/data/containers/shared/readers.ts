@@ -3,15 +3,11 @@ export { readContainerKeyEpoch } from "../../keyingProjectionVerification/reader
 import type {
   ContainerAccessManifestState,
   ContainerDirectGrant,
-  ContainerKekRecipientTarget,
   ContainerKeyWrap,
 } from "@tearleads/crypto";
 import type { AccessManifestBundleWire } from "@tearleads/validators/request";
 import { readCanonicalRecord } from "../../keying/canonicalJson";
-import {
-  readContainerKekRecipientTarget,
-  readContainerKeyWrap,
-} from "../../keyingProjectionVerification/readers";
+import { readContainerKeyWrap } from "../../keyingProjectionVerification/readers";
 import {
   readRecordNullableString,
   readRecordPositiveInteger,
@@ -133,6 +129,31 @@ function readReferencedPrincipalHeads(
   );
 }
 
+function readReferencedUserDeviceHead(
+  value: unknown,
+  label: string,
+): ContainerAccessManifestState["referencedUserDeviceHeads"][number] {
+  const record = readCanonicalRecord(value, label);
+  return {
+    userId: readRecordString(record, "userId", label),
+    userDeviceStateHash: readRecordString(record, "userDeviceStateHash", label),
+    userKeyEpoch: readRecordPositiveInteger(record, "userKeyEpoch", label),
+    keyFingerprint: readRecordString(record, "keyFingerprint", label),
+  };
+}
+
+function readReferencedUserDeviceHeads(
+  value: unknown,
+  label: string,
+): ContainerAccessManifestState["referencedUserDeviceHeads"] {
+  if (!Array.isArray(value)) {
+    throw new Error(`${label} must be an array`);
+  }
+  return value.map((head, index) =>
+    readReferencedUserDeviceHead(head, `${label}[${index}]`),
+  );
+}
+
 export function readContainerAccessManifestState(
   value: unknown,
   label: string,
@@ -181,6 +202,10 @@ export function readContainerAccessManifestState(
       readRecordValue(record, "referencedPrincipalHeads"),
       `${label}.referencedPrincipalHeads`,
     ),
+    referencedUserDeviceHeads: readReferencedUserDeviceHeads(
+      readRecordValue(record, "referencedUserDeviceHeads"),
+      `${label}.referencedUserDeviceHeads`,
+    ),
   };
 }
 
@@ -193,17 +218,5 @@ export function readContainerKeyWraps(
   }
   return value.map((wrap, index) =>
     readContainerKeyWrap(wrap, `${label}[${index}]`),
-  );
-}
-
-export function readContainerKekRecipientTargets(
-  value: unknown,
-  label: string,
-): ContainerKekRecipientTarget[] {
-  if (!Array.isArray(value)) {
-    throw new Error(`${label} must be an array`);
-  }
-  return value.map((target, index) =>
-    readContainerKekRecipientTarget(target, `${label}[${index}]`),
   );
 }

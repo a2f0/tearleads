@@ -3,7 +3,8 @@ import {
   type ContainerUserRecipientKey,
   computeContainerKekRecipientTargetHash,
   computeContainerKeyEpochHash,
-  toFingerprint,
+  KeyingVerificationError,
+  resolveContainerUserRecipientKey,
   type VerifiedContainerAccessManifest,
   type VerifiedContainerKekState,
   verifyContainerKekState,
@@ -53,30 +54,39 @@ async function collectContainerUserRecipientKeys(input: {
   readonly containerManifest: VerifiedContainerAccessManifest;
   readonly resolveUserKey: ProjectionUserKeyResolver;
 }): Promise<ContainerUserRecipientKey[]> {
-  const userIds = [
-    ...new Set(
-      input.containerManifest.state.directGrants
-        .filter((grant) => grant.subjectType === "user")
-        .map((grant) => grant.subjectId),
-    ),
-  ].sort();
   const userRecipientKeys: ContainerUserRecipientKey[] = [];
 
-  for (const userId of userIds) {
-    const userKey = await input.resolveUserKey(userId);
+  for (const reference of input.containerManifest.state
+    .referencedUserDeviceHeads) {
+    const userKey = await input.resolveUserKey(reference.userId);
     if (!userKey) {
       throw new ProjectionDependencyUnavailableError(
-        `Container writer projection recipient key could not be resolved for ${userId}`,
+        `Container writer projection recipient key could not be resolved for ${reference.userId}`,
       );
     }
-    const recipientKeyFingerprint = await toFingerprint(
-      userKey.encapsulationPublicKey,
-    );
-    userRecipientKeys.push({
-      userId,
-      recipientKeyEpochId: `user:${userId}:encapsulation:${recipientKeyFingerprint}`,
-      recipientKeyFingerprint,
+    const resolveChain = input.resolveUserKey.userDeviceChain;
+    if (!resolveChain) {
+      throw new ProjectionDependencyUnavailableError(
+        `User device chain resolver is unavailable for ${reference.userId}`,
+      );
+    }
+    const progress = await resolveChain(userKey, {
+      stateHash: reference.userDeviceStateHash,
     });
+    if (!progress) {
+      throw new KeyingVerificationError(
+        "missing_dependency",
+        `Container writer projection recipient device chain is missing for ${reference.userId}`,
+      );
+    }
+    const resolved = resolveContainerUserRecipientKey(progress, reference);
+    if (!resolved) {
+      throw new KeyingVerificationError(
+        "object_mismatch",
+        `Container writer projection recipient user device reference does not match verified chain for ${reference.userId}`,
+      );
+    }
+    userRecipientKeys.push(resolved);
   }
 
   return userRecipientKeys;
@@ -456,14 +466,11 @@ export function addContainerWriterProjectionBundles(
     addBundleByHash(bundlesByHash, bundle, `${label} path[${index}]`);
   }
   for (const [kekIndex, kek] of projection.containerKeks.entries()) {
-    for (const [
-      historyIndex,
-      bundle,
-    ] of kek.containerManifestHistory.entries()) {
+    for (const [i, bundle] of kek.containerManifestHistory.entries()) {
       addBundleByHash(
         bundlesByHash,
         bundle,
-        `${label} KEK[${kekIndex}] history[${historyIndex}]`,
+        `${label} KEK[${kekIndex}] history[${i}]`,
       );
     }
   }
@@ -477,16 +484,12 @@ async function collectPrincipalPoliciesForContainerPaths(input: {
   resolveUserKey: ProjectionUserKeyResolver;
   warmReferencedPrincipalPolicies?: ReferencedPrincipalPolicyWarmer | undefined;
 }): Promise<PrincipalPolicyCurrentEvidence[]> {
-  const referencedPrincipalHeads = input.paths.flatMap((path) =>
-    (path ?? []).flatMap((manifest) => manifest.state.referencedPrincipalHeads),
-  );
-
   return collectReferencedPrincipalPolicies({
-    checkpointContext: input.checkpointContext,
-    organizationId: input.organizationId,
-    principalPolicyCache: input.principalPolicyCache,
-    references: referencedPrincipalHeads,
-    resolveUserKey: input.resolveUserKey,
-    warmReferencedPrincipalPolicies: input.warmReferencedPrincipalPolicies,
+    ...input,
+    references: input.paths.flatMap((path) =>
+      (path ?? []).flatMap(
+        (manifest) => manifest.state.referencedPrincipalHeads,
+      ),
+    ),
   });
 }

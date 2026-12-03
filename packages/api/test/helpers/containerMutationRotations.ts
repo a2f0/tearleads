@@ -1,20 +1,18 @@
 import { db } from "@tearleads/api-shared/postgres";
-import type {
-  ContainerAccessEventBody,
-  ContainerAccessManifestState,
-  ContainerGrantSubjectType,
-  KeyingCanonicalJson,
-  VerifiedAccessEvent,
-  VerifiedContainerAccessManifest,
-  VerifiedContainerKekState,
-  VerifiedPrincipalPolicy,
-} from "@tearleads/crypto";
 import {
+  type ContainerAccessEventBody,
+  type ContainerAccessManifestState,
+  type ContainerGrantSubjectType,
   computeAccessEventBodyHash,
   computeAccessManifestHash,
   computeContainerKekPredecessorBridgeHash,
   deriveContainerAccessManifest,
+  type KeyingCanonicalJson,
   signAccessEvent,
+  type VerifiedAccessEvent,
+  type VerifiedContainerAccessManifest,
+  type VerifiedContainerKekState,
+  type VerifiedPrincipalPolicy,
   verifySignedAccessEvent,
 } from "@tearleads/crypto";
 import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
@@ -252,6 +250,12 @@ export async function buildRevokeRequest(input: {
           principalHead.principalType !== revokedGrant.subjectType ||
           principalHead.principalId !== revokedGrant.subjectId,
       ),
+      referencedUserDeviceHeads:
+        revokedGrant.subjectType === "user"
+          ? previous.state.referencedUserDeviceHeads.filter(
+              (userHead) => userHead.userId !== revokedGrant.subjectId,
+            )
+          : previous.state.referencedUserDeviceHeads,
     },
     event,
   );
@@ -292,7 +296,10 @@ export async function buildRevokeRequest(input: {
     predecessorBridge: predecessorBridge as unknown as Record<string, unknown>,
     wraps: wraps as unknown as Record<string, unknown>[],
     parentKekRef: parentKekRef(input.parentKekState),
-    userRecipientKeys,
+    userRecipientKeys: userRecipientKeys as unknown as Record<
+      string,
+      unknown
+    >[],
   };
 }
 
@@ -335,6 +342,7 @@ export async function buildRekeyRequest(input: {
     predecessorBridgeHash:
       await computeContainerKekPredecessorBridgeHash(predecessorBridge),
     referencedPrincipalHeads,
+    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
   };
   const event = await createSignedContainerEvent({
     body,
@@ -427,15 +435,13 @@ export async function buildMoveRequest(input: {
     predecessorBridgeHash:
       await computeContainerKekPredecessorBridgeHash(predecessorBridge),
   };
+  const paths = [
+    ...input.previousContainerPath,
+    ...input.destinationParentPath,
+  ];
   const event = await createSignedContainerEvent({
     body,
-    dependencyManifestHashes: [
-      ...new Set(
-        [...input.previousContainerPath, ...input.destinationParentPath].map(
-          (manifest) => manifest.manifestHash,
-        ),
-      ),
-    ],
+    dependencyManifestHashes: [...new Set(paths.map((m) => m.manifestHash))],
     objectId: previous.state.containerId,
     organizationId: previous.state.organizationId,
     previousManifestHash: input.previous.manifestHash,

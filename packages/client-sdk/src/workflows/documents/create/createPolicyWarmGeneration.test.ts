@@ -10,6 +10,7 @@ import { createResponseFromRequest } from "../../../../test/helpers/data/documen
 import { buildInitialGroupPolicyRequest } from "../../../../test/helpers/data/groupMetadata";
 import { policyBundleFromInitialRequest } from "../../../../test/helpers/data/principalPolicyFixtures";
 import { createTestTrustedUserIdentityResolver } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import {
   repairPolicyPages,
   repairProtectionLease,
@@ -52,7 +53,10 @@ test("expired document create does not fetch or cache a refreshed group policy",
     containerId,
     containerKey: crypto.getRandomValues(new Uint8Array(32)),
     metadataDocumentId: `${containerId}-metadata`,
-    recipientEncapsulationPublicKey: memberKem.publicKey,
+    recipientUserEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      publicKey: memberKem.publicKey,
+      userId,
+    }),
     signedAt: SIGNED_AT,
   });
   const refreshedRoot = await buildRootContainerCreatePlan({

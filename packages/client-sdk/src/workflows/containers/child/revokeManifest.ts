@@ -6,6 +6,7 @@ import type {
 import {
   computeAccessManifestHash,
   deriveContainerAccessManifest,
+  removeReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import { readContainerState } from "../../../data/containers/shared/projection";
@@ -98,6 +99,10 @@ export async function deriveContainerRevokeManifest(input: {
     ),
     referencedPrincipalHeads: removeReferencedPrincipalHead(
       previousState.referencedPrincipalHeads,
+      input.revokedSubject,
+    ),
+    referencedUserDeviceHeads: removeReferencedUserDeviceHead(
+      previousState.referencedUserDeviceHeads,
       input.revokedSubject,
     ),
   };

@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { toFingerprint } from "@tearleads/crypto";
+import {
+  deriveUserRecipientKeyEpochId,
+  toFingerprint,
+} from "@tearleads/crypto";
 import { createMockApiClient, createTestExecSql } from "@tearleads/test-utils";
 import {
   createParentProjection,
@@ -9,6 +12,7 @@ import {
   createResponse,
   writerProjectionEvidence,
 } from "../../../../test/helpers/data/documentFixtures";
+import { TEST_SYNTHETIC_USER_DEVICE_STATE_HASH } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { createMaterializedSyncFixture } from "../../../../test/helpers/workflows/materializedSyncFixture";
 import { createRemoteDocumentServiceFixture } from "../../../../test/helpers/workflows/remoteDocumentServiceFixture";
 import { documentContainerProjections } from "../../../data/keyingProjectionVerification/document/documentContainerProjections";
@@ -24,11 +28,18 @@ async function createFixture(
     `link-authority-${side}-${accessLevel}`,
   );
   const source = await createMaterializedSyncFixture({ userId: "linker" });
+  const linkerDeviceHead = {
+    keyFingerprint: await toFingerprint(source.publicKey),
+    userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+    userId: "linker",
+    userKeyEpoch: 1,
+  };
   const target = await createParentProjection({
     existingUserRecipient: {
       accessLevel,
       publicKey: source.publicKey,
-      recipientKeyEpochId: `user:linker:encapsulation:${await toFingerprint(source.publicKey)}`,
+      recipientKeyEpochId: deriveUserRecipientKeyEpochId(linkerDeviceHead),
+      userDeviceHead: linkerDeviceHead,
       userId: "linker",
     },
   });
@@ -68,10 +79,23 @@ async function createFixture(
       author: source.author,
       execSql: database.execSql,
       operation: "link" as const,
-      resolveProjectionUserKey: (userId: string) =>
-        userId === target.userId
-          ? targetResolver(userId)
-          : source.resolveProjectionUserKey(userId),
+      resolveProjectionUserKey: Object.assign(
+        (userId: string) =>
+          userId === target.userId
+            ? targetResolver(userId)
+            : source.resolveProjectionUserKey(userId),
+        {
+          userDeviceChain: async (
+            identity: Parameters<
+              NonNullable<typeof targetResolver.userDeviceChain>
+            >[0],
+          ) =>
+            identity.userId === target.userId
+              ? (targetResolver.userDeviceChain?.(identity) ?? null)
+              : (source.resolveProjectionUserKey.userDeviceChain?.(identity) ??
+                null),
+        },
+      ),
       targetContainerProjection,
       targetSecretKey: source.secretKey,
       writerProjection,

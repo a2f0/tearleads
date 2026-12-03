@@ -18,7 +18,11 @@ import {
   policyReceiptFromBundle,
   principalPolicyHead,
 } from "../../../../test/helpers/data/principalPolicyFixtures";
-import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import {
+  createTestTrustedUserIdentity,
+  createTestTrustedUserIdentityLookupResolver,
+} from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import type {
   AddOrganizationGroupUserInput,
   RemoveOrganizationGroupUserInput,
@@ -101,6 +105,10 @@ test("local admin projections cannot authorize a group membership mutation", asy
       memberGroupId,
       organizationId,
       signingKeyPair: organizationAdminKeys,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: organizationAdminKem.publicKey,
+        userId: organizationAdminUserId,
+      }),
       userId: organizationAdminUserId,
     }),
   );
@@ -295,6 +303,10 @@ test("a verified Admins member can mutate another group after the signed directo
         memberGroupId,
         organizationId,
         signingKeyPair: founderKeys,
+        userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+          publicKey: founderKem.publicKey,
+          userId: founderUserId,
+        }),
         userId: founderUserId,
       }),
     );
@@ -379,8 +391,9 @@ test("a verified Admins member can mutate another group after the signed directo
       execSql,
       groupId: adminGroupId,
       organizationId,
-      resolveTrustedUserIdentity: async (userId) =>
-        identities.get(userId) ?? null,
+      resolveTrustedUserIdentity: createTestTrustedUserIdentityLookupResolver(
+        (userId) => identities.get(userId) ?? null,
+      ),
       signerUserId: founderUserId,
       signingFingerprint: founderSigningFingerprint,
       signingKeyPair: founderKeys,
@@ -396,8 +409,9 @@ test("a verified Admins member can mutate another group after the signed directo
       execSql,
       groupId,
       organizationId,
-      resolveTrustedUserIdentity: async (userId) =>
-        identities.get(userId) ?? null,
+      resolveTrustedUserIdentity: createTestTrustedUserIdentityLookupResolver(
+        (userId) => identities.get(userId) ?? null,
+      ),
       signerUserId,
       signingFingerprint,
       signingKeyPair: signerKeys,
@@ -436,34 +450,31 @@ test("a verified Admins member can mutate another group after the signed directo
     expect(adminPolicyReads).toBeGreaterThan(0);
     expect(organizationPolicyReads).toBeGreaterThan(0);
 
-    const emptiedGroup = await removeOrganizationGroupUser({
+    const sharedRemove = {
       readEncryptedName: readTestGroupName,
       apiClient,
       beforePolicyCommit: () => {},
       execSql,
-      groupId,
       organizationId,
+      resolveTrustedUserIdentity: createTestTrustedUserIdentityLookupResolver(
+        (userId) => identities.get(userId) ?? null,
+      ),
+    };
+    const emptiedGroup = await removeOrganizationGroupUser({
+      ...sharedRemove,
+      groupId,
       removedUserId: targetUserId,
       expectedGroupName: "Operators",
-      resolveTrustedUserIdentity: async (userId) =>
-        identities.get(userId) ?? null,
       signerUserId,
       signingFingerprint,
       signingKeyPair: signerKeys,
     });
     expect(emptiedGroup.currentProjection).toEqual([]);
-
     await removeOrganizationGroupUser({
-      readEncryptedName: readTestGroupName,
-      apiClient,
-      beforePolicyCommit: () => {},
-      execSql,
+      ...sharedRemove,
       groupId: adminGroupId,
-      organizationId,
       removedUserId: signerUserId,
       expectedGroupName: "Admins",
-      resolveTrustedUserIdentity: async (userId) =>
-        identities.get(userId) ?? null,
       signerUserId: founderUserId,
       signingFingerprint: founderSigningFingerprint,
       signingKeyPair: founderKeys,
@@ -472,15 +483,9 @@ test("a verified Admins member can mutate another group after the signed directo
 
     await expect(
       addOrganizationGroupUser({
-        readEncryptedName: readTestGroupName,
-        apiClient,
-        beforePolicyCommit: () => {},
+        ...sharedRemove,
         currentUserSecretKey: signerKem.secretKey,
-        execSql,
         groupId,
-        organizationId,
-        resolveTrustedUserIdentity: async (userId) =>
-          identities.get(userId) ?? null,
         signerUserId,
         signingFingerprint,
         signingKeyPair: signerKeys,

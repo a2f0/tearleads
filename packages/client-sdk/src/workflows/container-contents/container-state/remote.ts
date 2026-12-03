@@ -16,6 +16,7 @@ import {
   signedContainerReferencedPrincipalHeads,
 } from "../../containers";
 import { resolveDocumentCreateAuthor } from "../../documents";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../shared/runtimeInput";
 
 import {
   createRemoteContainerWithMetadataDocument,
@@ -43,7 +44,7 @@ function resolveContainerWriterContext(
     | "container share",
 ) {
   const author = resolveDocumentCreateAuthor(runtime);
-  const secretKey = runtime.crypto.encapsulationKeyPair?.secretKey;
+  const secretKey = unwrapSecretKeysFromRuntimeCrypto(runtime.crypto);
   if (!author || !secretKey) {
     runtime.util.log(
       `Container contents: skipped ${operation} because the writer context is unavailable.`,

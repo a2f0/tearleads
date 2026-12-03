@@ -99,6 +99,7 @@ export async function createManifest(event: VerifiedAccessEvent) {
         keyFingerprint: await fixtureHash("group-key"),
       },
     ],
+    referencedUserDeviceHeads: [],
     keyTargetHash,
   };
 

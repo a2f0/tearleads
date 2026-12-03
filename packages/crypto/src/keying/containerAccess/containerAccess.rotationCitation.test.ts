@@ -51,7 +51,13 @@ for (const eventType of ["container.rekey", "container.revoke"] as const) {
         | ContainerRekeyAccessEventBody
         | ContainerRevokeAccessEventBody =
         eventType === "container.rekey"
-          ? { ...rotation, eventType, referencedPrincipalHeads: [] }
+          ? {
+              ...rotation,
+              eventType,
+              referencedPrincipalHeads: [],
+              referencedUserDeviceHeads:
+                previous.state.referencedUserDeviceHeads,
+            }
           : {
               ...rotation,
               eventType,

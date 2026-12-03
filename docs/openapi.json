@@ -7431,9 +7431,17 @@
                 "memberKeyFingerprint": {
                   "type": "string"
                 },
+                "userDeviceStateHash": {
+                  "type": "string"
+                },
                 "userId": {
                   "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
                   "type": "string"
+                },
+                "userKeyEpoch": {
+                  "maximum": 4096,
+                  "minimum": 1,
+                  "type": "integer"
                 },
                 "wrappedKey": {
                   "type": "string"
@@ -7442,7 +7450,9 @@
               "required": [
                 "kemCipherText",
                 "memberKeyFingerprint",
+                "userDeviceStateHash",
                 "userId",
+                "userKeyEpoch",
                 "wrappedKey"
               ],
               "additionalProperties": {}
@@ -9584,14 +9594,24 @@
         "properties": {
           "kemCipherText": {
             "type": "string",
-            "description": "ML-KEM-1024 encapsulation to the member's public key."
+            "description": "ML-KEM-1024 encapsulation to the member's user encryption key."
           },
           "memberKeyFingerprint": {
             "type": "string",
-            "description": "Fingerprint of the member key the envelope targets."
+            "description": "Fingerprint of the member's user encryption key the envelope targets."
+          },
+          "userDeviceStateHash": {
+            "type": "string",
+            "description": "State hash of the member's user device chain cited for this key epoch."
           },
           "userId": {
             "type": "string"
+          },
+          "userKeyEpoch": {
+            "maximum": 4096,
+            "minimum": 1,
+            "type": "integer",
+            "description": "Key epoch on the member's user device chain whose user encryption key this envelope targets."
           },
           "wrappedKey": {
             "type": "string",
@@ -9601,11 +9621,13 @@
         "required": [
           "kemCipherText",
           "memberKeyFingerprint",
+          "userDeviceStateHash",
           "userId",
+          "userKeyEpoch",
           "wrappedKey"
         ],
         "additionalProperties": {},
-        "description": "A member envelope: the principal's key for one key epoch, encapsulated to one member's key."
+        "description": "A member envelope: the principal's key for one key epoch, encapsulated to one member's user encryption key."
       },
       "PrincipalPolicyHistorySourceResponse": {
         "type": "object",
@@ -10407,9 +10429,17 @@
                 "memberKeyFingerprint": {
                   "type": "string"
                 },
+                "userDeviceStateHash": {
+                  "type": "string"
+                },
                 "userId": {
                   "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
                   "type": "string"
+                },
+                "userKeyEpoch": {
+                  "maximum": 4096,
+                  "minimum": 1,
+                  "type": "integer"
                 },
                 "wrappedKey": {
                   "type": "string"
@@ -10418,7 +10448,9 @@
               "required": [
                 "kemCipherText",
                 "memberKeyFingerprint",
+                "userDeviceStateHash",
                 "userId",
+                "userKeyEpoch",
                 "wrappedKey"
               ],
               "additionalProperties": {}
@@ -11131,7 +11163,11 @@
             "minLength": 2092,
             "pattern": "^(?:[A-Za-z0-9+/]{4}){522}[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=$",
             "type": "string",
-            "description": "Base64 ML-KEM-1024 public key that key material is wrapped to."
+            "description": "Base64 ML-KEM-1024 root recovery public key that key epochs are wrapped to for cold recovery."
+          },
+          "initialUserDeviceState": {
+            "$ref": "#/components/schemas/CommitUserDeviceStateRequest",
+            "description": "Genesis signed user device state bundle enrolling the registering install's first device and opening user key epoch 1."
           },
           "signingPublicKey": {
             "maxLength": 3456,
@@ -11153,6 +11189,7 @@
           "userId",
           "acceptedLegalTermsVersion",
           "encapsulationPublicKey",
+          "initialUserDeviceState",
           "signingPublicKey"
         ],
         "additionalProperties": {},

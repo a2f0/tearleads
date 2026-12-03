@@ -49,10 +49,23 @@ test("an empty purge history cannot replace a pinned document with an unrelated 
     forgedProjection,
   );
   const database = await createTestExecSql("purge-unpinned-snapshot");
-  const resolveUserKey = async (userId: string) =>
-    userId === owner.author.signerUserId
-      ? owner.resolveProjectionUserKey(userId)
-      : attacker.resolveProjectionUserKey(userId);
+  const resolveUserKey = Object.assign(
+    async (userId: string) =>
+      userId === owner.author.signerUserId
+        ? owner.resolveProjectionUserKey(userId)
+        : attacker.resolveProjectionUserKey(userId),
+    {
+      userDeviceChain: async (
+        identity: Parameters<
+          NonNullable<typeof owner.resolveProjectionUserKey.userDeviceChain>
+        >[0],
+      ) =>
+        identity.userId === owner.author.signerUserId
+          ? (owner.resolveProjectionUserKey.userDeviceChain?.(identity) ?? null)
+          : (attacker.resolveProjectionUserKey.userDeviceChain?.(identity) ??
+            null),
+    },
+  );
   try {
     await verifyDocumentWriterProjection({
       execSql: database.execSql,

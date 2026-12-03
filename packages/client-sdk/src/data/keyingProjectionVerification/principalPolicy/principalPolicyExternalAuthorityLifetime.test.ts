@@ -5,6 +5,7 @@ import { principalIdentityPinFixture } from "../../../../test/helpers/data/princ
 import { principalPolicyBundleFromInitialPolicy } from "../../../../test/helpers/data/principalPolicyBundles";
 import { principalPolicyHead } from "../../../../test/helpers/data/principalPolicyFixtures";
 import { createExternallyAuthorizedPrincipalPolicySnapshots } from "../../../../test/helpers/data/principalPolicySnapshots";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import {
   openPrincipalPolicyBundleReader,
   PrincipalPolicyBundleRepository,
@@ -36,6 +37,10 @@ async function externallyAuthorizedVerification(cancelOnHit: number) {
       encapsulationPublicKey: fixture.encapsulationKeyPair.publicKey,
       organizationId,
       signingKeyPair: fixture.signingKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: fixture.encapsulationKeyPair.publicKey,
+        userId: fixture.signerUserId,
+      }),
       userId: fixture.signerUserId,
     }),
   });

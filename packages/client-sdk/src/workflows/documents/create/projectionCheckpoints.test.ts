@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   computeContainerKekKeyringHash,
   computeContainerKekMaterialId,
+  deriveUserRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   sealContainerKekKeyring,
@@ -16,9 +17,11 @@ import type {
 import {
   createContainerRevokeManifestFixture,
   createParentProjection,
+  createParentProjectionUserKeyResolver,
 } from "../../../../test/helpers/data/containerFixtures";
 import { createResponse } from "../../../../test/helpers/data/documentFixtures";
-import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../../../../test/helpers/data/trustedUserIdentity";
+import { TEST_SYNTHETIC_USER_DEVICE_STATE_HASH } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { verifyDocumentWriterProjection } from "../../../data/keyingProjectionVerification";
 import { KeyingCheckpointRepository } from "../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import { openPrincipalPolicyBundleReader } from "../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
@@ -29,11 +32,18 @@ test("document dependency evidence cannot hide a newer container head", async ()
   const revokedUserKem = generateKemSeedAndKeyPair();
   const revokedUserSigning = generateSigningSeedAndKeyPair();
   const revokedUserFingerprint = await toFingerprint(revokedUserKem.publicKey);
+  const revokedUserDeviceHead = {
+    keyFingerprint: revokedUserFingerprint,
+    userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+    userId: revokedUserId,
+    userKeyEpoch: 1,
+  };
   const parent = await createParentProjection({
     existingUserRecipient: {
       accessLevel: "write",
       publicKey: revokedUserKem.publicKey,
-      recipientKeyEpochId: `user:${revokedUserId}:encapsulation:${revokedUserFingerprint}`,
+      recipientKeyEpochId: deriveUserRecipientKeyEpochId(revokedUserDeviceHead),
+      userDeviceHead: revokedUserDeviceHead,
       userId: revokedUserId,
     },
   });
@@ -102,31 +112,39 @@ test("document dependency evidence cannot hide a newer container head", async ()
     "document-hidden-newer-container-dependency",
   );
 
+  const ownerResolver = createParentProjectionUserKeyResolver(parent);
+  const revokedResolver = createTestTrustedUserIdentityResolver({
+    encapsulationPublicKey: revokedUserKem.publicKey,
+    signingKeyFingerprint: "revoked-user-signing-fingerprint",
+    signingPublicKey: revokedUserSigning.signingPublicKey,
+    userId: revokedUserId,
+  });
+
   try {
     await expect(
       verifyDocumentWriterProjection({
         execSql,
         openPrincipalPolicyBundleReader,
         projection,
-        resolveUserKey: async (userId) => {
-          if (userId === parent.userId) {
-            return createTestTrustedUserIdentity({
-              encapsulationPublicKey: parent.encapsulationPublicKey,
-              signingKeyFingerprint: parent.author.signerKeyFingerprint,
-              signingPublicKey: parent.signingPublicKey,
-              userId,
-            });
-          }
-          if (userId === revokedUserId) {
-            return createTestTrustedUserIdentity({
-              encapsulationPublicKey: revokedUserKem.publicKey,
-              signingKeyFingerprint: "revoked-user-signing-fingerprint",
-              signingPublicKey: revokedUserSigning.signingPublicKey,
-              userId,
-            });
-          }
-          return null;
-        },
+        resolveUserKey: Object.assign(
+          async (userId: string) => {
+            if (userId === parent.userId) return ownerResolver(userId);
+            if (userId === revokedUserId) return revokedResolver(userId);
+            return null;
+          },
+          {
+            userDeviceChain: async (
+              identity: Parameters<
+                NonNullable<typeof ownerResolver.userDeviceChain>
+              >[0],
+            ) =>
+              identity.userId === parent.userId
+                ? (ownerResolver.userDeviceChain?.(identity) ?? null)
+                : identity.userId === revokedUserId
+                  ? (revokedResolver.userDeviceChain?.(identity) ?? null)
+                  : null,
+          },
+        ),
       }),
     ).rejects.toMatchObject({ code: "stale_predecessor" });
     await expect(

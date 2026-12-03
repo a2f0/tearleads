@@ -93,6 +93,8 @@ async function createPrincipalPolicyBundle(input: {
 
     return {
       userId: recipient.userId,
+      userDeviceStateHash: "a".repeat(64),
+      userKeyEpoch: 1,
       memberKeyFingerprint: recipientEntry.keyFingerprint,
       kemCipherText: bytesToBase64(recipientEntry.kemCipherText),
       wrappedKey: bytesToBase64(recipientEntry.wrappedKey),

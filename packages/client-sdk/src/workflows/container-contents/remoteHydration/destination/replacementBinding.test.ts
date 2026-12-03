@@ -10,6 +10,7 @@ import {
   createMockRequestFailure,
   createNativeTestExecSql,
 } from "@tearleads/test-utils";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { sharedReplacementBindingFixture } from "../../../../../test/helpers/workflows/sharedReplacementBinding";
 import {
   loadOrganizationFounder,
@@ -142,6 +143,11 @@ test("a member can follow multiple replacements but cannot skip or replay a link
       identityTrustDomain: "https://api.example.test",
       signingKeyPair: data.signingKeyPair,
       encapsulationKeyPair: data.encapsulationKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: data.encapsulationKeyPair.publicKey,
+        userId: data.userId,
+      }),
+      userEncryptionKeyPair: data.encapsulationKeyPair,
       userId: data.userId,
       rootContainerId,
     });

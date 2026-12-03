@@ -20,6 +20,7 @@ import {
 import { base64ToBytes } from "@tearleads/encoding";
 import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { rememberCurrentUserDeviceHead } from "../../../access/read/userDeviceHeads";
 import { booleanExpression } from "../../../utils/postgresSql";
 import {
   acquireTransactionLock,
@@ -208,6 +209,16 @@ export async function insertUserDeviceState(
     keyEnvelopes,
     sealedUserKeyring,
   });
+  if (input.link.userEncryptionPublicKey) {
+    rememberCurrentUserDeviceHead(tx, {
+      userId,
+      version: head.version,
+      stateHash,
+      keyEpoch: head.keyEpoch,
+      userEncryptionKeyFingerprint: head.userEncryptionKeyFingerprint,
+      userEncryptionPublicKey: input.link.userEncryptionPublicKey,
+    });
+  }
   const added = progress.devices.filter(
     (device) => device.addedVersion === head.version,
   );

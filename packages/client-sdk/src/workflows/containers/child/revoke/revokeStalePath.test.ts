@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  deriveUserRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   toFingerprint,
@@ -13,6 +14,7 @@ import {
   createParentProjectionUserKeyResolver,
   createRecipientIdentityResolver,
 } from "../../../../../test/helpers/data/containerFixtures";
+import { TEST_SYNTHETIC_USER_DEVICE_STATE_HASH } from "../../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { createContainerMutationServiceFixture } from "../../../../../test/helpers/workflows/containerMutationServiceFixture";
 
 type Refusal = { readonly status: number; readonly code?: string };
@@ -27,14 +29,23 @@ async function revokeAgainst(
 ) {
   const recipient = generateKemSeedAndKeyPair();
   const signing = generateSigningSeedAndKeyPair();
+  const recipientFingerprint = await toFingerprint(recipient.publicKey);
+  const recipientDeviceHead = {
+    keyFingerprint: recipientFingerprint,
+    userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+    userId: "recipient",
+    userKeyEpoch: 1,
+  };
   const parent = await createParentProjection({
     existingUserRecipient: {
       accessLevel: "write",
       publicKey: recipient.publicKey,
-      recipientKeyEpochId: `user:recipient:encapsulation:${await toFingerprint(recipient.publicKey)}`,
+      recipientKeyEpochId: deriveUserRecipientKeyEpochId(recipientDeviceHead),
+      userDeviceHead: recipientDeviceHead,
       userId: "recipient",
     },
   });
+  const resolveOwner = createParentProjectionUserKeyResolver(parent);
   const resolveRecipient = createRecipientIdentityResolver({
     encapsulationPublicKey: recipient.publicKey,
     signingKeyFingerprint: await toFingerprint(signing.signingPublicKey),
@@ -86,10 +97,22 @@ async function revokeAgainst(
       author: parent.author,
       containerId: parent.projection.containerId,
       revokedSubject: { subjectType: "user", subjectId: "recipient" },
-      resolveProjectionUserKey: (userId) =>
-        userId === "recipient"
-          ? resolveRecipient(userId)
-          : createParentProjectionUserKeyResolver(parent)(userId),
+      resolveProjectionUserKey: Object.assign(
+        (userId: string) =>
+          userId === "recipient"
+            ? resolveRecipient(userId)
+            : resolveOwner(userId),
+        {
+          userDeviceChain: async (
+            identity: Parameters<
+              NonNullable<typeof resolveOwner.userDeviceChain>
+            >[0],
+          ) =>
+            identity.userId === "recipient"
+              ? (resolveRecipient.userDeviceChain?.(identity) ?? null)
+              : (resolveOwner.userDeviceChain?.(identity) ?? null),
+        },
+      ),
       stillCurrent: () => current,
     });
     return { revoked, submitted, counts };

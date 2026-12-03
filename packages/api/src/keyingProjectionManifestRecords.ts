@@ -4,6 +4,7 @@ import type {
   ContainerAccessManifestState,
   DocumentLinkSetManifestState,
   ReferencedPrincipalHead,
+  ReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 
 export function projectionReferencedPrincipalHeadRecord<
@@ -20,6 +21,17 @@ export function projectionReferencedPrincipalHeadRecord<
     keyEpoch: principalHead.keyEpoch,
     stateHash: principalHead.stateHash,
     keyFingerprint: principalHead.keyFingerprint,
+  };
+}
+
+export function projectionReferencedUserDeviceHeadRecord(
+  userHead: ReferencedUserDeviceHead,
+) {
+  return {
+    userId: userHead.userId,
+    userDeviceStateHash: userHead.userDeviceStateHash,
+    userKeyEpoch: userHead.userKeyEpoch,
+    keyFingerprint: userHead.keyFingerprint,
   };
 }
 
@@ -53,6 +65,9 @@ export function containerAccessManifestStateRecord(
         stateHash: principalHead.stateHash,
         keyFingerprint: principalHead.keyFingerprint,
       }),
+    ),
+    referencedUserDeviceHeads: state.referencedUserDeviceHeads.map(
+      projectionReferencedUserDeviceHeadRecord,
     ),
   };
 }

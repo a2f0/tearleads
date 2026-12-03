@@ -5,6 +5,7 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { buildInitialGroupPolicyRequest } from "../../../data/principals/principalPolicyRequest";
 import { buildOrganizationProvisioningArtifacts } from "../../registration/organizationProvisioning";
 
@@ -30,6 +31,10 @@ test("initial policy commits the complete domain-scoped identity-link tuple befo
   const request = await buildInitialGroupPolicyRequest({
     identityTrustDomain,
     creatorEncapsulationKeyPair,
+    creatorUserEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      publicKey: creatorEncapsulationKeyPair.publicKey,
+      userId: signerUserId,
+    }),
     signerUserId,
     signingKeyPair,
     signingFingerprint: await toFingerprint(signingKeyPair.signingPublicKey),
@@ -72,6 +77,11 @@ test("registration provisioning commits one real identity in all founding princi
     identityTrustDomain,
     signingKeyPair,
     encapsulationKeyPair,
+    userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      publicKey: encapsulationKeyPair.publicKey,
+      userId,
+    }),
+    userEncryptionKeyPair: encapsulationKeyPair,
     userId,
     rootContainerId: crypto.randomUUID(),
   });

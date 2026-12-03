@@ -71,12 +71,15 @@ test("principal key epoch columns round-trip positive safe integers beyond int32
           epoch: keyEpoch,
           stateHash: String(keyEpoch),
           userId: crypto.randomUUID(),
+          userDeviceStateHash: "a".repeat(64),
+          userKeyEpoch: keyEpoch,
           memberKeyFingerprint: "fixture",
           kemCipherText: "fixture",
           wrappedKey: "fixture",
         })
         .returning();
       expect(envelope?.epoch).toBe(keyEpoch);
+      expect(envelope?.userKeyEpoch).toBe(keyEpoch);
       const [progress] = await database
         .insert(principalHistoryProgress)
         .values({

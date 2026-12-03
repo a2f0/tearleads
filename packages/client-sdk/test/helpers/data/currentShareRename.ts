@@ -14,6 +14,7 @@ import {
   projectionDirectoryPayload,
   projectionPolicySource,
 } from "./projectionPolicyPages";
+import { createSyntheticUserEncryptionKeyTarget } from "./userEncryptionKeyFixtures";
 
 /** Prepare a genuine rename to publish between the share read and grant mint. */
 export async function prepareCurrentShareRename(
@@ -56,6 +57,12 @@ export async function prepareCurrentShareRename(
     mutation: await buildOrganizationGroupDirectoryPolicyRequest({
       currentUserSecretKey: null,
       adminProjection: f.admin.currentProjection,
+      adminUserEncryptionKeys: [
+        await createSyntheticUserEncryptionKeyTarget({
+          userId: identity.userId,
+          publicKey: identity.encapsulationPublicKey,
+        }),
+      ],
       adminUsers: [identity],
       currentPolicy: f.directory,
       descriptor,

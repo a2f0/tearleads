@@ -13,8 +13,10 @@ import {
   computeContainerKeyEpochHash,
   deriveContainerAccessManifest,
   deriveContainerKekWrappingPublicKey,
+  deriveUserRecipientKeyEpochId,
   type KeyingCanonicalJson,
   signAccessEvent,
+  toFingerprint,
   wrapDekForRecipients,
 } from "@tearleads/crypto";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
@@ -29,6 +31,8 @@ const projectionKekMaterials = new WeakMap<
 interface CreateContainerWriterProjectionFixtureInput {
   readonly containerId: string;
   readonly encapsulationPublicKey: Uint8Array;
+  readonly userDeviceStateHash?: string | undefined;
+  readonly userKeyEpoch?: number | undefined;
   readonly metadataDocumentId?: string | undefined;
   readonly systemSlot?: string | null | undefined;
   readonly organizationId: string;
@@ -97,6 +101,8 @@ async function wrapContainerKekToUser(input: {
   readonly containerKeyEpochId: string;
   readonly encapsulationPublicKey: Uint8Array;
   readonly manifestHash: string;
+  readonly userDeviceStateHash: string;
+  readonly userKeyEpoch: number;
   readonly userId: string;
 }): Promise<{
   readonly recipientTarget: ContainerKekRecipientTarget;
@@ -108,7 +114,11 @@ async function wrapContainerKekToUser(input: {
   if (!recipient) {
     throw new Error("Expected projection fixture recipient wrap");
   }
-  const recipientKeyEpochId = `user:${input.userId}:encapsulation:${recipient.keyFingerprint}`;
+  const recipientKeyEpochId = deriveUserRecipientKeyEpochId({
+    userId: input.userId,
+    userDeviceStateHash: input.userDeviceStateHash,
+    userKeyEpoch: input.userKeyEpoch,
+  });
   const recipientTarget = {
     recipientKind: "user" as const,
     recipientId: input.userId,
@@ -199,6 +209,18 @@ export async function createContainerWriterProjectionFixture(
     containerId: input.containerId,
     keyMaterial: containerKek,
   });
+  const userDeviceStateHash = input.userDeviceStateHash ?? "0".repeat(64);
+  const userKeyEpoch = input.userKeyEpoch ?? 1;
+  const referencedUserDeviceHeads = parentProjection
+    ? []
+    : [
+        {
+          userId: input.userId,
+          userDeviceStateHash,
+          userKeyEpoch,
+          keyFingerprint: await toFingerprint(input.encapsulationPublicKey),
+        },
+      ];
   const body: ContainerCreateAccessEventBody = {
     containerKeyPublicKey,
     systemSlot: input.systemSlot ?? null,
@@ -218,6 +240,7 @@ export async function createContainerWriterProjectionFixture(
           },
         ],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads,
   };
   const { event, eventHash } = await signContainerCreateEvent({
     body,
@@ -245,6 +268,7 @@ export async function createContainerWriterProjectionFixture(
     containerKeyEpochId,
     directGrants: body.directGrants,
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads,
   };
   const manifest = await deriveContainerAccessManifest(state);
   const manifestHash = await computeAccessManifestHash(manifest);
@@ -270,6 +294,8 @@ export async function createContainerWriterProjectionFixture(
         containerKeyEpochId,
         encapsulationPublicKey: input.encapsulationPublicKey,
         manifestHash,
+        userDeviceStateHash,
+        userKeyEpoch,
         userId: input.userId,
       });
   const recipientTargets = [recipientMaterial.recipientTarget];

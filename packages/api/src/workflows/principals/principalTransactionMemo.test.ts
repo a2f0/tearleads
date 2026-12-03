@@ -20,6 +20,7 @@ import {
   createPrincipalStateSigner,
   signPrincipalState,
 } from "../../../test/helpers/principalStateStoreFixtures";
+import { seedGenesisUserDeviceState } from "../../../test/helpers/userDeviceStateFixtures";
 import {
   getCurrentPrincipalState,
   getCurrentPrincipalStatesFor,
@@ -216,6 +217,12 @@ test("a state inserted under the lock is kept as current and other principals st
   const { signingPrivateKey, signingPublicKey } =
     generateSigningSeedAndKeyPair();
   const signer = await createPrincipalStateSigner(signingPublicKey);
+  await seedGenesisUserDeviceState({
+    encapsulationPublicKey: publicKey,
+    signingPrivateKey,
+    signingPublicKey,
+    userId: signer.signerUserId,
+  });
   const projection = [{ userId: signer.signerUserId, role: "admin" as const }];
   const envelopes = await createPrincipalMemberEnvelopes({
     principalSecretKey: secretKey,

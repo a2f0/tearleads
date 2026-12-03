@@ -210,12 +210,23 @@ async function keptOrganizationKeying(input: {
   const userIds = new Set(input.projection.map((member) => member.userId));
   const retained = envelopes
     .filter((envelope) => userIds.has(envelope.userId))
-    .map(({ kemCipherText, memberKeyFingerprint, userId, wrappedKey }) => ({
-      kemCipherText,
-      memberKeyFingerprint,
-      userId,
-      wrappedKey,
-    }));
+    .map(
+      ({
+        kemCipherText,
+        memberKeyFingerprint,
+        userDeviceStateHash,
+        userId,
+        userKeyEpoch,
+        wrappedKey,
+      }) => ({
+        kemCipherText,
+        memberKeyFingerprint,
+        userDeviceStateHash,
+        userId,
+        userKeyEpoch,
+        wrappedKey,
+      }),
+    );
   const retainedIds = new Set(retained.map((envelope) => envelope.userId));
   const added = await createPrincipalMemberEnvelopes({
     principalSecretKey: organizationSecret,

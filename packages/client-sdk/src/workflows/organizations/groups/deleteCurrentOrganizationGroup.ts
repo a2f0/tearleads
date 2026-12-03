@@ -1,10 +1,12 @@
 import type { SigningKeyPair } from "@tearleads/crypto";
 import { assertProjectionVerificationCurrent } from "../../../data/keyingProjectionVerification/types";
 import { buildOrganizationGroupDirectoryPolicyRequest } from "../../../data/principals/organizationGroupDirectoryRequest";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { TrustedUserIdentityResolver } from "../../../data/trustedUserIdentity";
 import type { CurrentOrganizationMutationContext } from "../principalMutations/runtimeCurrentOrganizationMutation";
 import {
   projectionUserIds,
+  resolveRequiredUserEncryptionTargets,
   resolveRequiredUserIdentities,
 } from "../trustedOrganizationUsers";
 import type { deleteOrganizationGroup } from "./deleteOrganizationGroup";
@@ -24,18 +26,24 @@ export async function deleteCurrentOrganizationGroup(input: {
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
   /** The signer's KEM secret; it checks the kept directory key still opens. */
-  readonly currentUserSecretKey: Uint8Array | null;
+  readonly currentUserSecretKey: UnwrapSecretKey | null;
 }) {
   const { context } = input;
   assertProjectionVerificationCurrent(context.stillCurrent);
   const adminProjection = context.admins.policy.projection;
+  const adminUsers = await resolveRequiredUserIdentities({
+    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+    userIds: projectionUserIds(adminProjection),
+  });
+  const adminUserEncryptionKeys = await resolveRequiredUserEncryptionTargets({
+    identities: adminUsers,
+    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+  });
   const request = await buildOrganizationGroupDirectoryPolicyRequest({
     ...input,
     adminProjection,
-    adminUsers: await resolveRequiredUserIdentities({
-      resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
-      userIds: projectionUserIds(adminProjection),
-    }),
+    adminUserEncryptionKeys,
+    adminUsers,
     currentPolicy: context.directory.current,
     currentUserSecretKey: input.currentUserSecretKey,
     descriptor: context.descriptor,

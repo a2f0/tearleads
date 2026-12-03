@@ -67,12 +67,12 @@ const ADMIN_GROUP_OPEN_REQUEST_BUDGET: ProxiedApiRequestBudget = {
 const ADMIN_GROUP_MUTATION_REQUEST_BUDGET = {
   // Held-history recovery, batched container+metadata projections, batched
   // read-only pulls, empty-leaf skip, and read-path policy warmers cut
-  // completed calls from 46 to 26 (130.8 KB sent, 435.3 KB received); keep
-  // six calls of dual-pane scheduling headroom and ~30 KB response headroom
-  // for a real 409 stale-target refresh, spaced recitation, or uncoalesced
-  // projection. Preparation continuations are counted below.
+  // completed calls from 46 to 26; user-key epoch verification adds
+  // GET /auth/device-states/:userId responses (#3580). Keep six calls of
+  // dual-pane scheduling headroom and response headroom for a real 409
+  // stale-target refresh, spaced recitation, or uncoalesced projection.
   total: 32,
-  bodyBytes: { request: 136_000, response: 465_000 },
+  bodyBytes: { request: 136_000, response: 475_000 },
   byRequest: {
     "GET /principals/history": 0,
     "GET /containers": 0,

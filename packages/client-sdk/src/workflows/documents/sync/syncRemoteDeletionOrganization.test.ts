@@ -56,9 +56,27 @@ test("purge proof for the same document id in another organization fails closed"
           deletedDocumentIds.push(documentId);
         },
         pendingUpdates: [createPendingUpdateRecord()],
-        resolveProjectionUserKey: async (userId) =>
-          (await local.resolveProjectionUserKey(userId)) ??
-          foreign.resolveProjectionUserKey(userId),
+        resolveProjectionUserKey: Object.assign(
+          async (userId: string) =>
+            (await local.resolveProjectionUserKey(userId)) ??
+            foreign.resolveProjectionUserKey(userId),
+          {
+            userDeviceChain: async (
+              identity: Parameters<
+                NonNullable<
+                  typeof local.resolveProjectionUserKey.userDeviceChain
+                >
+              >[0],
+            ) =>
+              (await local.resolveProjectionUserKey.userDeviceChain?.(
+                identity,
+              )) ??
+              (await foreign.resolveProjectionUserKey.userDeviceChain?.(
+                identity,
+              )) ??
+              null,
+          },
+        ),
         resolveWriterPublicKey: async () => null,
         targetSecretKey: local.secretKey,
         writerProjection: local.writerProjection,

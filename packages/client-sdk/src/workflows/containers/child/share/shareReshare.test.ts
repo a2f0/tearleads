@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   type ContainerKeyWrap,
+  deriveUserRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
   toFingerprint,
 } from "@tearleads/crypto";
@@ -10,25 +11,67 @@ import {
   createAuthor,
   createMutationResponseFromRequest,
   createParentProjection,
+  createParentProjectionUserKeyResolver,
   createRecipientIdentityResolver,
   SIGNED_AT,
 } from "../../../../../test/helpers/data/containerFixtures";
-import { createTestTrustedUserIdentity } from "../../../../../test/helpers/data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../../../../../test/helpers/data/trustedUserIdentity";
+import { withTestUserDeviceChain } from "../../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { createContainerMutationServiceFixture } from "../../../../../test/helpers/workflows/containerMutationServiceFixture";
 
 test("shareRemoteContainer replaces stale wraps when re-sharing a user", async () => {
   const existingUserId = "user-2";
   const oldRecipientKeyPair = generateKemSeedAndKeyPair();
   const newRecipientKeyPair = generateKemSeedAndKeyPair();
-  const oldRecipientKeyEpochId = `user:${existingUserId}:encapsulation:${await toFingerprint(oldRecipientKeyPair.publicKey)}`;
+  const oldRecipientStateHash = "1".repeat(64);
+  const oldRecipientFingerprint = await toFingerprint(
+    oldRecipientKeyPair.publicKey,
+  );
+  const oldRecipientDeviceHead = {
+    keyFingerprint: oldRecipientFingerprint,
+    userDeviceStateHash: oldRecipientStateHash,
+    userId: existingUserId,
+    userKeyEpoch: 1,
+  };
+  const oldRecipientKeyEpochId = deriveUserRecipientKeyEpochId(
+    oldRecipientDeviceHead,
+  );
   const parent = await createParentProjection({
     existingUserRecipient: {
       accessLevel: "read",
       publicKey: oldRecipientKeyPair.publicKey,
       recipientKeyEpochId: oldRecipientKeyEpochId,
+      userDeviceHead: oldRecipientDeviceHead,
       userId: existingUserId,
     },
   });
+  const ownerResolver = createParentProjectionUserKeyResolver(parent);
+  const baseOldRecipientResolver = createTestTrustedUserIdentityResolver({
+    encapsulationPublicKey: oldRecipientKeyPair.publicKey,
+    signingKeyFingerprint: parent.author.signerKeyFingerprint,
+    signingPublicKey: parent.signingPublicKey,
+    userId: existingUserId,
+  });
+  const oldRecipientIdentity = await baseOldRecipientResolver(existingUserId);
+  const baseOldProgress =
+    oldRecipientIdentity && baseOldRecipientResolver.userDeviceChain
+      ? await baseOldRecipientResolver.userDeviceChain(oldRecipientIdentity)
+      : null;
+  if (!baseOldProgress) {
+    throw new Error("Expected old recipient user device progress");
+  }
+  const oldRecipientResolver = withTestUserDeviceChain(
+    baseOldRecipientResolver,
+    [
+      {
+        progress: {
+          ...baseOldProgress,
+          stateHashes: [oldRecipientStateHash],
+        },
+        userId: existingUserId,
+      },
+    ],
+  );
   const { author } = await createAuthor({
     organizationId: parent.projection.organizationId,
     userId: parent.userId,
@@ -63,26 +106,25 @@ test("shareRemoteContainer replaces stale wraps when re-sharing a user", async (
     author,
     containerId: parent.projection.containerId,
     recipientUserId: existingUserId,
-    resolveProjectionUserKey: async (userId) => {
-      if (userId === parent.userId) {
-        return createTestTrustedUserIdentity({
-          encapsulationPublicKey: parent.encapsulationPublicKey,
-          signingKeyFingerprint: parent.author.signerKeyFingerprint,
-          signingPublicKey: parent.signingPublicKey,
-          userId,
-        });
-      }
-      if (userId === existingUserId) {
-        return createTestTrustedUserIdentity({
-          encapsulationPublicKey: oldRecipientKeyPair.publicKey,
-          signingKeyFingerprint: parent.author.signerKeyFingerprint,
-          signingPublicKey: parent.signingPublicKey,
-          userId,
-        });
-      }
-
-      return null;
-    },
+    resolveProjectionUserKey: Object.assign(
+      async (userId: string) => {
+        if (userId === parent.userId) return ownerResolver(userId);
+        if (userId === existingUserId) return oldRecipientResolver(userId);
+        return null;
+      },
+      {
+        userDeviceChain: async (
+          identity: Parameters<
+            NonNullable<typeof ownerResolver.userDeviceChain>
+          >[0],
+        ) =>
+          identity.userId === parent.userId
+            ? (ownerResolver.userDeviceChain?.(identity) ?? null)
+            : identity.userId === existingUserId
+              ? (oldRecipientResolver.userDeviceChain?.(identity) ?? null)
+              : null,
+      },
+    ),
     signedAt: SIGNED_AT,
   });
   database.close();

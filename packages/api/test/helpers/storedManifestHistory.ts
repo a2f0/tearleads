@@ -7,6 +7,7 @@ import type {
   VerifiedContainerAccessManifest,
 } from "@tearleads/crypto";
 import {
+  compareCanonicalStrings,
   generateSigningSeedAndKeyPair,
   toFingerprint,
 } from "@tearleads/crypto";
@@ -36,6 +37,12 @@ export async function signedContainerHistory(length: number) {
     }),
   ];
   const recipientId = crypto.randomUUID();
+  const recipientHead = {
+    userId: recipientId,
+    userDeviceStateHash: "2".repeat(64),
+    userKeyEpoch: 1,
+    keyFingerprint: "3".repeat(64),
+  };
   for (let epoch = 2; epoch <= length; epoch += 1) {
     const previous = manifests.at(-1);
     if (!previous) throw new Error("Missing history predecessor");
@@ -50,6 +57,7 @@ export async function signedContainerHistory(length: number) {
       containerKeyPublicKey: previous.state.containerKeyPublicKey,
       grant,
       referencedPrincipalHead: null,
+      referencedUserDeviceHead: recipientHead,
     };
     const event = await createVerifiedContainerAccessEvent({
       body,
@@ -67,6 +75,14 @@ export async function signedContainerHistory(length: number) {
         containerKeyPublicKey: previous.state.containerKeyPublicKey,
         directGrants: [admin, grant].sort((left, right) =>
           left.subjectId < right.subjectId ? -1 : 1,
+        ),
+        referencedUserDeviceHeads: [
+          ...previous.state.referencedUserDeviceHeads.filter(
+            (head) => head.userId !== recipientId,
+          ),
+          recipientHead,
+        ].sort((left, right) =>
+          compareCanonicalStrings(left.userId, right.userId),
         ),
         epoch,
         event,

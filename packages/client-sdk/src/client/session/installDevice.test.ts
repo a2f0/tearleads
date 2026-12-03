@@ -49,7 +49,11 @@ async function install(name: string) {
     createInstallDeviceHooks({
       api: {} as ApiClient,
       boundUserId: async () => state.boundUserId,
-      database: { execSql: sqlite.execSql, status: state.status },
+      database: {
+        execSql: sqlite.execSql,
+        id: `install-device-${name}`,
+        status: state.status,
+      },
       identityTrustDomain: state.identityTrustDomain,
       log: () => undefined,
       session: () => ({}) as Session,
@@ -149,6 +153,7 @@ test("managing devices needs a signed-in session with its identity", async () =>
       api: laptop.input.api as ApiClient,
       database: {
         execSql: laptop.input.execSql,
+        id: "guards-laptop",
         get status() {
           return state.status;
         },
@@ -266,7 +271,11 @@ test("a sign-in replaced during a self-removal drops no key", async () => {
     const state = { dropped: 0, reported: 0, signedIn: true };
     const devices = createUserDevices({
       api: laptop.input.api as ApiClient,
-      database: { execSql: laptop.input.execSql, status: "ready" },
+      database: {
+        execSql: laptop.input.execSql,
+        id: "superseded",
+        status: "ready",
+      },
       identity: {
         snapshot: {
           encapsulationKeyPair: laptop.input.rootRecoveryKeyPair,

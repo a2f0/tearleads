@@ -66,6 +66,7 @@ export async function createSessionOrganization(
       identityTrustDomain: dependencies.identityTrustDomain,
       apiClient: dependencies.api,
       dbClient,
+      execSql: dependencies.database.execSql ?? undefined,
       documentProjectors: dependencies.documentProjectors,
       encapsulationKeyPair,
       isIdentityCurrent: () =>

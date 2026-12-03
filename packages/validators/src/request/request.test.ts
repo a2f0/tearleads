@@ -176,6 +176,8 @@ test("isPutPrincipalPolicyRequest", () => {
     memberEnvelopes: [
       {
         userId: "550e8400-e29b-41d4-a716-446655440001",
+        userDeviceStateHash: "b".repeat(64),
+        userKeyEpoch: 1,
         memberKeyFingerprint: "fingerprint",
         kemCipherText: "cipher",
         wrappedKey: "wrapped",
@@ -287,6 +289,8 @@ test("isCreateOrganizationGroupRequest", () => {
       memberEnvelopes: [
         {
           userId: userId,
+          userDeviceStateHash: "b".repeat(64),
+          userKeyEpoch: 1,
           memberKeyFingerprint: "fingerprint",
           kemCipherText: "cipher",
           wrappedKey: "wrapped",

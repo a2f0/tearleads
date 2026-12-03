@@ -36,13 +36,17 @@ async function signSoloGroupState(
   ]);
   const groupKem = generateKemSeedAndKeyPair();
   const [wrappedGroupKey] = await wrapDekForRecipients(groupKem.secretKey, [
-    actor.kem.publicKey,
+    actor.userEncryptionKem.publicKey,
   ]);
   invariant(wrappedGroupKey, "expected principal member envelope");
   const memberEnvelopes = [
     {
       userId: actor.userId,
-      memberKeyFingerprint: await toFingerprint(actor.kem.publicKey),
+      userDeviceStateHash: actor.userDeviceStateHash,
+      userKeyEpoch: actor.userKeyEpoch,
+      memberKeyFingerprint: await toFingerprint(
+        actor.userEncryptionKem.publicKey,
+      ),
       kemCipherText: bytesToBase64(wrappedGroupKey.kemCipherText),
       wrappedKey: bytesToBase64(wrappedGroupKey.wrappedKey),
     },

@@ -24,12 +24,23 @@ export async function createOrganizationRequestBody(
   const {
     signingPublicKey: _signingPublicKey,
     encapsulationPublicKey: _encapsulationPublicKey,
+    initialUserDeviceState: _initialUserDeviceState,
     ...request
   } = await createRegistrationRequestBody(
     user.signing.signingPublicKey,
     user.signing.signingPrivateKey,
     user.kem.publicKey,
-    { ...options, userId: user.userId },
+    {
+      ...options,
+      device: user.device,
+      existingUserEncryption: {
+        userDeviceStateHash: user.userDeviceStateHash,
+        userEncryptionPublicKey: user.userEncryptionKem.publicKey,
+        userKeyEpoch: user.userKeyEpoch,
+      },
+      userId: user.userId,
+      userKeyEpochSecret: user.userKeyEpochSecret,
+    },
   );
   if (!options.replacesOrganizationId) return request;
   return {

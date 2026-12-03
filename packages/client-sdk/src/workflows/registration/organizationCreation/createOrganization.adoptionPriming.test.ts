@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createEnrolledOrganization as createOrganization } from "../../../../test/helpers/workflows/createEnrolledOrganization";
 import {
   acknowledgePolicy,
   organizationAdoptionFixture,
@@ -9,7 +10,6 @@ import {
   pinFounder,
 } from "../../../../test/helpers/workflows/provisionedPrincipalHistoryFixtures";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
-import { createOrganization } from "./createOrganization";
 
 async function historyRows(execSql: ExecSql) {
   const tables = await execSql(

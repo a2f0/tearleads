@@ -10,7 +10,9 @@ import {
   computeUserIdentityBundleFingerprint,
   deriveContainerKekWrappingPublicKey,
   derivePrincipalRecipientKeyEpochId,
+  deriveUserRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
+  referencedUserDeviceHeadFromProgress,
   signPrincipalState,
   toFingerprint,
   wrapDekForRecipients,
@@ -107,6 +109,8 @@ async function createGroupPrincipalPolicyBundle(input: {
 
     return {
       userId: recipient.userId,
+      userDeviceStateHash: "a".repeat(64),
+      userKeyEpoch: 1,
       memberKeyFingerprint: wrappedMember.keyFingerprint,
       kemCipherText: bytesToBase64(wrappedMember.kemCipherText),
       wrappedKey: bytesToBase64(wrappedMember.wrappedKey),
@@ -211,6 +215,9 @@ test("unwrapContainerKekPath verifies cached group policies before managed-princ
     keyEpoch: 1,
     keyMaterial: containerKek,
   });
+  const ownerUserDeviceHead = referencedUserDeviceHeadFromProgress(
+    parent.userDeviceProgress,
+  );
   const manifest = await createContainerManifestFixture({
     containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
       containerId,
@@ -235,16 +242,15 @@ test("unwrapContainerKekPath verifies cached group policies before managed-princ
     metadataDocumentId: "managed-group-container-metadata-document",
     organizationId: parent.projection.organizationId,
     referencedPrincipalHeads: [groupHead],
+    referencedUserDeviceHeads: [ownerUserDeviceHead],
     signingPublicKey: parent.signingPublicKey,
   });
-  const signerRecipientKeyFingerprint = await toFingerprint(
-    parent.encapsulationPublicKey,
-  );
-  const signerRecipientKeyEpochId = `user:${parent.userId}:encapsulation:${signerRecipientKeyFingerprint}`;
+  const signerRecipientKeyEpochId =
+    deriveUserRecipientKeyEpochId(ownerUserDeviceHead);
   const signerWrap = await createUserContainerWrap({
     containerKeyEpochId,
     containerKek,
-    publicKey: parent.encapsulationPublicKey,
+    publicKey: parent.userEncryptionPublicKey,
     recipientKeyEpochId: signerRecipientKeyEpochId,
     userId: parent.userId,
     wrapManifestHash: manifest.manifestHash,
@@ -327,8 +333,22 @@ test("unwrapContainerKekPath verifies cached group policies before managed-princ
     ],
   };
   const resolveParent = createParentProjectionUserKeyResolver(parent);
-  const resolveProjectionUserKey = async (userId: string) =>
-    userId === groupMemberUserId ? groupMember.identity : resolveParent(userId);
+  const resolveProjectionUserKey = Object.assign(
+    async (userId: string) =>
+      userId === groupMemberUserId
+        ? groupMember.identity
+        : resolveParent(userId),
+    {
+      userDeviceChain: async (
+        identity: Parameters<
+          NonNullable<typeof resolveParent.userDeviceChain>
+        >[0],
+      ) =>
+        identity.userId === groupMemberUserId
+          ? null
+          : (resolveParent.userDeviceChain?.(identity) ?? null),
+    },
+  );
   const { close, execSql } = await createTestExecSql(
     "managed-principal-projection-verification",
   );
@@ -397,6 +417,9 @@ test("unwrapContainerKekPath fails closed for managed-principal KEK projections"
     metadataDocumentId: "parent-container-metadata-document",
     organizationId: parent.projection.organizationId,
     referencedPrincipalHeads: [groupHead],
+    referencedUserDeviceHeads: [
+      referencedUserDeviceHeadFromProgress(parent.userDeviceProgress),
+    ],
     signingPublicKey: parent.signingPublicKey,
   });
   const managedProjection: ContainerWriterProjectionResponse = {

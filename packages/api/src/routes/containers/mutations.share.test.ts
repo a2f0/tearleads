@@ -265,10 +265,10 @@ test("POST /containers/:containerId/share stores signed grants", async () => {
     {
       recipientKind: "user",
       recipientId: recipient.userId,
-      recipientKeyEpochId: `user:${recipient.userId}:encapsulation:${await toFingerprint(
-        recipient.kem.publicKey,
-      )}`,
-      recipientKeyFingerprint: await toFingerprint(recipient.kem.publicKey),
+      recipientKeyEpochId: `user:${recipient.userId}:${recipient.userKeyEpoch}:${recipient.userDeviceStateHash}`,
+      recipientKeyFingerprint: await toFingerprint(
+        recipient.userEncryptionKem.publicKey,
+      ),
     },
   ]);
 });

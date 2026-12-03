@@ -39,6 +39,8 @@ export function didDocumentProjectionKeyRuntimeChange(
     previousRuntime.auth.userId !== nextRuntime.auth.userId ||
     previousRuntime.crypto.encapsulationKeyPair !==
       nextRuntime.crypto.encapsulationKeyPair ||
+    previousRuntime.crypto.userEncryptionSecretKeys !==
+      nextRuntime.crypto.userEncryptionSecretKeys ||
     previousRuntime.crypto.signingFingerprint !==
       nextRuntime.crypto.signingFingerprint ||
     previousRuntime.crypto.signingKeyPair !==

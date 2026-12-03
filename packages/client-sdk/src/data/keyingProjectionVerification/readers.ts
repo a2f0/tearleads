@@ -112,6 +112,62 @@ export function readAccessManifest(
   );
 }
 
+function readReferencedPrincipalHeads(
+  value: unknown,
+  label: string,
+): AccessManifest["referencedPrincipalHeads"] {
+  if (!Array.isArray(value)) {
+    throw new Error(`${label}.referencedPrincipalHeads must be an array`);
+  }
+  return value.map((head, index) => {
+    const headLabel = `${label}.referencedPrincipalHeads[${index}]`;
+    const headRecord = readCanonicalRecord(head, headLabel);
+    const principalType = readRequiredRecordValue(
+      headRecord,
+      "principalType",
+      headLabel,
+    );
+    if (principalType !== "group" && principalType !== "organization") {
+      throw new Error(`${headLabel}.principalType is invalid`);
+    }
+    return {
+      principalType,
+      principalId: readRecordString(headRecord, "principalId", headLabel),
+      version: readRecordPositiveInteger(headRecord, "version", headLabel),
+      keyEpoch: readRecordPositiveInteger(headRecord, "keyEpoch", headLabel),
+      stateHash: readRecordString(headRecord, "stateHash", headLabel),
+      keyFingerprint: readRecordString(headRecord, "keyFingerprint", headLabel),
+    };
+  });
+}
+
+function readReferencedUserDeviceHeads(
+  value: unknown,
+  label: string,
+): AccessManifest["referencedUserDeviceHeads"] {
+  if (!Array.isArray(value)) {
+    throw new Error(`${label}.referencedUserDeviceHeads must be an array`);
+  }
+  return value.map((head, index) => {
+    const headLabel = `${label}.referencedUserDeviceHeads[${index}]`;
+    const headRecord = readCanonicalRecord(head, headLabel);
+    return {
+      userId: readRecordString(headRecord, "userId", headLabel),
+      userDeviceStateHash: readRecordString(
+        headRecord,
+        "userDeviceStateHash",
+        headLabel,
+      ),
+      userKeyEpoch: readRecordPositiveInteger(
+        headRecord,
+        "userKeyEpoch",
+        headLabel,
+      ),
+      keyFingerprint: readRecordString(headRecord, "keyFingerprint", headLabel),
+    };
+  });
+}
+
 function readAccessManifestShape(
   value: unknown,
   label: string,
@@ -124,14 +180,14 @@ function readAccessManifestShape(
   if (readRecordPositiveInteger(record, "version", label) !== 1) {
     throw new Error(`${label}.version must be 1`);
   }
-  const referencedPrincipalHeads = readRequiredRecordValue(
-    record,
-    "referencedPrincipalHeads",
+  const referencedPrincipalHeads = readReferencedPrincipalHeads(
+    readRequiredRecordValue(record, "referencedPrincipalHeads", label),
     label,
   );
-  if (!Array.isArray(referencedPrincipalHeads)) {
-    throw new Error(`${label}.referencedPrincipalHeads must be an array`);
-  }
+  const referencedUserDeviceHeads = readReferencedUserDeviceHeads(
+    readRequiredRecordValue(record, "referencedUserDeviceHeads", label),
+    label,
+  );
 
   return {
     version: 1,
@@ -147,50 +203,8 @@ function readAccessManifestShape(
     eventHash: readRecordString(record, "eventHash", label),
     structuralHash: readRecordString(record, "structuralHash", label),
     grantRoot: readRecordString(record, "grantRoot", label),
-    referencedPrincipalHeads: referencedPrincipalHeads.map((head, index) => {
-      const headRecord = readCanonicalRecord(
-        head,
-        `${label}.referencedPrincipalHeads[${index}]`,
-      );
-      const principalType = readRequiredRecordValue(
-        headRecord,
-        "principalType",
-        `${label}.referencedPrincipalHeads[${index}]`,
-      );
-      if (principalType !== "group" && principalType !== "organization") {
-        throw new Error(
-          `${label}.referencedPrincipalHeads[${index}].principalType is invalid`,
-        );
-      }
-      return {
-        principalType,
-        principalId: readRecordString(
-          headRecord,
-          "principalId",
-          `${label}.referencedPrincipalHeads[${index}]`,
-        ),
-        version: readRecordPositiveInteger(
-          headRecord,
-          "version",
-          `${label}.referencedPrincipalHeads[${index}]`,
-        ),
-        keyEpoch: readRecordPositiveInteger(
-          headRecord,
-          "keyEpoch",
-          `${label}.referencedPrincipalHeads[${index}]`,
-        ),
-        stateHash: readRecordString(
-          headRecord,
-          "stateHash",
-          `${label}.referencedPrincipalHeads[${index}]`,
-        ),
-        keyFingerprint: readRecordString(
-          headRecord,
-          "keyFingerprint",
-          `${label}.referencedPrincipalHeads[${index}]`,
-        ),
-      };
-    }),
+    referencedPrincipalHeads,
+    referencedUserDeviceHeads,
     keyTargetHash: readRecordString(record, "keyTargetHash", label),
   };
 }

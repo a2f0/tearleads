@@ -58,6 +58,8 @@ for (const eventType of ["container.create", "container.move"] as const) {
               containerKeyEpochId: "new-key",
               directGrants,
               referencedPrincipalHeads: [],
+              referencedUserDeviceHeads:
+                previous.state.referencedUserDeviceHeads,
             }
           : {
               containerKeyPublicKey:

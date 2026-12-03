@@ -1,13 +1,22 @@
 import {
+  deriveUserEncryptionKeyPair,
   type EncapsulationKeyPair,
   type SigningKeyPair,
   signOrganizationReplacementAuthorization,
+  toFingerprint,
 } from "@tearleads/crypto";
 import type { CreateOrganizationRequest } from "@tearleads/validators/request";
 import type { CreateOrganizationResponse } from "@tearleads/validators/response";
 import type { DocumentProjectorRegistryInput } from "../../../data/documents/documentKinds";
-import type { ExecSqlClientLike } from "../../../data/sqlite/sqlSchema";
+import type {
+  ExecSql,
+  ExecSqlClientLike,
+} from "../../../data/sqlite/sqlSchema";
 import { createExecSql } from "../../../data/sqlite/sqlSchema";
+import {
+  loadUserDeviceEnrollment,
+  type UserEncryptionKeyTarget,
+} from "../../../data/trustedUserIdentity";
 import {
   buildOrganizationProvisioningArtifacts,
   type OrganizationProvisioningArtifacts,
@@ -35,6 +44,7 @@ export interface CreateOrganizationInput {
   identityTrustDomain: string;
   apiClient: CreateOrganizationApi;
   dbClient: ExecSqlClientLike;
+  execSql?: ExecSql | undefined;
   documentProjectors?: DocumentProjectorRegistryInput | undefined;
   encapsulationKeyPair: EncapsulationKeyPair;
   /**
@@ -69,6 +79,17 @@ export interface CreateOrganizationInput {
   rosterProfileNickname?: string | undefined;
   signingKeyPair: SigningKeyPair;
   /**
+   * Optional pre-resolved current user-key-epoch encryption key pair & target.
+   * When omitted, loaded from this install's enrolled `user_device_enrollments`
+   * row in `dbClient`.
+   */
+  userEncryptionKey?:
+    | {
+        readonly keyPair: EncapsulationKeyPair;
+        readonly target: UserEncryptionKeyTarget;
+      }
+    | undefined;
+  /**
    * The already-registered user creating the organization; they become its
    * founding admin. The server independently requires this to match the
    * authenticated session.
@@ -101,10 +122,56 @@ function isAdoptedReplacementResponse(input: {
   return true;
 }
 
+async function resolveOrganizationCreatorUserEncryptionKey(
+  input: CreateOrganizationInput,
+): Promise<{
+  readonly keyPair: EncapsulationKeyPair;
+  readonly target: UserEncryptionKeyTarget;
+}> {
+  if (input.userEncryptionKey) {
+    return input.userEncryptionKey;
+  }
+  const enrollment = await loadUserDeviceEnrollment(
+    input.execSql ?? createExecSql(input.dbClient),
+    {
+      identityTrustDomain: input.identityTrustDomain,
+      userId: input.userId,
+    },
+  );
+  if (
+    enrollment?.status !== "enrolled" ||
+    enrollment.keyEpochSecrets.length === 0
+  ) {
+    throw new Error(
+      "Creating an organization requires an enrolled user device encryption key",
+    );
+  }
+  const latestSecret = enrollment.keyEpochSecrets.at(-1);
+  if (!latestSecret) {
+    throw new Error(
+      "Creating an organization requires an enrolled user device encryption key",
+    );
+  }
+  const keyPair = deriveUserEncryptionKeyPair(latestSecret);
+  const keyFingerprint = await toFingerprint(keyPair.publicKey);
+  return {
+    keyPair,
+    target: {
+      userId: input.userId,
+      userDeviceStateHash: enrollment.checkpoint.stateHash,
+      userKeyEpoch: enrollment.keyEpochSecrets.length,
+      keyFingerprint,
+      publicKey: keyPair.publicKey,
+    },
+  };
+}
+
 async function buildOrganizationCandidate(
   input: CreateOrganizationInput,
   rootContainerId: string,
 ): Promise<OrganizationProvisioningArtifacts | null> {
+  const userEncryption =
+    await resolveOrganizationCreatorUserEncryptionKey(input);
   const artifactsInput: OrganizationProvisioningArtifactsInput = {
     identityTrustDomain: input.identityTrustDomain,
     encapsulationKeyPair: input.encapsulationKeyPair,
@@ -113,6 +180,8 @@ async function buildOrganizationCandidate(
     rootContainerId,
     rosterProfileNickname: input.rosterProfileNickname,
     signingKeyPair: input.signingKeyPair,
+    userEncryptionKey: userEncryption.target,
+    userEncryptionKeyPair: userEncryption.keyPair,
     userId: input.userId,
   };
   const artifacts: OrganizationProvisioningArtifacts =

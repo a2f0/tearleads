@@ -21,6 +21,7 @@ import type {
   PrincipalPolicyAuthorization,
   ReferencedPrincipalHead,
 } from "../principalPolicy/principalPolicyTypes";
+import { deriveUserRecipientKeyEpochId } from "../userDeviceState/userDeviceHead";
 import type {
   ContainerKekParentBinding,
   ContainerKekRecipientTarget,
@@ -107,6 +108,50 @@ function requirePrincipalRecipientTarget(input: {
   };
 }
 
+function requireUserRecipientTarget(input: {
+  readonly userId: string;
+  readonly state: ContainerAccessManifestState;
+  readonly userKeyByUserId: ReadonlyMap<string, ContainerUserRecipientKey>;
+}): ContainerKekRecipientTarget {
+  const referencedHead = input.state.referencedUserDeviceHeads.find(
+    (userHead) => userHead.userId === input.userId,
+  );
+  if (!referencedHead) {
+    throwVerification(
+      "missing_dependency",
+      "container KEK target derivation requires a referenced user device head",
+    );
+  }
+
+  const userKey = input.userKeyByUserId.get(input.userId);
+  if (!userKey) {
+    throwVerification(
+      "missing_dependency",
+      "container KEK target derivation requires a user recipient key",
+    );
+  }
+
+  const expectedEpochId = deriveUserRecipientKeyEpochId(referencedHead);
+  if (
+    userKey.userDeviceStateHash !== referencedHead.userDeviceStateHash ||
+    userKey.userKeyEpoch !== referencedHead.userKeyEpoch ||
+    userKey.recipientKeyFingerprint !== referencedHead.keyFingerprint ||
+    userKey.recipientKeyEpochId !== expectedEpochId
+  ) {
+    throwVerification(
+      "hash_mismatch",
+      "container KEK user recipient key does not match referenced user device head",
+    );
+  }
+
+  return {
+    recipientKind: "user",
+    recipientId: input.userId,
+    recipientKeyEpochId: expectedEpochId,
+    recipientKeyFingerprint: referencedHead.keyFingerprint,
+  };
+}
+
 export function deriveContainerKekRecipientTargetsOrThrow({
   containerManifest,
   parentKekState = null,
@@ -120,21 +165,13 @@ export function deriveContainerKekRecipientTargetsOrThrow({
 
   for (const grant of containerManifest.state.directGrants) {
     if (grant.subjectType === "user") {
-      const userKey = userKeyByUserId.get(grant.subjectId);
-
-      if (!userKey) {
-        throwVerification(
-          "missing_dependency",
-          "container KEK target derivation requires a user recipient key",
-        );
-      }
-
-      targets.push({
-        recipientKind: "user",
-        recipientId: grant.subjectId,
-        recipientKeyEpochId: userKey.recipientKeyEpochId,
-        recipientKeyFingerprint: userKey.recipientKeyFingerprint,
-      });
+      targets.push(
+        requireUserRecipientTarget({
+          userId: grant.subjectId,
+          state: containerManifest.state,
+          userKeyByUserId,
+        }),
+      );
       continue;
     }
 

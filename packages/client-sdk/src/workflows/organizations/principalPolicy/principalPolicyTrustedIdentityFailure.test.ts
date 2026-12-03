@@ -22,6 +22,7 @@ import {
   createFixtureUserIdentity,
   createTestTrustedUserIdentity,
 } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { buildInitialOrganizationPolicyRequest } from "../../../data/principals/organizationPolicyRequest";
 import type { TrustedUserIdentity } from "../../../data/trustedUserIdentity";
 import { assertGroupMembershipName } from "../groupNames/groupMembershipName";
@@ -112,6 +113,10 @@ async function createGroupPolicyFixture(): Promise<GroupPolicyFixture> {
       memberGroupId,
       organizationId,
       signingKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: creatorKem.publicKey,
+        userId: signerUserId,
+      }),
       userId: signerUserId,
     }),
   );
@@ -154,12 +159,24 @@ async function appendGroupMember(input: {
       },
     ],
     currentUsers: input.currentUsers,
+    currentUserEncryptionKeys: await Promise.all(
+      input.currentUsers.map((user) =>
+        createSyntheticUserEncryptionKeyTarget({
+          publicKey: user.encapsulationPublicKey,
+          userId: user.userId,
+        }),
+      ),
+    ),
     currentUserSecretKey: input.fixture.creatorKem.secretKey,
     localPolicyCheckpoint: null,
     signerUserId: input.fixture.signerUserId,
     signingFingerprint: input.fixture.signingFingerprint,
     signingKeyPair: input.fixture.signingKeyPair,
     targetUser: input.targetUser,
+    targetUserEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      publicKey: input.targetUser.encapsulationPublicKey,
+      userId: input.targetUser.userId,
+    }),
   });
 
   return policyBundleAfterMutation({ mutation, previous: input.currentPolicy });
@@ -184,6 +201,10 @@ async function createMutationApi(
       memberGroupId: fixture.memberGroupId,
       organizationId: fixture.organizationId,
       signingKeyPair: fixture.signingKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: fixture.creatorKem.publicKey,
+        userId: fixture.signerUserId,
+      }),
       userId: fixture.signerUserId,
     }),
   );

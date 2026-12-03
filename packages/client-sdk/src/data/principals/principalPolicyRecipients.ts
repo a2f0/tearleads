@@ -6,12 +6,10 @@ import type {
 } from "@tearleads/validators/request";
 import type { PrincipalMemberEnvelopeResponse } from "@tearleads/validators/response";
 import { assertPrincipalIdentityCommitments } from "../principalContracts/principalIdentityCommitments";
-import type { TrustedUserIdentity } from "../trustedUserIdentity";
-
-type PrincipalRekeyRecipient = {
-  readonly encapsulationPublicKey: Uint8Array;
-  readonly userId: string;
-};
+import type {
+  TrustedUserIdentity,
+  UserEncryptionKeyTarget,
+} from "../trustedUserIdentity";
 
 function toPrincipalMemberEnvelopeRequest(input: {
   readonly envelope: {
@@ -19,10 +17,12 @@ function toPrincipalMemberEnvelopeRequest(input: {
     readonly kemCipherText: Uint8Array;
     readonly wrappedKey: Uint8Array;
   };
-  readonly userId: string;
+  readonly recipient: UserEncryptionKeyTarget;
 }): PrincipalMemberEnvelopeRequest {
   return {
-    userId: input.userId,
+    userId: input.recipient.userId,
+    userDeviceStateHash: input.recipient.userDeviceStateHash,
+    userKeyEpoch: input.recipient.userKeyEpoch,
     memberKeyFingerprint: input.envelope.keyFingerprint,
     kemCipherText: bytesToBase64(input.envelope.kemCipherText),
     wrappedKey: bytesToBase64(input.envelope.wrappedKey),
@@ -42,26 +42,26 @@ export function toRecipientEntries(
 /** Every projected member is a user, so there is no group recipient branch. */
 function toRekeyRecipientEntries(input: {
   readonly projection: ReadonlyArray<PrincipalProjectionMemberRequest>;
-  readonly users: ReadonlyArray<TrustedUserIdentity>;
-}): PrincipalRekeyRecipient[] {
-  const usersById = new Map(input.users.map((user) => [user.userId, user]));
+  readonly userEncryptionKeys: ReadonlyArray<UserEncryptionKeyTarget>;
+}): UserEncryptionKeyTarget[] {
+  const keysById = new Map(
+    input.userEncryptionKeys.map((target) => [target.userId, target]),
+  );
 
   return input.projection.map((member) => {
-    const user = usersById.get(member.userId);
-    if (!user) {
-      throw new Error(`Missing recipient key for user ${member.userId}`);
+    const target = keysById.get(member.userId);
+    if (!target) {
+      throw new Error(`Missing user encryption key for user ${member.userId}`);
     }
 
-    return {
-      encapsulationPublicKey: user.encapsulationPublicKey,
-      userId: user.userId,
-    };
+    return target;
   });
 }
 
 export async function rewrapProjectionMemberEnvelopes(input: {
   readonly projection: ReadonlyArray<PrincipalProjectionMemberRequest>;
   readonly secretKey: Uint8Array;
+  readonly userEncryptionKeys: ReadonlyArray<UserEncryptionKeyTarget>;
   readonly users: ReadonlyArray<TrustedUserIdentity>;
 }): Promise<PrincipalMemberEnvelopeRequest[]> {
   const users = new Map(input.users.map((user) => [user.userId, user]));
@@ -76,13 +76,17 @@ export async function rewrapProjectionMemberEnvelopes(input: {
   }
   const wrappedRecipients = await wrapDekForRecipients(
     input.secretKey,
-    recipients.map((recipient) => recipient.encapsulationPublicKey),
+    recipients.map((recipient) => recipient.publicKey),
   );
 
-  return wrappedRecipients.map((envelope, index) =>
-    toPrincipalMemberEnvelopeRequest({
+  return wrappedRecipients.map((envelope, index) => {
+    const recipient = recipients[index];
+    if (!recipient) {
+      throw new Error("Missing recipient entry for wrapped member envelope");
+    }
+    return toPrincipalMemberEnvelopeRequest({
       envelope,
-      userId: recipients[index]?.userId ?? "",
-    }),
-  );
+      recipient,
+    });
+  });
 }

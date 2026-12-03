@@ -4,8 +4,8 @@ import {
   generateSigningSeedAndKeyPair,
 } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
+import { createRecipientIdentityResolver } from "../../../../../test/helpers/data/containerFixtures";
 import { createContainerServer } from "../../../../../test/helpers/data/containerMutationServer";
-import { createTestTrustedUserIdentity } from "../../../../../test/helpers/data/trustedUserIdentity";
 import { createRotatedAncestorFixture } from "../../../../../test/helpers/workflows/ancestorRotationRecovery";
 import { createContainerMutationServiceFixture } from "../../../../../test/helpers/workflows/containerMutationServiceFixture";
 import { assertContainerKekPathCurrent } from "../../../../data/documents/shared/containerKek/containerKekCurrency";
@@ -54,13 +54,11 @@ test("sharing below a lazily stale chain repairs it first", async () => {
       encapsulationSecretKey: owner.targetSecretKey,
       execSql: owner.execSql,
       reportSecurityIncident: async () => {},
-      resolveTrustedUserIdentity: async (userId) =>
-        createTestTrustedUserIdentity({
-          userId,
-          encapsulationPublicKey: recipientKem.publicKey,
-          signingPublicKey: recipientSigning.signingPublicKey,
-          signingKeyFingerprint: "leaf-writer-signing-key",
-        }),
+      resolveTrustedUserIdentity: createRecipientIdentityResolver({
+        encapsulationPublicKey: recipientKem.publicKey,
+        signingPublicKey: recipientSigning.signingPublicKey,
+        signingKeyFingerprint: "leaf-writer-signing-key",
+      }),
     }).shareRemoteContainer({
       accessLevel: "write",
       author: owner.author,

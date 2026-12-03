@@ -7,6 +7,7 @@ import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { routeApp } from "../../src/routeApp";
 import { addMemberGroupUser, addMemberGroupUsers } from "./organizationMember";
+import { seedGenesisUserDeviceState } from "./userDeviceStateFixtures";
 
 export const REVENUECAT_WEBHOOK_SECRET = "Bearer test-revenuecat-secret";
 export const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
@@ -65,6 +66,18 @@ export async function addSyntheticEffectiveOrganizationMembers(input: {
         encapsulationKeyFingerprint: await toFingerprint(member.kem.publicKey),
         defaultOrganizationId: input.organizationId,
       })),
+    ),
+  );
+  await Promise.all(
+    members.map((member) =>
+      seedGenesisUserDeviceState({
+        device: member.device,
+        encapsulationPublicKey: member.kem.publicKey,
+        signingPrivateKey: member.signing.signingPrivateKey,
+        signingPublicKey: member.signing.signingPublicKey,
+        userId: member.userId,
+        userKeyEpochSecret: member.userKeyEpochSecret,
+      }),
     ),
   );
   await addMemberGroupUsers({

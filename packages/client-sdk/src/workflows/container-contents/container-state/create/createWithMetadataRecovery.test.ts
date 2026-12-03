@@ -111,25 +111,33 @@ test.each([
         containerId: "history-race-child",
         parentContainerId: parent.projection.containerId,
         parentProjection: parent.projection,
-        resolveProjectionUserKey: async (id) => {
-          if (
-            kind !== "submit-error" &&
-            (!injected ||
-              kind === "still-unavailable" ||
-              kind === "still-rollback")
-          ) {
-            injected = true;
-            if (kind === "integrity")
-              throw new KeyingVerificationError(
-                "equivocation",
-                "Conflicting head",
-              );
-            if (kind === "rollback-after-refresh" || kind === "still-rollback")
-              throw staleRollback;
-            throw unavailable;
-          }
-          return resolveIdentity(id);
-        },
+        resolveProjectionUserKey: Object.assign(
+          async (id: string) => {
+            if (
+              kind !== "submit-error" &&
+              (!injected ||
+                kind === "still-unavailable" ||
+                kind === "still-rollback")
+            ) {
+              injected = true;
+              if (kind === "integrity")
+                throw new KeyingVerificationError(
+                  "equivocation",
+                  "Conflicting head",
+                );
+              if (
+                kind === "rollback-after-refresh" ||
+                kind === "still-rollback"
+              )
+                throw staleRollback;
+              throw unavailable;
+            }
+            return resolveIdentity(id);
+          },
+          resolveIdentity.userDeviceChain
+            ? { userDeviceChain: resolveIdentity.userDeviceChain }
+            : {},
+        ),
         runtime,
         stillCurrent: () => current,
       });

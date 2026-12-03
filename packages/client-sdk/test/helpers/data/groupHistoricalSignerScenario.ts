@@ -2,6 +2,7 @@ import {
   computeContainerKekMaterialId,
   deriveContainerKekRecipientTargets,
   deriveContainerKekWrappingPublicKey,
+  deriveUserRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   toFingerprint,
@@ -36,6 +37,11 @@ import {
 } from "./ancestorCitationScenario";
 import { historicalGroupPolicy } from "./historicalGroupPolicy";
 import { createTestTrustedUserIdentity } from "./trustedUserIdentity";
+import {
+  createTestUserDeviceState,
+  type TestUserDeviceStateFixture,
+  withTestUserDeviceChain,
+} from "./userEncryptionKeyFixtures";
 
 // A group admin signs a child head and a document link, then is removed from
 // the group; the root adopts the successor policy. A cold device receives the
@@ -49,13 +55,22 @@ const GROUP_CHILD_ID = "group-child";
 const GROUP_DOCUMENT_ID = "group-document";
 
 interface Participant extends Signer {
+  readonly deviceState: TestUserDeviceStateFixture;
   readonly kem: ReturnType<typeof generateKemSeedAndKeyPair>;
 }
 
-function participant(userId: string): Participant {
+async function participant(userId: string): Promise<Participant> {
+  const keyPair = generateSigningSeedAndKeyPair();
+  const kem = generateKemSeedAndKeyPair();
+  const deviceState = await createTestUserDeviceState({
+    encapsulationKeyPair: kem,
+    signingKeyPair: keyPair,
+    userId,
+  });
   return {
-    kem: generateKemSeedAndKeyPair(),
-    keyPair: generateSigningSeedAndKeyPair(),
+    deviceState,
+    kem,
+    keyPair,
     userId,
   };
 }
@@ -75,10 +90,10 @@ async function materialId(containerId: string, keyEpoch: number) {
 }
 
 export async function createGroupHistoricalSignerScenario() {
-  const alice = participant("alice");
-  const mallory = participant("mallory");
-  const reader = participant("reader");
-  const peer = participant("peer");
+  const alice = await participant("alice");
+  const mallory = await participant("mallory");
+  const reader = await participant("reader");
+  const peer = await participant("peer");
   const { currentHead, firstHead, policy, policyEvidence, projectionBundles } =
     await historicalGroupPolicy({
       organizationId: ORGANIZATION_ID,
@@ -102,6 +117,7 @@ export async function createGroupHistoricalSignerScenario() {
       { accessLevel: "admin", subjectType: "user", subjectId: alice.userId },
     ],
     referencedPrincipalHeads: [firstHead],
+    referencedUserDeviceHeads: [alice.deviceState.referencedHead],
     signer: alice.keyPair,
     signerUserId: alice.userId,
   });
@@ -121,6 +137,7 @@ export async function createGroupHistoricalSignerScenario() {
         containerKeyEpochId: childKeyEpochId,
         directGrants: [],
         referencedPrincipalHeads: [],
+        referencedUserDeviceHeads: [],
       },
       dependencyManifestHashes: [root1.manifestHash],
       objectId: GROUP_CHILD_ID,
@@ -138,6 +155,7 @@ export async function createGroupHistoricalSignerScenario() {
   const child2 = await grantBy({
     cited: [root1.manifestHash, child1.manifestHash],
     previous: child1,
+    referencedUserDeviceHead: reader.deviceState.referencedHead,
     signer: mallory,
     subjectId: reader.userId,
   });
@@ -153,6 +171,7 @@ export async function createGroupHistoricalSignerScenario() {
       keyringHash: await fixtureHash("group-root-keyring"),
       predecessorBridgeHash: await fixtureHash("group-root-bridge"),
       referencedPrincipalHeads: [currentHead],
+      referencedUserDeviceHeads: [alice.deviceState.referencedHead],
     },
     cited: [root1.manifestHash],
     previous: root1,
@@ -160,22 +179,29 @@ export async function createGroupHistoricalSignerScenario() {
     state: () => ({
       containerKeyEpochId: rootKeyEpochIds[1],
       referencedPrincipalHeads: [currentHead],
+      referencedUserDeviceHeads: [alice.deviceState.referencedHead],
     }),
   });
   const participants = [alice, mallory, peer, reader];
-  const resolveUserKey = async (userId: string) => {
-    const signer = participants.find((entry) => entry.userId === userId);
-    return signer
-      ? createTestTrustedUserIdentity({
-          encapsulationPublicKey: signer.kem.publicKey,
-          signingKeyFingerprint: await toFingerprint(
-            signer.keyPair.signingPublicKey,
-          ),
-          signingPublicKey: signer.keyPair.signingPublicKey,
-          userId,
-        })
-      : null;
-  };
+  const resolveUserKey = withTestUserDeviceChain(
+    async (userId: string) => {
+      const signer = participants.find((entry) => entry.userId === userId);
+      return signer
+        ? createTestTrustedUserIdentity({
+            encapsulationPublicKey: signer.kem.publicKey,
+            signingKeyFingerprint: await toFingerprint(
+              signer.keyPair.signingPublicKey,
+            ),
+            signingPublicKey: signer.keyPair.signingPublicKey,
+            userId,
+          })
+        : null;
+    },
+    participants.map((entry) => ({
+      progress: entry.deviceState.progress,
+      userId: entry.userId,
+    })),
+  );
   return {
     alice,
     child1,
@@ -209,11 +235,13 @@ async function userRecipientKeys(
           (entry) => entry.userId === grant.subjectId,
         );
         if (!user) throw new Error(`No recipient key for ${grant.subjectId}`);
-        const fingerprint = await toFingerprint(user.kem.publicKey);
+        const target = user.deviceState.userEncryptionKey;
         return {
-          recipientKeyEpochId: `user:${user.userId}:encapsulation:${fingerprint}`,
-          recipientKeyFingerprint: fingerprint,
+          recipientKeyEpochId: deriveUserRecipientKeyEpochId(target),
+          recipientKeyFingerprint: target.keyFingerprint,
+          userDeviceStateHash: target.userDeviceStateHash,
           userId: user.userId,
+          userKeyEpoch: target.userKeyEpoch,
         };
       }),
   );

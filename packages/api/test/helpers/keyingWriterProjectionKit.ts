@@ -1,29 +1,27 @@
 import { expect } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { containers, organizations, users } from "@tearleads/api-shared/schema";
-import type {
-  AttachmentAccessEventBody,
-  ContainerAccessEventBody,
-  ContainerAccessManifestState,
-  ContainerKeyEpoch,
-  ContainerKeyWrap,
-  ContainerUserRecipientKey,
-  DocumentAccessEventBody,
-  DocumentLinkAccessEventBody,
-  DocumentLinkSetManifestState,
-  KeyingCanonicalJson,
-  VerifiedAccessEvent,
-  VerifiedContainerAccessManifest,
-  VerifiedContainerKekState,
-  VerifiedPrincipalPolicy,
-} from "@tearleads/crypto";
 import {
+  type AttachmentAccessEventBody,
+  type ContainerAccessEventBody,
+  type ContainerAccessManifestState,
+  type ContainerKeyEpoch,
+  type ContainerKeyWrap,
+  type ContainerUserRecipientKey,
   computeAccessEventBodyHash,
   computeAccessManifestHash,
   computeDocumentContentKeyTargetHash,
+  type DocumentAccessEventBody,
+  type DocumentLinkAccessEventBody,
   deriveContainerAccessManifest,
   deriveDocumentLinkSetManifest,
+  type KeyingCanonicalJson,
+  parseUserRecipientKeyEpochId,
   signAccessEvent,
+  type VerifiedAccessEvent,
+  type VerifiedContainerAccessManifest,
+  type VerifiedContainerKekState,
+  type VerifiedPrincipalPolicy,
   verifyContainerKekState,
   verifySignedAccessEvent,
 } from "@tearleads/crypto";
@@ -259,11 +257,21 @@ export function userRecipientKeysFromRecipientTargets(
 ): ContainerUserRecipientKey[] {
   return recipientTargets
     .filter((target) => target.recipientKind === "user")
-    .map((target) => ({
-      userId: target.recipientId,
-      recipientKeyEpochId: target.recipientKeyEpochId,
-      recipientKeyFingerprint: target.recipientKeyFingerprint,
-    }));
+    .map((target) => {
+      const parsed = parseUserRecipientKeyEpochId(target.recipientKeyEpochId);
+      if (!parsed) {
+        throw new Error(
+          `Expected user recipientKeyEpochId, got ${target.recipientKeyEpochId}`,
+        );
+      }
+      return {
+        userId: target.recipientId,
+        userDeviceStateHash: parsed.userDeviceStateHash,
+        userKeyEpoch: parsed.userKeyEpoch,
+        recipientKeyEpochId: target.recipientKeyEpochId,
+        recipientKeyFingerprint: target.recipientKeyFingerprint,
+      };
+    });
 }
 
 export function userRecipientKeysFromKekTargets(
@@ -402,6 +410,9 @@ export async function createDocumentRequest(input: {
   readonly root: StoredRootFixture;
 }): Promise<DocumentCreateRequest> {
   const documentId = input.documentId ?? crypto.randomUUID();
+  const containerPath = input.containerPath ?? [input.root.bundle];
+  const organizationId = asVerifiedContainerManifest(input.root.bundle).state
+    .organizationId;
   const body: DocumentLinkAccessEventBody = {
     blobRewraps: [],
     eventType: "document.link",
@@ -410,27 +421,22 @@ export async function createDocumentRequest(input: {
   };
   const event = await createSignedAccessEvent({
     body,
-    dependencyManifestHashes: (input.containerPath ?? [input.root.bundle]).map(
-      (bundle) => bundle.manifestHash,
-    ),
+    dependencyManifestHashes: containerPath.map((b) => b.manifestHash),
     objectId: documentId,
     objectKind: "document",
-    organizationId: asVerifiedContainerManifest(input.root.bundle).state
-      .organizationId,
+    organizationId,
     previousManifestHash: null,
     signer: input.owner,
   });
-  const state: DocumentLinkSetManifestState = {
+  const manifest = await deriveDocumentLinkSetManifest({
     version: 1,
     documentId,
-    organizationId: asVerifiedContainerManifest(input.root.bundle).state
-      .organizationId,
+    organizationId,
     epoch: 1,
     previousManifestHash: null,
     eventHash: event.eventHash,
     linkedContainerIds: [input.root.kekState.containerId],
-  };
-  const manifest = await deriveDocumentLinkSetManifest(state);
+  });
   const manifestHash = await computeAccessManifestHash(manifest);
   const targets = [
     {
@@ -447,12 +453,10 @@ export async function createDocumentRequest(input: {
       event: event.event as unknown as Record<string, unknown>,
       body: body as unknown as Record<string, unknown>,
       expectedManifestHash: manifestHash,
-      targetContainerPathRefs: (input.containerPath ?? [input.root.bundle]).map(
-        (bundle) => ({
-          containerId: asVerifiedContainerManifest(bundle).state.containerId,
-          manifestHash: bundle.manifestHash,
-        }),
-      ),
+      targetContainerPathRefs: containerPath.map((bundle) => ({
+        containerId: asVerifiedContainerManifest(bundle).state.containerId,
+        manifestHash: bundle.manifestHash,
+      })),
       contentKeyBundle: {
         contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
         contentKeyEpoch: 1,
@@ -477,12 +481,13 @@ export async function createDocument(input: {
   readonly root: StoredRootFixture;
 }): Promise<CreatedDocumentFixture> {
   const request = await createDocumentRequest(input);
+  const headers = {
+    Authorization: `Bearer ${input.owner.token}`,
+    "Content-Type": "application/json",
+  };
   const createResponse = await routeApp.request("/documents", {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${input.owner.token}`,
-      "Content-Type": "application/json",
-    },
+    headers,
     body: JSON.stringify(request),
   });
   expect(createResponse.status).toBe(200);

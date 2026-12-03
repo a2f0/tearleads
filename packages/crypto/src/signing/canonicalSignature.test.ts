@@ -128,7 +128,9 @@ test("all ML-DSA-87 signature verifiers reject non-canonical base64 encodings", 
     {
       kemCipherText: bytesToBase64(wrapped.kemCipherText),
       memberKeyFingerprint: wrapped.keyFingerprint,
+      userDeviceStateHash: "a".repeat(64),
       userId,
+      userKeyEpoch: 1,
       wrappedKey: bytesToBase64(wrapped.wrappedKey),
     },
   ];

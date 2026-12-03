@@ -67,6 +67,7 @@ async function buildContainerGroupGrantMutation(input: {
     containerKeyEpochId: previous.state.containerKeyEpochId,
     grant,
     referencedPrincipalHead: reference,
+    referencedUserDeviceHead: null,
   };
   const event = await createSignedAccessEvent({
     body,

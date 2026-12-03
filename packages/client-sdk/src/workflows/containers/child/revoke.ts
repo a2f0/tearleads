@@ -51,6 +51,7 @@ import {
 } from "../../../data/keyingProjectionVerification";
 import type { PrincipalPolicyCurrentEvidence } from "../../../data/principalContracts/principalPolicyEvidence";
 import { ProjectionDependencyUnavailableError } from "../../../data/shared/dependencyUnavailable";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import {
   type ContainerRotationBag,
@@ -179,7 +180,7 @@ export async function buildMaterializedContainerRevokePlan(input: {
   resolveProjectionUserKey: ProjectionUserKeyResolver;
   signedAt?: string | undefined;
   stillCurrent?: (() => boolean) | undefined;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
   warmReferencedPrincipalPolicies?: ReferencedPrincipalPolicyWarmer | undefined;
 }): Promise<MaterializedContainerRevokePlan> {
   const resolveProjectionUserKey = requireProjectionUserKeyResolver(

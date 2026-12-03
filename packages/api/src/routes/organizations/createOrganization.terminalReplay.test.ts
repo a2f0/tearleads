@@ -17,6 +17,7 @@ import {
 } from "../../../test/helpers/containerParentLaneQuery";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
+import { seedSdkUserDeviceEnrollment } from "../../../test/helpers/userDeviceStateFixtures";
 import { routeApp } from "../../routeApp";
 import { runOrganizationPurgeMaintenance } from "../../services/billing/organizationPurge";
 
@@ -25,6 +26,11 @@ async function openDevice(
   database: Awaited<ReturnType<typeof createTestExecSql>>,
   apiBaseUrl: string,
 ) {
+  await seedSdkUserDeviceEnrollment(
+    database.execSql,
+    user,
+    new URL(apiBaseUrl).origin,
+  );
   const sdk = new Tearleads({
     apiBaseUrl,
     blobStoreFactory: () => createMemoryBlobStore(),

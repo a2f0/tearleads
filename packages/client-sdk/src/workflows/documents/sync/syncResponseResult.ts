@@ -33,6 +33,7 @@ import type {
   ReferencedPrincipalPolicyWarmer,
 } from "../../../data/keyingProjectionVerification";
 import type { PendingUpdateRecord } from "../../../data/persistence/documents/records";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { TerminalSubmitFailureHandler } from "../syncFailures/syncFailureClassification";
 import { unwrapDocumentSyncResponseContentKeys } from "../syncPlan/syncContentKeys";
@@ -77,7 +78,7 @@ type SyncRemoteDocumentResultInput = {
   resolveWriterPublicKey: DocumentWriterPublicKeyResolver;
   response: DocumentSyncResponse;
   stillCurrent?: (() => boolean) | undefined;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
   validateIncomingUpdates: IncomingDocumentSyncUpdateValidator;
   writerProjection: DocumentWriterProjectionResponse;
 };

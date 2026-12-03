@@ -115,26 +115,6 @@ export async function loadUserIdentityRows(
 }
 
 /**
- * The identity rows this transaction already holds whole, among `userIds`:
- * for a reader of fewer columns, which selects only the rest its own way.
- * Sends no statement, and an identity read still in flight is waited for.
- */
-export async function memoizedUserIdentityRows(
-  executor: DatabaseSession,
-  userIds: readonly string[],
-): Promise<Map<string, StoredUserIdentity>> {
-  const identities = new Map<string, StoredUserIdentity>();
-  const memo = transactionIdentities.get(executor);
-  if (!memo) return identities;
-  for (const id of new Set(userIds)) {
-    // A failed read is its own caller's to report and forget.
-    const identity = await memo.get(id)?.catch(() => undefined);
-    if (identity) identities.set(id, identity);
-  }
-  return identities;
-}
-
-/**
  * Insert a user, and keep for the transaction the identity row the insert
  * returned: no other transaction can change it, and its key columns are
  * never updated. Null, with nothing kept, when a user already holds the

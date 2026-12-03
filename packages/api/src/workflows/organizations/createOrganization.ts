@@ -15,6 +15,7 @@ import {
   isCreateOrganizationResponse,
 } from "@tearleads/validators/response";
 import { and, eq, isNull } from "drizzle-orm";
+import { loadCurrentUserDeviceHead } from "../../access/read/userDeviceHeads";
 import { sha256Hex } from "../../utils/sha256";
 import {
   assertOrganizationCanSync,
@@ -68,10 +69,17 @@ async function readProvisioningSigner(
   if (!user) {
     throw new OrganizationProvisioningError("User not found", 404);
   }
+  const deviceHead = await loadCurrentUserDeviceHead(db, userId);
+  if (!deviceHead) {
+    throw new OrganizationProvisioningError("User device state not found", 409);
+  }
   return {
     encapsulationFingerprint: user.encapsulationKeyFingerprint,
     fingerprint: user.fingerprint,
     signingPublicKey: base64ToBytes(user.signingPublicKey),
+    userDeviceStateHash: deviceHead.stateHash,
+    userKeyEpoch: deviceHead.keyEpoch,
+    userEncryptionKeyFingerprint: deviceHead.userEncryptionKeyFingerprint,
   };
 }
 

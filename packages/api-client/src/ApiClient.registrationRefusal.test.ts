@@ -44,6 +44,7 @@ testApiClient(
         registration.initialOrganizationProfileDocument,
         registration.initialSystemContainers,
         "2000-01-01",
+        registration.initialUserDeviceState,
       ),
     ).resolves.toBeNull();
 

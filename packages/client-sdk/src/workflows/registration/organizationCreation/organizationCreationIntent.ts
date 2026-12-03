@@ -33,7 +33,10 @@ interface OrganizationCreationScope {
 
 /** Only unresolved, same-user operations coalesce; completion releases the intent. */
 export function organizationCreationIntent(
-  input: Omit<OrganizationProvisioningArtifactsInput, "rootContainerId"> &
+  input: Omit<
+    OrganizationProvisioningArtifactsInput,
+    "rootContainerId" | "userEncryptionKey" | "userEncryptionKeyPair"
+  > &
     OrganizationCreationScope,
 ): string | undefined {
   if (input.replacesOrganizationId || input.nativeSubscriptionRestore) return;

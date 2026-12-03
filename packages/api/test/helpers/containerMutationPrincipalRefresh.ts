@@ -1,10 +1,14 @@
 import type {
   ContainerGrantPrincipalHead,
   ContainerKekRecipientTarget,
+  ContainerUserRecipientKey,
   VerifiedContainerKekState,
   VerifiedPrincipalPolicy,
 } from "@tearleads/crypto";
-import { derivePrincipalRecipientKeyEpochId } from "@tearleads/crypto";
+import {
+  derivePrincipalRecipientKeyEpochId,
+  parseUserRecipientKeyEpochId,
+} from "@tearleads/crypto";
 
 function replacementHead(
   policy: VerifiedPrincipalPolicy,
@@ -81,13 +85,23 @@ export function refreshContainerMutationPrincipal(input: {
           : target,
       )
     : [...input.currentRecipientTargets];
-  const userRecipientKeys = recipientTargets
+  const userRecipientKeys: ContainerUserRecipientKey[] = recipientTargets
     .filter((target) => target.recipientKind === "user")
-    .map((target) => ({
-      userId: target.recipientId,
-      recipientKeyEpochId: target.recipientKeyEpochId,
-      recipientKeyFingerprint: target.recipientKeyFingerprint,
-    }));
+    .map((target) => {
+      const parsed = parseUserRecipientKeyEpochId(target.recipientKeyEpochId);
+      if (!parsed) {
+        throw new Error(
+          `Expected user recipientKeyEpochId, got ${target.recipientKeyEpochId}`,
+        );
+      }
+      return {
+        userId: target.recipientId,
+        userDeviceStateHash: parsed.userDeviceStateHash,
+        userKeyEpoch: parsed.userKeyEpoch,
+        recipientKeyEpochId: target.recipientKeyEpochId,
+        recipientKeyFingerprint: target.recipientKeyFingerprint,
+      };
+    });
 
   return {
     principalPolicies,

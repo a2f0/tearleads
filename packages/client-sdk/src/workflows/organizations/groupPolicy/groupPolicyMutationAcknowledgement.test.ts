@@ -32,6 +32,7 @@ import {
   createFixtureUserIdentity,
   createTestTrustedUserIdentity,
 } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import {
   acknowledgeGroupPolicyBundle,
   acknowledgeGroupPolicyState,
@@ -57,6 +58,7 @@ async function acknowledgementFixture() {
     signingKeyPair,
   });
   const currentPolicy = await policyBundleFromInitialRequest(initialRequest);
+  const targetUserId = crypto.randomUUID();
   const mutation = await buildAddGroupUserPolicyRequest({
     currentPolicy,
     currentPolicySignerPublicKeys: [
@@ -67,17 +69,22 @@ async function acknowledgementFixture() {
       },
     ],
     currentUsers: [],
+    currentUserEncryptionKeys: [],
     currentUserSecretKey: creatorKem.secretKey,
     localPolicyCheckpoint: null,
     signerUserId,
     signingFingerprint,
     signingKeyPair,
     targetUser: createTestTrustedUserIdentity({
-      userId: crypto.randomUUID(),
+      userId: targetUserId,
       encapsulationPublicKey: targetKem.publicKey,
       encapsulationKeyFingerprint: await toFingerprint(targetKem.publicKey),
       signingKeyFingerprint: signingFingerprint,
       signingPublicKey: signingKeyPair.signingPublicKey,
+    }),
+    targetUserEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      publicKey: targetKem.publicKey,
+      userId: targetUserId,
     }),
   });
   const stateHash = await computePrincipalStateHash(mutation.state);
@@ -269,6 +276,7 @@ test("group policy acknowledgements match container commitments by hash", async 
     structuralHash: hash("5"),
     grantRoot: hash("6"),
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
     keyTargetHash: hash("7"),
   };
   const manifestHash = await computeAccessManifestHash(manifest);

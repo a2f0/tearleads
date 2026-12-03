@@ -1,0 +1,4 @@
+ALTER TABLE "access_manifests" ADD COLUMN "referenced_user_device_heads" jsonb DEFAULT '[]'::jsonb NOT NULL;--> statement-breakpoint
+ALTER TABLE "principal_member_envelopes" ADD COLUMN "user_device_state_hash" text NOT NULL;--> statement-breakpoint
+ALTER TABLE "principal_member_envelopes" ADD COLUMN "user_key_epoch" bigint NOT NULL;--> statement-breakpoint
+ALTER TABLE "principal_member_envelopes" ADD CONSTRAINT "principal_member_envelopes_user_key_epoch_range" CHECK ("principal_member_envelopes"."user_key_epoch" >= 1 AND "principal_member_envelopes"."user_key_epoch" <= 9007199254740991 AND "principal_member_envelopes"."user_key_epoch" = CAST("principal_member_envelopes"."user_key_epoch" AS BIGINT));

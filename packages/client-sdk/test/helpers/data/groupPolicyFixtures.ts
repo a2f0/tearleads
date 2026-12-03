@@ -1,4 +1,3 @@
-import type { ContainerMutationAuthor } from "@tearleads/client-sdk";
 import {
   computeUserIdentityBundleFingerprint,
   encryptGroupMetadata,
@@ -8,9 +7,11 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
+import type { ContainerMutationAuthor } from "../../../src/data/containers/shared/types";
 import { testGroupMetadataKey } from "./groupMetadata";
 
 import { signedPrincipalPolicyBundle } from "./principalPolicyFixtures";
+import { TEST_SYNTHETIC_USER_DEVICE_STATE_HASH } from "./userEncryptionKeyFixtures";
 
 export async function createSuccessorGroupPolicyBundle(input: {
   readonly author: ContainerMutationAuthor;
@@ -53,6 +54,8 @@ export async function createSuccessorGroupPolicyBundle(input: {
     memberEnvelopes: [
       {
         userId: input.userId,
+        userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+        userKeyEpoch: 1,
         memberKeyFingerprint: wrappedMember.keyFingerprint,
         kemCipherText: bytesToBase64(wrappedMember.kemCipherText),
         wrappedKey: bytesToBase64(wrappedMember.wrappedKey),

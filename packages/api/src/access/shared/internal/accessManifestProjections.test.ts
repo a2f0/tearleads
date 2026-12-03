@@ -32,6 +32,7 @@ function manifestRow(
         version: 1,
       },
     ],
+    referencedUserDeviceHeads: [],
     state: {},
     structuralHash: "structural-hash",
     verificationMac: null,

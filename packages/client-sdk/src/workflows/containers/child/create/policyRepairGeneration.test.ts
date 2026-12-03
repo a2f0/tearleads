@@ -14,6 +14,7 @@ import {
   principalPolicyHead,
 } from "../../../../../test/helpers/data/principalPolicyFixtures";
 import { createTestTrustedUserIdentity } from "../../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { createRepairWarmer } from "../../../../../test/helpers/workflows/principalPolicyRepair";
 import { KeyingCheckpointRepository } from "../../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import { buildInitialOrganizationPolicyRequest } from "../../../../data/principals/organizationPolicyRequest";
@@ -131,6 +132,10 @@ test("container creation consumes a sixteen-bundle page and its remainder, then 
           signingPrivateKey: author.signerPrivateKey,
           signingPublicKey,
         },
+        userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+          publicKey: memberKem.publicKey,
+          userId: author.signerUserId,
+        }),
         userId: author.signerUserId,
       }),
     );

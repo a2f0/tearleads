@@ -8,6 +8,7 @@ import type {
   DocumentCreateApi,
   DocumentLinkSetMutationApi,
 } from "../../../data/documents/shared/types";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { WorkflowRuntimeUtilInput } from "../../shared/runtimeInput";
 
@@ -50,7 +51,7 @@ export interface RemoteDocumentCollaborators {
   readonly api: RemoteDocumentServiceApi;
   readonly execSql: ExecSql;
   /** The local identity's encapsulation secret key; null before it has one. */
-  readonly encapsulationSecretKey: Uint8Array | null;
+  readonly encapsulationSecretKey: UnwrapSecretKey | null;
   /**
    * Reports an organization whose remote sync is held: its writes for a
    * billing block, both directions for a sync pause.

@@ -17,6 +17,7 @@ import type {
   ReferencedPrincipalPolicyWarmer,
 } from "../../../data/keyingProjectionVerification";
 import type { PendingUpdateRecord } from "../../../data/persistence/documents/records";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { WorkflowRuntimeUtilInput } from "../../shared/runtimeInput";
 import type {
@@ -168,5 +169,5 @@ export interface RemoteDocumentSyncPass extends SyncRemoteDocumentRequest {
   apiClient: DocumentSyncApi;
   execSql: ExecSql;
   isRemoteSyncBlocked?: WorkflowRuntimeUtilInput["isRemoteSyncBlocked"];
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
 }

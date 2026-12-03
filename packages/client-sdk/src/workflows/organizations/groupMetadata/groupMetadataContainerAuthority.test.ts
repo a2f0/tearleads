@@ -10,6 +10,7 @@ import {
   policyBundleFromInitialRequest,
 } from "../../../../test/helpers/data/principalPolicyFixtures";
 import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { buildOrganizationProvisioningArtifacts } from "../../registration/organizationProvisioning";
 import { createGroupMetadataContainerVerifier } from "./groupMetadataContainerAuthority";
 
@@ -22,6 +23,11 @@ test("the metadata root must be committed by both reserved group grant indexes",
       identityTrustDomain: "https://api.example.test",
       encapsulationKeyPair: identity,
       signingKeyPair: signing,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: identity.publicKey,
+        userId: "founder",
+      }),
+      userEncryptionKeyPair: identity,
       userId: "founder",
       rootContainerId: "personal-root",
     });

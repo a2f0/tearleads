@@ -123,18 +123,26 @@ function containerManifestEventBody(input: {
       eventType: input.eventType,
       parentManifestHash: input.parentManifestHash,
       referencedPrincipalHeads: [],
+      referencedUserDeviceHeads: [],
     };
   }
 
+  const subjectId = crypto.randomUUID();
   return {
     ...keyState,
     eventType: input.eventType,
     grant: {
       accessLevel: "read",
-      subjectId: crypto.randomUUID(),
+      subjectId,
       subjectType: "user",
     },
     referencedPrincipalHead: null,
+    referencedUserDeviceHead: {
+      userId: subjectId,
+      userDeviceStateHash: "0".repeat(64),
+      userKeyEpoch: 1,
+      keyFingerprint: "1".repeat(64),
+    },
   };
 }
 
@@ -177,6 +185,7 @@ export async function createVerifiedContainerManifest(input: {
     structuralHash: await hashOf(`${input.salt}:structural`),
     grantRoot: await hashOf(`${input.salt}:grant-root`),
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
     keyTargetHash: await hashOf(`${input.salt}:key-target`),
   };
   const verifiedManifest = await verifyAccessManifest({
@@ -208,6 +217,7 @@ export async function createVerifiedContainerManifest(input: {
       containerKeyEpochId,
       directGrants: [],
       referencedPrincipalHeads: [],
+      referencedUserDeviceHeads: [],
     },
   } as unknown as VerifiedContainerAccessManifest;
 }

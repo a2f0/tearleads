@@ -1,8 +1,10 @@
 import type { PrincipalProjectionMemberRequest } from "@tearleads/validators/request";
 import {
   requireTrustedUserIdentityResolver,
+  resolveCurrentUserEncryptionTarget,
   type TrustedUserIdentity,
   type TrustedUserIdentityResolver,
+  type UserEncryptionKeyTarget,
 } from "../../data/trustedUserIdentity";
 
 export function projectionUserIds(
@@ -30,4 +32,18 @@ export async function resolveRequiredUserIdentities(input: {
     }
     return identity;
   });
+}
+
+export async function resolveRequiredUserEncryptionTargets(input: {
+  readonly identities: readonly TrustedUserIdentity[];
+  readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
+}): Promise<UserEncryptionKeyTarget[]> {
+  return Promise.all(
+    input.identities.map((identity) =>
+      resolveCurrentUserEncryptionTarget({
+        identity,
+        userDeviceChain: input.resolveTrustedUserIdentity.userDeviceChain,
+      }),
+    ),
+  );
 }

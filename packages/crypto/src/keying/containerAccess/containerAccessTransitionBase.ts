@@ -90,6 +90,7 @@ type ContainerAccessManifestTransitionBase = Omit<
   | "containerKeyPublicKey"
   | "directGrants"
   | "referencedPrincipalHeads"
+  | "referencedUserDeviceHeads"
 >;
 
 export interface PreviousContainerAccessTransition {
@@ -170,6 +171,7 @@ export function deriveContainerCreateManifestState(
     containerKeyPublicKey: body.containerKeyPublicKey,
     directGrants: body.directGrants,
     referencedPrincipalHeads: body.referencedPrincipalHeads,
+    referencedUserDeviceHeads: body.referencedUserDeviceHeads,
   });
 }
 

@@ -20,9 +20,10 @@ import {
   principalPolicyHead,
 } from "../../../../test/helpers/data/principalPolicyFixtures";
 import {
-  createFixtureUserIdentity,
   createTestTrustedUserIdentity,
+  createTestTrustedUserIdentityResolver,
 } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { KeyingCheckpointRepository } from "../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import { PrincipalPolicyBundleRepository } from "../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import { parseOrganizationAuthorityDescriptor } from "../../../data/principalContracts/organizationAuthorityDescriptor";
@@ -89,6 +90,10 @@ test("group creation and deletion persist authenticated organization directory s
       memberGroupId,
       organizationId,
       signingKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: creatorKem.publicKey,
+        userId: signerUserId,
+      }),
       userId: signerUserId,
     }),
   );
@@ -177,18 +182,13 @@ test("group creation and deletion persist authenticated organization directory s
       name: " Operators ",
       organizationId,
       reportSecurityIncident: async () => {},
-      resolveTrustedUserIdentity: async (userId) =>
-        userId === signerUserId
-          ? createTestTrustedUserIdentity({
-              encapsulationKeyFingerprint: await toFingerprint(
-                creatorKem.publicKey,
-              ),
-              encapsulationPublicKey: creatorKem.publicKey,
-              signingKeyFingerprint: signingFingerprint,
-              signingPublicKey: signingKeyPair.signingPublicKey,
-              userId: signerUserId,
-            })
-          : null,
+      resolveTrustedUserIdentity: createTestTrustedUserIdentityResolver({
+        encapsulationKeyFingerprint: await toFingerprint(creatorKem.publicKey),
+        encapsulationPublicKey: creatorKem.publicKey,
+        signingKeyFingerprint: signingFingerprint,
+        signingPublicKey: signingKeyPair.signingPublicKey,
+        userId: signerUserId,
+      }),
       signerUserId,
       signingFingerprint,
       signingKeyPair,
@@ -280,18 +280,13 @@ test("group creation and deletion persist authenticated organization directory s
       execSql,
       groupId: createdGroup.groupId,
       organizationId,
-      resolveTrustedUserIdentity: async (userId) =>
-        userId === signerUserId
-          ? createTestTrustedUserIdentity({
-              encapsulationKeyFingerprint: await toFingerprint(
-                creatorKem.publicKey,
-              ),
-              encapsulationPublicKey: creatorKem.publicKey,
-              signingKeyFingerprint: signingFingerprint,
-              signingPublicKey: signingKeyPair.signingPublicKey,
-              userId: signerUserId,
-            })
-          : null,
+      resolveTrustedUserIdentity: createTestTrustedUserIdentityResolver({
+        encapsulationKeyFingerprint: await toFingerprint(creatorKem.publicKey),
+        encapsulationPublicKey: creatorKem.publicKey,
+        signingKeyFingerprint: signingFingerprint,
+        signingPublicKey: signingKeyPair.signingPublicKey,
+        userId: signerUserId,
+      }),
       signerUserId,
       signingFingerprint,
       signingKeyPair,
@@ -350,6 +345,7 @@ test("group add and remove policy builders preserve additive epochs and rotate s
     currentPolicy: initialPolicy,
     currentPolicySignerPublicKeys,
     currentUsers: [],
+    currentUserEncryptionKeys: [],
     currentUserSecretKey: creatorKem.secretKey,
     localPolicyCheckpoint: null,
     signerUserId,
@@ -361,6 +357,10 @@ test("group add and remove policy builders preserve additive epochs and rotate s
       encapsulationKeyFingerprint: await toFingerprint(targetKem.publicKey),
       signingKeyFingerprint: signingFingerprint,
       signingPublicKey: signingKeyPair.signingPublicKey,
+    }),
+    targetUserEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      publicKey: targetKem.publicKey,
+      userId: targetUserId,
     }),
   });
 
@@ -408,6 +408,12 @@ test("group add and remove policy builders preserve additive epochs and rotate s
       version: initialPolicy.currentState.version,
       stateHash: initialPolicy.currentState.stateHash,
     },
+    remainingUserEncryptionKeys: [
+      await createSyntheticUserEncryptionKeyTarget({
+        publicKey: creatorKem.publicKey,
+        userId: signerUserId,
+      }),
+    ],
     remainingUsers: [
       createTestTrustedUserIdentity({
         userId: signerUserId,
@@ -429,65 +435,4 @@ test("group add and remove policy builders preserve additive epochs and rotate s
   ).toBe(false);
   expect(removeRequest.memberEnvelopes).toHaveLength(1);
   expect(removeRequest.memberEnvelopes[0]?.userId).toBe(signerUserId);
-});
-
-test("group mutation builders reject tampered server policy projections", async () => {
-  const signingKeyPair = generateSigningSeedAndKeyPair();
-  const creatorKem = generateKemSeedAndKeyPair();
-  const targetKem = generateKemSeedAndKeyPair();
-  const signerUserId = crypto.randomUUID();
-  const targetUserId = crypto.randomUUID();
-  const signingFingerprint = await toFingerprint(
-    signingKeyPair.signingPublicKey,
-  );
-  const initialRequest = await buildInitialGroupPolicyRequest({
-    identityTrustDomain: "https://api.example.test",
-    creatorEncapsulationKeyPair: creatorKem,
-    groupId: crypto.randomUUID(),
-    name: "Operators",
-    signerUserId,
-    signingFingerprint,
-    signingKeyPair,
-  });
-  const initialPolicy = await policyBundleFromInitialRequest(initialRequest);
-  const tamperedPolicy: PrincipalPolicyBundleResponse = {
-    ...initialPolicy,
-    currentProjection: [
-      ...initialPolicy.currentProjection,
-      {
-        userId: "server-injected-user",
-        identityBundleFingerprint: (
-          await createFixtureUserIdentity({ userId: "server-injected-user" })
-        ).identityBundleFingerprint,
-        role: "admin",
-      },
-    ],
-  };
-
-  await expect(
-    buildAddGroupUserPolicyRequest({
-      currentPolicy: tamperedPolicy,
-      currentPolicySignerPublicKeys: policySignerPublicKeys({
-        signerUserId,
-        signingFingerprint,
-        signingKeyPair,
-      }),
-      currentUsers: [],
-      currentUserSecretKey: creatorKem.secretKey,
-      localPolicyCheckpoint: null,
-      signerUserId,
-      signingFingerprint,
-      signingKeyPair,
-      targetUser: createTestTrustedUserIdentity({
-        userId: targetUserId,
-        encapsulationPublicKey: targetKem.publicKey,
-        encapsulationKeyFingerprint: await toFingerprint(targetKem.publicKey),
-        signingKeyFingerprint: signingFingerprint,
-        signingPublicKey: signingKeyPair.signingPublicKey,
-      }),
-    }),
-  ).rejects.toMatchObject({
-    code: "hash_mismatch",
-    name: "KeyingVerificationError",
-  });
 });

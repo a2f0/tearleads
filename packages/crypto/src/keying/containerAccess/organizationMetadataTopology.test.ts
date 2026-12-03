@@ -43,6 +43,7 @@ test.each(["independent", "child", "foreign-slot"] as const)(
         },
       ],
       referencedPrincipalHeads: [],
+      referencedUserDeviceHeads: parent.state.referencedUserDeviceHeads,
     };
     const event = await createVerifiedContainerAccessEvent({
       body,

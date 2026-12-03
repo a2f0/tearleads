@@ -41,16 +41,24 @@ test.each([
         historyMode: "raw",
         localVersionVector: null,
         persistedState: persistedStateFromProjection(fixture.writerProjection),
-        resolveProjectionUserKey: async (userId) => {
-          if (injectUnavailable) {
-            injectUnavailable = false;
-            throw new DocumentRawHistoryUnavailableError(
-              1,
-              new Error("cached projection omitted a predecessor key"),
-            );
-          }
-          return fixture.resolveProjectionUserKey(userId);
-        },
+        resolveProjectionUserKey: Object.assign(
+          async (userId: string) => {
+            if (injectUnavailable) {
+              injectUnavailable = false;
+              throw new DocumentRawHistoryUnavailableError(
+                1,
+                new Error("cached projection omitted a predecessor key"),
+              );
+            }
+            return fixture.resolveProjectionUserKey(userId);
+          },
+          fixture.resolveProjectionUserKey.userDeviceChain
+            ? {
+                userDeviceChain:
+                  fixture.resolveProjectionUserKey.userDeviceChain,
+              }
+            : {},
+        ),
         targetSecretKey: fixture.secretKey,
         ...(supplyWriterProjection
           ? { writerProjection: fixture.writerProjection }

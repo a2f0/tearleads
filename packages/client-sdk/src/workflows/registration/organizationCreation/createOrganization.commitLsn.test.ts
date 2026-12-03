@@ -9,7 +9,7 @@ import {
   PROVISIONING_COMMIT_LSN,
   respondToOrganizationProvisioning,
 } from "../../../../test/helpers/data/organizationProvisioningResponder";
-import { createOrganization } from "./createOrganization";
+import { createEnrolledOrganization as createOrganization } from "../../../../test/helpers/workflows/createEnrolledOrganization";
 
 test("an additional organization records no commit position for its seeded documents", async () => {
   const { close, execSql } = await createTestExecSql(

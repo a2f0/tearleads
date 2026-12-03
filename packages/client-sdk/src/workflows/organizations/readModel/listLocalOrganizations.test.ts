@@ -11,6 +11,7 @@ import {
 import { createTestExecSql } from "@tearleads/test-utils";
 import { execSqlClientFromExecSql } from "../../../../test/helpers/data/execSqlClient";
 import { respondToOrganizationProvisioning } from "../../../../test/helpers/data/organizationProvisioningResponder";
+import { createEnrolledOrganization as createOrganization } from "../../../../test/helpers/workflows/createEnrolledOrganization";
 import { sqlContainerContentsPersistence } from "../../../data/persistence/container-contents/containerContentsPersistence";
 import { deleteDocumentPlacements } from "../../../data/persistence/container-contents/documentContainerProjectionPersistence";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
@@ -19,7 +20,6 @@ import { organizationReadModelState } from "../../../data/sqlite/schema/organiza
 import { getClientSQLitePersistenceRuntime } from "../../../data/sqlite/sqlitePersistenceRuntime";
 import { type ExecSql, ensureSqlTables } from "../../../data/sqlite/sqlSchema";
 import { loadPersistedDocumentContent } from "../../documents/historyContent";
-import { createOrganization } from "../../registration/organizationCreation/createOrganization";
 import { getOrganizationProfileDocumentLocalId } from "../organizationProfile";
 import { deriveOrganizationMetadataContainerSystemSlot } from "../rosterProfileContainer";
 import { listLocalOrganizations } from "./listLocalOrganizations";

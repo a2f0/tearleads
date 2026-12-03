@@ -6,6 +6,7 @@ import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { TrustedUserIdentityResolver } from "../../../data/trustedUserIdentity";
 import type { PrincipalPolicyService } from "../../principals/principalPolicyService";
 import type { PrincipalPolicyCurrentResolver } from "../../principals/runtimePolicyRecovery";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../shared/runtimeInput";
 import type { PrincipalPolicyReadApi } from "../groupPolicy/groupPolicyMutationContext";
 import { createCurrentGroupMetadataContainerVerifier } from "./currentGroupMetadataAuthority";
 import {
@@ -18,6 +19,7 @@ interface GroupMetadataRuntime {
     PrincipalPolicyReadApi;
   readonly crypto: {
     readonly encapsulationKeyPair: EncapsulationKeyPair | null;
+    readonly userEncryptionSecretKeys?: readonly Uint8Array[] | undefined;
   };
   readonly infra: { readonly execSql: ExecSql };
   readonly principalPolicies: PrincipalPolicyService;
@@ -38,7 +40,7 @@ export function createRuntimeGroupMetadataAccess(
     readonly recoveryBatch: object;
   },
 ) {
-  const targetSecretKey = runtime.crypto.encapsulationKeyPair?.secretKey;
+  const targetSecretKey = unwrapSecretKeysFromRuntimeCrypto(runtime.crypto);
   if (!targetSecretKey) throw new Error("Group metadata identity is locked");
   // The signed metadata projection selects exact citations. Reuse matching
   // private evidence with its dependencies and pins before bounded online reads.

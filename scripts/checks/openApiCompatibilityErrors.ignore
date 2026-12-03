@@ -1,0 +1,26 @@
+# Intentional flag-day OpenAPI contract breaks for #3580 Stage 1 (user-key wraps):
+# - Registration atomically commits genesis `initialUserDeviceState` so initial
+#   principal envelopes wrap to the user's epoch-1 encryption key instead of root.
+# - `PrincipalMemberEnvelopeRequest` requires `userDeviceStateHash` and `userKeyEpoch`
+#   to bind every wrapped principal key to the recipient's signed device chain.
+# Removal condition: delete these entries as soon as `main` contains this contract.
+
+POST /auth/register added the new required request property `initialAdminGroup/initialGroupPolicy/memberEnvelopes/items/userDeviceStateHash` (shared schema: `CreateOrganizationGroupRequest`, also at `initialMemberGroup/initialGroupPolicy/memberEnvelopes/items/userDeviceStateHash`)
+POST /auth/register added the new required request property `initialAdminGroup/initialGroupPolicy/memberEnvelopes/items/userKeyEpoch` (shared schema: `CreateOrganizationGroupRequest`, also at `initialMemberGroup/initialGroupPolicy/memberEnvelopes/items/userKeyEpoch`)
+POST /auth/register added the new required request property `initialOrganizationPolicy/memberEnvelopes/items/userDeviceStateHash`
+POST /auth/register added the new required request property `initialOrganizationPolicy/memberEnvelopes/items/userKeyEpoch`
+POST /auth/register added the new required request property `initialUserDeviceState`
+POST /organizations added the new required request property `initialAdminGroup/initialGroupPolicy/memberEnvelopes/items/userDeviceStateHash` (shared schema: `CreateOrganizationGroupRequest`, also at `initialMemberGroup/initialGroupPolicy/memberEnvelopes/items/userDeviceStateHash`)
+POST /organizations added the new required request property `initialAdminGroup/initialGroupPolicy/memberEnvelopes/items/userKeyEpoch` (shared schema: `CreateOrganizationGroupRequest`, also at `initialMemberGroup/initialGroupPolicy/memberEnvelopes/items/userKeyEpoch`)
+POST /organizations added the new required request property `initialOrganizationPolicy/memberEnvelopes/items/userDeviceStateHash`
+POST /organizations added the new required request property `initialOrganizationPolicy/memberEnvelopes/items/userKeyEpoch`
+POST /organizations/{organizationId}/groups added the new required request property `initialGroupPolicy/memberEnvelopes/items/userDeviceStateHash`
+POST /organizations/{organizationId}/groups added the new required request property `initialGroupPolicy/memberEnvelopes/items/userKeyEpoch`
+POST /organizations/{organizationId}/groups added the new required request property `organizationPolicy/memberEnvelopes/items/userDeviceStateHash`
+POST /organizations/{organizationId}/groups added the new required request property `organizationPolicy/memberEnvelopes/items/userKeyEpoch`
+DELETE /organizations/{organizationId}/groups/{groupId} added the new required request property `organizationPolicy/memberEnvelopes/items/userDeviceStateHash`
+DELETE /organizations/{organizationId}/groups/{groupId} added the new required request property `organizationPolicy/memberEnvelopes/items/userKeyEpoch`
+PUT /organizations/{organizationId}/groups/{groupId}/policy-commit added the new required request property `groupPolicy/memberEnvelopes/items/userDeviceStateHash` (shared schema: `PutPrincipalPolicyRequest`, also at `memberPolicy/memberEnvelopes/items/userDeviceStateHash`)
+PUT /organizations/{organizationId}/groups/{groupId}/policy-commit added the new required request property `groupPolicy/memberEnvelopes/items/userKeyEpoch` (shared schema: `PutPrincipalPolicyRequest`, also at `memberPolicy/memberEnvelopes/items/userKeyEpoch`)
+PUT /organizations/{organizationId}/groups/{groupId}/policy-commit added the new required request property `organizationPolicy/memberEnvelopes/items/userDeviceStateHash`
+PUT /organizations/{organizationId}/groups/{groupId}/policy-commit added the new required request property `organizationPolicy/memberEnvelopes/items/userKeyEpoch`

@@ -12,7 +12,8 @@ import {
   createResponse,
   writerProjectionEvidence,
 } from "../../../../test/helpers/data/documentFixtures";
-import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import {
   createBlobBytesResponse,
   createFixtureBinding,
@@ -34,15 +35,29 @@ test("a child-only writer relinks an attachment without the parent secret", asyn
     userId: "child-writer",
   });
   const kem = generateKemSeedAndKeyPair();
-  const identity = await createTestTrustedUserIdentity({
+  const peerResolver = createTestTrustedUserIdentityResolver({
     userId: peer.author.signerUserId,
     signingKeyFingerprint: peer.author.signerKeyFingerprint,
     signingPublicKey: peer.signingPublicKey,
     encapsulationPublicKey: kem.publicKey,
   });
   const ownerResolver = createParentProjectionUserKeyResolver(root);
-  const resolveProjectionUserKey = async (userId: string) =>
-    userId === identity.userId ? identity : ownerResolver(userId);
+  const resolveProjectionUserKey = Object.assign(
+    async (userId: string) =>
+      userId === peer.author.signerUserId
+        ? peerResolver(userId)
+        : ownerResolver(userId),
+    {
+      userDeviceChain: async (
+        identity: Parameters<
+          NonNullable<typeof ownerResolver.userDeviceChain>
+        >[0],
+      ) =>
+        identity.userId === peer.author.signerUserId
+          ? (peerResolver.userDeviceChain?.(identity) ?? null)
+          : (ownerResolver.userDeviceChain?.(identity) ?? null),
+    },
+  );
   const database = await createTestExecSql("child-writer-attachment");
   try {
     const ownerInput = {
@@ -68,7 +83,10 @@ test("a child-only writer relinks an attachment without the parent secret", asyn
       recipient: {
         subjectType: "user",
         subjectId: peer.author.signerUserId,
-        recipientEncapsulationPublicKey: kem.publicKey,
+        userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+          publicKey: kem.publicKey,
+          userId: peer.author.signerUserId,
+        }),
       },
     });
     const response = await createMutationResponseFromRequest(

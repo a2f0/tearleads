@@ -8,6 +8,7 @@ import {
 } from "../../workflows/containers/rematerialization";
 import { resolveDocumentCreateAuthor } from "../../workflows/documents";
 import type { PrincipalPolicyOperation } from "../../workflows/principals/principalPolicyService";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../workflows/shared/runtimeInput";
 
 import type { InternalWorkflowRuntimeInput } from "../runtime/workflowRuntime";
 
@@ -27,7 +28,9 @@ export async function preparePrincipalContainerMutations(input: {
   readonly recitationStillCurrent?: (() => boolean) | undefined;
 }): Promise<PreparedPrincipalContainerRematerializationBatch> {
   const author = resolveDocumentCreateAuthor(input.runtime);
-  const targetSecretKey = input.runtime.crypto.encapsulationKeyPair?.secretKey;
+  const targetSecretKey = unwrapSecretKeysFromRuntimeCrypto(
+    input.runtime.crypto,
+  );
   if (!author || !targetSecretKey) {
     throw new Error(
       "Organization container rematerialization context is unavailable",

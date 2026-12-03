@@ -5,6 +5,7 @@ import type {
 } from "../access/accessManifestTypes";
 import { verifiedBrandValue } from "../core/keyingVerifiedBrand";
 import type { ReferencedPrincipalHead } from "../principalPolicy/principalPolicyTypes";
+import type { ReferencedUserDeviceHead } from "../userDeviceState/userDeviceStateTypes";
 
 export type ContainerAccessLevel = "admin" | "read" | "write";
 export type ContainerGrantSubjectType = "group" | "user";
@@ -52,6 +53,7 @@ export interface ContainerAccessManifestState
   eventHash: string;
   directGrants: ContainerDirectGrant[];
   referencedPrincipalHeads: ContainerGrantPrincipalHead[];
+  referencedUserDeviceHeads: ReferencedUserDeviceHead[];
 }
 
 export interface ContainerCreateAccessEventBody
@@ -61,12 +63,14 @@ export interface ContainerCreateAccessEventBody
   eventType: "container.create";
   directGrants: ContainerDirectGrant[];
   referencedPrincipalHeads: ContainerGrantPrincipalHead[];
+  referencedUserDeviceHeads: ReferencedUserDeviceHead[];
 }
 
 export interface ContainerGrantAccessEventBody extends ContainerAccessKeyState {
   eventType: "container.grant";
   grant: ContainerDirectGrant;
   referencedPrincipalHead: ContainerGrantPrincipalHead | null;
+  referencedUserDeviceHead: ReferencedUserDeviceHead | null;
 }
 
 export interface ContainerRevokeAccessEventBody
@@ -87,6 +91,7 @@ export interface ContainerRekeyAccessEventBody {
   keyringHash: string;
   predecessorBridgeHash: string;
   referencedPrincipalHeads: ContainerGrantPrincipalHead[];
+  referencedUserDeviceHeads: ReferencedUserDeviceHead[];
 }
 
 export interface ContainerReciteAccessEventBody

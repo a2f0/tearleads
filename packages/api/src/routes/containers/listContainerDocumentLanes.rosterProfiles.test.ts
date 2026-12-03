@@ -103,6 +103,20 @@ test("POST /containers/documents/query serves bound roster profile documents to 
     parentContainerId: owner.rootContainerId,
     parentManifestHash: rootHead.manifestHash,
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [
+      {
+        keyFingerprint: await toFingerprint(reader.userEncryptionKem.publicKey),
+        userDeviceStateHash: reader.userDeviceStateHash,
+        userId: reader.userId,
+        userKeyEpoch: reader.userKeyEpoch,
+      },
+      {
+        keyFingerprint: await toFingerprint(writer.userEncryptionKem.publicKey),
+        userDeviceStateHash: writer.userDeviceStateHash,
+        userId: writer.userId,
+        userKeyEpoch: writer.userKeyEpoch,
+      },
+    ],
     systemSlot: rosterSlot,
   });
   const ownerFingerprint = await toFingerprint(owner.signing.signingPublicKey);

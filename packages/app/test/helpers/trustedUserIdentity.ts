@@ -23,26 +23,34 @@ export function createTestRuntimeTrustedUserIdentityResolver(
     input.loadRemoteIdentity,
   );
 
-  return async (userId: string) => {
-    if (
-      userId === input.localUserId &&
-      input.encapsulationPublicKey &&
-      input.signingPublicKey
-    ) {
-      const [encapsulationKeyFingerprint, signingKeyFingerprint] =
-        await Promise.all([
-          toFingerprint(input.encapsulationPublicKey),
-          input.signingKeyFingerprint ?? toFingerprint(input.signingPublicKey),
-        ]);
-      return createTestTrustedUserIdentity({
-        encapsulationKeyFingerprint,
-        encapsulationPublicKey: input.encapsulationPublicKey,
-        signingKeyFingerprint,
-        signingPublicKey: input.signingPublicKey,
-        userId,
-      });
-    }
+  return Object.assign(
+    async (userId: string) => {
+      if (
+        userId === input.localUserId &&
+        input.encapsulationPublicKey &&
+        input.signingPublicKey
+      ) {
+        const [encapsulationKeyFingerprint, signingKeyFingerprint] =
+          await Promise.all([
+            toFingerprint(input.encapsulationPublicKey),
+            input.signingKeyFingerprint ??
+              toFingerprint(input.signingPublicKey),
+          ]);
+        return createTestTrustedUserIdentity({
+          encapsulationKeyFingerprint,
+          encapsulationPublicKey: input.encapsulationPublicKey,
+          signingKeyFingerprint,
+          signingPublicKey: input.signingPublicKey,
+          userId,
+        });
+      }
 
-    return resolveRemoteIdentity(userId);
-  };
+      return resolveRemoteIdentity(userId);
+    },
+    {
+      ...(resolveRemoteIdentity.userDeviceChain
+        ? { userDeviceChain: resolveRemoteIdentity.userDeviceChain }
+        : {}),
+    },
+  );
 }

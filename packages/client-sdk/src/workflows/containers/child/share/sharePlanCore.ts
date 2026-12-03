@@ -11,7 +11,10 @@ import {
   type ContainerUserRecipientKey,
   compareCanonicalStrings,
   computeAccessManifestHash,
+  containerUserRecipientKeyFromHead,
   deriveContainerAccessManifest,
+  type ReferencedUserDeviceHead,
+  upsertReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 import type {
   AccessManifestBundleWire,
@@ -29,10 +32,7 @@ import {
   getParentKekForTarget,
   readContainerState,
 } from "../../../../data/containers/shared/projection";
-import {
-  readContainerKekRecipientTargets,
-  readContainerKeyEpoch,
-} from "../../../../data/containers/shared/readers";
+import { readContainerKeyEpoch } from "../../../../data/containers/shared/readers";
 import type {
   ContainerSharePlan,
   MaterializedContainerSharePlan,
@@ -46,6 +46,7 @@ import {
 import { openPrincipalPolicyBundleReader } from "../../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import type { PrincipalPolicyCurrentEvidence } from "../../../../data/principalContracts/principalPolicyEvidence";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
+import type { UserEncryptionKeyTarget } from "../../../../data/trustedUserIdentity";
 import {
   containerMutationRequestCore,
   previousPathRequestFields,
@@ -54,9 +55,9 @@ import {
 
 export type ContainerShareRecipient =
   | {
-      readonly recipientEncapsulationPublicKey: Uint8Array;
       readonly subjectId: string;
       readonly subjectType: "user";
+      readonly userEncryptionKey: UserEncryptionKeyTarget;
     }
   | {
       readonly principalPolicy: PrincipalPolicyCurrentEvidence;
@@ -185,6 +186,7 @@ export async function deriveContainerShareManifest(input: {
   grant: ContainerDirectGrant;
   previousManifest: ContainerWriterProjectionResponse["path"][number];
   referencedPrincipalHead: ContainerGrantPrincipalHead | null;
+  referencedUserDeviceHead: ReferencedUserDeviceHead | null;
 }): Promise<Pick<ContainerSharePlan, "manifest" | "manifestHash" | "state">> {
   const previousState = readContainerState(input.previousManifest);
   const state: ContainerAccessManifestState = {
@@ -199,6 +201,12 @@ export async function deriveContainerShareManifest(input: {
           input.referencedPrincipalHead,
         )
       : previousState.referencedPrincipalHeads,
+    referencedUserDeviceHeads: input.referencedUserDeviceHead
+      ? upsertReferencedUserDeviceHead(
+          previousState.referencedUserDeviceHeads,
+          input.referencedUserDeviceHead,
+        )
+      : previousState.referencedUserDeviceHeads,
   };
   const manifest = await deriveContainerAccessManifest(state);
 
@@ -349,21 +357,12 @@ export function collectShareUserRecipientKeys(input: {
   );
   const userRecipientKeyByUserId = new Map<string, ContainerUserRecipientKey>();
 
-  for (const target of readContainerKekRecipientTargets(
-    input.targetKek.recipientTargets,
-    "Container share target KEK recipient targets",
-  )) {
-    if (
-      target.recipientKind !== "user" ||
-      !directUserIds.has(target.recipientId)
-    ) {
-      continue;
-    }
-    userRecipientKeyByUserId.set(target.recipientId, {
-      userId: target.recipientId,
-      recipientKeyEpochId: target.recipientKeyEpochId,
-      recipientKeyFingerprint: target.recipientKeyFingerprint,
-    });
+  for (const head of input.state.referencedUserDeviceHeads) {
+    if (!directUserIds.has(head.userId)) continue;
+    userRecipientKeyByUserId.set(
+      head.userId,
+      containerUserRecipientKeyFromHead(head),
+    );
   }
 
   if (input.newUserRecipientKey) {

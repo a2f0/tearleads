@@ -425,10 +425,15 @@ test("content-key recovery preserves projection integrity errors", async () => {
           quarantineCount += 1;
         },
         pendingUpdates: [],
-        resolveProjectionUserKey: async (userId) => {
-          if (responseSubmitted) throw integrityError;
-          return resolveProjectionUserKey(userId);
-        },
+        resolveProjectionUserKey: Object.assign(
+          async (userId: string) => {
+            if (responseSubmitted) throw integrityError;
+            return resolveProjectionUserKey(userId);
+          },
+          resolveProjectionUserKey.userDeviceChain
+            ? { userDeviceChain: resolveProjectionUserKey.userDeviceChain }
+            : {},
+        ),
         resolveWriterPublicKey: writerKeyResolver({
           author,
           signingPublicKey,

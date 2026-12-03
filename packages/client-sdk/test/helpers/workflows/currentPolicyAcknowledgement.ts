@@ -12,6 +12,7 @@ import {
   policyBundleAfterMutation,
   principalPolicyHead,
 } from "../data/principalPolicyFixtures";
+import { createSyntheticUserEncryptionKeyTarget } from "../data/userEncryptionKeyFixtures";
 
 export async function currentPolicyAcknowledgementFixture(
   history: Awaited<ReturnType<typeof signedAuthorityRecoveryHistory>>,
@@ -83,6 +84,12 @@ export async function currentPolicyAcknowledgementFixture(
             currentUserSecretKey: null,
             ...signer,
             adminProjection: history.admin.currentProjection,
+            adminUserEncryptionKeys: [
+              await createSyntheticUserEncryptionKeyTarget({
+                publicKey: identity.encapsulationPublicKey,
+                userId: identity.userId,
+              }),
+            ],
             adminUsers: [identity],
             currentPolicy: previous,
             descriptor,

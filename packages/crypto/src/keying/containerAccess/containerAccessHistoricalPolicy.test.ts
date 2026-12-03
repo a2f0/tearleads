@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createVerifiedContainerAccessEvent } from "../access/accessEvent.testFixtures";
+import { createReferencedUserDeviceHead } from "../containerKek/containerUserRecipientKey.testFixtures";
 import { fixtureHash } from "../core/canonical.testFixtures";
 import type {
   ContainerAccessEventBody,
@@ -180,6 +181,9 @@ test("historical manifest verification uses membership at the referenced policy 
   });
 
   async function verifyGrant(signerUserId: string) {
+    const readerHead = await createReferencedUserDeviceHead(
+      `reader-${signerUserId}`,
+    );
     const body: ContainerAccessEventBody = {
       containerKeyPublicKey: previous.state.containerKeyPublicKey,
       containerKeyEpochId: previous.state.containerKeyEpochId,
@@ -190,6 +194,7 @@ test("historical manifest verification uses membership at the referenced policy 
         subjectType: "user",
       },
       referencedPrincipalHead: null,
+      referencedUserDeviceHead: readerHead,
     };
     const event = await createVerifiedContainerAccessEvent({
       body,
@@ -205,6 +210,10 @@ test("historical manifest verification uses membership at the referenced policy 
       epoch: previous.state.epoch + 1,
       eventHash: event.eventHash,
       previousManifestHash: previous.manifestHash,
+      referencedUserDeviceHeads: [
+        ...previous.state.referencedUserDeviceHeads,
+        readerHead,
+      ],
     };
     const manifest = await deriveContainerAccessManifest(state);
     const base = {

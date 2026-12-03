@@ -1,7 +1,5 @@
 import { expect } from "bun:test";
-import type { ContainerMutationAuthor } from "@tearleads/client-sdk";
 import {
-  type AccessEvent,
   type ContainerAccessEventBody,
   type ContainerAccessLevel,
   type ContainerAccessManifestState,
@@ -17,10 +15,14 @@ import {
   computeContainerKeyEpochHash,
   deriveContainerAccessManifest,
   deriveContainerKekWrappingPublicKey,
+  deriveUserRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
   type KeyingCanonicalJson,
+  type ReferencedUserDeviceHead,
+  removeReferencedUserDeviceHead,
   signAccessEvent,
   toFingerprint,
+  type UserDeviceChainProgress,
   type VerifiedAccessEvent,
   type VerifiedContainerAccessManifest,
   type VerifiedContainerKekState,
@@ -31,6 +33,7 @@ import { createContainerManifestFixture as createCryptoContainerManifestFixture 
 import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
 import { registerContainerManifestBundles } from "@tearleads/test-utils";
 import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
+import type { ContainerMutationAuthor } from "../../../src/data/containers/shared/types";
 import {
   createAuthor,
   createUserContainerWrap,
@@ -39,6 +42,11 @@ import {
   createTestTrustedUserIdentity,
   createTestTrustedUserIdentityResolver,
 } from "./trustedUserIdentity";
+import {
+  createTestUserDeviceState,
+  TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+  withTestUserDeviceChain,
+} from "./userEncryptionKeyFixtures";
 
 export { createContainerMutationResponseFromRequest as createMutationResponseFromRequest } from "@tearleads/test-utils";
 export {
@@ -102,8 +110,20 @@ export async function createContainerManifestFixture(input: {
   metadataDocumentId: string;
   organizationId: string;
   referencedPrincipalHeads: ContainerAccessManifestState["referencedPrincipalHeads"];
+  referencedUserDeviceHeads?: readonly ReferencedUserDeviceHead[];
   signingPublicKey: Uint8Array;
 }): Promise<VerifiedContainerAccessManifest> {
+  const referencedUserDeviceHeads: ReferencedUserDeviceHead[] =
+    input.referencedUserDeviceHeads
+      ? [...input.referencedUserDeviceHeads]
+      : input.directGrants
+          .filter((grant) => grant.subjectType === "user")
+          .map((grant) => ({
+            keyFingerprint: "0".repeat(64),
+            userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+            userId: grant.subjectId,
+            userKeyEpoch: 1,
+          }));
   const body: ContainerCreateAccessEventBody = {
     containerKeyPublicKey:
       input.containerKeyPublicKey ??
@@ -116,6 +136,7 @@ export async function createContainerManifestFixture(input: {
     containerKeyEpochId: input.containerKeyEpochId,
     directGrants: [...input.directGrants],
     referencedPrincipalHeads: [...input.referencedPrincipalHeads],
+    referencedUserDeviceHeads,
   };
   const verifiedEvent = await signContainerEvent({
     body,
@@ -138,6 +159,7 @@ export async function createContainerManifestFixture(input: {
     metadataDocumentId: input.metadataDocumentId,
     organizationId: input.organizationId,
     referencedPrincipalHeads: input.referencedPrincipalHeads,
+    referencedUserDeviceHeads,
   });
   const verified = await verifyContainerAccessManifest({
     event: verifiedEvent,
@@ -211,6 +233,13 @@ export async function createContainerRevokeManifestFixture(input: {
               head.principalType !== input.subjectType ||
               head.principalId !== input.subjectId,
           ),
+    referencedUserDeviceHeads:
+      input.subjectType === "user"
+        ? removeReferencedUserDeviceHead(
+            input.previousManifest.state.referencedUserDeviceHeads,
+            { subjectId: input.subjectId, subjectType: "user" },
+          )
+        : [...input.previousManifest.state.referencedUserDeviceHeads],
   };
   const manifest = await deriveContainerAccessManifest(state);
   const manifestHash = await computeAccessManifestHash(manifest);
@@ -235,6 +264,8 @@ export async function createParentProjection(input?: {
     accessLevel: ContainerAccessLevel;
     publicKey: Uint8Array;
     recipientKeyEpochId: string;
+    userDeviceHead?: ReferencedUserDeviceHead;
+    userDeviceProgress?: UserDeviceChainProgress;
     userId: string;
   };
 }): Promise<{
@@ -245,6 +276,8 @@ export async function createParentProjection(input?: {
   projection: ContainerWriterProjectionResponse;
   secretKey: Uint8Array;
   signingPublicKey: Uint8Array;
+  userDeviceProgress: UserDeviceChainProgress;
+  userEncryptionPublicKey: Uint8Array;
   userId: string;
 }> {
   const userId = "user-1";
@@ -261,6 +294,29 @@ export async function createParentProjection(input?: {
     organizationId,
     userId,
   });
+  const ownerDevice = await createTestUserDeviceState({
+    encapsulationKeyPair: keyPair,
+    signingKeyPair: {
+      signingPrivateKey: author.signerPrivateKey,
+      signingPublicKey,
+    },
+    userId,
+  });
+  const existingRecipientHead: ReferencedUserDeviceHead | null =
+    input?.existingUserRecipient
+      ? (input.existingUserRecipient.userDeviceHead ?? {
+          keyFingerprint: await toFingerprint(
+            input.existingUserRecipient.publicKey,
+          ),
+          userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+          userId: input.existingUserRecipient.userId,
+          userKeyEpoch: 1,
+        })
+      : null;
+  const referencedUserDeviceHeads = [
+    ownerDevice.referencedHead,
+    ...(existingRecipientHead ? [existingRecipientHead] : []),
+  ];
   const parentManifest = await createContainerManifestFixture({
     containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
       containerId,
@@ -289,14 +345,16 @@ export async function createParentProjection(input?: {
     metadataDocumentId: "parent-container-metadata-document",
     organizationId,
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads,
     signingPublicKey,
   });
-  const recipientKeyFingerprint = await toFingerprint(keyPair.publicKey);
-  const recipientKeyEpochId = `user:${userId}:encapsulation:${recipientKeyFingerprint}`;
+  const recipientKeyEpochId = deriveUserRecipientKeyEpochId(
+    ownerDevice.userEncryptionKey,
+  );
   const wrap = await createUserContainerWrap({
     containerKeyEpochId,
     containerKek: parentContainerKek,
-    publicKey: keyPair.publicKey,
+    publicKey: ownerDevice.userEncryptionKey.publicKey,
     recipientKeyEpochId,
     userId,
     wrapManifestHash: parentManifest.manifestHash,
@@ -377,8 +435,10 @@ export async function createParentProjection(input?: {
     parentContainerKek,
     parentKekState,
     projection,
-    secretKey: keyPair.secretKey,
+    secretKey: ownerDevice.userEncryptionKeyPair.secretKey,
     signingPublicKey,
+    userDeviceProgress: ownerDevice.progress,
+    userEncryptionPublicKey: ownerDevice.userEncryptionKey.publicKey,
     userId,
   };
 }
@@ -386,12 +446,15 @@ export async function createParentProjection(input?: {
 export function createParentProjectionUserKeyResolver(
   parent: Awaited<ReturnType<typeof createParentProjection>>,
 ) {
-  return createTestTrustedUserIdentityResolver({
-    encapsulationPublicKey: parent.encapsulationPublicKey,
-    signingKeyFingerprint: parent.author.signerKeyFingerprint,
-    signingPublicKey: parent.signingPublicKey,
-    userId: parent.userId,
-  });
+  return withTestUserDeviceChain(
+    createTestTrustedUserIdentityResolver({
+      encapsulationPublicKey: parent.encapsulationPublicKey,
+      signingKeyFingerprint: parent.author.signerKeyFingerprint,
+      signingPublicKey: parent.signingPublicKey,
+      userId: parent.userId,
+    }),
+    [{ progress: parent.userDeviceProgress, userId: parent.userId }],
+  );
 }
 
 /**
@@ -404,67 +467,25 @@ export function createRecipientIdentityResolver(input: {
   signingKeyFingerprint: string;
   signingPublicKey: Uint8Array;
 }) {
-  return async (userId: string) =>
-    createTestTrustedUserIdentity({ ...input, userId });
-}
-
-export async function substituteFirstProjectionUserWrapMaterial(input: {
-  projection: ContainerWriterProjectionResponse;
-  publicKey: Uint8Array;
-  userId: string;
-}): Promise<ContainerWriterProjectionResponse> {
-  const tamperedProjection = structuredClone(input.projection);
-  const kek = tamperedProjection.containerKeks[0];
-  if (!kek) {
-    throw new Error("Expected projection KEK fixture");
-  }
-  const target = kek.recipientTargets.find(
-    (candidate) =>
-      Reflect.get(candidate, "recipientKind") === "user" &&
-      Reflect.get(candidate, "recipientId") === input.userId,
+  return Object.assign(
+    async (userId: string) =>
+      createTestTrustedUserIdentity({ ...input, userId }),
+    {
+      userDeviceChain: async (identity: { readonly userId: string }) => {
+        const resolver = createTestTrustedUserIdentityResolver({
+          ...input,
+          userId: identity.userId,
+        });
+        const trusted = await resolver(identity.userId);
+        return trusted && resolver.userDeviceChain
+          ? resolver.userDeviceChain(trusted)
+          : null;
+      },
+    },
   );
-  if (!target) {
-    throw new Error("Expected projection user recipient target fixture");
-  }
-  const recipientKeyEpochId = Reflect.get(target, "recipientKeyEpochId");
-  if (
-    typeof recipientKeyEpochId !== "string" ||
-    recipientKeyEpochId.length === 0
-  ) {
-    throw new Error("Expected projection user recipient key epoch fixture");
-  }
-
-  const substituteWrap = await createUserContainerWrap({
-    containerKeyEpochId: kek.containerKeyEpochId,
-    containerKek: crypto.getRandomValues(new Uint8Array(32)),
-    publicKey: input.publicKey,
-    recipientKeyEpochId,
-    userId: input.userId,
-    wrapManifestHash: kek.accessManifestHash,
-  });
-  kek.wraps = [
-    substituteWrap as unknown as (typeof tamperedProjection.containerKeks)[number]["wraps"][number],
-  ];
-
-  return tamperedProjection;
 }
 
-export function tamperFirstProjectionEventSignature(
-  projection: ContainerWriterProjectionResponse,
-): ContainerWriterProjectionResponse {
-  const tamperedProjection = structuredClone(projection);
-  const signedEvent = tamperedProjection.path[0]?.event
-    .event as unknown as AccessEvent;
-  const signature = signedEvent.signature;
-  if (typeof signature !== "string" || signature.length === 0) {
-    throw new Error("Expected signed container event fixture");
-  }
-
-  // Change one trailing character so signature verification fails while the
-  // surrounding event shape stays intact. If it already ends in "A", use "B";
-  // otherwise use "A" so the tampered value is guaranteed to differ.
-  signedEvent.signature = `${signature.slice(0, -1)}${
-    signature.endsWith("A") ? "B" : "A"
-  }`;
-  return tamperedProjection;
-}
+export {
+  substituteFirstProjectionUserWrapMaterial,
+  tamperFirstProjectionEventSignature,
+} from "./containerProjectionTamperFixtures";

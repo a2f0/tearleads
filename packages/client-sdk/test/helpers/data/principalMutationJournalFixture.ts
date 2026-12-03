@@ -11,6 +11,7 @@ import {
   policyReceiptFromBundle,
   principalPolicyHead,
 } from "./principalPolicyFixtures";
+import { createSyntheticUserEncryptionKeyTarget } from "./userEncryptionKeyFixtures";
 
 export async function principalMutationJournalFixture(
   includeEnrollment = false,
@@ -61,6 +62,10 @@ export async function principalMutationJournalFixture(
     ],
     encapsulationPublicKey: kem.publicKey,
     signingKeyPair,
+    userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      publicKey: kem.publicKey,
+      userId: scope.userId,
+    }),
     userId: scope.userId,
   });
   const mutation = {

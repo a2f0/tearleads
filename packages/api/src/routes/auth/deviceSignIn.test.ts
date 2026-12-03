@@ -5,6 +5,8 @@ import {
   sign,
   toFingerprint,
   type UserDeviceKeys,
+  type UserDeviceStateLink,
+  verifyUserDeviceChain,
 } from "@tearleads/crypto";
 import { UserDeviceChainFixture } from "@tearleads/crypto/user-device-state-test-fixtures";
 import { createTestUser } from "@tearleads/test-utils";
@@ -19,7 +21,7 @@ import { routeApp } from "../../routeApp";
 
 const alice = createTestUser();
 let chain: UserDeviceChainFixture;
-const laptop = generateUserDeviceKeys();
+const laptop = alice.device;
 const phone = generateUserDeviceKeys();
 let laptopToken = "";
 let phoneToken = "";
@@ -35,10 +37,16 @@ beforeAll(async () => {
     rootRecoveryKeyPair: alice.kem,
     rootSigningKeyPair: alice.signing,
   });
-  const genesis = await chain.apply({ add: [laptop] });
-  expect(
-    (await commitUserDeviceState(genesis.bundle, alice.token)).status,
-  ).toBe(200);
+  const served = (await (
+    await fetchUserDeviceChain(alice.userId, alice.token)
+  ).json()) as { links: UserDeviceStateLink[] };
+  const verified = await verifyUserDeviceChain({
+    identity: chain.identity,
+    links: served.links,
+  });
+  if (!verified.ok) throw verified.error;
+  chain.progress = verified.value;
+  chain.secrets[0] = alice.userKeyEpochSecret;
 });
 
 /** Signs in with `key`, claiming to be the key `fingerprint` names. */

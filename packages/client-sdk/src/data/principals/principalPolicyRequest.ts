@@ -24,10 +24,12 @@ import type {
 } from "@tearleads/validators/request";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import { createPrincipalProjectionMember } from "../principalContracts/principalIdentityCommitments";
+import type { UserEncryptionKeyTarget } from "../trustedUserIdentity";
 
 interface BuildInitialGroupPolicyInput {
   readonly identityTrustDomain: string;
   readonly creatorEncapsulationKeyPair: EncapsulationKeyPair;
+  readonly creatorUserEncryptionKey?: UserEncryptionKeyTarget | undefined;
   readonly externalAuthority?:
     | PrincipalPolicyExternalAuthority["currentHead"]
     | null;
@@ -205,11 +207,14 @@ export async function buildInitialGroupPolicyRequest(
   const memberEnvelopes: PrincipalMemberEnvelopeRequest[] = [];
 
   if (withSigner) {
-    const creatorFingerprint = await toFingerprint(
-      input.creatorEncapsulationKeyPair.publicKey,
-    );
+    const creatorUserKey = input.creatorUserEncryptionKey;
+    if (!creatorUserKey || creatorUserKey.userId !== input.signerUserId) {
+      throw new Error(
+        "Initial group policy requires the creator's verified user encryption key",
+      );
+    }
     const [creatorEnvelope] = await wrapDekForRecipients(groupKem.secretKey, [
-      input.creatorEncapsulationKeyPair.publicKey,
+      creatorUserKey.publicKey,
     ]);
 
     if (!creatorEnvelope) {
@@ -218,7 +223,9 @@ export async function buildInitialGroupPolicyRequest(
 
     memberEnvelopes.push({
       userId: input.signerUserId,
-      memberKeyFingerprint: creatorFingerprint,
+      userDeviceStateHash: creatorUserKey.userDeviceStateHash,
+      userKeyEpoch: creatorUserKey.userKeyEpoch,
+      memberKeyFingerprint: creatorEnvelope.keyFingerprint,
       kemCipherText: bytesToBase64(creatorEnvelope.kemCipherText),
       wrappedKey: bytesToBase64(creatorEnvelope.wrappedKey),
     });
@@ -276,6 +283,7 @@ export async function buildInitialGroupPolicyRequest(
 export async function buildInitialMemberGroupPolicyRequest(input: {
   readonly identityTrustDomain: string;
   readonly creatorEncapsulationKeyPair: EncapsulationKeyPair;
+  readonly creatorUserEncryptionKey: UserEncryptionKeyTarget;
   readonly groupId: string;
   readonly grants?: readonly PrincipalContainerGrant[] | undefined;
   readonly signerUserId: string;
