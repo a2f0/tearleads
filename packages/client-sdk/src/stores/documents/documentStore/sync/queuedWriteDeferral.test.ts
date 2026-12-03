@@ -10,14 +10,21 @@ import {
 
 function settle(
   state: object,
-  pass: { readonly pullComplete: boolean; readonly writesDeferred: boolean },
+  pass: {
+    readonly pullComplete: boolean;
+    /** A pass that withheld nothing and still settled no queued write. */
+    readonly sentNoWrites?: boolean;
+    readonly writesDeferred: boolean;
+  },
 ): boolean {
+  const settledNothing = pass.writesDeferred || pass.sentNoWrites === true;
   return settleDocumentStoreQueuedWriteDeferralAfterSync({
-    outgoingUpdateCount: 1,
+    outgoingUpdateCount: settledNothing ? 0 : 1,
+    pullComplete: pass.pullComplete,
     pullPage: { throughUpdateCount: 1, throughUpdateId: null },
-    settledPendingUpdateCount: pass.writesDeferred ? 0 : 1,
+    settledPendingUpdateCount: settledNothing ? 0 : 1,
     state,
-    ...pass,
+    writesDeferred: pass.writesDeferred,
   });
 }
 
@@ -71,4 +78,41 @@ test("a peer-restore park and a refused heal settle on the same pass", () => {
   resetDocumentStoreQueuedWriteDeferral(state);
   expect(shouldDeferDocumentStoreQueuedWrites(state)).toBe(false);
   expect(recordHealRefused(state)).toBe(true);
+});
+
+// A revalidation or an attachment pull sends no queued write and withholds
+// none. It must not pass for the write pass that starts the machine over.
+test("a pass that sends no writes counts only as a pull", () => {
+  const state = {};
+  expect(recordHealRefused(state)).toBe(true);
+
+  // A page of a longer pull leaves the pull owed.
+  expect(
+    settle(state, {
+      pullComplete: false,
+      sentNoWrites: true,
+      writesDeferred: false,
+    }),
+  ).toBe(false);
+  expect(isDocumentStorePullOwed(state)).toBe(true);
+
+  // Drained, it is the pull the heal waited for.
+  expect(
+    settle(state, {
+      pullComplete: true,
+      sentNoWrites: true,
+      writesDeferred: false,
+    }),
+  ).toBe(true);
+  expect(isDocumentStorePullOwed(state)).toBe(false);
+
+  // Another such pass does not start over: a heal refused now is terminal.
+  expect(
+    settle(state, {
+      pullComplete: true,
+      sentNoWrites: true,
+      writesDeferred: false,
+    }),
+  ).toBe(false);
+  expect(recordHealRefused(state)).toBe(false);
 });

@@ -41,6 +41,7 @@ export function settleDocumentStoreQueuedWriteDeferralAfterSync(
   const healOwesPass = settleHealCatchUpAfterSync({
     owner: input.state,
     pullComplete: input.pullComplete,
+    settledPendingUpdateCount: input.settledPendingUpdateCount,
     writesDeferred: input.writesDeferred,
   });
   return peerRestoreOwesPass || healOwesPass;

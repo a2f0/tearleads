@@ -46,13 +46,19 @@ export function resetHealCatchUp(owner: object): void {
   applyTransition(owner, { type: "reset" });
 }
 
-/** Settles a finished pass; true when it owes a follow-up pass. */
+/**
+ * Settles a finished pass; true when it owes a follow-up pass. Only a pass
+ * whose queued writes settled starts over: a pass that sent none (a
+ * revalidation, an attachment pull, a page of a longer pull) is a pull, and
+ * counts as the one owed only once it drains.
+ */
 export function settleHealCatchUpAfterSync(input: {
   readonly owner: object;
   readonly pullComplete: boolean;
+  readonly settledPendingUpdateCount: number;
   readonly writesDeferred: boolean | undefined;
 }): boolean {
-  if (!input.writesDeferred) {
+  if (!input.writesDeferred && input.settledPendingUpdateCount > 0) {
     return applyTransition(input.owner, { type: "write_pass_settled" });
   }
   if (!input.pullComplete) return false;

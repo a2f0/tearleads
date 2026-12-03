@@ -126,6 +126,7 @@ export function healAwaitsPull(
   pullBeforeHeal: (() => boolean) | undefined,
 ): boolean {
   return (
+    failure.status === 409 &&
     failure.code === DOCUMENT_SYNC_ERROR_CODES.checkpointCoverageConflict &&
     pullBeforeHeal?.() === true
   );

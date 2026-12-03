@@ -52,6 +52,7 @@ export function settleMetadataQueuedWriteDeferralAfterSync(
   const healOwesPass = settleHealCatchUpAfterSync({
     owner: input.metadataState,
     pullComplete: input.pullComplete,
+    settledPendingUpdateCount: input.settledPendingUpdateCount,
     writesDeferred: input.writesDeferred,
   });
   return peerRestoreOwesPass || healOwesPass;
@@ -60,17 +61,20 @@ export function settleMetadataQueuedWriteDeferralAfterSync(
 /**
  * The metadata pass's answer to a heal refused for coverage: the first
  * refusal asks the host for the pull-only pass that brings the history the
- * heal lacked, and one that follows a drained pull stays terminal.
+ * heal lacked, and one that follows a drained pull stays terminal. A caller
+ * that cannot ask for a pass gets no answer, so the refusal stays terminal.
  */
 export function metadataPullBeforeHeal(input: {
   readonly isCurrent: () => boolean;
   readonly metadataState: ContainerMetadataState;
   readonly onDurableStateNeedsReload?: (() => void) | undefined;
-}): () => boolean {
+}): (() => boolean) | undefined {
+  const requestPass = input.onDurableStateNeedsReload;
+  if (!requestPass) return undefined;
   return () => {
     if (!input.isCurrent()) return false;
     const pulls = recordHealRefused(input.metadataState);
-    if (pulls) input.onDurableStateNeedsReload?.();
+    if (pulls) requestPass();
     return pulls;
   };
 }
