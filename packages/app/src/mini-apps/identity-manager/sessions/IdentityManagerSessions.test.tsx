@@ -15,6 +15,7 @@ const originalClientWidthDescriptor = Object.getOwnPropertyDescriptor(
 
 const SESSION: UserSession = {
   createdAt: "2026-05-28T14:00:00.000Z",
+  deviceId: null,
   id: "a".repeat(64),
   ipAddresses: ["198.51.100.10", "203.0.113.9"],
   isCurrent: true,

@@ -22,6 +22,7 @@ import { IdentityManager } from "./IdentityManager";
 
 const ACTIVE_SESSION: UserSession = {
   createdAt: "2026-05-28T14:00:00.000Z",
+  deviceId: null,
   id: "a".repeat(64),
   ipAddresses: ["198.51.100.10", "203.0.113.9"],
   isCurrent: true,
@@ -32,6 +33,7 @@ const ACTIVE_SESSION: UserSession = {
 
 const REMOTE_SESSION: UserSession = {
   createdAt: "2026-05-27T11:00:00.000Z",
+  deviceId: null,
   id: "c".repeat(64),
   ipAddresses: ["192.0.2.44"],
   isCurrent: false,
