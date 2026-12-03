@@ -46,14 +46,18 @@ export function resetMetadataQueuedWriteDeferral(
 
 /** Settles both machines after a pass; true when either owes another pass. */
 export function settleMetadataQueuedWriteDeferralAfterSync(
-  input: Parameters<typeof settleMetadataPeerRestoreAfterSync>[0],
+  input: Parameters<typeof settleMetadataPeerRestoreAfterSync>[0] & {
+    /** The pass's heal committed its rotation baseline. */
+    readonly acceptedRecoveryBaseline: boolean;
+  },
 ): boolean {
   const peerRestoreOwesPass = settleMetadataPeerRestoreAfterSync(input);
   const healOwesPass = settleHealCatchUpAfterSync({
     owner: input.metadataState,
     pullComplete: input.pullComplete,
-    settledPendingUpdateCount: input.settledPendingUpdateCount,
     writesDeferred: input.writesDeferred,
+    writesLanded:
+      input.settledPendingUpdateCount > 0 || input.acceptedRecoveryBaseline,
   });
   return peerRestoreOwesPass || healOwesPass;
 }

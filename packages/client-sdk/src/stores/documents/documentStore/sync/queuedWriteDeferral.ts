@@ -35,14 +35,18 @@ export function resetDocumentStoreQueuedWriteDeferral(state: object): void {
 
 /** Settles both machines after a pass; true when either owes another pass. */
 export function settleDocumentStoreQueuedWriteDeferralAfterSync(
-  input: Parameters<typeof settleDocumentPeerRestoreAfterSync>[0],
+  input: Parameters<typeof settleDocumentPeerRestoreAfterSync>[0] & {
+    /** The pass's heal committed its rotation baseline. */
+    readonly acceptedRecoveryBaseline: boolean;
+  },
 ): boolean {
   const peerRestoreOwesPass = settleDocumentPeerRestoreAfterSync(input);
   const healOwesPass = settleHealCatchUpAfterSync({
     owner: input.state,
     pullComplete: input.pullComplete,
-    settledPendingUpdateCount: input.settledPendingUpdateCount,
     writesDeferred: input.writesDeferred,
+    writesLanded:
+      input.settledPendingUpdateCount > 0 || input.acceptedRecoveryBaseline,
   });
   return peerRestoreOwesPass || healOwesPass;
 }

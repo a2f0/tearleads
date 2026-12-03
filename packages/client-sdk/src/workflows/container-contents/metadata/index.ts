@@ -425,6 +425,7 @@ async function finalizeContainerMetadataSync(input: {
   const unparked =
     !persisted.pullContinuationSuperseded &&
     settleMetadataQueuedWriteDeferralAfterSync({
+      acceptedRecoveryBaseline: synced.acceptedRecoveryBaseline,
       metadataState: input.liveMetadataState,
       outgoingUpdateCount: syncAttempt.outgoingUpdateCount,
       pullComplete: !synced.hasIncompletePull && !synced.hasHeldPull,

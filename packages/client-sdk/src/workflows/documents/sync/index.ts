@@ -80,7 +80,10 @@ async function submitPlannedSyncAttempt(args: {
       onTerminalSubmitFailure: args.sync.onTerminalSubmitFailure,
       pendingUpdates: args.pendingUpdates,
       plan: args.materializedPlan.plan,
-      pullBeforeHeal: args.sync.pullBeforeHeal,
+      // Only a heal can be behind: the host answers no other request's refusal.
+      pullBeforeHeal: args.materializedPlan.healedStaleContentKeyBundle
+        ? args.sync.pullBeforeHeal
+        : undefined,
       settleBaselineCommit: (outcome) =>
         settleSyncBaselineCommit({
           apiClient: args.sync.apiClient,

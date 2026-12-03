@@ -11,6 +11,8 @@ import {
 function settle(
   state: object,
   pass: {
+    /** The heal's baseline committed, whatever else the request held. */
+    readonly acceptedRecoveryBaseline?: boolean;
     readonly pullComplete: boolean;
     /** A pass that withheld nothing and still settled no queued write. */
     readonly sentNoWrites?: boolean;
@@ -19,6 +21,7 @@ function settle(
 ): boolean {
   const settledNothing = pass.writesDeferred || pass.sentNoWrites === true;
   return settleDocumentStoreQueuedWriteDeferralAfterSync({
+    acceptedRecoveryBaseline: pass.acceptedRecoveryBaseline === true,
     outgoingUpdateCount: settledNothing ? 0 : 1,
     pullComplete: pass.pullComplete,
     pullPage: { throughUpdateCount: 1, throughUpdateId: null },
@@ -115,4 +118,24 @@ test("a pass that sends no writes counts only as a pull", () => {
     }),
   ).toBe(false);
   expect(recordHealRefused(state)).toBe(false);
+});
+
+// A heal whose baseline fills the request settles no queued update, and the
+// bundle is healed all the same: the machine starts over.
+test("a heal that commits only its baseline starts over", () => {
+  const state = {};
+  expect(recordHealRefused(state)).toBe(true);
+  expect(settle(state, { pullComplete: true, writesDeferred: true })).toBe(
+    true,
+  );
+
+  expect(
+    settle(state, {
+      acceptedRecoveryBaseline: true,
+      pullComplete: true,
+      sentNoWrites: true,
+      writesDeferred: false,
+    }),
+  ).toBe(false);
+  expect(recordHealRefused(state)).toBe(true);
 });
