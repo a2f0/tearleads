@@ -49,7 +49,7 @@ that away arrives with the later stages.
 | Listing and removing devices from the SDK (see [Managing devices](#managing-devices)) | Shipped |
 | Pairing by public key, a device management view, and the recovery phrase kept off devices | Not started |
 | A group member rotating a shared group's key after their own device is removed | Not started |
-| Protocol models and multi-device scenarios | Not started |
+| Protocol model of the chain ([`UserDeviceChain`](../../formal/local-trust/UserDeviceChain.md)) and multi-device scenarios in [`packages/bob-and-alice`](../../packages/bob-and-alice/) | Shipped for what is built; later stages extend both |
 
 Until pairing and revocation ship, the recovery phrase is still stored on each
 device, and an install can still add itself to the chain with it.

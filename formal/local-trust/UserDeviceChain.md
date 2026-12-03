@@ -1,0 +1,64 @@
+# User device chain
+
+[`UserDeviceChain.tla`](./UserDeviceChain.tla) checks one user's
+[device chain](../../docs/developer/user-device-state.md) as the API stores it
+and as a client verifies it (#3503): who may sign a state, that a version
+holds one state, that a removed device does not return, cannot open the
+current key epoch, keeps no session, and has nothing it signs accepted, that
+what it signed before its removal still verifies, that a client's checkpoint
+never moves back, and that the root identity can always add a device.
+
+| Model action or predicate | Production seam |
+| --- | --- |
+| `Genesis` / `Eligible` / `CheckSignerActive` / `RootSignsSuccessors` | `getUserDeviceStateTransitionMismatch` accepts a genesis only from the root, and a successor from the root or a device the previous state held active |
+| `CheckKeysNeverReturn` / `RemovedDevicesNeverReturn` | `advanceUserDeviceChain` refuses a device id or key the chain has held before; `someDeviceSigningKey` and `lockSigningKeyClaims` keep a signing key to one device |
+| `Successor` / `CheckRemovalOpensEpoch` / `RemovedDevicesCannotOpenHead` | `authorUserDeviceState` opens a new key epoch for a removal and wraps it to the devices that remain; `getUserDeviceStateTransitionMismatch` refuses a removal that keeps the epoch |
+| `SendSigned` / `CheckExpectedVersion` / `StatesFormOneChain` | `runCommitUserDeviceStateWorkflow` verifies a state against the head under `lockUserDeviceChain`, so a successor of an earlier state is refused |
+| `Store` / `CheckSweepSessions` / `SessionsBelongToActiveDevices` | `commitUserDeviceState` ends the sessions of the devices a state removes; `sessionStandingRefusal` refuses one the sweep missed |
+| `SignIn` / `CheckSignInActive` | `signInKeyOwner` finds a device key only on a device the chain holds active |
+| `Submit` / `CheckSubmittedActive` / `CheckCitation` / `AcceptedArtifactsWereSignedByActiveDevices` | `loadArtifactSignerPublicKey` requires a submitted artifact's device to be active and to cite a state it was active in; `loadStoredAccessEventSigner` requires only the citation |
+| `Read` / `CheckCheckpoint` / `CheckpointsNeverRegress` | `assertUserDeviceChainExtendsCheckpoint` refuses a served chain behind the stored checkpoint |
+| `RootCanAlwaysAddADevice` | `enrollUserDevice` adds an install's device with the root identity's signature |
+
+## What it models
+
+The chain is a sequence of states. Each names its active devices, its key
+epoch, its signer, and the version it was built on, which stands for the
+previous state's hash. `wrapped` records which devices each key epoch was ever
+wrapped to.
+
+`Commit` is an author reading the head and the server storing its successor at
+once. `Sign` and `SendSigned` split that in two, so another install's commit
+can land in between: with `CheckExpectedVersion` the server refuses the stale
+state, and without it two states claim one version. That is the concurrent
+pair and revoke race.
+
+`SignIn` and `Submit` are a device using its key at the API. A removal ends
+the removed device's sessions (`CheckSweepSessions`), and its key neither
+signs in (`CheckSignInActive`) nor signs an artifact (`CheckSubmittedActive`)
+afterwards. `Submit` also requires the citation to name a state the device was
+active in (`CheckCitation`). The accepted artifact stays in the state while
+the chain grows, so the invariant also says that what a device signed before
+its removal keeps verifying.
+
+`Read` is a client being served a prefix of the chain by a server that may be
+behind or dishonest. The client keeps the longest prefix it has verified.
+
+## Boundaries
+
+- Signatures, hashes, and key wrapping are abstracted to who signed, which
+  version a state was built on, and which devices an epoch was wrapped to.
+  This is not a cryptographic proof.
+- The model has one user, one in-flight signed state, one remembered
+  artifact, and one client. Its registered bounds are two devices and three
+  versions, the smallest that reach a removal followed by a return, a stale
+  successor, and a removal that keeps its epoch.
+- A client cannot tell when a device signed: an artifact that cites a state
+  the device was active in verifies after the device's removal. Refusing a
+  removed device's new artifacts is the API's `CheckSubmittedActive`, and the
+  model does not claim it of a client.
+- The root signing key stays on installs today, so a removed install can
+  still act as the root. The model's `Root` is the root identity wherever its
+  key is held.
+- Sealed keyrings and reading earlier key epochs are not modeled, nor are
+  sign-ins in flight during a removal.

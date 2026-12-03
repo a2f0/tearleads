@@ -382,3 +382,13 @@
 1 void-update-memoizes-runtime-failure
 1 void-update-pull-ignores-cursor
 1 void-update-rotation-kill-counts-update
+1 device-chain-signed-by-inactive-device
+1 device-chain-root-cannot-recover
+1 device-chain-stale-successor-stored
+1 device-chain-removed-device-returns
+1 device-chain-removal-keeps-key-epoch
+1 device-chain-removal-keeps-session
+1 device-chain-removed-device-signs-in
+1 device-chain-removed-device-submits
+1 device-chain-artifact-cites-inactive-state
+1 device-chain-client-accepts-rollback

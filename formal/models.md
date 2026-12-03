@@ -209,6 +209,16 @@ scenario machines, resource bounds, unsafe-admission refusal, and eventual
 acceptance of valid bounded proofs. Neither model is a cryptographic proof or
 an implementation-trace replay; persistent pin provenance remains unchanged.
 
+### User Device Chain
+
+[UserDeviceChain](./local-trust/UserDeviceChain.md) checks one user's
+[device chain](../docs/developer/user-device-state.md): the root or an active
+device signs each state, a version holds one state under concurrent pairing
+and removal, a removed device does not return, cannot open the current key
+epoch, keeps no session and has nothing it signs accepted, what it signed
+before its removal still verifies, a client's checkpoint never moves back, and
+the root can always add a device. It is not a cryptographic proof.
+
 ### Queued Document Creation
 
 [QueuedDocumentCreate](./local-trust/QueuedDocumentCreate.md) checks that a queued
