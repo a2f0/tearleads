@@ -25,7 +25,9 @@ function applyTransition(
   return next.requestSync;
 }
 
-export function shouldDeferDocumentStoreQueuedWrites(state: object): boolean {
+export function shouldDeferDocumentStoreQueuedWritesWhileParked(
+  state: object,
+): boolean {
   return shouldDeferQueuedWritesWhileParked(getState(state));
 }
 

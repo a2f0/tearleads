@@ -26,7 +26,6 @@ import {
   MultipartBlobStagePartSchema,
   MultipartBlobStageStatusResponseSchema,
   SyncWatermarkSchema,
-  UploadMultipartBlobPartResponseSchema,
 } from "../response";
 import {
   AccessEventBundleWireResponseSchema,
@@ -162,12 +161,7 @@ describeSchema(
 
 describeSchema(
   MultipartBlobPartUploadSourceSchema,
-  "Where a part's bytes go: the API byte route (`kind: api`) for stores that cannot sign, or a short-lived URL that accepts exactly this part.",
-);
-
-describeSchema(
-  UploadMultipartBlobPartResponseSchema,
-  "Confirms a part uploaded through the API byte route.",
+  "Short-lived signed upload URL that accepts exactly this part directly in object storage.",
 );
 
 describeSchema(

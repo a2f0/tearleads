@@ -267,7 +267,11 @@ const productionConfig = {
         "scripts/stripeSeatSync.ts!",
         "scripts/workerDefines.ts!",
       ],
-      project: [...productionProject, "!src/appTestRuntime.ts"],
+      project: [
+        ...productionProject,
+        "!src/appTestRuntime.ts",
+        "!src/adapters/signedMemoryBlobObjectStore.ts",
+      ],
       ignoreDependencies: ["cloudflare"],
     },
     "packages/api-client": { project: productionProject },

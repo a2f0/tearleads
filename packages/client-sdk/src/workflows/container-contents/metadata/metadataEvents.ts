@@ -5,7 +5,7 @@ import {
 import type { DocumentRecord } from "../../../data/persistence/documents/records";
 import {
   resumeMetadataPeerRestoreOnHint,
-  shouldDeferMetadataQueuedWrites,
+  shouldDeferMetadataQueuedWritesWhileParked,
 } from "./metadataPeerRebase";
 import type { ContainerMetadataState } from "./metadataTypes";
 
@@ -121,7 +121,7 @@ function collectResyncParkedMetadataIds(
   for (const [documentId, target] of statesByDocumentId) {
     const shouldSchedule = resumeParkedOnHint
       ? resumeMetadataPeerRestoreOnHint(target)
-      : shouldDeferMetadataQueuedWrites(target);
+      : shouldDeferMetadataQueuedWritesWhileParked(target);
     if (shouldSchedule) eventDocumentIds.add(documentId);
   }
 }

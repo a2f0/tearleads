@@ -22,16 +22,17 @@ import {
 import type { PrincipalPolicyOperation } from "../../principals/principalPolicyService";
 import { noteContainerMetadataDownloadDrained } from "./metadataDownloadCompletion";
 import { applyIncomingContainerMetadataUpdates } from "./metadataIncomingUpdateIsolation";
-import {
-  containerMetadataPeerRebaser,
-  settleMetadataPeerRestoreAfterSync,
-  shouldDeferMetadataQueuedWrites,
-} from "./metadataPeerRebase";
+import { containerMetadataPeerRebaser } from "./metadataPeerRebase";
 import {
   currentMetadataPullContinuation,
   installContainerMetadataRecord,
   persistContainerMetadataStateFromRuntime,
 } from "./metadataPersistence";
+import {
+  metadataPullBeforeHeal,
+  settleMetadataQueuedWriteDeferralAfterSync,
+  shouldDeferMetadataQueuedWrites,
+} from "./metadataQueuedWriteDeferral";
 import {
   type ContainerMetadataSyncAttempt,
   type ContainerMetadataSyncRuntime,
@@ -195,6 +196,7 @@ async function requestContainerMetadataSync(input: {
         pendingUpdates: input.pendingUpdates,
         persistedState: metadataState.record,
         policyOperation: syncInput.policyOperation,
+        pullBeforeHeal: metadataPullBeforeHeal(syncInput),
         pullContinuation:
           currentMetadataPullContinuation(metadataState) ?? undefined,
         rebaseOntoFreshPeer: containerMetadataPeerRebaser({
@@ -423,7 +425,8 @@ async function finalizeContainerMetadataSync(input: {
 
   const unparked =
     !persisted.pullContinuationSuperseded &&
-    settleMetadataPeerRestoreAfterSync({
+    settleMetadataQueuedWriteDeferralAfterSync({
+      acceptedRecoveryBaseline: synced.acceptedRecoveryBaseline,
       metadataState: input.liveMetadataState,
       outgoingUpdateCount: syncAttempt.outgoingUpdateCount,
       pullComplete: !synced.hasIncompletePull && !synced.hasHeldPull,

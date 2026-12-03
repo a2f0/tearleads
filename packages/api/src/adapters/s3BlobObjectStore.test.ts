@@ -20,7 +20,7 @@ import { createS3BlobObjectStore } from "./s3BlobObjectStore";
 test("S3 blob object store takes parts only through signed uploads", () => {
   const { store } = createFakeS3BlobObjectStore();
 
-  expect(store.uploadPart).toBeUndefined();
+  expect(store).not.toHaveProperty("uploadPart");
   expect(store.createUploadPartUrl).toBeFunction();
 });
 

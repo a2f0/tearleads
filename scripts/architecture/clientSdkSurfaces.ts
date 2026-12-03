@@ -90,6 +90,7 @@ export const documentProjectionContractsSurface = [
   `${sdk}/data/documents/shared/sync/documentSyncUpdateImport.ts`,
   `${sdk}/data/documents/shared/sync/documentSyncUpdateIsolation.ts`,
   `${sdk}/data/documents/shared/sync/documentUpdateVerdict.ts`,
+  `${sdk}/data/documents/shared/sync/healCatchUp.ts`,
   `${sdk}/data/documents/shared/sync/loroLifetime.ts`,
   `${sdk}/data/documents/shared/sync/loroRuntimeFailureLedger.ts`,
   `${sdk}/data/documents/shared/sync/loroRuntimeHealth.ts`,

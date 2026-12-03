@@ -24,7 +24,7 @@ import {
   registerOrganization,
 } from "../../../test/helpers/organizationPurge";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { createMemoryBlobObjectStore } from "../../adapters/blobObjectStore";
+import { createSignedMemoryBlobObjectStore as createMemoryBlobObjectStore } from "../../adapters/signedMemoryBlobObjectStore";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import { sha256Hex } from "../../utils/sha256";
 import {

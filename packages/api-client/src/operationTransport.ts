@@ -161,7 +161,7 @@ export function deriveRuntimeOperationRequest(
   };
 }
 
-export function deriveRuntimeOperationRequestMetadata(
+function deriveRuntimeOperationRequestMetadata(
   operation: HttpOperation,
   input: RuntimeOperationRequestInput,
 ): DerivedOperationRequestMetadata {

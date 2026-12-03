@@ -12,7 +12,7 @@ are of three kinds:
 - **Lazy remainder.** The bound is deliberately not a refusal, because
   refusing would block a revocation or brick a device. The remainder is left
   for a later writer, and a client that meets it
-  [parks](./sync/sync-edge-cases.md) rather than fails.
+  [parks](./sync/edge-cases.md) rather than fails.
 
 The [Loro runtime](#loro-runtime) bounds are counts and waits inside the SDK,
 not wire bounds. Lazy remainders, the rotation-death limits, and one known
@@ -238,7 +238,7 @@ the Worker. The Worker carries an `aws:us-east-1` placement hint.
 | --- | --- | --- | --- |
 | Request body on the unauthenticated surface (`/`, `/auth/*`, `/billing/*`) | 2 MiB (`MAX_UNAUTHENTICATED_REQUEST_BYTES`, [`packages/api/src/worker/requestBody.ts`](../packages/api/src/worker/requestBody.ts)) | The Worker entry, before any route runs; every session route keeps the ceiling below, since container rotations and document payloads legitimately carry megabytes of keyrings and baselines. | Refusal. Bounds what a client without a session can make the isolate buffer or parse. |
 | Request memory per isolate | 96 MiB across concurrent requests (`BODY_ADMISSION_BYTES`, [`packages/api/src/worker/bodyAdmission.ts`](../packages/api/src/worker/bodyAdmission.ts)) | Before reading a body or opening a database pool, the Worker reserves the declared length (or route ceiling when undeclared), plus a 48 MiB response page only for document sync POSTs. Syncs run one at a time per isolate. Reservations last through route/response cleanup; preflights reserve no sync page. | Wait in a queue of at most 32 requests for up to 30 seconds, then return 503 (`Server busy, please retry`) with `Retry-After: 1`. Requests of at most 2 MiB can use spare capacity ahead of queued syncs. |
-| Request body and multipart part | 32 MiB (`MAX_MULTIPART_BLOB_PART_BYTES`, `MAX_UPLOAD_PART_BYTES`) | Signed upload authorization and the client enforce the part ceiling. S3/R2 receive parts directly; the bound keeps client hashing and [native bridges](./limits-soft.md#mobile-and-desktop-shells) bounded. The Worker and Bun listener also cap API request bodies; non-signing stores buffer parts there. | Refusal. This is the route ceiling every other request-size limit sits under. |
+| Request body and multipart part | 32 MiB (`MAX_MULTIPART_BLOB_PART_BYTES`, `MAX_UPLOAD_PART_BYTES`) | Signed upload authorization and the client enforce the part ceiling. S3/R2 and the local S3 loopback server receive parts directly; the bound keeps client hashing, [native bridges](./limits-soft.md#mobile-and-desktop-shells), and Worker/Bun request ceilings bounded. | Refusal. This is the route ceiling every other request-size limit sits under. |
 | Chunk size | 5 MiB, fixed (`BLOB_CHUNK_SIZE_BYTES`, [`crypto/src/envelopes/blobEnvelopeV2.ts`](../packages/crypto/src/envelopes/blobEnvelopeV2.ts)) | Crypto envelope format. | Not a tunable. |
 | Chunks per blob | 10,000 (`MAX_BLOB_CHUNK_COUNT`), so a blob is at most about 48.8 GiB | Crypto envelope parser; SDK [`workflows/blobs/upload/multipartUpload.ts`](../packages/client-sdk/src/workflows/blobs/upload/multipartUpload.ts) refuses before uploading. | Refusal. |
 | Envelope header | 64 KiB (`MAX_BLOB_ENVELOPE_HEADER_BYTES`, [`crypto/src/envelopes/blobEnvelopeReader.ts`](../packages/crypto/src/envelopes/blobEnvelopeReader.ts)) | Crypto reader, before parsing. | Refusal. |
@@ -282,8 +282,11 @@ because another device must write first. No limit above makes a reader wait on
 another device: a reader resolves a retired parent pin through retained
 history, and an update the reader's own Loro runtime cannot read holds back
 later updates only until the reader's own retries and restarts settle it
-([runtime attempts](#loro-runtime)). The following exceptions can leave a
-writer waiting on another authorized member:
+([runtime attempts](#loro-runtime)). A writer whose stale-bundle heal is
+refused because its history is behind the committed frontier does not wait
+either: it pulls and heals again
+([edge case 24](./sync/edge-cases.md#edge-cases)). The following exceptions
+can leave a writer waiting on another authorized member:
 
 - **Carried descendant rekeys past 64.** Levels beyond the parent-first prefix
   stay stale after the rotation commits. A writer granted only below such a
@@ -300,14 +303,6 @@ writer waiting on another authorized member:
   The trade avoids exposing inaccessible folders'
   [grant](./glossary/access.md#grant) lists.
   Ordinary writes need only one writable link while the bundle is current.
-- **A heal from behind.** A device with queued writes and a stale
-  [content-key bundle](./glossary/keys.md#content-key-bundle) heals by
-  rotating, and its [rotation baseline](./glossary/keys.md#rotation-baseline)
-  must cover the committed frontier. A device whose history is behind is
-  refused with `document_sync_checkpoint_coverage_conflict` on every pass:
-  the refused request serves nothing, and each pass plans the same heal.
-  Its writes wait until another member rotates, or it discards local edits
-  and pulls.
 - **A baseline the server serves in part.** A reader fails the pass on a
   served rotation baseline that breaks a
   [group rule](./sync/document-rotation-baselines.md#reader-checks), instead
@@ -319,7 +314,7 @@ writer waiting on another authorized member:
   nothing from a failed page and keeps them queued. Each later pass encrypts
   them again, so the API refuses the reused update ids with
   `document_sync_update_id_conflict`, and the pass's read-only
-  [recovery pull](./sync/sync-edge-cases.md#edge-cases) fails on the same page:
+  [recovery pull](./sync/edge-cases.md#edge-cases) fails on the same page:
   two requests a pass, no second commit, and no spend of the recovery
   budget. Once the page is whole, that pull settles each write by its
   content. Past the first page a pull's continuation stands, and the device

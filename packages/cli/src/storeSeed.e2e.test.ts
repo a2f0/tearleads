@@ -62,7 +62,7 @@ test("seed reruns from its store, and verify-seed reads from an empty device", a
   );
   const seeded = [
     `Synced ${documents.length} Continuity documents to your production account.`,
-    "Seeded 2 folders with 1 note, 3 files, and 1 calendar.",
+    "Seeded 2 folders with 1 note, 6 files, and 1 calendar.",
   ];
 
   const cold = await run("seed");
@@ -89,7 +89,10 @@ test("seed reruns from its store, and verify-seed reads from an empty device", a
       ),
     ),
   ]);
-  expect(verified.requests).toBeGreaterThan(warm.requests);
+  // An empty device asks for every document and attachment at least once. A
+  // warm rerun is no yardstick: it also revisits the folders' documents,
+  // which verify-seed does not read.
+  expect(verified.requests).toBeGreaterThan(documents.length + attachments);
   expect(stores()).toHaveLength(1);
 
   // Each roster member signs in from its own empty device: the accounts the

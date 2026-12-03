@@ -1,25 +1,25 @@
 import { expect, mock, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { blobStages, organizationBilling } from "@tearleads/api-shared/schema";
 import { MULTIPART_BLOB_STAGE_ERROR_CODES } from "@tearleads/validators/response";
-import { MAX_MULTIPART_BLOB_PART_BYTES } from "@tearleads/validators/util";
 import { eq } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import {
   blobObjectBytes,
   uploadBlobObject,
+  uploadSignedPart,
 } from "../../../test/helpers/blobObjectStore";
 import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
 import {
   completeStageAsBind,
   declaredFirstPart,
+  firstPartOf,
+  uploadStagePart,
 } from "../../../test/helpers/blobStageParts";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import type { SessionEnv } from "../../middleware/session";
 import { createRouteApp } from "../../routeApp";
-import {
-  initiateMultipartBlobStage,
-  uploadMultipartBlobPartBytes,
-} from "../../services/blobs/multipartStage";
+import { initiateMultipartBlobStage } from "../../services/blobs/multipartStage";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { sha256Hex } from "../../utils/sha256";
 
@@ -126,7 +126,14 @@ test("multipart initiation rejects an organization being purged", async () => {
 });
 
 test("multipart blob stage routes stage resumable parts that a bind completes", async () => {
-  const encryptedBytes = "route-multipart-encrypted-bytes";
+  const firstPartByteLength = 5 * 1024 * 1024;
+  const secondPartBytes = new TextEncoder().encode("-encrypted-bytes");
+  const encryptedBytes = new Uint8Array(
+    firstPartByteLength + secondPartBytes.byteLength,
+  );
+  encryptedBytes.set(new TextEncoder().encode("route-multipart"), 0);
+  encryptedBytes.set(secondPartBytes, firstPartByteLength);
+  const firstPartBytes = encryptedBytes.subarray(0, firstPartByteLength);
   const runtime = createServiceTestRuntime();
   const { userId, organizationId } = await createBlobStageOwner();
   const app = createAuthenticatedTestApp(userId, runtime);
@@ -135,39 +142,30 @@ test("multipart blob stage routes stage resumable parts that a bind completes", 
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       organizationId,
-      byteLength: new TextEncoder().encode(encryptedBytes).byteLength,
-      firstParts: declaredFirstPart("route-multipart".length),
-      sha256: await sha256Hex(encryptedBytes),
+      byteLength: encryptedBytes.byteLength,
+      firstParts: firstPartOf(encryptedBytes),
+      sha256: sha256Hex(encryptedBytes),
     }),
   });
 
   expect(initiateResponse.status).toBe(200);
   const initiated = await initiateResponse.json();
-  // A store that cannot sign sends every part through the API byte route, so
-  // the first part needs no authorization request of its own.
   expect(initiated.partUploads).toEqual([
     {
-      ...declaredFirstPart("route-multipart".length)[0],
-      source: { kind: "api" },
+      ...firstPartOf(encryptedBytes)[0],
+      source: {
+        expiresAt: expect.any(String),
+        kind: "signed-url",
+        url: expect.any(String),
+      },
     },
   ]);
 
-  const firstPartResponse = await app.request(
-    `/blobs/stages/multipart/${initiated.stageId}/parts/1/bytes`,
-    {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/octet-stream",
-        "X-Tearleads-Blob-Part-Byte-Length":
-          "route-multipart".length.toString(),
-        "X-Tearleads-Blob-Part-Sha256": await sha256Hex("route-multipart"),
-        "X-Tearleads-Blob-Upload-Id": initiated.uploadId,
-      },
-      body: "route-multipart",
-    },
+  const firstPart = await uploadSignedPart(
+    runtime.blobObjectStore,
+    initiated.partUploads[0].source.url,
+    firstPartBytes,
   );
-  expect(firstPartResponse.status).toBe(200);
-  const firstPart = await firstPartResponse.json();
 
   const statusResponse = await app.request(
     `/blobs/stages/multipart/${initiated.stageId}`,
@@ -175,25 +173,30 @@ test("multipart blob stage routes stage resumable parts that a bind completes", 
   expect(statusResponse.status).toBe(200);
   await expect(statusResponse.json()).resolves.toMatchObject({
     completed: false,
-    uploadedParts: [firstPart.part],
+    uploadedParts: [
+      { byteLength: firstPart.byteLength, etag: firstPart.etag, partNumber: 1 },
+    ],
   });
 
-  const secondPartResponse = await app.request(
-    `/blobs/stages/multipart/${initiated.stageId}/parts/2/bytes`,
+  const secondPartAuthResponse = await app.request(
+    `/blobs/stages/multipart/${initiated.stageId}/parts/2/upload`,
     {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/octet-stream",
-        "X-Tearleads-Blob-Part-Byte-Length": new TextEncoder()
-          .encode("-encrypted-bytes")
-          .byteLength.toString(),
-        "X-Tearleads-Blob-Part-Sha256": await sha256Hex("-encrypted-bytes"),
-        "X-Tearleads-Blob-Upload-Id": initiated.uploadId,
-      },
-      body: "-encrypted-bytes",
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        byteLength: secondPartBytes.byteLength,
+        contentMd5: createHash("md5").update(secondPartBytes).digest("base64"),
+        uploadId: initiated.uploadId,
+      }),
     },
   );
-  expect(secondPartResponse.status).toBe(200);
+  expect(secondPartAuthResponse.status).toBe(200);
+  const secondPartAuth = await secondPartAuthResponse.json();
+  await uploadSignedPart(
+    runtime.blobObjectStore,
+    secondPartAuth.source.url,
+    secondPartBytes,
+  );
 
   // There is no completion route: the attachment bind assembles the parts.
   const completeResponse = await app.request(
@@ -322,11 +325,9 @@ test("multipart status keeps recovered object corruption terminal", async () => 
     sha256: await sha256Hex(encryptedBytes),
     userId,
   });
-  await uploadMultipartBlobPartBytes(runtime, {
-    byteLength: encryptedBytes.length,
+  await uploadStagePart(runtime, {
     bytes: blobObjectBytes(encryptedBytes),
     partNumber: 1,
-    sha256: await sha256Hex(encryptedBytes),
     stageId: initiated.stageId,
     uploadId: initiated.uploadId,
     userId,
@@ -349,49 +350,4 @@ test("multipart status keeps recovered object corruption terminal", async () => 
   await expect(response.json()).resolves.toEqual({
     error: "Blob sha256 does not match multipart upload",
   });
-});
-
-test("multipart part routes reject a part declared above the size ceiling", async () => {
-  // An over-declared byte length is rejected on the header, before the body is
-  // buffered, so an absurd Content-Length cannot force an allocation. The store
-  // is never reached; a stage need not exist.
-  const app = createAuthenticatedTestApp(crypto.randomUUID());
-  const response = await app.request(
-    `/blobs/stages/multipart/${crypto.randomUUID()}/parts/1/bytes`,
-    {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/octet-stream",
-        "X-Tearleads-Blob-Part-Byte-Length": (
-          MAX_MULTIPART_BLOB_PART_BYTES + 1
-        ).toString(),
-        "X-Tearleads-Blob-Part-Sha256": await sha256Hex("part-bytes"),
-        "X-Tearleads-Blob-Upload-Id": crypto.randomUUID(),
-      },
-      body: "part-bytes",
-    },
-  );
-
-  expect(response.status).toBe(400);
-  await expect(response.json()).resolves.toEqual({ error: "Invalid request" });
-});
-
-test("multipart part routes reject unsafe integer part numbers", async () => {
-  const app = createAuthenticatedTestApp(crypto.randomUUID());
-  const response = await app.request(
-    `/blobs/stages/multipart/${crypto.randomUUID()}/parts/9007199254740993/bytes`,
-    {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/octet-stream",
-        "X-Tearleads-Blob-Part-Byte-Length": "10",
-        "X-Tearleads-Blob-Part-Sha256": await sha256Hex("part-bytes"),
-        "X-Tearleads-Blob-Upload-Id": crypto.randomUUID(),
-      },
-      body: "part-bytes",
-    },
-  );
-
-  expect(response.status).toBe(400);
-  await expect(response.json()).resolves.toEqual({ error: "Invalid request" });
 });

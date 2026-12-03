@@ -13,7 +13,7 @@ import {
   setReadySnapshot,
 } from "../state";
 import { createFreshPeerStoredDocument } from "../storedDocument";
-import { resetDocumentPeerRestorePark } from "../sync/peerRestorePark";
+import { resetDocumentStoreQueuedWriteDeferral } from "../sync/queuedWriteDeferral";
 import {
   type DocumentStoreSyncGeneration,
   isDocumentStoreSyncGenerationCurrent,
@@ -75,7 +75,7 @@ export function installDurableDocumentReload(input: {
   if (!input.retainsLiveDocEdits) state.unsavedLocalEdits = false;
   state.writerProjection = null;
   if (identityChanged) {
-    resetDocumentPeerRestorePark(state);
+    resetDocumentStoreQueuedWriteDeferral(state);
   }
   if (identityChanged && input.registerIdentityChange !== false) {
     state.effects.registerDocumentIdentity(

@@ -61,15 +61,15 @@
     },
     "docs/developer/client-sdk/public-api.md": {
       "lines": 675,
-      "bytes": 46061
+      "bytes": 46056
     },
     "docs/limits-hard.md": {
-      "lines": 420,
-      "bytes": 67234
+      "lines": 415,
+      "bytes": 66862
     },
     "docs/subsystems.md": {
       "lines": 139,
-      "bytes": 40033
+      "bytes": 40063
     },
     "formal/blob-attachments/StagePromotion.tla": {
       "lines": 503,
@@ -108,8 +108,8 @@
       "bytes": 16530
     },
     "scripts/architecture/subsystems.ts": {
-      "lines": 620,
-      "bytes": 23920
+      "lines": 622,
+      "bytes": 23940
     }
   },
   "suppressions": {

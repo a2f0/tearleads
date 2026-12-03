@@ -40,14 +40,16 @@ export const subsystems: readonly Subsystem[] = [
     name: "Blobs & Attachments",
     package: "api",
     responsibility:
-      "Multipart blob staging, binary retrieval streaming, attachment binding, and the injectable blob object store (memory or S3).",
-    seam: "routes/blobs; services/blobs facade; BlobObjectStore adapter",
+      "Multipart staging, binding, reads, and blob store (local/S3).",
+    seam: "routes/blobs; services/blobs; BlobObjectStore",
     paths: [
       `${api}/routes/blobs/`,
       `${api}/services/blobs/`,
       `${api}/workflows/blobs/`,
       `${api}/adapters/blobObjectStore.ts`,
       `${api}/adapters/defaultBlobObjectStore.ts`,
+      `${api}/adapters/localS3Server.ts`,
+      `${api}/adapters/signedMemoryBlobObjectStore.ts`,
       `${api}/adapters/s3BlobObjectStore.ts`,
       `${api}/adapters/s3BlobDownloadUrl.ts`,
       `${api}/adapters/s3BlobUploadUrl.ts`,

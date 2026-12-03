@@ -12,6 +12,7 @@ import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
 import {
   completeStageAsBind,
   firstPartOf,
+  uploadStagePart,
 } from "../../../test/helpers/blobStageParts";
 import { gateTransactionSelectAfterExecution } from "../../../test/helpers/gateDatabaseSelect";
 import {
@@ -24,7 +25,6 @@ import { promoteStagedBlobIfPresent } from "../../workflows/blobs/mutations/pers
 import {
   cleanupExpiredBlobStages,
   initiateMultipartBlobStage,
-  uploadMultipartBlobPartBytes,
 } from "./multipartStage";
 
 async function createStageFixture() {
@@ -45,8 +45,7 @@ async function createStageFixture() {
     firstParts: firstPartOf(bytes),
     userId,
   });
-  await uploadMultipartBlobPartBytes(runtime, {
-    ...metadata,
+  await uploadStagePart(runtime, {
     bytes,
     partNumber: 1,
     stageId: stage.stageId,

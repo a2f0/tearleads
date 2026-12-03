@@ -59,12 +59,8 @@ export {
   blobWireHeaderKeys,
   blobWireHeaderNames,
   getBlobBytesOperation,
-  isUploadMultipartBlobPartBytesOperationResponse,
-  type MultipartBlobPartHeaders,
-  MultipartBlobPartHeadersSchema,
   type MultipartBlobPartPathParams,
   MultipartBlobPartPathParamsSchema,
-  uploadMultipartBlobPartBytesOperation,
 } from "./blobBytes";
 export {
   type BlobDownloadResponse,

@@ -291,7 +291,7 @@ JSON `409` responses retain `error` for diagnostics and carry a normative code:
 | Code                                         | Client action                                  |
 | -------------------------------------------- | ---------------------------------------------- |
 | `document_sync_baseline_group_invalid`       | Terminal failure; a later pass rebuilds it.    |
-| `document_sync_checkpoint_coverage_conflict` | Terminal failure; the device is behind.        |
+| `document_sync_checkpoint_coverage_conflict` | Pull-only pass, then heal again.               |
 | `document_sync_dependency_uncommitted`       | Recover from the peer refusal, retry.          |
 | `document_sync_descendant_rekeys_required`   | Commit the container rekeys standalone, retry. |
 | `document_sync_peer_owned`                   | Recover from the peer refusal, retry or park.  |
@@ -299,9 +299,8 @@ JSON `409` responses retain `error` for diagnostics and carry a normative code:
 | `document_sync_update_id_conflict`           | Run pending-update ID recovery.                |
 | `document_sync_conflict`                     | Report the terminal conflict without retrying. |
 
-Neither baseline code is retried within the pass, which ends in a terminal
-submit failure. The baseline was built for that request and never queued, so
-there is no local row to repair. After
+Neither baseline code is retried within the pass. The baseline was built for
+that request and never queued, so there is no local row to repair. After
 `document_sync_baseline_group_invalid`, a resend of the same request is
 refused again, so a later pass builds the baseline anew from the history it
 proves.
@@ -315,10 +314,11 @@ The `code` values of both routes are unchanged by it, and a client that does
 not stage never sees the field.
 
 `document_sync_checkpoint_coverage_conflict` means the device's history is
-behind the committed frontier. A refused request serves no update, and each
-pass with queued writes plans the same heal, so it is refused again until
-the device discards local edits and pulls, or another member rotates
-([limits](../limits-hard.md#limits-that-trade-write-liveness)).
+behind the committed frontier. A refused request serves no update, so the
+pass ends and the device runs one pull-only pass, then heals again from the
+longer history. No ordinary write commits while the bundle is stale, so one
+pull covers the frontier. A heal refused again straight after that pull is a
+terminal submit failure ([edge case 24](./edge-cases.md#edge-cases)).
 
 Retry and recovery decisions use status plus `code`, never `error` text. A
 missing or unknown code [fails closed](../glossary/access.md#fail-closed) as a terminal

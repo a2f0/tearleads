@@ -51,7 +51,7 @@ function transitionMetadataPark(
   return next.requestSync;
 }
 
-export function shouldDeferMetadataQueuedWrites(
+export function shouldDeferMetadataQueuedWritesWhileParked(
   metadataState: ContainerMetadataState,
 ): boolean {
   const current =

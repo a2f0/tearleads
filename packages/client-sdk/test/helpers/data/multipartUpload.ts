@@ -40,8 +40,8 @@ export function createFakePlan(options: FakePlanOptions): BlobEncryptionPlan {
 }
 
 /**
- * What the API answers for a stage initiation with a non-signing store: the
- * declared stage plus an API upload source for each described first part.
+ * What the API answers for a stage initiation: the declared stage plus a
+ * signed upload URL source for each described first part.
  */
 export function initiatedStage(
   request: InitiateMultipartBlobStageRequest,
@@ -58,7 +58,11 @@ export function initiatedStage(
     expiresAt: "2026-04-27T01:00:00.000Z",
     partUploads: firstParts.map((part) => ({
       ...part,
-      source: { kind: "api" as const },
+      source: {
+        expiresAt: "2026-04-27T01:00:00.000Z",
+        kind: "signed-url" as const,
+        url: `https://storage.test/stages/${stage.stageId}/parts/${part.partNumber}`,
+      },
     })),
     stageId: stage.stageId,
     uploadedParts: [],

@@ -68,16 +68,22 @@ export interface SeedDocument {
     | undefined;
 }
 
+/** A file's rows as written: tracker readings store the recorded wall clock. */
+export function seedFileRows(
+  kind: StoredDocumentKind,
+  rows: SeedFile["rows"],
+): SeedFile["rows"] {
+  // Tracker readings carry a measurement time; other kinds' rows do not.
+  return TRACKER_KINDS.has(kind) ? rows?.map(seedTrackerRow) : rows;
+}
+
 export function seedFileDocument(file: SeedFile, key: string): SeedDocument {
   const used = new Set<string>();
   return {
     key,
     kind: file.kind,
     fields: file.fields,
-    // Tracker readings carry a measurement time; passcode/calendar rows do not.
-    rows: TRACKER_KINDS.has(file.kind)
-      ? file.rows?.map(seedTrackerRow)
-      : file.rows,
+    rows: seedFileRows(file.kind, file.rows),
     attachments: file.attachments.map((attachment) => {
       if (attachment.slot) {
         const definition = resolveSeedSlot(file, attachment.slot, used);

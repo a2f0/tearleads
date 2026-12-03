@@ -126,9 +126,13 @@ test("GET download authenticates before validation and keeps memory storage avai
       .status,
   ).toBe(400);
   expect(f.createDownloadUrl).not.toHaveBeenCalled();
+  const unsignedDownloadRuntime = createServiceTestRuntime();
+  const { createDownloadUrl: _omit, ...unsignedDownloadStore } =
+    unsignedDownloadRuntime.blobObjectStore;
+  unsignedDownloadRuntime.blobObjectStore = unsignedDownloadStore;
   const memoryRoute = createGetBlobDownloadRoute({
     requireAuth,
-    runtime: createServiceTestRuntime(),
+    runtime: unsignedDownloadRuntime,
   });
   const response = await memoryRoute.request(`/blobs/${f.blob.id}/download`, {
     headers: f.headers,

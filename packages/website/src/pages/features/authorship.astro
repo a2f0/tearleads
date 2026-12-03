@@ -7,19 +7,23 @@ import { appUrl } from "../../config";
 import Layout from "../../layouts/Layout.astro";
 import "../../styles/features.css";
 
-// UI: ExplorerDocumentInfoGeneralSections.tsx and explorer/labelCatalog.ts.
-// Attribution: client-sdk data/documents/editAttributionBlame.ts and
-// workflows/container-contents/attribution/documentCharacterBlame.ts.
+// UI: explorer ExplorerDocumentInfoGeneralSections.tsx and
+// shared/documentInfoLabels.ts (Document Info), history/
+// DocumentHistoryTimeline.tsx (History), and document-types/shared/
+// DocumentRowDetail.tsx with todo-list/todoItemPresentation.ts (rows).
+// Attribution: client-sdk data/documents/editAttribution.ts and
+// editAttributionBlame.ts, workflows/container-contents/attribution/, and
+// app stores/documents/useDocumentRowWriters.ts.
 ---
 
 <Layout
   title="Authorship | Tearleads"
-  description="See who contributed to a Tearleads note, compare edit and character counts, and read the current text with authorship highlights in Document Info."
+  description="See who contributed to a shared Tearleads document: a note's text, a record's fields, a tracker's readings, a to-do list's completions, and its history."
 >
   <div class="site-page features-page">
     <PageHeader
       title="Authorship"
-      lede="See who contributed to a note and which parts of its current text came from each contributor, in Document Info alongside the note's links, attachments, and security details."
+      lede="See who contributed to a shared document and which parts came from each person: the text of a note, the fields of a record, the rows of a tracker or to-do list, and every change in its history."
     >
       <nav slot="before" class="site-breadcrumb" aria-label="Breadcrumb">
         <ol role="list">
@@ -38,7 +42,7 @@ import "../../styles/features.css";
       <SectionHeader
         titleId="contributors-title"
         title="Read a note with its contributors in view"
-        lede="On a shared note, a last-edited label leaves out much of the story. Authorship shows who contributed and highlights each person's text as you read."
+        lede="On a shared note, a last-edited label leaves out much of the story. Document Info shows who contributed and highlights each person's text as you read."
       />
       <Screenshot
         name="note-blame"
@@ -46,14 +50,14 @@ import "../../styles/features.css";
         size="narrow"
         priority
         caption="Document Info, authorship"
-        alt="Document Info for a family note showing four contributors, their edit and character counts, and the note's text highlighted in each contributor's color."
+        alt="Document Info for a family note showing five contributors, their edit and character counts, and the note's text highlighted in each contributor's color."
       />
     </section>
 
     <section class="site-section features-split" id="read-authorship" aria-labelledby="read-title">
       <SectionHeader
         titleId="read-title"
-        title="Three ways to understand a contribution"
+        title="Three ways to read a note's contributions"
         lede="Document Info pairs an overview of edits with a closer look at the text still in the note."
       />
       <dl class="site-spec">
@@ -84,30 +88,157 @@ import "../../styles/features.css";
       </dl>
     </section>
 
+    <section class="site-section features-split" id="document-types" aria-labelledby="types-title">
+      <SectionHeader
+        titleId="types-title"
+        title="Authorship follows the shape of the document"
+        lede="A note is text, a record is a set of fields, and a tracker or list is made of rows. Each is attributed at the grain it is edited in."
+      />
+      <dl class="site-spec">
+        <div>
+          <dt>Notes</dt>
+          <dd>
+            Every character of the current text, in Document Info's Character
+            Blame and highlighted Blame view.
+          </dd>
+        </div>
+        <div>
+          <dt>Records</dt>
+          <dd>
+            Each field of a structured record, such as an insurance policy,
+            a vehicle, a license, or a contact: Document Info's Field Blame
+            names who last set it.
+          </dd>
+        </div>
+        <div>
+          <dt>Trackers and logs</dt>
+          <dd>
+            Each reading or entry: who created it, who last updated it, and
+            who set each of its values. Choose Attribution from a reading's
+            actions, or turn on the table's Updated column.
+          </dd>
+        </div>
+        <div>
+          <dt>To-do lists</dt>
+          <dd>
+            Each completed item shows when it was finished and by whom,
+            right under the item.
+          </dd>
+        </div>
+        <div>
+          <dt>Every document</dt>
+          <dd>
+            Contributors and their edit counts in Document Info, and a
+            History that names who uploaded each change.
+          </dd>
+        </div>
+      </dl>
+    </section>
+
+    <section
+      class="site-section features-split features-authorship"
+      id="record-fields"
+      aria-labelledby="fields-title"
+    >
+      <SectionHeader
+        titleId="fields-title"
+        title="See who filled in each field"
+        lede="When several people complete one record, Field Blame lists every field beside the person who last set it. Contributors above it totals each person's edits to the record."
+      />
+      <Screenshot
+        name="record-blame"
+        crop="1100 / 1280"
+        size="narrow"
+        caption="Document Info, field authorship"
+        alt="Document Info for a shared home insurance policy: four contributors with their edit counts, then each field of the policy beside the family member who last set it."
+      />
+    </section>
+
+    <section
+      class="site-section features-split features-authorship"
+      id="todo-lists"
+      aria-labelledby="todo-title"
+    >
+      <SectionHeader
+        titleId="todo-title"
+        title="Know who finished what"
+        lede="A shared to-do list records each completion. A finished item shows when it was completed and by whom; the name is the person whose device checked it off, not a label anyone typed in."
+      />
+      <Screenshot
+        name="todo-list-detail"
+        crop="1100 / 1280"
+        size="narrow"
+        caption="To-do list, completed items"
+        alt="A shared to-do list for a porch railing project: open items above a Done section in which each finished item shows its completion time and the family member who completed it."
+      />
+    </section>
+
+    <section class="site-section" id="history" aria-labelledby="history-title">
+      <div class="features-split">
+        <SectionHeader
+          titleId="history-title"
+          title="Replay a document, author by author"
+          lede="History steps through every change to a note, record, tracker, or list, and shows the document as it stood after each one."
+        />
+        <dl class="site-spec">
+          <div>
+            <dt>Activity by person</dt>
+            <dd>
+              The track above the document has a lane for each person who
+              uploaded changes, shaded where they were active. Drag across it
+              to move through the history.
+            </dd>
+          </div>
+          <div>
+            <dt>Each change</dt>
+            <dd>
+              The selected change shows its time, who uploaded it, and what
+              it changed: text added or removed, fields changed, or rows
+              added, edited, or removed.
+            </dd>
+          </div>
+          <div>
+            <dt>Earlier versions</dt>
+            <dd>
+              Save any version as a copy, or restore it. Restoring adds a
+              new change; the versions after it stay in History.
+            </dd>
+          </div>
+        </dl>
+      </div>
+      <Screenshot
+        name="note-history"
+        crop="2880 / 1100"
+        caption="History, a shared note"
+        alt="History for a shared family note at its latest change: an activity track with a lane for each of five family members, the change's time and uploader, and the note's text at that point."
+      />
+    </section>
+
     <section class="site-section features-split" id="open-authorship" aria-labelledby="open-title">
       <SectionHeader
         titleId="open-title"
         title="Find authorship in Explorer"
-        lede="Open any synced note with attribution available; a shared note shows contributions from every editor."
+        lede="Open any synced document with attribution available; a shared one shows contributions from every editor."
       />
       <ol class="site-steps" role="list">
         <li>
-          <h3 class="site-step-title">Find the note</h3>
-          <p>Open Explorer and locate the note you want to inspect.</p>
+          <h3 class="site-step-title">Find the document</h3>
+          <p>Open Explorer and locate the note, record, tracker, or list.</p>
         </li>
         <li>
           <h3 class="site-step-title">Open Document Info</h3>
           <p>
-            Open the note's Info view and select the General tab, where the
-            contributor summary appears with the document's other details.
+            Choose Get Info from the document's actions and select the
+            Attribution tab. Contributors comes first, followed by the
+            text views for a note or Field Blame for a record.
           </p>
         </li>
         <li>
-          <h3 class="site-step-title">Follow the text</h3>
+          <h3 class="site-step-title">Look inside the document</h3>
           <p>
-            Review Contributors, then Character Blame and the highlighted
-            Blame view. Match the highlights to the legend to read each
-            person's contribution in context.
+            Open the document itself for its rows: choose Attribution from a
+            reading's actions, or read the completion line under a finished
+            to-do item. Select History to step through its changes.
           </p>
         </li>
       </ol>
@@ -117,7 +248,7 @@ import "../../styles/features.css";
       <SectionHeader
         titleId="how-title"
         title="How authorship works"
-        lede="Attribution follows document operations and signing identities, so attributed passages can be related back to their signing identity even after edits merge."
+        lede="Attribution follows document operations and signing identities, so attributed text, fields, and rows can be related back to a signing identity even after edits merge."
       >
         <a slot="action" class="site-link features-action" href="/docs/attribution-and-loro-updates/">
           Read the attribution and Loro updates guide<span aria-hidden="true"> →</span>
@@ -130,16 +261,24 @@ import "../../styles/features.css";
           associate ranges of operations with that signing identity.
         </p>
         <p>
-          To build the authorship view, the app reads the current document on
-          your device and matches each character's operation ID to those
-          records. It totals the characters by contributor and groups adjacent
-          characters from the same contributor into highlighted passages.
+          To build a note's authorship view, the app reads the current
+          document on your device and matches each character's operation ID to
+          those records. It totals the characters by contributor and groups
+          adjacent characters from the same contributor into highlighted
+          passages.
         </p>
         <p>
-          This view describes the current text. A person can have recorded
-          edits even when none of their characters remain in the note.
-          Names help you recognize contributors; the underlying attribution
-          is tied to their signing identities.
+          A field or a row's value holds only its latest edit, so the document
+          records which device set it last. The app matches that device's
+          uploads to their signing identity. This is coarser than the
+          per-character match for text: if a device's uploads cannot be tied
+          to a single identity, the value is left unattributed.
+        </p>
+        <p>
+          These views describe the document as it is now. A person can have
+          recorded edits even when none of their text or values remain; History
+          shows what each change did. Names help you recognize contributors;
+          the underlying attribution is tied to their signing identities.
         </p>
       </div>
     </section>
@@ -152,10 +291,28 @@ import "../../styles/features.css";
       />
       <dl class="site-spec">
         <div>
-          <dt>Unattributed text</dt>
+          <dt>Unattributed edits</dt>
           <dd>
             Local edits can appear before the attribution records catch up.
-            Characters without matching records are marked Unattributed.
+            Characters and fields without matching records are marked
+            Unattributed, and a row's value shows no writer.
+          </dd>
+        </div>
+        <div>
+          <dt>Uploaders, not typists</dt>
+          <dd>
+            Attribution names the signing identity that uploaded an edit. It
+            does not prove who typed a value, and times recorded on a row come
+            from the device that wrote it.
+          </dd>
+        </div>
+        <div>
+          <dt>Names and IDs</dt>
+          <dd>
+            Document Info, History, and to-do lists show a contributor's
+            roster name when your device has it, and “You” for your own
+            edits. Entry details in trackers and logs identify other people
+            by a shortened account ID.
           </dd>
         </div>
         <div>

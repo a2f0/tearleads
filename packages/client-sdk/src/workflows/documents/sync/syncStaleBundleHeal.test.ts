@@ -130,17 +130,19 @@ test("consumers that cannot heal reject a stale content-key bundle outright", as
 });
 
 // The server refuses a heal whose baseline does not cover the committed
-// frontier. Nothing on this device can answer that within the pass, so the
-// first refusal is terminal and the queued update keeps its id for a later
-// pass: it is not re-keyed, and no other baseline is built to resubmit.
-test("a heal refused for its baseline's coverage is a terminal submit failure", async () => {
+// frontier, and a refused request serves no update. Nothing answers that
+// within the pass, so the first refusal ends it and the queued update keeps
+// its id: it is not re-keyed, and no other baseline is built to resubmit.
+async function syncRefusedForCoverage(
+  pullBeforeHeal?: (() => boolean) | undefined,
+  heals = true,
+) {
   // The server marks the bundle stale; the container path itself is current,
   // so the pass verifies and records it as any sync does.
   const fixture = await createMaterializedSyncFixture();
-  const staleProjection = {
-    ...fixture.writerProjection,
-    contentKeyBundleStale: true as const,
-  };
+  const staleProjection = heals
+    ? { ...fixture.writerProjection, contentKeyBundleStale: true as const }
+    : fixture.writerProjection;
   const { documentId } = staleProjection;
   const pendingUpdate = await createLoroPendingUpdate("stale heal edit");
   const submittedRequests: DocumentSyncRequest[] = [];
@@ -148,6 +150,7 @@ test("a heal refused for its baseline's coverage is a terminal submit failure", 
   const abandonedReasons: string[] = [];
   const rekeyedIds: string[] = [];
   const traceLines: string[] = [];
+  let reported = 0;
   const { close, execSql } = await createTestExecSql("heal-coverage-refusal");
 
   try {
@@ -160,11 +163,17 @@ test("a heal refused for its baseline's coverage is a terminal submit failure", 
         },
         syncDocumentResult: async (_documentId, request) => {
           submittedRequests.push(request);
-          return createMockRequestFailure({
+          const failure = createMockRequestFailure({
             code: DOCUMENT_SYNC_ERROR_CODES.checkpointCoverageConflict,
             message: `POST /documents/${documentId}/sync: 409 : Document content-key rotation baseline does not cover the committed frontier`,
             status: 409,
           });
+          return {
+            ...failure,
+            report: () => {
+              reported += 1;
+            },
+          };
         },
       }),
       author: fixture.author,
@@ -178,6 +187,7 @@ test("a heal refused for its baseline's coverage is a terminal submit failure", 
         terminalFailures.push(failure);
       },
       pendingUpdates: [pendingUpdate],
+      pullBeforeHeal,
       rekeyPendingUpdate: async (_execSql, id) => {
         rekeyedIds.push(id);
         return crypto.randomUUID();
@@ -191,21 +201,76 @@ test("a heal refused for its baseline's coverage is a terminal submit failure", 
     // Attempts remain, and the one refusal still ends the pass.
     expect(synced).toBeNull();
     expect(submittedRequests).toHaveLength(1);
-    const [baseline, queued, ...rest] =
-      submittedRequests[0]?.outgoingUpdates ?? [];
-    expect(rest).toEqual([]);
-    expect(baseline?.baselineSegmentCount).toBe(1);
-    expect(queued?.id).toBe(pendingUpdate.id);
-    expect(terminalFailures.map((failure) => failure.code)).toEqual([
-      DOCUMENT_SYNC_ERROR_CODES.checkpointCoverageConflict,
-    ]);
-    expect(terminalFailures[0]?.status).toBe(409);
-    expect(abandonedReasons).toEqual(["the sync submit failed terminally"]);
-    expect(rekeyedIds).toEqual([]);
-    expect(traceLines.at(-1)).toBe(
-      `document sync submit failed document=${documentId} status=409 code=${DOCUMENT_SYNC_ERROR_CODES.checkpointCoverageConflict} action=stop`,
+    const sent = submittedRequests[0]?.outgoingUpdates ?? [];
+    expect(sent.map((update) => update.baselineSegmentCount)).toEqual(
+      heals ? [1, undefined] : [undefined],
     );
+    expect(sent.at(-1)?.id).toBe(pendingUpdate.id);
+    expect(rekeyedIds).toEqual([]);
+    const [, action] = (traceLines.at(-1) ?? "").split(
+      `document sync submit failed document=${documentId} status=409 code=${DOCUMENT_SYNC_ERROR_CODES.checkpointCoverageConflict} action=`,
+    );
+    return { abandonedReasons, action, reported, terminalFailures };
   } finally {
     close();
   }
+}
+
+const TERMINAL = {
+  abandonedReasons: ["the sync submit failed terminally"],
+  action: "stop",
+  reported: 1,
+  terminalCodes: [DOCUMENT_SYNC_ERROR_CODES.checkpointCoverageConflict],
+};
+
+async function refusalOutcome(
+  ...args: Parameters<typeof syncRefusedForCoverage>
+) {
+  const { terminalFailures, ...outcome } = await syncRefusedForCoverage(
+    ...args,
+  );
+  return {
+    ...outcome,
+    terminalCodes: terminalFailures.map((failure) => failure.code),
+  };
+}
+
+test("a heal refused for its baseline's coverage is a terminal submit failure", async () => {
+  expect(await refusalOutcome()).toEqual(TERMINAL);
+});
+
+// A host that pulls before it heals again answers the refusal, so the pass
+// records and reports nothing: the queued update is not a failed write.
+test("a host that pulls first answers a heal refused for coverage", async () => {
+  let asked = 0;
+  const outcome = await refusalOutcome(() => {
+    asked += 1;
+    return true;
+  });
+
+  expect(asked).toBe(1);
+  expect(outcome).toEqual({
+    abandonedReasons: ["heal-awaits-pull"],
+    action: "pull-before-heal",
+    reported: 0,
+    terminalCodes: [],
+  });
+});
+
+// The host already pulled and was refused again: pulling did not help.
+test("a heal refused for coverage stays terminal when the host declines to pull", async () => {
+  expect(await refusalOutcome(() => false)).toEqual(TERMINAL);
+});
+
+// Only a heal's baseline can be behind. The same refusal of a request that
+// heals nothing is not the host's to answer, and the hook is never asked.
+test("a coverage refusal of a request that does not heal stays terminal", async () => {
+  let asked = 0;
+  const outcome = await refusalOutcome(() => {
+    asked += 1;
+    return true;
+  }, false);
+
+  expect(asked).toBe(0);
+  expect(outcome).toEqual(TERMINAL);
 });

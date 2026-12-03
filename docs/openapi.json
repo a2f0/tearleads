@@ -6253,46 +6253,29 @@
         "description": "One part's descriptor and where to send its bytes."
       },
       "MultipartBlobPartUploadSource": {
-        "description": "Where a part's bytes go: the API byte route (`kind: api`) for stores that cannot sign, or a short-lived URL that accepts exactly this part.",
-        "anyOf": [
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "api"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "additionalProperties": false
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "signed-url"
           },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "signed-url"
-              },
-              "url": {
-                "type": "string",
-                "pattern": "^https?:\\/\\/"
-              },
-              "expiresAt": {
-                "type": "string",
-                "format": "date-time",
-                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-              }
-            },
-            "required": [
-              "kind",
-              "url",
-              "expiresAt"
-            ],
-            "additionalProperties": false
+          "url": {
+            "type": "string",
+            "pattern": "^https?:\\/\\/"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
           }
-        ]
+        },
+        "required": [
+          "kind",
+          "url",
+          "expiresAt"
+        ],
+        "additionalProperties": false,
+        "description": "Short-lived signed upload URL that accepts exactly this part directly in object storage."
       },
       "MultipartBlobStageConflictErrorResponse": {
         "type": "object",
@@ -14224,27 +14207,6 @@
         "additionalProperties": false,
         "description": "An administrator's two-factor requirement for one member."
       },
-      "UploadMultipartBlobPartResponse": {
-        "type": "object",
-        "properties": {
-          "part": {
-            "$ref": "#/components/schemas/MultipartBlobStagePart"
-          },
-          "stageId": {
-            "type": "string"
-          },
-          "uploadId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "part",
-          "stageId",
-          "uploadId"
-        ],
-        "additionalProperties": {},
-        "description": "Confirms a part uploaded through the API byte route."
-      },
       "UserDeviceChainResponse": {
         "type": "object",
         "properties": {
@@ -16580,192 +16542,6 @@
           {
             "description": "Stripe-Signature must authenticate the exact raw request body within the replay tolerance",
             "id": "request.stripe-webhook-signature"
-          }
-        ]
-      }
-    },
-    "/blobs/stages/multipart/{stageId}/parts/{partNumber}/bytes": {
-      "put": {
-        "operationId": "blobs.multipartStages.parts.upload",
-        "summary": "Upload multipart blob part bytes through the API",
-        "description": "Uploads one part's encrypted bytes through the API, for object stores that cannot sign direct upload URLs. Only the stage's owner may call it, and stores that do sign URLs reject this route. The part's declared byte length and SHA-256 headers must match the bytes sent.",
-        "tags": [
-          "Blobs"
-        ],
-        "parameters": [
-          {
-            "explode": false,
-            "in": "path",
-            "name": "stageId",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-              "type": "string"
-            },
-            "style": "simple"
-          },
-          {
-            "explode": false,
-            "in": "path",
-            "name": "partNumber",
-            "required": true,
-            "schema": {
-              "maximum": 9007199254740991,
-              "minimum": 1,
-              "type": "integer"
-            },
-            "style": "simple"
-          },
-          {
-            "explode": false,
-            "in": "header",
-            "name": "x-tearleads-blob-part-byte-length",
-            "required": true,
-            "schema": {
-              "maxLength": 9,
-              "minLength": 1,
-              "pattern": "^[0-9]+$",
-              "type": "string"
-            },
-            "style": "simple"
-          },
-          {
-            "explode": false,
-            "in": "header",
-            "name": "x-tearleads-blob-part-sha256",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 64,
-              "pattern": "^[0-9a-f]+$",
-              "type": "string"
-            },
-            "style": "simple"
-          },
-          {
-            "explode": false,
-            "in": "header",
-            "name": "x-tearleads-blob-upload-id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            },
-            "style": "simple"
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "format": "binary",
-                "type": "string"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UploadMultipartBlobPartResponse"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionFailureResponse"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "402": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PaymentRequiredErrorResponse"
-                }
-              }
-            },
-            "description": "Payment Required"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-tearleads-runtime-refinements": [
-          {
-            "description": "Declared multipart part byte length is at most 33554432",
-            "id": "blobs.multipartPart.declaredByteLengthMax"
           }
         ]
       }

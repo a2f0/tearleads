@@ -45,7 +45,7 @@ import type {
 } from "../types";
 import { getAttachmentSlotSnapshot } from "./attachments/attachmentSnapshot";
 import { areDocumentSnapshotsEqual } from "./snapshotEquality";
-import { resetDocumentPeerRestorePark } from "./sync/peerRestorePark";
+import { resetDocumentStoreQueuedWriteDeferral } from "./sync/queuedWriteDeferral";
 import { observeRecordedAttachmentSlots } from "./sync/removedSlotDetaches";
 import {
   initialStartupProbeState,
@@ -334,7 +334,7 @@ function clearDocumentStoreState(
   state.startupProbe = resetStartupProbe(state.startupProbe);
   state.remoteSyncBlocked = state.startupProbe.status === "onDemand";
   state.awaitingAncestorRepair = false;
-  resetDocumentPeerRestorePark(state);
+  resetDocumentStoreQueuedWriteDeferral(state);
   state.remoteUpdatePending = false;
   state.remoteUpdateSignalSeq = 0;
   state.unsavedLocalEdits = false;

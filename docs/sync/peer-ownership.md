@@ -227,7 +227,7 @@ readable and editable, and new edits join the queue. The pass reports
 reports an
 [ancestor repair it cannot make](../developer/client-sdk/public-api.md#public-api-entry-points),
 and built-in stores keep its message on the
-[write-queue row](./sync-edge-cases.md#queue-statuses). Nothing is logged as an
+[write-queue row](./edge-cases.md#queue-statuses). Nothing is logged as an
 error.
 
 While parked, the store's `peerRestoreParkMachine` keeps queued writes deferred

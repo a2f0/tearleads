@@ -1,8 +1,4 @@
 import {
-  type BinaryRequestOperationTransport,
-  createBinaryRequestOperationTransport,
-} from "./binaryRequestOperationTransport";
-import {
   type BinaryResponseOperationTransport,
   createBinaryResponseOperationTransport,
 } from "./binaryResponseOperationTransport";
@@ -12,8 +8,7 @@ import {
 } from "./operationTransport";
 import type { OperationResponseRequestFn } from "./types";
 
-export type OperationTransport = BinaryRequestOperationTransport &
-  JsonOperationTransport &
+export type OperationTransport = JsonOperationTransport &
   BinaryResponseOperationTransport &
   Pick<OperationResponseRequestFn, "reportFailure">;
 
@@ -22,7 +17,6 @@ export function createOperationTransport(
 ): OperationTransport {
   return {
     reportFailure: responseRequest.reportFailure,
-    ...createBinaryRequestOperationTransport(responseRequest),
     ...createJsonOperationTransport(responseRequest),
     ...createBinaryResponseOperationTransport(responseRequest),
   };

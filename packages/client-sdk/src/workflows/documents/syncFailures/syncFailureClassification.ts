@@ -115,6 +115,23 @@ export function canRetryDocumentSyncConflict(input: {
   );
 }
 
+/**
+ * Whether the host answers a heal refused for coverage by pulling first. The
+ * heal's rotation baseline came from a local history behind the committed
+ * frontier, and the refused request served no update, so no replan within
+ * the pass can cover it: the host runs a pull-only pass and syncs again.
+ */
+export function healAwaitsPull(
+  failure: DocumentSyncSubmitFailure,
+  pullBeforeHeal: (() => boolean) | undefined,
+): boolean {
+  return (
+    failure.status === 409 &&
+    failure.code === DOCUMENT_SYNC_ERROR_CODES.checkpointCoverageConflict &&
+    pullBeforeHeal?.() === true
+  );
+}
+
 export function canRecoverDocumentUpdateIdConflict(input: {
   attempt: number;
   failure: DocumentSyncSubmitFailure;

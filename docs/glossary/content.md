@@ -138,4 +138,4 @@ lifetimes have each failed it.
 Related docs:
 
 - [advisory-op-spans.md](../sync/advisory-op-spans.md)
-- [sync-edge-cases.md](../sync/sync-edge-cases.md#the-failure-isolation-model)
+- [edge-cases.md](../sync/edge-cases.md#the-failure-isolation-model)

@@ -8,12 +8,15 @@ import { createMiddleware } from "hono/factory";
 import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
 import { completeStageAsBind } from "../../../test/helpers/blobStageParts";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
+import {
+  createSignedMemoryBlobObjectStore,
+  type SignedMemoryBlobObjectStore,
+} from "../../adapters/signedMemoryBlobObjectStore";
 import { requireAuth, type SessionEnv } from "../../middleware/session";
 import { createRouteApp } from "../../routeApp";
 import {
   getMultipartBlobStage,
   initiateMultipartBlobStage,
-  uploadMultipartBlobPartBytes,
 } from "../../services/blobs/multipartStage";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { sha256Hex } from "../../utils/sha256";
@@ -47,11 +50,13 @@ async function fixture(
   firstPartByteLength = 6,
 ) {
   const owner = await createBlobStageOwner();
-  const runtime = createServiceTestRuntime();
-  const memory = runtime.blobObjectStore;
+  const memory: SignedMemoryBlobObjectStore =
+    createSignedMemoryBlobObjectStore();
+  const runtime = createServiceTestRuntime(undefined, {
+    blobObjectStore: memory,
+  });
   // Stands in for storage receiving a client's signed PUT.
   const uploadMemoryPart = memory.uploadPart;
-  if (!uploadMemoryPart) throw new Error("Expected the in-memory blob store");
   const contentMd5 = createHash("md5")
     .update(bytes.subarray(0, firstPartByteLength))
     .digest("base64");
@@ -321,57 +326,16 @@ test("later chunks receive fresh URLs after five minutes and complete with earli
   }
 });
 
-test("unsigned stores use byte transport while S3 byte proxy requests fail before reading", async () => {
+test("retired multipart part bytes route returns 404", async () => {
   const f = await fixture();
-  const memoryRuntime: ApiServiceRuntime = {
-    ...f.runtime,
-    blobObjectStore: f.memory,
-  };
-  const memoryRoute = createMultipartPartUploadRoute({
-    runtime: memoryRuntime,
-    requireAuth: authenticated(f.owner.userId),
-  });
-  const response = await memoryRoute.request(f.path, {
-    method: "POST",
-    headers: f.headers,
-    body: JSON.stringify(f.body),
-  });
-  expect(
-    MultipartBlobPartUploadResponseSchema.parse(await response.json()).source,
-  ).toEqual({ kind: "api" });
   const app = createRouteApp({
     runtime: f.runtime,
     requireAuth: authenticated(f.owner.userId),
   });
   const proxy = await app.request(f.path.replace("/upload", "/bytes"), {
     method: "PUT",
-    headers: {
-      "Content-Type": "application/octet-stream",
-      "X-Tearleads-Blob-Part-Byte-Length": "6",
-      "X-Tearleads-Blob-Part-Sha256": sha256Hex("part-1"),
-      "X-Tearleads-Blob-Upload-Id": f.stage.uploadId,
-    },
-    body: new ReadableStream(
-      {
-        pull() {
-          throw new Error("Must not read proxied body");
-        },
-      },
-      { highWaterMark: 0 },
-    ),
   });
-  expect(proxy.status).toBe(409);
-  await expect(
-    uploadMultipartBlobPartBytes(f.runtime, {
-      byteLength: 6,
-      bytes: new TextEncoder().encode("part-1"),
-      partNumber: 1,
-      sha256: sha256Hex("part-1"),
-      stageId: f.stage.stageId,
-      uploadId: f.stage.uploadId,
-      userId: f.owner.userId,
-    }),
-  ).rejects.toThrow("Direct multipart uploads are required");
+  expect(proxy.status).toBe(404);
 });
 
 test("part authorization requires authentication before input validation", async () => {

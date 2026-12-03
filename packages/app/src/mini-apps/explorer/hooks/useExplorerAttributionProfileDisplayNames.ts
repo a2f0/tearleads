@@ -15,10 +15,18 @@ type TearleadsRuntime = ReturnType<typeof useTearleads>;
 const EMPTY_PROFILE_DISPLAY_NAMES: ReadonlyMap<string, string> = new Map();
 
 interface ProfileDisplayNameState {
+  /**
+   * The projection key of the roster the names were read for. A load from the
+   * local roster has the key "local" but records its roster's own key here, so
+   * the reconciled roster that follows keeps the names when it binds the same
+   * profiles, rather than dropping every writer to a key id until it reloads.
+   */
+  readonly bindingsKey: string;
   readonly domainScope: RuntimeSnapshot["state"]["domainScope"];
   readonly names: ReadonlyMap<string, string>;
   readonly organizationId: string;
-  readonly projectionKey: string;
+  /** The projection key the load was started for. */
+  readonly requestKey: string;
   readonly userId: string;
 }
 
@@ -38,7 +46,7 @@ async function loadLocalProfileDisplayNames(input: {
 function startProfileDisplayNameLoad(input: {
   directoryAndGroups?: OrganizationDirectoryAndGroups | null | undefined;
   organizationId: string;
-  setNames: (names: ReadonlyMap<string, string>) => void;
+  setNames: (names: ReadonlyMap<string, string>, bindingsKey: string) => void;
   tearleads: TearleadsRuntime;
 }): () => void {
   let cancelled = false;
@@ -72,6 +80,11 @@ function startProfileDisplayNameLoad(input: {
       const profileDocumentIds = getRosterProfileDocumentIds(
         profileBindingsByLocalId,
       );
+      // The key this roster has once it is the reconciled one.
+      const bindingsKey = getExplorerAttributionProjectionKey({
+        projection: directoryAndGroups,
+        revision: 1,
+      });
 
       const reload = async () => {
         const sequence = ++loadSequence;
@@ -81,7 +94,7 @@ function startProfileDisplayNameLoad(input: {
             profileBindingsByLocalId,
           });
           if (!cancelled && sequence === loadSequence) {
-            input.setNames(next);
+            input.setNames(next, bindingsKey);
           }
         } catch (error) {
           reportFailure(error);
@@ -135,9 +148,17 @@ export function useExplorerAttributionProfileDisplayNames(input: {
     input.enabled,
     isAuthenticated,
     organizationId,
-    projectionKey,
     userId,
   ]);
+
+  // A roster that binds other profiles drops the names at once, so a stale
+  // name never shows under a changed binding. One that binds the same
+  // profiles, as the reconciled roster does after the local one, keeps them.
+  useEffect(() => {
+    setState((current) =>
+      current?.bindingsKey === projectionKey ? current : null,
+    );
+  }, [projectionKey]);
 
   useEffect(() => {
     if (
@@ -153,12 +174,13 @@ export function useExplorerAttributionProfileDisplayNames(input: {
       directoryAndGroups:
         projectionKey === "local" ? undefined : projectionRef.current,
       organizationId,
-      setNames: (names) => {
+      setNames: (names, bindingsKey) => {
         setState({
+          bindingsKey,
           domainScope,
           names,
           organizationId,
-          projectionKey,
+          requestKey: projectionKey,
           userId,
         });
       },
@@ -184,7 +206,7 @@ export function useExplorerAttributionProfileDisplayNames(input: {
     state?.domainScope !== domainScope ||
     state.organizationId !== organizationId ||
     state.userId !== userId ||
-    state.projectionKey !== projectionKey
+    (state.requestKey !== projectionKey && state.bindingsKey !== projectionKey)
   ) {
     return EMPTY_PROFILE_DISPLAY_NAMES;
   }

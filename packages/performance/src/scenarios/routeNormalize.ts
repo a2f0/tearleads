@@ -129,10 +129,6 @@ const routeRules: readonly [RegExp, string][] = [
     /^\/blobs\/stages\/multipart\/[^/]+\/parts\/[^/]+\/upload$/u,
     "/blobs/stages/multipart/:stageId/parts/:partNumber/upload",
   ],
-  [
-    /^\/blobs\/stages\/multipart\/[^/]+\/parts\/[^/]+\/bytes$/u,
-    "/blobs/stages/multipart/:stageId/parts/:partNumber/bytes",
-  ],
   [/^\/blobs\/stages\/multipart\/[^/]+$/u, "/blobs/stages/multipart/:stageId"],
   [/^\/blobs\/[^/]+\/bytes$/u, "/blobs/:blobId/bytes"],
 ];

@@ -17,10 +17,7 @@ import {
   receiveRevenueCatWebhookOperation,
   receiveStripeWebhookOperation,
 } from "./billingWebhooks";
-import {
-  getBlobBytesOperation,
-  uploadMultipartBlobPartBytesOperation,
-} from "./blobBytes";
+import { getBlobBytesOperation } from "./blobBytes";
 import { getBlobDownloadOperation } from "./blobDownloads";
 import {
   createContainerWithMetadataDocumentOperation,
@@ -177,7 +174,6 @@ export const protocolOperations: readonly [
   typeof initiateMultipartBlobStageOperation,
   typeof getMultipartBlobStageOperation,
   typeof authorizeMultipartBlobPartUploadOperation,
-  typeof uploadMultipartBlobPartBytesOperation,
   typeof listDocumentAttachmentsOperation,
   typeof getDocumentAttributionOperation,
   typeof listDocumentAttributionRangesOperation,
@@ -278,7 +274,6 @@ export const protocolOperations: readonly [
   initiateMultipartBlobStageOperation,
   getMultipartBlobStageOperation,
   authorizeMultipartBlobPartUploadOperation,
-  uploadMultipartBlobPartBytesOperation,
   listDocumentAttachmentsOperation,
   getDocumentAttributionOperation,
   listDocumentAttributionRangesOperation,

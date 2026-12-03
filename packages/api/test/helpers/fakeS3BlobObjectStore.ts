@@ -307,7 +307,7 @@ export function createFakeS3BlobObjectStore() {
     readonly partNumber: number;
     readonly uploadId: string;
   }): Promise<BlobObjectPart> {
-    const signed = await store.createUploadPartUrl?.({
+    const signed = await store.createUploadPartUrl({
       byteLength: input.bytes.byteLength,
       contentMd5: createHash("md5").update(input.bytes).digest("base64"),
       expiresIn: 300,
@@ -315,7 +315,6 @@ export function createFakeS3BlobObjectStore() {
       partNumber: input.partNumber,
       uploadId: input.uploadId,
     });
-    if (!signed) throw new Error("Expected the fake store to sign uploads");
     return putSignedPart(signed.url, input.bytes);
   }
 

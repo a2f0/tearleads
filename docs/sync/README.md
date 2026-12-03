@@ -42,9 +42,12 @@ start with the [protocol specification](../protocol-specification.md),
   remote pull eligibility in `@tearleads/client-sdk`.
 - [Document listing coverage](document-listing-coverage.md): discovering remote
   edits after restart or reconnect without per-document probes.
-- [Sync edge cases](sync-edge-cases.md): expected failure outcomes and
+- [Edge cases](edge-cases.md): expected failure outcomes and
   write-queue statuses.
-- [Sync interruption safety](sync-interruption-safety.md): crash and
+- [Orphan and container recovery](orphan-and-container-recovery.md): Explorer
+  Recovery, container tombstone fences, dormant metadata sweeps, and deletion
+  teardown guards.
+- [Interruption safety](interruption-safety.md): crash and
   interruption recovery across multi-request sync flows.
 - [Organization read-model sync](organization-read-model-sync.md): cursor-fed
   organization administration projections and authority boundaries.

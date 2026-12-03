@@ -243,7 +243,7 @@ race), its
 pass refetches once, then abandons with the `inaccessible` trace reason and
 reports `document_ancestor_repair_inaccessible` to `onTerminalSubmitFailure`
 instead of failing the sync lane; built-in stores keep its message, not the
-code, on the [write-queue row](../../sync/sync-edge-cases.md#queue-statuses).
+code, on the [write-queue row](../../sync/edge-cases.md#queue-statuses).
 Its writes stay queued, and built-in stores re-run the pass on the next
 `container_path_changed` hint. Hosts that author container-scoped writes
 directly can call `classifyContainerWriteRefusal` on a thrown error:

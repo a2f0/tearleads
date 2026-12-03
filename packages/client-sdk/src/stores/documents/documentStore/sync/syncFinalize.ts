@@ -33,7 +33,7 @@ import type {
 import { installDocumentWriterProjection } from "../writerProjectionGeneration";
 import { noteDocumentDownloadDrained } from "./downloadCompletion";
 import { applyingPage } from "./ownPeerPage";
-import { settleDocumentPeerRestoreAfterSync } from "./peerRestorePark";
+import { settleDocumentStoreQueuedWriteDeferralAfterSync } from "./queuedWriteDeferral";
 import { logRevalidationApplied as logApplied } from "./remoteRevalidationTelemetry";
 import { noteDocumentPullCompleted } from "./replacedBindingSightings";
 import {
@@ -472,7 +472,8 @@ export async function finalizeDocumentSync(
   );
 
   if (
-    settleDocumentPeerRestoreAfterSync({
+    settleDocumentStoreQueuedWriteDeferralAfterSync({
+      acceptedRecoveryBaseline: synced.acceptedRecoveryBaseline,
       outgoingUpdateCount: syncAttempt.outgoingUpdateCount,
       pullComplete: !synced.hasIncompletePull && !synced.hasHeldPull,
       pullPage: synced.response.pullPage,

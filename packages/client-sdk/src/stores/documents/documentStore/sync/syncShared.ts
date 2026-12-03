@@ -30,9 +30,9 @@ import {
   persistCreatedRemoteDocument,
 } from "./createdDocumentPersistence";
 import {
-  isDocumentPeerRestorePullNeeded,
+  isDocumentStorePullOwed,
   shouldDeferDocumentStoreQueuedWrites,
-} from "./peerRestorePark";
+} from "./queuedWriteDeferral";
 import {
   type DocumentStoreSyncGeneration,
   isDocumentStoreSyncGenerationCurrent,
@@ -162,7 +162,7 @@ export function shouldSkipCleanScheduledDocumentSync(input: {
   pendingUpdates: readonly PendingUpdateRecord[];
   state: DocumentStoreState;
 }): boolean {
-  if (isDocumentPeerRestorePullNeeded(input.state)) return false;
+  if (isDocumentStorePullOwed(input.state)) return false;
   const hasActivePendingUpdates =
     input.pendingUpdates.length > 0 &&
     !shouldDeferDocumentStoreQueuedWrites(input.state);
@@ -269,7 +269,7 @@ export async function ensureRemoteDocument(
       "Documents: cannot create a remote document without a container.",
     );
     // A local-only document with no container scope (e.g. a last-link orphan
-    // from a tombstone cascade, docs/sync/sync-edge-cases.md row 3) can never
+    // from a tombstone cascade, docs/sync/edge-cases.md row 3) can never
     // create; record the stuck state durably so the write queue surfaces it
     // instead of this lane going silent on every trigger.
     await documentTerminalSubmitFailureHandler(

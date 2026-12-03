@@ -95,10 +95,6 @@ function normalizeRequestPath(path: string): string {
         "/blobs/stages/multipart/:stageId/parts/:partNumber/upload",
       )
       .replace(
-        /^\/blobs\/stages\/multipart\/[^/]+\/parts\/[^/]+\/bytes$/u,
-        "/blobs/stages/multipart/:stageId/parts/:partNumber/bytes",
-      )
-      .replace(
         /^\/blobs\/stages\/multipart\/[^/]+$/u,
         "/blobs/stages/multipart/:stageId",
       )

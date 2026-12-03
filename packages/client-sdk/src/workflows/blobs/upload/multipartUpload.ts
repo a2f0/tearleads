@@ -52,17 +52,13 @@ function pathSegment(value: number | string): string {
 }
 
 function multipartPartRequest(input: {
-  readonly apiClient: BlobAttachmentApi;
   readonly partNumber: number;
   readonly stageId: string;
 }) {
-  const basePath = `${multipartStagePath(input.stageId)}/parts/${pathSegment(input.partNumber)}`;
-  const authorization = { method: "POST" as const, path: `${basePath}/upload` };
-  // A successful authorization clears its previous failure. If a memory-store
-  // byte request then fails, its separate transport diagnostic is authoritative.
-  return input.apiClient.getRequestFailure?.(authorization)
-    ? authorization
-    : { method: "PUT" as const, path: `${basePath}/bytes` };
+  return {
+    method: "POST" as const,
+    path: `${multipartStagePath(input.stageId)}/parts/${pathSegment(input.partNumber)}/upload`,
+  };
 }
 
 function normalizeMultipartUploadConcurrency(
@@ -151,7 +147,6 @@ async function uploadMultipartPartTasks(input: {
                     apiClient: input.apiClient,
                     fallback: `Multipart blob part ${task.partNumber} upload failed for stage ${input.stageId}.`,
                     request: multipartPartRequest({
-                      apiClient: input.apiClient,
                       partNumber: task.partNumber,
                       stageId: input.stageId,
                     }),

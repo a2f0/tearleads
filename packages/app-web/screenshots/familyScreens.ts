@@ -6,12 +6,14 @@ import {
 } from "./continuity";
 import { openItemInfo } from "./getInfoScreens";
 import { openExplorerDocument } from "./householdScreens";
+import { expectHistoryLanes } from "./sharedRecordScreens";
 
 /*
- * The seeded Family folder: a note the account's owner wrote and three family
+ * The seeded Family folder: a note the account's owner wrote and four family
  * members added to through the Family group's write grant, shown by who wrote
- * each part (Get Info > Attribution) and change by change (History). Beside
- * it, a passcode with extra attributes from the root.
+ * each part (Get Info > Attribution) and change by change (History), whose
+ * activity track gives each writer a lane. Beside it, a passcode with extra
+ * attributes from the root.
  */
 
 type Scope = Page | Locator;
@@ -104,6 +106,8 @@ async function openNoteHistory(scope: Scope): Promise<void> {
   // History opens on the latest change: the last member's line.
   await expect(position).toHaveText(/^(\d+) \/ \1$/u, { timeout: 30_000 });
   await expectHistoryStop(scope, LAST_AUTHOR);
+  // The activity track names the owner and every member who added a line.
+  await expectHistoryLanes(timeline, WRITERS);
 }
 
 /** Steps back to the first member's change, with the owner's text before it. */

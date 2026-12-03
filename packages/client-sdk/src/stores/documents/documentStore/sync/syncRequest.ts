@@ -3,6 +3,7 @@ import {
   exportFullHistorySnapshot,
 } from "@tearleads/loro";
 import { isRejectedDecodedProjection } from "@tearleads/validators/response";
+import { recordHealRefused } from "../../../../data/documents/shared/sync/healCatchUp";
 import {
   claimThenReadDocumentSyncPageLimit,
   createDocumentWriterPublicKeyResolver,
@@ -32,8 +33,8 @@ import {
   markDocumentStoreRemoved,
 } from "../state";
 import { documentStorePeerRebaser } from "./peerRebase";
-import { shouldDeferDocumentStoreQueuedWrites } from "./peerRestorePark";
 import { invalidateDocumentStorePullContinuation } from "./pullContinuationInvalidation";
+import { shouldDeferDocumentStoreQueuedWrites } from "./queuedWriteDeferral";
 import {
   type DocumentStoreSyncGeneration,
   isDocumentStoreSyncGenerationCurrent,
@@ -47,7 +48,7 @@ import { documentSyncContextMatches } from "./syncUpdateImport";
 
 /**
  * Destroying queued local edits here is settled policy, not an oversight
- * (docs/sync/sync-edge-cases.md row 1): deletion is a privacy operation, so an
+ * (docs/sync/edge-cases.md row 1): deletion is a privacy operation, so an
  * authoritative remote delete removes the document and its unsynced edits
  * everywhere with no preservation copy. Quarantine/export were rejected —
  * they retain or re-upload content the user deliberately destroyed.
@@ -211,6 +212,23 @@ function createRemoteDocumentServiceForSync(
   });
 }
 
+/**
+ * The store's answer to a heal refused for coverage: the first refusal asks
+ * for the pull-only pass that brings the history the heal lacked, and one
+ * that follows a drained pull stays terminal.
+ */
+function documentStorePullBeforeHeal(
+  state: DocumentStoreState,
+  generation: DocumentStoreSyncGeneration,
+): () => boolean {
+  return () => {
+    if (!isDocumentStoreSyncGenerationCurrent(state, generation)) return false;
+    const pulls = recordHealRefused(state);
+    if (pulls) requestDocumentStoreSync(state);
+    return pulls;
+  };
+}
+
 function runRemoteDocumentSync(
   input: RequestRemoteDocumentSyncInput,
   author: NonNullable<ReturnType<typeof resolveDocumentCreateAuthor>>,
@@ -278,6 +296,7 @@ function runRemoteDocumentSync(
     ),
     pendingUpdates,
     persistedState: currentRecord,
+    pullBeforeHeal: documentStorePullBeforeHeal(state, generation),
     rebaseOntoFreshPeer: documentStorePeerRebaser(input),
     rekeyPendingUpdate: state.persistence.rekeyPendingUpdate,
     resolveProjectionUserKey: state.resolveProjectionUserKey,
@@ -344,7 +363,11 @@ export async function requestRemoteDocumentSync(
   });
   if (!isDocumentStoreSyncGenerationCurrent(state, generation)) return null;
   const deferQueuedWrites =
-    pendingUpdates.length > 0 && shouldDeferDocumentStoreQueuedWrites(state);
+    pendingUpdates.length > 0 &&
+    shouldDeferDocumentStoreQueuedWrites(
+      state,
+      input.allowRecoveryBaseline !== false,
+    );
   const synced = await runRemoteDocumentSync(
     input,
     author,

@@ -269,10 +269,27 @@ bun run test:postgres-concurrency
 
 Use `BLOB_OBJECT_STORE` to select blob storage:
 
-- `memory` or unset outside production: in-memory object store.
+- `memory` or unset outside production: in-process loopback S3 server backed by
+  memory (`127.0.0.1` on an ephemeral port, started lazily on first use),
+  issuing signed upload and download URLs so local development exercises the
+  direct-to-storage client flow without Docker or LocalStack. The listener is
+  loopback-only (matching the development API's loopback policy); for Android
+  emulators (`10.0.2.2`), setting `API_IDENTITY_TRUST_DOMAIN` or
+  `API_PUBLIC_ORIGIN` to `10.0.2.2` automatically advertises `10.0.2.2` on the
+  bound port, and port-forwarded setups can override the advertised endpoint
+  with the env vars below.
 - `s3`: S3-compatible object store.
 
 When `NODE_ENV=production`, `BLOB_OBJECT_STORE` must be set explicitly.
+
+Local in-process S3 env vars (used when `BLOB_OBJECT_STORE` is `memory` or
+unset):
+
+- `BLOB_OBJECT_STORE_LOCAL_PORT` (defaults to `0` for an ephemeral port on
+  `127.0.0.1`)
+- `BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT` (optional base URL signed into
+  client upload/download URLs, such as `http://10.0.2.2:4567` or a forwarded
+  origin)
 
 S3 env vars:
 
@@ -338,17 +355,12 @@ from the Worker but retain this final verification read. A completed or aborted
 multipart upload consumes its upload ID, so old part URLs cannot replace a
 committed blob. Storage failures are reported separately from API connectivity.
 
-Memory/custom stores without signing support use an explicit API-byte
-capability: initiation answers each first part with an `api` source, and the
-client sends every part to the API byte route without authorizing it. A
-signing store (S3/R2) answers that byte route with 409 before buffering its
-body.
-
 Downloads first call authenticated `GET /blobs/{blobId}/download`. The API
-checks current read access and returns the encrypted length, SHA-256, and an
-S3/R2 GET URL valid for 300 seconds. The client fetches those bytes directly
-with the same storage fetch options, then verifies and decrypts them. Memory
-storage returns an API-stream descriptor instead.
+checks current read access and returns the encrypted length, SHA-256, and a
+signed GET URL valid for 300 seconds. The client fetches those bytes directly
+with the same storage fetch options, then verifies and decrypts them. When a
+store omits signed download URLs (or a storage download fails), the client
+falls back to the authenticated `GET /blobs/{blobId}/bytes` stream.
 
 Expiry limits when a storage request can start; it does not abort an accepted
 download after five minutes. A URL remains usable by anyone holding it until

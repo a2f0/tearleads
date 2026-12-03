@@ -442,7 +442,7 @@ that hint queued is synced then. It runs only for a slot with no local copy,
 found by root and slot even when made before its root gained an organization;
 that copy is promoted through its own create intent instead. Once sign-in or a
 restore folds its root into the account root, the create waits for that root's
-listing ([row 26](../../sync/sync-edge-cases.md)).
+listing ([row 26](../../sync/edge-cases.md)).
 
 ## Scope boundaries
 

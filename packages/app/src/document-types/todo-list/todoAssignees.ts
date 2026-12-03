@@ -29,7 +29,10 @@ function personLabel(
 ): string {
   const name = displayNames.get(userId)?.trim() ?? "";
   if (userId === currentUserId) {
-    return name.length > 0 ? `${name} (you)` : SELF_LABEL;
+    // A self profile with no name of its own is already titled "You".
+    return name.length > 0 && name !== SELF_LABEL
+      ? `${name} (you)`
+      : SELF_LABEL;
   }
   return name.length > 0 ? name : shortUserId(userId);
 }
