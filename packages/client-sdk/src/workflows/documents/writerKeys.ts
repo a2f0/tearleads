@@ -41,7 +41,13 @@ export function createDocumentWriterPublicKeyResolver(input: {
     writerSigningKeyFingerprint,
     writerUserId,
   }) => {
-    const cacheKey = `${writerUserId}:${writerSigningKeyFingerprint}:${writerDeviceId}`;
+    // A root-signed header's name is its writer's to choose, so it is no
+    // part of the key: every such name resolves the same root key.
+    const signerName =
+      parseArtifactSigner(writerDeviceId).kind === "device"
+        ? writerDeviceId
+        : "root";
+    const cacheKey = `${writerUserId}:${writerSigningKeyFingerprint}:${signerName}`;
     let cached = cache.get(cacheKey);
     if (!cached) {
       cached = resolveWriterPublicKey({

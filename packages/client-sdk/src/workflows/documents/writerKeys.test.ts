@@ -248,3 +248,34 @@ test("a header under a device name resolves that device's key", async () => {
     })(header),
   ).rejects.toBeInstanceOf(ProjectionDependencyUnavailableError);
 });
+
+test("root-signed headers share one lookup whatever they are named", async () => {
+  const signingPublicKey = Uint8Array.from([1, 2, 3, 4]);
+  const fingerprint = await toFingerprint(signingPublicKey);
+  let lookups = 0;
+  const resolver = createDocumentWriterPublicKeyResolver({
+    logPrefix: "Documents",
+    runtime: {
+      resolveTrustedUserIdentity: async () => {
+        lookups += 1;
+        return createTestTrustedUserIdentity({
+          signingKeyFingerprint: fingerprint,
+          signingPublicKey,
+          userId: "user-2",
+        });
+      },
+      util: { log: () => undefined },
+    },
+    writerKeyLabel: "writer key",
+  });
+  for (const writerDeviceId of ["laptop", "phone", "anything-else"]) {
+    await expect(
+      resolver({
+        writerDeviceId,
+        writerSigningKeyFingerprint: fingerprint,
+        writerUserId: "user-2",
+      }),
+    ).resolves.toEqual(signingPublicKey);
+  }
+  expect(lookups).toBe(1);
+});
