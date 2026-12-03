@@ -108,6 +108,24 @@ export interface TrustedUserIdentityService {
   resolve: TrustedUserIdentityResolver;
 }
 
+/** What a device-signed artifact says about its signer. */
+export interface DeviceSignerCitation {
+  readonly deviceId: string;
+  /** The user device state the signer says it signed under. */
+  readonly stateHash: string;
+  readonly signingKeyFingerprint: string;
+}
+
+/**
+ * The public key of the device a signed artifact cites, for a user whose root
+ * identity is already trusted. Throws when the user's chain, verified from
+ * that root, does not hold the device as active in the cited state.
+ */
+export type DeviceSignerResolver = (
+  identity: TrustedUserIdentity,
+  citation: DeviceSignerCitation,
+) => Promise<Uint8Array>;
+
 /**
  * Within one structural check: an existing pin, this user's own local keys,
  * or a first-sight candidate that is staged rather than pinned.
@@ -143,6 +161,12 @@ export type TrustedUserIdentityResolver = ((
     verify: (resolve: StagedUserIdentityResolver) => Promise<T>,
     options: StagedUserIdentityOptions,
   ) => Promise<T>;
+  /**
+   * Resolves the device that signed an artifact, for a user this resolver
+   * returned. Absent on a resolver that cannot read device chains, where a
+   * device-signed artifact does not verify.
+   */
+  readonly deviceSigner?: DeviceSignerResolver;
 };
 
 export interface TrustedUserIdentityServiceDependencies {

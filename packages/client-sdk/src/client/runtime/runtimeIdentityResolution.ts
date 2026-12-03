@@ -4,8 +4,11 @@ import {
 } from "../../data/shared/securityIncidents";
 import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import {
+  createApiUserDeviceChainSource,
   createApiUserIdentitySource,
+  createDeviceSignerResolver,
   createTrustedUserIdentityService,
+  type DeviceSignerResolver,
   type StagedUserIdentityOptions,
   type StagedUserIdentityResolver,
   type TrustedUserIdentityResolver,
@@ -16,7 +19,8 @@ import type { Session } from "../session/sessionTypes";
 /** Compose both direct resolution and scoped structural pin reads with reporting. */
 export function createRuntimeIdentityResolution(
   dependencies: {
-    readonly api: Parameters<typeof createApiUserIdentitySource>[0];
+    readonly api: Parameters<typeof createApiUserIdentitySource>[0] &
+      Parameters<typeof createApiUserDeviceChainSource>[0];
     readonly identity: Pick<
       Identity,
       "encapsulationKeyPair" | "signingKeyPair" | "signingFingerprint"
@@ -77,6 +81,9 @@ export function createRuntimeIdentityResolution(
           options,
         );
       },
+      deviceSigner: createDeviceSignerResolver(
+        createApiUserDeviceChainSource(dependencies.api),
+      ),
     },
   );
   return { trustedUserIdentityService, resolveTrustedUserIdentity };
@@ -112,6 +119,14 @@ export function bindSessionIdentityResolver(
         },
       },
     );
+    const { deviceSigner } = resolve;
+    if (deviceSigner) {
+      const guarded: DeviceSignerResolver = async (identity, citation) => {
+        guard();
+        return deviceSigner(identity, citation);
+      };
+      Object.assign(bound, { deviceSigner: guarded });
+    }
     cached = { epoch: signIn.epoch, resolve: bound };
     return bound;
   };

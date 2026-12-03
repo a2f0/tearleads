@@ -1,6 +1,7 @@
 import type { ApiClient } from "@tearleads/api-client";
 import { KeyingVerificationError } from "@tearleads/crypto";
 import { ProjectionDependencyUnavailableError } from "../shared/dependencyUnavailable";
+import type { UserDeviceChainSource } from "./deviceSigners";
 import type { RemoteUserIdentitySource } from "./types";
 
 /**
@@ -41,6 +42,27 @@ export function createApiUserIdentitySource(
         );
       }
       return null;
+    },
+  };
+}
+
+/** Reads users' device chains for signer resolution, without error reports. */
+export function createApiUserDeviceChainSource(
+  apiClient: Pick<ApiClient, "getUserDeviceChainResult">,
+): UserDeviceChainSource {
+  return {
+    async loadPage(userId, afterVersion) {
+      const page = await apiClient.getUserDeviceChainResult(
+        userId,
+        afterVersion,
+        { reportErrors: false },
+      );
+      if (!page.ok) {
+        throw new ProjectionDependencyUnavailableError(
+          `Device chain of ${userId} is unavailable: ${page.message}`,
+        );
+      }
+      return page.data;
     },
   };
 }

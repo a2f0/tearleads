@@ -6,12 +6,14 @@ import {
 import type { DecryptDocumentAttachmentBlobInput } from "../../../data/blobs/attachments/types";
 import { readCanonicalRecord } from "../../../data/keying/canonicalJson";
 import {
+  accessEventSigner,
   collectDocumentManifestFloorHashes,
   type DocumentWriterProjectionAuthorization,
   type ProjectionUserKeyResolver,
   readAccessEvent,
   readRecordString,
   readRequiredRecordValue,
+  resolveArtifactSignerPublicKey,
   resolveEventContainerPaths,
 } from "../../../data/keyingProjectionVerification";
 
@@ -51,8 +53,11 @@ export async function assertAttachmentBindingVerified(input: {
     ),
     "Attachment binding event",
   );
-  const signer = await input.resolveProjectionUserKey(event.signerUserId);
-  if (!signer) {
+  const signerPublicKey = await resolveArtifactSignerPublicKey(
+    input.resolveProjectionUserKey,
+    accessEventSigner(event),
+  );
+  if (!signerPublicKey) {
     throw new Error("Attachment binding signer identity is unavailable");
   }
   const documentManifest = input.authorization.documentManifestByHash.get(
@@ -92,7 +97,7 @@ export async function assertAttachmentBindingVerified(input: {
     expectedDocumentManifestHash: input.binding.documentManifestHash,
     expectedPreviousBindingId: input.binding.previousBindingId,
     principalPolicies: input.authorization.principalPolicies,
-    signerPublicKey: signer.signingPublicKey,
+    signerPublicKey,
   });
   if (!verified.ok) {
     throw verified.error;

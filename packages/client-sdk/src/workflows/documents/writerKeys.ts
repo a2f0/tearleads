@@ -1,4 +1,7 @@
-import { KeyingVerificationError } from "@tearleads/crypto";
+import {
+  KeyingVerificationError,
+  parseArtifactSigner,
+} from "@tearleads/crypto";
 import type { DocumentWriterPublicKeyResolver } from "../../data/documents/shared/types";
 import {
   isDatabaseTransactionBusyError,
@@ -26,8 +29,12 @@ export function createDocumentWriterPublicKeyResolver(input: {
   );
   const cache = new Map<string, Promise<Uint8Array | null>>();
 
-  return async ({ writerSigningKeyFingerprint, writerUserId }) => {
-    const cacheKey = `${writerUserId}:${writerSigningKeyFingerprint}`;
+  return async ({
+    writerDeviceId,
+    writerSigningKeyFingerprint,
+    writerUserId,
+  }) => {
+    const cacheKey = `${writerUserId}:${writerSigningKeyFingerprint}:${writerDeviceId}`;
     let cached = cache.get(cacheKey);
     if (!cached) {
       cached = resolveWriterPublicKey({
@@ -35,6 +42,7 @@ export function createDocumentWriterPublicKeyResolver(input: {
         logPrefix: input.logPrefix,
         resolveTrustedUserIdentity,
         util: input.runtime.util,
+        writerDeviceId,
         writerKeyLabel: input.writerKeyLabel,
         writerUserId,
       }).catch((error: unknown) => {
@@ -53,6 +61,7 @@ async function resolveWriterPublicKey(input: {
   readonly logPrefix: string;
   readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
   readonly util: DocumentWriterPublicKeyRuntime["util"];
+  readonly writerDeviceId: string;
   readonly writerKeyLabel: string;
   readonly writerUserId: string;
 }): Promise<Uint8Array | null> {
@@ -60,6 +69,21 @@ async function resolveWriterPublicKey(input: {
     const identity = await input.resolveTrustedUserIdentity(input.writerUserId);
     if (!identity) {
       return null;
+    }
+    const cited = parseArtifactSigner(input.writerDeviceId);
+    if (cited.kind === "device") {
+      const { deviceSigner } = input.resolveTrustedUserIdentity;
+      if (!deviceSigner) {
+        throw new KeyingVerificationError(
+          "missing_dependency",
+          "a device-signed write header needs a device chain reader",
+        );
+      }
+      return await deviceSigner(identity, {
+        deviceId: cited.deviceId,
+        signingKeyFingerprint: input.authorFingerprint,
+        stateHash: cited.stateHash,
+      });
     }
 
     if (identity.signingKeyFingerprint !== input.authorFingerprint) {

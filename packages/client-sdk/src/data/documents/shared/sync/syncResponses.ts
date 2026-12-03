@@ -222,6 +222,7 @@ async function assertDocumentSyncResponseWriteHeaderSignature(input: {
 }): Promise<void> {
   const { header, plan, update } = input;
   const writerPublicKey = await input.resolveWriterPublicKey({
+    writerDeviceId: header.writerDeviceId,
     writerSigningKeyFingerprint: header.writerKeyFingerprint,
     writerUserId: header.writerUserId,
   });

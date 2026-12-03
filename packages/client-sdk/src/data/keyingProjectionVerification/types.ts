@@ -11,13 +11,19 @@ import type {
 } from "@tearleads/validators/response";
 import type { PrincipalPolicyCurrentEvidence } from "../principalContracts/principalPolicyEvidence";
 import type { ExecSql } from "../sqlite/sqlSchema";
-import type { TrustedUserIdentity } from "../trustedUserIdentity";
+import type {
+  DeviceSignerResolver,
+  TrustedUserIdentity,
+} from "../trustedUserIdentity";
 
 export type ProjectionUserKey = TrustedUserIdentity;
 
-export type ProjectionUserKeyResolver = (
+export type ProjectionUserKeyResolver = ((
   userId: string,
-) => Promise<ProjectionUserKey | null>;
+) => Promise<ProjectionUserKey | null>) & {
+  /** Resolves a device that signed for a user this resolver returned. */
+  readonly deviceSigner?: DeviceSignerResolver;
+};
 
 export type PrincipalPolicyCache = Map<string, PrincipalPolicyCurrentEvidence>;
 

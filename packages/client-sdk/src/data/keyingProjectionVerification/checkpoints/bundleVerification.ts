@@ -10,6 +10,10 @@ import {
   readCanonicalRecord,
 } from "../../keying/canonicalJson";
 import { ProjectionDependencyUnavailableError } from "../../shared/dependencyUnavailable";
+import {
+  accessEventSigner,
+  resolveArtifactSignerPublicKey,
+} from "../artifactSigner";
 import { readKeyingVerificationShape } from "../error";
 import {
   readAccessEvent,
@@ -94,8 +98,11 @@ export async function verifyStandaloneAccessEventBundle(input: {
     input.bundle,
     input.label,
   );
-  const userKey = await input.resolveUserKey(event.signerUserId);
-  if (!userKey) {
+  const signerPublicKey = await resolveArtifactSignerPublicKey(
+    input.resolveUserKey,
+    accessEventSigner(event),
+  );
+  if (!signerPublicKey) {
     throw new ProjectionDependencyUnavailableError(
       `${input.label} signer public key could not be resolved for ${event.signerUserId}`,
     );
@@ -104,7 +111,7 @@ export async function verifyStandaloneAccessEventBundle(input: {
   const verified = await verifySignedAccessEvent({
     body,
     event,
-    signerPublicKey: userKey.signingPublicKey,
+    signerPublicKey,
   });
   if (!verified.ok) {
     throw verified.error;

@@ -1,3 +1,9 @@
+export {
+  accessEventSigner,
+  resolveArtifactSignerPublicKey,
+  writeHeaderSigner,
+} from "./artifactSigner";
+
 import { requireTrustedUserIdentityResolver } from "../trustedUserIdentity";
 import type { ProjectionUserKeyResolver } from "./types";
 
