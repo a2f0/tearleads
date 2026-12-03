@@ -52,40 +52,33 @@ function createApi(input: {
   };
 }
 
-for (const failedOperation of ["authorization", "memory-bytes"] as const) {
-  test(`multipart upload retains ${failedOperation} failure diagnostics`, async () => {
-    const api = createApi({
-      failure: {
-        kind: "storage",
-        message: "Storage part upload failed",
-        status: 403,
-      },
-      onInitiate: () => {},
-    });
-    api.uploadMultipartBlobPartBytes = async () => null;
-    api.getRequestFailure = ({ method, path }) => {
-      const expectedMethod =
-        failedOperation === "authorization" ? "POST" : "PUT";
-      const expectedSuffix =
-        failedOperation === "authorization" ? "/upload" : "/bytes";
-      return method === expectedMethod && path.endsWith(expectedSuffix)
-        ? {
-            kind: "storage",
-            message: "Storage part upload failed",
-            status: 403,
-          }
-        : null;
-    };
-    await expect(
-      stageMultipartBlobAttachment({
-        organizationId: "organization-1",
-        apiClient: api,
-        encryption: createPlan(),
-        multipart: { partSize: CHUNK_SIZE },
-      }),
-    ).rejects.toThrow("Storage part upload failed");
+test("multipart upload retains authorization failure diagnostics", async () => {
+  const api = createApi({
+    failure: {
+      kind: "storage",
+      message: "Storage part upload failed",
+      status: 403,
+    },
+    onInitiate: () => {},
   });
-}
+  api.uploadMultipartBlobPartBytes = async () => null;
+  api.getRequestFailure = ({ method, path }) =>
+    method === "POST" && path.endsWith("/upload")
+      ? {
+          kind: "storage",
+          message: "Storage part upload failed",
+          status: 403,
+        }
+      : null;
+  await expect(
+    stageMultipartBlobAttachment({
+      organizationId: "organization-1",
+      apiClient: api,
+      encryption: createPlan(),
+      multipart: { partSize: CHUNK_SIZE },
+    }),
+  ).rejects.toThrow("Storage part upload failed");
+});
 
 test("rejects parts over the authorization limit before creating a stage", async () => {
   let initiated = false;

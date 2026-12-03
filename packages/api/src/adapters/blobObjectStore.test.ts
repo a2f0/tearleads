@@ -4,7 +4,7 @@ import {
   readBlobObjectText,
 } from "../../test/helpers/blobObjectStore";
 import { sha256Hex } from "../utils/sha256";
-import { createMemoryBlobObjectStore } from "./blobObjectStore";
+import { createSignedMemoryBlobObjectStore as createMemoryBlobObjectStore } from "./signedMemoryBlobObjectStore";
 
 test("memory blob object store completes multipart uploads by part number", async () => {
   const store = createMemoryBlobObjectStore();

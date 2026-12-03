@@ -90,10 +90,9 @@ Attachment write routes:
   - `POST /blobs/stages/multipart`
   - `GET /blobs/stages/multipart/:stageId`
   - `POST /blobs/stages/multipart/:stageId/parts/:partNumber/upload`
-  - `PUT /blobs/stages/multipart/:stageId/parts/:partNumber/bytes`
-    (non-signing stores)
-  - store temporary encrypted blob parts; initiation returns the first parts'
-    upload sources, and the bind assembles, verifies, and promotes the stage
+  - store temporary encrypted blob parts directly in object storage via signed
+    URLs; initiation returns the first parts' upload sources, and the bind
+    assembles, verifies, and promotes the stage
 - `POST /blobs/:blobId/attachment-bindings`
   - binds or same-slot replaces a blob attachment through signed
     `attachment.bind`

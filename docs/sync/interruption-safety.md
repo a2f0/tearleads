@@ -91,7 +91,7 @@ the same transaction.
 
 Retries are event-driven: reconnect, startup, further changes, or manual sync.
 Permission failures and exhausted conflict-recovery budgets can remain
-[parked](./sync-edge-cases.md#queue-statuses) until their recovery signal or a
+[parked](./edge-cases.md#queue-statuses) until their recovery signal or a
 manual retry. Preserved work does not imply continuous automatic retries during
 an outage.
 

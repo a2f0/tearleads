@@ -4,11 +4,9 @@ import {
   type HttpOperation,
   type JsonOperation,
   protocolOperations,
-  uploadMultipartBlobPartBytesOperation,
   webSocketTicketOperation,
 } from "@tearleads/validators/operation";
 import { ErrorResponseSchema } from "@tearleads/validators/response";
-import type { BinaryRequestOperation } from "./binaryRequestOperationTransport";
 import type { BinaryResponseOperation } from "./binaryResponseOperationTransport";
 import { createOperationTransport } from "./operationTransportFactory";
 import {
@@ -28,10 +26,7 @@ function assertType<Condition extends true>(_condition?: Condition): void {}
 // no transport surface serves must fail the TypeScript gate, not only the
 // runtime partition test below.
 type RegisteredOperation = (typeof protocolOperations)[number];
-type ServedOperation =
-  | BinaryRequestOperation
-  | BinaryResponseOperation
-  | JsonOperation;
+type ServedOperation = BinaryResponseOperation | JsonOperation;
 assertType<
   Exclude<RegisteredOperation, ServedOperation> extends never ? true : false
 >();
@@ -54,12 +49,9 @@ test("every registered operation resolves to exactly one transport surface", () 
       .filter(({ surfaces }) => surfaces.length !== 1),
   ).toEqual([]);
 
-  expect(registeredOperationIds("binaryRequest")).toEqual([
-    "blobs.multipartStages.parts.upload",
-  ]);
   expect(registeredOperationIds("binaryResponse")).toEqual(["blobs.bytes.get"]);
   expect(registeredOperationIds("json")).toHaveLength(
-    protocolOperations.length - 2,
+    protocolOperations.length - 1,
   );
 });
 
@@ -83,15 +75,6 @@ test("does not claim binary operations with empty success statuses", () => {
   ).toBeNull();
 });
 
-test("does not claim octet-stream operations with non-binary body schemas", () => {
-  expect(
-    operationTransportSurface({
-      ...uploadMultipartBlobPartBytesOperation,
-      body: uploadMultipartBlobPartBytesOperation.params,
-    }),
-  ).toBeNull();
-});
-
 test("does not claim operations with mixed response media types", () => {
   expect(
     operationTransportSurface({
@@ -104,11 +87,11 @@ test("does not claim operations with mixed response media types", () => {
   ).toBeNull();
 });
 
-test("does not claim octet-stream requests with octet-stream responses", () => {
+test("does not claim octet-stream request operations", () => {
   expect(
     operationTransportSurface({
-      ...uploadMultipartBlobPartBytesOperation,
-      responseMediaTypes: { 200: "application/octet-stream" },
+      ...webSocketTicketOperation,
+      requestMediaType: "application/octet-stream",
     }),
   ).toBeNull();
 });
@@ -152,15 +135,6 @@ test("each transport surface refuses operations it does not own before fetch", a
     ),
   ).rejects.toThrow(
     "Unsupported binary response transport operation: auth.webSocketTicket",
-  );
-  await expect(
-    transport.requestBinaryRequest(
-      getBlobBytesOperation as unknown as BinaryRequestOperation,
-      { body: new Blob(), params: { blobId } },
-      { encodeBody: () => new Blob() },
-    ),
-  ).rejects.toThrow(
-    "Unsupported binary request transport operation: blobs.bytes.get",
   );
   expect(fetched).toBe(false);
 });

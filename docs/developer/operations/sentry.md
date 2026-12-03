@@ -263,7 +263,7 @@ id appear only in that local log line. Both pass the update's isolation `Error`,
 which is reported as a void report's is.
 
 Failed local document writes and failed
-[sync-lane](../../sync/sync-edge-cases.md#the-failure-isolation-model) runs
+[sync-lane](../../sync/edge-cases.md#the-failure-isolation-model) runs
 report the same way. The document write chain deliberately swallows its errors
 so an un-awaited edit cannot reject; a failed content, row, or attachment write
 still reaches the logger with the original `Error`. [Sync

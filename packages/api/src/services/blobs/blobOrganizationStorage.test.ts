@@ -20,6 +20,7 @@ import {
   completeStageAsBind,
   firstPartOf,
   uploadSignedStagePart,
+  uploadStagePart,
 } from "../../../test/helpers/blobStageParts";
 import { createFakeS3BlobObjectStore } from "../../../test/helpers/fakeS3BlobObjectStore";
 import {
@@ -28,7 +29,7 @@ import {
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { createMemoryBlobObjectStore } from "../../adapters/blobObjectStore";
+import { createSignedMemoryBlobObjectStore as createMemoryBlobObjectStore } from "../../adapters/signedMemoryBlobObjectStore";
 import { sha256Hex } from "../../utils/sha256";
 import type { ApiServiceRuntime } from "../runtime";
 import { reclaimDereferencedBlobs } from "./blobMaintenance";
@@ -37,7 +38,6 @@ import { getBlobBytes } from "./getBlob";
 import {
   cleanupExpiredBlobStages,
   initiateMultipartBlobStage,
-  uploadMultipartBlobPartBytes,
 } from "./multipartStage";
 
 const bytes = new TextEncoder().encode(
@@ -80,8 +80,7 @@ async function stageBytes(
         bytes: encryptedBytes,
       });
     } else {
-      await uploadMultipartBlobPartBytes(runtime, {
-        ...metadata,
+      await uploadStagePart(runtime, {
         ...part,
         bytes: encryptedBytes,
       });

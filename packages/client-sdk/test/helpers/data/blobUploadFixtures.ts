@@ -122,7 +122,11 @@ export function createMultipartBlobStageFixture(
       expiresAt: DEFAULT_MULTIPART_EXPIRES_AT,
       partUploads: firstParts.map((part) => ({
         ...part,
-        source: { kind: "api" as const },
+        source: {
+          expiresAt: DEFAULT_MULTIPART_EXPIRES_AT,
+          kind: "signed-url" as const,
+          url: `https://storage.test/stages/${stageId}/parts/${part.partNumber}`,
+        },
       })),
       stageId,
       uploadId,

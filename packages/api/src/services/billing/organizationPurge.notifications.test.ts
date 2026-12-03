@@ -10,7 +10,7 @@ import { eq } from "drizzle-orm";
 import { uploadBlobObject } from "../../../test/helpers/blobObjectStore";
 import { registerOrganization } from "../../../test/helpers/organizationPurge";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { createMemoryBlobObjectStore } from "../../adapters/blobObjectStore";
+import { createSignedMemoryBlobObjectStore as createMemoryBlobObjectStore } from "../../adapters/signedMemoryBlobObjectStore";
 import * as background from "../../diagnostics/reportBackgroundFailure";
 import { sha256Hex } from "../../utils/sha256";
 import { runOrganizationPurgeMaintenance } from "./organizationPurge";

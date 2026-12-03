@@ -1,29 +1,20 @@
 import { expect, test } from "bun:test";
 import type { AnySchema } from "ajv";
 import Ajv2020 from "ajv/dist/2020";
-import {
-  ErrorResponseSchema,
-  PaymentRequiredErrorResponseSchema,
-  SessionFailureResponseSchema,
-  UploadMultipartBlobPartResponseSchema,
-} from "../response";
-import { MAX_MULTIPART_BLOB_PART_BYTES } from "../util";
+import { ErrorResponseSchema, SessionFailureResponseSchema } from "../response";
 import {
   BinaryBodySchema,
   BlobBytesResponseHeadersSchema,
   blobWireHeaderKeys,
   getBlobBytesOperation,
-  MultipartBlobPartHeadersSchema,
-  uploadMultipartBlobPartBytesOperation,
 } from "./blobBytes";
 import { operationRequestPath, operationRoutePath } from "./definition";
 import { openApiDocument } from "./openApi";
 
 const blobId = "11111111-1111-4111-8111-111111111111";
-const stageId = "123E4567-E89B-12D3-A456-426614174000";
 const sha256 = "a".repeat(64);
 
-test("blob byte operations own their HTTP contracts", () => {
+test("blob byte operation owns its HTTP contract", () => {
   expect(getBlobBytesOperation).toMatchObject({
     auth: "session",
     failureStatuses: [400, 401, 403, 404, 409, 500, 503],
@@ -31,27 +22,9 @@ test("blob byte operations own their HTTP contracts", () => {
     method: "GET",
     responseMediaTypes: { 200: "application/octet-stream" },
   });
-  expect(uploadMultipartBlobPartBytesOperation).toMatchObject({
-    auth: "session",
-    failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
-    id: "blobs.multipartStages.parts.upload",
-    method: "PUT",
-    requestMediaType: "application/octet-stream",
-    responses: { 200: UploadMultipartBlobPartResponseSchema },
-  });
   expect(getBlobBytesOperation.failureResponses).toEqual({
     400: ErrorResponseSchema,
     401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  });
-  expect(uploadMultipartBlobPartBytesOperation.failureResponses).toEqual({
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
     403: ErrorResponseSchema,
     404: ErrorResponseSchema,
     409: ErrorResponseSchema,
@@ -74,43 +47,9 @@ test("blob byte paths derive from shared parameter schemas", () => {
   expect(operationRequestPath(getBlobBytesOperation, { blobId })).toBe(
     `/blobs/${blobId}/bytes`,
   );
-  expect(operationRoutePath(uploadMultipartBlobPartBytesOperation)).toBe(
-    "/blobs/stages/multipart/:stageId/parts/:partNumber/bytes",
-  );
-  expect(
-    operationRequestPath(uploadMultipartBlobPartBytesOperation, {
-      partNumber: 2,
-      stageId,
-    }),
-  ).toBe(`/blobs/stages/multipart/${stageId}/parts/2/bytes`);
-  expect(() =>
-    operationRequestPath(uploadMultipartBlobPartBytesOperation, {
-      partNumber: Number.MAX_SAFE_INTEGER + 1,
-      stageId,
-    }),
-  ).toThrow("Invalid path parameters for blobs.multipartStages.parts.upload");
 });
 
-test("blob byte header schemas preserve boundary validation", () => {
-  expect(
-    MultipartBlobPartHeadersSchema.safeParse({
-      "content-type": "application/octet-stream",
-      [blobWireHeaderKeys.partByteLength]: String(
-        MAX_MULTIPART_BLOB_PART_BYTES,
-      ),
-      [blobWireHeaderKeys.partSha256]: sha256,
-      [blobWireHeaderKeys.partUploadId]: "upload-1",
-    }).success,
-  ).toBe(true);
-  expect(
-    MultipartBlobPartHeadersSchema.safeParse({
-      [blobWireHeaderKeys.partByteLength]: String(
-        MAX_MULTIPART_BLOB_PART_BYTES + 1,
-      ),
-      [blobWireHeaderKeys.partSha256]: sha256,
-      [blobWireHeaderKeys.partUploadId]: "upload-1",
-    }).success,
-  ).toBe(false);
+test("blob byte response header schemas preserve boundary validation", () => {
   expect(
     BlobBytesResponseHeadersSchema.safeParse({
       [blobWireHeaderKeys.blobId]: blobId,
@@ -166,13 +105,14 @@ test("OpenAPI requires the canonical blob byte-length header", () => {
 
 test("blob byte OpenAPI documents binary media, headers, and errors", () => {
   const get = openApiDocument.paths["/blobs/{blobId}/bytes"]?.get;
-  const upload =
+  if (get === undefined) {
+    throw new Error("Blob byte OpenAPI operation is missing");
+  }
+  expect(
     openApiDocument.paths[
       "/blobs/stages/multipart/{stageId}/parts/{partNumber}/bytes"
-    ]?.put;
-  if (get === undefined || upload?.requestBody === undefined) {
-    throw new Error("Blob byte OpenAPI operations are missing");
-  }
+    ],
+  ).toBeUndefined();
 
   expect(
     get.responses["200"]?.content?.["application/octet-stream"]?.schema,
@@ -183,29 +123,10 @@ test("blob byte OpenAPI documents binary media, headers, and errors", () => {
     blobWireHeaderKeys.blobSha256,
     blobWireHeaderKeys.contentLength,
   ]);
-  expect(
-    upload.requestBody.content["application/octet-stream"]?.schema,
-  ).toEqual({ format: "binary", type: "string" });
-  expect(
-    upload.parameters.filter(
-      (parameter) => Reflect.get(parameter, "in") === "header",
-    ),
-  ).toHaveLength(3);
   expect(Object.keys(get.responses)).toEqual([
     "200",
     "400",
     "401",
-    "403",
-    "404",
-    "409",
-    "500",
-    "503",
-  ]);
-  expect(Object.keys(upload.responses)).toEqual([
-    "200",
-    "400",
-    "401",
-    "402",
     "403",
     "404",
     "409",

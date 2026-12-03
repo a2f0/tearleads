@@ -19,8 +19,8 @@ export type BoundedRequest =
 
 /**
  * Ingress ceilings per route. Authenticated routes keep the route ceiling:
- * blob parts, document payloads, and container rotations carry keyrings and
- * baselines that their validators bound. Document sync has its own smaller
+ * document payloads and container rotations carry keyrings and baselines that
+ * their validators bound. Document sync has its own smaller
  * contract, enforced here before the route buffers anything, and so do a
  * staged baseline segment, which is one update, and a staged segment's
  * re-signed write header, which is one header. The surface a

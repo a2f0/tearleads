@@ -289,10 +289,10 @@ part receives an S3/R2 upload URL that lasts at most five minutes and never
 outlives the stage, issued after stage-owner and identity checks: the parts sent
 first in the stage initiation response, later parts just before they are sent.
 URLs renew independently between chunks without changing the upload ID or
-earlier part ETags. Non-signing stores use the API binary-part route. The bind
-path treats a stage as a temporary encrypted upload owned by the authenticated
-user: it assembles the uploaded parts, verifies the assembled length and
-SHA-256, and promotes only that verified, unexpired stage.
+earlier part ETags. The bind path treats a stage as a temporary encrypted
+upload owned by the authenticated user: it assembles the uploaded parts,
+verifies the assembled length and SHA-256, and promotes only that verified,
+unexpired stage.
 
 ## Read Surfaces
 

@@ -4,6 +4,7 @@ import { authorizeMultipartBlobPartUpload } from "../../src/services/blobs/multi
 import { loadMultipartBlobStage } from "../../src/services/blobs/multipartStageAccess";
 import { completeOwnedMultipartStage } from "../../src/services/blobs/multipartStageCompletion";
 import type { ApiServiceRuntime } from "../../src/services/runtime";
+import { uploadSignedPart } from "./blobObjectStore";
 
 const MULTIPART_PART_BYTES = 5 * 1024 * 1024;
 
@@ -22,7 +23,7 @@ export function firstPartOf(bytes: Uint8Array): MultipartBlobPartDescriptor[] {
 
 /**
  * A first-part description for a stage whose bytes the test never uploads
- * through a signed URL: a non-signing store ignores the checksum.
+ * through a signed URL, so its placeholder checksum is never checked.
  */
 export function declaredFirstPart(
   byteLength: number,
@@ -59,10 +60,29 @@ export async function uploadSignedStagePart(
     uploadId: input.uploadId,
     userId: input.userId,
   });
-  if (source.kind !== "signed-url") {
-    throw new Error("Expected a signed part upload");
-  }
   await putSignedPart(source.url, input.bytes);
+}
+
+/** Authorizes one stage part and uploads its bytes through the store's signed URL. */
+export async function uploadStagePart(
+  runtime: ApiServiceRuntime,
+  input: {
+    readonly bytes: Uint8Array;
+    readonly partNumber: number;
+    readonly stageId: string;
+    readonly uploadId: string;
+    readonly userId: string;
+  },
+): Promise<{ readonly byteLength: number; readonly etag: string }> {
+  const { source } = await authorizeMultipartBlobPartUpload(runtime, {
+    byteLength: input.bytes.byteLength,
+    contentMd5: createHash("md5").update(input.bytes).digest("base64"),
+    partNumber: input.partNumber,
+    stageId: input.stageId,
+    uploadId: input.uploadId,
+    userId: input.userId,
+  });
+  return uploadSignedPart(runtime.blobObjectStore, source.url, input.bytes);
 }
 
 /** Complete a stage the way an attachment bind does. */

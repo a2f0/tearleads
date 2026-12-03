@@ -10,7 +10,10 @@ import {
   stageBlob,
 } from "../../../test/helpers/blobAttachmentKit";
 import { createBlobEnvelopeFixture } from "../../../test/helpers/blobEnvelope";
-import { readBlobObjectText } from "../../../test/helpers/blobObjectStore";
+import {
+  isSignedMemoryStore,
+  readBlobObjectText,
+} from "../../../test/helpers/blobObjectStore";
 import {
   completeStageAsBind,
   firstPartOf,
@@ -23,10 +26,8 @@ import { getDefaultOrganizationId } from "../../../test/helpers/organizationMemb
 import { registerUser } from "../../../test/helpers/registerUser";
 import { BlobObjectStoreError } from "../../adapters/blobObjectStore";
 import { sha256Hex } from "../../utils/sha256";
-import {
-  initiateMultipartBlobStage,
-  uploadMultipartBlobPartBytes,
-} from "./multipartStage";
+import { storageKeyForBlobStage } from "../../workflows/blobs/storageKeys";
+import { initiateMultipartBlobStage } from "./multipartStage";
 
 const runtime = blobAttachmentTestRuntime;
 
@@ -39,22 +40,33 @@ async function bindScenario() {
   return { document, owner, root };
 }
 
-// Stage a real envelope's declared size and digest, uploading `uploaded`
-// (or nothing) as its only part.
+// Seeds one part directly into the in-memory object store (bypassing part-number
+// authorization so storage-level anomalies like extra or missing parts can be tested).
 async function uploadPart(input: {
   readonly bytes: Uint8Array;
-  readonly owner: TestUser;
   readonly partNumber: number;
-  readonly stage: { readonly stageId: string; readonly uploadId: string };
+  readonly stage: {
+    readonly organizationId: string;
+    readonly stageId: string;
+    readonly uploadId: string;
+  };
 }): Promise<void> {
-  await uploadMultipartBlobPartBytes(runtime, {
-    byteLength: input.bytes.byteLength,
-    bytes: input.bytes,
+  const store = runtime.blobObjectStore;
+  if (!isSignedMemoryStore(store)) {
+    throw new Error("Expected signed memory blob store with test uploadPart");
+  }
+  await store.uploadPart({
+    body: {
+      byteLength: input.bytes.byteLength,
+      bytes: input.bytes,
+      sha256: sha256Hex(input.bytes),
+    },
+    key: storageKeyForBlobStage(
+      input.stage.organizationId,
+      input.stage.stageId,
+    ),
     partNumber: input.partNumber,
-    sha256: sha256Hex(input.bytes),
-    stageId: input.stage.stageId,
     uploadId: input.stage.uploadId,
-    userId: input.owner.userId,
   });
 }
 
@@ -80,14 +92,13 @@ async function stageDeclaredEnvelope(input: {
     await uploadPart({
       bytes:
         input.uploaded === "envelope" ? bytes : bytes.map((byte) => byte ^ 1),
-      owner: input.owner,
       partNumber: 1,
       stage,
     });
   }
   return {
     bytes,
-    key: `organizations/${organizationId}/blob-stages/${stage.stageId}`,
+    key: storageKeyForBlobStage(organizationId, stage.stageId),
     stage,
     stagedBlob: { sha256, stageId: stage.stageId },
   };
@@ -221,7 +232,6 @@ test("a bind ignores a stray part past the declared length", async () => {
   });
   await uploadPart({
     bytes: new Uint8Array([1, 2, 3]),
-    owner,
     partNumber: 2,
     stage,
   });
@@ -247,7 +257,7 @@ test("a bind names a missing part without consuming the upload", async () => {
     owner,
     uploaded: "nothing",
   });
-  await uploadPart({ bytes, owner, partNumber: 2, stage });
+  await uploadPart({ bytes, partNumber: 2, stage });
   const { request } = await buildBind({
     blobId,
     document,
@@ -261,7 +271,7 @@ test("a bind names a missing part without consuming the upload", async () => {
   });
 
   // The upload survives the refusal: sending the missing part completes it.
-  await uploadPart({ bytes, owner, partNumber: 1, stage });
+  await uploadPart({ bytes, partNumber: 1, stage });
   await expect(
     bindForTest({ blobId, owner, request }),
   ).resolves.toBeUndefined();
@@ -390,7 +400,7 @@ test("a bind refuses a malformed envelope after completing its stage", async () 
     sha256: sha256Hex(bytes),
     userId: owner.userId,
   });
-  await uploadPart({ bytes, owner, partNumber: 1, stage });
+  await uploadPart({ bytes, partNumber: 1, stage });
   const { request } = await buildBind({
     blobId,
     document,

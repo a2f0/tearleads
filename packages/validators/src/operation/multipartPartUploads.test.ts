@@ -41,16 +41,23 @@ test("multipart upload metadata bounds size and requires canonical MD5", () => {
   ).toBe(false);
 });
 
-test("upload descriptors permit only HTTP storage URLs or explicit API capability", () => {
+test("upload descriptors permit only HTTP signed storage URLs", () => {
   const descriptor = {
     ...request,
     partNumber: 1,
     stageId: "11111111-1111-4111-8111-111111111111",
-    source: { kind: "api" },
+    source: {
+      kind: "signed-url",
+      url: "https://storage.test/object?signature=example",
+      expiresAt: "2026-10-13T12:05:00.000Z",
+    },
   };
   expect(
-    MultipartBlobPartUploadResponseSchema.safeParse(descriptor).success,
-  ).toBe(true);
+    MultipartBlobPartUploadResponseSchema.safeParse({
+      ...descriptor,
+      source: { kind: "api" },
+    }).success,
+  ).toBe(false);
   for (const url of [
     "https://storage.test/object?signature=example",
     "http://localhost:4566/object",

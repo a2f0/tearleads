@@ -370,11 +370,12 @@ test("container create sync keeps an intent pending while the container row lack
       throw new Error("unexpected intent error");
     },
   };
-  // The dormant-metadata re-attach window (access_revoked, sync-edge-cases row
-  // 4) leaves the metadata record remote-backed while the container row does
-  // not yet point at its metadata document. That torn state must not read as
-  // "already synced": moveIntentSync in the same pass still treats the
-  // container as local-only, so marking here would strand the move.
+  // The dormant-metadata re-attach window (access_revoked,
+  // docs/sync/edge-cases.md row 4) leaves the metadata record remote-backed
+  // while the container row does not yet point at its metadata document. That
+  // torn state must not read as "already synced": moveIntentSync in the same
+  // pass still treats the container as local-only, so marking here would strand
+  // the move.
   const childState = createTestContainerState({
     id: "child",
     parentId: "parent",

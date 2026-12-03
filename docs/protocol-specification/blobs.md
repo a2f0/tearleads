@@ -9,26 +9,23 @@ Blob bytes are staged before attachment binding:
 - `POST /blobs/stages/multipart`
 - `GET /blobs/stages/multipart/:stageId`
 - `POST /blobs/stages/multipart/:stageId/parts/:partNumber/upload`
-- `PUT /blobs/stages/multipart/:stageId/parts/:partNumber/bytes` (non-signing stores)
 
 `InitiateMultipartBlobStageRequest` declares the completed encrypted object's
 `organizationId`, `byteLength`, and `sha256`, plus `firstParts`: the number,
 exact byte length, and base64 Content-MD5 of each part the client sends first
 (one to four, its upload concurrency). The caller must have direct
 organization access. Before creating any upload, the API refuses first parts
-that repeat a number, exceed the declared object alone or together, or (on
-S3/R2) name a part number the declared size cannot reach with 5 MiB parts.
-The response's `partUploads` carries one upload source per first part, so the
-parts the client starts at once need no authorization request of their own.
-Later parts, and a renewal after a URL expires or fails, are authorized one at
-a time with the same byte length, Content-MD5, and upload ID. S3/R2 sources are
-five-minute UploadPart URLs scoped to the stored key, upload ID, part number,
-checksum, and exact byte length; the client sends
-`application/octet-stream` directly to storage and confirms the returned ETag.
-URL expiry never invalidates uploaded parts or extends the one-hour stage.
-Non-signing stores answer every part with the API byte route (`kind: "api"`),
-so their clients never authorize a part; S3/R2 reject that proxy path before
-reading a body.
+that repeat a number, exceed the declared object alone or together, or name a
+part number the declared size cannot reach with 5 MiB parts. The response's
+`partUploads` carries one signed upload source per first part, so the parts
+the client starts at once need no authorization request of their own. Later
+parts, and a renewal after a URL expires or fails, are authorized one at a
+time with the same byte length, Content-MD5, and upload ID. Sources are
+five-minute signed UploadPart URLs scoped to the stored key, upload ID, part
+number, checksum, and exact byte length; the client sends
+`application/octet-stream` directly to object storage and confirms the
+returned ETag. URL expiry never invalidates uploaded parts or extends the
+one-hour stage.
 
 There is no completion request. Attachment binding completes the stage: before
 its transaction it assembles parts 1..k of the stage's upload, the run whose
