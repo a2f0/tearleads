@@ -7,6 +7,8 @@ interface Subscribable {
 }
 interface SubscriptionSources {
   database: Subscribable;
+  /** The device key the install signs artifacts with; absent in harnesses. */
+  deviceKeys?: Subscribable | undefined;
   events: Subscribable;
   identity: Subscribable;
   network: Subscribable;
@@ -34,6 +36,8 @@ export function createRuntimeSubscription(dependencies: SubscriptionSources) {
     notifyListeners();
   };
   dependencies.database.subscribe(notifyAuthority);
+  // A forgotten device key changes who signs: cached inputs read again.
+  dependencies.deviceKeys?.subscribe(notifyListeners);
   dependencies.events.subscribe(notifyListeners);
   dependencies.identity.subscribe(notifyAuthority);
   dependencies.network.subscribe(() => notifyListeners());

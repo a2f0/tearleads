@@ -200,6 +200,7 @@ export class Tearleads {
       identity: this.identity,
       identityTrustDomain,
       onSelfRemoved: (authToken) => this.deviceKeys.forgetSession(authToken),
+      reportSecurityIncident: security.report,
       session: () => this.session,
     });
     this.userIdentities = createUserIdentities({

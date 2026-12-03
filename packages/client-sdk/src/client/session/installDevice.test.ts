@@ -140,6 +140,7 @@ test("managing devices needs a signed-in session with its identity", async () =>
       authenticated: true,
       identity: snapshot,
       authToken: "session-token",
+      reported: 0,
       selfRemovals: [] as (string | null)[],
       signedIn: true,
       status: "ready" as "ready" | "idle",
@@ -158,6 +159,9 @@ test("managing devices needs a signed-in session with its identity", async () =>
         },
       },
       identityTrustDomain: laptop.input.identityTrustDomain,
+      reportSecurityIncident: async () => {
+        state.reported += 1;
+      },
       onSelfRemoved: (authToken) => {
         state.selfRemovals.push(authToken);
       },
@@ -208,6 +212,16 @@ test("managing devices needs a signed-in session with its identity", async () =>
     // Named by the sign-in that ran the removal, under the token it holds
     // now.
     expect(state.selfRemovals).toEqual(["renewed-token"]);
+
+    // A chain that fails verification is recorded as a security incident:
+    // here the server forgets the chain that recorded this removal.
+    expect(state.reported).toBe(0);
+    user.server.bundles.length = 0;
+    user.server.progress = null;
+    await expect(devices.list()).rejects.toThrow(
+      "does not record this install's removal",
+    );
+    expect(state.reported).toBe(1);
   } finally {
     user.close();
   }
@@ -225,8 +239,23 @@ test("forgetting a session's device key leaves another session's alone", () => {
   // A removal that ran in an earlier session reports its own token.
   holder.forgetSession("older");
   expect(holder.for(session)).toEqual(key);
+  let heard = 0;
+  const unsubscribe = holder.subscribe(() => {
+    heard += 1;
+  });
   holder.forgetSession("newer");
   expect(holder.for(session)).toBeNull();
+  // Whatever cached the key is told once, and not for a key already gone.
+  holder.forgetSession("newer");
+  holder.keepOnlyFor({ authToken: null, rootFingerprint: null });
+  expect(heard).toBe(1);
+  holder.adopt(key, session);
+  holder.keepOnlyFor({ ...session, rootFingerprint: "b".repeat(64) });
+  expect(heard).toBe(2);
+  unsubscribe();
+  holder.adopt(key, session);
+  holder.forgetSession("newer");
+  expect(heard).toBe(2);
 });
 
 test("a sign-in replaced during a self-removal drops no key", async () => {
@@ -234,7 +263,7 @@ test("a sign-in replaced during a self-removal drops no key", async () => {
   try {
     const laptop = await user.install("superseded");
     await laptop.enroll();
-    const state = { dropped: 0, signedIn: true };
+    const state = { dropped: 0, reported: 0, signedIn: true };
     const devices = createUserDevices({
       api: laptop.input.api as ApiClient,
       database: { execSql: laptop.input.execSql, status: "ready" },
@@ -245,6 +274,9 @@ test("a sign-in replaced during a self-removal drops no key", async () => {
         } as Identity["snapshot"],
       },
       identityTrustDomain: laptop.input.identityTrustDomain,
+      reportSecurityIncident: async () => {
+        state.reported += 1;
+      },
       onSelfRemoved: () => {
         state.dropped += 1;
       },

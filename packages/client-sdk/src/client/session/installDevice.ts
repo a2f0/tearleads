@@ -1,5 +1,9 @@
 import type { ApiClient } from "@tearleads/api-client";
 import { deviceSignerName, toFingerprint } from "@tearleads/crypto";
+import {
+  runWithSecurityIncidentReporting,
+  type SecurityIncidentReporter,
+} from "../../data/shared/securityIncidents";
 import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import type { Identity } from "../identity";
 import type { Database } from "../runtime/database";
@@ -123,6 +127,8 @@ export function createUserDevices(
     "api" | "database" | "identityTrustDomain" | "session"
   > & {
     readonly identity: Pick<Identity, "snapshot">;
+    /** Records a chain that fails verification as a security incident. */
+    readonly reportSecurityIncident: SecurityIncidentReporter;
     /**
      * This install is no longer a device of the chain, as the session with
      * `authToken` found out: the device key that session holds signs no more.
@@ -163,13 +169,26 @@ export function createUserDevices(
       userId: session.userId,
     };
   };
+  const report = <T>(operation: () => Promise<T>) => {
+    const session = dependencies.session();
+    return runWithSecurityIncidentReporting(
+      dependencies.reportSecurityIncident,
+      {
+        objectId: session.userId ?? "",
+        objectKind: "user",
+        operation: "user.devices.manage",
+        organizationId: session.organizationId,
+      },
+      operation,
+    );
+  };
   return {
-    list: async () => listUserDevices(input()),
+    list: async () => report(() => listUserDevices(input())),
     remove: async (deviceId) => {
       // The sign-in the removal runs in, which a verified renewal keeps
       // under a new token. A later sign-in decides its own key.
       const signedIn = dependencies.session().captureSignIn();
-      const outcome = await removeUserDevice(input(), deviceId);
+      const outcome = await report(() => removeUserDevice(input(), deviceId));
       if (outcome.status === "removed" && outcome.thisInstall && signedIn()) {
         dependencies.onSelfRemoved(dependencies.session().authToken);
       }
@@ -198,6 +217,22 @@ export interface DeviceKeySession {
 export class InstallDeviceKeyHolder {
   private held: { key: InstallDeviceKey; session: DeviceKeySession } | null =
     null;
+  private readonly listeners = new Set<() => void>();
+
+  /**
+   * Hears a key being forgotten, so whatever cached it reads again. Adopting
+   * one needs no listener: the session commit that follows it is heard.
+   */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private forget(): void {
+    if (!this.held) return;
+    this.held = null;
+    for (const listener of this.listeners) listener();
+  }
 
   adopt(key: InstallDeviceKey | null, session: DeviceKeySession): void {
     this.held = key ? { key, session } : null;
@@ -209,12 +244,12 @@ export class InstallDeviceKeyHolder {
 
   /** Forgets the key the session with `authToken` opened, if it holds it. */
   forgetSession(authToken: string | null): void {
-    if (this.held?.session.authToken === authToken) this.held = null;
+    if (this.held?.session.authToken === authToken) this.forget();
   }
 
   /** Forgets the key unless `session` is the one it opened. */
   keepOnlyFor(session: DeviceKeySession): void {
-    if (!this.opened(session)) this.held = null;
+    if (!this.opened(session)) this.forget();
   }
 
   private opened(session: DeviceKeySession): boolean {
