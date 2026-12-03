@@ -12,7 +12,7 @@ are of three kinds:
 - **Lazy remainder.** The bound is deliberately not a refusal, because
   refusing would block a revocation or brick a device. The remainder is left
   for a later writer, and a client that meets it
-  [parks](./sync/sync-edge-cases.md) rather than fails.
+  [parks](./sync/edge-cases.md) rather than fails.
 
 The [Loro runtime](#loro-runtime) bounds are counts and waits inside the SDK,
 not wire bounds. Lazy remainders, the rotation-death limits, and one known
@@ -319,7 +319,7 @@ writer waiting on another authorized member:
   nothing from a failed page and keeps them queued. Each later pass encrypts
   them again, so the API refuses the reused update ids with
   `document_sync_update_id_conflict`, and the pass's read-only
-  [recovery pull](./sync/sync-edge-cases.md#edge-cases) fails on the same page:
+  [recovery pull](./sync/edge-cases.md#edge-cases) fails on the same page:
   two requests a pass, no second commit, and no spend of the recovery
   budget. Once the page is whole, that pull settles each write by its
   content. Past the first page a pull's continuation stands, and the device

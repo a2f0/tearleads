@@ -32,7 +32,7 @@ Replay reuses the proof taken when the removal was accepted while the document
 is unchanged, and proves again after a restart, a change, or a
 `document_unlink_rotation_baseline_stale` refusal. Network failures leave the
 durable intent available for retry. Permission denials and vanished containers
-use the [structural queue's recovery policy](../../sync/sync-edge-cases.md).
+use the [structural queue's recovery policy](../../sync/edge-cases.md).
 Successful settlement clears the parent intent and its targets atomically with
 the verified document state.
 

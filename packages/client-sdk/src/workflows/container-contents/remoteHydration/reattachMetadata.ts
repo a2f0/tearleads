@@ -7,7 +7,7 @@ import type { ContainerMetadataDocumentState } from "./types";
 
 /**
  * Resolve a freshly discovered container's metadata content against dormant
- * retained state (docs/sync/sync-edge-cases.md row 4, access_revoked branch). A
+ * retained state (docs/sync/edge-cases.md row 4, access_revoked branch). A
  * dormant record makes this a re-attach: its content is imported into the
  * live document and projected, so a queued local rename or icon edit renders
  * immediately instead of a default name until sync succeeds. Without one, the

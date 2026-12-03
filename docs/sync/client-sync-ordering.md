@@ -392,7 +392,7 @@ Multipart retries retain a persisted blob identity, encryption material, part
 size, and stage id. A retry resumes only after a definitive stage-status read;
 network and server lookup failures preserve the existing stage. If a bind was
 committed but
-[its response was lost](./sync-interruption-safety.md#a-lost-bind-acknowledgement-cannot-strand-an-upload),
+[its response was lost](./interruption-safety.md#a-lost-bind-acknowledgement-cannot-strand-an-upload),
 the next document pass recognizes the same blob in the active slot and adopts
 that binding locally instead of uploading or binding a duplicate.
 
@@ -439,7 +439,7 @@ offline. The row is marked detached instead, and the local blob read models skip
 detached rows, so local views reconcile at unlink time. The lane settles each
 marker against committed history before and after its detach, so a slot another
 pane or device adds back keeps or regains its copy
-([edge case 22](./sync-edge-cases.md#edge-cases)).
+([edge case 22](./edge-cases.md#edge-cases)).
 
 ## Failure And Retry Semantics
 
