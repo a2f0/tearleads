@@ -44,6 +44,10 @@ interface InstallDeviceDependencies {
   readonly database: Pick<Database, "execSql" | "id" | "status">;
   readonly identityTrustDomain: string | null;
   readonly log: (message: string) => void;
+  /** Schedules retry when initial post-login enrollment fails transiently. */
+  readonly onEnrollmentDeferred?:
+    | ((scope: DeviceEncryptionKeyScope) => void)
+    | undefined;
   /** Updates in-memory user encryption epoch keys when enrollment settles. */
   readonly onUserEncryptionKeysChanged?:
     | ((
@@ -135,6 +139,16 @@ export function createInstallDeviceHooks(
         );
       } else if (outcome.status === "unavailable") {
         dependencies.log(`Device enrollment deferred: ${outcome.reason}`);
+        const rootFingerprint = await toFingerprint(
+          input.rootSigningKeyPair.signingPublicKey,
+        );
+        if (input.isCurrent() && database.execSql === execSql) {
+          dependencies.onEnrollmentDeferred?.({
+            databaseId: database.id,
+            rootFingerprint,
+            userId: input.userId,
+          });
+        }
       } else if (outcome.status === "removed") {
         await publishKeys([]);
         dependencies.log(

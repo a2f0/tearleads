@@ -28,7 +28,7 @@ export async function retryInstallEnrollment(input: {
   ) => void;
   readonly scope: DeviceEncryptionKeyScope;
   readonly session: Session;
-}): Promise<void> {
+}): Promise<"enrolled" | "removed" | "unavailable" | "superseded"> {
   const execSql = input.database.execSql;
   const identitySnapshot = input.identity.snapshot;
   const { encapsulationKeyPair, signingKeyPair } = identitySnapshot;
@@ -41,7 +41,7 @@ export async function retryInstallEnrollment(input: {
     !encapsulationKeyPair ||
     !signingKeyPair
   ) {
-    return;
+    return "superseded";
   }
   const signedIn = input.session.captureSignIn();
   const isCurrent = () =>
@@ -61,10 +61,10 @@ export async function retryInstallEnrollment(input: {
     rootSigningKeyPair: signingKeyPair,
     userId: input.scope.userId,
   });
-  if (!isCurrent()) return;
+  if (!isCurrent()) return "superseded";
   if (outcome.status === "removed") {
     input.deviceKeys.adoptUserEncryptionKeys([], input.scope);
-    return;
+    return "removed";
   }
   if (outcome.status === "enrolled" && captured.secrets) {
     input.deviceKeys.adoptUserEncryptionKeys(
@@ -72,5 +72,7 @@ export async function retryInstallEnrollment(input: {
       input.scope,
     );
     input.onEnrolledKeysReady(input.scope, captured.secrets.length);
+    return "enrolled";
   }
+  return outcome.status === "unavailable" ? "unavailable" : "superseded";
 }

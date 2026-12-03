@@ -643,10 +643,10 @@ as a `UserDeviceSummary` (`deviceId`, `addedAt`, `isThisInstall`), and
 `thisInstall` and optional `personalOrgRotated`, `not_active`, or
 `unavailable`). The root entry point exports those types and the facade's type,
 `UserDevices`. Sessions report the device that opened them as
-`UserSession.deviceId`. Direct-user root container plans built with
-`buildRootContainerCreatePlan` accept `recipientUserEncryptionKey` targeting
-the recipient's active user encryption key epoch rather than a root recovery
-key.
+`UserSession.deviceId`. Direct-user root container plans built with `buildRootContainerCreatePlan`
+accept `recipientUserEncryptionKey` (exported from the root entry point as
+`UserEncryptionKeyTarget`) targeting the recipient's active user encryption key
+epoch instead of the legacy `recipientEncapsulationPublicKey` option.
 
 ## Package Contract
 

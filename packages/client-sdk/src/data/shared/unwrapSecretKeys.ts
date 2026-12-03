@@ -38,6 +38,19 @@ export function attachSecretKeyRefresh(
   return keys;
 }
 
+/**
+ * Invokes the attached self-chain key-epoch refresher once, returning the
+ * refreshed key list or null when no refresher is attached.
+ */
+export async function refreshUnwrapSecretKeys(
+  secretKey: UnwrapSecretKey,
+): Promise<readonly Uint8Array[] | null> {
+  if (secretKey instanceof Uint8Array) return null;
+  const refresh = secretKeyRefreshers.get(secretKey);
+  if (!refresh) return null;
+  return refresh();
+}
+
 /** Normalizes a single key or list into a non-mutated array. */
 export function normalizeUnwrapSecretKeys(
   secretKey: UnwrapSecretKey,

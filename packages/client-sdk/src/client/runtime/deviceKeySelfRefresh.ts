@@ -4,12 +4,15 @@ import {
   type UserDeviceStateLink,
   verifyUserDeviceChain,
 } from "@tearleads/crypto";
-import type { Identity } from "../identity";
+import type { TearleadsOptions } from "../../TearleadsOptions";
+import type { Blobs } from "../blobs";
+import { createIdentity, type Identity } from "../identity";
 import { flushPendingPersonalOrgRotation } from "../organizations";
 import type {
   DeviceEncryptionKeyScope,
   InstallDeviceKeyHolder,
 } from "../session/installDevice";
+import type { Session } from "../session/sessionTypes";
 import type { Database } from "./database";
 import type { InternalRuntime } from "./workflowRuntime";
 
@@ -197,4 +200,110 @@ export function startAutomaticIdentityProvisioning(input: {
   };
   unsubscribe = input.database.subscribe(maybeProvision);
   void Promise.resolve().then(maybeProvision);
+}
+
+const DEFAULT_DEFERRED_ENROLLMENT_RETRY_DELAYS_MS = [
+  5_000, 15_000, 30_000,
+] as const;
+
+export function createDeferredEnrollmentRetryScheduler(input: {
+  readonly currentScope: () => DeviceEncryptionKeyScope;
+  readonly delaysMs?: readonly number[] | undefined;
+  readonly deviceKeys: InstallDeviceKeyHolder;
+  readonly retry: (
+    scope: DeviceEncryptionKeyScope,
+  ) => Promise<
+    "enrolled" | "removed" | "unavailable" | "superseded" | undefined
+  >;
+}) {
+  const delays = input.delaysMs ?? DEFAULT_DEFERRED_ENROLLMENT_RETRY_DELAYS_MS;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let activeScopeKey: string | null = null;
+  let attempt = 0;
+  let disposed = false;
+
+  const cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const scheduleNext = (scope: DeviceEncryptionKeyScope, scopeKey: string) => {
+    if (disposed || attempt >= delays.length) return;
+    const delayMs = delays[attempt];
+    if (delayMs === undefined) return;
+    attempt += 1;
+    cancel();
+    timer = setTimeout(() => {
+      timer = null;
+      if (
+        disposed ||
+        activeScopeKey !== scopeKey ||
+        !sameHydrationScope(input.currentScope(), scope)
+      ) {
+        return;
+      }
+      if (
+        input.deviceKeys.hasUserEncryptionKeysFor(scope) &&
+        !input.deviceKeys.isUnenrolledFor(scope)
+      ) {
+        return;
+      }
+      void input
+        .retry(scope)
+        .then((status) => {
+          if (status === "unavailable") {
+            scheduleNext(scope, scopeKey);
+          }
+        })
+        .catch(() => {
+          scheduleNext(scope, scopeKey);
+        });
+    }, delayMs);
+  };
+
+  return {
+    dispose() {
+      disposed = true;
+      activeScopeKey = null;
+      cancel();
+    },
+    schedule(scope: DeviceEncryptionKeyScope) {
+      if (disposed || !sameHydrationScope(input.currentScope(), scope)) return;
+      const scopeKey = JSON.stringify([
+        scope.databaseId,
+        scope.rootFingerprint,
+        scope.userId,
+      ]);
+      if (activeScopeKey !== scopeKey) {
+        activeScopeKey = scopeKey;
+        attempt = 0;
+      }
+      if (timer !== null) return;
+      scheduleNext(scope, scopeKey);
+    },
+  };
+}
+
+export function createTearleadsIdentityFacade(input: {
+  readonly blobs: Blobs;
+  readonly database: Database;
+  readonly getSession: () => Session | null;
+  readonly log: (message: string) => void;
+  readonly options: TearleadsOptions;
+}): Identity {
+  return createIdentity(input.options.identity, input.blobs, input.log, {
+    assertReadyForGeneration: () => {
+      if (input.database.status !== "ready")
+        throw new Error("identity.generate requires a ready SQLite database.");
+    },
+    bootstrapLocalRootContainer: async (isCurrent) => {
+      const current = input.getSession();
+      if (!current)
+        throw new Error("identity.generate requires an initialized session.");
+      return current.bootstrapLocalRootContainer(isCurrent);
+    },
+    getUserId: () => input.getSession()?.userId ?? null,
+  });
 }

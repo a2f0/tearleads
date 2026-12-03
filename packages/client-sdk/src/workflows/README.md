@@ -14,13 +14,16 @@ returned by `deviceFirst.open()` reports local readiness and background folder
 listings separately. Folder creation commits its metadata in the same request.
 Create, document link/unlink, writer-projection, and sync adapters provide the
 structured `Result` methods, including complete transport failures; nullable
-mutation methods the SDK does not call are not required. Container persistence
-provides atomic `saveContainerWithPendingUpdate` and revision-checked
-create/move settlement and error recording. Saving an accepted create or move
-settles its intent in the same transaction; an acknowledgment without that
-settlement is rejected, and settlement is never unconditional. Reconciliation
-takes container- or document-scoped hints; `enqueueIdleBackfill()` only queues
-known containers for catch-up.
+mutation methods the SDK does not call are not required. Direct-user root
+container plans (`buildRootContainerCreatePlan`) take a
+`UserEncryptionKeyTarget` (`recipientUserEncryptionKey`) targeting the
+recipient's active user encryption key epoch rather than a root recovery key.
+Container persistence provides atomic `saveContainerWithPendingUpdate` and
+revision-checked create/move settlement and error recording. Saving an accepted
+create or move settles its intent in the same transaction; an acknowledgment
+without that settlement is rejected, and settlement is never unconditional.
+Reconciliation takes container- or document-scoped hints;
+`enqueueIdleBackfill()` only queues known containers for catch-up.
 
 Startup performs no schema upgrades: a local database whose document tables lack
 the required columns must be reset. Principal-policy warming verifies and

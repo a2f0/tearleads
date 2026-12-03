@@ -140,7 +140,9 @@ export async function rotatePersonalOrganizationAfterDeviceRemoval(input: {
  * SQLite so the next sign-in or hydration retries automatically.
  */
 export async function recordAndRotatePersonalOrganizationAfterDeviceRemoval(input: {
-  readonly database: Pick<Database, "execSql" | "status">;
+  readonly database: Pick<Database, "execSql" | "status"> & {
+    readonly id?: string | null | undefined;
+  };
   readonly execSql?: Database["execSql"] | undefined;
   readonly identityTrustDomain: string | null;
   readonly logError: (message: string | Error, cause?: unknown) => void;
@@ -179,9 +181,10 @@ export async function recordAndRotatePersonalOrganizationAfterDeviceRemoval(inpu
       );
     });
   }
+  const dbId = input.database.id ?? "";
   const rotationKey = scope
-    ? `${scope.identityTrustDomain}:${scope.userId}`
-    : `anon:${input.userId ?? ""}`;
+    ? `${dbId}:${scope.identityTrustDomain}:${scope.userId}`
+    : `${dbId}:anon:${input.userId ?? ""}`;
   const outcome = await runSingleFlightPersonalOrgRotation(rotationKey, () =>
     rotatePersonalOrganizationAfterDeviceRemoval({
       logError: input.logError,
@@ -210,7 +213,9 @@ export async function recordAndRotatePersonalOrganizationAfterDeviceRemoval(inpu
  */
 export async function flushPendingPersonalOrgRotation(input: {
   readonly currentKeyEpoch: number;
-  readonly database: Pick<Database, "execSql" | "status">;
+  readonly database: Pick<Database, "execSql" | "status"> & {
+    readonly id?: string | null | undefined;
+  };
   readonly identityTrustDomain: string;
   readonly logError: (message: string | Error, cause?: unknown) => void;
   readonly runtime: InternalRuntime;
@@ -234,7 +239,7 @@ export async function flushPendingPersonalOrgRotation(input: {
   if (pendingEpoch === null || input.currentKeyEpoch < pendingEpoch) {
     return { status: "none" };
   }
-  const rotationKey = `${scope.identityTrustDomain}:${scope.userId}`;
+  const rotationKey = `${input.database.id ?? ""}:${scope.identityTrustDomain}:${scope.userId}`;
   const outcome = await runSingleFlightPersonalOrgRotation(rotationKey, () =>
     rotatePersonalOrganizationAfterDeviceRemoval({
       logError: input.logError,

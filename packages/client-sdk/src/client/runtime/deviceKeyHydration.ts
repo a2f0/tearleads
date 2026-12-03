@@ -1,5 +1,6 @@
 import type { ApiClient } from "@tearleads/api-client";
 import {
+  assertUserDeviceChainExtendsCheckpoint,
   recoverUserKeyEpochSecrets,
   type UserDeviceChainProgress,
   userDeviceStateCheckpoint,
@@ -10,9 +11,7 @@ import {
   loadUserDeviceEnrollment,
   saveUserDeviceEnrollment,
 } from "../../data/trustedUserIdentity";
-import type { TearleadsOptions } from "../../TearleadsOptions";
-import type { Blobs } from "../blobs";
-import { createIdentity, type Identity } from "../identity";
+import type { Identity } from "../identity";
 import { recordAndRotatePersonalOrganizationAfterDeviceRemoval } from "../organizations";
 import {
   createUserDevices,
@@ -24,6 +23,7 @@ import {
 import type { Session } from "../session/sessionTypes";
 import type { Database } from "./database";
 import {
+  createDeferredEnrollmentRetryScheduler,
   createPendingRotationRetryScheduler,
   createSelfKeyRefresher,
   type SelfChainApi,
@@ -85,7 +85,7 @@ export function createTearleadsDeviceSupport(input: {
     ...input,
     getRuntime: () => internalRuntime,
     retryEnrollment: (scope, onEnrolledKeysReady) => {
-      if (!input.identityTrustDomain) return Promise.resolve();
+      if (!input.identityTrustDomain) return Promise.resolve(undefined);
       return retryInstallEnrollment({
         api: input.api,
         database: input.database,
@@ -128,36 +128,22 @@ export function createTearleadsDeviceSupport(input: {
     dispose() {
       unsubscribeNetwork?.();
       unsubscribeNetwork = null;
+      hydrator.dispose();
     },
     hydrator,
   };
 }
 
-export function createTearleadsIdentityFacade(input: {
-  readonly blobs: Blobs;
-  readonly database: Database;
-  readonly getSession: () => Session | null;
-  readonly log: (message: string) => void;
-  readonly options: TearleadsOptions;
-}): Identity {
-  return createIdentity(input.options.identity, input.blobs, input.log, {
-    assertReadyForGeneration: () => {
-      if (input.database.status !== "ready")
-        throw new Error("identity.generate requires a ready SQLite database.");
-    },
-    bootstrapLocalRootContainer: async (isCurrent) => {
-      const current = input.getSession();
-      if (!current)
-        throw new Error("identity.generate requires an initialized session.");
-      return current.bootstrapLocalRootContainer(isCurrent);
-    },
-    getUserId: () => input.getSession()?.userId ?? null,
-  });
-}
+export {
+  createTearleadsIdentityFacade,
+  startAutomaticIdentityProvisioning,
+} from "./deviceKeySelfRefresh";
 
 export interface UserEncryptionKeyHydrator {
+  dispose(): void;
   hydrate(scope: DeviceEncryptionKeyScope): void;
   retryUnenrolled(scope: DeviceEncryptionKeyScope): void;
+  scheduleDeferredEnrollmentRetry(scope: DeviceEncryptionKeyScope): void;
   syncChainProgress(progress: UserDeviceChainProgress): Promise<void>;
 }
 
@@ -189,6 +175,7 @@ async function recoverAdvancedEpochKeys(input: {
     userId,
   });
   if (enrollment?.status !== "enrolled") return;
+  assertUserDeviceChainExtendsCheckpoint(input.progress, enrollment.checkpoint);
   const assertScopeCurrent = () => {
     if (
       input.database.execSql !== execSql ||
@@ -282,11 +269,13 @@ async function hydrateEnrollmentKeys(input: {
           scope: DeviceEncryptionKeyScope,
           keyEpochCount: number,
         ) => void,
-      ) => Promise<void>)
+      ) => Promise<
+        "enrolled" | "removed" | "unavailable" | "superseded" | undefined
+      >)
     | undefined;
   readonly scope: DeviceEncryptionKeyScope;
   readonly userId: string;
-}): Promise<void> {
+}): Promise<"enrolled" | "removed" | "unavailable" | "superseded" | undefined> {
   const enrollment = await loadUserDeviceEnrollment(input.execSql, {
     identityTrustDomain: input.identityTrustDomain,
     userId: input.userId,
@@ -295,7 +284,7 @@ async function hydrateEnrollmentKeys(input: {
     input.database.execSql !== input.execSql ||
     !sameHydrationScope(input.currentScope(), input.scope)
   ) {
-    return;
+    return "superseded";
   }
   if (enrollment?.status === "enrolled") {
     const secretKeys = deriveUserEncryptionSecretKeys(
@@ -303,19 +292,20 @@ async function hydrateEnrollmentKeys(input: {
     );
     input.deviceKeys.adoptUserEncryptionKeys(secretKeys, input.scope);
     input.onEnrolledKeysReady?.(input.scope, secretKeys.length);
-    return;
+    return "enrolled";
   }
   if (enrollment?.status === "removed") {
     input.deviceKeys.adoptUserEncryptionKeys([], input.scope);
-    return;
+    return "removed";
   }
   input.deviceKeys.markUserEncryptionKeysUnenrolled(input.scope);
   if (input.allowEnrollmentRetry && input.retryEnrollment) {
-    await input.retryEnrollment(
+    return input.retryEnrollment(
       input.scope,
       input.onEnrolledKeysReady ?? (() => undefined),
     );
   }
+  return undefined;
 }
 
 function createHydrateRunner(input: {
@@ -334,9 +324,16 @@ function createHydrateRunner(input: {
           scope: DeviceEncryptionKeyScope,
           keyEpochCount: number,
         ) => void,
-      ) => Promise<void>)
+      ) => Promise<
+        "enrolled" | "removed" | "unavailable" | "superseded" | undefined
+      >)
     | undefined;
-}): (scope: DeviceEncryptionKeyScope, allowEnrollmentRetry: boolean) => void {
+}): (
+  scope: DeviceEncryptionKeyScope,
+  allowEnrollmentRetry: boolean,
+) => Promise<
+  "enrolled" | "removed" | "unavailable" | "superseded" | undefined
+> {
   let hydratingScopeKey: string | null = null;
   return (scope, allowEnrollmentRetry) => {
     const execSql = input.database.execSql;
@@ -349,13 +346,13 @@ function createHydrateRunner(input: {
       !scope.rootFingerprint ||
       !scope.userId
     ) {
-      return;
+      return Promise.resolve(undefined);
     }
     if (
       input.deviceKeys.hasUserEncryptionKeysFor(scope) &&
       (!allowEnrollmentRetry || !input.deviceKeys.isUnenrolledFor(scope))
     ) {
-      return;
+      return Promise.resolve(undefined);
     }
     const scopeKey = JSON.stringify([
       scope.databaseId,
@@ -363,9 +360,9 @@ function createHydrateRunner(input: {
       scope.userId,
       allowEnrollmentRetry,
     ]);
-    if (hydratingScopeKey === scopeKey) return;
+    if (hydratingScopeKey === scopeKey) return Promise.resolve(undefined);
     hydratingScopeKey = scopeKey;
-    void hydrateEnrollmentKeys({
+    return hydrateEnrollmentKeys({
       allowEnrollmentRetry,
       currentScope: input.currentScope,
       database: input.database,
@@ -389,6 +386,7 @@ export function createUserEncryptionKeyHydrator(input: {
     Partial<Pick<SelfChainApi, "getUserDeviceChainResult">>;
   readonly currentScope: () => DeviceEncryptionKeyScope;
   readonly database: Database;
+  readonly deferredEnrollmentRetryDelaysMs?: readonly number[] | undefined;
   readonly deviceKeys: InstallDeviceKeyHolder;
   readonly getIdentity: () => Pick<
     Identity,
@@ -406,7 +404,9 @@ export function createUserEncryptionKeyHydrator(input: {
           scope: DeviceEncryptionKeyScope,
           keyEpochCount: number,
         ) => void,
-      ) => Promise<void>)
+      ) => Promise<
+        "enrolled" | "removed" | "unavailable" | "superseded" | undefined
+      >)
     | undefined;
 }): UserEncryptionKeyHydrator {
   let syncingEpochKey: string | null = null;
@@ -473,11 +473,21 @@ export function createUserEncryptionKeyHydrator(input: {
     onEnrolledKeysReady,
     retryEnrollment: input.retryEnrollment,
   });
+  const deferredRetry = createDeferredEnrollmentRetryScheduler({
+    currentScope: input.currentScope,
+    delaysMs: input.deferredEnrollmentRetryDelaysMs,
+    deviceKeys: input.deviceKeys,
+    retry: (scope) => runHydrate(scope, true),
+  });
   return {
-    hydrate: (scope) => runHydrate(scope, false),
-    retryUnenrolled: (scope) => runHydrate(scope, true),
+    dispose: deferredRetry.dispose,
+    hydrate: (scope) => {
+      void runHydrate(scope, false);
+    },
+    retryUnenrolled: (scope) => {
+      void runHydrate(scope, true);
+    },
+    scheduleDeferredEnrollmentRetry: deferredRetry.schedule,
     syncChainProgress,
   };
 }
-
-export { startAutomaticIdentityProvisioning } from "./deviceKeySelfRefresh";

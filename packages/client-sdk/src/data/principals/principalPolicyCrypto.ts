@@ -5,6 +5,7 @@ import type { SerializedKeyEnvelope } from "@tearleads/validators/util";
 import type { PrincipalKeyEnvelopeCandidate } from "../persistence/principalKeys/principalKeyEnvelopeCandidates";
 import { PrincipalPolicyBundleRepository } from "../persistence/principalPolicy/principalPolicyBundleRepository";
 import {
+  refreshUnwrapSecretKeys,
   type UnwrapSecretKey,
   unwrapDekWithSecretKeys,
 } from "../shared/unwrapSecretKeys";
@@ -76,6 +77,7 @@ async function createPrincipalPolicyResolutionContext(
 async function unwrapPrincipalSecretKey(
   bundle: PrincipalKeyEnvelopeCandidate,
   secretKey: UnwrapSecretKey,
+  allowRefresh = true,
 ): Promise<Uint8Array> {
   const principalKey = principalBundleKey(bundle.currentState);
   const memberEnvelopeEntries = toMemberEnvelopeEntries(
@@ -83,7 +85,9 @@ async function unwrapPrincipalSecretKey(
   );
 
   try {
-    return await unwrapDekWithSecretKeys(memberEnvelopeEntries, secretKey);
+    return await unwrapDekWithSecretKeys(memberEnvelopeEntries, secretKey, {
+      allowRefresh,
+    });
   } catch {
     // No transitive fallback: a principal's envelopes are all addressed to
     // users directly, so if this identity key opens none of them the requester
@@ -91,6 +95,35 @@ async function unwrapPrincipalSecretKey(
   }
 
   throw new Error(`No matching principal member envelope for ${principalKey}`);
+}
+
+async function tryUnwrapWithCandidatePolicies(
+  envelopes: ReadonlyArray<SerializedKeyEnvelope>,
+  keyEntries: ReturnType<typeof toKeyEnvelopeEntries>,
+  bundlesByKeyFingerprint: ReadonlyMap<
+    string,
+    ReadonlyArray<PrincipalKeyEnvelopeCandidate>
+  >,
+  secretKey: UnwrapSecretKey,
+): Promise<Uint8Array | null> {
+  const attemptedFingerprints = new Set<string>();
+  for (const envelope of envelopes) {
+    if (attemptedFingerprints.has(envelope.keyFingerprint)) continue;
+    attemptedFingerprints.add(envelope.keyFingerprint);
+    const candidateBundles =
+      bundlesByKeyFingerprint.get(envelope.keyFingerprint) ?? [];
+    for (const bundle of candidateBundles) {
+      try {
+        const principalSecretKey = await unwrapPrincipalSecretKey(
+          bundle,
+          secretKey,
+          false,
+        );
+        return await unwrapDek(keyEntries, principalSecretKey);
+      } catch {}
+    }
+  }
+  return null;
 }
 
 export async function unwrapKeyEnvelopesWithPrincipalPolicies(input: {
@@ -116,35 +149,34 @@ export async function unwrapKeyEnvelopesWithPrincipalPolicies(input: {
     input.execSql,
     input.envelopes.map((envelope) => envelope.keyFingerprint),
   );
-  const attemptedFingerprints = new Set<string>();
+  const directCandidate = await tryUnwrapWithCandidatePolicies(
+    input.envelopes,
+    keyEntries,
+    context.bundlesByKeyFingerprint,
+    input.secretKey,
+  );
+  if (directCandidate) return directCandidate;
 
-  for (const envelope of input.envelopes) {
-    if (attemptedFingerprints.has(envelope.keyFingerprint)) continue;
-    attemptedFingerprints.add(envelope.keyFingerprint);
-    const candidateBundles =
-      context.bundlesByKeyFingerprint.get(envelope.keyFingerprint) ?? [];
-
-    for (const bundle of candidateBundles) {
-      try {
-        const principalSecretKey = await unwrapPrincipalSecretKey(
-          bundle,
-          input.secretKey,
-        );
-
-        return await unwrapDek(keyEntries, principalSecretKey);
-      } catch {}
-    }
-  }
-
-  // Only refresh the install's own device chain if no cached principal policy
-  // matched either, avoiding network fetches for ordinary group-wrapped KEKs.
-  try {
-    return await unwrapDekWithSecretKeys(keyEntries, input.secretKey, {
-      allowRefresh: true,
-    });
-  } catch {
-    throw new Error(
-      "No matching key envelope entry found for this secret key or cached principal policies",
+  // Refresh the install's own device chain at most once after every held-key
+  // and cached-policy attempt has missed, so non-member candidate groups never
+  // trigger self-chain fetches.
+  const refreshedKeys = await refreshUnwrapSecretKeys(input.secretKey);
+  if (refreshedKeys && refreshedKeys.length > 0) {
+    try {
+      return await unwrapDekWithSecretKeys(keyEntries, refreshedKeys, {
+        allowRefresh: false,
+      });
+    } catch {}
+    const refreshedCandidate = await tryUnwrapWithCandidatePolicies(
+      input.envelopes,
+      keyEntries,
+      context.bundlesByKeyFingerprint,
+      refreshedKeys,
     );
+    if (refreshedCandidate) return refreshedCandidate;
   }
+
+  throw new Error(
+    "No matching key envelope entry found for this secret key or cached principal policies",
+  );
 }

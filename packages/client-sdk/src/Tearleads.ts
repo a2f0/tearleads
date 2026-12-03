@@ -260,6 +260,8 @@ export class Tearleads {
         database: this.database,
         identityTrustDomain,
         log: this.log,
+        onEnrollmentDeferred: (scope) =>
+          this.userEncryptionKeyHydrator.scheduleDeferredEnrollmentRetry(scope),
         onUserEncryptionKeysChanged: (scope, secretKeys) =>
           this.deviceKeys.adoptUserEncryptionKeys(secretKeys, scope),
         session: () => this.session,

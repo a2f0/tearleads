@@ -1,17 +1,10 @@
 import { expect, test } from "bun:test";
-import {
-  deriveUserEncryptionKeyPair,
-  toFingerprint,
-  wrapDekForRecipients,
-} from "@tearleads/crypto";
+import { toFingerprint } from "@tearleads/crypto";
 import {
   createUser,
   identityTrustDomain,
 } from "../../../test/helpers/client/deviceEnrollmentFixtures";
-import {
-  deriveUserEncryptionSecretKeys,
-  unwrapDekWithSecretKeys,
-} from "../../data/shared/unwrapSecretKeys";
+import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
 import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import { removeUserDevice } from "../session/deviceManagement";
 import {
@@ -62,6 +55,7 @@ test("hydrate before device enrollment is saved marks unenrolled and retries enr
       identityTrustDomain,
       retryEnrollment: async () => {
         retried += 1;
+        return undefined;
       },
     });
 
@@ -348,71 +342,6 @@ test("syncChainProgress recovers advanced epoch keys for a surviving device and 
     await hydrator.syncChainProgress(progress);
     expect(deviceKeys.encryptionSecretKeysFor(scope)).toHaveLength(2);
     expect((await tablet.held())?.keyEpochSecrets).toHaveLength(2);
-  } finally {
-    user.close();
-  }
-});
-
-test("unwrapDekWithSecretKeys refreshes a surviving device's epoch keys mid-session on unwrap miss", async () => {
-  const user = await createUser();
-  try {
-    const laptop = await user.install("unwrap-refresh-laptop");
-    const tablet = await user.install("unwrap-refresh-tablet");
-    const phone = await user.install("unwrap-refresh-phone");
-    await laptop.enroll();
-    await tablet.enroll();
-    await phone.enroll();
-    await laptop.enroll();
-
-    const phoneHeld = await phone.held();
-    const tabletHeld = await tablet.held();
-    if (!phoneHeld || !tabletHeld) throw new Error("expected enrolled devices");
-
-    const rootFingerprint = await toFingerprint(
-      user.identity.rootSigningPublicKey,
-    );
-    const scope: DeviceEncryptionKeyScope = {
-      databaseId: "db-tablet",
-      rootFingerprint,
-      userId: user.identity.userId,
-    };
-    const deviceKeys = new InstallDeviceKeyHolder();
-    deviceKeys.keepOnlyFor({ authToken: "token-1", rootFingerprint }, scope);
-    createUserEncryptionKeyHydrator({
-      api: user.server.api,
-      currentScope: () => scope,
-      database: readyDatabase(tablet.input.execSql),
-      deviceKeys,
-      getIdentity: () => ({
-        encapsulationKeyPair: tablet.input.rootRecoveryKeyPair,
-        signingKeyPair: tablet.input.rootSigningKeyPair,
-      }),
-      identityTrustDomain,
-    });
-    deviceKeys.adoptUserEncryptionKeys(
-      deriveUserEncryptionSecretKeys(tabletHeld.keyEpochSecrets),
-      scope,
-    );
-    expect(deviceKeys.encryptionSecretKeysFor(scope)).toHaveLength(1);
-
-    // Laptop removes phone -> userKeyEpoch advances to 2 while tablet stays online
-    // with only epoch 1 in memory.
-    await removeUserDevice(laptop.input, phoneHeld.deviceId);
-    const laptopAfter = await laptop.held();
-    const epoch2Secret = laptopAfter?.keyEpochSecrets[1];
-    if (!epoch2Secret) throw new Error("expected epoch 2 secret");
-    const epoch2Kem = deriveUserEncryptionKeyPair(epoch2Secret);
-
-    const dek = crypto.getRandomValues(new Uint8Array(32));
-    const wrapped = await wrapDekForRecipients(dek, [epoch2Kem.publicKey]);
-
-    // Unwrapping with tablet's held keys triggers self-chain refresh and succeeds.
-    const unwrapped = await unwrapDekWithSecretKeys(
-      wrapped,
-      deviceKeys.encryptionSecretKeysFor(scope),
-    );
-    expect(unwrapped).toEqual(dek);
-    expect(deviceKeys.encryptionSecretKeysFor(scope)).toHaveLength(2);
   } finally {
     user.close();
   }
