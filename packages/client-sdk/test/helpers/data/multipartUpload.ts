@@ -40,8 +40,8 @@ export function createFakePlan(options: FakePlanOptions): BlobEncryptionPlan {
 }
 
 /**
- * What the API answers for a stage initiation with a non-signing store: the
- * declared stage plus an API upload source for each described first part.
+ * What the API answers for a stage initiation: the declared stage plus a
+ * signed upload URL source for each described first part.
  */
 export function initiatedStage(
   request: InitiateMultipartBlobStageRequest,

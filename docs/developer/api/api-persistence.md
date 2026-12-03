@@ -346,17 +346,12 @@ from the Worker but retain this final verification read. A completed or aborted
 multipart upload consumes its upload ID, so old part URLs cannot replace a
 committed blob. Storage failures are reported separately from API connectivity.
 
-Memory/custom stores without signing support use an explicit API-byte
-capability: initiation answers each first part with an `api` source, and the
-client sends every part to the API byte route without authorizing it. A
-signing store (S3/R2) answers that byte route with 409 before buffering its
-body.
-
 Downloads first call authenticated `GET /blobs/{blobId}/download`. The API
-checks current read access and returns the encrypted length, SHA-256, and an
-S3/R2 GET URL valid for 300 seconds. The client fetches those bytes directly
-with the same storage fetch options, then verifies and decrypts them. Memory
-storage returns an API-stream descriptor instead.
+checks current read access and returns the encrypted length, SHA-256, and a
+signed GET URL valid for 300 seconds. The client fetches those bytes directly
+with the same storage fetch options, then verifies and decrypts them. When a
+store omits signed download URLs (or a storage download fails), the client
+falls back to the authenticated `GET /blobs/{blobId}/bytes` stream.
 
 Expiry limits when a storage request can start; it does not abort an accepted
 download after five minutes. A URL remains usable by anyone holding it until

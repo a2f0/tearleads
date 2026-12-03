@@ -1,7 +1,0 @@
-# #3571; remove after merge to main.
-# Retire the dev/test-only PUT /blobs/stages/multipart/{stageId}/parts/{partNumber}/bytes
-# route (which unconditionally returned 409 in staging and production) now that
-# local development and test harnesses use direct signed upload URLs. Delete
-# this exact diagnostic, and this file, in the follow-up PR once main contains
-# this contract.
-PUT /blobs/stages/multipart/{stageId}/parts/{partNumber}/bytes api path removed without deprecation
