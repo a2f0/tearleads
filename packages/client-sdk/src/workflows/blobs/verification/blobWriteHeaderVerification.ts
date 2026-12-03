@@ -21,6 +21,8 @@ import {
   type DocumentWriterProjectionAuthorization,
   readRecordString,
   type requireProjectionUserKeyResolver,
+  resolveArtifactSignerPublicKey,
+  writeHeaderSigner,
 } from "../../../data/keyingProjectionVerification";
 import { resolveAnchoredBlobWriteContainerPaths } from "../hydration/blobWriteAuthorizationAnchor";
 
@@ -188,8 +190,11 @@ export async function verifyBlobWriteHeaderTargets(input: {
       "Attachment blob write header epoch does not match content-key bundle",
     );
   }
-  const writer = await input.resolveProjectionUserKey(header.writerUserId);
-  if (!writer) {
+  const writerPublicKey = await resolveArtifactSignerPublicKey(
+    input.resolveProjectionUserKey,
+    writeHeaderSigner(header),
+  );
+  if (!writerPublicKey) {
     throw new Error("Attachment blob writer identity is unavailable");
   }
   await verifiedBlobKekTargetsForBinding({
@@ -226,7 +231,7 @@ export async function verifyBlobWriteHeaderTargets(input: {
     },
     expectedTargetHash: blobKekTargets.blobKeyTargetHash,
     header,
-    writerPublicKey: writer.signingPublicKey,
+    writerPublicKey,
   });
   if (!verified.ok) {
     throw verified.error;

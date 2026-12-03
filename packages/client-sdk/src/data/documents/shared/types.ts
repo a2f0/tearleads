@@ -289,6 +289,8 @@ export interface DocumentSyncRequestResultOptions {
 }
 
 export type DocumentWriterPublicKeyResolver = (input: {
+  /** The header's signed device name, which says which key signed it. */
+  writerDeviceId: string;
   writerSigningKeyFingerprint: string;
   writerUserId: string;
 }) => Promise<Uint8Array | null>;

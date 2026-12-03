@@ -1,8 +1,14 @@
 import { expect, test } from "bun:test";
-import { KeyingVerificationError, toFingerprint } from "@tearleads/crypto";
+import {
+  deviceSignerName,
+  KeyingVerificationError,
+  toFingerprint,
+} from "@tearleads/crypto";
 import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
 import { createTestTrustedUserIdentity } from "../../../test/helpers/data/trustedUserIdentity";
+import { ProjectionDependencyUnavailableError } from "../../data/shared/dependencyUnavailable";
 import { DatabaseUnavailableError } from "../../data/sqlite/availability/databaseUnavailable";
+import type { DeviceSignerResolver } from "../../data/trustedUserIdentity";
 import { createDocumentWriterPublicKeyResolver } from "./writerKeys";
 
 test("createDocumentWriterPublicKeyResolver uses a trusted signing identity", async () => {
@@ -23,6 +29,7 @@ test("createDocumentWriterPublicKeyResolver uses a trusted signing identity", as
   });
 
   const resolved = await resolver({
+    writerDeviceId: "test-device",
     writerSigningKeyFingerprint: signingFingerprint,
     writerUserId: "user-1",
   });
@@ -50,10 +57,12 @@ test("createDocumentWriterPublicKeyResolver caches trusted writer keys", async (
     writerKeyLabel: "metadata writer key",
   });
   const firstResolved = await resolver({
+    writerDeviceId: "test-device",
     writerSigningKeyFingerprint: signingFingerprint,
     writerUserId: "user-1",
   });
   const secondResolved = await resolver({
+    writerDeviceId: "test-device",
     writerSigningKeyFingerprint: signingFingerprint,
     writerUserId: "user-1",
   });
@@ -85,6 +94,7 @@ test("createDocumentWriterPublicKeyResolver logs a writer fingerprint mismatch",
   });
 
   const resolved = await resolver({
+    writerDeviceId: "test-device",
     writerSigningKeyFingerprint: authorFingerprint,
     writerUserId: "user-2",
   });
@@ -116,6 +126,7 @@ test("createDocumentWriterPublicKeyResolver preserves database-unavailable error
 
   await expect(
     resolver({
+      writerDeviceId: "test-device",
       writerSigningKeyFingerprint: "fingerprint",
       writerUserId: "user-2",
     }),
@@ -141,6 +152,7 @@ test("createDocumentWriterPublicKeyResolver preserves identity integrity errors"
 
   await expect(
     resolver({
+      writerDeviceId: "test-device",
       writerSigningKeyFingerprint: "fingerprint",
       writerUserId: "user-2",
     }),
@@ -166,6 +178,7 @@ test("createDocumentWriterPublicKeyResolver preserves a busy refusal and does no
     writerKeyLabel: "writer key",
   });
   const request = {
+    writerDeviceId: "test-device",
     writerSigningKeyFingerprint: "fingerprint",
     writerUserId: "user-2",
   };
@@ -173,4 +186,96 @@ test("createDocumentWriterPublicKeyResolver preserves a busy refusal and does no
   await expect(resolver(request)).rejects.toBe(busyError);
   await expect(resolver(request)).rejects.toBe(busyError);
   expect(attempts).toBe(2);
+});
+
+test("a header under a device name resolves that device's key", async () => {
+  const deviceId = "11111111-1111-4111-8111-111111111111";
+  const stateHash = "c".repeat(64);
+  const identity = createTestTrustedUserIdentity({
+    signingKeyFingerprint: "root-fingerprint",
+    signingPublicKey: new Uint8Array([1]),
+    userId: "user-2",
+  });
+  const deviceKey = new Uint8Array([9]);
+  const asked: unknown[] = [];
+  const header = {
+    writerDeviceId: deviceSignerName({ deviceId, stateHash }),
+    writerSigningKeyFingerprint: "device-fingerprint",
+    writerUserId: "user-2",
+  };
+  const resolverWith = (deviceSigner: DeviceSignerResolver | undefined) =>
+    createDocumentWriterPublicKeyResolver({
+      logPrefix: "Documents",
+      runtime: {
+        resolveTrustedUserIdentity: Object.assign(
+          async () => identity,
+          deviceSigner ? { deviceSigner } : {},
+        ),
+        util: { log: () => undefined },
+      },
+      writerKeyLabel: "writer key",
+    });
+
+  // The device's fingerprint is not the root's, and that is not a mismatch.
+  await expect(
+    resolverWith(async (...input) => {
+      asked.push(input);
+      return deviceKey;
+    })(header),
+  ).resolves.toBe(deviceKey);
+  expect(asked).toEqual([
+    [
+      identity,
+      { deviceId, signingKeyFingerprint: "device-fingerprint", stateHash },
+    ],
+  ]);
+
+  // A chain's refusal is the header's, and so is having no chain reader.
+  const refused = new KeyingVerificationError("unauthorized", "not active");
+  await expect(
+    resolverWith(async () => {
+      throw refused;
+    })(header),
+  ).rejects.toBe(refused);
+  await expect(resolverWith(undefined)(header)).rejects.toBeInstanceOf(
+    KeyingVerificationError,
+  );
+  // A chain that could not be read fails the pass, so it runs again: a null
+  // here would reject the header for good.
+  await expect(
+    resolverWith(async () => {
+      throw new ProjectionDependencyUnavailableError("offline");
+    })(header),
+  ).rejects.toBeInstanceOf(ProjectionDependencyUnavailableError);
+});
+
+test("root-signed headers share one lookup whatever they are named", async () => {
+  const signingPublicKey = Uint8Array.from([1, 2, 3, 4]);
+  const fingerprint = await toFingerprint(signingPublicKey);
+  let lookups = 0;
+  const resolver = createDocumentWriterPublicKeyResolver({
+    logPrefix: "Documents",
+    runtime: {
+      resolveTrustedUserIdentity: async () => {
+        lookups += 1;
+        return createTestTrustedUserIdentity({
+          signingKeyFingerprint: fingerprint,
+          signingPublicKey,
+          userId: "user-2",
+        });
+      },
+      util: { log: () => undefined },
+    },
+    writerKeyLabel: "writer key",
+  });
+  for (const writerDeviceId of ["laptop", "phone", "anything-else"]) {
+    await expect(
+      resolver({
+        writerDeviceId,
+        writerSigningKeyFingerprint: fingerprint,
+        writerUserId: "user-2",
+      }),
+    ).resolves.toEqual(signingPublicKey);
+  }
+  expect(lookups).toBe(1);
 });

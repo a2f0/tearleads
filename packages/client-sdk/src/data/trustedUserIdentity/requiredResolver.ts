@@ -63,6 +63,9 @@ export function requireTrustedUserIdentityResolver(
         ),
     });
   }
+  if (resolver.deviceSigner) {
+    Object.assign(adapter, { deviceSigner: resolver.deviceSigner });
+  }
   resolverAdaptersByResolver.set(resolver, adapter);
   resolverAdaptersByResolver.set(adapter, adapter);
   return adapter;

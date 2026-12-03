@@ -42,7 +42,7 @@ with the later stages.
 | API stores and serves chains, verifying every state (see [API](#api)) | Shipped |
 | The SDK enrolls each install after a sign-in (see [Enrollment](#enrollment)) | Shipped |
 | Sign-in with a device key, and sessions bound to a device (see [Sign-in](#sign-in)) | Shipped |
-| Signed artifacts made with device keys and citing a state hash (see [Device signers](#device-signers)) | In progress: the signer reference and the API's key lookup |
+| Signed artifacts made with device keys and citing a state hash (see [Device signers](#device-signers)) | In progress: the signer reference, the API's key lookup, and SDK verification |
 | Wraps that target the user encryption key | Not started |
 | Pairing by public key, device revocation, and the recovery phrase kept off devices | Not started |
 | A group member rotating a shared group's key after their own device is removed | Not started |
@@ -302,9 +302,29 @@ blob attachment events, whose callers resolve the session's key before they
 read the artifact, and policy states, leave requests, and replacement
 authorizations, which carry no device name.
 
+The SDK resolves a signer the same way when it verifies an access event or a
+write header
+([`artifactSigner.ts`](../../packages/client-sdk/src/data/keyingProjectionVerification/artifactSigner.ts)).
+For a device name it reads the signer's chain from
+`GET /auth/device-states/{userId}`, verifies it from the root identity it
+already trusts for that user, and takes the cited device's key if the device
+was active in the cited state
+([`deviceSigners.ts`](../../packages/client-sdk/src/data/trustedUserIdentity/deviceSigners.ts)).
+A verified chain is held in memory and extended when a citation names a state
+it does not hold yet. A served chain that is shorter than the one verified, or
+differs from it, is refused as a rollback or an equivocation.
+
+A client cannot tell when a device signed: an artifact that cites a state the
+device was active in verifies even if the device was removed afterwards.
+Refusing what a removed device submits is the API's job, as the table above
+says, so a client relies on the API for that.
+
 Not yet: sessions still record the root key's fingerprint, so no
-device-signed event passes the check that an event's signer is the session's.
-The SDK neither signs with device keys nor verifies device signers.
+device-signed event passes the API's check that an event's signer is the
+session's, and the SDK still signs with the root key. The SDK holds verified
+chains in memory only, for as long as its runtime lives and across the
+sign-ins it serves: it keeps no stored checkpoint of another user's chain, so
+a rollback is detected until the app restarts and not after.
 
 ## Enrollment
 

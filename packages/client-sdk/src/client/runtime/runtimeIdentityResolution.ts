@@ -4,8 +4,11 @@ import {
 } from "../../data/shared/securityIncidents";
 import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import {
+  createApiUserDeviceChainSource,
   createApiUserIdentitySource,
+  createDeviceSignerResolver,
   createTrustedUserIdentityService,
+  type DeviceSignerResolver,
   type StagedUserIdentityOptions,
   type StagedUserIdentityResolver,
   type TrustedUserIdentityResolver,
@@ -16,7 +19,8 @@ import type { Session } from "../session/sessionTypes";
 /** Compose both direct resolution and scoped structural pin reads with reporting. */
 export function createRuntimeIdentityResolution(
   dependencies: {
-    readonly api: Parameters<typeof createApiUserIdentitySource>[0];
+    readonly api: Parameters<typeof createApiUserIdentitySource>[0] &
+      Parameters<typeof createApiUserDeviceChainSource>[0];
     readonly identity: Pick<
       Identity,
       "encapsulationKeyPair" | "signingKeyPair" | "signingFingerprint"
@@ -57,6 +61,12 @@ export function createRuntimeIdentityResolution(
       },
       operation,
     );
+  // A refusal here is the refusal of the artifact being verified, so the
+  // workflow verifying it reports it, as it does any other verification
+  // failure of that artifact.
+  const deviceSigner = createDeviceSignerResolver(
+    createApiUserDeviceChainSource(dependencies.api),
+  );
   const resolveTrustedUserIdentity: TrustedUserIdentityResolver = Object.assign(
     (userId: string) =>
       report(userId, () => trustedUserIdentityService.resolve(userId)),
@@ -77,6 +87,7 @@ export function createRuntimeIdentityResolution(
           options,
         );
       },
+      deviceSigner,
     },
   );
   return { trustedUserIdentityService, resolveTrustedUserIdentity };
@@ -112,6 +123,17 @@ export function bindSessionIdentityResolver(
         },
       },
     );
+    const { deviceSigner } = resolve;
+    if (deviceSigner) {
+      const guarded: DeviceSignerResolver = async (identity, citation) => {
+        guard();
+        const key = await deviceSigner(identity, citation);
+        // The sign-in may have ended while the chain was read.
+        guard();
+        return key;
+      };
+      Object.assign(bound, { deviceSigner: guarded });
+    }
     cached = { epoch: signIn.epoch, resolve: bound };
     return bound;
   };
