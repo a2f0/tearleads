@@ -193,10 +193,14 @@ function commitSignedIn(
     readonly authentication: { token: string; wsTicket: string };
     readonly deviceKey: InstallDeviceKey | null;
     readonly renewal: boolean;
+    readonly rootFingerprint: string;
   },
 ): void {
   const { authentication, deviceKey, renewal } = signedIn;
-  dependencies.deviceKeys?.adopt(deviceKey, authentication.token);
+  dependencies.deviceKeys?.adopt(deviceKey, {
+    authToken: authentication.token,
+    rootFingerprint: signedIn.rootFingerprint,
+  });
   session.commitContext(
     context,
     renewal ? "renewal" : "boundary",
@@ -347,6 +351,7 @@ async function runAuthentication(
           authentication,
           deviceKey,
           renewal,
+          rootFingerprint: fingerprint,
         }),
     },
     signingFingerprint: fingerprint,

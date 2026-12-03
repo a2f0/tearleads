@@ -64,7 +64,12 @@ export interface SessionDependencies {
    * artifacts in the session that sign-in opened.
    */
   deviceKeys?:
-    | { adopt(key: InstallDeviceKey | null, authToken: string): void }
+    | {
+        adopt(
+          key: InstallDeviceKey | null,
+          session: { authToken: string; rootFingerprint: string },
+        ): void;
+      }
     | undefined;
   /** Seeds what a new organization's committed bootstrap already proves. */
   primeProvisionedState?: ProvisionedStatePrimer | undefined;

@@ -38,7 +38,6 @@ export interface PromoteStagedBaselineSegmentsInput {
   readonly executor: DatabaseTransaction;
   /** The final segment's header, verified in full by this request. */
   readonly finalHeader: WriteHeader;
-  readonly fingerprint: string;
   readonly userId: string;
 }
 

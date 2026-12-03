@@ -92,7 +92,12 @@ async function harness(options: {
     attempts,
     errors,
     /** The key the install signs its artifacts with in this session. */
-    artifactSigner: () => deviceKeys.for(created.session.authToken),
+    artifactSigner: () =>
+      deviceKeys.for({
+        authToken: created.session.authToken,
+        rootFingerprint: created.identity.signingFingerprint,
+      }),
+    deviceKeys,
   };
 }
 
@@ -254,4 +259,24 @@ test("another sign-in's leftover verify refusal does not excuse an outage", asyn
   expect(attempts.map((attempt) => attempt.fingerprint)).toEqual([
     deviceKey.fingerprint,
   ]);
+});
+
+test("a device key is forgotten once its session or identity is another", async () => {
+  const { artifactSigner, deviceKeys, identity, session } = await harness({
+    deviceKey,
+  });
+  await session.login();
+  const opened = {
+    authToken: session.authToken,
+    rootFingerprint: identity.signingFingerprint,
+  };
+  // The same session under another root identity is not the one it opened.
+  expect(deviceKeys.for({ ...opened, rootFingerprint: "e".repeat(64) })).toBe(
+    null,
+  );
+  deviceKeys.keepOnlyFor(opened);
+  expect(artifactSigner()).toEqual(deviceKey);
+  // Sign-out forgets the key itself, not only the answer.
+  deviceKeys.keepOnlyFor({ ...opened, authToken: null });
+  expect(deviceKeys.for(opened)).toBeNull();
 });

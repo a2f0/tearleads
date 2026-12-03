@@ -334,7 +334,10 @@ An install signs with the device key it signed in with
 under a name citing the chain state its enrollment last verified. It signs
 with the root key in a session it did not open with its device key: the first
 session after registration, a session the app restored, and after the server
-refused its device key.
+refused its device key. The key is dropped when the session ends or the
+identity changes. Revoking a grant from the organization manager signs its
+event with the root key, which is as valid: it takes an explicit root signing
+context, like the policy change it accompanies.
 
 The SDK holds verified
 chains in memory only, for as long as its runtime lives and across the

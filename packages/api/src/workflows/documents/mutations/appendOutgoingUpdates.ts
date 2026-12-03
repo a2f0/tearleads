@@ -102,7 +102,6 @@ async function insertNewDocumentUpdates(input: {
   readonly accessEpoch: number;
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
-  readonly fingerprint: string;
   readonly updates: readonly DocumentOutgoingUpdate[];
 }): Promise<ReadonlySet<string>> {
   if (input.updates.length === 0) {
@@ -347,7 +346,6 @@ function stagedBaselinePromotion(input: {
     documentId: appendInput.documentId,
     executor: appendInput.executor,
     finalHeader,
-    fingerprint: appendInput.fingerprint,
     userId: appendInput.userId,
   };
 }
@@ -424,7 +422,6 @@ export async function appendDocumentUpdates(
     accessEpoch: input.accessEpoch,
     documentId: input.documentId,
     executor: input.executor,
-    fingerprint: input.fingerprint,
     updates: newUpdates,
   });
   await assertConcurrentlyCommittedUpdatesMatch({

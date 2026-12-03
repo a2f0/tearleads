@@ -367,7 +367,11 @@ export class Tearleads {
     });
     this.identity.subscribe(() => {
       this.syncDomainScope();
+      this.keepDeviceKeyForSession(session);
     });
+    // The device key signs only in the session it opened: sign-out, a
+    // session the host restored, and another identity each drop it.
+    session.subscribe(() => this.keepDeviceKeyForSession(session));
     sessionLifetime(session).onBoundary = () => {
       const previous = this.domainScopeValue;
       this.domainScopeKey = this.currentDomainScopeKey();
@@ -376,6 +380,13 @@ export class Tearleads {
       disposeDomainSyncCoordinator(previous);
       this.events.clear();
     };
+  }
+
+  private keepDeviceKeyForSession(session: Session): void {
+    this.deviceKeys.keepOnlyFor({
+      authToken: session.authToken,
+      rootFingerprint: this.identity.signingFingerprint,
+    });
   }
 
   private currentDomainScopeKey(): string {
@@ -414,6 +425,7 @@ export class Tearleads {
    * fresh state.
    */
   dispose(): void {
+    this.deviceKeys.keepOnlyFor({ authToken: null, rootFingerprint: null });
     const coordinator = getOrCreateDomainSyncCoordinator(this.domainScope);
     this.disposeSecurityIncidents();
     this.retirePrincipalHistoryProtection();
