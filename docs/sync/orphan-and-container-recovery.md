@@ -1,0 +1,132 @@
+# Orphan and Container Recovery
+
+How the client and server preserve and recover orphaned
+[documents](../glossary/content.md#document), tombstoned
+[containers](../glossary/access.md#container), dormant retained container
+metadata, and documents racing deletion. This document expands the recovery
+paths referenced from [edge cases](./edge-cases.md) (rows 3, 4, and 21). For
+crash recovery across multi-request sync flows see
+[interruption safety](./interruption-safety.md); for rebuilding a document from
+raw Loro updates see
+[raw document-history recovery](./raw-document-history-recovery.md).
+
+## Orphaned documents and Explorer Recovery
+
+Explorer exposes orphaned documents in a read-only **Recovery** collection
+scoped to the active [organization](../glossary/principals.md#organization):
+
+- **Last-link orphans** ([edge cases row 3](./edge-cases.md#edge-cases)):
+  documents whose `container_id` is `NULL` with no surviving link in
+  `document_container_projection`, whether detached by a container tombstone
+  cascade or created locally before receiving a first container.
+- **Tombstone-held placements**: documents whose primary `container_id` and
+  every `document_container_projection` link are hidden under an unsigned
+  `container_document_tombstone_holds` entry while their link rows stay intact
+  awaiting head verification.
+- **Retained and orphaned folders**: the Recovery collection also surfaces
+  dormant retained folder metadata (below), folders with pending or blocked
+  moves to absent parents, and local orphan folders.
+
+Classification is projection-based over non-hidden document kinds. Explorer
+listings also require a hydrated document projection, so unhydrated remote
+shells stay hidden from the Recovery UI even while they are primed for sync.
+
+Users can open a preserved document from Recovery and move it into a writable
+container. The collection itself is read-only: it rejects child container
+creates, structured document creates, uploads, folder header mutations, and
+being chosen as a move or link target. Queued edits remain visible in Explorer's
+**Outgoing** write queue, and startup/loaded-root priming routes orphans with a
+null container scope so their own sync passes resolve them against the server.
+
+Orphans attributed to an organization with no active scope (for example, after
+the whole organization's access was revoked) stay preserved-but-dormant: without
+that organization's auth context no pass can resolve them. Attributed rows never
+cross organization scopes; unattributed
+[device-first](../developer/client-sdk/device-first.md) rows appear in the
+active scope, matching priming, and adopt that organization when created
+remotely.
+
+Dangling non-null projections — where a document still points at a container id
+whose local container row is missing, such as a cold-cache sign-in whose session
+root points at a deleted pre-auth device-first root — do not belong to orphan
+priming. They are handled by stale-session-root recovery
+(`recoverStaleSessionRoot`), which verifies the session-acknowledged remote root
+in the default organization, durably reassigns documents from the stale root id
+to that remote root, and adopts it in live session state.
+
+## Container tombstone recovery and observation-generation fences
+
+Access restoration prunes stale `access_revoked` container sync tombstones
+server-side (`pruneRegainedAccessTombstones`), which is wired into the
+[principal-policy](../glossary/principals.md#principal-policy-state) transition
+(`putPrincipalPolicy`) and `container.grant` mutation flows. Restores that
+advance no container timestamp — such as group re-adds or policy changes — can
+therefore relist the container on the next lane pull. `deleted` tombstones are
+never pruned, rows for containers the user did not regain stay intact for
+clients that have not yet synced the loss, and deletion re-asserts
+`reason = "access_revoked"` and the exact `updatedAt` so a concurrent revoke or
+delete wins.
+
+On the client, every container removed by a discovery cascade is recorded in
+`container_hydration_tombstones` as a durable
+[observation-generation fence](../../formal/container-keying/ContainerTombstoneRecovery.md)
+(`generation = generation + 1, cleared = false`). Recovery fetches and verifies
+a [writer projection](../glossary/sync.md#writer-projection) after observing
+that fence; the unsigned tombstone reason and clock can never permanently bar a
+valid live container. A hydration fetched before the latest observation cannot
+cross the fence, and a moved descendant can return after a fresh verified fetch.
+
+## Dormant retained container metadata
+
+Before a discovery cascade deletes a remote-backed container row, the client
+records its organization attribution in `dormant_container_metadata` whenever
+the container holds local work: queued `container-metadata` updates, pending
+container create intents, pending or blocked container move intents, or document
+placement/link-target intents referencing the container. Clean synced metadata
+is disposable; a `sync_failure_message` alone without queued updates or intents
+does not retain metadata.
+
+A genuine server `denied -> restored` organization access edge (excluding local
+session resets) requests restoration sweeps for every distinct organization
+present in the user's dormant markers, followed by a fully unwatermarked
+recursive container crawl (`resetAllLaneWatermarks: true`). Reattached
+containers clear their markers on commit. Failed crawls retry with durable
+exponential backoff (60-second base, 15-minute cap) up to five attempts; busy
+SQLite claim refusals do not spend a sweep attempt. Unmatched metadata stays
+dormant after the sweep completes: absence and unsigned 404s never authorize
+erasing queued edits or structural intents.
+
+Explorer Recovery exposes retained folder copies for explicit user discard.
+Discard recomputes a revision fingerprint over the dormant, metadata, create,
+move, link, and target rows and asserts the container has not been rehydrated
+inside an immediate serialized transaction, refusing the discard if concurrent
+work or rehydration occurred. An explicit Explorer refresh resets every
+container-parent discovery lane watermark to retry discovery and forces document
+content revalidation across registered document stores.
+
+## Deletion resurrect races and orphan cleanup
+
+A document persist that expected to update an existing row re-checks canonical
+row existence inside its claimed serialized SQL mutation and refuses when
+another subsystem deleted the document while the write was queued. The refusal
+retires the in-memory document store and repeats document teardown
+(`deleteDocumentSideRowsIfAbsent`) to remove side writes that queued after
+deletion.
+
+Detached orphan maintenance (`deleteOrphanedDocumentSideRows`) sweeps aged crash
+residue (older than 24 hours, in batches of 32) without touching fresh
+in-progress writes or live documents; the attachment side tables are
+document-only and check across all `app_kind` values. Maintenance runs detached
+once per database connection, triggered on document store initialization and
+after delete, discard, purge, and resurrect-refusal paths.
+
+Canonical SQL deletion queues [attachment bytes](./attachment-retention.md) in
+`document_orphan_blob_reclaims` for durable reclamation across store delete,
+container-purge, and remote-delete paths. Acknowledging a reclaim runs only
+after byte deletion succeeds; failed deletes defer 30 seconds in memory and
+remain durably queued for the next connection.
+
+Remote deletion also invalidates the store's `localWriteGeneration` inside the
+serialized mutation (and [discard](./edge-cases.md#edge-cases) bumps it before
+draining the write chain); direct SDK delete and container-purge paths rely on
+the resurrect guard to retire an open store on its next write.
