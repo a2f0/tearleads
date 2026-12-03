@@ -17,14 +17,23 @@ export async function loadRosterDisableMembershipTargets(input: {
   organizationId: string;
   orgManagerActions: Pick<
     ReturnType<typeof useOrgManagerActions>,
-    "loadGroupMembers"
+    "loadDirectoryAndGroups" | "loadGroupMembers"
   >;
   setError: (error: string) => void;
 }): Promise<RosterDisableMembershipTarget[] | null> {
+  // Reconcile the organization read model once up front so memberships added
+  // remotely (including in newly created groups) are never skipped.
+  const reconciled = await input.orgManagerActions.loadDirectoryAndGroups();
+  if (!input.isOperationActive(input.organizationId)) return null;
+  if (!reconciled) {
+    input.setError(ORG_MANAGER_LABELS.failedLoadGroupMembers);
+    return null;
+  }
+  const memberGroupId = reconciled.memberGroupId;
   const groups = [
-    ...input.groups.filter((group) => group.groupId !== input.memberGroupId),
+    ...reconciled.groups.filter((group) => group.groupId !== memberGroupId),
     {
-      groupId: input.memberGroupId,
+      groupId: memberGroupId,
       name: RESERVED_ORGANIZATION_GROUP_NAMES.members,
       nameUnreadable: false,
     },
@@ -33,6 +42,7 @@ export async function loadRosterDisableMembershipTargets(input: {
   for (const group of groups) {
     const members = await input.orgManagerActions.loadGroupMembers(
       group.groupId,
+      { reconcile: false },
     );
     if (!input.isOperationActive(input.organizationId)) return null;
     if (!members) {

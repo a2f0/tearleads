@@ -312,7 +312,7 @@ export type ContainerKeyingPathResponse = z.infer<
 >;
 /**
  * The decoded projection a client verifies: every manifest position holds
- * its bundle. `decodeContainerWriterProjection` builds it from the wire.
+ * its bundle. `decodeContainerWriterProjectionBatch` builds it from the wire.
  */
 export const ContainerWriterProjectionResponseSchema =
   registerJsonSchemaRuntimeRefinements(

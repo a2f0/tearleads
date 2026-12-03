@@ -126,7 +126,9 @@ JSON body listing [up to 512](../limits-hard.md#container-keying) manifest
 hashes (`manifests`) and KEK-level digests (`kekLevels`)
 (`MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS`) plus up to 64 organization
 directory state hashes (`directories`,
-`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`): the latest
+`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`); each target in the batch
+contributes up to 48 manifest/KEK citations (`KNOWN_MANIFEST_HINT_LIMIT`) and
+8 directory citations (`KNOWN_DIRECTORY_HINT_LIMIT`): the latest
 level of each container its projection walks first, then the requested object's
 own lineage, then the lineages of the containers its projection walks (its local
 ancestors, or the containers a document is linked to, listed in, or describes as
@@ -199,9 +201,10 @@ any eviction.
 
 ### Directory payload citations
 
-`knownCitations.directories` may also cite up to 64
-(`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`) organization states whose
-directory payloads the device holds in its verified policy bundles
+`knownCitations.directories` may cite up to 64
+(`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`) organization states per batch
+request (up to 8 per target via `KNOWN_DIRECTORY_HINT_LIMIT`) whose directory
+payloads the device holds in its verified policy bundles
 (`principal_policy_bundles`), its current organization state first, then the
 most recently stored. These sit beside the 512 manifest and 512 KEK-level hints
 and never take their place. The API

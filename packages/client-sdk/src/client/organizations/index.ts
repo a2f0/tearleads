@@ -361,10 +361,14 @@ class OrganizationsService implements Organizations {
     return this.readModelCoordinator.loadLocal();
   }
 
-  loadGroupMembers(groupId: string) {
+  loadGroupMembers(
+    groupId: string,
+    options?: { readonly reconcile?: boolean | undefined },
+  ) {
     return loadOrganizationGroupMembers({
       groupId,
       readModelCoordinator: this.readModelCoordinator,
+      reconcile: options?.reconcile,
       runtime: this.runtimeService.workflowInput(),
     });
   }

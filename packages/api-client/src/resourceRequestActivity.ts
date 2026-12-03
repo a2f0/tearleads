@@ -22,23 +22,33 @@ export async function withResourceRequestActivity<TOptions extends object, T>(
 ): Promise<T> {
   const ids = typeof resourceIds === "string" ? [resourceIds] : resourceIds;
   let releases: Array<() => void> | undefined;
+  const releaseAll = (toRelease: readonly (() => void)[]): void => {
+    for (const finish of toRelease) {
+      try {
+        finish();
+      } catch {
+        // A host's instrumentation cannot change a request's outcome.
+      }
+    }
+  };
   const activity: ResourceRequestActivity = {
     start(metrics, identity, operation) {
-      releases ??= ids.map((id) =>
-        metrics.beginResource(identity, operation, id),
-      );
+      if (releases) return;
+      const acquired: Array<() => void> = [];
+      try {
+        for (const id of ids) {
+          acquired.push(metrics.beginResource(identity, operation, id));
+        }
+      } catch (error) {
+        releaseAll(acquired);
+        throw error;
+      }
+      releases = acquired;
     },
     finish() {
       const toRelease = releases;
       releases = undefined;
-      if (!toRelease) return;
-      for (const finish of toRelease) {
-        try {
-          finish();
-        } catch {
-          // A host's instrumentation cannot change a request's outcome.
-        }
-      }
+      if (toRelease) releaseAll(toRelease);
     },
   };
   try {

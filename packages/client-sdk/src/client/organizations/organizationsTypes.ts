@@ -182,6 +182,7 @@ export interface Organizations {
   >;
   loadGroupMembers: (
     groupId: string,
+    options?: { readonly reconcile?: boolean | undefined },
   ) => ReturnType<OrganizationReadModelCoordinator["loadLocalGroupMembers"]>;
   loadGroupPresentationDetails(
     groupId: string,

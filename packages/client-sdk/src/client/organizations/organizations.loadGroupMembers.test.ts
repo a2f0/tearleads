@@ -66,15 +66,28 @@ test("loadGroupMembers returns null without an authenticated organization or gro
   }
 });
 
-test("loadGroupMembers reconciles once on local miss and serves subsequent reads locally", async () => {
+test("loadGroupMembers reconciles by default, supports reconcile: false, and fails closed when feed fails", async () => {
   const { close, execSql } = await createTestExecSql(
-    "organizations-load-group-members-cache-and-reconcile",
+    "organizations-load-group-members-reconcile-options",
   );
   const requestedOrganizations: string[] = [];
+  let failFeed = false;
   const workflowInput = createWorkflowInputFixture({
     apiClient: createMockApiClient({
       async getOrganizationReadModelResult(organizationId) {
         requestedOrganizations.push(organizationId);
+        if (failFeed) {
+          return {
+            kind: "http",
+            message: "Service unavailable",
+            method: "GET",
+            ok: false,
+            path: `/organizations/${organizationId}/read-model`,
+            report: () => {},
+            status: 503,
+            statusText: "Service Unavailable",
+          };
+        }
         return { data: organizationReadModelSnapshot(), ok: true };
       },
     }),
@@ -93,31 +106,31 @@ test("loadGroupMembers reconciles once on local miss and serves subsequent reads
   );
 
   try {
-    // Cold local store: reconciles the organization read model once and re-reads locally.
+    // Default reconciles and returns current projected group members.
     const fetched = await organizations.loadGroupMembers(GROUP_ID);
     expect(fetched).toEqual({
       groupId: GROUP_ID,
       members: [{ role: "admin", userId: organizationReadModelUserId }],
       organizationId: organizationReadModelOrganizationId,
     });
-    expect(requestedOrganizations).toEqual([
-      organizationReadModelOrganizationId,
-    ]);
+    expect(requestedOrganizations).toHaveLength(1);
 
-    // Warm local store: returns cached local group members with 0 reconcile/network calls.
-    const cached = await organizations.loadGroupMembers(GROUP_ID);
+    // Explicit `reconcile: false` reads locally with 0 network calls.
+    const cached = await organizations.loadGroupMembers(GROUP_ID, {
+      reconcile: false,
+    });
     expect(cached).toEqual(fetched);
-    expect(requestedOrganizations).toEqual([
-      organizationReadModelOrganizationId,
-    ]);
+    expect(requestedOrganizations).toHaveLength(1);
 
-    // Unknown group reconciles once and returns null when still absent.
-    const missing = await organizations.loadGroupMembers("missing-group");
-    expect(missing).toBeNull();
-    expect(requestedOrganizations).toEqual([
-      organizationReadModelOrganizationId,
-      organizationReadModelOrganizationId,
-    ]);
+    // Default call reconciles again so remote updates are never missed.
+    const refreshed = await organizations.loadGroupMembers(GROUP_ID);
+    expect(refreshed).toEqual(fetched);
+    expect(requestedOrganizations).toHaveLength(2);
+
+    // When a fresh reconcile fails, never silently return stale local members.
+    failFeed = true;
+    await expect(organizations.loadGroupMembers(GROUP_ID)).resolves.toBeNull();
+    expect(requestedOrganizations).toHaveLength(3);
   } finally {
     close();
   }

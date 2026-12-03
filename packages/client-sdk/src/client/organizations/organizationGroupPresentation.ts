@@ -4,14 +4,16 @@ import type { InternalWorkflowRuntimeInput } from "../runtime/workflowRuntime";
 import type { OrganizationReadModelCoordinator } from "./organizationReadModelCoordinator";
 
 /**
- * Reads a group's members from the locally projected organization read model,
- * reconciling once on a local cache miss. Callers that need the latest server
- * state after external changes should reconcile first via
- * `loadDirectoryAndGroups`.
+ * Reads a group's members from the organization read model. By default,
+ * reconciles the read model first so security-sensitive callers see current
+ * server memberships (returning `null` if reconciliation fails or cannot run);
+ * pass `reconcile: false` only right after an explicit reconcile of the same
+ * organization.
  */
 export async function loadOrganizationGroupMembers(input: {
   readonly groupId: string;
   readonly readModelCoordinator: OrganizationReadModelCoordinator;
+  readonly reconcile?: boolean | undefined;
   readonly runtime: InternalWorkflowRuntimeInput;
 }) {
   const organizationId = input.runtime.auth.organizationId;
@@ -23,27 +25,27 @@ export async function loadOrganizationGroupMembers(input: {
     return null;
   }
 
-  const local = await input.readModelCoordinator.loadLocalGroupMembers(
-    input.groupId,
-    organizationId,
-  );
-  if (local !== null) {
-    return local;
-  }
-
-  try {
-    await runWithSecurityIncidentReporting(
-      input.runtime.util.reportSecurityIncident,
-      {
-        objectId: organizationId,
-        objectKind: "principal",
-        operation: "organization.read_model.reconcile",
-        organizationId,
-      },
-      () => input.readModelCoordinator.reconcile(organizationId),
-    );
-  } catch {
-    return null;
+  if (input.reconcile !== false) {
+    let reconciled: Awaited<
+      ReturnType<OrganizationReadModelCoordinator["reconcile"]>
+    >;
+    try {
+      reconciled = await runWithSecurityIncidentReporting(
+        input.runtime.util.reportSecurityIncident,
+        {
+          objectId: organizationId,
+          objectKind: "principal",
+          operation: "organization.read_model.reconcile",
+          organizationId,
+        },
+        () => input.readModelCoordinator.reconcile(organizationId),
+      );
+    } catch {
+      return null;
+    }
+    if (reconciled === undefined) {
+      return null;
+    }
   }
   return input.readModelCoordinator.loadLocalGroupMembers(
     input.groupId,
