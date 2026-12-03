@@ -19,6 +19,10 @@ a signed history chain authenticates their complete identity bundle back to a
 `self` or `link` anchor. The SDK has no public lookup by user ID that trusts
 the server's first answer.
 
+The pinned bundle is the user's root identity. Which devices act for it is a
+separate, signed [device chain](../user-device-state.md), verified against the
+pin; nothing consults that chain yet.
+
 ## Pinning
 
 The first valid bundle for `(identityTrustDomain, userId)` is inserted into

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="296" viewBox="0 0 720 296" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>A user’s device chain across genesis, pairing, and revocation</title>
+  <desc>Three signed states in a chain. Version 1 is genesis, signed by the root identity, with one device and key epoch 1. Version 2 is a pairing signed by that device, adding a second device under the same key epoch. Version 3 removes the second device and opens key epoch 2, with a keyring sealing epoch 1. Each state names the hash of the one before it.</desc>
+  <defs>
+    <marker id="user-device-chain-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
+    </marker>
+    <style>
+      .canvas { fill: #ffffff; }
+      .band { fill: #f8fafc; }
+      .box { fill: #ffffff; stroke: #4b5563; stroke-width: 1.25; }
+      .edge { fill: none; stroke: #4b5563; stroke-width: 1.25; }
+      .arrowhead { fill: #4b5563; }
+      .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { font-size: 14px; font-weight: 600; fill: #111827; }
+      .meta { font-size: 12px; fill: #4b5563; }
+      .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .elabel { font-size: 12px; fill: #374151; }
+    </style>
+  </defs>
+
+  <rect width="720" height="296" class="canvas"/>
+  <text x="16" y="28" class="colhead">A user’s device chain · each state names the hash of the one before</text>
+  <rect x="16" y="48" width="210" height="116" rx="4" class="box"/>
+  <text x="30" y="72" class="name">Version 1 · genesis</text>
+  <text x="30" y="93" class="meta">Signed by the root identity</text>
+  <text x="30" y="110" class="meta">Devices: laptop</text>
+  <text x="30" y="127" class="meta">Key epoch 1</text>
+  <text x="30" y="144" class="meta">No keyring yet</text>
+  <rect x="255" y="48" width="210" height="116" rx="4" class="box"/>
+  <text x="269" y="72" class="name">Version 2 · pairing</text>
+  <text x="269" y="93" class="meta">Signed by the laptop</text>
+  <text x="269" y="110" class="meta">Devices: laptop, phone</text>
+  <text x="269" y="127" class="meta">Key epoch 1, unchanged</text>
+  <text x="269" y="144" class="meta">New envelope for the phone</text>
+  <rect x="494" y="48" width="210" height="116" rx="4" class="box"/>
+  <text x="508" y="72" class="name">Version 3 · revocation</text>
+  <text x="508" y="93" class="meta">Signed by the laptop</text>
+  <text x="508" y="110" class="meta">Devices: laptop</text>
+  <text x="508" y="127" class="meta">Key epoch 2, a new key</text>
+  <text x="508" y="144" class="meta">Keyring seals epoch 1</text>
+  <path d="M253 106 H228" class="edge" marker-end="url(#user-device-chain-arrow)"/>
+  <path d="M492 106 H467" class="edge" marker-end="url(#user-device-chain-arrow)"/>
+  <rect y="186" width="720" height="110" class="band"/>
+  <text x="16" y="214" class="colhead">Rules a verifier applies to every state</text>
+  <text x="16" y="238" class="meta">A device the head holds active may sign the next state. A device a state adds cannot sign that state.</text>
+  <text x="16" y="258" class="meta">The root identity may always sign the next state, even when no device is left.</text>
+  <text x="16" y="278" class="meta">Removing a device always opens a new key epoch, under a key the chain has never used.</text>
+</svg>

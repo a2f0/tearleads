@@ -5,18 +5,48 @@ device uses. It is the format behind
 [#3503](https://github.com/a2f0/tearleads/issues/3503): single-device
 revocation, pairing by public key, and per-device signers.
 
+## The idea in brief
+
+Before this work every device of a user held the same keys, all derived from
+the 24-word recovery phrase. Losing one device meant its keys could not be
+taken away without changing the user's identity for everyone.
+
+Now a user has three kinds of key:
+
+- A **root identity**, derived from the recovery phrase. Peers pin it, and it
+  never changes.
+- **Device keys**, random and unique to each install. They never leave it.
+- A **user encryption key**, shared by the user's devices, that changes
+  whenever a device is removed.
+
+A signed, append-only **device chain** says which device keys act for the
+root identity and which user encryption key is current. Anyone can check the
+chain against the root identity they already pinned.
+
+![The recovery phrase derives a root signing key and a root recovery key. Each device has its own random signing and encapsulation keys. One random secret per key epoch derives the user encryption key and the keyring seal key, and is wrapped to every active device and to the root recovery key.](../diagrams/user-device-keys.svg)
+
 ## Status
 
-The format, its verifier, and the authoring helper are in
-[`packages/crypto/src/keying/userDeviceState`](../../packages/crypto/src/keying/userDeviceState/).
-The API stores and serves chains (see [API](#api)) and verifies every state
-before storing it. The client SDK enrolls each install in its user's chain
-after a sign-in (see [Enrollment](#enrollment)).
+The chain exists and every install enrolls in it, but **nothing depends on it
+yet**. The API still authenticates the seed-derived signing key, every signed
+artifact is still signed with it, and wraps still target the seed-derived
+encapsulation key. Removing a device from the chain therefore does not yet
+take away its access; that arrives with the later stages.
 
-Nothing consults a chain yet. The API still authenticates the seed-derived
-signing key, every signed artifact is still signed with it, and wraps still
-target the seed-derived encapsulation key. Adoption is tracked in #3503; this
-page describes the contract the later stages build on.
+| Stage | State |
+| --- | --- |
+| Signed format, verifier, and authoring in [`packages/crypto`](../../packages/crypto/src/keying/userDeviceState/) | Shipped |
+| API stores and serves chains, verifying every state (see [API](#api)) | Shipped |
+| The SDK enrolls each install after a sign-in (see [Enrollment](#enrollment)) | Shipped |
+| Sign-in with a device key, and sessions bound to a device | Not started |
+| Signed artifacts made with device keys and citing a state hash | Not started |
+| Wraps that target the user encryption key | Not started |
+| Pairing by public key, device revocation, and the recovery phrase kept off devices | Not started |
+| A group member rotating a shared group's key after their own device is removed | Not started |
+| Protocol models and multi-device scenarios | Not started |
+
+Because the last four rows are not built, the recovery phrase is still stored
+on each device, and an install can still add itself to the chain with it.
 
 ## Two tiers of keys
 
@@ -88,6 +118,15 @@ devices and the server need them:
   width, so its length for a key epoch is an equality. A newly paired device
   opens it and reads the whole retained history without any container or group
   changing.
+
+## A chain, state by state
+
+![Three signed states in a chain. Version 1 is genesis, signed by the root identity, with one device and key epoch 1. Version 2 is a pairing signed by that device, adding a second device under the same key epoch. Version 3 removes the second device and opens key epoch 2, with a keyring sealing epoch 1. Each state names the hash of the one before it.](../diagrams/user-device-chain.svg)
+
+Pairing changes no container or group: the new device gets one envelope for
+the current key epoch and reads earlier epochs from the keyring. Revocation
+replaces the user encryption key, so nothing wrapped to the user afterwards
+reaches the removed device.
 
 ## Transition rules
 
@@ -202,6 +241,8 @@ since sign-in will look a device up by it.
 
 ## Enrollment
 
+![After a sign-in the install reads and verifies its user's chain. With no chain, the root signs a genesis for new device keys. If the chain names the install, it unwraps every key epoch with its device key. If the chain does not name it, the root adds new device keys through the recovery key. The stored enrollment moves from pending to enrolled, and to removed when the chain no longer names the device.](../diagrams/device-enrollment.svg)
+
 After a sign-in that is not a renewal, the SDK enrolls the install
 ([`deviceEnrollment.ts`](../../packages/client-sdk/src/client/session/deviceEnrollment.ts)):
 
@@ -235,6 +276,13 @@ next sign-in, and a commit lost to another install enrolling at the same
 moment is read again and retried. The chain read is bounded: each page must
 continue where the last stopped. A chain that fails verification, or is older
 than the install's checkpoint, is logged as an error and stores nothing.
+
+The stored enrollment is one closed state with a single transition rule,
+[`mayReplaceUserDeviceEnrollment`](../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceEnrollmentStore.ts),
+checked inside the write transaction: the device id never changes, the status
+only moves forward, and the checkpoint neither moves back nor changes at a
+version it already holds. Two tabs signing in at once therefore cannot
+overwrite each other's keys or bring a removed install back.
 
 The install's device private keys, the key epoch secrets it has unwrapped, and
 its checkpoint live in the `user_device_enrollments` table of the SDK's
