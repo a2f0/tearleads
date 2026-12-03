@@ -106,6 +106,7 @@ export async function collectRotationReferencedUserDeviceHeads(input: {
     }
     const targetKey = await resolveCurrentUserEncryptionTarget({
       identity: userIdentity,
+      refresh: true,
       userDeviceChain: input.resolveUserKey.userDeviceChain,
     });
     referencedUserDeviceHeads.push({

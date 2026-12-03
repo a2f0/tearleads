@@ -265,6 +265,7 @@ export async function addOrganizationGroupUser(input: {
   }
   const userEncryptionKeys = await resolveRequiredUserEncryptionTargets({
     identities,
+    refreshUserIds: new Set([input.targetUserId]),
     resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
   });
   const targetUserEncryptionKey = userEncryptionKeys.find(
@@ -363,6 +364,7 @@ export async function removeOrganizationGroupUser(input: {
   const remainingUserEncryptionKeys =
     await resolveRequiredUserEncryptionTargets({
       identities: remainingUsers,
+      refresh: true,
       resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
     });
   const request = await buildRemoveGroupUserPolicyRequest({
@@ -470,6 +472,7 @@ export async function rotateOrganizationGroupForAccessSetShrink(input: {
   });
   const currentUserEncryptionKeys = await resolveRequiredUserEncryptionTargets({
     identities: currentUsers,
+    refresh: true,
     resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
   });
   const request = await buildGroupAccessSetShrinkPolicyRequest({

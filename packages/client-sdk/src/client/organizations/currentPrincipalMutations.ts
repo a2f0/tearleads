@@ -273,7 +273,7 @@ async function buildCurrentMutationRequest(
   return buildGroupAccessSetShrinkPolicyRequest({
     ...shared,
     revokedContainerId: mutation.revokedContainerId,
-    currentUserEncryptionKeys: await resolveEncryptionKeys(currentUsers),
+    currentUserEncryptionKeys: await resolveEncryptionKeys(currentUsers, true),
     currentUsers,
   });
 }

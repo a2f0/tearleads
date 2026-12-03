@@ -171,6 +171,10 @@ test("removed device loses access to newly rotated personal root, documents, and
     "bob reads alice's write after bob removed a device",
   );
 
+  // Revoking the shared group's grant after Bob removed his phone rotates
+  // the group key and MUST refresh Bob's cached device chain to epoch 2.
+  await world.revoke(alice, preRemovalSharedFolder, sharedGroup, aliceLaptop);
+
   // 2. Alice shares a brand-new folder directly with Bob AFTER Bob removed his
   //    phone. The direct-user wrap targets Bob's epoch 2, so Bob's laptop reads
   //    it while Bob's stolen phone's epoch-1 key and Bob's root key cannot.
