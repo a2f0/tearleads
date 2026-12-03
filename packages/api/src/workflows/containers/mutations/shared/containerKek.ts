@@ -27,6 +27,7 @@ import {
   loadCurrentUserDeviceHeads,
   loadUserDeviceStatesByHash,
   lockUserDeviceChainsShared,
+  type StoredUserDeviceStateRef,
   userDeviceStateRefKey,
 } from "../../../../access/read/userDeviceHeads";
 import { ContainerMutationError, mutationStateStale } from "../errors";
@@ -302,7 +303,7 @@ async function loadNonHeadCitedUserDeviceStates(
       readonly userEncryptionKeyFingerprint: string;
     }
   >,
-) {
+): Promise<Map<string, StoredUserDeviceStateRef>> {
   const nonHeadCitations = userRecipientKeys
     .filter((key) => {
       const head = currentHeads.get(key.userId);
@@ -314,7 +315,7 @@ async function loadNonHeadCitedUserDeviceStates(
     }));
   return nonHeadCitations.length > 0
     ? loadUserDeviceStatesByHash(executor, nonHeadCitations)
-    : new Map();
+    : new Map<string, StoredUserDeviceStateRef>();
 }
 
 async function assertUserRecipientKeysCurrent(
