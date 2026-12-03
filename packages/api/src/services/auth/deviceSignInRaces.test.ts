@@ -3,23 +3,16 @@ import { db } from "@tearleads/api-shared/postgres";
 import { userDevices } from "@tearleads/api-shared/schema";
 import {
   authChallengeSigningBytes,
-  generateUserDeviceKeys,
   sign,
   toFingerprint,
 } from "@tearleads/crypto";
-import { UserDeviceChainFixture } from "@tearleads/crypto/user-device-state-test-fixtures";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { createTestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
-import {
-  createRegistrationRequest,
-  createServiceTestRuntime,
-} from "../../../test/helpers/serviceRuntime";
+import { enrolledUser } from "../../../test/helpers/enrolledUser";
 import { createRecordActivityUnlessSuspended } from "../../middleware/userActivity";
 import { isUserSuspended } from "../../middleware/userSuspension";
 import { createChallenge } from "./createChallenge";
 import { openLoginSession } from "./loginSession";
-import { registerUser } from "./registration";
 import {
   commitUserDeviceState,
   type UserDeviceSessionStore,
@@ -27,35 +20,6 @@ import {
 import { VerifyChallengeError, verifyChallenge } from "./verifyChallenge";
 
 const API_ORIGIN = "https://api.example.test";
-
-/** A registered user whose chain holds two devices. */
-async function enrolledUser() {
-  const runtime = createServiceTestRuntime();
-  const user = createTestUser();
-  const { userId } = await registerUser(
-    runtime,
-    await createRegistrationRequest(user),
-  );
-  const chain = new UserDeviceChainFixture({
-    identity: {
-      userId,
-      rootSigningPublicKey: user.signing.signingPublicKey,
-      rootRecoveryPublicKey: user.kem.publicKey,
-    },
-    rootRecoveryKeyPair: user.kem,
-    rootSigningKeyPair: user.signing,
-  });
-  const laptop = generateUserDeviceKeys();
-  const phone = generateUserDeviceKeys();
-  const caller = { sessionToken: "caller-token", userId };
-  const noSessions: UserDeviceSessionStore = {
-    destroyUserSession: async () => true,
-    listUserSessions: async () => [],
-  };
-  const genesis = await chain.apply({ add: [laptop, phone] });
-  await commitUserDeviceState(runtime, noSessions, caller, genesis.bundle);
-  return { caller, chain, laptop, phone, runtime, userId };
-}
 
 test("a device removed while its sign-in is in flight gets no session", async () => {
   const { phone, runtime, userId } = await enrolledUser();

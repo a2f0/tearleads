@@ -17,6 +17,7 @@ async function verifyStoredPurgeEvent(input: {
 }): Promise<VerifiedAccessEvent> {
   const signerPublicKey = await loadSignerPublicKey(input.executor, {
     error: (message, status) => new DocumentMutationError(message, status),
+    artifact: { deviceName: input.event.event.signerDeviceId, stored: true },
     fingerprint: input.event.event.signerKeyFingerprint,
     userId: input.event.event.signerUserId,
   });

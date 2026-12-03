@@ -80,6 +80,7 @@ export async function loadStoredDocumentEventSigner(input: {
     input.context.executor,
     {
       error: () => input.error("access event signer is inconsistent"),
+      artifact: { deviceName: event.event.signerDeviceId, stored: true },
       fingerprint: event.event.signerKeyFingerprint,
       userId: event.event.signerUserId,
     },

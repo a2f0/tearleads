@@ -42,7 +42,7 @@ with the later stages.
 | API stores and serves chains, verifying every state (see [API](#api)) | Shipped |
 | The SDK enrolls each install after a sign-in (see [Enrollment](#enrollment)) | Shipped |
 | Sign-in with a device key, and sessions bound to a device (see [Sign-in](#sign-in)) | Shipped |
-| Signed artifacts made with device keys and citing a state hash | Not started |
+| Signed artifacts made with device keys and citing a state hash (see [Device signers](#device-signers)) | In progress: the signer reference and the API's key lookup |
 | Wraps that target the user encryption key | Not started |
 | Pairing by public key, device revocation, and the recovery phrase kept off devices | Not started |
 | A group member rotating a shared group's key after their own device is removed | Not started |
@@ -269,6 +269,40 @@ That second fallback is what lets a removed install sign in again with the
 root key it still holds; pairing by public key, a later stage, removes it.
 `tearleads.session.listSessions()` reports each session's `deviceId`, null for
 a root sign-in.
+
+## Device signers
+
+An access event's `signerDeviceId` and a write header's `writerDeviceId` are
+names the signer chooses and the signature covers. A device names itself and
+the chain state it signed under there, as `device:<deviceId>:<stateHash>`
+([`artifactSigner.ts`](../../packages/crypto/src/keying/core/artifactSigner.ts)).
+Any other name means the user's root signing key, which is what every
+artifact carries today. The name only says which key to look for: the
+signature must still verify under that key, so a root key that names a device
+and a device key under a free name both fail.
+
+The API resolves a signer's key in
+[`signerPublicKey.ts`](../../packages/api/src/workflows/signerPublicKey.ts):
+the user's root key, or the key of one of their devices. Three uses differ in
+what they ask of a device:
+
+| Use | Device active now | Citation holds |
+| --- | --- | --- |
+| The key a session signs with | Required | Not asked |
+| An artifact submitted now | Required | Required |
+| An artifact stored earlier | Not required | Required |
+
+A citation holds when it names that device and a state of the same user's
+chain in which the device was active: added at or before it and not yet
+removed. So what a device signed before its removal still verifies, and
+nothing it signs afterwards is accepted.
+
+Not yet: sessions still record the root key's fingerprint, so no
+device-signed artifact passes the check that an artifact's signer is the
+session's. Blob attachment events and write headers resolve the session's key
+before they read the artifact, so they do not check a citation yet. The SDK
+neither signs with device keys nor verifies device signers. Policy states,
+leave requests, and replacement authorizations carry no device name.
 
 ## Enrollment
 

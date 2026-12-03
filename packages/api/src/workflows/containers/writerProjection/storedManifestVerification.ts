@@ -116,6 +116,10 @@ async function loadStoredEventSigner(
     input.context.executor,
     {
       error: () => integrityError("access event signer is inconsistent"),
+      artifact: {
+        deviceName: parsed.event.event.signerDeviceId,
+        stored: true,
+      },
       fingerprint: parsed.event.event.signerKeyFingerprint,
       userId: parsed.event.event.signerUserId,
     },

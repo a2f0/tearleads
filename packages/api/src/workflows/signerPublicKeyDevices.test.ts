@@ -1,0 +1,147 @@
+import { expect, test } from "bun:test";
+import { db } from "@tearleads/api-shared/postgres";
+import {
+  deviceSignerName,
+  generateUserDeviceKeys,
+  toFingerprint,
+} from "@tearleads/crypto";
+import { enrolledUser } from "../../test/helpers/enrolledUser";
+import { loadSignerPublicKey } from "./signerPublicKey";
+
+const error = (message: string) => new Error(message);
+
+/**
+ * A user whose phone was active in states 1 and 2 and removed by state 3,
+ * and whose tablet was added by state 2.
+ */
+async function history() {
+  const enrolled = await enrolledUser();
+  const { advance, chain, laptop, phone, user, userId } = enrolled;
+  const tablet = generateUserDeviceKeys();
+  const hashes = [chain.verified.stateHashes.at(-1) ?? ""];
+  for (const change of [
+    { add: [tablet], signer: laptop },
+    { remove: [phone], signer: laptop },
+  ]) {
+    await advance(change);
+    hashes.push(chain.verified.stateHashes.at(-1) ?? "");
+  }
+  const key = (publicKey: Uint8Array) => toFingerprint(publicKey);
+  const resolve = (
+    fingerprint: string,
+    artifact?: { deviceName: string; stored?: boolean },
+  ) =>
+    loadSignerPublicKey(db, { artifact, error, fingerprint, userId }).then(
+      () => true,
+      () => false,
+    );
+  return {
+    hashes,
+    laptop,
+    phone,
+    resolve,
+    tablet,
+    fingerprints: {
+      laptop: await key(laptop.signingKeyPair.signingPublicKey),
+      phone: await key(phone.signingKeyPair.signingPublicKey),
+      root: await key(user.signing.signingPublicKey),
+      tablet: await key(tablet.signingKeyPair.signingPublicKey),
+    },
+    userId,
+  };
+}
+
+test("a session signs with the root key or an active device's key", async () => {
+  const { fingerprints, laptop, resolve, userId } = await history();
+  expect(await resolve(fingerprints.root)).toBe(true);
+  expect(await resolve(fingerprints.laptop)).toBe(true);
+  expect(await resolve(fingerprints.phone)).toBe(false);
+  expect(await resolve("f".repeat(64))).toBe(false);
+  await expect(
+    loadSignerPublicKey(db, {
+      error,
+      fingerprint: fingerprints.laptop,
+      userId,
+    }),
+  ).resolves.toEqual(laptop.signingKeyPair.signingPublicKey);
+});
+
+test("a device key belongs to its own user only", async () => {
+  const mine = await history();
+  const theirs = await history();
+  await expect(
+    loadSignerPublicKey(db, {
+      error,
+      fingerprint: theirs.fingerprints.laptop,
+      userId: mine.userId,
+    }),
+  ).rejects.toThrow("Forbidden");
+});
+
+test("a submitted artifact's device must be active and cite a state it was active in", async () => {
+  const { fingerprints, hashes, laptop, phone, resolve, tablet } =
+    await history();
+  const [first, second, third] = hashes as [string, string, string];
+  const name = (device: { deviceId: string }, stateHash: string) => ({
+    deviceName: deviceSignerName({ deviceId: device.deviceId, stateHash }),
+  });
+
+  expect(await resolve(fingerprints.laptop, name(laptop, third))).toBe(true);
+  expect(await resolve(fingerprints.laptop, name(laptop, first))).toBe(true);
+  // Added by the second state, so it cannot have signed under the first.
+  expect(await resolve(fingerprints.tablet, name(tablet, first))).toBe(false);
+  expect(await resolve(fingerprints.tablet, name(tablet, second))).toBe(true);
+  // Removed: nothing it submits now is accepted, whatever it cites.
+  expect(await resolve(fingerprints.phone, name(phone, first))).toBe(false);
+  // Another device's name, an unknown state, and a free name.
+  expect(await resolve(fingerprints.laptop, name(tablet, third))).toBe(false);
+  expect(await resolve(fingerprints.laptop, name(laptop, "e".repeat(64)))).toBe(
+    false,
+  );
+  expect(await resolve(fingerprints.laptop, { deviceName: "laptop" })).toBe(
+    false,
+  );
+});
+
+test("a stored artifact verifies for the states its device was active in", async () => {
+  const { fingerprints, hashes, phone, resolve } = await history();
+  const [first, second, third] = hashes as [string, string, string];
+  const stored = (stateHash: string) => ({
+    deviceName: deviceSignerName({ deviceId: phone.deviceId, stateHash }),
+    stored: true,
+  });
+  expect(await resolve(fingerprints.phone, stored(first))).toBe(true);
+  expect(await resolve(fingerprints.phone, stored(second))).toBe(true);
+  // The state that removed it, and anything after.
+  expect(await resolve(fingerprints.phone, stored(third))).toBe(false);
+});
+
+test("the root key signs under any name but a device's", async () => {
+  const { fingerprints, hashes, laptop, resolve } = await history();
+  expect(
+    await resolve(fingerprints.root, {
+      deviceName: `signing-key:${fingerprints.root}`,
+    }),
+  ).toBe(true);
+  expect(
+    await resolve(fingerprints.root, {
+      deviceName: deviceSignerName({
+        deviceId: laptop.deviceId,
+        stateHash: hashes[0] ?? "",
+      }),
+    }),
+  ).toBe(false);
+});
+
+test("a state of another user's chain is no citation", async () => {
+  const mine = await history();
+  const theirs = await history();
+  expect(
+    await mine.resolve(mine.fingerprints.laptop, {
+      deviceName: deviceSignerName({
+        deviceId: mine.laptop.deviceId,
+        stateHash: theirs.hashes[0] ?? "",
+      }),
+    }),
+  ).toBe(false);
+});

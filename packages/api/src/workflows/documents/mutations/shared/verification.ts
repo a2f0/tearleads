@@ -97,6 +97,7 @@ export async function verifyDocumentEvent(input: {
     event,
     signerPublicKey: await loadSignerPublicKey(input.executor, {
       ...input,
+      artifact: { deviceName: event.signerDeviceId },
       error: (message, status) => new DocumentMutationError(message, status),
     }),
   });

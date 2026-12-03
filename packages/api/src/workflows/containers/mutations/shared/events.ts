@@ -49,6 +49,7 @@ export async function verifyMutationEvent(
     event,
     signerPublicKey: await loadSignerPublicKey(executor, {
       ...input,
+      artifact: { deviceName: event.signerDeviceId },
       error: (message, status) => new ContainerMutationError(message, status),
     }),
   });
