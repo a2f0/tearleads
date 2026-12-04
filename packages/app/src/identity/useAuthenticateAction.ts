@@ -15,7 +15,9 @@ import {
   isIdentityAcknowledgmentMismatch,
 } from "./identityAcknowledgmentMismatch";
 
-const TWO_FACTOR_MESSAGES: Readonly<Record<TwoFactorLoginErrorCode, string>> = {
+export const TWO_FACTOR_MESSAGES: Readonly<
+  Record<TwoFactorLoginErrorCode, string>
+> = {
   two_factor_invalid: "That code did not match. Try again.",
   two_factor_locked:
     "Too many incorrect codes. Wait 15 minutes, then try again.",
@@ -27,7 +29,9 @@ function isTwoFactorPromptCode(code: unknown): code is TwoFactorLoginErrorCode {
 }
 
 /** The second factor a refused sign-in asks for, matched like suspension. */
-function twoFactorRefusal(error: unknown): TwoFactorLoginErrorCode | null {
+export function twoFactorRefusal(
+  error: unknown,
+): TwoFactorLoginErrorCode | null {
   if (!(error instanceof Error) || error.name !== "TwoFactorLoginError") {
     return null;
   }

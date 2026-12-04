@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import { act, cleanup, render } from "@testing-library/react";
+import { TwoFactorLoginError } from "@tearleads/client-sdk";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import * as Identity from "../../../providers/identity/IdentityProvider";
 import * as Sdk from "../../../providers/sdk/TearleadsProvider";
 import * as BackAction from "../../mini-app/useMiniAppDetailBackAction";
@@ -94,6 +95,8 @@ test("starts pairing, polls until approved, invokes completeDevicePairing once, 
     await Promise.resolve();
   });
   expect(completeDevicePairing).toHaveBeenCalledTimes(1);
+  // Back button is hidden while completion is in flight.
+  expect(view.queryByRole("button", { name: "Back" })).toBeNull();
 
   // Rerender with a new completeDevicePairing callback identity while completing:
   // startedRequestRef must prevent a duplicate finishPairing call.
@@ -115,4 +118,83 @@ test("starts pairing, polls until approved, invokes completeDevicePairing once, 
   });
   expect(onPaired).toHaveBeenCalledTimes(1);
   expect(cancelPairing).not.toHaveBeenCalled();
+});
+
+test("prompts for a two-factor code when finishPairing throws TwoFactorLoginError and retries with it", async () => {
+  let scheduledPoll: (() => void) | null = null;
+  const setIntervalSpy = spyOn(globalThis, "setInterval").mockImplementation(((
+    callback: () => void,
+  ) => {
+    scheduledPoll = callback;
+    return 1 as unknown as ReturnType<typeof setInterval>;
+  }) as typeof setInterval);
+  const clearIntervalSpy = spyOn(
+    globalThis,
+    "clearInterval",
+  ).mockImplementation(() => undefined);
+
+  let attempt = 0;
+  const completeDevicePairing = mock(
+    async (_pairingId: string, _fp: string, options?: unknown) => {
+      attempt += 1;
+      if (attempt === 1) throw new TwoFactorLoginError("two_factor_required");
+      expect(options).toEqual({
+        twoFactor: { code: "654321", method: "totp", rememberDevice: false },
+      });
+      return {
+        deviceId: "dev-2fa",
+        signingFingerprint: "a".repeat(64),
+        status: "paired" as const,
+        userId: "user-1",
+      };
+    },
+  );
+  const identity = spyOn(Identity, "useIdentity").mockReturnValue({
+    completeDevicePairing,
+  } as unknown as ReturnType<typeof Identity.useIdentity>);
+  const sdk = spyOn(Sdk, "useTearleads").mockReturnValue({
+    devices: {
+      cancelPairing: mock(async () => undefined),
+      pollPairing: mock(async () => ({
+        signingFingerprint: "a".repeat(64),
+        status: "approved" as const,
+        userId: "user-1",
+      })),
+      startPairing: mock(async () => ({
+        pairing: PAIRING,
+        status: "started" as const,
+      })),
+    },
+  } as unknown as ReturnType<typeof Sdk.useTearleads>);
+  restorers.push(
+    () => setIntervalSpy.mockRestore(),
+    () => clearIntervalSpy.mockRestore(),
+    () => identity.mockRestore(),
+    () => sdk.mockRestore(),
+  );
+
+  const onPaired = mock(() => undefined);
+  const view = render(
+    <PairThisDevicePanel onBack={() => undefined} onPaired={onPaired} />,
+  );
+
+  await act(async () => {
+    await Promise.resolve();
+  });
+  await act(async () => {
+    scheduledPoll?.();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(view.getByText("Verify two-factor code")).toBeTruthy();
+
+  const input = view.getByPlaceholderText("123456");
+  fireEvent.change(input, { target: { value: "654321" } });
+  await act(async () => {
+    fireEvent.click(view.getByRole("button", { name: "Verify" }));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(completeDevicePairing).toHaveBeenCalledTimes(2);
+  expect(onPaired).toHaveBeenCalledTimes(1);
 });

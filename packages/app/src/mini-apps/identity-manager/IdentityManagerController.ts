@@ -277,7 +277,7 @@ function deriveIdentityManagerStatus(
       identity.signingFingerprint !== null && !session.isAuthenticated,
     canManageSessions: session.isAuthenticated && session.authToken !== null,
     identityState: getIdentityState({
-      signingKeyPair: identity.signingKeyPair ?? identity.rootIdentity,
+      hasIdentity: identity.signingFingerprint !== null,
       userId: session.userId,
     }),
   };

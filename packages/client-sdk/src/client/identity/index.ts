@@ -9,6 +9,7 @@ import { errorMessage } from "../../data/shared/errorMessage";
 import { createListenerSet } from "../../data/shared/listenerSet";
 import {
   createIdentityKeyPackage,
+  deriveRootIdentity,
   type IdentityKeyPackage,
   parseIdentityKeyPackage,
   type RootPublicIdentity,
@@ -104,26 +105,6 @@ export function createIdentity(
   runtimeHooks: IdentityRuntimeHooks = {},
 ): Identity {
   return new IdentityService(options ?? {}, identityChanges, log, runtimeHooks);
-}
-
-function deriveRootIdentity(options: {
-  encapsulationKeyPair: EncapsulationKeyPair | null;
-  rootIdentity?: RootPublicIdentity | null | undefined;
-  signingFingerprint: string | null;
-  signingKeyPair: SigningKeyPair | null;
-}): RootPublicIdentity | null {
-  if (
-    options.signingKeyPair &&
-    options.encapsulationKeyPair &&
-    options.signingFingerprint
-  ) {
-    return {
-      encapsulationPublicKey: options.encapsulationKeyPair.publicKey,
-      signingFingerprint: options.signingFingerprint,
-      signingPublicKey: options.signingKeyPair.signingPublicKey,
-    };
-  }
-  return options.rootIdentity ?? null;
 }
 
 class IdentityService implements Identity {
@@ -346,6 +327,12 @@ class IdentityService implements Identity {
       : null;
     if (this.changeRevision !== revision || this.snapshot !== snapshot) {
       return this.signingFingerprint;
+    }
+    if (
+      signingFingerprint === snapshot.signingFingerprint &&
+      (signingFingerprint === null || snapshot.rootIdentity !== null)
+    ) {
+      return signingFingerprint;
     }
     const rootIdentity = deriveRootIdentity({
       encapsulationKeyPair: snapshot.encapsulationKeyPair,

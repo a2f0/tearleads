@@ -1,4 +1,8 @@
-import type { StartedDevicePairing } from "@tearleads/client-sdk";
+import type {
+  SessionTwoFactorCode,
+  StartedDevicePairing,
+  TwoFactorLoginErrorCode,
+} from "@tearleads/client-sdk";
 
 export type PairThisDeviceState =
   | { readonly request: symbol; readonly status: "starting" }
@@ -8,10 +12,18 @@ export type PairThisDeviceState =
       readonly status: "awaiting-approval";
     }
   | {
+      readonly message: string;
+      readonly pairing: StartedDevicePairing;
+      readonly prompt: TwoFactorLoginErrorCode;
+      readonly signingFingerprint: string;
+      readonly status: "awaiting-two-factor";
+    }
+  | {
       readonly pairing: StartedDevicePairing;
       readonly request: symbol;
       readonly signingFingerprint: string;
       readonly status: "completing";
+      readonly twoFactor?: SessionTwoFactorCode | undefined;
     }
   | { readonly message: string; readonly status: "expired" }
   | { readonly message: string; readonly status: "error" };
@@ -47,6 +59,17 @@ export type PairThisDeviceEvent =
     }
   | {
       readonly message: string;
+      readonly prompt: TwoFactorLoginErrorCode;
+      readonly request: symbol;
+      readonly type: "two-factor-required";
+    }
+  | {
+      readonly request: symbol;
+      readonly twoFactor: SessionTwoFactorCode;
+      readonly type: "submit-two-factor";
+    }
+  | {
+      readonly message: string;
       readonly request: symbol;
       readonly type: "complete-failed";
     };
@@ -76,6 +99,46 @@ function isMatchingRequest(
   request: symbol,
 ): boolean {
   return state.status === status && state.request === request;
+}
+
+function transitionCompletionEvent(
+  state: PairThisDeviceState,
+  event: Extract<
+    PairThisDeviceEvent,
+    {
+      readonly type:
+        | "two-factor-required"
+        | "submit-two-factor"
+        | "complete-failed";
+    }
+  >,
+): PairThisDeviceState {
+  switch (event.type) {
+    case "two-factor-required":
+      return state.status === "completing" && state.request === event.request
+        ? {
+            message: event.message,
+            pairing: state.pairing,
+            prompt: event.prompt,
+            signingFingerprint: state.signingFingerprint,
+            status: "awaiting-two-factor",
+          }
+        : state;
+    case "submit-two-factor":
+      return state.status === "awaiting-two-factor"
+        ? {
+            pairing: state.pairing,
+            request: event.request,
+            signingFingerprint: state.signingFingerprint,
+            status: "completing",
+            twoFactor: event.twoFactor,
+          }
+        : state;
+    case "complete-failed":
+      return isMatchingRequest(state, "completing", event.request)
+        ? { message: event.message, status: "error" }
+        : state;
+  }
 }
 
 export function transitionPairThisDevice(
@@ -114,11 +177,9 @@ export function transitionPairThisDevice(
       return isMatchingAwaiting(state, event.pairingId)
         ? { message: event.message, status: "expired" }
         : state;
+    case "two-factor-required":
+    case "submit-two-factor":
     case "complete-failed":
-      return isMatchingRequest(state, "completing", event.request)
-        ? { message: event.message, status: "error" }
-        : state;
-    default:
-      return event satisfies never;
+      return transitionCompletionEvent(state, event);
   }
 }

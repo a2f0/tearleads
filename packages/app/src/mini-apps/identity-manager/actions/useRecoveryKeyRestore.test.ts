@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import type { RecoverWithSeedPhraseOutcome } from "@tearleads/client-sdk";
+import {
+  type RecoverWithSeedPhraseOutcome,
+  TwoFactorLoginError,
+} from "@tearleads/client-sdk";
 import { act, cleanup, fireEvent, renderHook } from "@testing-library/react";
 import type { FormEvent } from "react";
 import * as Session from "../../../providers/crypto/CryptoSessionProvider";
@@ -240,5 +243,46 @@ test("does not run cold recovery when login fails for a non-removal reason such 
   await act(() => view.result.current.restoreRecoveryKey(submit));
 
   expect(recoverWithSeedPhrase).not.toHaveBeenCalled();
+  expect(feedback.setStatus).toHaveBeenCalledWith("Recovery key restored.");
+});
+
+test("prompts for two-factor code during removed-device cold recovery and retries with it", async () => {
+  login.mockImplementation(() => Promise.resolve(false));
+  state.deviceSignInRemoved = true;
+  let calls = 0;
+  recoverWithSeedPhrase.mockImplementation(
+    async (_phrase, options?: unknown) => {
+      calls += 1;
+      if (calls === 1) throw new TwoFactorLoginError("two_factor_required");
+      expect(options).toEqual({
+        twoFactor: { code: "123456", method: "totp", rememberDevice: false },
+      });
+      return {
+        deviceId: "dev-2fa",
+        removedDeviceCount: 0,
+        signingFingerprint: "identity-a",
+        status: "recovered",
+        userId: "user-1",
+      };
+    },
+  );
+
+  const view = renderHook(() => useRecoveryKeyRestore(feedback));
+  act(() => view.result.current.setRestorePassphrase("recovery phrase"));
+  await act(() => view.result.current.restoreRecoveryKey(submit));
+
+  expect(view.result.current.twoFactorPrompt).toBe("two_factor_required");
+  expect(feedback.setStatus).not.toHaveBeenCalledWith("Recovery key restored.");
+
+  let ok = false;
+  await act(async () => {
+    ok = await view.result.current.submitTwoFactor({
+      code: "123456",
+      method: "totp",
+      rememberDevice: false,
+    });
+  });
+  expect(ok).toBe(true);
+  expect(view.result.current.twoFactorPrompt).toBeNull();
   expect(feedback.setStatus).toHaveBeenCalledWith("Recovery key restored.");
 });

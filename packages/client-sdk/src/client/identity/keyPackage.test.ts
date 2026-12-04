@@ -5,6 +5,7 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
+import { createIdentity } from "./index";
 import {
   createIdentityKeyPackage,
   IDENTITY_KEY_PACKAGE_FORMAT,
@@ -53,5 +54,33 @@ describe("device-backed identity key package (version 2)", () => {
     await expect(parseIdentityKeyPackage(forgedPackage)).rejects.toThrow(
       "fingerprint does not match",
     );
+  });
+
+  test("refreshSigningFingerprint preserves snapshot identity when fingerprint is unchanged", async () => {
+    const identity = createIdentity(
+      undefined,
+      {
+        prepareIdentityChange: () => ({
+          commit: () => undefined,
+          isCurrent: () => true,
+        }),
+      },
+      () => undefined,
+    );
+    await identity.setKeyPairs({
+      encapsulationKeyPair: generateKemSeedAndKeyPair(),
+      signingKeyPair: generateSigningSeedAndKeyPair(),
+    });
+    const before = identity.snapshot;
+    let notifications = 0;
+    identity.subscribe(() => {
+      notifications += 1;
+    });
+    const first = await identity.refreshSigningFingerprint();
+    const second = await identity.refreshSigningFingerprint();
+    expect(first).toBe(before.signingFingerprint);
+    expect(second).toBe(before.signingFingerprint);
+    expect(identity.snapshot).toBe(before);
+    expect(notifications).toBe(0);
   });
 });

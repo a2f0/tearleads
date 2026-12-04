@@ -1,0 +1,160 @@
+import type { ApiClient } from "@tearleads/api-client";
+import {
+  authorUserDeviceState,
+  createUserKeyEpochSecret,
+  recoverUserKeyEpochSecrets,
+  type UserDeviceChainProgress,
+  type UserDeviceKeys,
+  userDeviceStateCheckpoint,
+} from "@tearleads/crypto";
+import { markPendingPersonalOrgRotation } from "../../data/trustedUserIdentity";
+import type { Database } from "../runtime/database";
+import { readChain, readVerifiedHead, Unavailable } from "./deviceChainRead";
+import type { Deadlined } from "./deviceEnrollment";
+import { MAX_ATTEMPTS } from "./deviceManagement";
+
+const RECOVERY_TIMEOUT_MS = 30_000;
+
+export interface EnrollRecoveredDeviceInput {
+  readonly api: ApiClient;
+  readonly execSql: NonNullable<Database["execSql"]>;
+  readonly identityTrustDomain: string;
+  readonly label: string | null;
+  readonly newDevice: UserDeviceKeys;
+  readonly removeOtherDevices: boolean;
+  readonly rootRecoveryKeyPair: {
+    readonly publicKey: Uint8Array;
+    readonly secretKey: Uint8Array;
+  };
+  readonly rootSigningKeyPair: {
+    readonly signingPrivateKey: Uint8Array;
+    readonly signingPublicKey: Uint8Array;
+  };
+  readonly userId: string;
+}
+
+export interface EnrolledRecoveredDevice {
+  readonly keyEpochSecrets: readonly Uint8Array[];
+  readonly progress: UserDeviceChainProgress;
+  readonly removedDeviceCount: number;
+}
+
+function selectNextRecoveryEpochSecrets(
+  priorSecrets: readonly Uint8Array[],
+  removeCount: number,
+): readonly Uint8Array[] {
+  if (priorSecrets.length === 0) return [createUserKeyEpochSecret()];
+  return removeCount > 0
+    ? [...priorSecrets, createUserKeyEpochSecret()]
+    : priorSecrets;
+}
+
+async function attemptEnrollRecoveredDevice(
+  input: EnrollRecoveredDeviceInput,
+  deadlinedInput: Deadlined,
+  identity: {
+    readonly rootRecoveryPublicKey: Uint8Array;
+    readonly rootSigningPublicKey: Uint8Array;
+    readonly userId: string;
+  },
+): Promise<EnrolledRecoveredDevice | null> {
+  const progress = await readChain(deadlinedInput, identity);
+  const head = progress
+    ? await readVerifiedHead(deadlinedInput, progress)
+    : null;
+  if (progress && !head) return null;
+  const priorSecrets = head
+    ? await recoverUserKeyEpochSecrets({
+        deviceId: null,
+        secretKey: input.rootRecoveryKeyPair.secretKey,
+        verified: head,
+      })
+    : [];
+  const removeDeviceIds =
+    input.removeOtherDevices && progress
+      ? progress.devices
+          .filter((device) => device.removedVersion === null)
+          .map((device) => device.deviceId)
+      : [];
+  const keyEpochSecrets = selectNextRecoveryEpochSecrets(
+    priorSecrets,
+    removeDeviceIds.length,
+  );
+  const authored = await authorUserDeviceState({
+    addDevices: [
+      {
+        deviceId: input.newDevice.deviceId,
+        encapsulationPublicKey: input.newDevice.encapsulationKeyPair.publicKey,
+        label: input.label,
+        signingPublicKey: input.newDevice.signingKeyPair.signingPublicKey,
+      },
+    ],
+    identity,
+    keyEpochSecrets,
+    progress,
+    removeDeviceIds,
+    signedAt: new Date().toISOString(),
+    signer: {
+      kind: "root",
+      signingPrivateKey: input.rootSigningKeyPair.signingPrivateKey,
+    },
+  });
+  if (removeDeviceIds.length > 0) {
+    await markPendingPersonalOrgRotation(
+      input.execSql,
+      { identityTrustDomain: input.identityTrustDomain, userId: input.userId },
+      authored.bundle.link.state.keyEpoch,
+    );
+  }
+  const result = await input.api.commitUserDeviceStateResult(
+    authored.bundle,
+    deadlinedInput.request,
+  );
+  if (!result.ok) {
+    if (result.status === 409) return null;
+    throw new Unavailable(result.message);
+  }
+  const committed = userDeviceStateCheckpoint(authored.progress);
+  if (
+    result.data.head.userId !== committed.userId ||
+    result.data.head.version !== committed.version ||
+    result.data.head.stateHash !== committed.stateHash
+  ) {
+    throw new Unavailable("the server reported a head it was not sent");
+  }
+  return {
+    keyEpochSecrets,
+    progress: authored.progress,
+    removedDeviceCount: removeDeviceIds.length,
+  };
+}
+
+export async function enrollRecoveredDeviceOnChain(
+  input: EnrollRecoveredDeviceInput,
+): Promise<EnrolledRecoveredDevice> {
+  const signal = AbortSignal.timeout(RECOVERY_TIMEOUT_MS);
+  const deadlinedInput: Deadlined = {
+    api: input.api,
+    execSql: input.execSql,
+    identityTrustDomain: input.identityTrustDomain,
+    isCurrent: () => !signal.aborted,
+    request: { reportErrors: false, signal },
+    rootRecoveryKeyPair: input.rootRecoveryKeyPair,
+    rootSigningKeyPair: input.rootSigningKeyPair,
+    userId: input.userId,
+  };
+  const identity = {
+    rootRecoveryPublicKey: input.rootRecoveryKeyPair.publicKey,
+    rootSigningPublicKey: input.rootSigningKeyPair.signingPublicKey,
+    userId: input.userId,
+  };
+  for (let tries = 0; tries < MAX_ATTEMPTS; tries += 1) {
+    const enrolled = await attemptEnrollRecoveredDevice(
+      input,
+      deadlinedInput,
+      identity,
+    );
+    if (enrolled) return enrolled;
+  }
+  throw new Unavailable("the device chain kept changing during recovery");
+}

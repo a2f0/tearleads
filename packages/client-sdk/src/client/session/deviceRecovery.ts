@@ -1,49 +1,38 @@
 import type { ApiClient } from "@tearleads/api-client";
 import {
-  authorUserDeviceState,
-  createUserKeyEpochSecret,
   generateIdentityKeyPairsFromSeedPhrase,
   generateUserDeviceKeys,
   KeyingVerificationError,
-  recoverUserKeyEpochSecrets,
   toFingerprint,
   type UserDeviceChainProgress,
   type UserDeviceKeys,
-  userDeviceStateCheckpoint,
+  type userDeviceStateCheckpoint,
   validateIdentitySeedPhrase,
 } from "@tearleads/crypto";
 import {
   runWithSecurityIncidentReporting,
   type SecurityIncidentReporter,
 } from "../../data/shared/securityIncidents";
-import {
-  type LocalUserIdentityCandidate,
-  markPendingPersonalOrgRotation,
-} from "../../data/trustedUserIdentity";
+import type { LocalUserIdentityCandidate } from "../../data/trustedUserIdentity";
 import type { Identity } from "../identity";
 import type { Database } from "../runtime/database";
 import {
   commitDeviceBackedIdentitySession,
   persistEnrolledDeviceIdentity,
-  readChain,
-  readVerifiedHead,
   revokeSessionBestEffort,
   Unavailable,
 } from "./deviceChainRead";
-import type { Deadlined } from "./deviceEnrollment";
-import { MAX_ATTEMPTS } from "./deviceManagement";
 import type {
   DevicePairingSessionCommitter,
   RecoverWithSeedPhraseOptions,
   RecoverWithSeedPhraseOutcome,
 } from "./devicePairingTypes";
+import { enrollRecoveredDeviceOnChain } from "./deviceRecoveryEnroll";
 import { normalizeDeviceLabel } from "./deviceRename";
 import type { DeviceEncryptionKeyScope } from "./installDeviceState";
 import type { Session } from "./sessionTypes";
 
 export type { RecoverWithSeedPhraseOptions, RecoverWithSeedPhraseOutcome };
-
-const RECOVERY_TIMEOUT_MS = 30_000;
 
 export interface DeviceRecoveryDependencies {
   readonly api: ApiClient;
@@ -77,148 +66,33 @@ export interface DeviceRecoveryDependencies {
   readonly session: () => Session;
 }
 
-interface EnrollRecoveredDeviceInput {
-  readonly api: ApiClient;
+async function rotatePersonalOrgAfterRecovery(input: {
+  readonly dependencies: DeviceRecoveryDependencies;
   readonly execSql: NonNullable<Database["execSql"]>;
-  readonly identityTrustDomain: string;
-  readonly label: string | null;
-  readonly newDevice: UserDeviceKeys;
-  readonly removeOtherDevices: boolean;
-  readonly rootRecoveryKeyPair: {
-    readonly publicKey: Uint8Array;
-    readonly secretKey: Uint8Array;
-  };
-  readonly rootSigningKeyPair: {
-    readonly signingPrivateKey: Uint8Array;
-    readonly signingPublicKey: Uint8Array;
-  };
-  readonly userId: string;
-}
-
-interface EnrolledRecoveredDevice {
-  readonly keyEpochSecrets: readonly Uint8Array[];
-  readonly progress: UserDeviceChainProgress;
   readonly removedDeviceCount: number;
-}
-
-function selectNextRecoveryEpochSecrets(
-  priorSecrets: readonly Uint8Array[],
-  removeCount: number,
-): readonly Uint8Array[] {
-  if (priorSecrets.length === 0) return [createUserKeyEpochSecret()];
-  return removeCount > 0
-    ? [...priorSecrets, createUserKeyEpochSecret()]
-    : priorSecrets;
-}
-
-async function attemptEnrollRecoveredDevice(
-  input: EnrollRecoveredDeviceInput,
-  deadlinedInput: Deadlined,
-  identity: {
-    readonly rootRecoveryPublicKey: Uint8Array;
-    readonly rootSigningPublicKey: Uint8Array;
-    readonly userId: string;
-  },
-): Promise<EnrolledRecoveredDevice | null> {
-  const progress = await readChain(deadlinedInput, identity);
-  const head = progress
-    ? await readVerifiedHead(deadlinedInput, progress)
-    : null;
-  if (progress && !head) return null;
-  const priorSecrets = head
-    ? await recoverUserKeyEpochSecrets({
-        deviceId: null,
-        secretKey: input.rootRecoveryKeyPair.secretKey,
-        verified: head,
-      })
-    : [];
-  const removeDeviceIds =
-    input.removeOtherDevices && progress
-      ? progress.devices
-          .filter((device) => device.removedVersion === null)
-          .map((device) => device.deviceId)
-      : [];
-  const keyEpochSecrets = selectNextRecoveryEpochSecrets(
-    priorSecrets,
-    removeDeviceIds.length,
-  );
-  const authored = await authorUserDeviceState({
-    addDevices: [
-      {
-        deviceId: input.newDevice.deviceId,
-        encapsulationPublicKey: input.newDevice.encapsulationKeyPair.publicKey,
-        label: input.label,
-        signingPublicKey: input.newDevice.signingKeyPair.signingPublicKey,
-      },
-    ],
-    identity,
-    keyEpochSecrets,
-    progress,
-    removeDeviceIds,
-    signedAt: new Date().toISOString(),
-    signer: {
-      kind: "root",
-      signingPrivateKey: input.rootSigningKeyPair.signingPrivateKey,
-    },
-  });
-  if (removeDeviceIds.length > 0) {
-    await markPendingPersonalOrgRotation(
-      input.execSql,
-      { identityTrustDomain: input.identityTrustDomain, userId: input.userId },
-      authored.bundle.link.state.keyEpoch,
-    );
-  }
-  const result = await input.api.commitUserDeviceStateResult(
-    authored.bundle,
-    deadlinedInput.request,
-  );
-  if (!result.ok) {
-    if (result.status === 409) return null;
-    throw new Unavailable(result.message);
-  }
-  const committed = userDeviceStateCheckpoint(authored.progress);
+  readonly targetKeyEpoch: number;
+  readonly userId: string;
+}): Promise<boolean | undefined> {
   if (
-    result.data.head.userId !== committed.userId ||
-    result.data.head.version !== committed.version ||
-    result.data.head.stateHash !== committed.stateHash
+    input.removedDeviceCount <= 0 ||
+    !input.dependencies.onOtherDeviceRemoved
   ) {
-    throw new Unavailable("the server reported a head it was not sent");
+    return undefined;
   }
-  return {
-    keyEpochSecrets,
-    progress: authored.progress,
-    removedDeviceCount: removeDeviceIds.length,
-  };
-}
-
-async function enrollRecoveredDeviceOnChain(
-  input: EnrollRecoveredDeviceInput,
-): Promise<EnrolledRecoveredDevice> {
-  const signal = AbortSignal.timeout(RECOVERY_TIMEOUT_MS);
-  const deadlinedInput: Deadlined = {
-    api: input.api,
-    execSql: input.execSql,
-    identityTrustDomain: input.identityTrustDomain,
-    isCurrent: () => !signal.aborted,
-    request: { reportErrors: false, signal },
-    rootRecoveryKeyPair: input.rootRecoveryKeyPair,
-    rootSigningKeyPair: input.rootSigningKeyPair,
-    userId: input.userId,
-  };
-  const identity = {
-    rootRecoveryPublicKey: input.rootRecoveryKeyPair.publicKey,
-    rootSigningPublicKey: input.rootSigningKeyPair.signingPublicKey,
-    userId: input.userId,
-  };
-  for (let tries = 0; tries < MAX_ATTEMPTS; tries += 1) {
-    const enrolled = await attemptEnrollRecoveredDevice(
-      input,
-      deadlinedInput,
-      identity,
-    );
-    if (enrolled) return enrolled;
+  const signedIn = input.dependencies.session().captureSignIn();
+  try {
+    const rotation = await input.dependencies.onOtherDeviceRemoved({
+      execSql: input.execSql,
+      stillCurrent: signedIn,
+      targetKeyEpoch: input.targetKeyEpoch,
+      userId: input.userId,
+    });
+    return rotation.rotated;
+  } catch {
+    // The durable pending-rotation marker is already persisted in SQLite and
+    // will retry on the next sync; never fail an already-committed recovery.
+    return false;
   }
-  throw new Unavailable("the device chain kept changing during recovery");
 }
 
 async function commitRecoveredDeviceSession(input: {
@@ -232,6 +106,7 @@ async function commitRecoveredDeviceSession(input: {
   readonly execSql: NonNullable<Database["execSql"]>;
   readonly newDevice: UserDeviceKeys;
   readonly onSessionCommitted: () => void;
+  readonly rememberTwoFactorDevice: boolean;
   readonly rootAuth: {
     readonly twoFactorDeviceToken?: string | undefined;
     readonly userId: string;
@@ -239,16 +114,19 @@ async function commitRecoveredDeviceSession(input: {
   readonly rootFingerprint: string;
   readonly rootRecoveryPublicKey: Uint8Array;
   readonly rootSigningPublicKey: Uint8Array;
+  readonly twoFactorDeviceToken?: string | undefined;
 }): Promise<RecoverWithSeedPhraseOutcome> {
   const { dependencies, enrolled, execSql, newDevice, rootAuth } = input;
   const deviceFingerprint = await toFingerprint(
     newDevice.signingKeyPair.signingPublicKey,
   );
+  const effectiveTwoFactorToken =
+    rootAuth.twoFactorDeviceToken ?? input.twoFactorDeviceToken;
   const deviceAuth = await dependencies.api.authenticate(
     deviceFingerprint,
     newDevice.signingKeyPair.signingPrivateKey,
-    rootAuth.twoFactorDeviceToken
-      ? { twoFactorDeviceToken: rootAuth.twoFactorDeviceToken }
+    effectiveTwoFactorToken
+      ? { twoFactorDeviceToken: effectiveTwoFactorToken }
       : {},
   );
   if (!deviceAuth || deviceAuth.userId !== rootAuth.userId) {
@@ -260,10 +138,13 @@ async function commitRecoveredDeviceSession(input: {
       status: "unavailable",
     };
   }
+  const persistedTwoFactorToken = input.rememberTwoFactorDevice
+    ? (rootAuth.twoFactorDeviceToken ?? deviceAuth.twoFactorDeviceToken)
+    : undefined;
   let sessionCommitted = false;
   try {
     await commitDeviceBackedIdentitySession({
-      auth: deviceAuth,
+      auth: { ...deviceAuth, twoFactorDeviceToken: persistedTwoFactorToken },
       checkpoint: input.checkpoint,
       commitAuthenticatedSession: dependencies.commitAuthenticatedSession,
       databaseId: dependencies.database.id,
@@ -287,23 +168,13 @@ async function commitRecoveredDeviceSession(input: {
     }
     throw error;
   }
-  let personalOrgRotated: boolean | undefined;
-  if (enrolled.removedDeviceCount > 0 && dependencies.onOtherDeviceRemoved) {
-    const signedIn = dependencies.session().captureSignIn();
-    try {
-      const rotation = await dependencies.onOtherDeviceRemoved({
-        execSql,
-        stillCurrent: signedIn,
-        targetKeyEpoch: enrolled.progress.head.keyEpoch,
-        userId: deviceAuth.userId,
-      });
-      personalOrgRotated = rotation.rotated;
-    } catch {
-      // The durable pending-rotation marker is already persisted in SQLite and
-      // will retry on the next sync; never fail an already-committed recovery.
-      personalOrgRotated = false;
-    }
-  }
+  const personalOrgRotated = await rotatePersonalOrgAfterRecovery({
+    dependencies,
+    execSql,
+    removedDeviceCount: enrolled.removedDeviceCount,
+    targetKeyEpoch: enrolled.progress.head.keyEpoch,
+    userId: deviceAuth.userId,
+  });
   return {
     deviceId: newDevice.deviceId,
     ...(personalOrgRotated !== undefined ? { personalOrgRotated } : {}),
@@ -312,6 +183,21 @@ async function commitRecoveredDeviceSession(input: {
     status: "recovered",
     userId: deviceAuth.userId,
   };
+}
+
+function buildRootRecoverySecondFactor(
+  options: RecoverWithSeedPhraseOptions | undefined,
+  sessionTwoFactorToken: string | undefined,
+) {
+  // Request a temporary 2FA device token when a typed second factor is given
+  // so the immediately-following device-key sign-in never strands a 2FA
+  // account after the chain commits; only persist it if rememberDevice is set.
+  if (options?.twoFactor) {
+    return { twoFactor: { ...options.twoFactor, rememberDevice: true } };
+  }
+  return sessionTwoFactorToken
+    ? { twoFactorDeviceToken: sessionTwoFactorToken }
+    : {};
 }
 
 async function executeRecoveryWithDerivedKeys(input: {
@@ -337,6 +223,8 @@ async function executeRecoveryWithDerivedKeys(input: {
     rootSigningPublicKey,
   } = input;
   const previousAuthToken = dependencies.session().authToken;
+  const sessionTwoFactorToken =
+    dependencies.session().snapshot?.twoFactorDeviceToken ?? undefined;
   let rootAuthToken: string | null = null;
   let committed = false;
 
@@ -344,9 +232,7 @@ async function executeRecoveryWithDerivedKeys(input: {
     const rootAuth = await dependencies.api.authenticate(
       rootFingerprint,
       derived.signingKeyPair.signingPrivateKey,
-      input.options?.twoFactor
-        ? { twoFactor: { ...input.options.twoFactor } }
-        : {},
+      buildRootRecoverySecondFactor(input.options, sessionTwoFactorToken),
     );
     if (!rootAuth) {
       return {
@@ -391,10 +277,14 @@ async function executeRecoveryWithDerivedKeys(input: {
       onSessionCommitted: () => {
         committed = true;
       },
+      rememberTwoFactorDevice:
+        input.options?.twoFactor?.rememberDevice ??
+        Boolean(sessionTwoFactorToken),
       rootAuth,
       rootFingerprint,
       rootRecoveryPublicKey,
       rootSigningPublicKey,
+      twoFactorDeviceToken: sessionTwoFactorToken,
     });
     if (committed) {
       await revokeSessionBestEffort(dependencies.api, rootAuth.token);
@@ -453,17 +343,27 @@ async function runSeedPhraseRecovery(
         status: "unavailable",
       };
     }
-    return await executeRecoveryWithDerivedKeys({
-      dependencies,
-      derived,
-      execSql,
-      identityTrustDomain,
-      normalizedLabel,
-      options,
-      rootFingerprint,
-      rootRecoveryPublicKey,
-      rootSigningPublicKey,
-    });
+    return await runWithSecurityIncidentReporting(
+      dependencies.reportSecurityIncident,
+      {
+        objectId: dependencies.session().userId ?? rootFingerprint,
+        objectKind: "user",
+        operation: "user.devices.recover",
+        organizationId: dependencies.session().organizationId,
+      },
+      () =>
+        executeRecoveryWithDerivedKeys({
+          dependencies,
+          derived,
+          execSql,
+          identityTrustDomain,
+          normalizedLabel,
+          options,
+          rootFingerprint,
+          rootRecoveryPublicKey,
+          rootSigningPublicKey,
+        }),
+    );
   } finally {
     // Root private keys are always wiped after recovery, regardless of outcome.
     derived.signingKeyPair.signingPrivateKey.fill(0);
@@ -476,14 +376,5 @@ export function recoverUserDeviceWithSeedPhrase(
   seedPhrase: string,
   options?: RecoverWithSeedPhraseOptions,
 ): Promise<RecoverWithSeedPhraseOutcome> {
-  return runWithSecurityIncidentReporting(
-    dependencies.reportSecurityIncident,
-    {
-      objectId: dependencies.session().userId ?? "",
-      objectKind: "user",
-      operation: "user.devices.recover",
-      organizationId: dependencies.session().organizationId,
-    },
-    () => runSeedPhraseRecovery(dependencies, seedPhrase, options),
-  );
+  return runSeedPhraseRecovery(dependencies, seedPhrase, options);
 }

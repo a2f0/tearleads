@@ -1,4 +1,7 @@
-import type { StartedDevicePairing } from "@tearleads/client-sdk";
+import type {
+  SessionTwoFactorCode,
+  StartedDevicePairing,
+} from "@tearleads/client-sdk";
 import encodeQR from "qr";
 import {
   type Dispatch,
@@ -8,6 +11,10 @@ import {
   useReducer,
   useRef,
 } from "react";
+import {
+  TWO_FACTOR_MESSAGES,
+  twoFactorRefusal,
+} from "../../../identity/useAuthenticateAction";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {
@@ -18,6 +25,7 @@ import {
   MiniAppToolbar,
 } from "../../mini-app/MiniAppLayout";
 import { useMiniAppDetailBackAction } from "../../mini-app/useMiniAppDetailBackAction";
+import { TwoFactorSignInForm } from "../TwoFactorSignInForm";
 import {
   createInitialPairThisDeviceState,
   type PairThisDeviceEvent,
@@ -36,7 +44,6 @@ interface PairThisDevicePanelProps {
 function useStartPairingEffect(
   state: PairThisDeviceState,
   dispatch: Dispatch<PairThisDeviceEvent>,
-  activePairingIdRef: { current: string | null },
 ) {
   const tearleads = useTearleads();
   const startRequest = state.status === "starting" ? state.request : null;
@@ -47,12 +54,13 @@ function useStartPairingEffect(
     void tearleads.devices
       .startPairing()
       .then((outcome) => {
-        if (outcome.status === "started") {
-          if (cancelled) {
+        if (cancelled) {
+          if (outcome.status === "started") {
             void tearleads.devices.cancelPairing(outcome.pairing.pairingId);
-            return;
           }
-          activePairingIdRef.current = outcome.pairing.pairingId;
+          return;
+        }
+        if (outcome.status === "started") {
           dispatch({
             pairing: outcome.pairing,
             request: startRequest,
@@ -60,30 +68,27 @@ function useStartPairingEffect(
           });
           return;
         }
-        if (!cancelled) {
-          dispatch({
-            message: `Could not start device pairing: ${outcome.reason}`,
-            request: startRequest,
-            type: "start-failed",
-          });
-        }
+        dispatch({
+          message: `Could not start device pairing: ${outcome.reason}`,
+          request: startRequest,
+          type: "start-failed",
+        });
       })
       .catch((error: unknown) => {
-        if (!cancelled) {
-          dispatch({
-            message:
-              error instanceof Error
-                ? error.message
-                : "Could not start device pairing.",
-            request: startRequest,
-            type: "start-failed",
-          });
-        }
+        if (cancelled) return;
+        dispatch({
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not start device pairing.",
+          request: startRequest,
+          type: "start-failed",
+        });
       });
     return () => {
       cancelled = true;
     };
-  }, [activePairingIdRef, dispatch, startRequest, tearleads]);
+  }, [dispatch, startRequest, tearleads]);
 }
 
 function dispatchPollOutcome(
@@ -92,10 +97,8 @@ function dispatchPollOutcome(
   >,
   pollingId: string,
   dispatch: Dispatch<PairThisDeviceEvent>,
-  activePairingIdRef: { current: string | null },
 ) {
   if (outcome.status === "expired") {
-    activePairingIdRef.current = null;
     dispatch({
       message: "This pairing code expired. Generate a new code and try again.",
       pairingId: pollingId,
@@ -114,7 +117,6 @@ function dispatchPollOutcome(
 }
 
 async function runPairingPoll(input: {
-  readonly activePairingIdRef: { current: string | null };
   readonly dispatch: Dispatch<PairThisDeviceEvent>;
   readonly isCancelled: () => boolean;
   readonly pollingId: string;
@@ -123,12 +125,7 @@ async function runPairingPoll(input: {
   try {
     const outcome = await input.tearleads.devices.pollPairing(input.pollingId);
     if (input.isCancelled()) return;
-    dispatchPollOutcome(
-      outcome,
-      input.pollingId,
-      input.dispatch,
-      input.activePairingIdRef,
-    );
+    dispatchPollOutcome(outcome, input.pollingId, input.dispatch);
   } catch (error: unknown) {
     if (input.isCancelled()) return;
     input.dispatch({
@@ -145,7 +142,6 @@ async function runPairingPoll(input: {
 function usePollPairingEffect(
   state: PairThisDeviceState,
   dispatch: Dispatch<PairThisDeviceEvent>,
-  activePairingIdRef: { current: string | null },
 ) {
   const tearleads = useTearleads();
   const pollingId =
@@ -159,7 +155,6 @@ function usePollPairingEffect(
       if (cancelled || inFlight) return;
       inFlight = true;
       await runPairingPoll({
-        activePairingIdRef,
         dispatch,
         isCancelled: () => cancelled,
         pollingId,
@@ -172,13 +167,38 @@ function usePollPairingEffect(
       cancelled = true;
       clearInterval(timer);
     };
-  }, [activePairingIdRef, dispatch, pollingId, tearleads]);
+  }, [dispatch, pollingId, tearleads]);
+}
+
+function dispatchFinishError(
+  error: unknown,
+  request: symbol,
+  dispatch: Dispatch<PairThisDeviceEvent>,
+): void {
+  const twoFactorCode = twoFactorRefusal(error);
+  if (twoFactorCode) {
+    dispatch({
+      message: TWO_FACTOR_MESSAGES[twoFactorCode],
+      prompt: twoFactorCode,
+      request,
+      type: "two-factor-required",
+    });
+    return;
+  }
+  dispatch({
+    message:
+      error instanceof Error
+        ? error.message
+        : "Could not finish device pairing.",
+    request,
+    type: "complete-failed",
+  });
 }
 
 function useCompletePairingEffect(
   state: PairThisDeviceState,
   dispatch: Dispatch<PairThisDeviceEvent>,
-  activePairingIdRef: { current: string | null },
+  mountedRef: { current: boolean },
   onPaired: () => void,
 ) {
   const { completeDevicePairing } = useIdentity();
@@ -187,6 +207,7 @@ function useCompletePairingEffect(
   const completingPairingId = completing?.pairing.pairingId ?? null;
   const completingFingerprint = completing?.signingFingerprint ?? null;
   const completingRequest = completing?.request ?? null;
+  const completingTwoFactor = completing?.twoFactor;
 
   useEffect(() => {
     if (
@@ -198,13 +219,17 @@ function useCompletePairingEffect(
       return;
     }
     startedRequestRef.current = completingRequest;
-    // Completion is gated on the reducer's request symbol and startedRequestRef
-    // so an approval state transition or callback identity change never drops
-    // a finish failure or invokes finishPairing twice.
-    void completeDevicePairing(completingPairingId, completingFingerprint)
+    const options = completingTwoFactor
+      ? { twoFactor: completingTwoFactor }
+      : undefined;
+    void completeDevicePairing(
+      completingPairingId,
+      completingFingerprint,
+      options,
+    )
       .then((finished) => {
+        if (!mountedRef.current) return;
         if (finished.status === "paired") {
-          activePairingIdRef.current = null;
           onPaired();
           return;
         }
@@ -215,22 +240,17 @@ function useCompletePairingEffect(
         });
       })
       .catch((error: unknown) => {
-        dispatch({
-          message:
-            error instanceof Error
-              ? error.message
-              : "Could not finish device pairing.",
-          request: completingRequest,
-          type: "complete-failed",
-        });
+        if (!mountedRef.current) return;
+        dispatchFinishError(error, completingRequest, dispatch);
       });
   }, [
-    activePairingIdRef,
     completeDevicePairing,
     completingFingerprint,
     completingPairingId,
     completingRequest,
+    completingTwoFactor,
     dispatch,
+    mountedRef,
     onPaired,
   ]);
 }
@@ -261,12 +281,11 @@ function AwaitingApprovalBody({
         src={qrDataUrl}
       />
       <MiniAppStatus>
-        Confirm this verification code matches your signed-in device:
+        Verify this security code matches on your other device:
       </MiniAppStatus>
-      <MiniAppModalHighlight>
-        <div className="device-pairing-sas">{pairing.sasCode}</div>
+      <MiniAppModalHighlight className="device-pairing-sas">
+        {pairing.sasCode}
       </MiniAppModalHighlight>
-      <MiniAppStatus>Waiting for approval on your other device…</MiniAppStatus>
       <MiniAppToolbar wrap>
         <MiniAppButton onClick={onBack} type="button" variant="ghost">
           Back
@@ -282,80 +301,59 @@ function AwaitingApprovalBody({
   );
 }
 
-export function PairThisDevicePanel({
+function PairThisDeviceView({
   onBack,
-  onPaired,
-}: PairThisDevicePanelProps) {
-  const tearleads = useTearleads();
-  const initialRequestRef = useRef<symbol | null>(null);
-  if (initialRequestRef.current === null) {
-    initialRequestRef.current = Symbol("initial-pairing");
-  }
-  const [state, dispatch] = useReducer(
-    transitionPairThisDevice,
-    initialRequestRef.current,
-    createInitialPairThisDeviceState,
-  );
-  const activePairingIdRef = useRef<string | null>(null);
-
-  useStartPairingEffect(state, dispatch, activePairingIdRef);
-  usePollPairingEffect(state, dispatch, activePairingIdRef);
-  useCompletePairingEffect(state, dispatch, activePairingIdRef, onPaired);
-
-  const cancelActive = useCallback(() => {
-    const pairingId = activePairingIdRef.current;
-    activePairingIdRef.current = null;
-    if (pairingId) {
-      void tearleads.devices.cancelPairing(pairingId);
-    }
-  }, [tearleads]);
-
-  useEffect(() => () => cancelActive(), [cancelActive]);
-
-  const handleBack = useCallback(() => {
-    cancelActive();
-    onBack();
-  }, [cancelActive, onBack]);
-
-  useMiniAppDetailBackAction({
-    label: "Back",
-    onBack: handleBack,
-    priority: 200,
-  });
-
-  const handleRetry = useCallback(() => {
-    cancelActive();
-    dispatch({ request: Symbol("retry-pairing"), type: "start" });
-  }, [cancelActive]);
-
-  const handleCopy = useCallback(() => {
-    if (state.status !== "awaiting-approval") return;
-    const { pairingId, token } = state.pairing;
-    const clipboard = navigator.clipboard;
-    if (!clipboard) return;
-    void clipboard
-      .writeText(token)
-      .then(() => dispatch({ pairingId, type: "copied" }))
-      .catch(() => undefined);
-  }, [state]);
-
+  onCopy,
+  onRetry,
+  onSubmitTwoFactor,
+  state,
+}: {
+  readonly onBack: () => void;
+  readonly onCopy: () => void;
+  readonly onRetry: () => void;
+  readonly onSubmitTwoFactor: (
+    twoFactor: SessionTwoFactorCode,
+  ) => Promise<boolean>;
+  readonly state: PairThisDeviceState;
+}) {
   if (state.status === "starting" || state.status === "completing") {
+    const starting = state.status === "starting";
     return (
       <MiniAppStatePanel
         busy
         description={
-          state.status === "starting"
+          starting
             ? "Generating fresh device keys and a one-time pairing code."
             : "Verifying your account's device chain and signing this device in."
         }
-        title={
-          state.status === "starting"
-            ? "Preparing device pairing"
-            : "Completing pairing"
-        }
+        title={starting ? "Preparing device pairing" : "Completing pairing"}
       >
+        {starting && (
+          <MiniAppToolbar wrap>
+            <MiniAppButton onClick={onBack} type="button" variant="ghost">
+              Back
+            </MiniAppButton>
+          </MiniAppToolbar>
+        )}
+      </MiniAppStatePanel>
+    );
+  }
+
+  if (state.status === "awaiting-two-factor") {
+    return (
+      <MiniAppStatePanel
+        description="Two-factor authentication is required to finish signing this device in."
+        title="Verify two-factor code"
+      >
+        <MiniAppStatus role="alert" tone="error">
+          {state.message}
+        </MiniAppStatus>
+        <TwoFactorSignInForm
+          authenticate={onSubmitTwoFactor}
+          authenticating={false}
+        />
         <MiniAppToolbar wrap>
-          <MiniAppButton onClick={handleBack} type="button" variant="ghost">
+          <MiniAppButton onClick={onBack} type="button" variant="ghost">
             Back
           </MiniAppButton>
         </MiniAppToolbar>
@@ -374,10 +372,10 @@ export function PairThisDevicePanel({
         }
       >
         <MiniAppToolbar wrap>
-          <MiniAppButton onClick={handleBack} type="button" variant="ghost">
+          <MiniAppButton onClick={onBack} type="button" variant="ghost">
             Back
           </MiniAppButton>
-          <MiniAppButton onClick={handleRetry} type="button">
+          <MiniAppButton onClick={onRetry} type="button">
             Generate new code
           </MiniAppButton>
         </MiniAppToolbar>
@@ -392,11 +390,105 @@ export function PairThisDevicePanel({
     >
       <AwaitingApprovalBody
         copied={state.copied}
-        onBack={handleBack}
-        onCopy={handleCopy}
-        onRetry={handleRetry}
+        onBack={onBack}
+        onCopy={onCopy}
+        onRetry={onRetry}
         pairing={state.pairing}
       />
     </MiniAppStatePanel>
+  );
+}
+
+export function PairThisDevicePanel({
+  onBack,
+  onPaired,
+}: PairThisDevicePanelProps) {
+  const tearleads = useTearleads();
+  const initialRequestRef = useRef<symbol | null>(null);
+  if (initialRequestRef.current === null) {
+    initialRequestRef.current = Symbol("initial-pairing");
+  }
+  const [state, dispatch] = useReducer(
+    transitionPairThisDevice,
+    initialRequestRef.current,
+    createInitialPairThisDeviceState,
+  );
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Derive the cancellable pairing id directly from the reducer state.
+  const cancellablePairingId =
+    state.status === "awaiting-approval" ||
+    state.status === "awaiting-two-factor"
+      ? state.pairing.pairingId
+      : null;
+  const cancellablePairingIdRef = useRef<string | null>(null);
+  cancellablePairingIdRef.current = cancellablePairingId;
+
+  useStartPairingEffect(state, dispatch);
+  usePollPairingEffect(state, dispatch);
+  useCompletePairingEffect(state, dispatch, mountedRef, onPaired);
+
+  const cancelActive = useCallback(() => {
+    const pairingId = cancellablePairingIdRef.current;
+    if (pairingId) {
+      void tearleads.devices.cancelPairing(pairingId);
+    }
+  }, [tearleads]);
+
+  useEffect(() => () => cancelActive(), [cancelActive]);
+
+  const handleBack = useCallback(() => {
+    cancelActive();
+    onBack();
+  }, [cancelActive, onBack]);
+
+  useMiniAppDetailBackAction(
+    state.status === "completing"
+      ? null
+      : { label: "Back", onBack: handleBack, priority: 200 },
+  );
+
+  const handleRetry = useCallback(() => {
+    cancelActive();
+    dispatch({ request: Symbol("retry-pairing"), type: "start" });
+  }, [cancelActive]);
+
+  const handleCopy = useCallback(() => {
+    if (state.status !== "awaiting-approval") return;
+    const { pairingId, token } = state.pairing;
+    const clipboard = navigator.clipboard;
+    if (!clipboard) return;
+    void clipboard
+      .writeText(token)
+      .then(() => dispatch({ pairingId, type: "copied" }))
+      .catch(() => undefined);
+  }, [state]);
+
+  const handleSubmitTwoFactor = useCallback(
+    async (twoFactor: SessionTwoFactorCode): Promise<boolean> => {
+      dispatch({
+        request: Symbol("finish-pairing-2fa"),
+        twoFactor,
+        type: "submit-two-factor",
+      });
+      return true;
+    },
+    [],
+  );
+
+  return (
+    <PairThisDeviceView
+      onBack={handleBack}
+      onCopy={handleCopy}
+      onRetry={handleRetry}
+      onSubmitTwoFactor={handleSubmitTwoFactor}
+      state={state}
+    />
   );
 }

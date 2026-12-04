@@ -27,6 +27,26 @@ export interface RootPublicIdentity {
   readonly signingPublicKey: Uint8Array;
 }
 
+export function deriveRootIdentity(options: {
+  encapsulationKeyPair: EncapsulationKeyPair | null;
+  rootIdentity?: RootPublicIdentity | null | undefined;
+  signingFingerprint: string | null;
+  signingKeyPair: SigningKeyPair | null;
+}): RootPublicIdentity | null {
+  if (
+    options.signingKeyPair &&
+    options.encapsulationKeyPair &&
+    options.signingFingerprint
+  ) {
+    return {
+      encapsulationPublicKey: options.encapsulationKeyPair.publicKey,
+      signingFingerprint: options.signingFingerprint,
+      signingPublicKey: options.signingKeyPair.signingPublicKey,
+    };
+  }
+  return options.rootIdentity ?? null;
+}
+
 export interface RootIdentityKeyPackage {
   readonly createdAt: string;
   readonly encapsulationKeyPair: {

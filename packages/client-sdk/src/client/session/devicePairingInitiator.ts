@@ -6,10 +6,8 @@ import {
   formatDevicePairingToken,
   generateUserDeviceKeys,
   KeyingVerificationError,
-  recoverUserKeyEpochSecrets,
   signDevicePairingRequest,
   toFingerprint,
-  type UserDeviceChainProgress,
   type UserDeviceKeys,
   verifyDevicePairingApprovalTag,
 } from "@tearleads/crypto";
@@ -24,12 +22,10 @@ import type { Database } from "../runtime/database";
 import {
   commitDeviceBackedIdentitySession,
   persistEnrolledDeviceIdentity,
-  readChain,
-  readVerifiedHead,
+  readAndUnwrapPairedChain,
   revokeSessionBestEffort,
   Unavailable,
 } from "./deviceChainRead";
-import type { Deadlined } from "./deviceEnrollment";
 import type {
   DevicePairingSessionCommitter,
   FinishDevicePairingOptions,
@@ -84,6 +80,11 @@ export interface DevicePairingInitiatorDependencies {
   readonly session: () => Session;
 }
 
+function wipePairingSession(entry: InternalPairingSession): void {
+  entry.deviceKeys.signingKeyPair.signingPrivateKey.fill(0);
+  entry.deviceKeys.encapsulationKeyPair.secretKey.fill(0);
+}
+
 function pruneExpiredSessions(
   sessions: Map<string, InternalPairingSession>,
 ): void {
@@ -91,91 +92,10 @@ function pruneExpiredSessions(
   for (const [pairingId, entry] of sessions) {
     const expiresAtMs = Date.parse(entry.expiresAt);
     if (!Number.isFinite(expiresAtMs) || expiresAtMs <= now) {
+      wipePairingSession(entry);
       sessions.delete(pairingId);
     }
   }
-}
-
-function assertDeviceActiveInVerifiedChain(
-  progress: UserDeviceChainProgress,
-  deviceKeys: UserDeviceKeys,
-  expectedHeadStateHash: string,
-): void {
-  if (!progress.stateHashes.includes(expectedHeadStateHash)) {
-    throw new KeyingVerificationError(
-      "hash_mismatch",
-      "The approved pairing state hash is absent from the verified device chain",
-    );
-  }
-  const ownDevice = progress.devices.find(
-    (device) =>
-      device.deviceId === deviceKeys.deviceId && device.removedVersion === null,
-  );
-  if (
-    !ownDevice ||
-    ownDevice.signingPublicKey !==
-      bytesToBase64(deviceKeys.signingKeyPair.signingPublicKey) ||
-    ownDevice.encapsulationPublicKey !==
-      bytesToBase64(deviceKeys.encapsulationKeyPair.publicKey)
-  ) {
-    throw new KeyingVerificationError(
-      "signer_mismatch",
-      "This device's keys are not active in the verified device chain",
-    );
-  }
-}
-
-async function readAndUnwrapPairedChain(input: {
-  readonly api: ApiClient;
-  readonly approved: ApprovedPairingPayload;
-  readonly deviceKeys: UserDeviceKeys;
-  readonly execSql: NonNullable<Database["execSql"]>;
-  readonly identityTrustDomain: string;
-}): Promise<{
-  readonly keyEpochSecrets: readonly Uint8Array[];
-  readonly progress: UserDeviceChainProgress;
-}> {
-  const signal = AbortSignal.timeout(PAIRING_TIMEOUT_MS);
-  const deadlinedInput: Deadlined = {
-    api: input.api,
-    execSql: input.execSql,
-    identityTrustDomain: input.identityTrustDomain,
-    isCurrent: () => !signal.aborted,
-    request: { reportErrors: false, signal },
-    rootIdentity: {
-      rootRecoveryPublicKey: input.approved.rootRecoveryPublicKey,
-      rootSigningPublicKey: input.approved.rootSigningPublicKey,
-    },
-    userId: input.approved.userId,
-  };
-  const identity = {
-    rootRecoveryPublicKey: input.approved.rootRecoveryPublicKey,
-    rootSigningPublicKey: input.approved.rootSigningPublicKey,
-    userId: input.approved.userId,
-  };
-  for (let tries = 0; tries < MAX_FINISH_ATTEMPTS; tries += 1) {
-    const progress = await readChain(deadlinedInput, identity);
-    if (!progress) {
-      throw new KeyingVerificationError(
-        "rollback",
-        "The server returned an empty device chain after pairing approval",
-      );
-    }
-    assertDeviceActiveInVerifiedChain(
-      progress,
-      input.deviceKeys,
-      input.approved.headStateHash,
-    );
-    const head = await readVerifiedHead(deadlinedInput, progress);
-    if (!head) continue;
-    const keyEpochSecrets = await recoverUserKeyEpochSecrets({
-      deviceId: input.deviceKeys.deviceId,
-      secretKey: input.deviceKeys.encapsulationKeyPair.secretKey,
-      verified: head,
-    });
-    return { keyEpochSecrets, progress };
-  }
-  throw new Unavailable("the device chain kept changing during pairing");
 }
 
 async function startPairingSession(
@@ -262,6 +182,7 @@ async function pollPairingSession(
   );
   if (!result.ok) {
     if (result.status === 404) {
+      wipePairingSession(entry);
       sessions.delete(pairingId);
       return { status: "expired" };
     }
@@ -318,8 +239,8 @@ async function persistAndCommitPairedDevice(input: {
     api: dependencies.api,
     approved,
     deviceKeys: entry.deviceKeys,
-    execSql,
-    identityTrustDomain,
+    maxAttempts: MAX_FINISH_ATTEMPTS,
+    timeoutMs: PAIRING_TIMEOUT_MS,
   });
   const checkpoint = await persistEnrolledDeviceIdentity({
     database: dependencies.database,
@@ -473,6 +394,7 @@ export function createDevicePairingInitiator(
       const entry = sessions.get(pairingId);
       sessions.delete(pairingId);
       if (!entry) return;
+      wipePairingSession(entry);
       await dependencies.api
         .cancelDevicePairingResult(pairingId, entry.statusToken, {
           reportErrors: false,

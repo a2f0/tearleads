@@ -5,6 +5,7 @@ import {
   type RecoveryKeyFeedback,
   useRecoveryKeyDisclosure,
 } from "../../../components/identity/recovery-key/useRecoveryKeyDisclosure";
+import { TwoFactorSignInForm } from "../../../components/identity/TwoFactorSignInForm";
 import {
   MiniAppSection,
   MiniAppSectionHeading,
@@ -59,7 +60,10 @@ export function IdentityManagerRecoveryKeySection() {
           if (tab === "recovery") {
             setStatus(null);
           }
-          if (tab !== "recovery") restore.setRestorePassphrase("");
+          if (tab !== "recovery") {
+            restore.setRestorePassphrase("");
+            restore.clearPendingTwoFactor();
+          }
           setActiveTab(tab);
         }}
         tabs={RECOVERY_KEY_TABS}
@@ -78,6 +82,11 @@ export function IdentityManagerRecoveryKeySection() {
               seedPhrase={seedPhrase}
             />
           )
+        ) : restore.twoFactorPrompt ? (
+          <TwoFactorSignInForm
+            authenticate={restore.submitTwoFactor}
+            authenticating={restore.busy === "restore"}
+          />
         ) : (
           <RecoveryKeyRestoreForm
             key={signingFingerprint ?? "no-identity"}

@@ -3,7 +3,12 @@ import {
   type LoginSecondFactor,
   TwoFactorLoginError,
 } from "@tearleads/api-client";
+import {
+  challengeOperation,
+  verifyOperation,
+} from "@tearleads/validators/operation";
 import type { SessionIdentityAcknowledgments } from "./sessionIdentityTrust";
+import { sessionLifetime } from "./sessionLifetime";
 import { authenticateUnlessRefused } from "./sessionLoginRefusal";
 import { commitSessionRootAcknowledgment } from "./sessionRootAuthority";
 import type {
@@ -80,36 +85,41 @@ export async function commitDeviceAuthenticatedSession(
   },
 ): Promise<void> {
   const { authentication, deviceKey, rootFingerprint } = input;
-  acknowledgments.remember(authentication.userId, rootFingerprint);
-  await commitSessionRootAcknowledgment({
-    context: {
-      authToken: authentication.token,
-      defaultOrganizationId: authentication.organizationId,
-      isAuthenticated: true,
-      isRoot: authentication.isRoot,
-      organizationId: authentication.organizationId,
-      ...(authentication.twoFactorDeviceToken
-        ? { twoFactorDeviceToken: authentication.twoFactorDeviceToken }
-        : {}),
-      userId: authentication.userId,
-    },
-    onRefused: () => {
-      session.clearAuthentication(false);
-    },
-    reporter: dependencies.reportSecurityIncident,
-    root: authentication,
-    session: {
-      setContext: (context) =>
-        commitSignedIn(dependencies, session, context, {
-          authentication,
-          deviceKey,
-          renewal: false,
-          rootFingerprint,
-        }),
-      snapshot: session.snapshot,
-    },
-    signingFingerprint: rootFingerprint,
-  });
+  const attempt = sessionLifetime(session).authentication.start(false);
+  try {
+    acknowledgments.remember(authentication.userId, rootFingerprint);
+    await commitSessionRootAcknowledgment({
+      context: {
+        authToken: authentication.token,
+        defaultOrganizationId: authentication.organizationId,
+        isAuthenticated: true,
+        isRoot: authentication.isRoot,
+        organizationId: authentication.organizationId,
+        ...(authentication.twoFactorDeviceToken
+          ? { twoFactorDeviceToken: authentication.twoFactorDeviceToken }
+          : {}),
+        userId: authentication.userId,
+      },
+      onRefused: () => {
+        session.clearAuthentication(false);
+      },
+      reporter: dependencies.reportSecurityIncident,
+      root: authentication,
+      session: {
+        setContext: (context) =>
+          commitSignedIn(dependencies, session, context, {
+            authentication,
+            deviceKey,
+            renewal: false,
+            rootFingerprint,
+          }),
+        snapshot: session.snapshot,
+      },
+      signingFingerprint: rootFingerprint,
+    });
+  } finally {
+    attempt.finish();
+  }
 }
 
 /** A typed code wins; otherwise a remembered device's token, if any. */
@@ -196,15 +206,9 @@ function requestSignIn(
 }
 
 function isDeviceKeyRejectedAsRemoved(api: ApiClient): boolean {
-  const challengeFailure = api.getRequestFailure?.({
-    method: "POST",
-    path: "/auth/challenge",
-  });
+  const challengeFailure = api.getRequestFailure(challengeOperation);
   if (challengeFailure) return challengeFailure.status === 404;
-  return (
-    api.getRequestFailure?.({ method: "POST", path: "/auth/verify" })
-      ?.status === 404
-  );
+  return api.getRequestFailure(verifyOperation)?.status === 404;
 }
 
 async function resolveDeviceSignInKey(

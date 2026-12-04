@@ -1,6 +1,8 @@
 import type { ApiClient } from "@tearleads/api-client";
 import {
   deviceSignerName,
+  KeyingVerificationError,
+  recoverUserKeyEpochSecrets,
   type UserDeviceChainProgress,
   type UserDeviceKeys,
   type UserDeviceStateLink,
@@ -9,6 +11,7 @@ import {
   verifyUserDeviceChain,
   verifyUserDeviceHeadArtifacts,
 } from "@tearleads/crypto";
+import { bytesToBase64 } from "@tearleads/encoding";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
 import {
   type LocalUserIdentityCandidate,
@@ -253,4 +256,88 @@ export async function commitDeviceBackedIdentitySession(input: {
     },
     deriveUserEncryptionSecretKeys(input.keyEpochSecrets),
   );
+}
+
+function assertDeviceActiveInVerifiedChain(
+  progress: UserDeviceChainProgress,
+  deviceKeys: UserDeviceKeys,
+  expectedHeadStateHash: string,
+): void {
+  if (!progress.stateHashes.includes(expectedHeadStateHash)) {
+    throw new KeyingVerificationError(
+      "hash_mismatch",
+      "The approved pairing state hash is absent from the verified device chain",
+    );
+  }
+  const ownDevice = progress.devices.find(
+    (device) =>
+      device.deviceId === deviceKeys.deviceId && device.removedVersion === null,
+  );
+  if (
+    !ownDevice ||
+    ownDevice.signingPublicKey !==
+      bytesToBase64(deviceKeys.signingKeyPair.signingPublicKey) ||
+    ownDevice.encapsulationPublicKey !==
+      bytesToBase64(deviceKeys.encapsulationKeyPair.publicKey)
+  ) {
+    throw new KeyingVerificationError(
+      "signer_mismatch",
+      "This device's keys are not active in the verified device chain",
+    );
+  }
+}
+
+export async function readAndUnwrapPairedChain(input: {
+  readonly api: Pick<
+    ApiClient,
+    "getUserDeviceChainResult" | "getUserDeviceKeysResult"
+  >;
+  readonly approved: {
+    readonly headStateHash: string;
+    readonly rootRecoveryPublicKey: Uint8Array;
+    readonly rootSigningPublicKey: Uint8Array;
+    readonly userId: string;
+  };
+  readonly deviceKeys: UserDeviceKeys;
+  readonly maxAttempts: number;
+  readonly timeoutMs: number;
+}): Promise<{
+  readonly keyEpochSecrets: readonly Uint8Array[];
+  readonly progress: UserDeviceChainProgress;
+}> {
+  const signal = AbortSignal.timeout(input.timeoutMs);
+  const deadlinedInput: DeviceChainReadInput = {
+    api: input.api,
+    isCurrent: () => !signal.aborted,
+    request: { reportErrors: false, signal },
+    userId: input.approved.userId,
+  };
+  const identity = {
+    rootRecoveryPublicKey: input.approved.rootRecoveryPublicKey,
+    rootSigningPublicKey: input.approved.rootSigningPublicKey,
+    userId: input.approved.userId,
+  };
+  for (let tries = 0; tries < input.maxAttempts; tries += 1) {
+    const progress = await readChain(deadlinedInput, identity);
+    if (!progress) {
+      throw new KeyingVerificationError(
+        "rollback",
+        "The server returned an empty device chain after pairing approval",
+      );
+    }
+    assertDeviceActiveInVerifiedChain(
+      progress,
+      input.deviceKeys,
+      input.approved.headStateHash,
+    );
+    const head = await readVerifiedHead(deadlinedInput, progress);
+    if (!head) continue;
+    const keyEpochSecrets = await recoverUserKeyEpochSecrets({
+      deviceId: input.deviceKeys.deviceId,
+      secretKey: input.deviceKeys.encapsulationKeyPair.secretKey,
+      verified: head,
+    });
+    return { keyEpochSecrets, progress };
+  }
+  throw new Unavailable("the device chain kept changing during pairing");
 }
