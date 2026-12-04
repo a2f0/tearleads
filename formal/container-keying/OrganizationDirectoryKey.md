@@ -7,13 +7,13 @@ group delete writes a directory successor.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Unchanged` / `KeepOrRotate` | `organizationDirectoryKeying` keeps the key, epoch and predecessor envelopes when the Admins projection is unchanged, or rotates when `heldOrganizationSecret` cannot recover the signed key |
-| `verifiable` / `VerificationChanges` | `heldOrganizationSecret` returns the key only when the device holds the signer's KEM secret (`currentUserSecretKey`), exactly one envelope is the signer's, it opens, and `principalSecretKeyMatchesState` matches it to the signed key |
+| `Unchanged` / `KeepOrRotate` | [`organizationDirectoryKeying`](../../packages/client-sdk/src/data/principals/organizationDirectoryKeying.ts) keeps the key, epoch and predecessor envelopes when the Admins projection is unchanged, or rotates when [`heldOrganizationSecret`](../../packages/client-sdk/src/data/principals/organizationDirectoryKeying.ts) cannot recover the signed key |
+| `verifiable` / `VerificationChanges` | `heldOrganizationSecret` returns the key only when the device holds the signer's KEM secret (`currentUserSecretKey`), exactly one envelope is the signer's, it opens, and [`principalSecretKeyMatchesState`](../../packages/client-sdk/src/data/principals/principalKeyValidation.ts) matches it to the signed key |
 | `Grow` | It unwraps the held key with the signer's own envelope (`currentUserSecretKey`), checks it against the signed key, and wraps it only for the added admins |
-| `Shrink` / `RotateOnShrink` | Any removed or changed member rotates to a fresh key wrapped for every remaining admin; `getPrincipalPolicyTransitionMismatch` (`shrink_without_key_rotation`) refuses a shrink that keeps the key |
-| `learned` | Each envelope `wrapDekForRecipients` produces is served to its admin and cannot be withdrawn, so a user keeps every key epoch it ever unwrapped |
-| `RemovedAdminLacksCurrentKey` | Revocation by rotation: `rotatedKeying` wraps the fresh key through `rewrapProjectionMemberEnvelopes` for the remaining admins only |
-| `AdminsHoldCurrentKey` | `keptKeying` re-serves the predecessor's signed envelopes and `rewrapProjectionMemberEnvelopes` wraps the held key for each added admin |
+| `Shrink` / `RotateOnShrink` | Any removed or changed member rotates to a fresh key wrapped for every remaining admin; [`getPrincipalPolicyTransitionMismatch`](../../packages/crypto/src/keying/principalPolicy/principalPolicyTransition.ts) (`shrink_without_key_rotation`) refuses a shrink that keeps the key |
+| `learned` | Each envelope [`wrapDekForRecipients`](../../packages/crypto/src/encapsulation/wrapDek.ts) produces is served to its admin and cannot be withdrawn, so a user keeps every key epoch it ever unwrapped |
+| `RemovedAdminLacksCurrentKey` | Revocation by rotation: [`rotatedKeying`](../../packages/client-sdk/src/data/principals/organizationDirectoryKeying.ts) wraps the fresh key through [`rewrapProjectionMemberEnvelopes`](../../packages/client-sdk/src/data/principals/principalPolicyRecipients.ts) for the remaining admins only |
+| `AdminsHoldCurrentKey` | [`keptKeying`](../../packages/client-sdk/src/data/principals/organizationDirectoryKeying.ts) re-serves the predecessor's signed envelopes and `rewrapProjectionMemberEnvelopes` wraps the held key for each added admin |
 
 Bounds are three users and four key epochs. The action property
 `EpochHeldUnlessShrink` requires every write that removes no admin to keep the

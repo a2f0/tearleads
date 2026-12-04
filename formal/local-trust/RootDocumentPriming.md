@@ -7,10 +7,10 @@ first durable remote acknowledgement must schedule another document pass.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Prime` / `DocumentsWaitForRemoteRoot` | `isContainerAwaitingRemoteCreate` defers document creation while the container lacks a server timestamp |
-| `AcknowledgeRoot` / `ReprimeAfterRemoteAcknowledgment` | `installUpdatedRemoteContainerState` requests document priming after the first durable remote acknowledgement |
+| `Prime` / `DocumentsWaitForRemoteRoot` | [`isContainerAwaitingRemoteCreate`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncShared.ts) defers document creation while the container lacks a server timestamp |
+| `AcknowledgeRoot` / `ReprimeAfterRemoteAcknowledgment` | [`installUpdatedRemoteContainerState`](../../packages/client-sdk/src/workflows/container-contents/remoteHydration/remoteContainers/remoteContainerState.ts) requests document priming after the first durable remote acknowledgement |
 | `FailAcknowledgement` / `AcknowledgeOnlyOnSuccess` / `RemoteRootIsAcknowledged` | a failed or refused acknowledgement leaves `isContainerAwaitingRemoteCreate` true, so the root stays local until a retry succeeds |
-| `DeferredDocumentsAreScheduled` / `DocumentEventuallySyncs` | `primeStoreDocuments` reopens pending document stores and requests their sync |
+| `DeferredDocumentsAreScheduled` / `DocumentEventuallySyncs` | [`primeStoreDocuments`](../../packages/client-sdk/src/stores/container-contents/documentWork/documentRecovery.ts) reopens pending document stores and requests their sync |
 
 An acknowledgement attempt may fail or be refused any number of times; only a
 successful one marks the root remote (`RemoteRootIsAcknowledged`), and with the

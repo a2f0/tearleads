@@ -25,29 +25,33 @@ The abstraction maps to production at these seams:
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `AdvanceAuthority` / `RevokeLateSigner` | a share, revoke, rekey, or move committed against the ancestor's current path by `assertCurrentContainerPath`; an Admins successor |
-| `CommitDependent` | `assertAccessEventDependenciesMatchRequest`, which refuses a descendant event whose signed citations are not the current heads at commit |
-| `HonestSync` / `DishonestSync` | `verifyContainerWriterProjection` verifying the served path through `verifyContainerManifestPath`; `verifyDocumentWriterProjection` verifying the served document head and history through `verifyDocumentManifestBundle`; `verifyPrincipalPolicyBundle` for a group policy |
-| `DropAuthorityReference` / `DeleteAuthority` | a group grant becomes history-only; `deleteOrganizationGroupRows` removes encrypted group payloads and key envelopes while retaining signed public policy states |
-| `AuthorityEvidenceServed` | `loadProjectionPolicyEvidence` adds public policy and directory history after projection access is authorized; `verifyProjectionPolicyEvidence` checks signatures, directory commitments and historical group scope |
+| `AdvanceAuthority` / `RevokeLateSigner` | a share, revoke, rekey, or move committed against the ancestor's current path by [`assertCurrentContainerPath`](../../packages/api/src/workflows/containers/mutations/shared/manifests.ts); an Admins successor |
+| `CommitDependent` | [`assertAccessEventDependenciesMatchRequest`](../../packages/api/src/workflows/containers/mutations/shared/events.ts), which refuses a descendant event whose signed citations are not the current heads at commit |
+| `HonestSync` / `DishonestSync` | [`verifyContainerWriterProjection`](../../packages/client-sdk/src/data/keyingProjectionVerification/container/containerProjectionVerification.ts) verifying the served path through [`verifyContainerManifestPath`](../../packages/client-sdk/src/data/keyingProjectionVerification/container/containerPathVerification.ts); [`verifyDocumentWriterProjection`](../../packages/client-sdk/src/data/keyingProjectionVerification/document/documentProjectionVerification.ts) verifying the served document head and history through [`verifyDocumentManifestBundle`](../../packages/client-sdk/src/data/keyingProjectionVerification/document/documentManifestVerification.ts); [`verifyPrincipalPolicyBundle`](../../packages/crypto/src/keying/principalPolicy/principalPolicy.ts) for a group policy |
+| `DropAuthorityReference` / `DeleteAuthority` | a group grant becomes history-only; [`deleteOrganizationGroupRows`](../../packages/api/src/workflows/organizations/groupDeletion.ts) removes encrypted group payloads and key envelopes while retaining signed public policy states |
+| `AuthorityEvidenceServed` | [`loadProjectionPolicyEvidence`](../../packages/api/src/workflows/principals/projectionPolicyEvidence.ts) adds public policy and directory history after projection access is authorized; [`verifyProjectionPolicyEvidence`](../../packages/client-sdk/src/data/keyingProjectionVerification/principalPolicy/projectionPolicyEvidence.ts) checks signatures, directory commitments and historical group scope |
 | `SyncAuthority` | the ancestor's own projection fetched by `ApiClient.getContainerWriterProjection` |
 | `DeviceWrite` | a content write citing the heads `verifyContainerWriterProjection` verified, which the API commits only against the current path through `assertCurrentContainerPath` |
-| `RollbackOk` / `ForkOk` | `verifyAccessManifestLocalCheckpoint` (rollback, equivocation, and a chain that does not extend the checkpoint); `verifyPrincipalPolicyCheckpoint` |
-| `CitationOk` | `assertCitedAncestorsDoNotRegress`; `verifyPrincipalPolicyExternalAuthorityProgress` |
-| `ServedAuthorityOk` | `assertServedAncestorsDescendFromCitations` on a checkpoint-enforced current path |
-| `SignerOk` | the signer authorized by `verifyContainerAccessManifest` against the path `resolveCitedAncestorPath` rebuilds from the event's citations; `verifyDocumentLinkSetManifest` against the linked-container paths a document event cites; `externalAuthorityIncludesAdminSigner` |
+| `RollbackOk` / `ForkOk` | [`verifyAccessManifestLocalCheckpoint`](../../packages/crypto/src/keying/access/checkpoints.ts) (rollback, equivocation, and a chain that does not extend the checkpoint); [`verifyPrincipalPolicyCheckpoint`](../../packages/crypto/src/keying/principalPolicy/principalPolicy.ts) |
+| `CitationOk` | [`assertCitedAncestorsDoNotRegress`](../../packages/client-sdk/src/data/keyingProjectionVerification/container/containerAncestorCitations.ts); [`verifyPrincipalPolicyExternalAuthorityProgress`](../../packages/crypto/src/keying/principalPolicy/principalPolicyExternalAuthority.ts) |
+| `ServedAuthorityOk` | [`assertServedAncestorsDescendFromCitations`](../../packages/client-sdk/src/data/keyingProjectionVerification/container/containerAncestorCitations.ts) on a checkpoint-enforced current path |
+| `SignerOk` | the signer authorized by [`verifyContainerAccessManifest`](../../packages/crypto/src/keying/containerAccess/containerAccess.ts) against the path [`resolveCitedAncestorPath`](../../packages/client-sdk/src/data/keyingProjectionVerification/container/containerAncestorCitations.ts) rebuilds from the event's citations; [`verifyDocumentLinkSetManifest`](../../packages/crypto/src/keying/documentAccess/documentAccess.ts) against the linked-container paths a document event cites; [`externalAuthorityIncludesAdminSigner`](../../packages/crypto/src/keying/principalPolicy/principalPolicyExternalAuthority.ts) |
 
 Container authorization can also flow through a group: its signed policy
 reference supplies the signer's membership at commit. The group projection
 trace exercises this instance after the group removes the signer.
 
 For this instance, a committed group successor and its directly granted
-container heads advance atomically. `putPrincipalPolicyInTransaction` holds the
-exclusive group-reference lock and runs
-`applyPrincipalContainerRematerializations` in the same transaction.
-`listRequiredContainerRematerializations` requires a
-grant refresh or rekey for every direct grant whose policy reference changes;
-`rematerializationInputs` rejects an omitted update. The HTTP regression
+container heads advance atomically.
+[`putPrincipalPolicyInTransaction`](../../packages/api/src/workflows/principals/putPrincipalPolicy.ts)
+holds the exclusive group-reference lock and runs
+[`applyPrincipalContainerRematerializations`](../../packages/api/src/workflows/principals/principalContainerRematerialization.ts)
+in the same transaction.
+[`listRequiredContainerRematerializations`](../../packages/api/src/workflows/principals/principalContainerRematerialization.ts)
+requires a grant refresh or rekey for every direct grant whose policy reference
+changes;
+[`rematerializationInputs`](../../packages/api/src/workflows/principals/principalContainerRematerialization.ts)
+rejects an omitted update. The HTTP regression
 [`policyContainerRematerialization.test.ts`](../../packages/api/src/routes/principals/policyContainerRematerialization.test.ts)
 checks that an omitted dependent mutation returns 409 and rolls back the group
 rotation, and that same-key-epoch successors also refresh references. Access

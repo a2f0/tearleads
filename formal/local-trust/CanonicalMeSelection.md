@@ -29,11 +29,11 @@ index coverage.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Planned`, `ActualIdentity`, `ResolvedIdentity` | `getSelfContactLocalId`, `deriveStableDocumentId`, and `loadSelfContactSelection`; persisted `documentId` precedes `recoveryDocumentId` and planned derivation |
-| `FinishSelection`, `Candidates` | `loadSelfContactSelection`, `loadSelfContactKnownIds`, `collectSelfContactCandidateIds`, and `advanceSelfContactSelection` selecting only the canonical remote stream, not matching profile fields |
-| `Eligible`, `EnsureSelected` | `inspectSelfContactRecord`, `advanceSelfContactSelection`, and `ensureSelfContactFromRuntime` refusing unavailable, read-only, wrong-placement, or unhydrated targets |
-| `Acknowledge` | `writeSelectedSelfContactIdentity` and the final `loadSelfContactSelection` in `ensureSelfContactFromRuntime` acknowledging the same eligible contact |
-| `ExpireScope`, `AbortStale` | `captureContactsScope` and the caller guard carried through `ensureSelfContactFromRuntime` |
+| `Planned`, `ActualIdentity`, `ResolvedIdentity` | [`getSelfContactLocalId`](../../packages/app/src/stores/contacts/selfContact.ts), [`deriveStableDocumentId`](../../packages/client-sdk/src/data/documents/shared/stableDocumentId.ts), and [`loadSelfContactSelection`](../../packages/app/src/stores/contacts/contactStoreSelfSelection.ts); persisted `documentId` precedes `recoveryDocumentId` and planned derivation |
+| `FinishSelection`, `Candidates` | `loadSelfContactSelection`, [`loadSelfContactKnownIds`](../../packages/app/src/stores/contacts/contactStoreSelfSelection.ts), [`collectSelfContactCandidateIds`](../../packages/app/src/stores/contacts/contactStoreSelfSelection.ts), and [`advanceSelfContactSelection`](../../packages/app/src/stores/contacts/contactStoreSelfSelection.ts) selecting only the canonical remote stream, not matching profile fields |
+| `Eligible`, `EnsureSelected` | [`inspectSelfContactRecord`](../../packages/app/src/stores/contacts/contactStoreSelfSelection.ts), `advanceSelfContactSelection`, and [`ensureSelfContactFromRuntime`](../../packages/app/src/stores/contacts/contactStoreSelfContact.ts) refusing unavailable, read-only, wrong-placement, or unhydrated targets |
+| `Acknowledge` | [`writeSelectedSelfContactIdentity`](../../packages/app/src/stores/contacts/contactStoreSelfContact.ts) and the final `loadSelfContactSelection` in `ensureSelfContactFromRuntime` acknowledging the same eligible contact |
+| `ExpireScope`, `AbortStale` | [`captureContactsScope`](../../packages/app/src/stores/contacts/contactStoreWriteQueue.ts) and the caller guard carried through `ensureSelfContactFromRuntime` |
 
 The content token represents existing names, addresses, and unknown rows.
 Writing self identity fields is intentionally outside that token: updating

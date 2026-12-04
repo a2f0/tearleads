@@ -9,10 +9,10 @@ again.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Commit` / `Revoke` | `storeVerifiedPrincipalStateInTransaction` validates the authorized successor and rotation commitments |
-| `Recover` | `resumeStoredPrincipalHistory` resumes bounded verification; `verifyPrincipalPolicySnapshot` verifies the requested signed chain |
-| `LoseCaches` | `clearProcessVerificationMarkers` discards volatile manifest hints; `accessManifests.verificationMac` markers may be lost, and fresh SDK storage contains no recovered keys |
-| `WriteAllowed` | `validatePrincipalStateIdentityFields` enforces exact representation without an artificial lifetime history budget |
+| `Commit` / `Revoke` | [`storeVerifiedPrincipalStateInTransaction`](../../packages/api/src/access/shared/internal/principalStateStore.ts) validates the authorized successor and rotation commitments |
+| `Recover` | [`resumeStoredPrincipalHistory`](../../packages/api/src/workflows/principals/principalHistoryResume.ts) resumes bounded verification; [`verifyPrincipalPolicySnapshot`](../../packages/crypto/src/keying/principalPolicy/principalPolicy.ts) verifies the requested signed chain |
+| `LoseCaches` | [`clearProcessVerificationMarkers`](../../packages/api/src/workflows/containers/writerProjection/verificationMarkers.ts) discards volatile manifest hints; `accessManifests.verificationMac` markers may be lost, and fresh SDK storage contains no recovered keys |
+| `WriteAllowed` | [`validatePrincipalStateIdentityFields`](../../packages/crypto/src/principalState/principalState.ts) enforces exact representation without an artificial lifetime history budget |
 
 The positive configuration crosses a small modeled ceiling for both principals.
 Two negative controls impose a write cutoff (`CapWrites`) or a cold traversal

@@ -10,15 +10,15 @@ never moves back, and that the root identity can always add a device.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Genesis` / `Eligible` / `CheckSignerActive` / `RootSignsSuccessors` | `getUserDeviceStateTransitionMismatch` accepts a genesis only from the root, and a successor from the root or a device the previous state held active |
-| `CheckKeysNeverReturn` / `RemovedDevicesNeverReturn` | `advanceUserDeviceChain` refuses a device id or key the chain has held before; `someDeviceSigningKey` and `lockSigningKeyClaims` keep a signing key to one device |
-| `Successor` / `CheckRemovalOpensEpoch` / `RemovedDevicesCannotOpenHead` | `authorUserDeviceState` opens a new key epoch for a removal and wraps it to the devices that remain; `getUserDeviceStateTransitionMismatch` refuses a removal that keeps the epoch |
-| `SendSigned` / `CheckExpectedVersion` / `StatesFormOneChain` | `runCommitUserDeviceStateWorkflow` verifies a state against the head under `lockUserDeviceChain`, so a successor of an earlier state is refused |
-| `Store` / `CheckSweepSessions` / `SessionsBelongToActiveDevices` | `commitUserDeviceState` ends the sessions of the devices a state removes; `sessionStandingRefusal` refuses one the sweep missed |
-| `SignIn` / `CheckSignInActive` | `signInKeyOwner` finds a device key only on a device the chain holds active |
-| `Submit` / `CheckSubmittedActive` / `CheckCitation` / `AcceptedArtifactsWereSignedByActiveDevices` | `loadArtifactSignerPublicKey` requires a submitted artifact's device to be active and to cite a state it was active in; `loadStoredAccessEventSigner` requires only the citation |
-| `Read` / `CheckCheckpoint` / `CheckpointsNeverRegress` | `assertUserDeviceChainExtendsCheckpoint` refuses a served chain behind the stored checkpoint |
-| `RootCanAlwaysAddADevice` | `enrollUserDevice` adds an install's device with the root identity's signature |
+| `Genesis` / `Eligible` / `CheckSignerActive` / `RootSignsSuccessors` | [`getUserDeviceStateTransitionMismatch`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateTransition.ts) accepts a genesis only from the root, and a successor from the root or a device the previous state held active |
+| `CheckKeysNeverReturn` / `RemovedDevicesNeverReturn` | [`advanceUserDeviceChain`](../../packages/crypto/src/keying/userDeviceState/userDeviceChain.ts) refuses a device id or key the chain has held before; [`someDeviceSigningKey`](../../packages/api/src/workflows/auth/userDevices/store.ts) and [`lockSigningKeyClaims`](../../packages/api/src/workflows/auth/userDevices/store.ts) keep a signing key to one device |
+| `Successor` / `CheckRemovalOpensEpoch` / `RemovedDevicesCannotOpenHead` | [`authorUserDeviceState`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateAuthoring.ts) opens a new key epoch for a removal and wraps it to the devices that remain; `getUserDeviceStateTransitionMismatch` refuses a removal that keeps the epoch |
+| `SendSigned` / `CheckExpectedVersion` / `StatesFormOneChain` | [`runCommitUserDeviceStateWorkflow`](../../packages/api/src/workflows/auth/userDevices/commit.ts) verifies a state against the head under [`lockUserDeviceChain`](../../packages/api/src/workflows/auth/userDevices/store.ts), so a successor of an earlier state is refused |
+| `Store` / `CheckSweepSessions` / `SessionsBelongToActiveDevices` | [`commitUserDeviceState`](../../packages/api/src/services/auth/userDeviceState.ts) ends the sessions of the devices a state removes; [`sessionStandingRefusal`](../../packages/api/src/middleware/userActivity.ts) refuses one the sweep missed |
+| `SignIn` / `CheckSignInActive` | [`signInKeyOwner`](../../packages/api/src/services/auth/signInKey.ts) finds a device key only on a device the chain holds active |
+| `Submit` / `CheckSubmittedActive` / `CheckCitation` / `AcceptedArtifactsWereSignedByActiveDevices` | [`loadArtifactSignerPublicKey`](../../packages/api/src/workflows/signerPublicKey.ts) requires a submitted artifact's device to be active and to cite a state it was active in; [`loadStoredAccessEventSigner`](../../packages/api/src/workflows/signerPublicKey.ts) requires only the citation |
+| `Read` / `CheckCheckpoint` / `CheckpointsNeverRegress` | [`assertUserDeviceChainExtendsCheckpoint`](../../packages/crypto/src/keying/userDeviceState/userDeviceChain.ts) refuses a served chain behind the stored checkpoint |
+| `RootCanAlwaysAddADevice` | [`enrollUserDevice`](../../packages/client-sdk/src/client/session/deviceEnrollment.ts) adds an install's device with the root identity's signature |
 
 ## What it models
 
