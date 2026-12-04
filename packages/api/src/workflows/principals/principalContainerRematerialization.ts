@@ -15,6 +15,7 @@ import {
 } from "../../keyingProjectionSchemas";
 import { ContainerMutationError } from "../containers/mutations/errors";
 import { assertCarriedRekeysBelowRotations } from "../containers/mutations/shared/carriedRekeyAncestry";
+import { assertOrganizationCarriedRekeyCap } from "../containers/mutations/shared/carriedRekeyCap";
 import { assertGrantedPathsCurrentBelowRotations } from "../containers/mutations/shared/grantedPathCurrency";
 import {
   mutateContainerWithExecutorOutcome,
@@ -349,6 +350,7 @@ export async function applyPrincipalContainerRematerializations(input: {
   }
 
   const context: ContainerMutationContext = {
+    deferCarriedRekeyCapCheck: true,
     executor: input.executor,
     mutatingGroupPrincipalId: input.nextHead.principalId,
     manifestHeadByContainerId: new Map(),
@@ -368,6 +370,12 @@ export async function applyPrincipalContainerRematerializations(input: {
           executor: input.executor,
         })
       ).response,
+    );
+  }
+  if (context.carriedRekeyCapCheckPending) {
+    await assertOrganizationCarriedRekeyCap(
+      input.executor,
+      input.organizationId,
     );
   }
 

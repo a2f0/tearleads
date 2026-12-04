@@ -27,6 +27,47 @@ import {
 } from "./stagedBaselineCommit";
 import type { DocumentWriteAuthorizationProof } from "./types";
 
+export function requireMutationRotationBaseline(input: {
+  readonly eventType: "document.link" | "document.unlink";
+  readonly request: DocumentLinkSetMutationRequest;
+}) {
+  const baseline = input.request.rotationBaseline;
+  if (input.request.baselineStageId !== undefined && !baseline) {
+    throw new DocumentMutationError(
+      "A staged rotation baseline is committed with its final segment",
+      400,
+    );
+  }
+  if (input.eventType === "document.link") {
+    if (baseline) {
+      throw new DocumentMutationError(
+        "Document link must not include a rotation baseline",
+        400,
+      );
+    }
+    return null;
+  }
+  // An unlink may omit its rotation baseline only when the document has no
+  // committed updates; advanceDocumentLinkSet proves that emptiness under the
+  // manifest-head lock before replacing the link set.
+  return baseline ?? null;
+}
+
+/** What an unlink that names a stage commits it with. */
+export function stagedBaselineRequest(input: {
+  readonly request: DocumentLinkSetMutationRequest;
+  readonly userId: string;
+}) {
+  const { baselineStageId } = input.request;
+  return baselineStageId === undefined
+    ? undefined
+    : {
+        baselineStageId,
+        requestContentKeyEpoch: input.request.contentKeyBundle.contentKeyEpoch,
+        userId: input.userId,
+      };
+}
+
 /**
  * Prove that the baseline carried by an unlink is one whole group and covers
  * the committed frontier after its signed cursor. What a group covers is

@@ -2305,6 +2305,12 @@ export type components = {
             error: string;
         } & {
             [key: string]: unknown;
+        }) | ({
+            /** @constant */
+            code: "container_carried_rekey_limit_reached";
+            error: string;
+        } & {
+            [key: string]: unknown;
         });
         /** @description A group's next policy state committed together with the organization policy successor that records its new head. */
         CommitOrganizationGroupPolicyRequest: {
@@ -3370,7 +3376,7 @@ export type components = {
             [key: string]: unknown;
         };
         /** @description A machine-readable reason a document mutation was refused. */
-        DocumentMutationErrorCode: "document_manifest_already_exists" | ("document_sync_baseline_group_invalid" | "document_sync_checkpoint_coverage_conflict" | "document_sync_conflict" | "document_sync_dependency_uncommitted" | "document_sync_descendant_rekeys_required" | "document_sync_peer_owned" | "document_sync_state_stale" | "document_sync_update_id_conflict") | "document_not_found" | "container_unavailable" | "document_link_attachments_changed" | "document_unlink_rotation_baseline_stale";
+        DocumentMutationErrorCode: "document_manifest_already_exists" | ("document_sync_baseline_group_invalid" | "document_sync_checkpoint_coverage_conflict" | "document_sync_conflict" | "document_sync_dependency_uncommitted" | "document_sync_descendant_rekeys_required" | "document_sync_peer_owned" | "document_sync_state_stale" | "document_sync_update_id_conflict") | "document_not_found" | "container_unavailable" | "document_link_attachments_changed" | "document_unlink_rotation_baseline_stale" | "container_carried_rekey_limit_reached";
         /** @description A refused document create, link, unlink, or purge. */
         DocumentMutationFailureResponse: {
             /**

@@ -124,23 +124,21 @@ A writer whose only grant sits below a stale intermediate cannot re-key it, and
 is never given its key: a stale container's KEK may be held by a revoked
 ancestor member. Such a writer must never wait on another device, so a rotation
 may not leave those levels stale. The API refuses a rekey, revoke, or move that
-would leave a descendant above a directly granted container pinned to a retired
-epoch, with `container_descendant_rekeys_required` and the
-`requiredContainerIds` it must carry, parent-first. `ContainerMutationService`'s
-`rekeyRemoteContainer`, `revokeRemoteContainer`, and `moveRemoteContainer`, and
-document sync's standalone repairs answer it themselves: they sign those rekeys
-against the path the batch leaves behind, resubmit once with `containerRekeys`
-carried, and pin the whole batch together. Access and keys inherit downward only
-while the rotator retains authority. A self-revoke that removes write access on
-an owed level is refused atomically with
-`container_descendant_rekeys_inaccessible`; another authorized member must
-complete it. The SDK reports the refusal and returns null. Proactively carried
-rekeys are also refused by the batch's signature/authorization verification. The
-set is empty for almost every rotation, since a child container carries no
-direct grant unless shared. At most 64 rekeys ride one rotation; beyond that the
-remainder repairs lazily rather than refuse a revocation. Custom adapters opt in
-by supplying the status-bearing `rekeyContainerResult`, `revokeContainerResult`,
-or `moveContainerResult`, and `getContainerWriterProjection`.
+strands a descendant above a direct grant or a multi-linked document container
+with `container_descendant_rekeys_required` and parent-first
+`requiredContainerIds`. `ContainerMutationService` (`rekeyRemoteContainer`,
+`revokeRemoteContainer`, `moveRemoteContainer`) and document sync's standalone
+repairs sign those rekeys against the path the batch leaves behind, resubmit
+once with `containerRekeys`, and pin the batch together. Access inherits down
+only while authority remains: a self-revoke losing write access on an owed
+level fails with `container_descendant_rekeys_inaccessible` (SDK reports and
+returns null; another authorized member must complete it), and proactively
+carried rekeys still pass batch authorization checks. Most rotations carry
+nothing. The 256-rekey cap is enforced structurally on share, move, and
+multi-container link (`container_carried_rekey_limit_reached`, never revoke,
+rekey, unlink, or purge), leaving no lazy remainder. Custom adapters opt in via
+`rekeyContainerResult`, `revokeContainerResult`, or `moveContainerResult`, plus
+`getContainerWriterProjection`.
 
 A user share whose path advanced in flight, most often under this device's own
 held-descendant re-citation, is planned once more from a fresh projection that

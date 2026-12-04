@@ -1,0 +1,31 @@
+# Issue #3588 (B1): raise MAX_ROTATION_CONTAINER_REKEYS from 64 to 256 and add
+# the structural refusal code `container_carried_rekey_limit_reached` on 409
+# container, document, and group-policy responses. Remove all entries once main
+# contains the updated 256 carried-rekey cap and error code.
+POST /containers/with-metadata-document added `subschema #7` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
+POST /containers/with-metadata-document the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `64` to `256` for the response status `409`
+DELETE /containers/{containerId} added `subschema #7` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
+DELETE /containers/{containerId} the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `64` to `256` for the response status `409`
+POST /containers/{containerId}/move added `subschema #7` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
+POST /containers/{containerId}/move the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `64` to `256` for the response status `409`
+POST /containers/{containerId}/recite added `subschema #7` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
+POST /containers/{containerId}/recite the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `64` to `256` for the response status `409`
+POST /containers/{containerId}/rekey added `subschema #7` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
+POST /containers/{containerId}/rekey the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `64` to `256` for the response status `409`
+POST /containers/{containerId}/revoke added `subschema #7` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
+POST /containers/{containerId}/revoke the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `64` to `256` for the response status `409`
+POST /containers/{containerId}/share added `subschema #7` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
+POST /containers/{containerId}/share the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `64` to `256` for the response status `409`
+POST /documents added `subschema #7` to the `code` response property `anyOf` list for the response status `404`
+POST /documents added `subschema #7` to the `code` response property `anyOf` list for the response status `409`
+POST /documents/{documentId}/link added `subschema #7` to the `code` response property `anyOf` list for the response status `404`
+POST /documents/{documentId}/link added `subschema #7` to the `code` response property `anyOf` list for the response status `409`
+POST /documents/{documentId}/peer-owners/allow-restore added `subschema #7` to the `code` response property `anyOf` list for the response status `404`
+POST /documents/{documentId}/peer-owners/allow-restore added `subschema #7` to the `code` response property `anyOf` list for the response status `409`
+GET /documents/{documentId}/purge added `subschema #7` to the `code` response property `anyOf` list for the response status `404`
+GET /documents/{documentId}/purge added `subschema #7` to the `code` response property `anyOf` list for the response status `409`
+POST /documents/{documentId}/purge added `subschema #7` to the `code` response property `anyOf` list for the response status `404`
+POST /documents/{documentId}/purge added `subschema #7` to the `code` response property `anyOf` list for the response status `409`
+POST /documents/{documentId}/unlink added `subschema #7` to the `code` response property `anyOf` list for the response status `404`
+POST /documents/{documentId}/unlink added `subschema #7` to the `code` response property `anyOf` list for the response status `409`
+PUT /organizations/{organizationId}/groups/{groupId}/policy-commit added `subschema #2, subschema #4` to the response body `anyOf` list for the response status `409`

@@ -28,6 +28,7 @@ import {
 import {
   type AppliedContainerRekey,
   applyContainerRekeys,
+  assertOrganizationCarriedRekeyCap,
 } from "../../containers/mutations";
 import type { ContainerWriterProjectionContext } from "../../containers/writerProjection/types";
 
@@ -325,6 +326,14 @@ async function persistCreatedDocumentArtifacts(
     { verifiedManifest: manifest },
     input.executor,
   );
+  // Epoch-1 document creates currently admit one linked container; keep the
+  // structural carry-node guard here so multi-link creates can never bypass it.
+  if (manifest.state.linkedContainerIds.length >= 2) {
+    await assertOrganizationCarriedRekeyCap(
+      input.executor,
+      manifest.state.organizationId,
+    );
+  }
   await markStoredDocumentManifest(input.executor, manifest.manifestHash);
   await recordDocumentManifestObservationInTransaction(input.executor, {
     documentId: manifest.state.documentId,

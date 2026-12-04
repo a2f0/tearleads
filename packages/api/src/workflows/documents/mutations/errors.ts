@@ -144,6 +144,11 @@ function containerMutationErrorCode(
   ) {
     return DOCUMENT_SYNC_ERROR_CODES.descendantRekeysRequired;
   }
+  if (
+    error.body?.code === CONTAINER_MUTATION_ERROR_CODES.carriedRekeyLimitReached
+  ) {
+    return DOCUMENT_MUTATION_ERROR_CODES.carriedRekeyLimitReached;
+  }
   return error.body?.code === CONTAINER_UNAVAILABLE_ERROR_CODE
     ? DOCUMENT_MUTATION_ERROR_CODES.containerUnavailable
     : undefined;

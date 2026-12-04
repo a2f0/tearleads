@@ -3,20 +3,18 @@
 Every bound the protocol enforces, what enforces it, and what happens on the
 far side of it. Bounds that browsers, devices, and hosting services set, which
 no constant here enforces, are in [soft limits](./limits-soft.md). Most limits
-are of three kinds:
+are of two kinds:
 
 - **Refusal.** The request is rejected and the client must change what it
-  sends. These are wire-contract bounds against hostile or runaway input.
+  sends. These are wire-contract bounds against hostile or runaway input, or
+  structural bounds enforced when growing a tree so later revocations stay
+  bounded.
 - **Pagination.** The work continues on the next request or the next sync
   pass; nothing is refused.
-- **Lazy remainder.** The bound is deliberately not a refusal, because
-  refusing would block a revocation or brick a device. The remainder is left
-  for a later writer, and a client that meets it
-  [parks](./sync/edge-cases.md) rather than fails.
 
 The [Loro runtime](#loro-runtime) bounds are counts and waits inside the SDK,
-not wire bounds. Lazy remainders, the rotation-death limits, and one known
-defect trade away write liveness;
+not wire bounds. The remaining cross-boundary, rotation-death,
+partial-baseline, and stale-recreation limits trade away write liveness;
 [the last section](#limits-that-trade-write-liveness) names each such trade.
 For shared terminology, see [glossary.md](./glossary.md).
 
@@ -55,7 +53,7 @@ retrying like other permanent server refusals.
 
 | Limit | Value | Where enforced | Past the limit |
 | --- | --- | --- | --- |
-| Carried descendant rekeys per rotation | 64 (`MAX_ROTATION_CONTAINER_REKEYS`, [`validators/src/util/containerKekKeyringWire.ts`](../packages/validators/src/util/containerKekKeyringWire.ts)) | API: [`workflows/containers/mutations/shared/grantedPathCurrency.ts`](../packages/api/src/workflows/containers/mutations/shared/grantedPathCurrency.ts) computes the stranded closure and owes only its parent-first prefix; the request schema rejects more. SDK: the proactive carry refuses before signing what the server would refuse. | Lazy remainder. The rotation commits; levels past the prefix stay stale and repair on their next capable write. A writer granted only below one parks with `document_ancestor_repair_inaccessible`. |
+| Carried descendant rekeys per rotation | 256 (`MAX_ROTATION_CONTAINER_REKEYS`, [`validators/src/util/containerKekKeyringWire.ts`](../packages/validators/src/util/containerKekKeyringWire.ts)) | API: [`carriedRekeyCap.ts`](../packages/api/src/workflows/containers/mutations/shared/carriedRekeyCap.ts) caps non-root structural carry nodes (proper ancestors of directly granted containers, plus multi-linked document containers and their proper ancestors) under the org lock on `share`, `move` under non-root, and multi-container `link` (never `revoke`, `rekey`, `unlink`, or `purge`); [`grantedPathCurrency.ts`](../packages/api/src/workflows/containers/mutations/shared/grantedPathCurrency.ts) requires the full closure; request schema caps `containerRekeys`. SDK proactive carry stops at the same cap. | Structural refusal (`409 container_carried_rekey_limit_reached`) on `share`, `move`, or `link`. Every reachable tree fits 256, so rotations never waive owed levels and leave no lazy remainder; staged scale-up is tracked in [#3602](https://github.com/a2f0/tearleads/issues/3602). |
 | Inline container rekeys per document or blob write | 16 ([`MAX_INLINE_CONTAINER_REKEYS`](../packages/validators/src/util/containerKekKeyringWire.ts)) | Validators: [`request/document.ts`](../packages/validators/src/request/document.ts), [`request/blob.ts`](../packages/validators/src/request/blob.ts). | Pagination. The sync pass commits the surplus as standalone rekeys before the write, within the per-pass budget below. |
 | Ancestor repairs committed per sync pass | 100 (reuses `MAX_CONTAINER_PATH_LENGTH`) | SDK: [`workflows/documents/syncRekeys/syncContainerRekeyPreparation.ts`](../packages/client-sdk/src/workflows/documents/syncRekeys/syncContainerRekeyPreparation.ts). | The pass abandons with the `depth-budget` trace reason; writes stay queued and the next pass continues. |
 | Rekeys attempted per queued update row | 5 (`MAX_PENDING_UPDATE_REKEYS`) | SDK: [`data/persistence/documents/records/documentPendingUpdatePersistence.ts`](../packages/client-sdk/src/data/persistence/documents/records/documentPendingUpdatePersistence.ts), persisted in the queued `document_history_updates` row so it survives restarts. A merged row takes the largest count among the rows it replaces. | The row is left untouched and reported as no progress, so a poisoned update cannot re-key forever. |
@@ -288,11 +286,6 @@ either: it pulls and heals again
 ([edge case 24](./sync/edge-cases.md#edge-cases)). The following exceptions
 can leave a writer waiting on another authorized member:
 
-- **Carried descendant rekeys past 64.** Levels beyond the parent-first prefix
-  stay stale after the rotation commits. A writer granted only below such a
-  level cannot [re-key](./glossary/keys.md#rekey) it and must not be handed its
-  key, so it parks under `document_ancestor_repair_inaccessible` until a member
-  with access at that level writes there.
 - **Documents linked across access boundaries.** A writer through one link
   cannot always repair a stale
   [content-key bundle](./glossary/keys.md#content-key-bundle) after another link
@@ -339,13 +332,13 @@ can leave a writer waiting on another authorized member:
   device probes its queue and resumes
   ([after a stale recreation](./sync/peer-ownership.md#after-a-stale-recreation)).
 
-For the single-path case within the carried-rekey bound, the model in
+For the single-path case, every reachable organization tree fits the
+carried-rekey bound structurally, so the model in
 [InaccessibleIntermediateRepair.md](../formal/container-keying/InaccessibleIntermediateRepair.md)
 proves the writer is eventually unblocked with fairness only on its own step.
-Outside it, that model's `rotation-without-descendant-repairs-bricks-leaf-writer`
-control is the exact behaviour, and it violates the liveness property by
-design. Nothing schedules the lazy repair; whichever capable member writes
-beneath the stale level first performs it. The stale-recreation park is
+Its `rotation-without-descendant-repairs-bricks-leaf-writer` negative control
+models a buggy or dishonest server committing a rotation without its carried
+repairs, violating liveness. The stale-recreation park is
 modeled in [PeerOwnership.md](../formal/document-sync/PeerOwnership.md), whose
 liveness property excuses a device only while it awaits the owner of a peer
 whose history fell. See

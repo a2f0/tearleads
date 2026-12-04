@@ -3,6 +3,7 @@ import { arraySchema, loosePlainObject, nonEmptyStringSchema } from "../schema";
 import { MAX_ROTATION_CONTAINER_REKEYS } from "../util";
 import { PRINCIPAL_POLICY_REPAIR_HEAD_LIMIT } from "../util/principalHistoryWire";
 import { ContainerMutationResponseSchema } from "./container";
+import { CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE } from "./containerCarriedRekeyLimitError";
 import { CONTAINER_MUTATION_STATE_STALE_ERROR_CODE } from "./containerMutationStateStaleError";
 import { CONTAINER_DESCENDANT_REKEYS_REQUIRED_ERROR_CODE } from "./descendantRekeysRequiredError";
 import { BillingErrorResponseSchema } from "./organizationBilling";
@@ -107,6 +108,10 @@ export const CommitOrganizationGroupPolicyConflictResponseSchema = z.union([
   PrincipalPolicyDescendantRekeysRequiredResponseSchema,
   loosePlainObject({
     code: z.literal(CONTAINER_MUTATION_STATE_STALE_ERROR_CODE),
+    error: z.string().min(1),
+  }),
+  loosePlainObject({
+    code: z.literal(CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE),
     error: z.string().min(1),
   }),
 ]);

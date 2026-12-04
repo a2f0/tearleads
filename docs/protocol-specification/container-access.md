@@ -36,7 +36,13 @@ Share uses
 [`ContainerMutationRequest`](../../packages/validators/src/request/container.ts);
 the three rotation routes (`revoke`, `rekey`, `move`) use
 `ContainerRotationRequest`, which adds optional carried descendant
-`containerRekeys[]` (up to `MAX_ROTATION_CONTAINER_REKEYS`, 64). The container
+`containerRekeys[]` (up to `MAX_ROTATION_CONTAINER_REKEYS`, 256). The carry
+ceiling is enforced structurally under the organization lock on `share`
+(including group policy grant additions and creates with direct grants),
+subtree `move` under a non-root parent, and multi-container document `link`
+(`409 container_carried_rekey_limit_reached`), never on `revoke`, `rekey`,
+`unlink`, or `purge`, so rotations require the full owed closure with no lazy
+remainder. The container
 with metadata document create route wraps a `ContainerMutationRequest` with the
 initial metadata `DocumentCreateRequest`, and an optional `initialMetadataSync`
 seed that follows the [document create

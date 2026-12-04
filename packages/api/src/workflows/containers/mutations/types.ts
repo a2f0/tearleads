@@ -80,6 +80,13 @@ export type CurrentAccessManifestHead = Awaited<
 export interface ContainerMutationContext {
   readonly executor: DatabaseTransaction;
   /**
+   * Defer carried-rekey cap enforcement to the end of a multi-container batch
+   * (e.g. mixed group revoke + grant rematerialization) so post-batch count is
+   * checked once regardless of mutation order.
+   */
+  readonly deferCarriedRekeyCapCheck?: boolean | undefined;
+  carriedRekeyCapCheckPending?: boolean | undefined;
+  /**
    * Group grant additions, removals, and level changes are valid only while
    * the same transaction advances the matching signed group grant index.
    */

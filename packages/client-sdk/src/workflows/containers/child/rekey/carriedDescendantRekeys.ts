@@ -157,12 +157,14 @@ export async function planCarriedDescendantRekey(
 }
 
 /**
- * Sign the descendant rekeys a rotation must commit with (#2340). The server
- * refuses a rotation that would leave a level above a directly granted
- * container pinned to a retired epoch, because the grantee could never re-key
- * that level itself and its writes would wait on another device. It names the
- * levels; this signs them, parent-first, each against the path the batch will
- * leave behind rather than the one currently served.
+ * Sign the descendant rekeys a rotation must commit with (#2340, #3588). The
+ * server refuses a rotation that would leave a level above a directly granted
+ * container, or a container holding a multi-linked document (or its ancestors),
+ * pinned to a retired epoch, because a writer accessing through another grant
+ * or link could never re-key that level itself and its writes would wait on
+ * another device. It names the levels; this signs them, parent-first, each
+ * against the path the batch will leave behind rather than the one currently
+ * served.
  *
  * `requiredContainerIds` is a hint, never an authority: each container is
  * fetched and verified here, and refused unless it sits below a rotation.

@@ -243,31 +243,40 @@ intermediate's key: besides being reachable by the revoked holder, it opens the
 intermediate's other children, which that grant does not cover.
 
 No device may wait on another device's write, so that state is never committed.
-The invariant is that every proper ancestor of a directly granted container has
-a current parent edge. A rekey, revoke, or move must carry, in its own
-transaction, the rekeys of every descendant that sits above a directly granted
-container; the API refuses it otherwise and names them. A self-revoker losing
-write access on owed levels is refused with `container_descendant_rekeys_inaccessible`;
-another authorized member must complete that revoke. Retained access inherits downward.
-A container's first direct grant requires the chain above it to be current, and
-the sharer repairs a lazily stale path first; those repairs need not be atomic,
-since a repair never strands anyone. A container that already carries a grant
-owes nothing more for a further one. Inline repairs inside document and blob
-writes are checked against the same rule, though under it a stale container is
-never above a granted one, so an honest inline repair cannot trip it. With
-those levels current and within the carried-rekey bound, a grantee repairs its
-own subtree independently. A document linked outside that subtree can still
-wait on another member's repair, as described under content-key bundles above.
+The invariant is that every proper ancestor of a directly granted container —
+and every container holding a multi-linked document (`>= 2` linked containers)
+along with its proper ancestors — has a current parent edge. A rekey, revoke,
+or move must carry, in its own transaction, the rekeys of every owed descendant
+strictly below it; the API refuses it otherwise and names them. A self-revoker
+losing write access on owed levels is refused with
+`container_descendant_rekeys_inaccessible`; another authorized member must
+complete that revoke. Retained access inherits downward. A container's first
+direct grant requires the chain above it to be current, and the sharer repairs
+a lazily stale path first; those repairs need not be atomic, since a repair
+never strands anyone. A container that already carries a grant owes nothing
+more for a further one. Inline repairs inside document and blob writes are
+checked against the same rule, though under it a stale container is never above
+a granted one or a multi-linked container, so an honest inline repair cannot
+trip it. With those levels current, a grantee repairs its own subtree
+independently. A document linked outside that subtree can still wait on another
+member's repair when a content-key bundle target itself is inaccessible, as
+described under content-key bundles above.
 
-Containers with no grant beneath them still repair lazily, first writer wins,
-which keeps a rotation's cost proportional to what is shared below it rather
-than to the subtree. A child container carries no direct grant unless shared, so
-the carried set is usually empty. It is capped at 64 per rotation; past the cap
-the remainder repairs lazily rather than refuse a revocation, and a writer who
-meets such a level parks under an explicit
-`document_ancestor_repair_inaccessible` state until the dependent-path hint that
-follows its repair; [limits-hard.md](../limits-hard.md#limits-that-trade-write-liveness)
-records that trade. Group rematerialization is held to the same rule: a
+Containers with no grant or multi-linked document beneath them still repair
+lazily, first writer wins, which keeps a rotation's cost proportional to what
+is shared or multi-linked below it rather than to the subtree. A child
+container carries no direct grant unless shared, so the carried set is usually
+empty. The organization's non-root structural carry-node count is capped
+structurally at 256 (`MAX_ROTATION_CONTAINER_REKEYS`): `share` (including group
+policy grant additions and creates with direct grants), subtree `move` under a
+non-root parent, and multi-container document `link` refuse atomically with
+`409 container_carried_rekey_limit_reached` before growing past 256, while
+`revoke`, `rekey`, `unlink`, and `purge` are never refused. Every reachable
+tree therefore fits the single-rotation cap with no lazy remainder (staged
+scale-up past 256 is tracked in
+[#3602](https://github.com/a2f0/tearleads/issues/3602); see
+[limits-hard.md](../limits-hard.md#container-keying)). Group rematerialization
+is held to the same rule: a
 rekey or revoke among a policy's containers carries what it owes in its batch,
 parent-first under the rotation it rides; a level its rotations strand between
 two of its containers is carried unnamed; and each entry cites the heads

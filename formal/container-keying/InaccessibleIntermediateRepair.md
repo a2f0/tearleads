@@ -55,7 +55,8 @@ checks `GrantedPathNeverStranded` detects that harm.
 With rotations carrying their repairs, `mid` is never stale, so the other two
 hazards are unreachable, and `GrantedPathNeverStranded` states that directly.
 Their controls are therefore taken where a rotation commits alone, which is also
-what a dishonest server or a tree past the carried-rekey cap looks like:
+what a dishonest or misconfigured server committing a rotation without repairs
+looks like:
 `WholePathCurrency = FALSE` checks only the writer's own edge and reproduces a
 write the revoked member can open, and `WriterGivenMidKey = TRUE`, the rejected
 alternative of serving the writer the intermediate's key so it can repair
@@ -63,12 +64,22 @@ upward, violates `WriterHoldsOnlyGrantedKeys`, since that key also opens the
 intermediate's other children.
 
 The model abstracts signatures, ciphertext, and policy evaluation. It has one
-granted container; production computes the carried set over the whole subtree
-and caps it at
-[`MAX_ROTATION_CONTAINER_REKEYS`](../../packages/validators/src/util/containerKekKeyringWire.ts),
-past which the remainder repairs lazily rather than refuse a revocation
-([docs/limits-hard.md](../../docs/limits-hard.md#limits-that-trade-write-liveness)
-records that as a write-liveness trade). The matching precondition on a
+granted container; production computes the carried closure over the whole
+subtree — every proper ancestor of a directly granted container plus every
+container holding a multi-linked document (`>= 2` linked containers) and its
+proper ancestors strictly below the rotated container — and requires the entire
+closure with no lazy-remainder waiver. Every reachable organization tree fits
+inside [`MAX_ROTATION_CONTAINER_REKEYS`](../../packages/validators/src/util/containerKekKeyringWire.ts)
+(256): [`assertOrganizationCarriedRekeyCap`](../../packages/api/src/workflows/containers/mutations/shared/carriedRekeyCap.ts)
+enforces that ceiling structurally under the organization lock on share
+(including group policy grant additions and creates with direct grants),
+subtree move under a non-root parent, and multi-container document link — never
+on revoke, rekey, unlink, or purge — returning
+`container_carried_rekey_limit_reached` (409) before a tree can grow past the
+cap (future additive staged scale-up past 256 is tracked in
+[#3602](https://github.com/a2f0/tearleads/issues/3602), and
+[docs/limits-hard.md](../../docs/limits-hard.md#container-keying) documents the
+structural bound). The matching precondition on a
 container's first direct grant, a current chain above it, is enforced by
 [`assertParentKekStateCurrent`](../../packages/api/src/workflows/containers/mutations/shared/parentKekState.ts)
 and is not modeled: the grant exists from `Init`. Ordinary group
@@ -79,10 +90,14 @@ Leaving an ordinary group does not remove that independent root grant. The
 lost-authority configuration models standalone user-grant self-revocation; it
 does not claim that leaving the reserved Admins group is supported. Supplied
 carried rekeys still pass their own signed authorization checks before the final
-currency check. The API test
-[`inaccessibleIntermediateRepair.test.ts`](../../packages/api/src/routes/documents/inaccessibleIntermediateRepair.test.ts)
-and the SDK tests
+currency check. The API tests
+[`inaccessibleIntermediateRepair.test.ts`](../../packages/api/src/routes/documents/inaccessibleIntermediateRepair.test.ts),
+[`multiLinkedCarriedRekeys.test.ts`](../../packages/api/src/routes/containers/multiLinkedCarriedRekeys.test.ts),
+[`carriedRekeyCap.test.ts`](../../packages/api/src/routes/containers/carriedRekeyCap.test.ts),
+and
+[`carriedRekeyCapPolicyAndLinks.test.ts`](../../packages/api/src/routes/containers/carriedRekeyCapPolicyAndLinks.test.ts),
+alongside the SDK tests
 [`carriedDescendantRekeys.test.ts`](../../packages/client-sdk/src/workflows/containers/child/rekey/carriedDescendantRekeys.test.ts)
 and
-[`syncInaccessibleAncestorRepair.test.ts`](../../packages/client-sdk/src/workflows/documents/sync/syncInaccessibleAncestorRepair.test.ts)
+[`syncInaccessibleAncestorRepair.test.ts`](../../packages/client-sdk/src/workflows/documents/sync/syncInaccessibleAncestorRepair.test.ts),
 exercise both sides with real keys.
