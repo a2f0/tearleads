@@ -12,9 +12,11 @@ import { scheduleSharedOrganizationEpochRotation } from "./sharedGroupEpochRotat
  * signed-in user as an active admin — without requiring that org to be active.
  */
 function scheduleSharedAdminOrgRotationsForMemberships(input: {
+  readonly loadLocalDirectory: typeof loadLocalOrganizationDirectoryAndGroups;
   readonly memberships: readonly OrganizationMembership[];
   readonly readModelCoordinator?: OrganizationReadModelCoordinator | undefined;
   readonly runtime: InternalRuntime;
+  readonly scheduleRotation: typeof scheduleSharedOrganizationEpochRotation;
 }): void {
   const snapshot = input.runtime.workflowInput();
   const { userId } = snapshot.auth;
@@ -33,11 +35,12 @@ function scheduleSharedAdminOrgRotationsForMemberships(input: {
     if (membership.isPersonalOrganizationOwner || membership.syncPaused) {
       continue;
     }
-    void loadLocalOrganizationDirectoryAndGroups({
-      currentUserId: userId,
-      execSql,
-      organizationId: membership.organizationId,
-    })
+    void input
+      .loadLocalDirectory({
+        currentUserId: userId,
+        execSql,
+        organizationId: membership.organizationId,
+      })
       .then((local) => {
         const live = input.runtime.workflowInput();
         if (
@@ -47,26 +50,43 @@ function scheduleSharedAdminOrgRotationsForMemberships(input: {
         ) {
           return;
         }
-        return scheduleSharedOrganizationEpochRotation({
+        return input.scheduleRotation({
           organizationId: membership.organizationId,
           readModelCoordinator: input.readModelCoordinator,
           runtime: input.runtime,
         });
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        snapshot.util.logError(
+          `Failed to inspect local directory for shared-group rotation (${membership.organizationId})`,
+          error,
+        );
+      });
   }
 }
 
 export function createSharedOrgRotationPorts(
   runtime: InternalRuntime,
   getReadModelCoordinator: () => OrganizationReadModelCoordinator,
+  options?: {
+    readonly loadLocalDirectory?:
+      | typeof loadLocalOrganizationDirectoryAndGroups
+      | undefined;
+    readonly scheduleRotation?:
+      | typeof scheduleSharedOrganizationEpochRotation
+      | undefined;
+  },
 ) {
+  const loadLocalDirectory =
+    options?.loadLocalDirectory ?? loadLocalOrganizationDirectoryAndGroups;
+  const scheduleRotation =
+    options?.scheduleRotation ?? scheduleSharedOrganizationEpochRotation;
   return {
     onAdminFeedReconciled: (input: {
       readonly organizationId: string;
       readonly readModelCursor: string;
     }) =>
-      scheduleSharedOrganizationEpochRotation({
+      scheduleRotation({
         organizationId: input.organizationId,
         readModelCoordinator: getReadModelCoordinator(),
         readModelCursor: input.readModelCursor,
@@ -74,9 +94,11 @@ export function createSharedOrgRotationPorts(
       }),
     onMembershipsRefreshed: (memberships: readonly OrganizationMembership[]) =>
       scheduleSharedAdminOrgRotationsForMemberships({
+        loadLocalDirectory,
         memberships,
         readModelCoordinator: getReadModelCoordinator(),
         runtime,
+        scheduleRotation,
       }),
   };
 }

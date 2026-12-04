@@ -9,6 +9,22 @@ import {
   scheduleSharedOrganizationEpochRotation,
 } from "./sharedGroupEpochRotation";
 
+import type { OrganizationEnvelopeScan } from "./sharedGroupEpochRotationScan";
+import type { GroupEnvelopeSnapshot } from "./sharedGroupEpochRotationState";
+
+function okScan(
+  groups: readonly GroupEnvelopeSnapshot[],
+  unreadableGroupIds: readonly string[] = [],
+): OrganizationEnvelopeScan {
+  return {
+    adminGroupId: "admins",
+    groups,
+    memberGroupId: "members",
+    status: "ok",
+    unreadableGroupIds,
+  };
+}
+
 function createStubRuntime(overrides?: {
   readonly defaultOrganizationId?: string | null;
   readonly isAuthenticated?: boolean;
@@ -116,16 +132,13 @@ function createStubRuntime(overrides?: {
 
 test("each prerequisite guard independently skips with a distinct reason against a passing baseline", async () => {
   const passHooks = {
-    readGroups: async () => ({
-      adminGroupId: "admins",
-      groups: [
+    readGroups: async () =>
+      okScan([
         {
           envelopes: [{ userId: "admin-1", userKeyEpoch: 1 }],
           groupId: "admins",
         },
-      ],
-      memberGroupId: "members",
-    }),
+      ]),
     rotateGroup: async () => ({}),
   };
   // Positive control: baseline passes all prerequisites (using real deviceChain
@@ -199,9 +212,8 @@ test("rotates stale groups in Admins -> Members -> custom order and skips fresh 
   const rotated: string[] = [];
   const outcome = await rotateStaleSharedOrganizationGroups({
     hooks: {
-      readGroups: async () => ({
-        adminGroupId: "admins",
-        groups: [
+      readGroups: async () =>
+        okScan([
           {
             envelopes: [{ userId: "bob", userKeyEpoch: 1 }],
             groupId: "custom-z",
@@ -222,9 +234,7 @@ test("rotates stale groups in Admins -> Members -> custom order and skips fresh 
             envelopes: [{ userId: "bob", userKeyEpoch: 1 }],
             groupId: "custom-a",
           },
-        ],
-        memberGroupId: "members",
-      }),
+        ]),
       resolveMemberEpochs: async () =>
         new Map([
           ["alice", 2],
@@ -264,31 +274,23 @@ test("retries retryable conflict including transient recheck failure, skips co-a
           }
         }
         if (groupIds?.[0] === "co-admin-group" && coAdminRotated) {
-          return {
-            adminGroupId: "admins",
-            groups: [
-              {
-                envelopes: [{ userId: "bob", userKeyEpoch: 2 }],
-                groupId: "co-admin-group",
-              },
-            ],
-            memberGroupId: "members",
-          };
-        }
-        return {
-          adminGroupId: "admins",
-          groups: [
+          return okScan([
             {
-              envelopes: [{ userId: "bob", userKeyEpoch: 1 }],
-              groupId: "editors",
-            },
-            {
-              envelopes: [{ userId: "bob", userKeyEpoch: 1 }],
+              envelopes: [{ userId: "bob", userKeyEpoch: 2 }],
               groupId: "co-admin-group",
             },
-          ],
-          memberGroupId: "members",
-        };
+          ]);
+        }
+        return okScan([
+          {
+            envelopes: [{ userId: "bob", userKeyEpoch: 1 }],
+            groupId: "editors",
+          },
+          {
+            envelopes: [{ userId: "bob", userKeyEpoch: 1 }],
+            groupId: "co-admin-group",
+          },
+        ]);
       },
       resolveMemberEpochs: async () => new Map([["bob", 2]]),
       rotateGroup: async (groupId) => {
@@ -317,16 +319,13 @@ test("retries retryable conflict including transient recheck failure, skips co-a
   // Distinct `failed` status when stale groups exist but every rotation fails.
   const failed = await rotateStaleSharedOrganizationGroups({
     hooks: {
-      readGroups: async () => ({
-        adminGroupId: "admins",
-        groups: [
+      readGroups: async () =>
+        okScan([
           {
             envelopes: [{ userId: "bob", userKeyEpoch: 1 }],
             groupId: "editors",
           },
-        ],
-        memberGroupId: "members",
-      }),
+        ]),
       resolveMemberEpochs: async () => new Map([["bob", 2]]),
       rotateGroup: async () => {
         throw new Error("server refused");
@@ -345,16 +344,12 @@ test("retries retryable conflict including transient recheck failure, skips co-a
     hooks: {
       readGroups: async () => {
         current = false;
-        return {
-          adminGroupId: "admins",
-          groups: [
-            {
-              envelopes: [{ userId: "bob", userKeyEpoch: 1 }],
-              groupId: "editors",
-            },
-          ],
-          memberGroupId: "members",
-        };
+        return okScan([
+          {
+            envelopes: [{ userId: "bob", userKeyEpoch: 1 }],
+            groupId: "editors",
+          },
+        ]);
       },
       resolveMemberEpochs: async () => new Map([["bob", 2]]),
       rotateGroup: async () => ({}),
@@ -382,16 +377,12 @@ test("scheduler serializes passes, propagates coalesced cursor, backs off after 
       maxConcurrentScans = Math.max(maxConcurrentScans, activeScans);
       if (totalScans === 1) await firstScanGate.promise;
       activeScans -= 1;
-      return {
-        adminGroupId: "admins",
-        groups: [
-          {
-            envelopes: [{ userId: "bob", userKeyEpoch: 1 }],
-            groupId: "admins",
-          },
-        ],
-        memberGroupId: "members",
-      };
+      return okScan([
+        {
+          envelopes: [{ userId: "bob", userKeyEpoch: 1 }],
+          groupId: "admins",
+        },
+      ]);
     },
     resolveMemberEpochs: async () => new Map([["bob", 1]]),
     rotateGroup: async () => ({}),
@@ -445,7 +436,8 @@ test("scheduler serializes passes, propagates coalesced cursor, backs off after 
   });
   expect(totalScans).toBe(4);
 
-  // Cursorless membership refresh runs after a feed scan, then throttles duplicates.
+  // Cursorless membership refresh runs after a feed scan, then throttles both
+  // duplicate refreshes and alternating re-triggers of the same feed cursor.
   await scheduleSharedOrganizationEpochRotation({
     hooks,
     organizationId: "org-shared",
@@ -454,6 +446,12 @@ test("scheduler serializes passes, propagates coalesced cursor, backs off after 
   await scheduleSharedOrganizationEpochRotation({
     hooks,
     organizationId: "org-shared",
+    runtime,
+  });
+  await scheduleSharedOrganizationEpochRotation({
+    hooks,
+    organizationId: "org-shared",
+    readModelCursor: "cursor-3",
     runtime,
   });
   expect(totalScans).toBe(5);
@@ -465,16 +463,12 @@ test("scheduler serializes passes, propagates coalesced cursor, backs off after 
     now: () => nowMs,
     readGroups: async () => {
       failScans += 1;
-      return {
-        adminGroupId: "admins",
-        groups: [
-          {
-            envelopes: [{ userId: "bob", userKeyEpoch: 1 }],
-            groupId: "admins",
-          },
-        ],
-        memberGroupId: "members",
-      };
+      return okScan([
+        {
+          envelopes: [{ userId: "bob", userKeyEpoch: 1 }],
+          groupId: "admins",
+        },
+      ]);
     },
     resolveMemberEpochs: async () => new Map([["bob", 2]]),
     rotateGroup: async () => {

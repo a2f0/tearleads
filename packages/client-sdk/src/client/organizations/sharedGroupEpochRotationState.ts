@@ -1,6 +1,27 @@
 export interface CompletedRotationRecord {
+  readonly lastFeed: { readonly at: number; readonly cursor: string } | null;
+  readonly lastMembershipAt: number | null;
+}
+
+export interface CompletedPassSummary {
   readonly at: number;
   readonly cursor: string | null;
+}
+
+function mergeCompletedRotationRecord(
+  previous: CompletedRotationRecord | null,
+  completed: CompletedPassSummary,
+): CompletedRotationRecord {
+  if (completed.cursor !== null) {
+    return {
+      lastFeed: { at: completed.at, cursor: completed.cursor },
+      lastMembershipAt: previous?.lastMembershipAt ?? null,
+    };
+  }
+  return {
+    lastFeed: previous?.lastFeed ?? null,
+    lastMembershipAt: completed.at,
+  };
 }
 
 export type SharedGroupEpochRotationState =
@@ -27,7 +48,7 @@ export type SharedGroupEpochRotationEvent =
     }
   | { readonly cursor: string | null; readonly type: "coalesce" }
   | {
-      readonly completed?: CompletedRotationRecord | undefined;
+      readonly completed?: CompletedPassSummary | undefined;
       readonly nextRun?: symbol | undefined;
       readonly run: symbol;
       readonly type: "finish";
@@ -42,6 +63,14 @@ function handleCoalesce(
   cursor: string | null,
 ): SharedGroupEpochRotationState {
   if (state.status !== "running") return state;
+  // An identical non-null feed cursor already being scanned needs no rescan.
+  if (
+    !state.rescanRequested &&
+    cursor !== null &&
+    cursor === state.activeCursor
+  ) {
+    return state;
+  }
   const pendingCursor = cursor ?? state.pendingCursor;
   if (state.rescanRequested && pendingCursor === state.pendingCursor) {
     return state;
@@ -54,7 +83,9 @@ function handleFinish(
   event: Extract<SharedGroupEpochRotationEvent, { readonly type: "finish" }>,
 ): SharedGroupEpochRotationState {
   if (state.status !== "running" || state.run !== event.run) return state;
-  const lastCompleted = event.completed ?? state.lastCompleted;
+  const lastCompleted = event.completed
+    ? mergeCompletedRotationRecord(state.lastCompleted, event.completed)
+    : state.lastCompleted;
   if (state.rescanRequested && event.nextRun) {
     return {
       activeCursor: state.pendingCursor ?? state.activeCursor,
@@ -72,7 +103,7 @@ function handleFinish(
 /**
  * Pure state machine for per-organization automatic shared-group epoch
  * rotation. Owns the active worker promise, coalesced rescan cursor, and
- * completion cooldown record so no mutable fields exist outside transitions.
+ * per-trigger cooldown record so no mutable fields exist outside transitions.
  */
 export function transitionSharedGroupEpochRotation(
   state: SharedGroupEpochRotationState,
@@ -90,7 +121,7 @@ export function transitionSharedGroupEpochRotation(
             status: "running",
             work: event.work,
           }
-        : handleCoalesce(state, event.cursor);
+        : state;
     case "coalesce":
       return handleCoalesce(state, event.cursor);
     case "finish":
@@ -123,6 +154,27 @@ export function orderStaleGroupIds(
     .filter((id) => id !== adminGroupId && id !== memberGroupId)
     .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
   return [...ordered, ...custom];
+}
+
+const SCAN_COOLDOWN_MS = 30_000;
+
+export function shouldSkipCooldownScan(
+  lastCompleted: CompletedRotationRecord | null,
+  readModelCursor: string | null,
+  nowMs: number,
+): boolean {
+  if (!lastCompleted) return false;
+  if (readModelCursor === null) {
+    return (
+      lastCompleted.lastMembershipAt !== null &&
+      nowMs - lastCompleted.lastMembershipAt < SCAN_COOLDOWN_MS
+    );
+  }
+  return (
+    lastCompleted.lastFeed !== null &&
+    lastCompleted.lastFeed.cursor === readModelCursor &&
+    nowMs - lastCompleted.lastFeed.at < SCAN_COOLDOWN_MS
+  );
 }
 
 export function groupHasStaleMemberEnvelope(

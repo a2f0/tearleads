@@ -13,7 +13,11 @@ import type {
 } from "../runtime/workflowRuntime";
 import { createCurrentPrincipalMutation } from "./currentPrincipalMutations";
 import { resolveRotationSigningContext } from "./deviceRemovalRotation";
-import type { GroupEnvelopeSnapshot } from "./sharedGroupEpochRotationState";
+import {
+  type GroupEnvelopeSnapshot,
+  groupHasStaleMemberEnvelope,
+  orderStaleGroupIds,
+} from "./sharedGroupEpochRotationState";
 
 const MAX_MEMBER_CHAIN_CONCURRENCY = 4;
 
@@ -21,14 +25,22 @@ export interface OrganizationEnvelopeScan {
   readonly adminGroupId: string;
   readonly groups: readonly GroupEnvelopeSnapshot[];
   readonly memberGroupId: string;
+  readonly status: "ok";
+  readonly unreadableGroupIds: readonly string[];
 }
+
+export type OrganizationEnvelopeScanResult =
+  | OrganizationEnvelopeScan
+  | { readonly status: "not_admin" }
+  | { readonly status: "superseded" }
+  | { readonly status: "unavailable" };
 
 export interface SharedRotationHooks {
   readonly now?: (() => number) | undefined;
   readonly readGroups?:
     | ((
         groupIds?: readonly string[],
-      ) => Promise<OrganizationEnvelopeScan | null>)
+      ) => Promise<OrganizationEnvelopeScanResult>)
     | undefined;
   readonly resolveMemberEpochs?:
     | ((userIds: readonly string[]) => Promise<Map<string, number>>)
@@ -170,6 +182,28 @@ async function readSingleGroupSnapshot(input: {
   }
 }
 
+async function resolveReadOnlyAuthority(input: {
+  readonly loadAuthority?:
+    | (() => Promise<
+        Awaited<ReturnType<typeof loadCurrentOrganizationAuthority>>
+      >)
+    | undefined;
+  readonly organizationId: string;
+  readonly runtime: InternalWorkflowRuntimeInput;
+  readonly stillCurrent: () => boolean;
+}) {
+  if (input.loadAuthority) return input.loadAuthority();
+  const resolveCurrentPolicy =
+    input.runtime.principalPolicies.createCurrentPolicyResolver();
+  if (!resolveCurrentPolicy) return null;
+  return loadCurrentOrganizationAuthority({
+    execSql: input.runtime.infra.execSql,
+    organizationId: input.organizationId,
+    resolveCurrentPolicy,
+    stillCurrent: input.stillCurrent,
+  });
+}
+
 /**
  * Read-only scan of an organization's active groups using the verified
  * directory and Admins policy, without acquiring a mutation lease or calling
@@ -186,27 +220,19 @@ export async function readOrganizationGroupEnvelopesReadOnly(input: {
   readonly runtime: InternalWorkflowRuntimeInput;
   readonly signerUserId: string;
   readonly stillCurrent: () => boolean;
-}): Promise<OrganizationEnvelopeScan | null> {
-  const authority = input.loadAuthority
-    ? await input.loadAuthority()
-    : await (() => {
-        const resolveCurrentPolicy =
-          input.runtime.principalPolicies.createCurrentPolicyResolver();
-        if (!resolveCurrentPolicy) return Promise.resolve(null);
-        return loadCurrentOrganizationAuthority({
-          execSql: input.runtime.infra.execSql,
-          organizationId: input.organizationId,
-          resolveCurrentPolicy,
-          stillCurrent: input.stillCurrent,
-        });
-      })();
-  if (!authority) return null;
+}): Promise<OrganizationEnvelopeScanResult> {
+  const authority = await resolveReadOnlyAuthority(input);
+  if (!authority) {
+    return input.stillCurrent()
+      ? { status: "unavailable" }
+      : { status: "superseded" };
+  }
   if (
     !organizationAdminSignerUserIds(authority.admins.policy).includes(
       input.signerUserId,
     )
   ) {
-    return null;
+    return { status: "not_admin" };
   }
   const allIds = authority.descriptor.groupHeads.map(
     (head) => head.principalId,
@@ -215,21 +241,28 @@ export async function readOrganizationGroupEnvelopesReadOnly(input: {
     ? input.groupIds.filter((id) => allIds.includes(id))
     : allIds;
   const groups: GroupEnvelopeSnapshot[] = [];
+  const unreadableGroupIds: string[] = [];
   for (const groupId of targetIds) {
-    if (!authority.stillCurrent()) return null;
+    if (!authority.stillCurrent()) return { status: "superseded" };
     const snapshot = await readSingleGroupSnapshot({
       authority,
       groupId,
       organizationId: input.organizationId,
       runtime: input.runtime,
     });
-    if (snapshot) groups.push(snapshot);
+    if (snapshot) {
+      groups.push(snapshot);
+    } else {
+      unreadableGroupIds.push(groupId);
+    }
   }
-  if (!authority.stillCurrent()) return null;
+  if (!authority.stillCurrent()) return { status: "superseded" };
   return {
     adminGroupId: authority.descriptor.adminGroupId,
     groups,
     memberGroupId: authority.descriptor.memberGroupId,
+    status: "ok",
+    unreadableGroupIds,
   };
 }
 
@@ -363,19 +396,10 @@ export function prepareSharedRotationContext(input: {
 export function selectStaleGroupsForScan(
   scan: OrganizationEnvelopeScan,
   memberEpochs: ReadonlyMap<string, number>,
-  order: (
-    staleGroupIds: readonly string[],
-    adminGroupId: string,
-    memberGroupId: string,
-  ) => string[],
-  isStale: (
-    group: GroupEnvelopeSnapshot,
-    memberEpochs: ReadonlyMap<string, number>,
-  ) => boolean,
 ): string[] {
-  return order(
+  return orderStaleGroupIds(
     scan.groups
-      .filter((group) => isStale(group, memberEpochs))
+      .filter((group) => groupHasStaleMemberEnvelope(group, memberEpochs))
       .map((group) => group.groupId),
     scan.adminGroupId,
     scan.memberGroupId,

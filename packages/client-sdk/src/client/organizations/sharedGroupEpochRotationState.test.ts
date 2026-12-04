@@ -30,7 +30,10 @@ test("transitions through idle -> running -> idle and records lastCompleted", ()
     type: "finish",
   });
   expect(done).toEqual({
-    lastCompleted: { at: 5_000, cursor: "cursor-2" },
+    lastCompleted: {
+      lastFeed: { at: 5_000, cursor: "cursor-2" },
+      lastMembershipAt: null,
+    },
     status: "idle",
   });
 });
@@ -42,6 +45,21 @@ test("coalesces overlapping triggers and carries the newest pendingCursor into t
     INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE,
     { cursor: "cursor-1", run: run1, type: "start", work: WORK },
   );
+  // Start while running is a no-op; identical active feed cursor needs no rescan.
+  expect(
+    transitionSharedGroupEpochRotation(running, {
+      cursor: "cursor-2",
+      run: run2,
+      type: "start",
+      work: WORK,
+    }),
+  ).toBe(running);
+  expect(
+    transitionSharedGroupEpochRotation(running, {
+      cursor: "cursor-1",
+      type: "coalesce",
+    }),
+  ).toBe(running);
   const coalesced = transitionSharedGroupEpochRotation(running, {
     cursor: "cursor-2",
     type: "coalesce",
@@ -64,7 +82,10 @@ test("coalesces overlapping triggers and carries the newest pendingCursor into t
   });
   expect(rescanned).toEqual({
     activeCursor: "cursor-2",
-    lastCompleted: { at: 2_000, cursor: "cursor-1" },
+    lastCompleted: {
+      lastFeed: { at: 2_000, cursor: "cursor-1" },
+      lastMembershipAt: null,
+    },
     pendingCursor: null,
     rescanRequested: false,
     run: run2,
@@ -77,7 +98,10 @@ test("ignores stale run tags on finish and reset while preserving lastCompleted"
   const run1 = Symbol("run-1");
   const stale = Symbol("stale");
   const initialWithHistory = {
-    lastCompleted: { at: 1_000, cursor: "c-0" },
+    lastCompleted: {
+      lastFeed: { at: 1_000, cursor: "c-0" },
+      lastMembershipAt: null,
+    },
     status: "idle" as const,
   };
   const running = transitionSharedGroupEpochRotation(initialWithHistory, {

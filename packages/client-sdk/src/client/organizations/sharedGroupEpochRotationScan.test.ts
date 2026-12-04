@@ -7,9 +7,18 @@ import {
   type UserDeviceChainProgress,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
+import { ProjectionDependencyUnavailableError } from "../../data/shared/dependencyUnavailable";
+import { createDomainScope } from "../../data/shared/domainScope";
 import type { TrustedUserIdentityResolver } from "../../data/trustedUserIdentity";
+import type { OrganizationDirectoryAndGroups } from "../../workflows/organizations";
 import type { loadCurrentOrganizationAuthority } from "../../workflows/organizations/currentOrganizationAuthority";
-import type { InternalWorkflowRuntimeInput } from "../runtime/workflowRuntime";
+import type {
+  InternalRuntime,
+  InternalWorkflowRuntimeInput,
+} from "../runtime/workflowRuntime";
+import type { OrganizationReadModelCoordinator } from "./organizationReadModelCoordinator";
+import { rotateStaleSharedOrganizationGroups } from "./sharedGroupEpochRotation";
+import { createSharedOrgRotationPorts } from "./sharedGroupEpochRotationPorts";
 import {
   readOrganizationGroupEnvelopesReadOnly,
   resolveMemberCurrentKeyEpochs,
@@ -166,7 +175,7 @@ test("readOrganizationGroupEnvelopesReadOnly skips non-admins, aborts on superse
     >;
   };
 
-  // 1. Non-admin signer returns null immediately without reading other groups.
+  // 1. Non-admin signer returns `not_admin` without reading other groups.
   const nonAdmin = await readOrganizationGroupEnvelopesReadOnly({
     loadAuthority: async () => makeAuthority({ adminIds: ["other-admin"] }),
     organizationId: "org-shared",
@@ -174,9 +183,9 @@ test("readOrganizationGroupEnvelopesReadOnly skips non-admins, aborts on superse
     signerUserId: "member-1",
     stillCurrent: () => true,
   });
-  expect(nonAdmin).toBeNull();
+  expect(nonAdmin).toEqual({ status: "not_admin" });
 
-  // 2. Authority becoming non-current mid-scan returns null (never partial scan).
+  // 2. Authority becoming non-current mid-scan returns `superseded` (never partial scan).
   const superseded = await readOrganizationGroupEnvelopesReadOnly({
     loadAuthority: async () =>
       makeAuthority({
@@ -188,9 +197,9 @@ test("readOrganizationGroupEnvelopesReadOnly skips non-admins, aborts on superse
     signerUserId: "admin-1",
     stillCurrent: () => true,
   });
-  expect(superseded).toBeNull();
+  expect(superseded).toEqual({ status: "superseded" });
 
-  // 3. One unreadable custom group is logged and skipped while other groups scan.
+  // 3. One unreadable custom group is recorded in unreadableGroupIds while others scan.
   const isolated = await readOrganizationGroupEnvelopesReadOnly({
     loadAuthority: async () =>
       makeAuthority({ adminIds: ["admin-1"], failGroupId: "bad-group" }),
@@ -199,10 +208,254 @@ test("readOrganizationGroupEnvelopesReadOnly skips non-admins, aborts on superse
     signerUserId: "admin-1",
     stillCurrent: () => true,
   });
-  expect(isolated?.groups.map((g) => g.groupId)).toEqual([
-    "admins",
-    "members",
-    "good-group",
-  ]);
+  expect(isolated.status).toBe("ok");
+  if (isolated.status === "ok") {
+    expect(isolated.groups.map((g) => g.groupId)).toEqual([
+      "admins",
+      "members",
+      "good-group",
+    ]);
+    expect(isolated.unreadableGroupIds).toEqual(["bad-group"]);
+  }
   expect(logged).toHaveLength(1);
+});
+
+function createRealReaderRuntime() {
+  const signing = generateSigningSeedAndKeyPair();
+  const logged: unknown[] = [];
+  const workflowInput = {
+    auth: {
+      authToken: "token",
+      defaultOrganizationId: "org-personal",
+      isAuthenticated: true,
+      organizationId: "org-shared",
+      userId: "admin-1",
+    },
+    crypto: {
+      artifactSigner: null,
+      encapsulationKeyPair: null,
+      signingFingerprint: "fp-admin-1",
+      signingKeyPair: signing,
+      userEncryptionSecretKeys: [],
+    },
+    infra: { dbStatus: "ready", execSql: async () => [] },
+    principalPolicies: { createCurrentPolicyResolver: () => undefined },
+    resolveTrustedUserIdentity: Object.assign(async () => null, {
+      userDeviceChain: async () => null,
+    }),
+    state: { domainScope: createDomainScope(), online: true },
+    util: {
+      logError: (msg: unknown) => logged.push(msg),
+      reportSecurityIncident: async () => undefined,
+    },
+  } as unknown as InternalWorkflowRuntimeInput;
+  const runtime = {
+    identityTrustDomain: "https://api.example.test",
+    sessionGeneration: 1,
+    workflowInput: () => workflowInput,
+  } as unknown as InternalRuntime;
+  return { logged, runtime, workflowInput };
+}
+
+test("real readOrganizationGroupEnvelopesReadOnly fails closed on superseded or unreadable retry rechecks and unreadable initial scans", async () => {
+  const { runtime, workflowInput } = createRealReaderRuntime();
+  const makeAuthority = (options: {
+    readonly failGroupId?: string | undefined;
+    readonly stillCurrent?: boolean | undefined;
+  }) =>
+    ({
+      admins: {
+        current: {
+          currentMemberEnvelopes: {
+            envelopes: [{ userId: "admin-1", userKeyEpoch: 1 }],
+          },
+        },
+        policy: { projection: [{ role: "admin", userId: "admin-1" }] },
+      },
+      descriptor: {
+        adminGroupId: "admins",
+        groupHeads: [
+          { principalId: "admins" },
+          { principalId: "members" },
+          { principalId: "editors" },
+        ],
+        memberGroupId: "members",
+      },
+      readGroup: async (groupId: string) => {
+        if (groupId === options.failGroupId) {
+          throw new Error("group read failed");
+        }
+        return {
+          current: {
+            currentMemberEnvelopes: {
+              envelopes: [{ userId: "bob", userKeyEpoch: 1 }],
+            },
+          },
+        };
+      },
+      stillCurrent: () => options.stillCurrent ?? true,
+    }) as unknown as Awaited<
+      ReturnType<typeof loadCurrentOrganizationAuthority>
+    >;
+
+  // A. Initial scan with an unreadable group MUST report `failed`, never `up_to_date`.
+  const unreadableInitial = await rotateStaleSharedOrganizationGroups({
+    hooks: {
+      readGroups: (groupIds) =>
+        readOrganizationGroupEnvelopesReadOnly({
+          groupIds,
+          loadAuthority: async () => makeAuthority({ failGroupId: "editors" }),
+          organizationId: "org-shared",
+          runtime: workflowInput,
+          signerUserId: "admin-1",
+          stillCurrent: () => true,
+        }),
+      resolveMemberEpochs: async () =>
+        new Map([
+          ["admin-1", 1],
+          ["bob", 1],
+        ]),
+      rotateGroup: async () => ({}),
+    },
+    organizationId: "org-shared",
+    runtime,
+    stillCurrent: () => true,
+  });
+  expect(unreadableInitial).toEqual({
+    failedGroupIds: ["editors"],
+    status: "failed",
+  });
+
+  // B. Retry recheck hitting superseded authority MUST retry and report `failed`
+  //    (NEVER fail open as `already_current` / `up_to_date`).
+  let supersededRechecks = 0;
+  const supersededRetry = await rotateStaleSharedOrganizationGroups({
+    hooks: {
+      readGroups: (groupIds) => {
+        const isRecheck = Boolean(groupIds);
+        if (isRecheck) supersededRechecks += 1;
+        return readOrganizationGroupEnvelopesReadOnly({
+          groupIds,
+          loadAuthority: async () =>
+            makeAuthority({ stillCurrent: !isRecheck }),
+          organizationId: "org-shared",
+          runtime: workflowInput,
+          signerUserId: "admin-1",
+          stillCurrent: () => true,
+        });
+      },
+      resolveMemberEpochs: async () => new Map([["bob", 2]]),
+      rotateGroup: async () => {
+        throw new ProjectionDependencyUnavailableError("head moved");
+      },
+    },
+    organizationId: "org-shared",
+    runtime,
+    stillCurrent: () => true,
+  });
+  expect(supersededRechecks).toBe(4); // 2 retries x 2 stale groups (members, editors)
+  expect(supersededRetry).toEqual({
+    failedGroupIds: ["members", "editors"],
+    status: "failed",
+  });
+
+  // C. Retry recheck where real reader drops an unreadable group MUST report `failed`.
+  const unreadableRetry = await rotateStaleSharedOrganizationGroups({
+    hooks: {
+      readGroups: (groupIds) =>
+        readOrganizationGroupEnvelopesReadOnly({
+          groupIds,
+          loadAuthority: async () =>
+            makeAuthority({ failGroupId: groupIds ? "editors" : undefined }),
+          organizationId: "org-shared",
+          runtime: workflowInput,
+          signerUserId: "admin-1",
+          stillCurrent: () => true,
+        }),
+      resolveMemberEpochs: async () => new Map([["bob", 2]]),
+      rotateGroup: async (groupId) => {
+        if (groupId === "editors") {
+          throw new ProjectionDependencyUnavailableError("head moved");
+        }
+        return {};
+      },
+    },
+    organizationId: "org-shared",
+    runtime,
+    stillCurrent: () => true,
+  });
+  expect(unreadableRetry).toEqual({
+    failedGroupIds: ["editors"],
+    lastReadModelCursor: undefined,
+    rotatedGroupIds: ["members"],
+    status: "rotated",
+  });
+});
+
+test("createSharedOrgRotationPorts gates memberships refresh on personal/paused/admin/session and logs load errors", async () => {
+  const { logged, runtime, workflowInput } = createRealReaderRuntime();
+  let generation = 1;
+  const mutableRuntime = {
+    ...runtime,
+    get sessionGeneration() {
+      return generation;
+    },
+    workflowInput: () => workflowInput,
+  } as unknown as InternalRuntime;
+  const scheduled: string[] = [];
+  const staleGate = Promise.withResolvers<void>();
+  const ports = createSharedOrgRotationPorts(
+    mutableRuntime,
+    () => ({}) as OrganizationReadModelCoordinator,
+    {
+      loadLocalDirectory: async ({ organizationId }) => {
+        if (organizationId === "org-error") {
+          throw new Error("sqlite read error");
+        }
+        if (organizationId === "org-stale-session") {
+          await staleGate.promise;
+        }
+        return {
+          directory: {
+            currentUser: {
+              isOrgAdmin:
+                organizationId === "org-admin" ||
+                organizationId === "org-stale-session",
+            },
+          },
+        } as unknown as OrganizationDirectoryAndGroups;
+      },
+      scheduleRotation: async ({ organizationId }) => {
+        scheduled.push(organizationId);
+      },
+    },
+  );
+  const makeMembership = (
+    organizationId: string,
+    overrides?: { isPersonalOrganizationOwner?: boolean; syncPaused?: boolean },
+  ) =>
+    ({
+      isPersonalOrganizationOwner:
+        overrides?.isPersonalOrganizationOwner ?? false,
+      organizationId,
+      syncPaused: overrides?.syncPaused ?? false,
+    }) as Parameters<typeof ports.onMembershipsRefreshed>[0][number];
+
+  ports.onMembershipsRefreshed([
+    makeMembership("org-personal", { isPersonalOrganizationOwner: true }),
+    makeMembership("org-paused", { syncPaused: true }),
+    makeMembership("org-member"),
+    makeMembership("org-error"),
+    makeMembership("org-admin"),
+    makeMembership("org-stale-session"),
+  ]);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(scheduled).toEqual(["org-admin"]);
+  expect(logged).toHaveLength(1);
+
+  // Advancing sessionGeneration before org-stale-session resolves suppresses scheduling.
+  generation = 2;
+  staleGate.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(scheduled).toEqual(["org-admin"]);
 });
