@@ -175,7 +175,7 @@ test("removed is terminal and adopt_enrolled never downgrades to fewer epochs", 
   ).toBe(removed);
 });
 
-test("dispose is terminal and ignores all subsequent scope and key events", () => {
+test("dispose ignores late key events and empty scopes until a complete scope reactivates it", () => {
   const key1 = new Uint8Array([1]);
   const enrolled = transitionUserEncryptionKeys(
     initialUserEncryptionKeysState(),
@@ -196,7 +196,7 @@ test("dispose is terminal and ignores all subsequent scope and key events", () =
   ).toBe(disposed);
   expect(
     transitionUserEncryptionKeys(disposed, {
-      scope: SCOPE_A,
+      scope: EMPTY_ENCRYPTION_SCOPE,
       type: "set_scope",
     }),
   ).toBe(disposed);
@@ -212,4 +212,12 @@ test("dispose is terminal and ignores all subsequent scope and key events", () =
       type: "mark_removed",
     }),
   ).toBe(disposed);
+  // Identity transitions reuse the same SDK instance after dispose() once a
+  // new complete scope activates.
+  expect(
+    transitionUserEncryptionKeys(disposed, {
+      scope: SCOPE_B,
+      type: "set_scope",
+    }),
+  ).toEqual({ status: "unhydrated", scope: SCOPE_B });
 });

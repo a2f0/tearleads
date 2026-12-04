@@ -29,6 +29,7 @@ export type DeferredEnrollmentRetryEvent =
       readonly requestId: number;
       readonly retryAgain: boolean;
     }
+  | { readonly type: "reset" }
   | { readonly type: "dispose" };
 
 export function initialDeferredEnrollmentRetryState(): DeferredEnrollmentRetryState {
@@ -68,6 +69,9 @@ export function transitionDeferredEnrollmentRetry(
 ): DeferredEnrollmentRetryState {
   if (state.status === "disposed") return state;
   if (event.type === "dispose") return { status: "disposed" };
+  if (event.type === "reset") {
+    return state.status === "idle" ? state : { status: "idle" };
+  }
   if (event.type === "schedule") return applySchedule(state, event);
   if (event.type === "timer_fired") {
     return state.status === "waiting" && state.requestId === event.requestId

@@ -130,12 +130,32 @@ function applyAdoptEnrolled(
   return { status: "enrolled", scope, keys: nextKeys };
 }
 
+function applyMarkUnenrolled(
+  state: Exclude<UserEncryptionKeysState, { readonly status: "disposed" }>,
+  scope: DeviceEncryptionKeyScope,
+): UserEncryptionKeysState {
+  if (isStaleEncryptionScope(state.scope, scope)) return state;
+  if (
+    sameEncryptionScope(state.scope, scope) &&
+    state.status !== "unhydrated"
+  ) {
+    return state;
+  }
+  return { status: "unenrolled", scope };
+}
+
 export function transitionUserEncryptionKeys(
   state: UserEncryptionKeysState,
   event: UserEncryptionKeysEvent,
 ): UserEncryptionKeysState {
-  if (state.status === "disposed") return state;
-  if (event.type === "dispose") return { status: "disposed" };
+  if (event.type === "dispose") {
+    return state.status === "disposed" ? state : { status: "disposed" };
+  }
+  if (state.status === "disposed") {
+    return event.type === "set_scope" && isCompleteEncryptionScope(event.scope)
+      ? { status: "unhydrated", scope: event.scope }
+      : state;
+  }
   if (event.type === "set_scope") return applySetScope(state, event.scope);
   if (!isCompleteEncryptionScope(event.scope)) return state;
   if (event.type === "mark_removed") {
@@ -145,16 +165,7 @@ export function transitionUserEncryptionKeys(
       : state;
   }
   if (event.type === "mark_unenrolled") {
-    if (isStaleEncryptionScope(state.scope, event.scope)) return state;
-    if (
-      sameEncryptionScope(state.scope, event.scope) &&
-      (state.status === "enrolled" ||
-        state.status === "removed" ||
-        state.status === "unenrolled")
-    ) {
-      return state;
-    }
-    return { status: "unenrolled", scope: event.scope };
+    return applyMarkUnenrolled(state, event.scope);
   }
   return applyAdoptEnrolled(state, event.scope, event.keys);
 }

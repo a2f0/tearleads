@@ -195,3 +195,44 @@ test("deferred retry that collides with an online retry still reschedules on fai
     user.close();
   }
 });
+
+test("reusing deviceKeys and hydrator after dispose hydrates a new identity scope", async () => {
+  const user = await createUser();
+  try {
+    const laptop = await user.install("reuse-after-dispose");
+    await laptop.enroll();
+    const rootFingerprint = await toFingerprint(
+      user.identity.rootSigningPublicKey,
+    );
+    const scope: DeviceEncryptionKeyScope = {
+      databaseId: "db-reuse",
+      rootFingerprint,
+      userId: user.identity.userId,
+    };
+    const deviceKeys = new InstallDeviceKeyHolder();
+    const hydrator = createUserEncryptionKeyHydrator({
+      api: user.server.api,
+      currentScope: () => scope,
+      database: readyDatabase(laptop.input.execSql),
+      deviceKeys,
+      getIdentity: () => ({
+        encapsulationKeyPair: laptop.input.rootRecoveryKeyPair,
+        signingKeyPair: laptop.input.rootSigningKeyPair,
+      }),
+      identityTrustDomain,
+    });
+
+    // Simulate prepareForIdentityTransition(): dispose(), then activate a new
+    // complete scope on the same Tearleads instance.
+    deviceKeys.dispose();
+    hydrator.dispose();
+    deviceKeys.keepOnlyFor({ authToken: "token-2", rootFingerprint }, scope);
+    hydrator.hydrate(scope);
+    await flushMicrotasks();
+
+    expect(deviceKeys.encryptionSecretKeysFor(scope)).toHaveLength(1);
+    hydrator.dispose();
+  } finally {
+    user.close();
+  }
+});

@@ -84,8 +84,6 @@ export function createTearleadsDeviceSupport(input: {
       });
     },
     dispose() {
-      unsubscribeNetwork?.();
-      unsubscribeNetwork = null;
       hydrator.dispose();
     },
     hydrator,
@@ -176,11 +174,12 @@ function createHydrateRunner(input: {
   readonly currentScope: () => DeviceEncryptionKeyScope;
   readonly database: Database;
   readonly deviceKeys: InstallDeviceKeyHolder;
+  readonly getGeneration: () => number;
   readonly identityTrustDomain: string | null;
-  readonly isDisposed: () => boolean;
   readonly onEnrolledKeysReady: (
     scope: DeviceEncryptionKeyScope,
     keyEpochCount: number,
+    expectedGeneration?: number,
   ) => void;
   readonly onUnenrolled?:
     | ((scope: DeviceEncryptionKeyScope) => void)
@@ -196,7 +195,6 @@ function createHydrateRunner(input: {
     const execSql = input.database.execSql;
     const identityTrustDomain = input.identityTrustDomain;
     if (
-      input.isDisposed() ||
       input.database.status !== "ready" ||
       !execSql ||
       !identityTrustDomain ||
@@ -212,7 +210,10 @@ function createHydrateRunner(input: {
     ) {
       return Promise.resolve(undefined);
     }
+    const startedGeneration = input.getGeneration();
+    const isStale = () => input.getGeneration() !== startedGeneration;
     const scopeKey = JSON.stringify([
+      startedGeneration,
       scope.databaseId,
       scope.rootFingerprint,
       scope.userId,
@@ -229,9 +230,15 @@ function createHydrateRunner(input: {
       deviceKeys: input.deviceKeys,
       execSql,
       identityTrustDomain,
-      isDisposed: input.isDisposed,
-      onEnrolledKeysReady: input.onEnrolledKeysReady,
-      onUnenrolled: input.onUnenrolled,
+      isDisposed: isStale,
+      onEnrolledKeysReady: (readyScope, count) => {
+        if (!isStale()) {
+          input.onEnrolledKeysReady(readyScope, count, startedGeneration);
+        }
+      },
+      onUnenrolled: (unenrolledScope) => {
+        if (!isStale()) input.onUnenrolled?.(unenrolledScope);
+      },
       retryEnrollment: input.retryEnrollment,
       scope,
       userId: scope.userId,
@@ -270,16 +277,16 @@ interface CreateUserEncryptionKeyHydratorInput {
 
 function createSyncChainProgressRunner(
   input: CreateUserEncryptionKeyHydratorInput,
-  isDisposed: () => boolean,
+  getGeneration: () => number,
   onEnrolledKeysReady: (
     scope: DeviceEncryptionKeyScope,
     keyEpochCount: number,
+    expectedGeneration?: number,
   ) => void,
 ): (progress: UserDeviceChainProgress) => Promise<void> {
   let syncingEpochKey: string | null = null;
   let syncingEpochPromise: Promise<void> | null = null;
   return async (progress) => {
-    if (isDisposed()) return;
     const identityTrustDomain = input.identityTrustDomain;
     const scope = input.currentScope();
     if (
@@ -291,7 +298,10 @@ function createSyncChainProgressRunner(
     ) {
       return;
     }
+    const startedGeneration = getGeneration();
+    const isStale = () => getGeneration() !== startedGeneration;
     const epochKey = JSON.stringify([
+      startedGeneration,
       scope.databaseId,
       scope.rootFingerprint,
       scope.userId,
@@ -309,8 +319,12 @@ function createSyncChainProgressRunner(
         recoverAdvancedEpochKeys({
           ...input,
           identityTrustDomain,
-          isDisposed,
-          onEnrolledKeysReady,
+          isDisposed: isStale,
+          onEnrolledKeysReady: (readyScope, count) => {
+            if (!isStale()) {
+              onEnrolledKeysReady(readyScope, count, startedGeneration);
+            }
+          },
           progress,
           scope,
         }),
@@ -330,15 +344,15 @@ function createSyncChainProgressRunner(
 export function createUserEncryptionKeyHydrator(
   input: CreateUserEncryptionKeyHydratorInput,
 ): UserEncryptionKeyHydrator {
-  let disposed = false;
-  const isDisposed = () => disposed;
+  let generation = 0;
+  const getGeneration = () => generation;
   const onEnrolledKeysReady = createPendingRotationRetryScheduler({
     ...input,
-    isDisposed,
+    getGeneration,
   });
   const syncChainProgress = createSyncChainProgressRunner(
     input,
-    isDisposed,
+    getGeneration,
     onEnrolledKeysReady,
   );
   if (input.api.getUserDeviceChainResult) {
@@ -346,11 +360,11 @@ export function createUserEncryptionKeyHydrator(
       createSelfKeyRefresher({
         currentScope: input.currentScope,
         deviceKeys: input.deviceKeys,
+        getGeneration,
         getIdentity: input.getIdentity,
         getUserDeviceChainResult: input.api.getUserDeviceChainResult.bind(
           input.api,
         ),
-        isDisposed,
         reportSecurityIncident: input.reportSecurityIncident,
         syncChainProgress,
       }),
@@ -363,20 +377,24 @@ export function createUserEncryptionKeyHydrator(
     currentScope: input.currentScope,
     database: input.database,
     deviceKeys: input.deviceKeys,
+    getGeneration,
     identityTrustDomain: input.identityTrustDomain,
-    isDisposed,
     onEnrolledKeysReady,
     onUnenrolled: (scope) => scheduleDeferred?.(scope),
     retryEnrollment: retryEnrollment
-      ? (scope, onReady) =>
-          reportSelfDeviceChainOperation(
+      ? (scope, onReady) => {
+          const startedGeneration = generation;
+          return reportSelfDeviceChainOperation(
             input.reportSecurityIncident,
             scope.userId ?? "",
             () =>
               retryEnrollment(scope, (readyScope, count) => {
-                if (!disposed) onReady(readyScope, count);
+                if (generation === startedGeneration) {
+                  onReady(readyScope, count);
+                }
               }),
-          )
+          );
+        }
       : undefined,
   });
   const deferredRetry = createDeferredEnrollmentRetryScheduler({
@@ -388,9 +406,9 @@ export function createUserEncryptionKeyHydrator(
   scheduleDeferred = deferredRetry.schedule;
   return {
     dispose() {
-      disposed = true;
-      deferredRetry.dispose();
-      input.deviceKeys.setUserEncryptionKeyRefresher(null);
+      generation += 1;
+      deferredRetry.reset();
+      input.deviceKeys.invalidateRefreshers();
     },
     hydrate: (scope) => void runHydrate(scope, false),
     retryUnenrolled: (scope) => void runHydrate(scope, true),

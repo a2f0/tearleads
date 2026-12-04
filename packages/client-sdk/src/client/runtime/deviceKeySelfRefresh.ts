@@ -93,19 +93,26 @@ async function fetchVerifiedSelfDeviceChain(input: {
 export function createPendingRotationRetryScheduler(input: {
   readonly currentScope: () => DeviceEncryptionKeyScope;
   readonly database: Database;
+  readonly getGeneration?: (() => number) | undefined;
   readonly getRuntime?: (() => InternalRuntime | null) | undefined;
   readonly identityTrustDomain: string | null;
-  readonly isDisposed?: (() => boolean) | undefined;
   readonly logError?:
     | ((message: string | Error, cause?: unknown) => void)
     | undefined;
-}): (scope: DeviceEncryptionKeyScope, keyEpochCount: number) => void {
+}): (
+  scope: DeviceEncryptionKeyScope,
+  keyEpochCount: number,
+  expectedGeneration?: number,
+) => void {
   let retryingRotationKey: string | null = null;
-  return (scope, keyEpochCount) => {
+  return (scope, keyEpochCount, expectedGeneration) => {
     const runtime = input.getRuntime?.();
     const identityTrustDomain = input.identityTrustDomain;
+    const generation = expectedGeneration ?? input.getGeneration?.();
+    const isGenerationCurrent = () =>
+      generation === undefined || input.getGeneration?.() === generation;
     if (
-      input.isDisposed?.() ||
+      !isGenerationCurrent() ||
       !runtime ||
       !identityTrustDomain ||
       !scope.userId
@@ -127,7 +134,7 @@ export function createPendingRotationRetryScheduler(input: {
       logError: input.logError ?? (() => undefined),
       runtime,
       stillCurrent: () =>
-        !input.isDisposed?.() &&
+        isGenerationCurrent() &&
         sameHydrationScope(input.currentScope(), scope),
       userId: scope.userId,
     })
@@ -148,7 +155,7 @@ export function createSelfKeyRefresher(input: {
     "encapsulationKeyPair" | "signingKeyPair"
   >;
   readonly getUserDeviceChainResult: ApiClient["getUserDeviceChainResult"];
-  readonly isDisposed?: (() => boolean) | undefined;
+  readonly getGeneration?: (() => number) | undefined;
   readonly reportSecurityIncident?: SecurityIncidentReporter | undefined;
   readonly syncChainProgress: (
     progress: UserDeviceChainProgress,
@@ -159,14 +166,12 @@ export function createSelfKeyRefresher(input: {
   let lastFinishedKey: string | null = null;
   let lastFinishedAt = 0;
   return (scope) => {
-    if (
-      input.isDisposed?.() ||
-      !scope.userId ||
-      !sameHydrationScope(input.currentScope(), scope)
-    ) {
+    if (!scope.userId || !sameHydrationScope(input.currentScope(), scope)) {
       return Promise.resolve(input.deviceKeys.encryptionSecretKeysFor(scope));
     }
+    const startedGeneration = input.getGeneration?.();
     const key = JSON.stringify([
+      startedGeneration,
       scope.databaseId,
       scope.rootFingerprint,
       scope.userId,
@@ -203,7 +208,13 @@ export function createSelfKeyRefresher(input: {
         : loadChain()
     )
       .then(async (progress) => {
-        if (progress) await input.syncChainProgress(progress);
+        if (
+          progress &&
+          (startedGeneration === undefined ||
+            input.getGeneration?.() === startedGeneration)
+        ) {
+          await input.syncChainProgress(progress);
+        }
         return input.deviceKeys.encryptionSecretKeysFor(scope);
       })
       .catch(() => input.deviceKeys.encryptionSecretKeysFor(scope))
@@ -349,9 +360,8 @@ export function createDeferredEnrollmentRetryScheduler(input: {
   };
 
   return {
-    dispose() {
-      apply({ type: "dispose" });
-    },
+    dispose: () => apply({ type: "dispose" }),
+    reset: () => apply({ type: "reset" }),
     schedule(scope: DeviceEncryptionKeyScope) {
       if (!sameHydrationScope(input.currentScope(), scope)) return;
       const scopeKey = JSON.stringify([

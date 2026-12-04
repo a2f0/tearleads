@@ -35,21 +35,31 @@ export class InstallDeviceKeyHolder {
   private keyRefresher:
     | ((scope: DeviceEncryptionKeyScope) => Promise<readonly Uint8Array[]>)
     | null = null;
+  private lifecycleGeneration = 0;
   private readonly listeners = new Set<() => void>();
+
+  private bindRefresh(
+    keys: readonly Uint8Array[],
+    scope: DeviceEncryptionKeyScope,
+  ): void {
+    const refresher = this.keyRefresher;
+    if (!refresher) return;
+    const generation = this.lifecycleGeneration;
+    attachSecretKeyRefresh(keys, () =>
+      this.lifecycleGeneration === generation
+        ? refresher(scope)
+        : Promise.resolve(EMPTY_SECRET_KEYS),
+    );
+  }
 
   setUserEncryptionKeyRefresher(
     refresher:
       | ((scope: DeviceEncryptionKeyScope) => Promise<readonly Uint8Array[]>)
       | null,
   ): void {
-    if (this.encryptionState.status === "disposed") {
-      this.keyRefresher = null;
-      return;
-    }
     this.keyRefresher = refresher;
     if (refresher && this.encryptionState.status === "enrolled") {
-      const { keys, scope } = this.encryptionState;
-      attachSecretKeyRefresh(keys, () => refresher(scope));
+      this.bindRefresh(this.encryptionState.keys, this.encryptionState.scope);
     }
   }
 
@@ -73,7 +83,6 @@ export class InstallDeviceKeyHolder {
   }
 
   adopt(key: InstallDeviceKey | null, session: DeviceKeySession): void {
-    if (this.encryptionState.status === "disposed") return;
     this.held = key ? { key, session } : null;
   }
 
@@ -92,9 +101,8 @@ export class InstallDeviceKeyHolder {
         : { type: "mark_removed", scope },
     );
     if (next === this.encryptionState) return;
-    if (next.status === "enrolled" && this.keyRefresher) {
-      const refresher = this.keyRefresher;
-      attachSecretKeyRefresh(next.keys, () => refresher(next.scope));
+    if (next.status === "enrolled") {
+      this.bindRefresh(next.keys, next.scope);
     }
     this.encryptionState = next;
     this.notify();
@@ -162,14 +170,19 @@ export class InstallDeviceKeyHolder {
     if (changed) this.notify();
   }
 
-  /** Permanently drops held keys and ignores late async adoptions. */
+  /** Invalidates refresh callbacks on previously captured key snapshots. */
+  invalidateRefreshers(): void {
+    this.lifecycleGeneration += 1;
+  }
+
+  /** Drops held keys and invalidates in-flight adoptions until a new scope activates. */
   dispose(): void {
+    this.lifecycleGeneration += 1;
     const next = transitionUserEncryptionKeys(this.encryptionState, {
       type: "dispose",
     });
     const changed = this.held !== null || next !== this.encryptionState;
     this.held = null;
-    this.keyRefresher = null;
     this.encryptionState = next;
     if (changed) this.notify();
   }
