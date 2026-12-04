@@ -132,7 +132,7 @@ terms.
   [CI and merge requirements](developer/ci-merge-gate.md).
 - [Dependency maintenance](dependency-upgrades.md) and
   [dependency audit policy](developer/audits/dependency-audit.md).
-- [Audits and evaluations](developer/audits/README.md):
+- [Audits](developer/audits/README.md):
   [test optimization findings](developer/audits/test-optimization.md),
   [combined efficiency audits](developer/audits/combined-efficiency-audits.md),
   and [audit usage receipts](developer/audits/audit-usage-receipts.md).
