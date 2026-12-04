@@ -18,7 +18,10 @@ import {
   childContainerWriterProjectionFromCreatePlan,
 } from "../../../src/workflows/containers/child/create";
 import { containerContentsOrganizationHost } from "../../../src/workflows/organizations/containerContentsHost";
-import { createParentProjection } from "../data/containerFixtures";
+import {
+  createParentProjection,
+  createParentProjectionUserKeyResolver,
+} from "../data/containerFixtures";
 import { createTestTrustedUserIdentityResolver } from "../data/trustedUserIdentity";
 import { withPrincipalPolicies } from "./principalPolicyServiceFixture";
 
@@ -61,12 +64,7 @@ export async function createMetadataBindingFixture(execSql: ExecSql) {
       },
       state: { domainScope: createDomainScope() },
       infra: { execSql },
-      resolveTrustedUserIdentity: createTestTrustedUserIdentityResolver({
-        userId: parent.userId,
-        signingKeyFingerprint: parent.author.signerKeyFingerprint,
-        signingPublicKey: parent.signingPublicKey,
-        encapsulationPublicKey: parent.encapsulationPublicKey,
-      }),
+      resolveTrustedUserIdentity: createParentProjectionUserKeyResolver(parent),
       util: {
         log: () => {},
         reportSecurityIncident: async (error: unknown) => {
@@ -92,6 +90,7 @@ export async function createMetadataBindingFixture(execSql: ExecSql) {
   return {
     author: parent.author,
     encapsulationPublicKey: parent.encapsulationPublicKey,
+    userEncryptionPublicKey: parent.userEncryptionPublicKey,
     incidents,
     listed,
     metadataDocumentId: materializedPlan.plan.metadataDocumentId,
@@ -154,7 +153,7 @@ export async function installOrganizationBinding(
   const runtime = fixture.state.runtime;
   const ownResolver = runtime.resolveTrustedUserIdentity;
   let creator = {
-    encapsulationPublicKey: fixture.encapsulationPublicKey,
+    encapsulationPublicKey: fixture.userEncryptionPublicKey,
     signerKeyFingerprint: fixture.author.signerKeyFingerprint,
     signerPrivateKey: fixture.author.signerPrivateKey,
     userId: fixture.author.signerUserId,
@@ -175,10 +174,22 @@ export async function installOrganizationBinding(
       signingPublicKey: signer.signingPublicKey,
       userId: "foreign-owner",
     });
-    const resolveTrustedUserIdentity: typeof ownResolver = async (userId) =>
-      userId === "foreign-owner"
-        ? foreignResolver(userId)
-        : ownResolver(userId);
+    const resolveTrustedUserIdentity: typeof ownResolver = Object.assign(
+      async (userId: string) =>
+        userId === "foreign-owner"
+          ? foreignResolver(userId)
+          : ownResolver(userId),
+      {
+        userDeviceChain: async (
+          identity: Parameters<
+            NonNullable<typeof foreignResolver.userDeviceChain>
+          >[0],
+        ) =>
+          identity.userId === "foreign-owner"
+            ? (foreignResolver.userDeviceChain?.(identity) ?? null)
+            : (ownResolver.userDeviceChain?.(identity) ?? null),
+      },
+    );
     Object.assign(runtime, { resolveTrustedUserIdentity });
   }
   const projection = await createContainerWriterProjectionFixture({

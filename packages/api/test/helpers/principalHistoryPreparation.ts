@@ -17,7 +17,9 @@ import {
   signPolicyState,
 } from "@tearleads/crypto/principal-policy-test-fixtures";
 import { bytesToBase64 } from "@tearleads/encoding";
+import { loadCurrentUserDeviceHead } from "../../src/access/read/userDeviceHeads";
 import { createPrincipalMemberEnvelopes } from "./principalMemberEnvelopes";
+import { seedGenesisUserDeviceState } from "./userDeviceStateFixtures";
 
 export async function principalHistoryPreparationFixture(
   options: {
@@ -42,12 +44,20 @@ export async function principalHistoryPreparationFixture(
       defaultOrganizationId: crypto.randomUUID(),
     })
     .onConflictDoNothing();
+  if (!(await loadCurrentUserDeviceHead(db, signer.userId))) {
+    await seedGenesisUserDeviceState({
+      userId: signer.userId,
+      signingPublicKey: signer.signingPublicKey,
+      signingPrivateKey: signer.signingPrivateKey,
+      encapsulationPublicKey: userKey.publicKey,
+    });
+  }
   const principalId = crypto.randomUUID();
   const principalKeyPair = generateKemSeedAndKeyPair();
   const ordinary = await createPolicySigner(crypto.randomUUID(), {
     identityTrustDomain: signer.identityTrustDomain,
   });
-  if (options.initiallyOrdinaryMember)
+  if (options.initiallyOrdinaryMember) {
     await db.insert(users).values({
       id: ordinary.userId,
       fingerprint: ordinary.signingKeyFingerprint,
@@ -56,6 +66,13 @@ export async function principalHistoryPreparationFixture(
       encapsulationKeyFingerprint: ordinary.encapsulationKeyFingerprint,
       defaultOrganizationId: crypto.randomUUID(),
     });
+    await seedGenesisUserDeviceState({
+      userId: ordinary.userId,
+      signingPublicKey: ordinary.signingPublicKey,
+      signingPrivateKey: ordinary.signingPrivateKey,
+      encapsulationPublicKey: ordinary.kemKeyPair.publicKey,
+    });
+  }
   const entries: Awaited<ReturnType<typeof signPolicyState>>[] = [];
   for (let version = 1; version <= (options.versions ?? 4); version++) {
     const projection = options.externalAuthority

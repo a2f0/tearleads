@@ -32,7 +32,6 @@ export async function createRegistrationMetadataRoot(input: {
     },
     containerId,
     metadataDocumentId: containerId,
-    recipientEncapsulationPublicKey: input.encapsulationPublicKey,
     systemSlot: await deriveOrganizationMetadataContainerSystemSlot({
       organizationId: input.organizationId,
     }),

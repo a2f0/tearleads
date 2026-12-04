@@ -97,6 +97,7 @@ export {
   isOrganizationProvisioningResponse,
   type OrganizationProvisioningResponse,
   OrganizationProvisioningResponseSchema,
+  USER_KEY_EPOCH_STALE_ERROR_CODE,
 } from "../organizationProvisioning";
 export {
   isOrganizationReadModelResponse,

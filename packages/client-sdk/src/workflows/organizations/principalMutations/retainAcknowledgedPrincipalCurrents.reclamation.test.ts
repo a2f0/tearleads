@@ -7,6 +7,7 @@ import {
   policyReceiptFromBundle,
   principalPolicyHead,
 } from "../../../../test/helpers/data/principalPolicyFixtures";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { currentPolicyPublicationFixture } from "../../../../test/helpers/workflows/currentPolicyPublication";
 import { parseOrganizationAuthorityDescriptor } from "../../../data/principalContracts/organizationAuthorityDescriptor";
 import { buildOrganizationGroupDirectoryPolicyRequest } from "../../../data/principals/organizationGroupDirectoryRequest";
@@ -43,6 +44,12 @@ test("successive acknowledgements reclaim old stages while preserving predecesso
       const request = await buildOrganizationGroupDirectoryPolicyRequest({
         currentUserSecretKey: null,
         adminProjection: history.admin.currentProjection,
+        adminUserEncryptionKeys: [
+          await createSyntheticUserEncryptionKeyTarget({
+            publicKey: identity.encapsulationPublicKey,
+            userId: identity.userId,
+          }),
+        ],
         adminUsers: [identity],
         currentPolicy: current,
         descriptor,

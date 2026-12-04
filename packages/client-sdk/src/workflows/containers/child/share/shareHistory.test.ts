@@ -30,7 +30,7 @@ import {
   createParentProjectionUserKeyResolver,
   SIGNED_AT,
 } from "../../../../../test/helpers/data/containerFixtures";
-import { createTestTrustedUserIdentity } from "../../../../../test/helpers/data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../../../../../test/helpers/data/trustedUserIdentity";
 import { createContainerMutationServiceFixture } from "../../../../../test/helpers/workflows/containerMutationServiceFixture";
 import { containerManifestRef } from "../../../../data/containers/shared/projection";
 import { shareManifestHistory } from "./sharePlanCore";
@@ -50,24 +50,28 @@ test("repeated shares submit every same-container manifest needed by retained wr
   const requests: ContainerMutationRequest[] = [];
   let projection: ContainerWriterProjectionResponse = parent.projection;
   const parentResolver = createParentProjectionUserKeyResolver(parent);
-  const recipientKeys = new Map<
+  const recipientResolvers = new Map<
     string,
-    { encapsulationPublicKey: Uint8Array; signingPublicKey: Uint8Array }
+    ReturnType<typeof createTestTrustedUserIdentityResolver>
   >();
-  const resolveProjectionUserKey = async (userId: string) => {
-    const parentKey = await parentResolver(userId);
-    if (parentKey) {
-      return parentKey;
-    }
-    const recipientKey = recipientKeys.get(userId);
-    return recipientKey
-      ? createTestTrustedUserIdentity({
-          ...recipientKey,
-          signingKeyFingerprint: "recipient-signing-fingerprint",
-          userId,
-        })
-      : null;
-  };
+  const resolveProjectionUserKey = Object.assign(
+    async (userId: string) =>
+      (await parentResolver(userId)) ??
+      (await recipientResolvers.get(userId)?.(userId)) ??
+      null,
+    {
+      userDeviceChain: async (
+        identity: Parameters<
+          NonNullable<typeof parentResolver.userDeviceChain>
+        >[0],
+      ) =>
+        (await parentResolver.userDeviceChain?.(identity)) ??
+        (await recipientResolvers
+          .get(identity.userId)
+          ?.userDeviceChain?.(identity)) ??
+        null,
+    },
+  );
   const { close, execSql } = await createTestExecSql(
     "container-repeated-share-history",
   );
@@ -129,10 +133,15 @@ test("repeated shares submit every same-container manifest needed by retained wr
 
     for (const [index, recipientUserId] of ["user-2", "user-3"].entries()) {
       const recipient = generateKemSeedAndKeyPair();
-      recipientKeys.set(recipientUserId, {
-        encapsulationPublicKey: recipient.publicKey,
-        signingPublicKey: generateSigningSeedAndKeyPair().signingPublicKey,
-      });
+      recipientResolvers.set(
+        recipientUserId,
+        createTestTrustedUserIdentityResolver({
+          encapsulationPublicKey: recipient.publicKey,
+          signingKeyFingerprint: "recipient-signing-fingerprint",
+          signingPublicKey: generateSigningSeedAndKeyPair().signingPublicKey,
+          userId: recipientUserId,
+        }),
+      );
       const shared = await createContainerMutationServiceFixture({
         reportSecurityIncident: async () => {},
         api: apiClient,

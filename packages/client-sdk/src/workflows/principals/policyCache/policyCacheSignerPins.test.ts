@@ -6,6 +6,7 @@ import { principalPolicyBundleFromInitialPolicy } from "../../../../test/helpers
 import { principalPolicyHead } from "../../../../test/helpers/data/principalPolicyFixtures";
 import { createExternallyAuthorizedPrincipalPolicySnapshots } from "../../../../test/helpers/data/principalPolicySnapshots";
 import { createFixtureUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { buildInitialOrganizationPolicyRequest } from "../../../data/principals/organizationPolicyRequest";
 import { cachePrincipalPolicyBundles } from ".";
 
@@ -71,6 +72,10 @@ test("a directory-scoped group pins its signer, so a later substitute conflicts"
       encapsulationPublicKey: fixture.encapsulationKeyPair.publicKey,
       organizationId,
       signingKeyPair: fixture.signingKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: fixture.encapsulationKeyPair.publicKey,
+        userId: fixture.signerUserId,
+      }),
       userId: fixture.signerUserId,
     }),
   });

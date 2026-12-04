@@ -408,6 +408,8 @@ test("isCurrentPrincipalMemberEnvelopesResponse", () => {
       envelopes: [
         {
           userId: "user-234",
+          userDeviceStateHash: "b".repeat(64),
+          userKeyEpoch: 1,
           memberKeyFingerprint: "fingerprint",
           kemCipherText: "cipher",
           wrappedKey: "wrapped",

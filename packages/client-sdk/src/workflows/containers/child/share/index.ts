@@ -29,7 +29,9 @@ import { ProjectionDependencyUnavailableError } from "../../../../data/shared/de
 import { reportAndRethrowKeyingVerificationError } from "../../../../data/shared/securityIncidents";
 import {
   requireTrustedUserIdentityResolver,
+  resolveCurrentUserEncryptionTarget,
   type TrustedUserIdentityResolver,
+  type UserEncryptionKeyTarget,
 } from "../../../../data/trustedUserIdentity";
 import {
   type ContainerMutationCollaborators,
@@ -129,7 +131,7 @@ async function submitShare(
 
 function planShare(
   input: ShareRemoteContainerInput,
-  recipientEncapsulationPublicKey: Uint8Array,
+  recipientUserEncryptionKey: UserEncryptionKeyTarget,
   resolveProjectionUserKey: ProjectionUserKeyResolver,
 ) {
   return resolveShareProjection(input, resolveProjectionUserKey).then(
@@ -142,9 +144,9 @@ function planShare(
         execSql: input.execSql,
         previousProjection,
         recipient: {
-          recipientEncapsulationPublicKey,
           subjectId: input.recipientUserId,
           subjectType: "user",
+          userEncryptionKey: recipientUserEncryptionKey,
         },
         resolveProjectionUserKey,
         signedAt: input.signedAt,
@@ -157,7 +159,7 @@ function planShare(
 
 async function shareRemoteContainerOnce(
   input: ShareRemoteContainerInput,
-  recipientEncapsulationPublicKey: Uint8Array,
+  recipientUserEncryptionKey: UserEncryptionKeyTarget,
   resolveProjectionUserKey: ProjectionUserKeyResolver,
   retriesStalePath: boolean,
 ): Promise<SharedRemoteContainer | typeof STALE_PATH | null> {
@@ -165,7 +167,7 @@ async function shareRemoteContainerOnce(
   try {
     materializedPlan = await planShare(
       input,
-      recipientEncapsulationPublicKey,
+      recipientUserEncryptionKey,
       resolveProjectionUserKey,
     );
   } catch (error) {
@@ -266,18 +268,32 @@ export async function shareRemoteContainer(
   if (!recipientIdentity || input.stillCurrent?.() === false) {
     return null;
   }
+  const recipientUserEncryptionKey = await resolveCurrentUserEncryptionTarget({
+    identity: recipientIdentity,
+    userDeviceChain: resolveTrustedUserIdentity.userDeviceChain,
+  });
+  if (input.stillCurrent?.() === false) {
+    return null;
+  }
   const first = await shareRemoteContainerOnce(
     input,
-    recipientIdentity.encapsulationPublicKey,
+    recipientUserEncryptionKey,
     resolveProjectionUserKey,
     true,
   );
   if (first !== STALE_PATH) return first;
   if (input.stillCurrent?.() === false) return null;
   input.apiClient.evictContainerWriterProjection?.(input.containerId);
+  const refreshedRecipientUserEncryptionKey =
+    await resolveCurrentUserEncryptionTarget({
+      identity: recipientIdentity,
+      refresh: true,
+      userDeviceChain: resolveTrustedUserIdentity.userDeviceChain,
+    });
+  if (input.stillCurrent?.() === false) return null;
   const second = await shareRemoteContainerOnce(
     { ...input, previousProjection: undefined },
-    recipientIdentity.encapsulationPublicKey,
+    refreshedRecipientUserEncryptionKey,
     resolveProjectionUserKey,
     false,
   );

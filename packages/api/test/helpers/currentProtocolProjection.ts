@@ -163,6 +163,7 @@ export async function createCurrentDocumentProjection(input: {
     organizationId: input.organizationId,
     previousManifestHash: null,
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
     state,
     structuralHash: "test-structural",
     version: 1,

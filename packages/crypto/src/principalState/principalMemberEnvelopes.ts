@@ -1,4 +1,5 @@
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import { MAX_USER_KEY_EPOCH } from "@tearleads/validators/util";
 import {
   ML_KEM1024_CIPHERTEXT_BYTES,
   ML_KEM1024_SECRET_KEY_BYTES,
@@ -51,6 +52,8 @@ export function normalizePrincipalStateMemberEnvelopes(
   const normalized = envelopes
     .map((envelope) => ({
       userId: envelope.userId,
+      userDeviceStateHash: envelope.userDeviceStateHash,
+      userKeyEpoch: envelope.userKeyEpoch,
       memberKeyFingerprint: envelope.memberKeyFingerprint,
       kemCipherText: envelope.kemCipherText,
       wrappedKey: envelope.wrappedKey,
@@ -60,6 +63,10 @@ export function normalizePrincipalStateMemberEnvelopes(
   for (const [index, envelope] of normalized.entries()) {
     if (
       envelope.userId.length === 0 ||
+      !/^[0-9a-f]{64}$/.test(envelope.userDeviceStateHash) ||
+      !Number.isSafeInteger(envelope.userKeyEpoch) ||
+      envelope.userKeyEpoch < 1 ||
+      envelope.userKeyEpoch > MAX_USER_KEY_EPOCH ||
       !/^[0-9a-f]{64}$/.test(envelope.memberKeyFingerprint)
     ) {
       invalidEnvelope("Principal member envelope identity is invalid");

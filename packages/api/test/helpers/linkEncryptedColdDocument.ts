@@ -47,7 +47,7 @@ export async function linkEncryptedColdDocument(input: {
     throw new Error("Expected link projections");
   const unwrapInput = {
     ...input.context.common,
-    secretKey: input.owner.kem.secretKey,
+    secretKey: input.owner.userEncryptionKem.secretKey,
   };
   const sourceKeys = await unwrapContainerKekPath({
     ...unwrapInput,

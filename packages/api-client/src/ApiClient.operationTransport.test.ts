@@ -154,6 +154,7 @@ testApiClient(
         registration.initialOrganizationProfileDocument,
         registration.initialSystemContainers,
         registration.acceptedLegalTermsVersion,
+        registration.initialUserDeviceState,
       ),
     ).resolves.toBeNull();
 

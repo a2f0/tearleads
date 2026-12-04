@@ -71,7 +71,7 @@ async function grantColdReader(input: {
     signer: input.owner,
   });
   const [wrapped] = await wrapDekForRecipients(input.root.plaintextKek, [
-    input.reader.kem.publicKey,
+    input.reader.userEncryptionKem.publicKey,
   ]);
   invariant(wrapped, "expected the direct reader root wrap");
   const readerWrap = grantRequest.wraps.find(

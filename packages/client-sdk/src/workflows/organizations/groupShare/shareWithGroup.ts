@@ -25,6 +25,7 @@ import { principalPolicyCacheForVerifiedPolicies } from "../../../data/keyingPro
 import { PrincipalPolicyBundleRepository } from "../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import type { GroupPolicyNameReader } from "../../../data/principals/principalPolicyRequest";
 import type { SecurityIncidentReporter } from "../../../data/shared/securityIncidents";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { TrustedUserIdentityResolver } from "../../../data/trustedUserIdentity";
 import {
@@ -79,7 +80,7 @@ interface RemoteContainerGroupShareInput {
   signedAt?: string | undefined;
   signingKeyPair?: SigningKeyPair | null | undefined;
   stillCurrent?: (() => boolean) | undefined;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
   warmReferencedPrincipalPolicies?: ReferencedPrincipalPolicyWarmer | undefined;
 }
 

@@ -5,6 +5,7 @@ import {
   type PrincipalPolicyCache,
 } from "../../../keyingProjectionVerification";
 import { openPrincipalPolicyBundleReader } from "../../../persistence/principalPolicy/principalPolicyBundleRepository";
+import type { UnwrapSecretKey } from "../../../shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../sqlite/sqlSchema";
 import type { ProjectionVerificationOptions } from "../projection/projectionVerificationOptions";
 import { resolveProjectionVerifier } from "../projection/projectionVerificationOptions";
@@ -15,7 +16,7 @@ export type UnwrapContainerKekPathInput = {
   persistVerificationCheckpoints?: boolean | undefined;
   principalPolicyCache?: PrincipalPolicyCache | undefined;
   projection: ContainerWriterProjectionResponse;
-  secretKey: Uint8Array;
+  secretKey: UnwrapSecretKey;
   verifiedByHash?: Map<string, VerifiedContainerAccessManifest> | undefined;
 } & ProjectionVerificationOptions;
 

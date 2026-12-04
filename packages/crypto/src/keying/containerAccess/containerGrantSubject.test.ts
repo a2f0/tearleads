@@ -28,6 +28,7 @@ test("container manifests reject organization grant subjects", async () => {
         },
       ],
       referencedPrincipalHeads: [],
+      referencedUserDeviceHeads: [],
     } as unknown as ContainerAccessManifestState),
   ).rejects.toThrow("container direct grant.subjectType is unsupported");
 });

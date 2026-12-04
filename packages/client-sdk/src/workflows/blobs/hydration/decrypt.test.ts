@@ -13,7 +13,7 @@ import {
   createBlobAttachmentBindResponse,
   createMultipartBlobStageFixture,
 } from "../../../../test/helpers/data/blobUploadFixtures";
-import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../../../../test/helpers/data/trustedUserIdentity";
 import { createBlobAttachmentServiceFixture } from "../../../../test/helpers/workflows/blobAttachmentServiceFixture";
 import {
   createFixtureBinding,
@@ -206,6 +206,13 @@ test("decryptDocumentAttachmentBlob rejects an unauthorized blob writer", async 
     signing.signingPrivateKey,
   );
 
+  const writerResolver = createTestTrustedUserIdentityResolver({
+    encapsulationPublicKey: kem.publicKey,
+    signingKeyFingerprint: writerKeyFingerprint,
+    signingPublicKey: signing.signingPublicKey,
+    userId: writerUserId,
+  });
+
   await expect(
     createBlobAttachmentServiceFixture({
       api: {},
@@ -216,15 +223,25 @@ test("decryptDocumentAttachmentBlob rejects an unauthorized blob writer", async 
       encryptedBytes: fixture.stagedBlob.encryptedBytes,
       expectedDocumentId: fixture.writerProjection.documentId,
       expectedSlotId: fixture.attachment.slotId,
-      resolveProjectionUserKey: async (userId) =>
-        userId === writerUserId
-          ? createTestTrustedUserIdentity({
-              encapsulationPublicKey: kem.publicKey,
-              signingKeyFingerprint: writerKeyFingerprint,
-              signingPublicKey: signing.signingPublicKey,
-              userId,
-            })
-          : fixture.resolveProjectionUserKey(userId),
+      resolveProjectionUserKey: Object.assign(
+        async (userId: string) =>
+          userId === writerUserId
+            ? writerResolver(userId)
+            : fixture.resolveProjectionUserKey(userId),
+        {
+          userDeviceChain: async (
+            identity: Parameters<
+              NonNullable<
+                typeof fixture.resolveProjectionUserKey.userDeviceChain
+              >
+            >[0],
+          ) =>
+            identity.userId === writerUserId
+              ? (writerResolver.userDeviceChain?.(identity) ?? null)
+              : (fixture.resolveProjectionUserKey.userDeviceChain?.(identity) ??
+                null),
+        },
+      ),
       writerProjection: fixture.writerProjection,
     }),
   ).rejects.toThrow("lacks write access through a committed blob target");

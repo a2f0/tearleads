@@ -216,7 +216,7 @@ export function isMetadataQueuedForRead(
   );
 }
 
-export function snapshotConsumedMetadataDebtSeq(
+function snapshotConsumedMetadataDebtSeq(
   state: Pick<ContainerContentsStoreSyncState, "metadataListingDebtSeqById">,
   documentIds: ReadonlyArray<string | null | undefined>,
 ): Map<string, number> {
@@ -232,7 +232,7 @@ export function snapshotConsumedMetadataDebtSeq(
   return consumedDebtSeqById;
 }
 
-export function shouldScheduleMetadataFollowUp(input: {
+function shouldScheduleMetadataFollowUp(input: {
   debtQueuedAfterCheck: boolean;
   documentId: string | null | undefined;
   followUp: boolean;
@@ -256,7 +256,7 @@ export function shouldScheduleMetadataFollowUp(input: {
  * settles nothing. Returns `stillCurrent: false` once the pass is no longer
  * current, before touching a replacement store's queue.
  */
-export async function settleConsumedMetadataSignals(input: {
+async function settleConsumedMetadataSignals(input: {
   consumedDebtSeqById: ReadonlyMap<string, number>;
   consumedSeqById: ReadonlyMap<string, number>;
   documentIds: ReadonlyArray<string | null | undefined>;
@@ -296,4 +296,65 @@ export async function settleConsumedMetadataSignals(input: {
     });
   }
   return { debtQueuedAfterCheck, stillCurrent: input.isCurrent() };
+}
+
+export async function settleSyncedContainerMetadataSignals(input: {
+  consumedSeqById: Map<string, number>;
+  containerState: ContainerState;
+  isCurrent: () => boolean;
+  metadataDocumentId: string | null;
+  owedReadBefore: ContainerMetadataRevalidation | null;
+  readExecSql: ExecSql;
+  state: ContainerContentsStoreSyncState;
+  synced: SyncedContainerMetadataState;
+}): Promise<{ shouldRequestFollowupSync: boolean } | null> {
+  const {
+    consumedSeqById,
+    containerState,
+    isCurrent,
+    metadataDocumentId,
+    owedReadBefore,
+    readExecSql,
+    state,
+    synced,
+  } = input;
+  const resolvedDocumentId = metadataDocumentId ?? synced.record.documentId;
+  const documentIds = [metadataDocumentId, synced.record.documentId];
+  const consumedDebtSeqById = snapshotConsumedMetadataDebtSeq(
+    state,
+    documentIds,
+  );
+  const owedRead = await findOwedContainerMetadataRead(state, {
+    documentId: resolvedDocumentId,
+    execSql: readExecSql,
+  });
+  if (!isCurrent()) return null;
+  const kept = await keptContainerMetadataSignals({
+    containerState,
+    execSql: readExecSql,
+    owedRead,
+    owedReadBefore,
+    synced,
+  });
+  if (!isCurrent()) return null;
+  const settled = await settleConsumedMetadataSignals({
+    consumedDebtSeqById,
+    consumedSeqById,
+    documentIds,
+    isCurrent,
+    keepsSignals: kept.keep,
+    owedRead,
+    readExecSql,
+    state,
+  });
+  if (!settled.stillCurrent || !isCurrent()) return null;
+  return {
+    shouldRequestFollowupSync: shouldScheduleMetadataFollowUp({
+      debtQueuedAfterCheck: settled.debtQueuedAfterCheck,
+      documentId: resolvedDocumentId,
+      followUp: kept.followUp,
+      shouldRequestFollowupSync: synced.shouldRequestFollowupSync,
+      state,
+    }),
+  };
 }

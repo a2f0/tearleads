@@ -5,6 +5,7 @@ import type {
 import { isPlainObject as isPlainRecord } from "@tearleads/validators/isPlainObject";
 import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import { unwrapKeyEnvelopesWithPrincipalPolicies } from "../../../principals/principalPolicyCrypto";
+import type { UnwrapSecretKey } from "../../../shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../sqlite/sqlSchema";
 import {
   normalizeContainerKeyWrap,
@@ -68,8 +69,9 @@ function assertProjectionKekMatchesPath(
 }
 
 async function unwrapContainerKekFromPrincipalWraps(input: {
+  allowRefresh?: boolean | undefined;
   execSql?: ExecSql | undefined;
-  secretKey: Uint8Array;
+  secretKey: UnwrapSecretKey;
   wraps: readonly ContainerKeyWrap[];
 }): Promise<Uint8Array | null> {
   const envelopes = input.wraps
@@ -85,6 +87,7 @@ async function unwrapContainerKekFromPrincipalWraps(input: {
 
   try {
     return await unwrapKeyEnvelopesWithPrincipalPolicies({
+      allowRefresh: input.allowRefresh,
       envelopes,
       execSql: input.execSql,
       secretKey: input.secretKey,
@@ -167,7 +170,7 @@ async function unwrapContainerKekAtIndex(input: {
   readonly index: number;
   readonly keksByEpochId: Map<string, UnwrappedContainerKek>;
   readonly projection: ContainerWriterProjectionResponse;
-  readonly secretKey: Uint8Array;
+  readonly secretKey: UnwrapSecretKey;
   readonly verifiedByHash: ReadonlyMap<string, VerifiedContainerAccessManifest>;
   readonly verifyBridgeCommitment: boolean;
 }): Promise<{
@@ -193,8 +196,12 @@ async function unwrapContainerKekAtIndex(input: {
     throw new Error(`${projectionKekLabel(input.index)} contains a stale wrap`);
   }
 
+  // Try held direct/group keys and parent-container wrap before triggering a
+  // self-chain refresh so child containers reached via their parent never pay
+  // a network round trip when a sibling user/group wrap misses.
   const unwrapped =
     (await unwrapContainerKekFromPrincipalWraps({
+      allowRefresh: false,
       execSql: input.execSql,
       secretKey: input.secretKey,
       wraps,
@@ -203,6 +210,12 @@ async function unwrapContainerKekAtIndex(input: {
       label: projectionKekLabel(input.index),
       parentContainerKeyEpochId: kek.parentContainerKeyEpochId,
       parentKeksByEpochId: input.keksByEpochId,
+      wraps,
+    })) ??
+    (await unwrapContainerKekFromPrincipalWraps({
+      allowRefresh: true,
+      execSql: input.execSql,
+      secretKey: input.secretKey,
       wraps,
     }));
 

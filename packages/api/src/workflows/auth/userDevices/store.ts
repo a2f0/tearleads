@@ -20,10 +20,16 @@ import {
 import { base64ToBytes } from "@tearleads/encoding";
 import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import {
+  forgetCurrentUserDeviceHead,
+  rememberCurrentUserDeviceHead,
+} from "../../../access/write/userDeviceHeads";
 import { booleanExpression } from "../../../utils/postgresSql";
 import {
   acquireTransactionLock,
   advisoryLockKey,
+  advisoryLockPair,
+  userDeviceChainLockName,
 } from "../../../utils/transactionLocks";
 
 /** The registered root identity a user's device chain is verified against. */
@@ -52,10 +58,7 @@ async function advisoryXactLock(
   tx: DatabaseTransaction,
   name: string,
 ): Promise<void> {
-  const digest = new DataView(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name)),
-  );
-  const keys = [digest.getInt32(0, false), digest.getInt32(4, false)] as const;
+  const keys = await advisoryLockPair(name);
   await acquireTransactionLock(tx, advisoryLockKey(keys), "exclusive", () =>
     tx.execute(sql`select pg_advisory_xact_lock(${keys[0]}, ${keys[1]})`),
   );
@@ -82,7 +85,7 @@ export async function lockUserDeviceChain(
   tx: DatabaseTransaction,
   userId: string,
 ): Promise<void> {
-  await advisoryXactLock(tx, `user-device-chain:${userId}`);
+  await advisoryXactLock(tx, userDeviceChainLockName(userId));
 }
 
 function toUnsigned(
@@ -208,6 +211,18 @@ export async function insertUserDeviceState(
     keyEnvelopes,
     sealedUserKeyring,
   });
+  if (input.link.userEncryptionPublicKey) {
+    rememberCurrentUserDeviceHead(tx, {
+      userId,
+      version: head.version,
+      stateHash,
+      keyEpoch: head.keyEpoch,
+      userEncryptionKeyFingerprint: head.userEncryptionKeyFingerprint,
+      userEncryptionPublicKey: input.link.userEncryptionPublicKey,
+    });
+  } else {
+    forgetCurrentUserDeviceHead(tx, userId);
+  }
   const added = progress.devices.filter(
     (device) => device.addedVersion === head.version,
   );

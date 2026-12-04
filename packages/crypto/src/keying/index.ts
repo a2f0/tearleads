@@ -18,6 +18,10 @@ export { MAX_CONTAINER_RECITATION_EPOCH } from "./containerAccess/containerAcces
 export * from "./containerAccess/containerAccessTypes";
 export { verifyContainerParentEdge } from "./containerAccess/containerParentEdge";
 export { resolveContainerStatePathUserAccessLevel } from "./containerAccess/containerPathAccess";
+export {
+  removeReferencedUserDeviceHead,
+  upsertReferencedUserDeviceHead,
+} from "./containerAccess/containerUserDeviceReferences";
 export { computeBlobAccessManifestHash } from "./containerKek/blobAccessManifest";
 export {
   computeBlobContentKeyTargetHash,
@@ -51,6 +55,10 @@ export {
   deriveContainerKekWrappingPublicKey,
   unwrapContainerKekParentWrap,
 } from "./containerKek/containerKekWrapping";
+export {
+  containerUserRecipientKeyFromHead,
+  resolveContainerUserRecipientKey,
+} from "./containerKek/containerUserRecipientKey";
 export * from "./containerKek/contentKeyTargetTypes";
 export {
   computeDocumentContentKeyTargetHash,
@@ -204,6 +212,15 @@ export {
   userDeviceStateCheckpoint,
   verifyUserDeviceChain,
 } from "./userDeviceState/userDeviceChain";
+export {
+  deriveUserRecipientKeyEpochId,
+  normalizeReferencedUserDeviceHead,
+  normalizeReferencedUserDeviceHeads,
+  parseUserRecipientKeyEpochId,
+  referencedUserDeviceHeadFromProgress,
+  referencedUserDeviceKey,
+  userDeviceChainMatchesReference,
+} from "./userDeviceState/userDeviceHead";
 export { openUserDeviceLabel } from "./userDeviceState/userDeviceLabel";
 export {
   computeUserDeviceStateHash,
@@ -229,6 +246,7 @@ export {
   type UserDeviceStateTransitionMismatch,
 } from "./userDeviceState/userDeviceStateTransition";
 export {
+  type ReferencedUserDeviceHead,
   type SealedUserKeyring,
   type SignedUserDeviceState,
   type UnsignedUserDeviceState,

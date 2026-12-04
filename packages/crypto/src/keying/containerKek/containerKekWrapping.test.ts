@@ -14,6 +14,7 @@ import {
   normalizeContainerKekWrappingPublicKey,
   unwrapContainerKekParentWrap,
 } from "./containerKekWrapping";
+import { createReferencedUserDeviceHead } from "./containerUserRecipientKey.testFixtures";
 
 const parent = {
   containerId: "parent",
@@ -162,6 +163,7 @@ test("even an authorized same-epoch grant cannot replace the wrapping public key
       },
     ],
   });
+  const readerHead = await createReferencedUserDeviceHead("reader");
   const body = {
     eventType: "container.grant" as const,
     containerKeyEpochId: "key-1",
@@ -172,6 +174,7 @@ test("even an authorized same-epoch grant cannot replace the wrapping public key
       accessLevel: "read" as const,
     },
     referencedPrincipalHead: null,
+    referencedUserDeviceHead: readerHead,
   };
   const event = await createVerifiedContainerAccessEvent({
     body,
@@ -189,6 +192,10 @@ test("even an authorized same-epoch grant cannot replace the wrapping public key
     previousManifestHash: fixture.manifestHash,
     containerKeyPublicKey: body.containerKeyPublicKey,
     directGrants: [...fixture.state.directGrants, body.grant],
+    referencedUserDeviceHeads: [
+      ...fixture.state.referencedUserDeviceHeads,
+      readerHead,
+    ],
   });
   const verified = await verifyContainerAccessManifest({
     event,

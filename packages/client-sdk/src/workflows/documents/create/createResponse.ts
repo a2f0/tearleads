@@ -18,6 +18,7 @@ import type {
 import type { ProjectionUserKeyResolver } from "../../../data/keyingProjectionVerification";
 import { nullOnProjectionVerificationCancellation } from "../../../data/keyingProjectionVerification/types";
 import { ProjectionDependencyUnavailableError } from "../../../data/shared/dependencyUnavailable";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { WorkflowRuntimeUtilInput } from "../../shared/runtimeInput";
 import { adoptExistingRemoteDocument } from "./createAdoption";
@@ -53,7 +54,7 @@ export async function acknowledgeRemoteDocumentCreate(
     readonly materializedPlan: MaterializedDocumentCreatePlan;
     readonly resolveProjectionUserKey: ProjectionUserKeyResolver;
     readonly response: DocumentCreateResponse;
-    readonly targetSecretKey: Uint8Array;
+    readonly targetSecretKey: UnwrapSecretKey;
   } & ProjectionVerificationOptions,
 ): Promise<CreateRemoteDocumentResult | null> {
   const { materializedPlan, response } = input;

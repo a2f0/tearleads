@@ -47,6 +47,7 @@ export async function buildChildCreateRequest(input: {
     containerKeyEpochId,
     directGrants: [],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
   };
   const event = await createSignedAccessEvent({
     body,
@@ -76,6 +77,7 @@ export async function buildChildCreateRequest(input: {
       containerKeyEpochId,
       directGrants: [],
       referencedPrincipalHeads: [],
+      referencedUserDeviceHeads: [],
     },
     event,
   );

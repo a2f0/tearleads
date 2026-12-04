@@ -5,7 +5,11 @@ import type {
   VerifiedContainerAccessManifest,
   VerifiedContainerKekState,
 } from "@tearleads/crypto";
-import { toFingerprint } from "@tearleads/crypto";
+import {
+  deriveUserRecipientKeyEpochId,
+  parseUserRecipientKeyEpochId,
+  toFingerprint,
+} from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
 import type {
   AccessManifestBundleWire,
@@ -27,10 +31,20 @@ import { principalPolicyRefs } from "./principalPolicyRefs";
 export async function userRecipientKey(
   user: TestUser,
 ): Promise<ContainerUserRecipientKey> {
-  const recipientKeyFingerprint = await toFingerprint(user.kem.publicKey);
+  const recipientKeyFingerprint = await toFingerprint(
+    user.userEncryptionKem.publicKey,
+  );
+  const userDeviceStateHash = user.userDeviceStateHash;
+  const userKeyEpoch = user.userKeyEpoch;
   return {
     userId: user.userId,
-    recipientKeyEpochId: `user:${user.userId}:encapsulation:${recipientKeyFingerprint}`,
+    userDeviceStateHash,
+    userKeyEpoch,
+    recipientKeyEpochId: deriveUserRecipientKeyEpochId({
+      userId: user.userId,
+      userDeviceStateHash,
+      userKeyEpoch,
+    }),
     recipientKeyFingerprint,
   };
 }
@@ -40,11 +54,21 @@ function userRecipientKeysFromKekTargets(
 ): ContainerUserRecipientKey[] {
   return kekState.recipientTargets
     .filter((target) => target.recipientKind === "user")
-    .map((target) => ({
-      userId: target.recipientId,
-      recipientKeyEpochId: target.recipientKeyEpochId,
-      recipientKeyFingerprint: target.recipientKeyFingerprint,
-    }));
+    .map((target) => {
+      const parsed = parseUserRecipientKeyEpochId(target.recipientKeyEpochId);
+      if (!parsed) {
+        throw new Error(
+          `Expected user recipientKeyEpochId, got ${target.recipientKeyEpochId}`,
+        );
+      }
+      return {
+        userId: target.recipientId,
+        userDeviceStateHash: parsed.userDeviceStateHash,
+        userKeyEpoch: parsed.userKeyEpoch,
+        recipientKeyEpochId: target.recipientKeyEpochId,
+        recipientKeyFingerprint: target.recipientKeyFingerprint,
+      };
+    });
 }
 
 export async function buildContainerGrantRequest(input: {
@@ -73,12 +97,19 @@ export async function buildContainerGrantRequest(input: {
     subjectId: input.recipient.userId,
     subjectType: "user" as const,
   };
+  const referencedUserDeviceHead = {
+    userId: recipientKey.userId,
+    userDeviceStateHash: recipientKey.userDeviceStateHash,
+    userKeyEpoch: recipientKey.userKeyEpoch,
+    keyFingerprint: recipientKey.recipientKeyFingerprint,
+  };
   const body: ContainerAccessEventBody = {
     containerKeyPublicKey: previous.state.containerKeyPublicKey,
     containerKeyEpochId: previous.state.containerKeyEpochId,
     eventType: "container.grant",
     grant,
     referencedPrincipalHead: null,
+    referencedUserDeviceHead,
   };
   const event = await createSignedContainerEvent({
     body,
@@ -99,6 +130,12 @@ export async function buildContainerGrantRequest(input: {
       epoch: previous.state.epoch + 1,
       eventHash: event.eventHash,
       previousManifestHash: input.previous.manifestHash,
+      referencedUserDeviceHeads: [
+        ...previous.state.referencedUserDeviceHeads.filter(
+          (head) => head.userId !== referencedUserDeviceHead.userId,
+        ),
+        referencedUserDeviceHead,
+      ],
     },
     event,
   );

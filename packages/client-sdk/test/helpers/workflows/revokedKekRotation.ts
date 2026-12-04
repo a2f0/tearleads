@@ -5,6 +5,7 @@ import {
   computeContainerKekPredecessorBridgeHash,
   createContainerKekPredecessorBridge,
   deriveContainerKekWrappingPublicKey,
+  deriveUserRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   sealContainerKekKeyring,
@@ -22,10 +23,12 @@ import { buildMaterializedDocumentCreatePlan } from "../../../src/workflows/docu
 import {
   createContainerRevokeManifestFixture,
   createParentProjection,
+  createParentProjectionUserKeyResolver,
   createUserContainerWrap,
   SIGNED_AT,
 } from "../data/containerFixtures";
-import { createTestTrustedUserIdentity } from "../data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../data/trustedUserIdentity";
+import { TEST_SYNTHETIC_USER_DEVICE_STATE_HASH } from "../data/userEncryptionKeyFixtures";
 
 /**
  * A parent container shared with a second user, then rotated to a new KEK
@@ -39,35 +42,50 @@ export async function createRevokedRotationFixture(execSql: TestExecSql) {
   const revokedRecipientKeyFingerprint = await toFingerprint(
     revokedKeyPair.publicKey,
   );
-  const revokedRecipientKeyEpochId = `user:${revokedUserId}:encapsulation:${revokedRecipientKeyFingerprint}`;
+  const revokedUserDeviceHead = {
+    keyFingerprint: revokedRecipientKeyFingerprint,
+    userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+    userId: revokedUserId,
+    userKeyEpoch: 1,
+  };
+  const revokedRecipientKeyEpochId = deriveUserRecipientKeyEpochId(
+    revokedUserDeviceHead,
+  );
   const parent = await createParentProjection({
     existingUserRecipient: {
       accessLevel: "write",
       publicKey: revokedKeyPair.publicKey,
       recipientKeyEpochId: revokedRecipientKeyEpochId,
+      userDeviceHead: revokedUserDeviceHead,
       userId: revokedUserId,
     },
   });
-  const resolveProjectionUserKey = async (userId: string) => {
-    if (userId === parent.userId) {
-      return createTestTrustedUserIdentity({
-        encapsulationPublicKey: parent.encapsulationPublicKey,
-        signingKeyFingerprint: parent.author.signerKeyFingerprint,
-        signingPublicKey: parent.signingPublicKey,
-        userId,
-      });
-    }
-    if (userId === revokedUserId) {
-      return createTestTrustedUserIdentity({
-        encapsulationPublicKey: revokedKeyPair.publicKey,
-        signingKeyFingerprint: "revoked-user-signing-fingerprint",
-        signingPublicKey: revokedSigning.signingPublicKey,
-        userId,
-      });
-    }
-
-    return null;
-  };
+  const resolveParent = createParentProjectionUserKeyResolver(parent);
+  const resolveRevoked = createTestTrustedUserIdentityResolver({
+    encapsulationPublicKey: revokedKeyPair.publicKey,
+    signingKeyFingerprint: "revoked-user-signing-fingerprint",
+    signingPublicKey: revokedSigning.signingPublicKey,
+    userId: revokedUserId,
+  });
+  const resolveProjectionUserKey = Object.assign(
+    async (userId: string) => {
+      if (userId === parent.userId) return resolveParent(userId);
+      if (userId === revokedUserId) return resolveRevoked(userId);
+      return null;
+    },
+    {
+      userDeviceChain: async (
+        identity: Parameters<
+          NonNullable<typeof resolveParent.userDeviceChain>
+        >[0],
+      ) =>
+        identity.userId === parent.userId
+          ? (resolveParent.userDeviceChain?.(identity) ?? null)
+          : identity.userId === revokedUserId
+            ? (resolveRevoked.userDeviceChain?.(identity) ?? null)
+            : null,
+    },
+  );
   const revokedUserPreviousKeks = await unwrapContainerKekPath({
     execSql,
     projection: parent.projection,
@@ -126,14 +144,15 @@ export async function createRevokedRotationFixture(execSql: TestExecSql) {
     subjectType: "user",
     signingPublicKey: parent.signingPublicKey,
   });
-  const ownerRecipientKeyFingerprint = await toFingerprint(
-    parent.encapsulationPublicKey,
-  );
-  const ownerRecipientKeyEpochId = `user:${parent.userId}:encapsulation:${ownerRecipientKeyFingerprint}`;
+  const ownerRecipientKeyEpochId = deriveUserRecipientKeyEpochId({
+    userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+    userId: parent.userId,
+    userKeyEpoch: 1,
+  });
   const ownerWrap = await createUserContainerWrap({
     containerKeyEpochId: rotatedContainerKeyEpochId,
     containerKek: rotatedContainerKek,
-    publicKey: parent.encapsulationPublicKey,
+    publicKey: parent.userEncryptionPublicKey,
     recipientKeyEpochId: ownerRecipientKeyEpochId,
     userId: parent.userId,
     wrapManifestHash: revokedManifest.manifestHash,
@@ -154,7 +173,9 @@ export async function createRevokedRotationFixture(execSql: TestExecSql) {
       {
         recipientKeyEpochId: ownerWrap.recipientKeyEpochId,
         recipientKeyFingerprint: ownerWrap.recipientKeyFingerprint,
+        userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
         userId: parent.userId,
+        userKeyEpoch: 1,
       },
     ],
     wraps: [ownerWrap],

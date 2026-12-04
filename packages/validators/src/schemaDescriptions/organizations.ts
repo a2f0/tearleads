@@ -111,10 +111,16 @@ describeSchema(
 
 describeSchema(
   PrincipalMemberEnvelopeResponseSchema,
-  "A member envelope: the principal's key for one key epoch, encapsulated to one member's key.",
+  "A member envelope: the principal's key for one key epoch, encapsulated to one member's user encryption key.",
   {
-    kemCipherText: "ML-KEM-1024 encapsulation to the member's public key.",
-    memberKeyFingerprint: "Fingerprint of the member key the envelope targets.",
+    kemCipherText:
+      "ML-KEM-1024 encapsulation to the member's user encryption key.",
+    memberKeyFingerprint:
+      "Fingerprint of the member's user encryption key the envelope targets.",
+    userDeviceStateHash:
+      "State hash of the member's user device chain cited for this key epoch.",
+    userKeyEpoch:
+      "Key epoch on the member's user device chain whose user encryption key this envelope targets.",
     wrappedKey:
       "The principal's key for this epoch, encrypted under the encapsulated secret.",
   },

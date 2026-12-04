@@ -1,6 +1,8 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import type { VerifiedPrincipalPolicyCurrent } from "@tearleads/crypto";
+import { listPrincipalMemberEnvelopesForState } from "../../access/read/principalMemberEnvelopes";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
+import { lockUserDeviceChainsShared } from "../../access/read/userDeviceHeads";
 import { replaceCurrentPrincipalMemberEnvelopesInTransaction } from "../../access/write/principalMemberEnvelopes";
 import {
   type PrincipalStateBundleInput,
@@ -50,16 +52,45 @@ export async function storeVerifiedPrincipalPolicyInTransaction(
     readonly reservedAdmins?: boolean;
   },
 ): Promise<StoredPrincipalState> {
-  await assertPrincipalIdentityBundles({
-    ...input,
-    executor: tx,
-    identityTrustDomain: options.identityTrustDomain,
-  });
   const previous = await getCurrentPrincipalState(
     input.state.principalType,
     input.state.principalId,
     tx,
   );
+  let cachedCarriedOver:
+    | ReadonlyMap<
+        string,
+        Awaited<ReturnType<typeof listPrincipalMemberEnvelopesForState>>[number]
+      >
+    | undefined;
+  const loadCarriedOverEnvelopes =
+    previous && previous.keyEpoch === input.state.keyEpoch
+      ? async () => {
+          if (!cachedCarriedOver) {
+            const previousEnvelopes =
+              await listPrincipalMemberEnvelopesForState(
+                previous.principalType,
+                previous.principalId,
+                previous.stateHash,
+                tx,
+              );
+            cachedCarriedOver = new Map(
+              previousEnvelopes.map((envelope) => [envelope.userId, envelope]),
+            );
+          }
+          return cachedCarriedOver;
+        }
+      : undefined;
+  await lockUserDeviceChainsShared(
+    tx,
+    input.projection.map((member) => member.userId),
+  );
+  await assertPrincipalIdentityBundles({
+    ...input,
+    executor: tx,
+    identityTrustDomain: options.identityTrustDomain,
+    loadCarriedOverEnvelopes,
+  });
   if (previous) {
     await getVerifiedPrincipalPolicyForStateWithExecutor(tx, previous);
     if (options.reservedAdmins === true)
@@ -80,6 +111,7 @@ export async function storeVerifiedPrincipalPolicyInTransaction(
     },
     tx,
     stored,
+    loadCarriedOverEnvelopes,
   );
   let verifiedPolicy: VerifiedPrincipalPolicyCurrent | undefined;
   await withPrincipalHistorySuccessorStep(state, async () => {

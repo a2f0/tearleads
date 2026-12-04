@@ -19,6 +19,7 @@ import type {
 } from "@tearleads/validators/request";
 import { execSqlClientFromExecSql } from "../../../test/helpers/data/execSqlClient";
 import { respondToRegistration } from "../../../test/helpers/data/organizationProvisioningResponder";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../test/helpers/data/userEncryptionKeyFixtures";
 import { sqlContainerContentsPersistence } from "../../data/persistence/container-contents/containerContentsPersistence";
 import { PrincipalPolicyBundleRepository } from "../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import { parseOrganizationAuthorityDescriptor } from "../../data/principalContracts/organizationAuthorityDescriptor";
@@ -135,6 +136,10 @@ test("buildInitialOrganizationPolicyRequest creates the initial admin organizati
     memberGroupId,
     organizationId,
     signingKeyPair,
+    userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      publicKey: encapsulationKeyPair.publicKey,
+      userId,
+    }),
     userId,
   });
 

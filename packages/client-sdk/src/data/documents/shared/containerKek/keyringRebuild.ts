@@ -8,6 +8,7 @@ import {
 } from "@tearleads/crypto";
 import type { ContainerKekLogEpochResponse } from "@tearleads/validators/response";
 import { unwrapKeyEnvelopesWithPrincipalPolicies } from "../../../principals/principalPolicyCrypto";
+import type { UnwrapSecretKey } from "../../../shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../sqlite/sqlSchema";
 import { normalizeContainerKeyWrap } from "../readers";
 
@@ -224,7 +225,7 @@ async function firstCommittedAnchor(input: {
  */
 async function unwrapWrapsWithCurrentPolicies(input: {
   execSql?: ExecSql | undefined;
-  secretKey: Uint8Array;
+  secretKey: UnwrapSecretKey;
   wraps: readonly ContainerKeyWrap[];
 }): Promise<{ failure: unknown; key: Uint8Array | null }> {
   if (input.wraps.length === 0) {
@@ -273,7 +274,7 @@ export async function recoverKeyringEntryFromWraps(input: {
     "containerKeyEpoch" | "containerKeyEpochId" | "wraps"
   >;
   execSql?: ExecSql | undefined;
-  secretKey: Uint8Array;
+  secretKey: UnwrapSecretKey;
   /**
    * Parent container KEKs by epoch id. An inherited-only child has no direct
    * or principal envelope of its own; its anchor is the parent-container

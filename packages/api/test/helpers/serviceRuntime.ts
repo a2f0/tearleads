@@ -70,7 +70,15 @@ export async function createRegistrationRequest(
     user.signing.signingPublicKey,
     user.signing.signingPrivateKey,
     user.kem.publicKey,
-    { userId: user.userId || crypto.randomUUID() },
+    {
+      device: user.device,
+      onGenesisStateHash: (stateHash) => {
+        user.userDeviceStateHash = stateHash;
+        user.userKeyEpoch = 1;
+      },
+      userId: user.userId || crypto.randomUUID(),
+      userKeyEpochSecret: user.userKeyEpochSecret,
+    },
   );
 }
 

@@ -13,6 +13,7 @@ import {
   computeContainerKeyEpochHash,
   deriveContainerAccessManifest,
   deriveContainerKekWrappingPublicKey,
+  toFingerprint,
 } from "@tearleads/crypto";
 import type {
   ContainerMutationRequest,
@@ -53,6 +54,8 @@ export interface RootContainerCreateArtifacts {
 export async function createRootContainerArtifacts(input: {
   adminGroup?: CreateOrganizationGroupRequest | undefined;
   encapsulationPublicKey: Uint8Array;
+  userDeviceStateHash?: string | undefined;
+  userKeyEpoch?: number | undefined;
   organizationId: string;
   rootContainerId: string;
   rootMetadataDocumentId: string;
@@ -79,6 +82,18 @@ export async function createRootContainerArtifacts(input: {
         }),
       ]
     : [];
+  const userDeviceStateHash = input.userDeviceStateHash ?? "0".repeat(64);
+  const userKeyEpoch = input.userKeyEpoch ?? 1;
+  const directUserDeviceHeads = adminPrincipalHead
+    ? []
+    : [
+        {
+          userId: input.userId,
+          userDeviceStateHash,
+          userKeyEpoch,
+          keyFingerprint: await toFingerprint(input.encapsulationPublicKey),
+        },
+      ];
   const body: ContainerCreateAccessEventBody = {
     containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
       containerId: input.rootContainerId,
@@ -98,6 +113,7 @@ export async function createRootContainerArtifacts(input: {
       },
     ],
     referencedPrincipalHeads: adminPrincipalHead ? [adminPrincipalHead] : [],
+    referencedUserDeviceHeads: directUserDeviceHeads,
   };
   const { event, eventHash } = await signRegistrationEvent({
     body,
@@ -129,6 +145,7 @@ export async function createRootContainerArtifacts(input: {
     containerKeyEpochId,
     directGrants: body.directGrants,
     referencedPrincipalHeads: body.referencedPrincipalHeads,
+    referencedUserDeviceHeads: body.referencedUserDeviceHeads,
   };
   const manifest = await deriveContainerAccessManifest(state);
   const manifestHash = await computeAccessManifestHash(manifest);
@@ -159,6 +176,8 @@ export async function createRootContainerArtifacts(input: {
           containerKeyEpochId,
           encapsulationPublicKey: input.encapsulationPublicKey,
           manifestHash,
+          userDeviceStateHash,
+          userKeyEpoch,
           userId: input.userId,
         });
   const { recipientTarget, userRecipientKey, wrap } = rootRecipient;

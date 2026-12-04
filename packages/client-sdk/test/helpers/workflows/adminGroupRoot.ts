@@ -18,6 +18,7 @@ import {
   projectionPolicySource,
 } from "../data/projectionPolicyPages";
 import { createTestTrustedUserIdentityResolver } from "../data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../data/userEncryptionKeyFixtures";
 
 export const ADMIN_GROUP_ID = "admins-group";
 export const ORGANIZATION_ID = "organization-1";
@@ -84,6 +85,10 @@ export async function setUpAdminGroupRoot() {
         signingPrivateKey: author.signerPrivateKey,
         signingPublicKey,
       },
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: memberKem.publicKey,
+        userId: USER_ID,
+      }),
       userId: USER_ID,
     },
   );
@@ -98,7 +103,6 @@ export async function setUpAdminGroupRoot() {
     containerId: ROOT_CONTAINER_ID,
     containerKey,
     metadataDocumentId: "root-metadata-document",
-    recipientEncapsulationPublicKey: memberKem.publicKey,
     signedAt: SIGNED_AT,
   });
   expect(

@@ -67,6 +67,7 @@ test("buildMaterializedContainerCreatePlan signs a child create and wraps the ch
     containerKeyEpochId,
     directGrants: [],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
   });
   expect(plan.request.userRecipientKeys).toEqual([]);
   expect(plan.request.principalPolicyRefs).toEqual([]);

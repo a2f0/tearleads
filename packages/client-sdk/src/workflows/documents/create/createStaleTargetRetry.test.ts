@@ -190,20 +190,25 @@ test.each(["rollback", "unavailable"] as const)(
         documentId: "rollback-retry-document",
         eventId: "rollback-retry-event",
         execSql,
-        resolveProjectionUserKey: async (userId) => {
-          if (injectRollback) {
-            injectRollback = false;
-            throw kind === "rollback"
-              ? new KeyingVerificationError(
-                  "rollback",
-                  "container projection lost a local checkpoint race",
-                )
-              : new ProjectionDependencyUnavailableError(
-                  "Newer principal checkpoint needs fresh evidence",
-                );
-          }
-          return resolveTrustedIdentity(userId);
-        },
+        resolveProjectionUserKey: Object.assign(
+          async (userId: string) => {
+            if (injectRollback) {
+              injectRollback = false;
+              throw kind === "rollback"
+                ? new KeyingVerificationError(
+                    "rollback",
+                    "container projection lost a local checkpoint race",
+                  )
+                : new ProjectionDependencyUnavailableError(
+                    "Newer principal checkpoint needs fresh evidence",
+                  );
+            }
+            return resolveTrustedIdentity(userId);
+          },
+          resolveTrustedIdentity.userDeviceChain
+            ? { userDeviceChain: resolveTrustedIdentity.userDeviceChain }
+            : {},
+        ),
         signedAt: "2026-07-14T00:00:00.000Z",
         targetSecretKey: keyPair.secretKey,
       });

@@ -117,6 +117,7 @@ test("writer projections retain the old principal citation of an unchanged key w
     containerKeyPublicKey: previous.state.containerKeyPublicKey,
     grant,
     referencedPrincipalHead: nextReference,
+    referencedUserDeviceHead: null,
   };
   const event = await createSignedAccessEvent({
     body,

@@ -9,6 +9,7 @@ import type { Identity } from "../identity";
 import type { Database } from "../runtime/database";
 import type {
   CreateOrganizationOptions,
+  DeviceEnroller,
   SessionCreateOrganizationResult,
 } from "./sessionTypes";
 
@@ -17,6 +18,7 @@ interface SessionOrganizationCreationDependencies {
   readonly api: ApiClient;
   readonly database: Database;
   readonly documentProjectors?: DocumentProjectorRegistryInput | undefined;
+  readonly enrollDevice?: DeviceEnroller | undefined;
   readonly identity: Identity;
   readonly log: (message: string) => void;
   readonly logError: (message: string | Error, cause?: unknown) => void;
@@ -60,27 +62,39 @@ export async function createSessionOrganization(
 
   if (!dependencies.identityTrustDomain)
     throw new Error("Identity trust domain is unavailable");
+  const userId = input.userId;
+  const isIdentityCurrent = () =>
+    input.isCurrent() && dependencies.identity.snapshot === identitySnapshot;
   let response: Awaited<ReturnType<typeof createOrganizationWorkflow>>;
   try {
     response = await createOrganizationWorkflow({
       identityTrustDomain: dependencies.identityTrustDomain,
       apiClient: dependencies.api,
       dbClient,
+      execSql: dependencies.database.execSql ?? undefined,
       documentProjectors: dependencies.documentProjectors,
       encapsulationKeyPair,
-      isIdentityCurrent: () =>
-        input.isCurrent() &&
-        dependencies.identity.snapshot === identitySnapshot,
+      isIdentityCurrent,
       log: dependencies.log,
       logError: dependencies.logError,
       nativeSubscriptionRestore: input.nativeSubscriptionRestore,
       organizationProfileName: input.options?.organizationProfileName,
       primeProvisionedState: dependencies.primeProvisionedState,
       provisionedSystemContainers: dependencies.provisionedSystemContainers,
+      refreshUserEncryptionKey: dependencies.enrollDevice
+        ? async () => {
+            await dependencies.enrollDevice?.({
+              isCurrent: isIdentityCurrent,
+              rootRecoveryKeyPair: encapsulationKeyPair,
+              rootSigningKeyPair: signingKeyPair,
+              userId,
+            });
+          }
+        : undefined,
       replacesOrganizationId: input.replacesOrganizationId,
       rosterProfileNickname: input.options?.rosterProfileNickname,
       signingKeyPair,
-      userId: input.userId,
+      userId,
     });
   } catch (error: unknown) {
     dependencies.logError("Organization creation failed", error);

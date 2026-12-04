@@ -41,7 +41,7 @@ async function organizationWithTwoAdmins() {
     actor: owner,
     groupId: added.adminGroupId,
     groupPolicy: added.request,
-    keepKeyWith: owner.kem.secretKey,
+    keepKeyWith: owner.userEncryptionKem.secretKey,
     organizationId,
   });
   return { admin, before, organizationId, owner, response };
@@ -78,9 +78,9 @@ test("an Admins add commits a directory successor that keeps the organization ke
         })),
       secretKey,
     );
-  expect(await opened(f.admin.userId, f.admin.kem.secretKey)).toEqual(
-    await opened(f.owner.userId, f.owner.kem.secretKey),
-  );
+  expect(
+    await opened(f.admin.userId, f.admin.userEncryptionKem.secretKey),
+  ).toEqual(await opened(f.owner.userId, f.owner.userEncryptionKem.secretKey));
 });
 
 test("an Admins removal that keeps the organization key is refused whole", async () => {
@@ -105,7 +105,7 @@ test("an Admins removal that keeps the organization key is refused whole", async
     actor: f.owner,
     groupId: removal.adminGroupId,
     groupPolicy: removal.request,
-    keepKeyWith: f.owner.kem.secretKey,
+    keepKeyWith: f.owner.userEncryptionKem.secretKey,
     organizationId: f.organizationId,
   });
   expect(response.status).toBe(409);
@@ -166,7 +166,10 @@ test("an Admins removal that keeps the organization key is refused whole", async
       wrappedKey: base64ToBytes(envelope.wrappedKey),
     }),
   );
-  const successorKey = await unwrapDek(envelopes, f.owner.kem.secretKey);
+  const successorKey = await unwrapDek(
+    envelopes,
+    f.owner.userEncryptionKem.secretKey,
+  );
   const challenge = crypto.getRandomValues(new Uint8Array(32));
   expect(
     await unwrapDek(
@@ -181,7 +184,9 @@ test("an Admins removal that keeps the organization key is refused whole", async
       (envelope) => envelope.userId === f.admin.userId,
     ),
   ).toBe(false);
-  await expect(unwrapDek(envelopes, f.admin.kem.secretKey)).rejects.toThrow();
+  await expect(
+    unwrapDek(envelopes, f.admin.userEncryptionKem.secretKey),
+  ).rejects.toThrow();
 });
 
 test("group create and delete commit directory successors that keep the organization key", async () => {
@@ -217,7 +222,7 @@ test("group create and delete commit directory successors that keep the organiza
       await createGroupRequest({
         actor: owner,
         groupId,
-        keepKeyWith: owner.kem.secretKey,
+        keepKeyWith: owner.userEncryptionKem.secretKey,
         name: "Operators",
       }),
     ),
@@ -234,7 +239,7 @@ test("group create and delete commit directory successors that keep the organiza
       await buildOrganizationGroupDeletionRequest({
         actor: owner,
         groupId,
-        keepKeyWith: owner.kem.secretKey,
+        keepKeyWith: owner.userEncryptionKem.secretKey,
         organizationId,
       }),
     ),

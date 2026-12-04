@@ -25,6 +25,7 @@ import {
   normalizeDocumentKekTargetResponse,
 } from "../../documents/shared/readers";
 import { documentContainerProjections } from "../../keyingProjectionVerification/document/documentContainerProjections";
+import type { UnwrapSecretKey } from "../../shared/unwrapSecretKeys";
 import type { ExecSql } from "../../sqlite/sqlSchema";
 import { sortBlobTargets } from "./readers";
 import type { BlobContentKeyTarget, BlobEncryptedBytesHeader } from "./types";
@@ -72,7 +73,7 @@ export function verifiedBlobWrapTargetsFromDocumentProjection(input: {
 async function collectContainerKeks(
   input: {
     execSql?: ExecSql | undefined;
-    secretKey: Uint8Array;
+    secretKey: UnwrapSecretKey;
     writerProjection: DocumentWriterProjectionResponse;
   } & ProjectionVerificationOptions,
 ): Promise<ReadonlyMap<string, Uint8Array>> {
@@ -111,7 +112,7 @@ export async function wrapBlobContentKey(
     contentKey: Uint8Array;
     contentKeyEpoch: number;
     execSql?: ExecSql | undefined;
-    secretKey: Uint8Array;
+    secretKey: UnwrapSecretKey;
     targets: readonly BlobContentKeyTarget[];
     writerProjection: DocumentWriterProjectionResponse;
   } & ProjectionVerificationOptions,
@@ -179,7 +180,7 @@ export async function unwrapBlobContentKey(
     encrypted: BlobEncryptedBytesHeader;
     execSql?: ExecSql | undefined;
     expectedBindingId: string;
-    secretKey: Uint8Array;
+    secretKey: UnwrapSecretKey;
     writerProjection: DocumentWriterProjectionResponse;
   } & ProjectionVerificationOptions,
 ): Promise<Uint8Array> {

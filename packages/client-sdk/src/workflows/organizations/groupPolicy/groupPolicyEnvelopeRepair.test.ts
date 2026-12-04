@@ -13,6 +13,10 @@ import { currentGroupMutationInput } from "../../../../test/helpers/data/current
 import { testGroupMetadataKey } from "../../../../test/helpers/data/groupMetadata";
 import { policyBundleFromInitialRequest } from "../../../../test/helpers/data/principalPolicyFixtures";
 import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import {
+  createSyntheticUserEncryptionKeyTarget,
+  TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+} from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { toRecipientEntries } from "../../../data/principals/principalPolicyRecipients";
 import { signedGroupPolicyRequest } from "../../../data/principals/principalPolicyRequest";
 import { buildAddGroupUserPolicyRequest } from "./groupPolicyRequests";
@@ -55,6 +59,8 @@ for (const forgedPublicPart of [false, true]) {
           memberEnvelopes: [
             {
               userId: admin.userId,
+              userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+              userKeyEpoch: 1,
               memberKeyFingerprint: admin.encapsulationKeyFingerprint,
               kemCipherText: bytesToBase64(badEnvelope.kemCipherText),
               wrappedKey: bytesToBase64(badEnvelope.wrappedKey),
@@ -97,6 +103,12 @@ for (const forgedPublicPart of [false, true]) {
         ...evidence,
         stillCurrent: () => lifetime.current,
         currentUsers: [admin],
+        currentUserEncryptionKeys: [
+          await createSyntheticUserEncryptionKeyTarget({
+            publicKey: adminKem.publicKey,
+            userId: admin.userId,
+          }),
+        ],
         currentUserSecretKey: adminKem.secretKey,
         reportSecurityIncident: async (error, context) => {
           incidents.push({ context, error });
@@ -106,6 +118,10 @@ for (const forgedPublicPart of [false, true]) {
         signingFingerprint,
         signingKeyPair,
         targetUser: member,
+        targetUserEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+          publicKey: memberKem.publicKey,
+          userId: member.userId,
+        }),
       });
       if (mode === "expired current") {
         await expect(pending).rejects.toThrow("generation expired");
@@ -183,6 +199,8 @@ test("corrupted AES-GCM group member envelope reports incident and rotates inste
       memberEnvelopes: [
         {
           userId: admin.userId,
+          userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+          userKeyEpoch: 1,
           memberKeyFingerprint: admin.encapsulationKeyFingerprint,
           kemCipherText: bytesToBase64(validEnvelope.kemCipherText),
           wrappedKey: bytesToBase64(corruptedWrappedKey),
@@ -217,6 +235,15 @@ test("corrupted AES-GCM group member envelope reports incident and rotates inste
     },
   ];
 
+  const adminEncryptionKey = await createSyntheticUserEncryptionKeyTarget({
+    publicKey: adminKem.publicKey,
+    userId: admin.userId,
+  });
+  const newAdminEncryptionKey = await createSyntheticUserEncryptionKeyTarget({
+    publicKey: memberKem.publicKey,
+    userId: newAdmin.userId,
+  });
+
   // An invalid local secret-key length is caller corruption, never envelope
   // corruption, so it must still throw without reporting or rotating.
   await expect(
@@ -224,6 +251,7 @@ test("corrupted AES-GCM group member envelope reports incident and rotates inste
       currentPolicy,
       currentPolicySignerPublicKeys: signerPublicKeys,
       currentUsers: [admin],
+      currentUserEncryptionKeys: [adminEncryptionKey],
       currentUserSecretKey: new Uint8Array(16),
       isOrganizationAdminsGroup: true,
       reportSecurityIncident: async (error, context) => {
@@ -234,6 +262,7 @@ test("corrupted AES-GCM group member envelope reports incident and rotates inste
       signingKeyPair,
       stillCurrent: () => true,
       targetUser: newAdmin,
+      targetUserEncryptionKey: newAdminEncryptionKey,
     }),
   ).rejects.toThrow("ML-KEM-1024 secret key has invalid length");
   expect(incidents).toHaveLength(0);
@@ -242,6 +271,7 @@ test("corrupted AES-GCM group member envelope reports incident and rotates inste
     currentPolicy,
     currentPolicySignerPublicKeys: signerPublicKeys,
     currentUsers: [admin],
+    currentUserEncryptionKeys: [adminEncryptionKey],
     currentUserSecretKey: adminKem.secretKey,
     isOrganizationAdminsGroup: true,
     reportSecurityIncident: async (error, context) => {
@@ -252,6 +282,7 @@ test("corrupted AES-GCM group member envelope reports incident and rotates inste
     signingKeyPair,
     stillCurrent: () => true,
     targetUser: newAdmin,
+    targetUserEncryptionKey: newAdminEncryptionKey,
   });
 
   expect(request.state.keyEpoch).toBe(2);

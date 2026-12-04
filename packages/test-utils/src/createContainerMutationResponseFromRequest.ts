@@ -12,6 +12,7 @@ import {
   computeContainerKekRecipientTargetHash,
   computeContainerKeyEpochHash,
   deriveContainerAccessManifest,
+  type ReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 import type {
   ContainerManifestRef,
@@ -102,6 +103,18 @@ function sortedUpsert<T extends PrincipalIdentity>(
   );
 }
 
+function upsertUserDeviceHead(
+  values: readonly ReferencedUserDeviceHead[],
+  value: ReferencedUserDeviceHead,
+): ReferencedUserDeviceHead[] {
+  return [
+    ...values.filter((candidate) => candidate.userId !== value.userId),
+    value,
+  ].sort((left, right) =>
+    left.userId < right.userId ? -1 : left.userId > right.userId ? 1 : 0,
+  );
+}
+
 function previousState(
   request: ContainerMutationRequest,
 ): ContainerAccessManifestState {
@@ -136,6 +149,7 @@ function deriveMutationState(input: {
       parentManifestHash: body.parentManifestHash,
       previousManifestHash: null,
       referencedPrincipalHeads: [...body.referencedPrincipalHeads],
+      referencedUserDeviceHeads: [...body.referencedUserDeviceHeads],
       version: 1,
     };
   }
@@ -162,6 +176,12 @@ function deriveMutationState(input: {
             body.referencedPrincipalHead,
           )
         : previous.referencedPrincipalHeads,
+      referencedUserDeviceHeads: body.referencedUserDeviceHead
+        ? upsertUserDeviceHead(
+            previous.referencedUserDeviceHeads,
+            body.referencedUserDeviceHead,
+          )
+        : previous.referencedUserDeviceHeads,
     };
   }
   if (body.eventType === "container.revoke") {
@@ -180,6 +200,12 @@ function deriveMutationState(input: {
           : previous.referencedPrincipalHeads.filter(
               (head) => principalKey(head) !== revokedKey,
             ),
+      referencedUserDeviceHeads:
+        body.subjectType === "user"
+          ? previous.referencedUserDeviceHeads.filter(
+              (head) => head.userId !== body.subjectId,
+            )
+          : previous.referencedUserDeviceHeads,
     };
   }
   if (body.eventType === "container.move") {
@@ -200,6 +226,7 @@ function deriveMutationState(input: {
     containerKeyEpochId: body.containerKeyEpochId,
     containerKeyPublicKey: body.containerKeyPublicKey,
     referencedPrincipalHeads: [...body.referencedPrincipalHeads],
+    referencedUserDeviceHeads: [...body.referencedUserDeviceHeads],
   };
 }
 

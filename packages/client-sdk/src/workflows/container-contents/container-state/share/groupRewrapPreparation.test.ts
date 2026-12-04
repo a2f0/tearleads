@@ -40,11 +40,18 @@ async function prepareCandidate(input: {
   );
   let current = true;
   const resolveProjectionUserKey = input.expireDuringVerification
-    ? async (userId: string) => {
-        const identity = await baseResolveProjectionUserKey(userId);
-        current = false;
-        return identity;
-      }
+    ? Object.assign(
+        async (userId: string) => {
+          const identity = await baseResolveProjectionUserKey(userId);
+          current = false;
+          return identity;
+        },
+        {
+          ...(baseResolveProjectionUserKey.userDeviceChain
+            ? { userDeviceChain: baseResolveProjectionUserKey.userDeviceChain }
+            : {}),
+        },
+      )
     : baseResolveProjectionUserKey;
   const runtime = createContainerContentsWorkflowRuntime({
     apiClient: createMockApiClient(),

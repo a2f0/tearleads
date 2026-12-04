@@ -80,6 +80,7 @@ async function buildCustomMetadataContainerRequest(input: {
     containerKeyEpochId: kekId,
     directGrants: [],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
   };
   const event = await signAndCheckContainerEvent({
     body,
@@ -105,6 +106,7 @@ async function buildCustomMetadataContainerRequest(input: {
       containerKeyEpochId: kekId,
       directGrants: [],
       referencedPrincipalHeads: [],
+      referencedUserDeviceHeads: [],
     },
     event,
   );
@@ -263,6 +265,7 @@ test("POST /containers/:id/move refuses an unrotated move reusing the prior KEK 
     containerKeyPublicKey: childState.containerKeyPublicKey ?? "",
     keyringHash: "0".repeat(64),
     predecessorBridgeHash: "f".repeat(64),
+    referencedUserDeviceHeads: childState.referencedUserDeviceHeads,
   };
   const previousPath = [root.bundle, updatedParentBundle, childBundle];
   const destinationPath = [root.bundle, updatedParentBundle];
@@ -438,6 +441,9 @@ test("verifyContainerKekFromRequest refuses unrotated container grants once same
     recipient,
     signer: owner,
   });
+  const grantBody = grantRequest.body as {
+    readonly referencedUserDeviceHead: VerifiedContainerAccessManifest["state"]["referencedUserDeviceHeads"][number];
+  };
   const grantManifest: VerifiedContainerAccessManifest = {
     ...childVerified,
     event: {
@@ -455,6 +461,10 @@ test("verifyContainerKekFromRequest refuses unrotated container grants once same
           subjectId: recipient.userId,
           subjectType: "user",
         },
+      ],
+      referencedUserDeviceHeads: [
+        ...childVerified.state.referencedUserDeviceHeads,
+        grantBody.referencedUserDeviceHead,
       ],
       epoch: childVerified.state.epoch + MAX_SAME_EPOCH_MANIFEST_HISTORY,
       previousManifestHash: childVerified.manifestHash,

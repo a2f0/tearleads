@@ -11,6 +11,7 @@ import type {
   RegistrationRequest,
 } from "@tearleads/validators/request";
 import { buildInitialOrganizationPolicyRequest } from "../../data/principals/organizationPolicyRequest";
+import type { UserEncryptionKeyTarget } from "../../data/trustedUserIdentity";
 import { resolveDocumentCreateAuthor } from "../documents";
 import { groupPolicyMutationHead } from "../organizations/groupPolicy/groupPolicyMutationHead";
 import {
@@ -62,6 +63,8 @@ export interface OrganizationProvisioningArtifactsInput {
   rootContainerId: string;
   rosterProfileNickname?: string | undefined;
   signingKeyPair: SigningKeyPair;
+  userEncryptionKey: UserEncryptionKeyTarget;
+  userEncryptionKeyPair: EncapsulationKeyPair;
   userId: string;
 }
 
@@ -72,6 +75,7 @@ async function createOrganizationPrincipalPolicies(input: {
   organizationMetadataContainerId: string;
   rootContainerId: string;
   signingKeyPair: SigningKeyPair;
+  userEncryptionKey: UserEncryptionKeyTarget;
   userId: string;
 }): Promise<OrganizationProvisioningPrincipalPolicies> {
   const organizationId = input.organizationId ?? crypto.randomUUID();
@@ -81,6 +85,7 @@ async function createOrganizationPrincipalPolicies(input: {
   const initialAdminGroup = await buildInitialGroupPolicyRequest({
     identityTrustDomain: input.identityTrustDomain,
     creatorEncapsulationKeyPair: input.encapsulationKeyPair,
+    creatorUserEncryptionKey: input.userEncryptionKey,
     groupId: crypto.randomUUID(),
     grants: [
       { containerId: input.rootContainerId, accessLevel: "admin" },
@@ -98,6 +103,7 @@ async function createOrganizationPrincipalPolicies(input: {
   const initialMemberGroup = await buildInitialMemberGroupPolicyRequest({
     identityTrustDomain: input.identityTrustDomain,
     creatorEncapsulationKeyPair: input.encapsulationKeyPair,
+    creatorUserEncryptionKey: input.userEncryptionKey,
     groupId: crypto.randomUUID(),
     grants: [
       {
@@ -121,6 +127,7 @@ async function createOrganizationPrincipalPolicies(input: {
       memberGroupId: initialMemberGroup.groupId,
       organizationId,
       signingKeyPair: input.signingKeyPair,
+      userEncryptionKey: input.userEncryptionKey,
       userId: input.userId,
     },
   );
@@ -189,9 +196,8 @@ export async function buildOrganizationProvisioningArtifacts(
     adminGroup: initialAdminGroup,
     author,
     bootstrap,
-    recipientEncapsulationPublicKey: input.encapsulationKeyPair.publicKey,
     rootContainerId: input.rootContainerId,
-    targetSecretKey: input.encapsulationKeyPair.secretKey,
+    targetSecretKey: input.userEncryptionKeyPair.secretKey,
   });
   const rosterProfileBootstrap = await buildInitialRosterProfileBootstrap({
     author,
@@ -200,7 +206,7 @@ export async function buildOrganizationProvisioningArtifacts(
     rosterProfileNickname: input.rosterProfileNickname,
     rootContainer,
     rootContainerProjection,
-    targetSecretKey: input.encapsulationKeyPair.secretKey,
+    targetSecretKey: input.userEncryptionKeyPair.secretKey,
   });
   const organizationMetadataBootstrap =
     await buildInitialOrganizationMetadataBootstrap({
@@ -211,7 +217,7 @@ export async function buildOrganizationProvisioningArtifacts(
       organizationProfileName: input.organizationProfileName,
       rootContainer,
       rootContainerProjection,
-      targetSecretKey: input.encapsulationKeyPair.secretKey,
+      targetSecretKey: input.userEncryptionKeyPair.secretKey,
     });
   const systemContainerBootstraps = await Promise.all(
     (input.provisionedSystemContainers ?? []).map((spec) =>
@@ -221,7 +227,7 @@ export async function buildOrganizationProvisioningArtifacts(
         rootContainer,
         rootContainerProjection,
         spec,
-        targetSecretKey: input.encapsulationKeyPair.secretKey,
+        targetSecretKey: input.userEncryptionKeyPair.secretKey,
       }),
     ),
   );

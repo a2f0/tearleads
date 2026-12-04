@@ -1,12 +1,16 @@
 import type { RequestResult } from "@tearleads/api-client";
 import type { CreateOrganizationRequest } from "@tearleads/validators/request";
-import type { CreateOrganizationResponse } from "@tearleads/validators/response";
+import {
+  type CreateOrganizationResponse,
+  USER_KEY_EPOCH_STALE_ERROR_CODE,
+} from "@tearleads/validators/response";
 
 export type OrganizationCreationState = {
   readonly request: CreateOrganizationRequest;
 } & (
   | { readonly status: "pending" }
   | { readonly status: "refused" }
+  | { readonly status: "stale_user_key_epoch" }
   | {
       readonly status: "received";
       readonly response: CreateOrganizationResponse;
@@ -33,6 +37,16 @@ export function transitionOrganizationCreation(
       request: state.request,
       response: result.data,
     };
+  }
+  if (
+    result &&
+    result.kind === "http" &&
+    result.status === 409 &&
+    result.code === USER_KEY_EPOCH_STALE_ERROR_CODE
+  ) {
+    // Replays are checked before the live user-key-epoch check on the server,
+    // so this 409 certifies the request did not commit and may be rebuilt.
+    return { status: "stale_user_key_epoch", request: state.request };
   }
   if (
     result &&

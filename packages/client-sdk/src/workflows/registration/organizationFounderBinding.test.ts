@@ -16,6 +16,7 @@ import {
   projectionPolicySource,
 } from "../../../test/helpers/data/projectionPolicyPages";
 import { createTestTrustedUserIdentityResolver } from "../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../test/helpers/data/userEncryptionKeyFixtures";
 import { projectionPolicyWarmer } from "../../../test/helpers/workflows/projectionPolicyWarmer";
 import { sharedReplacementBindingFixture } from "../../../test/helpers/workflows/sharedReplacementBinding";
 import { verifyContainerDestinationProjection } from "../../data/keyingProjectionVerification/container/containerDestinationVerification";
@@ -51,6 +52,10 @@ test.each([1, 2])(
           userId: attackerUserId,
           signingKeyPair: signing,
           encapsulationPublicKey: kem.publicKey,
+          userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+            publicKey: kem.publicKey,
+            userId: attackerUserId,
+          }),
         }),
       );
       const attackerIdentity = createTestTrustedUserIdentityResolver({

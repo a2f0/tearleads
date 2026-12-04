@@ -11,7 +11,8 @@ import {
   createTestExecSql,
 } from "@tearleads/test-utils";
 import { toServedAccessManifestBundle } from "@tearleads/validators/util";
-import { createTestTrustedUserIdentity } from "../../../../../test/helpers/data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { verifyContainerWriterProjection } from "../../../../data/keyingProjectionVerification/container/containerProjectionVerification";
 import { openPrincipalPolicyBundleReader } from "../../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import { acknowledgedAuthoredBundle } from "../../../../data/persistence/verifiedCitations/authoredBundleCitation";
@@ -31,7 +32,7 @@ async function makeUser(userId: string) {
   const kem = generateKemSeedAndKeyPair();
   const signingKeyFingerprint = await toFingerprint(signing.signingPublicKey);
   return {
-    identity: createTestTrustedUserIdentity({
+    resolver: createTestTrustedUserIdentityResolver({
       encapsulationPublicKey: kem.publicKey,
       signingKeyFingerprint,
       signingPublicKey: signing.signingPublicKey,
@@ -57,12 +58,20 @@ test("share planning and speculative projections use canonical code-unit orderin
   const alice = await makeUser(userFfId);
   const bob = await makeUser(userAaId);
 
-  const identities = new Map([
-    [alice.userId, alice.identity],
-    [bob.userId, bob.identity],
+  const resolvers = new Map([
+    [alice.userId, alice.resolver],
+    [bob.userId, bob.resolver],
   ]);
-  const resolveProjectionUserKey = async (userId: string) =>
-    identities.get(userId) ?? null;
+  const resolveProjectionUserKey = Object.assign(
+    async (userId: string) => resolvers.get(userId)?.(userId) ?? null,
+    {
+      userDeviceChain: async (
+        identity: Parameters<
+          NonNullable<typeof alice.resolver.userDeviceChain>
+        >[0],
+      ) => resolvers.get(identity.userId)?.userDeviceChain?.(identity) ?? null,
+    },
+  );
 
   const { close, execSql } = await createTestExecSql("share-locale-invariance");
   closers.push(close);
@@ -103,9 +112,12 @@ test("share planning and speculative projections use canonical code-unit orderin
     execSql,
     previousProjection: rootProjection,
     recipient: {
-      recipientEncapsulationPublicKey: bob.kem.publicKey,
       subjectId: bob.userId,
       subjectType: "user",
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: bob.kem.publicKey,
+        userId: bob.userId,
+      }),
     },
     resolveProjectionUserKey,
     signedAt: "2026-04-27T00:00:01.000Z",

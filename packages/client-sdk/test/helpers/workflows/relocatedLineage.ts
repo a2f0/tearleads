@@ -44,8 +44,20 @@ async function shareChildWithGrantee(input: {
     signingPublicKey: input.parent.signingPublicKey,
   });
   const resolveParent = createParentProjectionUserKeyResolver(input.parent);
-  const resolveProjectionUserKey = (userId: string) =>
-    userId === GRANTEE_ID ? resolveGrantee(userId) : resolveParent(userId);
+  const resolveProjectionUserKey = Object.assign(
+    (userId: string) =>
+      userId === GRANTEE_ID ? resolveGrantee(userId) : resolveParent(userId),
+    {
+      userDeviceChain: async (
+        identity: Parameters<
+          NonNullable<typeof resolveParent.userDeviceChain>
+        >[0],
+      ) =>
+        identity.userId === GRANTEE_ID
+          ? (resolveGrantee.userDeviceChain?.(identity) ?? null)
+          : (resolveParent.userDeviceChain?.(identity) ?? null),
+    },
+  );
   const childKek = input.child.projection.containerKeks.at(-1);
   if (!childKek) throw new Error("Expected the child KEK");
   const shared = await createContainerMutationServiceFixture({

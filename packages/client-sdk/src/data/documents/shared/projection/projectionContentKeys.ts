@@ -18,6 +18,7 @@ import type {
 import type { PrincipalPolicyCache } from "../../../keyingProjectionVerification";
 import { documentContainerProjections } from "../../../keyingProjectionVerification/document/documentContainerProjections";
 import { throwKeyingVerificationErrorWithContext } from "../../../keyingProjectionVerification/error";
+import type { UnwrapSecretKey } from "../../../shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../sqlite/sqlSchema";
 import {
   assertContainerKekPathCurrent,
@@ -68,7 +69,7 @@ export async function wrapDocumentContentKeyForCreate(
     knownContainerKeks?: ReadonlyMap<string, Uint8Array> | undefined;
     persistVerificationCheckpoints?: boolean | undefined;
     projection: ContainerWriterProjectionResponse;
-    secretKey: Uint8Array;
+    secretKey: UnwrapSecretKey;
   } & ProjectionVerificationOptions,
 ): Promise<DocumentContentKeyTargetEnvelope[]> {
   assertContainerKekPathCurrent(input.projection.containerKeks);
@@ -224,7 +225,7 @@ export async function collectContainerKeksForDocumentSync(
     execSql?: ExecSql | undefined;
     persistVerificationCheckpoints?: boolean | undefined;
     principalPolicyCache?: PrincipalPolicyCache | undefined;
-    secretKey: Uint8Array;
+    secretKey: UnwrapSecretKey;
     verifiedByHash?: Map<string, VerifiedContainerAccessManifest> | undefined;
     writerProjection: DocumentWriterProjectionResponse;
   } & ProjectionVerificationOptions,
@@ -377,7 +378,7 @@ export async function unwrapDocumentContentKeyFromWriterProjection(
   input: {
     execSql?: ExecSql | undefined;
     principalPolicyCache?: PrincipalPolicyCache | undefined;
-    secretKey: Uint8Array;
+    secretKey: UnwrapSecretKey;
     verifiedByHash?: Map<string, VerifiedContainerAccessManifest> | undefined;
     writerProjection: DocumentWriterProjectionResponse;
   } & ProjectionVerificationOptions,

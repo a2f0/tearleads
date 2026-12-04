@@ -36,6 +36,8 @@ test("a group cannot drop a container grant without rotating its key", async () 
     await listCurrentPrincipalMemberEnvelopes("group", groupId, db)
   ).map((envelope) => ({
     userId: envelope.userId,
+    userDeviceStateHash: envelope.userDeviceStateHash,
+    userKeyEpoch: envelope.userKeyEpoch,
     memberKeyFingerprint: envelope.memberKeyFingerprint,
     kemCipherText: envelope.kemCipherText,
     wrappedKey: envelope.wrappedKey,

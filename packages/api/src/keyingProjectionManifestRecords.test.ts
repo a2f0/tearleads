@@ -5,6 +5,7 @@ import type {
   ContainerDirectGrant,
   DocumentLinkSetManifestState,
   ReferencedPrincipalHead,
+  ReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
 import {
@@ -29,6 +30,13 @@ test("projects the canonical container manifest state field set", () => {
     keyFingerprint: "key-fingerprint",
     ignored: "head-extension",
   } satisfies ReferencedPrincipalHead & { readonly ignored: string };
+  const userDeviceHead = {
+    userId: "subject-id",
+    userDeviceStateHash: "device-state-hash",
+    userKeyEpoch: 2,
+    keyFingerprint: "user-key-fingerprint",
+    ignored: "user-head-extension",
+  } satisfies ReferencedUserDeviceHead & { readonly ignored: string };
   const state = {
     containerKeyPublicKey: containerWrappingPublicKeyForTest(
       "container-key-epoch-id",
@@ -46,6 +54,7 @@ test("projects the canonical container manifest state field set", () => {
     containerKeyEpochId: "container-key-epoch-id",
     directGrants: [directGrant],
     referencedPrincipalHeads: [principalHead],
+    referencedUserDeviceHeads: [userDeviceHead],
     ignored: "state-extension",
   } satisfies ContainerAccessManifestState & { readonly ignored: string };
 
@@ -81,6 +90,14 @@ test("projects the canonical container manifest state field set", () => {
         keyFingerprint: "key-fingerprint",
       },
     ],
+    referencedUserDeviceHeads: [
+      {
+        userId: "subject-id",
+        userDeviceStateHash: "device-state-hash",
+        userKeyEpoch: 2,
+        keyFingerprint: "user-key-fingerprint",
+      },
+    ],
   });
 });
 
@@ -106,6 +123,7 @@ test("projects canonical document state and checkpoint field sets", () => {
     structuralHash: "structural-hash",
     grantRoot: "grant-root",
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
     keyTargetHash: "key-target-hash",
   } satisfies AccessManifest;
 

@@ -5,16 +5,23 @@ import {
   verifyOrganizationReplacementAuthorization,
 } from "@tearleads/crypto";
 import { buildOrganizationProvisioningArtifacts } from "../../../src/workflows/registration/organizationProvisioning";
+import { createSyntheticUserEncryptionKeyTarget } from "../data/userEncryptionKeyFixtures";
 
 export async function createReplacementAuthorizationFixture() {
   const signingKeyPair = generateSigningSeedAndKeyPair();
   const userId = crypto.randomUUID();
   const rootContainerId = crypto.randomUUID();
+  const encapsulationKeyPair = generateKemSeedAndKeyPair();
   const artifacts = await buildOrganizationProvisioningArtifacts({
     identityTrustDomain: "https://api.example.test",
-    encapsulationKeyPair: generateKemSeedAndKeyPair(),
+    encapsulationKeyPair,
     rootContainerId,
     signingKeyPair,
+    userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      publicKey: encapsulationKeyPair.publicKey,
+      userId,
+    }),
+    userEncryptionKeyPair: encapsulationKeyPair,
     userId,
   });
   const input = {

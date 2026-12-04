@@ -3,6 +3,7 @@ import type {
   ContainerKekKeyring,
   ContainerKekPredecessorBridge,
   ContainerMoveAccessEventBody,
+  ReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 import {
   computeAccessManifestHash,
@@ -24,7 +25,9 @@ import type {
   ContainerMovePlan,
   ContainerMutationAuthor,
 } from "../../../../data/containers/shared/types";
+import type { ProjectionUserKeyResolver } from "../../../../data/keyingProjectionVerification";
 import type { SignedRotationTarget } from "../rotation/rotationContext";
+import { collectRotationReferencedUserDeviceHeads } from "../rotation/rotationWraps";
 import { buildContainerRotationArtifacts } from "./moveRotation";
 
 async function deriveContainerMoveManifest(input: {
@@ -33,6 +36,7 @@ async function deriveContainerMoveManifest(input: {
   destinationParent: ContainerWriterProjectionResponse["path"][number];
   eventHash: string;
   previousManifest: ContainerWriterProjectionResponse["path"][number];
+  referencedUserDeviceHeads: ReferencedUserDeviceHead[];
 }): Promise<Pick<ContainerMovePlan, "manifest" | "manifestHash" | "state">> {
   const previousState = readContainerState(input.previousManifest);
   const destinationState = readContainerState(input.destinationParent);
@@ -45,6 +49,7 @@ async function deriveContainerMoveManifest(input: {
     parentManifestHash: input.destinationParent.manifestHash,
     containerKeyEpochId: input.containerKeyEpochId,
     containerKeyPublicKey: input.containerKeyPublicKey,
+    referencedUserDeviceHeads: input.referencedUserDeviceHeads,
   };
   const manifest = await deriveContainerAccessManifest(state);
 
@@ -62,6 +67,7 @@ async function buildContainerMoveEventBody(input: {
   parentContainerId: string;
   parentManifestHash: string;
   predecessorBridge: ContainerKekPredecessorBridge;
+  referencedUserDeviceHeads: ReferencedUserDeviceHead[];
 }): Promise<ContainerMoveAccessEventBody> {
   return {
     eventType: "container.move",
@@ -73,6 +79,7 @@ async function buildContainerMoveEventBody(input: {
     predecessorBridgeHash: await computeContainerKekPredecessorBridgeHash(
       input.predecessorBridge,
     ),
+    referencedUserDeviceHeads: input.referencedUserDeviceHeads,
   };
 }
 
@@ -123,8 +130,15 @@ export async function buildMoveRotationWithBody(input: {
   override: string | undefined;
   predecessorContainerKey: Uint8Array;
   previousState: ContainerAccessManifestState;
+  resolveProjectionUserKey: ProjectionUserKeyResolver;
   source: SignedRotationTarget;
 }) {
+  const referencedUserDeviceHeads =
+    await collectRotationReferencedUserDeviceHeads({
+      directGrants: input.previousState.directGrants,
+      operationLabel: "Container move",
+      resolveUserKey: input.resolveProjectionUserKey,
+    });
   const rotation = await buildContainerRotationArtifacts({
     containerId: input.previousState.containerId,
     currentKek: input.source.kek,
@@ -143,6 +157,7 @@ export async function buildMoveRotationWithBody(input: {
     parentContainerId: input.destinationState.containerId,
     parentManifestHash: input.destinationParent.manifest.manifestHash,
     predecessorBridge: rotation.predecessorBridge,
+    referencedUserDeviceHeads,
   });
   return { ...rotation, body };
 }
@@ -167,6 +182,7 @@ export async function deriveMoveManifestArtifacts(input: {
     destinationParent: input.destinationParent.manifest,
     eventHash,
     previousManifest: input.source.manifest,
+    referencedUserDeviceHeads: input.body.referencedUserDeviceHeads,
   });
   const keyEpoch = buildMoveKeyEpoch({
     containerKeyEpochId: input.containerKeyEpochId,

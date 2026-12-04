@@ -168,7 +168,7 @@ test("a fresh and then pinned SDK accepts API purge history with an old group-on
         warmReferencedPrincipalPolicies: recovery.warmer,
         localVersionVector: null,
         pendingUpdates: [],
-        targetSecretKey: owner.kem.secretKey,
+        targetSecretKey: owner.userEncryptionKem.secretKey,
         resolveWriterPublicKey: writerResolver(owner),
         validateIncomingUpdates: () => {
           throw new Error("Purged document returned updates");

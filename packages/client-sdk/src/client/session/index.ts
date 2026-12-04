@@ -32,6 +32,10 @@ import {
   recoverPurgedSessionOrganization,
 } from "./sessionPurgeRecovery";
 import {
+  adoptEnrolledUserEncryptionKeys,
+  resolveRegistrationPreconditions,
+} from "./sessionRegistration";
+import {
   acknowledgedSessionRoot,
   commitSessionRootAcknowledgment,
 } from "./sessionRootAuthority";
@@ -228,40 +232,22 @@ class SessionService implements Session {
   async registerIdentity(
     options: RegisterIdentityOptions,
   ): Promise<SessionRegistrationResult | SessionRegistrationRefusal | null> {
-    const containerId = this.containerId;
-    if (!containerId) {
-      this.dependencies.log(
-        "Registration skipped: container id is unavailable",
-      );
-      return null;
-    }
-
-    const identitySnapshot = this.dependencies.identity.snapshot;
+    const preconditions = resolveRegistrationPreconditions(
+      this.dependencies,
+      this.containerId,
+    );
+    if (!preconditions) return null;
+    const {
+      containerId,
+      dbClient,
+      encapsulationKeyPair,
+      identitySnapshot,
+      signingKeyPair,
+    } = preconditions;
     const sessionCurrent = this.captureSignIn();
     const isCurrent = () =>
       sessionCurrent() &&
       this.dependencies.identity.snapshot === identitySnapshot;
-    const signingKeyPair = identitySnapshot.signingKeyPair;
-    if (!signingKeyPair) {
-      this.dependencies.log("Registration skipped: signing key is unavailable");
-      return null;
-    }
-
-    const encapsulationKeyPair = identitySnapshot.encapsulationKeyPair;
-    if (!encapsulationKeyPair) {
-      this.dependencies.log(
-        "Registration skipped: encapsulation key is unavailable",
-      );
-      return null;
-    }
-
-    const dbClient = this.dependencies.database.client;
-    if (!dbClient) {
-      this.dependencies.log(
-        "Registration skipped: database client is unavailable",
-      );
-      return null;
-    }
     const pinLocalUserIdentity = requireRegistrationIdentityPinner({
       identity: this.dependencies.identity,
       identitySnapshot,
@@ -288,6 +274,12 @@ class SessionService implements Session {
         isIdentityCurrent: isCurrent,
         log: this.dependencies.log,
         logError: this.dependencies.logError,
+        onDeviceEnrolled: (enrolled) =>
+          adoptEnrolledUserEncryptionKeys(
+            this.dependencies,
+            enrolled,
+            identitySnapshot.signingFingerprint,
+          ),
         pinLocalUserIdentity,
         primeProvisionedState: this.dependencies.primeProvisionedState,
         provisionedSystemContainers:

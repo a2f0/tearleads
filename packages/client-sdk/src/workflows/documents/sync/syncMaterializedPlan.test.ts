@@ -148,7 +148,7 @@ test("buildMaterializedDocumentSyncPlan rejects substituted KEK material before 
   const response = createResponse(materializedCreate.plan);
   const tamperedProjection = await substituteFirstProjectionUserWrapMaterial({
     projection: parent.projection,
-    publicKey: parent.encapsulationPublicKey,
+    publicKey: parent.userEncryptionPublicKey,
     userId: parent.userId,
   });
   const writerProjection: DocumentWriterProjectionResponse = {
@@ -184,10 +184,15 @@ test("buildMaterializedDocumentSyncPlan verifies each authorizing path once acro
   const parent = await createParentProjection();
   const baseResolver = createParentProjectionUserKeyResolver(parent);
   let signerKeyResolutions = 0;
-  const countingResolver = async (userId: string) => {
-    signerKeyResolutions += 1;
-    return baseResolver(userId);
-  };
+  const countingResolver = Object.assign(
+    async (userId: string) => {
+      signerKeyResolutions += 1;
+      return baseResolver(userId);
+    },
+    baseResolver.userDeviceChain
+      ? { userDeviceChain: baseResolver.userDeviceChain }
+      : {},
+  );
 
   const materializedCreate = await buildMaterializedDocumentCreatePlan({
     author: parent.author,

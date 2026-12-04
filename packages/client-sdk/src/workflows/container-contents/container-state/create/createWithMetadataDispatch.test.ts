@@ -16,6 +16,7 @@ import {
   policyBundleFromInitialRequest,
   principalPolicyHead,
 } from "../../../../../test/helpers/data/principalPolicyFixtures";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { createContainerContentsWorkflowRuntime } from "../../../../../test/helpers/workflows/containerContentsWorkflowRuntime";
 import {
   repairPolicyPages,
@@ -281,6 +282,10 @@ test("compound create consumes successive policy pages and stops a repeated page
         encapsulationPublicKey: parent.encapsulationPublicKey,
         groupHeads: bundles.map((bundle) => principalPolicyHead(bundle)),
         signingKeyPair,
+        userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+          publicKey: parent.encapsulationPublicKey,
+          userId: parent.userId,
+        }),
         userId: parent.userId,
       }),
     );

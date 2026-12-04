@@ -7,6 +7,7 @@ import {
 import { recoverKeyringEntryFromWraps } from "@tearleads/client-sdk";
 import {
   computeContainerKekMaterialId,
+  deriveUserRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
   wrapDekForRecipients,
 } from "@tearleads/crypto";
@@ -79,7 +80,11 @@ test("direct recovery survives principal and envelope caps", async () => {
       containerKeyEpochId,
       recipientKind: "user",
       recipientId: userId,
-      recipientKeyEpochId: `user:${userId}:encapsulation:${recipient.keyFingerprint}`,
+      recipientKeyEpochId: deriveUserRecipientKeyEpochId({
+        userId,
+        userDeviceStateHash: "0".repeat(64),
+        userKeyEpoch: 1,
+      }),
       recipientKeyFingerprint: recipient.keyFingerprint,
       kemCipherText: bytesToBase64(recipient.kemCipherText),
       wrappedKey: bytesToBase64(recipient.wrappedKey),

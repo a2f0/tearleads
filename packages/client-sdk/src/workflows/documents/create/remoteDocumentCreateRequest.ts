@@ -8,6 +8,7 @@ import type {
   ReferencedPrincipalPolicyWarmer,
 } from "../../../data/keyingProjectionVerification";
 import type { PendingUpdateRecord } from "../../../data/persistence/documents/records";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { WorkflowRuntimeUtilInput } from "../../shared/runtimeInput";
 import type { DocumentCreateTerminalFailureHandler } from "./createProjectionFetch";
@@ -57,5 +58,5 @@ export type RemoteDocumentCreateInput = DocumentSubmissionRequest & {
   execSql: ExecSql;
   isRemoteSyncBlocked?: ((organizationId: string) => boolean) | undefined;
   logError?: WorkflowRuntimeUtilInput["logError"] | undefined;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
 };

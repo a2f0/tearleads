@@ -4,6 +4,7 @@ import type { ContainerWriterProjectionResponse } from "@tearleads/validators/re
 import type { ProjectionUserKeyResolver } from "../../../../data/keyingProjectionVerification";
 import type { PendingUpdateRecord } from "../../../../data/persistence/documents/records";
 import { ProjectionDependencyUnavailableError } from "../../../../data/shared/dependencyUnavailable";
+import type { UnwrapSecretKey } from "../../../../data/shared/unwrapSecretKeys";
 import {
   buildMaterializedContainerCreatePlan,
   childContainerWriterProjectionFromCreatePlan,
@@ -28,7 +29,7 @@ export interface ContainerWithMetadataPlanInput {
   readonly metadataSeedUpdate?: PendingUpdateRecord | undefined;
   readonly metadataSignedAt: string;
   readonly parentProjection: ContainerWriterProjectionResponse;
-  readonly parentSecretKey: Uint8Array;
+  readonly parentSecretKey: UnwrapSecretKey;
   readonly policyOperation?: PrincipalPolicyOperation | undefined;
   readonly resolveProjectionUserKey: ProjectionUserKeyResolver;
   readonly runtime: ContainerWorkflowRuntime;

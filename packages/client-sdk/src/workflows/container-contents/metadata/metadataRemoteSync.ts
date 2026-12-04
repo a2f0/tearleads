@@ -1,6 +1,7 @@
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
 import type { ProjectionUserKeyResolver } from "../../../data/keyingProjectionVerification";
 import type { PendingUpdateRecord } from "../../../data/persistence/documents/records";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import {
   claimThenReadDocumentSyncPageLimit,
   createDocumentWriterPublicKeyResolver,
@@ -75,7 +76,7 @@ interface SyncRemoteContainerMetadataInput {
   rekeyPendingUpdate: RekeyPendingUpdate;
   resolveProjectionUserKey: ProjectionUserKeyResolver;
   runtime: ContainerMetadataSyncRuntime;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
   writerProjection?: DocumentWriterProjectionResponse | undefined;
 }
 

@@ -30,7 +30,7 @@ import {
   type QueuedDocumentMoveFailure,
   type QueuedDocumentMovePass,
 } from "../data/queuedDocumentMoveRemote";
-import { createTestTrustedUserIdentity } from "../data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../data/trustedUserIdentity";
 import { withPrincipalPolicies } from "./principalPolicyServiceFixture";
 import { queuedDocumentMoveLocalState } from "./queuedDocumentMoveLocalState";
 import {
@@ -127,15 +127,12 @@ export async function runQueuedDocumentMoveFixture(input: {
       input.sourceContainerId === undefined
         ? rootProjection.containerId
         : input.sourceContainerId;
-    const resolveProjectionUserKey = async (userId: string) =>
-      userId === author.signerUserId
-        ? createTestTrustedUserIdentity({
-            encapsulationPublicKey: keyPair.publicKey,
-            signingKeyFingerprint: author.signerKeyFingerprint,
-            signingPublicKey,
-            userId,
-          })
-        : null;
+    const resolveProjectionUserKey = createTestTrustedUserIdentityResolver({
+      encapsulationPublicKey: keyPair.publicKey,
+      signingKeyFingerprint: author.signerKeyFingerprint,
+      signingPublicKey,
+      userId: author.signerUserId,
+    });
     const created = await buildMaterializedDocumentCreatePlan({
       author,
       containerProjection: rootProjection,

@@ -62,6 +62,8 @@ function computeMemberEnvelopesDigest(
       .map(
         (e) =>
           netstringField(e.userId.toLowerCase(), ",") +
+          netstringField(e.userDeviceStateHash, ",") +
+          netstringField(String(e.userKeyEpoch), ",") +
           netstringField(e.memberKeyFingerprint, ",") +
           netstringField(e.kemCipherText, ",") +
           netstringField(e.wrappedKey, ";"),
@@ -85,6 +87,8 @@ export function memberEnvelopesDigestSql(
             from (
               select concat(
                 octet_length(${e.userId}::text), ':', ${e.userId}::text, ',',
+                octet_length(${e.userDeviceStateHash}), ':', ${e.userDeviceStateHash}, ',',
+                octet_length(${e.userKeyEpoch}::text), ':', ${e.userKeyEpoch}::text, ',',
                 octet_length(${e.memberKeyFingerprint}), ':', ${e.memberKeyFingerprint}, ',',
                 octet_length(${e.kemCipherText}), ':', ${e.kemCipherText}, ',',
                 octet_length(${e.wrappedKey}), ':', ${e.wrappedKey}, ';'
@@ -138,6 +142,7 @@ export function rememberPrincipalPolicyArtifacts(
     (sum, e) =>
       sum +
       (e.userId.length +
+        e.userDeviceStateHash.length +
         e.memberKeyFingerprint.length +
         e.kemCipherText.length +
         e.wrappedKey.length) *

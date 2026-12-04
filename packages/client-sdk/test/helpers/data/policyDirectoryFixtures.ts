@@ -13,6 +13,7 @@ import {
   organizationPolicyBundleFromInitialRequest,
   principalPolicyHead,
 } from "./principalPolicyFixtures";
+import { createSyntheticUserEncryptionKeyTarget } from "./userEncryptionKeyFixtures";
 
 export interface PolicyDirectoryFixture {
   readonly bundle: PrincipalPolicyBundleResponse;
@@ -40,6 +41,10 @@ export async function createPolicyDirectoryFixture(input: {
     ],
     encapsulationPublicKey: kem.publicKey,
     signingKeyPair,
+    userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      userId,
+      publicKey: kem.publicKey,
+    }),
     userId,
   });
   return {

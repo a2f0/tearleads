@@ -22,7 +22,9 @@ import {
 import {
   createFixtureUserIdentity,
   createTestTrustedUserIdentity,
+  createTestTrustedUserIdentityLookupResolver,
 } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { KeyingCheckpointRepository } from "../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import { PrincipalPolicyBundleRepository } from "../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import { buildInitialOrganizationPolicyRequest } from "../../../data/principals/organizationPolicyRequest";
@@ -89,12 +91,17 @@ test("remove group user bridges committed policy writes before caching the rotat
       signingKeyPair,
     }),
     currentUsers: [],
+    currentUserEncryptionKeys: [],
     currentUserSecretKey: remainingUserKem.secretKey,
     localPolicyCheckpoint: null,
     signerUserId,
     signingFingerprint,
     signingKeyPair,
     targetUser: removedUserIdentity,
+    targetUserEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      publicKey: removedUserIdentity.encapsulationPublicKey,
+      userId: removedUserIdentity.userId,
+    }),
   });
   const previousPolicy = await policyBundleAfterMutation({
     mutation: addedMutation,
@@ -114,6 +121,10 @@ test("remove group user bridges committed policy writes before caching the rotat
       memberGroupId,
       organizationId,
       signingKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: remainingUserKem.publicKey,
+        userId: signerUserId,
+      }),
       userId: signerUserId,
     }),
   );
@@ -137,8 +148,10 @@ test("remove group user bridges committed policy writes before caching the rotat
     [signerUserId, remainingUserIdentity],
     [removedUserId, removedUserIdentity],
   ]);
-  const resolveTrustedUserIdentity = async (userId: string) =>
-    identities.get(userId) ?? null;
+  const resolveTrustedUserIdentity =
+    createTestTrustedUserIdentityLookupResolver(
+      (userId) => identities.get(userId) ?? null,
+    );
   const apiClient: Parameters<
     typeof removeOrganizationGroupUser
   >[0]["apiClient"] = {
@@ -343,12 +356,18 @@ test("remove group user bridges committed policy writes before caching the rotat
               signingKeyPair,
             }),
             currentUsers: [],
+            currentUserEncryptionKeys: [],
             currentUserSecretKey: remainingUserKem.secretKey,
             localPolicyCheckpoint: null,
             signerUserId,
             signingFingerprint,
             signingKeyPair,
             targetUser: concurrentIdentity,
+            targetUserEncryptionKey:
+              await createSyntheticUserEncryptionKeyTarget({
+                publicKey: concurrentIdentity.encapsulationPublicKey,
+                userId: concurrentIdentity.userId,
+              }),
           });
           currentPolicy = await policyBundleAfterMutation({
             mutation: concurrentMutation,

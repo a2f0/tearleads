@@ -6,6 +6,7 @@ import {
   nonNegativeIntegerSchema,
   sha256HexStringSchema,
 } from "../schema";
+import { MAX_USER_KEY_EPOCH } from "../util";
 
 export const PrincipalStateExternalAuthorityResponseSchema = loosePlainObject({
   keyEpoch: boundedPositiveIntegerSchema(Number.MAX_SAFE_INTEGER),
@@ -83,7 +84,9 @@ export type PrincipalStatePayloadResponse = z.infer<
 export const PrincipalMemberEnvelopeResponseSchema = loosePlainObject({
   kemCipherText: z.string(),
   memberKeyFingerprint: z.string(),
+  userDeviceStateHash: sha256HexStringSchema,
   userId: z.string(),
+  userKeyEpoch: boundedPositiveIntegerSchema(MAX_USER_KEY_EPOCH),
   wrappedKey: z.string(),
 });
 

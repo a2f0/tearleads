@@ -16,10 +16,24 @@ test("complete purge history conflicting with a local pin records an incident wi
     organizationId: fixture.author.organizationId,
     userId: "original-writer",
   });
-  const resolveUserKey = async (userId: string) =>
-    userId === original.author.signerUserId
-      ? original.resolveProjectionUserKey(userId)
-      : fixture.resolveProjectionUserKey(userId);
+  const resolveUserKey = Object.assign(
+    async (userId: string) =>
+      userId === original.author.signerUserId
+        ? original.resolveProjectionUserKey(userId)
+        : fixture.resolveProjectionUserKey(userId),
+    {
+      userDeviceChain: async (
+        identity: Parameters<
+          NonNullable<typeof original.resolveProjectionUserKey.userDeviceChain>
+        >[0],
+      ) =>
+        identity.userId === original.author.signerUserId
+          ? (original.resolveProjectionUserKey.userDeviceChain?.(identity) ??
+            null)
+          : (fixture.resolveProjectionUserKey.userDeviceChain?.(identity) ??
+            null),
+    },
+  );
   const database = await createTestExecSql(
     "purge-conflicting-complete-history",
   );

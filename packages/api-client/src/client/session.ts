@@ -133,6 +133,7 @@ export class SessionArea {
     initialOrganizationProfileDocument: RegistrationRequest["initialOrganizationProfileDocument"],
     initialSystemContainers: RegistrationRequest["initialSystemContainers"],
     acceptedLegalTermsVersion: RegistrationRequest["acceptedLegalTermsVersion"],
+    initialUserDeviceState: RegistrationRequest["initialUserDeviceState"],
   ) {
     return this.context.transport.request(registerOperation, {
       body: {
@@ -142,6 +143,7 @@ export class SessionArea {
         rootContainerId,
         signingPublicKey: bytesToBase64(signingPublicKey),
         encapsulationPublicKey: bytesToBase64(encapsulationPublicKey),
+        initialUserDeviceState,
         initialAdminGroup,
         initialMemberGroup,
         initialOrganizationPolicy,

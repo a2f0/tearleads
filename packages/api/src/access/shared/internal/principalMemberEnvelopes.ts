@@ -2,23 +2,27 @@ import type {
   DatabaseSession,
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
-import { principalMemberEnvelopes, users } from "@tearleads/api-shared/schema";
+import { principalMemberEnvelopes } from "@tearleads/api-shared/schema";
 import type { ManagedRecipientPrincipalType } from "@tearleads/crypto";
 import {
   computePrincipalMemberEnvelopesRoot,
   throwPrincipalPolicyValidationError,
 } from "@tearleads/crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   getCurrentPrincipalState,
   listCurrentPrincipalProjectionMembers,
 } from "./principalStateReads";
-
 import type {
   StoredPrincipalProjectionMember,
   StoredPrincipalState,
 } from "./principalStateRecords";
-import { memoizedUserIdentityRows } from "./signerRows";
+import {
+  loadCurrentUserDeviceHeads,
+  loadUserDeviceStatesByHash,
+  type StoredUserDeviceStateRef,
+  userDeviceStateRefKey,
+} from "./userDeviceHeads";
 
 interface StoredPrincipalProjection {
   readonly state: StoredPrincipalState;
@@ -27,12 +31,16 @@ interface StoredPrincipalProjection {
 
 interface PrincipalMemberRecipient {
   userId: string;
+  userDeviceStateHash: string;
+  userKeyEpoch: number;
   memberKeyFingerprint: string;
   encapsulationPublicKey: string;
 }
 
 interface PrincipalMemberEnvelopeInput {
   userId: string;
+  userDeviceStateHash: string;
+  userKeyEpoch: number;
   memberKeyFingerprint: string;
   kemCipherText: string;
   wrappedKey: string;
@@ -54,44 +62,24 @@ interface StorePrincipalMemberEnvelopesInput {
 }
 
 /**
- * The members' recipient keys: from the identity rows the transaction already
- * holds, and one read of the recipient columns alone for the rest.
+ * The members' recipient keys: each member's current user encryption key from
+ * their signed `user_device_states` chain.
  */
 async function loadUserMemberRecipients(
   userIds: string[],
   executor: DatabaseSession,
 ): Promise<Map<string, PrincipalMemberRecipient>> {
+  const heads = await loadCurrentUserDeviceHeads(executor, userIds);
   const recipientsByUserId = new Map<string, PrincipalMemberRecipient>();
-  const held = await memoizedUserIdentityRows(executor, userIds);
-  for (const identity of held.values()) {
-    recipientsByUserId.set(identity.userId, {
-      userId: identity.userId,
-      memberKeyFingerprint: identity.encapsulationKeyFingerprint,
-      encapsulationPublicKey: identity.encapsulationPublicKey,
+  for (const head of heads.values()) {
+    recipientsByUserId.set(head.userId, {
+      userId: head.userId,
+      userDeviceStateHash: head.stateHash,
+      userKeyEpoch: head.keyEpoch,
+      memberKeyFingerprint: head.userEncryptionKeyFingerprint,
+      encapsulationPublicKey: head.userEncryptionPublicKey,
     });
   }
-  const unread = userIds.filter((userId) => !held.has(userId));
-  if (unread.length === 0) {
-    return recipientsByUserId;
-  }
-
-  const rows = await executor
-    .select({
-      userId: users.id,
-      encapsulationPublicKey: users.encapsulationPublicKey,
-      memberKeyFingerprint: users.encapsulationKeyFingerprint,
-    })
-    .from(users)
-    .where(inArray(users.id, unread));
-
-  for (const row of rows) {
-    recipientsByUserId.set(row.userId, {
-      userId: row.userId,
-      memberKeyFingerprint: row.memberKeyFingerprint,
-      encapsulationPublicKey: row.encapsulationPublicKey,
-    });
-  }
-
   return recipientsByUserId;
 }
 
@@ -168,6 +156,8 @@ export async function listPrincipalMemberEnvelopesForState(
       stateHash: principalMemberEnvelopes.stateHash,
       epoch: principalMemberEnvelopes.epoch,
       userId: principalMemberEnvelopes.userId,
+      userDeviceStateHash: principalMemberEnvelopes.userDeviceStateHash,
+      userKeyEpoch: principalMemberEnvelopes.userKeyEpoch,
       memberKeyFingerprint: principalMemberEnvelopes.memberKeyFingerprint,
       kemCipherText: principalMemberEnvelopes.kemCipherText,
       wrappedKey: principalMemberEnvelopes.wrappedKey,
@@ -196,7 +186,6 @@ export async function listCurrentPrincipalMemberRecipients(
     principalId,
     executor,
   );
-
   return recipients;
 }
 
@@ -210,11 +199,7 @@ export async function listCurrentPrincipalMemberEnvelopes(
     principalId,
     executor,
   );
-
-  if (!currentState) {
-    return [];
-  }
-
+  if (!currentState) return [];
   return listPrincipalMemberEnvelopesForState(
     principalType,
     principalId,
@@ -223,7 +208,25 @@ export async function listCurrentPrincipalMemberEnvelopes(
   );
 }
 
+function isCarriedOverEnvelope(
+  envelope: PrincipalMemberEnvelopeInput,
+  carried: PrincipalMemberEnvelopeInput | undefined,
+): boolean {
+  return (
+    carried?.userId === envelope.userId &&
+    carried.userDeviceStateHash === envelope.userDeviceStateHash &&
+    carried.userKeyEpoch === envelope.userKeyEpoch &&
+    carried.memberKeyFingerprint === envelope.memberKeyFingerprint &&
+    carried.kemCipherText === envelope.kemCipherText &&
+    carried.wrappedKey === envelope.wrappedKey
+  );
+}
+
 function buildPrincipalMemberEnvelopeRows(input: {
+  readonly carriedOverEnvelopes?:
+    | ReadonlyMap<string, PrincipalMemberEnvelopeInput>
+    | undefined;
+  readonly citedUserStates: ReadonlyMap<string, StoredUserDeviceStateRef>;
   readonly envelopes: PrincipalMemberEnvelopeInput[];
   readonly epoch: number;
   readonly principalId: string;
@@ -250,8 +253,37 @@ function buildPrincipalMemberEnvelopeRows(input: {
         `Principal member envelope targets unknown member ${recipientKey}`,
       );
     }
+    const citedState:
+      | {
+          readonly keyEpoch: number;
+          readonly userEncryptionKeyFingerprint: string;
+        }
+      | undefined =
+      expectedRecipient.userDeviceStateHash === envelope.userDeviceStateHash
+        ? {
+            keyEpoch: expectedRecipient.userKeyEpoch,
+            userEncryptionKeyFingerprint:
+              expectedRecipient.memberKeyFingerprint,
+          }
+        : input.citedUserStates.get(
+            userDeviceStateRefKey(
+              envelope.userId,
+              envelope.userDeviceStateHash,
+            ),
+          );
+    const carried = isCarriedOverEnvelope(
+      envelope,
+      input.carriedOverEnvelopes?.get(recipientKey),
+    );
     if (
-      expectedRecipient.memberKeyFingerprint !== envelope.memberKeyFingerprint
+      !citedState ||
+      citedState.keyEpoch !== envelope.userKeyEpoch ||
+      citedState.userEncryptionKeyFingerprint !==
+        envelope.memberKeyFingerprint ||
+      (!carried &&
+        (expectedRecipient.userKeyEpoch !== envelope.userKeyEpoch ||
+          expectedRecipient.memberKeyFingerprint !==
+            envelope.memberKeyFingerprint))
     ) {
       throwPrincipalPolicyValidationError(
         "state_conflict",
@@ -327,10 +359,60 @@ async function insertAndVerifyPrincipalMemberEnvelopeRows(input: {
   return persisted;
 }
 
+async function loadNonHeadCitedUserStates(
+  executor: DatabaseTransaction,
+  recipients: readonly PrincipalMemberRecipient[],
+  envelopes: StorePrincipalMemberEnvelopesInput["envelopes"],
+): Promise<Map<string, StoredUserDeviceStateRef>> {
+  const recipientsByUserId = new Map(
+    recipients.map((recipient) => [recipient.userId, recipient]),
+  );
+  const nonHeadCitations = envelopes
+    .filter((envelope) => {
+      const expected = recipientsByUserId.get(envelope.userId);
+      return (
+        !expected ||
+        expected.userDeviceStateHash !== envelope.userDeviceStateHash
+      );
+    })
+    .map((envelope) => ({
+      stateHash: envelope.userDeviceStateHash,
+      userId: envelope.userId,
+    }));
+  return nonHeadCitations.length > 0
+    ? loadUserDeviceStatesByHash(executor, nonHeadCitations)
+    : new Map<string, StoredUserDeviceStateRef>();
+}
+
+async function loadCarriedOverIfStale(
+  recipients: readonly PrincipalMemberRecipient[],
+  envelopes: readonly PrincipalMemberEnvelopeInput[],
+  loadCarriedOverEnvelopes:
+    | (() => Promise<ReadonlyMap<string, PrincipalMemberEnvelopeInput>>)
+    | undefined,
+): Promise<ReadonlyMap<string, PrincipalMemberEnvelopeInput> | undefined> {
+  if (!loadCarriedOverEnvelopes) return undefined;
+  const recipientsByUserId = new Map(
+    recipients.map((recipient) => [recipient.userId, recipient]),
+  );
+  const needsCheck = envelopes.some((envelope) => {
+    const expected = recipientsByUserId.get(envelope.userId);
+    return (
+      expected !== undefined &&
+      (expected.userKeyEpoch !== envelope.userKeyEpoch ||
+        expected.memberKeyFingerprint !== envelope.memberKeyFingerprint)
+    );
+  });
+  return needsCheck ? loadCarriedOverEnvelopes() : undefined;
+}
+
 export async function replaceCurrentPrincipalMemberEnvelopesInTransaction(
   input: StorePrincipalMemberEnvelopesInput,
   executor: DatabaseTransaction,
   storedProjection?: StoredPrincipalProjection,
+  loadCarriedOverEnvelopes?: () => Promise<
+    ReadonlyMap<string, PrincipalMemberEnvelopeInput>
+  >,
 ): Promise<StoredPrincipalMemberEnvelope[]> {
   const currentState = await getCurrentPrincipalState(
     input.principalType,
@@ -384,8 +466,19 @@ export async function replaceCurrentPrincipalMemberEnvelopesInTransaction(
       executor,
       storedProjection,
     );
-
+  const citedUserStates = await loadNonHeadCitedUserStates(
+    executor,
+    recipients,
+    input.envelopes,
+  );
+  const carriedOverEnvelopes = await loadCarriedOverIfStale(
+    recipients,
+    input.envelopes,
+    loadCarriedOverEnvelopes,
+  );
   const rows = buildPrincipalMemberEnvelopeRows({
+    carriedOverEnvelopes,
+    citedUserStates,
     envelopes: input.envelopes,
     epoch,
     principalId: input.principalId,

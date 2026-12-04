@@ -3,6 +3,7 @@ import type {
   ContainerKekKeyring,
   ContainerKekKeyringEntry,
   ContainerRekeyAccessEventBody,
+  ReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 import {
   computeAccessManifestHash,
@@ -41,6 +42,7 @@ import {
   requireProjectionUserKeyResolver,
 } from "../../../../data/keyingProjectionVerification";
 import type { PrincipalPolicyCurrentEvidence } from "../../../../data/principalContracts/principalPolicyEvidence";
+import type { UnwrapSecretKey } from "../../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
 import {
   sealRotationKeyring,
@@ -55,7 +57,10 @@ import {
   type SignedRotationTarget,
 } from "../rotation/rotationContext";
 import { collectContainerRevokePrincipalPolicies } from "../rotation/rotationPrincipalPolicies";
-import { buildContainerRotationWraps } from "../rotation/rotationWraps";
+import {
+  buildContainerRotationWraps,
+  collectRotationReferencedUserDeviceHeads,
+} from "../rotation/rotationWraps";
 import {
   refreshedPrincipalPolicies,
   refreshedPrincipalReferences,
@@ -146,6 +151,7 @@ async function deriveRekeyManifestArtifacts(input: {
   previousProjection: ContainerWriterProjectionResponse;
   previousState: ReturnType<typeof readContainerState>;
   referencedPrincipalHeads: readonly ContainerGrantPrincipalHead[];
+  referencedUserDeviceHeads: readonly ReferencedUserDeviceHead[];
   signedAt: string | undefined;
   target: ReturnType<typeof getTargetContainerContext>;
 }) {
@@ -163,6 +169,7 @@ async function deriveRekeyManifestArtifacts(input: {
       input.predecessorBridge,
     ),
     referencedPrincipalHeads: [...input.referencedPrincipalHeads],
+    referencedUserDeviceHeads: [...input.referencedUserDeviceHeads],
   };
   const { event, eventHash } = await signContainerMutationEvent({
     author: input.author,
@@ -184,6 +191,7 @@ async function deriveRekeyManifestArtifacts(input: {
     eventHash,
     containerKeyEpochId: input.containerKeyEpochId,
     referencedPrincipalHeads: [...input.referencedPrincipalHeads],
+    referencedUserDeviceHeads: [...input.referencedUserDeviceHeads],
   };
   const manifest = await deriveContainerAccessManifest(state);
   const manifestHash = await computeAccessManifestHash(manifest);
@@ -219,7 +227,7 @@ interface RekeyPlanInput {
   resolveProjectionUserKey: ProjectionUserKeyResolver;
   signedAt?: string | undefined;
   stillCurrent?: (() => boolean) | undefined;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
   warmReferencedPrincipalPolicies?: ReferencedPrincipalPolicyWarmer | undefined;
 }
 
@@ -284,63 +292,77 @@ export async function buildMaterializedContainerRekeyPlan(
     planningInput,
     resolveProjectionUserKey,
   );
-
   const referencedPrincipalHeads = refreshedPrincipalReferences({
     previousState,
     replacementPrincipalPolicy: input.replacementPrincipalPolicy,
   });
-  const { body, event, eventHash, keyEpoch, manifest, manifestHash, state } =
-    await deriveRekeyManifestArtifacts({
-      containerKey,
-      author: input.author,
-      containerKeyEpochId,
-      eventId: input.eventId,
-      keyring,
-      parentKek,
-      predecessorBridge,
-      previousProjection: input.previousProjection,
-      previousState,
-      referencedPrincipalHeads,
-      signedAt: input.signedAt,
-      target,
+  const referencedUserDeviceHeads =
+    await collectRotationReferencedUserDeviceHeads({
+      directGrants: previousState.directGrants,
+      operationLabel: "Container rekey",
+      resolveUserKey: resolveProjectionUserKey,
     });
+  const manifestArtifacts = await deriveRekeyManifestArtifacts({
+    containerKey,
+    author: input.author,
+    containerKeyEpochId,
+    eventId: input.eventId,
+    keyring,
+    parentKek,
+    predecessorBridge,
+    previousProjection: input.previousProjection,
+    previousState,
+    referencedPrincipalHeads,
+    referencedUserDeviceHeads,
+    signedAt: input.signedAt,
+    target,
+  });
   const { userRecipientKeys, wraps } = await buildContainerRotationWraps({
     containerKey,
     containerKeyEpochId,
-    manifestHash,
+    manifestHash: manifestArtifacts.manifestHash,
     operationLabel: "Container rekey",
     parentKek,
     parentPublicKey,
     principalPolicies,
     resolveUserKey: resolveProjectionUserKey,
-    state,
+    state: manifestArtifacts.state,
   });
 
-  const plan = buildContainerRekeyPlan({
-    body,
-    containerId: previousState.containerId,
-    containerKeyEpochId,
-    event,
-    eventHash,
-    keyEpoch,
-    keyring,
-    manifest,
-    manifestHash,
-    parentKek,
-    predecessorBridge,
-    previousManifest: asContainerManifestBundle(target.manifest),
-    previousProjection: input.previousProjection,
-    principalPolicies,
-    state,
-    userRecipientKeys,
-    wraps,
-  });
-  const materializedPlan = { containerKey, plan };
+  const materializedPlan = {
+    containerKey,
+    plan: buildContainerRekeyPlan({
+      ...manifestArtifacts,
+      containerId: previousState.containerId,
+      containerKeyEpochId,
+      keyring,
+      parentKek,
+      predecessorBridge,
+      previousManifest: asContainerManifestBundle(target.manifest),
+      previousProjection: input.previousProjection,
+      principalPolicies,
+      userRecipientKeys,
+      wraps,
+    }),
+  };
+  return materializeRekeyWriterProjection(
+    materializedPlan,
+    input.previousProjection,
+  );
+}
+
+async function materializeRekeyWriterProjection(
+  materializedPlan: {
+    readonly containerKey: Uint8Array;
+    readonly plan: ContainerRekeyPlan;
+  },
+  previousProjection: ContainerWriterProjectionResponse,
+): Promise<MaterializedContainerRekeyPlan> {
   return {
     ...materializedPlan,
     writerProjection: await containerWriterProjectionFromRekeyPlan({
       materializedPlan,
-      previousProjection: input.previousProjection,
+      previousProjection,
     }),
   };
 }

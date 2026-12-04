@@ -1,10 +1,15 @@
 import {
+  authorUserDeviceState,
   buildPrincipalStateSigningInput,
   computePrincipalStateHash,
   computeUserIdentityBundleFingerprint,
+  createUserKeyEpochSecret,
+  deriveUserEncryptionKeyPair,
   generateKemSeedAndKeyPair,
+  generateUserDeviceKeys,
   signPrincipalState,
   toFingerprint,
+  type UserDeviceKeys,
   wrapDekForRecipients,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
@@ -22,6 +27,9 @@ async function createInitialOrganizationPolicy(input: {
   identityTrustDomain: string;
   adminGroupId: string;
   encapsulationPublicKey: Uint8Array;
+  userEncryptionPublicKey: Uint8Array;
+  userDeviceStateHash: string;
+  userKeyEpoch: number;
   groupHeads: readonly {
     readonly keyEpoch: number;
     readonly keyFingerprint: string;
@@ -58,7 +66,7 @@ async function createInitialOrganizationPolicy(input: {
   );
   const [memberEnvelope] = await wrapDekForRecipients(
     organizationKem.secretKey,
-    [input.encapsulationPublicKey],
+    [input.userEncryptionPublicKey],
   );
 
   if (!memberEnvelope) {
@@ -67,7 +75,9 @@ async function createInitialOrganizationPolicy(input: {
   const memberEnvelopes = [
     {
       userId: input.userId,
-      memberKeyFingerprint: await toFingerprint(input.encapsulationPublicKey),
+      userDeviceStateHash: input.userDeviceStateHash,
+      userKeyEpoch: input.userKeyEpoch,
+      memberKeyFingerprint: await toFingerprint(input.userEncryptionPublicKey),
       kemCipherText: bytesToBase64(memberEnvelope.kemCipherText),
       wrappedKey: bytesToBase64(memberEnvelope.wrappedKey),
     },
@@ -109,6 +119,7 @@ export async function submitRegistration(
   signingPublicKey: Uint8Array,
   signingPrivateKey: Uint8Array,
   encapsulationPublicKey: Uint8Array,
+  options: Parameters<typeof createRegistrationRequestBody>[3] = {},
 ): Promise<Response> {
   return routeApp.request("/auth/register", {
     method: "POST",
@@ -121,6 +132,7 @@ export async function submitRegistration(
         signingPublicKey,
         signingPrivateKey,
         encapsulationPublicKey,
+        options,
       ),
     ),
   });
@@ -135,6 +147,16 @@ export async function createRegistrationRequestBody(
     userId?: string | undefined;
     organizationId?: string | undefined;
     rootContainerId?: string | undefined;
+    device?: UserDeviceKeys | undefined;
+    userKeyEpochSecret?: Uint8Array | undefined;
+    existingUserEncryption?:
+      | {
+          readonly userDeviceStateHash: string;
+          readonly userKeyEpoch: number;
+          readonly userEncryptionPublicKey: Uint8Array;
+        }
+      | undefined;
+    onGenesisStateHash?: ((stateHash: string) => void) | undefined;
     includeOrganizationProfileDocument?: boolean | undefined;
     includeRosterProfileDocument?: boolean | undefined;
     includeTrashSystemContainer?: boolean | undefined;
@@ -146,9 +168,50 @@ export async function createRegistrationRequestBody(
   const organizationId = options.organizationId ?? crypto.randomUUID();
   const rootContainerId = options.rootContainerId ?? crypto.randomUUID();
   const organizationMetadataContainerId = crypto.randomUUID();
+  const device = options.device ?? generateUserDeviceKeys();
+  const userKeyEpochSecret =
+    options.userKeyEpochSecret ?? createUserKeyEpochSecret();
+  const userEncryptionKeyPair = deriveUserEncryptionKeyPair(userKeyEpochSecret);
+  const genesisDeviceState = await authorUserDeviceState({
+    identity: {
+      userId,
+      rootSigningPublicKey: signingPublicKey,
+      rootRecoveryPublicKey: encapsulationPublicKey,
+    },
+    progress: null,
+    addDevices: [
+      {
+        deviceId: device.deviceId,
+        signingPublicKey: device.signingKeyPair.signingPublicKey,
+        encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
+        label: null,
+      },
+    ],
+    removeDeviceIds: [],
+    keyEpochSecrets: [userKeyEpochSecret],
+    signer: {
+      kind: "root",
+      signingPrivateKey,
+    },
+    signedAt: new Date("2026-04-07T00:00:00.000Z").toISOString(),
+  });
+  const genesisStateHash = genesisDeviceState.progress.stateHashes[0];
+  if (!genesisStateHash) {
+    throw new Error("Failed to derive genesis user device state hash");
+  }
+  options.onGenesisStateHash?.(genesisStateHash);
+  const targetUserEncryptionPublicKey =
+    options.existingUserEncryption?.userEncryptionPublicKey ??
+    userEncryptionKeyPair.publicKey;
+  const targetUserDeviceStateHash =
+    options.existingUserEncryption?.userDeviceStateHash ?? genesisStateHash;
+  const targetUserKeyEpoch = options.existingUserEncryption?.userKeyEpoch ?? 1;
   const initialAdminGroup = await createInitialAdminGroupRequest({
     identityTrustDomain,
     encapsulationPublicKey,
+    userEncryptionPublicKey: targetUserEncryptionPublicKey,
+    userDeviceStateHash: targetUserDeviceStateHash,
+    userKeyEpoch: targetUserKeyEpoch,
     grants: [
       { containerId: rootContainerId, accessLevel: "admin" },
       { containerId: organizationMetadataContainerId, accessLevel: "admin" },
@@ -160,6 +223,9 @@ export async function createRegistrationRequestBody(
   const initialMemberGroup = await createInitialMemberGroupRequest({
     identityTrustDomain,
     encapsulationPublicKey,
+    userEncryptionPublicKey: targetUserEncryptionPublicKey,
+    userDeviceStateHash: targetUserDeviceStateHash,
+    userKeyEpoch: targetUserKeyEpoch,
     grants: [
       { containerId: organizationMetadataContainerId, accessLevel: "read" },
     ],
@@ -169,7 +235,7 @@ export async function createRegistrationRequestBody(
   });
   const rootBootstrap = await createRegistrationBootstrap({
     adminGroup: initialAdminGroup,
-    encapsulationPublicKey,
+    encapsulationPublicKey: targetUserEncryptionPublicKey,
     memberGroup: initialMemberGroup,
     organizationId,
     organizationMetadataContainerId,
@@ -193,12 +259,16 @@ export async function createRegistrationRequestBody(
     rootContainerId,
     signingPublicKey: bytesToBase64(signingPublicKey),
     encapsulationPublicKey: bytesToBase64(encapsulationPublicKey),
+    initialUserDeviceState: genesisDeviceState.bundle,
     initialAdminGroup,
     initialMemberGroup,
     initialOrganizationPolicy: await createInitialOrganizationPolicy({
       identityTrustDomain,
       adminGroupId: initialAdminGroup.groupId,
       encapsulationPublicKey,
+      userEncryptionPublicKey: targetUserEncryptionPublicKey,
+      userDeviceStateHash: targetUserDeviceStateHash,
+      userKeyEpoch: targetUserKeyEpoch,
       groupHeads: await Promise.all(
         [initialAdminGroup, initialMemberGroup]
           .sort((left, right) => left.groupId.localeCompare(right.groupId))

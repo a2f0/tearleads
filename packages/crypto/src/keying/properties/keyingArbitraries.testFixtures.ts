@@ -203,11 +203,15 @@ async function applyContainerStep(
   );
   if (step.kind === "grant") {
     if (granted) return null;
+    const { createReferencedUserDeviceHead } = await import(
+      "../containerKek/containerUserRecipientKey.testFixtures"
+    );
     const grant: ContainerDirectGrant = {
       subjectType: "user",
       subjectId,
       accessLevel: step.level,
     };
+    const userHead = await createReferencedUserDeviceHead(subjectId);
     return containerSuccessor({
       body: {
         containerKeyPublicKey: previous.state.containerKeyPublicKey,
@@ -215,22 +219,33 @@ async function applyContainerStep(
         containerKeyEpochId: previous.state.containerKeyEpochId,
         grant,
         referencedPrincipalHead: null,
+        referencedUserDeviceHead: userHead,
       },
       previous,
       signer: creator,
       state: {
         directGrants: sortedGrants([...previous.state.directGrants, grant]),
+        referencedUserDeviceHeads: [
+          ...previous.state.referencedUserDeviceHeads.filter(
+            (head) => head.userId !== subjectId,
+          ),
+          userHead,
+        ],
       },
     });
   }
   if (step.kind === "revoke") {
     if (!granted) return null;
     const rotation = await rotationBody(previous.state.containerId);
+    const remainingHeads = previous.state.referencedUserDeviceHeads.filter(
+      (head) => head.userId !== subjectId,
+    );
     return containerSuccessor({
       body: {
         eventType: "container.revoke",
         parentManifestHash: null,
         ...rotation,
+        referencedUserDeviceHeads: remainingHeads,
         subjectId,
         subjectType: "user",
       },
@@ -242,6 +257,7 @@ async function applyContainerStep(
         directGrants: previous.state.directGrants.filter(
           (grant) => grant.subjectId !== subjectId,
         ),
+        referencedUserDeviceHeads: remainingHeads,
       },
     });
   }
@@ -252,6 +268,7 @@ async function applyContainerStep(
       parentManifestHash: null,
       ...rotation,
       referencedPrincipalHeads: previous.state.referencedPrincipalHeads,
+      referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
     },
     previous,
     signer: creator,
@@ -408,16 +425,18 @@ export async function buildKekState(
   const recipientUserIds = manifest.state.directGrants
     .filter((grant) => grant.subjectType === "user")
     .map((grant) => grant.subjectId);
+  const { containerUserRecipientKeyFromHead } = await import("../index");
+  const { createContainerUserRecipientKey } = await import(
+    "../containerKek/containerUserRecipientKey.testFixtures"
+  );
   const recipients: ContainerUserRecipientKey[] = await Promise.all(
     recipientUserIds.map(async (userId) => {
-      const recipientKeyFingerprint = await fixtureHash(
-        `${manifest.state.containerId}:${userId}:recipient-key`,
+      const head = manifest.state.referencedUserDeviceHeads.find(
+        (entry) => entry.userId === userId,
       );
-      return {
-        userId,
-        recipientKeyEpochId: `user:${userId}:encapsulation:${recipientKeyFingerprint}`,
-        recipientKeyFingerprint,
-      };
+      return head
+        ? containerUserRecipientKeyFromHead(head)
+        : createContainerUserRecipientKey(userId);
     }),
   );
   const wraps = await Promise.all(

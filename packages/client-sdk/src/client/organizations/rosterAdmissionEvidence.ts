@@ -2,6 +2,8 @@ import type { ApiClient } from "@tearleads/api-client";
 import {
   computeUserIdentityBundleFingerprint,
   KeyingVerificationError,
+  resolveUserEncryptionKey,
+  userDeviceChainMatchesReference,
 } from "@tearleads/crypto";
 import type {
   CurrentPrincipalMemberEnvelopesResponse,
@@ -9,6 +11,7 @@ import type {
 } from "@tearleads/validators/response";
 import { assertProjectionVerificationCurrent } from "../../data/keyingProjectionVerification/types";
 import { requireOrganizationGroupHead } from "../../data/principalContracts/organizationAuthorityDescriptor";
+import { ProjectionDependencyUnavailableError } from "../../data/shared/dependencyUnavailable";
 import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import { loadCurrentOrganizationAuthority } from "../../workflows/organizations/currentOrganizationAuthority";
 import type { RosterAdmissionEvidence } from "../../workflows/organizations/memberships/rosterVouchedAdmission";
@@ -46,6 +49,54 @@ type AdmissionRuntimeService = Pick<
   InternalRuntime,
   "identityLinks" | "sessionGeneration" | "workflowInput"
 >;
+
+async function resolveRosterUserEncryptionKeyFingerprint(input: {
+  readonly admittingExecSql: ExecSql;
+  readonly reference: {
+    readonly userDeviceStateHash: string;
+    readonly userKeyEpoch: number;
+  };
+  readonly runtime: ReturnType<typeof currentOrganizationMutation>["runtime"];
+  readonly service: AdmissionRuntimeService;
+  readonly userId: string;
+}): Promise<string | null> {
+  const pin = await input.service.identityLinks.loadAdmissionPin(
+    input.userId,
+    input.admittingExecSql,
+  );
+  if (!pin) return null;
+  const userDeviceChain =
+    input.runtime.resolveTrustedUserIdentity.userDeviceChain;
+  if (!userDeviceChain) {
+    throw new ProjectionDependencyUnavailableError(
+      `User device chain resolver is unavailable for ${input.userId}`,
+    );
+  }
+  const progress = await userDeviceChain(pin.identity, {
+    stateHash: input.reference.userDeviceStateHash,
+  });
+  if (!progress) {
+    throw new ProjectionDependencyUnavailableError(
+      `User device chain is unavailable for ${input.userId}`,
+    );
+  }
+  const resolved = resolveUserEncryptionKey(
+    progress,
+    input.reference.userKeyEpoch,
+  );
+  if (!resolved) return null;
+  return userDeviceChainMatchesReference({
+    progress,
+    reference: {
+      userId: input.userId,
+      userDeviceStateHash: input.reference.userDeviceStateHash,
+      userKeyEpoch: input.reference.userKeyEpoch,
+      keyFingerprint: resolved.userEncryptionKeyFingerprint,
+    },
+  })
+    ? resolved.userEncryptionKeyFingerprint
+    : null;
+}
 
 export function createRosterAdmissionEvidence(
   service: AdmissionRuntimeService,
@@ -103,5 +154,13 @@ export function createRosterAdmissionEvidence(
     },
     loadStateEnvelopes: (state) =>
       loadServedStateEnvelopes(runtime.apiClient, state),
+    resolveUserEncryptionKeyFingerprint: (userId, reference) =>
+      resolveRosterUserEncryptionKeyFingerprint({
+        admittingExecSql,
+        reference,
+        runtime,
+        service,
+        userId,
+      }),
   };
 }

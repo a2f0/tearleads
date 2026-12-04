@@ -53,6 +53,8 @@ async function createPrincipalPolicyBundle() {
   ]);
   const memberEnvelopes = wrappedRecipients.map((envelope, index) => ({
     userId: recipientIds[index] ?? "",
+    userDeviceStateHash: "a".repeat(64),
+    userKeyEpoch: 1,
     memberKeyFingerprint: envelope.keyFingerprint,
     kemCipherText: bytesToBase64(envelope.kemCipherText),
     wrappedKey: bytesToBase64(envelope.wrappedKey),

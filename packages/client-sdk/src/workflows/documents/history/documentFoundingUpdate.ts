@@ -4,6 +4,8 @@ import { readSeedTag } from "../../../data/documents/documentContent";
 import { readWriteHeader } from "../../../data/documents/shared/readers";
 import { isDocumentBaselineSegment } from "../../../data/documents/shared/sync/baselineSegment";
 import type { DocumentScope } from "../../../data/persistence/documents/records";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../shared/runtimeInput";
 import { resolveDocumentCreateAuthor } from "../author";
 import { defaultDocumentsPersistence } from "../persistence";
 import { createDocumentProjectionUserKeyResolver } from "../projectionKeys";
@@ -59,11 +61,11 @@ export async function readDocumentFoundingUpdate(input: {
     input.localId,
   );
   const author = resolveDocumentCreateAuthor(runtime);
-  const keys = runtime.crypto.encapsulationKeyPair;
+  const secretKey = unwrapSecretKeysFromRuntimeCrypto(runtime.crypto);
   if (
     !record?.documentId ||
     !author ||
-    !keys ||
+    !secretKey ||
     !runtime.state.online ||
     !stillCurrent()
   )
@@ -88,7 +90,7 @@ export async function readDocumentFoundingUpdate(input: {
       runtime,
       scope,
       scratch,
-      secretKey: keys.secretKey,
+      secretKey,
       stillCurrent,
     });
     const first = synced?.response.updates[0];
@@ -139,7 +141,7 @@ function pullFoundingPage(input: {
   readonly runtime: DocumentsWorkflowRuntime;
   readonly scope: DocumentScope;
   readonly scratch: ReturnType<typeof createReadOnlyDocument>;
-  readonly secretKey: Uint8Array;
+  readonly secretKey: UnwrapSecretKey;
   readonly stillCurrent: () => boolean;
 }) {
   const {

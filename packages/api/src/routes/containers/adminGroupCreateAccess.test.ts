@@ -287,6 +287,7 @@ async function buildChildCreateRequest(input: {
     containerKeyEpochId,
     directGrants: [],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
   };
   const event = await createSignedContainerEvent({
     body,
@@ -312,6 +313,7 @@ async function buildChildCreateRequest(input: {
       containerKeyEpochId,
       directGrants: [],
       referencedPrincipalHeads: [],
+      referencedUserDeviceHeads: [],
     },
     event,
   );

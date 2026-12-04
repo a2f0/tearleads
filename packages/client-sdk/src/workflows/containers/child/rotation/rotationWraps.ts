@@ -6,6 +6,7 @@ import {
   type ContainerUserRecipientKey,
   compareCanonicalStrings,
   type ReferencedPrincipalHead,
+  type ReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 import type { ContainerKekResponse } from "@tearleads/validators/response";
 import {
@@ -15,6 +16,10 @@ import {
 } from "../../../../data/containers/shared/projection";
 import type { ProjectionUserKeyResolver } from "../../../../data/keyingProjectionVerification";
 import type { PrincipalPolicyCurrentEvidence } from "../../../../data/principalContracts/principalPolicyEvidence";
+import {
+  resolveCurrentUserEncryptionTarget,
+  resolveUserEncryptionTargetForReference,
+} from "../../../../data/trustedUserIdentity";
 
 function findPrincipalPolicy(input: {
   operationLabel: string;
@@ -63,6 +68,57 @@ function referenceForManagedGrant(input: {
   return { ...reference, principalType: "group" };
 }
 
+function referenceForUserGrant(input: {
+  grant: ContainerDirectGrant;
+  operationLabel: string;
+  state: ContainerAccessManifestState;
+}): ReferencedUserDeviceHead {
+  const reference = input.state.referencedUserDeviceHeads.find(
+    (candidate) => candidate.userId === input.grant.subjectId,
+  );
+  if (!reference) {
+    throw new Error(
+      `${input.operationLabel} referenced user device head is missing for ${input.grant.subjectId}`,
+    );
+  }
+  return reference;
+}
+
+export async function collectRotationReferencedUserDeviceHeads(input: {
+  readonly directGrants: readonly ContainerDirectGrant[];
+  readonly operationLabel: string;
+  readonly resolveUserKey: ProjectionUserKeyResolver;
+}): Promise<ReferencedUserDeviceHead[]> {
+  const directUserIds = [
+    ...new Set(
+      input.directGrants
+        .filter((grant) => grant.subjectType === "user")
+        .map((grant) => grant.subjectId),
+    ),
+  ].sort(compareCanonicalStrings);
+  const referencedUserDeviceHeads: ReferencedUserDeviceHead[] = [];
+  for (const userId of directUserIds) {
+    const userIdentity = await input.resolveUserKey(userId);
+    if (!userIdentity) {
+      throw new Error(
+        `${input.operationLabel} recipient key is missing for direct user grant ${userId}`,
+      );
+    }
+    const targetKey = await resolveCurrentUserEncryptionTarget({
+      identity: userIdentity,
+      refresh: true,
+      userDeviceChain: input.resolveUserKey.userDeviceChain,
+    });
+    referencedUserDeviceHeads.push({
+      userId: targetKey.userId,
+      userDeviceStateHash: targetKey.userDeviceStateHash,
+      userKeyEpoch: targetKey.userKeyEpoch,
+      keyFingerprint: targetKey.keyFingerprint,
+    });
+  }
+  return referencedUserDeviceHeads;
+}
+
 export async function buildContainerRotationWraps(input: {
   containerKey: Uint8Array;
   containerKeyEpochId: string;
@@ -104,12 +160,24 @@ export async function buildContainerRotationWraps(input: {
           `${input.operationLabel} recipient key is missing for direct user grant ${grant.subjectId}`,
         );
       }
+      const reference = referenceForUserGrant({
+        grant,
+        operationLabel: input.operationLabel,
+        state: input.state,
+      });
+      const targetKey = await resolveUserEncryptionTargetForReference({
+        identity: userKey,
+        reference,
+        userDeviceChain: input.resolveUserKey.userDeviceChain,
+      });
       const recipient = await wrapContainerKeyToRootUser({
         containerKey: input.containerKey,
         containerKeyEpochId: input.containerKeyEpochId,
         manifestHash: input.manifestHash,
-        recipientEncapsulationPublicKey: userKey.encapsulationPublicKey,
+        recipientEncapsulationPublicKey: targetKey.publicKey,
+        userDeviceStateHash: targetKey.userDeviceStateHash,
         userId: grant.subjectId,
+        userKeyEpoch: targetKey.userKeyEpoch,
       });
       userRecipientKeys.push(recipient.userRecipientKey);
       wraps.push(recipient.wrap);

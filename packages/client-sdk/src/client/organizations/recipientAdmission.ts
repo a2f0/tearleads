@@ -2,7 +2,11 @@ import type {
   ContainerAccessLevel,
   ReferencedPrincipalHead,
 } from "@tearleads/crypto";
-import { computeUserIdentityBundleFingerprint } from "@tearleads/crypto";
+import {
+  computeUserIdentityBundleFingerprint,
+  resolveUserEncryptionKey,
+  userDeviceChainMatchesReference,
+} from "@tearleads/crypto";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import { principalHeadMatchesReference } from "../../data/principalContracts/organizationAuthorityDescriptor";
 import { ProjectionDependencyUnavailableError } from "../../data/shared/dependencyUnavailable";
@@ -60,6 +64,54 @@ async function stagedPin(
  * recipient's exact identity bundle. A substituted answer leaves no pin, so a
  * corrected retry or the honest identity link still succeeds.
  */
+async function resolveStagedUserEncryptionKeyFingerprint(input: {
+  readonly candidate: NonNullable<
+    Awaited<ReturnType<StagedUserIdentityResolver>>
+  >;
+  readonly evidence: RosterAdmissionEvidence;
+  readonly id: string;
+  readonly pin: RosterAdmissionPin | undefined;
+  readonly reference: {
+    readonly userDeviceStateHash: string;
+    readonly userKeyEpoch: number;
+  };
+  readonly resolve: StagedUserIdentityResolver;
+  readonly resolver: TrustedUserIdentityResolver;
+  readonly userId: string;
+}): Promise<string | null> {
+  const direct = await input.evidence.resolveUserEncryptionKeyFingerprint(
+    input.id,
+    input.reference,
+    input.pin,
+  );
+  if (direct) return direct;
+  const userDeviceChain = input.resolver.userDeviceChain;
+  if (!userDeviceChain) return null;
+  const staged =
+    input.id === input.userId ? input.candidate : await input.resolve(input.id);
+  if (!staged) return null;
+  const progress = await userDeviceChain(staged, {
+    stateHash: input.reference.userDeviceStateHash,
+  });
+  if (!progress) return null;
+  const resolved = resolveUserEncryptionKey(
+    progress,
+    input.reference.userKeyEpoch,
+  );
+  if (!resolved) return null;
+  return userDeviceChainMatchesReference({
+    progress,
+    reference: {
+      userId: input.id,
+      userDeviceStateHash: input.reference.userDeviceStateHash,
+      userKeyEpoch: input.reference.userKeyEpoch,
+      keyFingerprint: resolved.userEncryptionKeyFingerprint,
+    },
+  })
+    ? resolved.userEncryptionKeyFingerprint
+    : null;
+}
+
 async function isStagedRosterVouchedRecipient(
   userId: string,
   evidence: RosterAdmissionEvidence,
@@ -84,6 +136,17 @@ async function isStagedRosterVouchedRecipient(
               const staged = id === userId ? candidate : await resolve(id);
               return staged ? stagedPin(staged) : null;
             },
+            resolveUserEncryptionKeyFingerprint: (id, reference, pin) =>
+              resolveStagedUserEncryptionKeyFingerprint({
+                candidate,
+                evidence,
+                id,
+                pin,
+                reference,
+                resolve,
+                resolver,
+                userId,
+              }),
           }));
         if (!vouched) throw new RecipientNotVouched();
         return true;

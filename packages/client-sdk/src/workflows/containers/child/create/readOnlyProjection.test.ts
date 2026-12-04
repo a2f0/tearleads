@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { generateKemSeedAndKeyPair, toFingerprint } from "@tearleads/crypto";
+import {
+  deriveUserRecipientKeyEpochId,
+  generateKemSeedAndKeyPair,
+  toFingerprint,
+} from "@tearleads/crypto";
 import { createMockApiClient, createTestExecSql } from "@tearleads/test-utils";
 import {
   createAuthor,
@@ -7,6 +11,7 @@ import {
   createParentProjectionUserKeyResolver,
 } from "../../../../../test/helpers/data/containerFixtures";
 import { createTestTrustedUserIdentityResolver } from "../../../../../test/helpers/data/trustedUserIdentity";
+import { TEST_SYNTHETIC_USER_DEVICE_STATE_HASH } from "../../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { createContainerMutationServiceFixture } from "../../../../../test/helpers/workflows/containerMutationServiceFixture";
 import { createRemoteDocumentForTest as createRemoteDocument } from "../../../../../test/helpers/workflows/remoteDocumentServiceFixture";
 import {
@@ -22,11 +27,19 @@ async function createReadOnlyFixture(
     organizationId: "organization-1",
     userId: "reader",
   });
+  const readerFingerprint = await toFingerprint(readerKeys.publicKey);
+  const readerDeviceHead = {
+    keyFingerprint: readerFingerprint,
+    userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+    userId: "reader",
+    userKeyEpoch: 1,
+  };
   const parent = await createParentProjection({
     existingUserRecipient: {
       accessLevel: "read",
       publicKey: readerKeys.publicKey,
-      recipientKeyEpochId: `user:reader:encapsulation:${await toFingerprint(readerKeys.publicKey)}`,
+      recipientKeyEpochId: deriveUserRecipientKeyEpochId(readerDeviceHead),
+      userDeviceHead: readerDeviceHead,
       userId: "reader",
     },
   });
@@ -37,8 +50,20 @@ async function createReadOnlyFixture(
     signingPublicKey: reader.signingPublicKey,
     userId: "reader",
   });
-  const resolve = (userId: string) =>
-    userId === parent.userId ? ownerResolver(userId) : readerResolver(userId);
+  const resolve = Object.assign(
+    (userId: string) =>
+      userId === parent.userId ? ownerResolver(userId) : readerResolver(userId),
+    {
+      userDeviceChain: async (
+        identity: Parameters<
+          NonNullable<typeof ownerResolver.userDeviceChain>
+        >[0],
+      ) =>
+        identity.userId === parent.userId
+          ? (ownerResolver.userDeviceChain?.(identity) ?? null)
+          : (readerResolver.userDeviceChain?.(identity) ?? null),
+    },
+  );
   const child = async (containerId: string) =>
     childContainerWriterProjectionFromCreatePlan({
       parentProjection: parent.projection,

@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { generateKemSeedAndKeyPair, toFingerprint } from "@tearleads/crypto";
+import {
+  deriveUserRecipientKeyEpochId,
+  generateKemSeedAndKeyPair,
+  toFingerprint,
+} from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
   createAuthor,
@@ -7,6 +11,7 @@ import {
   createParentProjectionUserKeyResolver,
 } from "../../../../../test/helpers/data/containerFixtures";
 import { createTestTrustedUserIdentityResolver } from "../../../../../test/helpers/data/trustedUserIdentity";
+import { TEST_SYNTHETIC_USER_DEVICE_STATE_HASH } from "../../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { buildMaterializedContainerCreatePlan } from "./index";
 
 test.each(["write", "read"] as const)(
@@ -18,11 +23,19 @@ test.each(["write", "read"] as const)(
       organizationId: "another-active-organization",
       userId: "cross-org-author",
     });
+    const keyFingerprint = await toFingerprint(keys.publicKey);
+    const userDeviceHead = {
+      keyFingerprint,
+      userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+      userId: "cross-org-author",
+      userKeyEpoch: 1,
+    };
     const parent = await createParentProjection({
       existingUserRecipient: {
         accessLevel,
         publicKey: keys.publicKey,
-        recipientKeyEpochId: `user:cross-org-author:encapsulation:${await toFingerprint(keys.publicKey)}`,
+        recipientKeyEpochId: deriveUserRecipientKeyEpochId(userDeviceHead),
+        userDeviceHead,
         userId: "cross-org-author",
       },
     });
@@ -39,10 +52,22 @@ test.each(["write", "read"] as const)(
         execSql: database.execSql,
         parentProjection: parent.projection,
         parentSecretKey: keys.secretKey,
-        resolveProjectionUserKey: (userId) =>
-          userId === parent.userId
-            ? ownerResolver(userId)
-            : signerResolver(userId),
+        resolveProjectionUserKey: Object.assign(
+          (userId: string) =>
+            userId === parent.userId
+              ? ownerResolver(userId)
+              : signerResolver(userId),
+          {
+            userDeviceChain: async (
+              identity: Parameters<
+                NonNullable<typeof ownerResolver.userDeviceChain>
+              >[0],
+            ) =>
+              identity.userId === parent.userId
+                ? (ownerResolver.userDeviceChain?.(identity) ?? null)
+                : (signerResolver.userDeviceChain?.(identity) ?? null),
+          },
+        ),
       });
       if (accessLevel === "read") {
         await expect(result).rejects.toMatchObject({ code: "unauthorized" });

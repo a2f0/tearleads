@@ -36,6 +36,7 @@ import type {
 import type { DocumentCreateAuthor } from "../../../data/documents/shared/types";
 import type { DocumentWriterProjectionAuthorization } from "../../../data/keyingProjectionVerification";
 import type { PendingUpdateRecord } from "../../../data/persistence/documents/records";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import { rotationBaselineSigner } from "../baselineStage/rotationBaselineSigner";
 import {
@@ -332,7 +333,7 @@ export async function buildMaterializedDocumentSyncPlan(
      */
     rotationBaselineSegmentSizes?: HistorySegmentSizes | undefined;
     signedAt?: string | undefined;
-    targetSecretKey: Uint8Array;
+    targetSecretKey: UnwrapSecretKey;
     writerProjection: DocumentWriterProjectionResponse;
   } & ProjectionVerificationOptions,
 ): Promise<MaterializedDocumentSyncPlan> {
@@ -486,8 +487,6 @@ async function planResolvedSyncContent(
     if (sentWhole && isDocumentSyncRequestLimitError(error)) {
       return { error, kind: "oversized" };
     }
-    // The request that would commit a staged baseline cannot be made: the
-    // upload is over, and its stage is not left to hold a place.
     if (rotationBaseline?.stagedCommit) {
       await releaseStagedBaselineCommit(rotationBaseline.stagedCommit);
     }

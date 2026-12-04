@@ -542,6 +542,7 @@ export type {
   ContainerWriteRefusal,
   KeyringRebuildResult,
   MaterializedContainerRekeyPlan,
+  UserEncryptionKeyTarget,
 } from "./workflows/containers";
 export {
   buildMaterializedContainerRekeyPlan,

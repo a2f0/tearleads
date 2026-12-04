@@ -94,6 +94,7 @@ async function createVerifiedAccessManifest(input: {
     structuralHash: hashOfChar("a"),
     grantRoot: hashOfChar("b"),
     referencedPrincipalHeads: input.referencedPrincipalHeads ?? [],
+    referencedUserDeviceHeads: [],
     keyTargetHash: hashOfChar("c"),
   };
   const expectedManifestHash = await computeAccessManifestHash(manifest);

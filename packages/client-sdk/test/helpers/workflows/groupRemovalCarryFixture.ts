@@ -28,7 +28,11 @@ import {
   policyBundleFromInitialRequest,
   principalPolicyHead,
 } from "../data/principalPolicyFixtures";
-import { createTestTrustedUserIdentity } from "../data/trustedUserIdentity";
+import {
+  createTestTrustedUserIdentity,
+  createTestTrustedUserIdentityResolver,
+} from "../data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../data/userEncryptionKeyFixtures";
 
 function signerPublicKeys(input: {
   signerUserId: string;
@@ -95,11 +99,16 @@ export async function createRemovalFixture(
       signingKeyPair,
     }),
     currentUsers: [],
+    currentUserEncryptionKeys: [],
     currentUserSecretKey: remainingUserKem.secretKey,
     localPolicyCheckpoint: null,
     signerUserId,
     signingFingerprint,
     signingKeyPair,
+    targetUserEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      publicKey: removedUserKem.publicKey,
+      userId: removedUserId,
+    }),
     targetUser: createTestTrustedUserIdentity({
       userId: removedUserId,
       encapsulationPublicKey: removedUserKem.publicKey,
@@ -146,6 +155,10 @@ export async function createRemovalFixture(
       memberGroupId,
       organizationId,
       signingKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: remainingUserKem.publicKey,
+        userId: signerUserId,
+      }),
       userId: signerUserId,
     }),
   );
@@ -153,7 +166,7 @@ export async function createRemovalFixture(
     `group-removal-carry-${crypto.randomUUID()}`,
   );
   let currentPolicy = previousPolicy;
-  const remainingUserIdentity = createTestTrustedUserIdentity({
+  const resolveRemaining = createTestTrustedUserIdentityResolver({
     encapsulationKeyFingerprint: await toFingerprint(
       remainingUserKem.publicKey,
     ),
@@ -162,22 +175,32 @@ export async function createRemovalFixture(
     signingPublicKey: signingKeyPair.signingPublicKey,
     userId: signerUserId,
   });
-  const removedUserIdentity = createTestTrustedUserIdentity({
+  const resolveRemoved = createTestTrustedUserIdentityResolver({
     encapsulationKeyFingerprint: await toFingerprint(removedUserKem.publicKey),
     encapsulationPublicKey: removedUserKem.publicKey,
     signingKeyFingerprint: signingFingerprint,
     signingPublicKey: signingKeyPair.signingPublicKey,
     userId: removedUserId,
   });
-  const resolveTrustedUserIdentity = async (userId: string) => {
-    if (userId === signerUserId) {
-      return remainingUserIdentity;
-    }
-    if (userId === removedUserId) {
-      return removedUserIdentity;
-    }
-    return null;
-  };
+  const resolveTrustedUserIdentity = Object.assign(
+    async (userId: string) => {
+      if (userId === signerUserId) return resolveRemaining(userId);
+      if (userId === removedUserId) return resolveRemoved(userId);
+      return null;
+    },
+    {
+      userDeviceChain: async (
+        identity: Parameters<
+          NonNullable<typeof resolveRemaining.userDeviceChain>
+        >[0],
+      ) =>
+        identity.userId === signerUserId
+          ? (resolveRemaining.userDeviceChain?.(identity) ?? null)
+          : identity.userId === removedUserId
+            ? (resolveRemoved.userDeviceChain?.(identity) ?? null)
+            : null,
+    },
+  );
   return {
     adminGroupId,
     adminPolicy,

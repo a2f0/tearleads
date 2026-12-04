@@ -37,6 +37,8 @@ export interface PrincipalContainerGrant {
 
 export interface PrincipalStateMemberEnvelope {
   userId: string;
+  userDeviceStateHash: string;
+  userKeyEpoch: number;
   memberKeyFingerprint: string;
   kemCipherText: string;
   wrappedKey: string;

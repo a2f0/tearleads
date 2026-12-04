@@ -4,6 +4,7 @@ import type { DeleteOrganizationGroupResponse } from "@tearleads/validators/resp
 import { assertProjectionVerificationCurrent } from "../../../data/keyingProjectionVerification/types";
 import { PrincipalPolicyBundleRepository } from "../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import { buildOrganizationGroupDirectoryPolicyRequest } from "../../../data/principals/organizationGroupDirectoryRequest";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { TrustedUserIdentityResolver } from "../../../data/trustedUserIdentity";
 import { loadOrganizationExternalAdminPolicy } from "../../principals/externalAdminPolicy";
@@ -12,6 +13,7 @@ import type { PrincipalPolicyReadApi } from "../groupPolicy/groupPolicyMutationC
 import { groupPolicyMutationHead } from "../groupPolicy/groupPolicyMutationHead";
 import {
   projectionUserIds,
+  resolveRequiredUserEncryptionTargets,
   resolveRequiredUserIdentities,
 } from "../trustedOrganizationUsers";
 import { removeOrganizationGroupHead } from "./organizationGroupDirectory";
@@ -25,7 +27,7 @@ export async function deleteOrganizationGroup(input: {
     ) => Promise<DeleteOrganizationGroupResponse | null>;
   };
   /** The signer's KEM secret; without it the organization directory rotates. */
-  readonly currentUserSecretKey?: Uint8Array | null | undefined;
+  readonly currentUserSecretKey?: UnwrapSecretKey | null | undefined;
   readonly execSql: ExecSql;
   readonly groupId: string;
   readonly organizationId: string;
@@ -55,9 +57,14 @@ export async function deleteOrganizationGroup(input: {
     resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
     userIds: projectionUserIds(adminProjection),
   });
+  const adminUserEncryptionKeys = await resolveRequiredUserEncryptionTargets({
+    identities: adminUsers,
+    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+  });
   const organizationRequest =
     await buildOrganizationGroupDirectoryPolicyRequest({
       adminProjection,
+      adminUserEncryptionKeys,
       adminUsers,
       currentPolicy: externalAdminPolicy.bundle,
       currentUserSecretKey: input.currentUserSecretKey ?? null,
@@ -66,6 +73,12 @@ export async function deleteOrganizationGroup(input: {
         descriptor: externalAdminPolicy.descriptor,
         groupId: input.groupId,
       }),
+      refreshAdminUserEncryptionKeys: () =>
+        resolveRequiredUserEncryptionTargets({
+          identities: adminUsers,
+          refresh: true,
+          resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+        }),
       signerUserId: input.signerUserId,
       signingFingerprint: input.signingFingerprint,
       signingKeyPair: input.signingKeyPair,

@@ -13,6 +13,7 @@ import {
   verifyContainerWriterProjection,
 } from "../../../../data/keyingProjectionVerification";
 import { openPrincipalPolicyBundleReader } from "../../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../../shared/runtimeInput";
 
 import type { ContainerContentsPersistence } from "../../containerPersistence";
 import { projectionGeneration } from "../../projectionGeneration";
@@ -249,8 +250,9 @@ async function prepareContainerStateGroupRewrapInternal(input: {
     }
   }
 
-  const targetSecretKey =
-    input.runtime.crypto.encapsulationKeyPair?.secretKey ?? null;
+  const targetSecretKey = unwrapSecretKeysFromRuntimeCrypto(
+    input.runtime.crypto,
+  );
   if (!targetSecretKey) {
     return null;
   }

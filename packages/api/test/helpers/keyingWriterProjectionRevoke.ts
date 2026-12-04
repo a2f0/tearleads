@@ -90,6 +90,12 @@ export async function buildRootRevokeRequest(input: {
     keyringHash: await computeContainerKekKeyringHash(keyring),
     predecessorBridgeHash:
       await computeContainerKekPredecessorBridgeHash(predecessorBridge),
+    referencedUserDeviceHeads:
+      revokedGrant.subjectType === "user"
+        ? previous.state.referencedUserDeviceHeads.filter(
+            (head) => head.userId !== revokedGrant.subjectId,
+          )
+        : previous.state.referencedUserDeviceHeads,
     subjectType: revokedGrant.subjectType,
     subjectId: revokedGrant.subjectId,
   };
@@ -120,6 +126,12 @@ export async function buildRootRevokeRequest(input: {
           head.principalType !== revokedGrant.subjectType ||
           head.principalId !== revokedGrant.subjectId,
       ),
+      referencedUserDeviceHeads:
+        revokedGrant.subjectType === "user"
+          ? previous.state.referencedUserDeviceHeads.filter(
+              (head) => head.userId !== revokedGrant.subjectId,
+            )
+          : previous.state.referencedUserDeviceHeads,
     },
     event,
   );

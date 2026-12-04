@@ -138,6 +138,7 @@ export async function deriveDocumentLinkSetManifest(
     }),
     grantRoot: await computeDocumentLinkSetGrantRoot(),
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
     keyTargetHash: await computeDocumentLinkSetKeyTargetHash(),
   };
 }

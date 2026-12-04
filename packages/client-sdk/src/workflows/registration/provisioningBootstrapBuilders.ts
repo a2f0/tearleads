@@ -1,4 +1,3 @@
-import { base64ToBytes } from "@tearleads/encoding";
 import {
   type ContainerSystemSlot,
   deriveOrganizationSystemSlot,
@@ -151,10 +150,6 @@ async function buildProvisionedChildContainerCore(input: {
             containerKey,
             metadataDocumentId: containerId,
             systemSlot: input.systemSlot,
-            recipientEncapsulationPublicKey: base64ToBytes(
-              input.independentMetadataGroups.adminGroup.initialGroupPolicy
-                .state.encapsulationPublicKey,
-            ),
           })
         ).plan
       : await buildContainerCreatePlan({
@@ -412,7 +407,6 @@ export async function buildInitialRootProvisioning(input: {
   adminGroup: CreateOrganizationGroupRequest;
   author: NonNullable<ReturnType<typeof resolveDocumentCreateAuthor>>;
   bootstrap: Awaited<ReturnType<typeof createInitialRootMetadataBootstrap>>;
-  recipientEncapsulationPublicKey: Uint8Array;
   rootContainerId: string;
   targetSecretKey: Uint8Array;
 }) {
@@ -421,7 +415,6 @@ export async function buildInitialRootProvisioning(input: {
     author: input.author,
     containerId: input.rootContainerId,
     metadataDocumentId: input.bootstrap.metadataDocumentId,
-    recipientEncapsulationPublicKey: input.recipientEncapsulationPublicKey,
   });
   const rootContainerProjection = rootContainerWriterProjectionFromCreatePlan(
     rootContainer.plan,

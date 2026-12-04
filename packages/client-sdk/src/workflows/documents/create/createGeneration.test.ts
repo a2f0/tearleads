@@ -56,11 +56,16 @@ test("document create guards projection verification after generation expiry", a
       containerId: projection.containerId,
       documentId: "document-create-expired-verification",
       execSql: database.execSql,
-      resolveProjectionUserKey: async (userId) => {
-        const identity = await resolveTrustedIdentity(userId);
-        if (submitted) current = false;
-        return identity;
-      },
+      resolveProjectionUserKey: Object.assign(
+        async (userId: string) => {
+          const identity = await resolveTrustedIdentity(userId);
+          if (submitted) current = false;
+          return identity;
+        },
+        resolveTrustedIdentity.userDeviceChain
+          ? { userDeviceChain: resolveTrustedIdentity.userDeviceChain }
+          : {},
+      ),
       stillCurrent: () => current,
       targetSecretKey: keyPair.secretKey,
     });

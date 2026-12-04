@@ -14,6 +14,8 @@ const envelopes = {
   envelopes: [
     {
       userId: "22222222-2222-4222-8222-222222222222",
+      userDeviceStateHash: "a".repeat(64),
+      userKeyEpoch: 1,
       memberKeyFingerprint: "c".repeat(64),
       kemCipherText: "kem",
       wrappedKey: "wrapped",

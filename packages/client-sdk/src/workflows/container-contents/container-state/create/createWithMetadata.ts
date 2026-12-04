@@ -33,6 +33,7 @@ import {
   documentCreateSeedFits,
 } from "../../../documents/sync/initialSync";
 import { PrincipalPolicyRepairBudget } from "../../../principals/policyRepairBudget";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../../shared/runtimeInput";
 import { readContainerWriterProjection } from "../projectionCache";
 import type {
   ContainerWorkflowRuntime,
@@ -335,7 +336,9 @@ export async function createRemoteContainerWithMetadataDocument(input: {
 }): Promise<RemoteContainerCreateResult> {
   const author = resolveDocumentCreateAuthor(input.runtime);
   const { apiClient } = input.runtime;
-  const parentSecretKey = input.runtime.crypto.encapsulationKeyPair?.secretKey;
+  const parentSecretKey = unwrapSecretKeysFromRuntimeCrypto(
+    input.runtime.crypto,
+  );
   if (!author || !parentSecretKey) {
     input.runtime.util.log(
       "Container contents: skipped container create because the writer context is unavailable.",

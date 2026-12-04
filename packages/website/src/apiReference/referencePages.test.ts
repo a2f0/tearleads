@@ -86,7 +86,13 @@ test("a request body named by $ref shows that schema's fields", () => {
   expect(ok?.body?.shape.fields.length).toBeGreaterThan(0);
   const conflict = page.responses.find((response) => response.status === "409");
   expect(conflict?.expanded).toBe(false);
-  expect(conflict?.body?.shape.fields).toEqual([]);
+  expect(conflict?.body?.shape.fields.map((field) => field.name)).toEqual([
+    "code",
+    "error",
+  ]);
+  const notFound = page.responses.find((response) => response.status === "404");
+  expect(notFound?.expanded).toBe(false);
+  expect(notFound?.body?.shape.fields).toEqual([]);
   // Refinements link glossary terms, once per page.
   const linked = page.refinements.flatMap(mentions);
   expect(new Set(linked.map((term) => term.toLowerCase())).size).toBe(

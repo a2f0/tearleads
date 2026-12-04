@@ -67,6 +67,8 @@ const emptyState: {
 const emptyArtifacts = {
   ciphertext: sql<string | null>`null`,
   payloadMatched: sql<boolean>`false`,
+  userDeviceStateHash: sql<string | null>`null`,
+  userKeyEpoch: sql<number | null>`null::bigint`,
   memberKeyFingerprint: sql<string | null>`null`,
   kemCipherText: sql<string | null>`null`,
   wrappedKey: sql<string | null>`null`,
@@ -176,6 +178,8 @@ function appendArtifactReads(
           kind: sql<RowKind>`'envelope'`,
           ...emptyState,
           ...emptyArtifacts,
+          userDeviceStateHash: envelope.userDeviceStateHash,
+          userKeyEpoch: envelope.userKeyEpoch,
           memberKeyFingerprint: envelope.memberKeyFingerprint,
           kemCipherText: envelope.kemCipherText,
           wrappedKey: envelope.wrappedKey,

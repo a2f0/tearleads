@@ -11,7 +11,8 @@ import {
   policyBundleFromInitialRequest,
   principalPolicyHead,
 } from "./principalPolicyFixtures";
-import { createTestTrustedUserIdentity } from "./trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "./trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "./userEncryptionKeyFixtures";
 
 export async function createGroupNameDirectory(
   input: { readonly useUuidIds?: boolean } = {},
@@ -30,10 +31,17 @@ export async function createGroupNameDirectory(
     userId,
   });
   const memberKem = generateKemSeedAndKeyPair();
+  const creatorUserEncryptionKey = await createSyntheticUserEncryptionKeyTarget(
+    {
+      userId: author.signerUserId,
+      publicKey: memberKem.publicKey,
+    },
+  );
   const buildGroup = (groupId: string, name: string) =>
     buildInitialGroupPolicyRequest({
       identityTrustDomain: "https://api.example.test",
       creatorEncapsulationKeyPair: memberKem,
+      creatorUserEncryptionKey,
       groupId,
       name,
       metadataKey: testGroupMetadataKey(organizationId),
@@ -70,18 +78,16 @@ export async function createGroupNameDirectory(
         signingPrivateKey: author.signerPrivateKey,
         signingPublicKey,
       },
+      userEncryptionKey: creatorUserEncryptionKey,
       userId: author.signerUserId,
     }),
   );
-  const resolveTrustedUserIdentity = async (userId: string) =>
-    userId === author.signerUserId
-      ? createTestTrustedUserIdentity({
-          encapsulationPublicKey: memberKem.publicKey,
-          signingKeyFingerprint: author.signerKeyFingerprint,
-          signingPublicKey,
-          userId,
-        })
-      : null;
+  const resolveTrustedUserIdentity = createTestTrustedUserIdentityResolver({
+    encapsulationPublicKey: memberKem.publicKey,
+    signingKeyFingerprint: author.signerKeyFingerprint,
+    signingPublicKey,
+    userId: author.signerUserId,
+  });
   const fetched: string[] = [];
   const servedGroups: Record<string, PrincipalPolicyBundleResponse> = {
     [adminGroupId]: adminPolicy,

@@ -15,6 +15,7 @@ import {
 import { expectSeedOnly } from "../../../../test/helpers/data/createSeedAssertions";
 import { execSqlClientFromExecSql } from "../../../../test/helpers/data/execSqlClient";
 import { respondToOrganizationProvisioning } from "../../../../test/helpers/data/organizationProvisioningResponder";
+import { createEnrolledOrganization as createOrganization } from "../../../../test/helpers/workflows/createEnrolledOrganization";
 import { sqlContainerContentsPersistence } from "../../../data/persistence/container-contents/containerContentsPersistence";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
 import { PrincipalPolicyBundleRepository } from "../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
@@ -27,7 +28,6 @@ import {
   deriveOrganizationMetadataContainerSystemSlot,
   getRosterProfileDocumentLocalId,
 } from "../../organizations/rosterProfileContainer";
-import { createOrganization } from "./createOrganization";
 
 function expectCapturedRequest(
   request: CreateOrganizationRequest | null,

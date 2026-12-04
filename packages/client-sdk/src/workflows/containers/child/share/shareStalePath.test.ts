@@ -89,15 +89,20 @@ async function shareAgainst(
       author,
       containerId: parent.projection.containerId,
       recipientUserId: "user-2",
-      resolveProjectionUserKey: async (userId) => {
-        // Planning a projection whose history stops short of a checkpoint
-        // pinned meanwhile, the first time(s) the share plans.
-        if (counts.projections <= unavailablePlans)
-          throw new ProjectionDependencyUnavailableError(
-            "Public history cannot connect to the newer durable checkpoint",
-          );
-        return resolveOwnerKey(userId);
-      },
+      resolveProjectionUserKey: Object.assign(
+        async (userId: string) => {
+          // Planning a projection whose history stops short of a checkpoint
+          // pinned meanwhile, the first time(s) the share plans.
+          if (counts.projections <= unavailablePlans)
+            throw new ProjectionDependencyUnavailableError(
+              "Public history cannot connect to the newer durable checkpoint",
+            );
+          return resolveOwnerKey(userId);
+        },
+        resolveOwnerKey.userDeviceChain
+          ? { userDeviceChain: resolveOwnerKey.userDeviceChain }
+          : {},
+      ),
       signedAt: SIGNED_AT,
     });
     return { counts, shared, submitted };
@@ -169,8 +174,18 @@ async function shareBehindLocalPin(
   });
   const ownerKey = createParentProjectionUserKeyResolver(parent);
   // The successor path wraps to the first recipient as well as the owner.
-  const resolveProjectionUserKey = (userId: string) =>
-    userId === parent.userId ? ownerKey(userId) : recipients(userId);
+  const resolveProjectionUserKey = Object.assign(
+    (userId: string) =>
+      userId === parent.userId ? ownerKey(userId) : recipients(userId),
+    {
+      userDeviceChain: async (
+        identity: Parameters<NonNullable<typeof ownerKey.userDeviceChain>>[0],
+      ) =>
+        identity.userId === parent.userId
+          ? (ownerKey.userDeviceChain?.(identity) ?? null)
+          : (recipients.userDeviceChain?.(identity) ?? null),
+    },
+  );
   const share = (
     recipientUserId: string,
     project: () => ContainerWriterProjectionResponse,

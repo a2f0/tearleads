@@ -5,6 +5,7 @@ import { principalPolicyBundleFromInitialPolicy } from "../../../../test/helpers
 import { principalPolicyHead } from "../../../../test/helpers/data/principalPolicyFixtures";
 import { createExternallyAuthorizedPrincipalPolicySnapshots } from "../../../../test/helpers/data/principalPolicySnapshots";
 import { createTestTrustedUserIdentityResolver } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import {
   openPrincipalPolicyBundleReader,
   PrincipalPolicyBundleRepository,
@@ -31,6 +32,10 @@ test("an unavailable organization signer defers external authorization without a
       encapsulationPublicKey: fixture.encapsulationKeyPair.publicKey,
       organizationId,
       signingKeyPair: fixture.signingKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: fixture.encapsulationKeyPair.publicKey,
+        userId: fixture.signerUserId,
+      }),
       userId: fixture.signerUserId,
     }),
   });

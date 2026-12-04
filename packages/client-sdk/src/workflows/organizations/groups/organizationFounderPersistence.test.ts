@@ -6,6 +6,7 @@ import {
 } from "../../../../test/helpers/data/organizationPolicyHistory";
 import { organizationPolicyBundleFromInitialRequest } from "../../../../test/helpers/data/principalPolicyFixtures";
 import { verifyPrincipalPolicySnapshots } from "../../../../test/helpers/data/principalPolicySnapshotVerification";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import {
   loadOrganizationFounder,
   rememberOrganizationFounder,
@@ -44,6 +45,10 @@ test("a different valid genesis cannot overwrite a pinned organization founder",
       organizationId: original.organizationId,
       encapsulationPublicKey: identity.encapsulationPublicKey,
       signingKeyPair: foreign.signingKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: identity.encapsulationPublicKey,
+        userId: foreign.signerUserId,
+      }),
       userId: foreign.signerUserId,
     });
     const [substitute] = await verifyPrincipalPolicySnapshots({

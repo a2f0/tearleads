@@ -215,7 +215,7 @@ export async function createEncryptedColdDocument(input: {
       containerId: input.containerId,
       execSql,
       resolveProjectionUserKey: resolveTrustedUserIdentity,
-      targetSecretKey: input.owner.kem.secretKey,
+      targetSecretKey: input.owner.userEncryptionKem.secretKey,
       warmReferencedPrincipalPolicies,
     });
     if (!created) {
@@ -244,7 +244,7 @@ export async function createEncryptedColdDocument(input: {
       ],
       resolveProjectionUserKey: resolveTrustedUserIdentity,
       resolveWriterPublicKey: writerResolver(input.owner),
-      targetSecretKey: input.owner.kem.secretKey,
+      targetSecretKey: input.owner.userEncryptionKem.secretKey,
       validateIncomingUpdates: ({ decryptedUpdates, response }) =>
         validateDocumentSyncUpdateImports({
           currentDocument: document,
@@ -302,7 +302,7 @@ export async function syncDocumentWithInlineRootRekey(input: {
       containerId: input.containerId,
       execSql,
       resolveProjectionUserKey: resolveTrustedUserIdentity,
-      targetSecretKey: input.owner.kem.secretKey,
+      targetSecretKey: input.owner.userEncryptionKem.secretKey,
       warmReferencedPrincipalPolicies,
     });
     if (!created) {
@@ -337,7 +337,7 @@ export async function syncDocumentWithInlineRootRekey(input: {
             policyEvidence: writerProjection.policyEvidence,
           },
           resolveProjectionUserKey: resolveTrustedUserIdentity,
-          targetSecretKey: input.owner.kem.secretKey,
+          targetSecretKey: input.owner.userEncryptionKem.secretKey,
           warmReferencedPrincipalPolicies,
         });
         rekeyManifestHash = rekey.plan.manifestHash;
@@ -358,7 +358,7 @@ export async function syncDocumentWithInlineRootRekey(input: {
       ],
       resolveProjectionUserKey: resolveTrustedUserIdentity,
       resolveWriterPublicKey: writerResolver(input.owner),
-      targetSecretKey: input.owner.kem.secretKey,
+      targetSecretKey: input.owner.userEncryptionKem.secretKey,
       validateIncomingUpdates: ({ decryptedUpdates, response }) =>
         validateDocumentSyncUpdateImports({
           currentDocument: document,
@@ -454,7 +454,7 @@ export async function coldRematerializeEncryptedDocument(input: {
       localVersionVector: null,
       resolveProjectionUserKey: resolveTrustedUserIdentity,
       resolveWriterPublicKey: writerResolver(input.owner),
-      targetSecretKey: input.reader.kem.secretKey,
+      targetSecretKey: input.reader.userEncryptionKem.secretKey,
       validateIncomingUpdates: ({ decryptedUpdates, response }) =>
         validateDocumentSyncUpdateImports({
           currentDocument: recovered,

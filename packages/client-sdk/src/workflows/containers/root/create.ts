@@ -1,11 +1,14 @@
 import type {
   AccessEvent,
   AccessManifest,
+  ContainerAccessManifestState,
   ContainerCreateAccessEventBody,
   ContainerGrantPrincipalHead,
+  ContainerKekRecipientTarget,
   ContainerKeyEpoch,
   ContainerKeyWrap,
   ContainerUserRecipientKey,
+  ReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 import {
   computeContainerKekRecipientTargetHash,
@@ -41,6 +44,7 @@ import {
   readCanonicalRecord,
   readCanonicalRecords,
 } from "../../../data/keying/canonicalJson";
+import type { UserEncryptionKeyTarget } from "../../../data/trustedUserIdentity";
 
 import { principalHeadFromInitialGroupPolicy } from "./initialGroupPolicy";
 
@@ -51,6 +55,7 @@ function buildRootContainerCreateBody(input: {
   containerKeyPublicKey: string;
   metadataDocumentId: string;
   memberHead: ContainerGrantPrincipalHead | null;
+  recipientUserDeviceHead: ReferencedUserDeviceHead | null;
   systemSlot: ContainerSystemSlot | null;
 }): ContainerCreateAccessEventBody {
   const baseBody = buildContainerCreateBody({
@@ -84,7 +89,13 @@ function buildRootContainerCreateBody(input: {
         input.managedPrincipalHead,
         ...(input.memberHead ? [input.memberHead] : []),
       ],
+      referencedUserDeviceHeads: [],
     };
+  }
+  if (!input.recipientUserDeviceHead) {
+    throw new Error(
+      "Direct-user root container creation requires recipientUserEncryptionKey",
+    );
   }
 
   return {
@@ -96,6 +107,7 @@ function buildRootContainerCreateBody(input: {
         subjectType: "user",
       },
     ],
+    referencedUserDeviceHeads: [input.recipientUserDeviceHead],
   };
 }
 
@@ -175,6 +187,7 @@ async function deriveRootCreateArtifacts(input: {
       parentContainerId: null,
       parentManifestHash: null,
       referencedPrincipalHeads: input.body.referencedPrincipalHeads,
+      referencedUserDeviceHeads: input.body.referencedUserDeviceHeads,
     },
   );
   const keyEpoch = buildContainerCreateKeyEpoch({
@@ -193,7 +206,7 @@ async function wrapRootContainerKeyForPlan(input: {
   containerKeyEpochId: string;
   manifestHash: string;
   managedPrincipalHead: ContainerGrantPrincipalHead | null;
-  recipientEncapsulationPublicKey: Uint8Array;
+  recipientUserEncryptionKey: UserEncryptionKeyTarget | null;
   userId: string;
 }) {
   if (input.adminGroup && input.managedPrincipalHead) {
@@ -209,13 +222,20 @@ async function wrapRootContainerKeyForPlan(input: {
       userRecipientKey: null,
     };
   }
+  if (!input.recipientUserEncryptionKey) {
+    throw new Error(
+      "Direct-user root container creation requires recipientUserEncryptionKey",
+    );
+  }
 
   return wrapContainerKeyToRootUser({
     containerKey: input.containerKey,
     containerKeyEpochId: input.containerKeyEpochId,
     manifestHash: input.manifestHash,
-    recipientEncapsulationPublicKey: input.recipientEncapsulationPublicKey,
+    recipientEncapsulationPublicKey: input.recipientUserEncryptionKey.publicKey,
+    userDeviceStateHash: input.recipientUserEncryptionKey.userDeviceStateHash,
     userId: input.userId,
+    userKeyEpoch: input.recipientUserEncryptionKey.userKeyEpoch,
   });
 }
 
@@ -266,6 +286,21 @@ function normalizedRootCreateBody(
   return body;
 }
 
+function rootRecipientUserDeviceHead(
+  managedPrincipalHead: ContainerGrantPrincipalHead | null,
+  recipientUserEncryptionKey: UserEncryptionKeyTarget | null,
+): ReferencedUserDeviceHead | null {
+  if (managedPrincipalHead || !recipientUserEncryptionKey) {
+    return null;
+  }
+  return {
+    userId: recipientUserEncryptionKey.userId,
+    userDeviceStateHash: recipientUserEncryptionKey.userDeviceStateHash,
+    userKeyEpoch: recipientUserEncryptionKey.userKeyEpoch,
+    keyFingerprint: recipientUserEncryptionKey.keyFingerprint,
+  };
+}
+
 export async function buildRootContainerCreatePlan(input: {
   adminGroup?: CreateOrganizationGroupRequest | undefined;
   memberGroup?: CreateOrganizationGroupRequest | undefined;
@@ -274,7 +309,7 @@ export async function buildRootContainerCreatePlan(input: {
   containerId: string;
   containerKey?: Uint8Array | undefined;
   metadataDocumentId: string;
-  recipientEncapsulationPublicKey: Uint8Array;
+  recipientUserEncryptionKey?: UserEncryptionKeyTarget | undefined;
   signedAt?: string | undefined;
 }): Promise<MaterializedContainerCreatePlan> {
   const containerKey = rootKeyMaterial(input.containerKey);
@@ -283,6 +318,11 @@ export async function buildRootContainerCreatePlan(input: {
   const memberHead = await rootManagedPrincipalHead(input.memberGroup ?? null);
   if (input.memberGroup && !adminGroup)
     throw new Error("Members root grant requires Admins authority");
+  const recipientUserEncryptionKey = input.recipientUserEncryptionKey ?? null;
+  const recipientUserDeviceHead = rootRecipientUserDeviceHead(
+    managedPrincipalHead,
+    recipientUserEncryptionKey,
+  );
   const containerKeyEpochId = await resolveContainerKekEpochId({
     containerId: input.containerId,
     keyEpoch: 1,
@@ -294,6 +334,7 @@ export async function buildRootContainerCreatePlan(input: {
       keyMaterial: containerKey,
     }),
     memberHead,
+    recipientUserDeviceHead,
     systemSlot: input.systemSlot ?? null,
     author: input.author,
     containerKeyEpochId,
@@ -318,44 +359,85 @@ export async function buildRootContainerCreatePlan(input: {
       containerKeyEpochId,
       manifestHash,
       managedPrincipalHead,
-      recipientEncapsulationPublicKey: input.recipientEncapsulationPublicKey,
+      recipientUserEncryptionKey,
       userId: input.author.signerUserId,
     });
-  const keyTargetHash =
-    await computeContainerKekRecipientTargetHash(recipientTargets);
-  const keyEpochHash = await computeContainerKeyEpochHash(keyEpoch);
-  const plan: ContainerCreatePlan = {
-    body,
-    containerId: input.containerId,
-    containerKeyEpochId,
-    event,
-    eventHash,
-    keyEpoch,
-    keyEpochHash,
-    keyTargetHash,
-    manifest,
-    manifestHash,
-    metadataDocumentId: input.metadataDocumentId,
-    parentContainerId: null,
-    parentManifestHash: null,
-    recipientTargets,
-    request: buildRootContainerCreateRequest({
+  const [keyTargetHash, keyEpochHash] = await Promise.all([
+    computeContainerKekRecipientTargetHash(recipientTargets),
+    computeContainerKeyEpochHash(keyEpoch),
+  ]);
+  const principalPolicyRefs = [managedPrincipalHead, memberHead]
+    .filter((head) => head !== null)
+    .map(principalPolicyRef);
+  return {
+    containerKey,
+    plan: assembleRootContainerCreatePlan({
       body,
+      containerId: input.containerId,
+      containerKeyEpochId,
       event,
+      eventHash,
       keyEpoch,
+      keyEpochHash,
+      keyTargetHash,
       manifest,
       manifestHash,
-      principalPolicyRefs: [managedPrincipalHead, memberHead]
-        .filter((head) => head !== null)
-        .map(principalPolicyRef),
+      metadataDocumentId: input.metadataDocumentId,
+      principalPolicyRefs,
+      recipientTargets,
+      state,
       userRecipientKeys,
       wraps,
     }),
-    state,
-    wraps,
   };
+}
 
-  return { containerKey, plan };
+function assembleRootContainerCreatePlan(input: {
+  readonly body: ContainerCreateAccessEventBody;
+  readonly containerId: string;
+  readonly containerKeyEpochId: string;
+  readonly event: AccessEvent;
+  readonly eventHash: string;
+  readonly keyEpoch: ContainerKeyEpoch;
+  readonly keyEpochHash: string;
+  readonly keyTargetHash: string;
+  readonly manifest: AccessManifest;
+  readonly manifestHash: string;
+  readonly metadataDocumentId: string;
+  readonly principalPolicyRefs: ReturnType<typeof principalPolicyRef>[];
+  readonly recipientTargets: ContainerKekRecipientTarget[];
+  readonly state: ContainerAccessManifestState;
+  readonly userRecipientKeys: ContainerUserRecipientKey[];
+  readonly wraps: ContainerKeyWrap[];
+}): ContainerCreatePlan {
+  return {
+    body: input.body,
+    containerId: input.containerId,
+    containerKeyEpochId: input.containerKeyEpochId,
+    event: input.event,
+    eventHash: input.eventHash,
+    keyEpoch: input.keyEpoch,
+    keyEpochHash: input.keyEpochHash,
+    keyTargetHash: input.keyTargetHash,
+    manifest: input.manifest,
+    manifestHash: input.manifestHash,
+    metadataDocumentId: input.metadataDocumentId,
+    parentContainerId: null,
+    parentManifestHash: null,
+    recipientTargets: input.recipientTargets,
+    request: buildRootContainerCreateRequest({
+      body: input.body,
+      event: input.event,
+      keyEpoch: input.keyEpoch,
+      manifest: input.manifest,
+      manifestHash: input.manifestHash,
+      principalPolicyRefs: input.principalPolicyRefs,
+      userRecipientKeys: input.userRecipientKeys,
+      wraps: input.wraps,
+    }),
+    state: input.state,
+    wraps: input.wraps,
+  };
 }
 
 export function rootContainerWriterProjectionFromCreatePlan(

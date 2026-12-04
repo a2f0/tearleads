@@ -6,6 +6,7 @@ import type {
   ContainerShareApi,
 } from "../../data/containers/shared/types";
 import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
+import type { UnwrapSecretKey } from "../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import type { TrustedUserIdentityResolver } from "../../data/trustedUserIdentity";
 
@@ -27,7 +28,7 @@ export interface ContainerMutationCollaborators<
 > {
   readonly api: Api;
   /** Unwraps the container key path this identity reaches. */
-  readonly encapsulationSecretKey: Uint8Array;
+  readonly encapsulationSecretKey: UnwrapSecretKey;
   readonly execSql: ExecSql;
   readonly reportSecurityIncident: SecurityIncidentReporter;
   readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
@@ -44,7 +45,7 @@ export interface ContainerRotationBag<Api> {
   apiClient: Api;
   execSql: ExecSql;
   reportSecurityIncident: SecurityIncidentReporter;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
 }
 
 export function containerRotationBag<Api>(

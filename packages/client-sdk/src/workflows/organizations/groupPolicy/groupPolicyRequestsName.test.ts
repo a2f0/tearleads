@@ -16,6 +16,7 @@ import {
   policyBundleFromInitialRequest,
 } from "../../../../test/helpers/data/principalPolicyFixtures";
 import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import {
   buildAddGroupUserPolicyRequest,
   buildGroupAccessSetShrinkPolicyRequest,
@@ -104,12 +105,22 @@ test.each(["full", "current"])(
       return bundle;
     };
 
+    const signerEncryptionKey = await createSyntheticUserEncryptionKeyTarget({
+      publicKey: signerIdentity.encapsulationPublicKey,
+      userId: signerIdentity.userId,
+    });
+    const memberEncryptionKey = await createSyntheticUserEncryptionKeyTarget({
+      publicKey: memberIdentity.encapsulationPublicKey,
+      userId: memberIdentity.userId,
+    });
     const withMember = await successor(
       initialPolicy,
       await buildAddGroupUserPolicyRequest({
         ...(await base(initialPolicy)),
+        currentUserEncryptionKeys: [signerEncryptionKey],
         currentUsers: [signerIdentity],
         targetUser: memberIdentity,
+        targetUserEncryptionKey: memberEncryptionKey,
       }),
     );
     const withGrant = await successor(
@@ -124,6 +135,7 @@ test.each(["full", "current"])(
       withGrant,
       await buildGroupAccessSetShrinkPolicyRequest({
         ...(await base(withGrant)),
+        currentUserEncryptionKeys: [signerEncryptionKey, memberEncryptionKey],
         currentUsers: [signerIdentity, memberIdentity],
         revokedContainerId: "container-1",
       }),
@@ -132,6 +144,7 @@ test.each(["full", "current"])(
       shrunk,
       await buildRemoveGroupUserPolicyRequest({
         ...(await base(shrunk)),
+        remainingUserEncryptionKeys: [signerEncryptionKey],
         remainingUsers: [signerIdentity],
         removedUserId: memberUserId,
       }),

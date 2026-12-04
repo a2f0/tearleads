@@ -23,6 +23,7 @@ import {
 } from "../../../data/keyingProjectionVerification/types";
 import { errorMessage } from "../../../data/shared/errorMessage";
 import type { SecurityIncidentReporter } from "../../../data/shared/securityIncidents";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import { waitForRead } from "../../../data/shared/waitForRead";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import { createAttachmentDecryptor } from "../verification/attachmentDecryptor";
@@ -82,7 +83,7 @@ interface DocumentAttachmentHydrationContext
   execSql: ExecSql;
   log?: ((message: string) => void) | undefined;
   reportSecurityIncident?: SecurityIncidentReporter | undefined;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
 }
 
 function servedBindingRejectionKey(

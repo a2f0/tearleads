@@ -27,6 +27,7 @@ import {
   hasVerifiedDocumentPurge,
   pinAbsentDocumentPurge,
 } from "../../../../workflows/documents/purge";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../../../workflows/shared/runtimeInput";
 import type { DocumentStoreOpenOptions, DocumentsRuntime } from "../../types";
 import { createFreshPeerStoredDocument } from "../storedDocument";
 import {
@@ -138,8 +139,10 @@ export async function createSeededDocument(
   stillCurrent: () => boolean,
 ): Promise<DiscoveredDocumentInput | "purged"> {
   const author = resolveDocumentCreateAuthor(runtime);
-  const keys = runtime.crypto.encapsulationKeyPair;
-  if (!author || !keys || !runtime.state.online)
+  const encapsulationSecretKey = unwrapSecretKeysFromRuntimeCrypto(
+    runtime.crypto,
+  );
+  if (!author || !encapsulationSecretKey || !runtime.state.online)
     throw new Error(
       "An online signing identity is required to seed a document.",
     );
@@ -157,7 +160,7 @@ export async function createSeededDocument(
   const remote = new RemoteDocumentService({
     api: runtime.apiClient,
     execSql: runtime.infra.execSql,
-    encapsulationSecretKey: keys.secretKey,
+    encapsulationSecretKey,
     isRemoteSyncBlocked: runtime.util.isRemoteSyncBlocked,
     logError: runtime.util.logError,
   });

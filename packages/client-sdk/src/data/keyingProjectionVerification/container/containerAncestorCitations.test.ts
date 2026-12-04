@@ -200,6 +200,7 @@ test("a create must cite the parent manifest it pins", async () => {
         containerKeyEpochId: "uncited-key-1",
         directGrants: [],
         referencedPrincipalHeads: [],
+        referencedUserDeviceHeads: [],
       },
       dependencyManifestHashes: [],
       objectId: "ancestor-uncited-child",

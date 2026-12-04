@@ -13,6 +13,7 @@ import {
   buildOrganizationGroupDirectoryPolicyRequest,
   replaceOrganizationGroupHead,
 } from "../../../data/principals/organizationGroupDirectoryRequest";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { TrustedUserIdentityResolver } from "../../../data/trustedUserIdentity";
 import type {
   PreparedPrincipalContainerRematerializationBatch,
@@ -22,6 +23,7 @@ import { assertAuthoredPrincipalMutationReceipt } from "../principalMutations/pr
 import type { RuntimeCurrentGroupMutationContext } from "../principalMutations/runtimeCurrentGroupMutation";
 import {
   projectionUserIds,
+  resolveRequiredUserEncryptionTargets,
   resolveRequiredUserIdentities,
 } from "../trustedOrganizationUsers";
 import { prepareAuthoredGroupPolicy } from "./groupPolicyMutationAcknowledgement";
@@ -49,7 +51,7 @@ interface CommitInput extends GroupPolicyChange {
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
   /** The signer's KEM secret; it keeps the directory key when admins grow. */
-  readonly currentUserSecretKey: Uint8Array | null;
+  readonly currentUserSecretKey: UnwrapSecretKey | null;
   readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
 }
 
@@ -225,13 +227,24 @@ async function prepareDirectory(
     resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
     userIds: projectionUserIds(adminProjection),
   });
+  const adminUserEncryptionKeys = await resolveRequiredUserEncryptionTargets({
+    identities: adminUsers,
+    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+  });
   return buildOrganizationGroupDirectoryPolicyRequest({
     adminProjection,
+    adminUserEncryptionKeys,
     adminUsers,
     currentPolicy: context.organizationCurrent.current,
     currentUserSecretKey: input.currentUserSecretKey,
     descriptor: context.organizationDescriptor,
     groupHeads,
+    refreshAdminUserEncryptionKeys: () =>
+      resolveRequiredUserEncryptionTargets({
+        identities: adminUsers,
+        refresh: true,
+        resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+      }),
     signerUserId: input.signerUserId,
     signingFingerprint: input.signingFingerprint,
     signingKeyPair: input.signingKeyPair,

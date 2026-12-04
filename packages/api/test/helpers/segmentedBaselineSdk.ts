@@ -119,7 +119,7 @@ export async function healWithSegmentedBaseline(input: {
     author,
     execSql: session.execSql,
     resolveProjectionUserKey: session.resolveTrustedUserIdentity,
-    targetSecretKey: input.owner.kem.secretKey,
+    targetSecretKey: input.owner.userEncryptionKem.secretKey,
     warmReferencedPrincipalPolicies: session.warmReferencedPrincipalPolicies,
   };
   try {
@@ -172,7 +172,7 @@ export async function healWithSegmentedBaseline(input: {
               policyEvidence: writerProjection.policyEvidence,
             },
             resolveProjectionUserKey: session.resolveTrustedUserIdentity,
-            targetSecretKey: input.owner.kem.secretKey,
+            targetSecretKey: input.owner.userEncryptionKem.secretKey,
             warmReferencedPrincipalPolicies:
               session.warmReferencedPrincipalPolicies,
           }),
@@ -238,7 +238,7 @@ export async function pullDocumentAsNewInstall(input: {
         ...(pullContinuation ? { persistedState, pullContinuation } : {}),
         resolveProjectionUserKey: session.resolveTrustedUserIdentity,
         resolveWriterPublicKey: writerResolver(input.reader),
-        targetSecretKey: input.reader.kem.secretKey,
+        targetSecretKey: input.reader.userEncryptionKem.secretKey,
         validateIncomingUpdates: validatedAgainst(recovered),
         warmReferencedPrincipalPolicies:
           session.warmReferencedPrincipalPolicies,

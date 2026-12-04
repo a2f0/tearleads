@@ -5,18 +5,14 @@ import {
 } from "./keyingProjectionRecords";
 
 class ProjectionTestError extends Error {}
-
-function projectionTestError(message: string): ProjectionTestError {
-  return new ProjectionTestError(message);
-}
+const projectionTestError = (message: string) =>
+  new ProjectionTestError(message);
 
 function rejectionMessage(read: () => unknown): string {
   try {
     read();
   } catch (error) {
-    if (error instanceof ProjectionTestError) {
-      return error.message;
-    }
+    if (error instanceof ProjectionTestError) return error.message;
     throw error;
   }
   throw new Error("expected the projection reader to reject");
@@ -64,6 +60,7 @@ function accessManifest(): Record<string, unknown> {
     structuralHash: "structural-hash",
     grantRoot: "grant-root",
     referencedPrincipalHeads: [principalHead()],
+    referencedUserDeviceHeads: [],
     keyTargetHash: "key-target-hash",
   };
 }
@@ -469,7 +466,7 @@ describe("readProjectionAccessManifest", () => {
       extension: "ignored",
     };
     const manifest = read(stored);
-    expect(Object.keys(manifest)).toEqual([
+    const expectedManifestKeys = [
       "version",
       "objectKind",
       "objectId",
@@ -480,8 +477,10 @@ describe("readProjectionAccessManifest", () => {
       "structuralHash",
       "grantRoot",
       "referencedPrincipalHeads",
+      "referencedUserDeviceHeads",
       "keyTargetHash",
-    ]);
+    ];
+    expect(Object.keys(manifest)).toEqual(expectedManifestKeys);
     expect(Object.keys(manifest.referencedPrincipalHeads[0] ?? {})).toEqual([
       "principalType",
       "principalId",

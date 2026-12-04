@@ -11,6 +11,7 @@ import {
   projectionDirectoryPayload,
   projectionPolicySource,
 } from "./projectionPolicyPages";
+import { createSyntheticUserEncryptionKeyTarget } from "./userEncryptionKeyFixtures";
 
 export async function createProjectionPolicyEvidence(input: {
   readonly author: ContainerMutationAuthor;
@@ -65,6 +66,10 @@ export async function createProjectionPolicyEvidence(input: {
       signingKeyPair,
       userId: input.author.signerUserId,
       encapsulationPublicKey: input.encapsulationKeyPair.publicKey,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: input.encapsulationKeyPair.publicKey,
+        userId: input.author.signerUserId,
+      }),
     }),
   );
   return {

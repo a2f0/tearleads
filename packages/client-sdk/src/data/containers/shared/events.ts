@@ -48,6 +48,7 @@ export function buildContainerCreateBody(input: {
     containerKeyPublicKey: input.containerKeyPublicKey,
     directGrants: [],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
   };
 }
 
@@ -165,6 +166,9 @@ export async function deriveContainerCreateManifest(input: {
   referencedPrincipalHeads?:
     | ContainerCreateAccessEventBody["referencedPrincipalHeads"]
     | undefined;
+  referencedUserDeviceHeads?:
+    | ContainerCreateAccessEventBody["referencedUserDeviceHeads"]
+    | undefined;
 }): Promise<Pick<ContainerCreatePlan, "manifest" | "manifestHash" | "state">> {
   const state: ContainerAccessManifestState = {
     systemSlot: input.systemSlot ?? null,
@@ -182,6 +186,9 @@ export async function deriveContainerCreateManifest(input: {
     directGrants: input.directGrants ? [...input.directGrants] : [],
     referencedPrincipalHeads: input.referencedPrincipalHeads
       ? [...input.referencedPrincipalHeads]
+      : [],
+    referencedUserDeviceHeads: input.referencedUserDeviceHeads
+      ? [...input.referencedUserDeviceHeads]
       : [],
   };
   const manifest = await deriveContainerAccessManifest(state);

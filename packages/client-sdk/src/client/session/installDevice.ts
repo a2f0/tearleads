@@ -4,6 +4,7 @@ import {
   runWithSecurityIncidentReporting,
   type SecurityIncidentReporter,
 } from "../../data/shared/securityIncidents";
+import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
 import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import type { Identity } from "../identity";
 import type { Database } from "../runtime/database";
@@ -17,11 +18,11 @@ import {
   removeUserDevice,
   type UserDeviceSummary,
 } from "./deviceManagement";
+import type { DeviceEncryptionKeyScope } from "./installDeviceState";
 import { sessionLifetime } from "./sessionLifetime";
 import type {
   DeviceEnroller,
   DeviceSignInKeyLookup,
-  InstallDeviceKey,
   Session,
 } from "./sessionTypes";
 
@@ -29,9 +30,20 @@ interface InstallDeviceDependencies {
   readonly api: ApiClient;
   /** The user this install's trust store binds a root signing key to. */
   readonly boundUserId: (rootFingerprint: string) => Promise<string | null>;
-  readonly database: Pick<Database, "execSql" | "status">;
+  readonly database: Pick<Database, "execSql" | "id" | "status">;
   readonly identityTrustDomain: string | null;
   readonly log: (message: string) => void;
+  /** Schedules retry when initial post-login enrollment fails transiently. */
+  readonly onEnrollmentDeferred?:
+    | ((scope: DeviceEncryptionKeyScope) => void)
+    | undefined;
+  /** Updates in-memory user encryption epoch keys when enrollment settles. */
+  readonly onUserEncryptionKeysChanged?:
+    | ((
+        scope: DeviceEncryptionKeyScope,
+        secretKeys: readonly Uint8Array[],
+      ) => void)
+    | undefined;
   /** The session, which is created after these hooks are. */
   readonly session: () => Session;
 }
@@ -88,6 +100,7 @@ export function createInstallDeviceHooks(
       const ready = store();
       if (!ready) return;
       const { execSql } = ready;
+      let enrolledKeyEpochSecrets: readonly Uint8Array[] | null = null;
       const outcome = await enrollUserDevice({
         ...input,
         api: dependencies.api,
@@ -95,10 +108,38 @@ export function createInstallDeviceHooks(
         execSql: sessionLifetime(dependencies.session()).bind(execSql),
         identityTrustDomain: ready.identityTrustDomain,
         isCurrent: () => input.isCurrent() && database.execSql === execSql,
+        onEnrolledKeyEpochSecrets: (secrets) => {
+          enrolledKeyEpochSecrets = secrets;
+        },
       });
-      if (outcome.status === "unavailable") {
+      const publishKeys = async (secretKeys: readonly Uint8Array[]) => {
+        const rootFingerprint = await toFingerprint(
+          input.rootSigningKeyPair.signingPublicKey,
+        );
+        if (!input.isCurrent() || database.execSql !== execSql) return;
+        dependencies.onUserEncryptionKeysChanged?.(
+          { databaseId: database.id, rootFingerprint, userId: input.userId },
+          secretKeys,
+        );
+      };
+      if (outcome.status === "enrolled" && enrolledKeyEpochSecrets) {
+        await publishKeys(
+          deriveUserEncryptionSecretKeys(enrolledKeyEpochSecrets),
+        );
+      } else if (outcome.status === "unavailable") {
         dependencies.log(`Device enrollment deferred: ${outcome.reason}`);
+        const rootFingerprint = await toFingerprint(
+          input.rootSigningKeyPair.signingPublicKey,
+        );
+        if (input.isCurrent() && database.execSql === execSql) {
+          dependencies.onEnrollmentDeferred?.({
+            databaseId: database.id,
+            rootFingerprint,
+            userId: input.userId,
+          });
+        }
       } else if (outcome.status === "removed") {
+        await publishKeys([]);
         dependencies.log(
           "This device was removed from the account's device chain",
         );
@@ -121,20 +162,80 @@ export interface UserDevices {
   remove(deviceId: string): Promise<RemoveUserDeviceOutcome>;
 }
 
-export function createUserDevices(
-  dependencies: Pick<
-    InstallDeviceDependencies,
-    "api" | "database" | "identityTrustDomain" | "session"
-  > & {
-    readonly identity: Pick<Identity, "snapshot">;
-    /** Records a chain that fails verification as a security incident. */
-    readonly reportSecurityIncident: SecurityIncidentReporter;
-    /**
-     * This install is no longer a device of the chain, as the session with
-     * `authToken` found out: the device key that session holds signs no more.
-     */
-    readonly onSelfRemoved: (authToken: string | null) => void;
+type CreateUserDevicesDependencies = Pick<
+  InstallDeviceDependencies,
+  "api" | "database" | "identityTrustDomain" | "session"
+> & {
+  readonly identity: Pick<Identity, "snapshot">;
+  /** Records a chain that fails verification as a security incident. */
+  readonly reportSecurityIncident: SecurityIncidentReporter;
+  /**
+   * This install is no longer a device of the chain, as the session with
+   * `authToken` found out: the device key that session holds signs no more.
+   */
+  readonly onSelfRemoved: (authToken: string | null) => void;
+  /** Called when a non-self removal advances this install's user key epochs. */
+  readonly onUserEncryptionKeysChanged?:
+    | ((
+        scope: DeviceEncryptionKeyScope,
+        secretKeys: readonly Uint8Array[],
+      ) => void)
+    | undefined;
+  /** Runs after a non-self removal commits so personal org rotation is recorded/run. */
+  readonly onOtherDeviceRemoved?:
+    | ((input: {
+        readonly execSql: Database["execSql"];
+        readonly stillCurrent: () => boolean;
+        readonly targetKeyEpoch: number;
+        readonly userId: string | null;
+      }) => Promise<{ readonly rotated: boolean }>)
+    | undefined;
+};
+
+interface CommittedOtherDeviceRemoval {
+  readonly keyEpochSecrets: readonly Uint8Array[] | null;
+  readonly nextKeyEpoch: number;
+}
+
+async function settleRemovedDeviceOutcome(
+  dependencies: CreateUserDevicesDependencies,
+  outcome: RemoveUserDeviceOutcome,
+  scope: DeviceEncryptionKeyScope,
+  signedIn: () => boolean,
+  committedRemoval: CommittedOtherDeviceRemoval | null,
+  removalContext: {
+    readonly execSql: Database["execSql"];
+    readonly userId: string | null;
   },
+): Promise<RemoveUserDeviceOutcome> {
+  if (outcome.status !== "removed") return outcome;
+  if (outcome.thisInstall) {
+    if (signedIn()) {
+      dependencies.onSelfRemoved(dependencies.session().authToken);
+      dependencies.onUserEncryptionKeysChanged?.(scope, []);
+    }
+    return outcome;
+  }
+  if (!committedRemoval) return outcome;
+  if (committedRemoval.keyEpochSecrets && signedIn()) {
+    dependencies.onUserEncryptionKeysChanged?.(
+      scope,
+      deriveUserEncryptionSecretKeys(committedRemoval.keyEpochSecrets),
+    );
+  }
+  const rotation = await dependencies.onOtherDeviceRemoved?.({
+    execSql: removalContext.execSql,
+    stillCurrent: signedIn,
+    targetKeyEpoch: committedRemoval.nextKeyEpoch,
+    userId: removalContext.userId,
+  });
+  return rotation !== undefined
+    ? { ...outcome, personalOrgRotated: rotation.rotated }
+    : outcome;
+}
+
+export function createUserDevices(
+  dependencies: CreateUserDevicesDependencies,
 ): UserDevices {
   const input = (): DeviceEnrollmentInput => {
     const { database, identity, identityTrustDomain } = dependencies;
@@ -187,79 +288,45 @@ export function createUserDevices(
     remove: async (deviceId) => {
       // The sign-in the removal runs in, which a verified renewal keeps
       // under a new token. A later sign-in decides its own key.
-      const signedIn = dependencies.session().captureSignIn();
-      const outcome = await report(() => removeUserDevice(input(), deviceId));
-      if (outcome.status === "removed" && outcome.thisInstall && signedIn()) {
-        dependencies.onSelfRemoved(dependencies.session().authToken);
-      }
-      return outcome;
+      const session = dependencies.session();
+      const signedIn = session.captureSignIn();
+      const removalContext = {
+        execSql: dependencies.database.execSql,
+        userId: session.userId,
+      };
+      const scope: DeviceEncryptionKeyScope = {
+        databaseId: dependencies.database.id,
+        rootFingerprint: dependencies.identity.snapshot.signingFingerprint,
+        userId: session.userId,
+      };
+      let committedRemoval: CommittedOtherDeviceRemoval | null = null;
+      const outcome = await report(() =>
+        removeUserDevice(
+          {
+            ...input(),
+            onOtherDeviceRemovalCommitted: (committed) => {
+              committedRemoval = committed;
+            },
+          },
+          deviceId,
+        ),
+      );
+      return settleRemovedDeviceOutcome(
+        dependencies,
+        outcome,
+        scope,
+        signedIn,
+        committedRemoval,
+        removalContext,
+      );
     },
   };
 }
 
-/** The session a device key opened: its token, under one root identity. */
-export interface DeviceKeySession {
-  readonly authToken: string | null;
-  readonly rootFingerprint: string | null;
-}
-
-/**
- * The device key this install signs access events and write headers with.
- *
- * A sign-in adopts the key it signed in with as its session commits: a device
- * key the server accepted, or none for the root key. The key is held for that
- * session alone, and dropped once the session or the root identity is another.
- * So an install signs with its device key only in the session that key
- * opened, and with the root key before a sign-in found the install enrolled,
- * after sign-out, in a session the host restored, and after the server
- * refused the device key.
- */
-export class InstallDeviceKeyHolder {
-  private held: { key: InstallDeviceKey; session: DeviceKeySession } | null =
-    null;
-  private readonly listeners = new Set<() => void>();
-
-  /**
-   * Hears a key being forgotten, so whatever cached it reads again. Adopting
-   * one needs no listener: the session commit that follows it is heard.
-   */
-  subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
-
-  private forget(): void {
-    if (!this.held) return;
-    this.held = null;
-    for (const listener of this.listeners) listener();
-  }
-
-  adopt(key: InstallDeviceKey | null, session: DeviceKeySession): void {
-    this.held = key ? { key, session } : null;
-  }
-
-  for(session: DeviceKeySession): InstallDeviceKey | null {
-    return this.opened(session) ? (this.held?.key ?? null) : null;
-  }
-
-  /** Forgets the key the session with `authToken` opened, if it holds it. */
-  forgetSession(authToken: string | null): void {
-    if (this.held?.session.authToken === authToken) this.forget();
-  }
-
-  /** Forgets the key unless `session` is the one it opened. */
-  keepOnlyFor(session: DeviceKeySession): void {
-    if (!this.opened(session)) this.forget();
-  }
-
-  private opened(session: DeviceKeySession): boolean {
-    return (
-      this.held !== null &&
-      session.authToken !== null &&
-      this.held.session.authToken === session.authToken &&
-      this.held.session.rootFingerprint === session.rootFingerprint
-    );
-  }
-}
-
-export type { RemoveUserDeviceOutcome, UserDeviceSummary };
+export { InstallDeviceKeyHolder } from "./installDeviceKeyHolder";
+export { retryInstallEnrollment } from "./retryInstallEnrollment";
+export type {
+  DeviceEncryptionKeyScope,
+  RemoveUserDeviceOutcome,
+  UserDeviceSummary,
+};

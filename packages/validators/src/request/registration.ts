@@ -9,6 +9,7 @@ import {
   ML_DSA87_PUBLIC_KEY_BYTES,
   ML_KEM1024_PUBLIC_KEY_BYTES,
 } from "../util";
+import { CommitUserDeviceStateRequestSchema } from "./auth/userDeviceState";
 import { organizationProvisioningRequestShape } from "./organizationProvisioning";
 
 export const RegistrationRequestSchema = loosePlainObject({
@@ -19,6 +20,7 @@ export const RegistrationRequestSchema = loosePlainObject({
   encapsulationPublicKey: fixedLengthBase64BytesSchema(
     ML_KEM1024_PUBLIC_KEY_BYTES,
   ),
+  initialUserDeviceState: CommitUserDeviceStateRequestSchema,
   signingPublicKey: fixedLengthBase64BytesSchema(ML_DSA87_PUBLIC_KEY_BYTES),
 });
 

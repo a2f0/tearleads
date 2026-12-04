@@ -55,7 +55,7 @@ for (const changed of [
   });
 }
 
-test("registry checking uses one set read for distinct member identities", async () => {
+test("registry checking uses two set reads (users and device heads) for distinct member identities", async () => {
   const { bundle } = await createIdentityBoundPolicy();
   expect(
     new Set(bundle.projection.map((member) => member.identityBundleFingerprint))
@@ -69,7 +69,7 @@ test("registry checking uses one set read for distinct member identities", async
       identityTrustDomain,
     }),
   );
-  expect(counter.statements).toBe(1);
+  expect(counter.statements).toBe(2);
 });
 
 test("unknown projected users cannot be committed", async () => {
@@ -93,7 +93,7 @@ test("envelopes bind to the same real KEM keys as the member identity bundles", 
       envelope.userId === member.userId
         ? {
             ...envelope,
-            memberKeyFingerprint: signer.encapsulationKeyFingerprint,
+            memberKeyFingerprint: signer.userEncryptionKeyFingerprint,
           }
         : envelope,
     ),
@@ -120,7 +120,7 @@ test("registry fingerprint columns cannot replace the actual public key bytes", 
       envelope.userId === member.userId
         ? {
             ...envelope,
-            memberKeyFingerprint: signer.encapsulationKeyFingerprint,
+            memberKeyFingerprint: signer.userEncryptionKeyFingerprint,
           }
         : envelope,
     ),

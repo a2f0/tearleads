@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import {
   computeContainerKekKeyringHash,
   computeContainerKekMaterialId,
+  deriveUserRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   KeyingVerificationError,
   sealContainerKekKeyring,
-  toFingerprint,
   type VerifiedContainerAccessManifest,
 } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
@@ -26,12 +26,15 @@ test("hidden future history cannot bypass a persisted projection head", async ()
   const secondUserId = "user-2";
   const secondUserKem = generateKemSeedAndKeyPair();
   const secondUserSigning = generateSigningSeedAndKeyPair();
-  const secondUserFingerprint = await toFingerprint(secondUserKem.publicKey);
   const parent = await createParentProjection({
     existingUserRecipient: {
       accessLevel: "write",
       publicKey: secondUserKem.publicKey,
-      recipientKeyEpochId: `user:${secondUserId}:encapsulation:${secondUserFingerprint}`,
+      recipientKeyEpochId: deriveUserRecipientKeyEpochId({
+        userId: secondUserId,
+        userDeviceStateHash: "0".repeat(64),
+        userKeyEpoch: 1,
+      }),
       userId: secondUserId,
     },
   });

@@ -186,6 +186,7 @@ test("a removed device loses its session and its device key", async () => {
   ]);
 
   await expect(laptop.sdk.devices.remove(phoneId)).resolves.toEqual({
+    personalOrgRotated: true,
     status: "removed",
     thisInstall: false,
   });

@@ -15,11 +15,11 @@ import type { CreateOrganizationRequest } from "@tearleads/validators/request";
 import type { CreateOrganizationResponse } from "@tearleads/validators/response";
 import { execSqlClientFromExecSql } from "../../../test/helpers/data/execSqlClient";
 import { respondToOrganizationProvisioning } from "../../../test/helpers/data/organizationProvisioningResponder";
+import { createEnrolledOrganization as createOrganization } from "../../../test/helpers/workflows/createEnrolledOrganization";
 import { sqlContainerContentsPersistence } from "../../data/persistence/container-contents/containerContentsPersistence";
 import { KeyingCheckpointRepository } from "../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import { PrincipalPolicyBundleRepository } from "../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import type { ExecSql } from "../../data/sqlite/sqlSchema";
-import { createOrganization } from "./organizationCreation/createOrganization";
 
 const SYSTEM_CONTAINER = {
   icon: "theme:trash",

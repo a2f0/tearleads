@@ -28,6 +28,7 @@ import {
 } from "../../../src/workflows/registration/registrationPrincipalPolicyPersistence";
 import { execSqlClientFromExecSql } from "../data/execSqlClient";
 import { respondToOrganizationProvisioning } from "../data/organizationProvisioningResponder";
+import { seedTestUserDeviceEnrollment } from "../data/seedUserDeviceEnrollment";
 import { createTestTrustedUserIdentity } from "../data/trustedUserIdentity";
 
 const PRIMING_TRUST_DOMAIN = "https://api.example.test";
@@ -139,6 +140,11 @@ export async function provisionOrganization(input: {
   readonly isIdentityCurrent?: (() => boolean) | undefined;
   readonly primePrincipalHistory?: ProvisionedPrincipalHistoryPrimer;
 }): Promise<CreateOrganizationRequest> {
+  await seedTestUserDeviceEnrollment(input.database.execSql, {
+    encapsulationKeyPair: input.founder.encapsulationKeyPair,
+    signingKeyPair: input.founder.signingKeyPair,
+    userId: input.founder.userId,
+  });
   const captured: { request?: CreateOrganizationRequest } = {};
   await createOrganization({
     identityTrustDomain: "https://api.example.test",

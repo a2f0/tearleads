@@ -21,7 +21,11 @@ import {
   projectionHistoryPages,
   projectionPolicySource,
 } from "../data/projectionPolicyPages";
-import { createTestTrustedUserIdentity } from "../data/trustedUserIdentity";
+import {
+  createTestTrustedUserIdentity,
+  createTestTrustedUserIdentityResolver,
+} from "../data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../data/userEncryptionKeyFixtures";
 import { createShareTestRuntime } from "./groupShareScenario";
 import { withPrincipalPolicies } from "./principalPolicyServiceFixture";
 
@@ -36,10 +40,16 @@ export async function createCurrentShareMetadataFixture(
   );
   const signerUserId = crypto.randomUUID();
   const signer = { signerUserId, signingFingerprint, signingKeyPair };
+  const userEncryptionKey = await createSyntheticUserEncryptionKeyTarget({
+    publicKey: keyPair.publicKey,
+    userId: signerUserId,
+  });
   const artifacts = await buildOrganizationProvisioningArtifacts({
     identityTrustDomain: "https://api.example.test",
     encapsulationKeyPair: keyPair,
     signingKeyPair,
+    userEncryptionKey,
+    userEncryptionKeyPair: keyPair,
     userId: signerUserId,
     rootContainerId: crypto.randomUUID(),
   });
@@ -66,6 +76,7 @@ export async function createCurrentShareMetadataFixture(
       identityTrustDomain: "https://api.example.test",
       ...signer,
       creatorEncapsulationKeyPair: keyPair,
+      creatorUserEncryptionKey: userEncryptionKey,
       groupId: crypto.randomUUID(),
       name,
       grants: options.grantedContainerId
@@ -90,6 +101,7 @@ export async function createCurrentShareMetadataFixture(
         initialDirectory.currentPayload.ciphertext,
       ),
       adminProjection: admin.currentProjection,
+      adminUserEncryptionKeys: [userEncryptionKey],
       adminUsers: [identity],
       groupHeads: [admin, members, group].map((policy) => ({
         ...principalPolicyHead(policy),
@@ -169,8 +181,12 @@ export async function createCurrentShareMetadataFixture(
       },
       execSql: f.options.execSql,
       logs: [],
-      resolveTrustedUserIdentity: async (userId) =>
-        userId === signerUserId ? identity : null,
+      resolveTrustedUserIdentity: createTestTrustedUserIdentityResolver({
+        userId: signerUserId,
+        signingPublicKey: signingKeyPair.signingPublicKey,
+        signingKeyFingerprint: signingFingerprint,
+        encapsulationPublicKey: keyPair.publicKey,
+      }),
     }),
     lease,
   );

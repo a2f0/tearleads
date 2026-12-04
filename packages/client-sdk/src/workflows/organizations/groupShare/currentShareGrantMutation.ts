@@ -6,6 +6,7 @@ import {
   type PreparedPrincipalContainerRematerializationBatch,
   preparePrincipalContainerRematerializationBatch,
 } from "../../containers/rematerialization";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../shared/runtimeInput";
 import { createRuntimeGroupMetadataAccess } from "../groupMetadata/groupMetadataRuntime";
 import { commitCurrentGroupPolicyMutation } from "../groupPolicy/commitCurrentGroupPolicyMutation";
 import { buildSetGroupContainerGrantPolicyRequest } from "../groupPolicy/groupPolicyRequests";
@@ -74,8 +75,9 @@ export async function commitCurrentShareGrant(input: {
         context,
         // A grant change keeps the admins; the signer's key checks that its
         // envelope still opens the kept directory key.
-        currentUserSecretKey:
-          input.runtime.crypto.encapsulationKeyPair?.secretKey ?? null,
+        currentUserSecretKey: unwrapSecretKeysFromRuntimeCrypto(
+          input.runtime.crypto,
+        ),
         groupId: share.recipientGroupId,
         organizationId: share.author.organizationId,
         request,

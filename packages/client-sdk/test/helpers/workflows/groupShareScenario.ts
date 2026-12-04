@@ -31,7 +31,8 @@ import {
   policyBundleFromInitialRequest,
   principalPolicyHead,
 } from "../data/principalPolicyFixtures";
-import { createTestTrustedUserIdentity } from "../data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../data/userEncryptionKeyFixtures";
 import {
   repairPolicyPages,
   repairProtectionLease,
@@ -190,6 +191,10 @@ async function createGroupSharePolicies(input: {
       memberGroupId: MEMBER_GROUP_ID,
       organizationId: author.organizationId,
       signingKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: input.keyPair.publicKey,
+        userId: author.signerUserId,
+      }),
       userId: author.signerUserId,
     }),
   );
@@ -305,15 +310,12 @@ function createGroupShareScenarioRuntimeInput(input: {
         },
     execSql: input.execSql,
     logs: recorder.logs,
-    resolveTrustedUserIdentity: async (userId) =>
-      userId === author.signerUserId
-        ? createTestTrustedUserIdentity({
-            encapsulationPublicKey: keyPair.publicKey,
-            signingKeyFingerprint: author.signerKeyFingerprint,
-            signingPublicKey,
-            userId,
-          })
-        : null,
+    resolveTrustedUserIdentity: createTestTrustedUserIdentityResolver({
+      encapsulationPublicKey: keyPair.publicKey,
+      signingKeyFingerprint: author.signerKeyFingerprint,
+      signingPublicKey,
+      userId: author.signerUserId,
+    }),
   });
 }
 

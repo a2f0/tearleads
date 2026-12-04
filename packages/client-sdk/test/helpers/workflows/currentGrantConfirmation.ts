@@ -17,7 +17,8 @@ import {
   projectionHistoryPages,
   projectionPolicySource,
 } from "../data/projectionPolicyPages";
-import { createTestTrustedUserIdentity } from "../data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../data/userEncryptionKeyFixtures";
 import { createShareTestRuntime } from "./groupShareScenario";
 import { withPrincipalPolicies } from "./principalPolicyServiceFixture";
 
@@ -58,6 +59,10 @@ export async function createCurrentGrantConfirmationFixture() {
       signingKeyPair,
       userId: author.signerUserId,
       encapsulationPublicKey: keyPair.publicKey,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: keyPair.publicKey,
+        userId: author.signerUserId,
+      }),
     }),
   );
   const root = await buildRootContainerCreatePlan({
@@ -65,7 +70,6 @@ export async function createCurrentGrantConfirmationFixture() {
     author,
     containerId,
     metadataDocumentId: crypto.randomUUID(),
-    recipientEncapsulationPublicKey: keyPair.publicKey,
   });
   const projection = {
     ...rootContainerWriterProjectionFromCreatePlan(root.plan),
@@ -80,14 +84,12 @@ export async function createCurrentGrantConfirmationFixture() {
     admin,
     group: admin,
   });
-  const identity = createTestTrustedUserIdentity({
+  const resolveUser = createTestTrustedUserIdentityResolver({
     userId: author.signerUserId,
     signingPublicKey,
     signingKeyFingerprint: author.signerKeyFingerprint,
     encapsulationPublicKey: keyPair.publicKey,
   });
-  const resolveUser = async (userId: string) =>
-    userId === author.signerUserId ? identity : null;
   let fullReads = 0;
   f.options.apiClient.getCurrentPrincipalPolicy = async () => {
     fullReads += 1;

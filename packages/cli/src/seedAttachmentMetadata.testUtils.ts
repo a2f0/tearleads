@@ -46,12 +46,17 @@ export async function publishSeedEdit(
   const id = crypto.randomUUID();
   const localId = await sdk.documents.findLocalIdByDocumentId(documentId);
   const execSql = runtime.infra.execSql;
-  if (!localId || !runtime.crypto.encapsulationKeyPair)
+  const userKeys = runtime.crypto.userEncryptionSecretKeys;
+  const encapsulationSecretKey =
+    userKeys && userKeys.length > 0
+      ? userKeys
+      : runtime.crypto.encapsulationKeyPair?.secretKey;
+  if (!localId || !encapsulationSecretKey)
     throw new Error("Missing document keys");
   const result = await new RemoteDocumentService({
     api: runtime.apiClient,
     execSql,
-    encapsulationSecretKey: runtime.crypto.encapsulationKeyPair.secretKey,
+    encapsulationSecretKey,
   }).syncRemoteDocument({
     author,
     documentId,

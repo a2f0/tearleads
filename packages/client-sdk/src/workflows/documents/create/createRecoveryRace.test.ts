@@ -89,20 +89,25 @@ test.each(["unavailable", "integrity", "forged-recovery"] as const)(
         contentKey,
         execSql: f.execSql,
         targetSecretKey: keyPair.secretKey,
-        resolveProjectionUserKey: async (userId) => {
-          if (submissions && !injected) {
-            injected = true;
-            if (kind === "integrity")
-              throw new KeyingVerificationError(
-                "equivocation",
-                "Conflicting head",
+        resolveProjectionUserKey: Object.assign(
+          async (userId: string) => {
+            if (submissions && !injected) {
+              injected = true;
+              if (kind === "integrity")
+                throw new KeyingVerificationError(
+                  "equivocation",
+                  "Conflicting head",
+                );
+              throw new ProjectionDependencyUnavailableError(
+                "Newer principal checkpoint needs fresh evidence",
               );
-            throw new ProjectionDependencyUnavailableError(
-              "Newer principal checkpoint needs fresh evidence",
-            );
-          }
-          return resolveIdentity(userId);
-        },
+            }
+            return resolveIdentity(userId);
+          },
+          resolveIdentity.userDeviceChain
+            ? { userDeviceChain: resolveIdentity.userDeviceChain }
+            : {},
+        ),
       });
       if (kind === "unavailable") {
         const created = await result;

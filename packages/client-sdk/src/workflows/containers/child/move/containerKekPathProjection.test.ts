@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { generateKemSeedAndKeyPair, toFingerprint } from "@tearleads/crypto";
+import {
+  deriveUserRecipientKeyEpochId,
+  generateKemSeedAndKeyPair,
+} from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestExecSql, type TestExecSql } from "@tearleads/test-utils";
 import {
@@ -53,12 +56,15 @@ test("unwrapContainerKekPath rejects projection wraps not justified by the manif
   const parent = await createParentProjection();
   const attackerUserId = "attacker-user";
   const attackerKeyPair = generateKemSeedAndKeyPair();
-  const attackerFingerprint = await toFingerprint(attackerKeyPair.publicKey);
   const attackerWrap = await createUserContainerWrap({
     containerKeyEpochId: parent.parentKekState.containerKeyEpochId,
     containerKek: parent.parentContainerKek,
     publicKey: attackerKeyPair.publicKey,
-    recipientKeyEpochId: `user:${attackerUserId}:encapsulation:${attackerFingerprint}`,
+    recipientKeyEpochId: deriveUserRecipientKeyEpochId({
+      userId: attackerUserId,
+      userDeviceStateHash: "0".repeat(64),
+      userKeyEpoch: 1,
+    }),
     userId: attackerUserId,
     wrapManifestHash: parent.parentKekState.accessManifestHash,
   });
@@ -99,7 +105,7 @@ test("unwrapContainerKekPath rejects substituted material for committed KEK ids"
   const substituteWrap = await createUserContainerWrap({
     containerKeyEpochId: parent.parentKekState.containerKeyEpochId,
     containerKek: substituteKek,
-    publicKey: parent.encapsulationPublicKey,
+    publicKey: parent.userEncryptionPublicKey,
     recipientKeyEpochId: target.recipientKeyEpochId,
     userId: parent.userId,
     wrapManifestHash: parent.parentKekState.accessManifestHash,

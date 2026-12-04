@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
 import { createVerifiedContainerAccessEvent } from "../access/accessEvent.testFixtures";
+import { createReferencedUserDeviceHead } from "../containerKek/containerUserRecipientKey.testFixtures";
 import { containerWrappingPublicKeyForTest } from "../containerKek/containerWrapping.testFixtures";
 import {
   computeAccessManifestHash,
@@ -43,6 +44,7 @@ test.each(["root", "grandchild", "truncated-grandchild"] as const)(
       parentManifestHash: kind === "root" ? null : parent.manifestHash,
       directGrants: [...directGrants],
       referencedPrincipalHeads: [],
+      referencedUserDeviceHeads: root.state.referencedUserDeviceHeads,
     };
     const event = await createVerifiedContainerAccessEvent({
       body,
@@ -111,6 +113,9 @@ for (const accessLevel of ["write", "admin"] as const) {
           { subjectType: "user", subjectId: "peer", accessLevel: "read" },
         ],
         referencedPrincipalHeads: [],
+        referencedUserDeviceHeads: [
+          await createReferencedUserDeviceHead("peer"),
+        ],
       };
       const event = await createVerifiedContainerAccessEvent({
         body,
@@ -148,6 +153,7 @@ for (const accessLevel of ["write", "admin"] as const) {
           containerKeyEpochId: "key-2",
           keyringHash: "a".repeat(64),
           predecessorBridgeHash: "b".repeat(64),
+          referencedUserDeviceHeads: state.referencedUserDeviceHeads,
         };
         const moveEvent = await createVerifiedContainerAccessEvent({
           body: moveBody,
@@ -212,6 +218,7 @@ test("a system slot child cannot be created under a metadata root", async () => 
     parentManifestHash: metadataRoot.manifestHash,
     directGrants: [...directGrants],
     referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: metadataRoot.state.referencedUserDeviceHeads,
   };
   const event = await createVerifiedContainerAccessEvent({
     body,

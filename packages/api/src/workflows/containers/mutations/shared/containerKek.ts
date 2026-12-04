@@ -1,5 +1,4 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
-import { users } from "@tearleads/api-shared/schema";
 import type {
   ContainerKekKeyring,
   ContainerKekPredecessorBridge,
@@ -19,12 +18,18 @@ import {
   verifyContainerKekState,
 } from "@tearleads/crypto";
 import type { ContainerMutationRequest } from "@tearleads/validators/request";
-import { inArray } from "drizzle-orm";
 import {
   getContainerKeyEpochKeyring,
   getCurrentContainerKeyEpoch,
   MAX_SAME_EPOCH_MANIFEST_HISTORY,
 } from "../../../../access/read/containerKekStore";
+import {
+  loadCurrentUserDeviceHeads,
+  loadUserDeviceStatesByHash,
+  lockUserDeviceChainsShared,
+  type StoredUserDeviceStateRef,
+  userDeviceStateRefKey,
+} from "../../../../access/read/userDeviceHeads";
 import { ContainerMutationError, mutationStateStale } from "../errors";
 import {
   readContainerKekKeyring,
@@ -250,32 +255,133 @@ async function verifyRotationArtifacts(input: {
   return { keyring, predecessorBridge: bridge };
 }
 
+function extractGrantedUserId(
+  manifest: VerifiedContainerAccessManifest,
+): string | null {
+  if (manifest.event.event.eventType !== "container.grant") return null;
+  const body = normalizeContainerAccessEventBody(manifest.event.body);
+  return body.eventType === "container.grant" &&
+    body.grant.subjectType === "user"
+    ? body.grant.subjectId
+    : null;
+}
+
+function isCarriedUnchangedRecipientKey(input: {
+  readonly eventType: string;
+  readonly grantedUserId: string | null;
+  readonly key: ContainerUserRecipientKey;
+  readonly previousRef:
+    | {
+        readonly userDeviceStateHash: string;
+        readonly userKeyEpoch: number;
+        readonly keyFingerprint: string;
+      }
+    | undefined;
+}): boolean {
+  const { eventType, grantedUserId, key, previousRef } = input;
+  // Rotating events (create, rekey, revoke, move) mint a fresh container KEK
+  // and must wrap every retained direct-user recipient to their current user
+  // key epoch so removed devices cannot unwrap newly minted KEKs.
+  return (
+    (eventType === "container.grant" || eventType === "container.recite") &&
+    grantedUserId !== key.userId &&
+    previousRef !== undefined &&
+    previousRef.userDeviceStateHash === key.userDeviceStateHash &&
+    previousRef.userKeyEpoch === key.userKeyEpoch &&
+    previousRef.keyFingerprint === key.recipientKeyFingerprint
+  );
+}
+
+async function loadNonHeadCitedUserDeviceStates(
+  executor: DatabaseTransaction,
+  userRecipientKeys: readonly ContainerUserRecipientKey[],
+  currentHeads: ReadonlyMap<
+    string,
+    {
+      readonly stateHash: string;
+      readonly keyEpoch: number;
+      readonly userEncryptionKeyFingerprint: string;
+    }
+  >,
+): Promise<Map<string, StoredUserDeviceStateRef>> {
+  const nonHeadCitations = userRecipientKeys
+    .filter((key) => {
+      const head = currentHeads.get(key.userId);
+      return !head || head.stateHash !== key.userDeviceStateHash;
+    })
+    .map((key) => ({
+      stateHash: key.userDeviceStateHash,
+      userId: key.userId,
+    }));
+  return nonHeadCitations.length > 0
+    ? loadUserDeviceStatesByHash(executor, nonHeadCitations)
+    : new Map<string, StoredUserDeviceStateRef>();
+}
+
 async function assertUserRecipientKeysCurrent(
   executor: DatabaseTransaction,
   userRecipientKeys: readonly ContainerUserRecipientKey[],
+  manifest: VerifiedContainerAccessManifest,
+  previousManifest: VerifiedContainerAccessManifest | null,
 ): Promise<void> {
   if (userRecipientKeys.length === 0) {
     return;
   }
 
   const userIds = [...new Set(userRecipientKeys.map((key) => key.userId))];
-  const storedUsers = await executor
-    .select({
-      encapsulationKeyFingerprint: users.encapsulationKeyFingerprint,
-      id: users.id,
-    })
-    .from(users)
-    .where(inArray(users.id, userIds));
-  const storedUserById = new Map(storedUsers.map((user) => [user.id, user]));
+  await lockUserDeviceChainsShared(executor, userIds);
+  const currentHeads = await loadCurrentUserDeviceHeads(executor, userIds);
+  const citedStates = await loadNonHeadCitedUserDeviceStates(
+    executor,
+    userRecipientKeys,
+    currentHeads,
+  );
+  const eventType = manifest.event.event.eventType;
+  const previousRefsByUserId = new Map(
+    (previousManifest?.state.referencedUserDeviceHeads ?? []).map((head) => [
+      head.userId,
+      head,
+    ]),
+  );
+  const grantedUserId = extractGrantedUserId(manifest);
 
   for (const key of userRecipientKeys) {
-    const storedUser = storedUserById.get(key.userId);
-    if (!storedUser) {
-      throw new ContainerMutationError("Recipient user not found", 409);
+    const currentHead = currentHeads.get(key.userId);
+    if (!currentHead) {
+      throw new ContainerMutationError(
+        "Recipient user device state not found",
+        409,
+      );
+    }
+
+    const citedState =
+      currentHead.stateHash === key.userDeviceStateHash
+        ? currentHead
+        : citedStates.get(
+            userDeviceStateRefKey(key.userId, key.userDeviceStateHash),
+          );
+    if (
+      !citedState ||
+      citedState.keyEpoch !== key.userKeyEpoch ||
+      citedState.userEncryptionKeyFingerprint !== key.recipientKeyFingerprint
+    ) {
+      throw mutationStateStale("Recipient user key fingerprint is stale");
     }
 
     if (
-      storedUser.encapsulationKeyFingerprint !== key.recipientKeyFingerprint
+      isCarriedUnchangedRecipientKey({
+        eventType,
+        grantedUserId,
+        key,
+        previousRef: previousRefsByUserId.get(key.userId),
+      })
+    ) {
+      continue;
+    }
+
+    if (
+      currentHead.keyEpoch !== key.userKeyEpoch ||
+      currentHead.userEncryptionKeyFingerprint !== key.recipientKeyFingerprint
     ) {
       throw mutationStateStale("Recipient user key fingerprint is stale");
     }
@@ -291,7 +397,12 @@ export async function verifyContainerKekFromRequest(
   const userRecipientKeys = userRecipientKeysFromRequest(request);
   const parentKekState = request.parentKekRef ?? null;
 
-  await assertUserRecipientKeysCurrent(executor, userRecipientKeys);
+  await assertUserRecipientKeysCurrent(
+    executor,
+    userRecipientKeys,
+    manifest,
+    artifacts.previousManifest ?? null,
+  );
   await assertParentKekStateCurrent(
     executor,
     manifest,

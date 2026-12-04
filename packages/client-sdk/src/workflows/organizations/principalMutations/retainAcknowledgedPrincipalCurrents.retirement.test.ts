@@ -5,6 +5,7 @@ import {
   policyReceiptFromBundle,
   principalPolicyHead,
 } from "../../../../test/helpers/data/principalPolicyFixtures";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { currentPolicyPublicationFixture } from "../../../../test/helpers/workflows/currentPolicyPublication";
 import { parseOrganizationAuthorityDescriptor } from "../../../data/principalContracts/organizationAuthorityDescriptor";
 import {
@@ -44,12 +45,17 @@ test("a retirement persists a grant present only in the acknowledged predecessor
       signingFingerprint: identity.signingKeyFingerprint,
       signingKeyPair: history.signingKeyPair,
     };
+    const identityEncryptionKey = await createSyntheticUserEncryptionKeyTarget({
+      publicKey: identity.encapsulationPublicKey,
+      userId: identity.userId,
+    });
     const request = await buildGroupAccessSetShrinkPolicyRequest({
       ...signer,
       currentPolicy: groupBundle,
       verifiedCurrentPolicy,
       localPolicyCheckpoint: verifiedCurrentPolicy.checkpoint,
       currentOrgAdminUserIds: [history.signerUserId],
+      currentUserEncryptionKeys: [identityEncryptionKey],
       currentUsers: [identity],
       externalAuthority: f.input.externalAuthority,
       revokedContainerId: containerId,
@@ -64,6 +70,7 @@ test("a retirement persists a grant present only in the acknowledged predecessor
         currentUserSecretKey: null,
         ...signer,
         adminProjection: history.admin.currentProjection,
+        adminUserEncryptionKeys: [identityEncryptionKey],
         adminUsers: [identity],
         currentPolicy: directoryBundle,
         descriptor,

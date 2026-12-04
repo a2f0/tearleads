@@ -1,11 +1,16 @@
 import { expect, test } from "bun:test";
-import { generateKemSeedAndKeyPair, toFingerprint } from "@tearleads/crypto";
+import {
+  deriveUserRecipientKeyEpochId,
+  generateKemSeedAndKeyPair,
+} from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
   createMutationResponseFromRequest,
   createParentProjection,
+  createParentProjectionUserKeyResolver,
 } from "../../../test/helpers/data/containerFixtures";
-import { createTestTrustedUserIdentity } from "../../../test/helpers/data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../../../test/helpers/data/trustedUserIdentity";
+import { TEST_SYNTHETIC_USER_DEVICE_STATE_HASH } from "../../../test/helpers/data/userEncryptionKeyFixtures";
 import { createContainerMutationServiceFixture } from "../../../test/helpers/workflows/containerMutationServiceFixture";
 import { KeyingCheckpointRepository } from "../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import type { TrustedUserIdentityResolver } from "../../data/trustedUserIdentity";
@@ -18,7 +23,11 @@ test("organization revocation cannot acknowledge or cascade after cancellation",
     existingUserRecipient: {
       accessLevel: "read",
       publicKey: recipient.publicKey,
-      recipientKeyEpochId: `user:${revokedUserId}:encapsulation:${await toFingerprint(recipient.publicKey)}`,
+      recipientKeyEpochId: deriveUserRecipientKeyEpochId({
+        userId: revokedUserId,
+        userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+        userKeyEpoch: 1,
+      }),
       userId: revokedUserId,
     },
   });
@@ -26,18 +35,29 @@ test("organization revocation cannot acknowledge or cascade after cancellation",
   let active = true;
   let submitted = false;
   let recites = 0;
-  const resolveTrustedUserIdentity: TrustedUserIdentityResolver = async (
-    userId,
-  ) =>
-    createTestTrustedUserIdentity({
-      userId,
-      encapsulationPublicKey:
-        userId === revokedUserId
-          ? recipient.publicKey
-          : parent.encapsulationPublicKey,
-      signingKeyFingerprint: parent.author.signerKeyFingerprint,
-      signingPublicKey: parent.signingPublicKey,
-    });
+  const parentResolver = createParentProjectionUserKeyResolver(parent);
+  const revokedResolver = createTestTrustedUserIdentityResolver({
+    userId: revokedUserId,
+    encapsulationPublicKey: recipient.publicKey,
+    signingKeyFingerprint: parent.author.signerKeyFingerprint,
+    signingPublicKey: parent.signingPublicKey,
+  });
+  const resolveTrustedUserIdentity: TrustedUserIdentityResolver = Object.assign(
+    async (userId: string) =>
+      userId === revokedUserId
+        ? revokedResolver(userId)
+        : parentResolver(userId),
+    {
+      userDeviceChain: async (
+        identity: Parameters<
+          NonNullable<typeof parentResolver.userDeviceChain>
+        >[0],
+      ) =>
+        identity.userId === revokedUserId
+          ? (revokedResolver.userDeviceChain?.(identity) ?? null)
+          : (parentResolver.userDeviceChain?.(identity) ?? null),
+    },
+  );
   try {
     await expect(
       revokeOrganizationContainerGrant({

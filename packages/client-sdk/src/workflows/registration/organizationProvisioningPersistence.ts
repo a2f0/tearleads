@@ -274,7 +274,7 @@ async function buildProvisioningPersistenceArtifacts(
 
 export async function persistOrganizationProvisioningState(
   input: PersistOrganizationProvisioningStateInput,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const artifacts = await buildProvisioningPersistenceArtifacts(input);
     const persisted = await persistRegistrationBootstrapFromExecSql(
@@ -349,6 +349,7 @@ export async function persistOrganizationProvisioningState(
         rootContainerId: input.response.rootContainerId,
         userId: input.response.userId,
       });
+    return persisted;
   } catch (error: unknown) {
     if (input.logError) {
       input.logError("Failed to persist registration data", error);

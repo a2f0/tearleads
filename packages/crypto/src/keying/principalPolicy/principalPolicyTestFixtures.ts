@@ -124,6 +124,10 @@ export async function signPolicyState(input: {
     (await Promise.all(
       projection.map(async (member, index) => ({
         userId: member.userId,
+        userDeviceStateHash: await toFingerprint(
+          new TextEncoder().encode(`${member.userId}-device-state`),
+        ),
+        userKeyEpoch: 1,
         memberKeyFingerprint: await toFingerprint(
           new TextEncoder().encode(member.userId),
         ),

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import {
+  deriveUserRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
   KeyingVerificationError,
-  toFingerprint,
 } from "@tearleads/crypto";
 import type {
   ContainerWriterProjectionResponse,
@@ -138,7 +138,11 @@ test("an acknowledged root created by another identity is never the merge target
     existingUserRecipient: {
       accessLevel: "write",
       publicKey: victimKeys.publicKey,
-      recipientKeyEpochId: `user:${victimUserId}:encapsulation:${await toFingerprint(victimKeys.publicKey)}`,
+      recipientKeyEpochId: deriveUserRecipientKeyEpochId({
+        userId: victimUserId,
+        userDeviceStateHash: "0".repeat(64),
+        userKeyEpoch: 1,
+      }),
       userId: victimUserId,
     },
   });
@@ -262,7 +266,11 @@ test("a root head at a later epoch binds the epoch-1 creator through its served 
     existingUserRecipient: {
       accessLevel: "admin",
       publicKey: revokedKeys.publicKey,
-      recipientKeyEpochId: `user:${revokedUserId}:encapsulation:${await toFingerprint(revokedKeys.publicKey)}`,
+      recipientKeyEpochId: deriveUserRecipientKeyEpochId({
+        userId: revokedUserId,
+        userDeviceStateHash: "0".repeat(64),
+        userKeyEpoch: 1,
+      }),
       userId: revokedUserId,
     },
   });

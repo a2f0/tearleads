@@ -13,7 +13,7 @@ import {
   policyReceiptFromBundle,
   principalPolicyHead,
 } from "../../../../test/helpers/data/principalPolicyFixtures";
-import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { withTestExecSql } from "../../../../test/helpers/data/withTestExecSql";
 import { buildInitialOrganizationPolicyRequest } from "../../../data/principals/organizationPolicyRequest";
 import { ProjectionDependencyUnavailableError } from "../../../data/shared/dependencyUnavailable";
@@ -67,6 +67,10 @@ async function shareGroupWith(options: {
       memberGroupId: "members-group",
       organizationId: parent.projection.organizationId,
       signingKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: parent.encapsulationPublicKey,
+        userId: author.signerUserId,
+      }),
       userId: author.signerUserId,
     }),
   );
@@ -127,13 +131,7 @@ async function shareGroupWith(options: {
       expectedGroupName: "Admins",
       recipientGroupId: groupId,
       resolveProjectionUserKey: createParentProjectionUserKeyResolver(parent),
-      resolveTrustedUserIdentity: async (userId) =>
-        createTestTrustedUserIdentity({
-          encapsulationPublicKey: parent.encapsulationPublicKey,
-          signingKeyFingerprint: author.signerKeyFingerprint,
-          signingPublicKey: signingKeyPair.signingPublicKey,
-          userId,
-        }),
+      resolveTrustedUserIdentity: createParentProjectionUserKeyResolver(parent),
       signedAt: SIGNED_AT,
       signingKeyPair,
       targetSecretKey: parent.secretKey,

@@ -1,7 +1,12 @@
 import {
+  authorUserDeviceState,
+  createUserKeyEpochSecret,
+  deriveUserEncryptionKeyPair,
   type EncapsulationKeyPair,
+  generateUserDeviceKeys,
   KeyingVerificationError,
   type SigningKeyPair,
+  userDeviceStateCheckpoint,
 } from "@tearleads/crypto";
 import type {
   ProvisionedDocumentRequest,
@@ -10,9 +15,16 @@ import type {
 } from "@tearleads/validators/request";
 import type { RegistrationResponse } from "@tearleads/validators/response";
 import type { DocumentProjectorRegistryInput } from "../../data/documents/documentKinds";
-import type { ExecSqlClientLike } from "../../data/sqlite/sqlSchema";
-import type { LocalUserIdentityCandidate } from "../../data/trustedUserIdentity";
-import { validateUserIdentityKeys } from "../../data/trustedUserIdentity";
+import {
+  createExecSql,
+  type ExecSqlClientLike,
+} from "../../data/sqlite/sqlSchema";
+import {
+  type LocalUserIdentityCandidate,
+  resolveUserEncryptionTargetFromProgress,
+  saveUserDeviceEnrollment,
+  validateUserIdentityKeys,
+} from "../../data/trustedUserIdentity";
 import { deriveRegistrationOrganizationId } from "./bootstrapRootContainer";
 import {
   isLegalTermsOutdatedFailure,
@@ -43,6 +55,7 @@ export interface RegistrationApi {
     initialOrganizationProfileDocument: ProvisionedDocumentRequest | undefined,
     initialSystemContainers: ProvisionedSystemContainerRequest[] | undefined,
     acceptedLegalTermsVersion: RegistrationRequest["acceptedLegalTermsVersion"],
+    initialUserDeviceState: RegistrationRequest["initialUserDeviceState"],
   ): Promise<RegistrationResponse | null>;
   /**
    * The last failure recorded for a request, which tells a refused legal
@@ -74,6 +87,13 @@ export interface RegisterIdentityInput {
   isIdentityCurrent?: (() => boolean) | undefined;
   /** @internal Forwarded to the bootstrap persist; test-only seam. */
   onPersistQueued?: (() => void) | undefined;
+  /** Called once registration persists this install's genesis device enrollment. */
+  onDeviceEnrolled?:
+    | ((input: {
+        readonly userId: string;
+        readonly keyEpochSecrets: readonly Uint8Array[];
+      }) => void)
+    | undefined;
   encapsulationKeyPair: EncapsulationKeyPair;
   log?: ((message: string) => void) | undefined;
   logError?: ((message: string | Error, cause?: unknown) => void) | undefined;
@@ -111,6 +131,7 @@ async function submitRegistration(
   input: RegisterIdentityInput,
   newUserId: string,
   artifacts: Awaited<ReturnType<typeof buildOrganizationProvisioningArtifacts>>,
+  initialUserDeviceState: RegistrationRequest["initialUserDeviceState"],
 ): Promise<RegistrationResponse | null> {
   const earlierFailure =
     input.apiClient.getRequestFailure?.(REGISTRATION_REQUEST) ?? null;
@@ -133,6 +154,7 @@ async function submitRegistration(
       (systemContainer) => systemContainer.containerRequest,
     ),
     input.acceptedLegalTermsVersion,
+    initialUserDeviceState,
   );
   if (response) return response;
   const failure =
@@ -141,6 +163,89 @@ async function submitRegistration(
     throw new LegalTermsOutdatedError(input.acceptedLegalTermsVersion);
   }
   return null;
+}
+
+async function authorRegistrationGenesisDeviceState(
+  input: RegisterIdentityInput,
+  newUserId: string,
+) {
+  const genesisDevice = generateUserDeviceKeys();
+  const epoch1Secret = createUserKeyEpochSecret();
+  const authoredDeviceState = await authorUserDeviceState({
+    identity: {
+      userId: newUserId,
+      rootSigningPublicKey: input.signingKeyPair.signingPublicKey,
+      rootRecoveryPublicKey: input.encapsulationKeyPair.publicKey,
+    },
+    progress: null,
+    addDevices: [
+      {
+        deviceId: genesisDevice.deviceId,
+        signingPublicKey: genesisDevice.signingKeyPair.signingPublicKey,
+        encapsulationPublicKey: genesisDevice.encapsulationKeyPair.publicKey,
+        label: null,
+      },
+    ],
+    removeDeviceIds: [],
+    keyEpochSecrets: [epoch1Secret],
+    signer: {
+      kind: "root",
+      signingPrivateKey: input.signingKeyPair.signingPrivateKey,
+    },
+    signedAt: new Date().toISOString(),
+  });
+  return {
+    authoredDeviceState,
+    epoch1Secret,
+    genesisDevice,
+    userEncryptionKey: resolveUserEncryptionTargetFromProgress(
+      authoredDeviceState.progress,
+    ),
+    userEncryptionKeyPair: deriveUserEncryptionKeyPair(epoch1Secret),
+  };
+}
+
+async function persistRegisteredDeviceEnrollment(input: {
+  readonly registerInput: RegisterIdentityInput;
+  readonly newUserId: string;
+  readonly genesisDevice: ReturnType<typeof generateUserDeviceKeys>;
+  readonly epoch1Secret: Uint8Array;
+  readonly authoredDeviceState: Awaited<
+    ReturnType<typeof authorUserDeviceState>
+  >;
+}): Promise<void> {
+  const {
+    registerInput,
+    newUserId,
+    genesisDevice,
+    epoch1Secret,
+    authoredDeviceState,
+  } = input;
+  if (!(registerInput.isIdentityCurrent?.() ?? true)) return;
+  await saveUserDeviceEnrollment(
+    createExecSql(registerInput.dbClient),
+    {
+      identityTrustDomain: registerInput.identityTrustDomain,
+      userId: newUserId,
+    },
+    {
+      status: "enrolled",
+      deviceId: genesisDevice.deviceId,
+      signingKeyPair: genesisDevice.signingKeyPair,
+      encapsulationKeyPair: genesisDevice.encapsulationKeyPair,
+      keyEpochSecrets: [epoch1Secret],
+      checkpoint: userDeviceStateCheckpoint(authoredDeviceState.progress),
+    },
+    () => {
+      if (registerInput.isIdentityCurrent?.() === false) {
+        throw new Error("Registration was superseded");
+      }
+    },
+  );
+  registerInput.onDeviceEnrolled?.({
+    userId: newUserId,
+    keyEpochSecrets: [epoch1Secret],
+  });
 }
 
 export async function registerIdentity(
@@ -156,6 +261,13 @@ export async function registerIdentity(
   });
 
   const newUserId = crypto.randomUUID();
+  const {
+    authoredDeviceState,
+    epoch1Secret,
+    genesisDevice,
+    userEncryptionKey,
+    userEncryptionKeyPair,
+  } = await authorRegistrationGenesisDeviceState(input, newUserId);
   const artifacts = await buildOrganizationProvisioningArtifacts({
     organizationId: await deriveRegistrationOrganizationId(input.containerId),
     identityTrustDomain: input.identityTrustDomain,
@@ -165,11 +277,18 @@ export async function registerIdentity(
     rootContainerId: input.containerId,
     rosterProfileNickname: input.rosterProfileNickname,
     signingKeyPair: input.signingKeyPair,
+    userEncryptionKey,
+    userEncryptionKeyPair,
     userId: newUserId,
   });
 
   if (input.isIdentityCurrent?.() === false) return null;
-  const response = await submitRegistration(input, newUserId, artifacts);
+  const response = await submitRegistration(
+    input,
+    newUserId,
+    artifacts,
+    authoredDeviceState.bundle,
+  );
   if (!response) return null;
   if (response.userId !== newUserId) {
     throw new KeyingVerificationError(
@@ -178,12 +297,7 @@ export async function registerIdentity(
     );
   }
   // Pinned only once the server has confirmed this user, and before anything
-  // is persisted under it. The trust store binds each signing key to one user,
-  // so a pin for an id the server never accepted — a retry after a lost
-  // response, or a restored key that is already registered — would later
-  // refuse the key's real user at login. Like the persistence below, it is a
-  // durable write, so it is skipped once the registering identity has been
-  // replaced: the caller discards this result.
+  // is persisted under it.
   if (input.isIdentityCurrent?.() ?? true) {
     await input.pinLocalUserIdentity(newUserId, {
       encapsulationPublicKey: input.encapsulationKeyPair.publicKey,
@@ -192,7 +306,7 @@ export async function registerIdentity(
   }
 
   input.log?.(`Key registered (${response.userId})`);
-  await persistOrganizationProvisioningState({
+  const persisted = await persistOrganizationProvisioningState({
     bootstrap: artifacts.bootstrap,
     canStartDurableMutation: input.isIdentityCurrent,
     commitLsn: response.commitLsn,
@@ -214,6 +328,15 @@ export async function registerIdentity(
     rosterProfileBootstrap: artifacts.rosterProfileBootstrap,
     systemContainerBootstraps: artifacts.systemContainerBootstraps,
   });
+  if (persisted) {
+    await persistRegisteredDeviceEnrollment({
+      registerInput: input,
+      newUserId,
+      genesisDevice,
+      epoch1Secret,
+      authoredDeviceState,
+    });
+  }
 
   return response;
 }

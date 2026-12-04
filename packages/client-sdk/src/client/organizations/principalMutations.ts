@@ -8,6 +8,7 @@ import { createRuntimeGroupMetadataAccess } from "../../workflows/organizations/
 import { createCurrentOrganizationGroup } from "../../workflows/organizations/groups/createCurrentOrganizationGroup";
 import { deleteCurrentOrganizationGroup } from "../../workflows/organizations/groups/deleteCurrentOrganizationGroup";
 import { createRuntimeCurrentOrganizationMutation } from "../../workflows/organizations/principalMutations/runtimeCurrentOrganizationMutation";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../workflows/shared/runtimeInput";
 
 import type { InternalWorkflowRuntimeInput } from "../runtime/workflowRuntime";
 import { createCurrentPrincipalMutation } from "./currentPrincipalMutations";
@@ -173,6 +174,9 @@ export function createGroupForOrganization(
             context,
             apiClient: input.runtime.apiClient,
             creatorEncapsulationKeyPair,
+            currentUserSecretKey: unwrapSecretKeysFromRuntimeCrypto(
+              input.runtime.crypto,
+            ),
             execSql: input.runtime.infra.execSql,
             name: input.name,
             metadataAccess: createRuntimeGroupMetadataAccess(
@@ -229,8 +233,9 @@ export function deleteGroupForOrganization(
           deleteCurrentOrganizationGroup({
             ...signingContext,
             context,
-            currentUserSecretKey:
-              input.runtime.crypto.encapsulationKeyPair?.secretKey ?? null,
+            currentUserSecretKey: unwrapSecretKeysFromRuntimeCrypto(
+              input.runtime.crypto,
+            ),
             groupId: input.groupId,
             apiClient: input.runtime.apiClient,
             resolveTrustedUserIdentity:
@@ -292,7 +297,7 @@ export async function revokeOrganizationGrant(
   input: PrincipalMutationRuntime & OrganizationGrantRef,
 ) {
   const signingContext = requireSigningContext(input);
-  const encapsulationKeyPair = requireEncapsulationKeyPair(input.runtime);
+  requireEncapsulationKeyPair(input.runtime);
   if (input.runtime.infra.dbStatus !== "ready") {
     throw new Error("Organization local database is unavailable");
   }
@@ -329,12 +334,20 @@ export async function revokeOrganizationGrant(
           ).response;
           return { readModel, receipt, startedIn };
         }
+        const encapsulationSecretKey = unwrapSecretKeysFromRuntimeCrypto(
+          input.runtime.crypto,
+        );
+        if (!encapsulationSecretKey) {
+          throw new ProjectionDependencyUnavailableError(
+            "User encryption keys are unavailable",
+          );
+        }
         const receipt = await revokeOrganizationContainerGrant({
           stillCurrent: input.stillCurrent,
           containerId: input.containerId,
           containers: new ContainerMutationService({
             api: input.runtime.apiClient,
-            encapsulationSecretKey: encapsulationKeyPair.secretKey,
+            encapsulationSecretKey,
             execSql: input.runtime.infra.execSql,
             reportSecurityIncident: input.runtime.util.reportSecurityIncident,
             resolveTrustedUserIdentity:

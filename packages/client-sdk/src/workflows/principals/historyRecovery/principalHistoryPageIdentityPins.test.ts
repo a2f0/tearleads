@@ -57,6 +57,8 @@ async function successor(input: {
     memberEnvelopes: [
       {
         userId: input.ownerId,
+        userDeviceStateHash: "a".repeat(64),
+        userKeyEpoch: 1,
         memberKeyFingerprint: envelope.keyFingerprint,
         kemCipherText: bytesToBase64(envelope.kemCipherText),
         wrappedKey: bytesToBase64(envelope.wrappedKey),

@@ -16,6 +16,7 @@ import {
 } from "../../documents";
 import { ensureDocumentClientProjectionTables } from "../../documents/persistence";
 import type { SubtreePurgeRoot } from "../../documents/purge/subtreePurgeScope";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../shared/runtimeInput";
 
 import type { ContainerContentsWorkflowRuntime } from "../runtime";
 
@@ -141,8 +142,7 @@ export async function purgeRemoteContainerDocument(
     let deleted = false;
     const remoteDocuments = new RemoteDocumentService({
       api: runtime.apiClient,
-      encapsulationSecretKey:
-        runtime.crypto.encapsulationKeyPair?.secretKey ?? null,
+      encapsulationSecretKey: unwrapSecretKeysFromRuntimeCrypto(runtime.crypto),
       execSql: runtime.infra.execSql,
     });
     const response = await remoteDocuments.purgeRemoteDocument({

@@ -46,11 +46,16 @@ test("container verification surfaces cancellation after valid work expires", as
         execSql: database.execSql,
         openPrincipalPolicyBundleReader,
         projection: fixture.projection,
-        resolveUserKey: async (userId) => {
-          const identity = await fixture.resolveUserKey(userId);
-          current = false;
-          return identity;
-        },
+        resolveUserKey: Object.assign(
+          async (userId: string) => {
+            const identity = await fixture.resolveUserKey(userId);
+            current = false;
+            return identity;
+          },
+          fixture.resolveUserKey.userDeviceChain
+            ? { userDeviceChain: fixture.resolveUserKey.userDeviceChain }
+            : {},
+        ),
         stillCurrent: () => current,
       }),
     ).rejects.toBeInstanceOf(ProjectionVerificationCancelledError);

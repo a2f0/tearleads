@@ -13,7 +13,7 @@ import {
   policyReceiptFromBundle,
   principalPolicyHead,
 } from "../../../../test/helpers/data/principalPolicyFixtures";
-import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { KeyingCheckpointRepository } from "../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import { PrincipalPolicyBundleRepository } from "../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import { buildInitialOrganizationPolicyRequest } from "../../../data/principals/organizationPolicyRequest";
@@ -56,6 +56,10 @@ test("a group share does not acknowledge a policy after its generation expires d
       memberGroupId,
       organizationId: parent.projection.organizationId,
       signingKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: parent.encapsulationPublicKey,
+        userId: author.signerUserId,
+      }),
       userId: author.signerUserId,
     }),
   );
@@ -118,13 +122,7 @@ test("a group share does not acknowledge a policy after its generation expires d
       expectedGroupName: "Admins",
       recipientGroupId: groupId,
       resolveProjectionUserKey: createParentProjectionUserKeyResolver(parent),
-      resolveTrustedUserIdentity: async (userId) =>
-        createTestTrustedUserIdentity({
-          encapsulationPublicKey: parent.encapsulationPublicKey,
-          signingKeyFingerprint: author.signerKeyFingerprint,
-          signingPublicKey: parent.signingPublicKey,
-          userId,
-        }),
+      resolveTrustedUserIdentity: createParentProjectionUserKeyResolver(parent),
       signingKeyPair,
       stillCurrent: () => current,
       targetSecretKey: parent.secretKey,
@@ -188,6 +186,10 @@ test("a missing group grant returns null when projection verification expires", 
       memberGroupId,
       organizationId: parent.projection.organizationId,
       signingKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: parent.encapsulationPublicKey,
+        userId: author.signerUserId,
+      }),
       userId: author.signerUserId,
     }),
   );
@@ -234,16 +236,18 @@ test("a missing group grant returns null when projection verification expires", 
       expectedGroupName: "Admins",
       recipientGroupId: groupId,
       resolveProjectionUserKey,
-      resolveTrustedUserIdentity: async (userId) => {
-        const identity = createTestTrustedUserIdentity({
-          encapsulationPublicKey: parent.encapsulationPublicKey,
-          signingKeyFingerprint: author.signerKeyFingerprint,
-          signingPublicKey: parent.signingPublicKey,
-          userId,
-        });
-        if (projectionRequests > 1) current = false;
-        return identity;
-      },
+      resolveTrustedUserIdentity: Object.assign(
+        async (userId: string) => {
+          const identity = await resolveProjectionUserKey(userId);
+          if (projectionRequests > 1) current = false;
+          return identity;
+        },
+        {
+          ...(resolveProjectionUserKey.userDeviceChain
+            ? { userDeviceChain: resolveProjectionUserKey.userDeviceChain }
+            : {}),
+        },
+      ),
       signingKeyPair,
       stillCurrent: () => current,
       targetSecretKey: parent.secretKey,

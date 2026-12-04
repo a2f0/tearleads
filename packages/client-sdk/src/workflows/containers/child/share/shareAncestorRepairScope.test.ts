@@ -4,8 +4,8 @@ import {
   generateSigningSeedAndKeyPair,
 } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
+import { createRecipientIdentityResolver } from "../../../../../test/helpers/data/containerFixtures";
 import { createContainerServer } from "../../../../../test/helpers/data/containerMutationServer";
-import { createTestTrustedUserIdentity } from "../../../../../test/helpers/data/trustedUserIdentity";
 import { createRotatedAncestorFixture } from "../../../../../test/helpers/workflows/ancestorRotationRecovery";
 import { createContainerMutationServiceFixture } from "../../../../../test/helpers/workflows/containerMutationServiceFixture";
 import {
@@ -41,20 +41,19 @@ for (const [held, read] of Object.entries(HELD_READS)) {
           fixture.child.projection,
           fixture.grandchild.projection,
         ]);
+        const recipientKem = generateKemSeedAndKeyPair();
+        const recipientSigning = generateSigningSeedAndKeyPair();
         const service = (api: typeof containers.apiClient) =>
           createContainerMutationServiceFixture({
             api,
             encapsulationSecretKey: owner.targetSecretKey,
             execSql: owner.execSql,
             reportSecurityIncident: async () => {},
-            resolveTrustedUserIdentity: async (userId) =>
-              createTestTrustedUserIdentity({
-                userId,
-                encapsulationPublicKey: generateKemSeedAndKeyPair().publicKey,
-                signingPublicKey:
-                  generateSigningSeedAndKeyPair().signingPublicKey,
-                signingKeyFingerprint: "leaf-writer-signing-key",
-              }),
+            resolveTrustedUserIdentity: createRecipientIdentityResolver({
+              encapsulationPublicKey: recipientKem.publicKey,
+              signingPublicKey: recipientSigning.signingPublicKey,
+              signingKeyFingerprint: "leaf-writer-signing-key",
+            }),
           });
         // Rotating the root leaves the chain below it lazily stale.
         expect(

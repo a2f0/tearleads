@@ -13,6 +13,7 @@ import {
   principalPolicyHead,
 } from "../../../test/helpers/data/principalPolicyFixtures";
 import { createTestTrustedUserIdentity } from "../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../test/helpers/data/userEncryptionKeyFixtures";
 import { buildInitialOrganizationPolicyRequest } from "../../data/principals/organizationPolicyRequest";
 import type { TrustedUserIdentity } from "../../data/trustedUserIdentity";
 import { loadOrganizationExternalAdminPolicy } from "./externalAdminPolicy";
@@ -51,6 +52,10 @@ async function createExternalAdminFixture() {
       memberGroupId,
       organizationId,
       signingKeyPair: organizationSignerKeys,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: organizationSignerKem.publicKey,
+        userId: organizationSignerUserId,
+      }),
       userId: organizationSignerUserId,
     }),
   );

@@ -10,10 +10,12 @@ import type {
   VerifiedDocumentLinkSetManifest,
 } from "../index";
 import {
+  containerUserRecipientKeyFromHead,
   deriveBlobKekTargets,
   deriveDocumentKekTargets,
   verifyContainerKekState,
 } from "../index";
+import { createContainerUserRecipientKey } from "./containerUserRecipientKey.testFixtures";
 
 export async function createContainerKeyEpochFixture(input: {
   readonly createdByManifest?: VerifiedContainerAccessManifest;
@@ -69,14 +71,12 @@ export async function createVerifiedContainerKekStateFixture(input: {
   const recipientUserIds = input.recipientUserIds ?? [input.recipientUserId];
   const recipientKeys = await Promise.all(
     recipientUserIds.map(async (userId) => {
-      const recipientKeyFingerprint = await fixtureHash(
-        `${input.manifest.state.containerId}:${userId}:recipient-key`,
+      const head = input.manifest.state.referencedUserDeviceHeads.find(
+        (entry) => entry.userId === userId,
       );
-      return {
-        userId,
-        recipientKeyEpochId: `user:${userId}:encapsulation:${recipientKeyFingerprint}`,
-        recipientKeyFingerprint,
-      };
+      return head
+        ? containerUserRecipientKeyFromHead(head)
+        : createContainerUserRecipientKey(userId);
     }),
   );
   const result = await verifyContainerKekState({

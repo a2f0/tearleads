@@ -19,6 +19,7 @@ import {
   signedPrincipalPolicyBundle,
 } from "./principalPolicyFixtures";
 import { createFixtureUserIdentity } from "./trustedUserIdentity";
+import { TEST_SYNTHETIC_USER_DEVICE_STATE_HASH } from "./userEncryptionKeyFixtures";
 
 export async function signedRecoveryHistory(
   version = 66,
@@ -50,6 +51,8 @@ export async function signedRecoveryHistory(
   let memberEnvelopes = [
     {
       userId,
+      userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+      userKeyEpoch: 1,
       memberKeyFingerprint: envelope.keyFingerprint,
       kemCipherText: bytesToBase64(envelope.kemCipherText),
       wrappedKey: bytesToBase64(envelope.wrappedKey),
@@ -68,6 +71,8 @@ export async function signedRecoveryHistory(
       memberEnvelopes = [
         {
           userId,
+          userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+          userKeyEpoch: 1,
           memberKeyFingerprint: rotated.keyFingerprint,
           kemCipherText: bytesToBase64(rotated.kemCipherText),
           wrappedKey: bytesToBase64(rotated.wrappedKey),

@@ -16,6 +16,9 @@ import { REGISTER_SIGNED_AT } from "./signing";
 interface InitialGroupInput {
   identityTrustDomain?: string;
   encapsulationPublicKey: Uint8Array;
+  userEncryptionPublicKey?: Uint8Array | undefined;
+  userDeviceStateHash?: string | undefined;
+  userKeyEpoch?: number | undefined;
   grants?: readonly PrincipalContainerGrant[] | undefined;
   groupId?: string | undefined;
   signingPrivateKey: Uint8Array;
@@ -56,8 +59,10 @@ async function createInitialBuiltinGroupRequest(
     },
   ];
   const payloadCiphertext = encodeBuiltinGroupMetadata(builtin);
+  const wrapPublicKey =
+    input.userEncryptionPublicKey ?? input.encapsulationPublicKey;
   const [memberEnvelope] = await wrapDekForRecipients(groupKem.secretKey, [
-    input.encapsulationPublicKey,
+    wrapPublicKey,
   ]);
 
   if (!memberEnvelope) {
@@ -67,7 +72,9 @@ async function createInitialBuiltinGroupRequest(
   const memberEnvelopes = [
     {
       userId: input.userId,
-      memberKeyFingerprint: await toFingerprint(input.encapsulationPublicKey),
+      userDeviceStateHash: input.userDeviceStateHash ?? "0".repeat(64),
+      userKeyEpoch: input.userKeyEpoch ?? 1,
+      memberKeyFingerprint: await toFingerprint(wrapPublicKey),
       kemCipherText: bytesToBase64(memberEnvelope.kemCipherText),
       wrappedKey: bytesToBase64(memberEnvelope.wrappedKey),
     },

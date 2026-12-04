@@ -12,6 +12,7 @@ import {
 import { bytesToBase64 } from "@tearleads/encoding";
 import { and, eq } from "drizzle-orm";
 import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
+import { seedGenesisUserDeviceState } from "../../../test/helpers/userDeviceStateFixtures";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { storeVerifiedPrincipalPolicyInTransaction } from "./storeVerifiedPrincipalPolicy";
 
@@ -30,10 +31,19 @@ async function createSigner() {
     encapsulationKeyFingerprint: await toFingerprint(encapsulation.publicKey),
     defaultOrganizationId: crypto.randomUUID(),
   });
+  const deviceState = await seedGenesisUserDeviceState({
+    userId: signerUserId,
+    signingPublicKey: signing.signingPublicKey,
+    signingPrivateKey: signing.signingPrivateKey,
+    encapsulationPublicKey: encapsulation.publicKey,
+  });
   return {
     encapsulationKeyFingerprint: await toFingerprint(encapsulation.publicKey),
     signerUserId,
     signerUserKeyFingerprint,
+    userDeviceStateHash: deviceState.stateHash,
+    userKeyEpoch: deviceState.keyEpoch,
+    userEncryptionKeyFingerprint: deviceState.userEncryptionKeyFingerprint,
     ...signing,
   };
 }
@@ -53,7 +63,9 @@ async function createChain() {
     memberEnvelopes: [
       {
         userId: signer.signerUserId,
-        memberKeyFingerprint: signer.encapsulationKeyFingerprint,
+        userDeviceStateHash: signer.userDeviceStateHash,
+        userKeyEpoch: signer.userKeyEpoch,
+        memberKeyFingerprint: signer.userEncryptionKeyFingerprint,
         // Envelope verification checks shape and roots, not decryptability.
         kemCipherText: bytesToBase64(
           new Uint8Array(ML_KEM1024_CIPHERTEXT_BYTES),

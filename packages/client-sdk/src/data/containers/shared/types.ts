@@ -32,6 +32,7 @@ import type {
   ReferencedPrincipalStateResponse,
 } from "@tearleads/validators/response";
 import type { PrincipalPolicyCurrentEvidence } from "../../principalContracts/principalPolicyEvidence";
+import type { UnwrapSecretKey } from "../../shared/unwrapSecretKeys";
 import type { ExecSql } from "../../sqlite/sqlSchema";
 import type { ContainerMutationRequestOptions } from "./mutationRequestOptions";
 import type { ContainerReciteApi } from "./reciteApi";
@@ -359,7 +360,7 @@ export interface BuildMaterializedContainerMovePlanInput {
   execSql: ExecSql;
   previousProjection: ContainerWriterProjectionResponse;
   signedAt?: string | undefined;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
 }
 
 export interface ParentContainerCreateContext {

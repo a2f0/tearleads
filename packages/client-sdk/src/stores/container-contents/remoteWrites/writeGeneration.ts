@@ -21,6 +21,8 @@ export function didContainerWriteRuntimeChange(
     previousRuntime.auth.userId !== currentRuntime.auth.userId ||
     previousRuntime.crypto.encapsulationKeyPair !==
       currentRuntime.crypto.encapsulationKeyPair ||
+    previousRuntime.crypto.userEncryptionSecretKeys !==
+      currentRuntime.crypto.userEncryptionSecretKeys ||
     previousRuntime.crypto.signingFingerprint !==
       currentRuntime.crypto.signingFingerprint ||
     previousRuntime.crypto.signingKeyPair !==

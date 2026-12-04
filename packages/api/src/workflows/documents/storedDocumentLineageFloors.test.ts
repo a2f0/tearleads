@@ -3,16 +3,15 @@ import { Buffer } from "node:buffer";
 import { createHmac, hkdfSync } from "node:crypto";
 import { db } from "@tearleads/api-shared/postgres";
 import { accessEvents } from "@tearleads/api-shared/schema";
-import type {
-  ContainerAccessManifestState,
-  KeyingCanonicalJson,
-} from "@tearleads/crypto";
 import {
   ACCESS_MANIFEST_VERIFICATION_REVISION,
+  type ContainerAccessManifestState,
   compareCanonicalStrings,
   computeAccessManifestHash,
   deriveContainerAccessManifest,
   isKeyingCanonicalJson,
+  type KeyingCanonicalJson,
+  removeReferencedUserDeviceHead,
   serializeKeyingCanonicalJson,
   verifyContainerAccessManifest,
 } from "@tearleads/crypto";
@@ -77,6 +76,10 @@ async function createContainerLineageScenario() {
   await storeVerifiedAccessManifest({ verifiedManifest: c1e1 }, db);
 
   const c1e2KeyEpochId = crypto.randomUUID();
+  const c1e2UserHeads = removeReferencedUserDeviceHead(
+    c1e1.state.referencedUserDeviceHeads,
+    { subjectId: mallory.userId, subjectType: "user" },
+  );
   const c1e2Body = {
     containerKeyEpochId: c1e2KeyEpochId,
     containerKeyPublicKey: containerWrappingPublicKeyForTest(c1e2KeyEpochId),
@@ -84,6 +87,7 @@ async function createContainerLineageScenario() {
     keyringHash: await fixtureHash("stored-lineage-keyring"),
     parentManifestHash: null,
     predecessorBridgeHash: await fixtureHash("stored-lineage-bridge"),
+    referencedUserDeviceHeads: c1e2UserHeads,
     subjectId: mallory.userId,
     subjectType: "user" as const,
   };
@@ -103,6 +107,7 @@ async function createContainerLineageScenario() {
     directGrants: c1e1.state.directGrants.filter(
       (grant) => grant.subjectId !== mallory.userId,
     ),
+    referencedUserDeviceHeads: c1e2UserHeads,
     epoch: 2,
     eventHash: c1e2Event.eventHash,
     previousManifestHash: c1e1.manifestHash,
@@ -470,13 +475,11 @@ test("old-revision verification markers are retired so regressed histories re-ve
       sha256Hex(serializeKeyingCanonicalJson(bundle)),
       Buffer.from(mallory.signing.signingPublicKey).toString("base64"),
     ]);
+    const mac = createHmac("sha256", key)
+      .update(legacyMessage)
+      .digest("base64");
     await updateAccessManifestVerificationMacs(
-      new Map([
-        [
-          d2.manifestHash,
-          createHmac("sha256", key).update(legacyMessage).digest("base64"),
-        ],
-      ]),
+      new Map([[d2.manifestHash, mac]]),
       db,
     );
     await expect(
@@ -489,11 +492,8 @@ test("old-revision verification markers are retired so regressed histories re-ve
       name: StoredDocumentManifestError.name,
     });
   } finally {
-    if (previousSecret === undefined) {
-      delete process.env[secretKey];
-    } else {
-      process.env[secretKey] = previousSecret;
-    }
+    if (previousSecret === undefined) delete process.env[secretKey];
+    else process.env[secretKey] = previousSecret;
     clearProcessVerificationMarkers();
   }
 });

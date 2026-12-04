@@ -38,6 +38,7 @@ function manifest(): Record<string, unknown> {
     structuralHash: "structural-hash",
     grantRoot: "grant-root",
     referencedPrincipalHeads: [groupHead()],
+    referencedUserDeviceHeads: [],
     keyTargetHash: "key-target-hash",
   };
 }
@@ -62,6 +63,7 @@ function state(): Record<string, unknown> {
     containerKeyPublicKey: "public-key",
     directGrants: [directGrant()],
     referencedPrincipalHeads: [groupHead()],
+    referencedUserDeviceHeads: [],
   };
 }
 

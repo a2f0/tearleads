@@ -7,11 +7,11 @@ import { createTestExecSql } from "@tearleads/test-utils";
 import type { CreateOrganizationRequest } from "@tearleads/validators/request";
 import { execSqlClientFromExecSql } from "../../../../test/helpers/data/execSqlClient";
 import { respondToOrganizationProvisioning } from "../../../../test/helpers/data/organizationProvisioningResponder";
+import { createEnrolledOrganization as createOrganization } from "../../../../test/helpers/workflows/createEnrolledOrganization";
 import { sqlContainerContentsPersistence } from "../../../data/persistence/container-contents/containerContentsPersistence";
 import { principalPolicyCheckpoints } from "../../../data/sqlite/schema";
 import { accessManifestCheckpoints } from "../../../data/sqlite/schema/keyingCheckpointSchema";
 import { getClientSQLitePersistenceRuntime } from "../../../data/sqlite/sqlitePersistenceRuntime";
-import { createOrganization } from "./createOrganization";
 
 function requireRequest(
   request: CreateOrganizationRequest | null,

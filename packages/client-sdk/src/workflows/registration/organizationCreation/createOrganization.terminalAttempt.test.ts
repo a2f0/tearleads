@@ -9,6 +9,7 @@ import { initTestSqliteDatabase } from "@tearleads/test-utils";
 import type { CreateOrganizationRequest } from "@tearleads/validators/request";
 import type { CreateOrganizationResponse } from "@tearleads/validators/response";
 import { respondToOrganizationProvisioning } from "../../../../test/helpers/data/organizationProvisioningResponder";
+import { createEnrolledOrganization as createOrganization } from "../../../../test/helpers/workflows/createEnrolledOrganization";
 import { getClientSQLitePersistenceRuntime } from "../../../data/sqlite/sqlitePersistenceRuntime";
 import {
   createExecSql,
@@ -17,7 +18,6 @@ import {
   type SqlArrayRow,
   type SqlRow,
 } from "../../../data/sqlite/sqlSchema";
-import { createOrganization } from "./createOrganization";
 import { transitionOrganizationCreation } from "./organizationCreationState";
 
 function refusal(overrides: Partial<RequestFailure> = {}): RequestFailure {

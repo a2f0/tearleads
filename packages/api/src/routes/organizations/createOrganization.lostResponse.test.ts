@@ -25,12 +25,18 @@ import {
 import { identityBoundRouteApp as routeApp } from "../../../test/helpers/identityBoundRouteApp";
 import { API_TEST_IDENTITY_TRUST_DOMAIN } from "../../../test/helpers/policyProjection";
 import { registerUser } from "../../../test/helpers/registerUser";
+import { seedSdkUserDeviceEnrollment } from "../../../test/helpers/userDeviceStateFixtures";
 
 async function makeDevice(
   user: ReturnType<typeof createTestUser>,
   database: Awaited<ReturnType<typeof createTestExecSql>>,
   apiBaseUrl: string,
 ) {
+  await seedSdkUserDeviceEnrollment(
+    database.execSql,
+    user,
+    API_TEST_IDENTITY_TRUST_DOMAIN,
+  );
   const sdk = new Tearleads({
     apiBaseUrl,
     identityTrustDomain: API_TEST_IDENTITY_TRUST_DOMAIN,

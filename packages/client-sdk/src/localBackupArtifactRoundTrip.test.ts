@@ -6,6 +6,7 @@ import {
 } from "@tearleads/crypto";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
 import type { CreateOrganizationRequest } from "@tearleads/validators/request";
+import { seedTestUserDeviceEnrollment } from "../test/helpers/data/seedUserDeviceEnrollment";
 import {
   createBackupPayload,
   decodeBackupPayload,
@@ -61,6 +62,13 @@ async function attemptProvisioning(
       },
     );
     sdk.session.setContext({ userId: input.userId });
+    if (sdk.identity.signingKeyPair && sdk.identity.encapsulationKeyPair) {
+      await seedTestUserDeviceEnrollment(execSql, {
+        encapsulationKeyPair: sdk.identity.encapsulationKeyPair,
+        signingKeyPair: sdk.identity.signingKeyPair,
+        userId: input.userId,
+      });
+    }
     // Calls buildOrganizationProvisioningArtifacts and the real durable-attempt
     // serializer; the disconnected transport retains the complete saved row.
     await expect(

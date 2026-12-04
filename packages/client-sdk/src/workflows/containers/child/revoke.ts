@@ -32,7 +32,6 @@ import {
 import { isStaleParentContainerPathFailure } from "../../../data/containers/shared/mutationFailures";
 import {
   asContainerManifestBundle,
-  containerKekParentRef,
   uniqueSortedManifestHashes,
 } from "../../../data/containers/shared/projection";
 import type {
@@ -42,7 +41,6 @@ import type {
   ContainerRotationResult,
   MaterializedContainerRevokePlan,
 } from "../../../data/containers/shared/types";
-import { readCanonicalRecord } from "../../../data/keying/canonicalJson";
 import {
   type PrincipalPolicyCache,
   type ProjectionUserKeyResolver,
@@ -51,6 +49,7 @@ import {
 } from "../../../data/keyingProjectionVerification";
 import type { PrincipalPolicyCurrentEvidence } from "../../../data/principalContracts/principalPolicyEvidence";
 import { ProjectionDependencyUnavailableError } from "../../../data/shared/dependencyUnavailable";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import {
   type ContainerRotationBag,
@@ -59,54 +58,22 @@ import {
 } from "../containerMutationCollaborators";
 import { buildContainerRotationArtifacts } from "./move/moveRotation";
 import {
-  containerMutationRequestCore,
-  previousPathRequestFields,
-} from "./mutationRequestCore";
-import {
   submitAcknowledgedContainerMutation,
   submitContainerRotation,
 } from "./mutationSubmit";
 import { containerWriterProjectionFromRotationPlan } from "./rekey/rekeyProjection";
 import {
+  buildContainerRevokeRequest,
   type ContainerRevokeSubject,
   deriveContainerRevokeManifest,
 } from "./revokeManifest";
 import { resolveRotationContext } from "./rotation/rotationContext";
 import { collectContainerRevokePrincipalPolicies } from "./rotation/rotationPrincipalPolicies";
-import { buildContainerRotationWraps } from "./rotation/rotationWraps";
+import {
+  buildContainerRotationWraps,
+  collectRotationReferencedUserDeviceHeads,
+} from "./rotation/rotationWraps";
 import { refreshedPrincipalPolicies } from "./share/sharePlanCore";
-
-function buildContainerRevokeRequest(input: {
-  body: ContainerRevokeAccessEventBody;
-  event: AccessEvent;
-  keyEpoch: ContainerKeyEpoch;
-  keyring: ContainerKekKeyring;
-  manifest: AccessManifest;
-  manifestHash: string;
-  parentKek: ContainerKekResponse | null;
-  predecessorBridge: ContainerKekPredecessorBridge;
-  previousManifest: AccessManifestBundleWire;
-  previousProjection: ContainerWriterProjectionResponse;
-  principalPolicies: readonly PrincipalPolicyCurrentEvidence[];
-  userRecipientKeys: readonly ContainerUserRecipientKey[];
-  wraps: readonly ContainerKeyWrap[];
-}): ContainerMutationRequest {
-  return {
-    ...containerMutationRequestCore("revoke", input),
-    ...previousPathRequestFields(
-      input.previousManifest,
-      input.previousProjection,
-    ),
-    predecessorBridge: readCanonicalRecord(
-      input.predecessorBridge,
-      "Container revoke predecessor bridge",
-    ),
-    keyring: readCanonicalRecord(input.keyring, "Container revoke keyring"),
-    parentKekRef: input.parentKek
-      ? containerKekParentRef(input.parentKek)
-      : null,
-  };
-}
 
 function buildContainerRevokePlanResult(input: {
   body: ContainerRevokeAccessEventBody;
@@ -179,7 +146,7 @@ export async function buildMaterializedContainerRevokePlan(input: {
   resolveProjectionUserKey: ProjectionUserKeyResolver;
   signedAt?: string | undefined;
   stillCurrent?: (() => boolean) | undefined;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
   warmReferencedPrincipalPolicies?: ReferencedPrincipalPolicyWarmer | undefined;
 }): Promise<MaterializedContainerRevokePlan> {
   const resolveProjectionUserKey = requireProjectionUserKeyResolver(
@@ -217,6 +184,17 @@ export async function buildMaterializedContainerRevokePlan(input: {
       keyEpoch: nextContainerKeyEpoch,
       signedEpochIds: target.signedEpochIds,
     });
+  const remainingDirectGrants = previousState.directGrants.filter(
+    (grant) =>
+      grant.subjectType !== input.revokedSubject.subjectType ||
+      grant.subjectId !== input.revokedSubject.subjectId,
+  );
+  const referencedUserDeviceHeads =
+    await collectRotationReferencedUserDeviceHeads({
+      directGrants: remainingDirectGrants,
+      operationLabel: "Container revoke",
+      resolveUserKey: resolveProjectionUserKey,
+    });
   const body: ContainerRevokeAccessEventBody = {
     eventType: "container.revoke",
     parentManifestHash:
@@ -229,6 +207,7 @@ export async function buildMaterializedContainerRevokePlan(input: {
     keyringHash: await computeContainerKekKeyringHash(keyring),
     predecessorBridgeHash:
       await computeContainerKekPredecessorBridgeHash(predecessorBridge),
+    referencedUserDeviceHeads,
     subjectId: input.revokedSubject.subjectId,
     subjectType: input.revokedSubject.subjectType,
   };
@@ -250,6 +229,7 @@ export async function buildMaterializedContainerRevokePlan(input: {
       containerKeyEpochId,
       eventHash,
       previousManifest: target.manifest,
+      referencedUserDeviceHeads,
       revokedSubject: input.revokedSubject,
     },
   );

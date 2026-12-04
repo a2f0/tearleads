@@ -8,6 +8,7 @@ import {
   policyBundleAfterMutation,
   policyReceiptFromBundle,
 } from "../../../../test/helpers/data/principalPolicyFixtures";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { currentPolicyPublicationFixture } from "../../../../test/helpers/workflows/currentPolicyPublication";
 import { KeyingCheckpointRepository } from "../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import {
@@ -118,6 +119,12 @@ test("individually valid receipts cannot publish a group absent from the acknowl
       descriptor,
       groupHeads: descriptor.groupHeads,
       adminProjection: history.admin.currentProjection,
+      adminUserEncryptionKeys: [
+        await createSyntheticUserEncryptionKeyTarget({
+          publicKey: signer.encapsulationPublicKey,
+          userId: signer.userId,
+        }),
+      ],
       adminUsers: [signer],
       signerUserId: history.signerUserId,
       signingFingerprint: signer.signingKeyFingerprint,

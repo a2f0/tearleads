@@ -93,7 +93,7 @@ test("a real stale create recovers signed pages and commits a rebuilt request wi
   try {
     const result = await new ContainerMutationService({
       api: apiClient,
-      encapsulationSecretKey: owner.kem.secretKey,
+      encapsulationSecretKey: owner.userEncryptionKem.secretKey,
       execSql: sqlite.execSql,
       reportSecurityIncident: async (incident) => {
         throw new Error(JSON.stringify(incident));

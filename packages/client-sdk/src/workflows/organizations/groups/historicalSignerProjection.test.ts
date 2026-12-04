@@ -64,6 +64,7 @@ test("the container writer projection accepts a head signed by a since-removed g
     const forged = await grantBy({
       cited: [scenario.root2.manifestHash, scenario.child2.manifestHash],
       previous: scenario.child2,
+      referencedUserDeviceHead: scenario.peer.deviceState.referencedHead,
       signer: scenario.mallory,
       subjectId: scenario.peer.userId,
     });

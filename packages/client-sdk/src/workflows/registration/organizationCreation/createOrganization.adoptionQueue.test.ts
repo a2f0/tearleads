@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { bytesToBase64 } from "@tearleads/encoding";
+import { createEnrolledOrganization as createOrganization } from "../../../../test/helpers/workflows/createEnrolledOrganization";
 import { organizationAdoptionFixture } from "../../../../test/helpers/workflows/organizationAdoption";
 import { createPendingUpdateFields } from "../../../data/documents/documentSync";
 import { sqlContainerContentsPersistence } from "../../../data/persistence/container-contents/containerContentsPersistence";
 import { createInitializedContainerMetadataDocument } from "../../container-contents/metadata/containerMetadataDocument";
-import { createOrganization } from "./createOrganization";
 
 test("adoption keeps edited container queues and seeds only missing metadata", async () => {
   const fixture = await organizationAdoptionFixture();

@@ -56,6 +56,7 @@ test("fresh devices receive verifiable authority after its citation becomes hist
         containerWrappingPublicKeyForTest("revoked-key-epoch"),
       keyringHash: await fixtureHash("revoked-keyring"),
       predecessorBridgeHash: await fixtureHash("revoked-bridge"),
+      referencedUserDeviceHeads: root.state.referencedUserDeviceHeads,
       subjectId: data.created.currentState.principalId,
       subjectType: "group",
     },

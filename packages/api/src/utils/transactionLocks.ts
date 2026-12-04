@@ -63,3 +63,16 @@ export async function acquireTransactionLock(
 export function advisoryLockKey(keys: readonly [number, number]): string {
   return `advisory:${keys[0]}:${keys[1]}`;
 }
+
+export async function advisoryLockPair(
+  name: string,
+): Promise<readonly [number, number]> {
+  const digest = new DataView(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name)),
+  );
+  return [digest.getInt32(0, false), digest.getInt32(4, false)] as const;
+}
+
+export function userDeviceChainLockName(userId: string): string {
+  return `user-device-chain:${userId}`;
+}

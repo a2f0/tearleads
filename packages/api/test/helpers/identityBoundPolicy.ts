@@ -11,6 +11,7 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { signPrincipalStateBundle } from "./principalState";
+import { seedGenesisUserDeviceState } from "./userDeviceStateFixtures";
 
 export const identityTrustDomain = "https://api.example.test/v1";
 
@@ -36,12 +37,21 @@ export async function createRegisteredPolicyIdentity() {
     encapsulationPublicKey: bytesToBase64(kem.publicKey),
     defaultOrganizationId: crypto.randomUUID(),
   });
+  const deviceState = await seedGenesisUserDeviceState({
+    userId,
+    signingPublicKey: signing.signingPublicKey,
+    signingPrivateKey: signing.signingPrivateKey,
+    encapsulationPublicKey: kem.publicKey,
+  });
   return {
     ...identity,
     identityBundleFingerprint,
     fingerprint,
     encapsulationKeyFingerprint,
     signingPrivateKey: signing.signingPrivateKey,
+    userDeviceStateHash: deviceState.stateHash,
+    userKeyEpoch: deviceState.keyEpoch,
+    userEncryptionKeyFingerprint: deviceState.userEncryptionKeyFingerprint,
   };
 }
 
@@ -79,7 +89,9 @@ export async function createIdentityBoundPolicy(input?: {
     projection,
     memberEnvelopes: [signer, member].map((identity) => ({
       userId: identity.userId,
-      memberKeyFingerprint: identity.encapsulationKeyFingerprint,
+      userDeviceStateHash: identity.userDeviceStateHash,
+      userKeyEpoch: identity.userKeyEpoch,
+      memberKeyFingerprint: identity.userEncryptionKeyFingerprint,
       kemCipherText: bytesToBase64(new Uint8Array(ML_KEM1024_CIPHERTEXT_BYTES)),
       wrappedKey: bytesToBase64(
         new Uint8Array(ML_KEM1024_SECRET_KEY_BYTES + AES_GCM_TAG_BYTES),

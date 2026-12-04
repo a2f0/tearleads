@@ -14,6 +14,7 @@ import type {
   ReferencedPrincipalPolicyWarmer,
 } from "../../../../data/keyingProjectionVerification";
 import type { SecurityIncidentReporter } from "../../../../data/shared/securityIncidents";
+import type { UnwrapSecretKey } from "../../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
 import { rekeyRemoteContainer } from "../rekey/rekeyRemote";
 
@@ -95,7 +96,7 @@ export async function projectionWithCurrentAncestors(input: {
   reportSecurityIncident: SecurityIncidentReporter;
   resolveProjectionUserKey: ProjectionUserKeyResolver;
   stillCurrent?: (() => boolean) | undefined;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
   warmReferencedPrincipalPolicies?: ReferencedPrincipalPolicyWarmer | undefined;
 }): Promise<ContainerWriterProjectionResponse | null> {
   const { rekeyContainer } = input.apiClient;

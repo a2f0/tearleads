@@ -22,6 +22,7 @@ import type {
   DocumentScope,
 } from "../../../data/persistence/documents/records";
 import { ProjectionDependencyUnavailableError } from "../../../data/shared/dependencyUnavailable";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { resolveDocumentCreateAuthor } from "../author";
 import { createDocumentProjectionUserKeyResolver } from "../projectionKeys";
 import { RemoteDocumentService } from "../remote/remoteDocumentService";
@@ -119,7 +120,7 @@ interface HistoryDrainInput {
   readonly record: DocumentRecord;
   readonly runtime: DocumentsWorkflowRuntime;
   readonly scope: DocumentScope;
-  readonly secretKey: Uint8Array;
+  readonly secretKey: UnwrapSecretKey;
   /** The empty scratch document the signed history is rebuilt in. */
   readonly signed: ReturnType<typeof createReadOnlyDocument>;
   readonly stillCurrent: () => boolean;

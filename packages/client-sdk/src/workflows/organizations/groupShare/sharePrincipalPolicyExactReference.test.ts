@@ -14,6 +14,7 @@ import {
   principalPolicyHead,
 } from "../../../../test/helpers/data/principalPolicyFixtures";
 import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { KeyingCheckpointRepository } from "../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import { PrincipalPolicyBundleRepository } from "../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import { buildInitialOrganizationPolicyRequest } from "../../../data/principals/organizationPolicyRequest";
@@ -78,6 +79,10 @@ async function createDirectoryFixture(
       signingPrivateKey: author.signerPrivateKey,
       signingPublicKey,
     },
+    userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      publicKey: memberKem.publicKey,
+      userId: author.signerUserId,
+    }),
     userId: author.signerUserId,
   });
   const organizationPolicy = await organizationPolicyBundleFromInitialRequest(

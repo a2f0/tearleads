@@ -84,6 +84,7 @@ async function registerIdentity(
           initialOrganizationProfileDocument,
           initialSystemContainers,
           acceptedLegalTermsVersion,
+          initialUserDeviceState,
         ) {
           const response = await fetch(`${apiBaseUrl}/auth/register`, {
             method: "POST",
@@ -95,6 +96,7 @@ async function registerIdentity(
               rootContainerId,
               signingPublicKey: bytesToBase64(signingPublicKey),
               encapsulationPublicKey: bytesToBase64(encapsulationPublicKey),
+              initialUserDeviceState,
               initialAdminGroup,
               initialMemberGroup,
               initialOrganizationPolicy,

@@ -8,6 +8,7 @@ import {
   buildAddGroupUserPolicyRequest,
   buildGroupAccessSetShrinkPolicyRequest,
   buildRemoveGroupUserPolicyRequest,
+  buildRotateGroupKeyPolicyRequest,
 } from "../../workflows/organizations/groupPolicy/groupPolicyRequests";
 import {
   createRuntimeCurrentGroupMutation,
@@ -15,8 +16,10 @@ import {
 } from "../../workflows/organizations/principalMutations/runtimeCurrentGroupMutation";
 import {
   projectionUserIds,
+  resolveRequiredUserEncryptionTargets,
   resolveRequiredUserIdentities,
 } from "../../workflows/organizations/trustedOrganizationUsers";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../workflows/shared/runtimeInput";
 import type { InternalWorkflowRuntimeInput } from "../runtime/workflowRuntime";
 import { preparePrincipalContainerMutations } from "./principalContainerMutations";
 import type { GroupMemberAdmission } from "./recipientAdmission";
@@ -33,7 +36,8 @@ type CurrentGroupMutation =
       readonly expectedGroupName: string;
       readonly removedUserId: string;
     }
-  | { readonly kind: "revoke"; readonly revokedContainerId: string };
+  | { readonly kind: "revoke"; readonly revokedContainerId: string }
+  | { readonly kind: "rotate" };
 
 /** Built-in hosts with private custody use bounded current-policy mutation work. */
 interface CurrentPrincipalMutationInput {
@@ -117,8 +121,9 @@ export function createCurrentPrincipalMutation(
         const response = await commitCurrentGroupPolicyMutation({
           ...input,
           apiClient: input.runtime.apiClient,
-          currentUserSecretKey:
-            input.runtime.crypto.encapsulationKeyPair?.secretKey ?? null,
+          currentUserSecretKey: unwrapSecretKeysFromRuntimeCrypto(
+            input.runtime.crypto,
+          ),
           groupId,
           ...primary,
           member,
@@ -145,6 +150,65 @@ async function admitCurrentMembers(
   return members;
 }
 
+async function buildAddMemberPolicyRequest(
+  input: CurrentPrincipalMutationInput,
+  shared: RuntimeCurrentGroupMutationContext & {
+    readonly signerUserId: string;
+    readonly signingFingerprint: string;
+    readonly signingKeyPair: CurrentPrincipalMutationInput["signingKeyPair"];
+  },
+  targetUserId: string,
+): Promise<PutPrincipalPolicyRequest> {
+  const currentUserSecretKey = unwrapSecretKeysFromRuntimeCrypto(
+    input.runtime.crypto,
+  );
+  if (!currentUserSecretKey) {
+    throw new Error("Organization encryption context is unavailable");
+  }
+  const identities = await resolveRequiredUserIdentities({
+    resolveTrustedUserIdentity: input.runtime.resolveTrustedUserIdentity,
+    userIds: [
+      ...projectionUserIds(shared.currentPolicy.currentProjection),
+      targetUserId,
+    ],
+  });
+  const targetUser = identities.find(
+    (identity) => identity.userId === targetUserId,
+  );
+  if (!targetUser) throw new Error("Group target identity is unavailable");
+  const userEncryptionKeys = await resolveRequiredUserEncryptionTargets({
+    identities,
+    refreshUserIds: new Set([targetUserId]),
+    resolveTrustedUserIdentity: input.runtime.resolveTrustedUserIdentity,
+  });
+  const targetUserEncryptionKey = userEncryptionKeys.find(
+    (target) => target.userId === targetUserId,
+  );
+  if (!targetUserEncryptionKey) {
+    throw new Error("Group target encryption key is unavailable");
+  }
+  const currentUsers = identities.filter(
+    (identity) => identity.userId !== targetUserId,
+  );
+  return buildAddGroupUserPolicyRequest({
+    ...shared,
+    currentUserEncryptionKeys: userEncryptionKeys.filter(
+      (target) => target.userId !== targetUserId,
+    ),
+    currentUserSecretKey,
+    targetUser,
+    targetUserEncryptionKey,
+    currentUsers,
+    refreshCurrentUserEncryptionKeys: () =>
+      resolveRequiredUserEncryptionTargets({
+        identities: currentUsers,
+        refresh: true,
+        resolveTrustedUserIdentity: input.runtime.resolveTrustedUserIdentity,
+      }),
+    reportSecurityIncident: input.runtime.util.reportSecurityIncident,
+  });
+}
+
 async function buildCurrentMutationRequest(
   input: CurrentPrincipalMutationInput,
   context: RuntimeCurrentGroupMutationContext,
@@ -156,7 +220,7 @@ async function buildCurrentMutationRequest(
     signingFingerprint: input.signingFingerprint,
     signingKeyPair: input.signingKeyPair,
   };
-  if (mutation.kind !== "revoke") {
+  if (mutation.kind !== "revoke" && mutation.kind !== "rotate") {
     await assertGroupMembershipName(
       context.currentPolicy,
       mutation.expectedGroupName,
@@ -168,54 +232,55 @@ async function buildCurrentMutationRequest(
       ).readName,
     );
   }
+  if (mutation.kind === "add") {
+    return buildAddMemberPolicyRequest(input, shared, mutation.targetUserId);
+  }
   const resolveUsers = (userIds: readonly string[]) =>
     resolveRequiredUserIdentities({
       resolveTrustedUserIdentity: input.runtime.resolveTrustedUserIdentity,
       userIds,
     });
-  const projection = context.currentPolicy.currentProjection;
-  let request: PutPrincipalPolicyRequest;
-  if (mutation.kind === "add") {
-    const currentUserSecretKey =
-      input.runtime.crypto.encapsulationKeyPair?.secretKey;
-    if (!currentUserSecretKey)
-      throw new Error("Organization encryption context is unavailable");
-    const identities = await resolveUsers([
-      ...projectionUserIds(projection),
-      mutation.targetUserId,
-    ]);
-    const targetUser = identities.find(
-      (identity) => identity.userId === mutation.targetUserId,
-    );
-    if (!targetUser) throw new Error("Group target identity is unavailable");
-    request = await buildAddGroupUserPolicyRequest({
-      ...shared,
-      currentUserSecretKey,
-      targetUser,
-      currentUsers: identities.filter(
-        (identity) => identity.userId !== mutation.targetUserId,
-      ),
-      reportSecurityIncident: input.runtime.util.reportSecurityIncident,
+  const resolveEncryptionKeys = (
+    identities: Awaited<ReturnType<typeof resolveUsers>>,
+    refresh = false,
+  ) =>
+    resolveRequiredUserEncryptionTargets({
+      identities,
+      refresh,
+      resolveTrustedUserIdentity: input.runtime.resolveTrustedUserIdentity,
     });
-  } else if (mutation.kind === "remove") {
-    request = await buildRemoveGroupUserPolicyRequest({
+  const projection = context.currentPolicy.currentProjection;
+  if (mutation.kind === "remove") {
+    const remainingUsers = await resolveUsers(
+      projectionUserIds(
+        projection.filter((member) => member.userId !== mutation.removedUserId),
+      ),
+    );
+    return buildRemoveGroupUserPolicyRequest({
       ...shared,
       removedUserId: mutation.removedUserId,
-      remainingUsers: await resolveUsers(
-        projectionUserIds(
-          projection.filter(
-            (member) => member.userId !== mutation.removedUserId,
-          ),
-        ),
+      remainingUserEncryptionKeys: await resolveEncryptionKeys(
+        remainingUsers,
+        true,
       ),
-    });
-  } else {
-    request = await buildGroupAccessSetShrinkPolicyRequest({
-      ...shared,
-      revokedContainerId: mutation.revokedContainerId,
-      currentUsers: await resolveUsers(projectionUserIds(projection)),
+      remainingUsers,
     });
   }
-
-  return request;
+  const currentUsers = await resolveUsers(projectionUserIds(projection));
+  if (mutation.kind === "rotate") {
+    return buildRotateGroupKeyPolicyRequest({
+      ...shared,
+      currentUserEncryptionKeys: await resolveEncryptionKeys(
+        currentUsers,
+        true,
+      ),
+      currentUsers,
+    });
+  }
+  return buildGroupAccessSetShrinkPolicyRequest({
+    ...shared,
+    revokedContainerId: mutation.revokedContainerId,
+    currentUserEncryptionKeys: await resolveEncryptionKeys(currentUsers, true),
+    currentUsers,
+  });
 }

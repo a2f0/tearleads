@@ -1,13 +1,22 @@
 import {
+  deriveUserEncryptionKeyPair,
   type EncapsulationKeyPair,
   type SigningKeyPair,
   signOrganizationReplacementAuthorization,
+  toFingerprint,
 } from "@tearleads/crypto";
 import type { CreateOrganizationRequest } from "@tearleads/validators/request";
 import type { CreateOrganizationResponse } from "@tearleads/validators/response";
 import type { DocumentProjectorRegistryInput } from "../../../data/documents/documentKinds";
-import type { ExecSqlClientLike } from "../../../data/sqlite/sqlSchema";
+import type {
+  ExecSql,
+  ExecSqlClientLike,
+} from "../../../data/sqlite/sqlSchema";
 import { createExecSql } from "../../../data/sqlite/sqlSchema";
+import {
+  loadUserDeviceEnrollment,
+  type UserEncryptionKeyTarget,
+} from "../../../data/trustedUserIdentity";
 import {
   buildOrganizationProvisioningArtifacts,
   type OrganizationProvisioningArtifacts,
@@ -35,6 +44,7 @@ export interface CreateOrganizationInput {
   identityTrustDomain: string;
   apiClient: CreateOrganizationApi;
   dbClient: ExecSqlClientLike;
+  execSql?: ExecSql | undefined;
   documentProjectors?: DocumentProjectorRegistryInput | undefined;
   encapsulationKeyPair: EncapsulationKeyPair;
   /**
@@ -65,9 +75,22 @@ export interface CreateOrganizationInput {
   replacesOrganizationId?: string | undefined;
   /** Marks and durably replays a fresh native-subscription restore target. */
   nativeSubscriptionRestore?: boolean | undefined;
+  /** Refreshes the creator's own device chain after a 409 stale user key epoch. */
+  refreshUserEncryptionKey?: (() => Promise<void>) | undefined;
   /** Overrides the seeded self roster-profile nickname; see registration. */
   rosterProfileNickname?: string | undefined;
   signingKeyPair: SigningKeyPair;
+  /**
+   * Optional pre-resolved current user-key-epoch encryption key pair & target.
+   * When omitted, loaded from this install's enrolled `user_device_enrollments`
+   * row in `dbClient`.
+   */
+  userEncryptionKey?:
+    | {
+        readonly keyPair: EncapsulationKeyPair;
+        readonly target: UserEncryptionKeyTarget;
+      }
+    | undefined;
   /**
    * The already-registered user creating the organization; they become its
    * founding admin. The server independently requires this to match the
@@ -101,10 +124,56 @@ function isAdoptedReplacementResponse(input: {
   return true;
 }
 
+async function resolveOrganizationCreatorUserEncryptionKey(
+  input: CreateOrganizationInput,
+): Promise<{
+  readonly keyPair: EncapsulationKeyPair;
+  readonly target: UserEncryptionKeyTarget;
+}> {
+  if (input.userEncryptionKey) {
+    return input.userEncryptionKey;
+  }
+  const enrollment = await loadUserDeviceEnrollment(
+    input.execSql ?? createExecSql(input.dbClient),
+    {
+      identityTrustDomain: input.identityTrustDomain,
+      userId: input.userId,
+    },
+  );
+  if (
+    enrollment?.status !== "enrolled" ||
+    enrollment.keyEpochSecrets.length === 0
+  ) {
+    throw new Error(
+      "Creating an organization requires an enrolled user device encryption key",
+    );
+  }
+  const latestSecret = enrollment.keyEpochSecrets.at(-1);
+  if (!latestSecret) {
+    throw new Error(
+      "Creating an organization requires an enrolled user device encryption key",
+    );
+  }
+  const keyPair = deriveUserEncryptionKeyPair(latestSecret);
+  const keyFingerprint = await toFingerprint(keyPair.publicKey);
+  return {
+    keyPair,
+    target: {
+      userId: input.userId,
+      userDeviceStateHash: enrollment.checkpoint.stateHash,
+      userKeyEpoch: enrollment.keyEpochSecrets.length,
+      keyFingerprint,
+      publicKey: keyPair.publicKey,
+    },
+  };
+}
+
 async function buildOrganizationCandidate(
   input: CreateOrganizationInput,
   rootContainerId: string,
 ): Promise<OrganizationProvisioningArtifacts | null> {
+  const userEncryption =
+    await resolveOrganizationCreatorUserEncryptionKey(input);
   const artifactsInput: OrganizationProvisioningArtifactsInput = {
     identityTrustDomain: input.identityTrustDomain,
     encapsulationKeyPair: input.encapsulationKeyPair,
@@ -113,6 +182,8 @@ async function buildOrganizationCandidate(
     rootContainerId,
     rosterProfileNickname: input.rosterProfileNickname,
     signingKeyPair: input.signingKeyPair,
+    userEncryptionKey: userEncryption.target,
+    userEncryptionKeyPair: userEncryption.keyPair,
     userId: input.userId,
   };
   const artifacts: OrganizationProvisioningArtifacts =
@@ -153,18 +224,25 @@ async function buildOrganizationCandidate(
  * fresh root container id, signs with the caller's existing identity, and needs
  * no auth challenge — the user is already authenticated.
  */
-export async function createOrganization(
+async function submitOrganizationCreationOnce(
   input: CreateOrganizationInput,
-): Promise<CreateOrganizationResponse | null> {
-  input.log?.("Creating organization...");
-
+): Promise<
+  | {
+      readonly status: "received";
+      readonly artifacts: OrganizationProvisioningArtifacts;
+      readonly request: CreateOrganizationRequest;
+      readonly response: CreateOrganizationResponse;
+      readonly rootContainerId: string;
+    }
+  | { readonly status: "stale_user_key_epoch" }
+  | { readonly status: "aborted" }
+> {
   const rootContainerId = crypto.randomUUID();
   const candidateArtifacts = await buildOrganizationCandidate(
     input,
     rootContainerId,
   );
-
-  if (!candidateArtifacts) return null;
+  if (!candidateArtifacts) return { status: "aborted" };
 
   const durableAttempt = await makeOrganizationProvisioningAttemptDurable({
     artifacts: candidateArtifacts,
@@ -180,7 +258,7 @@ export async function createOrganization(
     input.log?.(
       "Organization creation aborted: identity changed before saving artifacts",
     );
-    return null;
+    return { status: "aborted" };
   }
   const {
     artifacts,
@@ -192,11 +270,47 @@ export async function createOrganization(
     input.log?.(
       "Organization creation aborted: identity changed before provisioning",
     );
-    return null;
+    return { status: "aborted" };
   }
 
-  const response = await requestOrganizationCreation(input, request);
-  if (!response) return null;
+  const outcome = await requestOrganizationCreation(input, request);
+  if (outcome.status === "stale_user_key_epoch") {
+    return { status: "stale_user_key_epoch" };
+  }
+  if (outcome.status !== "received") return { status: "aborted" };
+  return {
+    artifacts,
+    request,
+    response: outcome.response,
+    rootContainerId: durableRootContainerId,
+    status: "received",
+  };
+}
+
+export async function createOrganization(
+  input: CreateOrganizationInput,
+): Promise<CreateOrganizationResponse | null> {
+  input.log?.("Creating organization...");
+
+  let submitted = await submitOrganizationCreationOnce(input);
+  if (
+    submitted.status === "stale_user_key_epoch" &&
+    input.refreshUserEncryptionKey
+  ) {
+    await input.refreshUserEncryptionKey();
+    if (input.isIdentityCurrent && !input.isIdentityCurrent()) return null;
+    submitted = await submitOrganizationCreationOnce({
+      ...input,
+      userEncryptionKey: undefined,
+    });
+  }
+  if (submitted.status !== "received") return null;
+  const {
+    artifacts,
+    request,
+    response,
+    rootContainerId: durableRootContainerId,
+  } = submitted;
 
   if (input.isIdentityCurrent && !input.isIdentityCurrent()) {
     input.log?.(

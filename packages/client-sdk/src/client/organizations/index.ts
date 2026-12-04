@@ -97,6 +97,10 @@ export type {
   OrganizationSyncPauseResult,
   OrganizationUserDetail,
 } from "../../workflows/organizations";
+export {
+  flushPendingPersonalOrgRotation,
+  recordAndRotatePersonalOrganizationAfterDeviceRemoval,
+} from "./deviceRemovalRotation";
 export type {
   OrganizationContentReconciler,
   OrganizationMemberships,

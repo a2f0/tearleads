@@ -46,14 +46,29 @@ export const userDeviceEnrollments = sqliteTable(
   ],
 );
 
+export const pendingPersonalOrgRotations = sqliteTable(
+  "pending_personal_org_rotations",
+  {
+    identityTrustDomain: text("identity_trust_domain").notNull(),
+    userId: text("user_id").notNull(),
+    targetKeyEpoch: integer("target_key_epoch").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.identityTrustDomain, table.userId] }),
+  ],
+);
+
 /**
  * Tables a backup must neither export nor replace: see the backup database
  * reader. A table that holds this install's own secrets is listed here.
  */
 export const DEVICE_LOCAL_TABLE_NAMES: ReadonlySet<string> = new Set([
+  "pending_personal_org_rotations",
   "user_device_enrollments",
 ]);
 
 export const userDeviceEnrollmentTables: ReadonlyArray<SqlTableSchema> = [
   defineSqlTableSchema(userDeviceEnrollments),
+  defineSqlTableSchema(pendingPersonalOrgRotations),
 ];

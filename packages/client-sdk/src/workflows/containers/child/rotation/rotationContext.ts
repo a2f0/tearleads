@@ -21,6 +21,7 @@ import type {
   ProjectionUserKeyResolver,
   ReferencedPrincipalPolicyWarmer,
 } from "../../../../data/keyingProjectionVerification";
+import type { UnwrapSecretKey } from "../../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
 
 /**
@@ -84,7 +85,7 @@ export async function resolveRotationContext(
     principalPolicyCache?: PrincipalPolicyCache | undefined;
     resolveProjectionUserKey: ProjectionUserKeyResolver;
     stillCurrent?: (() => boolean) | undefined;
-    targetSecretKey: Uint8Array;
+    targetSecretKey: UnwrapSecretKey;
     warmReferencedPrincipalPolicies?:
       | ReferencedPrincipalPolicyWarmer
       | undefined;

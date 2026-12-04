@@ -1,5 +1,4 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
-import { users } from "@tearleads/api-shared/schema";
 import type {
   ContainerKeyWrap,
   ContainerUserRecipientKey,
@@ -7,14 +6,20 @@ import type {
   VerifiedContainerAccessManifest,
   VerifiedContainerKekState,
 } from "@tearleads/crypto";
-import { verifyContainerKekState } from "@tearleads/crypto";
-import { inArray } from "drizzle-orm";
+import {
+  parseUserRecipientKeyEpochId,
+  verifyContainerKekState,
+} from "@tearleads/crypto";
 import {
   getContainerKeyEpochById,
   listContainerKeyWraps,
   toContainerKeyEpoch,
   toContainerKeyWrap,
 } from "../../../access/read/containerKekStore";
+import {
+  loadUserDeviceStatesByHash,
+  userDeviceStateRefKey,
+} from "../../../access/read/userDeviceHeads";
 import {
   loadContainerManifestBundleByHash,
   prefetchContainerManifestHistory,
@@ -166,9 +171,15 @@ function collectDirectUserGrantIds(
 
 function userRecipientKeyFromWrap(
   wrap: ContainerKeyWrap,
-): ContainerUserRecipientKey {
+): ContainerUserRecipientKey | null {
+  const parsed = parseUserRecipientKeyEpochId(wrap.recipientKeyEpochId);
+  if (!parsed || parsed.userId !== wrap.recipientId) {
+    return null;
+  }
   return {
     userId: wrap.recipientId,
+    userDeviceStateHash: parsed.userDeviceStateHash,
+    userKeyEpoch: parsed.userKeyEpoch,
     recipientKeyEpochId: wrap.recipientKeyEpochId,
     recipientKeyFingerprint: wrap.recipientKeyFingerprint,
   };
@@ -197,31 +208,48 @@ async function loadUserRecipientKeysForContainerKek(input: {
         409,
       );
     }
-    keyByUserId.set(wrap.recipientId, userRecipientKeyFromWrap(wrap));
+    const parsedKey = userRecipientKeyFromWrap(wrap);
+    if (!parsedKey) {
+      throw new ContainerWriterProjectionError(
+        "Container KEK user recipient key is invalid",
+        409,
+      );
+    }
+    keyByUserId.set(wrap.recipientId, parsedKey);
   }
 
-  const storedUsers = await input.executor
-    .select({
-      encapsulationKeyFingerprint: users.encapsulationKeyFingerprint,
-      id: users.id,
-    })
-    .from(users)
-    .where(inArray(users.id, userIds));
-  const storedUserById = new Map(storedUsers.map((user) => [user.id, user]));
+  const keys = [...keyByUserId.values()];
+  // Historical user device state verification: stored wraps remain valid for
+  // reads and document writes after a user's key epoch advances, until a
+  // container rekey refreshes them to the newer epoch.
+  const citedStates = await loadUserDeviceStatesByHash(
+    input.executor,
+    keys.map((key) => ({
+      stateHash: key.userDeviceStateHash,
+      userId: key.userId,
+    })),
+  );
   const userRecipientKeys: ContainerUserRecipientKey[] = [];
 
   for (const userId of userIds) {
     const userRecipientKey = keyByUserId.get(userId);
-    const storedUser = storedUserById.get(userId);
-    if (!userRecipientKey || !storedUser) {
+    if (!userRecipientKey) {
       throw new ContainerWriterProjectionError(
         "Container KEK user recipient key missing",
         409,
       );
     }
+    const citedState = citedStates.get(
+      userDeviceStateRefKey(
+        userRecipientKey.userId,
+        userRecipientKey.userDeviceStateHash,
+      ),
+    );
     if (
-      userRecipientKey.recipientKeyFingerprint !==
-      storedUser.encapsulationKeyFingerprint
+      !citedState ||
+      citedState.keyEpoch !== userRecipientKey.userKeyEpoch ||
+      citedState.userEncryptionKeyFingerprint !==
+        userRecipientKey.recipientKeyFingerprint
     ) {
       throw new ContainerWriterProjectionError(
         "Container KEK user recipient key is stale",

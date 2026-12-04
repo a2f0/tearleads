@@ -17,6 +17,7 @@ import type {
   DocumentCreateApi,
 } from "../../../data/documents/shared/types";
 import { checkWithHeldBundleRecovery } from "../../../data/keyingProjectionVerification";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 
 type RemoteDocumentAdoptionInput = {
@@ -27,7 +28,7 @@ type RemoteDocumentAdoptionInput = {
   readonly expectedOrganizationId: string;
   /** The local user whose pending create the retry is recovering. */
   readonly expectedSignerUserId: string;
-  readonly targetSecretKey: Uint8Array;
+  readonly targetSecretKey: UnwrapSecretKey;
 } & ProjectionVerificationOptions;
 
 function assertExpectedAdoptionScope(

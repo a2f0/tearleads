@@ -20,6 +20,7 @@ import {
   signedPrincipalPolicyBundle,
 } from "../data/principalPolicyFixtures";
 import { createTestTrustedUserIdentity } from "../data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../data/userEncryptionKeyFixtures";
 
 /**
  * A provisioned organization whose signed directory has advanced one reserved
@@ -39,10 +40,16 @@ export async function createReservedGroupAdvance(
     signingPublicKey: signing.signingPublicKey,
     signingKeyFingerprint: signingFingerprint,
   });
+  const userEncryptionKey = await createSyntheticUserEncryptionKeyTarget({
+    publicKey: identity.publicKey,
+    userId: "founder",
+  });
   const artifacts = await buildOrganizationProvisioningArtifacts({
     identityTrustDomain: "https://api.example.test",
     encapsulationKeyPair: identity,
     signingKeyPair: signing,
+    userEncryptionKey,
+    userEncryptionKeyPair: identity,
     userId: "founder",
     rootContainerId: "personal-root",
   });
@@ -85,6 +92,7 @@ export async function createReservedGroupAdvance(
     mutation: await buildOrganizationGroupDirectoryPolicyRequest({
       currentUserSecretKey: null,
       adminProjection: admin.currentProjection,
+      adminUserEncryptionKeys: [userEncryptionKey],
       adminUsers: [founder],
       currentPolicy: organization,
       descriptor,

@@ -11,8 +11,8 @@ import {
   principalPolicyHead,
 } from "../../../../test/helpers/data/principalPolicyFixtures";
 import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { withTestExecSql } from "../../../../test/helpers/data/withTestExecSql";
-
 import { buildInitialOrganizationPolicyRequest } from "../../../data/principals/organizationPolicyRequest";
 import { shareRemoteContainerWithGroup } from "./shareWithGroup";
 
@@ -55,6 +55,10 @@ test("minting a group grant without the chosen name fails closed", async () => {
       memberGroupId: "members-group",
       organizationId: parent.projection.organizationId,
       signingKeyPair: groupSigningKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: parent.encapsulationPublicKey,
+        userId: author.signerUserId,
+      }),
       userId: author.signerUserId,
     }),
   );

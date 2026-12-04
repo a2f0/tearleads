@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { generateKemSeedAndKeyPair, toFingerprint } from "@tearleads/crypto";
+import {
+  deriveUserRecipientKeyEpochId,
+  generateKemSeedAndKeyPair,
+} from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import {
@@ -8,7 +11,8 @@ import {
 } from "../../../../test/helpers/data/containerFixtures";
 import { createTestGroupMetadataProjection } from "../../../../test/helpers/data/groupMetadataProjection";
 import { policyBundleFromInitialRequest } from "../../../../test/helpers/data/principalPolicyFixtures";
-import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../../../../test/helpers/data/trustedUserIdentity";
+import { TEST_SYNTHETIC_USER_DEVICE_STATE_HASH } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import {
   ensureContainerTables,
   saveContainer,
@@ -28,20 +32,37 @@ async function fixture() {
     existingUserRecipient: {
       accessLevel: "read",
       publicKey: member.publicKey,
-      recipientKeyEpochId: `user:directory-member:encapsulation:${await toFingerprint(member.publicKey)}`,
+      recipientKeyEpochId: deriveUserRecipientKeyEpochId({
+        userId: "directory-member",
+        userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+        userKeyEpoch: 1,
+      }),
       userId: "directory-member",
     },
   });
   const ownerResolver = createParentProjectionUserKeyResolver(parent);
-  const resolveProjectionUserKey = async (userId: string) =>
-    userId === "directory-member"
-      ? createTestTrustedUserIdentity({
-          userId,
-          encapsulationPublicKey: member.publicKey,
-          signingPublicKey: parent.signingPublicKey,
-          signingKeyFingerprint: parent.author.signerKeyFingerprint,
-        })
-      : ownerResolver(userId);
+  const memberResolver = createTestTrustedUserIdentityResolver({
+    userId: "directory-member",
+    encapsulationPublicKey: member.publicKey,
+    signingPublicKey: parent.signingPublicKey,
+    signingKeyFingerprint: parent.author.signerKeyFingerprint,
+  });
+  const resolveProjectionUserKey = Object.assign(
+    async (userId: string) =>
+      userId === "directory-member"
+        ? memberResolver(userId)
+        : ownerResolver(userId),
+    {
+      userDeviceChain: async (
+        identity: Parameters<
+          NonNullable<typeof ownerResolver.userDeviceChain>
+        >[0],
+      ) =>
+        identity.userId === "directory-member"
+          ? (memberResolver.userDeviceChain?.(identity) ?? null)
+          : (ownerResolver.userDeviceChain?.(identity) ?? null),
+    },
+  );
   const metadata = await createTestGroupMetadataProjection(parent);
   const request = await buildInitialGroupPolicyRequest({
     identityTrustDomain: "https://api.example.test",

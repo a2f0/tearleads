@@ -12,6 +12,7 @@ import type { VerifiedContainerAccessManifest } from "./containerAccessTypes";
 import { makeVerifiedContainerAccessManifest } from "./containerAccessTypes";
 import { assertContainerPrincipalReferencesProgress } from "./containerPrincipalReferences";
 import { assertContainerSystemTopology } from "./containerSystemTopology";
+import { assertContainerUserDeviceReferencesProgress } from "./containerUserDeviceReferences";
 
 export { normalizeContainerAccessEventBody } from "./containerAccessBodies";
 export {
@@ -60,6 +61,10 @@ export async function verifyContainerAccessManifest({
     assertContainerPrincipalReferencesProgress(
       previousManifest?.state.referencedPrincipalHeads ?? [],
       state.referencedPrincipalHeads,
+    );
+    assertContainerUserDeviceReferencesProgress(
+      previousManifest?.state.referencedUserDeviceHeads ?? [],
+      state.referencedUserDeviceHeads,
     );
     const derivedManifest = await deriveContainerAccessManifest(state);
     const derivedManifestHash =

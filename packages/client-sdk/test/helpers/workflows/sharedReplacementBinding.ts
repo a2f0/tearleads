@@ -12,17 +12,24 @@ import { policySnapshot } from "../data/organizationPolicyHistory";
 import { organizationPolicyBundleFromInitialRequest } from "../data/principalPolicyFixtures";
 import { verifyPrincipalPolicySnapshots } from "../data/principalPolicySnapshotVerification";
 import { createTestTrustedUserIdentityResolver } from "../data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../data/userEncryptionKeyFixtures";
 
 export async function sharedReplacementBindingFixture(execSql: ExecSql) {
   const signingKeyPair = generateSigningSeedAndKeyPair();
   const encapsulationKeyPair = generateKemSeedAndKeyPair();
   const userId = crypto.randomUUID();
   const rootContainerId = crypto.randomUUID();
+  const userEncryptionKey = await createSyntheticUserEncryptionKeyTarget({
+    publicKey: encapsulationKeyPair.publicKey,
+    userId,
+  });
   const provision = (root: string) =>
     buildOrganizationProvisioningArtifacts({
       identityTrustDomain: "https://api.example.test",
       signingKeyPair,
       encapsulationKeyPair,
+      userEncryptionKey,
+      userEncryptionKeyPair: encapsulationKeyPair,
       userId,
       rootContainerId: root,
     });

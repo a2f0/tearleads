@@ -7,6 +7,7 @@ import { isRejectedDecodedProjection } from "@tearleads/validators/response";
 import type { ProjectionUserKeyResolver } from "../../../data/keyingProjectionVerification";
 import type { ContainerContentsPersistence } from "../../../data/persistence/container-contents/containerContentsPersistence";
 import type { PendingUpdateRecord } from "../../../data/persistence/documents/records";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import { settleOutgoingPassAndDecideReArm } from "../../../data/sync/outgoingUpdateSettlement";
 import {
   createDocumentSyncLoroWindow,
@@ -146,7 +147,7 @@ interface SyncContainerMetadataStateInput {
   policyOperation: PrincipalPolicyOperation;
   resolveProjectionUserKey: ProjectionUserKeyResolver;
   runtime: ContainerMetadataSyncRuntime;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
 }
 
 async function requestContainerMetadataSync(input: {

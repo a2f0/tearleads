@@ -11,6 +11,7 @@ import {
   setGeneratedIdentity,
 } from "../../../test/helpers/data/clientTestSupport";
 import { respondToOrganizationProvisioning } from "../../../test/helpers/data/organizationProvisioningResponder";
+import { seedTestUserDeviceEnrollment } from "../../../test/helpers/data/seedUserDeviceEnrollment";
 import { clientSqlTables, containers } from "../../data/sqlite/schema";
 import { organizationProvisioningAttempts } from "../../data/sqlite/schema/organizationProvisioningAttemptSchema";
 import { getClientSQLitePersistenceRuntime } from "../../data/sqlite/sqlitePersistenceRuntime";
@@ -108,6 +109,14 @@ test("recovery reuses its durable replacement after a local reset failure", asyn
         localUpdatedAt: "2026-08-01T00:00:00.000Z",
       });
     await setGeneratedIdentity(identity);
+    if (!identity.signingKeyPair || !identity.encapsulationKeyPair) {
+      throw new Error("expected generated identity");
+    }
+    await seedTestUserDeviceEnrollment(execSql, {
+      encapsulationKeyPair: identity.encapsulationKeyPair,
+      signingKeyPair: identity.signingKeyPair,
+      userId,
+    });
     session.setContext({
       defaultOrganizationId: oldOrganizationId,
       organizationId: oldOrganizationId,
@@ -221,6 +230,14 @@ test("recovery retries server finalization after the local reset commits", async
         localUpdatedAt: "2026-08-01T00:00:00.000Z",
       });
     await setGeneratedIdentity(identity);
+    if (!identity.signingKeyPair || !identity.encapsulationKeyPair) {
+      throw new Error("expected generated identity");
+    }
+    await seedTestUserDeviceEnrollment(execSql, {
+      encapsulationKeyPair: identity.encapsulationKeyPair,
+      signingKeyPair: identity.signingKeyPair,
+      userId,
+    });
     session.setContext({
       defaultOrganizationId: oldOrganizationId,
       organizationId: oldOrganizationId,

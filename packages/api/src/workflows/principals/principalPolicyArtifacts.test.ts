@@ -101,8 +101,17 @@ for (const memberCount of [0, 2, 64]) {
     expect(actual.payload?.createdAt).toBeInstanceOf(Date);
     expect(actual.memberEnvelopes).toEqual(
       expectedEnvelopes.map(
-        ({ userId, memberKeyFingerprint, kemCipherText, wrappedKey }) => ({
+        ({
           userId,
+          userDeviceStateHash,
+          userKeyEpoch,
+          memberKeyFingerprint,
+          kemCipherText,
+          wrappedKey,
+        }) => ({
+          userId,
+          userDeviceStateHash,
+          userKeyEpoch,
           memberKeyFingerprint,
           kemCipherText,
           wrappedKey,

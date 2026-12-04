@@ -27,12 +27,15 @@ async function readPrincipalPolicyArtifactRows(
   executor: DatabaseSession,
 ) {
   const emptyText = sql<string | null>`null`;
+  const emptyNumber = sql<number | null>`null::bigint`;
   return executor
     .select({
       kind: sql<"payload" | "envelope">`'payload'`,
       ciphertext: sql<string | null>`${principalStatePayloads.ciphertext}`,
       createdAt: principalStatePayloads.createdAt,
       userId: emptyText,
+      userDeviceStateHash: emptyText,
+      userKeyEpoch: emptyNumber,
       memberKeyFingerprint: emptyText,
       kemCipherText: emptyText,
       wrappedKey: emptyText,
@@ -52,6 +55,12 @@ async function readPrincipalPolicyArtifactRows(
           ciphertext: emptyText,
           createdAt: principalMemberEnvelopes.createdAt,
           userId: sql<string | null>`${principalMemberEnvelopes.userId}`,
+          userDeviceStateHash: sql<
+            string | null
+          >`${principalMemberEnvelopes.userDeviceStateHash}`,
+          userKeyEpoch: sql<
+            number | null
+          >`${principalMemberEnvelopes.userKeyEpoch}`,
           memberKeyFingerprint: sql<
             string | null
           >`${principalMemberEnvelopes.memberKeyFingerprint}`,
@@ -208,9 +217,18 @@ export function principalPolicyArtifactsFromRows(
         createdAt,
       };
     } else {
-      const { userId, memberKeyFingerprint, kemCipherText, wrappedKey } = row;
+      const {
+        userId,
+        userDeviceStateHash,
+        userKeyEpoch,
+        memberKeyFingerprint,
+        kemCipherText,
+        wrappedKey,
+      } = row;
       if (
         userId === null ||
+        userDeviceStateHash === null ||
+        userKeyEpoch === null ||
         memberKeyFingerprint === null ||
         kemCipherText === null ||
         wrappedKey === null
@@ -218,6 +236,8 @@ export function principalPolicyArtifactsFromRows(
         throw new Error("Stored principal member envelope is invalid");
       memberEnvelopes.push({
         userId,
+        userDeviceStateHash,
+        userKeyEpoch: Number(userKeyEpoch),
         memberKeyFingerprint,
         kemCipherText,
         wrappedKey,

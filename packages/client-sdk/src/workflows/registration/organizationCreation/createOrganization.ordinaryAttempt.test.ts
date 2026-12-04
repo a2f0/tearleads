@@ -8,6 +8,7 @@ import { execDatabaseStatement } from "@tearleads/sqlite-worker/load-sqlite3";
 import { initTestSqliteDatabase } from "@tearleads/test-utils";
 import type { CreateOrganizationRequest } from "@tearleads/validators/request";
 import { respondToOrganizationProvisioning } from "../../../../test/helpers/data/organizationProvisioningResponder";
+import { createEnrolledOrganization as createOrganization } from "../../../../test/helpers/workflows/createEnrolledOrganization";
 import { sqlContainerContentsPersistence } from "../../../data/persistence/container-contents/containerContentsPersistence";
 import {
   createExecSql,
@@ -16,7 +17,6 @@ import {
   type SqlRow,
 } from "../../../data/sqlite/sqlSchema";
 import { createInitializedContainerMetadataDocument } from "../../container-contents/metadata/containerMetadataDocument";
-import { createOrganization } from "./createOrganization";
 
 function identity() {
   return {

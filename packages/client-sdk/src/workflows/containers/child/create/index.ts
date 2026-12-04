@@ -51,6 +51,7 @@ import {
 } from "../../../../data/keyingProjectionVerification";
 import { openPrincipalPolicyBundleReader } from "../../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import type { PrincipalPolicyCurrentEvidence } from "../../../../data/principalContracts/principalPolicyEvidence";
+import type { UnwrapSecretKey } from "../../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
 import { containerMutationRequestCore } from "../mutationRequestCore";
 import { requireUnwrappedKek } from "../rotation/rotationContext";
@@ -284,7 +285,7 @@ export async function buildMaterializedContainerCreatePlan(
     metadataDocumentId?: string | undefined;
     systemSlot?: string | null | undefined;
     parentProjection: ContainerWriterProjectionResponse;
-    parentSecretKey: Uint8Array;
+    parentSecretKey: UnwrapSecretKey;
     signedAt?: string | undefined;
     // Fetches the parent path's referenced principal policies on demand when
     // they are not cached locally — lets a member create under another org's

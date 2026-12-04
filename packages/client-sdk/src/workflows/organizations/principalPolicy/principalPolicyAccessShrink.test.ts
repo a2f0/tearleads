@@ -7,6 +7,7 @@ import {
 import { buildInitialGroupPolicyRequest } from "../../../../test/helpers/data/groupMetadata";
 import { policyBundleFromInitialRequest } from "../../../../test/helpers/data/principalPolicyFixtures";
 import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { buildGroupAccessSetShrinkPolicyRequest } from "../groupPolicy/groupPolicyRequests";
 
 test("access-set shrink preserves membership while rotating the group key", async () => {
@@ -37,6 +38,12 @@ test("access-set shrink preserves membership while rotating the group key", asyn
         signingKeyFingerprint: signingFingerprint,
         signingPublicKey: signingKeyPair.signingPublicKey,
       },
+    ],
+    currentUserEncryptionKeys: [
+      await createSyntheticUserEncryptionKeyTarget({
+        publicKey: memberKem.publicKey,
+        userId: signerUserId,
+      }),
     ],
     currentUsers: [
       createTestTrustedUserIdentity({

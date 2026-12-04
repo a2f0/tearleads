@@ -49,7 +49,11 @@ async function install(name: string) {
     createInstallDeviceHooks({
       api: {} as ApiClient,
       boundUserId: async () => state.boundUserId,
-      database: { execSql: sqlite.execSql, status: state.status },
+      database: {
+        execSql: sqlite.execSql,
+        id: `install-device-${name}`,
+        status: state.status,
+      },
       identityTrustDomain: state.identityTrustDomain,
       log: () => undefined,
       session: () => ({}) as Session,
@@ -149,6 +153,7 @@ test("managing devices needs a signed-in session with its identity", async () =>
       api: laptop.input.api as ApiClient,
       database: {
         execSql: laptop.input.execSql,
+        id: "guards-laptop",
         get status() {
           return state.status;
         },
@@ -266,7 +271,11 @@ test("a sign-in replaced during a self-removal drops no key", async () => {
     const state = { dropped: 0, reported: 0, signedIn: true };
     const devices = createUserDevices({
       api: laptop.input.api as ApiClient,
-      database: { execSql: laptop.input.execSql, status: "ready" },
+      database: {
+        execSql: laptop.input.execSql,
+        id: "superseded",
+        status: "ready",
+      },
       identity: {
         snapshot: {
           encapsulationKeyPair: laptop.input.rootRecoveryKeyPair,
@@ -301,6 +310,64 @@ test("a sign-in replaced during a self-removal drops no key", async () => {
       thisInstall: true,
     });
     expect(state.dropped).toBe(0);
+  } finally {
+    user.close();
+  }
+});
+
+test("an unenrolled install removing another device still triggers personal-org rotation tracking and reports personalOrgRotated: false", async () => {
+  const user = await createUser();
+  try {
+    const enrolled = await user.install("unenrolled-remover-victim");
+    const unenrolled = await user.install("unenrolled-remover-actor");
+    await enrolled.enroll();
+    const victimId = (await enrolled.held())?.deviceId ?? "";
+    expect(victimId).not.toBe("");
+
+    const rotationCalls: Array<{
+      targetKeyEpoch: number;
+      userId: string | null;
+    }> = [];
+    const devices = createUserDevices({
+      api: user.server.api as unknown as ApiClient,
+      database: {
+        execSql: unenrolled.input.execSql,
+        id: "db-unenrolled",
+        status: "ready",
+      },
+      identity: {
+        snapshot: {
+          encapsulationKeyPair: unenrolled.input.rootRecoveryKeyPair,
+          signingFingerprint: await toFingerprint(
+            unenrolled.input.rootSigningKeyPair.signingPublicKey,
+          ),
+          signingKeyPair: unenrolled.input.rootSigningKeyPair,
+        } as Identity["snapshot"],
+      },
+      identityTrustDomain,
+      reportSecurityIncident: async () => undefined,
+      onSelfRemoved: () => undefined,
+      onOtherDeviceRemoved: async ({ targetKeyEpoch, userId }) => {
+        rotationCalls.push({ targetKeyEpoch, userId });
+        return { rotated: false };
+      },
+      session: () =>
+        ({
+          authToken: "token",
+          captureSignIn: () => () => true,
+          isAuthenticated: true,
+          userId: unenrolled.input.userId,
+        }) as Session,
+    });
+
+    await expect(devices.remove(victimId)).resolves.toEqual({
+      personalOrgRotated: false,
+      status: "removed",
+      thisInstall: false,
+    });
+    expect(rotationCalls).toEqual([
+      { targetKeyEpoch: 2, userId: unenrolled.input.userId },
+    ]);
   } finally {
     user.close();
   }

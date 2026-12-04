@@ -153,7 +153,7 @@ export async function createAncestorSdkContext(
     author: documentAuthor(actor, organizationId),
     execSql: database.execSql,
     resolveProjectionUserKey: resolveTrustedUserIdentity,
-    targetSecretKey: actor.kem.secretKey,
+    targetSecretKey: actor.userEncryptionKem.secretKey,
     warmReferencedPrincipalPolicies: withProjectionHistoryRecovery({
       apiClient,
       execSql: database.execSql,

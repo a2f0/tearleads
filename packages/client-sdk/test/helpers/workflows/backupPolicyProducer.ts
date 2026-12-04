@@ -8,6 +8,7 @@ import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/respon
 import { createTestTrustedUserIdentityResolver } from "../../../src/data/trustedUserIdentity/testFixtures";
 import { buildInitialGroupPolicyRequest } from "../../../src/workflows/organizations";
 import type { recoverPrincipalPolicyHistory } from "../../../src/workflows/principals";
+import { createSyntheticUserEncryptionKeyTarget } from "../data/userEncryptionKeyFixtures";
 
 type RecoveryInput = Parameters<typeof recoverPrincipalPolicyHistory>[0];
 type BackupPolicyProducer = {
@@ -38,6 +39,10 @@ export async function createBackupPolicyProducer(): Promise<BackupPolicyProducer
     identityTrustDomain: "https://api.example.test",
     signingKeyPair,
     creatorEncapsulationKeyPair,
+    creatorUserEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      publicKey: creatorEncapsulationKeyPair.publicKey,
+      userId: signerUserId,
+    }),
     signerUserId,
     signingFingerprint,
     groupId: crypto.randomUUID(),

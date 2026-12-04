@@ -81,6 +81,7 @@ for (const eventType of ["container.grant", "container.rekey"] as const) {
               containerKeyEpochId,
               grant,
               referencedPrincipalHead: next,
+              referencedUserDeviceHead: null,
             }
           : {
               eventType,
@@ -88,6 +89,8 @@ for (const eventType of ["container.grant", "container.rekey"] as const) {
               containerKeyPublicKey: containerWrappingPublicKeyForTest("key-3"),
               containerKeyEpochId: "key-3",
               referencedPrincipalHeads: [next],
+              referencedUserDeviceHeads:
+                previous.state.referencedUserDeviceHeads,
               keyringHash: await fixtureHash("keyring"),
               predecessorBridgeHash: await fixtureHash("bridge"),
             };

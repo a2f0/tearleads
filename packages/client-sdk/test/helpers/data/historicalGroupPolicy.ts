@@ -18,6 +18,7 @@ import {
   projectionDirectoryPayload,
   projectionPolicySource,
 } from "./projectionPolicyPages";
+import { createSyntheticUserEncryptionKeyTarget } from "./userEncryptionKeyFixtures";
 
 /** Real signed group history, including a former administrator. */
 export async function historicalGroupPolicy(input: {
@@ -126,6 +127,10 @@ export async function historicalGroupPolicy(input: {
       signingKeyPair: input.remaining.keyPair,
       userId: input.remaining.userId,
       encapsulationPublicKey: input.remaining.kem.publicKey,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: input.remaining.kem.publicKey,
+        userId: input.remaining.userId,
+      }),
     }),
   );
   return {

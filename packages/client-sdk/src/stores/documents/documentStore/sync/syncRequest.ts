@@ -20,6 +20,7 @@ import {
   resolveDocumentCreateAuthor,
 } from "../../../../workflows/documents";
 import type { PrincipalPolicyOperation } from "../../../../workflows/principals/principalPolicyService";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../../../workflows/shared/runtimeInput";
 import { requestDocumentStoreSync } from "../../registry";
 import { parkForAncestorRepair } from "../ancestorRepairPark";
 import { chainIdentityWrite } from "../identityWriteChain";
@@ -196,6 +197,21 @@ function documentImportJudge(
     });
 }
 
+function createRemoteDocumentServiceForSync(
+  runtime: DocumentStoreState["runtime"],
+): RemoteDocumentService | null {
+  const encapsulationSecretKey = unwrapSecretKeysFromRuntimeCrypto(
+    runtime.crypto,
+  );
+  if (!encapsulationSecretKey) return null;
+  return new RemoteDocumentService({
+    api: runtime.apiClient,
+    encapsulationSecretKey,
+    execSql: runtime.infra.execSql,
+    isRemoteSyncBlocked: runtime.util.isRemoteSyncBlocked,
+  });
+}
+
 /**
  * The store's answer to a heal refused for coverage: the first refusal asks
  * for the pull-only pass that brings the history the heal lacked, and one
@@ -226,12 +242,8 @@ function runRemoteDocumentSync(
   const writerProjectionGenerationAtStart = state.writerProjectionGeneration;
   state.awaitingAncestorRepair = false;
   // The generation's API client and executor with the pass's key.
-  const remoteDocuments = new RemoteDocumentService({
-    api: runtime.apiClient,
-    encapsulationSecretKey: input.encapsulationKeyPair.secretKey,
-    execSql: runtime.infra.execSql,
-    isRemoteSyncBlocked: runtime.util.isRemoteSyncBlocked,
-  });
+  const remoteDocuments = createRemoteDocumentServiceForSync(runtime);
+  if (!remoteDocuments) return Promise.resolve(null);
   return remoteDocuments.syncRemoteDocument({
     author,
     // Heal a stale content-key bundle from this full-history snapshot. Rotation

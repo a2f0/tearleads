@@ -24,6 +24,7 @@ import {
   createFixtureUserIdentity,
   fixtureProjectionMember,
 } from "./trustedUserIdentity";
+import { TEST_SYNTHETIC_USER_DEVICE_STATE_HASH } from "./userEncryptionKeyFixtures";
 
 async function memberEnvelopesForProjection(
   projection: readonly PrincipalProjectionMember[],
@@ -39,6 +40,8 @@ async function memberEnvelopesForProjection(
         throw new Error(`Missing fixture identity: ${member.userId}`);
       return {
         userId: member.userId,
+        userDeviceStateHash: TEST_SYNTHETIC_USER_DEVICE_STATE_HASH,
+        userKeyEpoch: 1,
         memberKeyFingerprint: identity.identity.encapsulationKeyFingerprint,
         kemCipherText: bytesToBase64(
           new Uint8Array(ML_KEM1024_CIPHERTEXT_BYTES).fill(index + 1),

@@ -15,6 +15,10 @@ import {
   isCreateOrganizationResponse,
 } from "@tearleads/validators/response";
 import { and, eq, isNull } from "drizzle-orm";
+import {
+  loadCurrentUserDeviceHead,
+  lockUserDeviceChainsShared,
+} from "../../access/read/userDeviceHeads";
 import { sha256Hex } from "../../utils/sha256";
 import {
   assertOrganizationCanSync,
@@ -35,7 +39,10 @@ import {
   toOrganizationProvisioningError,
 } from "./provisionOrganizationError";
 import { toOrganizationProvisioningResponse } from "./provisionOrganizationResponse";
-import { validateOrganizationProvisioningInput } from "./provisionOrganizationValidation";
+import {
+  validateOrganizationProvisioningStructure,
+  validateOrganizationProvisioningUserKeyEpoch,
+} from "./provisionOrganizationValidation";
 
 function nativeRestoreRequestSha256(input: CreateOrganizationRequest): string {
   return sha256Hex(
@@ -52,10 +59,14 @@ function nativeRestoreRequestSha256(input: CreateOrganizationRequest): string {
  * caller's existing identity, so the signer is reconstructed from the `users`
  * row rather than the request body.
  */
-async function readProvisioningSigner(
+async function readProvisioningUser(
   db: ApiDatabase,
   userId: string,
-): Promise<OrganizationProvisioningSigner> {
+): Promise<{
+  readonly encapsulationFingerprint: string;
+  readonly fingerprint: string;
+  readonly signingPublicKey: Uint8Array;
+}> {
   const [user] = await db
     .select({
       encapsulationKeyFingerprint: users.encapsulationKeyFingerprint,
@@ -72,6 +83,29 @@ async function readProvisioningSigner(
     encapsulationFingerprint: user.encapsulationKeyFingerprint,
     fingerprint: user.fingerprint,
     signingPublicKey: base64ToBytes(user.signingPublicKey),
+  };
+}
+
+async function resolveProvisioningSignerInTransaction(
+  tx: DatabaseTransaction,
+  userId: string,
+  user: Awaited<ReturnType<typeof readProvisioningUser>>,
+): Promise<
+  OrganizationProvisioningSigner & {
+    readonly requireExactUserDeviceStateHash: false;
+  }
+> {
+  await lockUserDeviceChainsShared(tx, [userId]);
+  const deviceHead = await loadCurrentUserDeviceHead(tx, userId);
+  if (!deviceHead) {
+    throw new OrganizationProvisioningError("User device state not found", 409);
+  }
+  return {
+    ...user,
+    requireExactUserDeviceStateHash: false,
+    userDeviceStateHash: deviceHead.stateHash,
+    userKeyEpoch: deviceHead.keyEpoch,
+    userEncryptionKeyFingerprint: deviceHead.userEncryptionKeyFingerprint,
   };
 }
 
@@ -291,21 +325,22 @@ export async function runCreateOrganizationWorkflow(
       400,
     );
   }
-  const signer = await readProvisioningSigner(db, input.userId);
-  await validateOrganizationProvisioningInput(input, signer);
-  // Structural validation only compares claimed fingerprints. A replay must
-  // still prove its signer against the user's current stored public key.
+  const user = await readProvisioningUser(db, input.userId);
+  // Prove the caller's signature before opening a transaction or reading
+  // replay state, so unauthenticated requests cannot probe replays and
+  // expensive ML-DSA verification does not hold a DB connection.
   if (
     !(await verifySignedPrincipalState(
       input.initialOrganizationPolicy.state,
-      signer.signingPublicKey,
+      user.signingPublicKey,
     ))
   ) {
     throw new OrganizationProvisioningError("Invalid provisioning signer", 400);
   }
+  await validateOrganizationProvisioningStructure(input, user);
   await validateOrganizationReplacementAuthorization(
     input,
-    signer.signingPublicKey,
+    user.signingPublicKey,
   );
   try {
     return await db.transaction(async (tx) => {
@@ -319,6 +354,8 @@ export async function runCreateOrganizationWorkflow(
           input.organizationId,
         );
       }
+      // Check replays before validating the live user key epoch so a lost-
+      // response retry still succeeds even if a device removal rotated epochs.
       const nativeRestoreReplay = await readNativeRestoreReplay(tx, input);
       if (nativeRestoreReplay) return nativeRestoreReplay;
       const creationReplay = await readOrganizationCreationReplay(tx, input);
@@ -332,6 +369,12 @@ export async function runCreateOrganizationWorkflow(
         );
         return existingReplacement;
       }
+      const signer = await resolveProvisioningSignerInTransaction(
+        tx,
+        input.userId,
+        user,
+      );
+      validateOrganizationProvisioningUserKeyEpoch(input, signer);
       const provisioned = await provisionOrganizationInTransaction(
         tx,
         input,

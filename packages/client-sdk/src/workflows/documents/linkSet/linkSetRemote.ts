@@ -29,6 +29,7 @@ import {
   requireProjectionUserKeyResolver,
 } from "../../../data/keyingProjectionVerification";
 import { documentMayHaveAttachments } from "../../../data/persistence/documents/documentAttachmentPresence";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import { recordDocumentAuthorAccessFailure } from "../authorAccessFailure";
 import type { SubtreePurgeRoot } from "../purge/subtreePurgeScope";
@@ -201,7 +202,7 @@ export interface RelinkRemoteDocumentRequest {
 interface RelinkRemoteDocumentInput extends RelinkRemoteDocumentRequest {
   apiClient: DocumentLinkSetMutationApi;
   execSql: ExecSql;
-  targetSecretKey: Uint8Array;
+  targetSecretKey: UnwrapSecretKey;
 }
 
 /**

@@ -25,6 +25,7 @@ import {
   removeReferencedPrincipalHead,
   upsertReferencedPrincipalHead,
 } from "./containerPrincipalReferences";
+import { upsertReferencedUserDeviceHead } from "./containerUserDeviceReferences";
 
 function assertContainerAccessEventDomain(
   input: ContainerAccessManifestDerivationInput,
@@ -97,6 +98,13 @@ function deriveUnrotatedContainerManifestState(
             body.referencedPrincipalHead,
           )
         : previous.previousState.referencedPrincipalHeads,
+    referencedUserDeviceHeads:
+      body.eventType === "container.grant" && body.referencedUserDeviceHead
+        ? upsertReferencedUserDeviceHead(
+            previous.previousState.referencedUserDeviceHeads,
+            body.referencedUserDeviceHead,
+          )
+        : previous.previousState.referencedUserDeviceHeads,
   });
 }
 
@@ -173,6 +181,7 @@ function deriveContainerRevokeManifestState(
       previous.previousState.referencedPrincipalHeads,
       body,
     ),
+    referencedUserDeviceHeads: body.referencedUserDeviceHeads,
   });
 }
 
@@ -207,6 +216,7 @@ function deriveContainerRekeyManifestState(
     containerKeyPublicKey: body.containerKeyPublicKey,
     directGrants: previous.previousState.directGrants,
     referencedPrincipalHeads: body.referencedPrincipalHeads,
+    referencedUserDeviceHeads: body.referencedUserDeviceHeads,
   });
 }
 
@@ -282,6 +292,7 @@ function deriveContainerMoveManifestState(
     containerKeyPublicKey: body.containerKeyPublicKey,
     directGrants: previous.previousState.directGrants,
     referencedPrincipalHeads: previous.previousState.referencedPrincipalHeads,
+    referencedUserDeviceHeads: body.referencedUserDeviceHeads,
   });
 }
 

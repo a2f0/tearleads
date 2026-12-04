@@ -59,6 +59,7 @@ export async function buildPrincipalGrantRefreshRequest(input: {
     containerKeyEpochId: previous.state.containerKeyEpochId,
     grant: replacementGrant,
     referencedPrincipalHead: replacementHead,
+    referencedUserDeviceHead: null,
   };
   const event = await createSignedContainerEvent({
     body,

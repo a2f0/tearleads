@@ -29,13 +29,24 @@ afterEach(cleanup);
 
 async function fixture() {
   const signing = generateSigningSeedAndKeyPair();
+  const creatorEncapsulationKeyPair = generateKemSeedAndKeyPair();
+  const signerUserId = crypto.randomUUID();
   const group = await buildInitialGroupPolicyRequest({
     identityTrustDomain: "https://api.example.test",
-    creatorEncapsulationKeyPair: generateKemSeedAndKeyPair(),
+    creatorEncapsulationKeyPair,
+    creatorUserEncryptionKey: {
+      userId: signerUserId,
+      userDeviceStateHash: "0".repeat(64),
+      userKeyEpoch: 1,
+      keyFingerprint: await toFingerprint(
+        creatorEncapsulationKeyPair.publicKey,
+      ),
+      publicKey: creatorEncapsulationKeyPair.publicKey,
+    },
     groupId: crypto.randomUUID(),
     builtinRole: "admins",
     name: "Admins",
-    signerUserId: crypto.randomUUID(),
+    signerUserId,
     signingFingerprint: await toFingerprint(signing.signingPublicKey),
     signingKeyPair: signing,
   });

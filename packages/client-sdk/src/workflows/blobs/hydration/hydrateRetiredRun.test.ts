@@ -97,11 +97,20 @@ test.each(RETIREMENT_STEPS)(
       onBindingsChecked: () => {
         checked = true;
       },
-      resolveProjectionUserKey: async (...args) => {
-        const key = await fixture.resolveProjectionUserKey(...args);
-        retireAt("during attachment verification");
-        return key;
-      },
+      resolveProjectionUserKey: Object.assign(
+        async (
+          ...args: Parameters<typeof fixture.resolveProjectionUserKey>
+        ) => {
+          const key = await fixture.resolveProjectionUserKey(...args);
+          retireAt("during attachment verification");
+          return key;
+        },
+        fixture.resolveProjectionUserKey.userDeviceChain
+          ? {
+              userDeviceChain: fixture.resolveProjectionUserKey.userDeviceChain,
+            }
+          : {},
+      ),
       stillCurrent: () => current,
     });
     expect(current).toBe(false);

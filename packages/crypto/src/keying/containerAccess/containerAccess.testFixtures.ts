@@ -1,5 +1,6 @@
 import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
 import { createVerifiedContainerAccessEvent } from "../access/accessEvent.testFixtures";
+import { createReferencedUserDeviceHead } from "../containerKek/containerUserRecipientKey.testFixtures";
 import { containerWrappingPublicKeyForTest } from "../containerKek/containerWrapping.testFixtures";
 import type {
   ContainerAccessManifestState,
@@ -30,6 +31,7 @@ export async function createContainerManifestFixture(input: {
   readonly parentManifestHash?: string | null;
   readonly previousManifestHash?: string | null;
   readonly referencedPrincipalHeads?: ContainerAccessManifestState["referencedPrincipalHeads"];
+  readonly referencedUserDeviceHeads?: ContainerAccessManifestState["referencedUserDeviceHeads"];
   readonly signer?: ReturnType<typeof generateSigningSeedAndKeyPair>;
   readonly signerUserId?: string;
   readonly systemSlot?: string | null;
@@ -43,6 +45,13 @@ export async function createContainerManifestFixture(input: {
   const parentContainerId = input.parentContainerId ?? null;
   const previousManifestHash = input.previousManifestHash ?? null;
   const referencedPrincipalHeads = input.referencedPrincipalHeads ?? [];
+  const referencedUserDeviceHeads =
+    input.referencedUserDeviceHeads ??
+    (await Promise.all(
+      input.directGrants
+        .filter((grant) => grant.subjectType === "user")
+        .map((grant) => createReferencedUserDeviceHead(grant.subjectId)),
+    ));
   const systemSlot = input.systemSlot ?? null;
   const body: ContainerCreateAccessEventBody = {
     containerKeyPublicKey:
@@ -56,6 +65,7 @@ export async function createContainerManifestFixture(input: {
     containerKeyEpochId,
     directGrants: [...input.directGrants],
     referencedPrincipalHeads,
+    referencedUserDeviceHeads,
   };
   const event =
     input.event ??
@@ -83,6 +93,7 @@ export async function createContainerManifestFixture(input: {
     containerKeyEpochId,
     directGrants: [...input.directGrants],
     referencedPrincipalHeads,
+    referencedUserDeviceHeads,
   };
   const manifest = await deriveContainerAccessManifest(state);
 

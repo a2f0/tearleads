@@ -86,13 +86,22 @@ async function createNote(
     eventId: "event-created-here",
     execSql,
     logError: options.logError,
-    resolveProjectionUserKey: async (userId) => {
-      if (submitted && !afterCreateHookRan && options.onAfterCreateKeyResolve) {
-        afterCreateHookRan = true;
-        await options.onAfterCreateKeyResolve();
-      }
-      return resolveIdentity(userId);
-    },
+    resolveProjectionUserKey: Object.assign(
+      async (userId: string) => {
+        if (
+          submitted &&
+          !afterCreateHookRan &&
+          options.onAfterCreateKeyResolve
+        ) {
+          afterCreateHookRan = true;
+          await options.onAfterCreateKeyResolve();
+        }
+        return resolveIdentity(userId);
+      },
+      resolveIdentity.userDeviceChain
+        ? { userDeviceChain: resolveIdentity.userDeviceChain }
+        : {},
+    ),
     signedAt: "2026-11-26T00:00:00.000Z",
     stillCurrent: options.stillCurrent,
     targetSecretKey: keyPair.secretKey,

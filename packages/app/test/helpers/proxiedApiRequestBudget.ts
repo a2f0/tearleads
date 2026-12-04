@@ -25,6 +25,7 @@ function normalizeRequestPath(path: string): string {
   return (
     path
       .replace(/^\/auth\/user-identity\/[^/]+$/u, "/auth/user-identity/:userId")
+      .replace(/^\/auth\/device-states\/[^/]+$/u, "/auth/device-states/:userId")
       .replace(
         /^\/organizations\/[^/]+\/groups$/u,
         "/organizations/:organizationId/groups",

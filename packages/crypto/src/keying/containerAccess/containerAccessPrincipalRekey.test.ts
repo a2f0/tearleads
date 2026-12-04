@@ -60,6 +60,7 @@ test("a rekey advances a managed-principal pin without changing grants", async (
     keyringHash: "1".repeat(64),
     predecessorBridgeHash: "0".repeat(64),
     referencedPrincipalHeads: [nextHead],
+    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
   };
   const event = await createVerifiedContainerAccessEvent({
     body,
@@ -114,12 +115,14 @@ test("rekeys require explicit principal heads, including an empty list", () => {
     normalizeContainerRekeyAccessEventBody({
       ...body,
       referencedPrincipalHeads: null,
+      referencedUserDeviceHeads: [],
     }),
   ).toThrow("must be an array");
   expect(
     normalizeContainerRekeyAccessEventBody({
       ...body,
       referencedPrincipalHeads: [],
+      referencedUserDeviceHeads: [],
     }).referencedPrincipalHeads,
   ).toEqual([]);
 });

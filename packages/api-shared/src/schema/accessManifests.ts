@@ -3,6 +3,7 @@ import type {
   KeyingCanonicalJson,
   ManagedPrincipalKind,
   ReferencedPrincipalHead,
+  ReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 import { sql } from "drizzle-orm";
 import {
@@ -107,6 +108,9 @@ export const accessManifests = pgTable(
     grantRoot: text("grant_root").notNull(),
     referencedPrincipalHeads: jsonb("referenced_principal_heads")
       .$type<ReferencedPrincipalHead[]>()
+      .notNull(),
+    referencedUserDeviceHeads: jsonb("referenced_user_device_heads")
+      .$type<ReferencedUserDeviceHead[]>()
       .notNull(),
     keyTargetHash: text("key_target_hash").notNull(),
     manifestHash: text("manifest_hash").notNull(),

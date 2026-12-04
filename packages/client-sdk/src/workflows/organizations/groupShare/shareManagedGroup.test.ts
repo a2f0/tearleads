@@ -25,9 +25,12 @@ import {
   policyReceiptFromBundle,
   principalPolicyHead,
 } from "../../../../test/helpers/data/principalPolicyFixtures";
-import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import {
+  createTestTrustedUserIdentity,
+  createTestTrustedUserIdentityLookupResolver,
+} from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { withTestExecSql } from "../../../../test/helpers/data/withTestExecSql";
-
 import { buildInitialOrganizationPolicyRequest } from "../../../data/principals/organizationPolicyRequest";
 import { shareRemoteContainerWithGroup } from "./shareWithGroup";
 
@@ -68,6 +71,10 @@ test("shareRemoteContainerWithGroup grants a managed principal with the selected
       memberGroupId: "members-group",
       organizationId: parent.projection.organizationId,
       signingKeyPair: groupSigningKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: parent.encapsulationPublicKey,
+        userId: groupSignerUserId,
+      }),
       userId: groupSignerUserId,
     }),
   );
@@ -131,15 +138,41 @@ test("shareRemoteContainerWithGroup grants a managed principal with the selected
       expectedGroupName: "Admins",
       recipientGroupId: groupId,
       resolveProjectionUserKey: createParentProjectionUserKeyResolver(parent),
-      resolveTrustedUserIdentity: async (userId) => {
-        expect(userId).toBe(groupSignerUserId);
-        return createTestTrustedUserIdentity({
-          encapsulationPublicKey: parent.encapsulationPublicKey,
-          signingKeyFingerprint: groupSigningFingerprint,
-          signingPublicKey: groupSigningKeyPair.signingPublicKey,
-          userId,
-        });
-      },
+      resolveTrustedUserIdentity: Object.assign(
+        async (userId: string) => {
+          if (userId === parent.userId) {
+            return createParentProjectionUserKeyResolver(parent)(userId);
+          }
+          expect(userId).toBe(groupSignerUserId);
+          return createTestTrustedUserIdentity({
+            encapsulationPublicKey: parent.encapsulationPublicKey,
+            signingKeyFingerprint: groupSigningFingerprint,
+            signingPublicKey: groupSigningKeyPair.signingPublicKey,
+            userId,
+          });
+        },
+        {
+          userDeviceChain: async (
+            identity: Parameters<
+              NonNullable<
+                ReturnType<
+                  typeof createParentProjectionUserKeyResolver
+                >["userDeviceChain"]
+              >
+            >[0],
+          ) => {
+            const parentResolver =
+              createParentProjectionUserKeyResolver(parent);
+            if (identity.userId === parent.userId) {
+              return parentResolver.userDeviceChain?.(identity) ?? null;
+            }
+            const groupResolver = createTestTrustedUserIdentityLookupResolver(
+              () => null,
+            );
+            return groupResolver.userDeviceChain?.(identity) ?? null;
+          },
+        },
+      ),
       signedAt: SIGNED_AT,
       signingKeyPair: groupSigningKeyPair,
       targetSecretKey: parent.secretKey,
@@ -247,6 +280,10 @@ test("shareRemoteContainerWithGroup accepts empty groups signed by an org admin"
       memberGroupId: "members-group",
       organizationId: parent.projection.organizationId,
       signingKeyPair: groupSigningKeyPair,
+      userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+        publicKey: parent.encapsulationPublicKey,
+        userId: groupSignerUserId,
+      }),
       userId: groupSignerUserId,
     },
   );
@@ -306,15 +343,17 @@ test("shareRemoteContainerWithGroup accepts empty groups signed by an org admin"
           }),
         recipientGroupId: groupId,
         resolveProjectionUserKey: createParentProjectionUserKeyResolver(parent),
-        resolveTrustedUserIdentity: async (userId) => {
-          expect(userId).toBe(groupSignerUserId);
-          return createTestTrustedUserIdentity({
-            encapsulationPublicKey: groupEncapsulationKeyPair.publicKey,
-            signingKeyFingerprint: groupSigningFingerprint,
-            signingPublicKey: groupSigningKeyPair.signingPublicKey,
-            userId,
-          });
-        },
+        resolveTrustedUserIdentity: createTestTrustedUserIdentityLookupResolver(
+          (userId) => {
+            expect(userId).toBe(groupSignerUserId);
+            return createTestTrustedUserIdentity({
+              encapsulationPublicKey: groupEncapsulationKeyPair.publicKey,
+              signingKeyFingerprint: groupSigningFingerprint,
+              signingPublicKey: groupSigningKeyPair.signingPublicKey,
+              userId,
+            });
+          },
+        ),
         signedAt: SIGNED_AT,
         targetSecretKey: parent.secretKey,
       }),

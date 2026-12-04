@@ -405,7 +405,7 @@ test("createRemoteDocument rejects substituted KEK material before submitting", 
   const parent = await createParentProjection();
   const tamperedProjection = await substituteFirstProjectionUserWrapMaterial({
     projection: parent.projection,
-    publicKey: parent.encapsulationPublicKey,
+    publicKey: parent.userEncryptionPublicKey,
     userId: parent.userId,
   });
   let createCalled = false;

@@ -152,7 +152,6 @@ export async function createPrincipalReciteFixture(input: {
           containerId,
           containerKey: crypto.getRandomValues(new Uint8Array(32)),
           metadataDocumentId: `${containerId}-metadata-document`,
-          recipientEncapsulationPublicKey: memberKem.publicKey,
           signedAt: SIGNED_AT,
         });
         return [

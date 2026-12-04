@@ -41,16 +41,24 @@ test.each(["rollback", "invalid_shape", "missing_dependency"] as const)(
         execSql,
         localVersionVector: null,
         persistedState: persistedStateFromProjection(fixture.writerProjection),
-        resolveProjectionUserKey: async (userId) => {
-          if (injectRollback) {
-            injectRollback = false;
-            throw new KeyingVerificationError(
-              code,
-              "cached projection is behind the local checkpoint",
-            );
-          }
-          return fixture.resolveProjectionUserKey(userId);
-        },
+        resolveProjectionUserKey: Object.assign(
+          async (userId: string) => {
+            if (injectRollback) {
+              injectRollback = false;
+              throw new KeyingVerificationError(
+                code,
+                "cached projection is behind the local checkpoint",
+              );
+            }
+            return fixture.resolveProjectionUserKey(userId);
+          },
+          fixture.resolveProjectionUserKey.userDeviceChain
+            ? {
+                userDeviceChain:
+                  fixture.resolveProjectionUserKey.userDeviceChain,
+              }
+            : {},
+        ),
         targetSecretKey: fixture.secretKey,
         writerProjection: fixture.writerProjection,
         resolveWriterPublicKey: writerKeyResolver(fixture),
@@ -91,16 +99,23 @@ test("persisted read-only sync retries a getter-origin rollback after eviction",
       execSql,
       localVersionVector: null,
       persistedState: persistedStateFromProjection(fixture.writerProjection),
-      resolveProjectionUserKey: async (userId) => {
-        if (injectRollback) {
-          injectRollback = false;
-          throw new KeyingVerificationError(
-            "rollback",
-            "fetched projection lost a race with a local checkpoint",
-          );
-        }
-        return fixture.resolveProjectionUserKey(userId);
-      },
+      resolveProjectionUserKey: Object.assign(
+        async (userId: string) => {
+          if (injectRollback) {
+            injectRollback = false;
+            throw new KeyingVerificationError(
+              "rollback",
+              "fetched projection lost a race with a local checkpoint",
+            );
+          }
+          return fixture.resolveProjectionUserKey(userId);
+        },
+        fixture.resolveProjectionUserKey.userDeviceChain
+          ? {
+              userDeviceChain: fixture.resolveProjectionUserKey.userDeviceChain,
+            }
+          : {},
+      ),
       targetSecretKey: fixture.secretKey,
       resolveWriterPublicKey: writerKeyResolver(fixture),
     });

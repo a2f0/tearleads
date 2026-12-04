@@ -14,6 +14,7 @@ import {
   storePrincipalState as storeVerifiedPrincipalState,
 } from "../../../test/helpers/principalState";
 import { replacePrincipalMemberEnvelopesInTestTransaction as replaceCurrentPrincipalMemberEnvelopes } from "../../../test/helpers/principalStateTransactions";
+import { seedGenesisUserDeviceState } from "../../../test/helpers/userDeviceStateFixtures";
 import {
   listCurrentPrincipalMemberEnvelopes,
   type listCurrentPrincipalMemberRecipients,
@@ -36,11 +37,21 @@ async function insertUserWithRecipientKey(
     encapsulationKeyFingerprint: await toFingerprint(publicKey),
     defaultOrganizationId: crypto.randomUUID(),
   });
+  const deviceState = await seedGenesisUserDeviceState({
+    userId,
+    signingPublicKey: signingKeys.signingPublicKey,
+    signingPrivateKey: signingKeys.signingPrivateKey,
+    encapsulationPublicKey: publicKey,
+  });
 
   return {
     ...signingKeys,
     signerUserId: userId,
     signerUserKeyFingerprint: fingerprint,
+    userDeviceStateHash: deviceState.stateHash,
+    userKeyEpoch: deviceState.keyEpoch,
+    userEncryptionKem: deviceState.userEncryptionKem,
+    userEncryptionKeyFingerprint: deviceState.userEncryptionKeyFingerprint,
   };
 }
 
@@ -57,6 +68,8 @@ function toMemberEnvelopeInputs(
 
     return {
       userId: recipient.userId,
+      userDeviceStateHash: recipient.userDeviceStateHash,
+      userKeyEpoch: recipient.userKeyEpoch,
       memberKeyFingerprint: recipient.memberKeyFingerprint,
       kemCipherText: bytesToBase64(wrappedSecretEntry.kemCipherText),
       wrappedKey: bytesToBase64(wrappedSecretEntry.wrappedKey),
@@ -83,7 +96,7 @@ test("replaceCurrentPrincipalMemberEnvelopes stores the current direct member wr
   // Bob is an ordinary second user. This block used to stand up a nested group
   // principal and make it a member; principals contain only users now.
   // His own signing keypair: the users table enforces a unique fingerprint.
-  await insertUserWithRecipientKey(
+  const bobUser = await insertUserWithRecipientKey(
     bobUserId,
     bobKem.publicKey,
     generateSigningSeedAndKeyPair(),
@@ -101,20 +114,28 @@ test("replaceCurrentPrincipalMemberEnvelopes stores the current direct member wr
     },
   ];
   const wrappedSecretEntries = await wrapDekForRecipients(groupKem.secretKey, [
-    bobKem.publicKey,
-    aliceKem.publicKey,
+    bobUser.userEncryptionKem.publicKey,
+    aliceSigner.userEncryptionKem.publicKey,
   ]);
   const memberEnvelopes = toMemberEnvelopeInputs(
     [
       {
         userId: bobUserId,
-        memberKeyFingerprint: await toFingerprint(bobKem.publicKey),
-        encapsulationPublicKey: bytesToBase64(bobKem.publicKey),
+        userDeviceStateHash: bobUser.userDeviceStateHash,
+        userKeyEpoch: bobUser.userKeyEpoch,
+        memberKeyFingerprint: bobUser.userEncryptionKeyFingerprint,
+        encapsulationPublicKey: bytesToBase64(
+          bobUser.userEncryptionKem.publicKey,
+        ),
       },
       {
         userId: aliceUserId,
-        memberKeyFingerprint: await toFingerprint(aliceKem.publicKey),
-        encapsulationPublicKey: bytesToBase64(aliceKem.publicKey),
+        userDeviceStateHash: aliceSigner.userDeviceStateHash,
+        userKeyEpoch: aliceSigner.userKeyEpoch,
+        memberKeyFingerprint: aliceSigner.userEncryptionKeyFingerprint,
+        encapsulationPublicKey: bytesToBase64(
+          aliceSigner.userEncryptionKem.publicKey,
+        ),
       },
     ],
     wrappedSecretEntries,
@@ -151,15 +172,16 @@ test("replaceCurrentPrincipalMemberEnvelopes stores the current direct member wr
       db,
     ),
   );
-  // With no identity row held by the transaction, the members' recipient keys
-  // are one read of the recipient columns, never the signing keys beside them.
+  // Member recipient keys now come from `user_device_states` rather than
+  // `users`.
   expect(
     queries
       .map(({ sql }) => /^select (.*) from "users" /.exec(sql)?.[1])
       .filter((columns) => columns !== undefined),
-  ).toEqual([
-    '"id", "encapsulation_public_key", "encapsulation_key_fingerprint"',
-  ]);
+  ).toEqual([]);
+  expect(
+    queries.some(({ sql }) => sql.includes('from "user_device_states"')),
+  ).toBe(true);
 
   // Envelopes come back ordered by user id. That used to be a two-level sort on
   // (member kind, id) which put a user member first regardless of its random
@@ -176,13 +198,13 @@ test("replaceCurrentPrincipalMemberEnvelopes stores the current direct member wr
     [
       {
         userId: bobUserId,
-        memberKeyFingerprint: await toFingerprint(bobKem.publicKey),
+        memberKeyFingerprint: bobUser.userEncryptionKeyFingerprint,
         stateHash: storedState.stateHash,
         epoch: 1,
       },
       {
         userId: aliceUserId,
-        memberKeyFingerprint: await toFingerprint(aliceKem.publicKey),
+        memberKeyFingerprint: aliceSigner.userEncryptionKeyFingerprint,
         stateHash: storedState.stateHash,
         epoch: 1,
       },
@@ -212,7 +234,7 @@ test("replaceCurrentPrincipalMemberEnvelopes rejects stale state hashes even whe
     aliceKem.publicKey,
     { signingPrivateKey, signingPublicKey },
   );
-  await insertUserWithRecipientKey(bobUserId, bobKem.publicKey);
+  const bobUser = await insertUserWithRecipientKey(bobUserId, bobKem.publicKey);
 
   const initialMembers = [{ userId: aliceUserId }];
   const initialProjection = [
@@ -223,7 +245,7 @@ test("replaceCurrentPrincipalMemberEnvelopes rejects stale state hashes even whe
   ];
   const [initialWrappedSecretEntry] = await wrapDekForRecipients(
     groupKem.secretKey,
-    [aliceKem.publicKey],
+    [aliceSigner.userEncryptionKem.publicKey],
   );
   if (!initialWrappedSecretEntry) {
     throw new Error("Missing initial wrapped group key");
@@ -231,7 +253,9 @@ test("replaceCurrentPrincipalMemberEnvelopes rejects stale state hashes even whe
   const initialMemberEnvelopes = [
     {
       userId: aliceUserId,
-      memberKeyFingerprint: await toFingerprint(aliceKem.publicKey),
+      userDeviceStateHash: aliceSigner.userDeviceStateHash,
+      userKeyEpoch: aliceSigner.userKeyEpoch,
+      memberKeyFingerprint: aliceSigner.userEncryptionKeyFingerprint,
       kemCipherText: bytesToBase64(initialWrappedSecretEntry.kemCipherText),
       wrappedKey: bytesToBase64(initialWrappedSecretEntry.wrappedKey),
     },
@@ -270,19 +294,30 @@ test("replaceCurrentPrincipalMemberEnvelopes rejects stale state hashes even whe
   ];
   const nextWrappedSecretEntries = await wrapDekForRecipients(
     groupKem.secretKey,
-    [aliceKem.publicKey, bobKem.publicKey],
+    [
+      aliceSigner.userEncryptionKem.publicKey,
+      bobUser.userEncryptionKem.publicKey,
+    ],
   );
   const nextMemberEnvelopes = toMemberEnvelopeInputs(
     [
       {
         userId: aliceUserId,
-        memberKeyFingerprint: await toFingerprint(aliceKem.publicKey),
-        encapsulationPublicKey: bytesToBase64(aliceKem.publicKey),
+        userDeviceStateHash: aliceSigner.userDeviceStateHash,
+        userKeyEpoch: aliceSigner.userKeyEpoch,
+        memberKeyFingerprint: aliceSigner.userEncryptionKeyFingerprint,
+        encapsulationPublicKey: bytesToBase64(
+          aliceSigner.userEncryptionKem.publicKey,
+        ),
       },
       {
         userId: bobUserId,
-        memberKeyFingerprint: await toFingerprint(bobKem.publicKey),
-        encapsulationPublicKey: bytesToBase64(bobKem.publicKey),
+        userDeviceStateHash: bobUser.userDeviceStateHash,
+        userKeyEpoch: bobUser.userKeyEpoch,
+        memberKeyFingerprint: bobUser.userEncryptionKeyFingerprint,
+        encapsulationPublicKey: bytesToBase64(
+          bobUser.userEncryptionKem.publicKey,
+        ),
       },
     ],
     nextWrappedSecretEntries,

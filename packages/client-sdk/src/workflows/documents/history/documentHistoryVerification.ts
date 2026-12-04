@@ -2,6 +2,7 @@ import { createReadOnlyDocument, isLoroRuntimeFailure } from "@tearleads/loro";
 import { DOCUMENTS_APP_KIND } from "../../../data/documents/documentConstants";
 import type { DocumentProjectorRegistryInput } from "../../../data/documents/documentKinds";
 import { processLoroRuntimeFailures } from "../../../data/documents/shared/sync/loroRuntimeFailureLedger";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../shared/runtimeInput";
 import { resolveDocumentCreateAuthor } from "../author";
 import { mergePersistedDocumentHistory } from "../historyContent";
 import { defaultDocumentsPersistence } from "../persistence";
@@ -146,8 +147,8 @@ export async function verifyDocumentHistory(input: {
   if (!record?.documentId) return historyVerificationUnavailable("not_synced");
   const { documentId } = record;
   const author = resolveDocumentCreateAuthor(runtime);
-  const keys = runtime.crypto.encapsulationKeyPair;
-  if (!author || !keys || !runtime.state.online) {
+  const secretKey = unwrapSecretKeysFromRuntimeCrypto(runtime.crypto);
+  if (!author || !secretKey || !runtime.state.online) {
     return historyVerificationUnavailable("offline");
   }
   if (!stillCurrent()) return historyVerificationUnavailable("interrupted");
@@ -175,7 +176,7 @@ export async function verifyDocumentHistory(input: {
       record,
       runtime,
       scope,
-      secretKey: keys.secretKey,
+      secretKey,
       signed,
       stillCurrent,
     });

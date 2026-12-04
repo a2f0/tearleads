@@ -82,6 +82,10 @@ test("property: a manifest whose grants differ from its signed event is refused"
           subjectId,
           accessLevel: existing?.accessLevel === "admin" ? "read" : "admin",
         };
+        const { createReferencedUserDeviceHead } = await import(
+          "../containerKek/containerUserRecipientKey.testFixtures"
+        );
+        const forgedHead = await createReferencedUserDeviceHead(subjectId);
         const forgedManifest = await deriveContainerAccessManifest({
           ...head.state,
           directGrants: sortedGrants([
@@ -90,6 +94,12 @@ test("property: a manifest whose grants differ from its signed event is refused"
             ),
             forgedGrant,
           ]),
+          referencedUserDeviceHeads: [
+            ...head.state.referencedUserDeviceHeads.filter(
+              (entry) => entry.userId !== subjectId,
+            ),
+            forgedHead,
+          ],
         });
         const forged = await verifyContainerAccessManifest({
           manifest: forgedManifest,
@@ -254,6 +264,10 @@ test("property: a same-epoch fork of a checkpointed container head is an equivoc
         subjectId: forkSubject,
         accessLevel: "read",
       };
+      const { createReferencedUserDeviceHead } = await import(
+        "../containerKek/containerUserRecipientKey.testFixtures"
+      );
+      const forkHead = await createReferencedUserDeviceHead(forkSubject);
       const fork = await containerSuccessor({
         body: {
           containerKeyPublicKey: previous.state.containerKeyPublicKey,
@@ -261,6 +275,7 @@ test("property: a same-epoch fork of a checkpointed container head is an equivoc
           containerKeyEpochId: previous.state.containerKeyEpochId,
           grant,
           referencedPrincipalHead: null,
+          referencedUserDeviceHead: forkHead,
         },
         previous,
         signer: chain.creator,
@@ -271,6 +286,12 @@ test("property: a same-epoch fork of a checkpointed container head is an equivoc
             ),
             grant,
           ]),
+          referencedUserDeviceHeads: [
+            ...previous.state.referencedUserDeviceHeads.filter(
+              (head) => head.userId !== forkSubject,
+            ),
+            forkHead,
+          ],
         },
       });
       const localCheckpoint = checkpointOf(honestHead);

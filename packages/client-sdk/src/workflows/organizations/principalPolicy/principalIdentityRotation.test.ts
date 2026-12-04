@@ -7,6 +7,7 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers/data/userEncryptionKeyFixtures";
 import { rewrapProjectionMemberEnvelopes } from "../../../data/principals/principalPolicyRecipients";
 
 test("rotations refuse recipient identities that do not match the continuing member commitment", async () => {
@@ -34,10 +35,22 @@ test("rotations refuse recipient identities that do not match the continuing mem
     ],
     secretKey: generateKemSeedAndKeyPair().secretKey,
   };
+  const userEncryptionKey = await createSyntheticUserEncryptionKeyTarget({
+    publicKey: kem.publicKey,
+    userId: user.userId,
+  });
   await expect(
-    rewrapProjectionMemberEnvelopes({ ...input, users: [replacement] }),
+    rewrapProjectionMemberEnvelopes({
+      ...input,
+      userEncryptionKeys: [userEncryptionKey],
+      users: [replacement],
+    }),
   ).rejects.toBeInstanceOf(KeyingVerificationError);
   await expect(
-    rewrapProjectionMemberEnvelopes({ ...input, users: [user] }),
+    rewrapProjectionMemberEnvelopes({
+      ...input,
+      userEncryptionKeys: [userEncryptionKey],
+      users: [user],
+    }),
   ).resolves.toHaveLength(1);
 });

@@ -14,6 +14,7 @@ import type { ExecSql } from "../sqlite/sqlSchema";
 import type {
   DeviceSignerResolver,
   TrustedUserIdentity,
+  UserDeviceChainResolver,
 } from "../trustedUserIdentity";
 
 export type ProjectionUserKey = TrustedUserIdentity;
@@ -23,6 +24,8 @@ export type ProjectionUserKeyResolver = ((
 ) => Promise<ProjectionUserKey | null>) & {
   /** Resolves a device that signed for a user this resolver returned. */
   readonly deviceSigner?: DeviceSignerResolver;
+  /** Resolves the verified device chain for a user this resolver returned. */
+  readonly userDeviceChain?: UserDeviceChainResolver;
 };
 
 export type PrincipalPolicyCache = Map<string, PrincipalPolicyCurrentEvidence>;

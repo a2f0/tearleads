@@ -39,7 +39,10 @@ test("a cursor whose group-name hydration failed does not cover a hint", async (
     ...base,
     crypto: {
       ...base.crypto,
-      encapsulationKeyPair: {} as NonNullable<
+      encapsulationKeyPair: {
+        publicKey: new Uint8Array(32),
+        secretKey: new Uint8Array(32),
+      } as NonNullable<
         InternalWorkflowRuntimeInput["crypto"]["encapsulationKeyPair"]
       >,
     },

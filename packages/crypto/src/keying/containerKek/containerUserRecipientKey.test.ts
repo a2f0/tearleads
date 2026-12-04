@@ -24,6 +24,8 @@ test("KEK verification binds every user recipient label to its identity", async 
   });
   const wrap = state.wraps[0];
   if (!wrap) throw new Error("Missing fixture wrap");
+  const head = manifest.state.referencedUserDeviceHeads[0];
+  if (!head) throw new Error("Missing fixture user device head");
   const verifyLabel = (recipientKeyEpochId: string) =>
     verifyContainerKekState({
       containerManifest: manifest,
@@ -32,6 +34,8 @@ test("KEK verification binds every user recipient label to its identity", async 
       userRecipientKeys: [
         {
           userId,
+          userDeviceStateHash: head.userDeviceStateHash,
+          userKeyEpoch: head.userKeyEpoch,
           recipientKeyEpochId,
           recipientKeyFingerprint: wrap.recipientKeyFingerprint,
         },
@@ -39,9 +43,10 @@ test("KEK verification binds every user recipient label to its identity", async 
     });
   expect((await verifyLabel(wrap.recipientKeyEpochId)).ok).toBe(true);
   for (const label of [
-    `user:another-user:encapsulation:${wrap.recipientKeyFingerprint}`,
-    `user:${userId}:encapsulation:${await fixtureHash("another-key")}`,
-    `user:${userId}:1:${wrap.recipientKeyFingerprint}`,
+    `user:another-user:${head.userKeyEpoch}:${head.userDeviceStateHash}`,
+    `user:${userId}:2:${head.userDeviceStateHash}`,
+    `user:${userId}:${head.userKeyEpoch}:${await fixtureHash("another-state")}`,
+    `user:${userId}:encapsulation:${wrap.recipientKeyFingerprint}`,
   ]) {
     expectVerificationError(await verifyLabel(label), "invalid_shape");
   }

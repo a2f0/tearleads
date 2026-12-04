@@ -14,6 +14,7 @@ import {
   policyReceiptFromBundle,
   principalPolicyHead,
 } from "../data/principalPolicyFixtures";
+import { createSyntheticUserEncryptionKeyTarget } from "../data/userEncryptionKeyFixtures";
 import { currentPolicyAcknowledgementFixture } from "./currentPolicyAcknowledgement";
 
 export async function currentPolicyPublicationFixture(
@@ -43,6 +44,12 @@ export async function currentPolicyPublicationFixture(
       await buildOrganizationGroupDirectoryPolicyRequest({
         currentUserSecretKey: null,
         adminProjection: history.admin.currentProjection,
+        adminUserEncryptionKeys: [
+          await createSyntheticUserEncryptionKeyTarget({
+            publicKey: identity.encapsulationPublicKey,
+            userId: identity.userId,
+          }),
+        ],
         adminUsers: [identity],
         // Without the signer's key the successor rotates, so the
         // publication also retires the predecessor's key.

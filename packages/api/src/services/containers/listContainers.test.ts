@@ -33,6 +33,7 @@ import {
 } from "../../../test/helpers/principalState";
 import { replacePrincipalMemberEnvelopesInTestTransaction } from "../../../test/helpers/principalStateTransactions";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
+import { seedGenesisUserDeviceState } from "../../../test/helpers/userDeviceStateFixtures";
 import type { StoredPrincipalState } from "../../access/read/principalStateStore";
 import { storeVerifiedAccessManifest } from "../../access/write/accessManifestStore";
 import { listContainers } from "./listContainers";
@@ -158,6 +159,16 @@ async function storeTestUser(input: {
     encapsulationKeyFingerprint: await toFingerprint(input.user.kem.publicKey),
     defaultOrganizationId: input.organizationId,
   });
+  const deviceState = await seedGenesisUserDeviceState({
+    device: input.user.device,
+    userId: input.user.userId,
+    signingPublicKey: input.user.signing.signingPublicKey,
+    signingPrivateKey: input.user.signing.signingPrivateKey,
+    encapsulationPublicKey: input.user.kem.publicKey,
+    userKeyEpochSecret: input.user.userKeyEpochSecret,
+  });
+  input.user.userDeviceStateHash = deviceState.stateHash;
+  input.user.userKeyEpoch = deviceState.keyEpoch;
 }
 
 async function storeContainerManifest(input: {
@@ -184,6 +195,14 @@ async function storeContainerManifest(input: {
           },
         ]
       : input.directGrants;
+  const referencedUserDeviceHeads = directGrants
+    .filter((grant) => grant.subjectType === "user")
+    .map((grant) => ({
+      userId: grant.subjectId,
+      userDeviceStateHash: "0".repeat(64),
+      userKeyEpoch: 1,
+      keyFingerprint: "1".repeat(64),
+    }));
   const body: ContainerCreateAccessEventBody = {
     containerKeyPublicKey:
       containerWrappingPublicKeyForTest(containerKeyEpochId),
@@ -195,6 +214,7 @@ async function storeContainerManifest(input: {
     containerKeyEpochId,
     directGrants,
     referencedPrincipalHeads: input.referencedPrincipalHeads,
+    referencedUserDeviceHeads,
   };
   const { event, eventHash } = await signContainerEvent({
     body,
@@ -220,6 +240,7 @@ async function storeContainerManifest(input: {
     containerKeyEpochId,
     directGrants: body.directGrants,
     referencedPrincipalHeads: body.referencedPrincipalHeads,
+    referencedUserDeviceHeads: body.referencedUserDeviceHeads,
   };
   const manifest = await deriveContainerAccessManifest(state);
   const manifestHash = await computeAccessManifestHash(manifest);

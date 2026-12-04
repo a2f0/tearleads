@@ -18,7 +18,7 @@ import {
 } from "../../../../test/helpers/data/containerFixtures";
 import { createResponse } from "../../../../test/helpers/data/documentFixtures";
 import { createLinkSetResponseFromRequest } from "../../../../test/helpers/data/documentResponseFixtures";
-import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createTestTrustedUserIdentityResolver } from "../../../../test/helpers/data/trustedUserIdentity";
 import { createContainerMutationServiceFixture } from "../../../../test/helpers/workflows/containerMutationServiceFixture";
 import { createChildContainerProjection } from "../../../../test/helpers/workflows/projectionHierarchy";
 import { verifyDocumentWriterProjection } from "../../../data/keyingProjectionVerification/document/documentProjectionVerification";
@@ -38,7 +38,7 @@ async function createScenario() {
   const parent = await createParentProjection();
   const other = await createContainerWriterProjectionFixture({
     containerId: "other-root-container",
-    encapsulationPublicKey: parent.encapsulationPublicKey,
+    encapsulationPublicKey: parent.userEncryptionPublicKey,
     organizationId: parent.projection.organizationId,
     signerKeyFingerprint: parent.author.signerKeyFingerprint,
     signerPrivateKey: parent.author.signerPrivateKey,
@@ -213,28 +213,33 @@ test("a stale dependency path never replaces the authorizing path for its leaf",
     const organizationId = parent.projection.organizationId;
     const malloryKem = generateKemSeedAndKeyPair();
     const mallory = await createAuthor({ organizationId, userId: "mallory" });
-    const identities = new Map([
-      [
-        parent.userId,
-        createTestTrustedUserIdentity({
-          encapsulationPublicKey: parent.encapsulationPublicKey,
-          signingKeyFingerprint: parent.author.signerKeyFingerprint,
-          signingPublicKey: parent.signingPublicKey,
-          userId: parent.userId,
-        }),
-      ],
-      [
-        "mallory",
-        createTestTrustedUserIdentity({
-          encapsulationPublicKey: malloryKem.publicKey,
-          signingKeyFingerprint: mallory.author.signerKeyFingerprint,
-          signingPublicKey: mallory.signingPublicKey,
-          userId: "mallory",
-        }),
-      ],
-    ]);
-    const resolveIdentity = async (userId: string) =>
-      identities.get(userId) ?? null;
+    const ownerResolver = createParentProjectionUserKeyResolver(parent);
+    const malloryResolver = createTestTrustedUserIdentityResolver({
+      encapsulationPublicKey: malloryKem.publicKey,
+      signingKeyFingerprint: mallory.author.signerKeyFingerprint,
+      signingPublicKey: mallory.signingPublicKey,
+      userId: "mallory",
+    });
+    const resolveIdentity = Object.assign(
+      async (userId: string) =>
+        userId === parent.userId
+          ? ownerResolver(userId)
+          : userId === "mallory"
+            ? malloryResolver(userId)
+            : null,
+      {
+        userDeviceChain: async (
+          identity: Parameters<
+            NonNullable<typeof ownerResolver.userDeviceChain>
+          >[0],
+        ) =>
+          identity.userId === parent.userId
+            ? (ownerResolver.userDeviceChain?.(identity) ?? null)
+            : identity.userId === "mallory"
+              ? (malloryResolver.userDeviceChain?.(identity) ?? null)
+              : null,
+      },
+    );
     // The child is created under the root's first head.
     const child = await createChildContainerProjection({
       containerId: "dependency-no-overwrite-child",

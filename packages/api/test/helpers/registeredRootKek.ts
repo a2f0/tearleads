@@ -38,7 +38,7 @@ export async function recoverRegisteredRootKek(input: {
       kemCipherText: base64ToBytes(envelope.kemCipherText),
       wrappedKey: base64ToBytes(envelope.wrappedKey),
     })),
-    input.owner.kem.secretKey,
+    input.owner.userEncryptionKem.secretKey,
   );
   const plaintextKek = await unwrapDek(
     [

@@ -175,6 +175,8 @@ describe("userRecipientKeysFromRequest", () => {
     ({ userRecipientKeys }) as unknown as ContainerMutationRequest;
   const key = () => ({
     userId: "user-id",
+    userDeviceStateHash: "a".repeat(64),
+    userKeyEpoch: 1,
     recipientKeyEpochId: "recipient-key-epoch-id",
     recipientKeyFingerprint: "recipient-fingerprint",
   });
@@ -185,6 +187,16 @@ describe("userRecipientKeysFromRequest", () => {
       "an empty user id",
       [{ ...key(), userId: "" }],
       "userRecipientKeys[0].userId is invalid",
+    ],
+    [
+      "a missing device state hash",
+      [without(key(), "userDeviceStateHash")],
+      "userRecipientKeys[0].userDeviceStateHash is invalid",
+    ],
+    [
+      "a zero user key epoch",
+      [{ ...key(), userKeyEpoch: 0 }],
+      "userRecipientKeys[0].userKeyEpoch is invalid",
     ],
     [
       "a missing epoch id",

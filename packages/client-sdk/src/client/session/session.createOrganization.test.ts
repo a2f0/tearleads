@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ApiClient } from "@tearleads/api-client";
+import { userDeviceStateCheckpoint } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
 import type { OrganizationBillingResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
@@ -10,9 +11,11 @@ import {
   setGeneratedIdentity,
 } from "../../../test/helpers/data/clientTestSupport";
 import { respondToOrganizationProvisioning } from "../../../test/helpers/data/organizationProvisioningResponder";
+import { createTestUserDeviceState } from "../../../test/helpers/data/userEncryptionKeyFixtures";
 import { clientSqlTables, containers } from "../../data/sqlite/schema";
 import { getClientSQLitePersistenceRuntime } from "../../data/sqlite/sqlitePersistenceRuntime";
 import { ensureSqlTables } from "../../data/sqlite/sqlTableSchema";
+import { saveUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import type { ExecSql } from "../../sqlite";
 import { createIdentity } from "../identity";
 import { Database } from "../runtime/database";
@@ -95,6 +98,36 @@ function createHarness(input: {
   return { identity, session };
 }
 
+async function enrollTestDevice(
+  execSql: ExecSql,
+  identity: ReturnType<typeof createIdentity>,
+  userId: string,
+): Promise<void> {
+  const signingKeyPair = identity.signingKeyPair;
+  const encapsulationKeyPair = identity.encapsulationKeyPair;
+  if (!signingKeyPair || !encapsulationKeyPair) {
+    throw new Error("expected generated identity keys");
+  }
+  const deviceState = await createTestUserDeviceState({
+    encapsulationKeyPair,
+    signingKeyPair,
+    userId,
+  });
+  await saveUserDeviceEnrollment(
+    execSql,
+    { identityTrustDomain: "https://api.example.test", userId },
+    {
+      checkpoint: userDeviceStateCheckpoint(deviceState.progress),
+      deviceId: deviceState.device.deviceId,
+      encapsulationKeyPair: deviceState.device.encapsulationKeyPair,
+      keyEpochSecrets: [deviceState.epoch1Secret],
+      signingKeyPair: deviceState.device.signingKeyPair,
+      status: "enrolled",
+    },
+    () => undefined,
+  );
+}
+
 test("createOrganization returns the provisioned organization", async () => {
   const { close, execSql } = await createTestExecSql(
     "session-create-organization-test",
@@ -106,18 +139,20 @@ test("createOrganization returns the provisioned organization", async () => {
 
   try {
     await setGeneratedIdentity(identity);
-    session.setContext({ userId: crypto.randomUUID() });
+    const userId = crypto.randomUUID();
+    session.setContext({ userId });
+    await enrollTestDevice(execSql, identity, userId);
 
     const result = await session.createOrganization();
     if (!result) throw new Error("expected organization");
     expect(session.organizationId).toBeNull();
     const signingFingerprint = identity.signingFingerprint;
-    const userId = session.userId;
-    if (!signingFingerprint || !userId)
+    const sessionUserId = session.userId;
+    if (!signingFingerprint || !sessionUserId)
       throw new Error("expected session identity");
     expect(session.snapshot.rootAcknowledgments).toContainEqual({
       signingFingerprint,
-      userId,
+      userId: sessionUserId,
       organizationId: result.organizationId,
       rootContainerId: result.containerId,
     });
@@ -150,7 +185,9 @@ test("createOrganization discards the result after the identity changes", async 
 
   try {
     await setGeneratedIdentity(identity);
-    session.setContext({ userId: crypto.randomUUID() });
+    const userId = crypto.randomUUID();
+    session.setContext({ userId });
+    await enrollTestDevice(execSql, identity, userId);
     // The identity is replaced while the provisioning request is in flight.
     // The organization was created under keys that no longer describe the
     // active identity, so the caller must not receive it — and the workflow
@@ -183,6 +220,7 @@ test("native restore replays its organization after a client reload", async () =
     await setGeneratedIdentity(first.identity);
     const userId = crypto.randomUUID();
     first.session.setContext({ userId });
+    await enrollTestDevice(execSql, first.identity, userId);
     const beforeReload =
       await first.session.prepareNativeSubscriptionRestoreOrganization();
     invariant(beforeReload, "expected native restore organization");
@@ -242,11 +280,13 @@ test("recoverPurgedOrganization waits for purge and rebinds local data to a fres
         localUpdatedAt: "2026-08-01T00:00:00.000Z",
       });
     await setGeneratedIdentity(identity);
+    const userId = crypto.randomUUID();
     session.setContext({
       defaultOrganizationId: oldOrganizationId,
       organizationId: oldOrganizationId,
-      userId: crypto.randomUUID(),
+      userId,
     });
+    await enrollTestDevice(execSql, identity, userId);
 
     const recovered =
       await session.recoverPurgedOrganization(oldOrganizationId);
@@ -284,7 +324,9 @@ test("recoverPurgedOrganization rejects recovery while deletion is still running
   });
   try {
     await setGeneratedIdentity(identity);
-    session.setContext({ userId: crypto.randomUUID() });
+    const userId = crypto.randomUUID();
+    session.setContext({ userId });
+    await enrollTestDevice(execSql, identity, userId);
     await expect(
       session.recoverPurgedOrganization(crypto.randomUUID()),
     ).rejects.toThrow("cannot be recovered before its purge finishes");
@@ -322,11 +364,13 @@ test("recoverPurgedOrganization waits for replacement billing before local rebin
         localUpdatedAt: "2026-08-01T00:00:00.000Z",
       });
     await setGeneratedIdentity(identity);
+    const userId = crypto.randomUUID();
     session.setContext({
       defaultOrganizationId: oldOrganizationId,
       organizationId: oldOrganizationId,
-      userId: crypto.randomUUID(),
+      userId,
     });
+    await enrollTestDevice(execSql, identity, userId);
 
     let billingError: PurgedOrganizationRecoveryBillingRequiredError | null =
       null;

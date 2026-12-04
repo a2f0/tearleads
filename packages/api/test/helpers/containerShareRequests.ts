@@ -50,12 +50,19 @@ export async function buildGrantRequest(input: {
     subjectId: input.recipient.userId,
     accessLevel: "read" as const,
   };
+  const referencedUserDeviceHead = {
+    userId: recipientKey.userId,
+    userDeviceStateHash: recipientKey.userDeviceStateHash,
+    userKeyEpoch: recipientKey.userKeyEpoch,
+    keyFingerprint: recipientKey.recipientKeyFingerprint,
+  };
   const body: ContainerAccessEventBody = {
     containerKeyPublicKey: previous.state.containerKeyPublicKey,
     eventType: "container.grant",
     containerKeyEpochId: previous.state.containerKeyEpochId,
     grant,
     referencedPrincipalHead: null,
+    referencedUserDeviceHead,
   };
   const event = await signAndCheckContainerEvent({
     body,
@@ -76,6 +83,12 @@ export async function buildGrantRequest(input: {
       previousManifestHash: input.previous.manifestHash,
       eventHash: event.eventHash,
       directGrants: [...previous.state.directGrants, grant],
+      referencedUserDeviceHeads: [
+        ...previous.state.referencedUserDeviceHeads.filter(
+          (head) => head.userId !== referencedUserDeviceHead.userId,
+        ),
+        referencedUserDeviceHead,
+      ],
     },
     event,
   );
@@ -146,6 +159,7 @@ export async function buildGroupGrantRequest(input: {
     containerKeyEpochId: previous.state.containerKeyEpochId,
     grant,
     referencedPrincipalHead: input.principalReference,
+    referencedUserDeviceHead: null,
   };
   const event = await signAndCheckContainerEvent({
     body,

@@ -15,6 +15,7 @@ import { assertProjectionVerificationCurrent } from "../../../../data/keyingProj
 import { openPrincipalPolicyBundleReader } from "../../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import type { PrincipalPolicyCurrentEvidence } from "../../../../data/principalContracts/principalPolicyEvidence";
 import type { CurrentPolicyReferenceResolver } from "../../../../data/principals/currentPolicyReferenceResolver";
+import type { UnwrapSecretKey } from "../../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
 import { selectReplacementPrincipalPolicyReferences } from "../rotation/replacementPrincipalPolicyReferences";
 import { buildMaterializedContainerRekeyPlan } from "./index";
@@ -45,7 +46,7 @@ export interface CarriedRekeyPlanningInput {
     | undefined;
   readonly resolveProjectionUserKey: ProjectionUserKeyResolver;
   readonly stillCurrent?: (() => boolean) | undefined;
-  readonly targetSecretKey: Uint8Array;
+  readonly targetSecretKey: UnwrapSecretKey;
   readonly warmReferencedPrincipalPolicies?:
     | ReferencedPrincipalPolicyWarmer
     | undefined;

@@ -114,6 +114,7 @@ test("required purge evidence reaches every recursive container predecessor", as
     predecessorBridgeHash: await fixtureHash(
       "recursive-evidence-predecessor-bridge",
     ),
+    referencedUserDeviceHeads: initial.state.referencedUserDeviceHeads,
     subjectId: historicalHead.principalId,
     subjectType: "group",
   };
@@ -156,16 +157,23 @@ test("required purge evidence reaches every recursive container predecessor", as
   expect(revokedVerification.ok).toBe(true);
   if (!revokedVerification.ok) throw revokedVerification.error;
   expect(revoked.state).toEqual(revokedVerification.value.state);
-  const grantBody: ContainerAccessEventBody = {
+  const referencedUserDeviceHead = {
+    keyFingerprint: "0".repeat(64),
+    userDeviceStateHash: "a".repeat(64),
+    userId: "recursive-evidence-reader",
+    userKeyEpoch: 1,
+  };
+  const grantBody = {
     containerKeyPublicKey: revoked.state.containerKeyPublicKey,
-    eventType: "container.grant",
+    eventType: "container.grant" as const,
     containerKeyEpochId: revoked.state.containerKeyEpochId,
     grant: {
-      accessLevel: "read",
+      accessLevel: "read" as const,
       subjectId: "recursive-evidence-reader",
-      subjectType: "user",
+      subjectType: "user" as const,
     },
     referencedPrincipalHead: null,
+    referencedUserDeviceHead,
   };
   const grantEvent = await createVerifiedContainerAccessEvent({
     body: grantBody,
@@ -178,6 +186,10 @@ test("required purge evidence reaches every recursive container predecessor", as
   const grantedState: ContainerAccessManifestState = {
     ...revoked.state,
     directGrants: [...revoked.state.directGrants, grantBody.grant],
+    referencedUserDeviceHeads: [
+      ...revoked.state.referencedUserDeviceHeads,
+      referencedUserDeviceHead,
+    ],
     epoch: revoked.state.epoch + 1,
     eventHash: grantEvent.eventHash,
     previousManifestHash: revoked.manifestHash,

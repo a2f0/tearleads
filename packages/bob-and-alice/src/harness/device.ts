@@ -50,6 +50,7 @@ interface DeviceStorage {
 export class Device {
   private deviceFirstHandle: DeviceFirstContainerContents | null = null;
   private treeStore: ContainerContentsStore | null = null;
+  private readonly unsubscribeRuntime: () => void;
   private retired = false;
 
   private constructor(
@@ -58,7 +59,18 @@ export class Device {
     private readonly storage: DeviceStorage,
     private readonly origin: string,
     private readonly keys: DeviceKeys,
-  ) {}
+  ) {
+    this.unsubscribeRuntime = sdk.runtime.subscribe(() => {
+      if (this.retired) return;
+      if (!this.deviceFirstHandle && !this.treeStore) return;
+      const runtime = this.sdk.containerContents.workflowRuntime();
+      if (this.deviceFirstHandle) {
+        this.deviceFirstHandle.view.updateRuntime(runtime);
+      } else {
+        this.treeStore?.updateRuntime(runtime);
+      }
+    });
+  }
 
   static async register(origin: string, label: string) {
     const keys: DeviceKeys = {
@@ -169,8 +181,9 @@ export class Device {
     if (this.retired) throw new Error(`${this.label} is already retired`);
     const organizationId = this.organizationId;
     const twoFactorDeviceToken = this.sdk.session.snapshot.twoFactorDeviceToken;
-    this.sdk.dispose();
     this.retired = true;
+    this.unsubscribeRuntime();
+    this.sdk.dispose();
     let next: Device | undefined;
     try {
       next = await Device.open(
@@ -204,6 +217,9 @@ export class Device {
   async reload(online = true): Promise<Device> {
     if (this.retired) throw new Error(`${this.label} is already retired`);
     const snapshot = this.sdk.session.snapshot;
+    const hadEncryptionKeys =
+      (this.sdk.runtime.input().crypto.userEncryptionSecretKeys?.length ?? 0) >
+      0;
     const restored: SessionContext = {
       authToken: snapshot.authToken,
       containerId: snapshot.containerId,
@@ -215,8 +231,9 @@ export class Device {
       twoFactorDeviceToken: snapshot.twoFactorDeviceToken,
       userId: snapshot.userId,
     };
-    this.sdk.dispose();
     this.retired = true;
+    this.unsubscribeRuntime();
+    this.sdk.dispose();
     let next: Device | undefined;
     try {
       next = await Device.open(
@@ -227,6 +244,15 @@ export class Device {
         online,
       );
       next.sdk.session.setContext(restored);
+      if (hadEncryptionKeys && restored.userId) {
+        const reloaded = next;
+        await until(
+          () =>
+            (reloaded.sdk.runtime.input().crypto.userEncryptionSecretKeys
+              ?.length ?? 0) > 0,
+          `${this.label} user encryption keys`,
+        );
+      }
       return next;
     } catch (error) {
       next?.sdk.dispose();
@@ -268,13 +294,20 @@ export class Device {
   async openDeviceFirst(): Promise<DeviceFirstContainerContents> {
     if (!this.deviceFirstHandle) {
       const opened = this.sdk.deviceFirst.open();
-      opened.view.updateRuntime(this.sdk.containerContents.workflowRuntime());
-      await until(
-        () => opened.containerStore.getSnapshot().ready,
-        `${this.label} device-first tree`,
-      );
       this.deviceFirstHandle = opened;
       this.treeStore = opened.containerStore;
+      opened.view.updateRuntime(this.sdk.containerContents.workflowRuntime());
+      try {
+        await until(
+          () => opened.containerStore.getSnapshot().ready,
+          `${this.label} device-first tree`,
+        );
+      } catch (error) {
+        this.deviceFirstHandle = null;
+        this.treeStore = null;
+        throw error;
+      }
+      opened.view.updateRuntime(this.sdk.containerContents.workflowRuntime());
     }
     return this.deviceFirstHandle;
   }
@@ -282,9 +315,15 @@ export class Device {
   async tree(): Promise<ContainerContentsStore> {
     if (!this.treeStore) {
       const store = this.sdk.containerContents.openTree();
-      store.updateRuntime(this.sdk.containerContents.workflowRuntime());
-      await until(() => store.getSnapshot().ready, `${this.label} tree`);
       this.treeStore = store;
+      store.updateRuntime(this.sdk.containerContents.workflowRuntime());
+      try {
+        await until(() => store.getSnapshot().ready, `${this.label} tree`);
+      } catch (error) {
+        this.treeStore = null;
+        throw error;
+      }
+      store.updateRuntime(this.sdk.containerContents.workflowRuntime());
     }
     return this.treeStore;
   }
@@ -404,6 +443,7 @@ export class Device {
   dispose(): void {
     if (this.retired) return;
     this.retired = true;
+    this.unsubscribeRuntime();
     this.sdk.dispose();
     this.storage.transport.dispose();
     this.storage.database.close();

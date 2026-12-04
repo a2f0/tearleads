@@ -21,6 +21,7 @@ import {
 } from "@tearleads/validators/request";
 import { execSqlClientFromExecSql } from "../../../test/helpers/data/execSqlClient";
 import { respondToRegistration } from "../../../test/helpers/data/organizationProvisioningResponder";
+import { createSyntheticUserEncryptionKeyTarget } from "../../../test/helpers/data/userEncryptionKeyFixtures";
 import { readStoredDocumentState } from "../../data/documents/documentKinds";
 import { decryptDocumentSyncUpdates } from "../../data/documents/shared/crypto";
 import { deriveStableDocumentId } from "../../data/documents/shared/stableDocumentId";
@@ -96,12 +97,18 @@ async function expectSettledProfile(input: {
 test("atomic profile initial syncs import cleanly into a fresh peer", async () => {
   const signingKeyPair = generateSigningSeedAndKeyPair();
   const encapsulationKeyPair = generateKemSeedAndKeyPair();
+  const userId = crypto.randomUUID();
   const artifacts = await buildOrganizationProvisioningArtifacts({
     identityTrustDomain: "https://api.example.test",
     encapsulationKeyPair,
     rootContainerId: crypto.randomUUID(),
     signingKeyPair,
-    userId: crypto.randomUUID(),
+    userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      publicKey: encapsulationKeyPair.publicKey,
+      userId,
+    }),
+    userEncryptionKeyPair: encapsulationKeyPair,
+    userId,
   });
   const authorFingerprint = await toFingerprint(
     signingKeyPair.signingPublicKey,
@@ -159,12 +166,19 @@ test("atomic profile initial syncs import cleanly into a fresh peer", async () =
 });
 
 test("organization provisioning shares profile idempotency keys with later ensures", async () => {
+  const encapsulationKeyPair = generateKemSeedAndKeyPair();
+  const userId = crypto.randomUUID();
   const artifacts = await buildOrganizationProvisioningArtifacts({
     identityTrustDomain: "https://api.example.test",
-    encapsulationKeyPair: generateKemSeedAndKeyPair(),
+    encapsulationKeyPair,
     rootContainerId: crypto.randomUUID(),
     signingKeyPair: generateSigningSeedAndKeyPair(),
-    userId: crypto.randomUUID(),
+    userEncryptionKey: await createSyntheticUserEncryptionKeyTarget({
+      publicKey: encapsulationKeyPair.publicKey,
+      userId,
+    }),
+    userEncryptionKeyPair: encapsulationKeyPair,
+    userId,
   });
   const localId = getOrganizationProfileDocumentLocalId({
     organizationId: artifacts.organizationId,
@@ -215,6 +229,7 @@ test("registerIdentity settles acknowledged profiles", async () => {
         initialOrganizationProfileDocument,
         initialSystemContainers,
         acceptedLegalTermsVersion,
+        initialUserDeviceState,
       ] = args;
       if (
         !initialRosterProfileContainer ||
@@ -237,6 +252,7 @@ test("registerIdentity settles acknowledged profiles", async () => {
         initialRosterProfileContainer,
         initialRosterProfileDocument,
         initialSystemContainers,
+        initialUserDeviceState,
         organizationId,
         rootContainerId,
         signingPublicKey: bytesToBase64(signingPublicKey),

@@ -1,4 +1,5 @@
 import type { ApiClient } from "@tearleads/api-client";
+import type { UserDeviceChainProgress } from "@tearleads/crypto";
 import type { DocumentProjectorRegistry } from "../../data/documents/documentKinds";
 import { deleteDocumentPlacements } from "../../data/persistence/container-contents/documentContainerProjectionPersistence";
 import type { DocumentPlacementCleanup } from "../../data/persistence/documents/documentsPersistence";
@@ -122,8 +123,13 @@ interface WorkflowRuntimeDependencies {
   api: ApiClient;
   blobs: Blobs;
   database: Database;
-  /** The device key the install signs artifacts with; absent in harnesses. */
-  deviceKeys?: Pick<InstallDeviceKeyHolder, "for" | "subscribe"> | undefined;
+  /** The device key and user encryption keys for the active session; absent in harnesses. */
+  deviceKeys?:
+    | Pick<
+        InstallDeviceKeyHolder,
+        "encryptionSecretKeysFor" | "for" | "subscribe"
+      >
+    | undefined;
   documentProjectors: DocumentProjectorRegistry;
   events: Events;
   getDomainScope: () => DomainScope;
@@ -132,6 +138,9 @@ interface WorkflowRuntimeDependencies {
   log: (message: string) => void;
   logError: (message: string | Error, cause?: unknown) => void;
   network: Network;
+  onOwnUserDeviceChainProgress?:
+    | ((progress: UserDeviceChainProgress) => Promise<void>)
+    | undefined;
   peerScope?: string | null;
   principalHistoryKeyProvider?: PrincipalHistoryKeyProvider | undefined;
   principalMutationTimeoutMs?: number | undefined;
@@ -363,6 +372,31 @@ function runtimeInputUtilities(
   return util;
 }
 
+function buildRuntimeCryptoInput(
+  dependencies: WorkflowRuntimeDependencies,
+): WorkflowRuntimeCryptoInput {
+  return {
+    artifactSigner:
+      dependencies.deviceKeys?.for({
+        authToken: dependencies.session.authToken,
+        rootFingerprint: dependencies.identity.signingFingerprint,
+      }) ?? null,
+    encapsulationKeyPair: dependencies.identity.encapsulationKeyPair,
+    signingFingerprint: dependencies.identity.signingFingerprint,
+    signingKeyPair: dependencies.identity.signingKeyPair,
+    ...(dependencies.deviceKeys
+      ? {
+          userEncryptionSecretKeys:
+            dependencies.deviceKeys.encryptionSecretKeysFor({
+              databaseId: dependencies.database.id,
+              rootFingerprint: dependencies.identity.signingFingerprint,
+              userId: dependencies.session.userId,
+            }),
+        }
+      : {}),
+  };
+}
+
 function createRuntimeInputFactory(
   dependencies: WorkflowRuntimeDependencies,
   bindIdentityResolver: () => TrustedUserIdentityResolver,
@@ -387,16 +421,7 @@ function createRuntimeInputFactory(
         : containerId) ?? null;
 
     auth = reuseIfShallowEqual(auth, sessionAuthInput(dependencies));
-    crypto = reuseIfShallowEqual(crypto, {
-      artifactSigner:
-        dependencies.deviceKeys?.for({
-          authToken: dependencies.session.authToken,
-          rootFingerprint: dependencies.identity.signingFingerprint,
-        }) ?? null,
-      encapsulationKeyPair: dependencies.identity.encapsulationKeyPair,
-      signingFingerprint: dependencies.identity.signingFingerprint,
-      signingKeyPair: dependencies.identity.signingKeyPair,
-    });
+    crypto = reuseIfShallowEqual(crypto, buildRuntimeCryptoInput(dependencies));
     infra = reuseIfShallowEqual(infra, {
       blobStore: sessionLifetime(dependencies.session).bindBlobStore(
         dependencies.blobs.store,

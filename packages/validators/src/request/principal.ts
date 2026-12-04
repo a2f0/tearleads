@@ -11,6 +11,7 @@ import {
 import {
   CANONICAL_SIGNED_AT_PATTERN,
   isCanonicalSignedAt,
+  MAX_USER_KEY_EPOCH,
   SIGNED_AT_CONTRACT,
 } from "../util";
 import { ContainerMutationRequestSchema } from "./container";
@@ -88,7 +89,9 @@ export type PrincipalStateEncryptedPayloadRequest = z.infer<
 const PrincipalMemberEnvelopeRequestSchema = loosePlainObject({
   kemCipherText: z.string(),
   memberKeyFingerprint: z.string(),
+  userDeviceStateHash: sha256HexStringSchema,
   userId: uuidV4StringSchema,
+  userKeyEpoch: boundedPositiveIntegerSchema(MAX_USER_KEY_EPOCH),
   wrappedKey: z.string(),
 });
 

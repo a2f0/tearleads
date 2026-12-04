@@ -67,11 +67,24 @@ test("create organization operation owns its HTTP contract metadata", () => {
     401: SessionFailureResponseSchema,
     403: ErrorResponseSchema,
     404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
+    409: createOrganizationOperation.failureResponses[409],
     410: createOrganizationOperation.failureResponses[410],
     500: ErrorResponseSchema,
     503: ErrorResponseSchema,
   });
+  const conflict = createOrganizationOperation.failureResponses[409];
+  expect(
+    conflict.safeParse({
+      error: "Stale epoch",
+      code: "user_key_epoch_stale",
+    }).success,
+  ).toBe(true);
+  expect(conflict.safeParse({ error: "Root container in use" }).success).toBe(
+    true,
+  );
+  expect(
+    conflict.safeParse({ error: "Stale epoch", code: "unknown" }).success,
+  ).toBe(false);
   const terminal = createOrganizationOperation.failureResponses[410];
   expect(
     terminal.safeParse({

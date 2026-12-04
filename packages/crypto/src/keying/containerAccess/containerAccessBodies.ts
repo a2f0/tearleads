@@ -9,10 +9,16 @@ import {
   readString,
   throwVerification,
 } from "../core/shared";
+import {
+  normalizeReferencedUserDeviceHead,
+  normalizeReferencedUserDeviceHeads,
+  referencedUserDeviceKey,
+} from "../userDeviceState/userDeviceHead";
 import { normalizeContainerReciteAccessEventBody } from "./containerAccessReciteBody";
 import { normalizeContainerRekeyAccessEventBody } from "./containerAccessRekeyBody";
 import {
   assertReferencedPrincipalHeadsMatchDirectGrants,
+  assertReferencedUserDeviceHeadsMatchDirectGrants,
   managedGrantReferenceKey,
   normalizeContainerAccessKeyState,
   normalizeContainerDirectGrant,
@@ -49,11 +55,13 @@ function normalizeContainerCreateAccessEventBody(
       "parentContainerId",
       "parentManifestHash",
       "referencedPrincipalHeads",
+      "referencedUserDeviceHeads",
     ],
     "container.create event body",
   );
   const directGrants = record.directGrants;
   const referencedPrincipalHeads = record.referencedPrincipalHeads;
+  const referencedUserDeviceHeads = record.referencedUserDeviceHeads;
 
   if (!Array.isArray(directGrants)) {
     throwVerification(
@@ -66,6 +74,13 @@ function normalizeContainerCreateAccessEventBody(
     throwVerification(
       "invalid_shape",
       "container.create event body.referencedPrincipalHeads must be an array",
+    );
+  }
+
+  if (!Array.isArray(referencedUserDeviceHeads)) {
+    throwVerification(
+      "invalid_shape",
+      "container.create event body.referencedUserDeviceHeads must be an array",
     );
   }
 
@@ -84,10 +99,16 @@ function normalizeContainerCreateAccessEventBody(
   const normalizedDirectGrants = normalizeContainerDirectGrants(directGrants);
   const normalizedReferencedPrincipalHeads =
     normalizeContainerGrantPrincipalHeads(referencedPrincipalHeads);
+  const normalizedReferencedUserDeviceHeads =
+    normalizeReferencedUserDeviceHeads(referencedUserDeviceHeads);
 
   assertReferencedPrincipalHeadsMatchDirectGrants({
     directGrants: normalizedDirectGrants,
     referencedPrincipalHeads: normalizedReferencedPrincipalHeads,
+  });
+  assertReferencedUserDeviceHeadsMatchDirectGrants({
+    directGrants: normalizedDirectGrants,
+    referencedUserDeviceHeads: normalizedReferencedUserDeviceHeads,
   });
 
   return {
@@ -97,6 +118,7 @@ function normalizeContainerCreateAccessEventBody(
     ...metadata,
     directGrants: normalizedDirectGrants,
     referencedPrincipalHeads: normalizedReferencedPrincipalHeads,
+    referencedUserDeviceHeads: normalizedReferencedUserDeviceHeads,
   };
 }
 
@@ -111,6 +133,7 @@ function normalizeContainerGrantAccessEventBody(
       "eventType",
       "grant",
       "referencedPrincipalHead",
+      "referencedUserDeviceHead",
     ],
     "container.grant event body",
   );
@@ -119,6 +142,10 @@ function normalizeContainerGrantAccessEventBody(
     record.referencedPrincipalHead === null
       ? null
       : normalizeContainerGrantPrincipalHead(record.referencedPrincipalHead);
+  const referencedUserDeviceHead =
+    record.referencedUserDeviceHead === null
+      ? null
+      : normalizeReferencedUserDeviceHead(record.referencedUserDeviceHead);
   const managedGrantKey = managedGrantReferenceKey(grant);
 
   if (managedGrantKey === null && referencedPrincipalHead !== null) {
@@ -139,6 +166,24 @@ function normalizeContainerGrantAccessEventBody(
     );
   }
 
+  if (grant.subjectType !== "user" && referencedUserDeviceHead !== null) {
+    throwVerification(
+      "missing_dependency",
+      "container.grant group grants must not include a referenced user device head",
+    );
+  }
+
+  if (
+    grant.subjectType === "user" &&
+    (!referencedUserDeviceHead ||
+      referencedUserDeviceKey(referencedUserDeviceHead) !== grant.subjectId)
+  ) {
+    throwVerification(
+      "missing_dependency",
+      "container.grant user grants must include the matching referenced user device head",
+    );
+  }
+
   return {
     eventType: "container.grant",
     ...normalizeContainerAccessKeyState({
@@ -147,6 +192,7 @@ function normalizeContainerGrantAccessEventBody(
     }),
     grant,
     referencedPrincipalHead,
+    referencedUserDeviceHead,
   };
 }
 
@@ -162,11 +208,19 @@ function normalizeContainerRevokeAccessEventBody(
       "keyringHash",
       "parentManifestHash",
       "predecessorBridgeHash",
+      "referencedUserDeviceHeads",
       "subjectId",
       "subjectType",
     ],
     "container.revoke event body",
   );
+
+  if (!Array.isArray(record.referencedUserDeviceHeads)) {
+    throwVerification(
+      "invalid_shape",
+      "container.revoke event body.referencedUserDeviceHeads must be an array",
+    );
+  }
 
   return {
     eventType: "container.revoke",
@@ -189,6 +243,9 @@ function normalizeContainerRevokeAccessEventBody(
       "predecessorBridgeHash",
       "container.revoke event body",
     ),
+    referencedUserDeviceHeads: normalizeReferencedUserDeviceHeads(
+      record.referencedUserDeviceHeads,
+    ),
     subjectId: readString(record, "subjectId", "container.revoke event body"),
     subjectType: normalizeContainerGrantSubjectType(
       record.subjectType,
@@ -210,9 +267,17 @@ function normalizeContainerMoveAccessEventBody(
       "parentContainerId",
       "parentManifestHash",
       "predecessorBridgeHash",
+      "referencedUserDeviceHeads",
     ],
     "container.move event body",
   );
+
+  if (!Array.isArray(record.referencedUserDeviceHeads)) {
+    throwVerification(
+      "invalid_shape",
+      "container.move event body.referencedUserDeviceHeads must be an array",
+    );
+  }
 
   return {
     eventType: "container.move",
@@ -233,6 +298,9 @@ function normalizeContainerMoveAccessEventBody(
       record,
       "predecessorBridgeHash",
       "container.move event body",
+    ),
+    referencedUserDeviceHeads: normalizeReferencedUserDeviceHeads(
+      record.referencedUserDeviceHeads,
     ),
   };
 }

@@ -55,13 +55,17 @@ async function createSignedPolicy(input: {
     input.recipients.map(async (recipient) => {
       const [wrappedKey] = await wrapDekForRecipients(
         input.principalKem.secretKey,
-        [recipient.kem.publicKey],
+        [recipient.userEncryptionKem.publicKey],
       );
       invariant(wrappedKey, "expected principal member envelope");
 
       return {
         userId: recipient.userId,
-        memberKeyFingerprint: await toFingerprint(recipient.kem.publicKey),
+        userDeviceStateHash: recipient.userDeviceStateHash,
+        userKeyEpoch: recipient.userKeyEpoch,
+        memberKeyFingerprint: await toFingerprint(
+          recipient.userEncryptionKem.publicKey,
+        ),
         kemCipherText: bytesToBase64(wrappedKey.kemCipherText),
         wrappedKey: bytesToBase64(wrappedKey.wrappedKey),
       };
@@ -276,7 +280,7 @@ test.each([
     const principalKem = generateKemSeedAndKeyPair();
     const recipientKem = substituteRecipient
       ? generateKemSeedAndKeyPair()
-      : actor.kem;
+      : actor.userEncryptionKem;
     const [envelope] = await wrapDekForRecipients(principalKem.secretKey, [
       recipientKem.publicKey,
     ]);
@@ -290,6 +294,8 @@ test.each([
     const memberEnvelopes = [
       {
         userId: actor.userId,
+        userDeviceStateHash: actor.userDeviceStateHash,
+        userKeyEpoch: actor.userKeyEpoch,
         memberKeyFingerprint: await toFingerprint(recipientKem.publicKey),
         kemCipherText: bytesToBase64(envelope.kemCipherText),
         wrappedKey: bytesToBase64(envelope.wrappedKey),
@@ -359,7 +365,7 @@ test.each([
           signedPolicy.projection[0]?.identityBundleFingerprint,
         );
         expect(staged[3][0]?.memberKeyFingerprint).toBe(
-          await toFingerprint(actor.kem.publicKey),
+          await toFingerprint(actor.userEncryptionKem.publicKey),
         );
       }
     } finally {

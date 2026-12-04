@@ -1,3 +1,4 @@
+import type { UserDeviceChainProgress } from "@tearleads/crypto";
 import {
   runWithSecurityIncidentReporting,
   type SecurityIncidentReporter,
@@ -6,12 +7,13 @@ import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import {
   createApiUserDeviceChainSource,
   createApiUserIdentitySource,
-  createDeviceSignerResolver,
   createTrustedUserIdentityService,
+  createUserDeviceChainResolver,
   type DeviceSignerResolver,
   type StagedUserIdentityOptions,
   type StagedUserIdentityResolver,
   type TrustedUserIdentityResolver,
+  type UserDeviceChainResolver,
 } from "../../data/trustedUserIdentity";
 import type { Identity } from "../identity";
 import type { Session } from "../session/sessionTypes";
@@ -26,6 +28,9 @@ export function createRuntimeIdentityResolution(
       "encapsulationKeyPair" | "signingKeyPair" | "signingFingerprint"
     >;
     readonly identityTrustDomain: string | null;
+    readonly onOwnUserDeviceChainProgress?:
+      | ((progress: UserDeviceChainProgress) => Promise<void>)
+      | undefined;
     readonly reportSecurityIncident: SecurityIncidentReporter;
     readonly session: Pick<Session, "userId" | "organizationId">;
   },
@@ -64,9 +69,22 @@ export function createRuntimeIdentityResolution(
   // A refusal here is the refusal of the artifact being verified, so the
   // workflow verifying it reports it, as it does any other verification
   // failure of that artifact.
-  const deviceSigner = createDeviceSignerResolver(
+  const {
+    resolveDeviceSigner: deviceSigner,
+    resolveUserDeviceChain: rawUserDeviceChain,
+  } = createUserDeviceChainResolver(
     createApiUserDeviceChainSource(dependencies.api),
   );
+  const userDeviceChain: UserDeviceChainResolver = async (
+    identity,
+    options,
+  ) => {
+    const progress = await rawUserDeviceChain(identity, options);
+    if (progress && progress.userId === dependencies.session.userId) {
+      await dependencies.onOwnUserDeviceChainProgress?.(progress);
+    }
+    return progress;
+  };
   const resolveTrustedUserIdentity: TrustedUserIdentityResolver = Object.assign(
     (userId: string) =>
       report(userId, () => trustedUserIdentityService.resolve(userId)),
@@ -88,6 +106,7 @@ export function createRuntimeIdentityResolution(
         );
       },
       deviceSigner,
+      userDeviceChain,
     },
   );
   return { trustedUserIdentityService, resolveTrustedUserIdentity };
@@ -123,7 +142,7 @@ export function bindSessionIdentityResolver(
         },
       },
     );
-    const { deviceSigner } = resolve;
+    const { deviceSigner, userDeviceChain } = resolve;
     if (deviceSigner) {
       const guarded: DeviceSignerResolver = async (identity, citation) => {
         guard();
@@ -133,6 +152,15 @@ export function bindSessionIdentityResolver(
         return key;
       };
       Object.assign(bound, { deviceSigner: guarded });
+    }
+    if (userDeviceChain) {
+      const guarded: UserDeviceChainResolver = async (identity, options) => {
+        guard();
+        const progress = await userDeviceChain(identity, options);
+        guard();
+        return progress;
+      };
+      Object.assign(bound, { userDeviceChain: guarded });
     }
     cached = { epoch: signIn.epoch, resolve: bound };
     return bound;

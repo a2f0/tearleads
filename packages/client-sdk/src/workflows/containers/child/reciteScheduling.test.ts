@@ -7,8 +7,8 @@ import type { ContainerReciteResponse } from "@tearleads/validators/response";
 import {
   createMutationResponseFromRequest,
   createParentProjectionUserKeyResolver,
+  createRecipientIdentityResolver,
 } from "../../../../test/helpers/data/containerFixtures";
-import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
 import { createContainerMutationServiceFixture } from "../../../../test/helpers/workflows/containerMutationServiceFixture";
 import { createContainerReciteScenario } from "../../../../test/helpers/workflows/containerReciteFixtures";
 import { KeyingCheckpointRepository } from "../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
@@ -35,13 +35,11 @@ test("a completed share does not await a hanging descendant re-cite", async () =
         },
       },
       execSql: scenario.execSql,
-      resolveTrustedUserIdentity: async (userId) =>
-        createTestTrustedUserIdentity({
-          userId,
-          encapsulationPublicKey: recipientKem.publicKey,
-          signingPublicKey: recipientSigning.signingPublicKey,
-          signingKeyFingerprint: "recipient-signing-key",
-        }),
+      resolveTrustedUserIdentity: createRecipientIdentityResolver({
+        encapsulationPublicKey: recipientKem.publicKey,
+        signingPublicKey: recipientSigning.signingPublicKey,
+        signingKeyFingerprint: "recipient-signing-key",
+      }),
       encapsulationSecretKey: scenario.parent.secretKey,
     }).shareRemoteContainer({
       accessLevel: "read",
