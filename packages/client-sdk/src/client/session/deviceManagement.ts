@@ -3,6 +3,7 @@ import {
   authorUserDeviceState,
   createUserKeyEpochSecret,
   KeyingVerificationError,
+  openUserDeviceLabel,
   recoverUserKeyEpochSecrets,
   type UserDeviceChainProgress,
   type UserRootIdentity,
@@ -37,6 +38,8 @@ export interface UserDeviceSummary {
   readonly addedAt: string;
   /** Whether this install holds the device's keys. */
   readonly isThisInstall: boolean;
+  /** Optional display name sealed under the current key epoch, or null. */
+  readonly label: string | null;
 }
 
 export type RemoveUserDeviceOutcome =
@@ -58,10 +61,10 @@ export type RemoveUserDeviceOutcome =
   | { readonly status: "unavailable"; readonly reason: string };
 
 /** Commits lost to another install are re-read and retried this many times. */
-const MAX_ATTEMPTS = 3;
+export const MAX_ATTEMPTS = 3;
 const DEVICE_MANAGEMENT_TIMEOUT_MS = 30_000;
 
-function deadlined(caller: DeviceEnrollmentInput): Deadlined {
+export function deadlined(caller: DeviceEnrollmentInput): Deadlined {
   const signal = AbortSignal.timeout(
     caller.timeoutMs ?? DEVICE_MANAGEMENT_TIMEOUT_MS,
   );
@@ -72,7 +75,7 @@ function deadlined(caller: DeviceEnrollmentInput): Deadlined {
   };
 }
 
-function rootIdentity(input: DeviceEnrollmentInput): UserRootIdentity {
+export function rootIdentity(input: DeviceEnrollmentInput): UserRootIdentity {
   return {
     userId: input.userId,
     rootSigningPublicKey: input.rootSigningKeyPair.signingPublicKey,
@@ -80,7 +83,7 @@ function rootIdentity(input: DeviceEnrollmentInput): UserRootIdentity {
   };
 }
 
-function scopeOf(input: DeviceEnrollmentInput) {
+export function scopeOf(input: DeviceEnrollmentInput) {
   return {
     identityTrustDomain: input.identityTrustDomain,
     userId: input.userId,
@@ -88,7 +91,7 @@ function scopeOf(input: DeviceEnrollmentInput) {
 }
 
 /** The verified chain, checked against what this install verified before. */
-async function readOwnChain(input: Deadlined) {
+export async function readOwnChain(input: Deadlined) {
   const stored = await loadUserDeviceEnrollment(input.execSql, scopeOf(input));
   const progress = await readChain(input, rootIdentity(input));
   const checkpoint = stored?.status === "removed" ? null : stored?.checkpoint;
@@ -118,6 +121,52 @@ async function readOwnChain(input: Deadlined) {
   return { progress, stored };
 }
 
+async function resolveCurrentEpochSecret(
+  input: Deadlined,
+  progress: UserDeviceChainProgress,
+  stored: Awaited<ReturnType<typeof loadUserDeviceEnrollment>>,
+): Promise<Uint8Array | null> {
+  const keyEpoch = progress.head.keyEpoch;
+  if (
+    stored?.status === "enrolled" &&
+    stored.keyEpochSecrets.length >= keyEpoch
+  ) {
+    return stored.keyEpochSecrets[keyEpoch - 1] ?? null;
+  }
+  let head: Awaited<ReturnType<typeof readVerifiedHead>>;
+  try {
+    head = await readVerifiedHead(input, progress);
+  } catch (error) {
+    if (error instanceof KeyingVerificationError) throw error;
+    return null;
+  }
+  if (!head) return null;
+  const activeOwnDevice =
+    stored?.status === "enrolled" &&
+    standing(progress, stored.deviceId) === "active"
+      ? stored
+      : null;
+  try {
+    const secrets = await recoverUserKeyEpochSecrets(
+      activeOwnDevice
+        ? {
+            verified: head,
+            deviceId: activeOwnDevice.deviceId,
+            secretKey: activeOwnDevice.encapsulationKeyPair.secretKey,
+          }
+        : {
+            verified: head,
+            deviceId: null,
+            secretKey: input.rootRecoveryKeyPair.secretKey,
+          },
+    );
+    return secrets[keyEpoch - 1] ?? null;
+  } catch (error) {
+    if (error instanceof KeyingVerificationError) throw error;
+    return null;
+  }
+}
+
 /**
  * The devices the user's chain holds active, oldest first. Throws when the
  * chain cannot be read, and a `KeyingVerificationError` when it does not
@@ -126,22 +175,53 @@ async function readOwnChain(input: Deadlined) {
 export async function listUserDevices(
   caller: DeviceEnrollmentInput,
 ): Promise<UserDeviceSummary[]> {
-  const { progress, stored } = await readOwnChain(deadlined(caller));
-  return (progress?.devices ?? [])
-    .filter((device) => device.removedVersion === null)
-    .map((device) => ({
-      deviceId: device.deviceId,
-      addedAt: device.addedAt,
-      isThisInstall:
-        stored?.status !== "removed" && device.deviceId === stored?.deviceId,
-    }));
+  const input = deadlined(caller);
+  const { progress, stored } = await readOwnChain(input);
+  if (!progress) return [];
+  const activeDevices = progress.devices.filter(
+    (device) => device.removedVersion === null,
+  );
+  const hasAnyLabel = progress.head.devices.some(
+    (entry) => entry.encryptedLabel !== null,
+  );
+  const epochSecret = hasAnyLabel
+    ? await resolveCurrentEpochSecret(input, progress, stored)
+    : null;
+  const encryptedLabelsByDeviceId = new Map(
+    progress.head.devices.map((entry) => [
+      entry.deviceId,
+      entry.encryptedLabel,
+    ]),
+  );
+  return Promise.all(
+    activeDevices.map(async (device) => {
+      const encryptedLabel =
+        encryptedLabelsByDeviceId.get(device.deviceId) ?? null;
+      const label =
+        encryptedLabel && epochSecret
+          ? await openUserDeviceLabel({
+              secret: epochSecret,
+              userId: progress.userId,
+              deviceId: device.deviceId,
+              encryptedLabel,
+            }).catch(() => null)
+          : null;
+      return {
+        deviceId: device.deviceId,
+        addedAt: device.addedAt,
+        isThisInstall:
+          stored?.status !== "removed" && device.deviceId === stored?.deviceId,
+        label,
+      };
+    }),
+  );
 }
 
 /**
  * Where the chain stands on `deviceId`: holding it active, recording its
  * removal, or never having named it.
  */
-function standing(
+export function standing(
   progress: UserDeviceChainProgress,
   deviceId: string,
 ): "active" | "removed" | "unknown" {

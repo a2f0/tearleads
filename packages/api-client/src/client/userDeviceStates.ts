@@ -1,11 +1,26 @@
 import {
+  cancelDevicePairingOperation,
   commitUserDeviceStateOperation,
+  completeDevicePairingOperation,
+  createDevicePairingOperation,
+  devicePairingWireHeaderKeys,
+  getDevicePairingOperation,
+  getDevicePairingStatusOperation,
   getUserDeviceChainOperation,
   getUserDeviceKeysOperation,
 } from "@tearleads/validators/operation";
-import type { CommitUserDeviceStateRequest } from "@tearleads/validators/request";
 import type {
+  CommitUserDeviceStateRequest,
+  CompleteDevicePairingRequest,
+  CreateDevicePairingRequest,
+} from "@tearleads/validators/request";
+import type {
+  CancelDevicePairingResponse,
   CommitUserDeviceStateResponse,
+  CompleteDevicePairingResponse,
+  CreateDevicePairingResponse,
+  DevicePairingStatusResponse,
+  GetDevicePairingResponse,
   UserDeviceChainResponse,
   UserDeviceKeysResponse,
 } from "@tearleads/validators/response";
@@ -55,6 +70,70 @@ export class UserDeviceStateArea {
     return this.context.transport.requestResult(
       getUserDeviceKeysOperation,
       { params: {} },
+      options,
+    );
+  }
+
+  createDevicePairingResult(
+    body: CreateDevicePairingRequest,
+    options?: RequestResultOptions,
+  ): Promise<RequestResult<CreateDevicePairingResponse>> {
+    return this.context.transport.requestResult(
+      createDevicePairingOperation,
+      { body, params: {} },
+      options,
+    );
+  }
+
+  getDevicePairingResult(
+    pairingId: string,
+    options?: RequestResultOptions,
+  ): Promise<RequestResult<GetDevicePairingResponse>> {
+    return this.context.transport.requestResult(
+      getDevicePairingOperation,
+      { params: { pairingId } },
+      options,
+    );
+  }
+
+  completeDevicePairingResult(
+    pairingId: string,
+    body: CompleteDevicePairingRequest,
+    options?: RequestResultOptions,
+  ): Promise<RequestResult<CompleteDevicePairingResponse>> {
+    return this.context.transport.requestResult(
+      completeDevicePairingOperation,
+      { body, params: { pairingId } },
+      options,
+    );
+  }
+
+  getDevicePairingStatusResult(
+    pairingId: string,
+    statusToken: string,
+    options?: RequestResultOptions,
+  ): Promise<RequestResult<DevicePairingStatusResponse>> {
+    return this.context.transport.requestResult(
+      getDevicePairingStatusOperation,
+      {
+        headers: { [devicePairingWireHeaderKeys.statusToken]: statusToken },
+        params: { pairingId },
+      },
+      options,
+    );
+  }
+
+  cancelDevicePairingResult(
+    pairingId: string,
+    statusToken: string,
+    options?: RequestResultOptions,
+  ): Promise<RequestResult<CancelDevicePairingResponse>> {
+    return this.context.transport.requestResult(
+      cancelDevicePairingOperation,
+      {
+        headers: { [devicePairingWireHeaderKeys.statusToken]: statusToken },
+        params: { pairingId },
+      },
       options,
     );
   }

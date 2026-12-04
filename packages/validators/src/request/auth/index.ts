@@ -4,6 +4,16 @@ export {
   isChallengeRequest,
 } from "./challenge";
 export {
+  type CompleteDevicePairingRequest,
+  CompleteDevicePairingRequestSchema,
+  type CreateDevicePairingRequest,
+  CreateDevicePairingRequestSchema,
+  devicePairingIdSchema,
+  devicePairingStatusTokenSchema,
+  isCompleteDevicePairingRequest,
+  isCreateDevicePairingRequest,
+} from "./devicePairing";
+export {
   isTwoFactorConfirmationRequest,
   isTwoFactorEnableRequest,
   type TwoFactorConfirmationRequest,

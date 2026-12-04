@@ -8,16 +8,22 @@ import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKe
 import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import type { Identity } from "../identity";
 import type { Database } from "../runtime/database";
-import {
-  type DeviceEnrollmentInput,
-  enrollUserDevice,
-} from "./deviceEnrollment";
+import { enrollUserDevice } from "./deviceEnrollment";
 import {
   listUserDevices,
   type RemoveUserDeviceOutcome,
   removeUserDevice,
   type UserDeviceSummary,
 } from "./deviceManagement";
+import {
+  type ApproveDevicePairingOutcome,
+  approveDevicePairing,
+  type DevicePairingApproverInput,
+  type DevicePairingCandidate,
+  type InspectDevicePairingOutcome,
+  inspectDevicePairing,
+} from "./devicePairing";
+import { type RenameUserDeviceOutcome, renameUserDevice } from "./deviceRename";
 import type { DeviceEncryptionKeyScope } from "./installDeviceState";
 import { sessionLifetime } from "./sessionLifetime";
 import type {
@@ -149,7 +155,7 @@ export function createInstallDeviceHooks(
   };
 }
 
-/** The signed-in user's devices: what `tearleads.devices` offers a host. */
+/** The signed-in user's devices and pairing workflow: what `tearleads.devices` offers a host. */
 export interface UserDevices {
   /**
    * The devices the user's chain holds active, oldest first. Rejects when
@@ -161,6 +167,29 @@ export interface UserDevices {
    * unreachable server is an outcome; a chain that does not verify rejects.
    */
   remove(deviceId: string): Promise<RemoveUserDeviceOutcome>;
+  /**
+   * Renames an active device (or clears its label when null/empty) by sealing
+   * the label under the current key epoch and committing a successor state.
+   */
+  rename(
+    deviceId: string,
+    label: string | null,
+  ): Promise<RenameUserDeviceOutcome>;
+  /**
+   * Approving device: parses a scanned or pasted pairing token, fetches the
+   * pending rendezvous, and verifies the new device's self-signature and
+   * out-of-band commitment.
+   */
+  inspectPairing(rawToken: string): Promise<InspectDevicePairingOutcome>;
+  /**
+   * Approving device: commits the verified candidate device onto the user's
+   * device chain and completes the rendezvous with an HMAC-authenticated root
+   * identity payload.
+   */
+  approvePairing(
+    candidate: DevicePairingCandidate,
+    options?: { readonly label?: string | null | undefined },
+  ): Promise<ApproveDevicePairingOutcome>;
 }
 
 type CreateUserDevicesDependencies = Pick<
@@ -235,42 +264,46 @@ async function settleRemovedDeviceOutcome(
     : outcome;
 }
 
+function buildDeviceApproverInput(
+  dependencies: CreateUserDevicesDependencies,
+): DevicePairingApproverInput {
+  const { database, identity, identityTrustDomain } = dependencies;
+  const session = dependencies.session();
+  // One identity for the whole operation: a swap ends it.
+  const identitySnapshot = identity.snapshot;
+  const { encapsulationKeyPair, signingKeyPair } = identitySnapshot;
+  const { execSql } = database;
+  if (
+    !execSql ||
+    database.status !== "ready" ||
+    !identityTrustDomain ||
+    !session.isAuthenticated ||
+    !session.userId ||
+    !encapsulationKeyPair ||
+    !signingKeyPair
+  ) {
+    throw new Error("Managing devices needs a signed-in session");
+  }
+  const signedIn = session.captureSignIn();
+  return {
+    api: dependencies.api,
+    // Bound to this sign-in: a statement after it ends is refused.
+    execSql: sessionLifetime(session).bind(execSql),
+    identityTrustDomain,
+    isCurrent: () =>
+      signedIn() &&
+      database.execSql === execSql &&
+      identity.snapshot === identitySnapshot,
+    rootRecoveryKeyPair: encapsulationKeyPair,
+    rootSigningKeyPair: signingKeyPair,
+    userId: session.userId,
+  };
+}
+
 export function createUserDevices(
   dependencies: CreateUserDevicesDependencies,
 ): UserDevices {
-  const input = (): DeviceEnrollmentInput => {
-    const { database, identity, identityTrustDomain } = dependencies;
-    const session = dependencies.session();
-    // One identity for the whole operation: a swap ends it.
-    const identitySnapshot = identity.snapshot;
-    const { encapsulationKeyPair, signingKeyPair } = identitySnapshot;
-    const { execSql } = database;
-    if (
-      !execSql ||
-      database.status !== "ready" ||
-      !identityTrustDomain ||
-      !session.isAuthenticated ||
-      !session.userId ||
-      !encapsulationKeyPair ||
-      !signingKeyPair
-    ) {
-      throw new Error("Managing devices needs a signed-in session");
-    }
-    const signedIn = session.captureSignIn();
-    return {
-      api: dependencies.api,
-      // Bound to this sign-in: a statement after it ends is refused.
-      execSql: sessionLifetime(session).bind(execSql),
-      identityTrustDomain,
-      isCurrent: () =>
-        signedIn() &&
-        database.execSql === execSql &&
-        identity.snapshot === identitySnapshot,
-      rootRecoveryKeyPair: encapsulationKeyPair,
-      rootSigningKeyPair: signingKeyPair,
-      userId: session.userId,
-    };
-  };
+  const input = () => buildDeviceApproverInput(dependencies);
   const report = <T>(operation: () => Promise<T>) => {
     const session = dependencies.session();
     return runWithSecurityIncidentReporting(
@@ -285,6 +318,10 @@ export function createUserDevices(
     );
   };
   return {
+    approvePairing: async (candidate, options) =>
+      report(() => approveDevicePairing(input(), candidate, options)),
+    inspectPairing: async (rawToken) =>
+      report(() => inspectDevicePairing(input(), rawToken)),
     list: async () => report(() => listUserDevices(input())),
     remove: async (deviceId) => {
       // The sign-in the removal runs in, which a verified renewal keeps
@@ -321,13 +358,19 @@ export function createUserDevices(
         removalContext,
       );
     },
+    rename: async (deviceId, label) =>
+      report(() => renameUserDevice(input(), deviceId, label)),
   };
 }
 
 export { InstallDeviceKeyHolder } from "./installDeviceKeyHolder";
 export { retryInstallEnrollment } from "./retryInstallEnrollment";
 export type {
+  ApproveDevicePairingOutcome,
   DeviceEncryptionKeyScope,
+  DevicePairingCandidate,
+  InspectDevicePairingOutcome,
   RemoveUserDeviceOutcome,
+  RenameUserDeviceOutcome,
   UserDeviceSummary,
 };

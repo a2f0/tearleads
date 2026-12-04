@@ -3,6 +3,7 @@
 import "./schemaDescriptions/authAndBilling";
 import "./schemaDescriptions/blobs";
 import "./schemaDescriptions/containers";
+import "./schemaDescriptions/devicePairing";
 import "./schemaDescriptions/documentBaselineStages";
 import "./schemaDescriptions/documentPeerRestore";
 import "./schemaDescriptions/documentPullQueries";

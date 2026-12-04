@@ -4,6 +4,7 @@ export type IdentityManagerView =
   | "recovery-key"
   | "pin-lock"
   | "two-factor"
+  | "devices"
   | "active-sessions"
   | "local-data";
 
@@ -17,6 +18,7 @@ export function parseIdentityManagerRouteSegments(
     view === "recovery-key" ||
     view === "pin-lock" ||
     view === "two-factor" ||
+    view === "devices" ||
     view === "active-sessions" ||
     view === "local-data"
   ) {

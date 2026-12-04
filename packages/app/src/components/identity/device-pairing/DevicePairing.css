@@ -1,0 +1,8 @@
+.device-pairing-sas {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-align: center;
+  padding: 0.5rem 0.75rem;
+}

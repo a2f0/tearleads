@@ -8,6 +8,7 @@ import { LogoutConfirmationDialog } from "../../components/shared/LogoutConfirma
 import { useAutoProvisioningStatus } from "../../identity/autoProvisioningStatus";
 import { useAccountBootstrapProgress } from "../../identity/useAccountBootstrapProgress";
 import "./IdentityManager.css";
+import { IdentityManagerDevicesSection } from "./devices/IdentityManagerDevicesSection";
 import { useIdentityManager } from "./IdentityManagerController";
 import { useIdentityManagerSidebarPanel } from "./IdentityManagerSidebar";
 import { IdentityManagerMenu } from "./menu/IdentityManagerMenu";
@@ -76,6 +77,19 @@ function IdentityManagerSectionContent({
 
   if (view === "two-factor") {
     return <IdentityManagerTwoFactorSection model={model} />;
+  }
+
+  if (view === "devices") {
+    if (!model.canManageSessions) {
+      return (
+        <IdentityManagerSignInGate
+          message="Log in to view, rename, pair, and remove devices."
+          model={model}
+          title="Devices"
+        />
+      );
+    }
+    return <IdentityManagerDevicesSection />;
   }
 
   if (view === "local-data") {

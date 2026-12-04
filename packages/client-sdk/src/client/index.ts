@@ -310,7 +310,11 @@ export type {
   SecurityIncidents,
 } from "./securityIncidents";
 export type {
+  ApproveDevicePairingOutcome,
+  DevicePairingCandidate,
+  InspectDevicePairingOutcome,
   RemoveUserDeviceOutcome,
+  RenameUserDeviceOutcome,
   UserDeviceSummary,
   UserDevices,
 } from "./session/installDevice";
