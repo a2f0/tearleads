@@ -7,6 +7,8 @@ test.each([
   [12_345, "12.3 s"],
   [245_000, "4 min 05 s"],
   [119_600, "2 min 00 s"],
+  [59_949, "59.9 s"],
+  [59_950, "1 min 00 s"],
 ])("a duration of %p reads %s", (durationMs, text) => {
   expect(formatJobDuration(durationMs)).toBe(text);
 });

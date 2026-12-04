@@ -22,8 +22,10 @@ export const JOB_RUN_STATUS_LABELS: Record<RootJobRunStatus, string> = {
 export function formatJobDuration(durationMs: number | null): string {
   if (durationMs === null) return "Not finished";
   if (durationMs < 1_000) return `${durationMs} ms`;
-  if (durationMs < 60_000) return `${(durationMs / 1_000).toFixed(1)} s`;
-  // Round once, so 119.6 s reads 2 min 00 s rather than 1 min 60 s.
+  // Each unit is chosen after rounding to its precision, so 59.95 s reads
+  // 1 min 00 s rather than 60.0 s, and 119.6 s reads 2 min 00 s.
+  const tenths = Math.round(durationMs / 100);
+  if (tenths < 600) return `${(tenths / 10).toFixed(1)} s`;
   const totalSeconds = Math.round(durationMs / 1_000);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
