@@ -44,6 +44,7 @@ test("the principal state signer read joins the transaction's signer memo", asyn
   });
   const state = {
     principalId: crypto.randomUUID(),
+    signerDeviceId: "root",
     signerUserId: userId,
     signerUserKeyFingerprint: fingerprint,
   } as SignedPrincipalState;
@@ -56,6 +57,7 @@ test("the principal state signer read joins the transaction's signer memo", asyn
           fingerprint,
         );
         await expect(loadPrincipalStateSigner(state, tx)).resolves.toEqual({
+          kind: "active",
           signingPublicKey,
           userId,
         });

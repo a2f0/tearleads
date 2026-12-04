@@ -167,6 +167,7 @@ async function commitAndCacheGroupPolicyMutation(
         adminUsers,
         input.resolveTrustedUserIdentity,
       ),
+      signerDeviceId: input.policyContext.signerDeviceId,
       signerUserId: input.policyContext.signerUserId,
       signingFingerprint: input.policyContext.signingFingerprint,
       signingKeyPair: input.policyContext.signingKeyPair,
@@ -227,6 +228,7 @@ export async function addOrganizationGroupUser(input: {
   readonly groupId: string;
   readonly organizationId: string;
   readonly reportSecurityIncident?: SecurityIncidentReporter | undefined;
+  readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
@@ -334,6 +336,7 @@ export async function removeOrganizationGroupUser(input: {
   readonly organizationId: string;
   readonly removedUserId: string;
   readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
+  readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
@@ -416,20 +419,12 @@ export async function setOrganizationGroupContainerGrant(input: {
   readonly organizationId: string;
   readonly prepareContainerMutations: PrepareGroupContainerMutations;
   readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
+  readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
 }): Promise<AcknowledgedGroupPolicyBundle> {
-  const policyContext = await loadGroupPolicyMutationContext({
-    apiClient: input.apiClient,
-    execSql: input.execSql,
-    groupId: input.groupId,
-    organizationId: input.organizationId,
-    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
-    signerUserId: input.signerUserId,
-    signingFingerprint: input.signingFingerprint,
-    signingKeyPair: input.signingKeyPair,
-  });
+  const policyContext = await loadGroupPolicyMutationContext(input);
   const request = await buildSetGroupContainerGrantPolicyRequest({
     ...policyContext,
     accessLevel: input.accessLevel,
@@ -467,6 +462,7 @@ export async function rotateOrganizationGroupForAccessSetShrink(input: {
   readonly revokedContainerId: string;
   readonly prepareContainerMutations: PrepareGroupContainerMutations;
   readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
+  readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;

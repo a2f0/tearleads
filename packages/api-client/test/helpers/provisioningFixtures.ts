@@ -58,6 +58,7 @@ function initialPolicy(
       projectionRoot: "projection-root",
       signature: "signature",
       signedAt: "2026-08-30T12:00:00.000Z",
+      signerDeviceId: "root",
       signerUserId: userId,
       signerUserKeyFingerprint: "signing-fingerprint",
       version: 1,

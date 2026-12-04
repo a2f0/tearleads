@@ -18,9 +18,22 @@ export function leaveRequestVerifier(
 ): LeaveRequestVerifier {
   const { domainScope } = runtime.state;
   return {
-    resolveTrustedUserIdentity: async (userId) =>
-      (await runtimeService.identityLinks.resolvePinned(userId)) ??
-      runtime.resolveTrustedUserIdentity(userId),
+    resolveTrustedUserIdentity: Object.assign(
+      async (userId: string) =>
+        (await runtimeService.identityLinks.resolvePinned(userId)) ??
+        runtime.resolveTrustedUserIdentity(userId),
+      {
+        ...(runtime.resolveTrustedUserIdentity.deviceSigner
+          ? { deviceSigner: runtime.resolveTrustedUserIdentity.deviceSigner }
+          : {}),
+        ...(runtime.resolveTrustedUserIdentity.userDeviceChain
+          ? {
+              userDeviceChain:
+                runtime.resolveTrustedUserIdentity.userDeviceChain,
+            }
+          : {}),
+      },
+    ),
     membershipIsCurrent: createRuntimeLeaveRequestMembershipCheck({
       currentUserId: organization.userId,
       organizationId: organization.organizationId,

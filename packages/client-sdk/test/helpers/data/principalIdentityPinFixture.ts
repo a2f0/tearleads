@@ -81,6 +81,7 @@ export async function principalIdentityPinFixture(
       keyFingerprint: await toFingerprint(kem.publicKey),
       externalAuthority: null,
       signedAt: "2026-11-11T00:00:00.000Z",
+      signerDeviceId: "root",
       signerUserId: signer.identity.userId,
       signerUserKeyFingerprint: signer.identity.signingKeyFingerprint,
     },

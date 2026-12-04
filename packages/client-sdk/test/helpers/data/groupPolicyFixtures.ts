@@ -94,6 +94,7 @@ export async function createSuccessorGroupPolicyBundle(input: {
       keyFingerprint: await toFingerprint(input.groupKem.publicKey),
       externalAuthority: null,
       signedAt: input.signedAt,
+      signerDeviceId: "root",
       signerUserId: input.signerUserId ?? input.userId,
       signerUserKeyFingerprint: input.author.signerKeyFingerprint,
       grants: input.previousBundle.currentGrants,

@@ -101,6 +101,7 @@ test("only a confirmed enrollment yields a device sign-in key", async () => {
         enrolled.signingKeyPair.signingPublicKey,
       ),
       privateKey: enrolled.signingKeyPair.signingPrivateKey,
+      publicKey: enrolled.signingKeyPair.signingPublicKey,
     });
 
     await device.remove(enrolled.deviceId);

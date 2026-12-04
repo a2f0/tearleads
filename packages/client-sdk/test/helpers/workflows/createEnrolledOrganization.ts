@@ -7,7 +7,10 @@ import {
   type CreateOrganizationInput,
   createOrganization,
 } from "../../../src/workflows/registration/organizationCreation/createOrganization";
-import { seedTestUserDeviceEnrollment } from "../data/seedUserDeviceEnrollment";
+import {
+  seedTestUserDeviceEnrollment,
+  testDeviceSignerForSeededExecSql,
+} from "../data/seedUserDeviceEnrollment";
 
 const enrollmentSeedQueue = new WeakMap<ExecSql, Promise<void>>();
 
@@ -35,5 +38,14 @@ export async function createEnrolledOrganization(
     next.catch(() => undefined),
   );
   await next;
-  return createOrganization(input);
+  const deviceSigner =
+    input.deviceSigner ??
+    ("getUserDeviceChainResult" in input.apiClient &&
+    typeof input.apiClient.getUserDeviceChainResult === "function"
+      ? undefined
+      : testDeviceSignerForSeededExecSql(execSql));
+  return createOrganization({
+    ...input,
+    ...(deviceSigner ? { deviceSigner } : {}),
+  });
 }

@@ -24,7 +24,7 @@ import { appendProvisionedDocumentInitialUpdate } from "../documents/mutations/s
 import { OrganizationProvisioningError } from "./provisionOrganizationError";
 
 interface SystemContainerSigner {
-  readonly fingerprint: string;
+  readonly rootFingerprint: string;
   readonly signingPublicKey: Uint8Array;
 }
 
@@ -87,7 +87,7 @@ async function createProvisionedSystemContainer(
   } = await createContainerOutcome({
     context: input.provisioningContext?.containerMutationContext,
     executor: tx,
-    fingerprint: input.signer.fingerprint,
+    fingerprint: input.signer.rootFingerprint,
     request: input.request.container,
     userId: input.userId,
   });
@@ -106,7 +106,7 @@ async function createProvisionedSystemContainer(
   } = await createDocumentWithExecutor({
     containerTouch: "seed",
     executor: tx,
-    fingerprint: input.signer.fingerprint,
+    fingerprint: input.signer.rootFingerprint,
     request: input.request.metadataDocument,
     userId: input.userId,
     verifiedContainerContext:
@@ -123,7 +123,7 @@ async function createProvisionedSystemContainer(
   await appendProvisionedDocumentInitialUpdate({
     documentId: metadataDocument.id,
     executor: tx,
-    fingerprint: input.signer.fingerprint,
+    fingerprint: input.signer.rootFingerprint,
     lockedContainerHeads,
     createdDocumentSeed,
     request: documentCreateSeedSyncRequest(

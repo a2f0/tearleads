@@ -178,8 +178,6 @@ async function commitMissingGroupGrantPolicy(
       },
       resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
       signerUserId: input.author.signerUserId,
-      // The policy state is signed with the root key, whichever key signs
-      // the share's access events.
       signingFingerprint: await toFingerprint(signingKeyPair.signingPublicKey),
       signingKeyPair,
     });

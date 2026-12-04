@@ -3,6 +3,7 @@ import {
   generateSigningSeedAndKeyPair,
   type SigningKeyPair,
   signOrganizationLeaveRequest,
+  toFingerprint,
 } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { TEST_LEAVE_REQUEST_MEMBERS_HEAD } from "../../../../test/helpers/data/leaveRequestFixtures";
@@ -18,12 +19,14 @@ const MEMBER_ID = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e";
 const FORGED_ID = "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f";
 const MISADDRESSED_ID = "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a";
 
-function leaveRequest(userId: string, keys: SigningKeyPair) {
+async function leaveRequest(userId: string, keys: SigningKeyPair) {
   return signOrganizationLeaveRequest(
     {
       membersHead: TEST_LEAVE_REQUEST_MEMBERS_HEAD,
       organizationId: ORGANIZATION_ID,
       requestedAt: "2026-10-22T12:00:00.000Z",
+      signerDeviceId: "root",
+      signerKeyFingerprint: await toFingerprint(keys.signingPublicKey),
       userId,
     },
     keys,
@@ -38,8 +41,8 @@ test("a directory keeps only leave requests addressed to their row", async () =>
   try {
     const member = generateSigningSeedAndKeyPair();
     const server = generateSigningSeedAndKeyPair();
-    const genuine = leaveRequest(MEMBER_ID, member);
-    const forged = leaveRequest(FORGED_ID, server);
+    const genuine = await leaveRequest(MEMBER_ID, member);
+    const forged = await leaveRequest(FORGED_ID, server);
     const base = snapshot(ORGANIZATION_ID, "cursor-1");
     await repository.applyOrganizationReadModelResponse({
       currentUserId: "user-1",

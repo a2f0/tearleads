@@ -123,7 +123,7 @@ export interface DeviceSignerCitation {
  * that root, does not hold the device as active in the cited state.
  */
 export type DeviceSignerResolver = (
-  identity: TrustedUserIdentity,
+  identity: ValidatedUserIdentityCandidate,
   citation: DeviceSignerCitation,
 ) => Promise<Uint8Array>;
 

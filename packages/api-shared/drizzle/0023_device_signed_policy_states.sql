@@ -1,0 +1,12 @@
+-- Principal policy states now include `signerDeviceId` in their signed header
+-- so enrolled devices can sign principal policy transitions under their own
+-- device signing key (`device:<deviceId>:<stateHash>`) instead of the user's
+-- root signing key (#3580).
+--
+-- This is a signed-shape flag day (see "Signed-shape invariants" in
+-- docs/developer/api/api-persistence.md) and breaks expand-then-contract on
+-- purpose: no default can stand for signed device names on pre-existing rows,
+-- and no migration can re-sign historical states. Deploy this only through a
+-- greenfield reset, which stops old writers before dropping data, applies this
+-- to empty tables, and then publishes the new API.
+ALTER TABLE "principal_states" ADD COLUMN "signer_device_id" text NOT NULL;

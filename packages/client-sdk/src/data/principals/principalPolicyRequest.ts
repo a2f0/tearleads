@@ -28,6 +28,14 @@ import type { UserEncryptionKeyTarget } from "../trustedUserIdentity";
 
 interface BuildInitialGroupPolicyInput {
   readonly identityTrustDomain: string;
+  readonly artifactSigner?:
+    | {
+        readonly deviceName: string;
+        readonly fingerprint: string;
+        readonly privateKey: Uint8Array;
+      }
+    | null
+    | undefined;
   readonly creatorEncapsulationKeyPair: EncapsulationKeyPair;
   readonly creatorUserEncryptionKey?: UserEncryptionKeyTarget | undefined;
   readonly externalAuthority?:
@@ -39,6 +47,7 @@ interface BuildInitialGroupPolicyInput {
   readonly name: string;
   readonly metadataKey?: GroupMetadataKey;
   readonly builtinRole?: "admins" | "members";
+  readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
@@ -144,9 +153,10 @@ export async function signedGroupPolicyRequest(input: {
   readonly principalId: string;
   readonly projection: ReadonlyArray<PrincipalProjectionMemberRequest>;
   readonly signedAt: string;
+  readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
-  readonly signingKeyPair: SigningKeyPair;
+  readonly signingKeyPair: Pick<SigningKeyPair, "signingPrivateKey">;
 }): Promise<PutPrincipalPolicyRequest> {
   const projection = normalizePrincipalProjectionMembers(input.projection);
   const grants = normalizePrincipalContainerGrants(input.grants);
@@ -169,6 +179,7 @@ export async function signedGroupPolicyRequest(input: {
       payloadCiphertext,
       externalAuthority: input.externalAuthority,
       signedAt: input.signedAt,
+      signerDeviceId: input.signerDeviceId ?? "root",
       signerUserId: input.signerUserId,
       signerUserKeyFingerprint: input.signingFingerprint,
     }),
@@ -183,6 +194,23 @@ export async function signedGroupPolicyRequest(input: {
     projection,
     grants,
     memberEnvelopes: [...input.memberEnvelopes],
+  };
+}
+
+function resolveInitialGroupSigner(input: BuildInitialGroupPolicyInput) {
+  if (input.artifactSigner) {
+    return {
+      signerDeviceId: input.artifactSigner.deviceName,
+      signingFingerprint: input.artifactSigner.fingerprint,
+      signingKeyPair: {
+        signingPrivateKey: input.artifactSigner.privateKey,
+      },
+    };
+  }
+  return {
+    signerDeviceId: input.signerDeviceId ?? "root",
+    signingFingerprint: input.signingFingerprint,
+    signingKeyPair: input.signingKeyPair,
   };
 }
 
@@ -262,8 +290,7 @@ export async function buildInitialGroupPolicyRequest(
     projection,
     signedAt: new Date().toISOString(),
     signerUserId: input.signerUserId,
-    signingFingerprint: input.signingFingerprint,
-    signingKeyPair: input.signingKeyPair,
+    ...resolveInitialGroupSigner(input),
   });
 
   return {
@@ -282,10 +309,19 @@ export async function buildInitialGroupPolicyRequest(
  */
 export async function buildInitialMemberGroupPolicyRequest(input: {
   readonly identityTrustDomain: string;
+  readonly artifactSigner?:
+    | {
+        readonly deviceName: string;
+        readonly fingerprint: string;
+        readonly privateKey: Uint8Array;
+      }
+    | null
+    | undefined;
   readonly creatorEncapsulationKeyPair: EncapsulationKeyPair;
   readonly creatorUserEncryptionKey: UserEncryptionKeyTarget;
   readonly groupId: string;
   readonly grants?: readonly PrincipalContainerGrant[] | undefined;
+  readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;

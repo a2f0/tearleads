@@ -279,6 +279,10 @@ class SessionService implements Session {
             this.dependencies,
             enrolled,
             identitySnapshot.signingFingerprint,
+            {
+              encapsulationPublicKey: encapsulationKeyPair.publicKey,
+              signingPublicKey: signingKeyPair.signingPublicKey,
+            },
           ),
         pinLocalUserIdentity,
         primeProvisionedState: this.dependencies.primeProvisionedState,

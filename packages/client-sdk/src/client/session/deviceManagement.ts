@@ -27,9 +27,9 @@ import {
  *
  * Removing a device signs a successor state that drops it and starts a new
  * key epoch its key never unwraps. The API then ends the device's sessions
- * and refuses its key, for signing in and for signing artifacts. The root
- * identity signs the removal: it may sign any successor, and it is in memory
- * on an install today.
+ * and refuses its key, for signing in and for signing artifacts. An active
+ * enrolled install signs with its own device key and unwraps prior epochs
+ * with its device encapsulation key; an unenrolled install falls back to root.
  */
 export interface UserDeviceSummary {
   readonly deviceId: string;
@@ -262,13 +262,26 @@ async function attemptRemoval(
   }
   const head = await readVerifiedHead(input, progress);
   if (!head) return null;
+  const activeOwnDevice =
+    stored?.status === "enrolled" &&
+    standing(progress, stored.deviceId) === "active"
+      ? stored
+      : null;
   // A removal starts a key epoch the removed device's key never unwraps.
   const keyEpochSecrets = [
-    ...(await recoverUserKeyEpochSecrets({
-      verified: head,
-      deviceId: null,
-      secretKey: input.rootRecoveryKeyPair.secretKey,
-    })),
+    ...(await recoverUserKeyEpochSecrets(
+      activeOwnDevice
+        ? {
+            verified: head,
+            deviceId: activeOwnDevice.deviceId,
+            secretKey: activeOwnDevice.encapsulationKeyPair.secretKey,
+          }
+        : {
+            verified: head,
+            deviceId: null,
+            secretKey: input.rootRecoveryKeyPair.secretKey,
+          },
+    )),
     createUserKeyEpochSecret(),
   ];
   const authored = await authorUserDeviceState({
@@ -277,10 +290,16 @@ async function attemptRemoval(
     addDevices: [],
     removeDeviceIds: [deviceId],
     keyEpochSecrets,
-    signer: {
-      kind: "root",
-      signingPrivateKey: input.rootSigningKeyPair.signingPrivateKey,
-    },
+    signer: activeOwnDevice
+      ? {
+          kind: "device",
+          deviceId: activeOwnDevice.deviceId,
+          signingPrivateKey: activeOwnDevice.signingKeyPair.signingPrivateKey,
+        }
+      : {
+          kind: "root",
+          signingPrivateKey: input.rootSigningKeyPair.signingPrivateKey,
+        },
     signedAt: new Date().toISOString(),
   });
   if (!input.isCurrent()) throw new Unavailable("the sign-in ended");

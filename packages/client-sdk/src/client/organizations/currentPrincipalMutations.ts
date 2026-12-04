@@ -43,6 +43,7 @@ type CurrentGroupMutation =
 interface CurrentPrincipalMutationInput {
   readonly runtime: InternalWorkflowRuntimeInput;
   readonly organizationId: string;
+  readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
@@ -153,6 +154,7 @@ async function admitCurrentMembers(
 async function buildAddMemberPolicyRequest(
   input: CurrentPrincipalMutationInput,
   shared: RuntimeCurrentGroupMutationContext & {
+    readonly signerDeviceId?: string | undefined;
     readonly signerUserId: string;
     readonly signingFingerprint: string;
     readonly signingKeyPair: CurrentPrincipalMutationInput["signingKeyPair"];
@@ -216,6 +218,7 @@ async function buildCurrentMutationRequest(
 ): Promise<PutPrincipalPolicyRequest> {
   const shared = {
     ...context,
+    signerDeviceId: input.signerDeviceId,
     signerUserId: input.signerUserId,
     signingFingerprint: input.signingFingerprint,
     signingKeyPair: input.signingKeyPair,

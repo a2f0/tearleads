@@ -46,6 +46,7 @@ async function heldDirectory(
       payloadCiphertext: ciphertext,
       externalAuthority: null,
       signedAt: SIGNED_AT,
+      signerDeviceId: "root",
       signerUserId: "user-1",
       signerUserKeyFingerprint: "e".repeat(64),
     }),

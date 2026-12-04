@@ -1,10 +1,13 @@
 import { z } from "zod";
 import { registerJsonSchemaFragment } from "../jsonSchema";
 import {
+  boundedNonEmptyStringSchema,
   boundedPositiveIntegerSchema,
   nonEmptyStringSchema,
+  sha256HexStringSchema,
   uuidV4StringSchema,
 } from "../schema";
+import { MAX_ACCESS_EVENT_NAME_LENGTH } from "./protocol";
 import {
   CANONICAL_SIGNED_AT_PATTERN,
   isCanonicalSignedAt,
@@ -47,6 +50,8 @@ export const OrganizationLeaveRequestSchema = z.strictObject({
     { pattern: CANONICAL_SIGNED_AT_PATTERN.source, type: "string" },
   ),
   membersHead: OrganizationLeaveRequestMembersHeadSchema,
+  signerDeviceId: boundedNonEmptyStringSchema(MAX_ACCESS_EVENT_NAME_LENGTH),
+  signerKeyFingerprint: sha256HexStringSchema,
   signature: nonEmptyStringSchema,
 });
 

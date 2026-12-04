@@ -42,6 +42,7 @@ async function fixture(principalType: "group" | "organization") {
     payloadCiphertext: "epoch-boundary",
     externalAuthority: null,
     signedAt: "2026-10-04T12:00:00.000Z",
+    signerDeviceId: "root",
     signerUserId,
     signerUserKeyFingerprint: await toFingerprint(signing.signingPublicKey),
   });

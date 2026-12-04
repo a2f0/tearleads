@@ -7,8 +7,10 @@ import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   generateUserDeviceKeys,
+  KeyingVerificationError,
   type ReferencedUserDeviceHead,
   referencedUserDeviceHeadFromProgress,
+  resolveUserDeviceSigner,
   type SigningKeyPair,
   toFingerprint,
   USER_DEVICE_STATE_SUITE,
@@ -17,6 +19,7 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
+  type DeviceSignerResolver,
   resolveUserEncryptionTargetFromProgress,
   type TrustedUserIdentityResolver,
   type UserDeviceChainResolver,
@@ -246,6 +249,39 @@ function createTestUserDeviceChainResolver(
   return async (identity) => byUserId.get(identity.userId) ?? null;
 }
 
+function testDeviceSignerFromProgress(
+  entries:
+    | ReadonlyMap<string, UserDeviceChainProgress>
+    | ReadonlyArray<{
+        readonly userId: string;
+        readonly progress: UserDeviceChainProgress;
+      }>,
+): DeviceSignerResolver {
+  const byUserId: ReadonlyMap<string, UserDeviceChainProgress> =
+    entries instanceof Map
+      ? entries
+      : new Map(
+          (
+            entries as ReadonlyArray<{
+              readonly userId: string;
+              readonly progress: UserDeviceChainProgress;
+            }>
+          ).map((entry) => [entry.userId, entry.progress]),
+        );
+  return async (identity, citation) => {
+    const progress = byUserId.get(identity.userId);
+    if (!progress) {
+      throw new KeyingVerificationError(
+        "missing_dependency",
+        `${identity.userId} has no device chain for the cited signer`,
+      );
+    }
+    const signer = resolveUserDeviceSigner({ ...citation, progress });
+    if (!signer.ok) throw signer.error;
+    return signer.value.signingPublicKey;
+  };
+}
+
 export function withTestUserDeviceChain(
   resolver: TrustedUserIdentityResolver,
   entries:
@@ -256,11 +292,13 @@ export function withTestUserDeviceChain(
       }>,
 ): TrustedUserIdentityResolver {
   const userDeviceChain = createTestUserDeviceChainResolver(entries);
+  const deviceSigner =
+    resolver.deviceSigner ?? testDeviceSignerFromProgress(entries);
   return Object.assign(async (userId: string) => resolver(userId), {
     ...(resolver.withPinnedIdentities
       ? { withPinnedIdentities: resolver.withPinnedIdentities }
       : {}),
-    ...(resolver.deviceSigner ? { deviceSigner: resolver.deviceSigner } : {}),
+    deviceSigner,
     userDeviceChain,
   });
 }

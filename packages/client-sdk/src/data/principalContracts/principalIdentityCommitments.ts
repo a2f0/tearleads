@@ -11,6 +11,7 @@ import type {
   StagedUserIdentityResolver,
   TrustedUserIdentityResolver,
 } from "../trustedUserIdentity";
+import { resolvePolicyArtifactSignerPublicKey } from "./principalSignerKey";
 
 /**
  * Structural verification only: never recurse into roster admission here.
@@ -100,6 +101,7 @@ export function withUnauthenticatedPolicyIdentities<T>(
 async function publishVerifiedPolicyIdentities(input: {
   readonly signers: readonly {
     readonly userId: string;
+    readonly signerDeviceId: string;
     readonly signingKeyFingerprint: string;
   }[];
   readonly projections: readonly (readonly PrincipalProjectionMember[])[];
@@ -121,7 +123,14 @@ async function publishVerifiedPolicyIdentities(input: {
           throw new ProjectionDependencyUnavailableError(
             `Principal policy signer identity is unavailable: ${signer.userId}`,
           );
-        if (identity.signingKeyFingerprint !== signer.signingKeyFingerprint)
+        const resolvedKey = await resolvePolicyArtifactSignerPublicKey({
+          deviceSigner: input.resolveTrustedUserIdentity.deviceSigner,
+          identity,
+          signerDeviceId: signer.signerDeviceId,
+          signingKeyFingerprint: signer.signingKeyFingerprint,
+          userDeviceChain: input.resolveTrustedUserIdentity.userDeviceChain,
+        });
+        if (!resolvedKey)
           throw new KeyingVerificationError(
             "signer_mismatch",
             "Principal policy signer identity changed after verification",
@@ -175,6 +184,7 @@ export function publishVerifiedPolicyBundle(
   return publishVerifiedPolicyIdentities({
     signers: entries.map(({ state }) => ({
       userId: state.signerUserId,
+      signerDeviceId: state.signerDeviceId,
       signingKeyFingerprint: state.signerUserKeyFingerprint,
     })),
     projections: entries.map((entry) => entry.projection),

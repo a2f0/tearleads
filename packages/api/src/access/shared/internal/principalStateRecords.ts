@@ -93,6 +93,7 @@ export const principalStateSelect = {
   externalAuthority: principalStates.externalAuthority,
   signedAt: principalStates.signedAt,
   signerUserId: principalStates.signerUserId,
+  signerDeviceId: principalStates.signerDeviceId,
   signerUserKeyFingerprint: principalStates.signerUserKeyFingerprint,
   signature: principalStates.signature,
   stateHash: principalStates.stateHash,
@@ -137,6 +138,7 @@ interface PrincipalStateRow {
   externalAuthority: PrincipalStateExternalAuthority | null;
   signedAt: Date;
   signerUserId: string;
+  signerDeviceId: string;
   signerUserKeyFingerprint: string;
   signature: string;
   stateHash: string;
@@ -175,6 +177,7 @@ export function toStoredPrincipalState(
     externalAuthority: row.externalAuthority,
     signedAt: row.signedAt.toISOString(),
     signerUserId: row.signerUserId,
+    signerDeviceId: row.signerDeviceId,
     signerUserKeyFingerprint: row.signerUserKeyFingerprint,
     signature: row.signature,
     stateHash: row.stateHash,
@@ -237,6 +240,7 @@ function stripSignedPrincipalStateArtifacts(
     externalAuthority: state.externalAuthority,
     signedAt: state.signedAt,
     signerUserId: state.signerUserId,
+    signerDeviceId: state.signerDeviceId,
     signerUserKeyFingerprint: state.signerUserKeyFingerprint,
     signature: state.signature,
   };

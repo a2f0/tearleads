@@ -37,6 +37,7 @@ async function insertGroupState(input: {
     containerGrants: [],
     stateHash: input.stateHash,
     signedAt: NOW,
+    signerDeviceId: "root",
     signerUserId: input.signerUserId,
     signerUserKeyFingerprint: "signer-key-fingerprint",
     signature: `signature-${input.stateHash}`,

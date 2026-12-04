@@ -16,7 +16,10 @@ import {
 } from "../../access/read/principalHistoryProgress";
 import type { PrincipalPolicyArtifactRead } from "../../access/read/principalPolicyArtifacts";
 import { canonicalJsonEquals } from "../../utils/canonicalJson";
-import { loadSignerPublicKey, type SignerCache } from "../signerPublicKey";
+import {
+  loadArtifactSignerPublicKey,
+  type SignerCache,
+} from "../signerPublicKey";
 import { PrincipalPolicyError, toPrincipalStateResponse } from "./shared";
 
 export function principalHistoryHead(
@@ -115,10 +118,12 @@ export async function principalHistorySigner(
   kind: PrincipalHistoryVerificationKind,
   signers: SignerCache,
 ) {
-  const { signerUserId, signerUserKeyFingerprint } = entry.state;
-  const signingPublicKey = await loadSignerPublicKey(
+  const { signerDeviceId, signerUserId, signerUserKeyFingerprint } =
+    entry.state;
+  const signingPublicKey = await loadArtifactSignerPublicKey(
     executor,
     {
+      artifact: { deviceName: signerDeviceId, stored: true },
       userId: signerUserId,
       fingerprint: signerUserKeyFingerprint,
       error: () =>
@@ -136,6 +141,7 @@ export async function principalHistorySigner(
     );
   return {
     userId: signerUserId,
+    signerDeviceId,
     signingKeyFingerprint: signerUserKeyFingerprint,
     signingPublicKey,
   };

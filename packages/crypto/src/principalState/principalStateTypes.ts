@@ -75,6 +75,7 @@ export interface UnsignedPrincipalState {
   grantCount: number;
   externalAuthority: PrincipalStateExternalAuthority | null;
   signedAt: string;
+  signerDeviceId: string;
   signerUserId: string;
   signerUserKeyFingerprint: string;
 }
@@ -96,6 +97,7 @@ export interface PrincipalStateHeaderInput {
   payloadCiphertext: string;
   externalAuthority: PrincipalStateExternalAuthority | null;
   signedAt: string;
+  signerDeviceId: string;
   signerUserId: string;
   signerUserKeyFingerprint: string;
 }

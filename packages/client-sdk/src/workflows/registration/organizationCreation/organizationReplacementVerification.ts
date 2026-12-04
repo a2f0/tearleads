@@ -1,23 +1,66 @@
 import {
   KeyingVerificationError,
+  toFingerprint,
   type VerifiedOrganizationReplacementAuthorization,
   verifyOrganizationReplacementAuthorization,
 } from "@tearleads/crypto";
 import type { CreateOrganizationResponse } from "@tearleads/validators/response";
 import { KeyingCheckpointRepository } from "../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
+import { resolveReplacementAuthorizationSignerPublicKey } from "../../../data/principalContracts/principalSignerKey";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
+import type {
+  TrustedUserIdentityResolver,
+  ValidatedUserIdentityCandidate,
+} from "../../../data/trustedUserIdentity";
+
+async function buildOptionalReplacementIdentity(input: {
+  readonly encapsulationPublicKey?: Uint8Array | undefined;
+  readonly identityTrustDomain?: string | undefined;
+  readonly signingPublicKey: Uint8Array;
+  readonly userId: string;
+}): Promise<ValidatedUserIdentityCandidate | null> {
+  if (!input.encapsulationPublicKey || !input.identityTrustDomain) {
+    return null;
+  }
+  return {
+    encapsulationKeyFingerprint: await toFingerprint(
+      input.encapsulationPublicKey,
+    ),
+    encapsulationPublicKey: input.encapsulationPublicKey,
+    identityTrustDomain: input.identityTrustDomain,
+    signingKeyFingerprint: await toFingerprint(input.signingPublicKey),
+    signingPublicKey: input.signingPublicKey,
+    userId: input.userId,
+  };
+}
 
 /** The API's user/organization echoes are not authority to rehome local data. */
-export function verifyOrganizationReplacementResponse(input: {
+export async function verifyOrganizationReplacementResponse(input: {
+  readonly deviceSigner?:
+    | TrustedUserIdentityResolver["deviceSigner"]
+    | undefined;
+  readonly encapsulationPublicKey?: Uint8Array | undefined;
+  readonly identityTrustDomain?: string | undefined;
   readonly replacesOrganizationId: string;
   readonly response: CreateOrganizationResponse;
   readonly signingPublicKey: Uint8Array;
+  readonly userDeviceChain?:
+    | TrustedUserIdentityResolver["userDeviceChain"]
+    | undefined;
   readonly userId: string;
-}): VerifiedOrganizationReplacementAuthorization {
+}): Promise<VerifiedOrganizationReplacementAuthorization> {
   const { response } = input;
+  const identity = await buildOptionalReplacementIdentity(input);
+  const signerPublicKey = await resolveReplacementAuthorizationSignerPublicKey({
+    candidate: response.replacementAuthorization,
+    deviceSigner: input.deviceSigner,
+    identity,
+    rootSigningPublicKey: input.signingPublicKey,
+    userDeviceChain: input.userDeviceChain,
+  });
   const authorization = verifyOrganizationReplacementAuthorization(
     response.replacementAuthorization,
-    input.signingPublicKey,
+    signerPublicKey,
   );
   if (
     authorization.replacesOrganizationId !== input.replacesOrganizationId ||
@@ -46,7 +89,7 @@ export async function pinOrganizationReplacementResponse(
   return new KeyingCheckpointRepository(
     input.execSql,
   ).persistOrganizationReplacementCheckpoints({
-    authorization: verifyOrganizationReplacementResponse(input),
+    authorization: await verifyOrganizationReplacementResponse(input),
     stillCurrent: input.stillCurrent,
   });
 }

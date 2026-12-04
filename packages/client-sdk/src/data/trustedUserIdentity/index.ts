@@ -29,6 +29,7 @@ export type {
   TrustedUserIdentityService,
   UserDeviceChainResolver,
   UserEncryptionKeyTarget,
+  ValidatedUserIdentityCandidate,
 } from "./types";
 export {
   type HeldUserDeviceEnrollment,

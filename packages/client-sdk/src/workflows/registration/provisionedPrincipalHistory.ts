@@ -106,6 +106,10 @@ async function primeProvisionedPrincipalHistory(input: {
 /** The runtime seams priming reads; none of them writes durable state. */
 export interface ProvisionedPrincipalHistoryRuntime {
   readonly bindLease: () => PrincipalHistoryProtectionLease | undefined;
+  /** Resolves device signers when an organization was created by an enrolled device. */
+  readonly deviceSigner?: TrustedUserIdentityResolver["deviceSigner"];
+  /** The enrolled device signing fingerprint, if this install signs as a device. */
+  readonly deviceSigningFingerprint?: (() => string | null) | undefined;
   /** The runtime executor, only while `database` is its ready database. */
   readonly execSqlFor: (database: ExecSqlClientLike) => ExecSql | null;
   readonly logError: (message: string | Error, cause?: unknown) => void;
@@ -145,27 +149,28 @@ async function primeInProvisioningScope(
   input: Parameters<ProvisionedPrincipalHistoryPrimer>[0],
 ): Promise<void> {
   // Everything below is captured synchronously, before the first await.
-  const founderFingerprint =
-    input.policies.organization.currentState.signerUserKeyFingerprint;
+  const activeRootFingerprint = runtime.signingFingerprint();
   const execSql = runtime.execSqlFor(input.database);
   const scopeCurrent = () =>
     execSql !== null &&
+    activeRootFingerprint !== null &&
     input.isCurrent() &&
     runtime.execSqlFor(input.database) === execSql &&
-    runtime.signingFingerprint() === founderFingerprint;
+    runtime.signingFingerprint() === activeRootFingerprint;
   const lease = scopeCurrent() ? runtime.bindLease() : undefined;
   if (!execSql || !lease) return;
-  const resolveTrustedUserIdentity: TrustedUserIdentityResolver = async (
-    signerUserId,
-  ) => {
-    if (signerUserId !== input.userId) return null;
-    assertProjectionVerificationCurrent(scopeCurrent);
-    const identity = await runtime.loadPinnedIdentity(execSql, input.userId);
-    assertProjectionVerificationCurrent(scopeCurrent);
-    return identity?.signingKeyFingerprint === founderFingerprint
-      ? identity
-      : null;
-  };
+  const resolveTrustedUserIdentity: TrustedUserIdentityResolver = Object.assign(
+    async (signerUserId: string) => {
+      if (signerUserId !== input.userId) return null;
+      assertProjectionVerificationCurrent(scopeCurrent);
+      const identity = await runtime.loadPinnedIdentity(execSql, input.userId);
+      assertProjectionVerificationCurrent(scopeCurrent);
+      return identity?.signingKeyFingerprint === activeRootFingerprint
+        ? identity
+        : null;
+    },
+    runtime.deviceSigner ? { deviceSigner: runtime.deviceSigner } : {},
+  );
   await getOrCreatePrincipalPolicyCoordinator(execSql).queueRecovery(
     input.organizationId,
     () =>

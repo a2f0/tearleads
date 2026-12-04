@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import type { ApiClient } from "@tearleads/api-client";
-import { userDeviceStateCheckpoint } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
 import type { OrganizationBillingResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
@@ -11,11 +10,13 @@ import {
   setGeneratedIdentity,
 } from "../../../test/helpers/data/clientTestSupport";
 import { respondToOrganizationProvisioning } from "../../../test/helpers/data/organizationProvisioningResponder";
-import { createTestUserDeviceState } from "../../../test/helpers/data/userEncryptionKeyFixtures";
+import {
+  seededUserDeviceChainResult,
+  seedTestUserDeviceEnrollment,
+} from "../../../test/helpers/data/seedUserDeviceEnrollment";
 import { clientSqlTables, containers } from "../../data/sqlite/schema";
 import { getClientSQLitePersistenceRuntime } from "../../data/sqlite/sqlitePersistenceRuntime";
 import { ensureSqlTables } from "../../data/sqlite/sqlTableSchema";
-import { saveUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import type { ExecSql } from "../../sqlite";
 import { createIdentity } from "../identity";
 import { Database } from "../runtime/database";
@@ -78,6 +79,11 @@ function createHarness(input: {
           ? (input.replacementBillingStatus?.() ?? "active")
           : (input.organizationBillingStatus ?? "purged"),
       ),
+    getUserDeviceChainResult: async (
+      requestedUserId: string,
+      afterVersion?: number,
+    ) =>
+      seededUserDeviceChainResult(input.execSql, requestedUserId, afterVersion),
     getAuthToken: () => null,
     setAuthToken: () => undefined,
   } as unknown as ApiClient;
@@ -108,24 +114,11 @@ async function enrollTestDevice(
   if (!signingKeyPair || !encapsulationKeyPair) {
     throw new Error("expected generated identity keys");
   }
-  const deviceState = await createTestUserDeviceState({
+  await seedTestUserDeviceEnrollment(execSql, {
     encapsulationKeyPair,
     signingKeyPair,
     userId,
   });
-  await saveUserDeviceEnrollment(
-    execSql,
-    { identityTrustDomain: "https://api.example.test", userId },
-    {
-      checkpoint: userDeviceStateCheckpoint(deviceState.progress),
-      deviceId: deviceState.device.deviceId,
-      encapsulationKeyPair: deviceState.device.encapsulationKeyPair,
-      keyEpochSecrets: [deviceState.epoch1Secret],
-      signingKeyPair: deviceState.device.signingKeyPair,
-      status: "enrolled",
-    },
-    () => undefined,
-  );
 }
 
 test("createOrganization returns the provisioned organization", async () => {

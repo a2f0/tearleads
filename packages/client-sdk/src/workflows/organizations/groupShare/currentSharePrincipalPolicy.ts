@@ -10,6 +10,7 @@ import {
   groupPolicyNameMismatch,
 } from "../../../data/principals/principalPolicyRequest";
 import { createCurrentPrincipalMutationLease } from "../../principals/principalPolicyService";
+import type { WorkflowRuntimeCryptoInput } from "../../shared/runtimeInput";
 import { loadCurrentOrganizationAuthority } from "../currentOrganizationAuthority";
 import { createSelectedCurrentGroupMetadataContainerVerifier } from "../groupMetadata/currentGroupMetadataAuthority";
 import { assertGroupMetadataBinding } from "../groupMetadata/groupMetadataBinding";
@@ -20,6 +21,10 @@ import { GroupShareNameMismatchError } from "./sharePrincipalPolicy";
 type CurrentShareRuntime = Parameters<
   typeof createRuntimeGroupMetadataAccess
 >[0] & {
+  readonly crypto: Parameters<
+    typeof createRuntimeGroupMetadataAccess
+  >[0]["crypto"] &
+    Pick<WorkflowRuntimeCryptoInput, "artifactSigner">;
   readonly apiClient: {
     readonly recoverPendingPrincipalMutation?:
       | PrincipalMutationRecoveryApi["recoverPendingPrincipalMutation"]

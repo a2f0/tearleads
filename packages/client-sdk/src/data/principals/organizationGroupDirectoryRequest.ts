@@ -66,6 +66,7 @@ export async function buildOrganizationGroupDirectoryPolicyRequest(input: {
   readonly refreshAdminUserEncryptionKeys?:
     | (() => Promise<readonly UserEncryptionKeyTarget[]>)
     | undefined;
+  readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
@@ -106,6 +107,7 @@ export async function buildOrganizationGroupDirectoryPolicyRequest(input: {
       payloadCiphertext,
       externalAuthority: null,
       signedAt: new Date().toISOString(),
+      signerDeviceId: input.signerDeviceId ?? "root",
       signerUserId: input.signerUserId,
       signerUserKeyFingerprint: input.signingFingerprint,
     }),

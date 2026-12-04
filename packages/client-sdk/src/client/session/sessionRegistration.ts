@@ -1,3 +1,4 @@
+import type { UserDeviceChainProgress } from "@tearleads/crypto";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
 import type { SessionDependencies } from "./sessionTypes";
 
@@ -37,10 +38,16 @@ export function resolveRegistrationPreconditions(
 export function adoptEnrolledUserEncryptionKeys(
   dependencies: SessionDependencies,
   enrolled: {
+    readonly encapsulationKeyFingerprint: string;
     readonly userId: string;
     readonly keyEpochSecrets: readonly Uint8Array[];
+    readonly progress: UserDeviceChainProgress;
   },
   rootFingerprint: string | null,
+  rootKeys: {
+    readonly encapsulationPublicKey: Uint8Array;
+    readonly signingPublicKey: Uint8Array;
+  },
 ): void {
   dependencies.deviceKeys?.adoptUserEncryptionKeys?.(
     deriveUserEncryptionSecretKeys(enrolled.keyEpochSecrets),
@@ -50,4 +57,21 @@ export function adoptEnrolledUserEncryptionKeys(
       userId: enrolled.userId,
     },
   );
+  if (rootFingerprint) {
+    try {
+      dependencies.onUserDeviceChainSeeded?.({
+        encapsulationKeyFingerprint: enrolled.encapsulationKeyFingerprint,
+        encapsulationPublicKey: rootKeys.encapsulationPublicKey,
+        progress: enrolled.progress,
+        signingFingerprint: rootFingerprint,
+        signingPublicKey: rootKeys.signingPublicKey,
+        userId: enrolled.userId,
+      });
+    } catch (error) {
+      dependencies.logError(
+        "Failed to seed local device chain cache after registration",
+        error,
+      );
+    }
+  }
 }

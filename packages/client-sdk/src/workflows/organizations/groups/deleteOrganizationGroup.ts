@@ -32,6 +32,7 @@ export async function deleteOrganizationGroup(input: {
   readonly groupId: string;
   readonly organizationId: string;
   readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
+  readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
@@ -79,6 +80,7 @@ export async function deleteOrganizationGroup(input: {
           refresh: true,
           resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
         }),
+      signerDeviceId: input.signerDeviceId,
       signerUserId: input.signerUserId,
       signingFingerprint: input.signingFingerprint,
       signingKeyPair: input.signingKeyPair,

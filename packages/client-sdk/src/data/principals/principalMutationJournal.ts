@@ -14,6 +14,13 @@ import {
 } from "./principalMutationJournalShape";
 
 export interface PrincipalMutationJournalScope {
+  readonly deviceSigner?:
+    | {
+        readonly deviceId: string;
+        readonly fingerprint: string;
+      }
+    | null
+    | undefined;
   readonly identityTrustDomain: string;
   readonly organizationId: string;
   readonly userId: string;
@@ -31,6 +38,9 @@ function scopeJson(scope: PrincipalMutationJournalScope): string {
     scope.organizationId,
     scope.userId,
     scope.signingFingerprint,
+    ...(scope.deviceSigner
+      ? [scope.deviceSigner.deviceId, scope.deviceSigner.fingerprint]
+      : []),
   ];
   if (values.some((value) => typeof value !== "string" || value.length === 0))
     throw new Error("Principal mutation journal requires a complete scope");

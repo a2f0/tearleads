@@ -22,6 +22,7 @@ interface GroupMembershipSigningInput {
   readonly externalAuthority?: PrincipalPolicyExternalAuthority | undefined;
   readonly isOrganizationAdminsGroup?: boolean | undefined;
   readonly localPolicyCheckpoint?: PrincipalPolicyCheckpoint | null;
+  readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;

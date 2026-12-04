@@ -22,6 +22,7 @@ import {
   createInitialAdminGroupRequest,
   createInitialMemberGroupRequest,
 } from "../registration/initialGroups";
+import { createSignerDeviceId } from "../registration/signing";
 
 async function createInitialOrganizationPolicy(input: {
   identityTrustDomain: string;
@@ -82,6 +83,7 @@ async function createInitialOrganizationPolicy(input: {
       wrappedKey: bytesToBase64(memberEnvelope.wrappedKey),
     },
   ];
+  const signerUserKeyFingerprint = await toFingerprint(input.signingPublicKey);
   const state = await signPrincipalState(
     await buildPrincipalStateSigningInput({
       principalType: "organization",
@@ -98,8 +100,9 @@ async function createInitialOrganizationPolicy(input: {
       payloadCiphertext,
       externalAuthority: null,
       signedAt: new Date("2026-04-07T00:00:00.000Z").toISOString(),
+      signerDeviceId: createSignerDeviceId(signerUserKeyFingerprint),
       signerUserId: input.userId,
-      signerUserKeyFingerprint: await toFingerprint(input.signingPublicKey),
+      signerUserKeyFingerprint,
     }),
     input.signingPrivateKey,
   );

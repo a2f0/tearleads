@@ -110,6 +110,7 @@ export async function membersHistory(
         projectionRoot: `projection-root-${version}`,
         signature: "signature",
         signedAt: "2026-11-01T00:00:00.000Z",
+        signerDeviceId: "root",
         signerUserId: spec.signer,
         signerUserKeyFingerprint: (await pin(spec.signer, false))
           .signingKeyFingerprint,

@@ -10,11 +10,10 @@ import {
   type SecurityIncidentReporter,
 } from "../../data/shared/securityIncidents";
 import { type ExecSql, unavailableExecSql } from "../../data/sqlite/sqlSchema";
-import {
-  type LocalUserIdentityCandidate,
-  loadPinnedUserIdentity,
-  type TrustedUserIdentityResolver,
-  type TrustedUserIdentityService,
+import type {
+  LocalUserIdentityCandidate,
+  TrustedUserIdentityResolver,
+  TrustedUserIdentityService,
 } from "../../data/trustedUserIdentity";
 import type {
   ContainerContentsOrganizationHost,
@@ -22,10 +21,7 @@ import type {
 } from "../../workflows/container-contents";
 import { createContainerContentsOrganizationHost } from "../../workflows/organizations/containerContentsHost";
 import { PrincipalPolicyService } from "../../workflows/principals/principalPolicyService";
-import {
-  createProvisionedStatePrimer,
-  type ProvisionedStatePrimer,
-} from "../../workflows/registration/provisionedStatePrimer";
+import type { ProvisionedStatePrimer } from "../../workflows/registration/provisionedStatePrimer";
 import type {
   WorkflowRuntimeAuthInput,
   WorkflowRuntimeCryptoInput,
@@ -49,6 +45,7 @@ import {
   type PrincipalHistoryKeyProvider,
 } from "./principalHistoryProtection";
 import {
+  buildPrincipalMutationRuntimeScope,
   createPrincipalMutationApiCustody,
   type PrincipalMutationApi,
 } from "./principalMutationApi";
@@ -56,6 +53,7 @@ import { adoptSessionRootContainer } from "./rootContainerAdoption";
 import {
   bindSessionIdentityResolver,
   createRuntimeIdentityResolution,
+  createRuntimeProvisioningPrimer,
 } from "./runtimeIdentityResolution";
 import { reuseIfShallowEqual } from "./runtimeInputReuse";
 import { createRuntimeSubscription } from "./runtimeSubscription";
@@ -114,6 +112,9 @@ export interface InternalRuntime {
     assertCurrent?: () => void,
   ): Promise<void>;
   readonly primeProvisionedState: ProvisionedStatePrimer;
+  readonly seedUserDeviceChain: ReturnType<
+    typeof createRuntimeIdentityResolution
+  >["seedUserDeviceChain"];
   workflowInput(
     containerId?: string | null | undefined,
   ): InternalWorkflowRuntimeInput;
@@ -149,6 +150,17 @@ interface WorkflowRuntimeDependencies {
   syncBillingGate?: SyncBillingGate | undefined;
 }
 
+function currentDeviceArtifactSigner(
+  dependencies: WorkflowRuntimeDependencies,
+) {
+  return (
+    dependencies.deviceKeys?.for({
+      authToken: dependencies.session.authToken,
+      rootFingerprint: dependencies.identity.signingFingerprint,
+    }) ?? null
+  );
+}
+
 function createRuntimeMutationApi(
   dependencies: WorkflowRuntimeDependencies,
   readGeneration: () => number,
@@ -159,62 +171,30 @@ function createRuntimeMutationApi(
     readSessionGeneration,
     signIn: sessionLifetime(dependencies.session),
     principalMutationTimeoutMs: dependencies.principalMutationTimeoutMs,
-    readScope: () => {
-      const { signingKeyPair, signingFingerprint } = dependencies.identity;
-      const { userId, isAuthenticated } = dependencies.session;
-      const identityTrustDomain = dependencies.identityTrustDomain;
-      if (
-        !isAuthenticated ||
-        !userId ||
-        !signingKeyPair ||
-        !signingFingerprint ||
-        !identityTrustDomain ||
-        dependencies.database.status !== "ready"
-      )
-        return null;
-      return {
+    readScope: () =>
+      buildPrincipalMutationRuntimeScope({
+        artifactSigner: currentDeviceArtifactSigner(dependencies),
         database: dependencies.getDomainScope(),
-        execSql: sessionLifetime(dependencies.session).bind(
-          dependencies.database.requireExecSql("principal mutation"),
-        ),
+        databaseReady: dependencies.database.status === "ready",
+        execSql: () =>
+          sessionLifetime(dependencies.session).bind(
+            dependencies.database.requireExecSql("principal mutation"),
+          ),
         generation: readGeneration(),
-        identityTrustDomain,
-        signingFingerprint,
-        signingKeyPair,
-        userId,
-      };
-    },
-  });
-}
-
-/** Priming reads the runtime's database, identity and trust pins; it pins nothing. */
-function createRuntimeProvisioningPrimer(
-  dependencies: WorkflowRuntimeDependencies,
-  bindLease: () => PrincipalHistoryProtectionLease | undefined,
-  readyExecSql: () => ExecSql | null,
-): ProvisionedStatePrimer {
-  return createProvisionedStatePrimer({
-    bindLease,
-    execSqlFor: (database) =>
-      dependencies.database.client === database ? readyExecSql() : null,
-    loadPinnedIdentity: async (execSql, userId) =>
-      dependencies.identityTrustDomain
-        ? loadPinnedUserIdentity({
-            execSql,
-            identityTrustDomain: dependencies.identityTrustDomain,
-            userId,
-          })
-        : null,
-    logError: dependencies.logError,
-    signingFingerprint: () => dependencies.identity.signingFingerprint,
+        identityTrustDomain: dependencies.identityTrustDomain,
+        isAuthenticated: dependencies.session.isAuthenticated,
+        signingFingerprint: dependencies.identity.signingFingerprint,
+        signingKeyPair: dependencies.identity.signingKeyPair,
+        userId: dependencies.session.userId,
+      }),
   });
 }
 
 function sessionExecutor(
   dependencies: WorkflowRuntimeDependencies,
 ): ExecSql | null {
-  const execSql = dependencies.database.execSql;
-  return dependencies.database.status === "ready" && execSql
+  const { execSql, status } = dependencies.database;
+  return status === "ready" && execSql
     ? sessionLifetime(dependencies.session).bind(execSql)
     : null;
 }
@@ -251,12 +231,12 @@ export function createRuntime(
 ): InternalRuntime {
   const readyExecSql = () => sessionExecutor(dependencies);
   const runtimeSubscription = createRuntimeSubscription(dependencies);
-  const { trustedUserIdentityService, resolveTrustedUserIdentity } =
-    createRuntimeIdentityResolution(
-      dependencies,
-      readyExecSql,
-      () => runtimeSubscription.recoveryGeneration,
-    );
+  const identityResolution = createRuntimeIdentityResolution(
+    dependencies,
+    readyExecSql,
+    () => runtimeSubscription.recoveryGeneration,
+  );
+  const { resolveTrustedUserIdentity } = identityResolution;
   const historyProtection = createRuntimeHistoryProtection(
     dependencies,
     () => runtimeSubscription.recoveryGeneration,
@@ -277,7 +257,8 @@ export function createRuntime(
 
   return {
     identityTrustDomain: dependencies.identityTrustDomain,
-    identityLinks: trustedUserIdentityService,
+    identityLinks: identityResolution.trustedUserIdentityService,
+    seedUserDeviceChain: identityResolution.seedUserDeviceChain,
     retirePrincipalHistoryProtection: historyProtection.retire,
     get scopeGeneration() {
       return runtimeSubscription.mutationGeneration;
@@ -292,7 +273,9 @@ export function createRuntime(
       () => runtimeSubscription.sessionGeneration,
     ),
     boundUserId: (signingKeyFingerprint) =>
-      trustedUserIdentityService.boundUserId(signingKeyFingerprint),
+      identityResolution.trustedUserIdentityService.boundUserId(
+        signingKeyFingerprint,
+      ),
     async pinLocalUserIdentity(userId, candidate, assertCurrent) {
       await runWithSecurityIncidentReporting(
         dependencies.reportSecurityIncident,
@@ -303,14 +286,24 @@ export function createRuntime(
           organizationId: dependencies.session.organizationId,
         },
         () =>
-          trustedUserIdentityService.pinLocal(userId, candidate, assertCurrent),
+          identityResolution.trustedUserIdentityService.pinLocal(
+            userId,
+            candidate,
+            assertCurrent,
+          ),
       );
     },
-    primeProvisionedState: createRuntimeProvisioningPrimer(
-      dependencies,
-      historyProtection.bind,
+    primeProvisionedState: createRuntimeProvisioningPrimer({
+      bindLease: historyProtection.bind,
+      database: dependencies.database,
+      deviceSigner: resolveTrustedUserIdentity.deviceSigner,
+      deviceSigningFingerprint: () =>
+        currentDeviceArtifactSigner(dependencies)?.fingerprint ?? null,
+      identity: dependencies.identity,
+      identityTrustDomain: dependencies.identityTrustDomain,
+      logError: dependencies.logError,
       readyExecSql,
-    ),
+    }),
     publicRuntime: {
       get version() {
         return runtimeSubscription.version;
@@ -376,11 +369,7 @@ function buildRuntimeCryptoInput(
   dependencies: WorkflowRuntimeDependencies,
 ): WorkflowRuntimeCryptoInput {
   return {
-    artifactSigner:
-      dependencies.deviceKeys?.for({
-        authToken: dependencies.session.authToken,
-        rootFingerprint: dependencies.identity.signingFingerprint,
-      }) ?? null,
+    artifactSigner: currentDeviceArtifactSigner(dependencies),
     encapsulationKeyPair: dependencies.identity.encapsulationKeyPair,
     signingFingerprint: dependencies.identity.signingFingerprint,
     signingKeyPair: dependencies.identity.signingKeyPair,

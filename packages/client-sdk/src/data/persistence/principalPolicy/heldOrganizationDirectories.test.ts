@@ -35,6 +35,7 @@ function stateOf(stateHash: string, principalId = ORGANIZATION) {
     projectionRoot: "projection-root",
     signature: "signature",
     signedAt: NOW,
+    signerDeviceId: "root",
     signerUserId: "user-1",
     signerUserKeyFingerprint: "signer",
     stateHash,

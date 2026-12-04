@@ -113,7 +113,7 @@ function setLeaveRequestedFor(
 ): Promise<OrganizationLeaveRequestResult> {
   const runtime = runtimeService.workflowInput();
   const { userId } = runtime.auth;
-  const { signingKeyPair } = runtime.crypto;
+  const { artifactSigner, signingFingerprint, signingKeyPair } = runtime.crypto;
   if (!canReachServer(runtime) || !userId || !signingKeyPair) {
     return Promise.resolve({
       httpStatus: null,
@@ -122,6 +122,19 @@ function setLeaveRequestedFor(
     });
   }
   const { domainScope } = runtime.state;
+  const signer = artifactSigner
+    ? {
+        signerDeviceId: artifactSigner.deviceName,
+        signerKeyFingerprint: artifactSigner.fingerprint,
+        signingKeyPair: { signingPrivateKey: artifactSigner.privateKey },
+        userId,
+      }
+    : {
+        signerDeviceId: "root",
+        signerKeyFingerprint: signingFingerprint ?? undefined,
+        signingKeyPair,
+        userId,
+      };
   return setOrganizationLeaveRequested({
     apiClient: runtime.apiClient,
     loadMembersHead: () =>
@@ -133,7 +146,7 @@ function setLeaveRequestedFor(
       }),
     organizationId,
     requested,
-    signer: { signingKeyPair, userId },
+    signer,
   });
 }
 

@@ -23,6 +23,7 @@ export async function createOrganizationGroup(input: {
   readonly organizationId: string;
   readonly reportSecurityIncident: SecurityIncidentReporter;
   readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
+  readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
@@ -53,6 +54,7 @@ export async function createOrganizationGroup(input: {
     includeSignerAsAdmin: false,
     name: input.name,
     metadataKey: await input.metadataAccess.loadEncryptionKey(),
+    signerDeviceId: input.signerDeviceId,
     signerUserId: input.signerUserId,
     signingFingerprint: input.signingFingerprint,
     signingKeyPair: input.signingKeyPair,

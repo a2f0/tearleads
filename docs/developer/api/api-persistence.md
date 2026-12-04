@@ -106,6 +106,11 @@ The stored shapes enforce:
   registration commits the user's genesis `user_device_states` row atomically
   so every newly created principal and container wrap targets a user encryption
   key epoch rather than the root recovery key (`0022_user_key_wraps.sql`).
+  Principal policy states commit `signerDeviceId` into their signed header
+  (`0023_device_signed_policy_states.sql`), and organization leave requests and
+  replacement authorizations commit `signerDeviceId` and `signerKeyFingerprint`,
+  so enrolled devices can sign policy states, leave requests, and replacements
+  without touching the root signing key.
 - [Container path](../../glossary/access.md#authorizing-container-path) references
   resolve against live `containers` rows; a path through a missing container
   fails with 409 `container_unavailable`.

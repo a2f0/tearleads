@@ -3,6 +3,7 @@ import {
   computeUserIdentityBundleFingerprint,
   KeyingVerificationError,
   resolveUserEncryptionKey,
+  toFingerprint,
   userDeviceChainMatchesReference,
 } from "@tearleads/crypto";
 import type {
@@ -98,6 +99,44 @@ async function resolveRosterUserEncryptionKeyFingerprint(input: {
     : null;
 }
 
+async function verifyRosterDeviceSigner(input: {
+  readonly admittingExecSql: ExecSql;
+  readonly claim: {
+    readonly deviceId: string;
+    readonly signingKeyFingerprint: string;
+    readonly stateHash: string;
+  };
+  readonly runtime: ReturnType<typeof currentOrganizationMutation>["runtime"];
+  readonly service: AdmissionRuntimeService;
+  readonly userId: string;
+}): Promise<boolean> {
+  const pin = await input.service.identityLinks.loadAdmissionPin(
+    input.userId,
+    input.admittingExecSql,
+  );
+  if (!pin) return false;
+  const deviceSigner = input.runtime.resolveTrustedUserIdentity.deviceSigner;
+  if (!deviceSigner) {
+    throw new ProjectionDependencyUnavailableError(
+      `Device signer verifier is unavailable for ${input.userId}`,
+    );
+  }
+  let deviceKey: Uint8Array | null;
+  try {
+    deviceKey = await deviceSigner(pin.identity, input.claim);
+  } catch (error) {
+    if (
+      error instanceof KeyingVerificationError &&
+      error.code === "signer_mismatch"
+    ) {
+      return false;
+    }
+    throw error;
+  }
+  if (!deviceKey) return false;
+  return (await toFingerprint(deviceKey)) === input.claim.signingKeyFingerprint;
+}
+
 export function createRosterAdmissionEvidence(
   service: AdmissionRuntimeService,
   admittingExecSql: ExecSql,
@@ -158,6 +197,14 @@ export function createRosterAdmissionEvidence(
       resolveRosterUserEncryptionKeyFingerprint({
         admittingExecSql,
         reference,
+        runtime,
+        service,
+        userId,
+      }),
+    verifyDeviceSigner: (userId, claim) =>
+      verifyRosterDeviceSigner({
+        admittingExecSql,
+        claim,
         runtime,
         service,
         userId,

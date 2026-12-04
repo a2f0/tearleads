@@ -50,13 +50,14 @@ import {
 } from "./provisionOrganizationSystemContainers";
 
 /**
- * Identity material for the founding admin whose signatures the provisioning
- * artifacts were produced with. For registration this is the newly-created
- * user; for an additional organization it is the authenticated caller, resolved
- * from the stored `users` row.
+ * Founding admin identity material: `fingerprint` and `signingPublicKey` are
+ * the artifact signer (root on registration, or an active device on
+ * `POST /organizations`), while `rootFingerprint` is always `users.fingerprint`.
  */
 export interface OrganizationProvisioningSigner {
+  readonly deviceName: string;
   readonly fingerprint: string;
+  readonly rootFingerprint: string;
   readonly encapsulationFingerprint: string;
   readonly signingPublicKey: Uint8Array;
   readonly userDeviceStateHash: string;
@@ -233,7 +234,7 @@ async function createInitialRootMetadataDocument(
     await createDocumentWithExecutor({
       containerTouch: "seed",
       executor: tx,
-      fingerprint: signer.fingerprint,
+      fingerprint: signer.rootFingerprint,
       request: input.initialRootMetadataDocument,
       userId: input.userId,
       verifiedContainerContext: provisioningContext.verifiedContainerContext,
@@ -253,7 +254,7 @@ async function createInitialRootMetadataDocument(
   await appendProvisionedDocumentInitialUpdate({
     documentId: created.id,
     executor: tx,
-    fingerprint: signer.fingerprint,
+    fingerprint: signer.rootFingerprint,
     lockedContainerHeads,
     createdDocumentSeed,
     request: documentCreateSeedSyncRequest(
@@ -478,14 +479,12 @@ export async function provisionOrganizationInTransaction(
       rootMetadata,
       provisioningContext,
     );
-  await assertProvisionedGroupGrantIndex(
-    tx,
+  for (const policy of [
     input.initialAdminGroup.initialGroupPolicy,
-  );
-  await assertProvisionedGroupGrantIndex(
-    tx,
     input.initialMemberGroup.initialGroupPolicy,
-  );
+  ]) {
+    await assertProvisionedGroupGrantIndex(tx, policy);
+  }
   return {
     organizationId,
     rootBundleDigest: rootMetadata.bundleDigest,

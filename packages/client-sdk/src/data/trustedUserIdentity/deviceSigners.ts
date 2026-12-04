@@ -159,6 +159,52 @@ async function extendChain(
   );
 }
 
+function assertSeedMatchesIdentity(
+  candidate: UserDeviceChainProgress,
+  identity: ValidatedUserIdentityCandidate,
+): void {
+  if (
+    candidate.userId !== identity.userId ||
+    candidate.rootSigningKeyFingerprint !== identity.signingKeyFingerprint ||
+    candidate.rootRecoveryKeyFingerprint !==
+      identity.encapsulationKeyFingerprint ||
+    candidate.head.version < 1 ||
+    candidate.head.version !== candidate.stateHashes.length
+  ) {
+    throw new KeyingVerificationError(
+      "object_mismatch",
+      `device chain progress does not match trusted identity for ${identity.userId}`,
+    );
+  }
+}
+
+function mergeConsistentChainProgress(
+  held: UserDeviceChainProgress | null,
+  candidate: UserDeviceChainProgress,
+  userId: string,
+): UserDeviceChainProgress {
+  if (!held) return candidate;
+  const shared = Math.min(
+    held.stateHashes.length,
+    candidate.stateHashes.length,
+  );
+  for (let i = 0; i < shared; i += 1) {
+    if (held.stateHashes[i] !== candidate.stateHashes[i]) {
+      throw equivocation(userId);
+    }
+  }
+  return candidate.head.version > held.head.version ? candidate : held;
+}
+
+function chainKey(identity: ValidatedUserIdentityCandidate): string {
+  return [
+    identity.identityTrustDomain,
+    identity.userId,
+    identity.signingKeyFingerprint,
+    identity.encapsulationKeyFingerprint,
+  ].join("\n");
+}
+
 /**
  * Resolves device chains and device signers from each user's chain, verified
  * from the user's trusted root identity and held for the life of the resolver.
@@ -171,16 +217,13 @@ async function extendChain(
 export function createUserDeviceChainResolver(source: UserDeviceChainSource): {
   readonly resolveDeviceSigner: DeviceSignerResolver;
   readonly resolveUserDeviceChain: UserDeviceChainResolver;
+  readonly seedChain: (
+    identity: ValidatedUserIdentityCandidate,
+    progress: UserDeviceChainProgress,
+  ) => void;
 } {
   const chains = new Map<string, UserDeviceChainProgress>();
   const reads = new Map<string, Promise<unknown>>();
-  const chainKey = (identity: ValidatedUserIdentityCandidate) =>
-    [
-      identity.identityTrustDomain,
-      identity.userId,
-      identity.signingKeyFingerprint,
-      identity.encapsulationKeyFingerprint,
-    ].join("\n");
 
   const readChain = (
     key: string,
@@ -193,8 +236,18 @@ export function createUserDeviceChainResolver(source: UserDeviceChainSource): {
         const held = chains.get(key) ?? null;
         if (satisfiedBy(held)) return held;
         const extended = await extendChain(source, identity, held);
-        if (extended) chains.set(key, extended);
-        return extended;
+        const latestHeld = chains.get(key) ?? null;
+        if (!extended) {
+          if (latestHeld) throw equivocation(identity.userId);
+          return null;
+        }
+        const merged = mergeConsistentChainProgress(
+          latestHeld,
+          extended,
+          identity.userId,
+        );
+        chains.set(key, merged);
+        return merged;
       });
     reads.set(key, read);
     const forget = () => {
@@ -241,7 +294,26 @@ export function createUserDeviceChainResolver(source: UserDeviceChainSource): {
     return signer.value.signingPublicKey;
   };
 
-  return { resolveDeviceSigner, resolveUserDeviceChain };
+  /**
+   * Seeds the in-memory cache with locally authored and verified progress
+   * (such as genesis from `authorUserDeviceState` during registration).
+   * Callers must only pass progress they authored or verified locally.
+   */
+  const seedChain = (
+    identity: ValidatedUserIdentityCandidate,
+    progress: UserDeviceChainProgress,
+  ): void => {
+    assertSeedMatchesIdentity(progress, identity);
+    const key = chainKey(identity);
+    const merged = mergeConsistentChainProgress(
+      chains.get(key) ?? null,
+      progress,
+      identity.userId,
+    );
+    chains.set(key, merged);
+  };
+
+  return { resolveDeviceSigner, resolveUserDeviceChain, seedChain };
 }
 
 export function createDeviceSignerResolver(

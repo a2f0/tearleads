@@ -6,6 +6,7 @@ import {
   toFingerprint,
   type UserDeviceKeys,
   type UserDeviceStateLink,
+  verifyUserDeviceChain,
 } from "@tearleads/crypto";
 import {
   createUserRoot,
@@ -14,6 +15,7 @@ import {
 import { ProjectionDependencyUnavailableError } from "../shared/dependencyUnavailable";
 import {
   createDeviceSignerResolver,
+  createUserDeviceChainResolver,
   type UserDeviceChainSource,
 } from "./deviceSigners";
 import { createTestTrustedUserIdentity } from "./testFixtures";
@@ -36,6 +38,9 @@ beforeAll(async () => {
   links = chain.links;
   hashes = chain.verified.stateHashes;
   identity = createTestTrustedUserIdentity({
+    encapsulationKeyFingerprint: await toFingerprint(
+      root.identity.rootRecoveryPublicKey,
+    ),
     encapsulationPublicKey: root.identity.rootRecoveryPublicKey,
     signingKeyFingerprint: await toFingerprint(
       root.identity.rootSigningPublicKey,
@@ -71,7 +76,8 @@ function server(
       };
     },
   };
-  return { reads, resolve: createDeviceSignerResolver(source) };
+  const resolver = createUserDeviceChainResolver(source);
+  return { reads, resolve: resolver.resolveDeviceSigner, resolver };
 }
 
 async function citation(device: UserDeviceKeys, version: number) {
@@ -343,4 +349,110 @@ test("a chain verified under one root is not held for another", async () => {
   ).rejects.toBeInstanceOf(KeyingVerificationError);
   // It was read again from the start, and refused for its root.
   expect(reads).toEqual([0, 0]);
+});
+
+test("seedChain serves verified state without network reads and rejects mismatched roots or equivocation", async () => {
+  const { reads, resolver } = server(() => links);
+  const firstVerified = await verifyUserDeviceChain({
+    identity: root.identity,
+    links: links.slice(0, 1),
+  });
+  if (!firstVerified.ok) throw firstVerified.error;
+  const genesisProgress = firstVerified.value;
+
+  // Seeding valid genesis progress answers v1 citations without hitting the server.
+  resolver.seedChain(identity, genesisProgress);
+  expect(
+    await resolver.resolveDeviceSigner(identity, await citation(phone, 1)),
+  ).toEqual(phone.signingKeyPair.signingPublicKey);
+  expect(reads).toEqual([]);
+
+  // Mismatched userId, rootSigningKeyFingerprint, or rootRecoveryKeyFingerprint is refused with object_mismatch.
+  const expectSeedErrorCode = (
+    fn: () => void,
+    code: KeyingVerificationCode,
+  ) => {
+    try {
+      fn();
+      throw new Error(`expected KeyingVerificationError(${code})`);
+    } catch (error) {
+      expect(error).toBeInstanceOf(KeyingVerificationError);
+      expect((error as KeyingVerificationError).code).toBe(code);
+    }
+  };
+  expectSeedErrorCode(
+    () =>
+      resolver.seedChain(identity, {
+        ...genesisProgress,
+        userId: crypto.randomUUID(),
+      }),
+    "object_mismatch",
+  );
+  expectSeedErrorCode(
+    () =>
+      resolver.seedChain(identity, {
+        ...genesisProgress,
+        rootSigningKeyFingerprint: "f".repeat(64),
+      }),
+    "object_mismatch",
+  );
+  expectSeedErrorCode(
+    () =>
+      resolver.seedChain(identity, {
+        ...genesisProgress,
+        rootRecoveryKeyFingerprint: "f".repeat(64),
+      }),
+    "object_mismatch",
+  );
+
+  // Equivocating same-version or longer seed with a different prefix hash is refused with equivocation.
+  expectSeedErrorCode(
+    () =>
+      resolver.seedChain(identity, {
+        ...genesisProgress,
+        stateHashes: ["e".repeat(64)],
+      }),
+    "equivocation",
+  );
+  expectSeedErrorCode(
+    () =>
+      resolver.seedChain(identity, {
+        ...genesisProgress,
+        head: { ...genesisProgress.head, version: 2 },
+        stateHashes: ["e".repeat(64), "f".repeat(64)],
+      }),
+    "equivocation",
+  );
+});
+
+test("a seed arriving during an in-flight read detects server denial and equivocation", async () => {
+  const firstVerified = await verifyUserDeviceChain({
+    identity: root.identity,
+    links: links.slice(0, 1),
+  });
+  if (!firstVerified.ok) throw firstVerified.error;
+  const genesisProgress = firstVerified.value;
+
+  let markStarted!: () => void;
+  const loadStarted = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  let releaseLoad!: () => void;
+  const loadGate = new Promise<void>((resolve) => {
+    releaseLoad = resolve;
+  });
+  const resolver = createUserDeviceChainResolver({
+    async loadPage() {
+      markStarted();
+      await loadGate;
+      return { head: null, links: [] };
+    },
+  });
+  // Start a network read, wait until `loadPage` is actually in flight, then seed.
+  const pendingRead = resolver.resolveUserDeviceChain(identity);
+  await loadStarted;
+  resolver.seedChain(identity, genesisProgress);
+  releaseLoad();
+  // Server denying a chain that was seeded is equivocation.
+  expect(await refusal(pendingRead)).toBe("equivocation");
 });

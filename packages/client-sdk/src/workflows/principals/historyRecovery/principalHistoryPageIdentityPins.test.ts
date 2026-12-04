@@ -84,6 +84,7 @@ async function successor(input: {
       keyFingerprint: await toFingerprint(principalKey.publicKey),
       externalAuthority: null,
       signedAt: "2026-10-06T00:00:00.000Z",
+      signerDeviceId: "root",
       signerUserId: input.signerUserId,
       signerUserKeyFingerprint: input.signerFingerprint,
     },

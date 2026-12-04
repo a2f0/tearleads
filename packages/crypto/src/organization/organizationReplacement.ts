@@ -5,6 +5,7 @@ import {
   type OrganizationReplacementAuthorization,
   OrganizationReplacementAuthorizationSchema,
 } from "@tearleads/validators/util";
+import { sameArtifactSignerDevice } from "../keying/core/artifactSigner";
 import { serializeKeyingCanonicalJson } from "../keying/core/canonical";
 import { KeyingVerificationError } from "../keying/core/verificationError";
 import { computePrincipalStateHash } from "../principalState/principalState";
@@ -39,9 +40,15 @@ function invalid(message: string): never {
 
 function assertPersonalGenesis(
   input: OrganizationReplacementProvisioningInput,
-): string {
+): {
+  readonly rootMetadataDocumentId: string;
+  readonly signerDeviceId: string;
+  readonly signerKeyFingerprint: string;
+} {
   if (input.organizationId === input.replacesOrganizationId)
     invalid("A replacement must create a fresh organization");
+  const { signerDeviceId, signerUserKeyFingerprint: signerKeyFingerprint } =
+    input.initialOrganizationPolicy.state;
   for (const [principalType, principalId, policy] of [
     ["organization", input.organizationId, input.initialOrganizationPolicy],
     [
@@ -63,6 +70,8 @@ function assertPersonalGenesis(
       state.prevStateHash !== null ||
       state.keyEpoch !== 1 ||
       state.signerUserId !== input.userId ||
+      state.signerDeviceId !== signerDeviceId ||
+      state.signerUserKeyFingerprint !== signerKeyFingerprint ||
       state.memberCount !== 1 ||
       projection.length !== 1 ||
       projection[0]?.userId !== input.userId ||
@@ -81,6 +90,7 @@ function assertPersonalGenesis(
   const grants: unknown = Reflect.get(body, "directGrants");
   const onlyGrant =
     Array.isArray(grants) && grants.length === 1 ? grants[0] : null;
+  const eventSignerDeviceId: unknown = Reflect.get(event, "signerDeviceId");
   if (
     Reflect.get(body, "eventType") !== "container.create" ||
     Reflect.get(body, "parentContainerId") !== null ||
@@ -96,17 +106,26 @@ function assertPersonalGenesis(
     Reflect.get(event, "objectId") !== input.rootContainerId ||
     Reflect.get(event, "organizationId") !== input.organizationId ||
     Reflect.get(event, "signerUserId") !== input.userId ||
+    typeof eventSignerDeviceId !== "string" ||
+    eventSignerDeviceId.length === 0 ||
+    !sameArtifactSignerDevice(eventSignerDeviceId, signerDeviceId) ||
+    Reflect.get(event, "signerKeyFingerprint") !== signerKeyFingerprint ||
     Reflect.get(event, "previousManifestHash") !== null
   )
     invalid("A replacement must have a fresh private non-system root");
-  return metadataDocumentId;
+  return {
+    rootMetadataDocumentId: metadataDocumentId,
+    signerDeviceId,
+    signerKeyFingerprint,
+  };
 }
 
 /** Commits the exact genesis, independently of the HTTP replacement flags. */
 export async function organizationReplacementAuthorizationPayload(
   input: OrganizationReplacementProvisioningInput,
 ): Promise<AuthorizationPayload> {
-  const rootMetadataDocumentId = assertPersonalGenesis(input);
+  const { rootMetadataDocumentId, signerDeviceId, signerKeyFingerprint } =
+    assertPersonalGenesis(input);
   return {
     replacesOrganizationId: input.replacesOrganizationId,
     organizationId: input.organizationId,
@@ -125,6 +144,8 @@ export async function organizationReplacementAuthorizationPayload(
     ),
     rootManifestHash: input.initialRootContainer.expectedManifestHash,
     rootMetadataDocumentId,
+    signerDeviceId,
+    signerKeyFingerprint,
   };
 }
 
@@ -133,7 +154,7 @@ export function organizationReplacementSigningBytes(
 ): Uint8Array {
   return new TextEncoder().encode(
     serializeKeyingCanonicalJson({
-      domain: "tearleads.organization-replacement.v1",
+      domain: "tearleads.organization-replacement.v2",
       replacesOrganizationId: payload.replacesOrganizationId,
       organizationId: payload.organizationId,
       rootContainerId: payload.rootContainerId,
@@ -145,6 +166,8 @@ export function organizationReplacementSigningBytes(
       memberGroupStateHash: payload.memberGroupStateHash,
       rootManifestHash: payload.rootManifestHash,
       rootMetadataDocumentId: payload.rootMetadataDocumentId,
+      signerDeviceId: payload.signerDeviceId,
+      signerKeyFingerprint: payload.signerKeyFingerprint,
     }),
   );
 }
@@ -152,7 +175,7 @@ export function organizationReplacementSigningBytes(
 /** Only locally built personal genesis artifacts may receive this authorization. */
 export async function signOrganizationReplacementAuthorization(
   input: OrganizationReplacementProvisioningInput,
-  keys: SigningKeyPair,
+  keys: Pick<SigningKeyPair, "signingPrivateKey">,
 ): Promise<OrganizationReplacementAuthorization> {
   const payload = await organizationReplacementAuthorizationPayload(input);
   return OrganizationReplacementAuthorizationSchema.parse({

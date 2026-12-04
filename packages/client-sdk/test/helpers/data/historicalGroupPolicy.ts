@@ -60,6 +60,7 @@ export async function historicalGroupPolicy(input: {
       encapsulationPublicKey: bytesToBase64(key.publicKey),
       keyFingerprint: await toFingerprint(key.publicKey),
       signedAt: "2026-04-27T00:00:00.000Z",
+      signerDeviceId: "root",
       signerUserId: input.remaining.userId,
       signerUserKeyFingerprint: fingerprint,
     },

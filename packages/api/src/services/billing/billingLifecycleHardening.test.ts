@@ -156,6 +156,7 @@ test("organization purge cleans up seats, 2FA/leave flags, tombstoned groups, fr
     projectionRoot: "pr",
     signature: "sig",
     signedAt: now,
+    signerDeviceId: "root",
     signerUserId: userId,
     signerUserKeyFingerprint: "fp",
     stateHash: `state-${tombstonedGroupId}`,

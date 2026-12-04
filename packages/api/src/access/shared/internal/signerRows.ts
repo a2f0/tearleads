@@ -138,7 +138,7 @@ export async function insertUserReturningIdentity(
   return identity;
 }
 
-function signerCacheFor(
+export function signerCacheFor(
   executor: DatabaseSession,
   callerCache: SignerCache | undefined,
 ): SignerCache | undefined {

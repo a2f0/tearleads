@@ -1,4 +1,5 @@
 import { isValidOrganizationLeaveRequest } from "@tearleads/crypto";
+import { resolvePolicyArtifactSignerPublicKey } from "../../../data/principalContracts/principalSignerKey";
 import type { TrustedUserIdentityResolver } from "../../../data/trustedUserIdentity";
 import type {
   OrganizationDirectoryAndGroups,
@@ -31,11 +32,21 @@ export async function withVerifiedDirectoryUser(
   const identity = await verifier
     .resolveTrustedUserIdentity(user.userId)
     .catch(() => null);
+  const signerPublicKey = identity
+    ? await resolvePolicyArtifactSignerPublicKey({
+        deviceSigner: verifier.resolveTrustedUserIdentity.deviceSigner,
+        identity,
+        requireActiveAtHead: true,
+        signerDeviceId: request.signerDeviceId,
+        signingKeyFingerprint: request.signerKeyFingerprint,
+        userDeviceChain: verifier.resolveTrustedUserIdentity.userDeviceChain,
+      }).catch(() => null)
+    : null;
   const signed =
-    identity !== null &&
+    signerPublicKey !== null &&
     request.organizationId === organizationId &&
     request.userId === user.userId &&
-    isValidOrganizationLeaveRequest(request, identity.signingPublicKey);
+    isValidOrganizationLeaveRequest(request, signerPublicKey);
   // A genuine request from a membership that has since ended would otherwise
   // look current to an administrator once the member rejoined.
   const verified = signed && (await verifier.membershipIsCurrent(request));

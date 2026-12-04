@@ -23,7 +23,10 @@ import {
   setGeneratedIdentity,
 } from "../data/clientTestSupport";
 import { respondToOrganizationProvisioning } from "../data/organizationProvisioningResponder";
-import { seedTestUserDeviceEnrollment } from "../data/seedUserDeviceEnrollment";
+import {
+  seededUserDeviceChainResult,
+  seedTestUserDeviceEnrollment,
+} from "../data/seedUserDeviceEnrollment";
 
 function billing(
   organizationId: string,
@@ -68,7 +71,7 @@ export async function createOrganizationReplacementRecoveryHarness(
   if (!signingKeyPair || !encapsulationKeyPair) {
     throw new Error("Expected signing identity");
   }
-  await seedTestUserDeviceEnrollment(execSql, {
+  const deviceState = await seedTestUserDeviceEnrollment(execSql, {
     encapsulationKeyPair,
     signingKeyPair,
     userId,
@@ -81,7 +84,7 @@ export async function createOrganizationReplacementRecoveryHarness(
       return respond({
         request,
         response: await respondToOrganizationProvisioning(request),
-        signingKeyPair,
+        signingKeyPair: deviceState.device.signingKeyPair,
       });
     },
     clearWriterProjectionCaches: () => {
@@ -89,6 +92,10 @@ export async function createOrganizationReplacementRecoveryHarness(
     },
     getOrganizationBilling: async (organizationId: string) =>
       billing(organizationId, userId, organizationId !== oldOrganizationId),
+    getUserDeviceChainResult: async (
+      requestedUserId: string,
+      afterVersion?: number,
+    ) => seededUserDeviceChainResult(execSql, requestedUserId, afterVersion),
     getAuthToken: () => null,
     setAuthToken: () => {},
   } as unknown as ApiClient;

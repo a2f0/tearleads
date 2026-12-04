@@ -11,6 +11,7 @@ import { groupHeadsEqual } from "./organizationGroupDirectoryValidation";
 import { OrganizationProvisioningError } from "./provisionOrganizationError";
 
 interface ProvisioningValidationSigner {
+  readonly deviceName: string;
   readonly fingerprint: string;
   readonly encapsulationFingerprint: string;
   readonly requireExactUserDeviceStateHash?: boolean | undefined;
@@ -20,6 +21,7 @@ interface ProvisioningValidationSigner {
 }
 
 interface ProvisioningStructureSigner {
+  readonly deviceName: string;
   readonly fingerprint: string;
 }
 
@@ -39,6 +41,7 @@ function validateInitialPolicyBundleStructure(input: {
 
   if (
     state.signerUserId !== userId ||
+    state.signerDeviceId !== signer.deviceName ||
     state.signerUserKeyFingerprint !== signer.fingerprint
   ) {
     throw new OrganizationProvisioningError(

@@ -67,12 +67,13 @@ import {
  *   `signature` and is the stable content address used by manifests, payload
  *   rows, projection rows, and epoch-key rows.
  * - `signedAt`: Client-supplied timestamp included in the signed header.
+ * - `signerDeviceId`: Signer device name (`device:<deviceId>:<stateHash>` for
+ *   device-signed states, or a non-device name for root-signed states).
  * - `signerUserId`: User who signed this state. Initial states require this
  *   user to be an admin in the new projection; successor states require the
  *   user to have been an admin in the previous projection.
- * - `signerUserKeyFingerprint`: Signing key fingerprint for `signerUserId`.
- *   The stored user signing key is loaded by this fingerprint before verifying
- *   `signature`.
+ * - `signerUserKeyFingerprint`: Signing key fingerprint for `signerUserId`
+ *   (root signing key or active device signing key matching `signerDeviceId`).
  * - `signature`: Signature over the normalized unsigned state header.
  * - `createdAt`: Server-side insertion timestamp; not part of the signed
  *   header or `stateHash`.
@@ -115,6 +116,7 @@ export const principalStates = pgTable(
       jsonb("external_authority").$type<PrincipalStateExternalAuthority>(),
     stateHash: text("state_hash").notNull(),
     signedAt: timestamp("signed_at").notNull(),
+    signerDeviceId: text("signer_device_id").notNull(),
     signerUserId: uuid("signer_user_id").notNull(),
     signerUserKeyFingerprint: text("signer_user_key_fingerprint").notNull(),
     signature: text("signature").notNull(),

@@ -38,6 +38,7 @@ const policy = {
     projectionRoot: "projection-root",
     signature: "signature",
     signedAt: "2026-11-11T00:00:00.000Z",
+    signerDeviceId: "root",
     signerUserId: userId,
     signerUserKeyFingerprint: "signing-fingerprint",
     version: 1,

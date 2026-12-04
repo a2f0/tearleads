@@ -18,6 +18,30 @@ import type { createRuntimeCurrentSharePrincipalPolicy } from "./currentSharePri
 import { GroupShareNameMismatchError } from "./sharePrincipalPolicy";
 import type { shareRemoteContainerWithGroup } from "./shareWithGroup";
 
+async function resolveShareGrantPolicySigner(
+  runtime: Parameters<typeof createRuntimeCurrentSharePrincipalPolicy>[0],
+  signingKeyPair: NonNullable<
+    Parameters<typeof shareRemoteContainerWithGroup>[0]["signingKeyPair"]
+  >,
+) {
+  const deviceSigner = runtime.crypto.artifactSigner;
+  if (deviceSigner?.publicKey) {
+    return {
+      signerDeviceId: deviceSigner.deviceName,
+      signingFingerprint: deviceSigner.fingerprint,
+      signingKeyPair: {
+        signingPrivateKey: deviceSigner.privateKey,
+        signingPublicKey: deviceSigner.publicKey,
+      },
+    };
+  }
+  return {
+    signerDeviceId: "root",
+    signingFingerprint: await toFingerprint(signingKeyPair.signingPublicKey),
+    signingKeyPair,
+  };
+}
+
 /** Fresh mutation authority rechecks the chosen name before authoring a grant. */
 export async function commitCurrentShareGrant(input: {
   readonly runtime: Parameters<
@@ -48,10 +72,9 @@ export async function commitCurrentShareGrant(input: {
       stillCurrent: share.stillCurrent ?? (() => true),
     },
     async (context) => {
-      // A policy state is signed with the root key, whichever key signs the
-      // share's access events, so it carries the root key's fingerprint.
-      const signingFingerprint = await toFingerprint(
-        signingKeyPair.signingPublicKey,
+      const policySigner = await resolveShareGrantPolicySigner(
+        input.runtime,
+        signingKeyPair,
       );
       await assertCurrentShareGrantName(
         input.runtime,
@@ -64,8 +87,7 @@ export async function commitCurrentShareGrant(input: {
         accessLevel: share.accessLevel,
         containerId: share.containerId,
         signerUserId: share.author.signerUserId,
-        signingFingerprint,
-        signingKeyPair,
+        ...policySigner,
       });
       const prepared: {
         batch?: PreparedPrincipalContainerRematerializationBatch;
@@ -82,8 +104,7 @@ export async function commitCurrentShareGrant(input: {
         organizationId: share.author.organizationId,
         request,
         signerUserId: share.author.signerUserId,
-        signingFingerprint,
-        signingKeyPair,
+        ...policySigner,
         resolveTrustedUserIdentity: share.resolveTrustedUserIdentity,
         prepareContainerMutations: async (nextPolicy, preceding) => {
           prepared.batch = await prepareCurrentShareGrantBatch(

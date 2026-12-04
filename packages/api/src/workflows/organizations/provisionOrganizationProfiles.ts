@@ -21,7 +21,7 @@ import { OrganizationProvisioningError } from "./provisionOrganizationError";
 import type { ProvisioningVerifiedContext } from "./provisionOrganizationSystemContainers";
 
 interface ProfileProvisioningSigner {
-  readonly fingerprint: string;
+  readonly rootFingerprint: string;
   readonly signingPublicKey: Uint8Array;
 }
 
@@ -73,7 +73,7 @@ async function createInitialProfileDocument(input: {
   } = await createDocumentWithExecutor({
     containerTouch: "seed",
     executor: tx,
-    fingerprint: signer.fingerprint,
+    fingerprint: signer.rootFingerprint,
     request,
     userId,
     verifiedContainerContext:
@@ -94,7 +94,7 @@ async function createInitialProfileDocument(input: {
   await appendProvisionedDocumentInitialUpdate({
     documentId: created.id,
     executor: tx,
-    fingerprint: signer.fingerprint,
+    fingerprint: signer.rootFingerprint,
     lockedContainerHeads,
     createdDocumentSeed,
     request: documentCreateSeedSyncRequest(request, request.initialSync),

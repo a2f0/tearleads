@@ -10,6 +10,7 @@ import type {
   CreateOrganizationGroupRequest,
   RegistrationRequest,
 } from "@tearleads/validators/request";
+import { createDocumentSignerDeviceId } from "../../data/documents/documentConstants";
 import { buildInitialOrganizationPolicyRequest } from "../../data/principals/organizationPolicyRequest";
 import type { UserEncryptionKeyTarget } from "../../data/trustedUserIdentity";
 import { resolveDocumentCreateAuthor } from "../documents";
@@ -49,6 +50,14 @@ interface OrganizationProvisioningPrincipalPolicies {
  */
 export interface OrganizationProvisioningArtifactsInput {
   organizationId?: string;
+  artifactSigner?:
+    | {
+        readonly deviceName: string;
+        readonly fingerprint: string;
+        readonly privateKey: Uint8Array;
+      }
+    | null
+    | undefined;
   identityTrustDomain: string;
   encapsulationKeyPair: EncapsulationKeyPair;
   organizationProfileName?: string | undefined;
@@ -70,6 +79,14 @@ export interface OrganizationProvisioningArtifactsInput {
 
 async function createOrganizationPrincipalPolicies(input: {
   organizationId?: string;
+  artifactSigner?:
+    | {
+        readonly deviceName: string;
+        readonly fingerprint: string;
+        readonly privateKey: Uint8Array;
+      }
+    | null
+    | undefined;
   identityTrustDomain: string;
   encapsulationKeyPair: EncapsulationKeyPair;
   organizationMetadataContainerId: string;
@@ -82,7 +99,9 @@ async function createOrganizationPrincipalPolicies(input: {
   const signingFingerprint = await toFingerprint(
     input.signingKeyPair.signingPublicKey,
   );
+  const rootSignerDeviceId = createDocumentSignerDeviceId(signingFingerprint);
   const initialAdminGroup = await buildInitialGroupPolicyRequest({
+    artifactSigner: input.artifactSigner,
     identityTrustDomain: input.identityTrustDomain,
     creatorEncapsulationKeyPair: input.encapsulationKeyPair,
     creatorUserEncryptionKey: input.userEncryptionKey,
@@ -96,11 +115,13 @@ async function createOrganizationPrincipalPolicies(input: {
     ],
     name: "Admins",
     builtinRole: "admins",
+    signerDeviceId: rootSignerDeviceId,
     signerUserId: input.userId,
     signingFingerprint,
     signingKeyPair: input.signingKeyPair,
   });
   const initialMemberGroup = await buildInitialMemberGroupPolicyRequest({
+    artifactSigner: input.artifactSigner,
     identityTrustDomain: input.identityTrustDomain,
     creatorEncapsulationKeyPair: input.encapsulationKeyPair,
     creatorUserEncryptionKey: input.userEncryptionKey,
@@ -111,12 +132,14 @@ async function createOrganizationPrincipalPolicies(input: {
         accessLevel: "read",
       },
     ],
+    signerDeviceId: rootSignerDeviceId,
     signerUserId: input.userId,
     signingFingerprint,
     signingKeyPair: input.signingKeyPair,
   });
   const initialOrganizationPolicy = await buildInitialOrganizationPolicyRequest(
     {
+      artifactSigner: input.artifactSigner,
       identityTrustDomain: input.identityTrustDomain,
       adminGroupId: initialAdminGroup.groupId,
       encapsulationPublicKey: input.encapsulationKeyPair.publicKey,
@@ -126,6 +149,7 @@ async function createOrganizationPrincipalPolicies(input: {
       ]),
       memberGroupId: initialMemberGroup.groupId,
       organizationId,
+      signerDeviceId: rootSignerDeviceId,
       signingKeyPair: input.signingKeyPair,
       userEncryptionKey: input.userEncryptionKey,
       userId: input.userId,
@@ -142,6 +166,14 @@ async function createOrganizationPrincipalPolicies(input: {
 }
 
 function requireOrganizationProvisioningAuthor(input: {
+  readonly artifactSigner?:
+    | {
+        readonly deviceName: string;
+        readonly fingerprint: string;
+        readonly privateKey: Uint8Array;
+      }
+    | null
+    | undefined;
   readonly organizationId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
@@ -150,6 +182,7 @@ function requireOrganizationProvisioningAuthor(input: {
   const author = resolveDocumentCreateAuthor({
     auth: { organizationId: input.organizationId, userId: input.userId },
     crypto: {
+      artifactSigner: input.artifactSigner ?? null,
       signingFingerprint: input.signingFingerprint,
       signingKeyPair: input.signingKeyPair,
     },
@@ -181,6 +214,7 @@ export async function buildOrganizationProvisioningArtifacts(
     organizationMetadataContainerId,
   });
   const author = requireOrganizationProvisioningAuthor({
+    artifactSigner: input.artifactSigner,
     organizationId,
     signingFingerprint,
     signingKeyPair: input.signingKeyPair,

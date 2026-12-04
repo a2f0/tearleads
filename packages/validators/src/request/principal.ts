@@ -2,6 +2,7 @@ import { z } from "zod";
 import { registerJsonSchemaFragment } from "../jsonSchema";
 import {
   arraySchema,
+  boundedNonEmptyStringSchema,
   boundedPositiveIntegerSchema,
   loosePlainObject,
   nonNegativeIntegerSchema,
@@ -11,6 +12,7 @@ import {
 import {
   CANONICAL_SIGNED_AT_PATTERN,
   isCanonicalSignedAt,
+  MAX_ACCESS_EVENT_NAME_LENGTH,
   MAX_USER_KEY_EPOCH,
   SIGNED_AT_CONTRACT,
 } from "../util";
@@ -67,6 +69,7 @@ const PrincipalStateRequestSchema = loosePlainObject({
     }),
     { pattern: CANONICAL_SIGNED_AT_PATTERN.source, type: "string" },
   ),
+  signerDeviceId: boundedNonEmptyStringSchema(MAX_ACCESS_EVENT_NAME_LENGTH),
   signerUserId: uuidV4StringSchema,
   signerUserKeyFingerprint: z.string(),
   version: boundedPositiveIntegerSchema(Number.MAX_SAFE_INTEGER),

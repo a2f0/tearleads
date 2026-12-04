@@ -190,3 +190,60 @@ test("a mid-sequence identity switch rolls the whole bootstrap back", async () =
     close();
   }
 });
+
+test("registration skips onDeviceEnrolled when the identity goes stale after saving device enrollment", async () => {
+  const signingKeyPair = generateSigningSeedAndKeyPair();
+  const encapsulationKeyPair = generateKemSeedAndKeyPair();
+  const { close, execSql } = await createTestExecSql(
+    "registration-stale-before-on-device-enrolled",
+  );
+  const apiClient: RegistrationApi = {
+    async registerUser(...args) {
+      return respondToRegistration(args);
+    },
+  };
+  try {
+    const client = execSqlClientFromExecSql(execSql);
+    let sawEnrollmentInsert = false;
+    let enrollmentCommitted = false;
+    let enrolledCalled = 0;
+    const wrappedClient: typeof client = {
+      async exec(request) {
+        const result = await client.exec(request);
+        if (
+          request.sql.toLowerCase().includes("insert into") &&
+          request.sql.includes("user_device_enrollments")
+        ) {
+          sawEnrollmentInsert = true;
+        } else if (
+          sawEnrollmentInsert &&
+          request.sql.trim().toUpperCase() === "COMMIT"
+        ) {
+          enrollmentCommitted = true;
+        }
+        return result;
+      },
+    };
+    const response = await registerIdentity({
+      acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
+      apiClient,
+      containerId: crypto.randomUUID(),
+      dbClient: wrappedClient,
+      documentProjectors: [],
+      encapsulationKeyPair,
+      identityTrustDomain: "https://api.example.test",
+      isIdentityCurrent: () => !enrollmentCommitted,
+      onDeviceEnrolled: () => {
+        enrolledCalled += 1;
+      },
+      organizationProfileName: "Acme Corp",
+      pinLocalUserIdentity: async () => undefined,
+      signingKeyPair,
+    });
+    expect(response).not.toBeNull();
+    expect(enrollmentCommitted).toBe(true);
+    expect(enrolledCalled).toBe(0);
+  } finally {
+    close();
+  }
+});

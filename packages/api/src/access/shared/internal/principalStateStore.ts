@@ -17,6 +17,7 @@ import {
 } from "./principalContainerGrantStore";
 import { listProjectionMembersForState } from "./principalProjectionStore";
 import {
+  getCurrentPrincipalState,
   getPrincipalStateByVersion,
   getPrincipalStatePayloadForState,
 } from "./principalStateReads";
@@ -79,6 +80,7 @@ async function insertPrincipalStateRow(input: PrincipalStateWriteContext) {
       stateHash: input.stateHash,
       signedAt: new Date(input.normalizedInput.state.signedAt),
       signerUserId: input.normalizedInput.state.signerUserId,
+      signerDeviceId: input.normalizedInput.state.signerDeviceId,
       signerUserKeyFingerprint:
         input.normalizedInput.state.signerUserKeyFingerprint,
       signature: input.normalizedInput.state.signature,
@@ -273,9 +275,28 @@ export async function storeVerifiedPrincipalStateInTransaction(
     signer.signingPublicKey,
   );
 
+  const stateHash = await computePrincipalStateHash(normalizedInput.state);
+  if (signer.kind === "removed_replay_only") {
+    // Removed devices cannot author new states or probe past versions; only an
+    // exact replay of the current committed head remains idempotent.
+    const existing = await getCurrentPrincipalState(
+      normalizedInput.state.principalType,
+      normalizedInput.state.principalId,
+      executor,
+    );
+    if (
+      existing?.version !== normalizedInput.state.version ||
+      existing.stateHash !== stateHash
+    ) {
+      rejectPrincipalPolicy(
+        "unauthorized_signer",
+        "Principal state signer device is no longer active",
+      );
+    }
+  }
+
   await validatePrincipalStateArtifacts(normalizedInput);
 
-  const stateHash = await computePrincipalStateHash(normalizedInput.state);
   const currentState = await validatePrincipalStateChain(
     normalizedInput.state,
     stateHash,

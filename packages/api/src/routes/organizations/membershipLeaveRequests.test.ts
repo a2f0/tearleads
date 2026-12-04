@@ -73,6 +73,8 @@ async function signedRequest(
     membersHead?: MembersHead;
     organizationId: string;
     requestedAt?: string;
+    signerDeviceId?: string;
+    signerKeyFingerprint?: string;
     signing?: TestUser["signing"];
     userId?: string;
   },
@@ -83,6 +85,8 @@ async function signedRequest(
         input.membersHead ?? (await currentMembersHead(input.organizationId)),
       organizationId: input.organizationId,
       requestedAt: input.requestedAt ?? new Date().toISOString(),
+      signerDeviceId: input.signerDeviceId ?? "root",
+      signerKeyFingerprint: input.signerKeyFingerprint ?? signer.fingerprint,
       userId: input.userId ?? signer.userId,
     },
     input.signing ?? signer.signing,

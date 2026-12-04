@@ -125,6 +125,28 @@ async function selectPersonalOrgGroupsToRotate(input: {
   );
 }
 
+function resolveRotationSigningContext(
+  crypto: ReturnType<InternalRuntime["workflowInput"]>["crypto"],
+) {
+  const deviceSigner = crypto.artifactSigner;
+  if (deviceSigner?.publicKey) {
+    return {
+      signerDeviceId: deviceSigner.deviceName,
+      signingFingerprint: deviceSigner.fingerprint,
+      signingKeyPair: {
+        signingPrivateKey: deviceSigner.privateKey,
+        signingPublicKey: deviceSigner.publicKey,
+      },
+    };
+  }
+  if (!crypto.signingFingerprint || !crypto.signingKeyPair) return null;
+  return {
+    signerDeviceId: "root",
+    signingFingerprint: crypto.signingFingerprint,
+    signingKeyPair: crypto.signingKeyPair,
+  };
+}
+
 /**
  * Rotates the user's personal organization keys (`Admins` and `Members`
  * reserved groups, their directory, and all granted containers including the
@@ -146,13 +168,11 @@ export async function rotatePersonalOrganizationAfterDeviceRemoval(input: {
   const baseSnapshot = input.runtime.workflowInput();
   const organizationId = baseSnapshot.auth.defaultOrganizationId;
   const signerUserId = baseSnapshot.auth.userId;
-  const signingFingerprint = baseSnapshot.crypto.signingFingerprint;
-  const signingKeyPair = baseSnapshot.crypto.signingKeyPair;
+  const signingContext = resolveRotationSigningContext(baseSnapshot.crypto);
   if (
     !organizationId ||
     !signerUserId ||
-    !signingFingerprint ||
-    !signingKeyPair ||
+    !signingContext ||
     !input.runtime.identityTrustDomain ||
     baseSnapshot.infra.dbStatus !== "ready" ||
     !input.stillCurrent()
@@ -197,8 +217,7 @@ export async function rotatePersonalOrganizationAfterDeviceRemoval(input: {
       organizationId,
       runtime,
       signerUserId,
-      signingFingerprint,
-      signingKeyPair,
+      ...signingContext,
       stillCurrent: input.stillCurrent,
     });
     if (!mutateCurrent) {

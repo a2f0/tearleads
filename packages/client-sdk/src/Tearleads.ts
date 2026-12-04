@@ -124,6 +124,8 @@ export class Tearleads {
     };
   private primeProvisionedState: InternalRuntime["primeProvisionedState"] =
     async () => undefined;
+  private seedUserDeviceChain: InternalRuntime["seedUserDeviceChain"] = () =>
+    undefined;
   private boundUserId: InternalRuntime["boundUserId"] = async () => {
     throw new Error("Trusted user identity runtime is not initialized");
   };
@@ -281,6 +283,7 @@ export class Tearleads {
         session: () => this.session,
       }),
       deviceKeys: this.deviceKeys,
+      onUserDeviceChainSeeded: (seeded) => this.seedUserDeviceChain(seeded),
       onUserIdentityAvailable: (...args) => this.pinLocalUserIdentity(...args),
       primeProvisionedState: (input) => this.primeProvisionedState(input),
       provisionedSystemContainers: options.provisionedSystemContainers,
@@ -315,6 +318,7 @@ export class Tearleads {
       runtime.retirePrincipalHistoryProtection;
     this.pinLocalUserIdentity = runtime.pinLocalUserIdentity;
     this.primeProvisionedState = runtime.primeProvisionedState;
+    this.seedUserDeviceChain = runtime.seedUserDeviceChain;
     this.boundUserId = (signingKeyFingerprint) =>
       runtime.boundUserId(signingKeyFingerprint);
   }

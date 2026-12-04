@@ -1,39 +1,28 @@
-# Issue #3580 Stage 1 (user-key wraps): genesis registration & member envelopes bind to user device chain epochs.
-# Remove once `main` contains this contract.
-POST /auth/register added the new required request property `initialAdminGroup/initialGroupPolicy/memberEnvelopes/items/userDeviceStateHash` (shared schema: `CreateOrganizationGroupRequest`, also at `initialMemberGroup/initialGroupPolicy/memberEnvelopes/items/userDeviceStateHash`)
-# Issue #3580 Stage 1: require userKeyEpoch on initial registration group member envelopes; remove once `main` contains this contract.
-POST /auth/register added the new required request property `initialAdminGroup/initialGroupPolicy/memberEnvelopes/items/userKeyEpoch` (shared schema: `CreateOrganizationGroupRequest`, also at `initialMemberGroup/initialGroupPolicy/memberEnvelopes/items/userKeyEpoch`)
-# Issue #3580 Stage 1: require userDeviceStateHash on initial registration org policy envelopes; remove once `main` contains this contract.
-POST /auth/register added the new required request property `initialOrganizationPolicy/memberEnvelopes/items/userDeviceStateHash`
-# Issue #3580 Stage 1: require userKeyEpoch on initial registration org policy envelopes; remove once `main` contains this contract.
-POST /auth/register added the new required request property `initialOrganizationPolicy/memberEnvelopes/items/userKeyEpoch`
-# Issue #3580 Stage 1: commit genesis initialUserDeviceState atomically at registration; remove once `main` contains this contract.
-POST /auth/register added the new required request property `initialUserDeviceState`
-# Issue #3580 Stage 1: require userDeviceStateHash on org-create group member envelopes; remove once `main` contains this contract.
-POST /organizations added the new required request property `initialAdminGroup/initialGroupPolicy/memberEnvelopes/items/userDeviceStateHash` (shared schema: `CreateOrganizationGroupRequest`, also at `initialMemberGroup/initialGroupPolicy/memberEnvelopes/items/userDeviceStateHash`)
-# Issue #3580 Stage 1: require userKeyEpoch on org-create group member envelopes; remove once `main` contains this contract.
-POST /organizations added the new required request property `initialAdminGroup/initialGroupPolicy/memberEnvelopes/items/userKeyEpoch` (shared schema: `CreateOrganizationGroupRequest`, also at `initialMemberGroup/initialGroupPolicy/memberEnvelopes/items/userKeyEpoch`)
-# Issue #3580 Stage 1: require userDeviceStateHash on org-create org policy envelopes; remove once `main` contains this contract.
-POST /organizations added the new required request property `initialOrganizationPolicy/memberEnvelopes/items/userDeviceStateHash`
-# Issue #3580 Stage 1: require userKeyEpoch on org-create org policy envelopes; remove once `main` contains this contract.
-POST /organizations added the new required request property `initialOrganizationPolicy/memberEnvelopes/items/userKeyEpoch`
-# Issue #3580 Stage 1: require userDeviceStateHash on group-create member envelopes; remove once `main` contains this contract.
-POST /organizations/{organizationId}/groups added the new required request property `initialGroupPolicy/memberEnvelopes/items/userDeviceStateHash`
-# Issue #3580 Stage 1: require userKeyEpoch on group-create member envelopes; remove once `main` contains this contract.
-POST /organizations/{organizationId}/groups added the new required request property `initialGroupPolicy/memberEnvelopes/items/userKeyEpoch`
-# Issue #3580 Stage 1: require userDeviceStateHash on group-create org policy envelopes; remove once `main` contains this contract.
-POST /organizations/{organizationId}/groups added the new required request property `organizationPolicy/memberEnvelopes/items/userDeviceStateHash`
-# Issue #3580 Stage 1: require userKeyEpoch on group-create org policy envelopes; remove once `main` contains this contract.
-POST /organizations/{organizationId}/groups added the new required request property `organizationPolicy/memberEnvelopes/items/userKeyEpoch`
-# Issue #3580 Stage 1: require userDeviceStateHash on group-delete org policy envelopes; remove once `main` contains this contract.
-DELETE /organizations/{organizationId}/groups/{groupId} added the new required request property `organizationPolicy/memberEnvelopes/items/userDeviceStateHash`
-# Issue #3580 Stage 1: require userKeyEpoch on group-delete org policy envelopes; remove once `main` contains this contract.
-DELETE /organizations/{organizationId}/groups/{groupId} added the new required request property `organizationPolicy/memberEnvelopes/items/userKeyEpoch`
-# Issue #3580 Stage 1: require userDeviceStateHash on group policy-commit member envelopes; remove once `main` contains this contract.
-PUT /organizations/{organizationId}/groups/{groupId}/policy-commit added the new required request property `groupPolicy/memberEnvelopes/items/userDeviceStateHash` (shared schema: `PutPrincipalPolicyRequest`, also at `memberPolicy/memberEnvelopes/items/userDeviceStateHash`)
-# Issue #3580 Stage 1: require userKeyEpoch on group policy-commit member envelopes; remove once `main` contains this contract.
-PUT /organizations/{organizationId}/groups/{groupId}/policy-commit added the new required request property `groupPolicy/memberEnvelopes/items/userKeyEpoch` (shared schema: `PutPrincipalPolicyRequest`, also at `memberPolicy/memberEnvelopes/items/userKeyEpoch`)
-# Issue #3580 Stage 1: require userDeviceStateHash on group policy-commit org policy envelopes; remove once `main` contains this contract.
-PUT /organizations/{organizationId}/groups/{groupId}/policy-commit added the new required request property `organizationPolicy/memberEnvelopes/items/userDeviceStateHash`
-# Issue #3580 Stage 1: require userKeyEpoch on group policy-commit org policy envelopes; remove once `main` contains this contract.
-PUT /organizations/{organizationId}/groups/{groupId}/policy-commit added the new required request property `organizationPolicy/memberEnvelopes/items/userKeyEpoch`
+# Issue #3580 Stage 2: required `signerDeviceId` on initial group policies; remove once Stage 2 merges to main.
+POST /auth/register added the new required request property `initialAdminGroup/initialGroupPolicy/state/signerDeviceId` (shared schema: `CreateOrganizationGroupRequest`, also at `initialMemberGroup/initialGroupPolicy/state/signerDeviceId`)
+# Issue #3580 Stage 2: required `signerDeviceId` on initial organization policy; remove once Stage 2 merges to main.
+POST /auth/register added the new required request property `initialOrganizationPolicy/state/signerDeviceId`
+# Issue #3580 Stage 2: required `signerDeviceId` on device-signed leave requests; remove once Stage 2 merges to main.
+PUT /organization-memberships/{organizationId}/leave-request added the new required request property `signerDeviceId`
+# Issue #3580 Stage 2: required `signerKeyFingerprint` on device-signed leave requests; remove once Stage 2 merges to main.
+PUT /organization-memberships/{organizationId}/leave-request added the new required request property `signerKeyFingerprint`
+# Issue #3580 Stage 2: required `signerDeviceId` on initial group policies in POST /organizations; remove once Stage 2 merges to main.
+POST /organizations added the new required request property `initialAdminGroup/initialGroupPolicy/state/signerDeviceId` (shared schema: `CreateOrganizationGroupRequest`, also at `initialMemberGroup/initialGroupPolicy/state/signerDeviceId`)
+# Issue #3580 Stage 2: required `signerDeviceId` on initial organization policy in POST /organizations; remove once Stage 2 merges to main.
+POST /organizations added the new required request property `initialOrganizationPolicy/state/signerDeviceId`
+# Issue #3580 Stage 2: required `signerDeviceId` on replacement authorization; remove once Stage 2 merges to main.
+POST /organizations added the new required request property `replacementAuthorization/signerDeviceId`
+# Issue #3580 Stage 2: required `signerKeyFingerprint` on replacement authorization; remove once Stage 2 merges to main.
+POST /organizations added the new required request property `replacementAuthorization/signerKeyFingerprint`
+# Issue #3580 Stage 2: required `signerDeviceId` on initial group policy in POST /organizations/{id}/groups; remove once Stage 2 merges to main.
+POST /organizations/{organizationId}/groups added the new required request property `initialGroupPolicy/state/signerDeviceId`
+# Issue #3580 Stage 2: required `signerDeviceId` on organization policy in POST /organizations/{id}/groups; remove once Stage 2 merges to main.
+POST /organizations/{organizationId}/groups added the new required request property `organizationPolicy/state/signerDeviceId`
+# Issue #3580 Stage 2: required `signerDeviceId` on organization policy in DELETE /organizations/{id}/groups/{groupId}; remove once Stage 2 merges to main.
+DELETE /organizations/{organizationId}/groups/{groupId} added the new required request property `organizationPolicy/state/signerDeviceId`
+# Issue #3580 Stage 2: required `signerDeviceId` on group/member policies in PUT policy-commit; remove once Stage 2 merges to main.
+PUT /organizations/{organizationId}/groups/{groupId}/policy-commit added the new required request property `groupPolicy/state/signerDeviceId` (shared schema: `PutPrincipalPolicyRequest`, also at `memberPolicy/state/signerDeviceId`)
+# Issue #3580 Stage 2: required `signerDeviceId` on organization policy in PUT policy-commit; remove once Stage 2 merges to main.
+PUT /organizations/{organizationId}/groups/{groupId}/policy-commit added the new required request property `organizationPolicy/state/signerDeviceId`
+# Issue #3580 Stage 2: read-model response carries leaveRequest with new required signer fields, causing oasdiff to re-index its response union branches; remove once Stage 2 merges to main.
+GET /organizations/{organizationId}/read-model added `subschema #1, subschema #2` to the response body `oneOf` list for the response status `200`

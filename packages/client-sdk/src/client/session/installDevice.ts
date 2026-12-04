@@ -89,6 +89,7 @@ export function createInstallDeviceHooks(
           enrollment.signingKeyPair.signingPublicKey,
         ),
         privateKey: enrollment.signingKeyPair.signingPrivateKey,
+        publicKey: enrollment.signingKeyPair.signingPublicKey,
       };
     },
     /**

@@ -6,6 +6,8 @@ import {
   generateUserDeviceKeys,
   KeyingVerificationError,
   type SigningKeyPair,
+  toFingerprint,
+  type UserDeviceChainProgress,
   userDeviceStateCheckpoint,
 } from "@tearleads/crypto";
 import type {
@@ -90,8 +92,10 @@ export interface RegisterIdentityInput {
   /** Called once registration persists this install's genesis device enrollment. */
   onDeviceEnrolled?:
     | ((input: {
+        readonly encapsulationKeyFingerprint: string;
         readonly userId: string;
         readonly keyEpochSecrets: readonly Uint8Array[];
+        readonly progress: UserDeviceChainProgress;
       }) => void)
     | undefined;
   encapsulationKeyPair: EncapsulationKeyPair;
@@ -222,6 +226,10 @@ async function persistRegisteredDeviceEnrollment(input: {
     authoredDeviceState,
   } = input;
   if (!(registerInput.isIdentityCurrent?.() ?? true)) return;
+  const encapsulationKeyFingerprint = await toFingerprint(
+    registerInput.encapsulationKeyPair.publicKey,
+  );
+  if (!(registerInput.isIdentityCurrent?.() ?? true)) return;
   await saveUserDeviceEnrollment(
     createExecSql(registerInput.dbClient),
     {
@@ -242,9 +250,12 @@ async function persistRegisteredDeviceEnrollment(input: {
       }
     },
   );
+  if (!(registerInput.isIdentityCurrent?.() ?? true)) return;
   registerInput.onDeviceEnrolled?.({
+    encapsulationKeyFingerprint,
     userId: newUserId,
     keyEpochSecrets: [epoch1Secret],
+    progress: authoredDeviceState.progress,
   });
 }
 

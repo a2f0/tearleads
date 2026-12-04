@@ -40,6 +40,7 @@ export const PrincipalStateResponseSchema = loosePlainObject({
   projectionRoot: z.string(),
   signature: z.string(),
   signedAt: z.string(),
+  signerDeviceId: z.string(),
   signerUserId: z.string(),
   signerUserKeyFingerprint: z.string(),
   stateHash: z.string(),

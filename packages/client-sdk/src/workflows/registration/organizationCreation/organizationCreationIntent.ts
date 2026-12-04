@@ -1,4 +1,4 @@
-import type { RequestResult } from "@tearleads/api-client";
+import type { ApiClient, RequestResult } from "@tearleads/api-client";
 import {
   readKeyingCanonicalJson,
   serializeKeyingCanonicalJson,
@@ -23,6 +23,7 @@ export interface CreateOrganizationApi {
   createOrganization(
     request: CreateOrganizationRequest,
   ): Promise<CreateOrganizationResponse | null>;
+  getUserDeviceChainResult?: ApiClient["getUserDeviceChainResult"] | undefined;
 }
 
 interface OrganizationCreationScope {

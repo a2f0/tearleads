@@ -1,9 +1,11 @@
 import { z } from "zod";
 import {
+  boundedNonEmptyStringSchema,
   nonEmptyStringSchema,
   sha256HexStringSchema,
   uuidV4StringSchema,
 } from "../schema";
+import { MAX_ACCESS_EVENT_NAME_LENGTH } from "./protocol";
 
 /** An identity authorizes one fresh personal organization to replace another. */
 export const OrganizationReplacementAuthorizationSchema = z.strictObject({
@@ -18,6 +20,8 @@ export const OrganizationReplacementAuthorizationSchema = z.strictObject({
   memberGroupStateHash: sha256HexStringSchema,
   rootManifestHash: sha256HexStringSchema,
   rootMetadataDocumentId: uuidV4StringSchema,
+  signerDeviceId: boundedNonEmptyStringSchema(MAX_ACCESS_EVENT_NAME_LENGTH),
+  signerKeyFingerprint: sha256HexStringSchema,
   signature: nonEmptyStringSchema,
 });
 

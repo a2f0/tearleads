@@ -3,7 +3,10 @@ import type {
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
 import { userDevices, users } from "@tearleads/api-shared/schema";
-import { verifyUserDeviceStateBundle } from "@tearleads/crypto";
+import {
+  parseArtifactSigner,
+  verifyUserDeviceStateBundle,
+} from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   LEGAL_TERMS_OUTDATED_ERROR_CODE,
@@ -189,9 +192,19 @@ export async function runRegistrationWorkflow(
       400,
     );
   }
+  const genesisDeviceName =
+    input.initialOrganizationPolicy.state.signerDeviceId;
+  if (parseArtifactSigner(genesisDeviceName).kind === "device") {
+    throw new OrganizationProvisioningError(
+      "initialOrganizationPolicy root signer cannot claim a device signer name",
+      400,
+    );
+  }
   const signer: OrganizationProvisioningSigner = {
+    deviceName: genesisDeviceName,
     encapsulationFingerprint: keyMaterial.encapsulationFingerprint,
     fingerprint: keyMaterial.fingerprint,
+    rootFingerprint: keyMaterial.fingerprint,
     signingPublicKey: keyMaterial.signingKeyBytes,
     userDeviceStateHash: genesisStateHash,
     userKeyEpoch: verifiedGenesis.value.progress.head.keyEpoch,
