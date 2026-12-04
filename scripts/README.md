@@ -31,16 +31,6 @@ Scripts find repository files from their installed location. Check and
 verification tools that support fixture trees take `--check-root <directory>`
 as their first arguments. Git hooks use the checkout supplied by Git.
 
-## Scope evaluations
-
-For repository discoverability probes with Claude Code and a Codex Judge, see
-the [Scope setup guide](../docs/developer/audits/scope.md). Reusable tooling and
-benchmark definitions live in [`scripts/dev/scope/`](dev/scope/); local state
-and artifacts stay in the ignored `.scope/` directory. `bun run scope install`,
-`start`, and `portal` manage the local stack. `bun run scope:register` uploads
-committed source; `calibrate` checks the Judge and `benchmark` runs the three
-inspection tasks.
-
 ## Deployment and release shortcuts
 
 [`deploy/softReset/softReset.ts`](deploy/softReset/softReset.ts) is the

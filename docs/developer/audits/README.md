@@ -19,7 +19,3 @@ agent-discoverability audits. For routine local validation and lint gates, see
 
 - [Test optimization findings](test-optimization.md): shard balancing, timing
   tables, and suite runtime reductions.
-- [Local Scope evaluations](scope.md): running Microsoft Scope agent
-  evaluations against repository snapshots.
-- [Scope discoverability pilot findings](scope-baseline.md): baseline
-  discoverability measurements and follow-ups.

@@ -69,8 +69,10 @@ test("other repository links go to GitHub", () => {
   expect(resolveDocHref("../packages/api/", "docs/x.md")).toBe(
     "https://github.com/a2f0/tearleads/tree/main/packages/api",
   );
-  expect(resolveDocHref("developer/audits/scope.md", "docs/x.md")).toBe(
-    "https://github.com/a2f0/tearleads/blob/main/docs/developer/audits/scope.md",
+  expect(
+    resolveDocHref("developer/audits/test-optimization.md", "docs/x.md"),
+  ).toBe(
+    "https://github.com/a2f0/tearleads/blob/main/docs/developer/audits/test-optimization.md",
   );
 });
 
