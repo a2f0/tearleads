@@ -166,9 +166,8 @@ test(
           // self contact's write (provisioning commitLsn and seeded birth
           // fields skip empty read-only syncs). Keep one for a second root pass.
           "POST /documents/:documentId/sync": 3,
-          // Measured 1-2: a crawl lists every parent lane in one request, with
-          // one pass of headroom if a root-lane refresh races bootstrap.
-          "POST /containers/parent-lanes/query": 2,
+          // Measured 1: a crawl lists every parent lane in one request.
+          "POST /containers/parent-lanes/query": 1,
           "POST /containers/writer-projections/query": 1,
           // Provisioning commits the root's metadata, so no device-first copy
           // is replayed through a document projection. Discovery reuses the

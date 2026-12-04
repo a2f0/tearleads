@@ -19,17 +19,19 @@ interface ProvisioningValidationSigner {
   readonly userEncryptionKeyFingerprint: string;
 }
 
+interface ProvisioningStructureSigner {
+  readonly fingerprint: string;
+}
+
 /**
- * Checks shared by every bootstrap policy bundle: it must be the first state of
- * its principal, signed by the registering user, and both project and wrap that
- * user as the sole admin member. `label` prefixes every error message (e.g.
- * "initialAdminGroup policy").
+ * Structural checks shared by every bootstrap policy bundle (independent of
+ * the signer's live user key epoch).
  */
-function validateInitialPolicyBundle(input: {
+function validateInitialPolicyBundleStructure(input: {
   bundle: PutPrincipalPolicyRequest;
   firstStateKind: "organization" | "group";
   label: string;
-  signer: ProvisioningValidationSigner;
+  signer: ProvisioningStructureSigner;
   userId: string;
 }): void {
   const { bundle, firstStateKind, label, signer, userId } = input;
@@ -76,6 +78,21 @@ function validateInitialPolicyBundle(input: {
       400,
     );
   }
+}
+
+function validateInitialPolicyBundleUserKeyEpoch(input: {
+  bundle: PutPrincipalPolicyRequest;
+  label: string;
+  signer: ProvisioningValidationSigner;
+}): void {
+  const { bundle, label, signer } = input;
+  const onlyMemberEnvelope = bundle.memberEnvelopes[0];
+  if (!onlyMemberEnvelope) {
+    throw new OrganizationProvisioningError(
+      `${label} member envelope must wrap the registering user`,
+      400,
+    );
+  }
   if (
     (signer.requireExactUserDeviceStateHash !== false &&
       onlyMemberEnvelope.userDeviceStateHash !== signer.userDeviceStateHash) ||
@@ -102,7 +119,7 @@ function validateInitialPolicyBundle(input: {
 
 async function validateInitialOrganizationPolicyInput(
   input: OrganizationProvisioningRequest,
-  signer: ProvisioningValidationSigner,
+  signer: ProvisioningStructureSigner,
 ): Promise<void> {
   const { encryptedPayload, state } = input.initialOrganizationPolicy;
 
@@ -168,7 +185,7 @@ async function validateInitialOrganizationPolicyInput(
     );
   }
 
-  validateInitialPolicyBundle({
+  validateInitialPolicyBundleStructure({
     bundle: input.initialOrganizationPolicy,
     firstStateKind: "organization",
     label: "initialOrganizationPolicy",
@@ -181,7 +198,7 @@ function validateInitialGroupInput(input: {
   expectedRole: "admins" | "members";
   group: OrganizationProvisioningRequest["initialAdminGroup"];
   groupLabel: "initialAdminGroup" | "initialMemberGroup";
-  signer: ProvisioningValidationSigner;
+  signer: ProvisioningStructureSigner;
   targetDescription: string;
   userId: string;
 }): void {
@@ -210,7 +227,7 @@ function validateInitialGroupInput(input: {
     );
   }
 
-  validateInitialPolicyBundle({
+  validateInitialPolicyBundleStructure({
     bundle: group.initialGroupPolicy,
     firstStateKind: "group",
     label: `${groupLabel} policy`,
@@ -220,14 +237,12 @@ function validateInitialGroupInput(input: {
 }
 
 /**
- * Validates that the client-signed provisioning artifacts are internally
- * consistent and signed by the founding admin. Shared by user registration and
- * additional-organization creation; throws {@link OrganizationProvisioningError}
- * (400) on any mismatch.
+ * Validates epoch-independent structure of client-signed provisioning
+ * artifacts before taking locks or reading replay rows.
  */
-export async function validateOrganizationProvisioningInput(
+export async function validateOrganizationProvisioningStructure(
   input: OrganizationProvisioningRequest,
-  signer: ProvisioningValidationSigner,
+  signer: ProvisioningStructureSigner,
 ): Promise<void> {
   await validateInitialOrganizationPolicyInput(input, signer);
   validateInitialGroupInput({
@@ -252,4 +267,43 @@ export async function validateOrganizationProvisioningInput(
     targetDescription: "member group",
     userId: input.userId,
   });
+}
+
+/**
+ * Validates that every bootstrap policy's member envelope targets the signer's
+ * current user key epoch, throwing 409 `user_key_epoch_stale` when stale.
+ */
+export function validateOrganizationProvisioningUserKeyEpoch(
+  input: OrganizationProvisioningRequest,
+  signer: ProvisioningValidationSigner,
+): void {
+  validateInitialPolicyBundleUserKeyEpoch({
+    bundle: input.initialOrganizationPolicy,
+    label: "initialOrganizationPolicy",
+    signer,
+  });
+  validateInitialPolicyBundleUserKeyEpoch({
+    bundle: input.initialAdminGroup.initialGroupPolicy,
+    label: "initialAdminGroup policy",
+    signer,
+  });
+  validateInitialPolicyBundleUserKeyEpoch({
+    bundle: input.initialMemberGroup.initialGroupPolicy,
+    label: "initialMemberGroup policy",
+    signer,
+  });
+}
+
+/**
+ * Validates that the client-signed provisioning artifacts are internally
+ * consistent and signed by the founding admin. Shared by user registration and
+ * additional-organization creation; throws {@link OrganizationProvisioningError}
+ * (400/409) on any mismatch.
+ */
+export async function validateOrganizationProvisioningInput(
+  input: OrganizationProvisioningRequest,
+  signer: ProvisioningValidationSigner,
+): Promise<void> {
+  await validateOrganizationProvisioningStructure(input, signer);
+  validateOrganizationProvisioningUserKeyEpoch(input, signer);
 }

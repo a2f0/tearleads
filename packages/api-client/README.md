@@ -58,8 +58,12 @@ ordinary create committed and its organization was irreversibly purged. The
 server validates the current signer, authenticated user and exact request hash
 before issuing it. The SDK releases that exact pending attempt under its
 identity guard and returns `null`; only a later deliberate invocation may mint
-fresh artifacts. Disabled membership, scheduled deletion, generic 4xx,
-malformed bodies and transport failures retain the pending attempt.
+fresh artifacts. Separately, after replay checks pass without a match, HTTP 409
+with `code: "user_key_epoch_stale"` certifies that a fresh create did not commit
+because its member envelopes targeted a superseded user key epoch; the SDK
+releases the stale attempt, refreshes its own device chain, and rebuilds once.
+Disabled membership, scheduled deletion, generic 4xx, malformed bodies and
+transport failures retain the pending attempt.
 
 Purge removes the retained ordinary bootstrap response along with remote data,
 not its user/hash binding. That binding suffices for terminal certification;

@@ -1144,7 +1144,7 @@ export type paths = {
         put?: never;
         /**
          * Create an organization
-         * @description Provisions an additional organization for the signed-in user, who becomes its founding administrator: reserved `Admins` and `Members` groups, root container, signed policies, and metadata documents in one transaction. It also creates the replacement for the caller's purged personal organization, which must use a fresh organization id. A root container id that is in use, or that an organization billing purge reserved for another user, returns 409. An exact ordinary-create replay returns HTTP 410 with organization_creation_purged only after current signer and user/request binding validation proves that its previously committed organization was purged. Reversible unavailability and other failures do not certify abandonment.
+         * @description Provisions an additional organization for the signed-in user, who becomes its founding administrator: reserved `Admins` and `Members` groups, root container, signed policies, and metadata documents in one transaction. It also creates the replacement for the caller's purged personal organization, which must use a fresh organization id. A root container id that is in use, or that an organization billing purge reserved for another user, returns 409. After checking replays, a fresh request whose bootstrap member envelopes target an older user key epoch than the caller's current device chain head returns HTTP 409 with `user_key_epoch_stale`, certifying the request did not commit so the client may refresh its device chain and rebuild. An exact ordinary-create replay returns HTTP 410 with organization_creation_purged only after current signer and user/request binding validation proves that its previously committed organization was purged. Reversible unavailability and other failures do not certify abandonment.
          */
         post: operations["organizations.create"];
         delete?: never;
@@ -10932,7 +10932,13 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": {
+                        /** @constant */
+                        code?: "user_key_epoch_stale";
+                        error: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Gone */

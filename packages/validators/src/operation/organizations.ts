@@ -42,13 +42,14 @@ import {
   OrganizationReadModelResponseSchema,
   PaymentRequiredErrorResponseSchema,
   SessionFailureResponseSchema,
+  USER_KEY_EPOCH_STALE_ERROR_CODE,
 } from "../response";
 import {
   PrincipalHistoryPreparationFailureResponseSchema,
   PrincipalHistoryPreparationResponseSchema,
   principalHistoryRollbackRefinement,
 } from "../response/principalHistoryPreparation";
-import { uuidV4StringSchema } from "../schema";
+import { loosePlainObject, uuidV4StringSchema } from "../schema";
 import { defineJsonOperation } from "./definition";
 
 const CreateOrganizationPathParamsSchema = z.strictObject({});
@@ -82,7 +83,10 @@ export const createOrganizationOperation = defineJsonOperation({
     401: SessionFailureResponseSchema,
     403: ErrorResponseSchema,
     404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
+    409: loosePlainObject({
+      code: z.literal(USER_KEY_EPOCH_STALE_ERROR_CODE).optional(),
+      error: z.string(),
+    }),
     410: z.strictObject({
       code: z.literal("organization_creation_purged"),
       error: z.string(),
@@ -94,7 +98,7 @@ export const createOrganizationOperation = defineJsonOperation({
   id: "organizations.create",
   summary: "Create an organization",
   description:
-    "Provisions an additional organization for the signed-in user, who becomes its founding administrator: reserved `Admins` and `Members` groups, root container, signed policies, and metadata documents in one transaction. It also creates the replacement for the caller's purged personal organization, which must use a fresh organization id. A root container id that is in use, or that an organization billing purge reserved for another user, returns 409. An exact ordinary-create replay returns HTTP 410 with organization_creation_purged only after current signer and user/request binding validation proves that its previously committed organization was purged. Reversible unavailability and other failures do not certify abandonment.",
+    "Provisions an additional organization for the signed-in user, who becomes its founding administrator: reserved `Admins` and `Members` groups, root container, signed policies, and metadata documents in one transaction. It also creates the replacement for the caller's purged personal organization, which must use a fresh organization id. A root container id that is in use, or that an organization billing purge reserved for another user, returns 409. After checking replays, a fresh request whose bootstrap member envelopes target an older user key epoch than the caller's current device chain head returns HTTP 409 with `user_key_epoch_stale`, certifying the request did not commit so the client may refresh its device chain and rebuild. An exact ordinary-create replay returns HTTP 410 with organization_creation_purged only after current signer and user/request binding validation proves that its previously committed organization was purged. Reversible unavailability and other failures do not certify abandonment.",
   method: "POST",
   params: CreateOrganizationPathParamsSchema,
   path: "/organizations",

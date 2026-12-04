@@ -367,22 +367,25 @@ test("unchanged-epoch principal policy grant update carries over stale member en
       wrappedKey: bytesToBase64(bobWrap.wrappedKey),
     },
   ];
-  const v1Bundle = await signPrincipalStateBundle({
-    principalType: "group",
+  const baseGroup = {
+    principalType: "group" as const,
     principalId: groupPrincipalId,
-    version: 1,
-    prevStateHash: null,
-    keyEpoch: 1,
     encapsulationPublicKey: bytesToBase64(groupKem.publicKey),
     keyFingerprint: await toFingerprint(groupKem.publicKey),
     members: projection.map(({ userId }) => ({ userId })),
-    memberEnvelopes: initialEnvelopes,
     projection,
     payloadCiphertext: JSON.stringify({ name: "Shared" }),
-    signedAt: new Date("2026-04-08T00:00:00.000Z").toISOString(),
     signerUserId: alice.userId,
     signerUserKeyFingerprint: alice.fingerprint,
     signingPrivateKey: alice.signing.signingPrivateKey,
+  };
+  const v1Bundle = await signPrincipalStateBundle({
+    ...baseGroup,
+    version: 1,
+    prevStateHash: null,
+    keyEpoch: 1,
+    memberEnvelopes: initialEnvelopes,
+    signedAt: new Date("2026-04-08T00:00:00.000Z").toISOString(),
   });
   const v1State = await db.transaction((tx) =>
     storeVerifiedPrincipalPolicyInTransaction(v1Bundle, tx, {
@@ -397,22 +400,13 @@ test("unchanged-epoch principal policy grant update carries over stale member en
   // Sharing a container with the group keeps keyEpoch=1 and carries over the
   // exact predecessor memberEnvelopes; this must succeed without 409.
   const v2GrantBundle = await signPrincipalStateBundle({
-    principalType: "group",
-    principalId: groupPrincipalId,
+    ...baseGroup,
     version: 2,
     prevStateHash: v1State.stateHash,
     keyEpoch: 1,
-    encapsulationPublicKey: bytesToBase64(groupKem.publicKey),
-    keyFingerprint: await toFingerprint(groupKem.publicKey),
-    members: projection.map(({ userId }) => ({ userId })),
     memberEnvelopes: initialEnvelopes,
-    projection,
     grants: [{ containerId: crypto.randomUUID(), accessLevel: "write" }],
-    payloadCiphertext: JSON.stringify({ name: "Shared" }),
     signedAt: new Date("2026-04-08T00:05:00.000Z").toISOString(),
-    signerUserId: alice.userId,
-    signerUserKeyFingerprint: alice.fingerprint,
-    signingPrivateKey: alice.signing.signingPrivateKey,
   });
   const v2State = await db.transaction((tx) =>
     storeVerifiedPrincipalPolicyInTransaction(v2GrantBundle, tx, {
@@ -420,6 +414,40 @@ test("unchanged-epoch principal policy grant update carries over stale member en
     }),
   );
   expect(v2State.version).toBe(2);
+
+  // A same-key-epoch commit that replaces Bob's envelope with newly minted
+  // bytes still targeting Bob's stale epoch-1 key must NOT qualify for
+  // carry-over and must be rejected with 409.
+  const [freshStaleBobWrap] = await wrapDekForRecipients(groupKem.secretKey, [
+    bob.genesis.userEncryptionKem.publicKey,
+  ]);
+  invariant(freshStaleBobWrap, "expected fresh stale bob wrap");
+  const modifiedSameEpochBundle = await signPrincipalStateBundle({
+    ...baseGroup,
+    version: 3,
+    prevStateHash: v2State.stateHash,
+    keyEpoch: 1,
+    memberEnvelopes: [
+      initialEnvelopes[0] as NonNullable<(typeof initialEnvelopes)[number]>,
+      {
+        userId: bob.userId,
+        userDeviceStateHash: bob.genesis.stateHash,
+        userKeyEpoch: 1,
+        memberKeyFingerprint: bob.genesis.userEncryptionKeyFingerprint,
+        kemCipherText: bytesToBase64(freshStaleBobWrap.kemCipherText),
+        wrappedKey: bytesToBase64(freshStaleBobWrap.wrappedKey),
+      },
+    ],
+    grants: v2GrantBundle.grants,
+    signedAt: new Date("2026-04-08T00:08:00.000Z").toISOString(),
+  });
+  await expect(
+    db.transaction((tx) =>
+      storeVerifiedPrincipalPolicyInTransaction(modifiedSameEpochBundle, tx, {
+        identityTrustDomain: "https://api.example.test",
+      }),
+    ),
+  ).rejects.toThrow("Principal member envelope user key epoch is stale");
 
   // Rotating the group key (keyEpoch=2) while still targeting Bob's stale
   // epoch-1 key must be rejected with 409.
@@ -433,14 +461,12 @@ test("unchanged-epoch principal policy grant update carries over stale member en
   );
   invariant(rotAliceWrap && staleRotBobWrap, "expected rotated wraps");
   const staleRotationBundle = await signPrincipalStateBundle({
-    principalType: "group",
-    principalId: groupPrincipalId,
+    ...baseGroup,
     version: 3,
     prevStateHash: v2State.stateHash,
     keyEpoch: 2,
     encapsulationPublicKey: bytesToBase64(rotatedKem.publicKey),
     keyFingerprint: await toFingerprint(rotatedKem.publicKey),
-    members: projection.map(({ userId }) => ({ userId })),
     memberEnvelopes: [
       {
         userId: alice.userId,
@@ -459,13 +485,8 @@ test("unchanged-epoch principal policy grant update carries over stale member en
         wrappedKey: bytesToBase64(staleRotBobWrap.wrappedKey),
       },
     ],
-    projection,
     grants: v2GrantBundle.grants,
-    payloadCiphertext: JSON.stringify({ name: "Shared" }),
     signedAt: new Date("2026-04-08T00:10:00.000Z").toISOString(),
-    signerUserId: alice.userId,
-    signerUserKeyFingerprint: alice.fingerprint,
-    signingPrivateKey: alice.signing.signingPrivateKey,
   });
   await expect(
     db.transaction((tx) =>

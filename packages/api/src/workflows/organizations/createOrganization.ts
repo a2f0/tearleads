@@ -39,7 +39,10 @@ import {
   toOrganizationProvisioningError,
 } from "./provisionOrganizationError";
 import { toOrganizationProvisioningResponse } from "./provisionOrganizationResponse";
-import { validateOrganizationProvisioningInput } from "./provisionOrganizationValidation";
+import {
+  validateOrganizationProvisioningStructure,
+  validateOrganizationProvisioningUserKeyEpoch,
+} from "./provisionOrganizationValidation";
 
 function nativeRestoreRequestSha256(input: CreateOrganizationRequest): string {
   return sha256Hex(
@@ -334,6 +337,7 @@ export async function runCreateOrganizationWorkflow(
   ) {
     throw new OrganizationProvisioningError("Invalid provisioning signer", 400);
   }
+  await validateOrganizationProvisioningStructure(input, user);
   await validateOrganizationReplacementAuthorization(
     input,
     user.signingPublicKey,
@@ -370,7 +374,7 @@ export async function runCreateOrganizationWorkflow(
         input.userId,
         user,
       );
-      await validateOrganizationProvisioningInput(input, signer);
+      validateOrganizationProvisioningUserKeyEpoch(input, signer);
       const provisioned = await provisionOrganizationInTransaction(
         tx,
         input,
