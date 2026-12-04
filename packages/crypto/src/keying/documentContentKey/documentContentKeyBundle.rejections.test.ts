@@ -16,8 +16,14 @@ import {
   makeSignedBundleTarget,
 } from "./documentContentKeyBundle.testFixtures";
 import { deriveDocumentContentKeyCommitment } from "./documentContentKeyCommitment";
-import { sealDocumentContentKeyKeyring } from "./documentContentKeyKeyring";
-import { createDocumentContentKeyPredecessorBridge } from "./documentContentKeyPredecessor";
+import {
+  computeDocumentContentKeyKeyringHash,
+  sealDocumentContentKeyKeyring,
+} from "./documentContentKeyKeyring";
+import {
+  computeDocumentContentKeyPredecessorBridgeHash,
+  createDocumentContentKeyPredecessorBridge,
+} from "./documentContentKeyPredecessor";
 
 describe("documentContentKeyBundle rejections", () => {
   test("rejects substituted target, bridge, and keyring artifacts by hash_mismatch", async () => {
@@ -25,6 +31,10 @@ describe("documentContentKeyBundle rejections", () => {
     const baseInput = {
       bundle: fx.signed,
       signerPublicKey: fx.signer.signingPublicKey,
+      expectedDocumentId: fx.documentId,
+      expectedOrganizationId: fx.organizationId,
+      expectedLinkSetManifestHash: fx.linkSetManifestHash,
+      expectedTargetHash: fx.targetHash,
       targets: [fx.targetA],
       predecessorBridge: fx.bridge,
       sealedKeyring: fx.keyring,
@@ -87,6 +97,58 @@ describe("documentContentKeyBundle rejections", () => {
     if (!keyringHashMismatch.ok) {
       expect(keyringHashMismatch.error.code).toBe("hash_mismatch");
     }
+
+    // Dishonest signer claims the current targetHash while signing envelopes
+    // that wrap to a stale containerKeyEpochId (stale-folder leak attempt).
+    const staleTarget = await makeSignedBundleTarget({
+      containerId: "container-a",
+      containerKeyEpoch: 1,
+      containerKeyEpochId: "kek-a-1-stale",
+      containerKek: makeBundleTestKey(41),
+      containerManifestHash: "d".repeat(64),
+      contentKey: fx.key2,
+      contentKeyEpoch: 2,
+      documentId: fx.documentId,
+    });
+    const staleTargetEnvelopesHash =
+      await computeDocumentContentKeyBundleTargetEnvelopesHash([staleTarget]);
+    const mismatchedTargetSetBundle = signDocumentContentKeyBundle(
+      {
+        version: 1,
+        documentId: fx.documentId,
+        organizationId: fx.organizationId,
+        linkSetManifestHash: fx.linkSetManifestHash,
+        targetHash: fx.targetHash,
+        contentKeyEpoch: 2,
+        contentKeyCommitment: fx.commitment2,
+        predecessorBridgeHash:
+          await computeDocumentContentKeyPredecessorBridgeHash(fx.bridge),
+        sealedKeyringHash: await computeDocumentContentKeyKeyringHash(
+          fx.keyring,
+        ),
+        targetEnvelopesHash: staleTargetEnvelopesHash,
+        signerUserId: "user-alice",
+        signerDeviceId: "device-alice-1",
+        signerKeyFingerprint: await toFingerprint(fx.signer.signingPublicKey),
+        signedAt: "2026-12-04T12:06:00.000Z",
+      },
+      fx.signer.signingPrivateKey,
+    );
+    const staleEnvelopeResult = await verifyDocumentContentKeyBundle({
+      bundle: mismatchedTargetSetBundle,
+      signerPublicKey: fx.signer.signingPublicKey,
+      expectedDocumentId: fx.documentId,
+      expectedOrganizationId: fx.organizationId,
+      expectedLinkSetManifestHash: fx.linkSetManifestHash,
+      expectedTargetHash: fx.targetHash,
+      targets: [staleTarget],
+      predecessorBridge: fx.bridge,
+      sealedKeyring: fx.keyring,
+    });
+    expect(staleEnvelopeResult.ok).toBe(false);
+    if (!staleEnvelopeResult.ok) {
+      expect(staleEnvelopeResult.error.code).toBe("hash_mismatch");
+    }
   });
 
   test("rejects bridge and keyring belonging to another document, epoch, or commitment with object_mismatch", async () => {
@@ -95,6 +157,10 @@ describe("documentContentKeyBundle rejections", () => {
     const baseInput = {
       bundle: fx.signed,
       signerPublicKey: fx.signer.signingPublicKey,
+      expectedDocumentId: fx.documentId,
+      expectedOrganizationId: fx.organizationId,
+      expectedLinkSetManifestHash: fx.linkSetManifestHash,
+      expectedTargetHash: fx.targetHash,
       targets: [fx.targetA],
       predecessorBridge: fx.bridge,
       sealedKeyring: fx.keyring,

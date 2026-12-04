@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bytesToBase64 } from "@tearleads/encoding";
+import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import { encryptWithDek } from "../../primitives/symmetric";
 import { serializeKeyingCanonicalJson } from "../core/canonical";
 import { KeyingVerificationError } from "../core/verificationError";
@@ -103,6 +103,23 @@ describe("documentContentKeyPredecessor", () => {
         successorEpoch: 3,
       }),
     ).toThrow(KeyingVerificationError);
+
+    expect(() =>
+      normalizeDocumentContentKeyPredecessorBridge({
+        ...bridge,
+        iv: bytesToBase64(new Uint8Array(8)),
+      }),
+    ).toThrow(KeyingVerificationError);
+
+    const flippedWrapped = base64ToBytes(bridge.wrappedKey);
+    flippedWrapped[0] = (flippedWrapped[0] ?? 0) ^ 0xff;
+    await expect(
+      unwrapDocumentContentKeyPredecessorBridge({
+        bridge: { ...bridge, wrappedKey: bytesToBase64(flippedWrapped) },
+        successorContentKey: key2,
+        expectedPredecessorCommitment: commitment1,
+      }),
+    ).rejects.toMatchObject({ code: "hash_mismatch" });
 
     await expect(
       unwrapDocumentContentKeyPredecessorBridge({

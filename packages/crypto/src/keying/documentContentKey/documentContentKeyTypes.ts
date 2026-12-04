@@ -35,6 +35,37 @@ export interface DocumentContentKeyKeyringEntry {
   readonly keyMaterial: Uint8Array;
 }
 
+const verifiedDocumentContentKeyKeyringEntryDocumentId: unique symbol = Symbol(
+  "verifiedDocumentContentKeyKeyringEntryDocumentId",
+);
+
+export interface VerifiedDocumentContentKeyKeyringEntry
+  extends DocumentContentKeyKeyringEntry {
+  readonly [verifiedDocumentContentKeyKeyringEntryDocumentId]: string;
+}
+
+export function makeVerifiedDocumentContentKeyKeyringEntry(
+  entry: DocumentContentKeyKeyringEntry,
+  documentId: string,
+): VerifiedDocumentContentKeyKeyringEntry {
+  return {
+    contentKeyEpoch: entry.contentKeyEpoch,
+    contentKeyCommitment: entry.contentKeyCommitment,
+    keyMaterial: entry.keyMaterial,
+    [verifiedDocumentContentKeyKeyringEntryDocumentId]: documentId,
+  };
+}
+
+export function isVerifiedDocumentContentKeyKeyringEntryForDocument(
+  entry: DocumentContentKeyKeyringEntry,
+  documentId: string,
+): entry is VerifiedDocumentContentKeyKeyringEntry {
+  return (
+    Reflect.get(entry, verifiedDocumentContentKeyKeyringEntryDocumentId) ===
+    documentId
+  );
+}
+
 export interface DocumentContentKeyBundleTarget {
   readonly containerId: string;
   readonly containerManifestHash: string;

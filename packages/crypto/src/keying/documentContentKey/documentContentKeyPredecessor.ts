@@ -3,8 +3,8 @@ import { MAX_DOCUMENT_CONTENT_KEY_EPOCH } from "@tearleads/validators/util";
 import { decodeCanonicalBase64 } from "../../primitives/canonicalBase64";
 import {
   AES_256_KEY_BYTES,
+  AES_GCM_IV_BYTES,
   AES_GCM_TAG_BYTES,
-  assertAesGcmIv,
   decryptWithDek,
   encryptWithDek,
 } from "../../primitives/symmetric";
@@ -140,7 +140,9 @@ export function normalizeDocumentContentKeyPredecessorBridge(
   };
   assertBridgeEpochsAndCommitments(bridge);
   const iv = canonicalBase64(bridge.iv, `${LABEL}.iv`);
-  assertAesGcmIv(iv, `${LABEL} IV must be 12 bytes`);
+  if (iv.byteLength !== AES_GCM_IV_BYTES) {
+    throwVerification("invalid_shape", `${LABEL} IV must be 12 bytes`);
+  }
   const wrappedKey = canonicalBase64(bridge.wrappedKey, `${LABEL}.wrappedKey`);
   if (wrappedKey.byteLength !== AES_256_KEY_BYTES + AES_GCM_TAG_BYTES) {
     throwVerification("invalid_shape", `${LABEL} ciphertext must be 48 bytes`);
@@ -269,6 +271,11 @@ export async function unwrapDocumentContentKeyPredecessorBridge(input: {
     },
     input.successorContentKey,
     bridgeAdditionalData(bridge),
+  ).catch(() =>
+    throwVerification(
+      "hash_mismatch",
+      `${LABEL} does not authenticate for its document and content-key epoch`,
+    ),
   );
   if (predecessorKey.byteLength !== AES_256_KEY_BYTES) {
     throwVerification("invalid_shape", `${LABEL} plaintext must be 32 bytes`);

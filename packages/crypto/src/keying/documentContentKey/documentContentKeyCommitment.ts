@@ -4,9 +4,8 @@ import { serializeKeyingCanonicalJson } from "../core/canonical";
 import { throwVerification } from "../core/shared";
 
 const TEXT_ENCODER = new TextEncoder();
-const DOCUMENT_CONTENT_RECORD_HKDF_SALT = TEXT_ENCODER.encode(
-  "tearleads.document.content-record-hkdf-salt",
-);
+export const DOCUMENT_CONTENT_RECORD_HKDF_SALT: Uint8Array<ArrayBuffer> =
+  TEXT_ENCODER.encode("tearleads.document.content-record-hkdf-salt");
 const DOCUMENT_CONTENT_KEY_COMMITMENT_INFO_DOMAIN =
   "tearleads.document.content-key-commitment";
 

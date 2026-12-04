@@ -215,11 +215,14 @@ also live in `@tearleads/crypto` and `@tearleads/validators`:
   `verifyDocumentContentKeyBundle`) committing to the manifest, target hash,
   target envelopes hash, predecessor bridge, and sealed DEK keyring.
 
-Document and blob content-key target envelopes carry `wrappingMetadata.suite`
-and an AES-GCM IV; the AAD binds suite, object id, content-key epoch and
-target. Container KEK wraps carry no suite field: `recipientKind` selects the
-user/managed-principal ML-KEM wrap path or the parent-container ML-KEM wrap
-path.
+Existing symmetric document and blob content-key target envelopes carry
+`wrappingMetadata.suite` and an AES-GCM IV; the AAD binds suite, object id,
+content-key epoch, and target. The `#3588` ML-KEM-1024 content-key suites above
+carry `wrappingMetadata.suite` and `kemCipherText`, derive the AES-GCM key from
+the KEM shared secret via HKDF-SHA-256 with canonical AAD, and take the 12-byte
+IV from the KEM ciphertext prefix. Container KEK wraps carry no suite field:
+`recipientKind` selects the user/managed-principal ML-KEM wrap path or the
+parent-container ML-KEM wrap path.
 
 Every keyed container signs `containerKeyPublicKey` in its access event and
 manifest key-target commitment. Grant and recitation events preserve it with

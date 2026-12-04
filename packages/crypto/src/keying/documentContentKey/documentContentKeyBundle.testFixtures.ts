@@ -2,6 +2,7 @@ import { wrapContentKeyToContainerPublicKey } from "../../envelopes/mlKemContent
 import { toFingerprint } from "../../primitives/fingerprint";
 import { generateSigningKeyPair } from "../../signing/generateKeyPair";
 import { deriveContainerKekWrappingPublicKey } from "../containerKek/containerKekWrapping";
+import { computeDocumentContentKeyTargetHash } from "../containerKek/documentKeyTargets";
 import {
   computeDocumentContentKeyBundleTargetEnvelopesHash,
   signDocumentContentKeyBundle,
@@ -89,7 +90,6 @@ export async function makeEpoch2BundleFixture(documentId = "doc-bundle-2") {
   const signerKeyFingerprint = await toFingerprint(signer.signingPublicKey);
   const organizationId = "org-1";
   const linkSetManifestHash = "3".repeat(64);
-  const targetHash = "4".repeat(64);
   const keys = await makeEpochKeys(documentId);
 
   const bridge = await createDocumentContentKeyPredecessorBridge({
@@ -124,6 +124,14 @@ export async function makeEpoch2BundleFixture(documentId = "doc-bundle-2") {
     contentKeyEpoch: 2,
     documentId,
   });
+  const targetHash = await computeDocumentContentKeyTargetHash([
+    {
+      containerId: targetA.containerId,
+      containerManifestHash: targetA.containerManifestHash,
+      containerKeyEpochId: targetA.containerKeyEpochId,
+      containerKeyEpoch: targetA.containerKeyEpoch,
+    },
+  ]);
   const targetEnvelopesHash =
     await computeDocumentContentKeyBundleTargetEnvelopesHash([targetA]);
 

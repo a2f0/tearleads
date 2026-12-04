@@ -132,6 +132,7 @@ export {
 } from "./documentContentKey/documentContentKeyBundle";
 export {
   assertDocumentContentKeyMatchesCommitment,
+  DOCUMENT_CONTENT_RECORD_HKDF_SALT,
   deriveDocumentContentKeyCommitment,
 } from "./documentContentKey/documentContentKeyCommitment";
 export {
@@ -163,6 +164,7 @@ export {
   type SignedDocumentContentKeyBundle,
   type UnsignedDocumentContentKeyBundle,
   type VerifiedDocumentContentKeyBundle,
+  type VerifiedDocumentContentKeyKeyringEntry,
 } from "./documentContentKey/documentContentKeyTypes";
 export * from "./principalPolicy/principalPolicy";
 export type {

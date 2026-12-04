@@ -6,6 +6,7 @@ import {
 import { ContentKeyEnvelopeError } from "../../envelopes/contentKeyEnvelope";
 import { decodeMlKemContentKeyEnvelope } from "../../envelopes/mlKemContentKeyEnvelope";
 import { DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE } from "../containerKek/contentKeyTargetTypes";
+import { computeDocumentContentKeyTargetHash } from "../containerKek/documentKeyTargets";
 import { computeKeyingDomainHash } from "../core/canonical";
 import type { KeyingCanonicalPayload } from "../core/canonicalJsonTypes";
 import {
@@ -145,6 +146,20 @@ async function assertBundleTargets(
     throwVerification(
       "hash_mismatch",
       `${LABEL} targetEnvelopesHash does not match served target envelopes`,
+    );
+  }
+  const computedTargetHash = await computeDocumentContentKeyTargetHash(
+    targets.map((target) => ({
+      containerId: target.containerId,
+      containerManifestHash: target.containerManifestHash,
+      containerKeyEpochId: target.containerKeyEpochId,
+      containerKeyEpoch: target.containerKeyEpoch,
+    })),
+  );
+  if (computedTargetHash !== bundle.targetHash) {
+    throwVerification(
+      "hash_mismatch",
+      `${LABEL} targetHash does not match served target descriptors`,
     );
   }
 }

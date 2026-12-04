@@ -2,6 +2,8 @@ import type { NegativeControl } from "./protocolNegativeControlTypes";
 
 const MODULE = "formal/document-sync/DocumentKeyringReachability.tla";
 const CONFIG = "formal/document-sync/DocumentKeyringReachability.cfg";
+const STALE_PATH_GUARD_CONFIG =
+  "formal/document-sync/DocumentKeyringReachabilityStalePathGuard.cfg";
 
 export const DOCUMENT_KEYRING_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {
@@ -15,13 +17,10 @@ export const DOCUMENT_KEYRING_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {
     id: "document-keyring-wrap-stale-colinked-folder",
     module: MODULE,
-    config: CONFIG,
-    constants: {
-      CarryMultiLinkedFolders: "FALSE",
-      RequireFolderPathCurrent: "FALSE",
-    },
+    config: STALE_PATH_GUARD_CONFIG,
+    constants: { RequireFolderPathCurrent: "FALSE" },
     expect: { kind: "invariant", name: "NoRevokedLeak" },
-    why: "Wrapping a fresh document DEK to a stale co-linked folder leaks the new DEK to a revoked ancestor member (#3588).",
+    why: "Without RequireFolderPathCurrent, wrapping a fresh document DEK to an uncarried stale co-linked folder leaks the new DEK to a revoked ancestor member (#3588).",
   },
   {
     id: "document-keyring-uncarried-colinked-folder",

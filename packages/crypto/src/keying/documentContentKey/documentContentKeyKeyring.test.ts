@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bytesToBase64 } from "@tearleads/encoding";
+import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import { hexToBytes } from "../../primitives/hex";
 import { encryptWithDek } from "../../primitives/symmetric";
 import { serializeKeyingCanonicalJson } from "../core/canonical";
@@ -9,6 +9,7 @@ import {
   assertSealedDocumentContentKeyKeyringLength,
   computeDocumentContentKeyKeyringHash,
   expectedSealedDocumentContentKeyKeyringBytes,
+  normalizeDocumentContentKeyKeyring,
   openDocumentContentKeyKeyring,
   sealDocumentContentKeyKeyring,
   verifyDocumentContentKeyKeyringEntry,
@@ -98,20 +99,23 @@ describe("documentContentKeyKeyring", () => {
       expect(entry.contentKeyEpoch).toBe(index + 1);
       expect(entry.contentKeyCommitment).toBe(original.contentKeyCommitment);
       expect(entry.keyMaterial).toEqual(original.keyMaterial);
-      await expect(
-        verifyDocumentContentKeyKeyringEntry({
-          documentId,
-          entry,
-          expectedCommitment: original.contentKeyCommitment,
-        }),
-      ).resolves.toBeUndefined();
+      const verified = await verifyDocumentContentKeyKeyringEntry({
+        documentId,
+        entry,
+        expectedCommitment: original.contentKeyCommitment,
+      });
+      expect(verified.contentKeyEpoch).toBe(index + 1);
+      expect(verified.contentKeyCommitment).toBe(original.contentKeyCommitment);
     }
   });
 
-  test("rejects wrong epoch length, key reuse, wrong entry count, and wrong sealing key", async () => {
+  test("rejects wrong epoch length, key reuse, tampered ciphertext, bad IV, wrong entry count, and wrong sealing key", async () => {
     const documentId = "doc-keyring-2";
     const { entries, successorContentKey, successorContentKeyCommitment } =
       await makeEpochEntries(documentId, 3);
+    const first = entries[0];
+    const second = entries[1];
+    if (!first || !second) throw new Error("Expected entries");
 
     const keyring = await sealDocumentContentKeyKeyring({
       documentId,
@@ -124,6 +128,70 @@ describe("documentContentKeyKeyring", () => {
     expect(() =>
       assertSealedDocumentContentKeyKeyringLength(keyring, 4),
     ).toThrow(KeyingVerificationError);
+
+    expect(() =>
+      normalizeDocumentContentKeyKeyring({
+        ...keyring,
+        iv: bytesToBase64(new Uint8Array(8)),
+      }),
+    ).toThrow(KeyingVerificationError);
+
+    // Tampered sealed ciphertext normalizes AEAD failure to KeyingVerificationError.
+    const flipped = base64ToBytes(keyring.sealed);
+    flipped[0] = (flipped[0] ?? 0) ^ 0xff;
+    await expect(
+      openDocumentContentKeyKeyring({
+        contentKeyEpoch: 3,
+        keyring: { ...keyring, sealed: bytesToBase64(flipped) },
+        successorContentKey,
+      }),
+    ).rejects.toMatchObject({ code: "hash_mismatch" });
+
+    // Key reuse across two predecessor entries.
+    const reusedCommitmentEpoch2 = await deriveDocumentContentKeyCommitment({
+      contentKey: first.keyMaterial,
+      contentKeyEpoch: 2,
+      documentId,
+    });
+    await expect(
+      sealDocumentContentKeyKeyring({
+        documentId,
+        entries: [
+          first,
+          {
+            contentKeyEpoch: 2,
+            contentKeyCommitment: reusedCommitmentEpoch2,
+            keyMaterial: first.keyMaterial,
+          },
+        ],
+        contentKeyEpoch: 3,
+        successorContentKey,
+        successorContentKeyCommitment,
+      }),
+    ).rejects.toMatchObject({ code: "key_epoch_reuse" });
+
+    // Key reuse between an entry and successorContentKey.
+    const successorReusedAtEpoch2 = await deriveDocumentContentKeyCommitment({
+      contentKey: successorContentKey,
+      contentKeyEpoch: 2,
+      documentId,
+    });
+    await expect(
+      sealDocumentContentKeyKeyring({
+        documentId,
+        entries: [
+          first,
+          {
+            contentKeyEpoch: 2,
+            contentKeyCommitment: successorReusedAtEpoch2,
+            keyMaterial: successorContentKey,
+          },
+        ],
+        contentKeyEpoch: 3,
+        successorContentKey,
+        successorContentKeyCommitment,
+      }),
+    ).rejects.toMatchObject({ code: "key_epoch_reuse" });
 
     await expect(
       openDocumentContentKeyKeyring({
@@ -246,18 +314,26 @@ describe("documentContentKeyKeyring", () => {
     });
   });
 
-  test("sealDocumentContentKeyKeyring with verifyEntryCommitments=false still enforces shape and commitment hex", async () => {
+  test("sealDocumentContentKeyKeyring accepts verified-branded entries for the same document and rejects cross-document reuse", async () => {
     const documentId = "doc-keyring-preverified";
     const { entries, successorContentKey, successorContentKeyCommitment } =
       await makeEpochEntries(documentId, 3);
 
+    const verifiedEntries = await Promise.all(
+      entries.map((entry) =>
+        verifyDocumentContentKeyKeyringEntry({
+          documentId,
+          entry,
+          expectedCommitment: entry.contentKeyCommitment,
+        }),
+      ),
+    );
     const keyring = await sealDocumentContentKeyKeyring({
       documentId,
-      entries,
+      entries: verifiedEntries,
       contentKeyEpoch: 3,
       successorContentKey,
       successorContentKeyCommitment,
-      verifyEntryCommitments: false,
     });
     const opened = await openDocumentContentKeyKeyring({
       contentKeyEpoch: 3,
@@ -266,17 +342,21 @@ describe("documentContentKeyKeyring", () => {
     });
     expect(opened).toHaveLength(2);
 
-    const first = entries[0];
-    const second = entries[1];
-    if (!first || !second) throw new Error("Expected entries");
+    // Verified entries minted for `documentId` do NOT bypass commitment checks
+    // if passed when sealing another document's keyring.
+    const otherDocId = "doc-keyring-other";
+    const otherSuccessorCommitment = await deriveDocumentContentKeyCommitment({
+      contentKey: successorContentKey,
+      contentKeyEpoch: 3,
+      documentId: otherDocId,
+    });
     await expect(
       sealDocumentContentKeyKeyring({
-        documentId,
-        entries: [{ ...first, contentKeyCommitment: "not-hex" }, second],
+        documentId: otherDocId,
+        entries: verifiedEntries,
         contentKeyEpoch: 3,
         successorContentKey,
-        successorContentKeyCommitment,
-        verifyEntryCommitments: false,
+        successorContentKeyCommitment: otherSuccessorCommitment,
       }),
     ).rejects.toMatchObject({
       code: "hash_mismatch",

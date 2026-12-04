@@ -226,10 +226,12 @@ export function signDocumentContentKeyBundle(
 export interface VerifyDocumentContentKeyBundleInput {
   readonly bundle: SignedDocumentContentKeyBundle;
   readonly signerPublicKey: Uint8Array;
-  readonly expectedDocumentId?: string | undefined;
-  readonly expectedOrganizationId?: string | undefined;
-  readonly expectedLinkSetManifestHash?: string | undefined;
-  readonly expectedTargetHash?: string | undefined;
+  readonly expectedDocumentId: string;
+  readonly expectedOrganizationId: string;
+  readonly expectedLinkSetManifestHash: string;
+  readonly expectedTargetHash: string;
+  readonly expectedSignerUserId?: string | undefined;
+  readonly expectedSignerDeviceId?: string | undefined;
   readonly targets: readonly DocumentContentKeyBundleTarget[];
   readonly predecessorBridge: DocumentContentKeyPredecessorBridge | null;
   readonly sealedKeyring: DocumentContentKeyKeyring | null;
@@ -239,40 +241,46 @@ function assertExpectedBundleBindings(
   bundle: SignedDocumentContentKeyBundle,
   input: VerifyDocumentContentKeyBundleInput,
 ): void {
-  if (
-    input.expectedDocumentId !== undefined &&
-    bundle.documentId !== input.expectedDocumentId
-  ) {
+  if (bundle.documentId !== input.expectedDocumentId) {
     throwVerification(
       "object_mismatch",
       `${LABEL} documentId does not match expected document`,
     );
   }
-  if (
-    input.expectedOrganizationId !== undefined &&
-    bundle.organizationId !== input.expectedOrganizationId
-  ) {
+  if (bundle.organizationId !== input.expectedOrganizationId) {
     throwVerification(
       "object_mismatch",
       `${LABEL} organizationId does not match expected organization`,
     );
   }
-  if (
-    input.expectedLinkSetManifestHash !== undefined &&
-    bundle.linkSetManifestHash !== input.expectedLinkSetManifestHash
-  ) {
+  if (bundle.linkSetManifestHash !== input.expectedLinkSetManifestHash) {
     throwVerification(
       "hash_mismatch",
       `${LABEL} linkSetManifestHash does not match expected manifest`,
     );
   }
-  if (
-    input.expectedTargetHash !== undefined &&
-    bundle.targetHash !== input.expectedTargetHash
-  ) {
+  if (bundle.targetHash !== input.expectedTargetHash) {
     throwVerification(
       "hash_mismatch",
       `${LABEL} targetHash does not match expected target set`,
+    );
+  }
+  if (
+    input.expectedSignerUserId !== undefined &&
+    bundle.signerUserId !== input.expectedSignerUserId
+  ) {
+    throwVerification(
+      "signer_mismatch",
+      `${LABEL} signerUserId does not match expected user`,
+    );
+  }
+  if (
+    input.expectedSignerDeviceId !== undefined &&
+    bundle.signerDeviceId !== input.expectedSignerDeviceId
+  ) {
+    throwVerification(
+      "signer_mismatch",
+      `${LABEL} signerDeviceId does not match expected device`,
     );
   }
 }
@@ -290,7 +298,6 @@ export async function verifyDocumentContentKeyBundle(
       );
     }
     assertExpectedBundleBindings(bundle, input);
-    await assertDocumentContentKeyBundleArtifacts(bundle, input);
     const signature = decodeCanonicalSignature(bundle.signature);
     if (!signature) {
       throwVerification("signature_mismatch", `${LABEL} signature is invalid`);
@@ -307,6 +314,7 @@ export async function verifyDocumentContentKeyBundle(
         `${LABEL} signature verification failed`,
       );
     }
+    await assertDocumentContentKeyBundleArtifacts(bundle, input);
     return makeVerifiedDocumentContentKeyBundle({
       bundle,
       bundleHash: await computeDocumentContentKeyBundleHash(bundle),

@@ -10,8 +10,8 @@ import { decodeCanonicalBase64 } from "../../primitives/canonicalBase64";
 import { bytesToHex, hexToBytes } from "../../primitives/hex";
 import {
   AES_256_KEY_BYTES,
+  AES_GCM_IV_BYTES,
   AES_GCM_TAG_BYTES,
-  assertAesGcmIv,
   decryptWithDek,
   encryptWithDek,
 } from "../../primitives/symmetric";
@@ -31,6 +31,9 @@ import {
   DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE,
   type DocumentContentKeyKeyring,
   type DocumentContentKeyKeyringEntry,
+  isVerifiedDocumentContentKeyKeyringEntryForDocument,
+  makeVerifiedDocumentContentKeyKeyringEntry,
+  type VerifiedDocumentContentKeyKeyringEntry,
 } from "./documentContentKeyTypes";
 
 const TEXT_ENCODER = new TextEncoder();
@@ -145,7 +148,9 @@ export function normalizeDocumentContentKeyKeyring(
   }
   assertKeyringEpoch(keyring.contentKeyEpoch);
   const iv = canonicalBase64(keyring.iv, `${LABEL}.iv`);
-  assertAesGcmIv(iv, `${LABEL} IV must be 12 bytes`);
+  if (iv.byteLength !== AES_GCM_IV_BYTES) {
+    throwVerification("invalid_shape", `${LABEL} IV must be 12 bytes`);
+  }
   const sealed = canonicalBase64(keyring.sealed, `${LABEL}.sealed`);
   if (
     sealed.byteLength !==
@@ -245,11 +250,13 @@ async function verifyEntryCommitmentsInBatches(
 
 async function assertSealableEntries(input: {
   readonly documentId: string;
-  readonly entries: readonly DocumentContentKeyKeyringEntry[];
+  readonly entries: readonly (
+    | DocumentContentKeyKeyringEntry
+    | VerifiedDocumentContentKeyKeyringEntry
+  )[];
   readonly contentKeyEpoch: number;
   readonly successorContentKey: Uint8Array;
   readonly successorContentKeyCommitment: string;
-  readonly verifyEntryCommitments?: boolean | undefined;
 }): Promise<void> {
   assertKeyringEpoch(input.contentKeyEpoch);
   if (input.entries.length !== input.contentKeyEpoch - 1) {
@@ -266,6 +273,7 @@ async function assertSealableEntries(input: {
   });
   const seenMaterial = new Set([bytesToHex(input.successorContentKey)]);
   const seenCommitments = new Set([input.successorContentKeyCommitment]);
+  const unverifiedEntries: DocumentContentKeyKeyringEntry[] = [];
   for (const [index, entry] of input.entries.entries()) {
     const expectedEpoch = index + 1;
     if (entry.contentKeyEpoch !== expectedEpoch) {
@@ -298,24 +306,36 @@ async function assertSealableEntries(input: {
     }
     seenMaterial.add(materialHex);
     seenCommitments.add(entry.contentKeyCommitment);
+    if (
+      !isVerifiedDocumentContentKeyKeyringEntryForDocument(
+        entry,
+        input.documentId,
+      )
+    ) {
+      unverifiedEntries.push(entry);
+    }
   }
-  if (input.verifyEntryCommitments !== false) {
-    await verifyEntryCommitmentsInBatches(input.documentId, input.entries);
+  if (unverifiedEntries.length > 0) {
+    await verifyEntryCommitmentsInBatches(input.documentId, unverifiedEntries);
   }
 }
 
+/**
+ * Seals all predecessor DEKs `1..(contentKeyEpoch - 1)` under the current
+ * `successorContentKey`. Entries already minted by
+ * `verifyDocumentContentKeyKeyringEntry` for the same `documentId` avoid
+ * redundant O(epoch) HKDF re-derivation; unbranded entries are verified in
+ * bounded parallel batches before sealing.
+ */
 export async function sealDocumentContentKeyKeyring(input: {
   readonly documentId: string;
-  readonly entries: readonly DocumentContentKeyKeyringEntry[];
+  readonly entries: readonly (
+    | DocumentContentKeyKeyringEntry
+    | VerifiedDocumentContentKeyKeyringEntry
+  )[];
   readonly contentKeyEpoch: number;
   readonly successorContentKey: Uint8Array;
   readonly successorContentKeyCommitment: string;
-  /**
-   * Callers sealing entries already verified when recovered or persisted may
-   * pass `false` to skip O(epoch) HKDF re-derivation while keeping shape,
-   * commitment format, uniqueness, and successor commitment checks active.
-   */
-  readonly verifyEntryCommitments?: boolean | undefined;
 }): Promise<DocumentContentKeyKeyring> {
   await assertSealableEntries(input);
   const metadata = {
@@ -379,6 +399,11 @@ export async function openDocumentContentKeyKeyring(input: {
     },
     input.successorContentKey,
     keyringAdditionalData(keyring),
+  ).catch(() =>
+    throwVerification(
+      "hash_mismatch",
+      `${LABEL} does not authenticate for its document and content-key epoch`,
+    ),
   );
   const view = new DataView(
     plaintext.buffer,
@@ -415,13 +440,14 @@ export async function openDocumentContentKeyKeyring(input: {
 /**
  * Verifies that one recovered keyring entry's key material matches both its
  * own embedded commitment and the authoritative commitment stored for that
- * epoch.
+ * epoch, returning a document-bound verified entry that can be re-sealed
+ * without redundant HKDF re-derivation.
  */
 export async function verifyDocumentContentKeyKeyringEntry(input: {
   readonly documentId: string;
   readonly entry: DocumentContentKeyKeyringEntry;
   readonly expectedCommitment: string;
-}): Promise<void> {
+}): Promise<VerifiedDocumentContentKeyKeyringEntry> {
   if (input.entry.contentKeyCommitment !== input.expectedCommitment) {
     throwVerification(
       "hash_mismatch",
@@ -434,4 +460,8 @@ export async function verifyDocumentContentKeyKeyringEntry(input: {
     contentKeyEpoch: input.entry.contentKeyEpoch,
     documentId: input.documentId,
   });
+  return makeVerifiedDocumentContentKeyKeyringEntry(
+    input.entry,
+    input.documentId,
+  );
 }
