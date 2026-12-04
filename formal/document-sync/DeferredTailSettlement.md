@@ -26,12 +26,12 @@ be submitted and deleted, the document lane must make that accounting durable:
 The response is bound to the document identity and access/keying context used
 by the pass. After all pre-adapter awaits, `canStartDurableMutation` rechecks
 the generation and complete request context immediately before
-`runSerializedSqlMutation` claims the captured executor's mutation queue. The
-model linearizes the fixed marker, settlement, or deletion effect at that
-guarded `Start` transition. A synchronous reset may then replace the live
-generation before the queued mutation returns, but the post-await check
-suppresses replacement in-memory publication, effect callbacks, and store
-removal.
+[`runSerializedSqlMutation`](../../packages/client-sdk/src/data/sqlite/sqlExec.ts)
+claims the captured executor's mutation queue. The model linearizes the fixed
+marker, settlement, or deletion effect at that guarded `Start` transition. A
+synchronous reset may then replace the live generation before the queued
+mutation returns, but the post-await check suppresses replacement in-memory
+publication, effect callbacks, and store removal.
 
 Incoming updates pass an all-or-nothing gate before effects. Production
 authenticates/decrypts, then scratch-imports. Bounded leave-one-out covers
@@ -83,10 +83,11 @@ birth checkpoint with the marker at the empty version and nothing queued, which
 is `DeferEdit` from `Init`; the attach that follows is a `QueueEdit` whose delta
 carries the birth, so the file costs one update. If that attach does not land,
 `QueueRetainedTail` durably queues the retained tail with no new operation and
-requests a pass. Production also holds scheduled passes (`canRunScheduledSync`)
-until that attach settles, a write advances the marker, the store resets, or
-its initialization fails, so no pass ships the birth on its own. A hold only
-removes interleavings; the model keeps `Prime` enabled, so it checks the
+requests a pass. Production also holds scheduled passes
+([`canRunScheduledSync`](../../packages/client-sdk/src/stores/documents/documentStore/sync/index.ts))
+until that attach settles, a write advances the marker, the store resets, or its
+initialization fails, so no pass ships the birth on its own. A hold only removes
+interleavings; the model keeps `Prime` enabled, so it checks the
 pass-before-attach order as well. Before lifting the hold, production reloads
 durable history if the live document holds operations the record frontier does
 not, and reinitializes the store if that reload fails, so a failed attach whose
@@ -97,26 +98,26 @@ The abstraction maps to production at these seams:
 
 | Model action or predicate | Production implementation |
 | --- | --- |
-| `QueueEdit` / `DeferEdit` | `pendingDeltaSinceBase`, `enqueuePendingUpdate`, `persistDocument`, and `advancePendingBaseVersion` |
-| `QueueRetainedTail` | `settleDeferredInitialUpdate` after the first attach on a store opened with `deferInitialUpdate`, whose creation left the marker at `emptyVersionVector` |
-| `CapturePreparation` | `prepareDocumentOutgoingCoverage` using `extendDocumentVersionCoverage` before its first await |
+| `QueueEdit` / `DeferEdit` | [`pendingDeltaSinceBase`](../../packages/client-sdk/src/stores/documents/documentStore/persistence.ts), `enqueuePendingUpdate`, [`persistDocument`](../../packages/client-sdk/src/stores/documents/documentStore/persistence.ts), and `advancePendingBaseVersion` |
+| `QueueRetainedTail` | [`settleDeferredInitialUpdate`](../../packages/client-sdk/src/stores/documents/documentStore/initialization/deferredInitialUpdate.ts) after the first attach on a store opened with `deferInitialUpdate`, whose creation left the marker at [`emptyVersionVector`](../../packages/loro/src/document.ts) |
+| `CapturePreparation` | [`prepareDocumentOutgoingCoverage`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncOutgoingCoverage.ts) using [`extendDocumentVersionCoverage`](../../packages/client-sdk/src/stores/documents/documentStore/sync/versionCoverage.ts) before its first await |
 | `MaterializeCapturedTail` | `prepareDocumentOutgoingCoverage` exporting and durably enqueuing an uncovered captured delta, whether its capture stays live or becomes stale; the enqueue (`unlessQueued`) inserts nothing when a queued local row already holds the same bytes, as when a local write's row committed after the pass listed the queue, which leaves `queued` as the model's union does |
 | `AbortStalePreparation` | post-enqueue generation checks in `prepareDocumentOutgoingCoverage` returning without marker publication; an enqueue already submitted to persistence may still finish |
 | `PlanMarkerPersist` / `StartMarkerPersist` / `CompleteLiveMarkerPersist` | freezing `nextBaseVersion` before adapter awaits, the later successful `canStartDurableMutation` check and mutation claim, and post-await non-null persistence result in `prepareDocumentOutgoingCoverage` |
 | `CompleteStaleMarkerPersist` | a claimed marker mutation (`runSerializedSqlMutation`) returning after reset, with a null persistence result suppressing replacement-store publication and effects |
-| `ResetReinitialize` | replacement of any `DocumentStoreSyncGeneration` identity: `currentDoc`, `domainScope`, `execSql`, or `resolveProjectionUserKey` |
-| `BeginSyncResponse` | `captureDocumentStoreSyncGeneration` plus the sync attempt's plan and captured `currentRecord` identity/access/keying context |
-| `ValidateIncomingResponse` | required `SyncRemoteDocumentRequest.validateIncomingUpdates`, normally `validateDocumentSyncUpdateImports`, after authenticated decryption and before the caller can persist the response; scratch imports free their WASM-backed documents deterministically |
-| `RejectIsolatedIncomingResponse` / `InvalidResponseCannotAdvance` | `DocumentSyncUpdateIsolationError` handling plus `documentIncomingUpdateIsolationFailureHandler`, which records the blocked scope without applying response-derived document or sync progress |
-| `Relink` / `StartedDurableOpSerializesRelink` | document-id, container, access, and keying-context writes sharing `chainIdentityWrite`, so none can overtake a durable operation that already started there |
-| `StartResponseDurableOp` | `canStartDurableMutation` rechecking generation and `documentSyncContextMatches` immediately before `runSerializedSqlMutation` claims the persistence or deletion queue |
-| `PublishedHistoryIsDurable` / `PublishUncommittedResponse` | `persistSyncedDocument` isolates incoming history until `saveDocumentRecord` succeeds, then `applyIncomingSyncedUpdates` and `publishPersistedDocument` publish the committed result |
-| `CompleteLiveResponsePersist` / `CompleteLiveDeletion` | the post-await generation check allowing response publication or `markDocumentStoreRemoved` only into the still-matching generation |
+| `ResetReinitialize` | replacement of any [`DocumentStoreSyncGeneration`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncGeneration.ts) identity: `currentDoc`, `domainScope`, `execSql`, or `resolveProjectionUserKey` |
+| `BeginSyncResponse` | [`captureDocumentStoreSyncGeneration`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncGeneration.ts) plus the sync attempt's plan and captured `currentRecord` identity/access/keying context |
+| `ValidateIncomingResponse` | required `SyncRemoteDocumentRequest.validateIncomingUpdates`, normally [`validateDocumentSyncUpdateImports`](../../packages/client-sdk/src/data/documents/shared/sync/documentSyncImportVerdicts.ts), after authenticated decryption and before the caller can persist the response; scratch imports free their WASM-backed documents deterministically |
+| `RejectIsolatedIncomingResponse` / `InvalidResponseCannotAdvance` | [`DocumentSyncUpdateIsolationError`](../../packages/client-sdk/src/data/documents/shared/sync/documentSyncUpdateIsolation.ts) handling plus [`documentIncomingUpdateIsolationFailureHandler`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncShared.ts), which records the blocked scope without applying response-derived document or sync progress |
+| `Relink` / `StartedDurableOpSerializesRelink` | document-id, container, access, and keying-context writes sharing [`chainIdentityWrite`](../../packages/client-sdk/src/stores/documents/documentStore/identityWriteChain.ts), so none can overtake a durable operation that already started there |
+| `StartResponseDurableOp` | `canStartDurableMutation` rechecking generation and [`documentSyncContextMatches`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncUpdateImport.ts) immediately before `runSerializedSqlMutation` claims the persistence or deletion queue |
+| `PublishedHistoryIsDurable` / `PublishUncommittedResponse` | [`persistSyncedDocument`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncFinalize.ts) isolates incoming history until [`saveDocumentRecord`](../../packages/client-sdk/src/stores/documents/documentStore/persistence.ts) succeeds, then [`applyIncomingSyncedUpdates`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncUpdateImport.ts) and [`publishPersistedDocument`](../../packages/client-sdk/src/stores/documents/documentStore/persistence.ts) publish the committed result |
+| `CompleteLiveResponsePersist` / `CompleteLiveDeletion` | the post-await generation check allowing response publication or [`markDocumentStoreRemoved`](../../packages/client-sdk/src/stores/documents/documentStore/state.ts) only into the still-matching generation |
 | `CompleteStaleResponseDurableOp` | a claimed response persist or deletion (`runSerializedSqlMutation`) returning after reset, followed by no additional in-memory publication or effect callback on the replacement store |
-| `CancelOrIgnoreResponse` | response cancellation or `finalizeDocumentSync` returning and re-arming without response-derived snapshot, marker, or queue mutation |
-| `CompleteCapturedPass` | `shouldSkipCleanScheduledDocumentSync` after outgoing coverage preparation |
-| `CompactHistory` | `replaceDocumentHistoryCheckpoint` deleting only covered `documentHistoryUpdates` rows whose `updateId` is null, so a queued update survives a checkpoint that covers it |
-| `queued` under a send-time merge | `mergeQueuedDocumentUpdates` replacing a run of queued rows through `replaceQueuedPendingUpdates` with one row under a fresh id that holds exactly the members' operations; `queued` is a set of operations, so the merge leaves it, the marker, and the persisted base unchanged (checked in the Outgoing Queue Merge model) |
+| `CancelOrIgnoreResponse` | response cancellation or [`finalizeDocumentSync`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncFinalize.ts) returning and re-arming without response-derived snapshot, marker, or queue mutation |
+| `CompleteCapturedPass` | [`shouldSkipCleanScheduledDocumentSync`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncShared.ts) after outgoing coverage preparation |
+| `CompactHistory` | `replaceDocumentHistoryCheckpoint` deleting only covered [`documentHistoryUpdates`](../../packages/client-sdk/src/data/sqlite/schema/documentRecordSchema.ts) rows whose `updateId` is null, so a queued update survives a checkpoint that covers it |
+| `queued` under a send-time merge | [`mergeQueuedDocumentUpdates`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncQueueMerge.ts) replacing a run of queued rows through `replaceQueuedPendingUpdates` with one row under a fresh id that holds exactly the members' operations; `queued` is a set of operations, so the merge leaves it, the marker, and the persisted base unchanged (checked in the Outgoing Queue Merge model) |
 
 TLC explores restarts before and after both durable preparation steps, every
 partial/all queued-settlement ordering, ordinary edits that re-export an older

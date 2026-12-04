@@ -94,30 +94,30 @@ The abstraction maps to production at these seams:
 
 | Model action or predicate | Production implementation |
 | --- | --- |
-| `HonestCommit` | a span from `createPendingUpdateFields`, which never queues an empty span; `assertOutgoingDeclaredSpan` refuses an empty or inverted one |
+| `HonestCommit` | a span from [`createPendingUpdateFields`](../../packages/client-sdk/src/data/documents/documentSync.ts), which never queues an empty span; [`assertOutgoingDeclaredSpan`](../../packages/api/src/workflows/documents/mutations/outgoingUpdateShape.ts) refuses an empty or inverted one |
 | `Overclaim` / `Underclaim` | a modified client signing spans its payload does not carry, which the server stores once `assertOutgoingDeclaredSpan` finds the span non-empty and not inverted |
-| `Pull` / `Uncovered` | `resolveSyncPullPagePlan` starting after `readProcessedThroughSequence`, then filtering by the request's version vector |
-| `bound` | `createSyncPullPageResponse` returning the page plan's upper bound as `throughUpdateId` |
-| `CursorSendable` | `readSendableProcessedCursor`, read by `readProcessedCursorForSync` before each store pull and by `readContainerMetadataProcessedCursor` before each container metadata pull |
-| `Judge` / `Accepts` | `validateDocumentSyncUpdateImports` and `judgeUpdate`, which checks the decoded Loro metadata against the signed span before the scratch import, after `judgeDocumentSyncUpdateDecryption` checks the plaintext hash |
-| `RuntimeFailure` / `attempts` | `judgeUpdate` returning `runtime_failure` for `isLoroRuntimeFailure`, `LoroRuntimeFailureLedger.noteFailure`, and `recordDocumentSyncRuntimeFailures`, which records the `loro_runtime` row and its `attempts` before the page is saved, and in the same transaction stops the lifetime's windows counting (`markLoroWindowsNotCountingInTransaction`) |
-| `failedInLife` / `Restart` / `lifeAttempts` | `processLoroRuntimeFailures`, the ledger a process starts with, which counts only its first failure (`LoroRuntimeFailureLedger.hasFailed`); its first failure anywhere also calls `noteFailed`, whose marker makes `judgeOrphanWindow` isolate a window that lifetime held open (`endedFailed`); a window row `settleDocumentSyncLoroWindow` cannot delete keeps that marker standing (`noteUnsettledWindow`), and a claim in one database does not drop it (`forget`), since that lifetime's windows may stand in another |
-| `TrapperPending` / `Recycle` | the realm's runtime health (`transitionLoroRuntimeHealth`), which the process ledger's first failure moves to `restartRequired` (`createRealmLoroRuntimeFailures`); the app's `RuntimeRestartNotice` offers Reload, and only the user's press calls `prepareRuntimeRestart`, which drains the lifetime's read windows (`drainWindows`, through `transitionLoroWindowDrain`: no window admitted until the open ones close, or 10 seconds pass, and then for a hold of 5 seconds) before the page reloads, so a page that reloads at once leaves no window open; a page its user kept admits them again after the hold and asks for its restart again. A window still open at the reload ends with the page hidden, so it counts nothing, as the model's dropped inbox does |
-| `Die` / `Pending` | `openDocumentSyncLoroWindow`, which commits the page's unsettled updates as a `document_loro_windows` row once `validateDocumentSyncUpdateImports` has built the reader's history and before it reads the first update (`beforeUpdateReads`); `closeDocumentSyncLoroWindowInTransaction` deletes it in the page's save, and `settleDocumentSyncLoroWindow` deletes it when no save commits. Each sync pass holds its own window (`DocumentSyncLoroWindow`) and deletes only the row that window wrote (`deleteOwnLoroWindowInTransaction`), so two passes on one scope never settle each other's. The model's one window is the union of a lifetime's open windows across documents, passes, and databases: a row counts only while it is the lifetime's only open window (`openWindowCount`), and opening a second stops every row of the lifetime counting, in its transaction (`markLoroWindowsNotCountingInTransaction`) and in each other database the lifetime has a window open in (`stopCountingElsewhere`). Container metadata pulls, each page of a rotation's raw history and its settlement, a founding view, and each page of a history verification read served updates in windows of their own (`judgeUnrecordedDocumentSyncImports` for rotation's raw history, the founding view, and `verifyDocumentHistory`), so every read of served updates is inside a window; a caller of `validateDocumentSyncUpdateImports` that passes no `beforeUpdateReads` marks the lifetime failed (`noteFailed`), so its death counts toward no update. A claim judges each orphan by the markers it read before deleting any row |
-| `Kill` / `Start` | `claimDocumentSyncOrphanWindows` in the next lifetime: `createLoroLifetimes` tells an ended lifetime by its released Web Lock, `claimOrphansInTransaction` settles only an orphan its own delete removed (`deleteLoroWindowInTransaction`), so two tabs count one death once even on a host whose database worker does not keep their transactions apart, and `judgeOrphanWindow` counts a window `loroWindowCounts` opened as counting. A history verification's window never counts (`loroWindowCounts`) and its orphan is discarded (`judgeOrphanWindow`): no attempt, no suspect, and no rotation death, which the model leaves out (below); its row never takes the place of another window's on the scope (`loroWindowTakesScopeRow`), so a death beside a sync pass's window still isolates that window's updates. A window isolating suspects reads alone through the lifetime's window gate (`transitionLoroWindowGate`), as the model's fairness on deaths assumes an isolated read does: no other window of the lifetime is open, and no read of a served update runs outside one. Loro work on accepted data may run beside it (another lane building its reader's history, the editor), which the residual on other work covers |
+| `Pull` / `Uncovered` | [`resolveSyncPullPagePlan`](../../packages/api/src/workflows/documents/mutations/syncPullPagination.ts) starting after [`readProcessedThroughSequence`](../../packages/api/src/documents/documentProcessedCursor.ts), then filtering by the request's version vector |
+| `bound` | [`createSyncPullPageResponse`](../../packages/api/src/workflows/documents/mutations/syncPullPagination.ts) returning the page plan's upper bound as `throughUpdateId` |
+| `CursorSendable` | [`readSendableProcessedCursor`](../../packages/client-sdk/src/data/persistence/documents/records/sendableProcessedCursor.ts), read by [`readProcessedCursorForSync`](../../packages/client-sdk/src/workflows/documents/sync/processedCursor.ts) before each store pull and by [`readContainerMetadataProcessedCursor`](../../packages/client-sdk/src/workflows/container-contents/metadata/metadataSyncVerdicts.ts) before each container metadata pull |
+| `Judge` / `Accepts` | [`validateDocumentSyncUpdateImports`](../../packages/client-sdk/src/data/documents/shared/sync/documentSyncImportVerdicts.ts) and [`judgeUpdate`](../../packages/client-sdk/src/data/documents/shared/sync/documentSyncScratchHistory.ts), which checks the decoded Loro metadata against the signed span before the scratch import, after [`judgeDocumentSyncUpdateDecryption`](../../packages/client-sdk/src/data/documents/shared/crypto.ts) checks the plaintext hash |
+| `RuntimeFailure` / `attempts` | `judgeUpdate` returning `runtime_failure` for [`isLoroRuntimeFailure`](../../packages/loro/src/runtimeFailure.ts), `LoroRuntimeFailureLedger.noteFailure`, and [`recordDocumentSyncRuntimeFailures`](../../packages/client-sdk/src/workflows/documents/sync/processedCursor.ts), which records the `loro_runtime` row and its `attempts` before the page is saved, and in the same transaction stops the lifetime's windows counting ([`markLoroWindowsNotCountingInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/loroWindowPersistence.ts)) |
+| `failedInLife` / `Restart` / `lifeAttempts` | [`processLoroRuntimeFailures`](../../packages/client-sdk/src/data/documents/shared/sync/loroRuntimeFailureLedger.ts), the ledger a process starts with, which counts only its first failure (`LoroRuntimeFailureLedger.hasFailed`); its first failure anywhere also calls `noteFailed`, whose marker makes [`judgeOrphanWindow`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts) isolate a window that lifetime held open (`endedFailed`); a window row [`settleDocumentSyncLoroWindow`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts) cannot delete keeps that marker standing (`noteUnsettledWindow`), and a claim in one database does not drop it (`forget`), since that lifetime's windows may stand in another |
+| `TrapperPending` / `Recycle` | the realm's runtime health ([`transitionLoroRuntimeHealth`](../../packages/client-sdk/src/data/documents/shared/sync/loroRuntimeHealthMachine.ts)), which the process ledger's first failure moves to `restartRequired` ([`createRealmLoroRuntimeFailures`](../../packages/client-sdk/src/data/documents/shared/sync/loroRuntimeFailureLedger.ts)); the app's [`RuntimeRestartNotice`](../../packages/app/src/shell/layout/RuntimeRestartNotice.tsx) offers Reload, and only the user's press calls [`prepareRuntimeRestart`](../../packages/client-sdk/src/workflows/documents/sync/runtimeRestart.ts), which drains the lifetime's read windows (`drainWindows`, through [`transitionLoroWindowDrain`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowDrainMachine.ts): no window admitted until the open ones close, or 10 seconds pass, and then for a hold of 5 seconds) before the page reloads, so a page that reloads at once leaves no window open; a page its user kept admits them again after the hold and asks for its restart again. A window still open at the reload ends with the page hidden, so it counts nothing, as the model's dropped inbox does |
+| `Die` / `Pending` | [`openDocumentSyncLoroWindow`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts), which commits the page's unsettled updates as a `document_loro_windows` row once `validateDocumentSyncUpdateImports` has built the reader's history and before it reads the first update (`beforeUpdateReads`); [`closeDocumentSyncLoroWindowInTransaction`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts) deletes it in the page's save, and `settleDocumentSyncLoroWindow` deletes it when no save commits. Each sync pass holds its own window ([`DocumentSyncLoroWindow`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts)) and deletes only the row that window wrote ([`deleteOwnLoroWindowInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/loroWindowPersistence.ts)), so two passes on one scope never settle each other's. The model's one window is the union of a lifetime's open windows across documents, passes, and databases: a row counts only while it is the lifetime's only open window (`openWindowCount`), and opening a second stops every row of the lifetime counting, in its transaction (`markLoroWindowsNotCountingInTransaction`) and in each other database the lifetime has a window open in ([`stopCountingElsewhere`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts)). Container metadata pulls, each page of a rotation's raw history and its settlement, a founding view, and each page of a history verification read served updates in windows of their own ([`judgeUnrecordedDocumentSyncImports`](../../packages/client-sdk/src/workflows/documents/sync/unrecordedImports.ts) for rotation's raw history, the founding view, and [`verifyDocumentHistory`](../../packages/client-sdk/src/workflows/documents/history/documentHistoryVerification.ts)), so every read of served updates is inside a window; a caller of `validateDocumentSyncUpdateImports` that passes no `beforeUpdateReads` marks the lifetime failed (`noteFailed`), so its death counts toward no update. A claim judges each orphan by the markers it read before deleting any row |
+| `Kill` / `Start` | [`claimDocumentSyncOrphanWindows`](../../packages/client-sdk/src/workflows/documents/sync/loroWindows.ts) in the next lifetime: [`createLoroLifetimes`](../../packages/client-sdk/src/data/documents/shared/sync/loroLifetime.ts) tells an ended lifetime by its released Web Lock, [`claimOrphansInTransaction`](../../packages/client-sdk/src/workflows/documents/sync/loroWindows.ts) settles only an orphan its own delete removed ([`deleteLoroWindowInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/loroWindowPersistence.ts)), so two tabs count one death once even on a host whose database worker does not keep their transactions apart, and `judgeOrphanWindow` counts a window [`loroWindowCounts`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts) opened as counting. A history verification's window never counts (`loroWindowCounts`) and its orphan is discarded (`judgeOrphanWindow`): no attempt, no suspect, and no rotation death, which the model leaves out (below); its row never takes the place of another window's on the scope ([`loroWindowTakesScopeRow`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts)), so a death beside a sync pass's window still isolates that window's updates. A window isolating suspects reads alone through the lifetime's window gate ([`transitionLoroWindowGate`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowGate.ts)), as the model's fairness on deaths assumes an isolated read does: no other window of the lifetime is open, and no read of a served update runs outside one. Loro work on accepted data may run beside it (another lane building its reader's history, the editor), which the residual on other work covers |
 | `HiddenKill` | the hidden marker `createLoroLifetimes` keeps in `localStorage` while the app is hidden with a window open; `judgeOrphanWindow` discards a window whose lifetime `endedHidden`. A lifetime that cannot keep markers (`keepsMarkers`) opens only windows that count nothing |
-| `suspects` | `document_loro_isolation`, through `transitionLoroIsolation`; `readDocumentSyncPageLimit` makes the next pull send `maxPageUpdates`, and `listMissingDocumentUpdatePage` caps its page there |
-| `finalVoid` | a `loro_runtime` row with `MAX_LORO_RUNTIME_ATTEMPTS` attempts, read back as a known void by `recordedImportJudgements` |
-| `pullJudge` | the pull premise in `processedCursorTransition`: a pull's first page records its judge and sent cursor (`pullJudge`, `pullSentCursor` on `document_sync_progress`), and a later page under another premise is `abandoned` |
+| `suspects` | `document_loro_isolation`, through [`transitionLoroIsolation`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts); [`readDocumentSyncPageLimit`](../../packages/client-sdk/src/workflows/documents/sync/loroWindows.ts) makes the next pull send `maxPageUpdates`, and [`listMissingDocumentUpdatePage`](../../packages/api/src/documents/documentUpdateStore.ts) caps its page there |
+| `finalVoid` | a `loro_runtime` row with [`MAX_LORO_RUNTIME_ATTEMPTS`](../../packages/client-sdk/src/data/documents/shared/sync/loroRuntimeFailureLedger.ts) attempts, read back as a known void by [`recordedImportJudgements`](../../packages/client-sdk/src/workflows/documents/sync/processedCursor.ts) |
+| `pullJudge` | the pull premise in [`processedCursorTransition`](../../packages/client-sdk/src/data/persistence/documents/records/processedCursorState.ts): a pull's first page records its judge and sent cursor (`pullJudge`, `pullSentCursor` on `document_sync_progress`), and a later page under another premise is `abandoned` |
 | `CursorPastUnsettled` | the `held` page position in `processedCursorTransition`, which abandons the pull, set from `hasHeldPull` |
-| `Process` / `cursorVersion` | `recordDocumentSyncVerdictsInTransaction` as the commit side effect of a document's record save, or of `commitStoredMetadataMutation` through `containerMetadataVerdictRecorder`, recording the saved `snapshotEndVersion` |
-| `Upgrade` / `cursorJudge` | `documentVerdictJudge`, from `loroDecoderIdentity` and the void rules version |
-| `Replace` | a replaced local state whose frontier no longer satisfies the recorded one (`satisfiesVersionVector`); `deleteDocumentSyncVerdictsInTransaction` on a rebind or delete |
-| `RefuseVoid` | `assertNoVoidedDocumentSyncUpdates`, which rotation still uses for the history it re-encrypts |
-| `Rotate` / `rebuilding` | `pullVerifiedRawHistoryForRotation`, whose pages `rotationIncomingUpdateIsolation` judges with `judgeUnrecordedDocumentSyncImports` against the live document's version (`DocumentSyncLoroReads`); `pageWindowKind` opens a rotation window (`LoroWindowKind`) only when that version covers every update the page reads, and a `read` window otherwise; `loroWindowCounts` lets a rotation window count whatever its page held, since its death is charged to the rotation. `claimThenAssertDocumentRotationAvailable` claims the scope's orphans first and refuses with `DocumentRotationUnavailableError` once the rotation is unavailable under the running judge |
-| `DieRotating` / `rotationDeaths` | `judgeOrphanWindow` returning a rotation-death `OrphanVerdict` for a counting rotation window, which `applyOrphanVerdict` records through `transitionRotationAvailability` in `document_rotation_availability` (`writeRotationAvailabilityInTransaction`), at most once a claim, and isolates the window's updates; `reportRotationDeath` reports each death to the host's diagnostics and Sentry, and the one that makes the rotation unavailable. At the limit production first passes through `leavingOut` when that death's window read one update alone (out of the model, below). The model's limit, MaxAttempts, stands for `MAX_ROTATION_DEATHS`, equal to `MAX_LORO_RUNTIME_ATTEMPTS` |
-| `RotateDone` | `noteDocumentRotationRebuilt` once a rotation's raw pull completed, which clears a dying state, and a `leftOut` one's deaths, but neither an unavailable nor a `leavingOut` one; `currentRotationAvailability` reads a state under another judge or server document as available |
-| `CleanRead` / `strikes` | `noteDocumentSyncLoroWindowVerdicts`, which notes the updates a page's window read except one the runtime failed on or left unread, and `clearSurvivedLoroAttemptsInTransaction`, which deletes their non-final `loro_runtime` rows when the window closes, in the page's save (`closeDocumentSyncLoroWindowInTransaction`) or when no save commits (`settleDocumentSyncLoroWindow`), for sync, metadata, rotation, and founding-view windows alike. A history verification's window notes none and clears none (`loroWindowClearsAttempts`), since verification writes nothing but its window rows. A window whose Loro work after the judge threw, or, on a sync or metadata page, whose save threw before it committed, clears none (`runDocumentSyncLoroWork`, `noteDocumentSyncLoroWorkFailed`): it was no clean read. A save also deletes the void rows of the updates it accepted (`recordDocumentSyncVerdictsInTransaction`) |
+| `Process` / `cursorVersion` | [`recordDocumentSyncVerdictsInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/documentSyncVerdictPersistence.ts) as the commit side effect of a document's record save, or of [`commitStoredMetadataMutation`](../../packages/client-sdk/src/data/persistence/container-contents/containerMetadataMutationPersistence.ts) through [`containerMetadataVerdictRecorder`](../../packages/client-sdk/src/workflows/container-contents/metadata/metadataSyncVerdicts.ts), recording the saved `snapshotEndVersion` |
+| `Upgrade` / `cursorJudge` | [`documentVerdictJudge`](../../packages/client-sdk/src/data/documents/shared/sync/documentUpdateVerdict.ts), from [`loroDecoderIdentity`](../../packages/loro/src/importMetadata.ts) and the void rules version |
+| `Replace` | a replaced local state whose frontier no longer satisfies the recorded one ([`satisfiesVersionVector`](../../packages/loro/src/document.ts)); [`deleteDocumentSyncVerdictsInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/documentSyncVerdictPersistence.ts) on a rebind or delete |
+| `RefuseVoid` | [`assertNoVoidedDocumentSyncUpdates`](../../packages/client-sdk/src/data/documents/shared/sync/documentUpdateVerdict.ts), which rotation still uses for the history it re-encrypts |
+| `Rotate` / `rebuilding` | [`pullVerifiedRawHistoryForRotation`](../../packages/client-sdk/src/stores/documents/documentStore/rotation/rotationRawHistoryPull.ts), whose pages [`rotationIncomingUpdateIsolation`](../../packages/client-sdk/src/stores/documents/documentStore/rotation/rotationRawHistoryJudge.ts) judges with `judgeUnrecordedDocumentSyncImports` against the live document's version ([`DocumentSyncLoroReads`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts)); [`pageWindowKind`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts) opens a rotation window ([`LoroWindowKind`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts)) only when that version covers every update the page reads, and a `read` window otherwise; `loroWindowCounts` lets a rotation window count whatever its page held, since its death is charged to the rotation. [`claimThenAssertDocumentRotationAvailable`](../../packages/client-sdk/src/workflows/documents/sync/rotationAvailability.ts) claims the scope's orphans first and refuses with [`DocumentRotationUnavailableError`](../../packages/client-sdk/src/workflows/documents/sync/rotationAvailability.ts) once the rotation is unavailable under the running judge |
+| `DieRotating` / `rotationDeaths` | `judgeOrphanWindow` returning a rotation-death [`OrphanVerdict`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts) for a counting rotation window, which [`applyOrphanVerdict`](../../packages/client-sdk/src/workflows/documents/sync/loroWindows.ts) records through [`transitionRotationAvailability`](../../packages/client-sdk/src/data/documents/shared/sync/rotationAvailabilityMachine.ts) in `document_rotation_availability` ([`writeRotationAvailabilityInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/rotationAvailabilityPersistence.ts)), at most once a claim, and isolates the window's updates; [`reportRotationDeath`](../../packages/client-sdk/src/workflows/documents/sync/loroWindows.ts) reports each death to the host's diagnostics and Sentry, and the one that makes the rotation unavailable. At the limit production first passes through `leavingOut` when that death's window read one update alone (out of the model, below). The model's limit, MaxAttempts, stands for [`MAX_ROTATION_DEATHS`](../../packages/client-sdk/src/data/documents/shared/sync/rotationAvailabilityMachine.ts), equal to `MAX_LORO_RUNTIME_ATTEMPTS` |
+| `RotateDone` | [`noteDocumentRotationRebuilt`](../../packages/client-sdk/src/workflows/documents/sync/rotationAvailability.ts) once a rotation's raw pull completed, which clears a dying state, and a `leftOut` one's deaths, but neither an unavailable nor a `leavingOut` one; [`currentRotationAvailability`](../../packages/client-sdk/src/data/documents/shared/sync/rotationAvailabilityMachine.ts) reads a state under another judge or server document as available |
+| `CleanRead` / `strikes` | [`noteDocumentSyncLoroWindowVerdicts`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts), which notes the updates a page's window read except one the runtime failed on or left unread, and [`clearSurvivedLoroAttemptsInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/documentSyncVerdictPersistence.ts), which deletes their non-final `loro_runtime` rows when the window closes, in the page's save (`closeDocumentSyncLoroWindowInTransaction`) or when no save commits (`settleDocumentSyncLoroWindow`), for sync, metadata, rotation, and founding-view windows alike. A history verification's window notes none and clears none ([`loroWindowClearsAttempts`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts)), since verification writes nothing but its window rows. A window whose Loro work after the judge threw, or, on a sync or metadata page, whose save threw before it committed, clears none ([`runDocumentSyncLoroWork`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts), [`noteDocumentSyncLoroWorkFailed`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts)): it was no clean read. A save also deletes the void rows of the updates it accepted (`recordDocumentSyncVerdictsInTransaction`) |
 
 The checked configuration sets every switch to its safe value. Its invariants
 require that:
@@ -219,62 +219,68 @@ skips only updates after the cursor that the baseline covers
 ([`BaselineDominance`](./BaselineDominance.md) checks that gate); the group
 rules a served baseline must meet (index order from its first segment on a
 page requested with no version, one baseline, the signed count and digest),
-which `judgeServedBaselineGroups` checks before `Judge` reads a payload, and
-a segment served without the segments it builds on, which
-`settleBaselineGroupVerdicts` tells from a void once `Judge` has read the
-page: it is void only when every operation it lacks is one an unapplied
-segment of its group, served earlier in the pull, declared; both fail the
-pass without a verdict, as a duplicate update id does;
-AEAD failures
-and content keys, which [`ContentKeyCommitment`](./ContentKeyCommitment.md)
-checks, so no verdict or cursor depends on the key a reader holds; duplicate
-update ids, which still fail a page; a pull's pages beyond the
-collapse above, and a cursor withheld between them, which abandons the pull as
-an upgrade does; the per-page rebuild budget, whose deferred updates are served
-again as a shorter page would leave them; the retry delay between a process's
-attempts and its uncounted later failures, which only hold a pull as a stutter
-would; a rotation page that reads several updates, whose death counts toward
-the rotation as one alone does, so the model reads one; a founding view's
-window, which reads raw history the device may already have accepted and
-counts a death toward the update as a pull's window does (a final void the
-device already accepted then fails its rotation proof and founding view, while
-the device keeps holding it, outside the model's cursor and sync); a history
-verification's windows, which read raw history for a viewer and are charged
-with nothing (next paragraph); a page cut
-short by a runtime failure, whose earlier updates' attempts production also
-clears and the model keeps, which only makes voids likelier; deaths outside a
-rotation page's window, between pages or in its final comparison, which count
-toward nothing; a death in the live apply after a page's save, when the update
-is already accepted; acceptance itself, which the model's `Rotate` checks
-against what the device holds and production reads off the update's declared
-span against the live document's version, so a writer that declares a span of
-counters already committed passes an update the device never held as
-accepted (an honest server accepts such a span, per
-[advisory op spans](../../docs/sync/advisory-op-spans.md)): rotation deaths on it
-count toward the rotation, which then reads one update a page while deaths
-stand (`rotationIsolates`), and when the limit's death read one update alone
-production does not stop at once but rebuilds once more leaving that update
-out (`leavingOut` in `rotationAvailabilityMachine.ts`), adding each update
-that rebuild then dies reading alone, and `assertExactDocumentHistory`
-decides: a rebuild without them that still equals the live document rotates
-and leaves them out from then on (`leftOut`, through
-`noteDocumentRotationProven`, up to `MAX_ROTATION_LEFT_OUT` updates), and one
-whose live document holds counters within a left-out span that the rebuild
-lacks (`heldLeftOut`) shows the device holds one and stops this device's
-rotations
-(`noteDocumentRotationDiverged`), where the model stops at once
-([rotation deaths](../../docs/sync/rotation-deaths.md)); a
-document isolating suspects that waits longer than the window gate allows (30
-seconds) for other documents' windows to close, which then reads beside them
-and counts nothing, so it only delays progress as a stutter would; the
-record of import voids that spares a device a second import of an update under
-the same judge; and devices' own writes. Every update's dependencies are on
-operations committed before it: the server refuses a declared dependency past
-its peer's committed frontier, and readers void an update whose payload
-depends on other operations than it declares (#3194, B2). So a dishonest
-writer can no longer forge a dependency on a later update that a device
-judging an update again (after an upgrade or a replaced state) would accept
-while a device judging in server order voided it.
+which
+[`judgeServedBaselineGroups`](../../packages/client-sdk/src/data/documents/shared/sync/baselineGroupProgress.ts)
+checks before `Judge` reads a payload, and a segment served without the segments
+it builds on, which
+[`settleBaselineGroupVerdicts`](../../packages/client-sdk/src/data/documents/shared/sync/baselineGroupProgress.ts)
+tells from a void once `Judge` has read the page: it is void only when every
+operation it lacks is one an unapplied segment of its group, served earlier in
+the pull, declared; both fail the pass without a verdict, as a duplicate update
+id does; AEAD failures and content keys, which
+[`ContentKeyCommitment`](./ContentKeyCommitment.md) checks, so no verdict or
+cursor depends on the key a reader holds; duplicate update ids, which still fail
+a page; a pull's pages beyond the collapse above, and a cursor withheld between
+them, which abandons the pull as an upgrade does; the per-page rebuild budget,
+whose deferred updates are served again as a shorter page would leave them; the
+retry delay between a process's attempts and its uncounted later failures, which
+only hold a pull as a stutter would; a rotation page that reads several updates,
+whose death counts toward the rotation as one alone does, so the model reads
+one; a founding view's window, which reads raw history the device may already
+have accepted and counts a death toward the update as a pull's window does (a
+final void the device already accepted then fails its rotation proof and
+founding view, while the device keeps holding it, outside the model's cursor and
+sync); a history verification's windows, which read raw history for a viewer and
+are charged with nothing (next paragraph); a page cut short by a runtime
+failure, whose earlier updates' attempts production also clears and the model
+keeps, which only makes voids likelier; deaths outside a rotation page's window,
+between pages or in its final comparison, which count toward nothing; a death in
+the live apply after a page's save, when the update is already accepted;
+acceptance itself, which the model's `Rotate` checks against what the device
+holds and production reads off the update's declared span against the live
+document's version, so a writer that declares a span of counters already
+committed passes an update the device never held as accepted (an honest server
+accepts such a span, per
+[advisory op spans](../../docs/sync/advisory-op-spans.md)): rotation deaths on
+it count toward the rotation, which then reads one update a page while deaths
+stand
+([`rotationIsolates`](../../packages/client-sdk/src/data/documents/shared/sync/rotationAvailabilityMachine.ts)),
+and when the limit's death read one update alone production does not stop at
+once but rebuilds once more leaving that update out (`leavingOut` in
+`rotationAvailabilityMachine.ts`), adding each update that rebuild then dies
+reading alone, and
+[`assertExactDocumentHistory`](../../packages/client-sdk/src/stores/documents/documentStore/rotation/rotationProvenance.ts)
+decides: a rebuild without them that still equals the live document rotates and
+leaves them out from then on (`leftOut`, through
+[`noteDocumentRotationProven`](../../packages/client-sdk/src/workflows/documents/sync/rotationAvailability.ts),
+up to
+[`MAX_ROTATION_LEFT_OUT`](../../packages/client-sdk/src/data/documents/shared/sync/rotationAvailabilityMachine.ts)
+updates), and one whose live document holds counters within a left-out span that
+the rebuild lacks (`heldLeftOut`) shows the device holds one and stops this
+device's rotations
+([`noteDocumentRotationDiverged`](../../packages/client-sdk/src/workflows/documents/sync/rotationAvailability.ts)),
+where the model stops at once
+([rotation deaths](../../docs/sync/rotation-deaths.md)); a document isolating
+suspects that waits longer than the window gate allows (30 seconds) for other
+documents' windows to close, which then reads beside them and counts nothing, so
+it only delays progress as a stutter would; the record of import voids that
+spares a device a second import of an update under the same judge; and devices'
+own writes. Every update's dependencies are on operations committed before it:
+the server refuses a declared dependency past its peer's committed frontier, and
+readers void an update whose payload depends on other operations than it
+declares (#3194, B2). So a dishonest writer can no longer forge a dependency on
+a later update that a device judging an update again (after an upgrade or a
+replaced state) would accept while a device judging in server order voided it.
 [PeerOwnership](./PeerOwnership.md) models that rule.
 
 History verification (`verifyDocumentHistory`, #2970) has no action in the

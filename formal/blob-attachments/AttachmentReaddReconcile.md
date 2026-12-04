@@ -16,18 +16,18 @@ it, and a restart can stop it between any two of them.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Settle` / `RowAfter` | `transitionAttachmentRemovalMarker` and `attachmentMarkerRowEffect`, applied by `planAttachmentRemovalMarkerSettlement` |
-| `From` / `OwnBindingOnly` / `DetachSighted` | `observeMarkerBinding`: the marker's own blob, or a binding `readReplacedBindingSightings` holds from before a completed pull |
-| `View` / `SettleOnCommitted` | `settleAttachmentRemovalMarker` reads committed document history in the same immediate transaction as the row write, never a live document |
-| `ReaddBind` / `ReaddPush` / `Pull` | another device's upload lane binds, then `syncDocumentState` pushes; a sighting asks this device for a pull with `markDocumentStoreRemoteSyncPending`, and `finalizeDocumentSync` counts one applied and drained with `noteDocumentPullCompleted` |
-| `Resurrect` | another pane's `commitDocumentMutation`, or a pulled update's `persistDocumentState`, recording the slot again |
+| `Settle` / `RowAfter` | [`transitionAttachmentRemovalMarker`](../../packages/client-sdk/src/data/documents/attachmentRemovalMarkerMachine.ts) and [`attachmentMarkerRowEffect`](../../packages/client-sdk/src/data/documents/attachmentRemovalMarkerMachine.ts), applied by [`planAttachmentRemovalMarkerSettlement`](../../packages/client-sdk/src/data/persistence/documents/attachmentRemovalMarkerPlan.ts) |
+| `From` / `OwnBindingOnly` / `DetachSighted` | [`observeMarkerBinding`](../../packages/client-sdk/src/data/documents/attachmentRemovalMarkerMachine.ts): the marker's own blob, or a binding [`readReplacedBindingSightings`](../../packages/client-sdk/src/stores/documents/documentStore/sync/replacedBindingSightings.ts) holds from before a completed pull |
+| `View` / `SettleOnCommitted` | [`settleAttachmentRemovalMarker`](../../packages/client-sdk/src/data/persistence/documents/internal/attachmentRemovalMarkerPersistence.ts) reads committed document history in the same immediate transaction as the row write, never a live document |
+| `ReaddBind` / `ReaddPush` / `Pull` | another device's upload lane binds, then [`syncDocumentState`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncDocumentState.ts) pushes; a sighting asks this device for a pull with [`markDocumentStoreRemoteSyncPending`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncGeneration.ts), and [`finalizeDocumentSync`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncFinalize.ts) counts one applied and drained with [`noteDocumentPullCompleted`](../../packages/client-sdk/src/stores/documents/documentStore/sync/replacedBindingSightings.ts) |
+| `Resurrect` | another pane's `commitDocumentMutation`, or a pulled update's [`persistDocumentState`](../../packages/client-sdk/src/workflows/documents/persistence.ts), recording the slot again |
 | `Stage` / `Rollback` | a pane's staged attach or replace whose `commitDocumentMutation` fails |
-| `Check` | `syncDetachedAttachmentBindings` lists bindings fresh and settles each marker before any detach |
-| `Land` | `detachAttachmentBinding` sends a signed detach naming the listed binding at the pass's synced document version; the server refuses an inactive one, one whose version lacks a committed op, and one while the binding's bind version holds an op not yet committed |
-| `SettleAfter` / `RecheckAfterDetach` | `settleDetachedAttachmentMarker` settles again once the detach lands |
-| `Restart` / `RestartRebinds` | `healLocalAttachmentDetachState` settles each marker at startup, before any binding list |
-| `Upload` | the upload lane binds the held bytes the `rebinding` settle requeued, listing the slot's binding first because `isNewPendingAttachmentSlot` never treats a `requeued` row as fresh |
-| `Reclaim` | `reclaimDocumentOrphanBlobs` keeps bytes a held or pending row references |
+| `Check` | [`syncDetachedAttachmentBindings`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncDetachedAttachments.ts) lists bindings fresh and settles each marker before any detach |
+| `Land` | [`detachAttachmentBinding`](../../packages/client-sdk/src/stores/documents/documentStore/sync/detachAttachmentBinding.ts) sends a signed detach naming the listed binding at the pass's synced document version; the server refuses an inactive one, one whose version lacks a committed op, and one while the binding's bind version holds an op not yet committed |
+| `SettleAfter` / `RecheckAfterDetach` | [`settleDetachedAttachmentMarker`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncDetachedAttachments.ts) settles again once the detach lands |
+| `Restart` / `RestartRebinds` | [`healLocalAttachmentDetachState`](../../packages/client-sdk/src/stores/documents/documentStore/initialization/initializationRecovery.ts) settles each marker at startup, before any binding list |
+| `Upload` | the upload lane binds the held bytes the `rebinding` settle requeued, listing the slot's binding first because [`isNewPendingAttachmentSlot`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncAttachmentSettlement.ts) never treats a `requeued` row as fresh |
+| `Reclaim` | [`reclaimDocumentOrphanBlobs`](../../packages/client-sdk/src/workflows/documents/attachments/orphanBlobReclaims.ts) keeps bytes a held or pending row references |
 
 The finite model bounds one slot, its marker copy, one other device's re-add,
 one merge, and one restart. It abstracts the pane's live document: every pane

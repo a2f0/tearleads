@@ -35,21 +35,21 @@ socket and in-flight work; both watermarks and the request survive.
 
 | Model action | Production seam |
 | --- | --- |
-| `PeerWrite` | a write that changes the document lane and republishes the linked containers: `touchAcceptedSyncTargets`, `finalizeAttachmentMutation`, `recordDocumentLinkSetChange`, a create's `touchContainers`, and a purge's `publishDocumentPurge`; its hint reaches `enqueueReconciliationForEvents` |
-| `OtherTouch` | `touchContainerStructure` for a grant or a rekey, or a metadata edit's `touchAcceptedSyncTargets` |
-| `Crash` | a reload or process exit; `stopReconciliationService` drops in-memory state and in-flight work |
-| `Start` | process restart reloading durable watermarks and owed requests from `findOwedDocumentLaneListings` |
+| `PeerWrite` | a write that changes the document lane and republishes the linked containers: [`touchAcceptedSyncTargets`](../../packages/api/src/workflows/documents/mutations/syncWriteCommit.ts), [`finalizeAttachmentMutation`](../../packages/api/src/workflows/blobs/mutations/finalizeAttachmentMutation.ts), [`recordDocumentLinkSetChange`](../../packages/api/src/workflows/documents/mutations/shared/documentRows.ts), a create's [`touchContainers`](../../packages/api/src/workflows/documents/mutations/shared/documentRows.ts), and a purge's [`publishDocumentPurge`](../../packages/api/src/workflows/documents/mutations/purgePublication.ts); its hint reaches [`enqueueReconciliationForEvents`](../../packages/client-sdk/src/sync/reconciliation/triggers.ts) |
+| `OtherTouch` | [`touchContainerStructure`](../../packages/api/src/workflows/containers/mutations/shared/containerStructure.ts) for a grant or a rekey, or a metadata edit's `touchAcceptedSyncTargets` |
+| `Crash` | a reload or process exit; [`stopReconciliationService`](../../packages/client-sdk/src/sync/reconciliation/service.ts) drops in-memory state and in-flight work |
+| `Start` | process restart reloading durable watermarks and owed requests from [`findOwedDocumentLaneListings`](../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentLaneDiscovery.ts) |
 | `Disconnect` | `setConnected` with false on the runtime event source |
-| `Acknowledge` | `consumePendingContainerContentsReconnectRefresh` after the interest acknowledgement advances the connection generation |
-| `BeginCrawl` | `fetchContainerParentLaneBatch` listing the lane that serves the container from its saved watermark |
-| `CrawlOwe` | `oweServedDocumentLanes` in `applyContainerParentLanePage`, through the store host's `requestDocumentLaneListings` |
-| `CrawlPass` | `checkpointPage` saving the serving lane's watermark with `markContainerParentLaneFetched` |
-| `FinishCrawl` | the reconnect crawl settling: `crawlSettled` on the scope's `getOrCreateTreeCatchUp` port, which releases `whenCrawlSettles` |
+| `Acknowledge` | [`consumePendingContainerContentsReconnectRefresh`](../../packages/client-sdk/src/stores/container-contents/state.ts) after the interest acknowledgement advances the connection generation |
+| `BeginCrawl` | [`fetchContainerParentLaneBatch`](../../packages/client-sdk/src/workflows/container-contents/remoteHydration/lanes/parentLaneFetch.ts) listing the lane that serves the container from its saved watermark |
+| `CrawlOwe` | [`oweServedDocumentLanes`](../../packages/client-sdk/src/workflows/container-contents/remoteHydration/remoteContainers/remoteContainerPageHydration.ts) in [`applyContainerParentLanePage`](../../packages/client-sdk/src/workflows/container-contents/remoteHydration/remoteContainers/remoteContainerPageHydration.ts), through the store host's `requestDocumentLaneListings` |
+| `CrawlPass` | [`checkpointPage`](../../packages/client-sdk/src/workflows/container-contents/remoteHydration/remoteContainers/remoteContainerPageFinalization.ts) saving the serving lane's watermark with [`markContainerParentLaneFetched`](../../packages/client-sdk/src/workflows/container-contents/remoteHydration/lanes/laneFetchMarkers.ts) |
+| `FinishCrawl` | the reconnect crawl settling: `crawlSettled` on the scope's [`getOrCreateTreeCatchUp`](../../packages/client-sdk/src/stores/container-contents/hydration/treeCatchUp.ts) port, which releases `whenCrawlSettles` |
 | `OutsideTreeListing` | `applyContainerParentLanePage` outside a reconnect crawl (a hint's tree listing, a start's, or a retried crawl) calling `oweServedDocumentLanes` and `checkpointPage` with no catch-up sweep behind it |
-| `SweepListing` | `requestAcknowledgedConnectionSweep` planning with `listOwedDocumentLaneContainerIds`; the listing reads the request with `findOwedDocumentLaneListings` before `listContainerDocumentLanesFromApi` |
-| `HintListing` | `enqueueContainer` with a force, listed by `reconcileMarkedContainers` |
-| `FailListing` | a failed or incomplete listing in `reconcileMarkedContainers` that leaves `settleOwedDocumentLaneListing` uncalled and retries on the lane (a refused or superseded lane likewise leaves the request open for the next catch-up or start) |
-| `FinishListing` | `applyListedContainerDocuments` saving the lane's watermark, then `settleOwedDocumentLaneListing` for the request read before the listing |
+| `SweepListing` | [`requestAcknowledgedConnectionSweep`](../../packages/client-sdk/src/sync/reconciliation/connectionCatchUp.ts) planning with [`listOwedDocumentLaneContainerIds`](../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentLaneDiscovery.ts); the listing reads the request with `findOwedDocumentLaneListings` before [`listContainerDocumentLanesFromApi`](../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/containerDocumentListing.ts) |
+| `HintListing` | `enqueueContainer` with a force, listed by [`reconcileMarkedContainers`](../../packages/client-sdk/src/sync/reconciliation/knownContainerSweep.ts) |
+| `FailListing` | a failed or incomplete listing in `reconcileMarkedContainers` that leaves [`settleOwedDocumentLaneListing`](../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentLaneDiscovery.ts) uncalled and retries on the lane (a refused or superseded lane likewise leaves the request open for the next catch-up or start) |
+| `FinishListing` | [`applyListedContainerDocuments`](../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentDiscoveryApply.ts) saving the lane's watermark, then `settleOwedDocumentLaneListing` for the request read before the listing |
 
 `LaneEvidenceRetained` requires that while the document lane holds a change
 the client has not listed, something still obliges a listing: a durable
@@ -116,10 +116,13 @@ as its floor, as a listing sent `afterParentPage` already does. And each
 settling listing is assumed to be answered by its own request: every
 listing of full rows (`listContainerDocumentLanesFromApi`) carries lane ids
 no other request has and never joins an earlier in-flight request. Only the
-initial probe's listing of heads (`listContainerDocumentHeadLanesFromApi`,
-called from `createProbeLaneListing`) repeats its lane ids and may join an
-identical one in flight; it moves no watermark and settles no request, and
-a heads request joins none but another heads request.
+initial probe's listing of heads
+([`listContainerDocumentHeadLanesFromApi`](../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/containerDocumentListing.ts),
+called from
+[`createProbeLaneListing`](../../packages/client-sdk/src/client/deviceFirst/listingCoverageHost.ts))
+repeats its lane ids and may join an identical one in flight; it moves no
+watermark and settles no request, and a heads request joins none but another
+heads request.
 
 The idle backfill a regain queues waits for the connect attempt in flight and
 is raised behind the catch-up an acknowledgement owes, which takes its lanes

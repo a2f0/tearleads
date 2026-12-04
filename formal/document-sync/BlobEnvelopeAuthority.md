@@ -9,9 +9,9 @@ holding the blob lock.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `BindB` / `ScopeBindingWrites` / `ForeignEnvelopesUnchanged` | `storeBlobContentKeyBundleInTransaction` validates one binding; `replaceBlobContentKeyTargetsForExistingBundle` persists the merged target set under `lockBlobMutationRows` |
-| `Rotate` / `epoch` | `resolveCurrentBlobKekTargets` derives current epochs from stored container heads |
-| `PrepareFreshWrap` / `VerifyFreshDestination` / `FreshKeysUseCurrentEpoch` | `collectRelinkKeks` derives a full destination identity from each verified current projection; `prepareDocumentLinkBlobRewraps` uses that identity before encrypting |
+| `BindB` / `ScopeBindingWrites` / `ForeignEnvelopesUnchanged` | [`storeBlobContentKeyBundleInTransaction`](../../packages/api/src/access/shared/internal/blobContentKeyStore.ts) validates one binding; [`replaceBlobContentKeyTargetsForExistingBundle`](../../packages/api/src/access/shared/internal/blobContentKeyStore.ts) persists the merged target set under [`lockBlobMutationRows`](../../packages/api/src/workflows/blobs/mutations/blobMutationLocks.ts) |
+| `Rotate` / `epoch` | [`resolveCurrentBlobKekTargets`](../../packages/api/src/access/shared/internal/blobKekTargets.ts) derives current epochs from stored container heads |
+| `PrepareFreshWrap` / `VerifyFreshDestination` / `FreshKeysUseCurrentEpoch` | [`collectRelinkKeks`](../../packages/client-sdk/src/workflows/documents/linkSet/linkSetBlobRewraps.ts) derives a full destination identity from each verified current projection; [`prepareDocumentLinkBlobRewraps`](../../packages/client-sdk/src/workflows/documents/linkSet/linkSetBlobRewraps.ts) uses that identity before encrypting |
 | `observedForeign` / `served` | the store’s `loadStoreBundles` (the latest bundle, or `getBundle` for an older epoch) supplies the stored foreign envelope bytes carried into the new set |
 
 The bounded model uses two documents and two epochs. It abstracts a complete

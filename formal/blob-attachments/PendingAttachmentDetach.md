@@ -8,13 +8,13 @@ current store's detach pass, as well as after a restart.
 | Model action or predicate | Production seam |
 | --- | --- |
 | `UploadCommitted` | `bindBlobAttachment` may commit a binding before its response arrives |
-| `Settle` | `persistSettledAttachment` replaces the pending upload with a held row |
-| `Remove` / `KeepPendingMarker` | `applyStoredAttachmentRemoval` preserves the pending upload identity in a detached projection row |
-| `Remove` / `InstallPendingMarker` | `installCommittedAttachmentRemoval` installs the key into the open store's attachment map |
-| `Crash` / `Reload` | `installPersistedAttachments` rebuilds the attachment map from durable rows |
-| `Detach` | `syncDetachedAttachmentBindings` lists bindings, and `detachAttachmentBinding` invokes `detachDocumentAttachment` for an active binding |
-| `Drop` | `settleAttachmentRemovalMarker` drops the marker after detach or an empty remote listing |
-| `Reclaim` | `reclaimDocumentOrphanBlobs` retains bytes while a pending or projection row references them |
+| `Settle` | [`persistSettledAttachment`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncAttachmentSettlement.ts) replaces the pending upload with a held row |
+| `Remove` / `KeepPendingMarker` | [`applyStoredAttachmentRemoval`](../../packages/client-sdk/src/data/persistence/documents/internal/attachmentStagingPersistence.ts) preserves the pending upload identity in a detached projection row |
+| `Remove` / `InstallPendingMarker` | [`installCommittedAttachmentRemoval`](../../packages/client-sdk/src/stores/documents/documentStore/attachments/attachmentRemoval.ts) installs the key into the open store's attachment map |
+| `Crash` / `Reload` | [`installPersistedAttachments`](../../packages/client-sdk/src/stores/documents/documentStore/initialization/initializationAttachments.ts) rebuilds the attachment map from durable rows |
+| `Detach` | [`syncDetachedAttachmentBindings`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncDetachedAttachments.ts) lists bindings, and [`detachAttachmentBinding`](../../packages/client-sdk/src/stores/documents/documentStore/sync/detachAttachmentBinding.ts) invokes `detachDocumentAttachment` for an active binding |
+| `Drop` | [`settleAttachmentRemovalMarker`](../../packages/client-sdk/src/data/persistence/documents/internal/attachmentRemovalMarkerPersistence.ts) drops the marker after detach or an empty remote listing |
+| `Reclaim` | [`reclaimDocumentOrphanBlobs`](../../packages/client-sdk/src/workflows/documents/attachments/orphanBlobReclaims.ts) retains bytes while a pending or projection row references them |
 
 The finite model bounds one slot and one copy with a persisted upload identity.
 It explores removal both before and after a remote commit, ordinary settlement,
