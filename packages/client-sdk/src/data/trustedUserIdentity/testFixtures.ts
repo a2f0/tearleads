@@ -9,12 +9,13 @@ import {
   brandTrustedUserIdentity,
   type TrustedUserIdentity,
   type TrustedUserIdentityResolver,
+  type ValidatedUserIdentityCandidate,
 } from "./types";
 
 const SYNTHETIC_USER_DEVICE_STATE_HASH = "0".repeat(64);
 
 async function syntheticUserDeviceChainProgress(
-  identity: TrustedUserIdentity,
+  identity: ValidatedUserIdentityCandidate,
 ): Promise<UserDeviceChainProgress | null> {
   if (identity.encapsulationPublicKey.length === 0) return null;
   const userEncryptionKeyFingerprint = await toFingerprint(
@@ -86,7 +87,7 @@ export function createTestTrustedUserIdentityResolver(
   return Object.assign(
     async (userId: string) => (userId === identity.userId ? identity : null),
     {
-      userDeviceChain: async (requested: TrustedUserIdentity) =>
+      userDeviceChain: async (requested: ValidatedUserIdentityCandidate) =>
         requested.userId === identity.userId
           ? syntheticUserDeviceChainProgress(identity)
           : null,
@@ -100,7 +101,7 @@ export function createTestTrustedUserIdentityLookupResolver(
   ) => TrustedUserIdentity | null | Promise<TrustedUserIdentity | null>,
 ): TrustedUserIdentityResolver {
   return Object.assign(async (userId: string) => lookup(userId), {
-    userDeviceChain: async (requested: TrustedUserIdentity) =>
+    userDeviceChain: async (requested: ValidatedUserIdentityCandidate) =>
       syntheticUserDeviceChainProgress(requested),
   });
 }
@@ -127,7 +128,7 @@ export function createMockApiTrustedUserIdentityResolver(
       return response ? trustedUserIdentityFromResponse(response) : null;
     },
     {
-      userDeviceChain: async (requested: TrustedUserIdentity) =>
+      userDeviceChain: async (requested: ValidatedUserIdentityCandidate) =>
         syntheticUserDeviceChainProgress(requested),
     },
   );

@@ -282,13 +282,20 @@ export class Device {
   async openDeviceFirst(): Promise<DeviceFirstContainerContents> {
     if (!this.deviceFirstHandle) {
       const opened = this.sdk.deviceFirst.open();
-      opened.view.updateRuntime(this.sdk.containerContents.workflowRuntime());
-      await until(
-        () => opened.containerStore.getSnapshot().ready,
-        `${this.label} device-first tree`,
-      );
       this.deviceFirstHandle = opened;
       this.treeStore = opened.containerStore;
+      opened.view.updateRuntime(this.sdk.containerContents.workflowRuntime());
+      try {
+        await until(
+          () => opened.containerStore.getSnapshot().ready,
+          `${this.label} device-first tree`,
+        );
+      } catch (error) {
+        this.deviceFirstHandle = null;
+        this.treeStore = null;
+        throw error;
+      }
+      opened.view.updateRuntime(this.sdk.containerContents.workflowRuntime());
     }
     return this.deviceFirstHandle;
   }
@@ -296,9 +303,15 @@ export class Device {
   async tree(): Promise<ContainerContentsStore> {
     if (!this.treeStore) {
       const store = this.sdk.containerContents.openTree();
-      store.updateRuntime(this.sdk.containerContents.workflowRuntime());
-      await until(() => store.getSnapshot().ready, `${this.label} tree`);
       this.treeStore = store;
+      store.updateRuntime(this.sdk.containerContents.workflowRuntime());
+      try {
+        await until(() => store.getSnapshot().ready, `${this.label} tree`);
+      } catch (error) {
+        this.treeStore = null;
+        throw error;
+      }
+      store.updateRuntime(this.sdk.containerContents.workflowRuntime());
     }
     return this.treeStore;
   }

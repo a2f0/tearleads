@@ -50,6 +50,7 @@ export interface RosterAdmissionEvidence {
       readonly userDeviceStateHash: string;
       readonly userKeyEpoch: number;
     },
+    pin?: RosterAdmissionPin | undefined,
   ) => Promise<string | null>;
   /**
    * The server's member envelopes for one state, or null when it has none.
@@ -64,6 +65,7 @@ async function assertMemberEnvelopeMatchesUserEncryptionKey(input: {
   readonly envelopes: readonly PrincipalMemberEnvelopeResponse[];
   readonly evidence: RosterAdmissionEvidence;
   readonly message: string;
+  readonly pin: RosterAdmissionPin;
   readonly userId: string;
 }): Promise<void> {
   const envelope = input.envelopes.find((item) => item.userId === input.userId);
@@ -71,10 +73,14 @@ async function assertMemberEnvelopeMatchesUserEncryptionKey(input: {
     throw new KeyingVerificationError("hash_mismatch", input.message);
   }
   const verifiedFingerprint =
-    await input.evidence.resolveUserEncryptionKeyFingerprint(input.userId, {
-      userDeviceStateHash: envelope.userDeviceStateHash,
-      userKeyEpoch: envelope.userKeyEpoch,
-    });
+    await input.evidence.resolveUserEncryptionKeyFingerprint(
+      input.userId,
+      {
+        userDeviceStateHash: envelope.userDeviceStateHash,
+        userKeyEpoch: envelope.userKeyEpoch,
+      },
+      input.pin,
+    );
   if (
     !verifiedFingerprint ||
     envelope.memberKeyFingerprint !== verifiedFingerprint
@@ -174,6 +180,7 @@ async function authenticate(
     envelopes: envelopes.envelopes,
     evidence,
     message: "Historical Members envelope differs from pinned identity",
+    pin,
     userId: id,
   });
   return authenticate(
@@ -202,6 +209,7 @@ export async function isRosterVouchedRecipient(
     envelopes: members.envelopes,
     evidence,
     message: "Members envelope differs from pinned identity",
+    pin: recipient,
     userId,
   });
   const history = createRosterAdmissionHistory(

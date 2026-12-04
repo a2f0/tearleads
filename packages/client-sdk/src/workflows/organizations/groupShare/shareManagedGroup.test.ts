@@ -167,7 +167,7 @@ test("shareRemoteContainerWithGroup grants a managed principal with the selected
               return parentResolver.userDeviceChain?.(identity) ?? null;
             }
             const groupResolver = createTestTrustedUserIdentityLookupResolver(
-              () => identity,
+              () => null,
             );
             return groupResolver.userDeviceChain?.(identity) ?? null;
           },

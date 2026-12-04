@@ -258,6 +258,7 @@ test("the store's sync pass hands its own rebase to the refused pass", async () 
         signingPrivateKey: new Uint8Array(32),
         signingPublicKey: new Uint8Array(32),
       },
+      userEncryptionSecretKeys: [new Uint8Array(32)],
     },
   });
   const { doc, record } = state;

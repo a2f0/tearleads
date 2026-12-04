@@ -173,12 +173,15 @@ export function evidence(
           }
         : null;
     },
-    async resolveUserEncryptionKeyFingerprint(userId, reference) {
+    async resolveUserEncryptionKeyFingerprint(userId, reference, passedPin) {
       if (reference.userDeviceStateHash !== "a".repeat(64)) return null;
       if (reference.userKeyEpoch !== 1) return null;
-      const entryPin = pins[userId];
+      const entryPin = pins[userId] ?? passedPin;
       if (!entryPin) return null;
-      const keyLabel = pinLabels.get(entryPin) ?? GOOD_KEY;
+      const keyLabel =
+        pinLabels.get(entryPin) ??
+        pinLabelsByEncapFingerprint.get(entryPin.encapsulationKeyFingerprint) ??
+        GOOD_KEY;
       return userEncryptionFingerprintFor(userId, keyLabel);
     },
     ...overrides,
@@ -194,6 +197,7 @@ const encryptionKeys = new Map<
   ReturnType<typeof generateKemSeedAndKeyPair>
 >();
 const pinLabels = new WeakMap<RosterAdmissionPin, string>();
+const pinLabelsByEncapFingerprint = new Map<string, string>();
 
 export async function pin(
   userId: string,
@@ -206,6 +210,7 @@ export async function pin(
   const key = `${userId}:${keyLabel}`;
   const kem = encryptionKeys.get(key) ?? generateKemSeedAndKeyPair();
   encryptionKeys.set(key, kem);
+  const encapsulationKeyFingerprint = await toFingerprint(kem.publicKey);
   const created: RosterAdmissionPin = {
     identityBundleFingerprint: await computeUserIdentityBundleFingerprint({
       identityTrustDomain,
@@ -213,11 +218,12 @@ export async function pin(
       signingPublicKey: signing.signingPublicKey,
       encapsulationPublicKey: kem.publicKey,
     }),
-    encapsulationKeyFingerprint: await toFingerprint(kem.publicKey),
+    encapsulationKeyFingerprint,
     signingKeyFingerprint: await toFingerprint(signing.signingPublicKey),
     verified,
   };
   pinLabels.set(created, keyLabel);
+  pinLabelsByEncapFingerprint.set(encapsulationKeyFingerprint, keyLabel);
   return created;
 }
 

@@ -15,6 +15,7 @@ import type {
   TrustedUserIdentity,
   UserDeviceChainResolver,
   UserEncryptionKeyTarget,
+  ValidatedUserIdentityCandidate,
 } from "./types";
 
 /** One served page of a user's device chain, oldest link first. */
@@ -123,7 +124,7 @@ function reachedHeads(
 /** Extends `verified` with the links the server holds past it. */
 async function extendChain(
   source: UserDeviceChainSource,
-  identity: TrustedUserIdentity,
+  identity: ValidatedUserIdentityCandidate,
   verified: UserDeviceChainProgress | null,
 ): Promise<UserDeviceChainProgress | null> {
   const { userId } = identity;
@@ -173,7 +174,7 @@ export function createUserDeviceChainResolver(source: UserDeviceChainSource): {
 } {
   const chains = new Map<string, UserDeviceChainProgress>();
   const reads = new Map<string, Promise<unknown>>();
-  const chainKey = (identity: TrustedUserIdentity) =>
+  const chainKey = (identity: ValidatedUserIdentityCandidate) =>
     [
       identity.identityTrustDomain,
       identity.userId,
@@ -183,7 +184,7 @@ export function createUserDeviceChainResolver(source: UserDeviceChainSource): {
 
   const readChain = (
     key: string,
-    identity: TrustedUserIdentity,
+    identity: ValidatedUserIdentityCandidate,
     satisfiedBy: (held: UserDeviceChainProgress | null) => boolean,
   ): Promise<UserDeviceChainProgress | null> => {
     const read = (reads.get(key) ?? Promise.resolve())

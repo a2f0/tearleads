@@ -34,6 +34,22 @@ const transactionUserDeviceHeads = new WeakMap<
   DatabaseSession,
   Map<string, CurrentUserDeviceHead>
 >();
+const transactionGenesisOwnedUsers = new WeakMap<
+  DatabaseSession,
+  Set<string>
+>();
+
+function cacheCurrentUserDeviceHead(
+  executor: DatabaseSession,
+  head: CurrentUserDeviceHead,
+): void {
+  let heads = transactionUserDeviceHeads.get(executor);
+  if (!heads) {
+    heads = new Map();
+    transactionUserDeviceHeads.set(executor, heads);
+  }
+  heads.set(head.userId, head);
+}
 
 /**
  * Records a user's just-inserted current `user_device_states` head on the
@@ -44,12 +60,15 @@ export function rememberCurrentUserDeviceHead(
   executor: DatabaseSession,
   head: CurrentUserDeviceHead,
 ): void {
-  let heads = transactionUserDeviceHeads.get(executor);
-  if (!heads) {
-    heads = new Map();
-    transactionUserDeviceHeads.set(executor, heads);
+  cacheCurrentUserDeviceHead(executor, head);
+  if (head.version === 1) {
+    let owned = transactionGenesisOwnedUsers.get(executor);
+    if (!owned) {
+      owned = new Set();
+      transactionGenesisOwnedUsers.set(executor, owned);
+    }
+    owned.add(head.userId);
   }
-  heads.set(head.userId, head);
 }
 
 export function forgetCurrentUserDeviceHead(
@@ -74,7 +93,9 @@ export async function lockUserDeviceChainsShared(
     readonly k2: number;
     readonly lockKey: string;
   }> = [];
+  const ownedGenesisUsers = transactionGenesisOwnedUsers.get(tx);
   for (const userId of [...new Set(userIds)].sort()) {
+    if (ownedGenesisUsers?.has(userId)) continue;
     const pair = await advisoryLockPair(userDeviceChainLockName(userId));
     const lockKey = advisoryLockKey(pair);
     if (!transactionHoldsLock(tx, lockKey, "shared")) {
@@ -157,14 +178,19 @@ export async function loadCurrentUserDeviceHeads(
 
   for (const row of rows) {
     if (!row.userEncryptionPublicKey) continue;
-    result.set(row.userId, {
+    const head: CurrentUserDeviceHead = {
       userId: row.userId,
       version: Number(row.version),
       stateHash: row.stateHash,
       keyEpoch: Number(row.keyEpoch),
       userEncryptionKeyFingerprint: row.userEncryptionKeyFingerprint,
       userEncryptionPublicKey: row.userEncryptionPublicKey,
-    });
+    };
+    result.set(row.userId, head);
+    const pair = await advisoryLockPair(userDeviceChainLockName(row.userId));
+    if (transactionHoldsLock(executor, advisoryLockKey(pair), "shared")) {
+      cacheCurrentUserDeviceHead(executor, head);
+    }
   }
   return result;
 }

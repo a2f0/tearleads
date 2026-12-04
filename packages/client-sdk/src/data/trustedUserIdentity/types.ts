@@ -140,7 +140,7 @@ export interface UserDeviceChainResolveOptions {
  * Returns null only when the server reports the user has no chain.
  */
 export type UserDeviceChainResolver = (
-  identity: TrustedUserIdentity,
+  identity: ValidatedUserIdentityCandidate,
   options?: UserDeviceChainResolveOptions | undefined,
 ) => Promise<UserDeviceChainProgress | null>;
 
