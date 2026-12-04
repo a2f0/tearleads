@@ -10,11 +10,28 @@ import { createBlobAttachmentServiceFixture } from "../../../../test/helpers/wor
 import { createMaterializedSyncFixture } from "../../../../test/helpers/workflows/materializedSyncFixture";
 import type { BlobBytes } from "../../../data/blobs/blobContracts";
 
-test("uploadDocumentAttachment refetches writer projection after a stale container KEK unwrap", async () => {
+test("uploadDocumentAttachment refetches writer projection after a stale container KEK path", async () => {
   const { author, resolveProjectionUserKey, secretKey, writerProjection } =
     await createMaterializedSyncFixture();
-  const validSecretKey = secretKey.slice();
-  crypto.getRandomValues(secretKey);
+  const [firstPath, ...restPaths] = writerProjection.authorizingContainerPaths;
+  const [firstKek, ...restKeks] = firstPath?.containerKeks ?? [];
+  if (!firstPath || !firstKek) {
+    throw new Error("Expected authorizing container KEK in sync fixture");
+  }
+  const staleWriterProjection = {
+    ...writerProjection,
+    authorizingContainerPaths: [
+      {
+        ...firstPath,
+        containerKeks: [
+          { ...firstKek, parentContainerKeyEpochId: "stale-parent-epoch" },
+          ...restKeks,
+        ],
+      },
+      ...restPaths,
+    ],
+  };
+  let useFreshProjection = false;
   const blobId = "550e8400-e29b-41d4-a716-446655440565";
   const bindingId = "550e8400-e29b-41d4-a716-446655440566";
   const slotId = "preview";
@@ -41,7 +58,7 @@ test("uploadDocumentAttachment refetches writer projection after a stale contain
       },
       evictDocumentWriterProjection: (documentId) => {
         evictedDocumentIds.push(documentId);
-        secretKey.set(validSecretKey);
+        useFreshProjection = true;
       },
       getDocumentWriterProjection: async (documentId) => {
         if (documentId !== writerProjection.documentId) {
@@ -49,7 +66,7 @@ test("uploadDocumentAttachment refetches writer projection after a stale contain
         }
 
         projectionRequestCount += 1;
-        return writerProjection;
+        return useFreshProjection ? writerProjection : staleWriterProjection;
       },
       initiateMultipartBlobStage: async (request) => {
         stageCount += 1;

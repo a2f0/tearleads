@@ -9,10 +9,7 @@ import {
   createRotationRecoveryRuntime,
   persistFullHistoryDocument,
 } from "../../../../../test/helpers/workflows/rotationRecoveryRuntime";
-import {
-  buildRotatedDocumentContentKeyBundle,
-  collectContainerKeksForDocumentSync,
-} from "../../../../data/documents/shared/projection";
+import { buildRotatedDocumentContentKeyBundle } from "../../../../data/documents/shared/projection";
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
 import { DocumentRecordRepository } from "../../../../data/persistence/documents/records";
 import {
@@ -293,13 +290,7 @@ test("a missing raw-history bundle is poison-isolated without durable mutation",
   try {
     await sqlDocumentsPersistence.ensureSchema(execSql);
     const fixture = await createRemoteHistoryFixture();
-    const collectedKeks = await collectContainerKeksForDocumentSync({
-      secretKey: fixture.secretKey,
-      trustedLocalProjection: true,
-      writerProjection: fixture.writerProjection,
-    });
     const currentContentKeyBundle = await buildRotatedDocumentContentKeyBundle({
-      containerKeksByEpochId: collectedKeks.keksByEpochId,
       contentKey: crypto.getRandomValues(new Uint8Array(32)),
       writerProjection: fixture.writerProjection,
     });

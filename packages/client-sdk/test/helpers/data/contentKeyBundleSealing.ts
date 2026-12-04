@@ -1,8 +1,7 @@
 import {
-  DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-  wrapContentKey,
+  deriveContainerKekWrappingPublicKey,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import type {
   ContainerWriterProjectionResponse,
   DocumentContentKeyBundleResponse,
@@ -32,20 +31,23 @@ export async function sealContentKeyBundle(input: {
     input.bundle.targets.map(async (target) => {
       const kek = keks.get(target.containerKeyEpochId);
       if (!kek) throw new Error("Fixture target KEK is unavailable");
-      const wrapped = await wrapContentKey(input.contentKey, kek, {
-        kind: "Document",
-        objectId: input.bundle.documentId,
-        contentKeyEpoch: input.contentKeyEpoch,
-        containerId: target.containerId,
-        containerKeyEpochId: target.containerKeyEpochId,
+      const wrapped = await wrapContentKeyToContainerPublicKey({
+        binding: {
+          kind: "Document",
+          objectId: input.bundle.documentId,
+          contentKeyEpoch: input.contentKeyEpoch,
+          containerId: target.containerId,
+          containerKeyEpochId: target.containerKeyEpochId,
+        },
+        containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
+          containerId: target.containerId,
+          keyMaterial: kek,
+        }),
+        contentKey: input.contentKey,
       });
       return {
         ...target,
-        wrappedKey: bytesToBase64(wrapped.ciphertext),
-        wrappingMetadata: {
-          suite: DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-          iv: bytesToBase64(wrapped.iv),
-        },
+        ...wrapped,
       };
     }),
   );

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { DOCUMENT_CONTENT_KEY_WRAP_SUITE } from "@tearleads/crypto";
+import { DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE } from "@tearleads/crypto";
 
 import { isDocumentCreateRequest } from "@tearleads/validators/request";
 
@@ -40,7 +40,7 @@ test("buildMaterializedDocumentCreatePlan wraps the content key to the target co
   expect(Array.from(unwrappedContentKey)).toEqual(Array.from(contentKey));
   expect(targetEnvelope.wrappingMetadata).toEqual(
     expect.objectContaining({
-      suite: DOCUMENT_CONTENT_KEY_WRAP_SUITE,
+      suite: DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
     }),
   );
   const childManifest = projection.path[1];

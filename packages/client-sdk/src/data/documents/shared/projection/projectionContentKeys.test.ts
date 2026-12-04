@@ -1,12 +1,10 @@
 import { expect, test } from "bun:test";
 import {
-  BLOB_CONTENT_KEY_WRAP_SUITE,
   type ContentKeyEnvelopeKind,
   computeDocumentContentKeyTargetHash,
-  DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-  wrapContentKey,
+  deriveContainerKekWrappingPublicKey,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import { targetEnvelopeReference } from "../readers";
 import {
   DocumentContentKeyCommitmentError,
@@ -27,22 +25,24 @@ const SEALED = {
 async function wrapFor(kind: ContentKeyEnvelopeKind) {
   const containerKek = crypto.getRandomValues(new Uint8Array(32));
   const contentKey = crypto.getRandomValues(new Uint8Array(32));
-  const wrapped = await wrapContentKey(contentKey, containerKek, {
-    kind,
-    ...SEALED,
+  const wrapped = await wrapContentKeyToContainerPublicKey({
+    binding: {
+      kind,
+      ...SEALED,
+    },
+    containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
+      containerId: SEALED.containerId,
+      keyMaterial: containerKek,
+    }),
+    contentKey,
   });
-  const suite =
-    kind === "Blob"
-      ? BLOB_CONTENT_KEY_WRAP_SUITE
-      : DOCUMENT_CONTENT_KEY_WRAP_SUITE;
   return {
     containerKek,
     contentKey,
     envelope: {
       containerId: SEALED.containerId,
       containerKeyEpochId: SEALED.containerKeyEpochId,
-      wrappedKey: bytesToBase64(wrapped.ciphertext),
-      wrappingMetadata: { suite, iv: bytesToBase64(wrapped.iv) },
+      ...wrapped,
     },
   };
 }

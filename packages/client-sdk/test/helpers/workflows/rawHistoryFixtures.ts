@@ -3,10 +3,7 @@ import { computeDocumentContentKeyTargetHash } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createDocument, encodeVersionVector } from "@tearleads/loro";
 import { asContainerMutationFixture } from "@tearleads/test-utils";
-import {
-  buildRotatedDocumentContentKeyBundle,
-  collectContainerKeksForDocumentSync,
-} from "../../../src/data/documents/shared/projection";
+import { buildRotatedDocumentContentKeyBundle } from "../../../src/data/documents/shared/projection";
 import { sqlDocumentsPersistence } from "../../../src/data/persistence/documents/documentsPersistence";
 import type { ExecSql } from "../../../src/data/sqlite/sqlSchema";
 import type { createRemoteHistoryFixture } from "../../../src/stores/documents/documentStore/documentStore.testFixtures";
@@ -84,13 +81,7 @@ export async function createForgedRotationBaseline(
 export async function createMalformedHistoricalBundleFixture(
   fixture: RemoteHistoryFixture,
 ) {
-  const collectedKeks = await collectContainerKeksForDocumentSync({
-    secretKey: fixture.secretKey,
-    trustedLocalProjection: true,
-    writerProjection: fixture.writerProjection,
-  });
   const currentContentKeyBundle = await buildRotatedDocumentContentKeyBundle({
-    containerKeksByEpochId: collectedKeks.keksByEpochId,
     contentKey: crypto.getRandomValues(new Uint8Array(32)),
     writerProjection: fixture.writerProjection,
   });
@@ -204,9 +195,6 @@ export async function createUnreachableEpochFixture(input: {
     documentKekTargets,
   };
   const currentContentKeyBundle = await buildRotatedDocumentContentKeyBundle({
-    containerKeksByEpochId: new Map([
-      [currentTarget.containerKeyEpochId, rekeyed.containerKey],
-    ]),
     contentKey: crypto.getRandomValues(new Uint8Array(32)),
     writerProjection: rotatedProjection,
   });

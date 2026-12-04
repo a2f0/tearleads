@@ -11,6 +11,7 @@ import {
   loosePlainObject,
   nonEmptyArraySchema,
   plainRecordSchema,
+  positiveIntegerSchema,
 } from "../schema";
 import {
   containerWriterProjectionQueryResponseUniqueIdsRefinement,
@@ -108,6 +109,16 @@ export type ContainerWriterProjectionBatchResultWire = z.infer<
   typeof ContainerWriterProjectionBatchResultWireSchema
 >;
 
+export const PublicContainerManifestPathWireResponseSchema = loosePlainObject({
+  containerId: z.string(),
+  containerKeyEpoch: positiveIntegerSchema,
+  path: nonEmptyArraySchema(ManifestHashReferenceSchema),
+});
+
+export type PublicContainerManifestPathWireResponse = z.infer<
+  typeof PublicContainerManifestPathWireResponseSchema
+>;
+
 export const DocumentWriterProjectionBatchItemWireSchema = loosePlainObject({
   authorizingContainerPaths: nonEmptyArraySchema(
     ContainerKeyingPathWireResponseSchema,
@@ -122,6 +133,9 @@ export const DocumentWriterProjectionBatchItemWireSchema = loosePlainObject({
     arraySchema(ManifestHashReferenceSchema),
   ),
   documentManifestHistory: arraySchema(ManifestHashReferenceSchema),
+  linkedContainerPublicPaths: arraySchema(
+    PublicContainerManifestPathWireResponseSchema,
+  ).optional(),
   organizationId: z.string(),
 });
 
@@ -144,6 +158,10 @@ export type DocumentWriterProjectionBatchResultWire = z.infer<
   typeof DocumentWriterProjectionBatchResultWireSchema
 >;
 
+function publicContainerManifestPathReferences(entry: unknown): unknown[] {
+  return isPlainObject(entry) ? listed(Reflect.get(entry, "path")) : [];
+}
+
 function documentBodyReferences(doc: unknown): unknown[] {
   if (!isPlainObject(doc)) return [];
   return [
@@ -155,6 +173,9 @@ function documentBodyReferences(doc: unknown): unknown[] {
     ),
     ...listed(Reflect.get(doc, "authorizingContainerPaths")).flatMap(
       containerKeyingPathReferences,
+    ),
+    ...listed(Reflect.get(doc, "linkedContainerPublicPaths")).flatMap(
+      publicContainerManifestPathReferences,
     ),
   ];
 }

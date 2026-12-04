@@ -114,14 +114,12 @@ interface SyncPlanSigning {
 
 async function resolveStaleHealMaterial(
   input: Parameters<typeof buildMaterializedDocumentSyncPlan>[0],
-  containerKeksByEpochId: ReadonlyMap<string, Uint8Array>,
   pendingUpdates: readonly PendingUpdateRecord[],
   signing: SyncPlanSigning,
 ): Promise<ResolvedSyncPlanContentMaterial> {
   const staleEpoch = input.writerProjection.contentKeyBundle.contentKeyEpoch;
   const wrap = (key: Uint8Array) =>
     buildRotatedDocumentContentKeyBundle({
-      containerKeksByEpochId,
       contentKey: key,
       writerProjection: input.writerProjection,
     });
@@ -232,12 +230,7 @@ async function resolveSyncPlanContentMaterial(
       epoch: input.writerProjection.contentKeyBundle.contentKeyEpoch,
       pending: allPendingUpdates.length,
     });
-    return resolveStaleHealMaterial(
-      input,
-      collectedKeks.keksByEpochId,
-      allPendingUpdates,
-      signing,
-    );
+    return resolveStaleHealMaterial(input, allPendingUpdates, signing);
   }
 
   const pendingUpdates = selectDocumentSyncOutgoingBatch(allPendingUpdates);

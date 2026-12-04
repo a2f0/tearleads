@@ -3,9 +3,8 @@ import {
   computeDocumentContentKeyTargetHash,
   normalizeDocumentAccessEventBody,
   readKeyingCanonicalJson,
-  unwrapContentKey,
+  unwrapContentKeyFromContainerKek,
 } from "@tearleads/crypto";
-import { base64ToBytes } from "@tearleads/encoding";
 import { createMockApiClient } from "@tearleads/test-utils";
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
 import { createLinkSetResponseFromRequest } from "../../../../test/helpers/data/documentFixtures";
@@ -108,21 +107,17 @@ for (const steer of [false, true]) {
               );
               if (!rewrap || !target) throw new Error("Expected B's envelope");
               if (steer) {
-                const metadata = target.wrappingMetadata as { iv: string };
-                const opened = await unwrapContentKey(
-                  {
-                    ciphertext: base64ToBytes(target.wrappedKey),
-                    iv: base64ToBytes(metadata.iv),
-                  },
-                  retiredKey,
-                  {
+                const opened = await unwrapContentKeyFromContainerKek({
+                  binding: {
                     kind: "Blob",
                     objectId: rewrap.blobId,
                     contentKeyEpoch: rewrap.contentKeyEpoch,
                     containerId: target.containerId,
                     containerKeyEpochId: target.containerKeyEpochId,
                   },
-                );
+                  containerKek: retiredKey,
+                  envelope: target,
+                });
                 disclosed = opened.every(
                   (byte, index) => byte === fixture.contentKey[index],
                 );

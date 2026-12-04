@@ -368,6 +368,13 @@ export function encodeDocumentWriterProjectionBatch(input: {
           documentManifestContainerPaths:
             doc.documentManifestContainerPaths.map((p) => p.map(cite)),
           documentManifestHistory: doc.documentManifestHistory.map(cite),
+          ...(doc.linkedContainerPublicPaths?.length
+            ? {
+                linkedContainerPublicPaths: doc.linkedContainerPublicPaths.map(
+                  (e) => ({ ...e, path: e.path.map(cite) }),
+                ),
+              }
+            : {}),
           organizationId: item.organizationId,
         },
       };
@@ -417,6 +424,7 @@ function decodeDocumentBatchItem(input: {
     ...doc.documentContainerManifestHistory,
     ...doc.documentManifestContainerPaths.flat(),
     ...doc.authorizingContainerPaths.flatMap(containerKeyingPathReferences),
+    ...(doc.linkedContainerPublicPaths?.flatMap((entry) => entry.path) ?? []),
   ];
   return {
     documentId: item.documentId,
@@ -434,6 +442,13 @@ function decodeDocumentBatchItem(input: {
           (p) => p.map(resolve),
         ),
         documentManifestHistory: doc.documentManifestHistory.map(resolve),
+        ...(doc.linkedContainerPublicPaths?.length
+          ? {
+              linkedContainerPublicPaths: doc.linkedContainerPublicPaths.map(
+                (e) => ({ ...e, path: e.path.map(resolve) }),
+              ),
+            }
+          : {}),
         policyEvidence: structuredClone(evidence.decoded),
       },
       omittedIntersection(input.omittedSet, cited),

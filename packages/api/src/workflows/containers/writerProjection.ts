@@ -43,6 +43,7 @@ export type {
 export {
   ContainerWriterProjectionError,
   createContainerWriterProjectionContext,
+  loadContainerAccessPath,
 };
 
 export async function buildContainerKeyingPathFromAccess(input: {

@@ -545,21 +545,21 @@
             "properties": {
               "suite": {
                 "type": "string",
-                "const": "tearleads.blob.content-key-wrap.aes-256-gcm-container-kek"
+                "const": "tearleads.blob.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek"
               },
-              "iv": {
-                "type": "string",
-                "minLength": 16,
-                "maxLength": 16,
-                "pattern": "^[A-Za-z0-9+/]{16}$"
+              "kemCipherText": {
+                "maxLength": 2092,
+                "minLength": 2092,
+                "pattern": "^(?:[A-Za-z0-9+/]{4}){522}[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=$",
+                "type": "string"
               }
             },
             "required": [
               "suite",
-              "iv"
+              "kemCipherText"
             ],
             "additionalProperties": false,
-            "description": "Wrapping suite and IV needed to unwrap `wrappedKey`."
+            "description": "Wrapping suite and ML-KEM-1024 ciphertext needed to unwrap `wrappedKey`."
           }
         },
         "required": [
@@ -608,7 +608,7 @@
             "type": "object",
             "properties": {},
             "additionalProperties": {},
-            "description": "Wrapping suite and IV needed to unwrap `wrappedKey`."
+            "description": "Wrapping suite and ML-KEM-1024 ciphertext needed to unwrap `wrappedKey`."
           }
         },
         "required": [
@@ -3790,21 +3790,21 @@
             "properties": {
               "suite": {
                 "type": "string",
-                "const": "tearleads.document.content-key-wrap.aes-256-gcm-container-kek"
+                "const": "tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek"
               },
-              "iv": {
-                "type": "string",
-                "minLength": 16,
-                "maxLength": 16,
-                "pattern": "^[A-Za-z0-9+/]{16}$"
+              "kemCipherText": {
+                "maxLength": 2092,
+                "minLength": 2092,
+                "pattern": "^(?:[A-Za-z0-9+/]{4}){522}[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=$",
+                "type": "string"
               }
             },
             "required": [
               "suite",
-              "iv"
+              "kemCipherText"
             ],
             "additionalProperties": false,
-            "description": "Wrapping suite and IV needed to unwrap `wrappedKey`."
+            "description": "Wrapping suite and ML-KEM-1024 ciphertext needed to unwrap `wrappedKey`."
           }
         },
         "required": [
@@ -3849,7 +3849,7 @@
             "type": "object",
             "properties": {},
             "additionalProperties": {},
-            "description": "Wrapping suite and IV needed to unwrap `wrappedKey`."
+            "description": "Wrapping suite and ML-KEM-1024 ciphertext needed to unwrap `wrappedKey`."
           }
         },
         "required": [
@@ -5735,6 +5735,13 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          "linkedContainerPublicPaths": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicContainerManifestPathWireResponse"
+            },
+            "description": "Public current manifest paths for co-linked containers outside `authorizingContainerPaths`, used for ML-KEM-1024 content-key wrapping across access boundaries."
           },
           "organizationId": {
             "type": "string"
@@ -10756,6 +10763,37 @@
         ],
         "additionalProperties": {},
         "description": "A system container created during provisioning, with its metadata document."
+      },
+      "PublicContainerManifestPathWireResponse": {
+        "type": "object",
+        "properties": {
+          "containerId": {
+            "type": "string",
+            "description": "Co-linked container id at the leaf of `path`."
+          },
+          "containerKeyEpoch": {
+            "exclusiveMinimum": 0,
+            "maximum": 1.7976931348623157e+308,
+            "type": "integer",
+            "description": "Current numeric KEK epoch of `containerId`."
+          },
+          "path": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Root-to-leaf manifest hashes resolved from the batch's `bundles` dictionary."
+          }
+        },
+        "required": [
+          "containerId",
+          "containerKeyEpoch",
+          "path"
+        ],
+        "additionalProperties": {},
+        "description": "Public current root-to-leaf signed manifest path for a co-linked container outside the caller's authorizing paths, carrying no secret KEKs, wraps, keyrings, or cleartext metadata."
       },
       "PutPrincipalPolicyRequest": {
         "type": "object",

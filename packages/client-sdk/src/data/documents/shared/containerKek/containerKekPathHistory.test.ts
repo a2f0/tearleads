@@ -2,11 +2,10 @@ import { expect, test } from "bun:test";
 import {
   computeContainerKekMaterialId,
   computeDocumentContentKeyTargetHash,
-  DOCUMENT_CONTENT_KEY_WRAP_SUITE,
+  deriveContainerKekWrappingPublicKey,
   sealContainerKekKeyring,
-  wrapContentKey,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import type {
   ContainerWriterProjectionResponse,
   DocumentContentKeyBundleResponse,
@@ -53,27 +52,26 @@ function writerProjectionFor(
 async function wrapContentKeyToEpoch1(rotated: KeyringRotationFixture) {
   const contentKey = crypto.getRandomValues(new Uint8Array(32));
   const documentId = crypto.randomUUID();
-  const wrapped = await wrapContentKey(
-    contentKey,
-    rotated.fixture.rootContainerKek,
-    {
+  const wrapped = await wrapContentKeyToContainerPublicKey({
+    binding: {
       kind: "Document",
       objectId: documentId,
       contentKeyEpoch: 1,
       containerId: rotated.successor.containerId,
       containerKeyEpochId: rotated.predecessorEpochId,
     },
-  );
+    containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
+      containerId: rotated.successor.containerId,
+      keyMaterial: rotated.fixture.rootContainerKek,
+    }),
+    contentKey,
+  });
   const target = {
     containerId: rotated.successor.containerId,
     containerKeyEpoch: 1,
     containerKeyEpochId: rotated.predecessorEpochId,
     containerManifestHash: rotated.successor.accessManifestHash,
-    wrappedKey: bytesToBase64(wrapped.ciphertext),
-    wrappingMetadata: {
-      suite: DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-      iv: bytesToBase64(wrapped.iv),
-    },
+    ...wrapped,
   };
   const bundle = {
     contentKeyCommitment: await deriveDocumentContentKeyCommitment({

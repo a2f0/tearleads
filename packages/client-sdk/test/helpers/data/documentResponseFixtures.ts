@@ -2,7 +2,7 @@ import {
   type AccessEvent,
   computeAccessEventHash,
   computeAccessManifestHash,
-  DOCUMENT_CONTENT_KEY_WRAP_SUITE,
+  DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
   deriveDocumentLinkSetManifest,
   type WriteHeader,
 } from "@tearleads/crypto";
@@ -253,8 +253,8 @@ export async function createSyncFixture() {
         ...target,
         wrappedKey: "A".repeat(64),
         wrappingMetadata: {
-          suite: DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-          iv: "A".repeat(16),
+          suite: DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
+          kemCipherText: `${"A".repeat(2091)}=`,
         },
       },
     ],

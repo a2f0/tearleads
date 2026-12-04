@@ -8,8 +8,10 @@ import type {
   DocumentContentKeyTargetEnvelope,
 } from "@tearleads/validators/request";
 import type {
+  AccessManifestBundleWireResponse,
   ContainerKeyingPathResponse,
   DocumentWriterProjectionResponse,
+  PublicContainerManifestPathResponse,
 } from "@tearleads/validators/response";
 import {
   describeDocumentTargetKek,
@@ -24,20 +26,33 @@ import {
 import type { DocumentLinkSetMutationOperation } from "../types";
 
 /**
- * Thrown when a content-key re-wrap needs a linked container's current KEK
- * that this writer's projection does not provide (e.g., a multi-container
- * document whose stale bundle requires a member spanning every linked
- * container to heal).
+ * A verified content-key target together with its signed container wrapping
+ * public key (`containerKeyPublicKey`), read exclusively from a verified
+ * container manifest head (either `authorizingContainerPaths` or
+ * `linkedContainerPublicPaths`).
  */
-export class DocumentRewrapKekUnavailableError extends Error {
-  constructor(
-    readonly containerId: string,
-    readonly containerKeyEpochId: string,
-    message: string,
-  ) {
-    super(message);
-    this.name = "DocumentRewrapKekUnavailableError";
-  }
+export interface VerifiedDocumentWrapTarget extends DocumentContentKeyTarget {
+  readonly containerKeyPublicKey: string;
+}
+
+function readManifestContainerKeyPublicKey(
+  bundle: AccessManifestBundleWireResponse,
+): string | null {
+  const publicKey = isPlainRecord(bundle.state)
+    ? Reflect.get(bundle.state, "containerKeyPublicKey")
+    : undefined;
+  return typeof publicKey === "string" && publicKey.length > 0
+    ? publicKey
+    : null;
+}
+
+function readManifestContainerKeyEpochId(
+  bundle: AccessManifestBundleWireResponse,
+): string | null {
+  const epochId = isPlainRecord(bundle.state)
+    ? Reflect.get(bundle.state, "containerKeyEpochId")
+    : undefined;
+  return typeof epochId === "string" && epochId.length > 0 ? epochId : null;
 }
 
 export function deriveDocumentCreateTargets(
@@ -141,6 +156,56 @@ export function deriveDocumentTargetFromProjection(
   return target;
 }
 
+export function deriveDocumentTargetWithPublicKeyFromProjection(
+  projection: ContainerKeyingPathResponse,
+): VerifiedDocumentWrapTarget {
+  const target = deriveDocumentTargetFromProjection(projection);
+  const leaf = projection.path.at(-1);
+  const containerKeyPublicKey = leaf
+    ? readManifestContainerKeyPublicKey(leaf)
+    : null;
+  if (!containerKeyPublicKey) {
+    throw new KeyingVerificationError(
+      "object_mismatch",
+      `Container writer projection leaf for ${target.containerId} is missing containerKeyPublicKey`,
+    );
+  }
+  return { ...target, containerKeyPublicKey };
+}
+
+export function deriveDocumentTargetWithPublicKeyFromPublicPath(
+  publicPath: PublicContainerManifestPathResponse,
+): VerifiedDocumentWrapTarget {
+  const leaf = publicPath.path.at(-1);
+  if (!leaf) {
+    throw new KeyingVerificationError(
+      "object_mismatch",
+      `Public container path for ${publicPath.containerId} is empty`,
+    );
+  }
+  if (readManifestContainerId(leaf) !== publicPath.containerId) {
+    throw new KeyingVerificationError(
+      "object_mismatch",
+      `Public container path leaf does not match container ${publicPath.containerId}`,
+    );
+  }
+  const containerKeyEpochId = readManifestContainerKeyEpochId(leaf);
+  const containerKeyPublicKey = readManifestContainerKeyPublicKey(leaf);
+  if (!containerKeyEpochId || !containerKeyPublicKey) {
+    throw new KeyingVerificationError(
+      "object_mismatch",
+      `Public container path leaf for ${publicPath.containerId} is missing container key material`,
+    );
+  }
+  return {
+    containerId: publicPath.containerId,
+    containerManifestHash: leaf.manifestHash,
+    containerKeyEpochId,
+    containerKeyEpoch: publicPath.containerKeyEpoch,
+    containerKeyPublicKey,
+  };
+}
+
 export function readLinkedContainerIdsFromDocumentManifest(
   writerProjection: DocumentWriterProjectionResponse,
 ): string[] {
@@ -162,26 +227,39 @@ export function readLinkedContainerIdsFromDocumentManifest(
 }
 
 /**
- * The targets a content-key (re)wrap may address. The server's KEK target list
- * only says which linked containers the bundle must cover; the epoch each
- * envelope lands on comes from that container's verified authorizing-path
- * leaf, never from the server row. A listed epoch that is not the linked
- * container's verified current head — a predecessor a revoked member still
- * holds, or another container's epoch — therefore fails before any wrap, as
- * does a container listed twice. A linked container with no authorizing path
- * is an availability gap, not tampering: its KEK is simply unavailable here.
+ * The targets a content-key (re)wrap may address, together with each linked
+ * container's verified ML-KEM-1024 wrapping public key. The server's KEK
+ * target list only says which linked containers the bundle must cover; the
+ * epoch and public key each envelope lands on come strictly from that
+ * container's verified current head (`authorizingContainerPaths` or
+ * `linkedContainerPublicPaths`), never from the unsigned server target list.
+ * A listed epoch that is not the linked container's verified current head, a
+ * duplicate container, or a linked container omitted from both verified path
+ * lists therefore fails closed before any wrap.
  */
 export function verifiedDocumentWrapTargets(input: {
   linkedContainerIds: readonly string[];
   serverTargets: readonly DocumentContentKeyTarget[];
   writerProjection: DocumentWriterProjectionResponse;
-}): DocumentContentKeyTarget[] {
-  const verifiedByKey = new Map<string, DocumentContentKeyTarget>();
+}): VerifiedDocumentWrapTarget[] {
+  const verifiedByKey = new Map<string, VerifiedDocumentWrapTarget>();
   const verifiedContainerIds = new Set<string>();
-  for (const projection of input.writerProjection.authorizingContainerPaths) {
-    const target = deriveDocumentTargetFromProjection(projection);
+  const recordTarget = (target: VerifiedDocumentWrapTarget): void => {
+    if (verifiedContainerIds.has(target.containerId)) {
+      throw new KeyingVerificationError(
+        "duplicate_entry",
+        `Document writer projection repeats container ${target.containerId}`,
+      );
+    }
     verifiedByKey.set(targetKey(target), target);
     verifiedContainerIds.add(target.containerId);
+  };
+  for (const projection of input.writerProjection.authorizingContainerPaths) {
+    recordTarget(deriveDocumentTargetWithPublicKeyFromProjection(projection));
+  }
+  for (const publicPath of input.writerProjection.linkedContainerPublicPaths ??
+    []) {
+    recordTarget(deriveDocumentTargetWithPublicKeyFromPublicPath(publicPath));
   }
 
   const containerIds = input.serverTargets.map((target) => target.containerId);
@@ -210,10 +288,9 @@ export function verifiedDocumentWrapTargets(input: {
         return verified;
       }
       if (!verifiedContainerIds.has(target.containerId)) {
-        throw new DocumentRewrapKekUnavailableError(
-          target.containerId,
-          target.containerKeyEpochId,
-          `Document content-key re-wrap KEK is unavailable for ${describeDocumentTargetKek(target)}`,
+        throw new KeyingVerificationError(
+          "missing_dependency",
+          `Document writer projection omits verified path for ${describeDocumentTargetKek(target)}`,
         );
       }
       throw new KeyingVerificationError(

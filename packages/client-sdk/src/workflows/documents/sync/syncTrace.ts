@@ -48,7 +48,6 @@ const HEAL_BLOCKED_REASONS: ReadonlyArray<readonly [string, string]> = [
     "snapshot-not-full-history",
   ],
   ["Document stale-bundle recovery snapshot is empty", "snapshot-empty"],
-  ["Document content-key re-wrap KEK is unavailable", "rewrap-kek-unavailable"],
   [
     "Document stale bundle manifest is missing from the projection history",
     "stale-manifest-missing",

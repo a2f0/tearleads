@@ -6,12 +6,11 @@ import {
 import {
   computeAccessManifestHash,
   computeDocumentContentKeyTargetHash,
-  DOCUMENT_CONTENT_KEY_WRAP_SUITE,
   type DocumentLinkAccessEventBody,
+  deriveContainerKekWrappingPublicKey,
   deriveDocumentLinkSetManifest,
-  wrapContentKey,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import type { TestUser } from "@tearleads/test-utils";
 import type { createAncestorSdkContext } from "./ancestorSdkRepair";
 import { createSignedAccessEvent } from "./keyingWriterProjectionKit";
@@ -67,12 +66,20 @@ export async function linkEncryptedColdDocument(input: {
     documentId: input.documentId,
     envelope: sourceEnvelope,
   });
-  const wrapped = await wrapContentKey(contentKey, targetKey, {
-    kind: "Document",
-    objectId: input.documentId,
-    contentKeyEpoch,
+  const targetKeyPublicKey = await deriveContainerKekWrappingPublicKey({
     containerId: input.targetContainerId,
-    containerKeyEpochId: targetKek.containerKeyEpochId,
+    keyMaterial: targetKey,
+  });
+  const wrapped = await wrapContentKeyToContainerPublicKey({
+    binding: {
+      kind: "Document",
+      objectId: input.documentId,
+      contentKeyEpoch,
+      containerId: input.targetContainerId,
+      containerKeyEpochId: targetKek.containerKeyEpochId,
+    },
+    containerKeyPublicKey: targetKeyPublicKey,
+    contentKey,
   });
   const body: DocumentLinkAccessEventBody = {
     eventType: "document.link",
@@ -144,11 +151,7 @@ export async function linkEncryptedColdDocument(input: {
         ...projection.contentKeyBundle.targets,
         {
           ...nextTarget,
-          wrappedKey: bytesToBase64(wrapped.ciphertext),
-          wrappingMetadata: {
-            suite: DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-            iv: bytesToBase64(wrapped.iv),
-          },
+          ...wrapped,
         },
       ],
     },

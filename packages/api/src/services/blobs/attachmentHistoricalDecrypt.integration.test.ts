@@ -8,11 +8,10 @@ import {
 } from "@tearleads/client-sdk";
 
 import {
-  BLOB_CONTENT_KEY_WRAP_SUITE,
+  deriveContainerKekWrappingPublicKey,
   readKeyingCanonicalJson,
-  wrapContentKey,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestExecSql, createTestUser } from "@tearleads/test-utils";
 import type { BlobAttachmentBindRequest } from "@tearleads/validators/request";
 import {
@@ -222,12 +221,19 @@ test("SDK decrypts a historical binding after ancestor head changes and document
       destinationState.containerKeyEpochId,
     );
     if (!destinationKey) throw new Error("Expected verified destination KEK");
-    const wrapped = await wrapContentKey(blobContentKey, destinationKey, {
-      kind: "Blob",
-      objectId: uploaded.blobId,
-      contentKeyEpoch: uploaded.request.contentKeyBundle.contentKeyEpoch,
-      containerId: other.containerId,
-      containerKeyEpochId: destinationState.containerKeyEpochId,
+    const wrapped = await wrapContentKeyToContainerPublicKey({
+      binding: {
+        kind: "Blob",
+        objectId: uploaded.blobId,
+        contentKeyEpoch: uploaded.request.contentKeyBundle.contentKeyEpoch,
+        containerId: other.containerId,
+        containerKeyEpochId: destinationState.containerKeyEpochId,
+      },
+      containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
+        containerId: other.containerId,
+        keyMaterial: destinationKey,
+      }),
+      contentKey: blobContentKey,
     });
     const originalTarget = uploaded.request.contentKeyBundle.targets[0];
     if (!originalTarget) throw new Error("Expected uploaded attachment target");
@@ -271,11 +277,7 @@ test("SDK decrypts a historical binding after ancestor head changes and document
                 containerManifestHash: destinationState.accessManifestHash,
                 containerKeyEpochId: destinationState.containerKeyEpochId,
                 containerKeyEpoch: destinationState.containerKeyEpoch,
-                wrappedKey: bytesToBase64(wrapped.ciphertext),
-                wrappingMetadata: {
-                  suite: BLOB_CONTENT_KEY_WRAP_SUITE,
-                  iv: bytesToBase64(wrapped.iv),
-                },
+                ...wrapped,
               },
             ],
           },

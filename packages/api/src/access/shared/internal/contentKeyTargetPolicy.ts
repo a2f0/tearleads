@@ -1,7 +1,7 @@
 import {
   ContentKeyEnvelopeError,
   type ContentKeyEnvelopeKind,
-  decodeContentKeyEnvelope,
+  decodeMlKemContentKeyEnvelope,
   type KeyingCanonicalJson,
   KeyingVerificationError,
 } from "@tearleads/crypto";
@@ -240,7 +240,7 @@ export function createContentKeyTargetPolicy<
     envelope: WrappedContentKeyTargetEnvelope,
   ): void => {
     try {
-      decodeContentKeyEnvelope({
+      decodeMlKemContentKeyEnvelope({
         envelope,
         kind: options.envelopeKind,
         origin: "submission",

@@ -44,12 +44,7 @@ export type {
   ContentKeyEnvelopeKind,
   ContentKeyWrapBinding,
 } from "./envelopes/contentKeyEnvelope";
-export {
-  ContentKeyEnvelopeError,
-  decodeContentKeyEnvelope,
-  unwrapContentKey,
-  wrapContentKey,
-} from "./envelopes/contentKeyEnvelope";
+export { ContentKeyEnvelopeError } from "./envelopes/contentKeyEnvelope";
 export {
   DOCUMENT_ENCRYPTED_LORO_UPDATE_FORMAT,
   type ParsedDocumentEncryptedUpdate,
@@ -283,7 +278,6 @@ export {
   assertUserDeviceChainExtendsCheckpoint,
   authorUserDeviceState,
   BLOB_CONTENT_KEY_KEM_WRAP_SUITE,
-  BLOB_CONTENT_KEY_WRAP_SUITE,
   CONTAINER_KEK_KEYRING_ENTRY_BYTES,
   CONTAINER_KEK_KEYRING_FORMAT_VERSION,
   CONTAINER_KEK_KEYRING_HEADER_BYTES,
@@ -348,7 +342,6 @@ export {
   DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES,
   DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE,
   DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
-  DOCUMENT_CONTENT_KEY_WRAP_SUITE,
   DOCUMENT_CONTENT_RECORD_HKDF_SALT,
   deriveBlobKekTargets,
   deriveContainerAccessManifest,

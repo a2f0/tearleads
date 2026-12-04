@@ -33,26 +33,24 @@ The API rejects writes when submitted targets do not exactly match current
 verified targets. Readers verify the signed write header before trusting target
 metadata.
 
-Write authorization requires one linked write path. Reusing a current
-content-key bundle needs its document key, not every linked container's KEK.
-Each write still commits to all targets so every linked reader observes the
-same document state.
-
-This is not an independent-progress guarantee across rotations. Creating or
-rotating the bundle requires wraps for every current target KEK, and the
-symmetric content-key wrap needs those target keys, so a writer with access to
-only some links can wait for a member able to repair the other targets and
-materialize the complete bundle. Even a readable target can require
-another member's repair when its path is stale and the writer lacks write
-access there. The SDK keeps the queued edit and reports
-`document_ancestor_repair_inaccessible` when another verified linked path still
-grants write access; losing all linked write access remains an authorization
-refusal. A later sync can resume after repair.
-
-This design retains the privacy boundary on inaccessible linked paths: it does
-not disclose their current grants to enable public-key-only repair. Public
-target wrapping or envelope contributions would need a separate authenticated
-protocol; the write-liveness claim assumes neither.
+Write authorization requires one linked write path. Creating, linking,
+unlinking, healing, or attaching a blob to a document wraps the content key to
+every linked container's verified ML-KEM-1024 wrapping public key
+(`containerKeyPublicKey`) committed in its signed manifest, without requiring
+that container's secret KEK. For co-linked containers outside the caller's own
+access boundary (`authorizingContainerPaths`), the writer projection serves
+only their current public root-to-leaf signed manifest paths
+(`linkedContainerPublicPaths`) and public principal-policy evidence — never
+their KEKs, wraps, keyrings, or cleartext metadata documents. Clients verify
+checkpoints, document lineage floors, and whole-path public KEK currency
+(confirming each child's pinned parent manifest carries the current parent's
+`containerKeyEpochId`) before wrapping; combined with carried rekeys for
+multi-linked containers and their ancestors, any authorized writer can heal or
+rotate a multi-linked document independently without a spanning member. If a
+co-linked or ancestor path is still stale under an un-carried rotation, the SDK
+refuses to wrap to the stale key, keeps queued writes, and parks under
+`document_ancestor_repair_inaccessible` until repaired; losing all linked write
+access remains an authorization refusal.
 
 ### Content Write Authorization
 
@@ -186,10 +184,10 @@ model checks these rules. Blob content keys and records carry no commitment.
 Content-key and KEK wraps do not use the content-record HKDF suite. Their
 [suite identifiers](../cipher-suites.md) are:
 
-- document content-key to container KEK:
-  `tearleads.document.content-key-wrap.aes-256-gcm-container-kek`
-- blob content-key to container KEK:
-  `tearleads.blob.content-key-wrap.aes-256-gcm-container-kek`
+- document content-key to container public key (ML-KEM-1024 + HKDF-SHA-256 + AES-256-GCM):
+  `tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
+- blob content-key to container public key (ML-KEM-1024 + HKDF-SHA-256 + AES-256-GCM):
+  `tearleads.blob.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
 - container KEK to user or managed-principal key:
   `tearleads.container-kek-wrap.ml-kem-1024-aes-256-gcm`
 - container KEK to parent-container KEK:
@@ -199,14 +197,10 @@ Content-key and KEK wraps do not use the content-record HKDF suite. Their
 - predecessor keyring sealed under the current container KEK:
   `tearleads.container-kek-keyring.aes-256-gcm-current-kek`
 
-Cryptographic primitives for the baseline-free document DEK keyring and
-public-key cross-boundary wrapping transition ([#3588](https://github.com/a2f0/tearleads/issues/3588))
-also live in `@tearleads/crypto` and `@tearleads/validators`:
+Cryptographic primitives for the upcoming baseline-free document DEK keyring
+transition ([#3588](https://github.com/a2f0/tearleads/issues/3588)) also live
+in `@tearleads/crypto` and `@tearleads/validators`:
 
-- document content-key to container public key (ML-KEM-1024 + HKDF-SHA-256 + AES-256-GCM):
-  `tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
-- blob content-key to container public key (ML-KEM-1024 + HKDF-SHA-256 + AES-256-GCM):
-  `tearleads.blob.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
 - predecessor document DEK sealed under successor DEK:
   `tearleads.document.content-key-wrap.aes-256-gcm-predecessor-dek`
 - fixed-width document DEK keyring sealed under current DEK:
@@ -215,14 +209,16 @@ also live in `@tearleads/crypto` and `@tearleads/validators`:
   `verifyDocumentContentKeyBundle`) committing to the manifest, target hash,
   target envelopes hash, predecessor bridge, and sealed DEK keyring.
 
-Existing symmetric document and blob content-key target envelopes carry
-`wrappingMetadata.suite` and an AES-GCM IV; the AAD binds suite, object id,
-content-key epoch, and target. The `#3588` ML-KEM-1024 content-key suites above
-carry `wrappingMetadata.suite` and `kemCipherText`, derive the AES-GCM key from
-the KEM shared secret via HKDF-SHA-256 with canonical AAD, and take the 12-byte
-IV from the KEM ciphertext prefix. Container KEK wraps carry no suite field:
-`recipientKind` selects the user/managed-principal ML-KEM wrap path or the
-parent-container ML-KEM wrap path.
+Document and blob content-key target envelopes carry `wrappingMetadata.suite`
+and a canonical 1,568-byte `kemCipherText` encapsulated to the target
+container's signed `containerKeyPublicKey`. Wrapping derives the AES-256-GCM
+key from the ML-KEM-1024 shared secret via HKDF-SHA-256 (salt
+`tearleads.content-key-kem-wrap.hkdf-salt.v1`, info/AAD binding suite, object
+id, content-key epoch, container id, container key epoch id, and container
+public key fingerprint) and takes the 12-byte IV from the leading bytes of
+`kemCipherText`. Container KEK wraps carry no suite field: `recipientKind`
+selects the user/managed-principal ML-KEM wrap path or the parent-container
+ML-KEM wrap path.
 
 Every keyed container signs `containerKeyPublicKey` in its access event and
 manifest key-target commitment. Grant and recitation events preserve it with
@@ -277,9 +273,8 @@ more for a further one. Inline repairs inside document and blob writes are
 checked against the same rule, though under it a stale container is never above
 a granted one or a multi-linked container, so an honest inline repair cannot
 trip it. With those levels current, a grantee repairs its own subtree
-independently. A document linked outside that subtree can still wait on another
-member's repair when a content-key bundle target itself is inaccessible, as
-described under content-key bundles above.
+independently, and multi-linked documents wrap across access boundaries using
+each co-linked container's verified public wrapping key as described above.
 
 Containers with no grant or multi-linked document beneath them still repair
 lazily, first writer wins, which keeps a rotation's cost proportional to what
@@ -327,22 +322,23 @@ cannot serve as fresh destinations chosen by unsigned target rows. Existing
 authenticated envelopes for an inaccessible linked container remain reusable.
 
 Document and blob content-key envelopes share one public format check: the
-object-kind-specific AES-GCM suite, a canonical base64 12-byte IV, and a
-canonical base64 48-byte wrapped 32-byte key plus authentication tag. The API
-applies it to newly wrapped material, additionally requiring the wrapping
-metadata to carry exactly `suite` and `iv`, and rejects a failing submission
-before persistence. Clients apply the same check when reading a stored envelope,
-minus that exact-key requirement, so an unrecognized metadata key can never make
-a decryptable envelope unreadable. Every submitted envelope is held to the
-strict submission shape, including retained wraps that link, unlink, bind,
-[rewrap](../glossary/keys.md#rewrap), and sync writes resubmit verbatim; there
-is no retained-envelope exemption. Stored projection reads remain available for
-diagnostics, but malformed stored material cannot be resubmitted unchanged. When
-a bundle submission is both malformed and stale, staleness usually wins: the
-target hash and current-target checks run first, and only the target-set
-comparison is ordered after the envelope shape check. A blob rewrap has no
-preceding target-hash check — it recomputes the hash afterward — but its epoch
-and coverage checks still run first.
+object-kind-specific ML-KEM-1024 suite, a canonical base64 1,568-byte
+`kemCipherText`, and a canonical base64 48-byte wrapped 32-byte key plus
+authentication tag. The API applies it to newly wrapped material, additionally
+requiring the wrapping metadata to carry exactly `suite` and `kemCipherText`,
+and rejects a failing submission before persistence. Clients apply the same
+check when reading a stored envelope, minus that exact-key requirement, so an
+unrecognized metadata key can never make a decryptable envelope unreadable.
+Every submitted envelope is held to the strict submission shape, including
+retained wraps that link, unlink, bind, [rewrap](../glossary/keys.md#rewrap),
+and sync writes resubmit verbatim; there is no retained-envelope exemption.
+Stored projection reads remain available for diagnostics, but malformed stored
+material cannot be resubmitted unchanged. When a bundle submission is both
+malformed and stale, staleness usually wins: the target hash and current-target
+checks run first, and only the target-set comparison is ordered after the
+envelope shape check. A blob rewrap has no preceding target-hash check — it
+recomputes the hash afterward — but its epoch and coverage checks still run
+first.
 
 A retired blob target that re-enters a bundle is the one case where what lands
 is not what was submitted: the server discards the resubmitted wrap and writes

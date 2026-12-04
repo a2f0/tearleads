@@ -13,8 +13,8 @@ are of two kinds:
   pass; nothing is refused.
 
 The [Loro runtime](#loro-runtime) bounds are counts and waits inside the SDK,
-not wire bounds. The remaining cross-boundary, rotation-death,
-partial-baseline, and stale-recreation limits trade away write liveness;
+not wire bounds. The remaining rotation-death, partial-baseline, and
+stale-recreation limits trade away write liveness;
 [the last section](#limits-that-trade-write-liveness) names each such trade.
 For shared terminology, see [glossary.md](./glossary.md).
 
@@ -286,16 +286,6 @@ either: it pulls and heals again
 ([edge case 24](./sync/edge-cases.md#edge-cases)). The following exceptions
 can leave a writer waiting on another authorized member:
 
-- **Documents linked across access boundaries.** A writer through one link
-  cannot always repair a stale
-  [content-key bundle](./glossary/keys.md#content-key-bundle) after another link
-  rotates. Repair needs every target's current wrapping key and may require
-  write access at a stale level. The writer waits under
-  `document_ancestor_repair_inaccessible` for an authorized member to repair
-  it; if no remaining member spans the required targets, writes stay blocked.
-  The trade avoids exposing inaccessible folders'
-  [grant](./glossary/access.md#grant) lists.
-  Ordinary writes need only one writable link while the bundle is current.
 - **A baseline the server serves in part.** A reader fails the pass on a
   served rotation baseline that breaks a
   [group rule](./sync/document-rotation-baselines.md#reader-checks), instead
@@ -332,8 +322,12 @@ can leave a writer waiting on another authorized member:
   device probes its queue and resumes
   ([after a stale recreation](./sync/peer-ownership.md#after-a-stale-recreation)).
 
-For the single-path case, every reachable organization tree fits the
-carried-rekey bound structurally, so the model in
+For both single-path and cross-boundary multi-linked documents, every reachable
+organization tree fits the carried-rekey bound structurally, and co-linked
+containers outside a writer's own access boundary wrap under their verified
+ML-KEM-1024 container public keys (`linkedContainerPublicPaths`, carrying only
+public signed manifests and zero secret KEKs or cleartext metadata). The model
+in
 [InaccessibleIntermediateRepair.md](../formal/container-keying/InaccessibleIntermediateRepair.md)
 proves the writer is eventually unblocked with fairness only on its own step.
 Its `rotation-without-descendant-repairs-bricks-leaf-writer` negative control

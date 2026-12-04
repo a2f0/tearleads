@@ -1,54 +1,54 @@
-# Issue #3588 (B1): additive 409 code `container_carried_rekey_limit_reached`; remove once main contains this contract.
-POST /containers/with-metadata-document added `subschema #7` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
-# Issue #3588 (B1): raise MAX_ROTATION_CONTAINER_REKEYS 64 -> 256; remove once main contains this contract.
-POST /containers/with-metadata-document the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `64` to `256` for the response status `409`
-# Issue #3588 (B1): additive 409 code `container_carried_rekey_limit_reached`; remove once main contains this contract.
-DELETE /containers/{containerId} added `subschema #7` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
-# Issue #3588 (B1): raise MAX_ROTATION_CONTAINER_REKEYS 64 -> 256; remove once main contains this contract.
-DELETE /containers/{containerId} the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `64` to `256` for the response status `409`
-# Issue #3588 (B1): additive 409 code `container_carried_rekey_limit_reached`; remove once main contains this contract.
-POST /containers/{containerId}/move added `subschema #7` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
-# Issue #3588 (B1): raise MAX_ROTATION_CONTAINER_REKEYS 64 -> 256; remove once main contains this contract.
-POST /containers/{containerId}/move the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `64` to `256` for the response status `409`
-# Issue #3588 (B1): additive 409 code `container_carried_rekey_limit_reached`; remove once main contains this contract.
-POST /containers/{containerId}/recite added `subschema #7` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
-# Issue #3588 (B1): raise MAX_ROTATION_CONTAINER_REKEYS 64 -> 256; remove once main contains this contract.
-POST /containers/{containerId}/recite the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `64` to `256` for the response status `409`
-# Issue #3588 (B1): additive 409 code `container_carried_rekey_limit_reached`; remove once main contains this contract.
-POST /containers/{containerId}/rekey added `subschema #7` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
-# Issue #3588 (B1): raise MAX_ROTATION_CONTAINER_REKEYS 64 -> 256; remove once main contains this contract.
-POST /containers/{containerId}/rekey the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `64` to `256` for the response status `409`
-# Issue #3588 (B1): additive 409 code `container_carried_rekey_limit_reached`; remove once main contains this contract.
-POST /containers/{containerId}/revoke added `subschema #7` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
-# Issue #3588 (B1): raise MAX_ROTATION_CONTAINER_REKEYS 64 -> 256; remove once main contains this contract.
-POST /containers/{containerId}/revoke the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `64` to `256` for the response status `409`
-# Issue #3588 (B1): additive 409 code `container_carried_rekey_limit_reached`; remove once main contains this contract.
-POST /containers/{containerId}/share added `subschema #7` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
-# Issue #3588 (B1): raise MAX_ROTATION_CONTAINER_REKEYS 64 -> 256; remove once main contains this contract.
-POST /containers/{containerId}/share the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `64` to `256` for the response status `409`
-# Issue #3588 (B1): additive code `container_carried_rekey_limit_reached` in DocumentMutationErrorCode; remove once main contains this contract.
-POST /documents added `subschema #7` to the `code` response property `anyOf` list for the response status `404`
-# Issue #3588 (B1): additive code `container_carried_rekey_limit_reached` in DocumentMutationErrorCode; remove once main contains this contract.
-POST /documents added `subschema #7` to the `code` response property `anyOf` list for the response status `409`
-# Issue #3588 (B1): additive code `container_carried_rekey_limit_reached` in DocumentMutationErrorCode; remove once main contains this contract.
-POST /documents/{documentId}/link added `subschema #7` to the `code` response property `anyOf` list for the response status `404`
-# Issue #3588 (B1): additive code `container_carried_rekey_limit_reached` in DocumentMutationErrorCode; remove once main contains this contract.
-POST /documents/{documentId}/link added `subschema #7` to the `code` response property `anyOf` list for the response status `409`
-# Issue #3588 (B1): additive code `container_carried_rekey_limit_reached` in DocumentMutationErrorCode; remove once main contains this contract.
-POST /documents/{documentId}/peer-owners/allow-restore added `subschema #7` to the `code` response property `anyOf` list for the response status `404`
-# Issue #3588 (B1): additive code `container_carried_rekey_limit_reached` in DocumentMutationErrorCode; remove once main contains this contract.
-POST /documents/{documentId}/peer-owners/allow-restore added `subschema #7` to the `code` response property `anyOf` list for the response status `409`
-# Issue #3588 (B1): additive code `container_carried_rekey_limit_reached` in DocumentMutationErrorCode; remove once main contains this contract.
-GET /documents/{documentId}/purge added `subschema #7` to the `code` response property `anyOf` list for the response status `404`
-# Issue #3588 (B1): additive code `container_carried_rekey_limit_reached` in DocumentMutationErrorCode; remove once main contains this contract.
-GET /documents/{documentId}/purge added `subschema #7` to the `code` response property `anyOf` list for the response status `409`
-# Issue #3588 (B1): additive code `container_carried_rekey_limit_reached` in DocumentMutationErrorCode; remove once main contains this contract.
-POST /documents/{documentId}/purge added `subschema #7` to the `code` response property `anyOf` list for the response status `404`
-# Issue #3588 (B1): additive code `container_carried_rekey_limit_reached` in DocumentMutationErrorCode; remove once main contains this contract.
-POST /documents/{documentId}/purge added `subschema #7` to the `code` response property `anyOf` list for the response status `409`
-# Issue #3588 (B1): additive code `container_carried_rekey_limit_reached` in DocumentMutationErrorCode; remove once main contains this contract.
-POST /documents/{documentId}/unlink added `subschema #7` to the `code` response property `anyOf` list for the response status `404`
-# Issue #3588 (B1): additive code `container_carried_rekey_limit_reached` in DocumentMutationErrorCode; remove once main contains this contract.
-POST /documents/{documentId}/unlink added `subschema #7` to the `code` response property `anyOf` list for the response status `409`
-# Issue #3588 (B1): additive 409 branch `container_carried_rekey_limit_reached` on group policy commit; remove once main contains this contract.
-PUT /organizations/{organizationId}/groups/{groupId}/policy-commit added `subschema #2, subschema #4` to the response body `anyOf` list for the response status `409`
+# Issue #3588 (Option 2B): flag-day switch of content-key wrappingMetadata from symmetric AES-GCM (`iv`) to ML-KEM-1024 (`kemCipherText`); remove once main contains this contract.
+POST /auth/register added the new required request property `initialOrganizationMetadataContainer/metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/kemCipherText` (shared schema: `DocumentContentKeyBundleRequest`, also at `initialRosterProfileContainer/metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/kemCipherText`, `initialSystemContainers/items/metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/kemCipherText` and 3 more)
+# Issue #3588 (Option 2B): flag-day switch of content-key wrap suite to ML-KEM-1024; remove once main contains this contract.
+POST /auth/register the `suite` request property const value changed from `tearleads.document.content-key-wrap.aes-256-gcm-container-kek` to `tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek` (shared schema: `DocumentContentKeyBundleRequest`, also at `initialRosterProfileContainer/metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/suite`, `initialSystemContainers/items/metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/suite` and 3 more)
+# Issue #3588 (Option 2B): flag-day switch of content-key wrappingMetadata from symmetric AES-GCM (`iv`) to ML-KEM-1024 (`kemCipherText`); remove once main contains this contract.
+POST /blobs/{blobId}/attachment-bindings added the new required request property `contentKeyBundle/targets/items/wrappingMetadata/kemCipherText`
+# Issue #3588 (Option 2B): flag-day switch of content-key wrappingMetadata from symmetric AES-GCM (`iv`) to ML-KEM-1024 (`kemCipherText`); remove once main contains this contract.
+POST /blobs/{blobId}/attachment-bindings added the new required request property `documentSync/contentKeyBundle/targets/items/wrappingMetadata/kemCipherText`
+# Issue #3588 (Option 2B): flag-day switch of content-key wrap suite to ML-KEM-1024; remove once main contains this contract.
+POST /blobs/{blobId}/attachment-bindings the `suite` request property const value changed from `tearleads.blob.content-key-wrap.aes-256-gcm-container-kek` to `tearleads.blob.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
+# Issue #3588 (Option 2B): flag-day switch of content-key wrap suite to ML-KEM-1024; remove once main contains this contract.
+POST /blobs/{blobId}/attachment-bindings the `suite` request property const value changed from `tearleads.document.content-key-wrap.aes-256-gcm-container-kek` to `tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
+# Issue #3588 (Option 2B): flag-day switch of content-key wrappingMetadata from symmetric AES-GCM (`iv`) to ML-KEM-1024 (`kemCipherText`); remove once main contains this contract.
+POST /containers/with-metadata-document added the new required request property `metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/kemCipherText`
+# Issue #3588 (Option 2B): flag-day switch of content-key wrap suite to ML-KEM-1024; remove once main contains this contract.
+POST /containers/with-metadata-document the `suite` request property const value changed from `tearleads.document.content-key-wrap.aes-256-gcm-container-kek` to `tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
+# Issue #3588 (Option 2B): flag-day switch of content-key wrappingMetadata from symmetric AES-GCM (`iv`) to ML-KEM-1024 (`kemCipherText`); remove once main contains this contract.
+POST /documents added the new required request property `contentKeyBundle/targets/items/wrappingMetadata/kemCipherText`
+# Issue #3588 (Option 2B): flag-day switch of content-key wrap suite to ML-KEM-1024; remove once main contains this contract.
+POST /documents the `suite` request property const value changed from `tearleads.document.content-key-wrap.aes-256-gcm-container-kek` to `tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
+# Issue #3588 (Option 2B): flag-day switch of content-key wrappingMetadata from symmetric AES-GCM (`iv`) to ML-KEM-1024 (`kemCipherText`); remove once main contains this contract.
+POST /documents/{documentId}/link added the new required request property `contentKeyBundle/targets/items/wrappingMetadata/kemCipherText`
+# Issue #3588 (Option 2B): flag-day switch of content-key wrap suite to ML-KEM-1024; remove once main contains this contract.
+POST /documents/{documentId}/link the `suite` request property const value changed from `tearleads.document.content-key-wrap.aes-256-gcm-container-kek` to `tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
+# Issue #3588 (Option 2B): flag-day switch of content-key wrappingMetadata from symmetric AES-GCM (`iv`) to ML-KEM-1024 (`kemCipherText`); remove once main contains this contract.
+POST /documents/{documentId}/sync added the new required request property `contentKeyBundle/targets/items/wrappingMetadata/kemCipherText`
+# Issue #3588 (Option 2B): flag-day switch of content-key wrap suite to ML-KEM-1024; remove once main contains this contract.
+POST /documents/{documentId}/sync the `suite` request property const value changed from `tearleads.document.content-key-wrap.aes-256-gcm-container-kek` to `tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
+# Issue #3588 (Option 2B): flag-day switch of content-key wrappingMetadata from symmetric AES-GCM (`iv`) to ML-KEM-1024 (`kemCipherText`); remove once main contains this contract.
+POST /documents/{documentId}/unlink added the new required request property `contentKeyBundle/targets/items/wrappingMetadata/kemCipherText`
+# Issue #3588 (Option 2B): flag-day switch of content-key wrap suite to ML-KEM-1024; remove once main contains this contract.
+POST /documents/{documentId}/unlink the `suite` request property const value changed from `tearleads.document.content-key-wrap.aes-256-gcm-container-kek` to `tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
+# Issue #3588 (Option 2B): flag-day switch of content-key wrappingMetadata from symmetric AES-GCM (`iv`) to ML-KEM-1024 (`kemCipherText`); remove once main contains this contract.
+POST /organizations added the new required request property `initialOrganizationMetadataContainer/metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/kemCipherText` (shared schema: `DocumentContentKeyBundleRequest`, also at `initialRosterProfileContainer/metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/kemCipherText`, `initialSystemContainers/items/metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/kemCipherText` and 3 more)
+# Issue #3588 (Option 2B): flag-day switch of content-key wrap suite to ML-KEM-1024; remove once main contains this contract.
+POST /organizations the `suite` request property const value changed from `tearleads.document.content-key-wrap.aes-256-gcm-container-kek` to `tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek` (shared schema: `DocumentContentKeyBundleRequest`, also at `initialRosterProfileContainer/metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/suite`, `initialSystemContainers/items/metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/suite` and 3 more)
+# Issue #3588 (Option 2B): flag-day removal of symmetric AES-GCM `iv` from wrappingMetadata (replaced by ML-KEM-1024 `kemCipherText`); remove once main contains this contract.
+POST /auth/register removed the request property `initialOrganizationMetadataContainer/metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/iv` (shared schema: `DocumentContentKeyBundleRequest`, also at `initialRosterProfileContainer/metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/iv`, `initialSystemContainers/items/metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/iv` and 3 more)
+# Issue #3588 (Option 2B): flag-day removal of symmetric AES-GCM `iv` from wrappingMetadata; remove once main contains this contract.
+POST /blobs/{blobId}/attachment-bindings removed the request property `contentKeyBundle/targets/items/wrappingMetadata/iv`
+# Issue #3588 (Option 2B): flag-day removal of symmetric AES-GCM `iv` from wrappingMetadata; remove once main contains this contract.
+POST /blobs/{blobId}/attachment-bindings removed the request property `documentSync/contentKeyBundle/targets/items/wrappingMetadata/iv`
+# Issue #3588 (Option 2B): flag-day removal of symmetric AES-GCM `iv` from wrappingMetadata; remove once main contains this contract.
+POST /containers/with-metadata-document removed the request property `metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/iv`
+# Issue #3588 (Option 2B): flag-day removal of symmetric AES-GCM `iv` from wrappingMetadata; remove once main contains this contract.
+POST /documents removed the request property `contentKeyBundle/targets/items/wrappingMetadata/iv`
+# Issue #3588 (Option 2B): flag-day removal of symmetric AES-GCM `iv` from wrappingMetadata; remove once main contains this contract.
+POST /documents/{documentId}/link removed the request property `contentKeyBundle/targets/items/wrappingMetadata/iv`
+# Issue #3588 (Option 2B): flag-day removal of symmetric AES-GCM `iv` from wrappingMetadata; remove once main contains this contract.
+POST /documents/{documentId}/sync removed the request property `contentKeyBundle/targets/items/wrappingMetadata/iv`
+# Issue #3588 (Option 2B): flag-day removal of symmetric AES-GCM `iv` from wrappingMetadata; remove once main contains this contract.
+POST /documents/{documentId}/unlink removed the request property `contentKeyBundle/targets/items/wrappingMetadata/iv`
+# Issue #3588 (Option 2B): flag-day removal of symmetric AES-GCM `iv` from wrappingMetadata; remove once main contains this contract.
+POST /organizations removed the request property `initialOrganizationMetadataContainer/metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/iv` (shared schema: `DocumentContentKeyBundleRequest`, also at `initialRosterProfileContainer/metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/iv`, `initialSystemContainers/items/metadataDocument/contentKeyBundle/targets/items/wrappingMetadata/iv` and 3 more)

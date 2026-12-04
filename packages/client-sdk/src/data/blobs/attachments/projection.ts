@@ -1,9 +1,8 @@
 import {
-  BLOB_CONTENT_KEY_WRAP_SUITE,
   type DocumentContentKeyTarget,
-  wrapContentKey,
+  KeyingVerificationError,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import type { BlobContentKeyTargetEnvelopeRequest } from "@tearleads/validators/request";
 import type {
   BlobContentKeyBundleResponse,
@@ -23,6 +22,7 @@ import {
 import {
   assertEqualBytes,
   normalizeDocumentKekTargetResponse,
+  targetKey,
 } from "../../documents/shared/readers";
 import { documentContainerProjections } from "../../keyingProjectionVerification/document/documentContainerProjections";
 import type { UnwrapSecretKey } from "../../shared/unwrapSecretKeys";
@@ -38,7 +38,10 @@ function blobTargetsFor(
     targets.map((target) => ({
       bindingId: input.bindingId,
       documentId: input.documentId,
-      ...target,
+      containerId: target.containerId,
+      containerManifestHash: target.containerManifestHash,
+      containerKeyEpochId: target.containerKeyEpochId,
+      containerKeyEpoch: target.containerKeyEpoch,
     })),
   );
 }
@@ -121,36 +124,48 @@ export async function wrapBlobContentKey(
     input.writerProjection,
     new Set(input.targets.map((target) => target.containerId)),
   );
-  const keksByEpochId = await collectContainerKeks({
-    execSql: input.execSql,
-    secretKey: input.secretKey,
+  const verifiedTargets = verifiedDocumentWrapTargets({
+    linkedContainerIds: readLinkedContainerIdsFromDocumentManifest(
+      input.writerProjection,
+    ),
+    serverTargets: normalizeDocumentKekTargetResponse(
+      input.writerProjection.documentKekTargets,
+    ),
     writerProjection: input.writerProjection,
-    ...projectionVerificationOptions(input),
   });
+  const publicKeysByTargetKey = new Map(
+    verifiedTargets.map((target) => [
+      targetKey(target),
+      target.containerKeyPublicKey,
+    ]),
+  );
 
   return Promise.all(
     input.targets.map(async (target) => {
-      const targetKek = keksByEpochId.get(target.containerKeyEpochId);
-      if (!targetKek) {
-        throw new Error(
-          `Blob target KEK could not be unwrapped for ${target.containerKeyEpochId}`,
+      const containerKeyPublicKey = publicKeysByTargetKey.get(
+        targetKey(target),
+      );
+      if (!containerKeyPublicKey) {
+        throw new KeyingVerificationError(
+          "object_mismatch",
+          `Blob target ${target.containerId} epoch ${target.containerKeyEpochId} is not a verified current head`,
         );
       }
 
-      const wrapped = await wrapContentKey(input.contentKey, targetKek, {
-        kind: "Blob",
-        objectId: input.blobId,
-        contentKeyEpoch: input.contentKeyEpoch,
-        containerId: target.containerId,
-        containerKeyEpochId: target.containerKeyEpochId,
+      const wrapped = await wrapContentKeyToContainerPublicKey({
+        binding: {
+          kind: "Blob",
+          objectId: input.blobId,
+          contentKeyEpoch: input.contentKeyEpoch,
+          containerId: target.containerId,
+          containerKeyEpochId: target.containerKeyEpochId,
+        },
+        containerKeyPublicKey,
+        contentKey: input.contentKey,
       });
       return {
         ...target,
-        wrappedKey: bytesToBase64(wrapped.ciphertext),
-        wrappingMetadata: {
-          suite: BLOB_CONTENT_KEY_WRAP_SUITE,
-          iv: bytesToBase64(wrapped.iv),
-        },
+        ...wrapped,
       };
     }),
   );

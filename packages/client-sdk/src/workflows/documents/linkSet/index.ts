@@ -2,13 +2,11 @@ import {
   type AccessEvent,
   computeAccessManifestHash,
   computeDocumentContentKeyTargetHash,
-  DOCUMENT_CONTENT_KEY_WRAP_SUITE,
   type DocumentContentKeyTarget,
   type DocumentLinkSetManifestState,
   deriveDocumentLinkSetManifest,
-  wrapContentKey,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import { isPlainObject as isPlainRecord } from "@tearleads/validators/isPlainObject";
 import type { DocumentContentKeyTargetEnvelope } from "@tearleads/validators/request";
 import type {
@@ -26,14 +24,14 @@ import {
 import { buildDocumentLinkSetEventPlan } from "../../../data/documents/shared/events";
 import {
   assertDocumentWriterProjectionConsistent,
-  collectContainerKeksForDocumentSync,
   containerPathRefs,
   currentDocumentTargets,
   deriveDocumentTargetFromProjection,
+  deriveDocumentTargetWithPublicKeyFromProjection,
   mergeTargetEnvelopes,
   readLinkedContainerIdsFromDocumentManifest,
-  unwrapContainerKekPath,
   unwrapDocumentContentKeyFromWriterProjection,
+  type VerifiedDocumentWrapTarget,
   verifiedDocumentWrapTargets,
 } from "../../../data/documents/shared/projection";
 import {
@@ -42,7 +40,6 @@ import {
 } from "../../../data/documents/shared/projection/projectionVerificationOptions";
 import {
   assertDocumentManifestBundleConsistent,
-  describeDocumentTargetKek,
   sortDocumentTargets,
   targetKey,
   uniqueSortedStrings,
@@ -161,32 +158,27 @@ async function wrapDocumentContentKeyForTargets(input: {
   contentKey: Uint8Array;
   contentKeyEpoch: number;
   documentId: string;
-  keksByEpochId: ReadonlyMap<string, Uint8Array>;
-  targets: readonly DocumentContentKeyTarget[];
+  targets: readonly VerifiedDocumentWrapTarget[];
 }): Promise<DocumentContentKeyTargetEnvelope[]> {
   return Promise.all(
     sortDocumentTargets(input.targets).map(async (target) => {
-      const targetKek = input.keksByEpochId.get(target.containerKeyEpochId);
-      if (!targetKek) {
-        throw new Error(
-          `Document target KEK could not be unwrapped for ${describeDocumentTargetKek(target)}`,
-        );
-      }
-
-      const wrapped = await wrapContentKey(input.contentKey, targetKek, {
-        kind: "Document",
-        objectId: input.documentId,
-        contentKeyEpoch: input.contentKeyEpoch,
-        containerId: target.containerId,
-        containerKeyEpochId: target.containerKeyEpochId,
+      const wrapped = await wrapContentKeyToContainerPublicKey({
+        binding: {
+          kind: "Document",
+          objectId: input.documentId,
+          contentKeyEpoch: input.contentKeyEpoch,
+          containerId: target.containerId,
+          containerKeyEpochId: target.containerKeyEpochId,
+        },
+        containerKeyPublicKey: target.containerKeyPublicKey,
+        contentKey: input.contentKey,
       });
       return {
-        ...target,
-        wrappedKey: bytesToBase64(wrapped.ciphertext),
-        wrappingMetadata: {
-          suite: DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-          iv: bytesToBase64(wrapped.iv),
-        },
+        containerId: target.containerId,
+        containerManifestHash: target.containerManifestHash,
+        containerKeyEpochId: target.containerKeyEpochId,
+        containerKeyEpoch: target.containerKeyEpoch,
+        ...wrapped,
       };
     }),
   );
@@ -427,7 +419,6 @@ async function buildLinkSetTargetEnvelopes(
     targetState: ReturnType<typeof deriveDocumentLinkSetTargetState>;
   },
 ): Promise<DocumentContentKeyTargetEnvelope[]> {
-  const verificationOptions = projectionVerificationOptions(input);
   const sealing = {
     contentKey: wrap.contentKey,
     contentKeyEpoch: wrap.contentKeyEpoch,
@@ -438,26 +429,16 @@ async function buildLinkSetTargetEnvelopes(
       ...input.writerProjection.contentKeyBundle.targets,
       ...(await wrapDocumentContentKeyForTargets({
         ...sealing,
-        keksByEpochId: await unwrapContainerKekPath({
-          execSql: input.execSql,
-          projection: input.targetContainerProjection,
-          secretKey: input.targetSecretKey,
-          ...verificationOptions,
-        }),
-        targets: [wrap.targetState.target],
+        targets: [
+          deriveDocumentTargetWithPublicKeyFromProjection(
+            input.targetContainerProjection,
+          ),
+        ],
       })),
     ];
   }
   return wrapDocumentContentKeyForTargets({
     ...sealing,
-    keksByEpochId: (
-      await collectContainerKeksForDocumentSync({
-        execSql: input.execSql,
-        secretKey: input.targetSecretKey,
-        writerProjection: input.writerProjection,
-        ...verificationOptions,
-      })
-    ).keksByEpochId,
     // The rotated key is wrapped only to verified current heads of the
     // remaining linked containers, never to a server-listed epoch.
     targets: verifiedDocumentWrapTargets({

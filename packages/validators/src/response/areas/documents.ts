@@ -72,6 +72,8 @@ export {
   isDocumentPurgeResponse,
   isDocumentSyncResponse,
   isDocumentWriterProjectionResponse,
+  type PublicContainerManifestPathResponse,
+  PublicContainerManifestPathResponseSchema,
 } from "../documentMutation";
 export {
   DOCUMENT_MUTATION_ERROR_CODES,
@@ -132,6 +134,8 @@ export {
   DocumentWriterProjectionBatchItemWireSchema,
   type DocumentWriterProjectionBatchResultWire,
   isQueryDocumentWriterProjectionsWireResponse,
+  type PublicContainerManifestPathWireResponse,
+  PublicContainerManifestPathWireResponseSchema,
   type QueryDocumentWriterProjectionsWireResponse,
   QueryDocumentWriterProjectionsWireResponseSchema,
 } from "../writerProjectionQuery";

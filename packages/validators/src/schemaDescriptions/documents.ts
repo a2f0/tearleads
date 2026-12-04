@@ -36,7 +36,8 @@ describeSchema(
     containerKeyEpochId: "Id of the container KEK epoch that wraps the key.",
     containerManifestHash: "Container manifest head the wrap was made under.",
     wrappedKey: "The content key encrypted under the container KEK.",
-    wrappingMetadata: "Wrapping suite and IV needed to unwrap `wrappedKey`.",
+    wrappingMetadata:
+      "Wrapping suite and ML-KEM-1024 ciphertext needed to unwrap `wrappedKey`.",
   },
 );
 
@@ -47,7 +48,8 @@ describeSchema(
     containerKeyEpochId: "Id of the container KEK epoch that wraps the key.",
     containerManifestHash: "Container manifest head the wrap was made under.",
     wrappedKey: "The content key encrypted under the container KEK.",
-    wrappingMetadata: "Wrapping suite and IV needed to unwrap `wrappedKey`.",
+    wrappingMetadata:
+      "Wrapping suite and ML-KEM-1024 ciphertext needed to unwrap `wrappedKey`.",
   },
 );
 

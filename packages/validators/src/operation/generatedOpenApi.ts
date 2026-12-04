@@ -2191,11 +2191,11 @@ export type components = {
             documentId: string;
             /** @description The content key encrypted under the container KEK. */
             wrappedKey: string;
-            /** @description Wrapping suite and IV needed to unwrap `wrappedKey`. */
+            /** @description Wrapping suite and ML-KEM-1024 ciphertext needed to unwrap `wrappedKey`. */
             wrappingMetadata: {
-                iv: string;
+                kemCipherText: string;
                 /** @constant */
-                suite: "tearleads.blob.content-key-wrap.aes-256-gcm-container-kek";
+                suite: "tearleads.blob.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek";
             };
         } & {
             [key: string]: unknown;
@@ -2212,7 +2212,7 @@ export type components = {
             documentId: string;
             /** @description The content key encrypted under the container KEK. */
             wrappedKey: string;
-            /** @description Wrapping suite and IV needed to unwrap `wrappedKey`. */
+            /** @description Wrapping suite and ML-KEM-1024 ciphertext needed to unwrap `wrappedKey`. */
             wrappingMetadata: {
                 [key: string]: unknown;
             };
@@ -3203,11 +3203,11 @@ export type components = {
             containerManifestHash: string;
             /** @description The content key encrypted under the container KEK. */
             wrappedKey: string;
-            /** @description Wrapping suite and IV needed to unwrap `wrappedKey`. */
+            /** @description Wrapping suite and ML-KEM-1024 ciphertext needed to unwrap `wrappedKey`. */
             wrappingMetadata: {
-                iv: string;
+                kemCipherText: string;
                 /** @constant */
-                suite: "tearleads.document.content-key-wrap.aes-256-gcm-container-kek";
+                suite: "tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek";
             };
         } & {
             [key: string]: unknown;
@@ -3222,7 +3222,7 @@ export type components = {
             containerManifestHash: string;
             /** @description The content key encrypted under the container KEK. */
             wrappedKey: string;
-            /** @description Wrapping suite and IV needed to unwrap `wrappedKey`. */
+            /** @description Wrapping suite and ML-KEM-1024 ciphertext needed to unwrap `wrappedKey`. */
             wrappingMetadata: {
                 [key: string]: unknown;
             };
@@ -3783,6 +3783,8 @@ export type components = {
             documentManifest: string;
             documentManifestContainerPaths: string[][];
             documentManifestHistory: string[];
+            /** @description Public current manifest paths for co-linked containers outside `authorizingContainerPaths`, used for ML-KEM-1024 content-key wrapping across access boundaries. */
+            linkedContainerPublicPaths?: components["schemas"]["PublicContainerManifestPathWireResponse"][];
             organizationId: string;
         } & {
             [key: string]: unknown;
@@ -5008,6 +5010,17 @@ export type components = {
             };
             /** @description Opaque id of the container's system role. */
             systemSlot?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Public current root-to-leaf signed manifest path for a co-linked container outside the caller's authorizing paths, carrying no secret KEKs, wraps, keyrings, or cleartext metadata. */
+        PublicContainerManifestPathWireResponse: {
+            /** @description Co-linked container id at the leaf of `path`. */
+            containerId: string;
+            /** @description Current numeric KEK epoch of `containerId`. */
+            containerKeyEpoch: number;
+            /** @description Root-to-leaf manifest hashes resolved from the batch's `bundles` dictionary. */
+            path: string[];
         } & {
             [key: string]: unknown;
         };

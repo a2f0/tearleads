@@ -3,6 +3,8 @@ import { toJsonSchema } from "../jsonSchema";
 import { BlobContentKeyTargetEnvelopeRequestSchema } from "./blob";
 import { DocumentContentKeyTargetEnvelopeSchema } from "./documentSyncSchema";
 
+const VALID_KEM_CIPHERTEXT = `${"A".repeat(2091)}=`;
+
 for (const kind of ["document", "blob"] as const) {
   const schema =
     kind === "document"
@@ -17,8 +19,8 @@ for (const kind of ["document", "blob"] as const) {
     containerManifestHash: "manifest",
     wrappedKey: "A".repeat(64),
     wrappingMetadata: {
-      suite: `tearleads.${kind}.content-key-wrap.aes-256-gcm-container-kek`,
-      iv: "A".repeat(16),
+      suite: `tearleads.${kind}.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`,
+      kemCipherText: VALID_KEM_CIPHERTEXT,
     },
   };
   test(`${kind} requests reject noncanonical envelope fields at the schema boundary`, () => {
@@ -27,11 +29,22 @@ for (const kind of ["document", "blob"] as const) {
       { wrappedKey: "A".repeat(60) },
       { wrappedKey: `${"A".repeat(63)}=` },
       { wrappingMetadata: {} },
-      { wrappingMetadata: { ...valid.wrappingMetadata, iv: "A".repeat(12) } },
       {
         wrappingMetadata: {
           ...valid.wrappingMetadata,
-          iv: `${"A".repeat(15)}_`,
+          kemCipherText: "A".repeat(2088),
+        },
+      },
+      {
+        wrappingMetadata: {
+          ...valid.wrappingMetadata,
+          kemCipherText: `${"A".repeat(2090)}B=`,
+        },
+      },
+      {
+        wrappingMetadata: {
+          ...valid.wrappingMetadata,
+          kemCipherText: `${"A".repeat(2090)}_=`,
         },
       },
       { wrappingMetadata: { ...valid.wrappingMetadata, extra: true } },
@@ -52,10 +65,14 @@ for (const kind of ["document", "blob"] as const) {
         wrappingMetadata: {
           type: "object",
           additionalProperties: false,
-          required: ["suite", "iv"],
+          required: ["suite", "kemCipherText"],
           properties: {
             suite: { type: "string", const: valid.wrappingMetadata.suite },
-            iv: { type: "string", minLength: 16, maxLength: 16 },
+            kemCipherText: {
+              type: "string",
+              minLength: 2092,
+              maxLength: 2092,
+            },
           },
         },
       },

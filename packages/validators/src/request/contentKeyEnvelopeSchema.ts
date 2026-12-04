@@ -3,32 +3,35 @@ import {
   registerJsonSchemaFragment,
   registerJsonSchemaView,
 } from "../jsonSchema";
-import { plainObjectSchema } from "../schema";
+import { fixedLengthBase64BytesSchema, plainObjectSchema } from "../schema";
 
-// Both sizes are multiples of three, so canonical base64 contains no padding.
-// AES-GCM wraps a 32-byte key with a 16-byte tag and a separate 12-byte IV.
-function fixedBase64Schema(length: number) {
-  const pattern = `^[A-Za-z0-9+/]{${length}}$`;
-  const expression = new RegExp(pattern, "u");
-  return registerJsonSchemaFragment(
-    z.custom<string>(
-      (value) =>
-        typeof value === "string" &&
-        value.length === length &&
-        expression.test(value),
-    ),
-    { type: "string", minLength: length, maxLength: length, pattern },
-  );
-}
+// AES-GCM wraps a 32-byte key with a 16-byte authentication tag (48 bytes = 64 canonical base64 chars, no padding).
+const WRAPPED_KEY_PATTERN = "^[A-Za-z0-9+/]{64}$";
+const WRAPPED_KEY_EXPRESSION = new RegExp(WRAPPED_KEY_PATTERN, "u");
+export const ContentKeyWrappedKeySchema = registerJsonSchemaFragment(
+  z.custom<string>(
+    (value) =>
+      typeof value === "string" &&
+      value.length === 64 &&
+      WRAPPED_KEY_EXPRESSION.test(value),
+  ),
+  {
+    type: "string",
+    minLength: 64,
+    maxLength: 64,
+    pattern: WRAPPED_KEY_PATTERN,
+  },
+);
 
-export const ContentKeyWrappedKeySchema = fixedBase64Schema(64);
+// ML-KEM-1024 ciphertext (1,568 bytes = 2,092 canonical base64 chars).
+const ContentKeyKemCipherTextSchema = fixedLengthBase64BytesSchema(1568);
 
 export function contentKeyWrappingMetadataSchema(kind: "document" | "blob") {
   const shape = z.strictObject({
     suite: z.literal(
-      `tearleads.${kind}.content-key-wrap.aes-256-gcm-container-kek`,
+      `tearleads.${kind}.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`,
     ),
-    iv: fixedBase64Schema(16),
+    kemCipherText: ContentKeyKemCipherTextSchema,
   });
   // Keep metadata opaque to envelope consumers, which verify both submitted
   // and stored envelopes. Runtime validation and OpenAPI use the same shape.

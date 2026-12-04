@@ -134,6 +134,16 @@ export type DocumentPeerRestoreAllowResponse = z.infer<
   typeof DocumentPeerRestoreAllowResponseSchema
 >;
 
+export const PublicContainerManifestPathResponseSchema = loosePlainObject({
+  containerId: z.string(),
+  containerKeyEpoch: positiveIntegerSchema,
+  path: nonEmptyArraySchema(AccessManifestBundleWireResponseSchema),
+});
+
+export type PublicContainerManifestPathResponse = z.infer<
+  typeof PublicContainerManifestPathResponseSchema
+>;
+
 export const DocumentWriterProjectionResponseSchema = loosePlainObject({
   policyEvidence: ProjectionPolicyEvidenceResponseSchema,
   authorizingContainerPaths: nonEmptyArraySchema(
@@ -152,6 +162,15 @@ export const DocumentWriterProjectionResponseSchema = loosePlainObject({
     arraySchema(AccessManifestBundleWireResponseSchema),
   ),
   documentManifestHistory: arraySchema(AccessManifestBundleWireResponseSchema),
+  /**
+   * Public current root→leaf manifest paths for co-linked containers outside
+   * `authorizingContainerPaths`. Contains zero secret KEKs, wraps, keyrings,
+   * or cleartext metadata; enables ML-KEM-1024 content-key wrapping across
+   * access boundaries (#3588 Option 2B).
+   */
+  linkedContainerPublicPaths: arraySchema(
+    PublicContainerManifestPathResponseSchema,
+  ).optional(),
 });
 
 export type DocumentWriterProjectionResponse = z.infer<

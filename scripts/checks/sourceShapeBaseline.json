@@ -64,8 +64,8 @@
       "bytes": 58642
     },
     "docs/limits-hard.md": {
-      "lines": 408,
-      "bytes": 70113
+      "lines": 402,
+      "bytes": 69726
     },
     "docs/subsystems.md": {
       "lines": 139,
@@ -104,8 +104,8 @@
       "bytes": 45420
     },
     "packages/crypto/src/index.ts": {
-      "lines": 581,
-      "bytes": 18968
+      "lines": 574,
+      "bytes": 18833
     },
     "scripts/architecture/subsystems.ts": {
       "lines": 622,

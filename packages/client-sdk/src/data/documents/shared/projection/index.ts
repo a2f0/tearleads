@@ -24,6 +24,7 @@ import {
 import {
   currentDocumentTargets,
   deriveDocumentTargetFromProjection,
+  deriveDocumentTargetWithPublicKeyFromPublicPath,
   readLinkedContainerIdsFromDocumentManifest,
 } from "./projectionTargets";
 
@@ -47,11 +48,13 @@ export {
   authorizingContainerPathRefsForLinkSet,
   containerPathRefs,
   currentDocumentTargets,
-  DocumentRewrapKekUnavailableError,
   deriveDocumentCreateTargets,
   deriveDocumentTargetFromProjection,
+  deriveDocumentTargetWithPublicKeyFromProjection,
+  deriveDocumentTargetWithPublicKeyFromPublicPath,
   mergeTargetEnvelopes,
   readLinkedContainerIdsFromDocumentManifest,
+  type VerifiedDocumentWrapTarget,
   verifiedDocumentWrapTargets,
 } from "./projectionTargets";
 
@@ -102,6 +105,34 @@ function assertAuthorizingContainerPathsMatchDocumentTargets(input: {
     throw new Error(
       `Document writer projection authorization path[${index}] is not a document target`,
     );
+  }
+}
+
+function assertLinkedContainerPublicPathsMatchDocumentTargets(input: {
+  targets: readonly DocumentContentKeyTarget[];
+  writerProjection: DocumentWriterProjectionResponse;
+}): void {
+  const publicPaths = input.writerProjection.linkedContainerPublicPaths;
+  if (!publicPaths?.length) return;
+  const targetKeys = new Set(input.targets.map(targetKey));
+  const seenContainerIds = new Set(
+    input.writerProjection.authorizingContainerPaths.map(
+      (path) => path.containerId,
+    ),
+  );
+  for (const [index, entry] of publicPaths.entries()) {
+    if (seenContainerIds.has(entry.containerId)) {
+      throw new Error(
+        `Document writer projection linked container public path[${index}] duplicates container ${entry.containerId}`,
+      );
+    }
+    seenContainerIds.add(entry.containerId);
+    const publicTarget = deriveDocumentTargetWithPublicKeyFromPublicPath(entry);
+    if (!targetKeys.has(targetKey(publicTarget))) {
+      throw new Error(
+        `Document writer projection linked container public path[${index}] is not a document target`,
+      );
+    }
   }
 }
 
@@ -266,6 +297,10 @@ async function assertDocumentWriterProjectionConsistentInternal(
 
   assertDocumentTargetsCoverLinkedContainers(targets, writerProjection);
   assertAuthorizingContainerPathsMatchDocumentTargets({
+    targets,
+    writerProjection,
+  });
+  assertLinkedContainerPublicPathsMatchDocumentTargets({
     targets,
     writerProjection,
   });

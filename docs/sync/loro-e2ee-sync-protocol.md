@@ -377,13 +377,11 @@ The blob binding route validates:
 
 Blob staged bytes and document updates use the
 [content-record encryption suite](../cipher-suites.md#aes-256-gcm-symmetric)
-`aes-256-gcm-hkdf-sha256-record-key`. Document content-key targets use
-`tearleads.document.content-key-wrap.aes-256-gcm-container-kek`, and blob
-content-key targets use
-`tearleads.blob.content-key-wrap.aes-256-gcm-container-kek`; those wrap suites
-are direct AES-GCM under a verified container KEK, with AAD binding the object,
-content-key epoch and target, and are separate from the HKDF content-record
-suite.
+`aes-256-gcm-hkdf-sha256-record-key`. Document and blob content-key targets use
+`tearleads.{document,blob}.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`:
+ML-KEM-1024 encapsulated to the container's verified public key plus HKDF-SHA-256
+and AES-GCM with canonical AAD binding suite, object, epoch, target, and public
+key fingerprint, separate from the HKDF content-record suite.
 
 The blob detach route validates:
 

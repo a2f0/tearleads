@@ -383,13 +383,13 @@ to decrypt.
 The content-record [suite](../cipher-suites.md#aes-256-gcm-symmetric)
 `aes-256-gcm-hkdf-sha256-record-key` applies only to document and blob payload
 records. Document and blob [content-key](../glossary/keys.md#content-key) wraps
-use explicit `tearleads.*.content-key-wrap.aes-256-gcm-container-kek` suites whose
-AES-GCM AAD binds the suite, document or blob id, content-key epoch and target,
-so a server cannot serve one document's or blob's wrap as another's, while
-container KEK wraps use ML-KEM-1024 plus AES-GCM, sealed to a principal's key or
-to the ML-KEM public key derived from the parent KEK; predecessor KEKs are
-sealed under AES-GCM by their successor. Rotations write two artifacts: a
-write-once [predecessor bridge](../glossary/keys.md#container-kek-predecessor-bridge)
+use `tearleads.*.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek` sealed
+to the target container's signed `containerKeyPublicKey` (HKDF-SHA-256 +
+AES-GCM, canonical AAD binding suite, object, epoch, target, and key
+fingerprint); container KEK wraps use ML-KEM-1024 plus AES-GCM sealed to a
+principal key or derived parent KEK public key; predecessor KEKs are sealed
+under AES-GCM by their successor. Rotations write two artifacts: a write-once
+[predecessor bridge](../glossary/keys.md#container-kek-predecessor-bridge)
 under the `tearleads.container-kek-wrap.aes-256-gcm-predecessor-kek` suite (the
 append-only log) and the complete predecessor key history sealed under the
 `tearleads.container-kek-keyring.aes-256-gcm-current-kek` suite (the snapshot

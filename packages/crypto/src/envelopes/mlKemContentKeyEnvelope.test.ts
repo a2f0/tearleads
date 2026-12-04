@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { ml_kem1024 } from "@noble/post-quantum/ml-kem.js";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import { wrapDekForRecipients } from "../encapsulation/wrapDek";
 import {
+  deriveContainerKekWrappingKeyPair,
   deriveContainerKekWrappingPublicKey,
   unwrapContainerKekParentWrap,
 } from "../keying/containerKek/containerKekWrapping";
@@ -9,6 +11,8 @@ import {
   BLOB_CONTENT_KEY_KEM_WRAP_SUITE,
   DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
 } from "../keying/containerKek/contentKeyTargetTypes";
+import { serializeKeyingCanonicalJson } from "../keying/core/canonical";
+import { toFingerprint } from "../primitives/fingerprint";
 import {
   ContentKeyEnvelopeError,
   type ContentKeyWrapBinding,
@@ -363,5 +367,86 @@ describe("ML-KEM-1024 content-key envelopes", () => {
         },
       }),
     ).rejects.toThrow(ContentKeyEnvelopeError);
+  });
+
+  test("matches independent ML-KEM-1024 + HKDF-SHA-256 + AES-256-GCM reference derivation", async () => {
+    const containerId = "container-kat";
+    const containerKek = makeKey(41);
+    const dek = makeKey(88);
+    const bound = binding({
+      kind: "Document",
+      objectId: "doc-kat",
+      contentKeyEpoch: 3,
+      containerId,
+      containerKeyEpochId: "epoch-kat",
+    });
+    const pair = await deriveContainerKekWrappingKeyPair({
+      containerId,
+      keyMaterial: containerKek,
+    });
+    const wrapped = await wrapContentKeyToContainerPublicKey({
+      binding: bound,
+      containerKeyPublicKey: bytesToBase64(pair.publicKey),
+      contentKey: dek,
+    });
+
+    // Independently decapsulate and derive the AES-256-GCM key from the
+    // documented salt, canonical AAD/info, and leading 12-byte IV.
+    const kemCipherText = base64ToBytes(wrapped.wrappingMetadata.kemCipherText);
+    const sharedSecret = ml_kem1024.decapsulate(kemCipherText, pair.secretKey);
+    const expectedAad = new TextEncoder().encode(
+      serializeKeyingCanonicalJson({
+        domain: "tearleads.content-key-kem-wrap.aad",
+        payload: {
+          version: 1,
+          suite: DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
+          objectId: bound.objectId,
+          contentKeyEpoch: bound.contentKeyEpoch,
+          containerId: bound.containerId,
+          containerKeyEpochId: bound.containerKeyEpochId,
+          containerKeyPublicKeyFingerprint: await toFingerprint(pair.publicKey),
+        },
+      }),
+    );
+    const hkdfKey = await crypto.subtle.importKey(
+      "raw",
+      sharedSecret.slice(),
+      "HKDF",
+      false,
+      ["deriveBits"],
+    );
+    const keyBits = new Uint8Array(
+      await crypto.subtle.deriveBits(
+        {
+          name: "HKDF",
+          hash: "SHA-256",
+          salt: new TextEncoder().encode(
+            "tearleads.content-key-kem-wrap.hkdf-salt.v1",
+          ),
+          info: expectedAad,
+        },
+        hkdfKey,
+        256,
+      ),
+    );
+    const aesKey = await crypto.subtle.importKey(
+      "raw",
+      keyBits,
+      "AES-GCM",
+      false,
+      ["decrypt"],
+    );
+    const decrypted = new Uint8Array(
+      await crypto.subtle.decrypt(
+        {
+          name: "AES-GCM",
+          iv: kemCipherText.slice(0, 12),
+          additionalData: expectedAad,
+        },
+        aesKey,
+        base64ToBytes(wrapped.wrappedKey).slice(),
+      ),
+    );
+    expect(Array.from(decrypted)).toEqual(Array.from(dek));
   });
 });

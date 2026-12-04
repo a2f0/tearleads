@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   type AccessEvent,
-  DOCUMENT_CONTENT_KEY_WRAP_SUITE,
+  DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
   type KeyingCanonicalJson,
   verifySignedAccessEvent,
 } from "@tearleads/crypto";
@@ -31,8 +31,8 @@ test("buildDocumentCreatePlan signs an initial document link manifest from a con
         ...target,
         wrappedKey: "A".repeat(64),
         wrappingMetadata: {
-          suite: DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-          iv: "A".repeat(16),
+          suite: DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
+          kemCipherText: `${"A".repeat(2091)}=`,
         },
       },
     ],
@@ -52,8 +52,8 @@ test("buildDocumentCreatePlan signs an initial document link manifest from a con
       ...target,
       wrappedKey: "A".repeat(64),
       wrappingMetadata: {
-        suite: DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-        iv: "A".repeat(16),
+        suite: DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
+        kemCipherText: `${"A".repeat(2091)}=`,
       },
     },
   ]);

@@ -1,7 +1,7 @@
 import {
   computeDocumentContentKeyTargetHash,
-  DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-  wrapContentKey,
+  deriveContainerKekWrappingPublicKey,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
@@ -60,12 +60,19 @@ async function createContentKeyBundle(input: {
     containerKeyEpochId: input.containerKeyEpochId,
     containerManifestHash: input.containerManifestHash,
   };
-  const wrapped = await wrapContentKey(input.contentKey, input.containerKey, {
-    kind: "Document",
-    objectId: DOCUMENT_ID,
-    contentKeyEpoch: input.contentKeyEpoch,
-    containerId: input.containerId,
-    containerKeyEpochId: input.containerKeyEpochId,
+  const wrapped = await wrapContentKeyToContainerPublicKey({
+    binding: {
+      kind: "Document",
+      objectId: DOCUMENT_ID,
+      contentKeyEpoch: input.contentKeyEpoch,
+      containerId: input.containerId,
+      containerKeyEpochId: input.containerKeyEpochId,
+    },
+    containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
+      containerId: input.containerId,
+      keyMaterial: input.containerKey,
+    }),
+    contentKey: input.contentKey,
   });
 
   return {
@@ -81,11 +88,7 @@ async function createContentKeyBundle(input: {
     targets: [
       {
         ...target,
-        wrappedKey: bytesToBase64(wrapped.ciphertext),
-        wrappingMetadata: {
-          suite: DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-          iv: bytesToBase64(wrapped.iv),
-        },
+        ...wrapped,
       },
     ],
   };

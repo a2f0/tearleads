@@ -1,14 +1,13 @@
 import {
   computeAccessManifestHash,
   computeDocumentContentKeyTargetHash,
-  DOCUMENT_CONTENT_KEY_WRAP_SUITE,
   type DocumentContentKeyTarget,
   type DocumentLinkAccessEventBody,
   type DocumentLinkSetManifestState,
+  deriveContainerKekWrappingPublicKey,
   deriveDocumentLinkSetManifest,
-  wrapContentKey,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import type { DocumentCreateRequest } from "@tearleads/validators/request";
 import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../documentEnvelopeFixture";
@@ -71,17 +70,21 @@ export async function createRootMetadataDocumentRequest(input: {
   const manifestHash = await computeAccessManifestHash(manifest);
   const targetHash = await computeDocumentContentKeyTargetHash([target]);
   const contentKey = crypto.getRandomValues(new Uint8Array(32));
-  const wrappedContentKey = await wrapContentKey(
-    contentKey,
-    input.containerKey,
-    {
+  const containerKeyPublicKey = await deriveContainerKekWrappingPublicKey({
+    containerId: target.containerId,
+    keyMaterial: input.containerKey,
+  });
+  const wrappedContentKey = await wrapContentKeyToContainerPublicKey({
+    binding: {
       kind: "Document",
       objectId: input.rootMetadataDocumentId,
       contentKeyEpoch: 1,
       containerId: target.containerId,
       containerKeyEpochId: target.containerKeyEpochId,
     },
-  );
+    containerKeyPublicKey,
+    contentKey,
+  });
 
   return rememberRequestManifest(
     {
@@ -100,11 +103,7 @@ export async function createRootMetadataDocumentRequest(input: {
         targets: [
           {
             ...target,
-            wrappedKey: bytesToBase64(wrappedContentKey.ciphertext),
-            wrappingMetadata: {
-              suite: DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-              iv: bytesToBase64(wrappedContentKey.iv),
-            },
+            ...wrappedContentKey,
           },
         ],
       },
