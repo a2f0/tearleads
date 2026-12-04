@@ -39,7 +39,7 @@ export const SCHEDULED_JOBS = [
     id: "billing-maintenance",
     name: "Billing maintenance",
     description:
-      "Ends free trials that have run out, purges organizations past their purge date, and pushes seat counts to Stripe. One probe reads every step's candidates, so a pass with nothing to do is a single statement.",
+      "Ends free trials that have run out, purges organizations past their purge date, and pushes seat counts to Stripe. One probe reads every step's candidates, so a pass with nothing to do reads once; recording the run adds one insert and one update.",
     cron: "* * * * *",
     steps: [
       {

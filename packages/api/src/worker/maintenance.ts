@@ -18,9 +18,10 @@ const blobGcHealthcheckUrlEnvKey = "BLOB_GC_HEALTHCHECK_URL";
 /**
  * The Worker's secrets (Wrangler mirrors them into `process.env`), kept out
  * of what a run records: its output, its step errors, and its error. Root
- * operators read runs; they never need these.
+ * operators read runs; they never need these. A test holds this to every
+ * secret `scripts/deployApi.sh` uploads.
  */
-const RECORDED_RUN_SECRET_ENV_KEYS = [
+export const RECORDED_RUN_SECRET_ENV_KEYS = [
   blobGcHealthcheckUrlEnvKey,
   "BLOB_OBJECT_STORE_S3_SECRET_ACCESS_KEY",
   "DATABASE_URL",
@@ -28,6 +29,7 @@ const RECORDED_RUN_SECRET_ENV_KEYS = [
   "POSTGRES_PASSWORD",
   "POSTGRES_URL",
   "REVENUECAT_V2_SECRET_KEY",
+  "REVENUECAT_WEBHOOK_AUTH_HEADER",
   "STRIPE_SECRET_KEY",
   "STRIPE_WEBHOOK_SECRET",
   "TWO_FACTOR_SECRET_KEY",
