@@ -47,13 +47,25 @@ interface ApprovedPairingPayload {
   readonly userId: string;
 }
 
+type PairingSessionState =
+  | { readonly status: "pending" }
+  | {
+      readonly approved: ApprovedPairingPayload;
+      readonly status: "approved";
+    }
+  | {
+      readonly approved: ApprovedPairingPayload;
+      readonly cancelRequested: boolean;
+      readonly status: "finishing";
+    };
+
 interface InternalPairingSession {
   readonly deviceKeys: UserDeviceKeys;
   readonly expiresAt: string;
   readonly pairingId: string;
   readonly pairingNonceHex: string;
   readonly statusToken: string;
-  approved: ApprovedPairingPayload | null;
+  state: PairingSessionState;
 }
 
 export interface DevicePairingInitiatorDependencies {
@@ -90,6 +102,7 @@ function pruneExpiredSessions(
 ): void {
   const now = Date.now();
   for (const [pairingId, entry] of sessions) {
+    if (entry.state.status === "finishing") continue;
     const expiresAtMs = Date.parse(entry.expiresAt);
     if (!Number.isFinite(expiresAtMs) || expiresAtMs <= now) {
       wipePairingSession(entry);
@@ -143,11 +156,11 @@ async function startPairingSession(
     version: 1,
   });
   sessions.set(created.data.pairingId, {
-    approved: null,
     deviceKeys,
     expiresAt: created.data.expiresAt,
     pairingId: created.data.pairingId,
     pairingNonceHex,
+    state: { status: "pending" },
     statusToken: created.data.statusToken,
   });
   return {
@@ -168,11 +181,11 @@ async function pollPairingSession(
 ): Promise<PollDevicePairingOutcome> {
   const entry = sessions.get(pairingId);
   if (!entry) return { status: "expired" };
-  if (entry.approved) {
+  if (entry.state.status !== "pending") {
     return {
-      signingFingerprint: entry.approved.rootSigningFingerprint,
+      signingFingerprint: entry.state.approved.rootSigningFingerprint,
       status: "approved",
-      userId: entry.approved.userId,
+      userId: entry.state.approved.userId,
     };
   }
   const result = await dependencies.api.getDevicePairingStatusResult(
@@ -210,12 +223,15 @@ async function pollPairingSession(
   const rootSigningPublicKey = base64ToBytes(completed.rootSigningPublicKey);
   const rootRecoveryPublicKey = base64ToBytes(completed.rootRecoveryPublicKey);
   const rootSigningFingerprint = await toFingerprint(rootSigningPublicKey);
-  entry.approved = {
-    headStateHash: completed.headStateHash,
-    rootRecoveryPublicKey,
-    rootSigningFingerprint,
-    rootSigningPublicKey,
-    userId: completed.userId,
+  entry.state = {
+    approved: {
+      headStateHash: completed.headStateHash,
+      rootRecoveryPublicKey,
+      rootSigningFingerprint,
+      rootSigningPublicKey,
+      userId: completed.userId,
+    },
+    status: "approved",
   };
   return {
     signingFingerprint: rootSigningFingerprint,
@@ -284,17 +300,11 @@ async function persistAndCommitPairedDevice(input: {
 async function finishPairingSession(
   dependencies: DevicePairingInitiatorDependencies,
   sessions: Map<string, InternalPairingSession>,
-  pairingId: string,
+  entry: InternalPairingSession,
+  approved: ApprovedPairingPayload,
   options?: FinishDevicePairingOptions,
 ): Promise<FinishDevicePairingOutcome> {
-  const entry = sessions.get(pairingId);
-  const approved = entry?.approved ?? null;
-  if (!entry || !approved) {
-    return {
-      reason: "Pairing is not approved or has expired",
-      status: "unavailable",
-    };
-  }
+  const { pairingId } = entry;
   const execSql = dependencies.database.execSql;
   const identityTrustDomain = dependencies.identityTrustDomain;
   if (
@@ -383,7 +393,6 @@ export function createDevicePairingInitiator(
   dependencies: DevicePairingInitiatorDependencies,
 ) {
   const sessions = new Map<string, InternalPairingSession>();
-  const inFlightFinishes = new Set<string>();
   const report = <T>(
     operation: string,
     objectId: string,
@@ -399,36 +408,72 @@ export function createDevicePairingInitiator(
       },
       work,
     );
+  const cancelSessionOnServer = (entry: InternalPairingSession) =>
+    dependencies.api
+      .cancelDevicePairingResult(entry.pairingId, entry.statusToken, {
+        reportErrors: false,
+      })
+      .catch(() => undefined);
   return {
     async cancelPairing(pairingId: string): Promise<void> {
-      if (inFlightFinishes.has(pairingId)) return;
       const entry = sessions.get(pairingId);
-      sessions.delete(pairingId);
       if (!entry) return;
+      if (entry.state.status === "finishing") {
+        entry.state = { ...entry.state, cancelRequested: true };
+        return;
+      }
+      sessions.delete(pairingId);
       wipePairingSession(entry);
-      await dependencies.api
-        .cancelDevicePairingResult(pairingId, entry.statusToken, {
-          reportErrors: false,
-        })
-        .catch(() => undefined);
+      await cancelSessionOnServer(entry);
     },
     finishPairing: async (
       pairingId: string,
       options?: FinishDevicePairingOptions,
     ): Promise<FinishDevicePairingOutcome> => {
-      if (inFlightFinishes.has(pairingId)) {
+      const entry = sessions.get(pairingId);
+      if (!entry || entry.state.status === "pending") {
+        return {
+          reason: "Pairing is not approved or has expired",
+          status: "unavailable",
+        };
+      }
+      if (entry.state.status === "finishing") {
         return {
           reason: "Device pairing completion is already in progress",
           status: "unavailable",
         };
       }
-      inFlightFinishes.add(pairingId);
+      const { approved } = entry.state;
+      entry.state = { approved, cancelRequested: false, status: "finishing" };
+      let paired = false;
       try {
-        return await report("user.devices.pairing.finish", pairingId, () =>
-          finishPairingSession(dependencies, sessions, pairingId, options),
+        const outcome = await report(
+          "user.devices.pairing.finish",
+          pairingId,
+          () =>
+            finishPairingSession(
+              dependencies,
+              sessions,
+              entry,
+              approved,
+              options,
+            ),
         );
+        paired = outcome.status === "paired";
+        return outcome;
       } finally {
-        inFlightFinishes.delete(pairingId);
+        if (!paired && sessions.get(pairingId) === entry) {
+          if (
+            entry.state.status === "finishing" &&
+            entry.state.cancelRequested
+          ) {
+            sessions.delete(pairingId);
+            wipePairingSession(entry);
+            void cancelSessionOnServer(entry);
+          } else {
+            entry.state = { approved, status: "approved" };
+          }
+        }
       }
     },
     pollPairing: (pairingId: string) =>

@@ -37,6 +37,7 @@ interface BuildInitialGroupPolicyInput {
     | null
     | undefined;
   readonly creatorEncapsulationKeyPair?: EncapsulationKeyPair | undefined;
+  readonly creatorEncapsulationPublicKey?: Uint8Array | undefined;
   readonly creatorUserEncryptionKey?: UserEncryptionKeyTarget | undefined;
   readonly externalAuthority?:
     | PrincipalPolicyExternalAuthority["currentHead"]
@@ -251,9 +252,12 @@ async function buildInitialGroupCreatorMembership(
   if (!(input.includeSignerAsAdmin ?? true)) {
     return { memberEnvelopes: [], projection: [] };
   }
-  if (!input.creatorEncapsulationKeyPair) {
+  const creatorEncapsulationPublicKey =
+    input.creatorEncapsulationKeyPair?.publicKey ??
+    input.creatorEncapsulationPublicKey;
+  if (!creatorEncapsulationPublicKey) {
     throw new Error(
-      "Initial group policy requires the creator encapsulation key pair",
+      "Initial group policy requires the creator encapsulation public key",
     );
   }
   const creatorUserKey = input.creatorUserEncryptionKey;
@@ -268,7 +272,7 @@ async function buildInitialGroupCreatorMembership(
         userId: input.signerUserId,
         identityTrustDomain: input.identityTrustDomain,
         signingPublicKey: input.signingKeyPair.signingPublicKey,
-        encapsulationPublicKey: input.creatorEncapsulationKeyPair.publicKey,
+        encapsulationPublicKey: creatorEncapsulationPublicKey,
       },
       "admin",
     ),

@@ -34,6 +34,7 @@ const feedback = {
 const state = {
   deviceSignInRemoved: false,
   locked: false,
+  signingFingerprint: "identity-a",
   transitioning: false,
 };
 const restorers: Array<() => void> = [];
@@ -44,6 +45,7 @@ const submit = {
 beforeEach(() => {
   state.deviceSignInRemoved = false;
   state.locked = false;
+  state.signingFingerprint = "identity-a";
   state.transitioning = false;
   restoreSeedPhrase.mockReset();
   restoreSeedPhrase.mockImplementation(() => Promise.resolve());
@@ -75,7 +77,7 @@ beforeEach(() => {
     seedPhrase: null,
     signingKeyPair: null,
     encapsulationKeyPair: null,
-    signingFingerprint: "identity-a",
+    signingFingerprint: state.signingFingerprint,
     identityDestroyed: false,
     identityTransitionInFlight: state.transitioning,
     localIdentities: [],
@@ -362,4 +364,18 @@ test("recoveryKeyRestoreMachine ignores stale requests after reset and settles o
   expect(
     transitionRecoveryKeyRestore(verifying, { request: req3, type: "finish" }),
   ).toEqual({ status: "idle" });
+});
+
+test("restoring a different identity's recovery phrase still calls login after signingFingerprint changes", async () => {
+  const view = renderHook(() => useRecoveryKeyRestore(feedback));
+  restoreSeedPhrase.mockImplementation(async () => {
+    state.signingFingerprint = "identity-b";
+    view.rerender();
+  });
+  act(() => view.result.current.setRestorePassphrase("other recovery phrase"));
+  await act(() => view.result.current.restoreRecoveryKey(submit));
+
+  expect(login).toHaveBeenCalledTimes(1);
+  expect(feedback.setStatus).toHaveBeenCalledWith("Recovery key restored.");
+  expect(view.result.current.restorePassphrase).toBe("");
 });

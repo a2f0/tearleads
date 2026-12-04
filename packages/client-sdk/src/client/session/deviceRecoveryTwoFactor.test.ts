@@ -81,6 +81,7 @@ describe("recoverUserDeviceWithSeedPhrase with 2FA", () => {
               code: string;
               method: string;
               rememberDevice: boolean;
+              singleUseDeviceToken?: boolean;
             };
             twoFactorDeviceToken?: string;
           },
@@ -93,9 +94,11 @@ describe("recoverUserDeviceWithSeedPhrase with 2FA", () => {
               organizationId: "org-1",
               rootContainerId: "root-1",
               token: "root-2fa-token",
-              twoFactorDeviceToken: secondFactor.twoFactor.rememberDevice
-                ? "ephemeral-2fa-device-token"
-                : undefined,
+              twoFactorDeviceToken:
+                secondFactor.twoFactor.rememberDevice ||
+                secondFactor.twoFactor.singleUseDeviceToken
+                  ? "ephemeral-2fa-device-token"
+                  : undefined,
               userId,
               wsTicket: "ws-1",
             };
@@ -224,6 +227,14 @@ describe("recoverUserDeviceWithSeedPhrase with 2FA", () => {
       expect(outcome.status).toBe("recovered");
       expect(committedTwoFactorDeviceToken).toBeUndefined();
       expect(revocations).toContain("root-2fa-token");
+      expect(authRequests.at(-2)).toEqual({
+        twoFactor: {
+          code: "123456",
+          method: "totp",
+          rememberDevice: false,
+          singleUseDeviceToken: true,
+        },
+      });
       expect(authRequests.at(-1)).toEqual({
         twoFactorDeviceToken: "ephemeral-2fa-device-token",
       });

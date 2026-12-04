@@ -69,7 +69,12 @@ function useCompleteDevicePairingAction(
           options,
         );
         if (outcome.status === "paired") {
-          await persistLocalIdentity().catch(() => undefined);
+          await persistLocalIdentity().catch((error: unknown) => {
+            tearleads.logError(
+              "Failed to persist paired local identity",
+              error,
+            );
+          });
         }
         return outcome;
       } finally {
@@ -139,7 +144,12 @@ function useRecoverWithSeedPhraseAction(
           options,
         );
         if (outcome.status === "recovered") {
-          await persistLocalIdentity().catch(() => undefined);
+          await persistLocalIdentity().catch((error: unknown) => {
+            tearleads.logError(
+              "Failed to persist recovered local identity",
+              error,
+            );
+          });
         }
         return outcome;
       } finally {

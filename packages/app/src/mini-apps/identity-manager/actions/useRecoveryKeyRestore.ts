@@ -1,5 +1,11 @@
 import type { SessionTwoFactorCode } from "@tearleads/client-sdk";
-import { type FormEvent, useCallback, useRef, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import type { RecoveryKeyFeedback } from "../../../components/identity/recovery-key/useRecoveryKeyDisclosure";
 import { parseSeedPhraseFileText } from "../../../identity/seedPhraseBackup";
 import {
@@ -299,18 +305,22 @@ export function useRecoveryKeyRestore(feedback: RecoveryKeyFeedback) {
     setRestorePassphrase("");
     dispatch({ type: "reset" });
   });
-  if (
-    inputIdentity !== signingFingerprint ||
-    (localKeyringLock.isLocked &&
-      (restorePassphrase !== "" || machine.status !== "idle"))
-  ) {
-    setInputIdentity(signingFingerprint);
-    setRestorePassphrase("");
-    if (stateRef.current.status !== "idle") {
-      stateRef.current = INITIAL_RECOVERY_KEY_RESTORE_STATE;
-      setMachine(INITIAL_RECOVERY_KEY_RESTORE_STATE);
+  useEffect(() => {
+    if (localKeyringLock.isLocked) {
+      setRestorePassphrase("");
+      dispatch({ type: "reset" });
     }
-  }
+  }, [dispatch, localKeyringLock.isLocked]);
+  useEffect(() => {
+    if (inputIdentity === signingFingerprint) return;
+    setInputIdentity(signingFingerprint);
+    // Do not reset while a restore is actively running: restoring a different
+    // passphrase intentionally updates `signingFingerprint` before `login()`.
+    if (stateRef.current.status !== "restoring") {
+      setRestorePassphrase("");
+      dispatch({ type: "reset" });
+    }
+  }, [dispatch, inputIdentity, signingFingerprint]);
 
   const controller: RecoveryRestoreController = {
     canRestore,

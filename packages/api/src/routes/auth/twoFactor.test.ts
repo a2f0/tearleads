@@ -234,3 +234,32 @@ test("disabling and new codes need two-factor to be on", async () => {
     });
   }
 });
+
+test("singleUseDeviceToken with rememberDevice=false works once and is rejected on replay", async () => {
+  const user = await signedInUser();
+  const { secret } = await enableTwoFactorForTest(user.token, false);
+
+  const first = await verifyWithSecondFactor(user, {
+    twoFactor: {
+      code: authenticatorCode(secret, 1),
+      method: "totp",
+      rememberDevice: false,
+      singleUseDeviceToken: true,
+    },
+  });
+  expect(first.status).toBe(200);
+  const firstBody = (await first.json()) as { twoFactorDeviceToken?: string };
+  invariant(firstBody.twoFactorDeviceToken, "expected single-use token");
+
+  // First redemption succeeds.
+  const redeemed = await verifyWithSecondFactor(user, {
+    twoFactorDeviceToken: firstBody.twoFactorDeviceToken,
+  });
+  expect(redeemed.status).toBe(200);
+
+  // Second redemption is rejected because the token was consumed on first use.
+  const replay = await verifyWithSecondFactor(user, {
+    twoFactorDeviceToken: firstBody.twoFactorDeviceToken,
+  });
+  expect(replay.status).toBe(401);
+});

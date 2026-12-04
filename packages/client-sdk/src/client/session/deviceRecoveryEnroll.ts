@@ -7,7 +7,10 @@ import {
   type UserDeviceKeys,
   userDeviceStateCheckpoint,
 } from "@tearleads/crypto";
-import { markPendingPersonalOrgRotation } from "../../data/trustedUserIdentity";
+import {
+  loadUserDeviceEnrollment,
+  markPendingPersonalOrgRotation,
+} from "../../data/trustedUserIdentity";
 import type { Database } from "../runtime/database";
 import { readChain, readVerifiedHead, Unavailable } from "./deviceChainRead";
 import type { Deadlined } from "./deviceEnrollment";
@@ -49,6 +52,31 @@ function selectNextRecoveryEpochSecrets(
     : priorSecrets;
 }
 
+async function assertLocalEnrollmentReplaceable(
+  input: EnrollRecoveredDeviceInput,
+  progress: UserDeviceChainProgress | null,
+  removeDeviceIds: readonly string[],
+): Promise<void> {
+  const existingEnrollment = await loadUserDeviceEnrollment(input.execSql, {
+    identityTrustDomain: input.identityTrustDomain,
+    userId: input.userId,
+  });
+  if (!existingEnrollment || existingEnrollment.status === "removed") return;
+  const existingOnChain = progress?.devices.find(
+    (device) => device.deviceId === existingEnrollment.deviceId,
+  );
+  const alreadyRemovedOnChain =
+    existingOnChain !== undefined && existingOnChain.removedVersion !== null;
+  if (
+    !alreadyRemovedOnChain &&
+    !removeDeviceIds.includes(existingEnrollment.deviceId)
+  ) {
+    throw new Unavailable(
+      "This install already has an active device enrollment; pass removeOtherDevices or sign in with the active device",
+    );
+  }
+}
+
 async function attemptEnrollRecoveredDevice(
   input: EnrollRecoveredDeviceInput,
   deadlinedInput: Deadlined,
@@ -76,6 +104,9 @@ async function attemptEnrollRecoveredDevice(
           .filter((device) => device.removedVersion === null)
           .map((device) => device.deviceId)
       : [];
+  // Verify local enrollment replaceability BEFORE authoring or committing on
+  // the chain so recovery never leaves an orphaned device active on the chain.
+  await assertLocalEnrollmentReplaceable(input, progress, removeDeviceIds);
   const keyEpochSecrets = selectNextRecoveryEpochSecrets(
     priorSecrets,
     removeDeviceIds.length,

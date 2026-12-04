@@ -301,4 +301,122 @@ describe("recoverUserDeviceWithSeedPhrase", () => {
       close();
     }
   });
+
+  test("refuses recovery with removeOtherDevices=false BEFORE committing when an active local enrollment exists", async () => {
+    const { close, execSql } = await createTestExecSql("recovery-no-orphan");
+    try {
+      const seedPhrase = createIdentitySeedPhraseFromEntropy(
+        new Uint8Array(32).fill(0x58),
+      );
+      const derived = await generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
+      const userId = "55555555-5555-4555-8555-555555555555";
+      const trustDomain = "https://api.example.test";
+      const activeDevice = generateUserDeviceKeys();
+      const epochSecret = createUserKeyEpochSecret();
+      const genesis = await authorUserDeviceState({
+        addDevices: [
+          {
+            deviceId: activeDevice.deviceId,
+            encapsulationPublicKey: activeDevice.encapsulationKeyPair.publicKey,
+            label: null,
+            signingPublicKey: activeDevice.signingKeyPair.signingPublicKey,
+          },
+        ],
+        identity: {
+          rootRecoveryPublicKey: derived.encapsulationKeyPair.publicKey,
+          rootSigningPublicKey: derived.signingKeyPair.signingPublicKey,
+          userId,
+        },
+        keyEpochSecrets: [epochSecret],
+        progress: null,
+        removeDeviceIds: [],
+        signedAt: "2026-12-04T06:00:00.000Z",
+        signer: {
+          kind: "root",
+          signingPrivateKey: derived.signingKeyPair.signingPrivateKey,
+        },
+      });
+      await saveUserDeviceEnrollment(
+        execSql,
+        { identityTrustDomain: trustDomain, userId },
+        {
+          checkpoint: userDeviceStateCheckpoint(genesis.progress),
+          deviceId: activeDevice.deviceId,
+          encapsulationKeyPair: activeDevice.encapsulationKeyPair,
+          keyEpochSecrets: [epochSecret],
+          signingKeyPair: activeDevice.signingKeyPair,
+          status: "enrolled",
+        },
+        () => undefined,
+      );
+      let commitCalls = 0;
+      const cp = userDeviceStateCheckpoint(genesis.progress);
+      const api = {
+        authenticate: async () => ({
+          authenticated: true,
+          isRoot: false,
+          organizationId: "org-1",
+          rootContainerId: "root-1",
+          token: "root-temp-token",
+          userId,
+          wsTicket: "ws-1",
+        }),
+        commitUserDeviceStateResult: async () => {
+          commitCalls += 1;
+          throw new Error("should not commit");
+        },
+        getUserDeviceChainResult: async () => ({
+          data: {
+            head: { stateHash: cp.stateHash, userId, version: cp.version },
+            links: [genesis.bundle.link],
+          },
+          ok: true as const,
+          status: 200,
+        }),
+        getUserDeviceKeysResult: async () => ({
+          data: {
+            head: { stateHash: cp.stateHash, userId, version: cp.version },
+            keyEnvelopes: genesis.bundle.keyEnvelopes,
+            sealedUserKeyring: genesis.bundle.sealedUserKeyring,
+          },
+          ok: true as const,
+          status: 200,
+        }),
+        logout: async () => ({ message: "ok" }),
+        setAuthToken: () => undefined,
+      } as unknown as ApiClient;
+
+      const outcome = await recoverUserDeviceWithSeedPhrase(
+        {
+          api,
+          commitAuthenticatedSession: async () => undefined,
+          database: { execSql, id: "db-1", status: "ready" },
+          identity: {
+            snapshot: {
+              encapsulationKeyPair: null,
+              rootIdentity: null,
+              seedPhrase: null,
+              signingFingerprint: null,
+              signingKeyPair: null,
+            },
+          },
+          identityTrustDomain: trustDomain,
+          pinLocalUserIdentity: async () => undefined,
+          reportSecurityIncident: async () => undefined,
+          session: () =>
+            ({
+              authToken: null,
+              organizationId: null,
+              userId: null,
+            }) as unknown as Session,
+        },
+        seedPhrase,
+        { removeOtherDevices: false },
+      );
+      expect(outcome.status).toBe("unavailable");
+      expect(commitCalls).toBe(0);
+    } finally {
+      close();
+    }
+  });
 });
