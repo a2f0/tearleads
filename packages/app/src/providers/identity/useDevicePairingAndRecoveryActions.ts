@@ -120,24 +120,29 @@ function useRecoverWithSeedPhraseAction(
           status: "unavailable",
         };
       }
-      const derived = await generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
-      const fingerprint = await toFingerprint(
-        derived.signingKeyPair.signingPublicKey,
-      );
-      derived.signingKeyPair.signingPrivateKey.fill(0);
-      derived.encapsulationKeyPair.secretKey.fill(0);
-      const currentFingerprint = tearleads.identity.signingFingerprint;
-      if (currentFingerprint !== null && currentFingerprint !== fingerprint) {
-        return {
-          reason:
-            "Clear or switch away from the active identity before recovering another account.",
-          status: "unavailable",
-        };
-      }
-      generationIdRef.current += 1;
       transitionInFlightRef.current = true;
       setTransitionInFlight(true);
       try {
+        const derived =
+          await generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
+        let fingerprint: string;
+        try {
+          fingerprint = await toFingerprint(
+            derived.signingKeyPair.signingPublicKey,
+          );
+        } finally {
+          derived.signingKeyPair.signingPrivateKey.fill(0);
+          derived.encapsulationKeyPair.secretKey.fill(0);
+        }
+        const currentFingerprint = tearleads.identity.signingFingerprint;
+        if (currentFingerprint !== null && currentFingerprint !== fingerprint) {
+          return {
+            reason:
+              "Clear or switch away from the active identity before recovering another account.",
+            status: "unavailable",
+          };
+        }
+        generationIdRef.current += 1;
         await ensureIdentityDatabaseReady(fingerprint);
         const outcome = await tearleads.devices.recoverWithSeedPhrase(
           seedPhrase,

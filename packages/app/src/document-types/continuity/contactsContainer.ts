@@ -76,13 +76,18 @@ export async function ensureContactsContainer(sdk: Tearleads): Promise<string> {
   const contactsSystemContainer = await continuityContactsDefinition(sdk);
   scope.assertCurrent();
   const tree = await openReadyContainerTree(sdk, scope);
+  const auth = scope.runtime.auth;
+  const isPersonalOrganization = auth.isAuthenticated
+    ? auth.organizationId !== null &&
+      auth.organizationId === auth.defaultOrganizationId
+    : true;
   const contactsSlot =
     resolveActiveUserSystemContainerSlot(
       tree.getSnapshot().nodes,
       contactsSystemContainer,
       sdk.session.organizationId,
       sdk.session.containerId,
-      { allowLegacyPersonalContacts: true },
+      { allowLegacyPersonalContacts: isPersonalOrganization },
     ) ?? contactsSystemContainer.systemSlot;
   const contactsNode = await tree.ensureSystemContainer(
     contactsSlot,
