@@ -240,6 +240,35 @@ test(
       calendarRoot.querySelector(".calendar-toolbar-heading")?.textContent,
     ).toBe(initialHeading);
 
+    // A two-finger horizontal trackpad swipe steps Month, Week, and Day.
+    const heading = () =>
+      calendarRoot.querySelector(".calendar-toolbar-heading")?.textContent;
+    let swipeAt = 0;
+    const swipe = (region: string, deltaX: number) => {
+      swipeAt += 1000;
+      const event = new WheelEvent("wheel", {
+        bubbles: true,
+        cancelable: true,
+        deltaX,
+      });
+      Object.defineProperty(event, "timeStamp", { value: swipeAt });
+      fireEvent(cal.getByRole("region", { name: region }), event);
+    };
+    for (const [key, region] of [
+      ["1", "Month grid"],
+      ["2", "Week grid"],
+      ["3", "Day grid"],
+    ] as const) {
+      fireEvent.keyDown(calendarRoot, { key });
+      const before = heading();
+      swipe(region, 120);
+      expect(heading()).not.toBe(before);
+      swipe(region, -120);
+      expect(heading()).toBe(before);
+    }
+    // Month steps land on the 1st, so return to today for the slot checks.
+    fireEvent.keyDown(calendarRoot, { key: "t" });
+
     fireEvent.keyDown(calendarRoot, { key: "2" });
     expect(cal.getByRole("region", { name: "Week grid" })).toBeTruthy();
     fireEvent.keyDown(calendarRoot, { key: "4" });
