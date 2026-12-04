@@ -4,6 +4,7 @@ export type SharedGroupEpochRotationState =
       readonly rescanRequested: boolean;
       readonly run: symbol;
       readonly status: "scanning";
+      readonly work: Promise<void>;
     }
   | {
       readonly remainingGroupIds: readonly string[];
@@ -11,10 +12,16 @@ export type SharedGroupEpochRotationState =
       readonly rotatedGroupIds: readonly string[];
       readonly run: symbol;
       readonly status: "rotating";
+      readonly work: Promise<void>;
     };
 
 export type SharedGroupEpochRotationEvent =
-  | { readonly run: symbol; readonly type: "request" }
+  | {
+      readonly run: symbol;
+      readonly type: "request";
+      readonly work: Promise<void>;
+    }
+  | { readonly type: "coalesce" }
   | {
       readonly groupIds: readonly string[];
       readonly run: symbol;
@@ -30,20 +37,10 @@ export type SharedGroupEpochRotationEvent =
       readonly run: symbol;
       readonly type: "finish";
     }
-  | { readonly type: "reset" };
+  | { readonly run: symbol; readonly type: "reset" };
 
 export const INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE: SharedGroupEpochRotationState =
   { status: "idle" };
-
-function handleRequest(
-  state: SharedGroupEpochRotationState,
-  run: symbol,
-): SharedGroupEpochRotationState {
-  if (state.status === "idle") {
-    return { rescanRequested: false, run, status: "scanning" };
-  }
-  return state.rescanRequested ? state : { ...state, rescanRequested: true };
-}
 
 function handleScanComplete(
   state: SharedGroupEpochRotationState,
@@ -51,17 +48,16 @@ function handleScanComplete(
   groupIds: readonly string[],
 ): SharedGroupEpochRotationState {
   if (state.status !== "scanning" || state.run !== run) return state;
-  if (groupIds.length === 0) {
-    return state.rescanRequested
-      ? state
-      : INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE;
-  }
+  // Stay in `scanning` on an empty scan until `finish` runs so no trigger can
+  // observe `idle` and launch an overlapping worker while the current run settles.
+  if (groupIds.length === 0) return state;
   return {
     remainingGroupIds: [...groupIds],
     rescanRequested: state.rescanRequested,
     rotatedGroupIds: [],
     run,
     status: "rotating",
+    work: state.work,
   };
 }
 
@@ -85,31 +81,50 @@ function handleFinish(
 ): SharedGroupEpochRotationState {
   if (state.status === "idle" || state.run !== run) return state;
   return state.rescanRequested && nextRun
-    ? { rescanRequested: false, run: nextRun, status: "scanning" }
+    ? {
+        rescanRequested: false,
+        run: nextRun,
+        status: "scanning",
+        work: state.work,
+      }
     : INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE;
 }
 
 /**
  * Pure transition function for per-organization automatic shared-group epoch
- * rotation. Concurrent triggers while a scan or rotation pass is active are
- * coalesced into a single `rescanRequested` flag so an organization never runs
- * overlapping rotation passes.
+ * rotation. Holds the active worker promise directly in the non-idle states and
+ * stays non-idle until `finish` settles, preventing overlapping passes.
  */
 export function transitionSharedGroupEpochRotation(
   state: SharedGroupEpochRotationState,
   event: SharedGroupEpochRotationEvent,
 ): SharedGroupEpochRotationState {
   switch (event.type) {
-    case "reset":
-      return INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE;
     case "request":
-      return handleRequest(state, event.run);
+      return state.status === "idle"
+        ? {
+            rescanRequested: false,
+            run: event.run,
+            status: "scanning",
+            work: event.work,
+          }
+        : state.rescanRequested
+          ? state
+          : { ...state, rescanRequested: true };
+    case "coalesce":
+      return state.status === "idle" || state.rescanRequested
+        ? state
+        : { ...state, rescanRequested: true };
     case "scan_complete":
       return handleScanComplete(state, event.run, event.groupIds);
     case "group_rotated":
       return handleGroupRotated(state, event.run, event.groupId);
     case "finish":
       return handleFinish(state, event.run, event.nextRun);
+    case "reset":
+      return state.status !== "idle" && state.run === event.run
+        ? INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE
+        : state;
   }
 }
 

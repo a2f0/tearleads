@@ -6,16 +6,19 @@ import {
   transitionSharedGroupEpochRotation,
 } from "./sharedGroupEpochRotationState";
 
+const WORK = Promise.resolve();
+
 test("transitions through idle -> scanning -> rotating -> idle for a normal pass", () => {
   const run = Symbol("run-1");
   const scanning = transitionSharedGroupEpochRotation(
     INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE,
-    { run, type: "request" },
+    { run, type: "request", work: WORK },
   );
   expect(scanning).toEqual({
     rescanRequested: false,
     run,
     status: "scanning",
+    work: WORK,
   });
 
   const rotating = transitionSharedGroupEpochRotation(scanning, {
@@ -29,6 +32,7 @@ test("transitions through idle -> scanning -> rotating -> idle for a normal pass
     rotatedGroupIds: [],
     run,
     status: "rotating",
+    work: WORK,
   });
 
   const afterFirst = transitionSharedGroupEpochRotation(rotating, {
@@ -42,6 +46,7 @@ test("transitions through idle -> scanning -> rotating -> idle for a normal pass
     rotatedGroupIds: ["admins"],
     run,
     status: "rotating",
+    work: WORK,
   });
 
   const done = transitionSharedGroupEpochRotation(afterFirst, {
@@ -51,32 +56,33 @@ test("transitions through idle -> scanning -> rotating -> idle for a normal pass
   expect(done).toEqual(INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE);
 });
 
-test("coalesces overlapping requests into one follow-up scan even when first scan finds no stale groups", () => {
+test("keeps scanning on an empty scan until finish so triggers cannot overlap", () => {
   const run1 = Symbol("run-1");
   const run2 = Symbol("run-2");
   const scanning = transitionSharedGroupEpochRotation(
     INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE,
-    { run: run1, type: "request" },
+    { run: run1, type: "request", work: WORK },
   );
-  const flagged = transitionSharedGroupEpochRotation(scanning, {
-    run: Symbol("coalesced"),
-    type: "request",
-  });
-  expect(flagged).toEqual({
-    rescanRequested: true,
-    run: run1,
-    status: "scanning",
-  });
-
-  // First scan found zero stale groups, but keeps rescanRequested for finish.
-  const kept = transitionSharedGroupEpochRotation(flagged, {
+  // Empty scan stays in scanning (not idle) so a trigger arriving before finish
+  // coalesces instead of launching a second overlapping worker.
+  const afterEmptyScan = transitionSharedGroupEpochRotation(scanning, {
     groupIds: [],
     run: run1,
     type: "scan_complete",
   });
-  expect(kept).toBe(flagged);
+  expect(afterEmptyScan).toBe(scanning);
 
-  const rescanned = transitionSharedGroupEpochRotation(kept, {
+  const coalesced = transitionSharedGroupEpochRotation(afterEmptyScan, {
+    type: "coalesce",
+  });
+  expect(coalesced).toEqual({
+    rescanRequested: true,
+    run: run1,
+    status: "scanning",
+    work: WORK,
+  });
+
+  const rescanned = transitionSharedGroupEpochRotation(coalesced, {
     nextRun: run2,
     run: run1,
     type: "finish",
@@ -85,15 +91,16 @@ test("coalesces overlapping requests into one follow-up scan even when first sca
     rescanRequested: false,
     run: run2,
     status: "scanning",
+    work: WORK,
   });
 });
 
-test("ignores stale run tags and resets cleanly", () => {
+test("ignores stale run tags on scan_complete, finish, and reset", () => {
   const run1 = Symbol("run-1");
   const stale = Symbol("stale");
   const scanning = transitionSharedGroupEpochRotation(
     INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE,
-    { run: run1, type: "request" },
+    { run: run1, type: "request", work: WORK },
   );
   expect(
     transitionSharedGroupEpochRotation(scanning, {
@@ -109,7 +116,16 @@ test("ignores stale run tags and resets cleanly", () => {
     }),
   ).toBe(scanning);
   expect(
-    transitionSharedGroupEpochRotation(scanning, { type: "reset" }),
+    transitionSharedGroupEpochRotation(scanning, {
+      run: stale,
+      type: "reset",
+    }),
+  ).toBe(scanning);
+  expect(
+    transitionSharedGroupEpochRotation(scanning, {
+      run: run1,
+      type: "reset",
+    }),
   ).toEqual(INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE);
 });
 

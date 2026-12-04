@@ -17,8 +17,6 @@ import type {
   InternalRuntime,
   InternalWorkflowRuntimeInput,
 } from "../runtime/workflowRuntime";
-import type { OrganizationReadModelCoordinator } from "./organizationReadModelCoordinator";
-import { scheduleSharedOrganizationEpochRotation } from "./sharedGroupEpochRotation";
 
 /** The user's own conduit to the organizations they belong to. */
 export interface OrganizationMemberships {
@@ -157,35 +155,9 @@ function setLeaveRequestedFor(
   });
 }
 
-function scheduleSharedAdminRotations(
-  runtimeService: InternalRuntime,
-  readModelCoordinator: OrganizationReadModelCoordinator | undefined,
-  memberships: readonly OrganizationMembership[],
-  isCurrent: () => boolean,
-): void {
-  if (!readModelCoordinator) return;
-  for (const membership of memberships) {
-    if (membership.isPersonalOrganizationOwner || membership.syncPaused) {
-      continue;
-    }
-    void readModelCoordinator
-      .loadLocal(membership.organizationId)
-      .then((local) => {
-        if (!isCurrent() || !local?.directory.currentUser.isOrgAdmin) return;
-        return scheduleSharedOrganizationEpochRotation({
-          organizationId: membership.organizationId,
-          readModelCoordinator,
-          runtime: runtimeService,
-        });
-      })
-      .catch(() => undefined);
-  }
-}
-
 export function createOrganizationMemberships(
   runtimeService: InternalRuntime,
   openReconciler: () => OrganizationContentReconciler,
-  readModelCoordinator?: OrganizationReadModelCoordinator | undefined,
 ): OrganizationMemberships {
   const membershipInput = (runtime: InternalWorkflowRuntimeInput) => {
     const { domainScope } = runtime.state;
@@ -203,21 +175,14 @@ export function createOrganizationMemberships(
     async refresh() {
       const runtime = runtimeService.workflowInput();
       if (!canReachServer(runtime)) return null;
-      const input = membershipInput(runtime);
-      const memberships = await refreshOrganizationMemberships(input);
+      const memberships = await refreshOrganizationMemberships(
+        membershipInput(runtime),
+      );
       const listeners = membershipListenersByScope.get(
         runtime.state.domainScope,
       );
       if (memberships && listeners) {
         for (const listener of [...listeners]) listener(memberships);
-      }
-      if (memberships && input.isCurrent()) {
-        scheduleSharedAdminRotations(
-          runtimeService,
-          readModelCoordinator,
-          memberships,
-          input.isCurrent,
-        );
       }
       return memberships;
     },

@@ -145,7 +145,6 @@ class OrganizationsService implements Organizations {
     this.memberships = createOrganizationMemberships(
       this.runtimeService,
       openReconciler,
-      this.readModelCoordinator,
     );
   }
 

@@ -179,12 +179,27 @@ test("member continues reading/writing after device removal before admin rotatio
     "bobPhone reads initial shared doc",
   );
 
-  // Confirm Editors currently wraps Bob at userKeyEpoch 1.
+  // Confirm Editors currently wraps Bob at userKeyEpoch 1 AND Bob's stolen
+  // phone's epoch-1 secret key DOES unwrap it before rotation (so the later
+  // unwrap-failure assertion cannot pass for the wrong reason).
   const beforePolicy = await fetchGroupPolicy(aliceDevice, editors.groupId);
   const bobEnvelopeBefore = beforePolicy.currentMemberEnvelopes.envelopes.find(
     (env) => env.userId === bob.userId,
   );
   expect(bobEnvelopeBefore?.userKeyEpoch).toBe(1);
+  if (!bobEnvelopeBefore) throw new Error("expected bob pre-rotation envelope");
+  await expect(
+    unwrapDek(
+      [
+        {
+          kemCipherText: base64ToBytes(bobEnvelopeBefore.kemCipherText),
+          keyFingerprint: bobEnvelopeBefore.memberKeyFingerprint,
+          wrappedKey: base64ToBytes(bobEnvelopeBefore.wrappedKey),
+        },
+      ],
+      bobEpoch1SecretKey,
+    ),
+  ).resolves.toBeInstanceOf(Uint8Array);
 
   // 2. Alice goes offline while Bob removes his stolen phone (userKeyEpoch 1 -> 2).
   aliceDevice.setOnline(false);
@@ -248,7 +263,9 @@ test("member continues reading/writing after device removal before admin rotatio
   );
   expect(folderKekEpochAfter).toBeGreaterThan(folderKekEpochBefore);
   const rotatedEditors = await fetchGroupPolicy(aliceDevice, editors.groupId);
-  expect(rotatedEditors.currentState.keyEpoch).toBeGreaterThanOrEqual(2);
+  expect(rotatedEditors.currentState.keyEpoch).toBeGreaterThan(
+    beforePolicy.currentState.keyEpoch,
+  );
   const bobRotatedEntries = rotatedEditors.currentMemberEnvelopes.envelopes
     .filter((env) => env.userId === bob.userId)
     .map((env) => ({

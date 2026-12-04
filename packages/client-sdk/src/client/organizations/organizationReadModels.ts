@@ -257,6 +257,7 @@ class OrganizationReadModelCoordinatorImpl
               void scheduleSharedOrganizationEpochRotation({
                 organizationId: active.organizationId,
                 readModelCoordinator: this,
+                readModelCursor: presented.readModelCursor,
                 runtime: this.runtimeService,
               });
             }
