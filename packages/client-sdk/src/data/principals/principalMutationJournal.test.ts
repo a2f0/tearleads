@@ -176,4 +176,15 @@ test("journal binds device-signed states to the current device id and fingerprin
       deviceSigner: { deviceId, fingerprint: otherFp },
     }),
   ).toThrow("target or signer differs");
+
+  // Changing or clearing deviceSigner produces a distinct scopeId so recovery
+  // never wedges trying to reopen another device's journal row.
+  const deviceScopeId = await principalMutationJournalScopeId(deviceScope);
+  const otherDeviceScopeId = await principalMutationJournalScopeId({
+    ...input.scope,
+    deviceSigner: { deviceId: otherDeviceId, fingerprint: deviceFp },
+  });
+  const rootScopeId = await principalMutationJournalScopeId(input.scope);
+  expect(deviceScopeId).not.toBe(otherDeviceScopeId);
+  expect(deviceScopeId).not.toBe(rootScopeId);
 });

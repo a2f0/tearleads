@@ -1,6 +1,7 @@
-import type {
-  AccessEvent,
-  ContainerAccessManifestState,
+import {
+  type AccessEvent,
+  type ContainerAccessManifestState,
+  parseArtifactSigner,
 } from "@tearleads/crypto";
 import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { ExecSql, ExecSqlClientLike } from "../../data/sqlite/sqlSchema";
@@ -18,7 +19,10 @@ export interface ProvisionedContainerSeed {
   /** The signed epoch-1 create plan, as far as roles read it. */
   readonly plan: {
     readonly containerId: string;
-    readonly event: Pick<AccessEvent, "signerKeyFingerprint" | "signerUserId">;
+    readonly event: Pick<
+      AccessEvent,
+      "signerKeyFingerprint" | "signerUserId"
+    > & { readonly signerDeviceId?: string | undefined };
     readonly manifestHash: string;
     readonly state: Pick<
       ContainerAccessManifestState,
@@ -54,25 +58,34 @@ export type ProvisionedContainerSeeder = (input: {
 
 /** The runtime seams seeding reads; durable writes go through `verified_session_roots`. */
 interface ProvisionedContainerSeedRuntime {
+  /** The enrolled device signing fingerprint, if this install signs as a device. */
+  readonly deviceSigningFingerprint?: (() => string | null) | undefined;
   /** The runtime executor, only while `database` is its ready database. */
   readonly execSqlFor: (database: ExecSqlClientLike) => ExecSql | null;
   readonly logError: (message: string | Error, cause?: unknown) => void;
   readonly signingFingerprint: () => string | null;
 }
 
-/** The server acknowledged exactly the epoch-1 head this identity signed. */
+/** The server acknowledged exactly the epoch-1 head this identity or its device signed. */
 function acknowledgedSignedCreate(
   seed: ProvisionedContainerSeed,
   userId: string,
   signingFingerprint: string,
+  deviceSigningFingerprint: string | null,
 ): boolean {
   const { plan } = seed;
+  const expectedFingerprint =
+    plan.event.signerDeviceId !== undefined &&
+    parseArtifactSigner(plan.event.signerDeviceId).kind === "device"
+      ? deviceSigningFingerprint
+      : signingFingerprint;
   return (
     seed.acknowledgedManifestHash === plan.manifestHash &&
     plan.state.containerId === plan.containerId &&
     plan.state.epoch === 1 &&
     plan.event.signerUserId === userId &&
-    plan.event.signerKeyFingerprint === signingFingerprint
+    expectedFingerprint !== null &&
+    plan.event.signerKeyFingerprint === expectedFingerprint
   );
 }
 
@@ -123,14 +136,21 @@ async function seedInProvisioningScope(
   // Captured synchronously, before the first await.
   const execSql = runtime.execSqlFor(input.database);
   const signingFingerprint = runtime.signingFingerprint();
+  const deviceSigningFingerprint = runtime.deviceSigningFingerprint?.() ?? null;
   const scopeCurrent = () =>
     execSql !== null &&
     input.isCurrent() &&
     runtime.execSqlFor(input.database) === execSql &&
-    runtime.signingFingerprint() === signingFingerprint;
+    runtime.signingFingerprint() === signingFingerprint &&
+    (runtime.deviceSigningFingerprint?.() ?? null) === deviceSigningFingerprint;
   if (!execSql || !signingFingerprint || !scopeCurrent()) return;
   const acknowledged = input.containers.filter((seed) =>
-    acknowledgedSignedCreate(seed, input.userId, signingFingerprint),
+    acknowledgedSignedCreate(
+      seed,
+      input.userId,
+      signingFingerprint,
+      deviceSigningFingerprint,
+    ),
   );
   // #2266: only the acknowledged root this user created may become the
   // reconciliation target for pre-login local roots.

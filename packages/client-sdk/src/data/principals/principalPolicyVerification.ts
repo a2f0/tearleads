@@ -219,7 +219,7 @@ export async function collectPrincipalPolicySignerPublicKeys(input: {
         const monotonicity = createPolicyDeviceMonotonicityTracker(
           trustedResolver.userDeviceChain,
         );
-        const orderedStates = states.toSorted((a, b) => a.version - b.version);
+        const orderedStates = [...states].sort((a, b) => a.version - b.version);
         for (const state of orderedStates) {
           await verifyStateSignerCommitment({
             monotonicity,

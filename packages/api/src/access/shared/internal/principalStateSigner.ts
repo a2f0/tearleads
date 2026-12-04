@@ -9,14 +9,22 @@ import { isCanonicalStoredUuid } from "./canonicalStoredUuid";
 import { loadDeviceSignerKey } from "./deviceSignerKey";
 import { loadSignerRow } from "./signerRows";
 
+export type LoadedPrincipalStateSigner =
+  | {
+      readonly kind: "active";
+      readonly signingPublicKey: Uint8Array;
+      readonly userId: string;
+    }
+  | {
+      readonly kind: "removed_replay_only";
+      readonly signingPublicKey: Uint8Array;
+      readonly userId: string;
+    };
+
 export async function loadPrincipalStateSigner(
   state: SignedPrincipalState,
   executor: DatabaseSession,
-): Promise<{
-  readonly isRemovedDevice: boolean;
-  readonly signingPublicKey: Uint8Array;
-  readonly userId: string;
-}> {
+): Promise<LoadedPrincipalStateSigner> {
   if (
     !isCanonicalStoredUuid(state.principalId) ||
     !isCanonicalStoredUuid(state.signerUserId)
@@ -44,7 +52,7 @@ export async function loadPrincipalStateSigner(
       );
     }
     return {
-      isRemovedDevice: false,
+      kind: "active",
       signingPublicKey: base64ToBytes(signer.signingPublicKey),
       userId: state.signerUserId,
     };
@@ -67,7 +75,7 @@ export async function loadPrincipalStateSigner(
   }
 
   return {
-    isRemovedDevice: deviceKey.removed,
+    kind: deviceKey.removed ? "removed_replay_only" : "active",
     signingPublicKey: deviceKey.signingPublicKey,
     userId: state.signerUserId,
   };

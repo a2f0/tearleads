@@ -86,7 +86,7 @@ export async function collectPrincipalPolicySignerPublicKeys(input: {
       const monotonicity = createPolicyDeviceMonotonicityTracker(
         input.resolveUserKey.userDeviceChain,
       );
-      const orderedStates = states.toSorted((a, b) => a.version - b.version);
+      const orderedStates = [...states].sort((a, b) => a.version - b.version);
       for (const state of orderedStates) {
         const signerKey = await verifyBundleStateSignerClaim({
           label: input.label,

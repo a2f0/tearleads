@@ -1,4 +1,5 @@
 import {
+  KeyingVerificationError,
   type PrincipalPolicySignerPublicKey,
   parseArtifactSigner,
   type SigningKeyPair,
@@ -15,6 +16,7 @@ import {
   buildOrganizationGroupDirectoryPolicyRequest,
   replaceOrganizationGroupHead,
 } from "../../../data/principals/organizationGroupDirectoryRequest";
+import { ProjectionDependencyUnavailableError } from "../../../data/shared/dependencyUnavailable";
 import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { TrustedUserIdentityResolver } from "../../../data/trustedUserIdentity";
 import type {
@@ -68,12 +70,15 @@ async function resolveCommittedPolicySigner(
 ): Promise<PrincipalPolicySignerPublicKey> {
   if (parseArtifactSigner(input.request.state.signerDeviceId).kind === "root") {
     const trusted = await input.resolveTrustedUserIdentity(input.signerUserId);
-    if (
-      !trusted ||
-      trusted.signingKeyFingerprint !== input.signingFingerprint
-    ) {
-      throw new Error(
-        "Group policy signer identity could not be verified against trusted pin",
+    if (!trusted) {
+      throw new ProjectionDependencyUnavailableError(
+        `Group policy signer identity is unavailable for ${input.signerUserId}`,
+      );
+    }
+    if (trusted.signingKeyFingerprint !== input.signingFingerprint) {
+      throw new KeyingVerificationError(
+        "signer_mismatch",
+        "Group policy signer identity does not match trusted pin",
       );
     }
     return {

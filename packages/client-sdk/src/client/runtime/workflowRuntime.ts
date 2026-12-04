@@ -200,6 +200,8 @@ function createRuntimeProvisioningPrimer(
   return createProvisionedStatePrimer({
     bindLease,
     deviceSigner,
+    deviceSigningFingerprint: () =>
+      currentDeviceArtifactSigner(dependencies)?.fingerprint ?? null,
     execSqlFor: (database) =>
       dependencies.database.client === database ? readyExecSql() : null,
     loadPinnedIdentity: async (execSql, userId) =>

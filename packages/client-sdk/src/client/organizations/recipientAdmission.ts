@@ -4,6 +4,7 @@ import type {
 } from "@tearleads/crypto";
 import {
   computeUserIdentityBundleFingerprint,
+  KeyingVerificationError,
   resolveUserEncryptionKey,
   toFingerprint,
   userDeviceChainMatchesReference,
@@ -145,7 +146,18 @@ async function verifyStagedDeviceSigner(input: {
   const staged =
     input.id === input.userId ? input.candidate : await input.resolve(input.id);
   if (!staged) return false;
-  const deviceKey = await deviceSigner(staged, input.claim);
+  let deviceKey: Uint8Array | null;
+  try {
+    deviceKey = await deviceSigner(staged, input.claim);
+  } catch (error) {
+    if (
+      error instanceof KeyingVerificationError &&
+      error.code === "signer_mismatch"
+    ) {
+      return false;
+    }
+    throw error;
+  }
   if (!deviceKey) return false;
   return (await toFingerprint(deviceKey)) === input.claim.signingKeyFingerprint;
 }

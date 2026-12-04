@@ -5,6 +5,7 @@ import {
   loadDeviceSignerKey,
   loadSignerFingerprint,
   loadSignerRow,
+  signerCacheFor,
 } from "../access/read/signerRows";
 import type { SignerCache } from "../utils/principalHistoryWork";
 
@@ -170,9 +171,12 @@ export async function loadArtifactSignerPublicKey(
     return base64ToBytes(user.signingPublicKey);
   }
   const allowRemoved = Boolean(input.artifact.stored);
-  if (allowRemoved && requestCache) {
+  const cache = allowRemoved
+    ? signerCacheFor(executor, requestCache)
+    : undefined;
+  if (allowRemoved && cache) {
     const cacheKey = `device:${input.userId}:${input.artifact.deviceName}:${input.fingerprint}`;
-    let cached = requestCache.get(cacheKey);
+    let cached = cache.get(cacheKey);
     if (!cached) {
       cached = loadDeviceSignerKey(executor, {
         allowRemoved: true,
@@ -187,10 +191,22 @@ export async function loadArtifactSignerPublicKey(
             }
           : undefined,
       );
-      requestCache.set(cacheKey, cached);
+      cache.set(cacheKey, cached);
     }
-    const resolved = await cached;
-    if (!resolved) throw input.error("Forbidden", 403);
+    const forget = () => {
+      if (cache.get(cacheKey) === cached) cache.delete(cacheKey);
+    };
+    let resolved: Awaited<typeof cached>;
+    try {
+      resolved = await cached;
+    } catch (error) {
+      forget();
+      throw error;
+    }
+    if (!resolved) {
+      forget();
+      throw input.error("Forbidden", 403);
+    }
     return base64ToBytes(resolved.signingPublicKey);
   }
   const deviceKey = await loadDeviceSignerKey(executor, {

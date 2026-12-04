@@ -121,7 +121,18 @@ async function verifyRosterDeviceSigner(input: {
       `Device signer verifier is unavailable for ${input.userId}`,
     );
   }
-  const deviceKey = await deviceSigner(pin.identity, input.claim);
+  let deviceKey: Uint8Array | null;
+  try {
+    deviceKey = await deviceSigner(pin.identity, input.claim);
+  } catch (error) {
+    if (
+      error instanceof KeyingVerificationError &&
+      error.code === "signer_mismatch"
+    ) {
+      return false;
+    }
+    throw error;
+  }
   if (!deviceKey) return false;
   return (await toFingerprint(deviceKey)) === input.claim.signingKeyFingerprint;
 }

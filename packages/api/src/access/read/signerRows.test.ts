@@ -57,7 +57,7 @@ test("the principal state signer read joins the transaction's signer memo", asyn
           fingerprint,
         );
         await expect(loadPrincipalStateSigner(state, tx)).resolves.toEqual({
-          isRemovedDevice: false,
+          kind: "active",
           signingPublicKey,
           userId,
         });

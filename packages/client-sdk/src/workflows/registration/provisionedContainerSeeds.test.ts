@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { deviceSignerName } from "@tearleads/crypto";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
 import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { loadVerifiedSessionRoles } from "../../data/persistence/container-contents/verifiedSessionRootPersistence";
@@ -254,6 +255,64 @@ test("another signing identity or a switched database seeds nothing", async () =
     expect(role(other.execSql, "root")).toBeUndefined();
   } finally {
     other.close();
+    close();
+  }
+});
+
+test("device-signed provisioning creates seed destination roles and verified_session_roots when deviceSigningFingerprint matches", async () => {
+  const { execSql, close } = createNativeTestExecSql();
+  const deviceFingerprint = "device-signing-key";
+  const deviceName = deviceSignerName({
+    deviceId: "11111111-1111-4111-8111-111111111111",
+    stateHash: "a".repeat(64),
+  });
+  try {
+    const deviceContainers = (await provisioned()).map((entry) => ({
+      ...entry,
+      plan: {
+        ...entry.plan,
+        event: {
+          ...entry.plan.event,
+          signerDeviceId: deviceName,
+          signerKeyFingerprint: deviceFingerprint,
+        },
+      },
+    }));
+
+    // Without matching deviceSigningFingerprint, device-signed seeds are ignored.
+    await createProvisionedContainerSeeder({
+      deviceSigningFingerprint: () => "other-device-key",
+      execSqlFor: () => execSql,
+      logError: () => undefined,
+      signingFingerprint: () => fingerprint,
+    })({
+      containers: deviceContainers,
+      database,
+      isCurrent: () => true,
+      rootContainerId: "root",
+      userId,
+    });
+    expect(role(execSql, "root")).toBeUndefined();
+    expect(await loadVerifiedSessionRoles(execSql)).toEqual([]);
+
+    // With matching deviceSigningFingerprint, both role cache and verified_session_roots populate.
+    await createProvisionedContainerSeeder({
+      deviceSigningFingerprint: () => deviceFingerprint,
+      execSqlFor: () => execSql,
+      logError: () => undefined,
+      signingFingerprint: () => fingerprint,
+    })({
+      containers: deviceContainers,
+      database,
+      isCurrent: () => true,
+      rootContainerId: "root",
+      userId,
+    });
+    expect(role(execSql, "root")?.rootContainerId).toBe("root");
+    expect(role(execSql, "metadata")?.rootContainerId).toBe("metadata");
+    const persisted = await loadVerifiedSessionRoles(execSql);
+    expect(persisted.map((entry) => entry.containerId)).toContain("root");
+  } finally {
     close();
   }
 });

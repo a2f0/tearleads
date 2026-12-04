@@ -108,6 +108,8 @@ export interface ProvisionedPrincipalHistoryRuntime {
   readonly bindLease: () => PrincipalHistoryProtectionLease | undefined;
   /** Resolves device signers when an organization was created by an enrolled device. */
   readonly deviceSigner?: TrustedUserIdentityResolver["deviceSigner"];
+  /** The enrolled device signing fingerprint, if this install signs as a device. */
+  readonly deviceSigningFingerprint?: (() => string | null) | undefined;
   /** The runtime executor, only while `database` is its ready database. */
   readonly execSqlFor: (database: ExecSqlClientLike) => ExecSql | null;
   readonly logError: (message: string | Error, cause?: unknown) => void;

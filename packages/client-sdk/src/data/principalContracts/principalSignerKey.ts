@@ -30,6 +30,7 @@ async function resolveDeviceKeyFromChain(input: {
   >;
 }): Promise<Uint8Array | null> {
   const progress = await input.userDeviceChain(input.identity, {
+    ...(input.requireActiveAtHead ? { refresh: true } : {}),
     stateHash: input.stateHash,
   });
   if (!progress) {

@@ -50,10 +50,9 @@ import {
 } from "./provisionOrganizationSystemContainers";
 
 /**
- * Identity material for the founding admin whose signatures the provisioning
- * artifacts were produced with. For registration this is the newly-created
- * user; for an additional organization it is the authenticated caller, resolved
- * from the stored `users` row.
+ * Founding admin identity material: `fingerprint` and `signingPublicKey` are
+ * the artifact signer (root on registration, or an active device on
+ * `POST /organizations`), while `rootFingerprint` is always `users.fingerprint`.
  */
 export interface OrganizationProvisioningSigner {
   readonly deviceName: string;
