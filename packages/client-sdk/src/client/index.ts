@@ -313,10 +313,8 @@ export type {
   ApproveDevicePairingOutcome,
   DevicePairingCandidate,
   InspectDevicePairingOutcome,
-  PollDevicePairingOutcome,
   RemoveUserDeviceOutcome,
   RenameUserDeviceOutcome,
-  StartedDevicePairing,
   UserDeviceSummary,
   UserDevices,
 } from "./session/installDevice";

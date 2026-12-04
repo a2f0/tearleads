@@ -31,14 +31,6 @@ import {
 } from "./deviceManagement";
 import { normalizeDeviceLabel } from "./deviceRename";
 
-export {
-  cancelDevicePairing,
-  type PollDevicePairingOutcome,
-  pollDevicePairing,
-  type StartedDevicePairing,
-  startDevicePairing,
-} from "./devicePairingInitiator";
-
 export interface DevicePairingApproverInput
   extends Omit<DeviceEnrollmentInput, "api"> {
   readonly api: DeviceEnrollmentInput["api"] &
@@ -311,7 +303,7 @@ async function completePairingRendezvous(
   input: DeadlinedApprover,
   candidate: DevicePairingCandidate,
   headStateHash: string,
-): Promise<ApproveDevicePairingOutcome> {
+): Promise<ApproveDevicePairingOutcome | null> {
   const rootSigningPublicKey = bytesToBase64(
     input.rootSigningKeyPair.signingPublicKey,
   );
@@ -339,11 +331,21 @@ async function completePairingRendezvous(
     input.request,
   );
   if (!completeResult.ok) {
-    if (completeResult.status === 404 || completeResult.status === 409) {
+    if (completeResult.status === 404) {
       return {
         deviceId: candidate.deviceId,
         status: "committed_not_delivered",
       };
+    }
+    if (completeResult.status === 409) {
+      if (completeResult.message.toLowerCase().includes("already completed")) {
+        return {
+          deviceId: candidate.deviceId,
+          status: "committed_not_delivered",
+        };
+      }
+      // Head moved underneath us before complete landed; retry with latest head.
+      return null;
     }
     return { status: "unavailable", reason: completeResult.message };
   }
@@ -368,22 +370,21 @@ export async function approveDevicePairing(
     if ((await ensurePairingRendezvousStillLive(input, candidate)) !== "live") {
       return { status: "not_found" };
     }
-    let headStateHash: string | null = null;
     for (let tries = 0; tries < MAX_ATTEMPTS; tries += 1) {
       const committed = await attemptApprovePairing(
         input,
         candidate,
         normalizedLabel,
       );
-      if (committed) {
-        headStateHash = committed.headStateHash;
-        break;
-      }
+      if (!committed) continue;
+      const completed = await completePairingRendezvous(
+        input,
+        candidate,
+        committed.headStateHash,
+      );
+      if (completed) return completed;
     }
-    if (!headStateHash) {
-      return { status: "unavailable", reason: "the chain kept changing" };
-    }
-    return await completePairingRendezvous(input, candidate, headStateHash);
+    return { status: "unavailable", reason: "the chain kept changing" };
   } catch (error) {
     if (error instanceof KeyingVerificationError) throw error;
     if (error instanceof Unavailable) {

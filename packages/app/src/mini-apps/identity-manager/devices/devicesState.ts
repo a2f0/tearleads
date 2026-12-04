@@ -37,6 +37,7 @@ export type DevicesListState =
     };
 
 export type DevicesEvent =
+  | { readonly type: "scope-reset" }
   | { readonly type: "load"; readonly request: symbol }
   | {
       readonly type: "loaded";
@@ -72,12 +73,13 @@ export type DevicesEvent =
       readonly error: string | null;
     };
 
+const INITIAL_LOAD_REQUEST = Symbol("initial-devices-load");
+
 export function createInitialDevicesState(): DevicesListState {
   return {
     devices: [],
-    error: null,
-    mutation: { status: "idle" },
-    status: "ready",
+    request: INITIAL_LOAD_REQUEST,
+    status: "loading",
   };
 }
 
@@ -185,6 +187,9 @@ export function transitionDevicesState(
   state: DevicesListState,
   event: DevicesEvent,
 ): DevicesListState {
+  if (event.type === "scope-reset") {
+    return createInitialDevicesState();
+  }
   if (event.type === "load") {
     if (
       state.status === "ready" &&

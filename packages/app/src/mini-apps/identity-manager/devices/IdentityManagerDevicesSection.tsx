@@ -343,7 +343,7 @@ function useDevicesSectionActions(dispatch: Dispatch<DevicesEvent>) {
     [dispatch, log, logError, refreshDevices, scope, tearleads],
   );
 
-  return { refreshDevices, removeDevice, renameDevice };
+  return { refreshDevices, removeDevice, renameDevice, scope };
 }
 
 export function IdentityManagerDevicesSection() {
@@ -353,12 +353,14 @@ export function IdentityManagerDevicesSection() {
     createInitialDevicesState,
   );
   const [pairDialogOpen, setPairDialogOpen] = useState(false);
-  const { refreshDevices, removeDevice, renameDevice } =
+  const { refreshDevices, removeDevice, renameDevice, scope } =
     useDevicesSectionActions(dispatch);
 
   useEffect(() => {
+    void scope;
+    dispatch({ type: "scope-reset" });
     void refreshDevices();
-  }, [refreshDevices]);
+  }, [refreshDevices, scope]);
 
   const mutation = state.status === "ready" ? state.mutation : null;
   const mutating =
@@ -378,7 +380,7 @@ export function IdentityManagerDevicesSection() {
             Refresh
           </MiniAppButton>
           <MiniAppButton
-            disabled={mutating}
+            disabled={rowDisabled}
             onClick={() => setPairDialogOpen(true)}
             type="button"
           >

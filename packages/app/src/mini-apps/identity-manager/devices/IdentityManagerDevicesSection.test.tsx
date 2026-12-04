@@ -167,6 +167,32 @@ test("lists devices, supports inline rename, remove confirmation, and pairing ap
     await waitFor(() => {
       expect(view.getByText("iPad Mini")).toBeTruthy();
     });
+
+    // committed_not_delivered surfaces guidance and still refreshes the devices list.
+    const sdk = tearleadsRef.current;
+    if (!sdk) throw new Error("expected tearleads");
+    spyOn(sdk.devices, "approvePairing").mockResolvedValueOnce({
+      deviceId: candidate.deviceId,
+      status: "committed_not_delivered",
+    });
+    fireEvent.click(view.getByRole("button", { name: "Pair a new device" }));
+    fireEvent.change(view.getByLabelText("Pairing code"), {
+      target: { value: "tearleads-pair:v1:code" },
+    });
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Continue" }));
+    });
+    await waitFor(() => {
+      expect(view.getByText("WXYZ-2345")).toBeTruthy();
+    });
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Approve Device" }));
+    });
+    await waitFor(() => {
+      expect(view.getByRole("alert").textContent).toContain(
+        "Remove that device in Devices and start again",
+      );
+    });
   } finally {
     Reflect.set(globalThis, "WebSocket", originalWebSocket);
   }

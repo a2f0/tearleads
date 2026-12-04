@@ -645,14 +645,12 @@ active device as a `UserDeviceSummary` (`deviceId`, `addedAt`, `isThisInstall`,
 `label`), `rename(deviceId, label)` returns a `RenameUserDeviceOutcome`, and
 `remove(deviceId)` returns a `RemoveUserDeviceOutcome` (`removed` with
 `thisInstall` and optional `personalOrgRotated`, `not_active`, or
-`unavailable`). For public-key device pairing, a new install calls
-`startPairing()`, `pollPairing(started)`, and `cancelPairing(started)`
-(`StartedDevicePairing`, `PollDevicePairingOutcome`), while an existing signed-in
-install calls `inspectPairing(rawToken)` and `approvePairing(candidate, options)`
-(`DevicePairingCandidate`, `InspectDevicePairingOutcome`,
-`ApproveDevicePairingOutcome`). The root entry point exports those types and the
-facade's type, `UserDevices`. Sessions report the device that opened them as
-`UserSession.deviceId`.
+`unavailable`). To approve a new device via public-key pairing, an existing
+signed-in install calls `inspectPairing(rawToken)` and
+`approvePairing(candidate, options)` (`DevicePairingCandidate`,
+`InspectDevicePairingOutcome`, `ApproveDevicePairingOutcome`). The root entry
+point exports those types and the facade's type, `UserDevices`. Sessions report
+the device that opened them as `UserSession.deviceId`.
 
 ## Package Contract
 

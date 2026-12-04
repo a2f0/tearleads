@@ -142,9 +142,10 @@ async function enforcePairingCreateRateLimit(
   runtime: ApiServiceRuntime,
   clientIp: string | null,
 ): Promise<void> {
-  if (!clientIp) return;
-  await serializeRateLimitBucket(clientIp, async () => {
-    const key = `${RATE_LIMIT_KEY_PREFIX}${clientIp}`;
+  // Always apply a rate-limit bucket (fail closed even if edge/socket IP is absent).
+  const bucket = clientIp ?? "unattributed";
+  await serializeRateLimitBucket(bucket, async () => {
+    const key = `${RATE_LIMIT_KEY_PREFIX}${bucket}`;
     const nowMs = Date.now();
     const windowMs = DEVICE_PAIRING_RATE_LIMIT_WINDOW_SECONDS * 1000;
     const raw = await runtime.keyValueStore.get(key);

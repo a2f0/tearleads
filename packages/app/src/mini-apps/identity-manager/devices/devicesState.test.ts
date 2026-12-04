@@ -67,13 +67,17 @@ test("load ignores stale requests and does not interrupt in-flight mutations", (
     status: "ready",
   });
 
-  // Cancel and load are both ignored while renaming is in flight.
+  // Cancel and load are both ignored while renaming is in flight,
+  // while scope-reset clears the state cleanly.
   expect(transitionDevicesState(state, { type: "cancel-mutation" })).toBe(
     state,
   );
   expect(
     transitionDevicesState(state, { request: Symbol("load-3"), type: "load" }),
   ).toBe(state);
+  expect(transitionDevicesState(state, { type: "scope-reset" }).status).toBe(
+    "loading",
+  );
 
   // Stale rename-finished is ignored; matching one settles cleanly.
   expect(

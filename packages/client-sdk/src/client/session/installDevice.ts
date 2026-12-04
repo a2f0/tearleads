@@ -18,15 +18,10 @@ import {
 import {
   type ApproveDevicePairingOutcome,
   approveDevicePairing,
-  cancelDevicePairing,
   type DevicePairingApproverInput,
   type DevicePairingCandidate,
   type InspectDevicePairingOutcome,
   inspectDevicePairing,
-  type PollDevicePairingOutcome,
-  pollDevicePairing,
-  type StartedDevicePairing,
-  startDevicePairing,
 } from "./devicePairing";
 import { type RenameUserDeviceOutcome, renameUserDevice } from "./deviceRename";
 import type { DeviceEncryptionKeyScope } from "./installDeviceState";
@@ -195,20 +190,6 @@ export interface UserDevices {
     candidate: DevicePairingCandidate,
     options?: { readonly label?: string | null | undefined },
   ): Promise<ApproveDevicePairingOutcome>;
-  /**
-   * Initiating new device (unauthenticated): generates fresh device keys,
-   * opens a pairing rendezvous, and returns the out-of-band token & SAS code.
-   */
-  startPairing(): Promise<StartedDevicePairing>;
-  /**
-   * Initiating new device (unauthenticated): polls the rendezvous status and
-   * verifies the approving device's HMAC approval tag against the local nonce.
-   */
-  pollPairing(started: StartedDevicePairing): Promise<PollDevicePairingOutcome>;
-  /** Best-effort cancellation of a pending rendezvous on the initiating device. */
-  cancelPairing(
-    started: Pick<StartedDevicePairing, "pairingId" | "statusToken">,
-  ): Promise<void>;
 }
 
 type CreateUserDevicesDependencies = Pick<
@@ -339,21 +320,9 @@ export function createUserDevices(
   return {
     approvePairing: async (candidate, options) =>
       report(() => approveDevicePairing(input(), candidate, options)),
-    cancelPairing: (started) => cancelDevicePairing(dependencies.api, started),
     inspectPairing: async (rawToken) =>
       report(() => inspectDevicePairing(input(), rawToken)),
     list: async () => report(() => listUserDevices(input())),
-    pollPairing: (started) =>
-      runWithSecurityIncidentReporting(
-        dependencies.reportSecurityIncident,
-        {
-          objectId: "",
-          objectKind: "user",
-          operation: "user.devices.pair",
-          organizationId: dependencies.session().organizationId,
-        },
-        () => pollDevicePairing(dependencies.api, started),
-      ),
     remove: async (deviceId) => {
       // The sign-in the removal runs in, which a verified renewal keeps
       // under a new token. A later sign-in decides its own key.
@@ -391,7 +360,6 @@ export function createUserDevices(
     },
     rename: async (deviceId, label) =>
       report(() => renameUserDevice(input(), deviceId, label)),
-    startPairing: () => startDevicePairing(dependencies.api),
   };
 }
 
@@ -402,9 +370,7 @@ export type {
   DeviceEncryptionKeyScope,
   DevicePairingCandidate,
   InspectDevicePairingOutcome,
-  PollDevicePairingOutcome,
   RemoveUserDeviceOutcome,
   RenameUserDeviceOutcome,
-  StartedDevicePairing,
   UserDeviceSummary,
 };
