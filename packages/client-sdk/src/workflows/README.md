@@ -187,8 +187,9 @@ does not estimate undiscovered objects or blob reads.
 ## Documents
 
 [`deriveStableDocumentId(localId)`](../data/documents/shared/stableDocumentId.ts)
-derives the first-creation ID. Persisted remote and recovery IDs take
-precedence. See
+derives the first-creation ID, and `SELF_CONTACT_DOCUMENT_ID_PREFIX` names the
+shared canonical prefix for personal "Me" contact local IDs. Persisted remote
+and recovery IDs take precedence. See
 [document identity](../../../../docs/developer/client-sdk/public-api.md#document-identity).
 [`loadPersistedDocumentContent`](documents/historyContent.ts) returns a detached
 document for inspection.

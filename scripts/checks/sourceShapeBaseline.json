@@ -60,8 +60,8 @@
       "bytes": 16248
     },
     "docs/developer/client-sdk/public-api.md": {
-      "lines": 801,
-      "bytes": 58348
+      "lines": 803,
+      "bytes": 58482
     },
     "docs/limits-hard.md": {
       "lines": 396,
@@ -80,8 +80,8 @@
       "bytes": 24668
     },
     "formal/document-sync/PeerOwnership.tla": {
-      "lines": 444,
-      "bytes": 20586
+      "lines": 550,
+      "bytes": 25411
     },
     "formal/document-sync/RawHistoryRecovery.tla": {
       "lines": 593,
@@ -96,12 +96,12 @@
       "bytes": 38101
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 827,
-      "bytes": 24324
+      "lines": 828,
+      "bytes": 24359
     },
     "packages/client-sdk/src/workflows/README.md": {
-      "lines": 597,
-      "bytes": 45272
+      "lines": 598,
+      "bytes": 45381
     },
     "packages/crypto/src/index.ts": {
       "lines": 581,

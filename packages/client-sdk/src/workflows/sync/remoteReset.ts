@@ -105,13 +105,21 @@ async function clearDerivedRemoteTablesInTransaction(input: {
 // organization before running local purge recovery, fold its old rows into
 // the already-hydrated replacement rows instead of colliding on ids.
 async function foldPreHydratedReplacementRows(input: {
+  documentProjectors?: RemoteResetInput["documentProjectors"];
   lockedExecSql: ExecSql;
   now: string;
   replacement: NonNullable<RemoteResetInput["replacement"]>;
   replacementIds: PurgeReplacementIdMaps;
   tx: ClientSQLiteTransactionScope;
 }) {
-  const { lockedExecSql, now, replacement, replacementIds, tx } = input;
+  const {
+    documentProjectors,
+    lockedExecSql,
+    now,
+    replacement,
+    replacementIds,
+    tx,
+  } = input;
   const existingReplacementContainerIds =
     replacementIds.containerIds.size > 0
       ? await findExistingReplacementContainerIds({
@@ -123,6 +131,7 @@ async function foldPreHydratedReplacementRows(input: {
   const mergedDocumentTargets =
     replacementIds.documentRecoveryIds.size > 0
       ? await mergePreHydratedReplacementDocuments({
+          documentProjectors,
           documentRecoveryIds: replacementIds.documentRecoveryIds,
           lockedExecSql,
           now,
@@ -158,6 +167,7 @@ async function clearRemoteSyncStateInTransaction(input: {
   const { existingReplacementContainerIds, mergedDocumentTargets } =
     reset.replacement && replacementIds
       ? await foldPreHydratedReplacementRows({
+          documentProjectors: reset.documentProjectors,
           lockedExecSql,
           now,
           replacement: reset.replacement,

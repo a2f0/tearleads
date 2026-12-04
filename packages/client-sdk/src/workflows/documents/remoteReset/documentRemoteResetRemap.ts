@@ -5,7 +5,10 @@ import {
   exportFullHistorySnapshot,
 } from "@tearleads/loro";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
-import { readStoredDocumentState } from "../../../data/documents/documentKinds";
+import {
+  type DocumentProjectorRegistryInput,
+  readStoredDocumentState,
+} from "../../../data/documents/documentKinds";
 import { deleteDocumentCalendarIndexInTransaction } from "../../../data/persistence/documents/internal/documentCalendarIndexPersistence";
 import { deleteDocumentSearchIndexInTransaction } from "../../../data/persistence/documents/internal/documentSearchIndexPersistence";
 import { CLEARED_DOCUMENT_SYNC_FAILURE } from "../../../data/persistence/documents/records/documentSyncFailurePersistence";
@@ -374,6 +377,8 @@ async function refreshMergedDocumentProjection(input: {
       set: { text: projected.text },
     })
     .run();
+  // Deleting the search and calendar index rows marks the merged document for
+  // re-indexing on the next backfill pass (which uses the host's projectors).
   await deleteDocumentSearchIndexInTransaction(lockedExecSql, existingLocalId);
   await deleteDocumentCalendarIndexInTransaction(
     lockedExecSql,
@@ -389,6 +394,7 @@ async function refreshMergedDocumentProjection(input: {
  * existing remote document without creating duplicate rows in `documents`.
  */
 export async function mergePreHydratedReplacementDocuments(input: {
+  readonly documentProjectors?: DocumentProjectorRegistryInput | undefined;
   readonly documentRecoveryIds: ReadonlyMap<string, string>;
   readonly lockedExecSql: ExecSql;
   readonly now: string;
@@ -413,7 +419,7 @@ export async function mergePreHydratedReplacementDocuments(input: {
       existingLocalId,
       now: input.now,
       oldLocalId,
-      project: readStoredDocumentState,
+      project: (doc) => readStoredDocumentState(doc, input.documentProjectors),
       tx: input.tx,
     });
     if (projected) {

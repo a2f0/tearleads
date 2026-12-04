@@ -422,7 +422,7 @@ async function finalizeContainerMetadataSync(input: {
   // A superseded save ran no recorder; the next pull judges its page again.
   verdicts.settle(input.runtime.util.logError);
 
-  const unparked =
+  const resumedDeferredWrites =
     !persisted.pullContinuationSuperseded &&
     settleMetadataQueuedWriteDeferralAfterSync({
       acceptedRecoveryBaseline: synced.acceptedRecoveryBaseline,
@@ -437,7 +437,7 @@ async function finalizeContainerMetadataSync(input: {
       ? { resumedEarlierPull: true as const }
       : {}),
     shouldRequestFollowupSync:
-      unparked ||
+      resumedDeferredWrites ||
       shouldRequestContainerMetadataFollowup({
         persisted,
         settleOutgoingPass: () =>

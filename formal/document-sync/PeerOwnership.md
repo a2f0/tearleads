@@ -59,7 +59,10 @@ forged update.
   counter 0, and one the server refuses stays queued. They import the
   committed log (`Pull`) and record what they saw committed (`known`).
 - A refused device forks at `ForkPoint` and rebases its unsent operations onto
-  a fresh secret peer (`Rebase`).
+  a fresh secret peer (`Rebase`) when the refusal's frontiers cover what it saw
+  committed (`SeenCommitted`), or relays the missing committed operations under
+  their original op ids (`Relay`) when a stale owner recreation lowered a
+  peer's frontier below `SeenCommitted` on a dependency refusal.
 - A dishonest member commits forged content at one counter of a peer it can
   name (`Forge`): a re-assertion below F, or the peer's next counter. Or it
   commits an op on its own peer whose payload depends on a nameable peer's
@@ -67,8 +70,13 @@ forged update.
   name peers in the committed log, and with `PublicPeers` every device's
   current peer (`Nameable`).
 - A republisher recreates the document from its full committed history
-  (`Recreate`), at most `MaxRecreations` times, claiming every peer in that
-  history without losing committed operations.
+  (`Recreate`), claiming every peer in that history without losing committed
+  operations, or a stale sibling device of owner `u1` recreates the document
+  after a personal-organization billing purge from a strict per-peer prefix of
+  committed history (`OwnerStaleRecreate`, bounded together with `Recreate` by
+  `MaxRecreations`) while non-owner device `2` (`u2`) joins the replacement as
+  a fresh share on a fresh secret peer. Another owner device holding the full
+  pre-purge history may republish it under `u1` (`OwnerRestore`).
 - Readers judge the committed log in server order (`Reader`, `JudgeFrom`): an
   entry is void when it reuses a held op id with other content, depends on an
   op id they do not hold, or depends on other op ids than it declares
@@ -92,10 +100,10 @@ uncommitted dependencies.
 | `Frontier` | [`readCommittedDocumentPeers`](../../packages/api/src/documents/documentPeerOwners.ts), which reads each named peer's highest committed span end with its owner row |
 | `RefusedPeers` / `refusal` | the 409 `document_sync_peer_owned`, or `document_sync_dependency_uncommitted` when no span is refused, whose `peerFrontiers` name at most [`MAX_DOCUMENT_PEER_FRONTIERS`](../../packages/validators/src/response/documentSyncError.ts) refused peers with the frontier committed before the request, which rolls back |
 | `deps` and an entry's declared set | the `dependencyVersionVector` that [`encryptDocumentPendingUpdate`](../../packages/client-sdk/src/data/documents/shared/crypto.ts) reads from the payload with [`getImportBlobMetadata`](../../packages/loro/src/importMetadata.ts) and signs in [`computeDocumentContentRecordMetadataHash`](../../packages/crypto/src/keying/core/canonical.ts); the server stores it in `documentUpdates.dependencyVersionVector` and serves it |
-| `Rebase` / `ForkPoint` / `Renumber` | [`rebaseOntoFreshPeer`](../../packages/client-sdk/src/data/documents/shared/sync/peerRebase.ts), which cuts each refused peer at min(live, F), keeps every other peer whole, and writes the cut operations' net effect under a fresh peer; the sync failure action `rebase_peer` hands the refusal to [`planPeerRefusalRecovery`](../../packages/client-sdk/src/data/documents/shared/sync/peerRefusalRecovery.ts), which runs it, and the pass resubmits |
-| `known` | the record's `committedVersion`, which [`settleDocumentSyncResponseInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/documentCommittedVersionPersistence.ts) raises with the spans a sync response showed ([`documentSyncCommittedVersions`](../../packages/client-sdk/src/workflows/documents/sync/syncCommittedVersions.ts): acknowledged outgoing updates and accepted served updates) and [`installDocumentPeerRebase`](../../packages/client-sdk/src/data/persistence/documents/records/peerRebaseInstall.ts) raises with what the recovery knew; [`knownCommittedOf`](../../packages/client-sdk/src/data/documents/shared/sync/peerRebase.ts) reads it no further than the live document |
+| `Rebase` / `ForkPoint` / `Renumber` / `Relay` / `Regressed` / `Lost` | [`rebaseOntoFreshPeer`](../../packages/client-sdk/src/data/documents/shared/sync/peerRebase.ts) cuts each refused peer at min(live, F) when frontiers cover committed history, keeps every other peer whole, and writes the cut operations' net effect under a fresh peer; when a `document_sync_dependency_uncommitted` refusal names a frontier below committed history, [`planPeerRefusalRecovery`](../../packages/client-sdk/src/data/documents/shared/sync/peerRefusalRecovery.ts) plans a `relay` that queues the missing operations under their own ids without rebasing (and returns `nothing_to_cut` on a regressed `document_sync_peer_owned` refusal). The sync failure action `rebase_peer` hands the refusal to [`rebaseAfterPeerRefusal`](../../packages/client-sdk/src/workflows/documents/sync/syncPeerRebase.ts) and the pass resubmits |
+| `known` / `SeenCommitted` | the record's `committedVersion`, which [`settleDocumentSyncResponseInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/documentCommittedVersionPersistence.ts) raises with the spans a sync response showed ([`documentSyncCommittedVersions`](../../packages/client-sdk/src/workflows/documents/sync/syncCommittedVersions.ts): acknowledged outgoing updates and accepted served updates) and [`installDocumentPeerRebase`](../../packages/client-sdk/src/data/persistence/documents/records/peerRebaseInstall.ts) raises with what the recovery knew; [`knownCommittedOf`](../../packages/client-sdk/src/data/documents/shared/sync/peerRebase.ts) reads it no further than the live document |
 | `CurrentPeer` / `Nameable` | [`recordPeerSeed`](../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts), which derives a record's peer from a device-local secret seed |
-| `Recreate` | any full-history recreation of a document under another user, which claims every peer in the republished history for the republisher so a lagging writer rebases unsent operations onto a fresh secret peer. Under personal-organization billing-purge recovery, [`deleteOrganizationRemoteRows`](../../packages/api/src/workflows/billing/organizationPurgeRows.ts) deletes the old rows and reserves the old ids while [`recoverPurgedSessionOrganization`](../../packages/client-sdk/src/client/session/sessionPurgeRecovery.ts) derives fresh deterministic replacement ids ([`buildPurgeReplacementIdMaps`](../../packages/client-sdk/src/workflows/sync/purgeReplacementIds.ts)) in [`clearRemoteSyncState`](../../packages/client-sdk/src/workflows/sync/remoteReset.ts) so same-id cross-user recreation no longer occurs there; a single-document purge ([`runPurgeDocumentWorkflow`](../../packages/api/src/workflows/documents/mutations/purgeDocument.ts)) keeps its signed purge event so its id cannot be recreated |
+| `Recreate` / `OwnerStaleRecreate` / `OwnerRestore` | full-history recreation under another user claims every peer in the republished history so a lagging writer rebases unsent operations onto a fresh secret peer; same-user multi-device billing-purge recovery runs through [`deleteOrganizationRemoteRows`](../../packages/api/src/workflows/billing/organizationPurgeRows.ts) (which deletes old rows and reserves old ids) and [`recoverPurgedSessionOrganization`](../../packages/client-sdk/src/client/session/sessionPurgeRecovery.ts), which derives fresh deterministic replacement ids ([`buildPurgeReplacementIdMaps`](../../packages/client-sdk/src/workflows/sync/purgeReplacementIds.ts)) in [`clearRemoteSyncState`](../../packages/client-sdk/src/workflows/sync/remoteReset.ts) so the owner's fresher devices relay or republish onto the replacement under one user while re-invited non-owner members hydrate as fresh shares on fresh secret peers; a single-document purge ([`runPurgeDocumentWorkflow`](../../packages/api/src/workflows/documents/mutations/purgeDocument.ts)) keeps its signed purge event so its id cannot be recreated |
 | `Reader` / `JudgeFrom` / `Pull` | [`judgeOnScratch`](../../packages/client-sdk/src/data/documents/shared/sync/documentSyncScratchHistory.ts), which voids the later carrier of a reused op id and an update whose dependencies it lacks |
 | `Unreadable` | [`assertDecryptedDocumentUpdateMetadata`](../../packages/client-sdk/src/data/documents/shared/documentUpdateIntegrity.ts), which voids at stage `loro_metadata` an update whose decoded dependencies differ from its declared ones |
 | `Forge` / `ForgeDependent` | a modified client's request, judged by the same `claimDocumentPeers` |
@@ -150,13 +158,17 @@ that:
   device committed passes, and the invariant does not depend on the server's
   own owner rows;
 - an honest request is refused only for a span past F on a peer another user
-  owns: never for a re-assertion within F, nor for a committed dependency
+  owns, or for a dependency a stale owner recreation omitted: never for a
+  re-assertion within F, nor for a committed dependency
   (`ReassertionsNeverRefused`);
 - a device is refused only after a recreation and rebases at most once for each
   (`RebaseCannotLoop`);
 - no reader, fresh or a device, holds one honest edit under two op ids
   (`NoDuplication`): no honest device writes again, under another peer, an
   operation that was committed;
+- after a stale owner recreation, another owner device republishing the full
+  pre-purge history is never refused by peer ownership
+  (`RestoreNeverRefused`);
 - no device accepts a committed update that a fresh reader voids
   (`ReadersAgree`), so nothing a device builds on is void for the other
   readers. A device voiding what a fresh reader accepts is a preemption of its
@@ -173,10 +185,10 @@ another rebase, which the model does not exercise.
 honest edit's content is eventually committed and accepted by readers,
 possibly under a rebased peer.
 
-Only a device's own steps are fair: `Submit`, `Rebase`, and `Pull`. Edits are
-not, and the property speaks only of edits queued. The dishonest member and
-the republisher have no fairness. Every honest device recovers with its own
-steps alone without waiting on another user or device.
+Only a device's own steps are fair: `Submit`, `Rebase`, `Relay`, and `Pull`.
+Edits are not, and the property speaks only of edits queued. The dishonest
+member, recreations, and `OwnerRestore` have no fairness. Every honest device
+recovers with its own steps alone without waiting on another user or device.
 
 ## Negative Controls
 
@@ -191,18 +203,18 @@ named violation on every run:
 | `PublicPeers = TRUE` | `HonestUpdatesAccepted`: the dishonest member claims a device's peer at counter 0 before its first commit, so the device's update is a re-assertion within F that every reader voids |
 | `NoDependencyCheck = TRUE` | `ReadersAgree`: after a device's first commit, while it holds its next counter unsent, the dishonest member commits an op depending on that counter; the device accepts it and a fresh reader voids it |
 | `NoDeclaredJudge = TRUE` | `ReadersAgree`: the same forged op declares no dependency, so the server's dependency rule passes it, and only the device accepts it |
+| `NoRelay = TRUE` | `NoDuplication`: after `OwnerStaleRecreate` omits a committed op, the owner's fresher device forks at the regressed frontier and rewrites the committed op onto a fresh peer, so `Reader` holds both copies once `OwnerRestore` republishes the original |
 
 ## Outside the Model
 
 - The causal closure `rebaseOntoFreshPeer` takes before it cuts: an operation
   on an unnamed peer that depends on a cut one is cut too. `Rebase` here keeps
   every unnamed peer whole.
-- Same-owner multi-device billing-purge recovery: after a billing purge, only
-  the personal organization's owner recovers into freshly derived container and
-  document ids (`buildPurgeReplacementIdMaps`), so all recovering owner devices
-  share one user identity and converge without cross-user peer ownership
-  conflicts. Re-invited non-owner members hydrate recreated folders as fresh
-  shares under those newly derived ids.
+- A remote reset's `known` clearance and re-queued full history: `clearRemoteSyncState`
+  clears `committedVersion` on the recovering owner device and queues its whole
+  history from counter zero; the model keeps `known` on owner device 1 across
+  `OwnerStaleRecreate` so `Relay` and `NoDuplication` are exercised directly on
+  dependency refusals against a stale sibling's seed.
 - Dependencies as Loro records them: the frontier of the ops a change was made
   on. An honest update here depends on everything the device holds that it
   does not carry, which is that frontier's closure.
@@ -222,11 +234,13 @@ named violation on every run:
 
 ## Bounds
 
-The configuration bounds two edits per device, one recreation, and one forgery
-(247,910 generated and 79,755 distinct states at depth 19 in about 23 seconds).
-Within these bounds, ordinary peer ownership prevents preemption, secret peers
-prevent pre-commit squatting, signed dependency declarations keep all readers
-aligned, a full-history recreation followed by `Rebase` lands every queued edit
-without duplicating committed operations, and write liveness holds
-unconditionally. This is exhaustive bounded model checking, not an unbounded
-proof.
+The configuration bounds two edits per device, one recreation (either a
+full-history `Recreate` or a same-user stale `OwnerStaleRecreate`), and one
+forgery (815,204 generated and 223,607 distinct states at depth 19 in about
+31 seconds). Within these bounds, ordinary peer ownership prevents preemption,
+secret peers prevent pre-commit squatting, signed dependency declarations keep
+all readers aligned, a full-history recreation followed by `Rebase` and a stale
+owner billing-purge recreation followed by `Relay` both land every queued edit
+without duplicating committed operations, `OwnerRestore` is never refused, and
+write liveness holds unconditionally. This is exhaustive bounded model
+checking, not an unbounded proof.

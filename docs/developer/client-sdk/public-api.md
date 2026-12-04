@@ -411,7 +411,9 @@ do not silently clear pins or checkpoints to make obsolete data load.
 ### Document identity
 
 [`deriveStableDocumentId(localId)`](../../../packages/client-sdk/src/data/documents/shared/stableDocumentId.ts)
-plans a remote ID. Sync prefers a stored `DocumentRecord.documentId` or
+plans a remote ID, and `SELF_CONTACT_DOCUMENT_ID_PREFIX` (`"self_contact_v1_"`)
+exports the shared canonical prefix for personal "Me" contact local IDs. Sync
+prefers a stored `DocumentRecord.documentId` or
 `DocumentRecord.recoveryDocumentId`.
 [`createDocumentHeadLinkSetLoader(runtime)`](../../../packages/client-sdk/src/workflows/container-contents/tombstones/documentTombstoneEvidence.ts)
 verifies a known ID's signed links. Seed within the active organization. A

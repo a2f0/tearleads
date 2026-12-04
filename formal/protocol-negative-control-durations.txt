@@ -277,6 +277,7 @@
 1 outgoing-merge-across-checkpoint
 1 outgoing-merge-reuses-update-id
 1 peer-ownership-no-dependency-check
+1 peer-ownership-no-relay
 1 peer-ownership-undeclared-dependency
 1 pending-removal-loses-detach-marker
 1 pending-removal-unmapped-in-open-store

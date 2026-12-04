@@ -166,6 +166,7 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "PurgedOrganizationRecoveryBillingRequiredError",
   "ROSTER_PROFILE_DOCUMENT_KIND",
   "RemoteDocumentService",
+  "SELF_CONTACT_DOCUMENT_ID_PREFIX",
   "SyncBillingGate",
   "Tearleads",
   "TwoFactorLoginError",

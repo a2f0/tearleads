@@ -1,9 +1,11 @@
-import { deriveStableDocumentId } from "../../data/documents/shared/stableDocumentId";
+import {
+  deriveStableDocumentId,
+  SELF_CONTACT_DOCUMENT_ID_PREFIX,
+} from "../../data/documents/shared/stableDocumentId";
 
 const CONTAINER_ID_DOMAIN = "tearleads:purge-replacement:container:v1";
 const DOCUMENT_ID_DOMAIN = "tearleads:purge-replacement:document:v1";
 const HKDF_SALT_PREFIX = "tearleads.purge-replacement-ids.hkdf-salt.v1";
-const CANONICAL_SELF_CONTACT_LOCAL_ID_PREFIX = "self_contact_v1_";
 const UTF8_ENCODER = new TextEncoder();
 
 export interface PurgeReplacementIdInput {
@@ -182,7 +184,7 @@ export async function buildPurgeReplacementIdMaps(input: {
       .filter((row) => row.appKind === "documents")
       .map(async (row) => {
         const isCanonicalSelfContact = row.localId.startsWith(
-          CANONICAL_SELF_CONTACT_LOCAL_ID_PREFIX,
+          SELF_CONTACT_DOCUMENT_ID_PREFIX,
         );
         const previousId =
           row.documentId ??

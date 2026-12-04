@@ -88,7 +88,9 @@ when the owner re-invites a member and shares a recreated folder:
 
 - The member's device keeps its archived pre-purge local rows under their old
   ids and old organization untouched, with no SQLite primary-key or unique-index
-  collisions and no cross-organization container rebind.
+  collisions and no cross-organization container rebind. Any unsynced pre-purge
+  local edits the member had queued remain in that archived copy and are never
+  merged or relayed into the replacement share.
 - The re-shared folder and its documents hydrate as fresh shares under the new
   ids, with fresh per-record Loro writer peers. The member's edits land
   immediately without replaying pre-purge CRDT streams or colliding on
@@ -97,6 +99,11 @@ when the owner re-invites a member and shares a recreated folder:
   [roster](../../glossary/principals.md#organization-roster-entry) status
   automatically grants access in the replacement organization; a former member
   only sees recreated folders after being invited and explicitly granted access.
+- Switching recovery from same-id rebind to HKDF-derived replacement ids and
+  removing cross-purge member rebind is a flag-day contract change (part of
+  [#3588](https://github.com/a2f0/tearleads/issues/3588)): owners and members
+  must run the updated SDK and API together rather than mixing old same-id
+  recreation with clients that refuse foreign cross-organization rebinds.
 
 Normal clients should call `session.recoverPurgedOrganization(...)` only after
 the server reports `purged`. The session provisions a replacement personal

@@ -637,6 +637,7 @@ export {
   RemoteDocumentService,
   readPullContinuation,
   resolveDocumentCreateAuthor,
+  SELF_CONTACT_DOCUMENT_ID_PREFIX,
   subscribeRuntimeHealth,
   unwrapContainerKekPath,
   unwrapDocumentContentKeyTarget,

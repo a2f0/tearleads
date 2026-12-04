@@ -1,3 +1,4 @@
+import type { DocumentProjectorRegistryInput } from "../../data/documents";
 import {
   loadRemoteResetPrincipalScope,
   type RemoteResetPrincipalKey,
@@ -22,6 +23,7 @@ export interface RemoteResetReplacement {
 }
 
 export interface RemoteResetInput {
+  readonly documentProjectors?: DocumentProjectorRegistryInput | undefined;
   readonly organizationId: string;
   readonly replacement?: RemoteResetReplacement | undefined;
 }

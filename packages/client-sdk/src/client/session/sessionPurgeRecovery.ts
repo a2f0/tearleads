@@ -1,4 +1,5 @@
 import type { ApiClient } from "@tearleads/api-client";
+import type { DocumentProjectorRegistryInput } from "../../data/documents";
 import {
   createApiUserDeviceChainSource,
   createUserDeviceChainResolver,
@@ -25,6 +26,7 @@ import type {
 interface SessionPurgeRecoveryDependencies {
   api: Pick<ApiClient, "clearWriterProjectionCaches">;
   database: Pick<Database, "requireExecSql">;
+  documentProjectors?: DocumentProjectorRegistryInput | undefined;
   identity: Pick<Identity, "snapshot">;
   identityTrustDomain?: string | null | undefined;
   log: (message: string) => void;
@@ -260,6 +262,7 @@ export async function recoverPurgedSessionOrganization(
   const reset = await clearRemoteSyncState(
     execSql,
     {
+      documentProjectors: dependencies.documentProjectors,
       organizationId,
       replacement: {
         idDerivationSecret,
@@ -270,6 +273,11 @@ export async function recoverPurgedSessionOrganization(
     isRecoveryCurrent,
   );
   if (!isRecoveryCurrent()) return null;
+  // Local ids and projections are already remapped in SQLite; retire cached
+  // stores and projections now so a later finalization failure or supersede
+  // cannot leave live stores pointed at pre-remap ids.
+  dependencies.api.clearWriterProjectionCaches();
+  dependencies.onRemoteSyncReset?.();
   const finalized = await finalizeRecoveredReplacement({
     api: dependencies.api,
     execSql,
@@ -281,8 +289,6 @@ export async function recoverPurgedSessionOrganization(
     userId,
   });
   if (!finalized) return null;
-  dependencies.api.clearWriterProjectionCaches();
-  dependencies.onRemoteSyncReset?.();
   session.setContext({
     containerId: replacement.containerId,
     defaultOrganizationId: replacement.organizationId,

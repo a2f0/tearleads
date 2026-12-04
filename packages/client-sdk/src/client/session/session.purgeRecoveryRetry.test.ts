@@ -224,6 +224,7 @@ test("recovery retries server finalization after the local reset commits", async
     setAuthToken: () => undefined,
   } as unknown as ApiClient;
   const identity = createIdentity({}, noIdentityChange, () => undefined);
+  let remoteSyncResetCount = 0;
   const session = createSession({
     identityTrustDomain: "https://api.example.test",
     api,
@@ -231,6 +232,9 @@ test("recovery retries server finalization after the local reset commits", async
     identity,
     log: () => undefined,
     logError: () => undefined,
+    onRemoteSyncReset: () => {
+      remoteSyncResetCount += 1;
+    },
     onUserIdentityAvailable: async () => undefined,
   });
 
@@ -272,6 +276,9 @@ test("recovery retries server finalization after the local reset commits", async
       true,
     ]);
     expect(session.organizationId).toBe(oldOrganizationId);
+    // The local SQLite id remap already committed before finalization threw,
+    // so cached stores must already have been rotated off the old ids.
+    expect(remoteSyncResetCount).toBe(1);
     expect(
       await getClientSQLitePersistenceRuntime(execSql)
         .db.select()

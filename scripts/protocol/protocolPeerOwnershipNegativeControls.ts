@@ -52,4 +52,12 @@ export const PEER_OWNERSHIP_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     expect: { kind: "invariant", name: "ReadersAgree" },
     why: "Unless readers compare an update's dependencies with those it declares, a member declares none, passes the dependency rule, and the device alone accepts its update (#3194).",
   },
+  {
+    id: "peer-ownership-no-relay",
+    module: MODULE,
+    config: CONFIG,
+    constants: { NoRelay: "TRUE" },
+    expect: { kind: "invariant", name: "NoDuplication" },
+    why: "An owner device that forks at a frontier a stale sibling's billing-purge recreation lowered writes committed operations again on a fresh peer, and a reader holds both copies once another owner device republishes the originals (#3263, #3588).",
+  },
 ];
