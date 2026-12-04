@@ -41,7 +41,7 @@ export function normalizeDeviceLabel(
     !trimmed.isWellFormed() ||
     TEXT_ENCODER.encode(trimmed).byteLength > MAX_USER_DEVICE_LABEL_BYTES
   ) {
-    throw new Error(
+    throw new Unavailable(
       `Device label must be at most ${MAX_USER_DEVICE_LABEL_BYTES} UTF-8 bytes.`,
     );
   }
@@ -151,9 +151,9 @@ export async function renameUserDevice(
   deviceId: string,
   label: string | null,
 ): Promise<RenameUserDeviceOutcome> {
-  const normalized = normalizeDeviceLabel(label);
   const input = deadlined(caller);
   try {
+    const normalized = normalizeDeviceLabel(label);
     for (let tries = 0; tries < MAX_ATTEMPTS; tries += 1) {
       const outcome = await attemptRename(input, deviceId, normalized);
       if (outcome) return outcome;

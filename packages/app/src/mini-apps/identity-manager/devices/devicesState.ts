@@ -10,6 +10,7 @@ export type DevicesMutationState =
   | {
       readonly status: "renaming";
       readonly deviceId: string;
+      readonly draft: string;
       readonly request: symbol;
     }
   | {
@@ -128,6 +129,7 @@ function transitionRenameMutation(
       error: null,
       mutation: {
         deviceId: mutation.deviceId,
+        draft: mutation.draft,
         request: event.request,
         status: "renaming",
       },
@@ -184,6 +186,13 @@ export function transitionDevicesState(
   event: DevicesEvent,
 ): DevicesListState {
   if (event.type === "load") {
+    if (
+      state.status === "ready" &&
+      (state.mutation.status === "renaming" ||
+        state.mutation.status === "removing")
+    ) {
+      return state;
+    }
     return {
       devices: state.devices,
       request: event.request,

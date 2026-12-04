@@ -304,4 +304,61 @@ describe("client-sdk device rename and public-key pairing", () => {
       user.close();
     }
   });
+
+  test("refuses expired pairing before mutating chain, distinguishes committed_not_delivered, and bounds UTF-8 labels", async () => {
+    const user = await createUser();
+    const laptop = await user.install("edge-laptop");
+    try {
+      await laptop.enroll();
+      const { api, records } = attachInMemoryPairingRendezvous(
+        laptop.input.api,
+      );
+      const laptopInput = { ...laptop.input, api };
+
+      // 1. Over-limit UTF-8 emoji label returns unavailable outcome instead of throwing.
+      const held = await laptop.held();
+      if (!held) throw new Error("expected enrolled laptop");
+      expect(
+        await renameUserDevice(laptopInput, held.deviceId, "🔐".repeat(40)),
+      ).toMatchObject({ status: "unavailable" });
+
+      // 2. Expired rendezvous returns not_found without adding the device to the chain.
+      const expiredStart = await startDevicePairing(api);
+      const inspectedExpired = await inspectDevicePairing(
+        laptopInput,
+        expiredStart.token,
+      );
+      if (inspectedExpired.status !== "ready")
+        throw new Error("expected ready");
+      records.delete(expiredStart.pairingId);
+
+      expect(
+        await approveDevicePairing(laptopInput, inspectedExpired.candidate),
+      ).toEqual({ status: "not_found" });
+      expect(await listUserDevices(laptopInput)).toHaveLength(1);
+
+      // 3. Complete failing with 404 after commit reports committed_not_delivered.
+      const raceStart = await startDevicePairing(api);
+      const inspectedRace = await inspectDevicePairing(
+        laptopInput,
+        raceStart.token,
+      );
+      if (inspectedRace.status !== "ready") throw new Error("expected ready");
+      const raceApi = {
+        ...api,
+        completeDevicePairingResult: async () => notFoundFailure(),
+      };
+      expect(
+        await approveDevicePairing(
+          { ...laptopInput, api: raceApi },
+          inspectedRace.candidate,
+        ),
+      ).toEqual({
+        deviceId: inspectedRace.candidate.deviceId,
+        status: "committed_not_delivered",
+      });
+    } finally {
+      user.close();
+    }
+  });
 });

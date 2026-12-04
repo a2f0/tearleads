@@ -133,7 +133,13 @@ async function resolveCurrentEpochSecret(
   ) {
     return stored.keyEpochSecrets[keyEpoch - 1] ?? null;
   }
-  const head = await readVerifiedHead(input, progress).catch(() => null);
+  let head: Awaited<ReturnType<typeof readVerifiedHead>>;
+  try {
+    head = await readVerifiedHead(input, progress);
+  } catch (error) {
+    if (error instanceof KeyingVerificationError) throw error;
+    return null;
+  }
   if (!head) return null;
   const activeOwnDevice =
     stored?.status === "enrolled" &&
@@ -155,7 +161,8 @@ async function resolveCurrentEpochSecret(
           },
     );
     return secrets[keyEpoch - 1] ?? null;
-  } catch {
+  } catch (error) {
+    if (error instanceof KeyingVerificationError) throw error;
     return null;
   }
 }

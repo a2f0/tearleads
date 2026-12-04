@@ -10,6 +10,7 @@ import {
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import { devicePairingWireHeaderNames } from "@tearleads/validators/operation";
+import { fetchUserDeviceChain } from "../../../test/helpers/api";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import { commitDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { routeApp } from "../../routeApp";
@@ -17,10 +18,12 @@ import { DEVICE_PAIRING_RATE_LIMIT_MAX_REQUESTS } from "../../services/auth/devi
 
 const alice = createTestUser();
 const bob = createTestUser();
+const carol = createTestUser();
 
 beforeAll(async () => {
   await registerAndAuthenticate(alice);
   await registerAndAuthenticate(bob);
+  await registerAndAuthenticate(carol);
 });
 
 function buildPairingRequest(device = generateUserDeviceKeys()) {
@@ -47,16 +50,30 @@ function buildPairingRequest(device = generateUserDeviceKeys()) {
   };
 }
 
-function createPairingRequest(
-  body: unknown,
-  headers: Record<string, string> = {},
-) {
+function createPairingRequest(body: unknown, directClientIp?: string) {
   return routeApp.fetch(
     new Request("http://localhost/auth/device-pairing", {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        ...headers,
+      },
+      body: JSON.stringify(body),
+    }),
+    directClientIp ? { directClientIp } : undefined,
+  );
+}
+
+function postCompletePairing(
+  pairingId: string,
+  token: string | null,
+  body: unknown,
+) {
+  return routeApp.fetch(
+    new Request(`http://localhost/auth/device-pairing/${pairingId}/complete`, {
+      method: "POST",
+      headers: {
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        "content-type": "application/json",
       },
       body: JSON.stringify(body),
     }),
@@ -66,9 +83,7 @@ function createPairingRequest(
 describe("auth device pairing rendezvous routes", () => {
   test("full mutually-authenticated pairing flow succeeds and is single-use", async () => {
     const { device, body } = buildPairingRequest();
-    const createRes = await createPairingRequest(body, {
-      "x-forwarded-for": "198.51.100.1",
-    });
+    const createRes = await createPairingRequest(body, "198.51.100.1");
     expect(createRes.status).toBe(200);
     expect(createRes.headers.get("cache-control")).toBe("private, no-store");
     const created = (await createRes.json()) as {
@@ -155,18 +170,10 @@ describe("auth device pairing rendezvous routes", () => {
       userId: alice.userId,
     };
 
-    const completeRes = await routeApp.fetch(
-      new Request(
-        `http://localhost/auth/device-pairing/${created.pairingId}/complete`,
-        {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${alice.token}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify(completeBody),
-        },
-      ),
+    const completeRes = await postCompletePairing(
+      created.pairingId,
+      alice.token,
+      completeBody,
     );
     expect(completeRes.status).toBe(200);
     expect(await completeRes.json()).toEqual({
@@ -175,18 +182,10 @@ describe("auth device pairing rendezvous routes", () => {
     });
 
     // Single-use: second complete and second GET fail.
-    const replayCompleteRes = await routeApp.fetch(
-      new Request(
-        `http://localhost/auth/device-pairing/${created.pairingId}/complete`,
-        {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${alice.token}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify(completeBody),
-        },
-      ),
+    const replayCompleteRes = await postCompletePairing(
+      created.pairingId,
+      alice.token,
+      completeBody,
     );
     expect(replayCompleteRes.status).toBe(404);
 
@@ -267,15 +266,13 @@ describe("auth device pairing rendezvous routes", () => {
           other.encapsulationKeyPair.publicKey,
         ),
       },
-      { "x-forwarded-for": "198.51.100.2" },
+      "198.51.100.2",
     );
     expect(badCreateRes.status).toBe(400);
 
     // Create a legitimate pending session for negative authorization checks.
     const { device, body } = buildPairingRequest();
-    const createRes = await createPairingRequest(body, {
-      "x-forwarded-for": "198.51.100.2",
-    });
+    const createRes = await createPairingRequest(body, "198.51.100.2");
     expect(createRes.status).toBe(200);
     const { pairingId, statusToken } = (await createRes.json()) as {
       pairingId: string;
@@ -343,70 +340,82 @@ describe("auth device pairing rendezvous routes", () => {
     ).toBe(404);
 
     // 4. Completing for another user returns 403.
-    const wrongUserRes = await routeApp.fetch(
-      new Request(
-        `http://localhost/auth/device-pairing/${pairingId}/complete`,
-        {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${bob.token}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            approvalTag: "a".repeat(64),
-            headStateHash: "b".repeat(64),
-            rootRecoveryPublicKey: bytesToBase64(alice.kem.publicKey),
-            rootSigningPublicKey: bytesToBase64(alice.signing.signingPublicKey),
-            userId: alice.userId,
-          }),
-        },
-      ),
-    );
+    const wrongUserRes = await postCompletePairing(pairingId, bob.token, {
+      approvalTag: "a".repeat(64),
+      headStateHash: "b".repeat(64),
+      rootRecoveryPublicKey: bytesToBase64(alice.kem.publicKey),
+      rootSigningPublicKey: bytesToBase64(alice.signing.signingPublicKey),
+      userId: alice.userId,
+    });
     expect(wrongUserRes.status).toBe(403);
 
     // 5. Completing with mismatched root public keys returns 400.
-    const wrongRootRes = await routeApp.fetch(
-      new Request(
-        `http://localhost/auth/device-pairing/${pairingId}/complete`,
-        {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${alice.token}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            approvalTag: "a".repeat(64),
-            headStateHash: "b".repeat(64),
-            rootRecoveryPublicKey: bytesToBase64(bob.kem.publicKey),
-            rootSigningPublicKey: bytesToBase64(bob.signing.signingPublicKey),
-            userId: alice.userId,
-          }),
-        },
-      ),
-    );
+    const wrongRootRes = await postCompletePairing(pairingId, alice.token, {
+      approvalTag: "a".repeat(64),
+      headStateHash: "b".repeat(64),
+      rootRecoveryPublicKey: bytesToBase64(bob.kem.publicKey),
+      rootSigningPublicKey: bytesToBase64(bob.signing.signingPublicKey),
+      userId: alice.userId,
+    });
     expect(wrongRootRes.status).toBe(400);
 
-    // 6. Completing before committing the device to the chain returns 409.
-    const uncommittedRes = await routeApp.fetch(
-      new Request(
-        `http://localhost/auth/device-pairing/${pairingId}/complete`,
-        {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${alice.token}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            approvalTag: "a".repeat(64),
-            headStateHash: "b".repeat(64),
-            rootRecoveryPublicKey: bytesToBase64(alice.kem.publicKey),
-            rootSigningPublicKey: bytesToBase64(alice.signing.signingPublicKey),
-            userId: alice.userId,
-          }),
-        },
-      ),
+    // 6. Completing with an unknown head hash returns 409.
+    const unknownHeadRes = await postCompletePairing(pairingId, alice.token, {
+      approvalTag: "a".repeat(64),
+      headStateHash: "b".repeat(64),
+      rootRecoveryPublicKey: bytesToBase64(alice.kem.publicKey),
+      rootSigningPublicKey: bytesToBase64(alice.signing.signingPublicKey),
+      userId: alice.userId,
+    });
+    expect(unknownHeadRes.status).toBe(409);
+
+    // 7. Completing with Alice's REAL current head before adding the paired device
+    //    reaches the device-membership check and returns 409.
+    const chainRes = await fetchUserDeviceChain(alice.userId, alice.token);
+    expect(chainRes.status).toBe(200);
+    const currentHead = (
+      (await chainRes.json()) as { head: { stateHash: string } }
+    ).head;
+    const realHeadWithoutDeviceRes = await postCompletePairing(
+      pairingId,
+      alice.token,
+      {
+        approvalTag: "a".repeat(64),
+        headStateHash: currentHead.stateHash,
+        rootRecoveryPublicKey: bytesToBase64(alice.kem.publicKey),
+        rootSigningPublicKey: bytesToBase64(alice.signing.signingPublicKey),
+        userId: alice.userId,
+      },
     );
-    expect(uncommittedRes.status).toBe(409);
+    expect(realHeadWithoutDeviceRes.status).toBe(409);
+    expect(await realHeadWithoutDeviceRes.json()).toEqual({
+      error: "Committed device state head does not include the paired device",
+    });
+
+    // 8. Completing with a stale historical state that once held the device returns 409.
+    const addedHead = await commitDeviceChange(carol, {
+      add: device,
+      signedAt: "2026-12-04T03:02:00.000Z",
+    });
+    await commitDeviceChange(carol, {
+      removeDeviceId: device.deviceId,
+      signedAt: "2026-12-04T03:03:00.000Z",
+    });
+    const staleHistoricalHeadRes = await postCompletePairing(
+      pairingId,
+      carol.token,
+      {
+        approvalTag: "a".repeat(64),
+        headStateHash: addedHead.stateHash,
+        rootRecoveryPublicKey: bytesToBase64(carol.kem.publicKey),
+        rootSigningPublicKey: bytesToBase64(carol.signing.signingPublicKey),
+        userId: carol.userId,
+      },
+    );
+    expect(staleHistoricalHeadRes.status).toBe(409);
+    expect(await staleHistoricalHeadRes.json()).toEqual({
+      error: "Committed device state head does not match the current head",
+    });
 
     // Session is still intact after rejected attempts and can be cancelled.
     const cancelRes = await routeApp.fetch(
@@ -418,29 +427,25 @@ describe("auth device pairing rendezvous routes", () => {
       }),
     );
     expect(cancelRes.status).toBe(200);
-    expect(device.deviceId).toBeTruthy();
   });
 
-  test("rate-limits unauthenticated pairing creation per client IP", async () => {
+  test("rate-limits unauthenticated pairing creation per trusted client IP", async () => {
     const { body } = buildPairingRequest();
-    const headers = { "x-forwarded-for": "203.0.113.77" };
     for (
       let attempt = 0;
       attempt < DEVICE_PAIRING_RATE_LIMIT_MAX_REQUESTS;
       attempt += 1
     ) {
-      const response = await createPairingRequest(body, headers);
+      const response = await createPairingRequest(body, "203.0.113.77");
       expect(response.status).toBe(200);
     }
-    const throttled = await createPairingRequest(body, headers);
+    const throttled = await createPairingRequest(body, "203.0.113.77");
     expect(throttled.status).toBe(429);
   });
 
   test("concurrent completions allow only one winner via atomic consumption", async () => {
     const { device, body } = buildPairingRequest();
-    const createRes = await createPairingRequest(body, {
-      "x-forwarded-for": "198.51.100.3",
-    });
+    const createRes = await createPairingRequest(body, "198.51.100.3");
     expect(createRes.status).toBe(200);
     const { pairingId } = (await createRes.json()) as { pairingId: string };
     const { stateHash } = await commitDeviceChange(alice, {

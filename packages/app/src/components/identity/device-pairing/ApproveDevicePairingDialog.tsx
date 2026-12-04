@@ -1,4 +1,8 @@
-import type { DevicePairingCandidate } from "@tearleads/client-sdk";
+import type {
+  ApproveDevicePairingOutcome,
+  DevicePairingCandidate,
+  InspectDevicePairingOutcome,
+} from "@tearleads/client-sdk";
 import { parseDevicePairingToken } from "@tearleads/crypto";
 import {
   type Dispatch,
@@ -54,12 +58,7 @@ function formatShortDeviceId(deviceId: string): string {
 }
 
 function inspectOutcomeError(
-  outcome: Exclude<
-    Awaited<
-      ReturnType<ReturnType<typeof useTearleads>["devices"]["inspectPairing"]>
-    >,
-    { readonly status: "ready" }
-  >,
+  outcome: Exclude<InspectDevicePairingOutcome, { readonly status: "ready" }>,
 ): string {
   if (outcome.status === "invalid_token") {
     return "That pairing code is invalid. Scan the QR code or copy the full code from the new device.";
@@ -68,6 +67,21 @@ function inspectOutcomeError(
     return "This pairing code was not found or has expired. Generate a new code on the other device.";
   }
   return `Could not verify pairing code: ${outcome.reason}`;
+}
+
+function approveOutcomeError(
+  outcome: Exclude<
+    ApproveDevicePairingOutcome,
+    { readonly status: "approved" }
+  >,
+): string {
+  if (outcome.status === "committed_not_delivered") {
+    return `Device ${formatShortDeviceId(outcome.deviceId)} was added to your account, but the pairing code expired before confirmation reached it. Remove that device in Devices and start again.`;
+  }
+  if (outcome.status === "not_found") {
+    return "The pairing request expired before it could be approved. Start again on the new device.";
+  }
+  return `Could not approve device: ${outcome.reason}`;
 }
 
 function useApproveDevicePairingActions(
@@ -123,11 +137,14 @@ function useApproveDevicePairingActions(
           onApproved?.(outcome.deviceId);
           return;
         }
-        const message =
-          outcome.status === "not_found"
-            ? "The pairing request expired before it could be completed. Start again on the new device."
-            : `Could not approve device: ${outcome.reason}`;
-        dispatch({ message, request, type: "approve-failed" });
+        if (outcome.status === "committed_not_delivered") {
+          onApproved?.(outcome.deviceId);
+        }
+        dispatch({
+          message: approveOutcomeError(outcome),
+          request,
+          type: "approve-failed",
+        });
       } catch (error: unknown) {
         dispatch({
           message:

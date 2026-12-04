@@ -10,8 +10,8 @@ import {
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import {
+  normalizeRequestIpAddress,
   type RouteRequestBindings,
-  readRequestIpAddress,
 } from "../../middleware/requestIp";
 import type { SessionEnv } from "../../middleware/session";
 import {
@@ -49,6 +49,15 @@ async function answer(
   }
 }
 
+function trustedRateLimitIp(c: Context<DevicePairingRouteEnv>): string | null {
+  // Use only edge-injected Cloudflare IP or the direct socket address for
+  // rate limiting so clients cannot spoof X-Forwarded-For / X-Real-IP.
+  return (
+    normalizeRequestIpAddress(c.req.header("cf-connecting-ip")) ??
+    normalizeRequestIpAddress(c.env?.directClientIp)
+  );
+}
+
 /** Short-lived, single-use public-key device pairing rendezvous routes. */
 export function createDevicePairingRoute({
   requireAuth,
@@ -65,7 +74,7 @@ export function createDevicePairingRoute({
         createDevicePairing(
           runtime,
           c.req.valid("json"),
-          readRequestIpAddress(c),
+          trustedRateLimitIp(c),
         ),
       ),
   );

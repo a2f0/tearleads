@@ -347,7 +347,7 @@ export function createUserDevices(
       runWithSecurityIncidentReporting(
         dependencies.reportSecurityIncident,
         {
-          objectId: started.pairingId,
+          objectId: "",
           objectKind: "user",
           operation: "user.devices.pair",
           organizationId: dependencies.session().organizationId,
@@ -355,6 +355,8 @@ export function createUserDevices(
         () => pollDevicePairing(dependencies.api, started),
       ),
     remove: async (deviceId) => {
+      // The sign-in the removal runs in, which a verified renewal keeps
+      // under a new token. A later sign-in decides its own key.
       const session = dependencies.session();
       const signedIn = session.captureSignIn();
       const removalContext = {

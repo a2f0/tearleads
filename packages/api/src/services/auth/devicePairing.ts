@@ -17,7 +17,7 @@ import type {
   DevicePairingStatusResponse,
   GetDevicePairingResponse,
 } from "@tearleads/validators/response";
-import { and, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { ApiServiceRuntime } from "../runtime";
 
@@ -114,42 +114,68 @@ function parseStoredStatus(raw: string | null): StoredPairingStatus | null {
   }
 }
 
+const rateLimitQueues = new Map<string, Promise<void>>();
+
+async function serializeRateLimitBucket<T>(
+  bucket: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const previous = rateLimitQueues.get(bucket) ?? Promise.resolve();
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = previous.then(() => gate);
+  rateLimitQueues.set(bucket, chained);
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (rateLimitQueues.get(bucket) === chained) {
+      rateLimitQueues.delete(bucket);
+    }
+  }
+}
+
 async function enforcePairingCreateRateLimit(
   runtime: ApiServiceRuntime,
   clientIp: string | null,
 ): Promise<void> {
-  const bucket = clientIp ?? "anonymous";
-  const key = `${RATE_LIMIT_KEY_PREFIX}${bucket}`;
-  const nowMs = Date.now();
-  const windowMs = DEVICE_PAIRING_RATE_LIMIT_WINDOW_SECONDS * 1000;
-  const raw = await runtime.keyValueStore.get(key);
-  let count = 0;
-  let resetAtMs = nowMs + windowMs;
-  if (raw) {
-    try {
-      const parsed = z
-        .object({ count: z.number(), resetAtMs: z.number() })
-        .safeParse(JSON.parse(raw));
-      if (parsed.success && parsed.data.resetAtMs > nowMs) {
-        count = parsed.data.count;
-        resetAtMs = parsed.data.resetAtMs;
+  if (!clientIp) return;
+  await serializeRateLimitBucket(clientIp, async () => {
+    const key = `${RATE_LIMIT_KEY_PREFIX}${clientIp}`;
+    const nowMs = Date.now();
+    const windowMs = DEVICE_PAIRING_RATE_LIMIT_WINDOW_SECONDS * 1000;
+    const raw = await runtime.keyValueStore.get(key);
+    let count = 0;
+    let resetAtMs = nowMs + windowMs;
+    if (raw) {
+      try {
+        const parsed = z
+          .object({ count: z.number(), resetAtMs: z.number() })
+          .safeParse(JSON.parse(raw));
+        if (parsed.success && parsed.data.resetAtMs > nowMs) {
+          count = parsed.data.count;
+          resetAtMs = parsed.data.resetAtMs;
+        }
+      } catch {
+        // Malformed bucket resets cleanly.
       }
-    } catch {
-      // Malformed bucket resets cleanly.
     }
-  }
-  if (count >= DEVICE_PAIRING_RATE_LIMIT_MAX_REQUESTS) {
-    throw new DevicePairingError(
-      429,
-      "Too many device pairing requests; try again shortly",
+    if (count >= DEVICE_PAIRING_RATE_LIMIT_MAX_REQUESTS) {
+      throw new DevicePairingError(
+        429,
+        "Too many device pairing requests; try again shortly",
+      );
+    }
+    const ttlSeconds = Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000));
+    await runtime.keyValueStore.set(
+      key,
+      JSON.stringify({ count: count + 1, resetAtMs }),
+      ttlSeconds,
     );
-  }
-  const ttlSeconds = Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000));
-  await runtime.keyValueStore.set(
-    key,
-    JSON.stringify({ count: count + 1, resetAtMs }),
-    ttlSeconds,
-  );
+  });
 }
 
 /** Opens a short-lived pairing rendezvous for a new device's self-signed keys. */
@@ -249,20 +275,19 @@ async function verifyApproverAccountAndDeviceCommit(
     throw new DevicePairingError(400, "Root public keys do not match account");
   }
 
-  const [stateRow] = await runtime.db
-    .select({ state: userDeviceStates.state })
+  const [headRow] = await runtime.db
+    .select({
+      state: userDeviceStates.state,
+      stateHash: userDeviceStates.stateHash,
+    })
     .from(userDeviceStates)
-    .where(
-      and(
-        eq(userDeviceStates.userId, callerUserId),
-        eq(userDeviceStates.stateHash, body.headStateHash),
-      ),
-    )
+    .where(eq(userDeviceStates.userId, callerUserId))
+    .orderBy(desc(userDeviceStates.version))
     .limit(1);
-  if (!stateRow) {
+  if (!headRow || headRow.stateHash !== body.headStateHash) {
     throw new DevicePairingError(
       409,
-      "Committed device state head was not found",
+      "Committed device state head does not match the current head",
     );
   }
 
@@ -271,7 +296,7 @@ async function verifyApproverAccountAndDeviceCommit(
       toFingerprint(base64ToBytes(pending.signingPublicKey)),
       toFingerprint(base64ToBytes(pending.encapsulationPublicKey)),
     ]);
-  const enrolled = stateRow.state.devices.some(
+  const enrolled = headRow.state.devices.some(
     (device) =>
       device.deviceId === pending.deviceId &&
       device.signingKeyFingerprint === signingKeyFingerprint &&

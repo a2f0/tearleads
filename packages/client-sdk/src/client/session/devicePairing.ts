@@ -68,6 +68,10 @@ export type InspectDevicePairingOutcome =
 
 export type ApproveDevicePairingOutcome =
   | { readonly status: "approved"; readonly deviceId: string }
+  | {
+      readonly status: "committed_not_delivered";
+      readonly deviceId: string;
+    }
   | { readonly status: "not_found" }
   | { readonly status: "unavailable"; readonly reason: string };
 
@@ -272,6 +276,80 @@ async function attemptApprovePairing(
   return { headStateHash: committed.stateHash };
 }
 
+async function ensurePairingRendezvousStillLive(
+  input: DeadlinedApprover,
+  candidate: DevicePairingCandidate,
+): Promise<"live" | "not_found"> {
+  const expiresAtMs = Date.parse(candidate.expiresAt);
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
+    return "not_found";
+  }
+  const live = await input.api.getDevicePairingResult(
+    candidate.pairingId,
+    input.request,
+  );
+  if (!live.ok) {
+    if (live.status === 404) return "not_found";
+    throw new Unavailable(live.message);
+  }
+  const record = live.data;
+  if (
+    record.pairingId !== candidate.pairingId ||
+    record.deviceId !== candidate.deviceId ||
+    record.signingPublicKey !== candidate.signingPublicKey ||
+    record.encapsulationPublicKey !== candidate.encapsulationPublicKey
+  ) {
+    throw new KeyingVerificationError(
+      "hash_mismatch",
+      "Served device pairing record changed before approval",
+    );
+  }
+  return "live";
+}
+
+async function completePairingRendezvous(
+  input: DeadlinedApprover,
+  candidate: DevicePairingCandidate,
+  headStateHash: string,
+): Promise<ApproveDevicePairingOutcome> {
+  const rootSigningPublicKey = bytesToBase64(
+    input.rootSigningKeyPair.signingPublicKey,
+  );
+  const rootRecoveryPublicKey = bytesToBase64(
+    input.rootRecoveryKeyPair.publicKey,
+  );
+  const approvalTag = computeDevicePairingApprovalTag({
+    headStateHash,
+    pairingId: candidate.pairingId,
+    pairingNonceHex: candidate.pairingNonceHex,
+    rootRecoveryPublicKey,
+    rootSigningPublicKey,
+    userId: input.userId,
+  });
+
+  const completeResult = await input.api.completeDevicePairingResult(
+    candidate.pairingId,
+    {
+      approvalTag,
+      headStateHash,
+      rootRecoveryPublicKey,
+      rootSigningPublicKey,
+      userId: input.userId,
+    },
+    input.request,
+  );
+  if (!completeResult.ok) {
+    if (completeResult.status === 404 || completeResult.status === 409) {
+      return {
+        deviceId: candidate.deviceId,
+        status: "committed_not_delivered",
+      };
+    }
+    return { status: "unavailable", reason: completeResult.message };
+  }
+  return { deviceId: candidate.deviceId, status: "approved" };
+}
+
 /**
  * Approving device: adds the verified candidate device to the user's device
  * chain and completes the rendezvous with an HMAC-authenticated root payload.
@@ -281,12 +359,15 @@ export async function approveDevicePairing(
   candidate: DevicePairingCandidate,
   options?: { readonly label?: string | null | undefined },
 ): Promise<ApproveDevicePairingOutcome> {
-  const normalizedLabel = normalizeDeviceLabel(options?.label);
   const input: DeadlinedApprover = {
     ...deadlined(caller),
     api: caller.api,
   };
   try {
+    const normalizedLabel = normalizeDeviceLabel(options?.label);
+    if ((await ensurePairingRendezvousStillLive(input, candidate)) !== "live") {
+      return { status: "not_found" };
+    }
     let headStateHash: string | null = null;
     for (let tries = 0; tries < MAX_ATTEMPTS; tries += 1) {
       const committed = await attemptApprovePairing(
@@ -302,40 +383,7 @@ export async function approveDevicePairing(
     if (!headStateHash) {
       return { status: "unavailable", reason: "the chain kept changing" };
     }
-
-    const rootSigningPublicKey = bytesToBase64(
-      input.rootSigningKeyPair.signingPublicKey,
-    );
-    const rootRecoveryPublicKey = bytesToBase64(
-      input.rootRecoveryKeyPair.publicKey,
-    );
-    const approvalTag = computeDevicePairingApprovalTag({
-      headStateHash,
-      pairingId: candidate.pairingId,
-      pairingNonceHex: candidate.pairingNonceHex,
-      rootRecoveryPublicKey,
-      rootSigningPublicKey,
-      userId: input.userId,
-    });
-
-    const completeResult = await input.api.completeDevicePairingResult(
-      candidate.pairingId,
-      {
-        approvalTag,
-        headStateHash,
-        rootRecoveryPublicKey,
-        rootSigningPublicKey,
-        userId: input.userId,
-      },
-      input.request,
-    );
-    if (!completeResult.ok) {
-      if (completeResult.status === 404 || completeResult.status === 409) {
-        return { status: "not_found" };
-      }
-      return { status: "unavailable", reason: completeResult.message };
-    }
-    return { deviceId: candidate.deviceId, status: "approved" };
+    return await completePairingRendezvous(input, candidate, headStateHash);
   } catch (error) {
     if (error instanceof KeyingVerificationError) throw error;
     if (error instanceof Unavailable) {

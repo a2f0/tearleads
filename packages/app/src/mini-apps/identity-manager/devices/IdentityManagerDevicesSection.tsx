@@ -1,4 +1,8 @@
-import type { UserDeviceSummary } from "@tearleads/client-sdk";
+import type {
+  RemoveUserDeviceOutcome,
+  RenameUserDeviceOutcome,
+  UserDeviceSummary,
+} from "@tearleads/client-sdk";
 import {
   type Dispatch,
   type FormEvent,
@@ -118,14 +122,12 @@ function RemoveDeviceConfirmationDialog({
 }
 
 function DeviceRenameForm({
-  device,
   draft,
   onCancel,
   onDraftChange,
   onSubmit,
   renaming,
 }: {
-  readonly device: UserDeviceSummary;
   readonly draft: string;
   readonly onCancel: () => void;
   readonly onDraftChange: (draft: string) => void;
@@ -140,7 +142,7 @@ function DeviceRenameForm({
         maxLength={128}
         onChange={(event) => onDraftChange(event.target.value)}
         placeholder="Enter device name"
-        value={renaming ? (device.label ?? "") : draft}
+        value={draft}
       />
       <MiniAppButton loading={renaming} type="submit">
         {renaming ? "Saving..." : "Save"}
@@ -174,7 +176,7 @@ function DeviceListItem({
     mutation.deviceId === device.deviceId;
   const renamingThis =
     mutation?.status === "renaming" && mutation.deviceId === device.deviceId;
-  const draft = editingThis ? mutation.draft : "";
+  const draft = editingThis || renamingThis ? mutation.draft : "";
 
   return (
     <li className="identity-manager-device-card">
@@ -219,7 +221,6 @@ function DeviceListItem({
       </div>
       {(editingThis || renamingThis) && (
         <DeviceRenameForm
-          device={device}
           draft={draft}
           onCancel={() => dispatch({ type: "cancel-mutation" })}
           onDraftChange={(next) =>
@@ -234,10 +235,7 @@ function DeviceListItem({
 }
 
 function renameOutcomeError(
-  outcome: Exclude<
-    Awaited<ReturnType<ReturnType<typeof useTearleads>["devices"]["rename"]>>,
-    { readonly status: "renamed" }
-  >,
+  outcome: Exclude<RenameUserDeviceOutcome, { readonly status: "renamed" }>,
 ): string {
   return outcome.status === "not_active"
     ? "That device is no longer active."
@@ -245,10 +243,7 @@ function renameOutcomeError(
 }
 
 function removeOutcomeError(
-  outcome: Exclude<
-    Awaited<ReturnType<ReturnType<typeof useTearleads>["devices"]["remove"]>>,
-    { readonly status: "removed" }
-  >,
+  outcome: Exclude<RemoveUserDeviceOutcome, { readonly status: "removed" }>,
 ): string {
   return outcome.status === "not_active"
     ? "That device was already removed."
