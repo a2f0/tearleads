@@ -4,7 +4,7 @@ import {
   PendingPrincipalMutationError,
   PrincipalMutationJournalRepository,
   type PrincipalMutationJournalRow,
-} from "./principalMutationJournalPersistence";
+} from "./principalMutationJournalRepository";
 
 function row(request: string): PrincipalMutationJournalRow {
   return {

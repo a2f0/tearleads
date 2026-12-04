@@ -7,7 +7,7 @@ import {
   ContainerSyncWatermarkRepository,
   containerContentsSyncLane,
 } from "./containerSyncWatermarkPersistence";
-import { DocumentLaneRevalidationRepository } from "./documentLaneRevalidations";
+import { DocumentLaneRevalidationRepository } from "./documentLaneRevalidationRepository";
 
 let close: () => void = () => undefined;
 let execSql: ExecSql;

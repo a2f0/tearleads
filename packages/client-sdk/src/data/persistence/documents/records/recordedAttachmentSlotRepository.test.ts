@@ -3,7 +3,7 @@ import { createTestExecSql } from "@tearleads/test-utils";
 import { documentTables } from "../../../sqlite/schema/documentRecordSchema";
 import { type ExecSql, ensureSqlTables } from "../../../sqlite/sqlSchema";
 import type { DocumentScope } from "./documentPersistenceTypes";
-import { RecordedAttachmentSlotRepository } from "./recordedAttachmentSlotPersistence";
+import { RecordedAttachmentSlotRepository } from "./recordedAttachmentSlotRepository";
 
 const SCOPE = { appKind: "documents", localId: "doc-a" };
 const OTHER_SCOPE = { appKind: "documents", localId: "doc-b" };

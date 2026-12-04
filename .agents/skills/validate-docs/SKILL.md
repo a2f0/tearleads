@@ -19,9 +19,11 @@ only when requested.
 
 1. Run `bun run lint:doc-links`. It covers every tracked Markdown file except
    the managed skill copies: relative targets, heading fragments (GitHub slug
-   rules), `#L<n>` line anchors, and links to this repository's `main` on
-   GitHub. In `docs/` and `formal/` it also reports code spans that name a
-   repository path without linking it.
+   rules), `#L<n>` line anchors, links to this repository's `main` on
+   GitHub, and symbol links (a link whose text is one code span naming a
+   declaration) whose source target no longer declares the name. In `docs/`
+   and `formal/` it also reports code spans that name a repository path
+   without linking it.
 2. For unlinked code references, run `bun run lint:doc-links -- --fix`, then
    `bun run lint:markdown`. The fix lengthens lines; rewrap any paragraph it
    pushes past 80 columns by hand, keeping each link on one line. Tables are
@@ -30,10 +32,14 @@ only when requested.
    (`git log --diff-filter=R --name-status -- <old-path>` or a search for its
    symbols) and link the new location. Delete the sentence's reference only if
    the code no longer exists, and say so in the PR.
-4. For a missing fragment, open the target and link the heading that now
+4. For a symbol link the target no longer declares, `--fix` relinks it when
+   exactly one tracked source declares the name. Otherwise find the
+   declaration (renamed, split, or deleted) and link it, or name the file
+   instead of the symbol if the prose is about the file.
+5. For a missing fragment, open the target and link the heading that now
    carries the content. A renamed heading breaks every inbound fragment; search
    for the old slug across the repository.
-5. Code spans with braces (`{a,b}.ts`), globs, or placeholders are not checked.
+6. Code spans with braces (`{a,b}.ts`), globs, or placeholders are not checked.
    In published documents, prefer one link per file over brace notation.
 
 ## External links

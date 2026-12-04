@@ -2,7 +2,7 @@ export {
   type OrganizationReadModelInvalidationListener,
   subscribeOrganizationReadModelInvalidation,
 } from "../../data/persistence/organizations/organizationReadModelInvalidation";
-export { PendingPrincipalMutationError } from "../../data/persistence/principalMutationJournalPersistence";
+export { PendingPrincipalMutationError } from "../../data/persistence/principalMutationJournalRepository";
 export type {
   AuthoredPrincipalMutation,
   PrincipalMutationJournalScope,

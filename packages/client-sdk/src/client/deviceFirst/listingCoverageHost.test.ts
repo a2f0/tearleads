@@ -6,7 +6,7 @@ import {
   createInternalRuntimeFixture,
   createWorkflowInputFixture,
 } from "../../../test/helpers/workflows/internalRuntimeFixtures";
-import { DocumentLaneRevalidationRepository } from "../../data/persistence/container-contents/documentLaneRevalidations";
+import { DocumentLaneRevalidationRepository } from "../../data/persistence/container-contents/documentLaneRevalidationRepository";
 import { DocumentListingRevalidationRepository } from "../../data/persistence/documents/documentListingRevalidationRepository";
 import {
   createDomainScope,

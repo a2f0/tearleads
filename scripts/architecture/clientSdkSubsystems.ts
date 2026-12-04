@@ -234,7 +234,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
       `${sdk}/data/persistence/principalCurrentAcknowledgementPersistence.ts`,
       `${sdk}/data/persistence/principalHistory/`,
       `${sdk}/data/persistence/principalKeys/`,
-      `${sdk}/data/persistence/principalMutationJournalPersistence.ts`,
+      `${sdk}/data/persistence/principalMutationJournalRepository.ts`,
       `${sdk}/data/persistence/principalPolicy/`,
     ],
     surface: principalPolicySurface,

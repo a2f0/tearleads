@@ -3,7 +3,7 @@ import { sign } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { principalMutationJournalFixture } from "../../../../test/helpers/data/principalMutationJournalFixture";
-import { PrincipalMutationJournalRepository } from "../../../data/persistence/principalMutationJournalPersistence";
+import { PrincipalMutationJournalRepository } from "../../../data/persistence/principalMutationJournalRepository";
 import { sealPrincipalMutation } from "../../../data/principals/principalMutationJournal";
 import {
   principalMutationJournalRecordId,

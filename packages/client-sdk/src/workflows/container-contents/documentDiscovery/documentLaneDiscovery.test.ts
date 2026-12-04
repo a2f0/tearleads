@@ -5,7 +5,7 @@ import {
   ContainerSyncWatermarkRepository,
   containerContentsSyncLane,
 } from "../../../data/persistence/container-contents/containerSyncWatermarkPersistence";
-import { DocumentLaneRevalidationRepository } from "../../../data/persistence/container-contents/documentLaneRevalidations";
+import { DocumentLaneRevalidationRepository } from "../../../data/persistence/container-contents/documentLaneRevalidationRepository";
 import { DocumentDiscoveryEvidenceRepository } from "../../../data/persistence/documents/documentDiscoveryEvidencePersistence";
 import {
   documentLaneDiscoveryState,

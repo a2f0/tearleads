@@ -21,7 +21,7 @@ import {
 } from "../../../../test/helpers/data/organizationReadModelProjectionFixtures";
 import { createRejectingExecSql } from "../../../../test/helpers/data/rejectingExecSql";
 import { ensureContainerTables } from "../../../data/persistence/container-contents/containerPersistence";
-import { OrganizationDataUsageRepository } from "../../../data/persistence/organizations/organizationDataUsagePersistence";
+import { OrganizationDataUsageRepository } from "../../../data/persistence/organizations/organizationDataUsageRepository";
 import { OrganizationReadModelRepository } from "../../../data/persistence/organizations/organizationReadModelRepository";
 import { PrincipalPolicyBundleRepository } from "../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";

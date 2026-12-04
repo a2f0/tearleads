@@ -7,7 +7,7 @@ import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
 import { principalMutationJournalFixture } from "../../../test/helpers/data/principalMutationJournalFixture";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
 import { defaultDocumentProjectorRegistry } from "../../data/documents/documentKinds";
-import { PrincipalMutationJournalRepository } from "../../data/persistence/principalMutationJournalPersistence";
+import { PrincipalMutationJournalRepository } from "../../data/persistence/principalMutationJournalRepository";
 import { principalMutationJournalScopeId } from "../../data/principals/principalMutationJournal";
 import { Tearleads } from "../../Tearleads";
 import { createRuntime } from "./workflowRuntime";

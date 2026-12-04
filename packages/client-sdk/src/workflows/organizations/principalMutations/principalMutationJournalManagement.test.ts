@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { principalMutationJournalFixture } from "../../../../test/helpers/data/principalMutationJournalFixture";
-import { PrincipalMutationJournalRepository } from "../../../data/persistence/principalMutationJournalPersistence";
+import { PrincipalMutationJournalRepository } from "../../../data/persistence/principalMutationJournalRepository";
 import { sealPrincipalMutation } from "../../../data/principals/principalMutationJournal";
 import {
   abandonJournaledPrincipalMutation,

@@ -177,17 +177,28 @@ Markdown file except the managed skill copies and fails on:
   existing repository path that is not a link. Write
   [`packages/crypto/src/identity/challenge.ts`](../../packages/crypto/src/identity/challenge.ts),
   not a bare code span, so readers on GitHub and on the website can open the
-  file. Spans with globs, braces, or placeholders are not checked.
+  file. Spans with globs, braces, or placeholders are not checked;
+- an inline link whose text is one code span naming a declaration (`Name` or
+  `Name(args)`), such as
+  [`ReconciliationHost`](../../packages/client-sdk/src/sync/reconciliation/serviceTypes.ts),
+  when its TypeScript or JavaScript target does not declare that name at top
+  level, or not within the `#L` lines the link names. A barrel's
+  `export { … }` counts. The path check alone passes after a rename or move
+  that leaves the old file behind. Text naming the file itself (`a.ts`, or `a`
+  for `a.ts`) is a file link and dotted text names a member, so neither is
+  checked: link a member through its interface's name.
 
-`bun run lint:doc-links -- --fix` links those code spans; rewrap any line it
-pushes past 80 columns before `lint:markdown`. `-- --external` also probes each
-external URL once and fails only on answers that prove a link dead (404, 410,
-or an unknown host); authorization walls, rate limits, and server errors are
-printed as unverified. External probing needs the network, so it is in no gate;
-run it when editing links and before a documentation release. Name documents as
-arguments to check only those. The scanner reads a link's destination from the
-line holding its `](`, so keep each destination on that line. The
-`validate-docs` skill walks through a full documentation review.
+`bun run lint:doc-links -- --fix` links those code spans and points a symbol
+link whose name moved at the one tracked source now declaring it (re-exports
+aside); rewrap any line it pushes past 80 columns before `lint:markdown`.
+`-- --external` also probes each external URL once and fails only on answers
+that prove a link dead (404, 410, or an unknown host); authorization walls, rate
+limits, and server errors are printed as unverified. External probing needs the
+network, so it is in no gate; run it when editing links and before a
+documentation release. Name documents as arguments to check only those. The
+scanner reads a link's destination from the line holding its `](`, so keep each
+destination on that line. The `validate-docs` skill walks through a full
+documentation review.
 
 The website publishes the documents listed in
 [`packages/website/src/technicalDocs.ts`](../../packages/website/src/technicalDocs.ts)

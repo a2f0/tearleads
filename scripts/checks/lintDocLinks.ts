@@ -22,6 +22,11 @@ import {
   listRepositoryFiles,
   repositoryFiles,
 } from "./docLinks";
+import {
+  relinkSymbols,
+  sourceReader,
+  symbolLinkIssues,
+} from "./docSymbolLinks";
 import { probeExternalLinks } from "./externalLinks";
 
 /**
@@ -29,6 +34,7 @@ import { probeExternalLinks } from "./externalLinks";
  *
  *   bun run lint:doc-links                 offline checks (check:fast)
  *   bun run lint:doc-links -- --fix        also link unlinked code references
+ *                                          and relink moved declarations
  *   bun run lint:doc-links -- --external   also probe external URLs
  *   bun run lint:doc-links -- docs/x.md    limit to named documents
  */
@@ -45,6 +51,7 @@ const { values, positionals } = parseArgs({
 
 requireGitRoot(root);
 const repo = repositoryFiles(root, listRepositoryFiles(root));
+const read = sourceReader(root);
 function repositoryPath(path: string): string {
   const local = relative(root, path);
   if (isAbsolute(local) || local === ".." || local.startsWith(`..${sep}`))
@@ -69,21 +76,27 @@ for (const document of documents) {
 }
 
 if (values.fix) {
-  for (const document of documents.filter(isCodeReferenceDocument)) {
+  for (const document of documents) {
     const path = join(root, document);
     const source = readFileSync(path, "utf8");
-    const fixed = linkCodeReferences(repo, document, source);
+    const linked = isCodeReferenceDocument(document)
+      ? linkCodeReferences(repo, document, source)
+      : source;
+    const fixed = relinkSymbols(repo, document, linked, read);
     if (fixed !== source) {
       writeFileSync(path, fixed);
-      console.log(`linked code references in ${document}`);
+      console.log(`fixed links in ${document}`);
     }
   }
 }
 
 const { issues, external } = checkDocuments(repo, documents);
-for (const document of documents.filter(isCodeReferenceDocument)) {
+for (const document of documents) {
   const source = readFileSync(join(root, document), "utf8");
-  issues.push(...codeReferenceIssues(repo, document, source));
+  if (isCodeReferenceDocument(document)) {
+    issues.push(...codeReferenceIssues(repo, document, source));
+  }
+  issues.push(...symbolLinkIssues(repo, document, source, read));
 }
 report(issues);
 
@@ -120,7 +133,7 @@ function report(found: readonly DocLinkIssue[]) {
   }
   if (sorted.length > 0) {
     console.error(
-      `error doc-links: ${sorted.length} documentation link problem(s) in ${documents.length} documents. Run \`bun run lint:doc-links -- --fix\` to link code references.`,
+      `error doc-links: ${sorted.length} documentation link problem(s) in ${documents.length} documents. Run \`bun run lint:doc-links -- --fix\` to link code references and relink moved declarations.`,
     );
     process.exitCode = 1;
   } else {
