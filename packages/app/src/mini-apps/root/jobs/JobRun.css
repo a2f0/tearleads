@@ -1,0 +1,13 @@
+.root-console-job-output {
+  box-sizing: border-box;
+  max-height: 28rem;
+  margin: 0;
+  overflow: auto;
+  scrollbar-gutter: var(--scrollbar-gutter);
+  padding: var(--space-sm);
+  border: var(--border);
+  border-radius: var(--app-radius-control);
+  font-size: var(--font-size-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

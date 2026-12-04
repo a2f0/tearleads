@@ -1,0 +1,39 @@
+import type {
+  RootJobHealth,
+  RootJobRunStatus,
+} from "@tearleads/validators/response";
+
+export const JOB_HEALTH_LABELS: Record<RootJobHealth, string> = {
+  failing: "Failing",
+  healthy: "Healthy",
+  late: "Late",
+  neverRun: "No runs recorded",
+  running: "Running",
+};
+
+export const JOB_RUN_STATUS_LABELS: Record<RootJobRunStatus, string> = {
+  abandoned: "Abandoned",
+  failed: "Failed",
+  running: "Running",
+  succeeded: "Succeeded",
+};
+
+/** Milliseconds as the coarsest unit that still reads precisely. */
+export function formatJobDuration(durationMs: number | null): string {
+  if (durationMs === null) return "Not finished";
+  if (durationMs < 1_000) return `${durationMs} ms`;
+  if (durationMs < 60_000) return `${(durationMs / 1_000).toFixed(1)} s`;
+  const minutes = Math.floor(durationMs / 60_000);
+  const seconds = Math.round((durationMs % 60_000) / 1_000);
+  return `${minutes} min ${String(seconds).padStart(2, "0")} s`;
+}
+
+/** A step's counts as `key value` pairs, or None when it reported none. */
+export function formatJobCounts(
+  counts: Readonly<Record<string, number>>,
+): string {
+  const entries = Object.entries(counts);
+  return entries.length === 0
+    ? "None"
+    : entries.map(([key, value]) => `${key} ${value}`).join(" · ");
+}

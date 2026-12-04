@@ -110,7 +110,7 @@ export const subsystems: readonly Subsystem[] = [
     name: "Root Administration",
     package: "api",
     responsibility:
-      "Root-gated staff lookups of identities, activity, sessions, organizations, billing, synced data usage, RevenueCat webhook deliveries, and cross-organization billing maintenance health, plus suspension of non-root identities, each recorded in the root audit trail before it is answered, and the audit trail listing.",
+      "Root-gated staff lookups of identities, activity, sessions, organizations, billing, synced data usage, RevenueCat webhook deliveries, cross-organization billing maintenance health, and scheduled job schedules and run history, plus suspension of non-root identities, each recorded in the root audit trail before it is answered, and the audit trail listing.",
     seam: "routes/root via createRootRouter; services/root facade; middleware/root.ts",
     paths: [
       `${api}/routes/root/`,
@@ -223,6 +223,14 @@ export const subsystems: readonly Subsystem[] = [
     ],
   },
   {
+    name: "Scheduled Jobs",
+    package: "api",
+    responsibility:
+      "The catalog of scheduled jobs (one per Cron trigger) and their steps, UTC cron evaluation, running a job's steps with per-step console capture, recording each run in job_runs, and pruning old runs.",
+    seam: "jobs/catalog.ts and jobs/runJob.ts; services/jobs facade",
+    paths: [`${api}/jobs/`, `${api}/services/jobs/`, `${api}/workflows/jobs/`],
+  },
+  {
     name: "Workers Runtime",
     package: "api",
     responsibility:
@@ -312,7 +320,7 @@ export const subsystems: readonly Subsystem[] = [
     name: "Root Console",
     package: "app",
     responsibility:
-      "The root mini-app: identity and organization directories, live sessions, account suspension, rosters, tabbed billing/history and data usage, RevenueCat webhook deliveries, organization usage, operations-health and RevenueCat webhook reports, and the root audit trail. Offered only to sessions the server reports as root.",
+      "The root mini-app: identity and organization directories, live sessions, account suspension, rosters, tabbed billing/history and data usage, RevenueCat webhook deliveries, organization usage, operations-health and RevenueCat webhook reports, scheduled jobs with their schedules, run history, and captured output, and the root audit trail. Offered only to sessions the server reports as root.",
     seam: "mini-apps/root",
     paths: [`${app}/mini-apps/root/`],
   },

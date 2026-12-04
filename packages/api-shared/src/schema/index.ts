@@ -37,6 +37,14 @@ export {
   purgedDocumentPeerOwners,
 } from "./documentPeerOwners";
 export { groups, organizationGroupTombstones } from "./groups";
+export {
+  type JobRunOutputLevel,
+  type JobRunOutputLine,
+  type JobRunOutputRecord,
+  type JobRunStatus,
+  type JobRunStepRecord,
+  jobRuns,
+} from "./jobRuns";
 export { documents, documentUpdateSpans, documentUpdates } from "./loro";
 export {
   type OrganizationBillingInvoiceReason,

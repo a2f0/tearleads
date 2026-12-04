@@ -25,6 +25,18 @@ export {
   type RootRequestOutcome,
 } from "./identities";
 export {
+  listRootJobRuns,
+  listRootJobs,
+  loadRootJobRun,
+  type RootJob,
+  type RootJobRun,
+  type RootJobRunSummary,
+  type RootJobRunsPage,
+  type RootJobRunsQueryInput,
+  type RootJobs,
+  type RootJobsApi,
+} from "./jobs";
+export {
   loadRootOpsHealthReport,
   type RootOpsHealthApi,
   type RootOpsHealthReport,

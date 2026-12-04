@@ -10,6 +10,7 @@ import "./schemaDescriptions/documentPullQueries";
 import "./schemaDescriptions/documents";
 import "./schemaDescriptions/organizations";
 import "./schemaDescriptions/root";
+import "./schemaDescriptions/rootJobs";
 import "./schemaDescriptions/twoFactor";
 import "./schemaDescriptions/userDeviceState";
 import "./schemaDescriptions/writerProjectionQueries";

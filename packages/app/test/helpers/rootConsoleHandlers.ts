@@ -7,6 +7,7 @@ import type {
 import { HttpResponse, http } from "msw";
 import { rootAuditHandlers } from "./rootAuditHandlers";
 import { ROOT_TEST_IDENTITIES } from "./rootConsoleFixtures";
+import { rootJobsHandlers } from "./rootJobsHandlers";
 import { rootOpsHealthHandlers } from "./rootOpsHealthHandlers";
 import { rootOrganizationHandlers } from "./rootOrganizationHandlers";
 import { rootRevenuecatHandlers } from "./rootRevenuecatHandlers";
@@ -104,6 +105,7 @@ export const rootConsoleHandlers = [
   ...rootOrganizationHandlers,
   ...rootAuditHandlers,
   ...rootOpsHealthHandlers,
+  ...rootJobsHandlers,
   ...rootRevenuecatHandlers,
   ...rootSuspensionHandlers,
 ];

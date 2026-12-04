@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
 import {
   formatRootRouteSegments,
+  JOBS_ROOT_ROUTE,
   parseRootRouteSegments,
+  type RootRoute,
   rootRouteForView,
 } from "./routes";
+import { rootDetailParentRoute } from "./useRootNavigation";
 
 test("root routes round-trip through path segments", () => {
   expect(parseRootRouteSegments([])).toEqual({ view: "menu" });
@@ -180,4 +183,35 @@ test("reports open one at a time and details return to the report they came from
     tab: "data-usage",
     view: "organizations",
   });
+});
+
+test("job routes open a job and one of its runs, and step back one level at a time", () => {
+  const run: RootRoute = {
+    jobId: "storage-maintenance",
+    runId: "run-1",
+    view: "jobs",
+  };
+  const job: RootRoute = {
+    jobId: "storage-maintenance",
+    runId: null,
+    view: "jobs",
+  };
+  expect(parseRootRouteSegments(["jobs"])).toEqual(JOBS_ROOT_ROUTE);
+  expect(parseRootRouteSegments(["jobs", "storage-maintenance"])).toEqual(job);
+  expect(
+    parseRootRouteSegments(["jobs", "storage-maintenance", "runs", "run-1"]),
+  ).toEqual(run);
+  // A malformed run path falls back to the job it names.
+  expect(
+    parseRootRouteSegments(["jobs", "storage-maintenance", "logs", "run-1"]),
+  ).toEqual(job);
+  for (const route of [JOBS_ROOT_ROUTE, job, run]) {
+    expect(parseRootRouteSegments(formatRootRouteSegments(route))).toEqual(
+      route,
+    );
+  }
+  expect(rootRouteForView("jobs")).toEqual(JOBS_ROOT_ROUTE);
+  expect(rootDetailParentRoute(run)).toEqual(job);
+  expect(rootDetailParentRoute(job)).toEqual(JOBS_ROOT_ROUTE);
+  expect(rootDetailParentRoute(JOBS_ROOT_ROUTE)).toBeNull();
 });

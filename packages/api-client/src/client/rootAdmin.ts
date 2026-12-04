@@ -1,5 +1,6 @@
 import {
   getRootIdentityOperation,
+  getRootJobRunOperation,
   getRootOpsHealthReportOperation,
   getRootOrganizationDataUsageOperation,
   getRootOrganizationOperation,
@@ -8,6 +9,8 @@ import {
   listRootDataUsageReportOperation,
   listRootIdentitiesOperation,
   listRootIdentityOrganizationsOperation,
+  listRootJobRunsOperation,
+  listRootJobsOperation,
   listRootOrganizationIdentitiesOperation,
   listRootOrganizationRevenuecatEventsOperation,
   listRootOrganizationsOperation,
@@ -15,6 +18,7 @@ import {
   listRootRevenuecatEventsReportOperation,
   type RootAuditEventsQuery,
   type RootIdentitiesQuery,
+  type RootJobRunsQuery,
   type RootOrganizationPageQuery,
   type RootOrganizationsQuery,
   type RootPendingBlobDeletionsQuery,
@@ -31,6 +35,9 @@ import type {
   RootIdentityDetailResponse,
   RootIdentityOrganizationsResponse,
   RootIdentitySuspensionResponse,
+  RootJobRunResponse,
+  RootJobRunsResponse,
+  RootJobsResponse,
   RootOpsHealthReportResponse,
   RootOrganizationDetailResponse,
   RootOrganizationIdentitiesResponse,
@@ -87,6 +94,40 @@ export class RootAdminArea {
     return this.context.transport.requestResult(
       getRootOpsHealthReportOperation,
       { params: {} },
+      options,
+    );
+  }
+
+  listRootJobsResult(
+    options: RequestResultOptions = {},
+  ): Promise<RequestResult<RootJobsResponse>> {
+    return this.context.transport.requestResult(
+      listRootJobsOperation,
+      { params: {} },
+      options,
+    );
+  }
+
+  listRootJobRunsResult(
+    jobId: string,
+    query: RootJobRunsQuery = {},
+    options: RequestResultOptions = {},
+  ): Promise<RequestResult<RootJobRunsResponse>> {
+    return this.context.transport.requestResult(
+      listRootJobRunsOperation,
+      { params: { jobId }, query },
+      options,
+    );
+  }
+
+  getRootJobRunResult(
+    jobId: string,
+    runId: string,
+    options: RequestResultOptions = {},
+  ): Promise<RequestResult<RootJobRunResponse>> {
+    return this.context.transport.requestResult(
+      getRootJobRunOperation,
+      { params: { jobId, runId } },
       options,
     );
   }

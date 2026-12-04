@@ -134,6 +134,15 @@ function createDeferredRootRuntime() {
         getRootOpsHealthReportResult: async () => {
           throw new Error("not used");
         },
+        listRootJobsResult: async () => {
+          throw new Error("not used");
+        },
+        listRootJobRunsResult: async () => {
+          throw new Error("not used");
+        },
+        getRootJobRunResult: async () => {
+          throw new Error("not used");
+        },
         listRootOrganizationRevenuecatEventsResult: async () => {
           throw new Error("not used");
         },
@@ -331,6 +340,15 @@ test("a real SDK key-pair swap drops an in-flight lookup", async () => {
           throw new Error("not used");
         },
         getRootOpsHealthReportResult: async () => {
+          throw new Error("not used");
+        },
+        listRootJobsResult: async () => {
+          throw new Error("not used");
+        },
+        listRootJobRunsResult: async () => {
+          throw new Error("not used");
+        },
+        getRootJobRunResult: async () => {
           throw new Error("not used");
         },
         listRootOrganizationRevenuecatEventsResult: async () => {

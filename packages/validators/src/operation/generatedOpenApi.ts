@@ -1841,6 +1841,66 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/root/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List scheduled jobs with their schedules and latest runs
+         * @description Lists every scheduled job the API runs, each with its steps, its UTC cron schedule and next firing, its latest run, when it last succeeded and failed, and a health verdict. Only root operators may call it, and each request is recorded in the root audit trail.
+         */
+        get: operations["root.jobs.list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/root/jobs/{jobId}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Page a scheduled job's runs
+         * @description Pages a scheduled job's recorded runs, newest first, optionally only those with one status. Successful runs are kept for 7 days and others for 30. Only root operators may call it, and each request is recorded in the root audit trail.
+         */
+        get: operations["root.jobs.runs.list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/root/jobs/{jobId}/runs/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one scheduled job run with its steps and output
+         * @description Reads one recorded run of a scheduled job: each step's status, duration, counts, and error, and the console output its steps wrote, capped per run. Only root operators may call it, and each request is recorded in the root audit trail.
+         */
+        get: operations["root.jobs.runs.get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/root/organizations": {
         parameters: {
             query?: never;
@@ -5467,6 +5527,159 @@ export type components = {
         /** @description The identity after a suspension was placed or lifted. */
         RootIdentitySuspensionResponse: {
             identity: components["schemas"]["RootIdentitySummaryResponse"];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A scheduled job with its schedule, steps, latest run, and health. */
+        RootJobResponse: {
+            description: string;
+            /**
+             * @description late when a due firing has no run, failing when the latest run failed or was abandoned, running while it runs, healthy when it succeeded, neverRun when none is recorded.
+             * @enum {string}
+             */
+            health: "healthy" | "running" | "failing" | "late" | "neverRun";
+            id: string;
+            /** @description When the latest failed or abandoned run started, or null. */
+            lastFailedAt: string | null;
+            /** @description The most recently started run, or null when none is recorded. */
+            lastRun: components["schemas"]["RootJobRunSummaryResponse"] | null;
+            /** @description When the latest successful run started, or null. */
+            lastSucceededAt: string | null;
+            name: string;
+            schedule: components["schemas"]["RootJobScheduleResponse"];
+            steps: components["schemas"]["RootJobStepResponse"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description One console line a run's step wrote. */
+        RootJobRunOutputLineResponse: {
+            at: string;
+            /** @enum {string} */
+            level: "debug" | "error" | "info" | "log" | "warn";
+            /** @description The step that wrote the line, or null outside every step. */
+            step: string | null;
+            text: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description One recorded run of a scheduled job with each step's result and its captured console output. */
+        RootJobRunResponse: {
+            /** @description Milliseconds from start to end; null until the run ends. */
+            durationMs: number | null;
+            /** @description Why the run failed, when it did. */
+            error: string | null;
+            /** @description Names of the steps that threw or counted failed items. */
+            failedSteps: string[];
+            /** @description When the run ended; null while it runs, or when it never ended. */
+            finishedAt: string | null;
+            /** @description The run's id; it anchors the next page's cursor. */
+            id: string;
+            jobId: string;
+            /** @description Console lines the steps wrote, capped per run; omittedLines counts those dropped at the cap. */
+            output: {
+                lines: components["schemas"]["RootJobRunOutputLineResponse"][];
+                omittedLines: number;
+            } & {
+                [key: string]: unknown;
+            };
+            /** @description The Cron time the platform invoked the run for. */
+            scheduledAt: string;
+            startedAt: string;
+            /**
+             * @description running, succeeded, failed, or abandoned: still recorded as running long after any invocation could have ended.
+             * @enum {string}
+             */
+            status: "running" | "succeeded" | "failed" | "abandoned";
+            steps: components["schemas"]["RootJobRunStepResultResponse"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A page of a scheduled job's runs, newest first. */
+        RootJobRunsResponse: {
+            /** @description Opaque cursor for the next page, or null at the end. */
+            nextCursor: string | null;
+            runs: components["schemas"]["RootJobRunSummaryResponse"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description What one step of a run did. */
+        RootJobRunStepResultResponse: {
+            /** @description Every number in the step's summary, keyed by its dotted path. */
+            counts: {
+                [key: string]: number;
+            };
+            durationMs: number;
+            /** @description What the step threw, or null. */
+            error: ({
+                message: string;
+                name: string;
+            } & {
+                [key: string]: unknown;
+            }) | null;
+            /** @description Items the step's summary counted as failed. */
+            failedItems: number;
+            /** @description The catalog's label for the step, or its name for a retired step. */
+            label: string;
+            name: string;
+            startedAt: string;
+            /** @enum {string} */
+            status: "succeeded" | "failed";
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description One recorded run of a scheduled job, without its steps or output. */
+        RootJobRunSummaryResponse: {
+            /** @description Milliseconds from start to end; null until the run ends. */
+            durationMs: number | null;
+            /** @description Why the run failed, when it did. */
+            error: string | null;
+            /** @description Names of the steps that threw or counted failed items. */
+            failedSteps: string[];
+            /** @description When the run ended; null while it runs, or when it never ended. */
+            finishedAt: string | null;
+            /** @description The run's id; it anchors the next page's cursor. */
+            id: string;
+            jobId: string;
+            /** @description The Cron time the platform invoked the run for. */
+            scheduledAt: string;
+            startedAt: string;
+            /**
+             * @description running, succeeded, failed, or abandoned: still recorded as running long after any invocation could have ended.
+             * @enum {string}
+             */
+            status: "running" | "succeeded" | "failed" | "abandoned";
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description When a scheduled job runs. Schedules are fixed in the API's code and Cron triggers, and evaluated in UTC. */
+        RootJobScheduleResponse: {
+            /** @description Five-field cron expression. */
+            cron: string;
+            /** @description The schedule in words. */
+            description: string;
+            /** @description The next firing after the response was generated, or null. */
+            nextRunAt: string | null;
+            /** @description The latest firing at or before the response was generated, or null. */
+            previousRunAt: string | null;
+            /** @constant */
+            timezone: "UTC";
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Every scheduled job the API runs. */
+        RootJobsResponse: {
+            /** @description When the server read the jobs and computed their health. */
+            generatedAt: string;
+            jobs: components["schemas"]["RootJobResponse"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description One step of a scheduled job, in the order the job runs it. */
+        RootJobStepResponse: {
+            description: string;
+            label: string;
+            /** @description The step's key in a run's record. */
+            name: string;
         } & {
             [key: string]: unknown;
         };
@@ -14181,6 +14394,219 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RootIdentitySuspensionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "root.jobs.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RootJobsResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "root.jobs.runs.list": {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+                status?: "running" | "succeeded" | "failed";
+            };
+            header?: never;
+            path: {
+                jobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RootJobRunsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "root.jobs.runs.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RootJobRunResponse"];
                 };
             };
             /** @description Bad Request */

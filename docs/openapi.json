@@ -12069,6 +12069,9 @@
               "root.identities.organizations.list",
               "root.identities.suspension.delete",
               "root.identities.suspension.put",
+              "root.jobs.list",
+              "root.jobs.runs.get",
+              "root.jobs.runs.list",
               "root.organizations.dataUsage.get",
               "root.organizations.get",
               "root.organizations.identities.list",
@@ -12612,6 +12615,537 @@
         ],
         "additionalProperties": {},
         "description": "The identity after a suspension was placed or lifted."
+      },
+      "RootJobResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/RootJobScheduleResponse"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RootJobStepResponse"
+            }
+          },
+          "health": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "running",
+              "failing",
+              "late",
+              "neverRun"
+            ],
+            "description": "late when a due firing has no run, failing when the latest run failed or was abandoned, running while it runs, healthy when it succeeded, neverRun when none is recorded."
+          },
+          "lastRun": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RootJobRunSummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The most recently started run, or null when none is recorded."
+          },
+          "lastSucceededAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the latest successful run started, or null."
+          },
+          "lastFailedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the latest failed or abandoned run started, or null."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "schedule",
+          "steps",
+          "health",
+          "lastRun",
+          "lastSucceededAt",
+          "lastFailedAt"
+        ],
+        "additionalProperties": {},
+        "description": "A scheduled job with its schedule, steps, latest run, and health."
+      },
+      "RootJobRunOutputLineResponse": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "debug",
+              "error",
+              "info",
+              "log",
+              "warn"
+            ]
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step that wrote the line, or null outside every step."
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "level",
+          "step",
+          "text"
+        ],
+        "additionalProperties": {},
+        "description": "One console line a run's step wrote."
+      },
+      "RootJobRunResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The run's id; it anchors the next page's cursor."
+          },
+          "jobId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "failed",
+              "abandoned"
+            ],
+            "description": "running, succeeded, failed, or abandoned: still recorded as running long after any invocation could have ended."
+          },
+          "scheduledAt": {
+            "type": "string",
+            "description": "The Cron time the platform invoked the run for."
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the run ended; null while it runs, or when it never ended."
+          },
+          "durationMs": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Milliseconds from start to end; null until the run ends."
+          },
+          "failedSteps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Names of the steps that threw or counted failed items."
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the run failed, when it did."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RootJobRunStepResultResponse"
+            }
+          },
+          "output": {
+            "type": "object",
+            "properties": {
+              "lines": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RootJobRunOutputLineResponse"
+                }
+              },
+              "omittedLines": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "lines",
+              "omittedLines"
+            ],
+            "additionalProperties": {},
+            "description": "Console lines the steps wrote, capped per run; omittedLines counts those dropped at the cap."
+          }
+        },
+        "required": [
+          "id",
+          "jobId",
+          "status",
+          "scheduledAt",
+          "startedAt",
+          "finishedAt",
+          "durationMs",
+          "failedSteps",
+          "error",
+          "steps",
+          "output"
+        ],
+        "additionalProperties": {},
+        "description": "One recorded run of a scheduled job with each step's result and its captured console output."
+      },
+      "RootJobRunStepResultResponse": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The catalog's label for the step, or its name for a retired step."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "failed"
+            ]
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "durationMs": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "counts": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "number",
+              "minimum": -1.7976931348623157e+308,
+              "maximum": 1.7976931348623157e+308
+            },
+            "description": "Every number in the step's summary, keyed by its dotted path."
+          },
+          "failedItems": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Items the step's summary counted as failed."
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "message"
+                ],
+                "additionalProperties": {}
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the step threw, or null."
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "status",
+          "startedAt",
+          "durationMs",
+          "counts",
+          "failedItems",
+          "error"
+        ],
+        "additionalProperties": {},
+        "description": "What one step of a run did."
+      },
+      "RootJobRunSummaryResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The run's id; it anchors the next page's cursor."
+          },
+          "jobId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "failed",
+              "abandoned"
+            ],
+            "description": "running, succeeded, failed, or abandoned: still recorded as running long after any invocation could have ended."
+          },
+          "scheduledAt": {
+            "type": "string",
+            "description": "The Cron time the platform invoked the run for."
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the run ended; null while it runs, or when it never ended."
+          },
+          "durationMs": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Milliseconds from start to end; null until the run ends."
+          },
+          "failedSteps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Names of the steps that threw or counted failed items."
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the run failed, when it did."
+          }
+        },
+        "required": [
+          "id",
+          "jobId",
+          "status",
+          "scheduledAt",
+          "startedAt",
+          "finishedAt",
+          "durationMs",
+          "failedSteps",
+          "error"
+        ],
+        "additionalProperties": {},
+        "description": "One recorded run of a scheduled job, without its steps or output."
+      },
+      "RootJobRunsResponse": {
+        "type": "object",
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RootJobRunSummaryResponse"
+            }
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opaque cursor for the next page, or null at the end."
+          }
+        },
+        "required": [
+          "runs",
+          "nextCursor"
+        ],
+        "additionalProperties": {},
+        "description": "A page of a scheduled job's runs, newest first."
+      },
+      "RootJobScheduleResponse": {
+        "type": "object",
+        "properties": {
+          "cron": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Five-field cron expression."
+          },
+          "description": {
+            "type": "string",
+            "description": "The schedule in words."
+          },
+          "timezone": {
+            "type": "string",
+            "const": "UTC"
+          },
+          "nextRunAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next firing after the response was generated, or null."
+          },
+          "previousRunAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest firing at or before the response was generated, or null."
+          }
+        },
+        "required": [
+          "cron",
+          "description",
+          "timezone",
+          "nextRunAt",
+          "previousRunAt"
+        ],
+        "additionalProperties": {},
+        "description": "When a scheduled job runs. Schedules are fixed in the API's code and Cron triggers, and evaluated in UTC."
+      },
+      "RootJobStepResponse": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The step's key in a run's record."
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "description"
+        ],
+        "additionalProperties": {},
+        "description": "One step of a scheduled job, in the order the job runs it."
+      },
+      "RootJobsResponse": {
+        "type": "object",
+        "properties": {
+          "generatedAt": {
+            "type": "string",
+            "description": "When the server read the jobs and computed their health."
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RootJobResponse"
+            }
+          }
+        },
+        "required": [
+          "generatedAt",
+          "jobs"
+        ],
+        "additionalProperties": {},
+        "description": "Every scheduled job the API runs."
       },
       "RootOpsHealthReportResponse": {
         "type": "object",
@@ -26978,6 +27512,323 @@
               }
             },
             "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/root/jobs/{jobId}/runs/{runId}": {
+      "get": {
+        "operationId": "root.jobs.runs.get",
+        "summary": "Read one scheduled job run with its steps and output",
+        "description": "Reads one recorded run of a scheduled job: each step's status, duration, counts, and error, and the console output its steps wrote, capped per run. Only root operators may call it, and each request is recorded in the root audit trail.",
+        "tags": [
+          "Root operator"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "jobId",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9-]{0,63}$",
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RootJobRunResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/root/jobs/{jobId}/runs": {
+      "get": {
+        "operationId": "root.jobs.runs.list",
+        "summary": "Page a scheduled job's runs",
+        "description": "Pages a scheduled job's recorded runs, newest first, optionally only those with one status. Successful runs are kept for 7 days and others for 30. Only root operators may call it, and each request is recorded in the root audit trail.",
+        "tags": [
+          "Root operator"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "jobId",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9-]{0,63}$",
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "running",
+                "succeeded",
+                "failed"
+              ]
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RootJobRunsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/root/jobs": {
+      "get": {
+        "operationId": "root.jobs.list",
+        "summary": "List scheduled jobs with their schedules and latest runs",
+        "description": "Lists every scheduled job the API runs, each with its steps, its UTC cron schedule and next firing, its latest run, when it last succeeded and failed, and a health verdict. Only root operators may call it, and each request is recorded in the root audit trail.",
+        "tags": [
+          "Root operator"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RootJobsResponse"
+                }
+              }
+            },
+            "description": "OK"
           },
           "401": {
             "content": {

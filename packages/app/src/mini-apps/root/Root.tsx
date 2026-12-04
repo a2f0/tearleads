@@ -17,6 +17,7 @@ import "./Root.css";
 import { AuditView } from "./audit/AuditView";
 import { IdentitiesView } from "./identities/IdentitiesView";
 import { IdentityDetailView } from "./identities/IdentityDetailView";
+import { RootJobsContent } from "./jobs/RootJobsContent";
 import { OrganizationDetailView } from "./organizations/OrganizationDetailView";
 import { OrganizationsView } from "./organizations/OrganizationsView";
 import { RootMenu } from "./RootMenu";
@@ -37,7 +38,7 @@ function RootAccessGate({ isAuthenticated }: { isAuthenticated: boolean }) {
   if (!isAuthenticated) {
     return (
       <AccountBootstrapPanel
-        signedOutDescription="Platform operators manage identities, organizations, and reports here."
+        signedOutDescription="Platform operators manage identities, organizations, reports, and scheduled jobs here."
         signedOutTitle="Log in to use the root console"
       />
     );
@@ -63,8 +64,15 @@ function RootContent({
   route: RootRoute;
   setRoute: (route: RootRoute, options?: MiniAppRouteSetOptions) => void;
 }) {
-  const { openAudit, openIdentity, openOrganization, openReport, setView } =
-    useRootNavigation(route, setRoute);
+  const {
+    openAudit,
+    openIdentity,
+    openJob,
+    openJobRun,
+    openOrganization,
+    openReport,
+    setView,
+  } = useRootNavigation(route, setRoute);
   // Ask the host, not the global router: in a window this is the window's own
   // Back stack, in the routed shell it is browser history.
   const { canGoBack } = useMiniAppRouteSegments("root");
@@ -87,6 +95,15 @@ function RootContent({
         }
         onSelectIdentity={openIdentity}
         onSelectOrganization={openOrganization}
+      />
+    );
+  }
+  if (route.view === "jobs") {
+    return (
+      <RootJobsContent
+        openJob={openJob}
+        openJobRun={openJobRun}
+        route={route}
       />
     );
   }
