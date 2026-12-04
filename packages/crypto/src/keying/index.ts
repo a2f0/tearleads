@@ -123,7 +123,7 @@ export {
 } from "./documentAccess/documentPurge";
 export {
   computeDocumentContentKeyBundleHash,
-  computeDocumentContentKeyBundleTargetsHash,
+  computeDocumentContentKeyBundleTargetEnvelopesHash,
   normalizeSignedDocumentContentKeyBundle,
   normalizeUnsignedDocumentContentKeyBundle,
   signDocumentContentKeyBundle,

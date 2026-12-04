@@ -1,4 +1,8 @@
 import { bytesToBase64 } from "@tearleads/encoding";
+import {
+  MAX_CONTAINER_KEY_EPOCH,
+  MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS,
+} from "@tearleads/validators/util";
 import { ContentKeyEnvelopeError } from "../../envelopes/contentKeyEnvelope";
 import { decodeMlKemContentKeyEnvelope } from "../../envelopes/mlKemContentKeyEnvelope";
 import { DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE } from "../containerKek/contentKeyTargetTypes";
@@ -59,6 +63,12 @@ function normalizeBundleTarget(value: unknown): DocumentContentKeyBundleTarget {
     "containerKeyEpoch",
     `${LABEL} target`,
   );
+  if (containerKeyEpoch > MAX_CONTAINER_KEY_EPOCH) {
+    throwVerification(
+      "invalid_shape",
+      `${LABEL} target containerKeyEpoch exceeds MAX_CONTAINER_KEY_EPOCH`,
+    );
+  }
   const wrappedKey = readString(record, "wrappedKey", `${LABEL} target`);
   let kemCipherText: string;
   try {
@@ -95,13 +105,19 @@ function normalizeBundleTarget(value: unknown): DocumentContentKeyBundleTarget {
  * independent of wire ordering and binds every container wrap to the signer's
  * ML-DSA-87 signature.
  */
-export async function computeDocumentContentKeyBundleTargetsHash(
+export async function computeDocumentContentKeyBundleTargetEnvelopesHash(
   targets: readonly DocumentContentKeyBundleTarget[],
 ): Promise<string> {
   if (!Array.isArray(targets) || targets.length === 0) {
     throwVerification(
       "missing_dependency",
       `${LABEL} must include at least one target`,
+    );
+  }
+  if (targets.length > MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS) {
+    throwVerification(
+      "invalid_shape",
+      `${LABEL} targets exceed MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS`,
     );
   }
   const normalized = normalizeSortedUniqueArray(
@@ -114,31 +130,29 @@ export async function computeDocumentContentKeyBundleTargetsHash(
     targets: DocumentContentKeyBundleTarget[];
   }> = { targets: normalized };
   return computeKeyingDomainHash(
-    "tearleads.keying.document-content-key-bundle-targets",
+    "tearleads.keying.document-content-key-bundle-target-envelopes",
     payload,
   );
 }
 
 async function assertBundleTargets(
   bundle: SignedDocumentContentKeyBundle,
-  targets: readonly DocumentContentKeyBundleTarget[] | undefined,
+  targets: readonly DocumentContentKeyBundleTarget[],
 ): Promise<void> {
-  if (targets === undefined) return;
-  const computedTargetsHash =
-    await computeDocumentContentKeyBundleTargetsHash(targets);
-  if (computedTargetsHash !== bundle.targetsHash) {
+  const computedTargetEnvelopesHash =
+    await computeDocumentContentKeyBundleTargetEnvelopesHash(targets);
+  if (computedTargetEnvelopesHash !== bundle.targetEnvelopesHash) {
     throwVerification(
       "hash_mismatch",
-      `${LABEL} targetsHash does not match served target envelopes`,
+      `${LABEL} targetEnvelopesHash does not match served target envelopes`,
     );
   }
 }
 
 async function assertBundlePredecessorBridge(
   bundle: SignedDocumentContentKeyBundle,
-  predecessorBridge: DocumentContentKeyPredecessorBridge | null | undefined,
+  predecessorBridge: DocumentContentKeyPredecessorBridge | null,
 ): Promise<void> {
-  if (predecessorBridge === undefined) return;
   if (bundle.predecessorBridgeHash === null) {
     if (predecessorBridge !== null) {
       throwVerification(
@@ -179,9 +193,8 @@ async function assertBundlePredecessorBridge(
 
 async function assertBundleSealedKeyring(
   bundle: SignedDocumentContentKeyBundle,
-  sealedKeyring: DocumentContentKeyKeyring | null | undefined,
+  sealedKeyring: DocumentContentKeyKeyring | null,
 ): Promise<void> {
-  if (sealedKeyring === undefined) return;
   if (bundle.sealedKeyringHash === null) {
     if (sealedKeyring !== null) {
       throwVerification(
@@ -198,10 +211,6 @@ async function assertBundleSealedKeyring(
     );
   }
   const normalizedKeyring = normalizeDocumentContentKeyKeyring(sealedKeyring);
-  assertSealedDocumentContentKeyKeyringLength(
-    normalizedKeyring,
-    bundle.contentKeyEpoch,
-  );
   if (
     normalizedKeyring.documentId !== bundle.documentId ||
     normalizedKeyring.contentKeyEpoch !== bundle.contentKeyEpoch ||
@@ -212,6 +221,10 @@ async function assertBundleSealedKeyring(
       `${LABEL} sealed keyring does not match bundle epoch or commitment`,
     );
   }
+  assertSealedDocumentContentKeyKeyringLength(
+    normalizedKeyring,
+    bundle.contentKeyEpoch,
+  );
   if (
     (await computeDocumentContentKeyKeyringHash(normalizedKeyring)) !==
     bundle.sealedKeyringHash
@@ -226,12 +239,9 @@ async function assertBundleSealedKeyring(
 export async function assertDocumentContentKeyBundleArtifacts(
   bundle: SignedDocumentContentKeyBundle,
   input: {
-    readonly targets?: readonly DocumentContentKeyBundleTarget[] | undefined;
-    readonly predecessorBridge?:
-      | DocumentContentKeyPredecessorBridge
-      | null
-      | undefined;
-    readonly sealedKeyring?: DocumentContentKeyKeyring | null | undefined;
+    readonly targets: readonly DocumentContentKeyBundleTarget[];
+    readonly predecessorBridge: DocumentContentKeyPredecessorBridge | null;
+    readonly sealedKeyring: DocumentContentKeyKeyring | null;
   },
 ): Promise<void> {
   await assertBundleTargets(bundle, input.targets);

@@ -57,7 +57,7 @@ export interface UnsignedDocumentContentKeyBundle {
   readonly contentKeyCommitment: string;
   readonly predecessorBridgeHash: string | null;
   readonly sealedKeyringHash: string | null;
-  readonly targetsHash: string;
+  readonly targetEnvelopesHash: string;
   readonly signerUserId: string;
   readonly signerDeviceId: string;
   readonly signerKeyFingerprint: string;

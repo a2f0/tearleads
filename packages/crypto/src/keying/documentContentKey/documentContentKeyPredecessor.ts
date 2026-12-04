@@ -1,5 +1,6 @@
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import { MAX_DOCUMENT_CONTENT_KEY_EPOCH } from "@tearleads/validators/util";
+import { decodeCanonicalBase64 } from "../../primitives/canonicalBase64";
 import {
   AES_256_KEY_BYTES,
   AES_GCM_TAG_BYTES,
@@ -35,16 +36,11 @@ function sameKeyMaterial(left: Uint8Array, right: Uint8Array): boolean {
 }
 
 function canonicalBase64(value: string, label: string): Uint8Array {
-  let bytes: Uint8Array;
-  try {
-    bytes = base64ToBytes(value);
-  } catch {
-    throwVerification("invalid_shape", `${label} must be base64`);
-  }
-  if (bytesToBase64(bytes) !== value) {
-    throwVerification("invalid_shape", `${label} must use canonical base64`);
-  }
-  return bytes;
+  return decodeCanonicalBase64({
+    value,
+    label,
+    onError: (message) => throwVerification("invalid_shape", message),
+  });
 }
 
 function bridgeAdditionalData(input: {
@@ -244,19 +240,17 @@ export async function createDocumentContentKeyPredecessorBridge(input: {
 }
 
 /**
- * Unwrap the predecessor DEK from a bridge and prove it matches the bridge's
- * committed predecessor epoch commitment before returning it.
+ * Unwrap the predecessor DEK from a bridge and prove it matches both the
+ * caller's authoritative stored commitment for the predecessor epoch and the
+ * bridge's own committed predecessor commitment before returning it.
  */
 export async function unwrapDocumentContentKeyPredecessorBridge(input: {
   readonly bridge: DocumentContentKeyPredecessorBridge;
   readonly successorContentKey: Uint8Array;
-  readonly expectedPredecessorCommitment?: string | undefined;
+  readonly expectedPredecessorCommitment: string;
 }): Promise<Uint8Array> {
   const bridge = normalizeDocumentContentKeyPredecessorBridge(input.bridge);
-  if (
-    input.expectedPredecessorCommitment !== undefined &&
-    bridge.predecessorCommitment !== input.expectedPredecessorCommitment
-  ) {
+  if (bridge.predecessorCommitment !== input.expectedPredecessorCommitment) {
     throwVerification(
       "hash_mismatch",
       `${LABEL} predecessor commitment does not match expected epoch commitment`,

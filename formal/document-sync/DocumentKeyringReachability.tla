@@ -139,14 +139,24 @@ MemberJoinFresh(m) ==
   /\ UNCHANGED << epoch, folderCurrent, needsRotation, bridgeIntact,
                   keyringHonest, wrapOk, revokedLeak, badKeyAccepted >>
 
-(* Without commitment verification (`CheckCommitment = FALSE`), a reader    *)
-(* silently accepts poisoned key material from a bad bridge, keyring, or    *)
-(* equivocated target wrap.                                                 *)
-ReaderAcceptPoisoned ==
-  /\ ~CheckCommitment
-  /\ \/ \E e \in 2..epoch : ~bridgeIntact[e] \/ ~keyringHonest[e]
-     \/ \E e \in 1..epoch : \E f \in Folders : ~wrapOk[e][f]
-  /\ badKeyAccepted' = TRUE
+(* Candidate key honesty values reader `m` can observe for epoch `e` from   *)
+(* its folder wrap, an incoming predecessor bridge, or a later keyring.     *)
+ObservableCandidateHonesty(m, e) ==
+  (IF e \in memberJoinedAt[m]..epoch THEN {wrapOk[e][MemberFolder(m)]} ELSE {})
+    \cup (IF e < epoch /\ (e + 1) \in Recoverable(m) THEN {bridgeIntact[e + 1]} ELSE {})
+    \cup { keyringHonest[k] : k \in { x \in Recoverable(m) : x > e } }
+
+(* Reader commitment gate: an honest reader accepts a candidate key only    *)
+(* when it matches the immutable stored commitment for epoch `e`.           *)
+AcceptsCandidate(candOk) == IF CheckCommitment THEN candOk ELSE TRUE
+
+(* Reader opens epoch `e` from an observed wrap, bridge, or keyring and     *)
+(* accepts the candidate key iff `AcceptsCandidate(candOk)` holds.          *)
+ReaderOpen(m, e, candOk) ==
+  /\ e \in 1..epoch
+  /\ candOk \in ObservableCandidateHonesty(m, e)
+  /\ AcceptsCandidate(candOk)
+  /\ badKeyAccepted' = (badKeyAccepted \/ ~candOk)
   /\ UNCHANGED << epoch, folderCurrent, needsRotation, bridgeIntact,
                   keyringHonest, wrapOk, memberJoinedAt, revokedLeak >>
 
@@ -156,7 +166,10 @@ Next ==
        \E hb, hk, eq \in BOOLEAN :
          CrossBoundaryRotate(m, hb, hk, eq)
   \/ \E m \in Members : MemberJoinFresh(m)
-  \/ ReaderAcceptPoisoned
+  \/ \E m \in Members :
+       \E e \in 1..epoch :
+         \E candOk \in ObservableCandidateHonesty(m, e) :
+           ReaderOpen(m, e, candOk)
 
 Spec == Init /\ [][Next]_vars
 
@@ -170,12 +183,14 @@ NoBadKeyAccepted == ~badKeyAccepted
 MultiLinkedFoldersStayCurrent == \A f \in Folders : folderCurrent[f]
 
 (* Liveness/Availability: when a single-folder member holds the current DEK *)
-(* and linked folders are current, that single-folder writer can rotate     *)
-(* without needing another member who spans both folders.                   *)
+(* and full history and linked folders are current, an honest cross-boundary*)
+(* rotation by that single-folder writer is enabled without waiting on a    *)
+(* spanning member.                                                         *)
 SingleFolderWriterCanRotate ==
   \A m \in Members :
-    (needsRotation /\ epoch < MaxEpoch /\ wrapOk[epoch][MemberFolder(m)] /\ MultiLinkedFoldersStayCurrent)
-      => (\A f \in Folders : CanWrapTarget(m, f))
+    (needsRotation /\ epoch < MaxEpoch /\ wrapOk[epoch][MemberFolder(m)]
+      /\ Recoverable(m) = FullHistory /\ MultiLinkedFoldersStayCurrent)
+      => ENABLED CrossBoundaryRotate(m, TRUE, TRUE, FALSE)
 
 (* Cold-reader reachability: an honest current keyring unlocks all history  *)
 (* for any current reader, including a fresh joiner at `epoch`.             *)

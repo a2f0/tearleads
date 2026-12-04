@@ -1,5 +1,5 @@
 import { ml_kem1024 } from "@noble/post-quantum/ml-kem.js";
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import { bytesToBase64 } from "@tearleads/encoding";
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import { ML_KEM1024_CIPHERTEXT_BYTES } from "../encapsulation/generateKeyPair";
 import {
@@ -12,6 +12,7 @@ import {
 } from "../keying/containerKek/contentKeyTargetTypes";
 import { serializeKeyingCanonicalJson } from "../keying/core/canonical";
 import { assertExactKeys } from "../keying/core/shared";
+import { decodeCanonicalBase64 } from "../primitives/canonicalBase64";
 import { toFingerprint } from "../primitives/fingerprint";
 import {
   AES_256_KEY_BYTES,
@@ -39,14 +40,22 @@ const ML_KEM_CONTENT_KEY_WRAP_SUITES = {
   Document: DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
 } as const;
 
-export interface MlKemContentKeyWrappingMetadata {
+export type MlKemContentKeyWrapSuiteForKind<
+  TKind extends ContentKeyEnvelopeKind,
+> = (typeof ML_KEM_CONTENT_KEY_WRAP_SUITES)[TKind];
+
+export interface MlKemContentKeyWrappingMetadata<
+  TKind extends ContentKeyEnvelopeKind = ContentKeyEnvelopeKind,
+> {
   readonly kemCipherText: string;
-  readonly suite: MlKemContentKeyWrapSuite;
+  readonly suite: MlKemContentKeyWrapSuiteForKind<TKind>;
 }
 
-export interface MlKemContentKeyWrapEnvelope {
+export interface MlKemContentKeyWrapEnvelope<
+  TKind extends ContentKeyEnvelopeKind = ContentKeyEnvelopeKind,
+> {
   readonly wrappedKey: string;
-  readonly wrappingMetadata: MlKemContentKeyWrappingMetadata;
+  readonly wrappingMetadata: MlKemContentKeyWrappingMetadata<TKind>;
 }
 
 function decodeFixedCanonicalBase64(
@@ -54,23 +63,38 @@ function decodeFixedCanonicalBase64(
   size: number,
   label: string,
 ): Uint8Array {
-  if (value.length !== 4 * Math.ceil(size / 3)) {
-    throw new ContentKeyEnvelopeError(`${label} has an invalid encoded length`);
-  }
-  let bytes: Uint8Array;
+  return decodeCanonicalBase64({
+    value,
+    label,
+    expectedBytes: size,
+    onError: (message, cause) => {
+      throw new ContentKeyEnvelopeError(
+        message,
+        cause !== undefined ? { cause } : undefined,
+      );
+    },
+  });
+}
+
+function normalizeContainerPublicKeyOrThrow(
+  value: string,
+  kind: ContentKeyEnvelopeKind,
+): string {
+  let normalized: string | null;
   try {
-    bytes = base64ToBytes(value);
+    normalized = normalizeContainerKekWrappingPublicKey(value);
   } catch (error) {
-    throw new ContentKeyEnvelopeError(`${label} must use canonical base64`, {
-      cause: error,
-    });
-  }
-  if (bytes.length !== size || bytesToBase64(bytes) !== value) {
     throw new ContentKeyEnvelopeError(
-      `${label} must encode exactly ${size} bytes in canonical base64`,
+      `${kind} content-key target container public key is invalid`,
+      { cause: error },
     );
   }
-  return bytes;
+  if (normalized === null) {
+    throw new ContentKeyEnvelopeError(
+      `${kind} content-key target requires a non-null container public key`,
+    );
+  }
+  return normalized;
 }
 
 function assertValidBinding(binding: ContentKeyWrapBinding): void {
@@ -149,16 +173,18 @@ async function deriveKemAesWrappingKey(
 }
 
 /** Checks public ML-KEM envelope structure; authentication still needs the container KEK. */
-export function decodeMlKemContentKeyEnvelope(input: {
+export function decodeMlKemContentKeyEnvelope<
+  TKind extends ContentKeyEnvelopeKind,
+>(input: {
   readonly envelope: {
     readonly wrappedKey: string;
     readonly wrappingMetadata?: unknown;
   };
-  readonly kind: ContentKeyEnvelopeKind;
+  readonly kind: TKind;
   readonly origin: ContentKeyEnvelopeOrigin;
 }): {
   readonly kemCipherText: Uint8Array;
-  readonly suite: MlKemContentKeyWrapSuite;
+  readonly suite: MlKemContentKeyWrapSuiteForKind<TKind>;
   readonly wrappedKey: Uint8Array;
 } {
   const label = `${input.kind} content-key target`;
@@ -204,26 +230,33 @@ export function decodeMlKemContentKeyEnvelope(input: {
  * ML-KEM-1024 public key (`containerKeyPublicKey`) without needing the
  * container's secret KEK (#3588 Option 2B).
  */
-export async function wrapContentKeyToContainerPublicKey(input: {
-  readonly binding: ContentKeyWrapBinding;
+export async function wrapContentKeyToContainerPublicKey<
+  TKind extends ContentKeyEnvelopeKind,
+>(input: {
+  readonly binding: ContentKeyWrapBinding & { readonly kind: TKind };
   readonly containerKeyPublicKey: string;
   readonly contentKey: Uint8Array;
-}): Promise<MlKemContentKeyWrapEnvelope> {
+}): Promise<MlKemContentKeyWrapEnvelope<TKind>> {
   assertValidBinding(input.binding);
   if (input.contentKey.byteLength !== AES_256_KEY_BYTES) {
     throw new ContentKeyEnvelopeError(
       `${input.binding.kind} content key must be ${AES_256_KEY_BYTES} bytes`,
     );
   }
-  const normalizedPublicKey = normalizeContainerKekWrappingPublicKey(
+  const normalizedPublicKey = normalizeContainerPublicKeyOrThrow(
     input.containerKeyPublicKey,
+    input.binding.kind,
   );
-  if (normalizedPublicKey === null) {
-    throw new ContentKeyEnvelopeError(
-      `${input.binding.kind} content-key target requires a non-null container public key`,
-    );
-  }
-  const publicKeyBytes = base64ToBytes(normalizedPublicKey);
+  const publicKeyBytes = decodeCanonicalBase64({
+    value: normalizedPublicKey,
+    label: `${input.binding.kind} container public key`,
+    onError: (message, cause) => {
+      throw new ContentKeyEnvelopeError(
+        message,
+        cause !== undefined ? { cause } : undefined,
+      );
+    },
+  });
   const publicKeyFingerprint = await toFingerprint(publicKeyBytes);
   const aad = mlKemContentKeyWrapAssociatedData(
     input.binding,
@@ -274,6 +307,11 @@ export async function unwrapContentKeyFromContainerKek(input: {
   readonly origin?: ContentKeyEnvelopeOrigin | undefined;
 }): Promise<Uint8Array> {
   assertValidBinding(input.binding);
+  if (input.containerKek.byteLength !== AES_256_KEY_BYTES) {
+    throw new ContentKeyEnvelopeError(
+      `${input.binding.kind} container KEK must be ${AES_256_KEY_BYTES} bytes`,
+    );
+  }
   const decoded = decodeMlKemContentKeyEnvelope({
     envelope: input.envelope,
     kind: input.binding.kind,
@@ -285,13 +323,11 @@ export async function unwrapContentKeyFromContainerKek(input: {
   });
   try {
     if (input.expectedContainerKeyPublicKey !== undefined) {
-      const normalizedExpected = normalizeContainerKekWrappingPublicKey(
+      const normalizedExpected = normalizeContainerPublicKeyOrThrow(
         input.expectedContainerKeyPublicKey,
+        input.binding.kind,
       );
-      if (
-        normalizedExpected === null ||
-        bytesToBase64(pair.publicKey) !== normalizedExpected
-      ) {
+      if (bytesToBase64(pair.publicKey) !== normalizedExpected) {
         throw new ContentKeyEnvelopeError(
           `${input.binding.kind} container KEK does not match expected container public key`,
         );
@@ -313,13 +349,21 @@ export async function unwrapContentKeyFromContainerKek(input: {
         "decrypt",
       );
       const iv = decoded.kemCipherText.slice(0, AES_GCM_IV_BYTES);
-      const plaintext = new Uint8Array(
-        await crypto.subtle.decrypt(
-          { name: "AES-GCM", iv, additionalData: aad },
-          wrappingKey,
-          decoded.wrappedKey.slice(),
-        ),
-      );
+      let plaintext: Uint8Array;
+      try {
+        plaintext = new Uint8Array(
+          await crypto.subtle.decrypt(
+            { name: "AES-GCM", iv, additionalData: aad },
+            wrappingKey,
+            decoded.wrappedKey.slice(),
+          ),
+        );
+      } catch (error) {
+        throw new ContentKeyEnvelopeError(
+          `${input.binding.kind} content-key unwrap failed authentication`,
+          { cause: error },
+        );
+      }
       if (plaintext.byteLength !== AES_256_KEY_BYTES) {
         throw new ContentKeyEnvelopeError(
           `${input.binding.kind} unwrapped content key has invalid length`,

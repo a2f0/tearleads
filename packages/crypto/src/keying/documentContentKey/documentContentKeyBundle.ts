@@ -34,7 +34,7 @@ import {
 
 const LABEL = "document content-key bundle";
 
-export { computeDocumentContentKeyBundleTargetsHash } from "./documentContentKeyBundleArtifacts";
+export { computeDocumentContentKeyBundleTargetEnvelopesHash } from "./documentContentKeyBundleArtifacts";
 
 function assertEpochArtifactBindings(
   bundle: Pick<
@@ -88,8 +88,8 @@ export function normalizeUnsignedDocumentContentKeyBundle(
       "signerDeviceId",
       "signerKeyFingerprint",
       "signerUserId",
+      "targetEnvelopesHash",
       "targetHash",
-      "targetsHash",
       "version",
     ],
     LABEL,
@@ -112,7 +112,7 @@ export function normalizeUnsignedDocumentContentKeyBundle(
       "sealedKeyringHash",
       LABEL,
     ),
-    targetsHash: readHashString(record, "targetsHash", LABEL),
+    targetEnvelopesHash: readHashString(record, "targetEnvelopesHash", LABEL),
     signerUserId: readString(record, "signerUserId", LABEL),
     signerDeviceId: readBundleSignerDeviceId(record),
     signerKeyFingerprint: readHashString(record, "signerKeyFingerprint", LABEL),
@@ -140,8 +140,8 @@ export function normalizeSignedDocumentContentKeyBundle(
       "signerDeviceId",
       "signerKeyFingerprint",
       "signerUserId",
+      "targetEnvelopesHash",
       "targetHash",
-      "targetsHash",
       "version",
     ],
     LABEL,
@@ -156,7 +156,7 @@ export function normalizeSignedDocumentContentKeyBundle(
     contentKeyCommitment: record.contentKeyCommitment,
     predecessorBridgeHash: record.predecessorBridgeHash,
     sealedKeyringHash: record.sealedKeyringHash,
-    targetsHash: record.targetsHash,
+    targetEnvelopesHash: record.targetEnvelopesHash,
     signerUserId: record.signerUserId,
     signerDeviceId: record.signerDeviceId,
     signerKeyFingerprint: record.signerKeyFingerprint,
@@ -181,7 +181,7 @@ function toUnsignedBundle(
     contentKeyCommitment: bundle.contentKeyCommitment,
     predecessorBridgeHash: bundle.predecessorBridgeHash,
     sealedKeyringHash: bundle.sealedKeyringHash,
-    targetsHash: bundle.targetsHash,
+    targetEnvelopesHash: bundle.targetEnvelopesHash,
     signerUserId: bundle.signerUserId,
     signerDeviceId: bundle.signerDeviceId,
     signerKeyFingerprint: bundle.signerKeyFingerprint,
@@ -230,12 +230,9 @@ export interface VerifyDocumentContentKeyBundleInput {
   readonly expectedOrganizationId?: string | undefined;
   readonly expectedLinkSetManifestHash?: string | undefined;
   readonly expectedTargetHash?: string | undefined;
-  readonly targets?: readonly DocumentContentKeyBundleTarget[] | undefined;
-  readonly predecessorBridge?:
-    | DocumentContentKeyPredecessorBridge
-    | null
-    | undefined;
-  readonly sealedKeyring?: DocumentContentKeyKeyring | null | undefined;
+  readonly targets: readonly DocumentContentKeyBundleTarget[];
+  readonly predecessorBridge: DocumentContentKeyPredecessorBridge | null;
+  readonly sealedKeyring: DocumentContentKeyKeyring | null;
 }
 
 function assertExpectedBundleBindings(

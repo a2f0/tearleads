@@ -59,6 +59,7 @@ export type {
   MlKemContentKeyWrapEnvelope,
   MlKemContentKeyWrappingMetadata,
   MlKemContentKeyWrapSuite,
+  MlKemContentKeyWrapSuiteForKind,
 } from "./envelopes/mlKemContentKeyEnvelope";
 export {
   decodeMlKemContentKeyEnvelope,
@@ -311,7 +312,7 @@ export {
   computeDevicePairingCommitment,
   computeDocumentBaselineSegmentsDigest,
   computeDocumentContentKeyBundleHash,
-  computeDocumentContentKeyBundleTargetsHash,
+  computeDocumentContentKeyBundleTargetEnvelopesHash,
   computeDocumentContentKeyKeyringHash,
   computeDocumentContentKeyPredecessorBridgeHash,
   computeDocumentContentKeyTargetHash,

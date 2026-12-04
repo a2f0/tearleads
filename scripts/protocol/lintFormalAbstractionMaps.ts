@@ -4,8 +4,9 @@
  * must occur in the TLA+ module that table documents (the nearest `.tla`
  * link above it), and every backticked production seam must occur in
  * production package source — with all segments of a dotted seam like
- * `Type.member` found together in one file. The registry below pins exactly
- * which documents carry maps and how many, so a whole table cannot vanish or
+ * `Type.member` found together in one file. The registry in
+ * `scripts/protocol/formalAbstractionMapRegistry.ts` pins exactly which
+ * documents carry maps and how many, so a whole table cannot vanish or
  * change headers without failing. A rename or deletion on either side of a
  * map fails this check instead of silently making the documentation
  * prose-only.
@@ -345,14 +346,14 @@ export function verifyAbstractionMaps(input: {
     const found = tablesByDoc.get(doc) ?? 0;
     if (found !== expected) {
       problems.push(
-        `${doc}: expected ${expected} abstraction-map tables, found ${found}. Update the registry in scripts/protocol/lintFormalAbstractionMaps.ts alongside intentional map changes.`,
+        `${doc}: expected ${expected} abstraction-map tables, found ${found}. Update the registry in scripts/protocol/formalAbstractionMapRegistry.ts alongside intentional map changes.`,
       );
     }
   }
   for (const [doc, found] of tablesByDoc) {
     if (!(doc in input.expectedTables)) {
       problems.push(
-        `${doc}: carries ${found} abstraction-map tables but is not registered in scripts/protocol/lintFormalAbstractionMaps.ts.`,
+        `${doc}: carries ${found} abstraction-map tables but is not registered in scripts/protocol/formalAbstractionMapRegistry.ts.`,
       );
     }
   }

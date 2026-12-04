@@ -196,4 +196,90 @@ describe("documentContentKeyKeyring", () => {
       }),
     ).rejects.toThrow(KeyingVerificationError);
   });
+
+  test("verifyDocumentContentKeyKeyringEntry catches a self-consistent-but-wrong entry via expectedCommitment", async () => {
+    const documentId = "doc-keyring-self-consistent-poison";
+    const { entries, successorContentKey, successorContentKeyCommitment } =
+      await makeEpochEntries(documentId, 2);
+    const honestEntry = entries[0];
+    if (!honestEntry) throw new Error("Expected epoch 1 entry");
+
+    const garbageKey = makeKey(249);
+    const garbageCommitment = await deriveDocumentContentKeyCommitment({
+      contentKey: garbageKey,
+      contentKeyEpoch: 1,
+      documentId,
+    });
+
+    // Dishonest rotator seals a self-consistent garbage key + garbage
+    // commitment so the entry passes internal key-vs-commitment verification.
+    const selfConsistentWrongKeyring = await sealDocumentContentKeyKeyring({
+      documentId,
+      entries: [
+        {
+          contentKeyEpoch: 1,
+          contentKeyCommitment: garbageCommitment,
+          keyMaterial: garbageKey,
+        },
+      ],
+      contentKeyEpoch: 2,
+      successorContentKey,
+      successorContentKeyCommitment,
+    });
+
+    const opened = await openDocumentContentKeyKeyring({
+      contentKeyEpoch: 2,
+      keyring: selfConsistentWrongKeyring,
+      successorContentKey,
+    });
+    const forgedEntry = opened[0];
+    if (!forgedEntry) throw new Error("Expected forged entry");
+
+    await expect(
+      verifyDocumentContentKeyKeyringEntry({
+        documentId,
+        entry: forgedEntry,
+        expectedCommitment: honestEntry.contentKeyCommitment,
+      }),
+    ).rejects.toMatchObject({
+      code: "hash_mismatch",
+    });
+  });
+
+  test("sealDocumentContentKeyKeyring with verifyEntryCommitments=false still enforces shape and commitment hex", async () => {
+    const documentId = "doc-keyring-preverified";
+    const { entries, successorContentKey, successorContentKeyCommitment } =
+      await makeEpochEntries(documentId, 3);
+
+    const keyring = await sealDocumentContentKeyKeyring({
+      documentId,
+      entries,
+      contentKeyEpoch: 3,
+      successorContentKey,
+      successorContentKeyCommitment,
+      verifyEntryCommitments: false,
+    });
+    const opened = await openDocumentContentKeyKeyring({
+      contentKeyEpoch: 3,
+      keyring,
+      successorContentKey,
+    });
+    expect(opened).toHaveLength(2);
+
+    const first = entries[0];
+    const second = entries[1];
+    if (!first || !second) throw new Error("Expected entries");
+    await expect(
+      sealDocumentContentKeyKeyring({
+        documentId,
+        entries: [{ ...first, contentKeyCommitment: "not-hex" }, second],
+        contentKeyEpoch: 3,
+        successorContentKey,
+        successorContentKeyCommitment,
+        verifyEntryCommitments: false,
+      }),
+    ).rejects.toMatchObject({
+      code: "hash_mismatch",
+    });
+  });
 });

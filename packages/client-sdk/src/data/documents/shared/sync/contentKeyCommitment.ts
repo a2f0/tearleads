@@ -1,52 +1,13 @@
-import { bytesToHex, serializeKeyingCanonicalJson } from "@tearleads/crypto";
+import { deriveDocumentContentKeyCommitment } from "@tearleads/crypto";
 import { importContentKeyMaterial } from "../contentRecordKeys";
-import { asWebCryptoBytes } from "../readers";
-import { DOCUMENT_CONTENT_RECORD_HKDF_SALT, TEXT_ENCODER } from "../types";
-
-const DOCUMENT_CONTENT_KEY_COMMITMENT_INFO_DOMAIN =
-  "tearleads.document.content-key-commitment";
 
 /**
- * Commits to a document's content key for one epoch without revealing it: an
- * HKDF output in its own domain, so it derives no record or plaintext-hash
- * key. Two keys with one commitment would be a SHA-256 collision, so a reader
- * whose key matches the commitment a writer signed holds the writer's key,
- * and an AES-GCM failure under it is the writer's fault, not the reader's.
+ * Commits to a document's content key for one epoch without revealing it.
+ * Implemented once in `@tearleads/crypto` so document DEK bridges, sealed DEK
+ * keyrings, signed content-key bundles, and SDK record verification share one
+ * derivation.
  */
-export async function deriveDocumentContentKeyCommitment(input: {
-  readonly contentKey: Uint8Array;
-  readonly contentKeyEpoch: number;
-  readonly documentId: string;
-}): Promise<string> {
-  const material = await crypto.subtle.importKey(
-    "raw",
-    asWebCryptoBytes(input.contentKey),
-    "HKDF",
-    false,
-    ["deriveBits"],
-  );
-  const bits = await crypto.subtle.deriveBits(
-    {
-      name: "HKDF",
-      hash: "SHA-256",
-      salt: DOCUMENT_CONTENT_RECORD_HKDF_SALT,
-      info: TEXT_ENCODER.encode(
-        serializeKeyingCanonicalJson({
-          domain: DOCUMENT_CONTENT_KEY_COMMITMENT_INFO_DOMAIN,
-          payload: {
-            version: 1,
-            objectKind: "document",
-            objectId: input.documentId,
-            contentKeyEpoch: input.contentKeyEpoch,
-          },
-        }),
-      ),
-    },
-    material,
-    256,
-  );
-  return bytesToHex(new Uint8Array(bits));
-}
+export { deriveDocumentContentKeyCommitment };
 
 /** A content key ready to encrypt or decrypt, with the commitment it signs. */
 export interface DocumentContentKey {

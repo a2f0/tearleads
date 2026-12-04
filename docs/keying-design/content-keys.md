@@ -199,6 +199,22 @@ Content-key and KEK wraps do not use the content-record HKDF suite. Their
 - predecessor keyring sealed under the current container KEK:
   `tearleads.container-kek-keyring.aes-256-gcm-current-kek`
 
+Cryptographic primitives for the baseline-free document DEK keyring and
+public-key cross-boundary wrapping transition ([#3588](https://github.com/a2f0/tearleads/issues/3588))
+also live in `@tearleads/crypto` and `@tearleads/validators`:
+
+- document content-key to container public key (ML-KEM-1024 + HKDF-SHA-256 + AES-256-GCM):
+  `tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
+- blob content-key to container public key (ML-KEM-1024 + HKDF-SHA-256 + AES-256-GCM):
+  `tearleads.blob.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
+- predecessor document DEK sealed under successor DEK:
+  `tearleads.document.content-key-wrap.aes-256-gcm-predecessor-dek`
+- fixed-width document DEK keyring sealed under current DEK:
+  `tearleads.document.content-key-keyring.aes-256-gcm-current-dek`
+- device-signed document content-key bundle (`signDocumentContentKeyBundle` /
+  `verifyDocumentContentKeyBundle`) committing to the manifest, target hash,
+  target envelopes hash, predecessor bridge, and sealed DEK keyring.
+
 Document and blob content-key target envelopes carry `wrappingMetadata.suite`
 and an AES-GCM IV; the AAD binds suite, object id, content-key epoch and
 target. Container KEK wraps carry no suite field: `recipientKind` selects the

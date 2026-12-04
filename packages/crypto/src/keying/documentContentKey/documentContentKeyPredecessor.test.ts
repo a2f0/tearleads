@@ -108,8 +108,9 @@ describe("documentContentKeyPredecessor", () => {
       unwrapDocumentContentKeyPredecessorBridge({
         bridge: { ...bridge, documentId: "doc-other" },
         successorContentKey: key2,
+        expectedPredecessorCommitment: commitment1,
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(KeyingVerificationError);
 
     await expect(
       unwrapDocumentContentKeyPredecessorBridge({
@@ -118,6 +119,52 @@ describe("documentContentKeyPredecessor", () => {
         expectedPredecessorCommitment: commitment2,
       }),
     ).rejects.toThrow(KeyingVerificationError);
+  });
+
+  test("rejects a self-consistent-but-wrong bridge solely via expectedPredecessorCommitment", async () => {
+    const documentId = "doc-self-consistent-bridge";
+    const honestKey1 = makeKey(11);
+    const garbageKey1 = makeKey(88);
+    const key2 = makeKey(22);
+    const honestCommitment1 = await deriveDocumentContentKeyCommitment({
+      contentKey: honestKey1,
+      contentKeyEpoch: 1,
+      documentId,
+    });
+    const garbageCommitment1 = await deriveDocumentContentKeyCommitment({
+      contentKey: garbageKey1,
+      contentKeyEpoch: 1,
+      documentId,
+    });
+    const commitment2 = await deriveDocumentContentKeyCommitment({
+      contentKey: key2,
+      contentKeyEpoch: 2,
+      documentId,
+    });
+
+    // Dishonest rotator seals a self-consistent garbage predecessor key paired
+    // with garbageKey1's own commitment. Only comparing against the stored
+    // authoritative epoch-1 commitment catches this.
+    const selfConsistentWrongBridge =
+      await createDocumentContentKeyPredecessorBridge({
+        documentId,
+        predecessorContentKey: garbageKey1,
+        predecessorEpoch: 1,
+        predecessorCommitment: garbageCommitment1,
+        successorContentKey: key2,
+        successorEpoch: 2,
+        successorCommitment: commitment2,
+      });
+
+    await expect(
+      unwrapDocumentContentKeyPredecessorBridge({
+        bridge: selfConsistentWrongBridge,
+        successorContentKey: key2,
+        expectedPredecessorCommitment: honestCommitment1,
+      }),
+    ).rejects.toMatchObject({
+      code: "hash_mismatch",
+    });
   });
 
   test("detects a malicious rotator sealing wrong predecessor key material via commitment check", async () => {

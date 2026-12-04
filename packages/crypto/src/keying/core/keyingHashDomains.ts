@@ -21,7 +21,7 @@ export type KeyingHashDomain =
   | "tearleads.keying.container-kek-recipient-targets"
   | "tearleads.keying.document-content-key-bundle"
   | "tearleads.keying.document-content-key-bundle-signing"
-  | "tearleads.keying.document-content-key-bundle-targets"
+  | "tearleads.keying.document-content-key-bundle-target-envelopes"
   | "tearleads.keying.document-content-key-keyring"
   | "tearleads.keying.document-content-key-predecessor-bridge"
   | "tearleads.keying.document-content-key-targets"

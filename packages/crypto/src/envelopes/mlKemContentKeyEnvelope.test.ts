@@ -103,7 +103,7 @@ describe("ML-KEM-1024 content-key envelopes", () => {
           },
         },
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(ContentKeyEnvelopeError);
 
     await expect(
       unwrapContentKeyFromContainerKek({
@@ -111,7 +111,7 @@ describe("ML-KEM-1024 content-key envelopes", () => {
         containerKek,
         envelope: wrapped,
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(ContentKeyEnvelopeError);
 
     await expect(
       unwrapContentKeyFromContainerKek({
@@ -119,7 +119,7 @@ describe("ML-KEM-1024 content-key envelopes", () => {
         containerKek,
         envelope: wrapped,
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(ContentKeyEnvelopeError);
 
     await expect(
       unwrapContentKeyFromContainerKek({
@@ -127,7 +127,7 @@ describe("ML-KEM-1024 content-key envelopes", () => {
         containerKek,
         envelope: wrapped,
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(ContentKeyEnvelopeError);
 
     await expect(
       unwrapContentKeyFromContainerKek({
@@ -135,7 +135,7 @@ describe("ML-KEM-1024 content-key envelopes", () => {
         containerKek,
         envelope: wrapped,
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(ContentKeyEnvelopeError);
 
     await expect(
       unwrapContentKeyFromContainerKek({
@@ -143,7 +143,7 @@ describe("ML-KEM-1024 content-key envelopes", () => {
         containerKek: otherContainerKek,
         envelope: wrapped,
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(ContentKeyEnvelopeError);
 
     await expect(
       unwrapContentKeyFromContainerKek({
@@ -179,7 +179,7 @@ describe("ML-KEM-1024 content-key envelopes", () => {
           wrappedKey: bytesToBase64(flippedWrapped),
         },
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(ContentKeyEnvelopeError);
 
     const flippedKem = base64ToBytes(wrapped.wrappingMetadata.kemCipherText);
     flippedKem[20] = (flippedKem[20] ?? 0) ^ 0xff;
@@ -195,7 +195,69 @@ describe("ML-KEM-1024 content-key envelopes", () => {
           },
         },
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(ContentKeyEnvelopeError);
+
+    // Wrong-length kemCipherText and wrappedKey.
+    expect(() =>
+      decodeMlKemContentKeyEnvelope({
+        envelope: {
+          ...wrapped,
+          wrappingMetadata: {
+            ...wrapped.wrappingMetadata,
+            kemCipherText: bytesToBase64(new Uint8Array(32)),
+          },
+        },
+        kind: "Document",
+        origin: "submission",
+      }),
+    ).toThrow(ContentKeyEnvelopeError);
+    expect(() =>
+      decodeMlKemContentKeyEnvelope({
+        envelope: {
+          ...wrapped,
+          wrappedKey: bytesToBase64(new Uint8Array(32)),
+        },
+        kind: "Document",
+        origin: "submission",
+      }),
+    ).toThrow(ContentKeyEnvelopeError);
+
+    // Non-canonical base64 kemCipherText (non-zero unused pad bits before '=').
+    const base64Alphabet =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const canonicalKem = wrapped.wrappingMetadata.kemCipherText;
+    const padCharIndex = canonicalKem.length - 2;
+    const currentIndex = base64Alphabet.indexOf(
+      canonicalKem[padCharIndex] ?? "A",
+    );
+    const nonCanonicalChar = base64Alphabet[currentIndex ^ 1] ?? "B";
+    const nonCanonicalKem = `${canonicalKem.slice(0, padCharIndex)}${nonCanonicalChar}=`;
+    expect(nonCanonicalKem).not.toBe(canonicalKem);
+    expect(() =>
+      decodeMlKemContentKeyEnvelope({
+        envelope: {
+          ...wrapped,
+          wrappingMetadata: {
+            ...wrapped.wrappingMetadata,
+            kemCipherText: nonCanonicalKem,
+          },
+        },
+        kind: "Document",
+        origin: "submission",
+      }),
+    ).toThrow(ContentKeyEnvelopeError);
+
+    // Non-canonical base64 wrappedKey (whitespace / invalid padding).
+    expect(() =>
+      decodeMlKemContentKeyEnvelope({
+        envelope: {
+          ...wrapped,
+          wrappedKey: `${wrapped.wrappedKey.slice(0, -1)} `,
+        },
+        kind: "Document",
+        origin: "submission",
+      }),
+    ).toThrow(ContentKeyEnvelopeError);
 
     const withExtra = {
       ...wrapped,
@@ -221,6 +283,32 @@ describe("ML-KEM-1024 content-key envelopes", () => {
         binding: bound,
         containerKeyPublicKey: containerPublicKey,
         contentKey: new Uint8Array(16),
+      }),
+    ).rejects.toThrow(ContentKeyEnvelopeError);
+
+    // Malformed container public key and wrong-length KEK normalize to ContentKeyEnvelopeError.
+    await expect(
+      wrapContentKeyToContainerPublicKey({
+        binding: bound,
+        containerKeyPublicKey: "not-a-valid-ml-kem-public-key",
+        contentKey: makeKey(5),
+      }),
+    ).rejects.toThrow(ContentKeyEnvelopeError);
+
+    await expect(
+      unwrapContentKeyFromContainerKek({
+        binding: bound,
+        containerKek: new Uint8Array(16),
+        envelope: wrapped,
+      }),
+    ).rejects.toThrow(ContentKeyEnvelopeError);
+
+    await expect(
+      unwrapContentKeyFromContainerKek({
+        binding: bound,
+        containerKek,
+        envelope: wrapped,
+        expectedContainerKeyPublicKey: "not-a-valid-ml-kem-public-key",
       }),
     ).rejects.toThrow(ContentKeyEnvelopeError);
   });
