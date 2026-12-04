@@ -323,6 +323,19 @@
   white-space: nowrap;
 }
 
+/*
+ * Phone tier: a month cell is a seventh of a phone's width, so a start time
+ * leaves almost no room for the title. Show only the title there; opening the
+ * day or the event still shows the time. Keep this in lockstep with the JS
+ * tier at the 760px line (ROUTED_TABLET_BREAKPOINT_PX, mirrored in
+ * RoutedPane.css).
+ */
+@media (max-width: 759px) {
+  .calendar-month-cell-items .calendar-event-chip-time {
+    display: none;
+  }
+}
+
 .calendar-month-more-btn {
   padding: 0 var(--space-xs);
   border: 0;
