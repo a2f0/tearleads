@@ -35,8 +35,11 @@ test("onAdminFeedReconciled fires on admin feed reconciles, skips non-admins and
     const runtime = createInternalRuntimeFixture(() => workflowInput);
 
     // 1. Admin feed reconcile triggers onAdminFeedReconciled with org & cursor.
-    const calls: Array<{ organizationId: string; readModelCursor: string }> =
-      [];
+    const calls: Array<{
+      hasOtherMembers: boolean;
+      organizationId: string;
+      readModelCursor: string;
+    }> = [];
     const coordinator = createOrganizationReadModelCoordinator(runtime, {
       onAdminFeedReconciled: (payload) => {
         calls.push(payload);
@@ -46,6 +49,7 @@ test("onAdminFeedReconciled fires on admin feed reconciles, skips non-admins and
     expect(reconciled).not.toBeNull();
     expect(calls).toEqual([
       {
+        hasOtherMembers: true,
         organizationId: organizationReadModelOrganizationId,
         readModelCursor: adminSnapshot.nextCursor,
       },

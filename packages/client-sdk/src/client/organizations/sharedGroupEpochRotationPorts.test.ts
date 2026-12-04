@@ -18,6 +18,7 @@ test("createSharedOrgRotationPorts gates memberships refresh on personal/paused/
       organizationId: "org-shared",
       userId: "admin-1",
     },
+    crypto: { userEncryptionSecretKeys: [new Uint8Array(32)] },
     infra: { dbStatus: "ready", execSql: async () => [] },
     state: { domainScope: createDomainScope(), online: true },
     util: {
@@ -51,8 +52,13 @@ test("createSharedOrgRotationPorts gates memberships refresh on personal/paused/
             currentUser: {
               isOrgAdmin:
                 organizationId === "org-admin" ||
+                organizationId === "org-solo-epoch1" ||
                 organizationId === "org-stale-session",
             },
+            users:
+              organizationId === "org-solo-epoch1"
+                ? [{ isSelf: true }]
+                : [{ isSelf: true }, { isSelf: false }],
           },
         } as unknown as OrganizationDirectoryAndGroups;
       },
@@ -76,10 +82,16 @@ test("createSharedOrgRotationPorts gates memberships refresh on personal/paused/
     makeMembership("org-personal", { isPersonalOrganizationOwner: true }),
     makeMembership("org-paused", { syncPaused: true }),
     makeMembership("org-member"),
+    makeMembership("org-solo-epoch1"),
     makeMembership("org-error"),
     makeMembership("org-admin"),
     makeMembership("org-stale-session"),
   ]);
+  await ports.onAdminFeedReconciled({
+    hasOtherMembers: false,
+    organizationId: "org-solo-epoch1",
+    readModelCursor: "c-solo",
+  });
   await new Promise((resolve) => setTimeout(resolve, 10));
   expect(scheduled).toEqual(["org-admin"]);
   expect(logged).toHaveLength(1);

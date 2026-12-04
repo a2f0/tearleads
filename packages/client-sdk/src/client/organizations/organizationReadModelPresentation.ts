@@ -77,6 +77,7 @@ export function presentOrganizationReadModelPass(
 }
 
 export type AdminFeedReconciledHandler = (input: {
+  readonly hasOtherMembers: boolean;
   readonly organizationId: string;
   readonly readModelCursor: string;
 }) => void | Promise<void>;
@@ -90,6 +91,7 @@ export function notifyAdminFeedReconciled(
   try {
     void Promise.resolve(
       handler({
+        hasOtherMembers: presented.directory.users.some((user) => !user.isSelf),
         organizationId,
         readModelCursor: presented.readModelCursor,
       }),

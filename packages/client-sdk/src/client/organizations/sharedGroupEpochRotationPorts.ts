@@ -3,7 +3,10 @@ import {
   loadLocalOrganizationDirectoryAndGroups,
   type OrganizationMembership,
 } from "../../workflows/organizations";
-import type { InternalRuntime } from "../runtime/workflowRuntime";
+import type {
+  InternalRuntime,
+  InternalWorkflowRuntimeInput,
+} from "../runtime/workflowRuntime";
 import type { OrganizationReadModelCoordinator } from "./organizationReadModelCoordinator";
 import { rotateStaleSharedOrganizationGroups } from "./sharedGroupEpochRotation";
 import type { SharedRotationHooks } from "./sharedGroupEpochRotationScan";
@@ -198,6 +201,19 @@ export function scheduleSharedOrganizationEpochRotation(input: {
   return work;
 }
 
+function mayHaveStaleSharedOrgEnvelopes(
+  hasOtherMembers: boolean,
+  snapshot: InternalWorkflowRuntimeInput,
+): boolean {
+  // Every member envelope starts at userKeyEpoch >= 1, so a solo organization
+  // whose sole user is still at epoch 1 cannot hold a stale envelope; skipping
+  // avoids extra policy and device-chain fetches during new-org activation.
+  return (
+    hasOtherMembers ||
+    (snapshot.crypto.userEncryptionSecretKeys?.length ?? 0) > 1
+  );
+}
+
 /**
  * Schedules automatic shared-group epoch rotation after membership refresh for
  * every non-personal, non-paused organization whose local directory records the
@@ -235,10 +251,13 @@ function scheduleSharedAdminOrgRotationsForMemberships(input: {
       })
       .then((local) => {
         const live = input.runtime.workflowInput();
+        const hasOtherMembers =
+          local?.directory.users.some((user) => !user.isSelf) ?? false;
         if (
           input.runtime.sessionGeneration !== sessionGeneration ||
           live.state.domainScope !== domainScope ||
-          !local?.directory.currentUser.isOrgAdmin
+          !local?.directory.currentUser.isOrgAdmin ||
+          !mayHaveStaleSharedOrgEnvelopes(hasOtherMembers, live)
         ) {
           return;
         }
@@ -275,15 +294,25 @@ export function createSharedOrgRotationPorts(
     options?.scheduleRotation ?? scheduleSharedOrganizationEpochRotation;
   return {
     onAdminFeedReconciled: (input: {
+      readonly hasOtherMembers: boolean;
       readonly organizationId: string;
       readonly readModelCursor: string;
-    }) =>
-      scheduleRotation({
+    }) => {
+      if (
+        !mayHaveStaleSharedOrgEnvelopes(
+          input.hasOtherMembers,
+          runtime.workflowInput(),
+        )
+      ) {
+        return Promise.resolve();
+      }
+      return scheduleRotation({
         organizationId: input.organizationId,
         readModelCoordinator: getReadModelCoordinator(),
         readModelCursor: input.readModelCursor,
         runtime,
-      }),
+      });
+    },
     onMembershipsRefreshed: (memberships: readonly OrganizationMembership[]) =>
       scheduleSharedAdminOrgRotationsForMemberships({
         loadLocalDirectory,
