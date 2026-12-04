@@ -5,7 +5,10 @@ import { QrScanControl } from "./QrScanControl";
 afterEach(cleanup);
 
 test("renders custom copy and fallback action when camera is unavailable", async () => {
-  const originalMediaDevices = navigator.mediaDevices;
+  const originalDescriptor = Object.getOwnPropertyDescriptor(
+    navigator,
+    "mediaDevices",
+  );
   Object.defineProperty(navigator, "mediaDevices", {
     configurable: true,
     value: undefined,
@@ -39,9 +42,10 @@ test("renders custom copy and fallback action when camera is unavailable", async
     fireEvent.click(view.getByRole("button", { name: "Cancel Scan" }));
     expect(view.getByRole("button", { name: "Scan Pairing QR" })).toBeTruthy();
   } finally {
-    Object.defineProperty(navigator, "mediaDevices", {
-      configurable: true,
-      value: originalMediaDevices,
-    });
+    if (originalDescriptor) {
+      Object.defineProperty(navigator, "mediaDevices", originalDescriptor);
+    } else {
+      Reflect.deleteProperty(navigator, "mediaDevices");
+    }
   }
 });
