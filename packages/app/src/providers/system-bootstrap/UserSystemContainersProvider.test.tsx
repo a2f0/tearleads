@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
 import {
   findExplorerSystemNode,
@@ -343,9 +343,13 @@ test("derives identical v2 Contacts slot before and after key-epoch rotation (ne
   }
 
   const view = render(<Harness tick={0} />);
-  await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
+  await waitFor(() => {
+    expect(
+      SystemContainers.findUserSystemContainer(
+        observed.at(-1) ?? [],
+        "contacts",
+      )?.systemSlot,
+    ).toBeDefined();
   });
   const beforeRotationSlot = SystemContainers.findUserSystemContainer(
     observed.at(-1) ?? [],
@@ -354,12 +358,13 @@ test("derives identical v2 Contacts slot before and after key-epoch rotation (ne
   expect(beforeRotationSlot).toBeDefined();
 
   // After a key-epoch rotation, `userEncryptionSecretKeys` is ordered newest-first
-  // `[epoch2, epoch1]`. The provider must still select epoch 1 (`.at(-1)`).
-  userEncryptionSecretKeys = [epoch2Secret, epoch1Secret];
+  // `[epoch2, epoch1]` (with freshly derived key bytes). The provider must still
+  // select epoch 1 (`.at(-1)`) and derive the exact same v2 Contacts slot.
+  const countBeforeRotation = observed.length;
+  userEncryptionSecretKeys = [epoch2Secret, epoch1Secret.slice()];
   view.rerender(<Harness tick={1} />);
-  await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
+  await waitFor(() => {
+    expect(observed.length).toBeGreaterThan(countBeforeRotation);
   });
   const afterRotationSlot = SystemContainers.findUserSystemContainer(
     observed.at(-1) ?? [],
