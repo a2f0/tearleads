@@ -288,21 +288,19 @@ async function executeRecoveryWithDerivedKeys(input: {
       rootSigningPublicKey,
       twoFactorDeviceToken: sessionTwoFactorToken,
     });
-    if (committed) {
-      await revokeSessionBestEffort(dependencies.api, rootAuth.token);
-      rootAuthToken = null;
-    }
     return outcome;
   } catch (error) {
-    if (!committed) dependencies.api.setAuthToken(previousAuthToken);
-    if (rootAuthToken) {
-      await revokeSessionBestEffort(dependencies.api, rootAuthToken);
-    }
     if (error instanceof KeyingVerificationError) throw error;
     if (error instanceof Unavailable) {
       return { reason: error.message, status: "unavailable" };
     }
     throw error;
+  } finally {
+    if (!committed) dependencies.api.setAuthToken(previousAuthToken);
+    if (rootAuthToken) {
+      await revokeSessionBestEffort(dependencies.api, rootAuthToken);
+      rootAuthToken = null;
+    }
   }
 }
 

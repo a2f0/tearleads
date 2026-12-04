@@ -232,10 +232,12 @@ async function persistAndCommitPairedDevice(input: {
   }
   const checkpoint = userDeviceStateCheckpoint(progress);
   await assertLocalEnrollmentAvailable({
+    allowRecoveryReplacement: true,
     checkpoint,
     deviceId: entry.deviceKeys.deviceId,
     execSql,
     identityTrustDomain,
+    progress,
     userId: approved.userId,
   });
   await commitDeviceBackedIdentitySession({
@@ -250,6 +252,7 @@ async function persistAndCommitPairedDevice(input: {
     onUserEncryptionKeysChanged: dependencies.onUserEncryptionKeysChanged,
     persistEnrollment: async () => {
       await persistEnrolledDeviceIdentity({
+        allowRecoveryReplacement: true,
         database: dependencies.database,
         deviceKeys: entry.deviceKeys,
         execSql,

@@ -242,4 +242,99 @@ describe("recoverUserDeviceWithSeedPhrase with 2FA", () => {
       close();
     }
   });
+
+  test("revokes temporary root token and restores previous auth token when recovered device sign-in returns null", async () => {
+    const { close, execSql } = await createTestExecSql("device-recovery-null");
+    try {
+      const seedPhrase = createIdentitySeedPhraseFromEntropy(
+        new Uint8Array(32).fill(0x55),
+      );
+      const userId = "66666666-6666-4666-8666-666666666666";
+      const trustDomain = "https://api.example.test";
+      const revokedTokens: string[] = [];
+      const setAuthTokens: Array<string | null> = [];
+      let authCalls = 0;
+      const api = {
+        authenticate: async () => {
+          authCalls += 1;
+          if (authCalls === 1) {
+            return {
+              authenticated: true,
+              isRoot: false,
+              organizationId: "org-1",
+              rootContainerId: "root-1",
+              token: "root-temp-token",
+              userId,
+              wsTicket: "ws-1",
+            };
+          }
+          return null;
+        },
+        commitUserDeviceStateResult: async (bundle: {
+          readonly link: {
+            readonly state: {
+              readonly stateHash: string;
+              readonly userId: string;
+              readonly version: number;
+            };
+          };
+        }) => ({
+          data: {
+            head: {
+              stateHash: bundle.link.state.stateHash,
+              userId: bundle.link.state.userId,
+              version: bundle.link.state.version,
+            },
+          },
+          ok: true as const,
+          status: 200,
+        }),
+        getUserDeviceChainResult: async () => ({
+          data: { head: null, links: [] },
+          ok: true as const,
+          status: 200,
+        }),
+        logout: async (token?: string) => {
+          if (token) revokedTokens.push(token);
+          return { message: "ok" };
+        },
+        setAuthToken: (token: string | null) => {
+          setAuthTokens.push(token);
+        },
+      } as unknown as ApiClient;
+
+      const outcome = await recoverUserDeviceWithSeedPhrase(
+        {
+          api,
+          commitAuthenticatedSession: async () => undefined,
+          database: { execSql, id: "db-1", status: "ready" },
+          identity: {
+            snapshot: {
+              encapsulationKeyPair: null,
+              rootIdentity: null,
+              seedPhrase: null,
+              signingFingerprint: null,
+              signingKeyPair: null,
+            },
+          },
+          identityTrustDomain: trustDomain,
+          pinLocalUserIdentity: async () => undefined,
+          reportSecurityIncident: async () => undefined,
+          session: () =>
+            ({
+              authToken: "prior-session-token",
+              organizationId: null,
+              snapshot: { twoFactorDeviceToken: null },
+              userId: null,
+            }) as unknown as Session,
+        },
+        seedPhrase,
+      );
+      expect(outcome.status).toBe("unavailable");
+      expect(revokedTokens).toEqual(["root-temp-token"]);
+      expect(setAuthTokens).toEqual(["root-temp-token", "prior-session-token"]);
+    } finally {
+      close();
+    }
+  });
 });

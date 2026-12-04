@@ -226,10 +226,12 @@ export async function persistEnrolledDeviceIdentity(input: {
 }
 
 export async function assertLocalEnrollmentAvailable(input: {
+  readonly allowRecoveryReplacement?: boolean | undefined;
   readonly checkpoint: ReturnType<typeof userDeviceStateCheckpoint>;
   readonly deviceId: string;
   readonly execSql: NonNullable<Database["execSql"]>;
   readonly identityTrustDomain: string;
+  readonly progress?: UserDeviceChainProgress | undefined;
   readonly userId: string;
 }): Promise<void> {
   const existing = await loadUserDeviceEnrollment(input.execSql, {
@@ -237,6 +239,15 @@ export async function assertLocalEnrollmentAvailable(input: {
     userId: input.userId,
   });
   if (!existing) return;
+  const existingOnChain = input.progress?.devices.find(
+    (device) => device.deviceId === existing.deviceId,
+  );
+  const removedOnVerifiedChain =
+    Boolean(input.allowRecoveryReplacement) &&
+    existing.status !== "removed" &&
+    existing.deviceId !== input.deviceId &&
+    existingOnChain !== undefined &&
+    existingOnChain.removedVersion !== null;
   const stored = {
     chainStateHash:
       existing.status === "removed"
@@ -245,7 +256,7 @@ export async function assertLocalEnrollmentAvailable(input: {
     chainVersion:
       existing.status === "removed" ? 0 : (existing.checkpoint?.version ?? 0),
     deviceId: existing.deviceId,
-    status: existing.status,
+    status: removedOnVerifiedChain ? "removed" : existing.status,
   };
   const next = {
     chainStateHash: input.checkpoint.stateHash,
@@ -253,7 +264,11 @@ export async function assertLocalEnrollmentAvailable(input: {
     deviceId: input.deviceId,
     status: "enrolled",
   };
-  if (!mayReplaceUserDeviceEnrollment(stored, next)) {
+  if (
+    !mayReplaceUserDeviceEnrollment(stored, next, {
+      allowRecoveryReplacement: input.allowRecoveryReplacement,
+    })
+  ) {
     throw new UserDeviceEnrollmentConflictError();
   }
 }
