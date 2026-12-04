@@ -24,6 +24,7 @@ import { deriveDocumentContentKeyCommitment } from "./documentContentKeyCommitme
 import {
   computeDocumentContentKeyKeyringHash,
   sealDocumentContentKeyKeyring,
+  verifyDocumentContentKeyKeyringEntry,
 } from "./documentContentKeyKeyring";
 import {
   computeDocumentContentKeyPredecessorBridgeHash,
@@ -39,6 +40,7 @@ describe("documentContentKeyBundle rejections", () => {
       expectedDocumentId: fx.documentId,
       expectedOrganizationId: fx.organizationId,
       expectedContentKeyEpoch: 2,
+      expectedContentKeyCommitment: fx.commitment2,
       expectedLinkSetManifestHash: fx.linkSetManifestHash,
       expectedTargetHash: fx.targetHash,
       expectedSignerUserId: "user-alice",
@@ -84,15 +86,18 @@ describe("documentContentKeyBundle rejections", () => {
       expect(bridgeHashMismatch.error.code).toBe("hash_mismatch");
     }
 
+    const verifiedEntry1 = await verifyDocumentContentKeyKeyringEntry({
+      documentId: fx.documentId,
+      entry: {
+        contentKeyEpoch: 1,
+        contentKeyCommitment: fx.commitment1,
+        keyMaterial: fx.key1,
+      },
+      expectedCommitment: fx.commitment1,
+    });
     const otherKeyringSameEpoch = await sealDocumentContentKeyKeyring({
       documentId: fx.documentId,
-      entries: [
-        {
-          contentKeyEpoch: 1,
-          contentKeyCommitment: fx.commitment1,
-          keyMaterial: fx.key1,
-        },
-      ],
+      entries: [verifiedEntry1],
       contentKeyEpoch: 2,
       successorContentKey: fx.key2,
       successorContentKeyCommitment: fx.commitment2,
@@ -148,6 +153,7 @@ describe("documentContentKeyBundle rejections", () => {
       expectedDocumentId: fx.documentId,
       expectedOrganizationId: fx.organizationId,
       expectedContentKeyEpoch: 2,
+      expectedContentKeyCommitment: fx.commitment2,
       expectedLinkSetManifestHash: fx.linkSetManifestHash,
       expectedTargetHash: fx.targetHash,
       expectedSignerUserId: "user-alice",
@@ -171,6 +177,7 @@ describe("documentContentKeyBundle rejections", () => {
       expectedDocumentId: fx.documentId,
       expectedOrganizationId: fx.organizationId,
       expectedContentKeyEpoch: 2,
+      expectedContentKeyCommitment: fx.commitment2,
       expectedLinkSetManifestHash: fx.linkSetManifestHash,
       expectedTargetHash: fx.targetHash,
       expectedSignerUserId: "user-alice",
@@ -189,20 +196,27 @@ describe("documentContentKeyBundle rejections", () => {
       successorEpoch: 3,
       successorCommitment: fx.commitment3,
     });
+    const verifiedEntry1 = await verifyDocumentContentKeyKeyringEntry({
+      documentId: fx.documentId,
+      entry: {
+        contentKeyEpoch: 1,
+        contentKeyCommitment: fx.commitment1,
+        keyMaterial: fx.key1,
+      },
+      expectedCommitment: fx.commitment1,
+    });
+    const verifiedEntry2 = await verifyDocumentContentKeyKeyringEntry({
+      documentId: fx.documentId,
+      entry: {
+        contentKeyEpoch: 2,
+        contentKeyCommitment: fx.commitment2,
+        keyMaterial: fx.key2,
+      },
+      expectedCommitment: fx.commitment2,
+    });
     const epoch3Keyring = await sealDocumentContentKeyKeyring({
       documentId: fx.documentId,
-      entries: [
-        {
-          contentKeyEpoch: 1,
-          contentKeyCommitment: fx.commitment1,
-          keyMaterial: fx.key1,
-        },
-        {
-          contentKeyEpoch: 2,
-          contentKeyCommitment: fx.commitment2,
-          keyMaterial: fx.key2,
-        },
-      ],
+      entries: [verifiedEntry1, verifiedEntry2],
       contentKeyEpoch: 3,
       successorContentKey: fx.key3,
       successorContentKeyCommitment: fx.commitment3,
@@ -226,13 +240,7 @@ describe("documentContentKeyBundle rejections", () => {
       });
     const wrongCommitmentKeyring = await sealDocumentContentKeyKeyring({
       documentId: fx.documentId,
-      entries: [
-        {
-          contentKeyEpoch: 1,
-          contentKeyCommitment: fx.commitment1,
-          keyMaterial: fx.key1,
-        },
-      ],
+      entries: [verifiedEntry1],
       contentKeyEpoch: 2,
       successorContentKey: altKey2,
       successorContentKeyCommitment: altCommitment2,

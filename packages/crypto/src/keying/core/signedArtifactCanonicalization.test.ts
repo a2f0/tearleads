@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { bytesToBase64 } from "@tearleads/encoding";
+import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import { generateKemSeedAndKeyPair } from "../../encapsulation/generateKeyPair";
 import { toFingerprint } from "../../primitives/fingerprint";
 import {
@@ -17,7 +17,10 @@ import { sign } from "../../signing/sign";
 import { verify } from "../../signing/verify";
 import { verifySignedAccessEvent } from "../access/accessEvent";
 import { createSignedContainerEvent } from "../access/accessEvent.testFixtures";
-import { verifyDocumentContentKeyBundle } from "../documentContentKey/documentContentKeyBundle";
+import {
+  computeDocumentContentKeyBundleHash,
+  verifyDocumentContentKeyBundle,
+} from "../documentContentKey/documentContentKeyBundle";
 import { makeEpoch2BundleFixture } from "../documentContentKey/documentContentKeyBundle.testFixtures";
 import { verifySignedTransparencyTreeHead } from "../transparency/transparency";
 import { signTransparencyTreeHeadFixture } from "../transparency/transparency.testFixtures";
@@ -254,6 +257,7 @@ test("document content-key bundles reject correctly signed noncanonical timestam
         expectedDocumentId: fx.documentId,
         expectedOrganizationId: fx.organizationId,
         expectedContentKeyEpoch: 2,
+        expectedContentKeyCommitment: fx.commitment2,
         expectedLinkSetManifestHash: fx.linkSetManifestHash,
         expectedTargetHash: fx.targetHash,
         expectedSignerUserId: "user-alice",
@@ -302,4 +306,67 @@ test("principal state signatures and hashes bind their signing domain", async ()
       ),
     ).toBe(false);
   }
+});
+
+test("document content-key bundle signatures and hashes bind their signing domain", async () => {
+  const fx = await makeEpoch2BundleFixture("doc-domain-binding");
+  const { signature: _signature, ...unsigned } = fx.signed;
+  const expectedSigningBytes = encodeDomainPayload(
+    "tearleads.keying.document-content-key-bundle-signing",
+    unsigned,
+  );
+  const expectedBundleBytes = encodeDomainPayload(
+    "tearleads.keying.document-content-key-bundle",
+    { ...fx.signed },
+  );
+
+  expect(
+    verify(
+      base64ToBytes(fx.signed.signature),
+      expectedSigningBytes,
+      fx.signer.signingPublicKey,
+    ),
+  ).toBe(true);
+  expect(await computeDocumentContentKeyBundleHash(fx.signed)).toBe(
+    await toFingerprint(expectedBundleBytes),
+  );
+
+  const otherDomainSigningBytes = encodeDomainPayload(
+    "tearleads.keying.write-header-signing",
+    unsigned,
+  );
+  const crossDomainSignature = bytesToBase64(
+    sign(otherDomainSigningBytes, fx.signer.signingPrivateKey),
+  );
+  expect(
+    verify(
+      sign(expectedSigningBytes, fx.signer.signingPrivateKey),
+      otherDomainSigningBytes,
+      fx.signer.signingPublicKey,
+    ),
+  ).toBe(false);
+  expect(
+    await verifyDocumentContentKeyBundle({
+      bundle: { ...unsigned, signature: crossDomainSignature },
+      signerPublicKey: fx.signer.signingPublicKey,
+      expectedDocumentId: fx.documentId,
+      expectedOrganizationId: fx.organizationId,
+      expectedContentKeyEpoch: 2,
+      expectedContentKeyCommitment: fx.commitment2,
+      expectedLinkSetManifestHash: fx.linkSetManifestHash,
+      expectedTargetHash: fx.targetHash,
+      expectedSignerUserId: "user-alice",
+      expectedSignerDeviceId: "device-alice-1",
+      targets: [fx.targetA],
+      predecessorBridge: fx.bridge,
+      sealedKeyring: fx.keyring,
+    }),
+  ).toMatchObject({ ok: false, error: { code: "signature_mismatch" } });
+
+  const otherDomainBundleHash = await toFingerprint(
+    encodeDomainPayload("tearleads.keying.write-header", { ...fx.signed }),
+  );
+  expect(otherDomainBundleHash).not.toBe(
+    await computeDocumentContentKeyBundleHash(fx.signed),
+  );
 });

@@ -229,7 +229,7 @@ export interface VerifyDocumentContentKeyBundleInput {
   readonly expectedDocumentId: string;
   readonly expectedOrganizationId: string;
   readonly expectedContentKeyEpoch: number;
-  readonly expectedContentKeyCommitment?: string | undefined;
+  readonly expectedContentKeyCommitment: string;
   readonly expectedLinkSetManifestHash: string;
   readonly expectedTargetHash: string;
   readonly expectedSignerUserId: string;
@@ -267,10 +267,7 @@ function assertExpectedBundleBindings(
       `${LABEL} contentKeyEpoch does not match expected epoch`,
     );
   }
-  if (
-    input.expectedContentKeyCommitment !== undefined &&
-    bundle.contentKeyCommitment !== input.expectedContentKeyCommitment
-  ) {
+  if (bundle.contentKeyCommitment !== input.expectedContentKeyCommitment) {
     throwVerification(
       "hash_mismatch",
       `${LABEL} contentKeyCommitment does not match expected epoch commitment`,

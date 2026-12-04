@@ -11,6 +11,7 @@ import { deriveDocumentContentKeyCommitment } from "./documentContentKeyCommitme
 import {
   computeDocumentContentKeyKeyringHash,
   sealDocumentContentKeyKeyring,
+  verifyDocumentContentKeyKeyringEntry,
 } from "./documentContentKeyKeyring";
 import {
   computeDocumentContentKeyPredecessorBridgeHash,
@@ -101,15 +102,18 @@ export async function makeEpoch2BundleFixture(documentId = "doc-bundle-2") {
     successorEpoch: 2,
     successorCommitment: keys.commitment2,
   });
+  const verifiedEntry1 = await verifyDocumentContentKeyKeyringEntry({
+    documentId,
+    entry: {
+      contentKeyEpoch: 1,
+      contentKeyCommitment: keys.commitment1,
+      keyMaterial: keys.key1,
+    },
+    expectedCommitment: keys.commitment1,
+  });
   const keyring = await sealDocumentContentKeyKeyring({
     documentId,
-    entries: [
-      {
-        contentKeyEpoch: 1,
-        contentKeyCommitment: keys.commitment1,
-        keyMaterial: keys.key1,
-      },
-    ],
+    entries: [verifiedEntry1],
     contentKeyEpoch: 2,
     successorContentKey: keys.key2,
     successorContentKeyCommitment: keys.commitment2,

@@ -19,7 +19,7 @@ import {
 } from "./documentContentKeyKeyring";
 import {
   DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE,
-  type DocumentContentKeyKeyringEntry,
+  type VerifiedDocumentContentKeyKeyringEntry,
 } from "./documentContentKeyTypes";
 
 function makeKey(seed: number): Uint8Array {
@@ -43,18 +43,24 @@ async function makeEpochEntries(documentId: string, count: number) {
       }),
     );
   }
-  const entries: DocumentContentKeyKeyringEntry[] = [];
+  const entries: VerifiedDocumentContentKeyKeyringEntry[] = [];
   for (let epoch = 1; epoch < count; epoch += 1) {
     const keyMaterial = keys[epoch - 1];
     const contentKeyCommitment = commitments[epoch - 1];
     if (!keyMaterial || !contentKeyCommitment) {
       throw new Error("Expected generated epoch entry");
     }
-    entries.push({
-      contentKeyEpoch: epoch,
-      contentKeyCommitment,
-      keyMaterial,
-    });
+    entries.push(
+      await verifyDocumentContentKeyKeyringEntry({
+        documentId,
+        entry: {
+          contentKeyEpoch: epoch,
+          contentKeyCommitment,
+          keyMaterial,
+        },
+        expectedCommitment: contentKeyCommitment,
+      }),
+    );
   }
   const lastKey = keys[count - 1];
   const lastCommitment = commitments[count - 1];
@@ -156,17 +162,19 @@ describe("documentContentKeyKeyring", () => {
       contentKeyEpoch: 2,
       documentId,
     });
+    const reusedEntryEpoch2 = await verifyDocumentContentKeyKeyringEntry({
+      documentId,
+      entry: {
+        contentKeyEpoch: 2,
+        contentKeyCommitment: reusedCommitmentEpoch2,
+        keyMaterial: first.keyMaterial,
+      },
+      expectedCommitment: reusedCommitmentEpoch2,
+    });
     await expect(
       sealDocumentContentKeyKeyring({
         documentId,
-        entries: [
-          first,
-          {
-            contentKeyEpoch: 2,
-            contentKeyCommitment: reusedCommitmentEpoch2,
-            keyMaterial: first.keyMaterial,
-          },
-        ],
+        entries: [first, reusedEntryEpoch2],
         contentKeyEpoch: 3,
         successorContentKey,
         successorContentKeyCommitment,
@@ -179,17 +187,19 @@ describe("documentContentKeyKeyring", () => {
       contentKeyEpoch: 2,
       documentId,
     });
+    const successorReusedEntry = await verifyDocumentContentKeyKeyringEntry({
+      documentId,
+      entry: {
+        contentKeyEpoch: 2,
+        contentKeyCommitment: successorReusedAtEpoch2,
+        keyMaterial: successorContentKey,
+      },
+      expectedCommitment: successorReusedAtEpoch2,
+    });
     await expect(
       sealDocumentContentKeyKeyring({
         documentId,
-        entries: [
-          first,
-          {
-            contentKeyEpoch: 2,
-            contentKeyCommitment: successorReusedAtEpoch2,
-            keyMaterial: successorContentKey,
-          },
-        ],
+        entries: [first, successorReusedEntry],
         contentKeyEpoch: 3,
         successorContentKey,
         successorContentKeyCommitment,
@@ -333,15 +343,18 @@ describe("documentContentKeyKeyring", () => {
 
     // Dishonest rotator seals a self-consistent garbage key + garbage
     // commitment so the entry passes internal key-vs-commitment verification.
+    const verifiedGarbageEntry = await verifyDocumentContentKeyKeyringEntry({
+      documentId,
+      entry: {
+        contentKeyEpoch: 1,
+        contentKeyCommitment: garbageCommitment,
+        keyMaterial: garbageKey,
+      },
+      expectedCommitment: garbageCommitment,
+    });
     const selfConsistentWrongKeyring = await sealDocumentContentKeyKeyring({
       documentId,
-      entries: [
-        {
-          contentKeyEpoch: 1,
-          contentKeyCommitment: garbageCommitment,
-          keyMaterial: garbageKey,
-        },
-      ],
+      entries: [verifiedGarbageEntry],
       contentKeyEpoch: 2,
       successorContentKey,
       successorContentKeyCommitment,

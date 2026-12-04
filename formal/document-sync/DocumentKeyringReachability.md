@@ -61,9 +61,9 @@ two single-folder members (`alice` and `bob`):
   It explores 356,041 generated and 33,754 distinct states at depth 7.
 - [`DocumentKeyringReachabilityStalePathGuard.cfg`](./DocumentKeyringReachabilityStalePathGuard.cfg)
   disables `CarryMultiLinkedFolders` while keeping `RequireFolderPathCurrent =
-  TRUE`, proving that the path-currency check alone still enforces
-  `NoRevokedLeak` even when a co-linked folder becomes stale. It explores
-  648,529 generated and 67,508 distinct states at depth 8.
+  TRUE`, checking in the bounded model that the path-currency guard alone
+  enforces `NoRevokedLeak` even when a co-linked folder becomes stale. It
+  explores 648,529 generated and 67,508 distinct states at depth 8.
 
 ## Negative controls
 

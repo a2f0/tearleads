@@ -36,6 +36,7 @@ import {
   type DocumentContentKeyKeyringEntry,
   isVerifiedDocumentContentKeyKeyringEntryForDocument,
   makeVerifiedDocumentContentKeyKeyringEntry,
+  sameBytes,
   type VerifiedDocumentContentKeyKeyringEntry,
 } from "./documentContentKeyTypes";
 
@@ -184,41 +185,11 @@ export async function computeDocumentContentKeyKeyringHash(
   );
 }
 
-const ENTRY_COMMITMENT_VERIFY_BATCH_SIZE = 64;
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
-
-async function verifyEntryCommitmentsInBatches(
-  documentId: string,
-  entries: readonly DocumentContentKeyKeyringEntry[],
-): Promise<void> {
-  for (
-    let start = 0;
-    start < entries.length;
-    start += ENTRY_COMMITMENT_VERIFY_BATCH_SIZE
-  ) {
-    const batch = entries.slice(
-      start,
-      start + ENTRY_COMMITMENT_VERIFY_BATCH_SIZE,
-    );
-    await Promise.all(
-      batch.map((entry) =>
-        assertDocumentContentKeyMatchesCommitment({
-          contentKey: entry.keyMaterial,
-          contentKeyCommitment: entry.contentKeyCommitment,
-          contentKeyEpoch: entry.contentKeyEpoch,
-          documentId,
-        }),
-      ),
-    );
-  }
-}
 
 async function assertSealableEntries(input: {
   readonly documentId: string;
-  readonly entries: readonly (
-    | DocumentContentKeyKeyringEntry
-    | VerifiedDocumentContentKeyKeyringEntry
-  )[];
+  readonly entries: readonly VerifiedDocumentContentKeyKeyringEntry[];
   readonly contentKeyEpoch: number;
   readonly successorContentKey: Uint8Array;
   readonly successorContentKeyCommitment: string;
@@ -238,7 +209,6 @@ async function assertSealableEntries(input: {
   });
   const seenMaterial = new Set([bytesToHex(input.successorContentKey)]);
   const seenCommitments = new Set([input.successorContentKeyCommitment]);
-  const unverifiedEntries: DocumentContentKeyKeyringEntry[] = [];
   for (const [index, entry] of input.entries.entries()) {
     const expectedEpoch = index + 1;
     if (entry.contentKeyEpoch !== expectedEpoch) {
@@ -259,6 +229,17 @@ async function assertSealableEntries(input: {
         `${LABEL} entry ${index} commitment must be a 64-character lowercase hex hash`,
       );
     }
+    if (
+      !isVerifiedDocumentContentKeyKeyringEntryForDocument(
+        entry,
+        input.documentId,
+      )
+    ) {
+      throwVerification(
+        "hash_mismatch",
+        `${LABEL} entry ${index} must be verified for this document before sealing`,
+      );
+    }
     const materialHex = bytesToHex(entry.keyMaterial);
     if (
       seenMaterial.has(materialHex) ||
@@ -271,27 +252,9 @@ async function assertSealableEntries(input: {
     }
     seenMaterial.add(materialHex);
     seenCommitments.add(entry.contentKeyCommitment);
-    if (
-      !isVerifiedDocumentContentKeyKeyringEntryForDocument(
-        entry,
-        input.documentId,
-      )
-    ) {
-      unverifiedEntries.push(entry);
-    }
-  }
-  if (unverifiedEntries.length > 0) {
-    await verifyEntryCommitmentsInBatches(input.documentId, unverifiedEntries);
   }
 }
 
-/**
- * Seals all predecessor DEKs `1..(contentKeyEpoch - 1)` under the current
- * `successorContentKey`. Entries already minted by
- * `verifyDocumentContentKeyKeyringEntry` for the same `documentId` avoid
- * redundant O(epoch) HKDF re-derivation; unbranded entries are verified in
- * bounded parallel batches before sealing.
- */
 async function withKeyringSealKey<T>(
   input: {
     readonly contentKey: Uint8Array;
@@ -311,12 +274,15 @@ async function withKeyringSealKey<T>(
   }
 }
 
+/**
+ * Seals all predecessor DEKs `1..(contentKeyEpoch - 1)` under the current
+ * `successorContentKey`. Every entry must have been minted by
+ * `verifyDocumentContentKeyKeyringEntry` for the same `documentId` so an
+ * honest rotator can never republish an unverified or mutated DEK.
+ */
 export async function sealDocumentContentKeyKeyring(input: {
   readonly documentId: string;
-  readonly entries: readonly (
-    | DocumentContentKeyKeyringEntry
-    | VerifiedDocumentContentKeyKeyringEntry
-  )[];
+  readonly entries: readonly VerifiedDocumentContentKeyKeyringEntry[];
   readonly contentKeyEpoch: number;
   readonly successorContentKey: Uint8Array;
   readonly successorContentKeyCommitment: string;
@@ -370,10 +336,7 @@ export async function sealDocumentContentKeyKeyring(input: {
         !sealedEntry ||
         entry.contentKeyEpoch !== sealedEntry.contentKeyEpoch ||
         entry.contentKeyCommitment !== sealedEntry.contentKeyCommitment ||
-        entry.keyMaterial.byteLength !== sealedEntry.keyMaterial.byteLength ||
-        !entry.keyMaterial.every(
-          (byte, byteIndex) => byte === sealedEntry.keyMaterial[byteIndex],
-        )
+        !sameBytes(entry.keyMaterial, sealedEntry.keyMaterial)
       ) {
         throwVerification(
           "hash_mismatch",

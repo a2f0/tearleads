@@ -26,17 +26,11 @@ import {
 import {
   DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
   type DocumentContentKeyPredecessorBridge,
+  sameBytes,
 } from "./documentContentKeyTypes";
 
 const TEXT_ENCODER = new TextEncoder();
 const LABEL = "document content-key predecessor bridge";
-
-function sameKeyMaterial(left: Uint8Array, right: Uint8Array): boolean {
-  return (
-    left.byteLength === right.byteLength &&
-    left.every((value, index) => value === right[index])
-  );
-}
 
 function canonicalBase64(value: string, label: string): Uint8Array {
   return decodeCanonicalBase64({
@@ -193,7 +187,7 @@ export async function createDocumentContentKeyPredecessorBridge(input: {
   ) {
     throwVerification("invalid_shape", `${LABEL} keys must be 32 bytes`);
   }
-  if (sameKeyMaterial(input.predecessorContentKey, input.successorContentKey)) {
+  if (sameBytes(input.predecessorContentKey, input.successorContentKey)) {
     throwVerification(
       "key_epoch_reuse",
       `${LABEL} must use distinct key material`,
@@ -240,7 +234,7 @@ export async function createDocumentContentKeyPredecessorBridge(input: {
       bridgeAdditionalData(metadata),
     );
     try {
-      if (!sameKeyMaterial(roundTripped, input.predecessorContentKey)) {
+      if (!sameBytes(roundTripped, input.predecessorContentKey)) {
         throwVerification(
           "hash_mismatch",
           `${LABEL} failed local round-trip verification`,

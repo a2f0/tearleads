@@ -38,13 +38,13 @@ export class DocumentContentKeyCommitmentError extends Error {
 }
 
 /**
- * Throws `DocumentContentKeyCommitmentError` unless `contentKey` is the key
- * `contentKeyCommitment` names. The honest cause of a mismatch is a wrap that
- * is not the epoch's: this device cannot read the epoch until it is served the
- * right one, and no verdict reached under its key would be the writer's. Kept
- * as a thin wrapper around `@tearleads/crypto`'s
- * `deriveDocumentContentKeyCommitment` so existing SDK callers keep
- * `DocumentContentKeyCommitmentError`.
+ * Throws `DocumentContentKeyCommitmentError` when a valid 32-byte `contentKey`
+ * does not match `contentKeyCommitment` (malformed inputs such as a wrong key
+ * length, non-positive epoch, or empty `documentId` throw
+ * `KeyingVerificationError("invalid_shape")` from `@tearleads/crypto` before
+ * comparison). The honest cause of a mismatch is a wrap that is not the
+ * epoch's: this device cannot read the epoch until it is served the right one,
+ * and no verdict reached under its key would be the writer's.
  */
 export async function assertDocumentContentKeyCommitment(input: {
   readonly contentKey: Uint8Array;

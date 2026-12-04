@@ -119,6 +119,7 @@ describe("documentContentKeyBundle", () => {
       expectedDocumentId: documentId,
       expectedOrganizationId: organizationId,
       expectedContentKeyEpoch: 1,
+      expectedContentKeyCommitment: commitment1,
       expectedLinkSetManifestHash: linkSetManifestHash,
       expectedTargetHash: targetHash,
       expectedSignerUserId: "user-alice",
@@ -138,6 +139,7 @@ describe("documentContentKeyBundle", () => {
       expectedDocumentId: documentId,
       expectedOrganizationId: organizationId,
       expectedContentKeyEpoch: 1,
+      expectedContentKeyCommitment: commitment1,
       expectedLinkSetManifestHash: linkSetManifestHash,
       expectedTargetHash: targetHash,
       expectedSignerUserId: "user-alice",
@@ -274,6 +276,31 @@ describe("documentContentKeyBundle", () => {
               ? `B${fx.signed.signature.slice(1)}`
               : `A${fx.signed.signature.slice(1)}`,
           },
+        },
+        code: "signature_mismatch",
+      },
+      {
+        name: "tampered signedAt without re-signing",
+        input: {
+          ...baseInput,
+          bundle: { ...fx.signed, signedAt: "2026-12-04T12:05:01.000Z" },
+        },
+        code: "signature_mismatch",
+      },
+      {
+        name: "tampered contentKeyCommitment with matching expectedCommitment",
+        input: {
+          ...baseInput,
+          expectedContentKeyCommitment: fx.commitment1,
+          bundle: { ...fx.signed, contentKeyCommitment: fx.commitment1 },
+        },
+        code: "signature_mismatch",
+      },
+      {
+        name: "tampered targetEnvelopesHash without re-signing",
+        input: {
+          ...baseInput,
+          bundle: { ...fx.signed, targetEnvelopesHash: "9".repeat(64) },
         },
         code: "signature_mismatch",
       },
