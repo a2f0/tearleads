@@ -255,3 +255,36 @@ test("self-revoke above an ungranted multi-linked container refuses with contain
     tree.close();
   }
 }, 180_000);
+
+test("root rotation carries more than 64 real signed descendant rekeys end-to-end", async () => {
+  const tree = await createOwnedTree(1);
+  const [member] = tree.members;
+  if (!member) throw new Error("Expected member");
+  try {
+    // 7 branches of 10 intermediates each (70 carried rekeys > old cap 64)
+    // with one directly granted leaf per branch: rotating root carries all 70
+    // real signed descendant rekeys in one transaction and leaves every
+    // intermediate path current.
+    const expected = new Set<string>();
+    const branchBottoms: string[] = [];
+    for (let branch = 0; branch < 7; branch += 1) {
+      let parentId = tree.rootId;
+      for (let depth = 1; depth <= 10; depth += 1) {
+        parentId = await tree.createChild(parentId);
+        expected.add(parentId);
+      }
+      branchBottoms.push(parentId);
+      const leaf = await tree.createChild(parentId);
+      await tree.share(leaf, member.userId);
+    }
+
+    const carried = await tree.rotateRoot();
+    expect(carried).toHaveLength(70);
+    expect(new Set(carried)).toEqual(expected);
+    for (const bottomId of branchBottoms) {
+      expect(isPathCurrent(await tree.keksOf(bottomId))).toBe(true);
+    }
+  } finally {
+    tree.close();
+  }
+}, 180_000);

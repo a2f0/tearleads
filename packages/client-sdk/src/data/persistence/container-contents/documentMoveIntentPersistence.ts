@@ -96,7 +96,9 @@ const DENIED_INTENT_ORGANIZATION_JOINS_SQL = `
  * - `pending`: replays on every structural pass.
  * - `blocked`: the last pass could not proceed locally (missing local
  *   document / destination); replays, since hydration can heal it.
- * - `denied`: parked on a 403 until the access-restored replay (row 7).
+ * - `denied`: parked out of routine replays on a 403 permission denial (row 7),
+ *   unavailable rotation (#3194), or `409 container_carried_rekey_limit_reached`
+ *   until access/grant changes, next launch, or manual retry.
  * - `unavailable`: terminal — after a projection refresh the destination
  *   itself is proven deleted (coded 404 on its own projection probe). No
  *   mutation 409 is ever terminal: with the destination live it can only
@@ -337,9 +339,10 @@ export class DocumentMoveIntentRepository {
   async recordMoveIntentError(input: {
     blocked?: boolean | undefined;
     /**
-     * A permission denial (403): the intent parks as `denied` — excluded
-     * from routine structural replays — until the org-access-restored
-     * signal or a manual retry flips it back to pending (edge-case row 7).
+     * Parks the intent as `denied` — excluded from routine structural replays —
+     * for 403 permission denials (row 7), unavailable rotations (#3194), and
+     * `409 container_carried_rekey_limit_reached` until access/grant changes,
+     * next launch, or a manual retry flips it back to pending.
      */
     denied?: boolean | undefined;
     documentId: string;
@@ -402,8 +405,9 @@ export class DocumentMoveIntentRepository {
   }
 
   /**
-   * Evidence for the org-access-restored re-arm gate: a parked
-   * permission-denied move proves a queued write was refused.
+   * Evidence for the org-access-restored re-arm gate: a parked `denied` move
+   * (403, unavailable rotation, or carried-rekey cap) should re-arm when org
+   * grants change.
    */
   async hasDeniedMoveIntents(input?: {
     organizationId?: string;

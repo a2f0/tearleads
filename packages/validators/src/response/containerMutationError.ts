@@ -9,13 +9,13 @@ import { DocumentMutationErrorCodeSchema } from "./documentMutationError";
 import { PrincipalPolicyStaleErrorResponseSchema } from "./principal";
 
 export const CONTAINER_MUTATION_ERROR_CODES = {
-  // Same literal as DOCUMENT_MUTATION_ERROR_CODES.containerUnavailable and
-  // carriedRekeyLimitReached; the envelope schema below already admits them
-  // through the document union.
   // A first direct grant sits below a chain pinned to a retired epoch, which
   // its grantee could never re-key. Not `stateStale`: refetching will not help,
   // the sharer must re-key that chain first.
   ancestorRekeysRequired: "container_ancestor_rekeys_required",
+  // Same literals as DOCUMENT_MUTATION_ERROR_CODES.carriedRekeyLimitReached and
+  // containerUnavailable; the envelope schema below already admits them through
+  // the document union.
   // A share, create-with-grant, or move would push the organization's non-root
   // structural carry-node count past `MAX_ROTATION_CONTAINER_REKEYS`.
   carriedRekeyLimitReached: CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE,
