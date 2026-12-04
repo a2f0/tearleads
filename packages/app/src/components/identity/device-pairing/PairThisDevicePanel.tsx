@@ -216,11 +216,11 @@ function useCompletePairingEffect(
       options,
     )
       .then((finished) => {
+        if (!mountedRef.current) return;
         if (finished.status === "paired") {
           onPaired();
           return;
         }
-        if (!mountedRef.current) return;
         dispatch({
           message: `Could not finish device pairing: ${finished.reason}`,
           request: completingRequest,
@@ -241,6 +241,18 @@ function useCompletePairingEffect(
     mountedRef,
     onPaired,
   ]);
+}
+
+function getCancellablePairingId(state: PairThisDeviceState): string | null {
+  if (
+    state.status === "awaiting-approval" ||
+    state.status === "confirming-approval" ||
+    state.status === "completing" ||
+    state.status === "awaiting-two-factor"
+  ) {
+    return state.pairing.pairingId;
+  }
+  return state.status === "error" ? (state.pairingId ?? null) : null;
 }
 
 export function PairThisDevicePanel({
@@ -265,17 +277,8 @@ export function PairThisDevicePanel({
     };
   }, []);
 
-  // Derive the cancellable pairing id directly from the reducer state.
-  const cancellablePairingId =
-    state.status === "awaiting-approval" ||
-    state.status === "confirming-approval" ||
-    state.status === "awaiting-two-factor"
-      ? state.pairing.pairingId
-      : state.status === "error"
-        ? (state.pairingId ?? null)
-        : null;
   const cancellablePairingIdRef = useRef<string | null>(null);
-  cancellablePairingIdRef.current = cancellablePairingId;
+  cancellablePairingIdRef.current = getCancellablePairingId(state);
 
   useStartPairingEffect(state, dispatch);
   usePollPairingEffect(state, dispatch);

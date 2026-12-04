@@ -421,4 +421,52 @@ describe("recoverUserDeviceWithSeedPhrase pending key durability", () => {
       h.close();
     }
   });
+
+  test("mints a fresh device when a stranded pending device was subsequently removed on the chain", async () => {
+    const h = await createPendingRecoveryHarness({
+      localStatus: "none",
+      name: "device-recovery-pending-removed-on-chain",
+      seedByte: 0x8c,
+      serverRemovedOldDevice: true,
+    });
+    h.state.failPinOnce = false;
+    try {
+      // Seed a stranded local `pending` row whose deviceId (`oldDevice`) was
+      // already committed AND removed on the verified chain (v2).
+      await saveUserDeviceEnrollment(
+        h.execSql,
+        { identityTrustDomain: h.trustDomain, userId: h.userId },
+        {
+          checkpoint: null,
+          deviceId: h.oldDevice.deviceId,
+          encapsulationKeyPair: h.oldDevice.encapsulationKeyPair,
+          keyEpochSecrets: [createUserKeyEpochSecret()],
+          signingKeyPair: h.oldDevice.signingKeyPair,
+          status: "pending",
+        },
+        () => undefined,
+      );
+
+      const recovered = await recoverUserDeviceWithSeedPhrase(
+        h.deps,
+        h.seedPhrase,
+      );
+      expect(recovered).toMatchObject({
+        status: "recovered",
+        userId: h.userId,
+      });
+      if (recovered.status !== "recovered")
+        throw new Error("expected recovery");
+      expect(recovered.deviceId).not.toBe(h.oldDevice.deviceId);
+      expect(h.state.commitCalls).toBe(1);
+      const stored = await loadUserDeviceEnrollment(h.execSql, {
+        identityTrustDomain: h.trustDomain,
+        userId: h.userId,
+      });
+      expect(stored?.status).toBe("enrolled");
+      expect(stored?.deviceId).toBe(recovered.deviceId);
+    } finally {
+      h.close();
+    }
+  });
 });

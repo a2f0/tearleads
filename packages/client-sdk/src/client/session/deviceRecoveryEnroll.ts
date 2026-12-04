@@ -101,7 +101,7 @@ async function persistPendingRecoveredDevice(input: {
       throw new Unavailable("local database changed during recovery");
     }
   };
-  if (stored?.status === "enrolled") {
+  if (stored?.status === "enrolled" || stored?.status === "pending") {
     const existingOnChain = progress?.devices.find(
       (device) => device.deviceId === stored.deviceId,
     );
@@ -109,15 +109,17 @@ async function persistPendingRecoveredDevice(input: {
       (existingOnChain !== undefined &&
         existingOnChain.removedVersion !== null) ||
       removeDeviceIds.includes(stored.deviceId);
-    if (!beingReplaced) {
+    if (stored.status === "enrolled" && !beingReplaced) {
       return;
     }
-    await saveUserDeviceEnrollment(
-      enrollmentInput.execSql,
-      scope,
-      { deviceId: stored.deviceId, status: "removed" },
-      assertDbCurrent,
-    );
+    if (beingReplaced) {
+      await saveUserDeviceEnrollment(
+        enrollmentInput.execSql,
+        scope,
+        { deviceId: stored.deviceId, status: "removed" },
+        assertDbCurrent,
+      );
+    }
   }
   await saveUserDeviceEnrollment(
     enrollmentInput.execSql,
@@ -289,22 +291,24 @@ async function attemptEnrollRecoveredDevice(
     input.removeOtherDevices,
   );
   if (adopted) return adopted;
-  const deviceKeys: UserDeviceKeys =
+  const storedPendingOnChain =
     stored?.status === "pending"
+      ? progress?.devices.find((device) => device.deviceId === stored.deviceId)
+      : undefined;
+  const pendingRemovedOnChain =
+    storedPendingOnChain !== undefined &&
+    storedPendingOnChain.removedVersion !== null;
+  const pendingAlreadyActiveOnChain =
+    storedPendingOnChain !== undefined &&
+    storedPendingOnChain.removedVersion === null;
+  const deviceKeys: UserDeviceKeys =
+    stored?.status === "pending" && !pendingRemovedOnChain
       ? {
           deviceId: stored.deviceId,
           encapsulationKeyPair: stored.encapsulationKeyPair,
           signingKeyPair: stored.signingKeyPair,
         }
       : input.newDevice;
-  const pendingAlreadyActiveOnChain =
-    stored?.status === "pending" &&
-    Boolean(
-      progress?.devices.some(
-        (device) =>
-          device.deviceId === stored.deviceId && device.removedVersion === null,
-      ),
-    );
   const removeDeviceIds =
     input.removeOtherDevices && progress
       ? progress.devices
