@@ -40,6 +40,7 @@ import {
   activeOrganizationDataRuntime,
   isOrganizationDataRuntimeCurrent,
 } from "./organizationWorkflowRuntime";
+import { scheduleSharedOrganizationEpochRotation } from "./sharedGroupEpochRotation";
 
 const coordinatorsByRuntime = new WeakMap<
   InternalRuntime,
@@ -74,9 +75,7 @@ class OrganizationReadModelCoordinatorImpl
       this.runtimeService,
       organizationId,
     );
-    if (!active) {
-      return null;
-    }
+    if (!active) return null;
     return withVerifiedLeaveRequests(
       await loadLocalOrganizationDirectoryAndGroups({
         currentUserId: active.userId,
@@ -92,9 +91,7 @@ class OrganizationReadModelCoordinatorImpl
       this.runtimeService,
       organizationId,
     );
-    if (!active) {
-      return null;
-    }
+    if (!active) return null;
     return loadLocalOrganizationContainerGrants({
       currentUserId: active.userId,
       execSql: active.runtime.infra.execSql,
@@ -107,9 +104,7 @@ class OrganizationReadModelCoordinatorImpl
       this.runtimeService,
       organizationId,
     );
-    if (!active || groupId.length === 0) {
-      return null;
-    }
+    if (!active || groupId.length === 0) return null;
     return loadLocalOrganizationGroupContainers({
       currentUserId: active.userId,
       execSql: active.runtime.infra.execSql,
@@ -123,9 +118,7 @@ class OrganizationReadModelCoordinatorImpl
       this.runtimeService,
       organizationId,
     );
-    if (!active || groupId.length === 0) {
-      return null;
-    }
+    if (!active || groupId.length === 0) return null;
     return loadLocalOrganizationGroupMembers({
       currentUserId: active.userId,
       execSql: active.runtime.infra.execSql,
@@ -258,7 +251,16 @@ class OrganizationReadModelCoordinatorImpl
     )
       .then(
         (presented) => {
-          if (presented) presentedCursors.set(key, presented.readModelCursor);
+          if (presented) {
+            presentedCursors.set(key, presented.readModelCursor);
+            if (kind === "feed" && presented.directory.currentUser.isOrgAdmin) {
+              void scheduleSharedOrganizationEpochRotation({
+                organizationId: active.organizationId,
+                readModelCoordinator: this,
+                runtime: this.runtimeService,
+              });
+            }
+          }
           // A delta that did not apply leaves what was presented standing.
           else if (kind === "feed") presentedCursors.delete(key);
           return presented;
