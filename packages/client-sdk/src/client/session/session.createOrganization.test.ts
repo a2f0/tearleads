@@ -421,23 +421,20 @@ test("recoverPurgedOrganization waits for replacement billing before local rebin
   }
 });
 
-test("recoverPurgedOrganization fails closed when device enrollment is not enrolled", async () => {
+test("recoverPurgedOrganization fails closed before provisioning when enrollment is not enrolled", async () => {
   for (const status of ["pending", "removed"] as const) {
     const { close, execSql } = await createTestExecSql(
       `session-purge-recovery-non-enrolled-${status}`,
     );
     const oldOrganizationId = crypto.randomUUID();
     const userId = crypto.randomUUID();
+    const organizationRequests: Array<
+      Parameters<ApiClient["createOrganization"]>[0]
+    > = [];
     const { identity, session } = createHarness({
       databaseId: `session-purge-recovery-non-enrolled-${status}`,
       execSql,
-      onCreateOrganization: async () => {
-        await getClientSQLitePersistenceRuntime(execSql)
-          .db.update(userDeviceEnrollments)
-          .set({ status })
-          .where(eq(userDeviceEnrollments.userId, userId))
-          .run();
-      },
+      onOrganizationRequest: (request) => organizationRequests.push(request),
     });
     try {
       await ensureSqlTables(execSql, clientSqlTables);
@@ -459,10 +456,16 @@ test("recoverPurgedOrganization fails closed when device enrollment is not enrol
         userId,
       });
       await enrollTestDevice(execSql, identity, userId);
+      await getClientSQLitePersistenceRuntime(execSql)
+        .db.update(userDeviceEnrollments)
+        .set({ status })
+        .where(eq(userDeviceEnrollments.userId, userId))
+        .run();
 
       await expect(
         session.recoverPurgedOrganization(oldOrganizationId),
       ).rejects.toThrow("enrolled user device encryption key");
+      expect(organizationRequests).toEqual([]);
       expect(
         await getClientSQLitePersistenceRuntime(execSql)
           .db.select()

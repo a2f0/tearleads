@@ -15,13 +15,15 @@ import {
   documentHistoryUpdates,
   documents,
 } from "../../../data/sqlite/schema/documentRecordSchema";
-import { remoteResetBatches } from "../../../data/sqlite/sqliteBindBudget";
+import {
+  remoteResetBatches,
+  sqlCaseNullableText,
+} from "../../../data/sqlite/sqliteBindBudget";
 import type { ClientSQLiteTransactionScope } from "../../../data/sqlite/sqlitePersistenceRuntime";
 import {
   type MergedContainerMetadataProjection,
   RESET_DOCUMENT_BASE_FIELDS,
   resetMetadataRowsWithReplacement,
-  sqlCaseNullableText,
 } from "./documentRemoteResetRemap";
 import { clearResetPendingAttachments } from "./remoteResetAttachments";
 import type {
@@ -35,7 +37,10 @@ import type {
 // documents, strips their server identity, and queues their local history and
 // attachments to be published again.
 export { clearDocumentDiscoveryEvidenceOnRemoteReset } from "../../../data/persistence/documents/documentDiscoveryReset";
-export { mergePreHydratedReplacementDocuments } from "./documentRemoteResetRemap";
+export {
+  mergePreHydratedReplacementDocuments,
+  remapArchivedCanonicalDocumentLocalIds,
+} from "./documentRemoteResetRemap";
 export {
   buildResetPlans,
   type ResetAttachmentUpload,

@@ -18,13 +18,15 @@ import {
 import { containerSyncWatermarks } from "../../../data/sqlite/schema/containerSyncWatermarkSchema";
 import { documentIntentLinkTargets } from "../../../data/sqlite/schema/documentPlacementIntentSchema";
 import { documentContainerProjection } from "../../../data/sqlite/schema/documentProjectionSchema";
-import { remoteResetBatches } from "../../../data/sqlite/sqliteBindBudget";
+import {
+  remoteResetBatches,
+  sqlCaseText,
+} from "../../../data/sqlite/sqliteBindBudget";
 import {
   afterClientSQLiteScopeCommit,
   type ClientSQLiteTransactionScope,
 } from "../../../data/sqlite/sqlitePersistenceRuntime";
 import { clearSessionRolesForOrganization } from "../remoteHydration/destination/destinationRoleCache";
-import { sqlCaseText } from "./containerRemoteResetRemap";
 import { isRemoteResetSyncCursor } from "./remoteResetCursorScope";
 
 // Container Contents' part of a remote reset. The sync remote reset calls these

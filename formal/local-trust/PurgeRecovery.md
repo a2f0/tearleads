@@ -56,21 +56,23 @@ old one, so this is an availability residual, not a trust decision.
 One abstract container or document id follows the purge (#3264). The honest
 purge job frees it (`PurgeJob`) and reserves the purged id for the owner so no
 outsider or re-invited member can squat the freed id in a later organization.
-In production, replacement recovery also derives fresh deterministic container
-and document ids per replacement organization so the owner's devices converge
-under the replacement while re-invited non-owner members receive recreated
-folders as fresh shares instead of rebinding archived pre-purge copies (#3588).
-In this model, the owner's recovery creates under the reserved id after `Reset`
-(`Recreate`). Two other creators have no fairness: an outsider who learned the
-id from history, and a member the owner re-invited into the replacement. Under
-the no-brick invariant only the owner's own steps are fair, so
-`RecreateCanProceed` requires that neither can disable the owner's recreation:
-the reservation must exist (`ReserveFreedIds`) and must name the owner rather
-than the replacement organization (`ReserveForOwner`). A dishonest API's false
-purged status frees nothing, which leaves the id held by the old organization:
-the existing withholding residual. Chained purges, where a replacement lapses
-before every id is recovered, repeat the same step; the runtime regressions
-cover them, along with each create path and the create racing the purge.
+In production, replacement recovery derives fresh HKDF-SHA256 container and
+document ids per replacement organization for ordinary recovered objects so the
+owner's devices converge under the replacement while re-invited non-owner
+members receive recreated folders as fresh shares instead of rebinding archived
+pre-purge copies (#3588); the reserved-id path still protects any owner
+recreation under a canonical stable id (such as the owner's personal "Me"
+contact) as well as defense-in-depth against squatting old ids.
+In this model, `Recreate` models an owner recreate under the reserved id after
+`Reset`, and `RecreateCanProceed` checks that neither an outsider nor a
+re-invited member can disable it: the reservation must exist (`ReserveFreedIds`)
+and must name the owner rather than the replacement organization
+(`ReserveForOwner`). Derived-id convergence and HKDF secrecy are verified by
+runtime tests rather than modeled here. A dishonest API's false purged status
+frees nothing, which leaves the id held by the old organization: the existing
+withholding residual. Chained purges, where a replacement lapses before every
+id is recovered, repeat the same step; the runtime regressions cover them,
+along with each create path and the create racing the purge.
 
 Eight negative controls independently remove client authentication, server
 validation, checkpoint retention, discovery scope, seeding the winning genesis

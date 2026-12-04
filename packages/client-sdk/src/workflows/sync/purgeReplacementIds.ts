@@ -1,6 +1,9 @@
+import { deriveStableDocumentId } from "../../data/documents/shared/stableDocumentId";
+
 const CONTAINER_ID_DOMAIN = "tearleads:purge-replacement:container:v1";
 const DOCUMENT_ID_DOMAIN = "tearleads:purge-replacement:document:v1";
 const HKDF_SALT_PREFIX = "tearleads.purge-replacement-ids.hkdf-salt.v1";
+const CANONICAL_SELF_CONTACT_LOCAL_ID_PREFIX = "self_contact_v1_";
 const UTF8_ENCODER = new TextEncoder();
 
 export interface PurgeReplacementIdInput {
@@ -13,8 +16,15 @@ export interface PurgeReplacementIdMaps {
   /** Maps each purged container id to its replacement container id. */
   readonly containerIds: ReadonlyMap<string, string>;
   /**
+   * Maps archived canonical self-contact `localId`s (`self_contact_v1_*`) to
+   * their derived replacement ids so the canonical local key stays free for
+   * the replacement organization's fresh Contacts container.
+   */
+  readonly documentLocalIdRemaps: ReadonlyMap<string, string>;
+  /**
    * Maps each reset `documents` row's `localId` to its fresh replacement
-   * `recoveryDocumentId` when the row previously held a server or recovery id.
+   * `recoveryDocumentId` when the row previously held a server or recovery id
+   * (or is an archived canonical self-contact).
    */
   readonly documentRecoveryIds: ReadonlyMap<string, string>;
 }
@@ -166,23 +176,33 @@ export async function buildPurgeReplacementIdMaps(input: {
   );
 
   const documentRecoveryIds = new Map<string, string>();
+  const documentLocalIdRemaps = new Map<string, string>();
   await Promise.all(
     input.documentRows
       .filter((row) => row.appKind === "documents")
       .map(async (row) => {
-        const previousId = row.documentId ?? row.recoveryDocumentId;
-        if (previousId === null) return;
-        documentRecoveryIds.set(
-          row.localId,
-          await deriveReplacementIdWithKey(
-            keyMaterial,
-            DOCUMENT_ID_DOMAIN,
-            organizationId,
-            previousId,
-          ),
+        const isCanonicalSelfContact = row.localId.startsWith(
+          CANONICAL_SELF_CONTACT_LOCAL_ID_PREFIX,
         );
+        const previousId =
+          row.documentId ??
+          row.recoveryDocumentId ??
+          (isCanonicalSelfContact
+            ? await deriveStableDocumentId(row.localId)
+            : null);
+        if (previousId === null) return;
+        const derivedId = await deriveReplacementIdWithKey(
+          keyMaterial,
+          DOCUMENT_ID_DOMAIN,
+          organizationId,
+          previousId,
+        );
+        documentRecoveryIds.set(row.localId, derivedId);
+        if (isCanonicalSelfContact) {
+          documentLocalIdRemaps.set(row.localId, derivedId);
+        }
       }),
   );
 
-  return { containerIds, documentRecoveryIds };
+  return { containerIds, documentLocalIdRemaps, documentRecoveryIds };
 }

@@ -4,8 +4,7 @@ import {
   encodeVersionVector,
   exportFullHistorySnapshot,
 } from "@tearleads/loro";
-import { and, eq, inArray, ne, type SQL, sql } from "drizzle-orm";
-import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { readStoredDocumentState } from "../../../data/documents/documentKinds";
 import { deleteDocumentCalendarIndexInTransaction } from "../../../data/persistence/documents/internal/documentCalendarIndexPersistence";
 import { deleteDocumentSearchIndexInTransaction } from "../../../data/persistence/documents/internal/documentSearchIndexPersistence";
@@ -15,6 +14,7 @@ import {
   documentAttachmentBlobProjection,
   documentPendingAttachments,
 } from "../../../data/sqlite/schema";
+import { documentRecordedAttachmentSlots } from "../../../data/sqlite/schema/documentAttachmentSightingSchema";
 import {
   documentProjection,
   documentProjectionText,
@@ -24,7 +24,10 @@ import {
   documentHistoryUpdates,
   documents,
 } from "../../../data/sqlite/schema/documentRecordSchema";
-import { remoteResetBatches } from "../../../data/sqlite/sqliteBindBudget";
+import {
+  remoteResetBatches,
+  sqlCaseText,
+} from "../../../data/sqlite/sqliteBindBudget";
 import type { ClientSQLiteTransactionScope } from "../../../data/sqlite/sqlitePersistenceRuntime";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import { importDocumentHistoryTailUpdates } from "../historyContent";
@@ -47,33 +50,7 @@ export interface MergedContainerMetadataProjection {
   readonly name?: string | undefined;
 }
 
-function sqlCaseText(
-  column: SQLiteColumn,
-  entries: readonly (readonly [string, string])[],
-): SQL {
-  const parts: SQL[] = [sql`CASE ${column}`];
-  for (const [whenValue, thenValue] of entries) {
-    parts.push(sql` WHEN ${whenValue} THEN ${thenValue}`);
-  }
-  parts.push(sql` ELSE ${column} END`);
-  return sql.join(parts, sql.raw(""));
-}
-
-export function sqlCaseNullableText(
-  column: SQLiteColumn,
-  entries: readonly (readonly [string, string | null])[],
-): SQL {
-  const parts: SQL[] = [sql`CASE ${column}`];
-  for (const [whenValue, thenValue] of entries) {
-    if (thenValue === null) {
-      parts.push(sql` WHEN ${whenValue} THEN NULL`);
-    } else {
-      parts.push(sql` WHEN ${whenValue} THEN ${thenValue}`);
-    }
-  }
-  parts.push(sql` ELSE NULL END`);
-  return sql.join(parts, sql.raw(""));
-}
+type MergedLoroDocument = Awaited<ReturnType<typeof createDocument>>;
 
 async function loadRecordHistoryBlobs(
   tx: ClientSQLiteTransactionScope,
@@ -108,8 +85,6 @@ async function loadRecordHistoryBlobs(
     ...tailRows.map((row) => row.updateData),
   ].filter((blob) => blob.length > 0);
 }
-
-type MergedLoroDocument = Awaited<ReturnType<typeof createDocument>>;
 
 async function persistMergedCheckpoint<TProjection>(input: {
   readonly appKind: string;
@@ -243,30 +218,21 @@ async function remapMetadataBatch(input: {
       ),
     )
     .run();
-  await tx
-    .update(documentHistoryCheckpoints)
-    .set({
-      localId: sqlCaseText(documentHistoryCheckpoints.localId, idEntries),
-    })
-    .where(
-      and(
-        eq(documentHistoryCheckpoints.appKind, "container-metadata"),
-        inArray(documentHistoryCheckpoints.localId, batch),
-      ),
-    )
-    .run();
-  await tx
-    .update(documentHistoryUpdates)
-    .set({
-      localId: sqlCaseText(documentHistoryUpdates.localId, idEntries),
-    })
-    .where(
-      and(
-        eq(documentHistoryUpdates.appKind, "container-metadata"),
-        inArray(documentHistoryUpdates.localId, batch),
-      ),
-    )
-    .run();
+  for (const table of [
+    documentHistoryCheckpoints,
+    documentHistoryUpdates,
+  ] as const) {
+    await tx
+      .update(table)
+      .set({ localId: sqlCaseText(table.localId, idEntries) })
+      .where(
+        and(
+          eq(table.appKind, "container-metadata"),
+          inArray(table.localId, batch),
+        ),
+      )
+      .run();
+  }
 }
 
 /**
@@ -323,49 +289,24 @@ async function deleteFoldedOldDocumentRows(input: {
   await deleteRecordedAttachmentSlotsInTransaction(tx, "documents", [
     oldLocalId,
   ]);
-  await tx
-    .delete(documentAttachmentBlobProjection)
-    .where(eq(documentAttachmentBlobProjection.localId, oldLocalId))
-    .run();
-  await tx
-    .delete(documentPendingAttachments)
-    .where(eq(documentPendingAttachments.localId, oldLocalId))
-    .run();
-  await tx
-    .delete(documentProjectionText)
-    .where(eq(documentProjectionText.localId, oldLocalId))
-    .run();
-  await tx
-    .delete(documentProjection)
-    .where(eq(documentProjection.localId, oldLocalId))
-    .run();
-  await tx
-    .delete(documentHistoryUpdates)
-    .where(
-      and(
-        eq(documentHistoryUpdates.appKind, "documents"),
-        eq(documentHistoryUpdates.localId, oldLocalId),
-      ),
-    )
-    .run();
-  await tx
-    .delete(documentHistoryCheckpoints)
-    .where(
-      and(
-        eq(documentHistoryCheckpoints.appKind, "documents"),
-        eq(documentHistoryCheckpoints.localId, oldLocalId),
-      ),
-    )
-    .run();
-  await tx
-    .delete(documents)
-    .where(
-      and(
-        eq(documents.appKind, "documents"),
-        eq(documents.localId, oldLocalId),
-      ),
-    )
-    .run();
+  for (const table of [
+    documentAttachmentBlobProjection,
+    documentPendingAttachments,
+    documentProjectionText,
+    documentProjection,
+  ] as const) {
+    await tx.delete(table).where(eq(table.localId, oldLocalId)).run();
+  }
+  for (const table of [
+    documentHistoryUpdates,
+    documentHistoryCheckpoints,
+    documents,
+  ] as const) {
+    await tx
+      .delete(table)
+      .where(and(eq(table.appKind, "documents"), eq(table.localId, oldLocalId)))
+      .run();
+  }
 }
 
 async function findExistingReplacementDocumentIds(input: {
@@ -433,8 +374,6 @@ async function refreshMergedDocumentProjection(input: {
       set: { text: projected.text },
     })
     .run();
-  // Drop stale derived search/calendar index entries so the next pass rebuilds
-  // them from the merged checkpoint and updated snapshot_end_version.
   await deleteDocumentSearchIndexInTransaction(lockedExecSql, existingLocalId);
   await deleteDocumentCalendarIndexInTransaction(
     lockedExecSql,
@@ -494,4 +433,54 @@ export async function mergePreHydratedReplacementDocuments(input: {
     mergedTargets.set(oldLocalId, existingLocalId);
   }
   return mergedTargets;
+}
+
+/**
+ * Moves archived canonical self-contact rows off `self_contact_v1_*` onto
+ * their derived replacement id so the replacement organization's fresh
+ * Contacts container can select or create the canonical personal Me stream.
+ */
+export async function remapArchivedCanonicalDocumentLocalIds(input: {
+  readonly documentLocalIdRemaps: ReadonlyMap<string, string>;
+  readonly lockedExecSql: ExecSql;
+  readonly mergedDocumentTargets?: ReadonlyMap<string, string> | undefined;
+  readonly tx: ClientSQLiteTransactionScope;
+}): Promise<Map<string, string>> {
+  const effectiveTargets = new Map(input.mergedDocumentTargets);
+  const { lockedExecSql, tx } = input;
+  for (const [oldLocalId, nextLocalId] of input.documentLocalIdRemaps) {
+    if (effectiveTargets.has(oldLocalId) || oldLocalId === nextLocalId) {
+      continue;
+    }
+    await deleteDocumentSearchIndexInTransaction(lockedExecSql, oldLocalId);
+    await deleteDocumentCalendarIndexInTransaction(lockedExecSql, oldLocalId);
+    for (const table of [
+      documents,
+      documentHistoryCheckpoints,
+      documentHistoryUpdates,
+      documentRecordedAttachmentSlots,
+    ] as const) {
+      await tx
+        .update(table)
+        .set({ localId: nextLocalId })
+        .where(
+          and(eq(table.appKind, "documents"), eq(table.localId, oldLocalId)),
+        )
+        .run();
+    }
+    for (const table of [
+      documentProjection,
+      documentProjectionText,
+      documentAttachmentBlobProjection,
+      documentPendingAttachments,
+    ] as const) {
+      await tx
+        .update(table)
+        .set({ localId: nextLocalId })
+        .where(eq(table.localId, oldLocalId))
+        .run();
+    }
+    effectiveTargets.set(oldLocalId, nextLocalId);
+  }
+  return effectiveTargets;
 }

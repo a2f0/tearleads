@@ -28,6 +28,7 @@ interface SessionPurgeRecoveryDependencies {
   identity: Pick<Identity, "snapshot">;
   identityTrustDomain?: string | null | undefined;
   log: (message: string) => void;
+  onRemoteSyncReset?: (() => void) | undefined;
 }
 
 interface SessionPurgeRecoveryContext {
@@ -71,6 +72,7 @@ export async function clearSessionRemoteSyncState(
   });
   if (!isCurrent()) return result;
   dependencies.api.clearWriterProjectionCaches();
+  dependencies.onRemoteSyncReset?.();
   if (session.organizationId === organizationId) {
     session.setContext({ containerId: null, organizationId: null });
   }
@@ -236,6 +238,15 @@ export async function recoverPurgedSessionOrganization(
     );
   }
   if (!isRecoveryCurrent()) return null;
+  // Fail closed on enrollment before provisioning a replacement organization.
+  const idDerivationSecret = await loadReplacementIdDerivationSecret({
+    execSql: lifetime.bind(
+      dependencies.database.requireExecSql("loadUserDeviceEnrollment"),
+    ),
+    identityTrustDomain: dependencies.identityTrustDomain,
+    userId,
+  });
+  if (!isRecoveryCurrent()) return null;
   const replacement = await session.createOrganization(options, organizationId);
   if (!replacement || !isRecoveryCurrent()) return null;
   const replacementBilling = await dependencies.api.getOrganizationBilling(
@@ -246,12 +257,6 @@ export async function recoverPurgedSessionOrganization(
   const execSql = lifetime.bind(
     dependencies.database.requireExecSql("recoverPurgedOrganization"),
   );
-  const idDerivationSecret = await loadReplacementIdDerivationSecret({
-    execSql,
-    identityTrustDomain: dependencies.identityTrustDomain,
-    userId,
-  });
-  if (!isRecoveryCurrent()) return null;
   const reset = await clearRemoteSyncState(
     execSql,
     {
@@ -277,6 +282,7 @@ export async function recoverPurgedSessionOrganization(
   });
   if (!finalized) return null;
   dependencies.api.clearWriterProjectionCaches();
+  dependencies.onRemoteSyncReset?.();
   session.setContext({
     containerId: replacement.containerId,
     defaultOrganizationId: replacement.organizationId,

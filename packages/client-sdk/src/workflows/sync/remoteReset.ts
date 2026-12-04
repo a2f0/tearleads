@@ -27,6 +27,7 @@ import {
   mergePreHydratedReplacementDocuments,
   queueAttachmentReuploadsForRemoteReset,
   queueDocumentRepublishForRemoteReset,
+  remapArchivedCanonicalDocumentLocalIds,
   resetDocumentServerIdentity,
 } from "../documents/remoteReset/documentRemoteReset";
 import {
@@ -100,6 +101,38 @@ async function clearDerivedRemoteTablesInTransaction(input: {
   });
 }
 
+// When a second owner device already hydrated part of the replacement
+// organization before running local purge recovery, fold its old rows into
+// the already-hydrated replacement rows instead of colliding on ids.
+async function foldPreHydratedReplacementRows(input: {
+  lockedExecSql: ExecSql;
+  now: string;
+  replacement: NonNullable<RemoteResetInput["replacement"]>;
+  replacementIds: PurgeReplacementIdMaps;
+  tx: ClientSQLiteTransactionScope;
+}) {
+  const { lockedExecSql, now, replacement, replacementIds, tx } = input;
+  const existingReplacementContainerIds =
+    replacementIds.containerIds.size > 0
+      ? await findExistingReplacementContainerIds({
+          replacementOrganizationId: replacement.organizationId,
+          targetIds: [...replacementIds.containerIds.values()],
+          tx,
+        })
+      : undefined;
+  const mergedDocumentTargets =
+    replacementIds.documentRecoveryIds.size > 0
+      ? await mergePreHydratedReplacementDocuments({
+          documentRecoveryIds: replacementIds.documentRecoveryIds,
+          lockedExecSql,
+          now,
+          replacementOrganizationId: replacement.organizationId,
+          tx,
+        })
+      : undefined;
+  return { existingReplacementContainerIds, mergedDocumentTargets };
+}
+
 // Each subsystem resets its own tables; this runs their steps in one
 // transaction. Steps on different tables are independent, and each subsystem
 // clears its rows before it queues new ones.
@@ -122,29 +155,19 @@ async function clearRemoteSyncStateInTransaction(input: {
     tx,
   });
 
-  // When a second owner device already hydrated part of the replacement
-  // organization before running local purge recovery, fold its old rows into
-  // the already-hydrated replacement rows instead of colliding on ids.
-  const existingReplacementContainerIds =
-    reset.replacement && replacementIds && replacementIds.containerIds.size > 0
-      ? await findExistingReplacementContainerIds({
-          replacementOrganizationId: reset.replacement.organizationId,
-          targetIds: [...replacementIds.containerIds.values()],
-          tx,
-        })
-      : undefined;
-  const mergedDocumentTargets =
-    reset.replacement &&
-    replacementIds &&
-    replacementIds.documentRecoveryIds.size > 0
-      ? await mergePreHydratedReplacementDocuments({
-          documentRecoveryIds: replacementIds.documentRecoveryIds,
+  const { existingReplacementContainerIds, mergedDocumentTargets } =
+    reset.replacement && replacementIds
+      ? await foldPreHydratedReplacementRows({
           lockedExecSql,
           now,
-          replacementOrganizationId: reset.replacement.organizationId,
+          replacement: reset.replacement,
+          replacementIds,
           tx,
         })
-      : undefined;
+      : {
+          existingReplacementContainerIds: undefined,
+          mergedDocumentTargets: undefined,
+        };
 
   // Strip server identity from the rows the device keeps.
   const mergedContainerMetadata = await resetDocumentServerIdentity({
@@ -169,26 +192,24 @@ async function clearRemoteSyncStateInTransaction(input: {
     tx,
   });
 
-  // Queue the local content to be published again.
-  await queueDocumentRepublishForRemoteReset({
-    documentUpdates: plans.documentUpdates,
-    mergedDocumentTargets,
-    now,
-    replacementContainerIds: replacementIds?.containerIds,
-    tx,
-  });
-  const queuedContainerCreateCount = await queueContainerCreatesForRemoteReset({
-    containerRows: snapshot.containerRows,
+  const effectiveDocumentTargets =
+    replacementIds && replacementIds.documentLocalIdRemaps.size > 0
+      ? await remapArchivedCanonicalDocumentLocalIds({
+          documentLocalIdRemaps: replacementIds.documentLocalIdRemaps,
+          lockedExecSql,
+          mergedDocumentTargets,
+          tx,
+        })
+      : mergedDocumentTargets;
+
+  const queuedContainerCreateCount = await queueRepublishWorkInTransaction({
+    effectiveDocumentTargets,
     existingReplacementContainerIds,
     now,
-    replacementContainerIds: replacementIds?.containerIds,
+    plans,
+    replacementIds,
     reset,
-    tx,
-  });
-  await queueAttachmentReuploadsForRemoteReset({
-    attachmentUploads: plans.attachmentUploads,
-    mergedDocumentTargets,
-    now,
+    snapshot,
     tx,
   });
   return {
@@ -204,6 +225,50 @@ async function clearRemoteSyncStateInTransaction(input: {
     resetContainerCount: snapshot.containerRows.length,
     resetDocumentCount: snapshot.documentRows.length,
   };
+}
+
+async function queueRepublishWorkInTransaction(input: {
+  effectiveDocumentTargets: ReadonlyMap<string, string> | undefined;
+  existingReplacementContainerIds: ReadonlySet<string> | undefined;
+  now: string;
+  plans: Awaited<ReturnType<typeof buildResetPlans>>;
+  replacementIds?: PurgeReplacementIdMaps | undefined;
+  reset: RemoteResetInput;
+  snapshot: RemoteSyncStateSnapshot;
+  tx: ClientSQLiteTransactionScope;
+}): Promise<number> {
+  const {
+    effectiveDocumentTargets,
+    existingReplacementContainerIds,
+    now,
+    plans,
+    replacementIds,
+    reset,
+    snapshot,
+    tx,
+  } = input;
+  await queueDocumentRepublishForRemoteReset({
+    documentUpdates: plans.documentUpdates,
+    mergedDocumentTargets: effectiveDocumentTargets,
+    now,
+    replacementContainerIds: replacementIds?.containerIds,
+    tx,
+  });
+  const queuedContainerCreateCount = await queueContainerCreatesForRemoteReset({
+    containerRows: snapshot.containerRows,
+    existingReplacementContainerIds,
+    now,
+    replacementContainerIds: replacementIds?.containerIds,
+    reset,
+    tx,
+  });
+  await queueAttachmentReuploadsForRemoteReset({
+    attachmentUploads: plans.attachmentUploads,
+    mergedDocumentTargets: effectiveDocumentTargets,
+    now,
+    tx,
+  });
+  return queuedContainerCreateCount;
 }
 
 export async function clearRemoteSyncState(

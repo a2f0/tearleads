@@ -205,27 +205,29 @@ root, so it reads the reservation after inserting the root row: that insert
 waits out a purge deleting the same row, and a read before it would see the
 pre-purge snapshot and miss the reservation.
 
-The owner's create consumes the reservation in its own transaction: a document
-create, a folder create, and binding a folder's metadata id each delete their
-row, and the id's new head or binding guards it from then on. Another device of
-the owner then gets the ordinary already-exists conflict and adopts that copy.
-A purge of the replacement reserves the recreated ids again; an id not yet
-recovered keeps its first reservation.
+If the owner later creates an object under one of their own reserved ids (for
+example, their canonical personal "Me" contact in the replacement
+organization's fresh `Contacts` folder, while the archived pre-purge copy moves
+off `self_contact_v1_*` onto its derived replacement id), that create consumes
+the reservation in its own transaction and the new head or binding guards it
+from then on. Ordinary folders and documents instead derive fresh HKDF-SHA256
+replacement ids per replacement organization (protected by secrecy of the
+owner's enrolled epoch-1 key rather than by server-side reservation rows).
 
-Reservations never expire. With fresh derived replacement ids, ordinary recovery
-no longer consumes `purged_object_reservations` rows; they remain as
-anti-squatting defense-in-depth on the purged ids, bounded by the owner's purged
-folders and documents, holding only opaque ids, and deleted when the owner's
-user row is deleted. Retained `document.purge` events already hold a purged
-document's id forever, and the purge's own group tombstones likewise outlive
-their groups.
+Reservations never expire. Because ordinary recovery derives fresh replacement
+ids, most `purged_object_reservations` rows are not consumed and accumulate per
+purged personal organization as anti-squatting defense-in-depth on the old ids,
+holding only opaque ids until the owner's user row is deleted. Retained
+`document.purge` events already hold a purged document's id forever, and the
+purge's own group tombstones likewise outlive their groups.
 
-Because no other user can create a freed id, a foreign copy under one of the
-owner's recovery ids can now come only from a dishonest server. The client's
-adoption checks
+Because no other user can create a freed id, and outsiders cannot predict the
+owner's HKDF-derived replacement ids, a foreign copy under either an old
+reserved id or a derived replacement id can come only from a dishonest server.
+The client's adoption checks
 ([`assertExpectedAdoptionScope`](../../../packages/client-sdk/src/workflows/documents/create/createAdoption.ts),
 [`assertContainerCreateAdoptable`](../../../packages/client-sdk/src/workflows/container-contents/container-state/create/createAdoption.ts))
 still refuse such a copy, and the folder lane parks it ([container create
 adoption](../../../formal/local-trust/ContainerCreateAdoption.md)).
 [`PurgeRecovery`](../../../formal/local-trust/PurgeRecovery.md) checks that no
-other user's create can stop the owner's recreation.
+other user's create can stop the owner's recreation of a reserved id.

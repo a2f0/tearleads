@@ -354,7 +354,7 @@ async function finalizeVerifiedDestinationRole(input: {
   const { isCurrent, listed, resetEpoch, resolved, runtime } = input;
   const { role, parentId } = resolved;
   // Fresh verification checked this binding before any placement pins.
-  // A cached role still needs the held binding and replacement proof checked.
+  // A cached role still needs the held binding checked.
   if (!resolved.freshlyVerified) {
     await assertPermittedDestinationBinding({
       heldBinding: input.heldBinding,

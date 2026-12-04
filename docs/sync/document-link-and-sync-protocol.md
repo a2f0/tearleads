@@ -298,7 +298,7 @@ JSON `409` responses retain `error` for diagnostics and carry a normative code:
 | `document_sync_checkpoint_coverage_conflict` | Pull-only pass, then heal again.               |
 | `document_sync_dependency_uncommitted`       | Recover from the peer refusal, retry.          |
 | `document_sync_descendant_rekeys_required`   | Commit the container rekeys standalone, retry. |
-| `document_sync_peer_owned`                   | Recover from the peer refusal, retry or park.  |
+| `document_sync_peer_owned`                   | Recover from the peer refusal, retry.          |
 | `document_sync_state_stale`                  | Refetch the writer projection and replan.      |
 | `document_sync_update_id_conflict`           | Run pending-update ID recovery.                |
 | `document_sync_conflict`                     | Report the terminal conflict without retrying. |

@@ -1,24 +1,7 @@
-import { inArray, type SQL, sql } from "drizzle-orm";
-import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+import { inArray } from "drizzle-orm";
 import { containers } from "../../../data/sqlite/schema";
 import { remoteResetBatches } from "../../../data/sqlite/sqliteBindBudget";
 import type { ClientSQLiteTransactionScope } from "../../../data/sqlite/sqlitePersistenceRuntime";
-
-/**
- * Builds a batched SQLite `CASE column WHEN ... THEN ... ELSE column END`
- * expression for remapping primary or foreign keys in one statement per batch.
- */
-export function sqlCaseText(
-  column: SQLiteColumn,
-  entries: readonly (readonly [string, string])[],
-): SQL {
-  const parts: SQL[] = [sql`CASE ${column}`];
-  for (const [whenValue, thenValue] of entries) {
-    parts.push(sql` WHEN ${whenValue} THEN ${thenValue}`);
-  }
-  parts.push(sql` ELSE ${column} END`);
-  return sql.join(parts, sql.raw(""));
-}
 
 /**
  * Returns derived replacement container ids that already exist in
