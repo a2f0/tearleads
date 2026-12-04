@@ -139,7 +139,11 @@ function afterRun(
   );
 }
 
-/** A job's runs, newest first, optionally only those with one status. */
+/**
+ * A job's runs, newest first, optionally only those with one status. Null
+ * when the cursor's run is gone (retention deleted it between pages): with no
+ * anchor the page would come back empty and the history would look complete.
+ */
 export async function listJobRunsPage(
   executor: DatabaseSession,
   input: {
@@ -149,7 +153,7 @@ export async function listJobRunsPage(
     readonly afterId: string | undefined;
     readonly limit: number;
   },
-): Promise<{ runs: JobRunRow[]; nextAfterId: string | null }> {
+): Promise<{ runs: JobRunRow[]; nextAfterId: string | null } | null> {
   const rows = await executor
     .select(summarySelection)
     .from(jobRuns)
@@ -162,6 +166,14 @@ export async function listJobRunsPage(
     )
     .orderBy(desc(jobRuns.startedAt), desc(jobRuns.id))
     .limit(input.limit + 1);
+  // Only an empty page can hide a missing anchor, so only it pays the lookup.
+  if (
+    rows.length === 0 &&
+    input.afterId !== undefined &&
+    (await getJobRun(executor, input.jobId, input.afterId)) === null
+  ) {
+    return null;
+  }
   const runs = rows.slice(0, input.limit);
   return {
     runs,

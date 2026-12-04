@@ -16,17 +16,21 @@ import { storageMaintenanceSteps } from "./maintenancePhases";
 const blobGcHealthcheckUrlEnvKey = "BLOB_GC_HEALTHCHECK_URL";
 
 /**
- * Secrets the maintenance steps hold (Wrangler mirrors them into
- * `process.env`), kept out of what a run records: its output, its step
- * errors, and its error. Root operators read runs; they never need these.
+ * The Worker's secrets (Wrangler mirrors them into `process.env`), kept out
+ * of what a run records: its output, its step errors, and its error. Root
+ * operators read runs; they never need these.
  */
 const RECORDED_RUN_SECRET_ENV_KEYS = [
   blobGcHealthcheckUrlEnvKey,
   "BLOB_OBJECT_STORE_S3_SECRET_ACCESS_KEY",
   "DATABASE_URL",
+  "DOCUMENT_SYNC_CURSOR_HMAC_KEY",
   "POSTGRES_PASSWORD",
   "POSTGRES_URL",
+  "REVENUECAT_V2_SECRET_KEY",
   "STRIPE_SECRET_KEY",
+  "STRIPE_WEBHOOK_SECRET",
+  "TWO_FACTOR_SECRET_KEY",
 ] as const;
 
 /** Each catalog job's steps, built fresh for every run. */

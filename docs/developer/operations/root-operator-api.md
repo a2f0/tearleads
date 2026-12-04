@@ -45,15 +45,18 @@ started is reported as `abandoned`. Each step records its status, duration,
 every number in its summary (as `counts`), and what it threw. Console output a
 step writes is captured with `AsyncLocalStorage`, so requests the same isolate
 serves meanwhile are never mixed in. Output is capped at 200 lines and 64 KiB
-per run, each line at 4,000 characters, and configured secrets such as the
-Healthchecks ping URL are redacted. Recording never stops a job: a run whose row
-cannot be written still runs, and the failure is reported to diagnostics.
+per run, each line at 4,000 characters. The Worker's secrets (the Healthchecks
+ping URL, database URL and password, Stripe, RevenueCat, and S3 keys, and the
+server HMAC keys) are redacted from the output and from recorded errors.
+Recording never stops a job: a run whose row cannot be written still runs, and
+the failure is reported to diagnostics.
 
 A job is `late` when no run started for a firing more than five minutes past,
 `failing` when its latest run failed or was abandoned, `running`, `healthy`, or
 `neverRun` when nothing is recorded (as in local development, where no Cron
 trigger fires). The storage job's last step prunes successful runs after 7 days
-and every other run after 30.
+and every other run after 30. A run history cursor whose run was pruned between
+pages is refused with `400`; reload the history from its first page.
 
 ## Root access
 

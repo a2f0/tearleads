@@ -267,3 +267,21 @@ test("unknown jobs and runs, and malformed ids, are refused", async () => {
       .status,
   ).toBe(400);
 });
+
+// Last in the file: it deletes a run the earlier tests read.
+test("a page whose anchor run was deleted by retention is refused, not empty", async () => {
+  const first = RootJobRunsResponseSchema.parse(
+    await (
+      await request("/root/jobs/storage-maintenance/runs?status=failed&limit=1")
+    ).json(),
+  );
+  expect(first.runs.map((run) => run.id)).toEqual([failedRunId]);
+  await db.delete(jobRuns).where(eq(jobRuns.id, failedRunId));
+  const next = await request(
+    `/root/jobs/storage-maintenance/runs?status=failed&limit=1&cursor=${encodeURIComponent(first.nextCursor ?? "")}`,
+  );
+  expect(next.status).toBe(400);
+  expect(await next.json()).toMatchObject({
+    error: expect.stringContaining("has since been deleted"),
+  });
+});

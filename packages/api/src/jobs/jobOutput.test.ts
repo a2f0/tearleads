@@ -129,3 +129,12 @@ test("a console wrapper installed over the tee does not duplicate captured lines
     restore();
   }
 });
+
+test("a URL password with a malformed escape is redacted as written, without throwing", () => {
+  const output = new JobOutput({
+    redact: ["postgres://maintenance:bad%zz-password@db.internal/app"],
+  });
+  expect(output.redact("login bad%zz-password refused")).toBe(
+    "login [redacted] refused",
+  );
+});

@@ -180,6 +180,12 @@ export async function listRootJobRuns(
     jobId,
     status: query.status,
   });
+  if (result === null) {
+    throw new RootJobsError(
+      "The run this page continued from has since been deleted; reload the run history.",
+      400,
+    );
+  }
   return {
     nextCursor: nextCursor(result.nextAfterId, scope),
     runs: result.runs.map((run) => toSummary(run, now)),

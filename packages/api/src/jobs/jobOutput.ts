@@ -72,6 +72,15 @@ function ensureConsoleTee(): void {
   }
 }
 
+/** A malformed escape must not throw: this runs before any job does. */
+function decodedPassword(password: string): string {
+  try {
+    return decodeURIComponent(password);
+  } catch {
+    return password;
+  }
+}
+
 /**
  * The forms of one secret to look for. A URL is also matched without its
  * trailing slashes, the form a request to one of its paths prints, and a URL
@@ -84,7 +93,7 @@ function secretForms(value: string | undefined): string[] {
   const forms = [trimmed];
   if (URL.canParse(trimmed)) {
     const { password } = new URL(trimmed);
-    if (password) forms.push(password, decodeURIComponent(password));
+    if (password) forms.push(password, decodedPassword(password));
   }
   return [...new Set(forms)].filter(
     (form) => form.length >= MIN_REDACTED_LENGTH,
