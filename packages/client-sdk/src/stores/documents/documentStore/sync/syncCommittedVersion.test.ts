@@ -224,8 +224,8 @@ test("pulled updates causally close unacknowledged local operations into committ
     expect(committed).toEqual({ "11": 6, "22": 5, "33": 5 });
 
     // A stale recreation loses A's peer (frontier 0) and another user owns it:
-    // with causal closure, Device A parks cleanly instead of throwing
-    // PeerRebaseCommittedCutError.
+    // with causal closure, Device A refuses to cut committed history instead
+    // of throwing PeerRebaseCommittedCutError.
     const recovery = planPeerRefusalRecovery({
       committedVersion: committedVersions[0],
       live: deviceA,
@@ -243,8 +243,7 @@ test("pulled updates causally close unacknowledged local operations into committ
       },
     });
     expect(recovery).toEqual({
-      kind: "park",
-      requiredPeers: new Map([["11", 6]]),
+      kind: "nothing_to_cut",
     });
   } finally {
     deviceA.free();

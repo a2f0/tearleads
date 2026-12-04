@@ -325,19 +325,6 @@ can leave a writer waiting on another authorized member:
   members: one it starts is refused, and a queued move it cannot prove parks,
   until a new judge (a decoder or void-rules change) starts the count over. It
   still opens, edits, and syncs the document, and no other device waits on it.
-- **A peer a stale recreation lost.** After a personal-organization billing
-  purge, pre-purge [peer owners](./glossary/sync.md#peer-owner) and their
-  restorable counters are preserved, but recreating from a stale copy can leave
-  the server below what another member saw committed on a third user's peer.
-  That member may not extend another user's peer and must not duplicate the
-  operations on a fresh peer. It parks under
-  `document_peer_restore_awaits_owner` while keeping the document readable,
-  editable, and live for remote pulls (writes stay deferred in pull-only mode).
-  Once the peer's owner or a fresh owner device restores the peer—or the
-  personal organization owner authorizes bounded member restore
-  (`allowPeerRestore`) when no owner device holds those operations—the parked
-  device probes its queue and resumes
-  ([after a stale recreation](./sync/peer-ownership.md#after-a-stale-recreation)).
 
 For the single-path case within the carried-rekey bound, the model in
 [InaccessibleIntermediateRepair.md](../formal/container-keying/InaccessibleIntermediateRepair.md)
@@ -345,10 +332,11 @@ proves the writer is eventually unblocked with fairness only on its own step.
 Outside it, that model's `rotation-without-descendant-repairs-bricks-leaf-writer`
 control is the exact behaviour, and it violates the liveness property by
 design. Nothing schedules the lazy repair; whichever capable member writes
-beneath the stale level first performs it. The stale-recreation park is
-modeled in [PeerOwnership.md](../formal/document-sync/PeerOwnership.md), whose
-liveness property excuses a device only while it awaits the owner of a peer
-whose history fell. See
+beneath the stale level first performs it. Document peer ownership is modeled
+in [PeerOwnership.md](../formal/document-sync/PeerOwnership.md), where write
+liveness holds unconditionally: after a personal-organization billing purge,
+re-invited non-owner members receive recreated folders as fresh shares under
+newly derived ids instead of rebinding pre-purge local copies. See
 [NoBrickedDevice.md](../formal/container-keying/NoBrickedDevice.md) for the
 invariant and [client-sdk.md](./developer/client-sdk/public-api.md#public-api-entry-points)
 for how the SDK reports the parked state.

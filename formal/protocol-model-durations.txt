@@ -2,7 +2,6 @@
 # The check starts its runs in this order, and any run with no entry
 # before them; only the order matters. Regenerate with
 # bun run generate:protocol-durations <log>...
-371 formal/document-sync/PeerOwnership.tla|formal/document-sync/PeerOwnership.cfg
 257 formal/document-sync/VoidUpdateProgress.tla|formal/document-sync/VoidUpdateProgress.cfg
 211 formal/document-sync/RawHistoryRecovery.tla|formal/document-sync/RawHistoryRecovery.cfg
 201 formal/container-keying/KeyringReachability.tla|formal/container-keying/KeyringReachability.cfg
@@ -17,6 +16,7 @@
 30 formal/document-sync/MetadataListingConvergence.tla|formal/document-sync/MetadataListingConvergenceVoids.cfg
 30 formal/document-sync/OutgoingQueueMerge.tla|formal/document-sync/OutgoingQueueMerge.cfg
 23 formal/container-keying/PrincipalRecoveryReuse.tla|formal/container-keying/PrincipalRecoveryReuse.cfg
+23 formal/document-sync/PeerOwnership.tla|formal/document-sync/PeerOwnership.cfg
 20 formal/document-sync/SharedDatabaseListing.tla|formal/document-sync/SharedDatabaseListing.cfg
 18 formal/backup-restore/TerminalAnchors.tla|formal/backup-restore/TerminalAnchors.cfg
 17 formal/document-sync/RawHistoryRecovery.tla|formal/document-sync/RawHistoryRecoveryProgress.cfg

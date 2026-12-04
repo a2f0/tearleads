@@ -24,6 +24,10 @@ import {
   isVerifiedSessionRootContainer,
   rememberDestinationRole,
 } from "../container-contents/remoteHydration/destination/destinationRoleCache";
+import {
+  derivePurgeReplacementContainerId,
+  derivePurgeReplacementDocumentId,
+} from "./purgeReplacementIds";
 import { clearRemoteSyncState } from "./remoteReset";
 
 const STALE = "2026-08-01T00:00:00.000Z";
@@ -182,17 +186,38 @@ test("remote reset rebinds only the purged organization to its replacement", asy
       },
     });
 
+    const expectedRootId = await derivePurgeReplacementContainerId({
+      organizationId: "org-new",
+      previousId: "old-root",
+    });
+    const expectedRecoveryDocumentId = await derivePurgeReplacementDocumentId({
+      organizationId: "org-new",
+      previousId: "shared-old-document-id",
+    });
+
     const [resetDocument] = await db
       .select()
       .from(documents)
       .where(eq(documents.localId, "old-local"));
     // The reset queues the whole history as unsent, so the record forgets
-    // what it saw the old server document commit.
+    // what it saw the old server document commit, and assigns a fresh
+    // deterministic replacement document id.
     expect(resetDocument).toEqual(
       expect.objectContaining({
         committedVersion: null,
         documentId: null,
-        recoveryDocumentId: "shared-old-document-id",
+        recoveryDocumentId: expectedRecoveryDocumentId,
+      }),
+    );
+    const [resetProjection] = await db
+      .select()
+      .from(documentProjection)
+      .where(eq(documentProjection.localId, "old-local"));
+    expect(resetProjection).toEqual(
+      expect.objectContaining({
+        containerId: expectedRootId,
+        documentId: null,
+        organizationId: "org-new",
       }),
     );
     const [keptDocument] = await db
@@ -217,12 +242,16 @@ test("remote reset rebinds only the purged organization to its replacement", asy
         recoveryDocumentId: null,
       }),
     );
+    expect(
+      await db.select().from(containers).where(eq(containers.id, "old-root")),
+    ).toEqual([]);
     const [resetContainer] = await db
       .select()
       .from(containers)
-      .where(eq(containers.id, "old-root"));
+      .where(eq(containers.id, expectedRootId));
     expect(resetContainer).toEqual(
       expect.objectContaining({
+        id: expectedRootId,
         organizationId: "org-new",
         parentId: "new-root",
         systemSlot: null,
@@ -391,64 +420,52 @@ test("remote reset clears owned policy caches without read-model rows", async ()
         policyRow("group-keep", "keep-history", false),
         policyRow("org-old", "collision-history", false),
       ]);
-    await db.insert(principalPolicyBundleReferences).values([
-      {
-        principalType: "group",
-        principalId: "group-old",
-        version: 1,
-        stateHash: "old-history",
-        keyEpoch: 1,
-        keyFingerprint: "old-key",
-        bundleVersion: 2,
-        bundleStateHash: "old-head",
-      },
-      {
-        principalType: "group",
-        principalId: "group-keep",
-        version: 1,
-        stateHash: "keep-history",
-        keyEpoch: 1,
-        keyFingerprint: "keep-key",
-        bundleVersion: 2,
-        bundleStateHash: "keep-head",
-      },
-      {
-        principalType: "group",
-        principalId: "org-old",
-        version: 1,
-        stateHash: "collision-history",
-        keyEpoch: 1,
-        keyFingerprint: "collision-key",
-        bundleVersion: 2,
-        bundleStateHash: "collision-head",
-      },
-    ]);
-    await db.insert(principalPolicyCheckpoints).values([
-      {
-        principalType: "group",
-        principalId: "group-old",
-        organizationId: "org-old",
-        version: 2,
-        stateHash: "old-head",
-        updatedAt: STALE,
-      },
-      {
-        principalType: "group",
-        principalId: "group-keep",
-        organizationId: "org-keep",
-        version: 2,
-        stateHash: "keep-head",
-        updatedAt: STALE,
-      },
-      {
-        principalType: "group",
-        principalId: "org-old",
-        organizationId: "org-keep",
-        version: 2,
-        stateHash: "collision-head",
-        updatedAt: STALE,
-      },
-    ]);
+    const refRow = (
+      principalId: string,
+      stateHash: string,
+      keyFingerprint: string,
+      bundleStateHash: string,
+    ) => ({
+      principalType: "group" as const,
+      principalId,
+      version: 1,
+      stateHash,
+      keyEpoch: 1,
+      keyFingerprint,
+      bundleVersion: 2,
+      bundleStateHash,
+    });
+    await db
+      .insert(principalPolicyBundleReferences)
+      .values([
+        refRow("group-old", "old-history", "old-key", "old-head"),
+        refRow("group-keep", "keep-history", "keep-key", "keep-head"),
+        refRow(
+          "org-old",
+          "collision-history",
+          "collision-key",
+          "collision-head",
+        ),
+      ]);
+    const checkpointRow = (
+      principalId: string,
+      organizationId: string,
+      stateHash: string,
+    ) => ({
+      principalType: "group" as const,
+      principalId,
+      organizationId,
+      version: 2,
+      stateHash,
+      updatedAt: STALE,
+    });
+    await db
+      .insert(principalPolicyCheckpoints)
+      .values([
+        checkpointRow("group-old", "org-old", "old-head"),
+        checkpointRow("group-keep", "org-keep", "keep-head"),
+        checkpointRow("org-old", "org-keep", "collision-head"),
+      ]);
 
     const result = await clearRemoteSyncState(execSql, {
       organizationId: "org-old",

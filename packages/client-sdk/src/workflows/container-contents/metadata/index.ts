@@ -203,7 +203,6 @@ async function requestContainerMetadataSync(input: {
           execSql: runtime.infra.execSql,
           isCurrent,
           metadataState: syncInput.metadataState,
-          onPullNeeded: () => syncInput.onDurableStateNeedsReload?.(),
           onRebased: () => syncInput.onDurableStateNeedsReload?.(),
           persistence,
         }),
@@ -428,9 +427,7 @@ async function finalizeContainerMetadataSync(input: {
     settleMetadataQueuedWriteDeferralAfterSync({
       acceptedRecoveryBaseline: synced.acceptedRecoveryBaseline,
       metadataState: input.liveMetadataState,
-      outgoingUpdateCount: syncAttempt.outgoingUpdateCount,
       pullComplete: !synced.hasIncompletePull && !synced.hasHeldPull,
-      pullPage: synced.response.pullPage,
       settledPendingUpdateCount: synced.settledPendingUpdateIds.length,
       writesDeferred: syncAttempt.writesDeferred,
     });

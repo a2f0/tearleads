@@ -187,7 +187,7 @@ export async function deleteDocumentRows(input: {
   const { documentIds, executor } = input;
   if (documentIds.length === 0) return;
 
-  // Match sync/allow-restore head -> row lock order when a caller has not
+  // Match sync head -> row lock order when a caller has not
   // already locked these document heads; already-held locks are skipped.
   if (!input.headsLocked) {
     await lockUnheldAccessManifestHeads(

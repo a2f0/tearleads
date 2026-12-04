@@ -64,9 +64,9 @@ describe("planPeerRefusalRecovery", () => {
       refusal: "dependency_uncommitted",
     },
     {
-      expected: "park",
+      expected: "nothing_to_cut",
       frontier: 2,
-      name: "parks when another user owns the peer whose history fell",
+      name: "cuts nothing when another user owns the peer whose history fell",
       refusal: "peer_owned",
     },
     {
@@ -127,9 +127,9 @@ describe("planPeerRefusalRecovery", () => {
     readonly refusal: PeerRefusalKind;
   }[] = [
     {
-      expected: "park",
+      expected: "nothing_to_cut",
       frontier: 2,
-      name: "parks at a frontier that fell although its queue starts at zero",
+      name: "cuts nothing at a frontier that fell although its queue starts at zero",
       refusal: "peer_owned",
     },
     {
@@ -195,8 +195,7 @@ describe("planPeerRefusalRecovery", () => {
       });
 
     expect(refused("peer_owned", 2)).toEqual({
-      kind: "park",
-      requiredPeers: new Map([[MEMBER_PEER, 6]]),
+      kind: "nothing_to_cut",
     });
     const relay = refused("dependency_uncommitted", 0);
     if (relay.kind !== "relay") throw new Error("expected a relay");
@@ -293,7 +292,7 @@ describe("recovery after a stale recreation", () => {
     expect(textOf(member)).toBe("seed aaa ddd");
   });
 
-  it("parks on a tail the owner's seed claimed, then rebases past it", async () => {
+  it("refuses to cut a tail another user claimed, then rebases past it once restored", async () => {
     const { member, ownerDevice, stale } = await partlySeenHistory(false);
     const server = new PeerServer();
     server.republish(OWNER, stale);
@@ -305,8 +304,8 @@ describe("recovery after a stale recreation", () => {
     device.edit("ddd");
     const queue = [...device.queue];
 
-    expect(device.passes(server)).toEqual(["park"]);
-    expect(device.passes(server)).toEqual(["park"]);
+    expect(device.passes(server)).toEqual(["nothing_to_cut"]);
+    expect(device.passes(server)).toEqual(["nothing_to_cut"]);
 
     expect(device.queue).toEqual(queue);
     expect(device.doc).toBe(member);
@@ -318,7 +317,7 @@ describe("recovery after a stale recreation", () => {
     expect(await server.readerText()).toBe("seed aaa ccc ddd");
   });
 
-  it("parks with its whole history queued, and writes no committed run again", async () => {
+  it("cuts nothing with its whole history queued, and writes no committed run again", async () => {
     const { member, ownerDevice, stale } = await partlySeenHistory(false);
     const server = new PeerServer();
     server.republish(OWNER, stale);
@@ -328,7 +327,7 @@ describe("recovery after a stale recreation", () => {
     device.queueFullHistory();
 
     // The seed claimed four operations of a peer the device saw eight of.
-    expect(device.passes(server)).toEqual(["park"]);
+    expect(device.passes(server)).toEqual(["nothing_to_cut"]);
 
     expect(device.doc).toBe(member);
     expect(await server.readerText()).toBe("seed aaa ");
@@ -341,7 +340,7 @@ describe("recovery after a stale recreation", () => {
     expect(textOf(ownerDevice)).toBe("seed aaa ccc ddd");
   });
 
-  it("parks where a committed foreign change builds on the lost tail", async () => {
+  it("refuses to cut where a committed foreign change builds on the lost tail", async () => {
     const { member, ownerDevice, stale } = await partlySeenHistory(true);
     pull(ownerDevice, member);
     const server = new PeerServer();
@@ -349,7 +348,7 @@ describe("recovery after a stale recreation", () => {
     const device = new QueueDevice(member, MEMBER);
     device.edit("ddd");
 
-    expect(device.passes(server)).toEqual(["park"]);
+    expect(device.passes(server)).toEqual(["nothing_to_cut"]);
 
     expect(server.republish(OWNER, ownerDevice).kind).toBe("accepted");
     expect(device.passes(server)).toEqual(["rebase", "accepted"]);
@@ -357,29 +356,29 @@ describe("recovery after a stale recreation", () => {
     expect(await server.readerText()).toBe("seed aaa ccc bbb eee ddd");
   });
 
-  it("stays parked while no device of the owner holds the lost tail", async () => {
+  it("stays terminal while no device of the owner holds the lost tail", async () => {
     const { member, ownerDevice, stale } = await partlySeenHistory(true);
     const server = new PeerServer();
     server.republish(OWNER, stale);
     const device = new QueueDevice(member, MEMBER);
     device.edit("ddd");
-    expect(device.passes(server)).toEqual(["park"]);
+    expect(device.passes(server)).toEqual(["nothing_to_cut"]);
 
     // The owner's device never pulled the member's last committed run.
     expect(server.republish(OWNER, ownerDevice).kind).toBe("accepted");
 
-    expect(device.passes(server)).toEqual(["park"]);
+    expect(device.passes(server)).toEqual(["nothing_to_cut"]);
     expect(await server.readerText()).toBe("seed aaa ccc bbb ");
   });
 
   // With no settlement on record, the device knows the lost operations are
   // committed only for being outside its queue, until its relay queues them.
-  // The relay's install records what it knew, so the park still holds.
+  // The relay's install records what it knew, so committed ops are never cut.
   it.each([
     { name: "a settlement recorded", recorded: true },
     { name: "only the queue shows", recorded: false },
   ])(
-    "relays what it may, parks on the rest, and writes neither again when $name what is committed",
+    "relays what it may, refuses to cut the rest, and writes neither again when $name what is committed",
     async ({ recorded }) => {
       // The stale device saw half of the owner's second device's peer.
       const stale = await documentOnPeer(Number(STALE_PEER));
@@ -400,9 +399,13 @@ describe("recovery after a stale recreation", () => {
 
       // It restores its own unowned peer, tries the owner's, and is refused
       // there as another user's. Its queue now starts below what it saw
-      // committed on that peer, and it still parks instead of cutting.
-      expect(device.passes(server)).toEqual(["relay", "relay", "park"]);
-      expect(device.passes(server)).toEqual(["park"]);
+      // committed on that peer, and it still refuses to cut committed history.
+      expect(device.passes(server)).toEqual([
+        "relay",
+        "relay",
+        "nothing_to_cut",
+      ]);
+      expect(device.passes(server)).toEqual(["nothing_to_cut"]);
 
       expect(server.republish(OWNER, ownerDevice).kind).toBe("accepted");
       expect(device.passes(server)).toEqual(["rebase", "accepted"]);

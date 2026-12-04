@@ -210,7 +210,3 @@ eviction are checked in [`ManifestHistory`](./ManifestHistory.md).
 This model covers the keying refusal rules. The accepted exceptions to the
 invariant are listed with the
 [limits that trade write liveness](../../docs/limits-hard.md#limits-that-trade-write-liveness).
-One is in document sync, not keying: after an owner's recovery from a stale
-copy, a device refused on a peer another user owns, at a frontier below what
-it saw committed, keeps its edits queued until that user's device republishes
-the peer ([`PeerOwnership`](../document-sync/PeerOwnership.md)).

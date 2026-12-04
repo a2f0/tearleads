@@ -14,7 +14,7 @@ local corpus.
 | `Provision` / `VerifyProvisioning` | [`validateOrganizationReplacementAuthorization`](../../packages/api/src/workflows/organizations/organizationReplacementAuthorization.ts) checks the same authorization against the submitted genesis before creation, winner replay, and finalization |
 | `freshPrivateGenesis` | [`assertPersonalGenesis`](../../packages/crypto/src/organization/organizationReplacement.ts) restricts signing to fresh sole-founder policies and a private non-system root |
 | `newCheckpoint` | `persistOrganizationReplacementCheckpoints` seeds the signed winning genesis before adoption, preserves later pins, and rejects conflicting genesis or ownership atomically |
-| `Reset` / `PreserveCheckpoints` | [`clearRemoteSyncState`](../../packages/client-sdk/src/workflows/sync/remoteReset.ts) re-homes the locally scoped corpus while retaining access and principal checkpoints and principal ownership |
+| `Reset` / `PreserveCheckpoints` | [`clearRemoteSyncState`](../../packages/client-sdk/src/workflows/sync/remoteReset.ts) derives fresh replacement container and document ids ([`buildPurgeReplacementIdMaps`](../../packages/client-sdk/src/workflows/sync/purgeReplacementIds.ts)) and re-homes the locally scoped corpus while retaining access and principal checkpoints and principal ownership |
 | `Discover` / `ScopeDiscovery` | [`documentHeadMatchesOrganization`](../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentHeadScope.ts) scopes both discovery and tombstone evidence to the listed container's current organization |
 | `PurgeJob` / `ReserveFreedIds` | [`deleteOrganizationRemoteRows`](../../packages/api/src/workflows/billing/organizationPurgeRows.ts) deletes the organization's rows and, in the same transaction, [`reservePurgedOrganizationObjects`](../../packages/api/src/workflows/billing/purgedObjectReservations.ts) writes a `purged_object_reservations` row per freed container and document id, naming the personal organization's owner; a shared organization's purge writes none |
 | `OutsiderCreate` / `MemberCreate` / `ReserveForOwner` | another user's create of a copied id: [`assertCreateCanAdvanceDocumentHead`](../../packages/api/src/workflows/documents/mutations/shared/documentRows.ts), [`assertContainerCreateIdsAvailable`](../../packages/api/src/workflows/containers/mutations/shared/metadataDocumentReservation.ts) (a folder and its metadata id), and [`createRootContainer`](../../packages/api/src/workflows/organizations/provisionOrganizationRootRow.ts) refuse a reservation that names another user, whichever organization the create targets |
@@ -54,18 +54,23 @@ personal organization it signed for: the server could equally withhold the
 old one, so this is an availability residual, not a trust decision.
 
 One abstract container or document id follows the purge (#3264). The honest
-purge job frees it (`PurgeJob`), and recovery recreates it under the same id
-after `Reset` (`Recreate`). Two other creators have no fairness: an outsider
-who learned the id from history, and a member the owner re-invited into the
-replacement. Under the no-brick invariant only the owner's own steps are fair,
-so `RecreateCanProceed` requires that neither can disable the owner's
-recreation: the reservation must exist (`ReserveFreedIds`) and must name the
-owner rather than the replacement organization (`ReserveForOwner`). A
-dishonest API's false purged status frees nothing, which leaves the id held by
-the old organization: the existing withholding residual. Chained purges, where
-a replacement lapses before every id is recovered, repeat the same step; the
-runtime regressions cover them, along with each create path and the create
-racing the purge.
+purge job frees it (`PurgeJob`) and reserves the purged id for the owner so no
+outsider or re-invited member can squat the freed id in a later organization.
+In production, replacement recovery also derives fresh deterministic container
+and document ids per replacement organization so the owner's devices converge
+under the replacement while re-invited non-owner members receive recreated
+folders as fresh shares instead of rebinding archived pre-purge copies (#3588).
+In this model, the owner's recovery creates under the reserved id after `Reset`
+(`Recreate`). Two other creators have no fairness: an outsider who learned the
+id from history, and a member the owner re-invited into the replacement. Under
+the no-brick invariant only the owner's own steps are fair, so
+`RecreateCanProceed` requires that neither can disable the owner's recreation:
+the reservation must exist (`ReserveFreedIds`) and must name the owner rather
+than the replacement organization (`ReserveForOwner`). A dishonest API's false
+purged status frees nothing, which leaves the id held by the old organization:
+the existing withholding residual. Chained purges, where a replacement lapses
+before every id is recovered, repeat the same step; the runtime regressions
+cover them, along with each create path and the create racing the purge.
 
 Eight negative controls independently remove client authentication, server
 validation, checkpoint retention, discovery scope, seeding the winning genesis

@@ -89,11 +89,11 @@ The server can also identify each organization's Trash from its slot.
 
 Every folder's metadata document id comes from its signed manifest, never from
 the listing. A held folder keeps its organization and metadata document unless
-the session user's own signed `container.create` re-homed it, as purged
-organization recovery does under existing ids, or the held organization's
-pinned founder created the destination and signed a continuous
-[replacement chain](../developer/billing/billing-purge-recovery.md) binding its
-organization and root genesis. An organization a folder left is recorded and
+the session user's own signed `container.create` re-homed it; post-purge
+recovery derives fresh replacement container and document ids so re-invited
+members receive recreated folders as fresh shares instead of rebinding held
+copies ([billing purge recovery](../developer/billing/billing-purge-recovery.md)).
+An organization a folder left is recorded and
 never binds it again. Other conflicts are refused as incidents before pins or
 role caching, keeping the row, queued edits and checkpoints; an unbound folder
 binds only to its own user's create. Transactions recheck the durable binding.

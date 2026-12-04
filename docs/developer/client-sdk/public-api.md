@@ -474,11 +474,8 @@ persistence](custom-document-persistence.md).
 [`DocumentPeerRebaser`](../../../packages/client-sdk/src/workflows/documents/sync/remoteDocumentSyncPass.ts),
 receiving a `PeerRefusal` (`kind`: `PeerRefusalKind`, `peerFrontiers`) and
 resolving to a `DocumentPeerRebaseOutcome`
-([sync](configuration.md#sync-and-container-recitation)); `parked` reports
-`DOCUMENT_PEER_RESTORE_AWAITS_OWNER_ERROR_CODE`, defers queued writes in
-pull-only mode, and wakes when restored or when the owner calls
-`tearleads.documents.allowPeerRestore(documentId, true)` ([peer
-ownership](../../sync/peer-ownership.md#after-a-stale-recreation)).
+([sync](configuration.md#sync-and-container-recitation),
+[peer ownership](../../sync/peer-ownership.md#billing-purge-recovery)).
 `DocumentsPersistence.installPeerRebase` takes a `DocumentPeerRebaseInstall`
 (`"fork"` with `DocumentPeerRebaseRecord`, or `"relay"`) with ordered
 `pendingUpdates` segments ([custom document

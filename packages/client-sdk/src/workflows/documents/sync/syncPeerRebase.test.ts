@@ -19,7 +19,6 @@ import { PeerRebaseCommittedCutError } from "../../../data/documents/shared/sync
 import type { DocumentSyncSubmitFailure } from "../../../data/documents/shared/sync/syncSubmitFailure";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { DocumentPeerRebaser } from "./remoteDocumentSyncPass";
-import { DOCUMENT_PEER_RESTORE_AWAITS_OWNER_ERROR_CODE } from "./syncPeerRebase";
 
 let execSql: ExecSql;
 let closeExecSql: () => void;
@@ -194,28 +193,6 @@ describe("document sync peer-owned refusal", () => {
     expect(pass.submits).toEqual([1]);
     expect(pass.terminal).toEqual([]);
     expect(pass.abandoned).toEqual([]);
-  });
-
-  test("reports a park as waiting on the owner, not as the refusal", async () => {
-    const pass = await syncRefusedPass({ rebase: async () => "parked" });
-
-    expect(pass.synced).toBeNull();
-    expect(pass.submits).toEqual([1]);
-    expect(
-      pass.terminal.map(({ code, message, status }) => ({
-        code,
-        message,
-        status,
-      })),
-    ).toEqual([
-      {
-        code: DOCUMENT_PEER_RESTORE_AWAITS_OWNER_ERROR_CODE,
-        message:
-          "The server lost committed history on a writer another user now owns; queued changes sync after that user's device restores it",
-        status: null,
-      },
-    ]);
-    expect(pass.abandoned).toEqual(["peer-restore-awaits-owner"]);
   });
 
   // The queue already sends the lost operations and no other user owns the

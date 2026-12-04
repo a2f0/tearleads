@@ -7,6 +7,7 @@ import { documents } from "../../data/sqlite/schema/documentRecordSchema";
 import { remoteResetBatches } from "../../data/sqlite/sqliteBindBudget";
 import { getClientSQLitePersistenceRuntime } from "../../data/sqlite/sqlitePersistenceRuntime";
 import { ensureSqlTables } from "../../data/sqlite/sqlTableSchema";
+import { derivePurgeReplacementContainerId } from "./purgeReplacementIds";
 import { clearRemoteSyncState } from "./remoteReset";
 
 const organizationId = "statement-reset-old-organization";
@@ -72,16 +73,29 @@ test("remote reset rewrites server identity once per batch", async () => {
           },
         }),
       );
-      // COALESCE keeps each row's own value: only the root is re-homed, and
-      // each document keeps the id it had (server id, else its recovery id).
+      // Replacement reset derives fresh container and metadata ids in batches.
+      const replacementOrgId = "statement-reset-new-organization";
+      const mappedRootId = await derivePurgeReplacementContainerId({
+        organizationId: replacementOrgId,
+        previousId: rootId,
+      });
+      const mappedChildIds = await Promise.all(
+        f.childIds.map((id) =>
+          derivePurgeReplacementContainerId({
+            organizationId: replacementOrgId,
+            previousId: id,
+          }),
+        ),
+      );
       const containerRows = await f.db
         .select({ id: containers.id, parentId: containers.parentId })
         .from(containers)
         .orderBy(asc(containers.id));
       expect(containerRows).toEqual(
-        [rootId, ...f.childIds].sort().map((id) => ({
+        [mappedRootId, ...mappedChildIds].sort().map((id) => ({
           id,
-          parentId: id === rootId ? "statement-reset-new-root" : rootId,
+          parentId:
+            id === mappedRootId ? "statement-reset-new-root" : mappedRootId,
         })),
       );
       const documentRows = await f.db
@@ -94,14 +108,11 @@ test("remote reset rewrites server identity once per batch", async () => {
       expect(
         documentRows.sort((a, b) => a.localId.localeCompare(b.localId)),
       ).toEqual(
-        f.childIds
-          .map((localId, index) => ({
+        mappedChildIds
+          .map((localId) => ({
             documentId: null,
             localId,
-            recoveryDocumentId:
-              index % 2 === 0
-                ? `remote-metadata-${localId}`
-                : `recovered-${localId}`,
+            recoveryDocumentId: localId,
           }))
           .sort((a, b) => a.localId.localeCompare(b.localId)),
       );
@@ -117,6 +128,9 @@ test("remote reset rewrites server identity once per batch", async () => {
   // `verified_session_roots` per organization adds one delete (55 / 68 / 83);
   // clearing document sync verdicts, Loro windows/isolation, rotation
   // availability, and staged baseline uploads adds seven batched deletes
-  // (62 / 75 / 90).
-  expect(counts).toEqual({ children1: 62, children51: 75, children101: 90 });
+  // (62 / 75 / 90); deriving fresh replacement ids adds three batched
+  // statements per 50-row batch (checking pre-hydrated replacement containers
+  // and remapping container-metadata checkpoints and history updates: 65 / 81 /
+  // 99).
+  expect(counts).toEqual({ children1: 65, children51: 81, children101: 99 });
 });

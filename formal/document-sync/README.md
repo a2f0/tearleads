@@ -108,24 +108,20 @@ models the server's peer-ownership rule. A span past a peer's committed
 frontier claims an unowned peer, passes on its writer's own, and refuses the
 request on another user's, while a re-assertion within the frontier is open to
 every writer. Peers stay secret until their first commit. A dishonest member
-commits forged spans on peers it has seen, and a republisher recreates a
-document from its history after a billing purge of its organization; the purge
-reserves the freed id for that organization's owner. A device
-refused on a peer the recreation claimed rebases onto a fresh peer. Each update
-also declares the op ids it depends on: the server refuses one past a peer's
-committed frontier, and readers void an update that depends on other ops than
-it declares, so the dishonest member cannot depend on a device's unsent ops.
-The recreation may be from a stale copy, which lowers frontiers below what
-devices saw committed: a device refused at such a frontier relays the lost
-operations under their own ids, or parks when another user owns the peer, and
-never forks there. What it saw committed is a record no queued update lowers,
-a relay's or a full history's. It requires that no reader voids an honest
-update, that no other user occupies a device's counters past what it
-committed, that an honest request is refused only for another user's peer or
-for a dependency a recreation lost, that no device accepts an update a fresh
-reader voids, that no reader holds one honest edit under two op ids, and that
-every queued honest edit is eventually committed unless its device awaits the
-owner of a peer whose history fell. See the
+commits forged spans on peers it has seen, and a republisher may recreate a
+document from its full committed history. A device refused on a peer the
+recreation claimed rebases its unsent operations onto a fresh secret peer. Each
+update also declares the op ids it depends on: the server refuses one past a
+peer's committed frontier, and readers void an update that depends on other ops
+than it declares, so the dishonest member cannot depend on a device's unsent
+ops. After a personal-organization billing purge, re-invited non-owner members
+receive recreated folders as fresh shares under newly derived ids instead of
+rebinding pre-purge copies, so write liveness holds unconditionally. It
+requires that no reader voids an honest update, that no other user occupies a
+device's counters past what it committed, that an honest request is refused
+only for another user's peer past its frontier, that no device accepts an
+update a fresh reader voids, that no reader holds one honest edit under two op
+ids, and that every queued honest edit is unconditionally committed. See the
 [production mapping, negative controls, and bounds](./PeerOwnership.md).
 
 ## Opened-Document Recovery Probes

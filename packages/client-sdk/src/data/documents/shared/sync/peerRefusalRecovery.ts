@@ -86,11 +86,6 @@ export interface PeerRefusalRecoveryInput {
  *   refusal was for a dependency on them. The document stays as it is; the
  *   queue becomes `updates`, which send the lost operations again under
  *   their own peers from the frontier the server named.
- * - `park`: the server lost such operations on a peer another user now
- *   owns, so the device may not send them, and writing them again on a
- *   fresh peer would duplicate them for every device that still holds them.
- *   The queue and the document stay as they are, and a later pass recovers
- *   once that user's device has sent them.
  * - `nothing_to_relay`: the server lost such operations and refused a
  *   dependency on them, but the queue already starts at or below every
  *   frontier that fell, so a relay would queue the same operations again.
@@ -98,7 +93,10 @@ export interface PeerRefusalRecoveryInput {
  *   it was built, or it carried only part of the queue. Nothing changes and
  *   no other user is waited on; the pass abandons cleanly so the next pass
  *   sends the current queue.
- * - `nothing_to_cut`: no refused peer passes its frontier.
+ * - `nothing_to_cut`: no refused peer passes its frontier, or the server
+ *   refused a regressed peer owned by another user (`peer_owned`), which
+ *   cannot be re-written onto a fresh peer without duplicating committed
+ *   history and leaves the refusal terminal.
  *
  * `committedVersion` is what the device knew was committed when it planned
  * the recovery. The install raises the record's committed version to it:
@@ -108,11 +106,6 @@ export interface PeerRefusalRecoveryInput {
 export type PeerRefusalRecovery =
   | { readonly kind: "nothing_to_cut" }
   | { readonly kind: "nothing_to_relay" }
-  | {
-      readonly kind: "park";
-      /** Per regressed peer, the committed counter this device waits to see restored. */
-      readonly requiredPeers: ReadonlyMap<string, number>;
-    }
   | {
       readonly kind: "rebase";
       readonly committedVersion: string;
@@ -147,7 +140,7 @@ function relayStart(
 /**
  * Decide how a device recovers from a peer refusal: rebase its own unsent
  * operations onto a fresh peer, or, when the server's history went
- * backwards, relay what the server lost or park until another device does.
+ * backwards on a dependency, relay what the server lost.
  */
 export function planPeerRefusalRecovery(
   input: PeerRefusalRecoveryInput,
@@ -184,11 +177,7 @@ export function planPeerRefusalRecovery(
       };
     case "history_regressed": {
       if (refusal.kind === "peer_owned") {
-        const requiredPeers = new Map<string, number>();
-        for (const peer of rebase.regressedFrontiers.keys()) {
-          requiredPeers.set(peer, rebase.knownCommitted.get(peer) ?? 0);
-        }
-        return { kind: "park", requiredPeers };
+        return { kind: "nothing_to_cut" };
       }
       const start = relayStart(unsentStart, rebase.regressedFrontiers);
       if (!start) return { kind: "nothing_to_relay" };

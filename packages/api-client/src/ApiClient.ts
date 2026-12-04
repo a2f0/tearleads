@@ -147,17 +147,12 @@ export class ApiClient extends ApiClientAreas {
   deleteContainer = this.containerWrites.deleteContainer;
   deleteContainerResult = this.containerWrites.deleteContainerResult;
 
-  // Container reads: rotation log, replacement authorizations, lanes.
-  getContainerReplacementAuthorizationsResult =
-    this.containerReads.getContainerReplacementAuthorizationsResult;
+  // Container reads: rotation log and lanes.
   getContainerKekLog = this.containerReads.getContainerKekLog;
   listContainerParentLanes = this.containerReads.listContainerParentLanes;
   listContainerDocumentLanes = this.containerReads.listContainerDocumentLanes;
 
-  // Documents: create, link set, purge, sync, peer restore, and edit attribution.
-  allowDocumentPeerRestore = this.documents.allowDocumentPeerRestore;
-  allowDocumentPeerRestoreResult =
-    this.documents.allowDocumentPeerRestoreResult;
+  // Documents: create, link set, purge, sync, and edit attribution.
   createDocument = this.documents.createDocument;
   createDocumentResult = this.documents.createDocumentResult;
   getDocumentEditAttribution = this.documents.getDocumentEditAttribution;

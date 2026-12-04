@@ -5,7 +5,6 @@ import "./schemaDescriptions/blobs";
 import "./schemaDescriptions/containers";
 import "./schemaDescriptions/devicePairing";
 import "./schemaDescriptions/documentBaselineStages";
-import "./schemaDescriptions/documentPeerRestore";
 import "./schemaDescriptions/documentPullQueries";
 import "./schemaDescriptions/documents";
 import "./schemaDescriptions/organizations";

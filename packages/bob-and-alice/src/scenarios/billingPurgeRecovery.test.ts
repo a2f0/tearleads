@@ -8,6 +8,7 @@ import { World } from "../harness/world";
 import {
   connectDocumentRealtime,
   recoverAndRepublishDocument,
+  recoverPersonalOrganization,
 } from "./billingPurgeRecovery.testUtils";
 
 let world: World | null = null;
@@ -16,16 +17,14 @@ afterEach(() => {
   world = null;
 });
 
-// End-to-end verification of billing-purge recovery from a stale owner device
-// (#3263 / #3293): Alice's personal organization is purged while one of her
-// devices lacks Bob's pre-purge edit on Bob's peer P. That stale device
-// recovers into a replacement organization (recreating the folder and document
-// under their preserved ids with only the seed history), re-invites Bob, and
-// re-shares the recovered folder. When Bob writes a dependent edit, the API
-// refuses it with `document_sync_dependency_uncommitted`, Bob's device relays
-// his lost pre-purge operations under their original peer ids instead of
-// duplicating or throwing, and every device converges cleanly.
-test("stale-device billing-purge recovery lets a re-shared member relay lost operations without duplication", async () => {
+// End-to-end verification of multi-device owner billing-purge recovery (#3588):
+// Alice's stale Device 1 and fresh Device 2 (holding Bob's pre-purge edit and
+// Device 2's own edit) both recover the purged personal organization into the
+// same replacement organization. Because replacement recovery derives fresh
+// deterministic folder and document ids using the owner's shared user-key epoch
+// secret, both owner devices converge onto the same recreated folder and
+// document and merge their full histories with zero peer conflicts.
+test("owner multi-device billing-purge recovery converges stale and fresh devices without peer conflicts", async () => {
   world = await World.create();
   const alice = await world.register("alice");
   const bob = await world.register("bob");
@@ -38,20 +37,23 @@ test("stale-device billing-purge recovery lets a re-shared member relay lost ope
   let staleAlice = alice.devices[0];
   const bobDevice = bob.devices[0];
   if (!staleAlice || !bobDevice) throw new Error("Expected original devices");
-  const freshAlice = await world.newDevice(alice);
-  const ref = world.documentRef(document);
-  expect(await readText(staleAlice, ref)).toBe("seed\n");
-  expect(await readText(freshAlice, ref)).toBe("seed\n");
-  expect(await readText(bobDevice, ref)).toBe("seed\n");
+  let freshAlice = await world.newDevice(alice);
+  const oldRef = world.documentRef(document);
+  expect(await readText(staleAlice, oldRef)).toBe("seed\n");
+  expect(await readText(freshAlice, oldRef)).toBe("seed\n");
+  expect(await readText(bobDevice, oldRef)).toBe("seed\n");
   const staleDocLocalId =
     await staleAlice.sdk.documents.findLocalIdByDocumentId(document.documentId);
-  if (!staleDocLocalId) throw new Error("Expected staleAlice's local doc id");
+  const freshDocLocalId =
+    await freshAlice.sdk.documents.findLocalIdByDocumentId(document.documentId);
+  if (!staleDocLocalId || !freshDocLocalId) {
+    throw new Error("Expected local doc ids on both owner devices");
+  }
   await staleAlice.idle();
   await freshAlice.idle();
   await bobDevice.idle();
 
-  // `staleAlice` restarts offline before Bob commits his pre-purge edit so no
-  // live store is trying to sync against the old organization during recovery.
+  // `staleAlice` goes offline before Bob and `freshAlice` commit pre-purge edits.
   const oldOrgId = staleAlice.organizationId;
   staleAlice = await world.reloadDevice(alice, staleAlice, false);
   await world.editDocument(
@@ -60,7 +62,13 @@ test("stale-device billing-purge recovery lets a re-shared member relay lost ope
     "seed\nbob-before-purge\n",
     bobDevice,
   );
-  expect(await readText(freshAlice, ref)).toBe("seed\nbob-before-purge\n");
+  expect(await readText(freshAlice, oldRef)).toBe("seed\nbob-before-purge\n");
+  await world.editDocument(
+    alice,
+    document,
+    "seed\nbob-before-purge\nalice-device-2\n",
+    freshAlice,
+  );
   await freshAlice.idle();
 
   expect(await purgeOrganizationForTest(oldOrgId)).toEqual({
@@ -69,63 +77,71 @@ test("stale-device billing-purge recovery lets a re-shared member relay lost ope
     purged: 1,
   });
 
-  const { ownerDevice, recovered } = await recoverAndRepublishDocument({
-    document,
-    expectedSeedText: "seed\n",
-    folder,
-    oldOrgId,
-    owner: alice,
-    staleDocLocalId,
-    staleOwner: staleAlice,
-    world,
-  });
+  // Stale Device 1 recovers first and republishes the seed under fresh derived ids.
+  const { ownerDevice, recovered, recoveredDocument, recoveredFolder } =
+    await recoverAndRepublishDocument({
+      document,
+      expectedSeedText: "seed\n",
+      folder,
+      oldOrgId,
+      owner: alice,
+      staleDocLocalId,
+      staleOwner: staleAlice,
+      world,
+    });
   staleAlice = ownerDevice;
 
-  await world.addToOrganization(alice, bob, staleAlice);
-  await world.shareWithUser(alice, folder, bob, staleAlice);
-  await bobDevice.holdFolder(folder.id);
+  // Fresh Device 2 also recovers the purged organization and adopts the exact
+  // same replacement folder and document ids, publishing Bob's pre-purge op
+  // and Device 2's edit with zero peer-ownership conflicts.
+  const freshRecovered = await recoverPersonalOrganization(
+    freshAlice,
+    oldOrgId,
+    { expectBillingRequired: false },
+  );
+  expect(freshRecovered.organizationId).toBe(recovered.organizationId);
+  freshAlice = await world.reloadDevice(alice, freshAlice);
+  const freshTree = await freshAlice.tree();
+  await freshTree.refresh();
+  freshTree.requestSync();
+  await freshAlice.idle();
 
-  const bobBefore = bobDevice.transport.history.length;
-  const bobStore = await readDocument(bobDevice, ref);
-  if (!bobStore) throw bobDevice.failure("cannot open document after re-share");
-  await bobStore.setText("seed\nbob-before-purge\nbob-after-recovery\n");
+  const freshDocStore = freshAlice.sdk.documents.open({
+    containerId: recoveredFolder.id,
+    localId: freshDocLocalId,
+  });
+  await freshDocStore.ensureInitialized();
+  await freshDocStore.requestRemoteSyncAndWait(new AbortController().signal);
+  await freshAlice.idle();
   await until(
     async () =>
+      freshDocStore.getSnapshot().documentId === recoveredDocument.documentId &&
       !(
-        await bobDevice.sdk.containerContents
+        await freshAlice.sdk.containerContents
           .documentQueries()
           .listPendingWrites()
-      ).some((item) => item.remoteId === document.documentId),
-    "Bob's relay and post-recovery edit to settle",
+      ).some((item) => item.localId === freshDocLocalId),
+    "fresh owner device to adopt replacement document and merge its history",
   );
-  await bobDevice.idle();
 
-  const bobWrites = bobDevice.transport.history
-    .slice(bobBefore)
-    .filter(documentWrite(document.documentId))
-    .map(({ status, errorCode }) => ({ status, errorCode }));
-  expect(bobWrites).toContainEqual({
-    status: 409,
-    errorCode: "document_sync_dependency_uncommitted",
-  });
-  expect(bobWrites.at(-1)).toEqual({ status: 200, errorCode: undefined });
-
-  const expected = "seed\nbob-before-purge\nbob-after-recovery\n";
-  expect(bobStore.getSnapshot().text).toBe(expected);
-  expect(await readText(staleAlice, ref)).toBe(expected);
+  const recoveredRef = world.documentRef(recoveredDocument);
+  const expected = "seed\nbob-before-purge\nalice-device-2\n";
+  expect(freshDocStore.getSnapshot().text).toBe(expected);
+  expect(await readText(staleAlice, recoveredRef)).toBe(expected);
 
   const freshInReplacement = await world.newDevice(alice);
   freshInReplacement.enterOrganization(recovered.organizationId);
-  expect(await readText(freshInReplacement, ref)).toBe(expected);
+  expect(await readText(freshInReplacement, recoveredRef)).toBe(expected);
   expectNoSecurityIncidents(world);
 }, 300_000);
 
-// Preserved pre-purge peer ownership (#3263, Residual 1): even when Alice's
-// stale copy carries a partial prefix of Bob's peer P, recreating the document
-// restores Bob as the owner of P instead of letting Alice's seed hijack it.
-// Bob therefore relays his missing tail and extends P directly without parking
-// or rebasing onto a fresh peer.
-test("stale recreation carrying a partial prefix of Bob's peer preserves Bob's ownership without parking", async () => {
+// Re-invited non-owner members receive recreated folders as fresh shares
+// (#3588): Bob still holds his archived pre-purge folder and document in SQLite
+// with his pre-purge edit. Because replacement recovery derived fresh folder
+// and document ids, Bob hydrates the re-shared folder cleanly with zero SQLite
+// collisions and zero CRDT rebind, keeps his archived pre-purge copy intact,
+// and writes immediately with 200 OK.
+test("re-invited member receives recreated folder as a fresh share without SQLite collision or CRDT rebind", async () => {
   world = await World.create();
   const alice = await world.register("alice");
   const bob = await world.register("bob");
@@ -138,19 +154,27 @@ test("stale recreation carrying a partial prefix of Bob's peer preserves Bob's o
   let staleAlice = alice.devices[0];
   const bobDevice = bob.devices[0];
   if (!staleAlice || !bobDevice) throw new Error("Expected original devices");
-  const ref = world.documentRef(document);
-  await world.editDocument(bob, document, "seed\nbob-1\n", bobDevice);
-  expect(await readText(staleAlice, ref)).toBe("seed\nbob-1\n");
+  const oldRef = world.documentRef(document);
+  expect(await readText(staleAlice, oldRef)).toBe("seed\n");
+  expect(await readText(bobDevice, oldRef)).toBe("seed\n");
   const staleDocLocalId =
     await staleAlice.sdk.documents.findLocalIdByDocumentId(document.documentId);
-  if (!staleDocLocalId) throw new Error("Expected staleAlice's local doc id");
+  const bobArchivedLocalId =
+    await bobDevice.sdk.documents.findLocalIdByDocumentId(document.documentId);
+  if (!staleDocLocalId || !bobArchivedLocalId) {
+    throw new Error("Expected local doc ids on Alice and Bob");
+  }
   await staleAlice.idle();
   await bobDevice.idle();
 
-  // `staleAlice` goes offline holding only bob-1; Bob then commits bob-2.
   const oldOrgId = staleAlice.organizationId;
   staleAlice = await world.reloadDevice(alice, staleAlice, false);
-  await world.editDocument(bob, document, "seed\nbob-1\nbob-2\n", bobDevice);
+  await world.editDocument(
+    bob,
+    document,
+    "seed\nbob-before-purge\n",
+    bobDevice,
+  );
   await bobDevice.idle();
 
   expect(await purgeOrganizationForTest(oldOrgId)).toEqual({
@@ -159,66 +183,82 @@ test("stale recreation carrying a partial prefix of Bob's peer preserves Bob's o
     purged: 1,
   });
 
-  const { ownerDevice, recovered } = await recoverAndRepublishDocument({
-    document,
-    expectedSeedText: "seed\nbob-1\n",
-    folder,
-    oldOrgId,
-    owner: alice,
-    staleDocLocalId,
-    staleOwner: staleAlice,
-    world,
-  });
+  const { ownerDevice, recovered, recoveredDocument, recoveredFolder } =
+    await recoverAndRepublishDocument({
+      document,
+      expectedSeedText: "seed\n",
+      folder,
+      oldOrgId,
+      owner: alice,
+      staleDocLocalId,
+      staleOwner: staleAlice,
+      world,
+    });
   staleAlice = ownerDevice;
 
   await world.addToOrganization(alice, bob, staleAlice);
-  await world.shareWithUser(alice, folder, bob, staleAlice);
-  await bobDevice.holdFolder(folder.id);
+  await world.shareWithUser(alice, recoveredFolder, bob, staleAlice);
+  await bobDevice.holdFolder(recoveredFolder.id);
 
+  const recoveredRef = world.documentRef(recoveredDocument);
   const bobBefore = bobDevice.transport.history.length;
-  const bobStore = await readDocument(bobDevice, ref);
-  if (!bobStore) throw bobDevice.failure("cannot open document after re-share");
-  await bobStore.setText("seed\nbob-1\nbob-2\nbob-3\n");
+  const bobStore = await readDocument(bobDevice, recoveredRef);
+  if (!bobStore) throw bobDevice.failure("cannot open re-shared document");
+  // Bob receives the recreated folder as a fresh share (no pre-purge rebind).
+  expect(bobStore.getSnapshot().text).toBe("seed\n");
+
+  // Bob's archived pre-purge local copy stays intact under its old id.
+  const bobArchivedStore = bobDevice.sdk.documents.open(
+    { containerId: folder.id, localId: bobArchivedLocalId },
+    { createIfMissing: false, remoteSyncMode: "on-demand" },
+  );
+  await bobArchivedStore.ensureInitialized();
+  expect(bobArchivedStore.getSnapshot().text).toBe("seed\nbob-before-purge\n");
+
+  await bobStore.setText("seed\nbob-after-recovery\n");
   await until(
     async () =>
       !(
         await bobDevice.sdk.containerContents
           .documentQueries()
           .listPendingWrites()
-      ).some((item) => item.remoteId === document.documentId),
-    "Bob's relay and continuation on his preserved peer to settle",
+      ).some((item) => item.remoteId === recoveredDocument.documentId),
+    "Bob's post-recovery edit on fresh share to settle",
   );
   await bobDevice.idle();
 
   const bobWrites = bobDevice.transport.history
     .slice(bobBefore)
-    .filter(documentWrite(document.documentId))
+    .filter(documentWrite(recoveredDocument.documentId))
     .map(({ status, errorCode }) => ({ status, errorCode }));
-  expect(bobWrites).not.toContainEqual({
-    status: 409,
-    errorCode: "document_sync_peer_owned",
-  });
+  expect(bobWrites).not.toContainEqual(
+    expect.objectContaining({ errorCode: "document_sync_peer_owned" }),
+  );
+  expect(bobWrites).not.toContainEqual(
+    expect.objectContaining({
+      errorCode: "document_sync_dependency_uncommitted",
+    }),
+  );
   expect(bobWrites.at(-1)).toEqual({ status: 200, errorCode: undefined });
 
-  const expected = "seed\nbob-1\nbob-2\nbob-3\n";
+  const expected = "seed\nbob-after-recovery\n";
   expect(bobStore.getSnapshot().text).toBe(expected);
-  expect(await readText(staleAlice, ref)).toBe(expected);
+  expect(await readText(staleAlice, recoveredRef)).toBe(expected);
+
   const freshInReplacement = await world.newDevice(alice);
   freshInReplacement.enterOrganization(recovered.organizationId);
-  expect(await readText(freshInReplacement, ref)).toBe(expected);
+  expect(await readText(freshInReplacement, recoveredRef)).toBe(expected);
   expectNoSecurityIncidents(world);
 }, 300_000);
 
-// Permanent park + pull-only live reads + owner-authorized member restore
-// (#3263, Residuals 1, 2, 3): Bob writes an edit that Carol pulls while Alice's
-// stale device is offline, and Bob's device never returns. After purge and
-// stale recreation, Carol's dependent edit parks behind Bob's preserved peer
-// ownership (she cannot hijack Bob's peer). While parked, Carol still receives
-// Alice's live remote edits via pull-only sync. When Alice enables bounded
-// member restore via `allowPeerRestore(docId, true)`, Carol wakes on the
-// realtime hint, restores Bob's lost operations without claiming Bob's peer,
-// and all devices converge cleanly with zero duplication.
-test("parked member keeps pulling live remote edits and unblocks when owner calls allowPeerRestore", async () => {
+// Eliminates Exception 5 ("A peer a stale recreation lost") from
+// `docs/limits-hard.md` (#3588): Bob commits an edit that Carol pulls while
+// Alice's stale device is offline, and Bob's device is permanently lost. After
+// purge and stale recreation, Carol receives the re-shared folder as a fresh
+// share. Her edits land immediately with 200 OK (never parked behind Bob's
+// lost peer, no `allowPeerRestore` toggle needed), live realtime sync works
+// immediately in both directions, and all devices converge cleanly.
+test("re-invited member holding an offline member's lost pre-purge edit is never parked", async () => {
   world = await World.create();
   const alice = await world.register("alice");
   const bob = await world.register("bob");
@@ -237,10 +277,10 @@ test("parked member keeps pulling live remote edits and unblocks when owner call
   if (!staleAlice || !bobDevice || !carolDevice) {
     throw new Error("Expected original devices");
   }
-  const ref = world.documentRef(document);
-  expect(await readText(staleAlice, ref)).toBe("seed\n");
-  expect(await readText(bobDevice, ref)).toBe("seed\n");
-  expect(await readText(carolDevice, ref)).toBe("seed\n");
+  const oldRef = world.documentRef(document);
+  expect(await readText(staleAlice, oldRef)).toBe("seed\n");
+  expect(await readText(bobDevice, oldRef)).toBe("seed\n");
+  expect(await readText(carolDevice, oldRef)).toBe("seed\n");
   const staleDocLocalId =
     await staleAlice.sdk.documents.findLocalIdByDocumentId(document.documentId);
   if (!staleDocLocalId) throw new Error("Expected staleAlice's local doc id");
@@ -253,7 +293,7 @@ test("parked member keeps pulling live remote edits and unblocks when owner call
   const oldOrgId = staleAlice.organizationId;
   staleAlice = await world.reloadDevice(alice, staleAlice, false);
   await world.editDocument(bob, document, "seed\nbob-lost\n", bobDevice);
-  expect(await readText(carolDevice, ref)).toBe("seed\nbob-lost\n");
+  expect(await readText(carolDevice, oldRef)).toBe("seed\nbob-lost\n");
   await carolDevice.idle();
   bobDevice.setOnline(false);
 
@@ -263,132 +303,88 @@ test("parked member keeps pulling live remote edits and unblocks when owner call
     purged: 1,
   });
 
-  const { ownerDevice, recovered, recoveredDocStore } =
-    await recoverAndRepublishDocument({
-      document,
-      expectedSeedText: "seed\n",
-      folder,
-      oldOrgId,
-      owner: alice,
-      staleDocLocalId,
-      staleOwner: staleAlice,
-      world,
-    });
+  const {
+    ownerDevice,
+    recovered,
+    recoveredDocStore,
+    recoveredDocument,
+    recoveredFolder,
+  } = await recoverAndRepublishDocument({
+    document,
+    expectedSeedText: "seed\n",
+    folder,
+    oldOrgId,
+    owner: alice,
+    staleDocLocalId,
+    staleOwner: staleAlice,
+    world,
+  });
   staleAlice = ownerDevice;
 
   // Re-invite Carol only (Bob's device is permanently gone).
   await world.addToOrganization(alice, carol, staleAlice);
-  await world.shareWithUser(alice, folder, carol, staleAlice);
-  await carolDevice.holdFolder(folder.id);
+  await world.shareWithUser(alice, recoveredFolder, carol, staleAlice);
+  await carolDevice.holdFolder(recoveredFolder.id);
 
-  // Carol writes an edit depending on Bob's lost pre-purge operation. Because
-  // Bob's peer ownership was preserved across the purge and allow_member_restore
-  // defaults to false, Carol relays Bob's ops, receives 409 peer_owned, and parks.
-  const carolStore = await readDocument(carolDevice, ref);
+  const recoveredRef = world.documentRef(recoveredDocument);
+  const carolStore = await readDocument(carolDevice, recoveredRef);
   if (!carolStore) {
     throw carolDevice.failure("cannot open document after re-share");
   }
+  expect(carolStore.getSnapshot().text).toBe("seed\n");
+
   const carolSocket = await connectDocumentRealtime({
     device: carolDevice,
-    folderId: folder.id,
+    folderId: recoveredFolder.id,
     store: carolStore,
   });
   const aliceSocket = await connectDocumentRealtime({
     device: staleAlice,
-    folderId: folder.id,
+    folderId: recoveredFolder.id,
     store: recoveredDocStore,
   });
   try {
-    await carolStore.setText("seed\nbob-lost\ncarol-after\n");
+    // Carol writes immediately without parking or waiting on Bob or Alice.
+    await carolStore.setText("seed\ncarol-after\n");
     await until(
       async () =>
-        (
+        !(
           await carolDevice.sdk.containerContents
             .documentQueries()
             .listPendingWrites()
-        ).some(
-          (item) =>
-            item.remoteId === document.documentId &&
-            item.operations.some((operation) =>
-              operation.lastError?.includes("another user now owns"),
-            ),
-        ),
-      "Carol's write to park behind Bob's preserved peer ownership",
+        ).some((item) => item.remoteId === recoveredDocument.documentId),
+      "Carol's write on fresh share to settle immediately without parking",
     );
 
-    // While Carol is parked, Alice makes a live remote edit. Carol's pull-only
-    // sync pass still receives Alice's edit live without unparking her writes.
-    await recoveredDocStore.setText("seed\nalice-live\n");
+    // Alice also writes live; both devices converge over realtime.
+    await until(
+      async () => recoveredDocStore.getSnapshot().text.includes("carol-after"),
+      "Alice to receive Carol's edit",
+    );
+    await recoveredDocStore.setText("seed\ncarol-after\nalice-live\n");
     await until(
       async () =>
         !(
           await staleAlice.sdk.containerContents
             .documentQueries()
             .listPendingWrites()
-        ).some((item) => item.remoteId === document.documentId),
+        ).some((item) => item.remoteId === recoveredDocument.documentId),
       "Alice's live edit to settle",
     );
     await until(
       async () => carolStore.getSnapshot().text.includes("alice-live"),
-      "parked Carol to receive Alice's live remote edit via pull-only sync",
-    );
-    // Carol's own edit is still parked in the write queue.
-    expect(
-      (
-        await carolDevice.sdk.containerContents
-          .documentQueries()
-          .listPendingWrites()
-      ).some((item) => item.remoteId === document.documentId),
-    ).toBe(true);
-
-    // Non-owner Carol cannot enable member restore herself.
-    expect(
-      await carolDevice.sdk.documents.allowPeerRestore(
-        document.documentId,
-        true,
-      ),
-    ).toBeNull();
-
-    // Personal org owner Alice enables bounded member restore. The server emits
-    // `document.peer_restore_allowed`, waking Carol automatically.
-    const allowed = await staleAlice.sdk.documents.allowPeerRestore(
-      document.documentId,
-      true,
-    );
-    expect(allowed).toEqual({
-      allowMemberRestore: true,
-      documentId: document.documentId,
-      updatedPeerCount: expect.any(Number),
-    });
-    expect(allowed?.updatedPeerCount).toBeGreaterThanOrEqual(1);
-
-    await until(
-      async () =>
-        !(
-          await carolDevice.sdk.containerContents
-            .documentQueries()
-            .listPendingWrites()
-        ).some((item) => item.remoteId === document.documentId),
-      "Carol to wake on peer_restore_allowed and settle her queued writes",
+      "Carol to receive Alice's live edit",
     );
     await carolDevice.idle();
     await staleAlice.idle();
 
-    await until(
-      async () => recoveredDocStore.getSnapshot().text.includes("carol-after"),
-      "Alice to pull Carol's restored history and post-recovery edit",
-    );
-
-    const carolText = carolStore.getSnapshot().text;
-    const aliceText = recoveredDocStore.getSnapshot().text;
-    expect(aliceText).toBe(carolText);
-    for (const snippet of ["seed", "bob-lost", "alice-live", "carol-after"]) {
-      expect(aliceText.split(snippet).length - 1).toBe(1);
-    }
+    const expected = "seed\ncarol-after\nalice-live\n";
+    expect(carolStore.getSnapshot().text).toBe(expected);
+    expect(recoveredDocStore.getSnapshot().text).toBe(expected);
 
     const freshInReplacement = await world.newDevice(alice);
     freshInReplacement.enterOrganization(recovered.organizationId);
-    expect(await readText(freshInReplacement, ref)).toBe(aliceText);
+    expect(await readText(freshInReplacement, recoveredRef)).toBe(expected);
     expectNoSecurityIncidents(world);
   } finally {
     carolSocket.close();

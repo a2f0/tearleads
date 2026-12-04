@@ -30,7 +30,6 @@ import {
   setReadySnapshot,
 } from "../state";
 import { storedDocumentPeer } from "../storedDocument";
-import { recordDocumentPeerRestoreParked } from "./peerRestorePark";
 import {
   type DocumentStoreSyncGeneration,
   isDocumentStoreSyncGenerationCurrent,
@@ -230,11 +229,6 @@ async function recoverOnWriteChain(
       case "nothing_to_cut":
       case "nothing_to_relay":
         return recovery.kind;
-      case "park":
-        if (recordDocumentPeerRestoreParked(state)) {
-          requestDocumentStoreSync(state);
-        }
-        return "parked";
       case "relay":
         return await installRelay(context, read, recovery);
       case "rebase":
@@ -248,13 +242,12 @@ async function recoverOnWriteChain(
 /**
  * Recover this store's document from a peer refusal: rebase its unsent
  * operations onto a fresh peer, or, when the server's history went
- * backwards, relay the operations the server lost or park until the owner's
- * device restores them. A rebase's fresh peer comes from a new random salt
- * the record keeps, so a reload writes on it too. The work waits behind
- * every queued local write and holds the write queue until the install
- * lands, so no edit runs between reading the document and replacing its
- * queue. A recovery that changed the queue, or that lost a race, asks for
- * the pass that sends the current queue; a park waits for the next trigger.
+ * backwards on a dependency, relay the operations the server lost. A rebase's
+ * fresh peer comes from a new random salt the record keeps, so a reload writes
+ * on it too. The work waits behind every queued local write and holds the
+ * write queue until the install lands, so no edit runs between reading the
+ * document and replacing its queue. A recovery that changed the queue, or that
+ * lost a race, asks for the pass that sends the current queue.
  */
 async function recoverDocumentStoreFromPeerRefusal(
   context: PeerRebaseContext,

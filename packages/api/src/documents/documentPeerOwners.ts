@@ -42,9 +42,8 @@ function isNamedPeer(column: Column, peerIdsJson: string): SQL {
 
 /**
  * One statement: each named peer's committed frontier from its spans and its
- * owner + post-purge restore window, as separate rows so a peer with spans
- * but no owner row (or the reverse) still reads correctly. Never depend on
- * UNION order.
+ * owner, as separate rows so a peer with spans but no owner row (or the
+ * reverse) still reads correctly. Never depend on UNION order.
  */
 async function readCommittedDocumentPeers(
   executor: DatabaseSession,
@@ -54,12 +53,9 @@ async function readCommittedDocumentPeers(
   const peerIdsJson = JSON.stringify(peerIds);
   const rows = await executor
     .select({
-      allowMemberRestore: sql<boolean | null>`null`,
       committedEndCounter: max(documentUpdateSpans.endCounter),
       ownerUserId: sql<string | null>`null`,
       peerId: documentUpdateSpans.peerId,
-      recoveryOwnerUserId: sql<string | null>`null`,
-      restorableEndCounter: sql<number | null>`null`,
     })
     .from(documentUpdateSpans)
     .where(
@@ -72,18 +68,9 @@ async function readCommittedDocumentPeers(
     .unionAll(
       executor
         .select({
-          allowMemberRestore: sql<
-            boolean | null
-          >`${documentPeerOwners.allowMemberRestore}`,
           committedEndCounter: sql<number | null>`null`,
           ownerUserId: sql<string | null>`${documentPeerOwners.ownerUserId}`,
           peerId: documentPeerOwners.peerId,
-          recoveryOwnerUserId: sql<
-            string | null
-          >`${documentPeerOwners.recoveryOwnerUserId}`,
-          restorableEndCounter: sql<
-            number | null
-          >`${documentPeerOwners.restorableEndCounter}`,
         })
         .from(documentPeerOwners)
         .where(
@@ -96,23 +83,10 @@ async function readCommittedDocumentPeers(
   const peers = new Map<string, CommittedDocumentPeer>();
   for (const row of rows) {
     const known = peers.get(row.peerId);
-    const restorableEndCounter =
-      row.restorableEndCounter ?? known?.restorableEndCounter ?? 0;
-    const recoveryOwnerUserId =
-      row.recoveryOwnerUserId ?? known?.recoveryOwnerUserId ?? null;
-    const allowMemberRestore =
-      row.allowMemberRestore ?? known?.allowMemberRestore ?? false;
     peers.set(row.peerId, {
       committedEndCounter:
         row.committedEndCounter ?? known?.committedEndCounter ?? 0,
       ownerUserId: row.ownerUserId ?? known?.ownerUserId ?? null,
-      ...(restorableEndCounter > 0
-        ? {
-            allowMemberRestore,
-            recoveryOwnerUserId,
-            restorableEndCounter,
-          }
-        : {}),
     });
   }
   return peers;
@@ -148,12 +122,8 @@ export async function extendsPeerOwnedByOthers(
 
 /**
  * Whether `spans` (from a client's reported `documentVersionVector`) name an
- * uncommitted counter past the known committed/restorable frontier of a peer
- * owned by another user. Counters within a post-purge `restorableEndCounter`
- * were genuinely committed before the purge and may legitimately appear in an
- * honest member's local document even when `allowMemberRestore` is false, so
- * only counters past `max(committedEndCounter, restorableEndCounter)` are
- * refused as fabricated foreign-peer claims.
+ * uncommitted counter past the committed frontier of a peer owned by another
+ * user.
  */
 export async function namesUncommittedForeignPeerCounter(
   executor: DatabaseSession,
@@ -163,30 +133,7 @@ export async function namesUncommittedForeignPeerCounter(
     readonly userId: string;
   },
 ): Promise<boolean> {
-  if (input.spans.length === 0) return false;
-  const committedPeers = await readCommittedDocumentPeers(
-    executor,
-    input.documentId,
-    [...new Set(input.spans.map((span) => span.peerId))],
-  );
-  for (const span of input.spans) {
-    const peer = committedPeers.get(span.peerId);
-    if (
-      !peer ||
-      peer.ownerUserId === null ||
-      peer.ownerUserId === input.userId
-    ) {
-      continue;
-    }
-    const knownEndCounter = Math.max(
-      peer.committedEndCounter,
-      peer.restorableEndCounter ?? 0,
-    );
-    if (span.endCounter > knownEndCounter) {
-      return true;
-    }
-  }
-  return false;
+  return extendsPeerOwnedByOthers(executor, input);
 }
 
 /**
@@ -226,23 +173,19 @@ async function overlayStagedBaseline(
 
 /**
  * Claims every unowned peer a write extends for its writer, unless the write
- * extends a peer another user owns (outside its post-purge restorable window)
- * or depends on an op nobody committed: then it claims nothing and returns the
- * refusal, and the caller refuses the whole request. Pass only the request's
- * newly verified updates, in request order. The caller holds the document head
- * lock from this read through the insert of the updates' spans, so no other
- * write moves a frontier or an owner in between. A newly inserted document
- * without restored pre-purge peer owners has nothing committed, so its create
- * seed skips the read; a recreation with restored owners reads them so the
- * seed cannot hijack another user's peer.
+ * extends a peer another user owns or depends on an op nobody committed: then
+ * it claims nothing and returns the refusal, and the caller refuses the whole
+ * request. Pass only the request's newly verified updates, in request order.
+ * The caller holds the document head lock from this read through the insert of
+ * the updates' spans, so no other write moves a frontier or an owner in
+ * between. A newly inserted document has nothing committed, so its create seed
+ * skips the read.
  */
 export async function claimDocumentPeers(
   executor: DatabaseSession,
   input: {
     readonly documentId: string;
     readonly documentInsertedInTransaction: boolean;
-    /** True when a post-purge recreation restored pre-purge peer-owner rows. */
-    readonly hasRestoredPeerOwners?: boolean | undefined;
     /** The stage the request commits, not yet promoted, if it commits one. */
     readonly stagedBaselineId?: string | undefined;
     readonly updates: readonly DocumentUpdatePeerSource[];
@@ -266,10 +209,9 @@ export async function claimDocumentPeers(
   ].sort(compareCanonicalStrings);
   if (peerIds.length === 0) return null;
 
-  const committedPeers =
-    input.documentInsertedInTransaction && input.hasRestoredPeerOwners === false
-      ? new Map<string, CommittedDocumentPeer>()
-      : await readCommittedDocumentPeers(executor, input.documentId, peerIds);
+  const committedPeers = input.documentInsertedInTransaction
+    ? new Map<string, CommittedDocumentPeer>()
+    : await readCommittedDocumentPeers(executor, input.documentId, peerIds);
   if (input.stagedBaselineId !== undefined) {
     await overlayStagedBaseline(executor, committedPeers, {
       baselineId: input.stagedBaselineId,

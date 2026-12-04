@@ -85,12 +85,7 @@ export async function sharedReplacementBindingFixture(execSql: ExecSql) {
       rootMetadataDocumentId: proof.rootMetadataDocumentId,
     },
     runtime: {
-      apiClient: {
-        getContainerReplacementAuthorizationsResult: async () => ({
-          ok: true,
-          data: { authorizations: [proof] },
-        }),
-      },
+      apiClient: {},
       auth: { userId: "reshared-member" },
       infra: { execSql },
       resolveTrustedUserIdentity,

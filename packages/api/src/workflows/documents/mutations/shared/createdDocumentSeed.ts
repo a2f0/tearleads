@@ -20,7 +20,6 @@ export interface CreatedDocumentSeed {
 interface CreatedDocumentSeedRead {
   readonly executor: DatabaseTransaction;
   readonly frontier: DocumentLinkSetFrontier;
-  readonly hasRestoredPeerOwners: boolean;
   readonly targets: DocumentKekTargetsRead;
   readonly bundle: StoredDocumentContentKeyBundle;
   readonly verifiedContainerContext?:
@@ -39,7 +38,6 @@ export function rememberCreatedDocumentSeed(
   bundle: StoredDocumentContentKeyBundle & {
     readonly currentTargets: DocumentKekTargetsRead["targets"];
   },
-  hasRestoredPeerOwners: boolean,
   verified?: {
     readonly context?: ContainerWriterProjectionContext | undefined;
     readonly principalPolicies?:
@@ -51,7 +49,6 @@ export function rememberCreatedDocumentSeed(
   reads.set(seed, {
     executor,
     bundle,
-    hasRestoredPeerOwners,
     verifiedContainerContext: verified?.context,
     verifiedPrincipalPolicies: verified?.principalPolicies,
     // The create bundle store resolves strictly before returning these targets.

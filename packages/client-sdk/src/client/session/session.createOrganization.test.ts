@@ -290,17 +290,24 @@ test("recoverPurgedOrganization waits for purge and rebinds local data to a fres
     expect(session.defaultOrganizationId).toBe(recovered.organizationId);
     expect(session.organizationId).toBe(recovered.organizationId);
     expect(session.containerId).toBe(recovered.containerId);
-    const [oldRoot] = await getClientSQLitePersistenceRuntime(execSql)
+    expect(
+      await getClientSQLitePersistenceRuntime(execSql)
+        .db.select()
+        .from(containers)
+        .where(eq(containers.id, "retained-old-root")),
+    ).toEqual([]);
+    const [reboundRoot] = await getClientSQLitePersistenceRuntime(execSql)
       .db.select()
       .from(containers)
-      .where(eq(containers.id, "retained-old-root"));
-    expect(oldRoot).toEqual(
+      .where(eq(containers.parentId, recovered.containerId));
+    expect(reboundRoot).toEqual(
       expect.objectContaining({
         organizationId: recovered.organizationId,
         parentId: recovered.containerId,
         systemSlot: null,
       }),
     );
+    expect(reboundRoot?.id).not.toBe("retained-old-root");
   } finally {
     close();
   }

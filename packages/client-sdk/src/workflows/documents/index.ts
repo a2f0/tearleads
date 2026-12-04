@@ -243,7 +243,6 @@ export {
   requestDocumentSyncLaneAndWait,
 } from "./sync/syncLane";
 export {
-  DOCUMENT_PEER_RESTORE_AWAITS_OWNER_ERROR_CODE,
   peerRebaseChangedQueue,
   queuedRecoveryUpdates,
 } from "./sync/syncPeerRebase";

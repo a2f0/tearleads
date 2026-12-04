@@ -301,16 +301,15 @@ finished downloads, newest first, recorded whether or not a view is open
 host diagnostics and UI that must not touch coordinator internals or policy.
 `getOrCreateDomainDownloadHistory` mirrors `getOrCreateDomainSyncCoordinator`.
 
-`clearRemoteSyncState(execSql, { organizationId })` clears the organization's
-remote-derived rows and child/document cursors, plus the global root-list
-cursor. It retains local Loro history for republish, principal-policy
-checkpoints and ownership, and container/document access-manifest checkpoints
-to detect rollback and forks. Cursor keys omit the selected organization. A
-post-purge reset takes fresh organization/root ids through `replacement`.
-`session.recoverPurgedOrganization(...)` verifies signed replacement intent
-before reset. Until the replacement has sync-eligible billing, it exposes those
-ids through `PurgedOrganizationRecoveryBillingRequiredError`. It then rebinds
-retained local data and finalizes the server's default-organization pointer.
+`clearRemoteSyncState(execSql, { organizationId })` clears remote-derived rows,
+child/document cursors, and the global root-list cursor while retaining local
+Loro history, principal-policy checkpoints/ownership, and access-manifest
+checkpoints. A post-purge reset takes replacement org/root ids and optional
+`idDerivationSecret` through `replacement` to derive fresh deterministic
+container/document ids across owner devices. `session.recoverPurgedOrganization`
+verifies signed replacement intent, surfaces
+`PurgedOrganizationRecoveryBillingRequiredError` until billing is sync-eligible,
+rebinds retained data under those ids, and finalizes the default org pointer.
 
 Workflow code consumes the resolved `runtime.state.online` value. Host-level
 network detection and any manual online/offline override belong to the SDK

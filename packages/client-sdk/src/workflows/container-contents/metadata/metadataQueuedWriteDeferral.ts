@@ -4,62 +4,48 @@ import {
   resetHealCatchUp,
   settleHealCatchUpAfterSync,
 } from "../../../data/documents/shared/sync/healCatchUp";
-import {
-  isMetadataPeerRestorePullNeeded,
-  resetMetadataPeerRestorePark,
-  settleMetadataPeerRestoreAfterSync,
-  shouldDeferMetadataQueuedWritesWhileParked,
-} from "./metadataPeerRebase";
 import type { ContainerMetadataState } from "./metadataTypes";
 
 /**
- * The two reasons a folder's metadata runs a pass pull-only, with its queued
- * writes kept on disk: it is parked until another user's peer is restored
- * (`metadataPeerRebase.ts`), or a heal was refused for coverage and the
- * device pulls before it heals again (`healCatchUpMachine.ts`).
+ * Whether a folder's metadata runs a pass pull-only, with its queued writes
+ * kept on disk: a heal was refused for coverage and the device pulls before
+ * it heals again (`healCatchUpMachine.ts`).
  */
 export function shouldDeferMetadataQueuedWrites(
   metadataState: ContainerMetadataState,
 ): boolean {
-  return (
-    shouldDeferMetadataQueuedWritesWhileParked(metadataState) ||
-    isHealPullNeeded(metadataState)
-  );
+  return isHealPullNeeded(metadataState);
 }
 
 /** Whether a pull-only pass is owed even though nothing else is pending. */
 export function isMetadataPullOwed(
   metadataState: ContainerMetadataState,
 ): boolean {
-  return (
-    isMetadataPeerRestorePullNeeded(metadataState) ||
-    isHealPullNeeded(metadataState)
-  );
+  return isHealPullNeeded(metadataState);
 }
 
 export function resetMetadataQueuedWriteDeferral(
   metadataState: ContainerMetadataState,
 ): void {
-  resetMetadataPeerRestorePark(metadataState);
   resetHealCatchUp(metadataState);
 }
 
-/** Settles both machines after a pass; true when either owes another pass. */
-export function settleMetadataQueuedWriteDeferralAfterSync(
-  input: Parameters<typeof settleMetadataPeerRestoreAfterSync>[0] & {
-    /** The pass's heal committed its rotation baseline. */
-    readonly acceptedRecoveryBaseline: boolean;
-  },
-): boolean {
-  const peerRestoreOwesPass = settleMetadataPeerRestoreAfterSync(input);
-  const healOwesPass = settleHealCatchUpAfterSync({
+/** Settles the heal catch-up machine after a pass; true when it owes another pass. */
+export function settleMetadataQueuedWriteDeferralAfterSync(input: {
+  /** The pass's heal committed its rotation baseline. */
+  readonly acceptedRecoveryBaseline: boolean;
+  readonly metadataState: ContainerMetadataState;
+  readonly pullComplete: boolean;
+  readonly settledPendingUpdateCount: number;
+  readonly writesDeferred: boolean | undefined;
+}): boolean {
+  return settleHealCatchUpAfterSync({
     owner: input.metadataState,
     pullComplete: input.pullComplete,
     writesDeferred: input.writesDeferred,
     writesLanded:
       input.settledPendingUpdateCount > 0 || input.acceptedRecoveryBaseline,
   });
-  return peerRestoreOwesPass || healOwesPass;
 }
 
 /**

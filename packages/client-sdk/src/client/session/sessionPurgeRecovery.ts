@@ -2,6 +2,7 @@ import type { ApiClient } from "@tearleads/api-client";
 import {
   createApiUserDeviceChainSource,
   createUserDeviceChainResolver,
+  loadUserDeviceEnrollment,
 } from "../../data/trustedUserIdentity";
 import { resolveOrganizationBillingView } from "../../workflows/organizations";
 import {
@@ -127,6 +128,69 @@ async function verifyFinalizedReplacement(
   });
 }
 
+async function loadReplacementIdDerivationSecret(input: {
+  execSql: ReturnType<
+    SessionPurgeRecoveryDependencies["database"]["requireExecSql"]
+  >;
+  identityTrustDomain: string | null | undefined;
+  userId: string;
+}): Promise<Uint8Array | undefined> {
+  if (!input.identityTrustDomain) return undefined;
+  const enrollment = await loadUserDeviceEnrollment(input.execSql, {
+    identityTrustDomain: input.identityTrustDomain,
+    userId: input.userId,
+  });
+  return enrollment && enrollment.status !== "removed"
+    ? enrollment.keyEpochSecrets[0]
+    : undefined;
+}
+
+async function finalizeRecoveredReplacement(input: {
+  api: Pick<
+    ApiClient,
+    | "clearWriterProjectionCaches"
+    | "createOrganization"
+    | "getOrganizationBilling"
+  > &
+    Partial<Pick<ApiClient, "getUserDeviceChainResult">>;
+  execSql: ReturnType<
+    SessionPurgeRecoveryDependencies["database"]["requireExecSql"]
+  >;
+  identitySnapshot: Identity["snapshot"];
+  identityTrustDomain: string | null | undefined;
+  isRecoveryCurrent: () => boolean;
+  organizationId: string;
+  replacement: SessionCreateOrganizationResult;
+  userId: string;
+}): Promise<boolean> {
+  const finalizationRequest =
+    await loadOrganizationReplacementFinalizationRequest({
+      execSql: input.execSql,
+      replacedOrganizationId: input.organizationId,
+      userId: input.userId,
+    });
+  if (!input.isRecoveryCurrent()) return false;
+  const finalizedReplacement =
+    await input.api.createOrganization(finalizationRequest);
+  if (!input.isRecoveryCurrent()) return false;
+  await verifyFinalizedReplacement(
+    finalizedReplacement,
+    input.replacement,
+    input.organizationId,
+    input.userId,
+    input.identitySnapshot,
+    input.identityTrustDomain,
+    input.api,
+  );
+  const attemptRemoved = await removeOrganizationProvisioningAttempt({
+    canCommit: input.isRecoveryCurrent,
+    execSql: input.execSql,
+    replacedOrganizationId: input.organizationId,
+    userId: input.userId,
+  });
+  return attemptRemoved && input.isRecoveryCurrent();
+}
+
 export async function recoverPurgedSessionOrganization(
   dependencies: SessionPurgeRecoveryDependencies & {
     api: Pick<
@@ -162,8 +226,7 @@ export async function recoverPurgedSessionOrganization(
   }
   if (!isRecoveryCurrent()) return null;
   const replacement = await session.createOrganization(options, organizationId);
-  if (!replacement) return null;
-  if (!isRecoveryCurrent()) return null;
+  if (!replacement || !isRecoveryCurrent()) return null;
   const replacementBilling = await dependencies.api.getOrganizationBilling(
     replacement.organizationId,
   );
@@ -172,11 +235,18 @@ export async function recoverPurgedSessionOrganization(
   const execSql = lifetime.bind(
     dependencies.database.requireExecSql("recoverPurgedOrganization"),
   );
+  const idDerivationSecret = await loadReplacementIdDerivationSecret({
+    execSql,
+    identityTrustDomain: dependencies.identityTrustDomain,
+    userId,
+  });
+  if (!isRecoveryCurrent()) return null;
   const reset = await clearRemoteSyncState(
     execSql,
     {
       organizationId,
       replacement: {
+        idDerivationSecret,
         organizationId: replacement.organizationId,
         rootContainerId: replacement.containerId,
       },
@@ -184,32 +254,17 @@ export async function recoverPurgedSessionOrganization(
     isRecoveryCurrent,
   );
   if (!isRecoveryCurrent()) return null;
-  const finalizationRequest =
-    await loadOrganizationReplacementFinalizationRequest({
-      execSql,
-      replacedOrganizationId: organizationId,
-      userId,
-    });
-  if (!isRecoveryCurrent()) return null;
-  const finalizedReplacement =
-    await dependencies.api.createOrganization(finalizationRequest);
-  if (!isRecoveryCurrent()) return null;
-  await verifyFinalizedReplacement(
-    finalizedReplacement,
-    replacement,
-    organizationId,
-    userId,
-    identitySnapshot,
-    dependencies.identityTrustDomain,
-    dependencies.api,
-  );
-  const attemptRemoved = await removeOrganizationProvisioningAttempt({
-    canCommit: isRecoveryCurrent,
+  const finalized = await finalizeRecoveredReplacement({
+    api: dependencies.api,
     execSql,
-    replacedOrganizationId: organizationId,
+    identitySnapshot,
+    identityTrustDomain: dependencies.identityTrustDomain,
+    isRecoveryCurrent,
+    organizationId,
+    replacement,
     userId,
   });
-  if (!attemptRemoved || !isRecoveryCurrent()) return null;
+  if (!finalized) return null;
   dependencies.api.clearWriterProjectionCaches();
   session.setContext({
     containerId: replacement.containerId,
