@@ -129,6 +129,26 @@ const htmlTargetPattern = /\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const autolinkPattern = /<((?:https?|mailto):[^\s<>]+)>/g;
 const bareUrlPattern = /(?<![(<"'=/\w])https?:\/\/[^\s<>()[\]`"']+/g;
 
+/**
+ * The destination of an inline link whose `](` starts at `index` of a masked
+ * line, with the destination's span on the line (angle brackets included).
+ */
+export function inlineTargetAt(
+  masked: string,
+  index: number,
+): {
+  readonly target: string;
+  readonly start: number;
+  readonly end: number;
+} | null {
+  const pattern = new RegExp(inlineTargetPattern.source, "dy");
+  pattern.lastIndex = index;
+  const [start, end] = pattern.exec(masked)?.indices?.[1] ?? [];
+  if (start === undefined || end === undefined) return null;
+  const target = masked.slice(start, end).replace(/^<|>$/g, "");
+  return target === "" ? null : { target, start, end };
+}
+
 /** Every link, image, definition, and HTML href/src target outside code. */
 export function markdownTargets(source: string): MarkdownTarget[] {
   const targets: MarkdownTarget[] = [];

@@ -2,7 +2,7 @@ import { ContainerSyncWatermarkRepository } from "../../../data/persistence/cont
 import {
   type DocumentLaneRevalidation,
   DocumentLaneRevalidationRepository,
-} from "../../../data/persistence/container-contents/documentLaneRevalidations";
+} from "../../../data/persistence/container-contents/documentLaneRevalidationRepository";
 import { DocumentDiscoveryEvidenceRepository } from "../../../data/persistence/documents/documentDiscoveryEvidencePersistence";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 
@@ -86,7 +86,7 @@ export function requestDocumentLaneListings(
   return new DocumentLaneRevalidationRepository(execSql).request(containerIds);
 }
 
-export type { DocumentLaneRevalidation } from "../../../data/persistence/container-contents/documentLaneRevalidations";
+export type { DocumentLaneRevalidation } from "../../../data/persistence/container-contents/documentLaneRevalidationRepository";
 
 /**
  * The listings a tree listing still owes these containers' lanes. A listing

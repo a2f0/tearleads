@@ -263,7 +263,7 @@ export const rootConsoleSurface = [
 export const principalPolicySurface = [
   ...principalsWorkflowSurface,
   `${sdk}/data/persistence/principalCurrentAcknowledgementPersistence.ts`,
-  `${sdk}/data/persistence/principalMutationJournalPersistence.ts`,
+  `${sdk}/data/persistence/principalMutationJournalRepository.ts`,
   `${sdk}/data/persistence/principalPolicy/heldOrganizationDirectories.ts`,
   `${sdk}/data/persistence/principalPolicy/principalPolicyBundleRepository.ts`,
   `${sdk}/data/persistence/principalPolicy/principalPolicyPersistence.ts`,

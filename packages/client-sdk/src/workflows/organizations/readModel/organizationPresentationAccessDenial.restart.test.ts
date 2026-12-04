@@ -9,7 +9,7 @@ import {
   organizationReadModelUserId,
 } from "../../../../test/helpers/data/organizationReadModelProjectionFixtures";
 import { createRejectingExecSql } from "../../../../test/helpers/data/rejectingExecSql";
-import { OrganizationDataUsageRepository } from "../../../data/persistence/organizations/organizationDataUsagePersistence";
+import { OrganizationDataUsageRepository } from "../../../data/persistence/organizations/organizationDataUsageRepository";
 import { OrganizationReadModelRepository } from "../../../data/persistence/organizations/organizationReadModelRepository";
 import {
   loadLocalOrganizationDataUsage,

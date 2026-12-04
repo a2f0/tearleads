@@ -13,6 +13,7 @@ import {
   listRepositoryFiles,
   repositoryFiles,
 } from "../docLinks";
+import { sourceReader, symbolLinkIssues } from "../docSymbolLinks";
 import { probeExternalLinks } from "../externalLinks";
 import { headingAnchors, markdownTargets, slugify } from "../markdownScan";
 import { isolatedGitEnv } from "./fixture.testUtils";
@@ -56,9 +57,13 @@ test("the repository's documentation links are valid", () => {
   const repo = repositoryFiles(repoRoot, listRepositoryFiles(repoRoot));
   const documents = documentsToCheck(repo);
   const { issues } = checkDocuments(repo, documents);
-  for (const document of documents.filter(isCodeReferenceDocument)) {
+  const read = sourceReader(repoRoot);
+  for (const document of documents) {
     const source = readFileSync(join(repoRoot, document), "utf8");
-    issues.push(...codeReferenceIssues(repo, document, source));
+    if (isCodeReferenceDocument(document)) {
+      issues.push(...codeReferenceIssues(repo, document, source));
+    }
+    issues.push(...symbolLinkIssues(repo, document, source, read));
   }
   expect(issues).toEqual([]);
 });
@@ -171,6 +176,24 @@ test("code references in published docs must be links, and --fix links them", ()
       "`missing/file.ts`, and [`src/a.ts`](../src/a.ts).",
       "",
     ].join("\n"),
+  );
+});
+
+test("a symbol link must name a declaration of its target, and --fix relinks it", () => {
+  const { cwd, lint } = fixture({
+    "notes/guide.md": "Read [`Moved`](../src/a.ts).\n",
+    "src/a.ts": "export {};\n",
+    "src/b.ts": "export class Moved {}\n",
+  });
+  const failed = lint();
+  expect(failed.code).toBe(1);
+  expect(failed.output).toContain(
+    "notes/guide.md:1:16 ../src/a.ts: `Moved` is not declared at the top level of src/a.ts; src/b.ts declares it",
+  );
+  const fixed = lint("--fix");
+  expect(fixed.code, fixed.output).toBe(0);
+  expect(readFileSync(join(cwd, "notes/guide.md"), "utf8")).toBe(
+    "Read [`Moved`](../src/b.ts).\n",
   );
 });
 

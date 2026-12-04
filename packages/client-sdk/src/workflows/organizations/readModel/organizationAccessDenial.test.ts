@@ -12,7 +12,7 @@ import {
   organizationReadModelUserId,
 } from "../../../../test/helpers/data/organizationReadModelProjectionFixtures";
 import { createRejectingExecSql } from "../../../../test/helpers/data/rejectingExecSql";
-import { OrganizationDataUsageRepository } from "../../../data/persistence/organizations/organizationDataUsagePersistence";
+import { OrganizationDataUsageRepository } from "../../../data/persistence/organizations/organizationDataUsageRepository";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import {
   loadLocalOrganizationDataUsage,

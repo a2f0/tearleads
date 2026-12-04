@@ -9,7 +9,7 @@ import {
   locallyUnnamedGroups,
   organizationReadModelSnapshot as snapshot,
 } from "../../../../test/helpers/data/organizationReadModelPersistenceFixtures";
-import { OrganizationDataUsageRepository } from "./organizationDataUsagePersistence";
+import { OrganizationDataUsageRepository } from "./organizationDataUsageRepository";
 import { subscribeOrganizationReadModelInvalidation } from "./organizationReadModelInvalidation";
 
 import { OrganizationReadModelRepository } from "./organizationReadModelRepository";

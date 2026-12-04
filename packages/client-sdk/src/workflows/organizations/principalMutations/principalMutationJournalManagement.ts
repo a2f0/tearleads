@@ -1,7 +1,7 @@
 import { KeyingVerificationError } from "@tearleads/crypto";
 import { canonicalKeyingJsonString } from "../../../data/keying/canonicalJson";
 import { assertProjectionVerificationCurrent } from "../../../data/keyingProjectionVerification/types";
-import { PrincipalMutationJournalRepository } from "../../../data/persistence/principalMutationJournalPersistence";
+import { PrincipalMutationJournalRepository } from "../../../data/persistence/principalMutationJournalRepository";
 import {
   type AuthoredPrincipalMutation,
   openPrincipalMutation,

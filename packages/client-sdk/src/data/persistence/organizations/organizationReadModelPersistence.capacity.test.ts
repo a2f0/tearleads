@@ -8,7 +8,7 @@ import type {
 import { dataUsage } from "../../../../test/helpers/data/organizationReadModelFixtures";
 import { organizationReadModelDirectoryUser } from "../../../../test/helpers/data/organizationReadModelPersistenceFixtures";
 import { withSqliteBindBudget } from "../../../../test/helpers/data/sqliteBindBudgetGuard";
-import { OrganizationDataUsageRepository } from "./organizationDataUsagePersistence";
+import { OrganizationDataUsageRepository } from "./organizationDataUsageRepository";
 import { OrganizationReadModelRepository } from "./organizationReadModelRepository";
 
 const ORGANIZATION_ID = "organization-capacity";
