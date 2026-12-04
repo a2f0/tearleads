@@ -81,7 +81,7 @@ export async function assertAttachmentDocumentVersionCurrent(input: {
   ) {
     // Terminal 400 (uncoded per BLOB_MUTATION_ERROR_CODES) rather than a
     // retryable 409 conflict: an honest client never names uncommitted ops
-    // beyond the committed or pre-purge restorable frontier of another user's peer.
+    // beyond the committed frontier of another user's peer.
     throw new BlobMutationError(
       "Document version names uncommitted operations on another user's peer",
       400,

@@ -9,6 +9,7 @@ import { KeyingCheckpointRepository } from "../../../../data/persistence/keyingC
 import { clientSqlTables } from "../../../../data/sqlite/schema";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
 import { ensureSqlTables } from "../../../../data/sqlite/sqlTableSchema";
+import { derivePurgeReplacementContainerId } from "../../../sync/purgeReplacementIds";
 import { clearRemoteSyncState } from "../../../sync/remoteReset";
 import { defaultContainerContentsPersistence as persistence } from "../../containerPersistence";
 import { renameContainerMetadataStateFromRuntime } from "../../metadata/metadataPersistence";
@@ -471,9 +472,16 @@ test("a replacement reset retires a dormant folder's purged organization", async
         rootContainerId: "replacement-root",
       },
     });
-    // The reset leaves the retained record unbound.
+    const derivedId = await derivePurgeReplacementContainerId({
+      organizationId: "replacement-organization",
+      previousId: fixture.listed.id,
+    });
+    // The reset retires the old id and leaves the remapped dormant record unbound.
     await expect(
       persistence.loadHeldContainerBinding(execSql, fixture.listed.id),
+    ).resolves.toBeNull();
+    await expect(
+      persistence.loadHeldContainerBinding(execSql, derivedId),
     ).resolves.toMatchObject({ metadataDocumentId: null, organizationId: "" });
 
     // The server replays the folder's original self-signed create.

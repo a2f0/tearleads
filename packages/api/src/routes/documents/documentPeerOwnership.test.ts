@@ -5,6 +5,7 @@ import {
   DOCUMENT_SYNC_ERROR_CODES,
   isDocumentSyncErrorResponse,
 } from "@tearleads/validators/response";
+import { and, eq } from "drizzle-orm";
 import {
   baselineSpan,
   committedUpdateIds,
