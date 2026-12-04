@@ -33,5 +33,6 @@ their package:
 - **runtime** — api
   [`ApiServiceRuntime`](../../packages/api/src/services/runtime.ts): an
   infrastructure-injection dependency object. client-sdk: live client state +
-  the workflow context value. app `AppRuntimeProvider`: the React provider
-  aggregate.
+  the workflow context value. app
+  [`AppRuntimeProvider`](../../packages/app/src/providers/AppRuntimeProvider.tsx):
+  the React provider aggregate.

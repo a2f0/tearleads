@@ -34,14 +34,14 @@ Browser and Electron hosts create worker-backed SQLite runtimes with
 [`SQLiteRuntime`](../../../packages/client-sdk/src/sqlite/index.ts) is the host
 lifecycle object with required `id`, `client`, `destroy()`, `deleteData()`, and
 `terminateNow()` members and optional `renewClient()` and
-`subscribeWorkerError(listener)` methods. Use the exported type when
-implementing a host adapter; the factories provide these methods according to
-their worker capabilities. The runtime starts its worker from `/worker.js`
-unless `workerUrl` names another URL. The host serves the SDK's
-`sqlite/worker.js` there, with `sqlite/sqlite3.wasm` beside it (the worker loads
-it from its own URL), and ships `sqlite/sqlite3-licenses.md` with both. Every
-Tearleads host copies these exports, so npm consumers run the same worker the
-apps do.
+[`subscribeWorkerError(listener)`](../../../packages/sqlite-worker/src/runtime.ts)
+methods. Use the exported type when implementing a host adapter; the factories
+provide these methods according to their worker capabilities. The runtime starts
+its worker from `/worker.js` unless `workerUrl` names another URL. The host
+serves the SDK's `sqlite/worker.js` there, with `sqlite/sqlite3.wasm` beside it
+(the worker loads it from its own URL), and ships `sqlite/sqlite3-licenses.md`
+with both. Every Tearleads host copies these exports, so npm consumers run the
+same worker the apps do.
 
 The SQLite facade exposes lower-level database runtime capabilities through SDK
 SQLite vocabulary:
@@ -63,8 +63,9 @@ Host runtime code should use this facade instead of importing
 [`createDatabaseRuntime`](../../../packages/sqlite-worker/src/runtime.ts),
 [`createModuleDatabaseRuntime`](../../../packages/sqlite-worker/src/runtime.ts),
 [`DatabaseRuntime`](../../../packages/sqlite-worker/src/runtime.ts), or
-`DatabaseWorkerClient` from `@tearleads/sqlite-worker` directly. Low-level
-SQLite tests import the underlying worker package to exercise the worker itself.
+[`DatabaseWorkerClient`](../../../packages/sqlite-worker/src/client.ts) from
+`@tearleads/sqlite-worker` directly. Low-level SQLite tests import the
+underlying worker package to exercise the worker itself.
 
 `destroy()` closes the connection gracefully and preserves its data.
 `deleteData()` deletes the persisted database and terminates its worker, even
@@ -165,15 +166,17 @@ new Tearleads({
 The example uses a
 [`LocalKeyringSession`](../../../packages/client-sdk/src/client/localKeyring/types.ts)-derived
 key; hosts can pass any supported key type directly, or use
-`createLazyEncryptedBlobStore(namespace, keyProvider)` to defer async
-[keyring](../../glossary/keys.md#local-keyring) loading and retry transient load
-failures.
+[`createLazyEncryptedBlobStore(namespace, keyProvider)`](../../../packages/client-sdk/src/data/blobs/encryptedBlobStore.ts)
+to defer async [keyring](../../glossary/keys.md#local-keyring) loading and retry
+transient load failures.
 
 [`createEncryptedBlobStore(namespace, options)`](../../../packages/client-sdk/src/data/blobs/encryptedBlobStore.ts)
 requires OPFS and stores authenticated 5 MiB chunks. String keys use
 PBKDF2-SHA256; raw 32-byte and AES-GCM keys are supported. Ranged methods
 provide bounded-memory I/O. Store factories throw without OPFS; tests and hosts
-can explicitly opt into ephemeral `createMemoryBlobStore()` storage.
+can explicitly opt into ephemeral
+[`createMemoryBlobStore()`](../../../packages/client-sdk/src/data/blobs/memoryBlobStore.ts)
+storage.
 
 A host without OPFS can supply `blobStoreFactory: () => createMemoryBlobStore()`
 for disposable blobs, or a durable host-owned factory. The initial anonymous

@@ -10,12 +10,13 @@ acknowledging container plans. Missing custody refuses the operation before
 dispatch.
 
 [`verifyPrincipalPolicyCurrentSuccessor`](../../../packages/crypto/src/keying/principalPolicyCurrent/principalPolicyCurrentSuccessor.ts)
-verifies exactly one signed successor of a `VerifiedPrincipalPolicyCurrent`
+verifies exactly one signed successor of a
+[`VerifiedPrincipalPolicyCurrent`](../../../packages/crypto/src/keying/principalPolicy/principalPolicyTypes.ts)
 issued by the local crypto verifier. It checks scope, consecutive version and
 predecessor hash, signing identity, authorization, key rotation,
-projection/grant commitments, payload and [member
-envelopes](../../glossary/keys.md#member-envelope). The caller supplies trusted
-signing keys and already verified external authority. A server-provided
+projection/grant commitments, payload and
+[member envelopes](../../glossary/keys.md#member-envelope). The caller supplies
+trusted signing keys and already verified external authority. A server-provided
 [head](../../glossary/sync.md#head) or a serialized copy of a policy is
 insufficient: recover and verify history locally before using this operation.
 
@@ -72,12 +73,14 @@ change still stops it.
 
 [`retainAcknowledgedPrincipalCurrents`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/retainAcknowledgedPrincipalCurrents.ts)
 provides the atomic retention primitive for advanced hosts. Each
-`AcknowledgedPrincipalCurrentInput` supplies the exact authored request and
-complete receipt, plus the same recovery scope, local key, verification mode and
-authenticated authority loader used for its predecessor. Before submission, call
-`captureAcknowledgedPrincipalPredecessor` with that recovery context and keep
-its sealed result in the required `predecessor` field. The predecessor must have
-a durable checkpoint and an authenticated completed
+[`AcknowledgedPrincipalCurrentInput`](../../../packages/client-sdk/src/workflows/principals/acknowledgements/acknowledgedPrincipalCurrents.ts)
+supplies the exact authored request and complete receipt, plus the same recovery
+scope, local key, verification mode and authenticated authority loader used for
+its predecessor. Before submission, call
+[`captureAcknowledgedPrincipalPredecessor`](../../../packages/client-sdk/src/workflows/principals/acknowledgements/acknowledgedPrincipalPredecessor.ts)
+with that recovery context and keep its sealed result in the required
+`predecessor` field. The predecessor must have a durable checkpoint and an
+authenticated completed
 [prefix](../../principals/principal-history-pages.md#saved-progress) at capture
 time. Built-in mutation leases capture this evidence before calling the
 authoring and dispatch callback. This function does not fetch policy history or

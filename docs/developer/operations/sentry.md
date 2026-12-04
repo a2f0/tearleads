@@ -27,7 +27,7 @@ Each shell creates the store with
 [`createTelemetryConsent()`](../../../packages/app/src/host/telemetryConsent.ts)
 (from `app/host/telemetryConsent`) before its collectors and passes it to them
 and to the app's host config. The private browser client takes it as a required
-`CollectionConsent`:
+[`CollectionConsent`](../../../packages/diagnostics/src/browser.ts):
 
 - While it is off, the client records no breadcrumbs, network failures never
   reach the reporter (so none uses up its once-per-class event), and
@@ -317,7 +317,10 @@ root/Trash/folder/document views and explicit context-menu actions. Notes
 records moving documents to Trash; Backup / Restore records export/import
 actions. To instrument another action, use
 [`useDiagnosticBreadcrumb()`](../../../packages/app/src/providers/logging/useDiagnosticBreadcrumb.ts)
-or the typed `diagnosticAction` prop on `MiniAppButton` / `DiagnosticMenuItem`.
+or the typed `diagnosticAction` prop on
+[`MiniAppButton`](../../../packages/app/src/components/mini-app/controls/MiniAppButton.tsx)
+/
+[`DiagnosticMenuItem`](../../../packages/app/src/components/shared/DiagnosticMenuItem.tsx).
 Add vocabulary to `@tearleads/diagnostics/activity` deliberately. Never derive
 it from text, IDs, or routes.
 

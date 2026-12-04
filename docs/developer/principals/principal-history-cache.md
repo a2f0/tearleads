@@ -90,14 +90,15 @@ once, in the same queue turn
 The same single resume covers another verifier admitting exactly that head to
 the local checkpoint while recovery reads history, such as
 `advanceKeyingCheckpointsAtomically` during group-name hydration. Recovery
-reports that as a `PrincipalHeadAdmittedDuringRecoveryError`. The resumed
-attempt verifies against the admitted checkpoint from scratch. A second race, or
-a checkpoint that moved anywhere else, propagates as an availability failure.
-Custom hosts with overlapping calls must handle this retry. Eviction imposes no
-history-version cutoff. Cancellation rolls back page acceptance, key archival
-and reclamation. Incomplete cleanup reads only stage identifiers and their
-roots; completed cleanup reads current artifacts only for its bounded
-archival/deletion batch. Both use the scoped recency index.
+reports that as a
+[`PrincipalHeadAdmittedDuringRecoveryError`](../../../packages/client-sdk/src/workflows/principals/historyRecovery/principalHistoryRecoveryTypes.ts).
+The resumed attempt verifies against the admitted checkpoint from scratch. A
+second race, or a checkpoint that moved anywhere else, propagates as an
+availability failure. Custom hosts with overlapping calls must handle this
+retry. Eviction imposes no history-version cutoff. Cancellation rolls back page
+acceptance, key archival and reclamation. Incomplete cleanup reads only stage
+identifiers and their roots; completed cleanup reads current artifacts only for
+its bounded archival/deletion batch. Both use the scoped recency index.
 
 Stored proof nodes that lack graph edges when a write indexes them stay
 unmanaged and are never reclaimed; their owners cannot be reconstructed from
