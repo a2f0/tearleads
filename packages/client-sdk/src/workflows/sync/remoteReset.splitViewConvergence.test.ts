@@ -55,6 +55,7 @@ import { clearRemoteSyncState } from "./remoteReset";
 
 const LOCAL_ID = "shared-note";
 const OLD_CONTAINER_ID = "retained-old-root";
+const TEST_REPLACEMENT_SECRET = new Uint8Array(32).fill(11);
 const STALE = "2026-08-01T00:00:00.000Z";
 
 type SyncDocument = Awaited<ReturnType<typeof createDocument>>;
@@ -119,6 +120,7 @@ async function resetClient(input: {
   await clearRemoteSyncState(execSql, {
     organizationId: input.oldOrganizationId,
     replacement: {
+      idDerivationSecret: TEST_REPLACEMENT_SECRET,
       organizationId: input.replacementOrganizationId,
       rootContainerId: input.replacementRootContainerId,
     },
@@ -127,10 +129,12 @@ async function resetClient(input: {
   const expectedContainerId = await derivePurgeReplacementContainerId({
     organizationId: input.replacementOrganizationId,
     previousId: OLD_CONTAINER_ID,
+    secret: TEST_REPLACEMENT_SECRET,
   });
   const expectedDocumentId = await derivePurgeReplacementDocumentId({
     organizationId: input.replacementOrganizationId,
     previousId: input.oldDocumentId,
+    secret: TEST_REPLACEMENT_SECRET,
   });
 
   const [record] = await db.select().from(documents);
@@ -186,6 +190,7 @@ async function createAdoptionServer(oldContainerId: string) {
   const containerId = await derivePurgeReplacementContainerId({
     organizationId: author.organizationId,
     previousId: oldContainerId,
+    secret: TEST_REPLACEMENT_SECRET,
   });
   const keyPair = generateKemSeedAndKeyPair();
   const projection = await createContainerWriterProjectionFixture({
@@ -285,6 +290,7 @@ test("two reset clients recreate one remote document and converge their Loro his
   const replacementDocumentId = await derivePurgeReplacementDocumentId({
     organizationId: adoptionServer.organizationId,
     previousId: oldDocumentId,
+    secret: TEST_REPLACEMENT_SECRET,
   });
   const baseline = await createDocument("pre-purge-baseline");
   baseline.getText("text").update("base");

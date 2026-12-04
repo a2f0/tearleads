@@ -39,7 +39,7 @@ export interface ContainerRemoteReset {
   readonly organizationId: string;
   readonly replacement?:
     | {
-        readonly idDerivationSecret?: Uint8Array | undefined;
+        readonly idDerivationSecret: Uint8Array;
         readonly organizationId: string;
         readonly rootContainerId: string;
       }
@@ -227,6 +227,94 @@ export async function clearDocumentPlacementsForRemoteReset(input: {
   }
 }
 
+interface ContainerMetadataProjectionPatch {
+  readonly icon?: string | null | undefined;
+  readonly name?: string | undefined;
+}
+
+async function applyMergedContainerMetadata(input: {
+  mergedContainerMetadata:
+    | ReadonlyMap<string, ContainerMetadataProjectionPatch>
+    | undefined;
+  now: string;
+  tx: ClientSQLiteTransactionScope;
+}): Promise<void> {
+  if (!input.mergedContainerMetadata) return;
+  for (const [containerId, projection] of input.mergedContainerMetadata) {
+    if (projection.name === undefined && projection.icon === undefined) {
+      continue;
+    }
+    await input.tx
+      .update(containers)
+      .set({
+        ...(projection.name !== undefined
+          ? { displayName: projection.name }
+          : {}),
+        ...(projection.icon !== undefined ? { icon: projection.icon } : {}),
+        localUpdatedAt: input.now,
+      })
+      .where(eq(containers.id, containerId))
+      .run();
+  }
+}
+
+async function remapContainersForReplacement(input: {
+  containerRows: readonly ResetContainerRow[];
+  existingIds: ReadonlySet<string> | undefined;
+  now: string;
+  replacement: NonNullable<ContainerRemoteReset["replacement"]>;
+  replacementContainerIds: ReadonlyMap<string, string>;
+  tx: ClientSQLiteTransactionScope;
+}): Promise<void> {
+  const { existingIds, now, replacement, replacementContainerIds, tx } = input;
+  const mergedOldIds: string[] = [];
+  const remappedRows: ResetContainerRow[] = [];
+  for (const row of input.containerRows) {
+    const targetId = replacementContainerIds.get(row.id) ?? row.id;
+    if (existingIds?.has(targetId)) mergedOldIds.push(row.id);
+    else remappedRows.push(row);
+  }
+  for (const mergedBatch of remoteResetBatches(mergedOldIds)) {
+    await tx
+      .delete(containers)
+      .where(inArray(containers.id, mergedBatch))
+      .run();
+  }
+  // One update per batch: SQLite evaluates every SET expression against the
+  // pre-update row, so both `id` and `parent_id` remap cleanly in place.
+  for (const rowBatch of remoteResetBatches(remappedRows)) {
+    const idEntries = rowBatch.map(
+      (row) => [row.id, replacementContainerIds.get(row.id) ?? row.id] as const,
+    );
+    const parentEntries = rowBatch.map((row) => {
+      const nextParentId =
+        row.parentId === null
+          ? replacement.rootContainerId
+          : (replacementContainerIds.get(row.parentId) ?? row.parentId);
+      return [row.id, nextParentId] as const;
+    });
+    await tx
+      .update(containers)
+      .set({
+        id: sqlCaseText(containers.id, idEntries),
+        metadataDocumentId: null,
+        organizationId: replacement.organizationId,
+        parentId: sqlCaseText(containers.id, parentEntries),
+        systemSlot: null,
+        serverCreatedAt: null,
+        serverUpdatedAt: null,
+        localUpdatedAt: now,
+      })
+      .where(
+        inArray(
+          containers.id,
+          rowBatch.map((row) => row.id),
+        ),
+      )
+      .run();
+  }
+}
+
 /**
  * Drops the folders' server timestamps and metadata document, and moves them
  * to the replacement organization under freshly derived replacement ids when
@@ -236,6 +324,9 @@ export async function resetContainerServerIdentity(input: {
   containerIds: readonly string[];
   containerRows: readonly ResetContainerRow[];
   existingReplacementContainerIds?: ReadonlySet<string> | undefined;
+  mergedContainerMetadata?:
+    | ReadonlyMap<string, ContainerMetadataProjectionPatch>
+    | undefined;
   now: string;
   replacementContainerIds?: ReadonlyMap<string, string> | undefined;
   reset: ContainerRemoteReset;
@@ -277,57 +368,19 @@ export async function resetContainerServerIdentity(input: {
     }
     return;
   }
-
-  const existingIds = input.existingReplacementContainerIds;
-  const mergedOldIds: string[] = [];
-  const remappedRows: ResetContainerRow[] = [];
-  for (const row of input.containerRows) {
-    const targetId = replacementContainerIds.get(row.id) ?? row.id;
-    if (existingIds?.has(targetId)) {
-      mergedOldIds.push(row.id);
-    } else {
-      remappedRows.push(row);
-    }
-  }
-  for (const mergedBatch of remoteResetBatches(mergedOldIds)) {
-    await tx
-      .delete(containers)
-      .where(inArray(containers.id, mergedBatch))
-      .run();
-  }
-  // One update per batch: SQLite evaluates every SET expression against the
-  // pre-update row, so both `id` and `parent_id` remap cleanly in place.
-  for (const rowBatch of remoteResetBatches(remappedRows)) {
-    const idEntries = rowBatch.map(
-      (row) => [row.id, replacementContainerIds.get(row.id) ?? row.id] as const,
-    );
-    const parentEntries = rowBatch.map((row) => {
-      const nextParentId =
-        row.parentId === null
-          ? replacement.rootContainerId
-          : (replacementContainerIds.get(row.parentId) ?? row.parentId);
-      return [row.id, nextParentId] as const;
-    });
-    await tx
-      .update(containers)
-      .set({
-        id: sqlCaseText(containers.id, idEntries),
-        metadataDocumentId: null,
-        organizationId: replacement.organizationId,
-        parentId: sqlCaseText(containers.id, parentEntries),
-        systemSlot: null,
-        serverCreatedAt: null,
-        serverUpdatedAt: null,
-        localUpdatedAt: now,
-      })
-      .where(
-        inArray(
-          containers.id,
-          rowBatch.map((row) => row.id),
-        ),
-      )
-      .run();
-  }
+  await remapContainersForReplacement({
+    containerRows: input.containerRows,
+    existingIds: input.existingReplacementContainerIds,
+    now,
+    replacement,
+    replacementContainerIds,
+    tx,
+  });
+  await applyMergedContainerMetadata({
+    mergedContainerMetadata: input.mergedContainerMetadata,
+    now,
+    tx,
+  });
 }
 
 /** Queues a create for every kept folder that has a parent to create it in. */

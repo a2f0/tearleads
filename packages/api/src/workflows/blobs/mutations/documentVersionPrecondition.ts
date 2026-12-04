@@ -1,6 +1,6 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { BLOB_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
-import { namesUncommittedForeignPeerCounter } from "../../../documents/documentPeerOwners";
+import { extendsPeerOwnedByOthers } from "../../../documents/documentPeerOwners";
 import { readProcessedThroughSequence } from "../../../documents/documentProcessedCursor";
 import {
   DocumentUpdateReadError,
@@ -73,7 +73,7 @@ export async function assertAttachmentDocumentVersionCurrent(input: {
   }
   if (
     input.rejectForeignUncommittedPeersForUserId &&
-    (await namesUncommittedForeignPeerCounter(input.executor, {
+    (await extendsPeerOwnedByOthers(input.executor, {
       documentId: input.documentId,
       spans: input.version.spans,
       userId: input.rejectForeignUncommittedPeersForUserId,

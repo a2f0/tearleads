@@ -7,7 +7,6 @@ import type { RemoteContainer, RemoteContainerHydrationState } from "../types";
 import type { DestinationRole } from "./destinationRoleCache";
 
 export interface BindingInput {
-  readonly stillCurrent?: (() => boolean) | undefined;
   readonly heldBinding: HeldContainerBinding | null;
   readonly listed: Pick<RemoteContainer, "id" | "organizationId">;
   readonly role: DestinationRole;

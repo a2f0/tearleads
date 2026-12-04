@@ -141,12 +141,13 @@ async function clearRemoteSyncStateInTransaction(input: {
           documentRecoveryIds: replacementIds.documentRecoveryIds,
           lockedExecSql,
           now,
+          replacementOrganizationId: reset.replacement.organizationId,
           tx,
         })
       : undefined;
 
   // Strip server identity from the rows the device keeps.
-  await resetDocumentServerIdentity({
+  const mergedContainerMetadata = await resetDocumentServerIdentity({
     documentLocalIds: snapshot.documentLocalIds,
     documentProjectionContainers: snapshot.documentProjectionContainers,
     documentRows: snapshot.documentRows,
@@ -161,6 +162,7 @@ async function clearRemoteSyncStateInTransaction(input: {
     containerIds: snapshot.containerIds,
     containerRows: snapshot.containerRows,
     existingReplacementContainerIds,
+    mergedContainerMetadata,
     now,
     replacementContainerIds: replacementIds?.containerIds,
     reset,

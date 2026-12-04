@@ -121,22 +121,6 @@ export async function extendsPeerOwnedByOthers(
 }
 
 /**
- * Whether `spans` (from a client's reported `documentVersionVector`) name an
- * uncommitted counter past the committed frontier of a peer owned by another
- * user.
- */
-export async function namesUncommittedForeignPeerCounter(
-  executor: DatabaseSession,
-  input: {
-    readonly documentId: string;
-    readonly spans: readonly DocumentPeerSpan[];
-    readonly userId: string;
-  },
-): Promise<boolean> {
-  return extendsPeerOwnedByOthers(executor, input);
-}
-
-/**
  * The committed peers as they will stand once the staged baseline the
  * request commits is promoted: each peer the stage extends ends where the
  * stage leaves it and is its writer's. The caller has refused a stage that

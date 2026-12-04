@@ -338,15 +338,14 @@ diagnostics and UI that must not touch coordinator internals or policy.
 
 [`clearRemoteSyncState(execSql, { organizationId })`](sync/remoteReset.ts)
 clears remote-derived rows, child/document cursors, and the global root-list
-cursor while retaining local Loro history, principal-policy
-checkpoints/ownership, and access-manifest checkpoints. A post-purge reset
-takes replacement org/root ids and optional `idDerivationSecret` through
-`replacement` to derive fresh deterministic container/document ids across owner
-devices. `session.recoverPurgedOrganization` verifies signed replacement intent,
-surfaces
+cursor while retaining local Loro history, principal-policy checkpoints, and
+access-manifest checkpoints. A post-purge reset takes replacement org/root ids
+and `idDerivationSecret` via `replacement` to derive fresh container/document
+ids across owner devices. `session.recoverPurgedOrganization` verifies signed
+replacement intent, surfaces
 [`PurgedOrganizationRecoveryBillingRequiredError`](../client/session/sessionRecoveryErrors.ts)
-until billing is sync-eligible, rebinds retained data under those ids, and
-finalizes the default org pointer.
+until billing is sync-eligible, rebinds retained data, and finalizes the
+default org pointer.
 
 Workflow code consumes the resolved `runtime.state.online` value. Host-level
 network detection and any manual online/offline override belong to the SDK

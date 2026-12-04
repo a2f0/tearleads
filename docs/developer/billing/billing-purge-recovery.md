@@ -10,12 +10,12 @@ reaches `purged`; a replacement organization is required before it can resume.
 works while sync is blocked. It clears only that organization's server-derived
 rows, cursors, remote identifiers, and queued remote work; durable local Loro
 history and attachment sources stay available for republishing. A replacement
-reset also accepts a fresh organization id, [root
-container](../../glossary/access.md#root-container) id, and optional owner
+reset also requires a fresh organization id, [root
+container](../../glossary/access.md#root-container) id, and non-empty owner
 derivation secret (`idDerivationSecret`, populated from the owner's enrolled
-epoch-1 user key by `session.recoverPurgedOrganization`). It deterministically
-derives fresh replacement container and document ids per replacement
-organization
+epoch-1 user key by `session.recoverPurgedOrganization`, failing closed when
+no enrolled key is available). It deterministically derives fresh replacement
+container and document ids per replacement organization using HKDF-SHA256
 ([`buildPurgeReplacementIdMaps`](../../../packages/client-sdk/src/workflows/sync/purgeReplacementIds.ts))
 and rebinds the retained local records to them.
 
@@ -212,13 +212,13 @@ the owner then gets the ordinary already-exists conflict and adopts that copy.
 A purge of the replacement reserves the recreated ids again; an id not yet
 recovered keeps its first reservation.
 
-Reservations never expire. An owner device that comes back late must still be
-able to recreate what it holds, and an expiry would reopen the race the
-reservation closes, leaving that device stuck behind another user's copy.
-Retained `document.purge` events already hold a purged document's id forever,
-and the purge's own group tombstones likewise outlive their groups. The rows
-are bounded by the owner's own unrecovered folders and documents, hold
-only opaque ids, and are deleted with the owner's user row.
+Reservations never expire. With fresh derived replacement ids, ordinary recovery
+no longer consumes `purged_object_reservations` rows; they remain as
+anti-squatting defense-in-depth on the purged ids, bounded by the owner's purged
+folders and documents, holding only opaque ids, and deleted when the owner's
+user row is deleted. Retained `document.purge` events already hold a purged
+document's id forever, and the purge's own group tombstones likewise outlive
+their groups.
 
 Because no other user can create a freed id, a foreign copy under one of the
 owner's recovery ids can now come only from a dishonest server. The client's

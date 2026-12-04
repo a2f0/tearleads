@@ -1,12 +1,12 @@
 const CONTAINER_ID_DOMAIN = "tearleads:purge-replacement:container:v1";
 const DOCUMENT_ID_DOMAIN = "tearleads:purge-replacement:document:v1";
-const EMPTY_BYTES = new Uint8Array(0);
+const HKDF_SALT_PREFIX = "tearleads.purge-replacement-ids.hkdf-salt.v1";
 const UTF8_ENCODER = new TextEncoder();
 
 export interface PurgeReplacementIdInput {
   readonly organizationId: string;
   readonly previousId: string;
-  readonly secret?: Uint8Array | undefined;
+  readonly secret: Uint8Array;
 }
 
 export interface PurgeReplacementIdMaps {
@@ -38,37 +38,56 @@ function encodeLengthPrefixed(
   return output;
 }
 
-function formatUuidV4(digest: Uint8Array): string {
-  const bytes = digest.slice(0, 16);
-  const versionByte = bytes[6] ?? 0;
-  const variantByte = bytes[8] ?? 0;
-  bytes[6] = (versionByte & 0x0f) | 0x40;
-  bytes[8] = (variantByte & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) =>
+function formatUuidV4(bytes: Uint8Array): string {
+  const copy = bytes.slice(0, 16);
+  const versionByte = copy[6] ?? 0;
+  const variantByte = copy[8] ?? 0;
+  copy[6] = (versionByte & 0x0f) | 0x40;
+  copy[8] = (variantByte & 0x3f) | 0x80;
+  const hex = Array.from(copy, (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
-async function deriveReplacementId(
+async function importHkdfSecret(secret: Uint8Array): Promise<CryptoKey> {
+  if (secret.byteLength === 0) {
+    throw new Error(
+      "Purge replacement ID derivation requires a non-empty secret",
+    );
+  }
+  const material = new Uint8Array(new ArrayBuffer(secret.byteLength));
+  material.set(secret);
+  return crypto.subtle.importKey("raw", material, "HKDF", false, [
+    "deriveBits",
+  ]);
+}
+
+async function deriveReplacementIdWithKey(
+  keyMaterial: CryptoKey,
   domain: string,
-  input: PurgeReplacementIdInput,
+  organizationId: string,
+  previousId: string,
 ): Promise<string> {
-  const baseChunks = [
+  const salt = encodeLengthPrefixed([
+    UTF8_ENCODER.encode(HKDF_SALT_PREFIX),
+    UTF8_ENCODER.encode(organizationId),
+  ]);
+  const baseInfo = [
     UTF8_ENCODER.encode(domain),
-    input.secret ?? EMPTY_BYTES,
-    UTF8_ENCODER.encode(input.organizationId),
-    UTF8_ENCODER.encode(input.previousId),
+    UTF8_ENCODER.encode(previousId),
   ];
   for (let attempt = 0; attempt < 256; attempt += 1) {
-    const payload = encodeLengthPrefixed(
-      attempt === 0 ? baseChunks : [...baseChunks, Uint8Array.of(attempt)],
+    const info = encodeLengthPrefixed(
+      attempt === 0 ? baseInfo : [...baseInfo, Uint8Array.of(attempt)],
     );
-    const digest = new Uint8Array(
-      await crypto.subtle.digest("SHA-256", payload),
+    const bits = await crypto.subtle.deriveBits(
+      { hash: "SHA-256", info, name: "HKDF", salt },
+      keyMaterial,
+      128,
     );
-    const derived = formatUuidV4(digest);
-    if (derived !== input.previousId) {
+    const derived = formatUuidV4(new Uint8Array(bits));
+    if (derived !== previousId) {
       return derived;
     }
   }
@@ -77,25 +96,38 @@ async function deriveReplacementId(
 
 /**
  * Deterministically derives a fresh container id for an owner recovering a
- * purged personal organization into `organizationId`. Including the owner's
- * shared user-key epoch secret keeps every enrolled owner device aligned on
- * the same id while preventing outsiders or re-invited members from colliding
- * with their archived pre-purge local rows.
+ * purged personal organization into `organizationId` using HKDF-SHA256 keyed
+ * by the owner's enrolled user-key epoch secret. Every enrolled owner device
+ * derives the same id while outsiders and re-invited members cannot predict
+ * or collide with it.
  */
-export function derivePurgeReplacementContainerId(
+export async function derivePurgeReplacementContainerId(
   input: PurgeReplacementIdInput,
 ): Promise<string> {
-  return deriveReplacementId(CONTAINER_ID_DOMAIN, input);
+  const keyMaterial = await importHkdfSecret(input.secret);
+  return deriveReplacementIdWithKey(
+    keyMaterial,
+    CONTAINER_ID_DOMAIN,
+    input.organizationId,
+    input.previousId,
+  );
 }
 
 /**
  * Deterministically derives a fresh remote document id for an owner recovering
- * a purged personal organization into `organizationId`.
+ * a purged personal organization into `organizationId` using HKDF-SHA256 keyed
+ * by the owner's enrolled user-key epoch secret.
  */
-export function derivePurgeReplacementDocumentId(
+export async function derivePurgeReplacementDocumentId(
   input: PurgeReplacementIdInput,
 ): Promise<string> {
-  return deriveReplacementId(DOCUMENT_ID_DOMAIN, input);
+  const keyMaterial = await importHkdfSecret(input.secret);
+  return deriveReplacementIdWithKey(
+    keyMaterial,
+    DOCUMENT_ID_DOMAIN,
+    input.organizationId,
+    input.previousId,
+  );
 }
 
 /**
@@ -111,21 +143,24 @@ export async function buildPurgeReplacementIdMaps(input: {
     readonly recoveryDocumentId: string | null;
   }[];
   readonly replacement: {
-    readonly idDerivationSecret?: Uint8Array | undefined;
+    readonly idDerivationSecret: Uint8Array;
     readonly organizationId: string;
   };
 }): Promise<PurgeReplacementIdMaps> {
-  const { organizationId, idDerivationSecret: secret } = input.replacement;
+  const { organizationId, idDerivationSecret } = input.replacement;
+  const keyMaterial = await importHkdfSecret(idDerivationSecret);
+
   const containerIds = new Map<string, string>();
   await Promise.all(
     [...new Set(input.containerIds)].map(async (previousId) => {
       containerIds.set(
         previousId,
-        await derivePurgeReplacementContainerId({
+        await deriveReplacementIdWithKey(
+          keyMaterial,
+          CONTAINER_ID_DOMAIN,
           organizationId,
           previousId,
-          secret,
-        }),
+        ),
       );
     }),
   );
@@ -139,11 +174,12 @@ export async function buildPurgeReplacementIdMaps(input: {
         if (previousId === null) return;
         documentRecoveryIds.set(
           row.localId,
-          await derivePurgeReplacementDocumentId({
+          await deriveReplacementIdWithKey(
+            keyMaterial,
+            DOCUMENT_ID_DOMAIN,
             organizationId,
             previousId,
-            secret,
-          }),
+          ),
         );
       }),
   );

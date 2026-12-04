@@ -134,15 +134,26 @@ async function loadReplacementIdDerivationSecret(input: {
   >;
   identityTrustDomain: string | null | undefined;
   userId: string;
-}): Promise<Uint8Array | undefined> {
-  if (!input.identityTrustDomain) return undefined;
+}): Promise<Uint8Array> {
+  if (!input.identityTrustDomain) {
+    throw new Error(
+      "Purged organization recovery requires an identity trust domain",
+    );
+  }
   const enrollment = await loadUserDeviceEnrollment(input.execSql, {
     identityTrustDomain: input.identityTrustDomain,
     userId: input.userId,
   });
-  return enrollment && enrollment.status !== "removed"
-    ? enrollment.keyEpochSecrets[0]
-    : undefined;
+  const secret =
+    enrollment?.status === "enrolled"
+      ? enrollment.keyEpochSecrets[0]
+      : undefined;
+  if (!secret || secret.byteLength === 0) {
+    throw new Error(
+      "Purged organization recovery requires an enrolled user device encryption key",
+    );
+  }
+  return secret;
 }
 
 async function finalizeRecoveredReplacement(input: {

@@ -64,10 +64,12 @@ test("remote reset rewrites server identity once per batch", async () => {
       const counted = countingExecSql(f.execSql);
       // Warm the per-connection schema ensure so it is not counted.
       await ensureSqlTables(counted.execSql, clientSqlTables);
+      const secret = new Uint8Array(32).fill(3);
       counts[`children${childCount}`] = await counted.count(() =>
         clearRemoteSyncState(counted.execSql, {
           organizationId,
           replacement: {
+            idDerivationSecret: secret,
             organizationId: "statement-reset-new-organization",
             rootContainerId: "statement-reset-new-root",
           },
@@ -78,12 +80,14 @@ test("remote reset rewrites server identity once per batch", async () => {
       const mappedRootId = await derivePurgeReplacementContainerId({
         organizationId: replacementOrgId,
         previousId: rootId,
+        secret,
       });
       const mappedChildIds = await Promise.all(
         f.childIds.map((id) =>
           derivePurgeReplacementContainerId({
             organizationId: replacementOrgId,
             previousId: id,
+            secret,
           }),
         ),
       );

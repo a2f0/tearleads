@@ -16,7 +16,7 @@ import {
 } from "../documents/remoteReset/documentRemoteReset";
 
 export interface RemoteResetReplacement {
-  readonly idDerivationSecret?: Uint8Array | undefined;
+  readonly idDerivationSecret: Uint8Array;
   readonly organizationId: string;
   readonly rootContainerId: string;
 }

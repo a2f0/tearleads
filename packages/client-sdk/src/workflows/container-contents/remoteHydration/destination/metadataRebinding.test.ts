@@ -452,47 +452,38 @@ test("a replacement reset retires a dormant folder's purged organization", async
   try {
     const { fixture, hydrated } = await hydrateWithQueuedRename(execSql);
     const purgedOrganizationId = hydrated.container.organizationId;
+    const { id, updatedAt } = fixture.listed;
     await persistence.deleteContainers(
       execSql,
-      [
-        {
-          containerId: fixture.listed.id,
-          reason: "access_revoked",
-          updatedAt: fixture.listed.updatedAt,
-        },
-      ],
+      [{ containerId: id, reason: "access_revoked", updatedAt }],
       { discoveryOnly: true },
     );
     fixture.state.containersById.clear();
     await ensureSqlTables(execSql, clientSqlTables);
+    const secret = new Uint8Array(32).fill(8);
     await clearRemoteSyncState(execSql, {
       organizationId: purgedOrganizationId,
       replacement: {
+        idDerivationSecret: secret,
         organizationId: "replacement-organization",
         rootContainerId: "replacement-root",
       },
     });
     const derivedId = await derivePurgeReplacementContainerId({
       organizationId: "replacement-organization",
-      previousId: fixture.listed.id,
+      previousId: id,
+      secret,
     });
-    // The reset retires the old id and leaves the remapped dormant record unbound.
-    await expect(
-      persistence.loadHeldContainerBinding(execSql, fixture.listed.id),
-    ).resolves.toBeNull();
+    expect(await persistence.loadHeldContainerBinding(execSql, id)).toBeNull();
     await expect(
       persistence.loadHeldContainerBinding(execSql, derivedId),
     ).resolves.toMatchObject({ metadataDocumentId: null, organizationId: "" });
-
-    // The server replays the folder's original self-signed create.
     fixture.listed.organizationId = purgedOrganizationId;
     fixture.listed.metadataDocumentId = fixture.metadataDocumentId;
     await expect(fixture.hydrate()).rejects.toMatchObject({
       code: "object_mismatch",
     });
-    expect(await persistence.containerExists(execSql, fixture.listed.id)).toBe(
-      false,
-    );
+    expect(await persistence.containerExists(execSql, id)).toBe(false);
   } finally {
     close();
   }

@@ -18,6 +18,7 @@ import {
 import { remoteResetBatches } from "../../../data/sqlite/sqliteBindBudget";
 import type { ClientSQLiteTransactionScope } from "../../../data/sqlite/sqlitePersistenceRuntime";
 import {
+  type MergedContainerMetadataProjection,
   RESET_DOCUMENT_BASE_FIELDS,
   resetMetadataRowsWithReplacement,
   sqlCaseNullableText,
@@ -255,15 +256,19 @@ export async function resetDocumentServerIdentity(input: {
   organizationId: string;
   replacementIds?: DocumentRemoteResetReplacementIds | undefined;
   tx: ClientSQLiteTransactionScope;
-}): Promise<void> {
+}): Promise<ReadonlyMap<string, MergedContainerMetadataProjection>> {
   const { now, replacementIds, tx } = input;
   const localIdsByAppKind = groupResetDocumentLocalIdsByAppKind(
     input.documentRows,
     input.mergedDocumentTargets,
   );
+  let mergedContainerMetadata: ReadonlyMap<
+    string,
+    MergedContainerMetadataProjection
+  > = new Map();
   for (const [appKind, localIds] of localIdsByAppKind) {
     if (replacementIds && appKind === "container-metadata") {
-      await resetMetadataRowsWithReplacement({
+      mergedContainerMetadata = await resetMetadataRowsWithReplacement({
         existingReplacementContainerIds: input.existingReplacementContainerIds,
         localIds,
         now,
@@ -307,6 +312,7 @@ export async function resetDocumentServerIdentity(input: {
     replacementContainerIds: replacementIds?.containerIds,
     tx,
   });
+  return mergedContainerMetadata;
 }
 
 /** Queues each document's rebuilt local history as ordered outbox segments. */

@@ -31,6 +31,7 @@ import {
 import { clearRemoteSyncState } from "./remoteReset";
 
 const STALE = "2026-08-01T00:00:00.000Z";
+const TEST_REPLACEMENT_SECRET = new Uint8Array(32).fill(7);
 
 test("remote reset rebinds only the purged organization to its replacement", async () => {
   const { close, execSql } = await createTestExecSql(
@@ -181,6 +182,7 @@ test("remote reset rebinds only the purged organization to its replacement", asy
     await clearRemoteSyncState(execSql, {
       organizationId: "org-old",
       replacement: {
+        idDerivationSecret: TEST_REPLACEMENT_SECRET,
         organizationId: "org-new",
         rootContainerId: "new-root",
       },
@@ -189,10 +191,12 @@ test("remote reset rebinds only the purged organization to its replacement", asy
     const expectedRootId = await derivePurgeReplacementContainerId({
       organizationId: "org-new",
       previousId: "old-root",
+      secret: TEST_REPLACEMENT_SECRET,
     });
     const expectedRecoveryDocumentId = await derivePurgeReplacementDocumentId({
       organizationId: "org-new",
       previousId: "shared-old-document-id",
+      secret: TEST_REPLACEMENT_SECRET,
     });
 
     const [resetDocument] = await db
@@ -420,32 +424,22 @@ test("remote reset clears owned policy caches without read-model rows", async ()
         policyRow("group-keep", "keep-history", false),
         policyRow("org-old", "collision-history", false),
       ]);
-    const refRow = (
-      principalId: string,
-      stateHash: string,
-      keyFingerprint: string,
-      bundleStateHash: string,
-    ) => ({
+    const refRow = (principalId: string, prefix: string) => ({
       principalType: "group" as const,
       principalId,
       version: 1,
-      stateHash,
+      stateHash: `${prefix}-history`,
       keyEpoch: 1,
-      keyFingerprint,
+      keyFingerprint: `${prefix}-key`,
       bundleVersion: 2,
-      bundleStateHash,
+      bundleStateHash: `${prefix}-head`,
     });
     await db
       .insert(principalPolicyBundleReferences)
       .values([
-        refRow("group-old", "old-history", "old-key", "old-head"),
-        refRow("group-keep", "keep-history", "keep-key", "keep-head"),
-        refRow(
-          "org-old",
-          "collision-history",
-          "collision-key",
-          "collision-head",
-        ),
+        refRow("group-old", "old"),
+        refRow("group-keep", "keep"),
+        refRow("org-old", "collision"),
       ]);
     const checkpointRow = (
       principalId: string,

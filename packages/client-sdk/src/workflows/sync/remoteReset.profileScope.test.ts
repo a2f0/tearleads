@@ -100,9 +100,11 @@ for (const pointer of ["organization", "roster"] as const) {
       }
       const beforeDocuments = await db.select().from(documents);
       const beforeProjections = await db.select().from(documentProjection);
+      const secret = new Uint8Array(32).fill(5);
       const result = await clearRemoteSyncState(execSql, {
         organizationId: "old-org",
         replacement: {
+          idDerivationSecret: secret,
           organizationId: "replacement-org",
           rootContainerId: "replacement-root",
         },
@@ -123,6 +125,7 @@ for (const pointer of ["organization", "roster"] as const) {
         recoveryDocumentId: await derivePurgeReplacementDocumentId({
           organizationId: "replacement-org",
           previousId: "owned-document",
+          secret,
         }),
       });
       expect(
