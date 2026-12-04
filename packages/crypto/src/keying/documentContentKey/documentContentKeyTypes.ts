@@ -1,3 +1,4 @@
+import { sha256 } from "@noble/hashes/sha2.js";
 import type { DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE } from "../containerKek/contentKeyTargetTypes";
 import { verifiedBrandValue } from "../core/keyingVerifiedBrand";
 
@@ -35,7 +36,9 @@ export interface DocumentContentKeyKeyringEntry {
   readonly keyMaterial: Uint8Array;
 }
 
-declare const verifiedDocumentContentKeyKeyringEntryBrand: unique symbol;
+const verifiedDocumentContentKeyKeyringEntryBrand: unique symbol = Symbol(
+  "verifiedDocumentContentKeyKeyringEntry",
+);
 
 export interface VerifiedDocumentContentKeyKeyringEntry
   extends DocumentContentKeyKeyringEntry {
@@ -46,7 +49,7 @@ interface VerifiedKeyringEntryRecord {
   readonly contentKeyCommitment: string;
   readonly contentKeyEpoch: number;
   readonly documentId: string;
-  readonly keyMaterialCopy: Uint8Array;
+  readonly keyMaterialDigest: Uint8Array;
 }
 
 const verifiedKeyringEntries = new WeakMap<
@@ -65,16 +68,18 @@ export function makeVerifiedDocumentContentKeyKeyringEntry(
   entry: DocumentContentKeyKeyringEntry,
   documentId: string,
 ): VerifiedDocumentContentKeyKeyringEntry {
-  const verified = Object.freeze({
-    contentKeyEpoch: entry.contentKeyEpoch,
-    contentKeyCommitment: entry.contentKeyCommitment,
-    keyMaterial: entry.keyMaterial,
-  }) as VerifiedDocumentContentKeyKeyringEntry;
+  const verified: VerifiedDocumentContentKeyKeyringEntry =
+    Object.freeze<VerifiedDocumentContentKeyKeyringEntry>({
+      contentKeyEpoch: entry.contentKeyEpoch,
+      contentKeyCommitment: entry.contentKeyCommitment,
+      keyMaterial: entry.keyMaterial,
+      [verifiedDocumentContentKeyKeyringEntryBrand]: verifiedBrandValue,
+    });
   verifiedKeyringEntries.set(verified, {
     documentId,
     contentKeyEpoch: entry.contentKeyEpoch,
     contentKeyCommitment: entry.contentKeyCommitment,
-    keyMaterialCopy: entry.keyMaterial.slice(),
+    keyMaterialDigest: sha256(entry.keyMaterial),
   });
   return verified;
 }
@@ -89,7 +94,7 @@ export function isVerifiedDocumentContentKeyKeyringEntryForDocument(
     record.documentId === documentId &&
     record.contentKeyEpoch === entry.contentKeyEpoch &&
     record.contentKeyCommitment === entry.contentKeyCommitment &&
-    sameBytes(entry.keyMaterial, record.keyMaterialCopy)
+    sameBytes(sha256(entry.keyMaterial), record.keyMaterialDigest)
   );
 }
 

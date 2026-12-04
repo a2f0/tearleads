@@ -4,7 +4,10 @@ import { hexToBytes } from "../../primitives/hex";
 import { encryptWithDek } from "../../primitives/symmetric";
 import { serializeKeyingCanonicalJson } from "../core/canonical";
 import { KeyingVerificationError } from "../core/verificationError";
-import { deriveDocumentContentKeyCommitment } from "./documentContentKeyCommitment";
+import {
+  deriveDocumentContentKeyArtifactSealKey,
+  deriveDocumentContentKeyCommitment,
+} from "./documentContentKeyCommitment";
 import {
   assertSealedDocumentContentKeyKeyringLength,
   computeDocumentContentKeyKeyringHash,
@@ -239,7 +242,13 @@ describe("documentContentKeyKeyring", () => {
         },
       }),
     );
-    const encrypted = await encryptWithDek(plaintext, successorContentKey, aad);
+    const sealKey = deriveDocumentContentKeyArtifactSealKey({
+      contentKey: successorContentKey,
+      contentKeyEpoch: 2,
+      documentId,
+      purpose: "keyring",
+    });
+    const encrypted = await encryptWithDek(plaintext, sealKey, aad);
     const opened = await openDocumentContentKeyKeyring({
       contentKeyEpoch: 2,
       keyring: {
@@ -263,6 +272,49 @@ describe("documentContentKeyKeyring", () => {
         expectedCommitment: honestEntry.contentKeyCommitment,
       }),
     ).rejects.toThrow(KeyingVerificationError);
+
+    // Unsupported plaintext format version and wrong entry count fail closed.
+    const badVersionPlaintext = plaintext.slice();
+    new DataView(badVersionPlaintext.buffer).setUint32(0, 99);
+    const badVersionEnc = await encryptWithDek(
+      badVersionPlaintext,
+      sealKey,
+      aad,
+    );
+    await expect(
+      openDocumentContentKeyKeyring({
+        contentKeyEpoch: 2,
+        keyring: {
+          version: 1,
+          sealingSuite: DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE,
+          documentId,
+          contentKeyEpoch: 2,
+          contentKeyCommitment: successorContentKeyCommitment,
+          iv: bytesToBase64(badVersionEnc.iv),
+          sealed: bytesToBase64(badVersionEnc.ciphertext),
+        },
+        successorContentKey,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_shape" });
+
+    const badCountPlaintext = plaintext.slice();
+    new DataView(badCountPlaintext.buffer).setUint32(4, 2);
+    const badCountEnc = await encryptWithDek(badCountPlaintext, sealKey, aad);
+    await expect(
+      openDocumentContentKeyKeyring({
+        contentKeyEpoch: 2,
+        keyring: {
+          version: 1,
+          sealingSuite: DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE,
+          documentId,
+          contentKeyEpoch: 2,
+          contentKeyCommitment: successorContentKeyCommitment,
+          iv: bytesToBase64(badCountEnc.iv),
+          sealed: bytesToBase64(badCountEnc.ciphertext),
+        },
+        successorContentKey,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_shape" });
   });
 
   test("verifyDocumentContentKeyKeyringEntry catches a self-consistent-but-wrong entry via expectedCommitment", async () => {

@@ -21,8 +21,6 @@ const TABLE_HEADER_PATTERN =
   /^\|\s*Model action(?: or predicate)?\s*\|\s*Production (?:implementation|seam)\s*\|$/;
 const TLA_LINK_PATTERN = /\(([^()\s]+\.tla)\)/g;
 
-const EXPECTED_TABLES = EXPECTED_ABSTRACTION_MAP_TABLES;
-
 export interface FormalSourceFile {
   readonly content: string;
   readonly path: string;
@@ -406,7 +404,7 @@ if (import.meta.main) {
 
   const problems = verifyAbstractionMaps({
     docs,
-    expectedTables: EXPECTED_TABLES,
+    expectedTables: EXPECTED_ABSTRACTION_MAP_TABLES,
     modulesByPath: new Map(
       modules.map((module) => [module.path, module.content]),
     ),

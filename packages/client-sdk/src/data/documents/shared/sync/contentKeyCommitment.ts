@@ -39,10 +39,12 @@ export class DocumentContentKeyCommitmentError extends Error {
 
 /**
  * Throws `DocumentContentKeyCommitmentError` unless `contentKey` is the key
- * `contentKeyCommitment` names. Kept distinct from `@tearleads/crypto`'s
- * `assertDocumentContentKeyMatchesCommitment` (which throws
- * `KeyingVerificationError`) so sync availability handling classifies a
- * mismatched 32-byte key separately from structural verification errors.
+ * `contentKeyCommitment` names. The honest cause of a mismatch is a wrap that
+ * is not the epoch's: this device cannot read the epoch until it is served the
+ * right one, and no verdict reached under its key would be the writer's. Kept
+ * as a thin wrapper around `@tearleads/crypto`'s
+ * `deriveDocumentContentKeyCommitment` so existing SDK callers keep
+ * `DocumentContentKeyCommitmentError`.
  */
 export async function assertDocumentContentKeyCommitment(input: {
   readonly contentKey: Uint8Array;

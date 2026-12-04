@@ -3,7 +3,10 @@ import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import { encryptWithDek } from "../../primitives/symmetric";
 import { serializeKeyingCanonicalJson } from "../core/canonical";
 import { KeyingVerificationError } from "../core/verificationError";
-import { deriveDocumentContentKeyCommitment } from "./documentContentKeyCommitment";
+import {
+  deriveDocumentContentKeyArtifactSealKey,
+  deriveDocumentContentKeyCommitment,
+} from "./documentContentKeyCommitment";
 import {
   computeDocumentContentKeyPredecessorBridgeHash,
   createDocumentContentKeyPredecessorBridge,
@@ -216,7 +219,13 @@ describe("documentContentKeyPredecessor", () => {
         },
       }),
     );
-    const poisoned = await encryptWithDek(garbageKey1, key2, aad);
+    const bridgeSealKey = deriveDocumentContentKeyArtifactSealKey({
+      contentKey: key2,
+      contentKeyEpoch: 2,
+      documentId,
+      purpose: "predecessor-bridge",
+    });
+    const poisoned = await encryptWithDek(garbageKey1, bridgeSealKey, aad);
 
     await expect(
       unwrapDocumentContentKeyPredecessorBridge({

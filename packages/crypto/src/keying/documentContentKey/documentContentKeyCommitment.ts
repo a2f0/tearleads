@@ -1,3 +1,5 @@
+import { hkdf } from "@noble/hashes/hkdf.js";
+import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "../../primitives/hex";
 import { AES_256_KEY_BYTES } from "../../primitives/symmetric";
 import { serializeKeyingCanonicalJson } from "../core/canonical";
@@ -83,4 +85,45 @@ export async function assertDocumentContentKeyMatchesCommitment(input: {
       `document content key for epoch ${input.contentKeyEpoch} does not match its epoch commitment`,
     );
   }
+}
+
+/**
+ * Derives a domain-separated AES-256-GCM sealing key from a document DEK via
+ * HKDF-SHA-256 so raw DEK bytes are never shared directly between HKDF record
+ * derivations and AES-GCM bridge/keyring sealing. Callers must zero the
+ * returned key buffer once sealing or opening finishes.
+ */
+export function deriveDocumentContentKeyArtifactSealKey(input: {
+  readonly contentKey: Uint8Array;
+  readonly contentKeyEpoch: number;
+  readonly documentId: string;
+  readonly purpose: "keyring" | "predecessor-bridge";
+}): Uint8Array {
+  if (input.contentKey.byteLength !== AES_256_KEY_BYTES) {
+    throwVerification(
+      "invalid_shape",
+      "document content-key artifact seal key requires a 32-byte key",
+    );
+  }
+  const info = TEXT_ENCODER.encode(
+    serializeKeyingCanonicalJson({
+      domain:
+        input.purpose === "keyring"
+          ? "tearleads.document-content-key-keyring.seal-key"
+          : "tearleads.document-content-key-predecessor-bridge.seal-key",
+      payload: {
+        version: 1,
+        objectKind: "document",
+        objectId: input.documentId,
+        contentKeyEpoch: input.contentKeyEpoch,
+      },
+    }),
+  );
+  return hkdf(
+    sha256,
+    input.contentKey,
+    DOCUMENT_CONTENT_RECORD_HKDF_SALT,
+    info,
+    AES_256_KEY_BYTES,
+  );
 }

@@ -23,10 +23,10 @@ formal/document-sync/BaselineDominance.tla|formal/document-sync/BaselineDominanc
 formal/document-sync/BaselineDominanceTraceExport.tla|formal/document-sync/BaselineDominanceTraceExport.cfg
 formal/document-sync/BlobEnvelopeAuthority.tla|formal/document-sync/BlobEnvelopeAuthority.cfg
 formal/document-sync/ContentKeyCommitment.tla|formal/document-sync/ContentKeyCommitment.cfg
-formal/document-sync/DocumentKeyringReachability.tla|formal/document-sync/DocumentKeyringReachability.cfg
-formal/document-sync/DocumentKeyringReachability.tla|formal/document-sync/DocumentKeyringReachabilityStalePathGuard.cfg
 formal/document-sync/ContentWriteAuthority.tla|formal/document-sync/ContentWriteAuthority.cfg
 formal/document-sync/DeferredTailSettlement.tla|formal/document-sync/DeferredTailSettlement.cfg
+formal/document-sync/DocumentKeyringReachability.tla|formal/document-sync/DocumentKeyringReachability.cfg
+formal/document-sync/DocumentKeyringReachability.tla|formal/document-sync/DocumentKeyringReachabilityStalePathGuard.cfg
 formal/document-sync/DiscoveryLaneResumption.tla|formal/document-sync/DiscoveryLaneResumption.cfg
 formal/document-sync/DiscoveryPublication.tla|formal/document-sync/DiscoveryPublication.cfg
 formal/document-sync/EmptyFrontierUnlink.tla|formal/document-sync/EmptyFrontierUnlink.cfg

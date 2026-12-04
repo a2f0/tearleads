@@ -1,17 +1,13 @@
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import {
   MAX_DOCUMENT_CONTENT_KEY_EPOCH,
-  SEALED_DOCUMENT_CONTENT_KEY_KEYRING_AEAD_OVERHEAD_BYTES,
-  SEALED_DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES,
-  SEALED_DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES,
   sealedDocumentContentKeyKeyringBytes,
 } from "@tearleads/validators/util";
 import { decodeCanonicalBase64 } from "../../primitives/canonicalBase64";
-import { bytesToHex, hexToBytes } from "../../primitives/hex";
+import { bytesToHex } from "../../primitives/hex";
 import {
   AES_256_KEY_BYTES,
   AES_GCM_IV_BYTES,
-  AES_GCM_TAG_BYTES,
   decryptWithDek,
   encryptWithDek,
 } from "../../primitives/symmetric";
@@ -26,7 +22,14 @@ import {
   readString,
   throwVerification,
 } from "../core/shared";
-import { assertDocumentContentKeyMatchesCommitment } from "./documentContentKeyCommitment";
+import {
+  assertDocumentContentKeyMatchesCommitment,
+  deriveDocumentContentKeyArtifactSealKey,
+} from "./documentContentKeyCommitment";
+import {
+  decodeDocumentContentKeyKeyringPlaintext,
+  encodeDocumentContentKeyKeyringEntries,
+} from "./documentContentKeyKeyringCodec";
 import {
   DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE,
   type DocumentContentKeyKeyring,
@@ -36,32 +39,14 @@ import {
   type VerifiedDocumentContentKeyKeyringEntry,
 } from "./documentContentKeyTypes";
 
+export {
+  DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES,
+  DOCUMENT_CONTENT_KEY_KEYRING_FORMAT_VERSION,
+  DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES,
+} from "./documentContentKeyKeyringCodec";
+
 const TEXT_ENCODER = new TextEncoder();
 const LABEL = "document content-key keyring";
-
-/**
- * Sealed DEK keyring plaintext layout, fixed width by construction (mirroring
- * `containerKekKeyring.ts`): an 8-byte header (u32 BE format version = 1,
- * u32 BE entry count) followed by one 64-byte record per predecessor epoch in
- * ascending order (32-byte raw commitment bytes, 32-byte raw DEK material).
- * Entry ordinal i IS contentKeyEpoch i + 1, so sealed byte length is an exact
- * equality for any `contentKeyEpoch`.
- */
-export const DOCUMENT_CONTENT_KEY_KEYRING_FORMAT_VERSION = 1;
-export const DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES =
-  SEALED_DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES;
-export const DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES =
-  SEALED_DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES;
-
-if (
-  SEALED_DOCUMENT_CONTENT_KEY_KEYRING_AEAD_OVERHEAD_BYTES !==
-    AES_GCM_TAG_BYTES ||
-  SEALED_DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES !== 32 + AES_256_KEY_BYTES
-) {
-  throw new Error(
-    "Document content-key keyring wire arithmetic does not match its layout",
-  );
-}
 
 function assertKeyringEpoch(contentKeyEpoch: number): void {
   if (
@@ -199,26 +184,6 @@ export async function computeDocumentContentKeyKeyringHash(
   );
 }
 
-function encodeKeyringEntries(
-  entries: readonly DocumentContentKeyKeyringEntry[],
-): Uint8Array {
-  const plaintext = new Uint8Array(
-    DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES +
-      entries.length * DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES,
-  );
-  const view = new DataView(plaintext.buffer);
-  view.setUint32(0, DOCUMENT_CONTENT_KEY_KEYRING_FORMAT_VERSION);
-  view.setUint32(4, entries.length);
-  for (const [index, entry] of entries.entries()) {
-    const offset =
-      DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES +
-      index * DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES;
-    plaintext.set(hexToBytes(entry.contentKeyCommitment), offset);
-    plaintext.set(entry.keyMaterial, offset + 32);
-  }
-  return plaintext;
-}
-
 const ENTRY_COMMITMENT_VERIFY_BATCH_SIZE = 64;
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -327,6 +292,25 @@ async function assertSealableEntries(input: {
  * redundant O(epoch) HKDF re-derivation; unbranded entries are verified in
  * bounded parallel batches before sealing.
  */
+async function withKeyringSealKey<T>(
+  input: {
+    readonly contentKey: Uint8Array;
+    readonly contentKeyEpoch: number;
+    readonly documentId: string;
+  },
+  fn: (sealKey: Uint8Array) => Promise<T>,
+): Promise<T> {
+  const sealKey = deriveDocumentContentKeyArtifactSealKey({
+    ...input,
+    purpose: "keyring",
+  });
+  try {
+    return await fn(sealKey);
+  } finally {
+    sealKey.fill(0);
+  }
+}
+
 export async function sealDocumentContentKeyKeyring(input: {
   readonly documentId: string;
   readonly entries: readonly (
@@ -343,13 +327,23 @@ export async function sealDocumentContentKeyKeyring(input: {
     contentKeyEpoch: input.contentKeyEpoch,
     contentKeyCommitment: input.successorContentKeyCommitment,
   };
-  const encodedPlaintext = encodeKeyringEntries(input.entries);
+  const encodedPlaintext = encodeDocumentContentKeyKeyringEntries(
+    input.entries,
+  );
   let encrypted: Awaited<ReturnType<typeof encryptWithDek>>;
   try {
-    encrypted = await encryptWithDek(
-      encodedPlaintext,
-      input.successorContentKey,
-      keyringAdditionalData(metadata),
+    encrypted = await withKeyringSealKey(
+      {
+        contentKey: input.successorContentKey,
+        contentKeyEpoch: input.contentKeyEpoch,
+        documentId: input.documentId,
+      },
+      (sealKey) =>
+        encryptWithDek(
+          encodedPlaintext,
+          sealKey,
+          keyringAdditionalData(metadata),
+        ),
     );
   } finally {
     encodedPlaintext.fill(0);
@@ -406,52 +400,32 @@ export async function openDocumentContentKeyKeyring(input: {
     contentKeyEpoch: keyring.contentKeyEpoch,
     documentId: keyring.documentId,
   });
-  const plaintext = await decryptWithDek(
+  const plaintext = await withKeyringSealKey(
     {
-      iv: base64ToBytes(keyring.iv),
-      ciphertext: base64ToBytes(keyring.sealed),
+      contentKey: input.successorContentKey,
+      contentKeyEpoch: keyring.contentKeyEpoch,
+      documentId: keyring.documentId,
     },
-    input.successorContentKey,
-    keyringAdditionalData(keyring),
-  ).catch(() =>
-    throwVerification(
-      "hash_mismatch",
-      `${LABEL} does not authenticate for its document and content-key epoch`,
-    ),
+    (sealKey) =>
+      decryptWithDek(
+        {
+          iv: base64ToBytes(keyring.iv),
+          ciphertext: base64ToBytes(keyring.sealed),
+        },
+        sealKey,
+        keyringAdditionalData(keyring),
+      ).catch(() =>
+        throwVerification(
+          "hash_mismatch",
+          `${LABEL} does not authenticate for its document and content-key epoch`,
+        ),
+      ),
   );
   try {
-    const view = new DataView(
-      plaintext.buffer,
-      plaintext.byteOffset,
-      plaintext.byteLength,
+    return decodeDocumentContentKeyKeyringPlaintext(
+      plaintext,
+      input.contentKeyEpoch,
     );
-    if (view.getUint32(0) !== DOCUMENT_CONTENT_KEY_KEYRING_FORMAT_VERSION) {
-      throwVerification(
-        "invalid_shape",
-        `${LABEL} format version is unsupported`,
-      );
-    }
-    const entryCount = view.getUint32(4);
-    if (entryCount !== input.contentKeyEpoch - 1) {
-      throwVerification(
-        "invalid_shape",
-        `${LABEL} entry count does not match its contentKeyEpoch`,
-      );
-    }
-    const entries: DocumentContentKeyKeyringEntry[] = [];
-    for (let index = 0; index < entryCount; index += 1) {
-      const offset =
-        DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES +
-        index * DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES;
-      entries.push({
-        contentKeyEpoch: index + 1,
-        contentKeyCommitment: bytesToHex(
-          plaintext.subarray(offset, offset + 32),
-        ),
-        keyMaterial: plaintext.slice(offset + 32, offset + 64),
-      });
-    }
-    return entries;
   } finally {
     plaintext.fill(0);
   }

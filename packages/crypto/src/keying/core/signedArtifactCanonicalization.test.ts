@@ -253,6 +253,7 @@ test("document content-key bundles reject correctly signed noncanonical timestam
         signerPublicKey: fx.signer.signingPublicKey,
         expectedDocumentId: fx.documentId,
         expectedOrganizationId: fx.organizationId,
+        expectedContentKeyEpoch: 2,
         expectedLinkSetManifestHash: fx.linkSetManifestHash,
         expectedTargetHash: fx.targetHash,
         expectedSignerUserId: "user-alice",

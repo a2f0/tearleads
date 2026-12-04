@@ -228,6 +228,8 @@ export interface VerifyDocumentContentKeyBundleInput {
   readonly signerPublicKey: Uint8Array;
   readonly expectedDocumentId: string;
   readonly expectedOrganizationId: string;
+  readonly expectedContentKeyEpoch: number;
+  readonly expectedContentKeyCommitment?: string | undefined;
   readonly expectedLinkSetManifestHash: string;
   readonly expectedTargetHash: string;
   readonly expectedSignerUserId: string;
@@ -251,6 +253,27 @@ function assertExpectedBundleBindings(
     throwVerification(
       "object_mismatch",
       `${LABEL} organizationId does not match expected organization`,
+    );
+  }
+  if (bundle.contentKeyEpoch < input.expectedContentKeyEpoch) {
+    throwVerification(
+      "rollback",
+      `${LABEL} contentKeyEpoch regresses behind expected epoch`,
+    );
+  }
+  if (bundle.contentKeyEpoch !== input.expectedContentKeyEpoch) {
+    throwVerification(
+      "object_mismatch",
+      `${LABEL} contentKeyEpoch does not match expected epoch`,
+    );
+  }
+  if (
+    input.expectedContentKeyCommitment !== undefined &&
+    bundle.contentKeyCommitment !== input.expectedContentKeyCommitment
+  ) {
+    throwVerification(
+      "hash_mismatch",
+      `${LABEL} contentKeyCommitment does not match expected epoch commitment`,
     );
   }
   if (bundle.linkSetManifestHash !== input.expectedLinkSetManifestHash) {

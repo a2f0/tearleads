@@ -19,7 +19,10 @@ import {
   readString,
   throwVerification,
 } from "../core/shared";
-import { assertDocumentContentKeyMatchesCommitment } from "./documentContentKeyCommitment";
+import {
+  assertDocumentContentKeyMatchesCommitment,
+  deriveDocumentContentKeyArtifactSealKey,
+} from "./documentContentKeyCommitment";
 import {
   DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
   type DocumentContentKeyPredecessorBridge,
@@ -218,21 +221,36 @@ export async function createDocumentContentKeyPredecessorBridge(input: {
     contentKeyEpoch: input.successorEpoch,
     documentId: input.documentId,
   });
-  const encrypted = await encryptWithDek(
-    input.predecessorContentKey,
-    input.successorContentKey,
-    bridgeAdditionalData(metadata),
-  );
-  const roundTripped = await decryptWithDek(
-    encrypted,
-    input.successorContentKey,
-    bridgeAdditionalData(metadata),
-  );
-  if (!sameKeyMaterial(roundTripped, input.predecessorContentKey)) {
-    throwVerification(
-      "hash_mismatch",
-      `${LABEL} failed local round-trip verification`,
+  const sealKey = deriveDocumentContentKeyArtifactSealKey({
+    contentKey: input.successorContentKey,
+    contentKeyEpoch: input.successorEpoch,
+    documentId: input.documentId,
+    purpose: "predecessor-bridge",
+  });
+  let encrypted: Awaited<ReturnType<typeof encryptWithDek>>;
+  try {
+    encrypted = await encryptWithDek(
+      input.predecessorContentKey,
+      sealKey,
+      bridgeAdditionalData(metadata),
     );
+    const roundTripped = await decryptWithDek(
+      encrypted,
+      sealKey,
+      bridgeAdditionalData(metadata),
+    );
+    try {
+      if (!sameKeyMaterial(roundTripped, input.predecessorContentKey)) {
+        throwVerification(
+          "hash_mismatch",
+          `${LABEL} failed local round-trip verification`,
+        );
+      }
+    } finally {
+      roundTripped.fill(0);
+    }
+  } finally {
+    sealKey.fill(0);
   }
   return {
     ...metadata,
@@ -264,19 +282,30 @@ export async function unwrapDocumentContentKeyPredecessorBridge(input: {
     contentKeyEpoch: bridge.successorEpoch,
     documentId: bridge.documentId,
   });
-  const predecessorKey = await decryptWithDek(
-    {
-      iv: base64ToBytes(bridge.iv),
-      ciphertext: base64ToBytes(bridge.wrappedKey),
-    },
-    input.successorContentKey,
-    bridgeAdditionalData(bridge),
-  ).catch(() =>
-    throwVerification(
-      "hash_mismatch",
-      `${LABEL} does not authenticate for its document and content-key epoch`,
-    ),
-  );
+  const sealKey = deriveDocumentContentKeyArtifactSealKey({
+    contentKey: input.successorContentKey,
+    contentKeyEpoch: bridge.successorEpoch,
+    documentId: bridge.documentId,
+    purpose: "predecessor-bridge",
+  });
+  let predecessorKey: Uint8Array;
+  try {
+    predecessorKey = await decryptWithDek(
+      {
+        iv: base64ToBytes(bridge.iv),
+        ciphertext: base64ToBytes(bridge.wrappedKey),
+      },
+      sealKey,
+      bridgeAdditionalData(bridge),
+    ).catch(() =>
+      throwVerification(
+        "hash_mismatch",
+        `${LABEL} does not authenticate for its document and content-key epoch`,
+      ),
+    );
+  } finally {
+    sealKey.fill(0);
+  }
   if (predecessorKey.byteLength !== AES_256_KEY_BYTES) {
     throwVerification("invalid_shape", `${LABEL} plaintext must be 32 bytes`);
   }

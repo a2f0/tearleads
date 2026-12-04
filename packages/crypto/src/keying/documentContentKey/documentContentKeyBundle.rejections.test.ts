@@ -6,6 +6,10 @@ import {
 } from "@tearleads/validators/util";
 import { toFingerprint } from "../../primitives/fingerprint";
 import {
+  type KeyingVerificationCode,
+  KeyingVerificationError,
+} from "../core/verificationError";
+import {
   computeDocumentContentKeyBundleTargetEnvelopesHash,
   normalizeSignedDocumentContentKeyBundle,
   signDocumentContentKeyBundle,
@@ -34,6 +38,7 @@ describe("documentContentKeyBundle rejections", () => {
       signerPublicKey: fx.signer.signingPublicKey,
       expectedDocumentId: fx.documentId,
       expectedOrganizationId: fx.organizationId,
+      expectedContentKeyEpoch: 2,
       expectedLinkSetManifestHash: fx.linkSetManifestHash,
       expectedTargetHash: fx.targetHash,
       expectedSignerUserId: "user-alice",
@@ -142,6 +147,7 @@ describe("documentContentKeyBundle rejections", () => {
       signerPublicKey: fx.signer.signingPublicKey,
       expectedDocumentId: fx.documentId,
       expectedOrganizationId: fx.organizationId,
+      expectedContentKeyEpoch: 2,
       expectedLinkSetManifestHash: fx.linkSetManifestHash,
       expectedTargetHash: fx.targetHash,
       expectedSignerUserId: "user-alice",
@@ -164,6 +170,7 @@ describe("documentContentKeyBundle rejections", () => {
       signerPublicKey: fx.signer.signingPublicKey,
       expectedDocumentId: fx.documentId,
       expectedOrganizationId: fx.organizationId,
+      expectedContentKeyEpoch: 2,
       expectedLinkSetManifestHash: fx.linkSetManifestHash,
       expectedTargetHash: fx.targetHash,
       expectedSignerUserId: "user-alice",
@@ -286,41 +293,62 @@ describe("documentContentKeyBundle rejections", () => {
       signedAt: "2026-12-04T12:10:00.000Z",
     };
 
-    expect(() =>
-      signDocumentContentKeyBundle(
-        {
-          ...base,
-          contentKeyEpoch: 1,
-          predecessorBridgeHash: "5".repeat(64),
-          sealedKeyringHash: "6".repeat(64),
-        },
-        fx.signer.signingPrivateKey,
-      ),
-    ).toThrow();
+    const assertThrowsCode = (
+      fn: () => unknown,
+      code: KeyingVerificationCode,
+    ) => {
+      try {
+        fn();
+        throw new Error(`Expected KeyingVerificationError(${code})`);
+      } catch (error) {
+        expect(error).toBeInstanceOf(KeyingVerificationError);
+        if (error instanceof KeyingVerificationError) {
+          expect(error.code).toBe(code);
+        }
+      }
+    };
 
-    expect(() =>
-      signDocumentContentKeyBundle(
-        {
-          ...base,
-          contentKeyEpoch: 2,
-          predecessorBridgeHash: null,
-          sealedKeyringHash: null,
-        },
-        fx.signer.signingPrivateKey,
-      ),
-    ).toThrow();
+    assertThrowsCode(
+      () =>
+        signDocumentContentKeyBundle(
+          {
+            ...base,
+            contentKeyEpoch: 1,
+            predecessorBridgeHash: "5".repeat(64),
+            sealedKeyringHash: "6".repeat(64),
+          },
+          fx.signer.signingPrivateKey,
+        ),
+      "invalid_shape",
+    );
 
-    expect(() =>
-      signDocumentContentKeyBundle(
-        {
-          ...base,
-          contentKeyEpoch: MAX_DOCUMENT_CONTENT_KEY_EPOCH + 1,
-          predecessorBridgeHash: "5".repeat(64),
-          sealedKeyringHash: "6".repeat(64),
-        },
-        fx.signer.signingPrivateKey,
-      ),
-    ).toThrow();
+    assertThrowsCode(
+      () =>
+        signDocumentContentKeyBundle(
+          {
+            ...base,
+            contentKeyEpoch: 2,
+            predecessorBridgeHash: null,
+            sealedKeyringHash: null,
+          },
+          fx.signer.signingPrivateKey,
+        ),
+      "missing_dependency",
+    );
+
+    assertThrowsCode(
+      () =>
+        signDocumentContentKeyBundle(
+          {
+            ...base,
+            contentKeyEpoch: MAX_DOCUMENT_CONTENT_KEY_EPOCH + 1,
+            predecessorBridgeHash: "5".repeat(64),
+            sealedKeyringHash: "6".repeat(64),
+          },
+          fx.signer.signingPrivateKey,
+        ),
+      "invalid_shape",
+    );
 
     await expect(
       computeDocumentContentKeyBundleTargetEnvelopesHash([]),

@@ -101,12 +101,16 @@ epoch `e` and a member joins fresh at `e` (or every retained member who held
 historical wraps for epochs `< e` loses access), a fresh member lacks
 `Recoverable(m) = FullHistory` and cannot decrypt those poisoned historical
 epochs or seal a complete honest keyring until a retained member performs a
-repairing honest rotation. `SingleFolderWriterCanRotate` therefore asserts
-`ENABLED CrossBoundaryRotate(m, TRUE, TRUE, FALSE)` for any single-folder
-writer that holds the current DEK and full history, matching the authorized-
-writer availability boundary in
+repairing honest rotation. `SingleFolderWriterCanRotate` therefore checks
+structural enablement (`ENABLED CrossBoundaryRotate(m, TRUE, TRUE, FALSE)`) for
+any single-folder writer that holds the current DEK and full history, matching
+the authorized-writer availability boundary in
 [`KeyringReachability`](../container-keying/KeyringReachability.md) and
 [Availability Is Out Of Scope](../../docs/security-guarantees/boundaries.md#availability-is-out-of-scope).
+`MultiLinkedFoldersStayCurrent` and `SingleFolderWriterCanRotate` are
+structural enablement invariants directly gated by `CarryMultiLinkedFolders`
+and `AllowPublicKeyCrossLinkWrap`, rather than temporal liveness properties
+under fairness.
 
 Update-level void verdicts under committed keys are covered separately by
 [`ContentKeyCommitment`](./ContentKeyCommitment.md), and carried ancestor
