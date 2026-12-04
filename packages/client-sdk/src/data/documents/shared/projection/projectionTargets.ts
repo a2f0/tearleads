@@ -13,6 +13,7 @@ import type {
   DocumentWriterProjectionResponse,
   PublicContainerManifestPathResponse,
 } from "@tearleads/validators/response";
+import { ProjectionDependencyUnavailableError } from "../../../shared/dependencyUnavailable";
 import {
   describeDocumentTargetKek,
   normalizeDocumentKekTargetResponse,
@@ -288,8 +289,7 @@ export function verifiedDocumentWrapTargets(input: {
         return verified;
       }
       if (!verifiedContainerIds.has(target.containerId)) {
-        throw new KeyingVerificationError(
-          "missing_dependency",
+        throw new ProjectionDependencyUnavailableError(
           `Document writer projection omits verified path for ${describeDocumentTargetKek(target)}`,
         );
       }

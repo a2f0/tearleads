@@ -149,12 +149,21 @@ test("cross-boundary multi-linked document heals, edits, and attaches blobs with
   expect(
     aliceProjection.linkedContainerPublicPaths?.map((p) => p.containerId),
   ).toEqual([folderB.id]);
-  const serializedPublicPaths = JSON.stringify(
-    aliceProjection.linkedContainerPublicPaths,
-  );
-  expect(serializedPublicPaths).not.toContain("Secret Folder B Name");
-  expect(serializedPublicPaths).not.toContain("containerKeks");
-  expect(serializedPublicPaths).not.toContain("keyring");
+  for (const publicEntry of aliceProjection.linkedContainerPublicPaths ?? []) {
+    expect(Object.keys(publicEntry).sort()).toEqual([
+      "containerId",
+      "containerKeyEpoch",
+      "path",
+    ]);
+    for (const bundle of publicEntry.path) {
+      expect(Object.keys(bundle).sort()).toEqual([
+        "event",
+        "manifest",
+        "manifestHash",
+        "state",
+      ]);
+    }
+  }
 
   // Revoke Charlie from Parent B -> B1 carries Folder B rekey, leaving the
   // document's content-key bundle stale while Alice has zero Folder B access.

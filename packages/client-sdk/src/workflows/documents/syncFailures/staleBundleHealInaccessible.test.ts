@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { KeyingVerificationError } from "@tearleads/crypto";
 import { createMockApiClient, createTestExecSql } from "@tearleads/test-utils";
 import { createPendingUpdateRecord } from "../../../../test/helpers/data/documentResponseFixtures";
 import { createMaterializedSyncFixture } from "../../../../test/helpers/workflows/materializedSyncFixture";
@@ -7,6 +6,7 @@ import { ContainerKekRepairInaccessibleError } from "../../../data/documents/sha
 import { verifiedDocumentWrapTargets } from "../../../data/documents/shared/projection";
 import { normalizeDocumentKekTargetResponse } from "../../../data/documents/shared/readers";
 import { emptyDocumentSyncImportVerdicts } from "../../../data/documents/shared/sync/documentUpdateVerdict";
+import { ProjectionDependencyUnavailableError } from "../../../data/shared/dependencyUnavailable";
 import { planDocumentSyncAttempt } from "../sync/syncAttemptPlanning";
 import { DOCUMENT_SYNC_TRACE_PATTERN } from "../sync/syncTrace";
 import { retrySyncPlan } from "./index";
@@ -32,14 +32,25 @@ test("missing linked container path fails closed, and stale inaccessible linked 
     const linkedContainerIds = serverTargets.map((t) => t.containerId);
 
     // Omitting a linked container from both authorizingContainerPaths and
-    // linkedContainerPublicPaths is an incomplete projection (missing_dependency).
-    expect(() =>
+    // linkedContainerPublicPaths (e.g. a cached read-only projection after
+    // write promotion) throws ProjectionDependencyUnavailableError so sync
+    // refreshes once and fails closed if still absent.
+    let missingPathError: unknown;
+    try {
       verifiedDocumentWrapTargets({
         linkedContainerIds,
         serverTargets,
         writerProjection: fixture.writerProjection,
-      }),
-    ).toThrow(KeyingVerificationError);
+      });
+    } catch (error) {
+      missingPathError = error;
+    }
+    expect(missingPathError).toBeInstanceOf(
+      ProjectionDependencyUnavailableError,
+    );
+    expect(shouldRetrySyncWithFreshWriterProjection(missingPathError)).toBe(
+      true,
+    );
 
     // A stale co-linked container path detected via public manifests raises
     // ContainerKekRepairInaccessibleError: retried once, then parked cleanly.

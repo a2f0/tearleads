@@ -40,26 +40,28 @@ every linked container's verified ML-KEM-1024 wrapping public key
 that container's secret KEK. For co-linked containers outside an authorized
 writer's own access boundary (`authorizingContainerPaths`), the writer
 projection serves their current root-to-leaf signed access manifest paths
-(`linkedContainerPublicPaths`) and public principal-policy evidence; read-only
-readers do not receive `linkedContainerPublicPaths`. This intentionally
-discloses structural signed manifest fields for those co-linked containers
-(`containerId`, `parentContainerId`, `parentManifestHash`,
-`containerKeyEpochId`, `containerKeyPublicKey`, `metadataDocumentId`,
-`directGrants`, `referencedPrincipalHeads`, `referencedUserDeviceHeads`) so the
-caller can cryptographically verify signatures, chain authority, checkpoints,
-document lineage floors, and whole-path KEK currency (confirming each child's
-pinned parent manifest carries the current parent's `containerKeyEpochId`)
-before wrapping. It never discloses folder cleartext names/metadata, container
-KEKs, wrapped KEKs, sealed keyrings, predecessor bridges, or any other document
-or blob ciphertext, and the served manifests are read-only verification inputs
-that confer no decryption or manifest/grant mutation authority over the
-co-linked container. Combined with carried rekeys for multi-linked containers
-and their ancestors, any authorized writer can heal or rotate a multi-linked
-document independently without a spanning member. If a co-linked or ancestor
-path is still stale under an un-carried rotation, the SDK refuses to wrap to
-the stale key, keeps queued writes, and parks under
-`document_ancestor_repair_inaccessible` until repaired; losing all linked write
-access remains an authorization refusal.
+(`linkedContainerPublicPaths`), the signed predecessor history and cited
+ancestor heads needed to verify each chain from genesis (in
+`documentContainerManifestHistory`), and public principal-policy evidence;
+read-only readers do not receive `linkedContainerPublicPaths`. This
+intentionally discloses current and historical structural signed manifest
+fields for those co-linked containers (`containerId`, `parentContainerId`,
+`parentManifestHash`, `containerKeyEpochId`, `containerKeyPublicKey`,
+`metadataDocumentId`, `directGrants`, `referencedPrincipalHeads`,
+`referencedUserDeviceHeads`) so the caller can cryptographically verify
+signatures, chain authority from genesis, checkpoints, document lineage floors,
+and whole-path KEK currency (confirming each child's pinned parent manifest
+carries the current parent's `containerKeyEpochId`) before wrapping. It never
+discloses folder cleartext names/metadata, container KEKs, wrapped KEKs, sealed
+keyrings, predecessor bridges, or any other document or blob ciphertext, and
+the served manifests are read-only verification inputs that confer no
+decryption or manifest/grant mutation authority over the co-linked container.
+Combined with carried rekeys for multi-linked containers and their ancestors,
+any authorized writer can heal or rotate a multi-linked document independently
+without a spanning member. If a co-linked or ancestor path is still stale under
+an un-carried rotation, the SDK refuses to wrap to the stale key, keeps queued
+writes, and parks under `document_ancestor_repair_inaccessible` until repaired;
+losing all linked write access remains an authorization refusal.
 
 ### Content Write Authorization
 

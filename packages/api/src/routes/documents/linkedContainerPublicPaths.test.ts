@@ -83,6 +83,15 @@ test("POST /documents/writer-projections/query serves co-linked public paths onl
       targetContainerId: folderB,
     });
 
+    // Rekey folderB once so its current head is a container.rekey manifest
+    // (carrying keyringHash) with a signed predecessor in history.
+    expect(
+      await ownerContainers.rekeyRemoteContainer({
+        ...context.mutation,
+        containerId: folderB,
+      }),
+    ).not.toBeNull();
+
     // Share only folderA: writer gets write access, reader gets read-only access.
     // Neither has any access to folderB.
     expect(
@@ -102,7 +111,9 @@ test("POST /documents/writer-projections/query serves co-linked public paths onl
       }),
     ).not.toBeNull();
 
-    // 1. Authorized writer receives folderB's public manifest path with zero KEKs/keyrings/wraps.
+    // 1. Authorized writer receives folderB's public manifest path and its
+    //    signed predecessor history (needed to verify the chain from genesis)
+    //    with an exact structural allowlist and zero KEKs/wraps/sealed keyrings.
     const writerItem = await querySingleDocumentProjection(
       writer.token,
       created.documentId,
@@ -125,9 +136,28 @@ test("POST /documents/writer-projections/query serves co-linked public paths onl
       "path",
     ]);
     expect(publicEntry.containerId).toBe(folderB);
+    expect(publicEntry.containerKeyEpoch).toBe(2);
     expect(publicEntry.path.length).toBeGreaterThanOrEqual(2);
-    expect(JSON.stringify(publicEntry)).not.toContain("containerKeks");
-    expect(JSON.stringify(publicEntry)).not.toContain("keyring");
+    for (const bundle of publicEntry.path) {
+      expect(Object.keys(bundle).sort()).toEqual([
+        "event",
+        "manifest",
+        "manifestHash",
+        "state",
+      ]);
+    }
+    const leaf = publicEntry.path.at(-1);
+    const leafPredecessor = leaf
+      ? Reflect.get(leaf.manifest, "previousManifestHash")
+      : undefined;
+    if (typeof leafPredecessor !== "string" || leafPredecessor.length === 0) {
+      throw new Error("Expected rekeyed leaf to carry previousManifestHash");
+    }
+    expect(
+      writerProjection.documentContainerManifestHistory.map(
+        (bundle) => bundle.manifestHash,
+      ),
+    ).toContain(leafPredecessor);
 
     // 2. Read-only member does not receive linkedContainerPublicPaths at all.
     const readerItem = await querySingleDocumentProjection(

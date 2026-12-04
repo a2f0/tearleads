@@ -392,11 +392,12 @@ unwrapped DEKs against `contentKeyCommitment`, while blobs rely on the
 writer-signed `WriteHeader` `ciphertextHash` plus AEAD chunk decryption so a
 server-forged wrap is an availability fault rather than plaintext forgery.
 For multi-linked documents spanning access boundaries,
-`linkedContainerPublicPaths` (served only to authorized writers) discloses
-co-linked containers' signed structural manifests (`directGrants`,
-principal/device heads, `metadataDocumentId`, parent pins, and
-`containerKeyPublicKey`) plus public policy evidence for verification, but never
-cleartext names, KEKs, wraps, keyrings, or mutation authority.
+`linkedContainerPublicPaths` (served only to authorized writers) and its
+supporting manifest history disclose co-linked containers' current and
+historical signed structural manifests (`directGrants`, principal/device heads,
+`metadataDocumentId`, parent pins, and `containerKeyPublicKey`) plus public
+policy evidence for chain verification from genesis, but never cleartext names,
+KEKs, wraps, sealed keyrings, or mutation authority.
 Container KEK wraps use ML-KEM-1024 plus AES-GCM sealed to a principal key or
 derived parent KEK public key; predecessor KEKs are sealed under AES-GCM by
 their successor. Rotations write a write-once
