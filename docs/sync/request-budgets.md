@@ -77,7 +77,7 @@ unless noted.
 | [`FolderMutationRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Restore the folder to the root | 5 | One move, one batched container projection query (`knownCitations` in body), one document projection, one sync, one organization-policy read; no read-model read or extra listings; 20,000 request and 10,600 response bytes |
 | [`DualPaneProvider.groupsRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.groupsRequestVolume.test.tsx) | Open Org Manager and select Admins | 2 | One two-factor status check and one read-model read; provisioning primed the founder's organization and Admins policies locally |
 | [`DualPaneProvider.groupsRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.groupsRequestVolume.test.tsx) | Add a new peer to Admins, including peer convergence | 32, plus each validated preparation response (at most one) | 136,000 request and 465,000 response bytes; 4 organization-policy, 3 group-policy, 1 memberships and 0 history reads; no read-model read (the commit's response carries the actor's delta); batched container/metadata projections (`POST /containers/writer-projections/query` up to 7; `POST /documents/writer-projections/query` up to 7, `8` after a real stale-target `409`); read-only pulls batched via `POST /documents/pulls/query` (up to 2) plus up to 7 singular syncs, none write-bearing and none of the organization profile; 2 recitations; 1 policy commit; no standalone share |
-| [`DualPaneProvider.sharing.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.sharing.test.tsx) (root grant after attachment writes) | Create a folder and a note with an attachment, share the root with an active roster peer, and settle the peer's discovery; measured after provisioning and roster import | 41 | 115,000 request and 325,000 response bytes; 12 syncs (1-2 write-bearing, at most 10 read-only); batched container/metadata projections (`POST /containers/writer-projections/query` up to 7; `POST /documents/writer-projections/query` up to 8); 5 parent-lane queries (3 when both spaced descendant recitations land before `selectSharedRoot`, 5 when post-share settle finishes inside `RECITE_SPACING_MS`); 3 listings; no read-model read; 5 organization-policy reads; 3 recitations; 1 share |
+| [`DualPaneProvider.sharing.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.sharing.test.tsx) (root grant after attachment writes) | Create a folder and a note with an attachment, share the root with an active roster peer, and settle the peer's discovery; measured after provisioning and roster import | 41 | 115,000 request and 325,000 response bytes; 12 syncs (1-2 write-bearing, at most 10 read-only); batched container/metadata projections (`POST /containers/writer-projections/query` up to 7; `POST /documents/writer-projections/query` up to 8); 5 parent-lane queries (3 when both spaced descendant recitations land before `selectSharedRoot`, 5 when post-share settle finishes inside [`RECITE_SPACING_MS`](../../packages/client-sdk/src/workflows/containers/child/recite.ts)); 3 listings; no read-model read; 5 organization-policy reads; 3 recitations; 1 share |
 | [`packages/app/src/mini-apps/explorer/ExplorerUploadRequestVolume.test.tsx`](../../packages/app/src/mini-apps/explorer/ExplorerUploadRequestVolume.test.tsx) | Upload one small image from Explorer | 6 | One document create, one multipart stage, one part upload, one attachment binding that carries the first content update and acknowledges its KEK targets by hash, no sync; one organization-policy read shared by the create and the bind's sync drain; no per-part authorization or stage-completion request, and no document listing, because the server does not send a write's hint back to the session that made it; 5 measured, and the sixth is the root container projection, read only when the upload is the first write to need it; 34,800 request and 2,300 response bytes, plus the bytes of that one allowed root projection read when it happens |
 | [`DualPaneProvider.activePeerRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.activePeerRequestVolume.test.tsx) | An active peer reconciles an ungranted custom-group change | Exactly 4 | One read-model read, two organization-policy reads and one group-policy read; no container or document request and no Admins-policy read |
 | [`DeviceFirstOfflineRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DeviceFirstOfflineRequestVolume.test.tsx) | Offline folder create, cached note edit, and move to Trash | 0 each | After reconnect the queued create, link and unlink commit |
@@ -356,20 +356,21 @@ Write-bearing document sync (`POST /documents/:documentId/sync` with
 `outgoingUpdates`) stays one bounded request per document, with independent
 authorization, structural ordering, and per-document `409` and retry behavior.
 Read-only pulls batch up to 32 unique documents onto `POST /documents/pulls/query`
-(`MAX_DOCUMENT_PULL_BATCH_ITEMS`), sharing one request-scoped `REPEATABLE READ`
-snapshot, verified policy cache, and batched head/KEK/bundle/page SQL reads
-while preserving per-document status codes and `hasMoreUpdates` cursors.
-Listing is batched as well: `POST /containers/documents/query` lists up to 32
+([`MAX_DOCUMENT_PULL_BATCH_ITEMS`](../../packages/validators/src/request/documentPullQuery.ts)),
+sharing one request-scoped `REPEATABLE READ` snapshot, verified policy cache,
+and batched head/KEK/bundle/page SQL reads while preserving per-document status
+codes and `hasMoreUpdates` cursors. Listing is batched as well:
+`POST /containers/documents/query` lists up to 32
 [container](../glossary/access.md#container) lanes
 (`MAX_CONTAINER_DOCUMENT_LANES`) per request, each through the singular listing
 with its own readable-container gate, access resolver, watermark and page bound.
 The lanes share one request-scoped cache of verified principal policies by
 reference, and a lane's linked containers reuse the policies its gate loaded, so
-batching also saves statements; every
-[container path](../glossary/access.md#authorizing-container-path) is still verified.
-A lane listed with `headsOnly` returns each document's id, access head and
-update count only: it passes the same gate and serves the same rows, and
-reads neither the rows' link sets nor their linked containers' access.
+batching also saves statements; every [container
+path](../glossary/access.md#authorizing-container-path) is still verified. A
+lane listed with `headsOnly` returns each document's id, access head and update
+count only: it passes the same gate and serves the same rows, and reads neither
+the rows' link sets nor their linked containers' access.
 `POST /containers/parent-lanes/query` accepts 32 parent lanes
 (`MAX_CONTAINER_PARENT_LANES`) on the same terms; each returned row includes
 `hasChildContainers` so initial hydration skips empty leaves without spending a
@@ -377,8 +378,8 @@ child-lane round trip, while the root lane counts twice when a crawl also lists
 it for membership. Both routes list four lanes at a time, the size of the
 request's [database pool](../limits-hard.md#database-connections), so a larger
 batch does not hold more database work at once than four singular listings did.
-A document listing pinned to a parent page (`afterParentPage`) lists one lane
-at a time, inside one read-only transaction.
+A document listing pinned to a parent page (`afterParentPage`) lists one lane at
+a time, inside one read-only transaction.
 
 ### Separate projection reads
 

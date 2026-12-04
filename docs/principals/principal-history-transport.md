@@ -34,18 +34,20 @@ the omitted prefix. It retains a private copy of the pin, does not prefetch
 while a consumer is working, and checks cancellation and identity changes after
 the consumer resumes.
 
-The SDK's `recoverPrincipalPolicyHistory` uses that iterator with the streaming
-crypto verifier and durable `principal_history_stages` rows. Page entries and
-index nodes are saved atomically with checked progress and its transport
-position. A caller-owned local key authenticates the row's head, current
-artifacts, cursor, completion state, organization, trust context, and reference
-selection. The transaction compares prior progress before replacing it and gates
-commit on the caller's current operation. A shared authenticated completed
-prefix can serve new heads and selections; proof lookups select historical
-entries and the current local [checkpoint](../glossary/sync.md#checkpoint)
-against its private verified root. Cache loss permits one bounded genesis
-rebuild. The returned sparse current-policy capability does not advance a
-trusted application checkpoint. See the [recovery contract](../developer/principals/principal-history-recovery.md)
+The SDK's
+[`recoverPrincipalPolicyHistory`](../../packages/client-sdk/src/workflows/principals/historyRecovery/recoverPrincipalPolicyHistory.ts)
+uses that iterator with the streaming crypto verifier and durable
+`principal_history_stages` rows. Page entries and index nodes are saved
+atomically with checked progress and its transport position. A caller-owned
+local key authenticates the row's head, current artifacts, cursor, completion
+state, organization, trust context, and reference selection. The transaction
+compares prior progress before replacing it and gates commit on the caller's
+current operation. A shared authenticated completed prefix can serve new heads
+and selections; proof lookups select historical entries and the current local
+[checkpoint](../glossary/sync.md#checkpoint) against its private verified root.
+Cache loss permits one bounded genesis rebuild. The returned sparse
+current-policy capability does not advance a trusted application checkpoint. See
+the [recovery contract](../developer/principals/principal-history-recovery.md)
 for key custody, lifetime guards and cache recovery.
 
 ## Preparation continuations

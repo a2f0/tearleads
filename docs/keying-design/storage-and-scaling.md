@@ -123,7 +123,8 @@ Deployment boundaries:
 - Blob writes and attachment commits cannot drop targets for other active
  signed bindings.
 - A read-only recipient cannot produce a content write that passes
- `verifyWriteHeader`, even when they can decrypt the current content key.
+ [`verifyWriteHeader`](../../packages/crypto/src/keying/writeHeader/writeHeader.ts),
+ even when they can decrypt the current content key.
 - Concurrent/offline writers cannot reuse an AEAD key/nonce pair for two
  different content records under the same content-key epoch.
 - Local child creation under a local-only parent queues without inventing a

@@ -19,10 +19,10 @@ Minimum:
 Production uses an exact durable identity pin (with provenance) plus two
 checkpoints:
 
-- `PrincipalPolicyCheckpoint`: `principalType`, `principalId`, `version`,
- `stateHash`.
-- `AccessManifestCheckpoint`: `objectKind`, `organizationId`, `objectId`,
- `epoch`, `manifestHash`.
+- [`PrincipalPolicyCheckpoint`](../../packages/crypto/src/keying/principalPolicy/principalPolicyTypes.ts):
+ `principalType`, `principalId`, `version`, `stateHash`.
+- [`AccessManifestCheckpoint`](../../packages/crypto/src/keying/access/accessManifestTypes.ts):
+ `objectKind`, `organizationId`, `objectId`, `epoch`, `manifestHash`.
 
 Verifier rules are fail-closed:
 
@@ -73,7 +73,9 @@ verifyTransparencyConsistencyProof(input) -> TransparencyTreeCheckpoint;
 The two standalone transparency verifiers work on tree checkpoints (log id,
 size, root) rather than signed heads, so a client can check that a served
 head extends its persisted checkpoint without an unrelated leaf or inclusion
-proof. `verifyTransparencyProof` composes them over signed heads.
+proof.
+[`verifyTransparencyProof`](../../packages/crypto/src/keying/transparency/transparency.ts)
+composes them over signed heads.
 
 These functions are deterministic and side-effect free. API routes use them
 for validation, but the security guarantee comes from clients running the same
@@ -88,27 +90,34 @@ decisions by type accident.
 
 Proof obligations:
 
-- `VerifiedIdentityState` proves that an identity state head is not older than,
- and extends, the client's local checkpoint. It does not bind that head to an
- identity trust root; first-contact trust remains a deployment boundary.
-- `VerifiedPrincipalPolicy` proves the group/org policy chain is signed,
- contiguous, projection-bound, payload-bound, and key-epoch-correct for any
- shrink transition.
-- `VerifiedAccessManifest` proves the object graph transition was signed by a
- user/device authorized under the previous verified manifest.
-- `VerifiedContainerKekState` proves each container KEK wrap is justified by
- the verified manifest, recipient key epoch, and parent KEK edge.
-- `VerifiedDocumentKekTargets` and `VerifiedBlobKekTargets` prove the exact
- target set implied by the verified graph, not by an API-provided recipient
- list.
-- `VerifiedWriteHeader` proves encrypted content metadata commits to the object
- id, manifest hash, content key epoch, target hash, ciphertext hash, and
- writer identity; that the signer had write access under the committed
- manifest state; and that the ciphertext used a unique, domain-separated
- encryption record id, nonce, or subkey for the object/content-key epoch.
-- `VerifiedTransparencyProof` proves the response leaf is included in the
- signed tree head and, when a previous tree head is supplied, that the newer
- tree head extends the pinned checkpoint.
+- [`VerifiedIdentityState`](../../packages/crypto/src/keying/access/checkpointTypes.ts)
+ proves that an identity state head is not older than, and extends, the client's
+ local checkpoint. It does not bind that head to an identity trust root;
+ first-contact trust remains a deployment boundary.
+- [`VerifiedPrincipalPolicy`](../../packages/crypto/src/keying/principalPolicy/principalPolicyTypes.ts)
+ proves the group/org policy chain is signed, contiguous, projection-bound,
+ payload-bound, and key-epoch-correct for any shrink transition.
+- [`VerifiedAccessManifest`](../../packages/crypto/src/keying/access/accessManifestTypes.ts)
+ proves the object graph transition was signed by a user/device authorized under
+ the previous verified manifest.
+- [`VerifiedContainerKekState`](../../packages/crypto/src/keying/containerKek/containerKekTypes.ts)
+ proves each container KEK wrap is justified by the verified manifest, recipient
+ key epoch, and parent KEK edge.
+- [`VerifiedDocumentKekTargets`](../../packages/crypto/src/keying/containerKek/contentKeyTargetTypes.ts)
+ and
+ [`VerifiedBlobKekTargets`](../../packages/crypto/src/keying/containerKek/contentKeyTargetTypes.ts)
+ prove the exact target set implied by the verified graph, not by an
+ API-provided recipient list.
+- [`VerifiedWriteHeader`](../../packages/crypto/src/keying/writeHeader/writeHeaderTypes.ts)
+ proves encrypted content metadata commits to the object id, manifest hash,
+ content key epoch, target hash, ciphertext hash, and writer identity; that the
+ signer had write access under the committed manifest state; and that the
+ ciphertext used a unique, domain-separated encryption record id, nonce, or
+ subkey for the object/content-key epoch.
+- [`VerifiedTransparencyProof`](../../packages/crypto/src/keying/transparency/transparencyTypes.ts)
+ proves the response leaf is included in the signed tree head and, when a
+ previous tree head is supplied, that the newer tree head extends the pinned
+ checkpoint.
 
 Two classes of guarantees follow:
 

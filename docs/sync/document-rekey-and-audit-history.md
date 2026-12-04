@@ -123,8 +123,9 @@ stored and served.
 ### Declared Coverage Is Trusted, Not Verified
 
 Normal sync can omit older ciphertext when the latest whole baseline at the
-current content-key epoch (`loadLatestStoredDocumentBaselineGroup`) covers
-every older update. The server retains every original encrypted document
+current content-key epoch
+([`loadLatestStoredDocumentBaselineGroup`](../../packages/api/src/documents/documentStoredBaselineGroup.ts))
+covers every older update. The server retains every original encrypted document
 update; there is no document-payload GC or pruner.
 
 Under [E2EE](./loro-e2ee-sync-protocol.md) the server cannot open a segment,

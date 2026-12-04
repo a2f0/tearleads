@@ -6,9 +6,10 @@ transport](principal-history-transport.md) for the HTTP wire contract,
 preparation continuations, mutation acknowledgements and durable client
 recovery.
 
-`createPrincipalPolicyHistoryVerifier` in `@tearleads/crypto` verifies a signed
-[principal history](../glossary/principals.md#principal-policy-state) from
-genesis in successive pages. It shares the full-history verifier's commitment, identity,
+[`createPrincipalPolicyHistoryVerifier`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistory.ts)
+in `@tearleads/crypto` verifies a signed [principal
+history](../glossary/principals.md#principal-policy-state) from genesis in
+successive pages. It shares the full-history verifier's commitment, identity,
 signer-authorization, transition, and signature checks. The caller supplies the
 authenticated signer keys and any already verified external authority for each
 page.
@@ -34,15 +35,15 @@ optional local checkpoint. Returned entries are readonly copies; mutating them
 cannot change verifier progress. The verifier may continue after a successful
 finish to observe exact intermediate heads.
 
-`VerifiedPrincipalPolicyHistory` is not a full snapshot. On `finish`, its
-`retainedEntries` contains reached requested entries, the reached local
-checkpoint, and the current entry, ordered by version. Do not index it by
-version or treat it as complete history. Each verifier accepts up to 128
-distinct reference versions; checkpoint retention adds at most one entry. The
-factory throws `KeyingVerificationError` for invalid scope, checkpoints, or
-references. Its `append` and `finish` methods return results. These
-batch/retention limits impose no lifetime version limit; callers can process
-more references in successive batches.
+[`VerifiedPrincipalPolicyHistory`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryTypes.ts)
+is not a full snapshot. On `finish`, its `retainedEntries` contains reached
+requested entries, the reached local checkpoint, and the current entry, ordered
+by version. Do not index it by version or treat it as complete history. Each
+verifier accepts up to 128 distinct reference versions; checkpoint retention
+adds at most one entry. The factory throws `KeyingVerificationError` for invalid
+scope, checkpoints, or references. Its `append` and `finish` methods return
+results. These batch/retention limits impose no lifetime version limit; callers
+can process more references in successive batches.
 
 ## Index proofs
 
@@ -55,12 +56,13 @@ the
 the principal-history leaf has a separate hash domain. This does not introduce a
 transparency authority, witness or gossip dependency.
 
-`createPrincipalHistoryIndexProof` reads at most one node per tree level from a
-caller-owned node store. It validates every node's hash while constructing a
-proof. `resolvePrincipalHistoryIndexProof` also returns the signature-bound leaf
-hash for exact entry lookup. `verifyPrincipalPolicyHistoryReferences` checks up
-to 128 requested entries against the private root of an issued history
-capability. It checks their head fields, signed-state hash, projection and
+[`createPrincipalHistoryIndexProof`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryIndex.ts)
+reads at most one node per tree level from a caller-owned node store. It
+validates every node's hash while constructing a proof.
+`resolvePrincipalHistoryIndexProof` also returns the signature-bound leaf hash
+for exact entry lookup. `verifyPrincipalPolicyHistoryReferences` checks up to
+128 requested entries against the private root of an issued history capability.
+It checks their head fields, signed-state hash, projection and
 [grant](../glossary/access.md#grant) commitments, and proof position/size; it
 does not repeat signature verification. An independently signed fork is
 insufficient: the exact entry must belong to this accepted prefix. Proof paths
@@ -92,14 +94,15 @@ stand in for a verified full keying bundle.
 
 ## Current artifacts
 
-`verifyPrincipalPolicyCurrent({ current, history })` checks current payload and
-member envelopes against a successfully finished history. It also checks the
-current projection, grants, header hash, and exact accepted signature bytes. The
-distinct result type, `VerifiedPrincipalPolicyCurrent`, exposes only
-`retainedHistory`. It cannot be passed to full-history policy consumers.
-Authorization helpers accept the separate `PrincipalPolicyAuthorization` union
-and resolve only exact current or explicitly retained citations. A historical
-membership citation does not restore current access after revocation.
+[`verifyPrincipalPolicyCurrent({ current, history })`](../../packages/crypto/src/keying/principalPolicyCurrent/principalPolicyCurrent.ts)
+checks current payload and member envelopes against a successfully finished
+history. It also checks the current projection, grants, header hash, and exact
+accepted signature bytes. The distinct result type,
+`VerifiedPrincipalPolicyCurrent`, exposes only `retainedHistory`. It cannot be
+passed to full-history policy consumers. Authorization helpers accept the
+separate `PrincipalPolicyAuthorization` union and resolve only exact current or
+explicitly retained citations. A historical membership citation does not restore
+current access after revocation.
 
 Consumers must request any checkpoint or historical references they need, and
 select retained entries by version. They must not infer invariants over omitted
@@ -124,7 +127,7 @@ entries, and index frontier. The frontier's shape must match the accepted prefix
 length. Saved progress uses the v3 format; progress in any other format is
 discarded and history is reverified.
 
-`restorePrincipalPolicyHistoryVerifier(input, savedProgress, protection)`
+[`restorePrincipalPolicyHistoryVerifier(input, savedProgress, protection)`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistory.ts)
 returns a verifier only after authenticating and checking the saved state. It
 requires the same normalized input and protection context used for export. Only
 protocol fields are saved; checkpoint metadata and reference ordering do not
@@ -133,11 +136,11 @@ refuses resumption; callers can verify signed pages again from genesis. Losing
 or rotating the protection key has the same safe fallback. Changing accepted
 verification rules requires bumping `PRINCIPAL_HISTORY_VERIFICATION_REVISION`
 next to the page verifier so earlier attestations are retired. A caller whose
-[identity trust policy](../developer/client-sdk/trusted-user-identity.md) changes
-retrospectively must also change its context or key. Ordinary membership removal
-does not erase historical authorization; current authorization is checked anew.
-This is the local verifier reusing its own checked history, not accepting a
-remote checkpoint as evidence of an omitted prefix.
+[identity trust policy](../developer/client-sdk/trusted-user-identity.md)
+changes retrospectively must also change its context or key. Ordinary membership
+removal does not erase historical authorization; current authorization is
+checked anew. This is the local verifier reusing its own checked history, not
+accepting a remote checkpoint as evidence of an omitted prefix.
 
 Export refuses an in-flight append. Once export captures an accepted prefix,
 later appends cannot change it while encryption is running. Partial progress can
@@ -180,14 +183,16 @@ mutation acknowledgements. Built-in SDK consumers require
 [durable private prefix recovery](../developer/principals/principal-history-recovery.md);
 submitted requests use a signed operation journal and exact receipts.
 
-The API `readPrincipalHistoryPage` reader selects at most 100 state rows per
-query, with explicit principal scope and lower/upper version bounds; each row
-carries its committed container-grant set, so a page adds one membership query
-and no grant query. Its `listPrincipalStateHistory` collector fixes the upper
-bound to the requested head, then reads successive pages and rejects a missing
-version. Other history readers have their own query bounds. The collector still
-returns the complete array; these query bounds alone do not bound response
-bytes, total retained memory, or work per HTTP request.
+The API
+[`readPrincipalHistoryPage`](../../packages/api/src/access/shared/internal/principalHistoryPage.ts)
+reader selects at most 100 state rows per query, with explicit principal scope
+and lower/upper version bounds; each row carries its committed container-grant
+set, so a page adds one membership query and no grant query. Its
+`listPrincipalStateHistory` collector fixes the upper bound to the requested
+head, then reads successive pages and rejects a missing version. Other history
+readers have their own query bounds. The collector still returns the complete
+array; these query bounds alone do not bound response bytes, total retained
+memory, or work per HTTP request.
 
 The API stores authenticated prefix progress in `principal_history_progress`.
 The private server key, verification revision, policy/strict-Admins mode, and
@@ -244,29 +249,32 @@ return complete arrays. They are not used to deliver HTTP policy history or by
 built-in runtime recovery.
 
 [Current authorization](../developer/principals/current-principal-consumers.md)
-consumes `PrincipalPolicyAuthorization` and explicitly retained historical
-citations. More than 128 required citations are verified in separate batches,
-each ending at the same exact current head. Every batch proves inclusion in that
-verified history without replaying its signatures. Current payloads, member
-envelopes, and applicable external Admins artifacts are checked from storage
-before use. Current membership still controls live access, even when a
-historical citation includes a removed member.
+consumes
+[`PrincipalPolicyAuthorization`](../../packages/crypto/src/keying/principalPolicy/principalPolicyTypes.ts)
+and explicitly retained historical citations. More than 128 required citations
+are verified in separate batches, each ending at the same exact current head.
+Every batch proves inclusion in that verified history without replaying its
+signatures. Current payloads, member envelopes, and applicable external Admins
+artifacts are checked from storage before use. Current membership still controls
+live access, even when a historical citation includes a removed member.
 
 [Container KEK](../glossary/keys.md#container-kek) verification also retains citations
 from historical wrap [manifests](../glossary/access.md#access-manifest). A
 carried wrap can cite a manifest whose other grants name older principal heads,
 even when the current access path has already advanced those citations.
-Historical event and wrap authorization uses `VerifiedPrincipalPolicySelection`:
+Historical event and wrap authorization uses
+[`VerifiedPrincipalPolicySelection`](../../packages/crypto/src/keying/principalPolicy/principalPolicyTypes.ts):
 public signed entries selected from a locally verified prefix, with proofs for
 every requested citation. It needs no payload, member envelopes, or live group
 record. Cold historical prefixes yield to the same preparation mechanism. This
 type cannot substitute for complete snapshots or current keying artifacts.
 
-Full-history responses use `verifyPrincipalPolicyBundleAgainstHistory` before
-serving reread rows. It owns the bundle, checks current artifacts, normalizes
-every historical entry, and recomputes the index root against the private
-verified history capability. This detects replaced historical signatures or
-projections after progress was saved, without replaying signatures. The complete
-response still requires linear hashing and retained memory in internal bundle
-collectors. Principal GET instead uses verified page selections. The 128-state
-index batches do not impose a lifetime history limit.
+Full-history responses use
+[`verifyPrincipalPolicyBundleAgainstHistory`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyBundleHistory.ts)
+before serving reread rows. It owns the bundle, checks current artifacts,
+normalizes every historical entry, and recomputes the index root against the
+private verified history capability. This detects replaced historical signatures
+or projections after progress was saved, without replaying signatures. The
+complete response still requires linear hashing and retained memory in internal
+bundle collectors. Principal GET instead uses verified page selections. The
+128-state index batches do not impose a lifetime history limit.
