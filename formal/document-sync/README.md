@@ -10,6 +10,19 @@ names the production seams, bounds, and negative controls.
 checks worker bounds, structural ordering, exclusivity, trailing requests, and
 backoff. See the [mapping](./SyncLaneConcurrency.md).
 
+## Document Keyring Reachability And Cross-Boundary Wrapping
+
+[`DocumentKeyringReachability.tla`](./DocumentKeyringReachability.tla) models
+document content-key rotation via predecessor bridges and sealed DEK keyrings
+with ML-KEM-1024 cross-boundary target wrapping ([#3588](https://github.com/a2f0/tearleads/issues/3588)):
+single-folder writers rotate across linked folders without a spanning member,
+ancestor revocations carry multi-linked folders so fresh DEKs never wrap to
+stale KEKs, readers verify every unwrapped DEK against its epoch commitment,
+and retained members recover past poisoned bridges or keyrings via historical
+wraps (`UseWrapBackstop`). Five negative controls each disable one rule and
+verify the expected violation. See the
+[mapping, controls, and boundaries](./DocumentKeyringReachability.md).
+
 ## Document Baseline Dominance
 
 [`BaselineDominance.tla`](./BaselineDominance.tla)

@@ -3,7 +3,10 @@
 // keyring length equation a hard ceiling, not to budget rotations. Defined
 // with the wire arithmetic in @tearleads/validators so every layer shares
 // one equation.
-export { MAX_CONTAINER_KEY_EPOCH } from "@tearleads/validators/util";
+export {
+  MAX_CONTAINER_KEY_EPOCH,
+  MAX_DOCUMENT_CONTENT_KEY_EPOCH,
+} from "@tearleads/validators/util";
 export * from "./access/accessEvent";
 export * from "./access/accessEventTypes";
 export * from "./access/accessManifestSnapshot";
@@ -118,6 +121,49 @@ export {
   type VerifyDocumentPurgeEventInput,
   verifyDocumentPurgeEvent,
 } from "./documentAccess/documentPurge";
+export {
+  computeDocumentContentKeyBundleHash,
+  computeDocumentContentKeyBundleTargetsHash,
+  normalizeSignedDocumentContentKeyBundle,
+  normalizeUnsignedDocumentContentKeyBundle,
+  signDocumentContentKeyBundle,
+  type VerifyDocumentContentKeyBundleInput,
+  verifyDocumentContentKeyBundle,
+} from "./documentContentKey/documentContentKeyBundle";
+export {
+  assertDocumentContentKeyMatchesCommitment,
+  deriveDocumentContentKeyCommitment,
+} from "./documentContentKey/documentContentKeyCommitment";
+export {
+  assertSealedDocumentContentKeyKeyringLength,
+  computeDocumentContentKeyKeyringHash,
+  DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES,
+  DOCUMENT_CONTENT_KEY_KEYRING_FORMAT_VERSION,
+  DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES,
+  expectedSealedDocumentContentKeyKeyringBytes,
+  normalizeDocumentContentKeyKeyring,
+  openDocumentContentKeyKeyring,
+  sealDocumentContentKeyKeyring,
+  verifyDocumentContentKeyKeyringEntry,
+} from "./documentContentKey/documentContentKeyKeyring";
+export {
+  computeDocumentContentKeyPredecessorBridgeHash,
+  createDocumentContentKeyPredecessorBridge,
+  normalizeDocumentContentKeyPredecessorBridge,
+  unwrapDocumentContentKeyPredecessorBridge,
+} from "./documentContentKey/documentContentKeyPredecessor";
+export {
+  DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE,
+  DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
+  type DocumentContentKeyBundleTarget,
+  type DocumentContentKeyKeyring,
+  type DocumentContentKeyKeyringEntry,
+  type DocumentContentKeyPredecessorBridge,
+  makeVerifiedDocumentContentKeyBundle,
+  type SignedDocumentContentKeyBundle,
+  type UnsignedDocumentContentKeyBundle,
+  type VerifiedDocumentContentKeyBundle,
+} from "./documentContentKey/documentContentKeyTypes";
 export * from "./principalPolicy/principalPolicy";
 export type {
   PrincipalPolicyExternalAuthority,

@@ -21,7 +21,7 @@ const wrappingKeyDomain = utf8.encode(
 );
 
 /** A separate KEM key pair for each container KEK, without another secret to store. */
-async function deriveContainerKekWrappingKeyPair(input: {
+export async function deriveContainerKekWrappingKeyPair(input: {
   readonly containerId: string;
   readonly keyMaterial: Uint8Array;
 }): Promise<EncapsulationKeyPair> {
