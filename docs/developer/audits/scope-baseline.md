@@ -59,10 +59,11 @@ that recovery explains how passing criteria can coexist with useful findings.
    the guide's layer diagram and ownership wording.
 3. **Clarify the common SDK creation path.** The agent found that the app uses
    `documents.open()` to create local document state and sync it later. It also
-   found lower-level root exports such as `RemoteDocumentService`. A short
-   decision guide would let agents choose the intended entry point without
-   tracing store internals. This is a discoverability proposal, not evidence
-   that either API is broken.
+   found lower-level root exports such as
+   [`RemoteDocumentService`](../../../packages/client-sdk/src/workflows/documents/remote/remoteDocumentService.ts).
+   A short decision guide would let agents choose the intended entry point
+   without tracing store internals. This is a discoverability proposal, not
+   evidence that either API is broken.
 4. **Prepare a Git checkout before testing execution.** `git archive` omits
    `.git`; [verification](../verification.md#prerequisites) uses Git for root
    discovery, base comparisons and fingerprints. This is a harness limitation,

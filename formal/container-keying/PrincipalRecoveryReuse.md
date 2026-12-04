@@ -24,27 +24,27 @@ skips the confirmation read.
 | `ServerAdvance` | `commitOrganizationGroupPolicy` commits a group successor with its directory successor |
 | `Hint` | `applyOrganizationReadModelResponse` applies a hinted read-model change and calls its database's `PrincipalPolicyCoordinator.invalidateRecovery` |
 | `AdmitPin` | `advanceKeyingCheckpointsAtomically` admits a verified head as the durable pin |
-| `ProvisionPin` | `persistRegistrationBootstrapFromExecSql` pins the acknowledged founding heads, checking identity currency inside its transaction |
+| `ProvisionPin` | [`persistRegistrationBootstrapFromExecSql`](../../packages/client-sdk/src/workflows/registration/persistRegistrationBootstrap.ts) pins the acknowledged founding heads, checking identity currency inside its transaction |
 | `SwitchScope` | the host replaces the identity or database (`isIdentityCurrent`, `Database.client`, signing fingerprint) |
-| `FinishPrime` | `createProvisionedPrincipalHistoryPrimer` captures the provisioning scope before any await, reads the founder's existing trust pin without writing, and passes that scope into every guarded progress write; its private batch memo is discarded |
+| `FinishPrime` | [`createProvisionedPrincipalHistoryPrimer`](../../packages/client-sdk/src/workflows/registration/provisionedPrincipalHistory.ts) captures the provisioning scope before any await, reads the founder's existing trust pin without writing, and passes that scope into every guarded progress write; its private batch memo is discarded |
 | `Interrupt` | `savePrincipalHistoryStage` persists an incomplete page boundary |
-| `StoreRejectedCurrent` | `acceptPage` saves a completed stage before `verifyPrincipalPolicyCurrent` checks its current artifacts |
-| `BeginOperation` / `EndOperation` | a pass or workflow root mints a `createPrincipalPolicyOperation` token, and every `PrincipalPolicyService.createWarmer` given it shares the coordinator's batch for that token; a warmer without a token is its own operation. The batch is discarded with the token |
-| `MemoUsable` | `reusableEntry` checks the hint epoch and producer lease before and after `directoryMemoValidity` pin coverage; `resolveReferencedPrincipalPolicy` always resolves through the warmer, so this is the only reuse of scoped evidence |
-| `BeginReuse` | `memoPrincipalRecovery` rechecks `entryLive` synchronously and hands out the value with the consumer's and producer's lifetime |
+| `StoreRejectedCurrent` | `acceptPage` saves a completed stage before [`verifyPrincipalPolicyCurrent`](../../packages/crypto/src/keying/principalPolicyCurrent/principalPolicyCurrent.ts) checks its current artifacts |
+| `BeginOperation` / `EndOperation` | a pass or workflow root mints a [`createPrincipalPolicyOperation`](../../packages/client-sdk/src/workflows/principals/principalPolicyService.ts) token, and every `PrincipalPolicyService.createWarmer` given it shares the coordinator's batch for that token; a warmer without a token is its own operation. The batch is discarded with the token |
+| `MemoUsable` | [`reusableEntry`](../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemo.ts) checks the hint epoch and producer lease before and after [`directoryMemoValidity`](../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemoValidity.ts) pin coverage; [`resolveReferencedPrincipalPolicy`](../../packages/client-sdk/src/data/keyingProjectionVerification/principalPolicy/resolvedPrincipalPolicy.ts) always resolves through the warmer, so this is the only reuse of scoped evidence |
+| `BeginReuse` | [`memoPrincipalRecovery`](../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemo.ts) rechecks [`entryLive`](../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemo.ts) synchronously and hands out the value with the consumer's and producer's lifetime |
 | `ExpireProducer` | the producing call's `stillCurrent` (lease or caller lifetime) ends |
-| `FinishReuse` / `CancelDerive` | `resolveReferencedPrincipalPolicy` registers the composite lifetime with `observeProjectionLifetime`, so `commitProjectionCheckpoints` cancels a use whose producer expired |
-| `BeginCollect` | `memoPrincipalRecovery` observes the epoch before `recoverPolicyDirectory` runs `discoverDirectoryHead` |
-| `ConditionalDiscovery` / `UnchangedNamesHeld` | `discoverConditionally` sends the held verified prefix head (`loadHeldDirectoryHead`) as `ifHead` and reuses it only when an `unchanged` reply's head passes `principalHeadMatchesReference`; any other reply reads the first page unconditionally |
-| `BeginDerive` | `readMemoizedDirectory` and `readMemoizedAdmins` derive a citation from a reused entry and pass its epoch as `sourceEpoch` |
-| `FinishCollect` | `readRecoveryPages` skips the read for a completed stage of the pinned head; `StoredPrincipalCurrentRejectedError` discards the stage and replays online; the entry is stored with the observed epoch |
-| `AbortCollect` | `PrincipalHistoryRecoveryRaceError` when the durable pin changes during recovery |
+| `FinishReuse` / `CancelDerive` | `resolveReferencedPrincipalPolicy` registers the composite lifetime with [`observeProjectionLifetime`](../../packages/client-sdk/src/data/keyingProjectionVerification/projectionLifetimes.ts), so [`commitProjectionCheckpoints`](../../packages/client-sdk/src/data/keyingProjectionVerification/checkpoints/checkpointContext.ts) cancels a use whose producer expired |
+| `BeginCollect` | `memoPrincipalRecovery` observes the epoch before [`recoverPolicyDirectory`](../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryDirectory.ts) runs [`discoverDirectoryHead`](../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryDirectory.ts) |
+| `ConditionalDiscovery` / `UnchangedNamesHeld` | [`discoverConditionally`](../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryDirectory.ts) sends the held verified prefix head ([`loadHeldDirectoryHead`](../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryDirectory.ts)) as `ifHead` and reuses it only when an `unchanged` reply's head passes [`principalHeadMatchesReference`](../../packages/client-sdk/src/data/principalContracts/organizationAuthorityDescriptor.ts); any other reply reads the first page unconditionally |
+| `BeginDerive` | [`readMemoizedDirectory`](../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemo.ts) and [`readMemoizedAdmins`](../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemo.ts) derive a citation from a reused entry and pass its epoch as `sourceEpoch` |
+| `FinishCollect` | [`readRecoveryPages`](../../packages/client-sdk/src/workflows/principals/historyRecovery/recoverPrincipalPolicyHistory.ts) skips the read for a completed stage of the pinned head; [`StoredPrincipalCurrentRejectedError`](../../packages/client-sdk/src/workflows/principals/historyRecovery/recoverPrincipalPolicyHistory.ts) discards the stage and replays online; the entry is stored with the observed epoch |
+| `AbortCollect` | [`PrincipalHistoryRecoveryRaceError`](../../packages/client-sdk/src/workflows/principals/historyRecovery/principalHistoryRecoveryTypes.ts) when the durable pin changes during recovery |
 | `FreshPerOperation` | the discovery read in `discoverDirectoryHead` runs once per operation, conditional or bare |
 | `NoStaleAfterHint` | `PrincipalPolicyCoordinator.recoveryEpoch` changes after a hint, so a collection that begins later rediscovers |
-| `NoRollback` | the checkpoint reload in `finishRecovery` and admission's pin checks in `commitProjectionCheckpoints` |
+| `NoRollback` | the checkpoint reload in [`finishRecovery`](../../packages/client-sdk/src/workflows/principals/historyRecovery/recoverPrincipalPolicyHistory.ts) and admission's pin checks in `commitProjectionCheckpoints` |
 | `ReuseCoversPin` | `directoryMemoValidity` reloads every named head's durable pin in one read through `loadPrincipalPolicyCheckpoints` and compares them in head order |
-| `NoUseAfterProducerExpiry` | `createPrincipalRecoveryReader` collects every handed-out lifetime into the scoped recovery's `stillCurrent` |
-| `PinCommitted` | provisioning pins and primes only after `provisioningAcknowledgedAccessHeads` accepts the response |
+| `NoUseAfterProducerExpiry` | [`createPrincipalRecoveryReader`](../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemo.ts) collects every handed-out lifetime into the scoped recovery's `stillCurrent` |
+| `PinCommitted` | provisioning pins and primes only after [`provisioningAcknowledgedAccessHeads`](../../packages/client-sdk/src/workflows/registration/provisioningAcknowledgement.ts) accepts the response |
 | `NoPrimeAfterScopeSwitch` | `savePrincipalHistoryStage` and prefix publication run `guardedTransaction` with the scope-bound `stillCurrent` |
 
 Production is not atomic. A collection reads the server and local pins, then
@@ -121,7 +121,8 @@ disable one guard each:
   before it goes unnoticed. `NoRollback` still holds, because admission's pin
   recheck (`AbortCollect`) refuses a held head below the durable pin.
 
-Public projection sources follow the completed-stage rule: `readPublicPages`
+Public projection sources follow the completed-stage rule:
+[`readPublicPages`](../../packages/client-sdk/src/workflows/principals/publicHistory/recoverPublicPrincipalHistory.ts)
 skips its pinned read once progress is complete, and every read that does occur
 checks the returned head artifacts against the private root. Hints are lossy, so
 `FreshPerOperation` rests on the discovery read alone; hint eviction only

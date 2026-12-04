@@ -1,5 +1,5 @@
 import { bytesToBase64 } from "@tearleads/encoding";
-import type { PrincipalMutationJournalRow } from "../persistence/principalMutationJournalPersistence";
+import type { PrincipalMutationJournalRow } from "../persistence/principalMutationJournalRepository";
 
 /** Identifies exact local bytes for an acknowledged discard, never for replay. */
 export async function principalMutationJournalRecordId(

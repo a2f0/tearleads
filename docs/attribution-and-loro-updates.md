@@ -181,11 +181,11 @@ writers when bounds are reached (see
 
 | Bound | Limit | Behavior past the limit |
 | --- | --- | --- |
-| Compact segments | 2,000 (`MAX_COMPACT_ATTRIBUTION_SEGMENTS`) | API and void-filtered SDK rebuild stop and set `truncated: true`. Info omits contributors and blame, and row writers resolve nothing, so dropped segments cannot misclassify a peer. |
+| Compact segments | 2,000 ([`MAX_COMPACT_ATTRIBUTION_SEGMENTS`](../packages/api/src/workflows/documents/documentEditAttribution.ts)) | API and void-filtered SDK rebuild stop and set `truncated: true`. Info omits contributors and blame, and row writers resolve nothing, so dropped segments cannot misclassify a peer. |
 | Range page size | 500, default 100 (`MAX_ATTRIBUTION_RANGE_LIMIT`) | API rejects larger `limit` values with `400`. |
 | Ranges paged by client | 20,000 (`MAX_RANGES`) | Void-filtered compact rebuild stops with `truncated: true`; History treats the document as having no upload-time ranges. |
-| Character blame scan | 50,000 UTF-16 units (`MAX_BLAME_CHARACTER_COUNT`) | `computeDocumentBlame` returns `null` so large notes do not stall opening Document Info; contributor op counts remain available. |
-| Verified raw history | 20,000 updates (`MAX_VERIFIED_HISTORY_UPDATES`) | `verifyHistory` returns `unavailable` with reason `too_large`. |
+| Character blame scan | 50,000 UTF-16 units ([`MAX_BLAME_CHARACTER_COUNT`](../packages/client-sdk/src/workflows/container-contents/attribution/documentCharacterBlame.ts)) | [`computeDocumentBlame`](../packages/client-sdk/src/workflows/container-contents/attribution/documentCharacterBlame.ts) returns `null` so large notes do not stall opening Document Info; contributor op counts remain available. |
+| Verified raw history | 20,000 updates ([`MAX_VERIFIED_HISTORY_UPDATES`](../packages/client-sdk/src/workflows/documents/history/documentHistoryRawPull.ts)) | `verifyHistory` returns `unavailable` with reason `too_large`. |
 
 When attribution is incomplete, the UI distinguishes three cases:
 

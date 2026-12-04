@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { principalMutationJournalFixture } from "../../../../test/helpers/data/principalMutationJournalFixture";
-import { PrincipalMutationJournalRepository } from "../../../data/persistence/principalMutationJournalPersistence";
+import { PrincipalMutationJournalRepository } from "../../../data/persistence/principalMutationJournalRepository";
 import { principalMutationJournalScopeId } from "../../../data/principals/principalMutationJournal";
 import { readJournaledPrincipalMutation } from "./principalMutationJournalManagement";
 import {

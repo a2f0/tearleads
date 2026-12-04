@@ -1,8 +1,10 @@
 # Custom Document Persistence
 
-Hosts that replace the built-in `DocumentsPersistence` adapter must implement
-the whole contract below; the SDK has no fallback for split create, split
-commit, void enqueue, or optional identity-probe adapter shapes.
+Hosts that replace the built-in
+[`DocumentsPersistence`](../../../packages/client-sdk/src/data/persistence/documents/types.ts)
+adapter must implement the whole contract below; the SDK has no fallback for
+split create, split commit, void enqueue, or optional identity-probe adapter
+shapes.
 
 `createDocumentWithHistoryCheckpoint(...)` atomically creates the canonical
 record, standard projections, host projection callback, birth history
@@ -12,13 +14,14 @@ callback or insertion failure rolls back every one of those effects. It returns
 restores that winner and its durable history. If another local row already owns
 the requested remote id (explicit or derived), it returns
 `{ status: "remote-alias", documentId, localId }` without creating anything.
-The SDK root exports the full return type as `DocumentBirthResult`.
+The SDK root exports the full return type as
+[`DocumentBirthResult`](../../../packages/client-sdk/src/data/persistence/documents/documentBirthResult.ts).
 Check both identities inside the birth transaction, preferring a same-local-id
 winner. The alias result refuses a second birth; it does not adopt, merge, or
 overwrite the existing row. A host reopening a known profile must resolve its
-persisted local id and open it without creation seeds; see
-[document identity](public-api.md#document-identity). Expired
-`stillCurrent` admission also returns `null` without applying the birth.
+persisted local id and open it without creation seeds; see [document
+identity](public-api.md#document-identity). Expired `stillCurrent` admission
+also returns `null` without applying the birth.
 
 Both `createDocumentWithHistoryCheckpoint` and `commitDocumentMutation` can
 receive an `attachmentNames` string. Store the supplied value with the document
@@ -148,9 +151,10 @@ again, so an adapter that installs peer rebases must maintain it:
 - `loadDocument` and `loadDocumentWithHistoryRestoreState` return it; the
   recovery reads it from there, not from a record in memory.
 
-`ContainerContentsPersistence` follows the same rule for a folder's metadata
-record in `commitMetadataMutation` and `settleAcceptedMetadataPendingUpdates`,
-and returns it from `loadContainerMetadataState`.
+[`ContainerContentsPersistence`](../../../packages/client-sdk/src/data/persistence/container-contents/containerContentsPersistenceTypes.ts)
+follows the same rule for a folder's metadata record in `commitMetadataMutation`
+and `settleAcceptedMetadataPendingUpdates`, and returns it from
+`loadContainerMetadataState`.
 
 `settleAcceptedPendingUpdates(...)` removes acknowledged updates from the queue
 only while the canonical record still has the response's security identity and

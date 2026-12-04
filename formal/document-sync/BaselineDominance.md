@@ -23,11 +23,11 @@ The abstraction maps to production at these seams:
 
 | Model action or predicate | Production implementation |
 | --- | --- |
-| `Dominated` | `isDocumentUpdateDominatedByBaseline` |
-| `ReadableBaseline` / `WholeBaseline` | `loadLatestReadableBaselineCoverage`, the coverage of the group `loadLatestStoredDocumentBaselineGroup` returns: the newest one at the epoch whose stored rows are still one whole group (`findLatestWholeStoredBaselineGroup`) and whose stored spans still run gapless from zero (`readStoredBaselineGroupCoverage`) |
-| `storedSegments` | a group's `document_updates` rows within the pull's bound. A served row whose columns no longer give the metadata hash its header signs fails the pull (`storedDocumentUpdateMetadataHash`) |
-| `coverage` | what the group's spans carry from zero: the counters `judgeDocumentBaselineGroup` reaches walking the segments in order when the group commits, and `readStoredBaselineGroupCoverage` walking its stored spans when it is served, never a vector a segment declares |
-| `Serve` / `RedirectServed` | `listMissingSyncUpdatesForResponse` through `selectServedSyncUpdates` |
+| `Dominated` | [`isDocumentUpdateDominatedByBaseline`](../../packages/api/src/documents/documentBaselineDominance.ts) |
+| `ReadableBaseline` / `WholeBaseline` | [`loadLatestReadableBaselineCoverage`](../../packages/api/src/documents/documentSyncBaselineRedirect.ts), the coverage of the group [`loadLatestStoredDocumentBaselineGroup`](../../packages/api/src/documents/documentStoredBaselineGroup.ts) returns: the newest one at the epoch whose stored rows are still one whole group ([`findLatestWholeStoredBaselineGroup`](../../packages/api/src/documents/documentStoredBaselineGroup.ts)) and whose stored spans still run gapless from zero ([`readStoredBaselineGroupCoverage`](../../packages/api/src/documents/documentStoredBaselineGroup.ts)) |
+| `storedSegments` | a group's `document_updates` rows within the pull's bound. A served row whose columns no longer give the metadata hash its header signs fails the pull ([`storedDocumentUpdateMetadataHash`](../../packages/api/src/documents/documentStoredBaselineGroup.ts)) |
+| `coverage` | what the group's spans carry from zero: the counters [`judgeDocumentBaselineGroup`](../../packages/api/src/documents/documentBaselineGroup.ts) reaches walking the segments in order when the group commits, and `readStoredBaselineGroupCoverage` walking its stored spans when it is served, never a vector a segment declares |
+| `Serve` / `RedirectServed` | [`listMissingSyncUpdatesForResponse`](../../packages/api/src/workflows/documents/mutations/syncPullResponse.ts) through [`selectServedSyncUpdates`](../../packages/api/src/documents/documentSyncBaselineRedirect.ts) |
 
 TLC explores the sync serve decision. The checked invariants require that:
 
@@ -110,16 +110,17 @@ registered bound.
 ## Assumptions and model boundary
 
 Distinct concurrent writers must have distinct peer IDs; otherwise a counter
-does not identify one operation history. `getRuntimePeerSeed` grants the
-persisted scoped seed to one live runtime; other concurrent runtimes in that
-scope receive memory-only seeds cached by their domain scope. Persistent pane
-namespaces retain separate device seeds, and the first runtime after a page
-reload can reuse its device seed under the existing tab lock. Each record's
-peer comes from that runtime seed, the signed-in user, and the record
-(`recordPeerSeed`), so two identities on one device never share a peer.
-Runtime seed regressions check isolation, stable reuse, and bounded
-device-storage keys.
-This mapping does not change the version-vector dominance predicate.
+does not identify one operation history.
+[`getRuntimePeerSeed`](../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts)
+grants the persisted scoped seed to one live runtime; other concurrent runtimes
+in that scope receive memory-only seeds cached by their domain scope. Persistent
+pane namespaces retain separate device seeds, and the first runtime after a page
+reload can reuse its device seed under the existing tab lock. Each record's peer
+comes from that runtime seed, the signed-in user, and the record
+([`recordPeerSeed`](../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts)),
+so two identities on one device never share a peer. Runtime seed regressions
+check isolation, stable reuse, and bounded device-storage keys. This mapping
+does not change the version-vector dominance predicate.
 
 This is exhaustive bounded model checking, not an unbounded mathematical proof.
 In the model, as in production, the server retains every accepted update, a

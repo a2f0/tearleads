@@ -9,12 +9,12 @@ the writer's writes nevertheless never depend on another device.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `RotateRoot`, `AuthorizedRotateRoot` | `assertGrantedPathsCurrentBelow` refuses stale granted paths; `assertDescendantRekeysWritable` checks a standalone revoker's retained authority; `planCarriedDescendantRekeys` signs the rekeys |
-| `WriteAccepts` | `assertContainerKekPathCurrent` in the SDK before any new ciphertext, and `assertContainerKekParentEdgesCurrent` in the API at commit |
-| `WriterRepairLeaf` | `buildAutomaticContainerRekeys` re-keys the writer's own container below a current parent, wrapping to the parent public key from `getParentWrappingPublicKey` |
-| `OtherMemberRepairsMid` | `prepareAutomaticContainerRekeys` on a device whose signer has write access at the stale level |
-| `WriterWrites` | `prepareAutomaticContainerRekeys` returns a plan only for a current path; otherwise `ContainerKekRepairInaccessibleError` parks the pass |
-| `WriterHoldsOnlyGrantedKeys` | `requireContainerPathUserAccess` authorizes a container rekey over the root-to-target path only, so a grant further down never reaches an ancestor |
+| `RotateRoot`, `AuthorizedRotateRoot` | [`assertGrantedPathsCurrentBelow`](../../packages/api/src/workflows/containers/mutations/shared/grantedPathCurrency.ts) refuses stale granted paths; [`assertDescendantRekeysWritable`](../../packages/api/src/workflows/containers/mutations/shared/descendantRekeyAccess.ts) checks a standalone revoker's retained authority; [`planCarriedDescendantRekeys`](../../packages/client-sdk/src/workflows/containers/child/rekey/carriedDescendantRekeys.ts) signs the rekeys |
+| `WriteAccepts` | [`assertContainerKekPathCurrent`](../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekCurrency.ts) in the SDK before any new ciphertext, and [`assertContainerKekParentEdgesCurrent`](../../packages/api/src/access/shared/internal/containerKekTargets.ts) in the API at commit |
+| `WriterRepairLeaf` | [`buildAutomaticContainerRekeys`](../../packages/client-sdk/src/workflows/documents/syncRekeys/syncAutomaticContainerRekeys.ts) re-keys the writer's own container below a current parent, wrapping to the parent public key from [`getParentWrappingPublicKey`](../../packages/client-sdk/src/data/containers/shared/projection.ts) |
+| `OtherMemberRepairsMid` | [`prepareAutomaticContainerRekeys`](../../packages/client-sdk/src/workflows/documents/syncRekeys/syncContainerRekeyPreparation.ts) on a device whose signer has write access at the stale level |
+| `WriterWrites` | `prepareAutomaticContainerRekeys` returns a plan only for a current path; otherwise [`ContainerKekRepairInaccessibleError`](../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekCurrency.ts) parks the pass |
+| `WriterHoldsOnlyGrantedKeys` | [`requireContainerPathUserAccess`](../../packages/crypto/src/keying/containerAccess/containerPathAccess.ts) authorizes a container rekey over the root-to-target path only, so a grant further down never reaches an ancestor |
 
 `RotateRoot` is a revocation: the revoked member keeps every root epoch minted
 so far. `RevokedReachesMid` and `RevokedReachesLeaf` close that set over parent
@@ -64,19 +64,22 @@ intermediate's other children.
 
 The model abstracts signatures, ciphertext, and policy evaluation. It has one
 granted container; production computes the carried set over the whole subtree
-and caps it at `MAX_ROTATION_CONTAINER_REKEYS`, past which the remainder repairs
-lazily rather than refuse a revocation
+and caps it at
+[`MAX_ROTATION_CONTAINER_REKEYS`](../../packages/validators/src/util/containerKekKeyringWire.ts),
+past which the remainder repairs lazily rather than refuse a revocation
 ([docs/limits-hard.md](../../docs/limits-hard.md#limits-that-trade-write-liveness)
-records that as a write-liveness trade). The matching precondition on a container's
-first direct grant, a current chain above it, is enforced by
-`assertParentKekStateCurrent` and is not modeled: the grant exists from `Init`.
-Ordinary group rematerialization retains organization-admin access: the policy
-mutation boundary requires organization admin even for a group's own admin
-(`lockOrganizationReadModelForPolicyMutation`). Leaving an ordinary group does
-not remove that independent root grant. The lost-authority configuration models
-standalone user-grant self-revocation; it does not claim that leaving the
-reserved Admins group is supported. Supplied carried rekeys still pass their own
-signed authorization checks before the final currency check. The API test
+records that as a write-liveness trade). The matching precondition on a
+container's first direct grant, a current chain above it, is enforced by
+[`assertParentKekStateCurrent`](../../packages/api/src/workflows/containers/mutations/shared/parentKekState.ts)
+and is not modeled: the grant exists from `Init`. Ordinary group
+rematerialization retains organization-admin access: the policy mutation
+boundary requires organization admin even for a group's own admin
+([`lockOrganizationReadModelForPolicyMutation`](../../packages/api/src/workflows/principals/principalPolicyMutationAuthorization.ts)).
+Leaving an ordinary group does not remove that independent root grant. The
+lost-authority configuration models standalone user-grant self-revocation; it
+does not claim that leaving the reserved Admins group is supported. Supplied
+carried rekeys still pass their own signed authorization checks before the final
+currency check. The API test
 [`inaccessibleIntermediateRepair.test.ts`](../../packages/api/src/routes/documents/inaccessibleIntermediateRepair.test.ts)
 and the SDK tests
 [`carriedDescendantRekeys.test.ts`](../../packages/client-sdk/src/workflows/containers/child/rekey/carriedDescendantRekeys.test.ts)

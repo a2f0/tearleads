@@ -263,15 +263,16 @@ Each tier is five Cloudflare Workers plus independent Terraform stacks:
 
 - [`packages/api`](../../packages/api/) deploys `tearleads-platform-api-<tier>`:
   the Hono API, two SQLite Durable Objects (`KeyValueStore`, which holds
-  sessions and tickets, and `RealtimeHub`, which owns every WebSocket), and the
-  Cron Triggers that run
-  [blob garbage collection](../sync/attachment-retention.md#operations) and
-  [document baseline stage cleanup](../sync/document-rotation-baselines.md) hourly
-  and [billing maintenance](billing/revenuecat-billing.md#billing-maintenance-worker)
-  every minute. A placement hint keeps it near PlanetScale Postgres in
-  `us-east-1`, because registration performs many sequential database queries
-  inside one transaction and cross-region round trips exceed Cloudflare's
-  response timeout even though the write commits.
+  sessions and tickets, and
+  [`RealtimeHub`](../../packages/api/src/worker/realtimeHubObject.ts), which
+  owns every WebSocket), and the Cron Triggers that run [blob garbage
+  collection](../sync/attachment-retention.md#operations) and [document baseline
+  stage cleanup](../sync/document-rotation-baselines.md) hourly and [billing
+  maintenance](billing/revenuecat-billing.md#billing-maintenance-worker) every
+  minute. A placement hint keeps it near PlanetScale Postgres in `us-east-1`,
+  because registration performs many sequential database queries inside one
+  transaction and cross-region round trips exceed Cloudflare's response timeout
+  even though the write commits.
 - [`packages/app-web`](../../packages/app-web/) deploys `tearleads-app-<tier>`
   and `tearleads-demo-<tier>` as Workers Static Assets,
   [`packages/website`](../../packages/website/) deploys the marketing site, and

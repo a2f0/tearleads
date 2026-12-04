@@ -43,19 +43,20 @@ Switching shells never remounts the runtime-owning subtrees (see the comment in
 [`shell/layout/Layout.tsx`](../packages/app/src/shell/layout/Layout.tsx)). Users
 can also switch shells via the taskbar/footer control or the Layout choice in
 Settings > General (Windowed or iPad / mobile); both record one choice with
-`NavigationModeOverrideProvider`, and neither appears in the native Capacitor
-app. The choice survives reloads; a saved
-windowed choice yields to routed mode on narrow or touch screens.
+[`NavigationModeOverrideProvider`](../packages/windowing/src/launcher/NavigationModeOverrideProvider.tsx),
+and neither appears in the native Capacitor app. The choice survives reloads; a
+saved windowed choice yields to routed mode on narrow or touch screens.
 
 ## Touch sizing keys off an attribute, not a media query
 
-`Layout` stamps `<html data-navigation-mode="routed">` whenever the routed shell
-is active (`useNavigationModeDocumentAttribute` from `@tearleads/windowing`).
-All touch sizing keys off that attribute — deliberately NOT
-`@media (pointer: coarse)`, because an iPad with a mouse reports a fine pointer
-but still renders the touch shell. The routed shell is also the desktop default,
-so mouse users get these sizes until they choose windowed mode. Stamping the
-root element also lets portaled menus and modals inherit the sizing.
+[`Layout`](../packages/app/src/shell/layout/Layout.tsx) stamps
+`<html data-navigation-mode="routed">` whenever the routed shell is active
+(`useNavigationModeDocumentAttribute` from `@tearleads/windowing`). All touch
+sizing keys off that attribute — deliberately NOT `@media (pointer: coarse)`,
+because an iPad with a mouse reports a fine pointer but still renders the touch
+shell. The routed shell is also the desktop default, so mouse users get these
+sizes until they choose windowed mode. Stamping the root element also lets
+portaled menus and modals inherit the sizing.
 
 Three Apple HIG rules drive the values (see the comment block in
 [`packages/ui/src/styles.routed.css`](../packages/ui/src/styles.routed.css),
@@ -122,16 +123,16 @@ overlays, and motion. Rules:
   [`packages/app/src/theme/themes.ts`](../packages/app/src/theme/themes.ts)
   (Dark, Light, and Dusk, in switcher cycle order; Dusk's block lives in the
   companion [`styles.dusk.css`](../packages/ui/src/styles.dusk.css)), which each
-  host profile offers; the windowing package's `ThemeProvider` stamps
+  host profile offers; the windowing package's
+  [`ThemeProvider`](../packages/windowing/src/theme/ThemeProvider.tsx) stamps
   `<html data-theme>` and `<html data-theme-scheme>` (`light` | `dark`). A rule
   that only cares whether surfaces are dark keys off the scheme, never a theme
   id. The scheme also sets `color-scheme`, at attribute specificity in the
-  windowing package's [`tokens.css`](../packages/windowing/src/tokens.css), so
-  a third-party `:root { color-scheme: light dark }` (pdf.js ships one) cannot
+  windowing package's [`tokens.css`](../packages/windowing/src/tokens.css), so a
+  third-party `:root { color-scheme: light dark }` (pdf.js ships one) cannot
   draw native controls dark under a light theme on a dark-mode OS. Structural
-  tokens are theme-independent by design. Dusk uses slate-blue
-  surfaces, ivory text, and muted blue emphasis; it has no decorative text
-  effects.
+  tokens are theme-independent by design. Dusk uses slate-blue surfaces, ivory
+  text, and muted blue emphasis; it has no decorative text effects.
 - Each component ships a sibling `.css` file imported by its `.tsx`; class names
   are composed with `classNames` from
   [`components/shared/classNames`](../packages/app/src/components/shared/classNames.ts).
@@ -149,9 +150,10 @@ shell separators use hairlines without weakening the borders of other controls.
 Keyboard focus uses an inset ring so scrolling toolbars do not clip it, and
 reduced-motion preferences disable chrome transitions, including the launcher.
 A text editor that fills its pane, such as the note body, renders through
-`MiniAppEditor`, which draws that ring in `--app-editor-focus-ring`: a
-theme-derived tone at the 3:1 non-text contrast floor rather than the text
-color, so the frame stays visible without glaring while the user types.
+[`MiniAppEditor`](../packages/app/src/components/mini-app/controls/MiniAppFormControls.tsx),
+which draws that ring in `--app-editor-focus-ring`: a theme-derived tone at the
+3:1 non-text contrast floor rather than the text color, so the frame stays
+visible without glaring while the user types.
 
 Floating windows have named, 28px minimum title-bar controls and truncate long
 titles before the control cluster. The taskbar marks the frontmost visible
@@ -170,11 +172,12 @@ maximized desktop window or an iPad reads as a long empty rule and strands a
 left-aligned label a screen away from the caret, so `--form-measure` (34rem)
 caps a column of entry controls.
 
-- `.mini-app-field` carries the cap, so every `MiniAppField`, including any new
-  form, gets it without opting in. The cap sits on the field, not the control,
-  so the label and any trailing affordance (clipboard button) stay grouped with
-  the input. `.mini-app-toolbar`'s inputs and selects still grow into their
-  slack but stop at the same measure.
+- `.mini-app-field` carries the cap, so every
+  [`MiniAppField`](../packages/app/src/components/mini-app/controls/MiniAppFormControls.tsx),
+  including any new form, gets it without opting in. The cap sits on the field,
+  not the control, so the label and any trailing affordance (clipboard button)
+  stay grouped with the input. `.mini-app-toolbar`'s inputs and selects still
+  grow into their slack but stop at the same measure.
 - A surface that **groups** fields caps the group too (`.backup-restore-main`,
   `.identity-manager-pin-forms`, `.identity-manager-recovery-key-form`,
   `.contact-document-fields`, `.contacts-detail-panel`). Otherwise the panel
@@ -211,7 +214,10 @@ caps a column of entry controls.
   the exception: it takes over its region (see [Modals](#modals)), so nothing
   sits beside its column, and it centers the column instead. Do not cap
   what wants the width — tables, virtualized lists, document editors
-  (`NoteDocument`, `EnvFile`, `JsonFileDocument`), and media previews.
+  ([`NoteDocument`](../packages/app/src/document-types/note/NoteDocument.tsx),
+  [`EnvFile`](../packages/app/src/document-types/env-file/EnvFile.tsx),
+  [`JsonFileDocument`](../packages/app/src/document-types/json-file/JsonFileDocument.tsx)),
+  and media previews.
 - Another standard answer is already used where it fits better: reflow into as
   many columns as fit (`.file-document-metadata`,
   `.identity-manager-pin-forms`, `.bundled-icon-picker-grid`).
@@ -230,10 +236,11 @@ a surface's own CSS keeps only its layout around the strip and the panel.
 - Tabs round their top corners only. Their bottom edge sits on the strip's
   baseline, and the selected tab's panel-colored bottom border opens it into
   the panel below.
-- The strip cancels `--mini-app-edge-inset`, which `MiniAppRoot` publishes as
-  its own padding plus the window body's `--window-content-inset`, so one rule
-  holds in a window, a routed pane, and a root with no padding. A strip outside
-  any root, as in Settings, cancels only the window's padding.
+- The strip cancels `--mini-app-edge-inset`, which
+  [`MiniAppRoot`](../packages/app/src/components/mini-app/layout/MiniAppRoot.tsx)
+  publishes as its own padding plus the window body's `--window-content-inset`,
+  so one rule holds in a window, a routed pane, and a root with no padding. A
+  strip outside any root, as in Settings, cancels only the window's padding.
 - Pass `leading` when the strip is the first thing on its surface (Settings,
   System Monitor, the Explorer sections hub). It then also sits flush under the
   app bar or window toolbar. A strip below a heading, as in Get Info or
@@ -276,7 +283,10 @@ surface the way a tab strip does, through the shared
 
 A table with sortable headings (Explorer's item list, Search's results, the
 blob list, the tracker index tables) lets its reader drag the edge between two
-columns. Pass `MiniAppTable` the control from `useMiniAppColumnWidths(storageKey)`
+columns. Pass
+[`MiniAppTable`](../packages/app/src/components/mini-app/tables/MiniAppTable.tsx)
+the control from
+[`useMiniAppColumnWidths(storageKey)`](../packages/app/src/components/mini-app/tables/MiniAppColumnWidths.ts)
 as `columnWidths`, and give each resizable column a `resizeLabel`
 ([`MiniAppColumnResize.tsx`](../packages/app/src/components/mini-app/tables/MiniAppColumnResize.tsx)):
 
@@ -331,7 +341,8 @@ size in feature CSS.
   and framed panel for a viewer that sizes its own frame. Only the note
   attachment preview uses it.
 - Set a runtime value in modal copy (the phrase a confirmation asks the user
-  to type, or the name of what the action changes) in `MiniAppModalHighlight`,
+  to type, or the name of what the action changes) in
+  [`MiniAppModalHighlight`](../packages/app/src/components/mini-app/overlays/MiniAppModal.tsx),
   not `<strong>`: `:root` sets `font-synthesis: none`, so weight alone renders
   as regular text wherever the monospace face ships no bold, as on Android.
 - [`e2e/modal-takeover.spec.ts`](../packages/app-web/e2e/modal-takeover.spec.ts)
@@ -360,11 +371,11 @@ The de-facto component library is [`packages/app/src/components`](../packages/ap
   that starts with its visible label and adds the context it leaves out. See
   the recovery key actions
   ([`components/identity/recovery-key/RecoveryKeyDisplay.tsx`](../packages/app/src/components/identity/recovery-key/RecoveryKeyDisplay.tsx)).
-- **Layout**: `MiniAppRoot` / `MiniAppHeader` / `MiniAppSection` /
-  `MiniAppPanel` / `MiniAppSidebar` / `MiniAppToolbar`
+- **Layout**: `MiniAppRoot` /
+  [`MiniAppHeader`](../packages/app/src/components/mini-app/layout/MiniAppHeader.tsx)
+  / `MiniAppSection` / `MiniAppPanel` / `MiniAppSidebar` / `MiniAppToolbar`
   ([`components/mini-app/layout/`](../packages/app/src/components/mini-app/layout/)),
-  modals via the primitives in
-  [Modals](#modals).
+  modals via the primitives in [Modals](#modals).
 - **Checkboxes**: use `MiniAppCheckbox`
   ([`components/mini-app/controls/MiniAppCheckbox.tsx`](../packages/app/src/components/mini-app/controls/MiniAppCheckbox.tsx))
   with a clickable label. It owns the bordered square, checked fill and

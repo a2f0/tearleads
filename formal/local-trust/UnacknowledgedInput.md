@@ -7,13 +7,13 @@ identity.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Discover` | `upsertDiscoveredDocumentsInTransaction` (set reads and the per-row walk) returns `loadPendingCreateSummary` unchanged |
-| `DeferLinkDiscovery` / `linkedScope` | `withoutDeferredDocumentLinks` preserves pending link projections in single and batched discovery |
-| `VerifyCreate` | `adoptExistingRemoteDocument` checks `assertExpectedAdoptionScope` and verifies the projection |
+| `Discover` | [`upsertDiscoveredDocumentsInTransaction`](../../packages/client-sdk/src/data/persistence/documents/internal/discoveredDocumentUpsert.ts) (set reads and the per-row walk) returns [`loadPendingCreateSummary`](../../packages/client-sdk/src/data/persistence/documents/internal/pendingCreateAdoption.ts) unchanged |
+| `DeferLinkDiscovery` / `linkedScope` | [`withoutDeferredDocumentLinks`](../../packages/client-sdk/src/workflows/container-contents/documentLinks/deferredDocumentLinks.ts) preserves pending link projections in single and batched discovery |
+| `VerifyCreate` | [`adoptExistingRemoteDocument`](../../packages/client-sdk/src/workflows/documents/create/createAdoption.ts) checks [`assertExpectedAdoptionScope`](../../packages/client-sdk/src/workflows/documents/create/createAdoption.ts) and verifies the projection |
 | `SwitchIdentity` | `IdentityService.setKeyPairs` changes the active signing identity |
 | `BeginLogin` / `FinishLogin` / `CheckLoginIdentity` | `SessionService.login` captures and rechecks the identity snapshot, dropping a login that finishes under another identity |
 | `EnforceLoginBinding` | `SessionIdentityAcknowledgments.assertMatches` runs before pinning login's user ID |
-| `HostRestore` / `CheckRestoreIdentity` | `useRestorePersistedSession` compares the live signing fingerprint before applying persisted context |
+| `HostRestore` / `CheckRestoreIdentity` | [`useRestorePersistedSession`](../../packages/app/src/providers/crypto/CryptoSessionProvider.tsx) compares the live signing fingerprint before applying persisted context |
 | `acknowledged` | `SessionIdentityAcknowledgments.remember` records successful auth and host-restored context |
 
 The configuration has two identities, two user IDs, and two document scopes.

@@ -4,7 +4,7 @@ import { createTestExecSql } from "@tearleads/test-utils";
 import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
 import { principalMutationJournalFixture } from "../../../test/helpers/data/principalMutationJournalFixture";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
-import { PrincipalMutationJournalRepository } from "../../data/persistence/principalMutationJournalPersistence";
+import { PrincipalMutationJournalRepository } from "../../data/persistence/principalMutationJournalRepository";
 import { sealPrincipalMutation } from "../../data/principals/principalMutationJournal";
 import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import { Tearleads } from "../../Tearleads";

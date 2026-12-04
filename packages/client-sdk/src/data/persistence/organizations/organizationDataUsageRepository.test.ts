@@ -8,7 +8,7 @@ import {
 } from "../../sqlite/schema/organizationDataUsageSchema";
 import { getClientSQLitePersistenceRuntime } from "../../sqlite/sqlitePersistenceRuntime";
 import { ensureSqlTables } from "../../sqlite/sqlTableSchema";
-import { OrganizationDataUsageRepository } from "./organizationDataUsagePersistence";
+import { OrganizationDataUsageRepository } from "./organizationDataUsageRepository";
 
 const ORGANIZATION_ID = "organization-usage-1";
 const REQUESTER_1 = "requester-1";

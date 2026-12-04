@@ -135,6 +135,52 @@ export function checkDocuments(
   return { issues, external };
 }
 
+/** Where a link in `document` points. */
+export type LinkDestination =
+  /** A repository path, from a relative link or a link to `main` on GitHub. */
+  | {
+      readonly kind: "path";
+      readonly path: string;
+      readonly fragment: string | undefined;
+    }
+  /** A fragment of the linking document itself. */
+  | { readonly kind: "self"; readonly fragment: string | undefined }
+  | { readonly kind: "outside" }
+  /** Another site; `url` is set for the HTTP links worth probing. */
+  | { readonly kind: "external"; readonly url: string | null };
+
+export function linkDestination(
+  document: string,
+  target: string,
+): LinkDestination {
+  const repositoryLink = repositoryUrlPattern.exec(target);
+  if (repositoryLink !== null) {
+    return {
+      kind: "path",
+      path: decodePath(repositoryLink[1] ?? ""),
+      fragment: repositoryLink[2]?.slice(1),
+    };
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) {
+    return { kind: "external", url: /^https?:/i.test(target) ? target : null };
+  }
+  if (target.startsWith("//")) return { kind: "external", url: null };
+  const hashIndex = target.indexOf("#");
+  const pathPart = (
+    hashIndex === -1 ? target : target.slice(0, hashIndex)
+  ).replace(/\?.*$/, "");
+  const fragment = hashIndex === -1 ? undefined : target.slice(hashIndex + 1);
+  if (pathPart === "") return { kind: "self", fragment };
+  const decoded = decodePath(pathPart);
+  const resolved = decoded.startsWith("/")
+    ? posix.normalize(decoded.slice(1))
+    : posix.normalize(posix.join(posix.dirname(document), decoded));
+  if (resolved === ".." || resolved.startsWith("../")) {
+    return { kind: "outside" };
+  }
+  return { kind: "path", path: resolved, fragment };
+}
+
 function checkTarget(
   repo: RepositoryFiles,
   document: string,
@@ -142,38 +188,25 @@ function checkTarget(
   anchorsOf: (file: string) => Set<string>,
   addExternal: (url: string) => void,
 ): string | null {
-  const repositoryLink = repositoryUrlPattern.exec(target);
-  if (repositoryLink !== null) {
-    return checkRepositoryPath(
-      repo,
-      decodePath(repositoryLink[1] ?? ""),
-      repositoryLink[2]?.slice(1),
-      anchorsOf,
-    );
+  const destination = linkDestination(document, target);
+  switch (destination.kind) {
+    case "external":
+      if (destination.url !== null) addExternal(destination.url);
+      return null;
+    case "outside":
+      return "link leaves the repository";
+    case "self":
+      return destination.fragment === undefined || destination.fragment === ""
+        ? null
+        : checkFragment(repo, document, destination.fragment, anchorsOf);
+    case "path":
+      return checkRepositoryPath(
+        repo,
+        destination.path,
+        destination.fragment,
+        anchorsOf,
+      );
   }
-  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) {
-    if (/^https?:/i.test(target)) addExternal(target);
-    return null;
-  }
-  if (target.startsWith("//")) return null;
-  const hashIndex = target.indexOf("#");
-  const pathPart = (
-    hashIndex === -1 ? target : target.slice(0, hashIndex)
-  ).replace(/\?.*$/, "");
-  const fragment = hashIndex === -1 ? undefined : target.slice(hashIndex + 1);
-  if (pathPart === "") {
-    return fragment === undefined || fragment === ""
-      ? null
-      : checkFragment(repo, document, fragment, anchorsOf);
-  }
-  const decoded = decodePath(pathPart);
-  const resolved = decoded.startsWith("/")
-    ? posix.normalize(decoded.slice(1))
-    : posix.normalize(posix.join(posix.dirname(document), decoded));
-  if (resolved === ".." || resolved.startsWith("../")) {
-    return "link leaves the repository";
-  }
-  return checkRepositoryPath(repo, resolved, fragment, anchorsOf);
 }
 
 function decodePath(path: string): string {

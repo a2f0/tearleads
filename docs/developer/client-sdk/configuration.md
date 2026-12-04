@@ -19,7 +19,7 @@ Client capabilities:
 | `tearleads.twoFactor` | TOTP two-factor enrollment, confirmation, recovery codes, and status (see [local keyring](./local-keyring.md)) |
 | `tearleads.network` | online/offline state passed into sync workflows |
 | `tearleads.apiVersion` | latest `X-Tearleads-Api-Version` response header, for diagnostics |
-| `tearleads.subscribeApiNetworkFailures` | every API request that got no response (plain cancellations excluded), with its secret-free `ApiNetworkFailureDetails`, for diagnostics (see [API network failures](../api/api-network-failures.md#reporting-to-sentry)) |
+| `tearleads.subscribeApiNetworkFailures` | every API request that got no response (plain cancellations excluded), with its secret-free [`ApiNetworkFailureDetails`](../../../packages/api-client/src/networkFailure.ts), for diagnostics (see [API network failures](../api/api-network-failures.md#reporting-to-sentry)) |
 | `tearleads.apiRequests` | per-identity HTTP attempt counts and timings (see [API Request Counts](./runtime-behavior.md#api-request-counts)) |
 | `tearleads.events` | remote event list passed into sync workflows |
 | `tearleads.runtime` | workflow runtime input snapshots for host stores and providers |

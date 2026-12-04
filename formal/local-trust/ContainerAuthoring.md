@@ -7,12 +7,12 @@ not. The server may echo any plan the client signs without checking authority.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `FetchVerifiedProjection` | `unwrapContainerKekPath` verifies the signed path before exposing keys to the materialized planners |
-| `CanAuthor` / `SignMutation` / `CheckAuthorAccess` | `assertContainerAuthorAccess` checks current membership in the verified path before creating a signed event |
-| `EchoAcknowledgement` / `AcknowledgementsHaveAuthority` | `acknowledgeContainerMutation` and `acknowledgeDocumentMutation` may trust matching local plans only after authoring checked permission |
-| `ForgedAcknowledgement` / `CheckAcknowledgedHead` | `assertResponseIdentity` refuses a response whose `manifestHash`, `eventHash`, or epoch differs from the signed plan, and `assertResponseCommitments` refuses mismatched KEK commitments, before any checkpoint advances |
-| `AcknowledgedCheckpointIsSigned` | `locallyAcknowledgedContainerMutationHead` builds the checkpoint only from the plan's `manifest` and `manifestHash`, and only after `assertResponseIdentity` matched the response's head to it |
-| `RefuseMutation` / `DocumentRefusalsAreVisible` | `recordDocumentAuthorAccessFailure` records the local permission denial as a terminal 403 for pending document creation |
+| `FetchVerifiedProjection` | [`unwrapContainerKekPath`](../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekPath.ts) verifies the signed path before exposing keys to the materialized planners |
+| `CanAuthor` / `SignMutation` / `CheckAuthorAccess` | [`assertContainerAuthorAccess`](../../packages/client-sdk/src/data/containers/shared/authorAccess.ts) checks current membership in the verified path before creating a signed event |
+| `EchoAcknowledgement` / `AcknowledgementsHaveAuthority` | [`acknowledgeContainerMutation`](../../packages/client-sdk/src/data/containers/shared/mutationAcknowledgement.ts) and [`acknowledgeDocumentMutation`](../../packages/client-sdk/src/data/documents/shared/sync/mutationAcknowledgement.ts) may trust matching local plans only after authoring checked permission |
+| `ForgedAcknowledgement` / `CheckAcknowledgedHead` | [`assertResponseIdentity`](../../packages/client-sdk/src/data/containers/shared/mutationAcknowledgement.ts) refuses a response whose `manifestHash`, `eventHash`, or epoch differs from the signed plan, and [`assertResponseCommitments`](../../packages/client-sdk/src/data/containers/shared/mutationAcknowledgement.ts) refuses mismatched KEK commitments, before any checkpoint advances |
+| `AcknowledgedCheckpointIsSigned` | [`locallyAcknowledgedContainerMutationHead`](../../packages/client-sdk/src/data/containers/shared/mutationAcknowledgement.ts) builds the checkpoint only from the plan's `manifest` and `manifestHash`, and only after `assertResponseIdentity` matched the response's head to it |
+| `RefuseMutation` / `DocumentRefusalsAreVisible` | [`recordDocumentAuthorAccessFailure`](../../packages/client-sdk/src/workflows/documents/authorAccessFailure.ts) records the local permission denial as a terminal 403 for pending document creation |
 
 The bounded choices cover read, write, and admin grants; child, system, and
 document creation and link/unlink; sharing, revocation, rekeying, and moves.

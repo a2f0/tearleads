@@ -7,13 +7,13 @@ signed into a document purge or unlink, and the path at the server commit.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `CheckCandidate` | `createSubtreePurgeScope` verifies candidate ancestry before destructive operations |
-| `LocalPlacementCurrent` | `snapshotContainerStates` owns captured placement fields so live store updates cannot replace them |
-| `Prepare` | `assertSubtreePurgePath` checks the exact path that document purge and unlink requests cite, including the selected root's signed parent |
-| `RestoreRoot` | `readLocalPurgeScope` compares captured root placement before dispatch; `assertSubtreePurgePath`, `verifiedRemoteScope` and `rootPlacementIsCurrent` compare the root's signed parent, so a settled restore without a local intent is also refused |
-| `RestoreIntent` | `hasUnsettledDocumentPlacement` and `readPendingMoves` detect candidate and selected-root placement intents, including parked intents |
-| `Commit` | `beforeSubmit` rechecks local scope; `deleteContainerWithExecutor` checks the required ancestor after locking current organization state |
-| `CanCommit` | `assertLocalPurgeScope`, `deleteStoredDocumentIfMatches` and `deleteStoredContainers` preserve local placement inside their deletion transactions |
+| `CheckCandidate` | [`createSubtreePurgeScope`](../../packages/client-sdk/src/workflows/container-contents/container-state/purge/purgeTreeScope.ts) verifies candidate ancestry before destructive operations |
+| `LocalPlacementCurrent` | [`snapshotContainerStates`](../../packages/client-sdk/src/workflows/container-contents/container-state/purge/purgeTreeCollection.ts) owns captured placement fields so live store updates cannot replace them |
+| `Prepare` | [`assertSubtreePurgePath`](../../packages/client-sdk/src/workflows/documents/purge/subtreePurgeScope.ts) checks the exact path that document purge and unlink requests cite, including the selected root's signed parent |
+| `RestoreRoot` | [`readLocalPurgeScope`](../../packages/client-sdk/src/workflows/container-contents/container-state/purge/readLocalPurgeScope.ts) compares captured root placement before dispatch; `assertSubtreePurgePath`, [`verifiedRemoteScope`](../../packages/client-sdk/src/workflows/container-contents/container-state/purge/purgeTreeScope.ts) and [`rootPlacementIsCurrent`](../../packages/client-sdk/src/workflows/container-contents/container-state/purge/purgeTreeScope.ts) compare the root's signed parent, so a settled restore without a local intent is also refused |
+| `RestoreIntent` | [`hasUnsettledDocumentPlacement`](../../packages/client-sdk/src/data/persistence/container-contents/documentPurgePlacement.ts) and [`readPendingMoves`](../../packages/client-sdk/src/workflows/container-contents/container-state/purge/purgeTreeScope.ts) detect candidate and selected-root placement intents, including parked intents |
+| `Commit` | `beforeSubmit` rechecks local scope; [`deleteContainerWithExecutor`](../../packages/api/src/workflows/containers/deleteContainer.ts) checks the required ancestor after locking current organization state |
+| `CanCommit` | [`assertLocalPurgeScope`](../../packages/client-sdk/src/workflows/container-contents/container-state/purge/localPurgeScope.ts), [`deleteStoredDocumentIfMatches`](../../packages/client-sdk/src/data/persistence/documents/internal/documentDeletionPersistence.ts) and [`deleteStoredContainers`](../../packages/client-sdk/src/data/persistence/container-contents/containerDeletionPersistence.ts) preserve local placement inside their deletion transactions |
 | `DeletionStaysInScope` | `requiredAncestorId` binds descendant deletion to the chosen root and requires the root's non-null captured parent to remain an ancestor; document mutations cite exact manifest paths |
 
 Bounds are one candidate, four operation kinds, one placement move, and one
@@ -37,11 +37,12 @@ chain.
 Implementation tests also cover local ancestors changing during remote
 verification.
 
-Before the scope runs, `settlePurgeScopeMoves` waits for the moves this device
-queued inside it to reach the server, so a purge soon after Move to Trash does
-not meet `RestoreIntent` refusals for its own trashing. The wait only delays
-`CheckCandidate` and changes no guard, so it adds no model action: any intent
-still queued afterwards is refused.
+Before the scope runs,
+[`settlePurgeScopeMoves`](../../packages/client-sdk/src/workflows/container-contents/container-state/purge/purgeMoveSettlement.ts)
+waits for the moves this device queued inside it to reach the server, so a purge
+soon after Move to Trash does not meet `RestoreIntent` refusals for its own
+trashing. The wait only delays `CheckCandidate` and changes no guard, so it adds
+no model action: any intent still queued afterwards is refused.
 
 Cryptographic verification is abstracted as an authenticated membership fact;
 this model does not prove signature correctness or multiple concurrent moves.

@@ -13,7 +13,7 @@ import {
   writeLoroIsolationInTransaction,
   writeLoroWindowInTransaction,
 } from "./loroWindowPersistence";
-import { RecordedAttachmentSlotRepository } from "./recordedAttachmentSlotPersistence";
+import { RecordedAttachmentSlotRepository } from "./recordedAttachmentSlotRepository";
 import { writeRotationAvailabilityInTransaction } from "./rotationAvailabilityPersistence";
 
 const APP_KIND = "container-metadata";

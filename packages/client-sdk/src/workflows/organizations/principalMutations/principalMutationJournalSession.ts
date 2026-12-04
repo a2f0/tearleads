@@ -4,7 +4,7 @@ import { assertProjectionVerificationCurrent } from "../../../data/keyingProject
 import {
   PrincipalMutationJournalRepository,
   type PrincipalMutationJournalRow,
-} from "../../../data/persistence/principalMutationJournalPersistence";
+} from "../../../data/persistence/principalMutationJournalRepository";
 import {
   type AuthoredPrincipalMutation,
   openPrincipalMutation,

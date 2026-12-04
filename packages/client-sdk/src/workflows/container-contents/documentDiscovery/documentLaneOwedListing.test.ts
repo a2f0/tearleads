@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { DocumentLaneRevalidationRepository } from "../../../data/persistence/container-contents/documentLaneRevalidations";
+import { DocumentLaneRevalidationRepository } from "../../../data/persistence/container-contents/documentLaneRevalidationRepository";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import {
   laneLister,

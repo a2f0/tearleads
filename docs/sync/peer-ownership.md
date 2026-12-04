@@ -12,12 +12,13 @@ frontier, only its [peer owner](../glossary/sync.md#peer-owner) may write
 
 A writer derives a separate peer id for each document or container it writes,
 from a seed that never leaves its device, the signed-in user, and the record
-(`recordPeerSeed`). Another member therefore cannot read a device's peer id on
-a document from that device's updates to other documents: it first sees the
-peer id in the device's first commit on the document, and by then the device's
-user owns it. Two identities on one device also never write one history under
-one peer id. The first update of a new container's metadata, organization
-profile, or roster profile goes under a fresh peer id that is never reused.
+([`recordPeerSeed`](../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts)).
+Another member therefore cannot read a device's peer id on a document from that
+device's updates to other documents: it first sees the peer id in the device's
+first commit on the document, and by then the device's user owns it. Two
+identities on one device also never write one history under one peer id. The
+first update of a new container's metadata, organization profile, or roster
+profile goes under a fresh peer id that is never reused.
 
 This page covers the dependency rule, what a device does when the server
 refuses it under either rule, and what remains open. The rules and the
@@ -78,13 +79,13 @@ The rebase never cuts what the device knows is committed (on a refused peer,
 below the named frontier; on any other peer, what it has seen committed):
 writing it again under the fresh peer would duplicate it for every reader. If
 the cut would reach such an operation the rebase throws
-`PeerRebaseCommittedCutError`, and the pass records the refusal as a terminal
-failure. The server refuses an update that depends on an uncommitted
-operation, and pull settlement closes committed versions over accepted
-dependencies, so only a forged committed operation gets there. A refusal that
-names no frontiers, such as an unlink's, fails that operation; the document's
-next sync draws the refusal with its frontiers and recovers, so a retry builds
-on the result.
+[`PeerRebaseCommittedCutError`](../../packages/client-sdk/src/data/documents/shared/sync/peerRebase.ts),
+and the pass records the refusal as a terminal failure. The server refuses an
+update that depends on an uncommitted operation, and pull settlement closes
+committed versions over accepted dependencies, so only a forged committed
+operation gets there. A refusal that names no frontiers, such as an unlink's,
+fails that operation; the document's next sync draws the refusal with its
+frontiers and recovers, so a retry builds on the result.
 
 A document's fresh peer comes from a new random salt its record keeps
 (`peer_salt`), so a reload writes on that peer and not the refused one. One
@@ -198,12 +199,13 @@ never rebases at such a frontier. What it does depends on which rule refused it.
 sends the lost operations again. It replaces its queue with ordered update
 segments bounded by the sync request ceiling, holding every operation from the
 named frontier on each such peer together with what the queue already held,
-under the operations' own ids. Remote resets (`buildResetPlans`) segment large
-republished histories the same way. The document, its history, its writer peer,
-and its recovery generation stay as they are; the same fenced transaction as a
-rebase's replaces the queue and raises the record's committed version. A
-refusal names only the peers an update depends on directly, so one that depends
-on several lost peers is refused once for each before it lands.
+under the operations' own ids. Remote resets
+([`buildResetPlans`](../../packages/client-sdk/src/workflows/documents/remoteReset/remoteResetPlans.ts))
+segment large republished histories the same way. The document, its history, its
+writer peer, and its recovery generation stay as they are; the same fenced
+transaction as a rebase's replaces the queue and raises the record's committed
+version. A refusal names only the peers an update depends on directly, so one
+that depends on several lost peers is refused once for each before it lands.
 
 A relay's updates start below operations the device knows are committed, so the
 queue no longer shows them as such. The install therefore raises the record's
@@ -222,7 +224,7 @@ recording a terminal failure row, and the next pass sends the queue.
 a regressed frontier, the device may not extend another user's peer and parks.
 The queue, the document, and its history stay as they are; the document stays
 readable and editable, and new edits join the queue. The pass reports
-`DOCUMENT_PEER_RESTORE_AWAITS_OWNER_ERROR_CODE`
+[`DOCUMENT_PEER_RESTORE_AWAITS_OWNER_ERROR_CODE`](../../packages/client-sdk/src/workflows/documents/sync/syncPeerRebase.ts)
 (`document_peer_restore_awaits_owner`) to `onTerminalSubmitFailure`, as it
 reports an
 [ancestor repair it cannot make](../developer/client-sdk/public-api.md#public-api-entry-points),

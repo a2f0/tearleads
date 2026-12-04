@@ -97,8 +97,9 @@ type AccessManifestHash = string;
 ```
 
 `AccessManifestHash` is the digest of the canonical serialization of
-`AccessManifest`. It is stored and referenced beside the manifest, not inside
-the manifest payload being hashed.
+[`AccessManifest`](../../packages/crypto/src/keying/access/accessManifestTypes.ts).
+It is stored and referenced beside the manifest, not inside the manifest payload
+being hashed.
 
 Clients verify:
 
@@ -172,8 +173,9 @@ when their next write target set is derived.
 
 ### Derived Document Access Views
 
-A document access view (`VerifiedDocumentKekTargets`) is a deterministic
-projection:
+A document access view
+([`VerifiedDocumentKekTargets`](../../packages/crypto/src/keying/containerKek/contentKeyTargetTypes.ts))
+is a deterministic projection:
 
 ```ts
 type VerifiedDocumentKekTargets = {

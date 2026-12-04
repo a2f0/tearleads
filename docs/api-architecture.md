@@ -45,44 +45,44 @@ Write surfaces:
 
 | Capability | Route | Validator |
 | --- | --- | --- |
-| Request auth challenge | `POST /auth/challenge` | `ChallengeRequest` |
-| Verify auth challenge | `POST /auth/verify` | `VerifyRequest` |
-| Register identity and bootstrap root state | `POST /auth/register` | `RegistrationRequest` |
+| Request auth challenge | `POST /auth/challenge` | [`ChallengeRequest`](../packages/validators/src/request/auth/challenge.ts) |
+| Verify auth challenge | `POST /auth/verify` | [`VerifyRequest`](../packages/validators/src/request/auth/verify.ts) |
+| Register identity and bootstrap root state | `POST /auth/register` | [`RegistrationRequest`](../packages/validators/src/request/registration.ts) |
 | Destroy current session | `POST /auth/logout` | n/a |
 | Destroy a user session | `DELETE /auth/sessions/:sessionId` | n/a |
 | Mint a one-time websocket ticket | `POST /auth/ws-ticket` | n/a |
 | Start two-factor setup | `POST /auth/two-factor/setup` | n/a |
-| Turn two-factor on with an authenticator code | `POST /auth/two-factor/enable` | `TwoFactorEnableRequest` |
-| Turn two-factor off | `POST /auth/two-factor/disable` | `TwoFactorConfirmationRequest` |
+| Turn two-factor on with an authenticator code | `POST /auth/two-factor/enable` | [`TwoFactorEnableRequest`](../packages/validators/src/request/auth/twoFactor.ts) |
+| Turn two-factor off | `POST /auth/two-factor/disable` | [`TwoFactorConfirmationRequest`](../packages/validators/src/request/auth/twoFactor.ts) |
 | Replace two-factor recovery codes | `POST /auth/two-factor/recovery-codes` | `TwoFactorConfirmationRequest` |
-| Commit the next [user device state](./developer/user-device-state.md#api) | `PUT /auth/device-state` | `CommitUserDeviceStateRequest` |
-| Create an organization | `POST /organizations` | `CreateOrganizationRequest` |
-| Update the organization profile | `PUT /organizations/:organizationId/profile` | `UpdateOrganizationProfileRequest` |
-| Atomically advance a group policy and its signed organization-directory head | `PUT /organizations/:organizationId/groups/:groupId/policy-commit` | `CommitOrganizationGroupPolicyRequest` |
-| Atomically create an organization group and advance its signed directory | `POST /organizations/:organizationId/groups` | `CreateOrganizationGroupWithPolicyRequest` |
-| Delete an organization group | `DELETE /organizations/:organizationId/groups/:groupId` | `DeleteOrganizationGroupRequest` |
-| Bind encrypted roster profile document | `PUT /organizations/:organizationId/roster/:userId` | `UpdateOrganizationRosterEntryRequest` |
-| Require two-factor authentication of a member | `PUT /organizations/:organizationId/roster/:userId/two-factor` | `UpdateOrganizationRosterTwoFactorRequest` |
-| Create container with metadata document | `POST /containers/with-metadata-document` | `ContainerCreateWithMetadataDocumentRequest` |
-| Share container | `POST /containers/:containerId/share` | `ContainerMutationRequest` |
-| Revoke container grant | `POST /containers/:containerId/revoke` | `ContainerRotationRequest` |
+| Commit the next [user device state](./developer/user-device-state.md#api) | `PUT /auth/device-state` | [`CommitUserDeviceStateRequest`](../packages/validators/src/request/auth/userDeviceState.ts) |
+| Create an organization | `POST /organizations` | [`CreateOrganizationRequest`](../packages/validators/src/request/organizationProvisioning.ts) |
+| Update the organization profile | `PUT /organizations/:organizationId/profile` | [`UpdateOrganizationProfileRequest`](../packages/validators/src/request/organization.ts) |
+| Atomically advance a group policy and its signed organization-directory head | `PUT /organizations/:organizationId/groups/:groupId/policy-commit` | [`CommitOrganizationGroupPolicyRequest`](../packages/validators/src/request/principal.ts) |
+| Atomically create an organization group and advance its signed directory | `POST /organizations/:organizationId/groups` | [`CreateOrganizationGroupWithPolicyRequest`](../packages/validators/src/request/organization.ts) |
+| Delete an organization group | `DELETE /organizations/:organizationId/groups/:groupId` | [`DeleteOrganizationGroupRequest`](../packages/validators/src/request/organization.ts) |
+| Bind encrypted roster profile document | `PUT /organizations/:organizationId/roster/:userId` | [`UpdateOrganizationRosterEntryRequest`](../packages/validators/src/request/organization.ts) |
+| Require two-factor authentication of a member | `PUT /organizations/:organizationId/roster/:userId/two-factor` | [`UpdateOrganizationRosterTwoFactorRequest`](../packages/validators/src/request/organization.ts) |
+| Create container with metadata document | `POST /containers/with-metadata-document` | [`ContainerCreateWithMetadataDocumentRequest`](../packages/validators/src/request/containerMetadata.ts) |
+| Share container | `POST /containers/:containerId/share` | [`ContainerMutationRequest`](../packages/validators/src/request/container.ts) |
+| Revoke container grant | `POST /containers/:containerId/revoke` | [`ContainerRotationRequest`](../packages/validators/src/request/container.ts) |
 | Rekey container | `POST /containers/:containerId/rekey` | `ContainerRotationRequest` |
 | Move container | `POST /containers/:containerId/move` | `ContainerRotationRequest` |
-| Re-cite a held container's current ancestor path | `POST /containers/:containerId/recite` | `ContainerReciteRequest` |
+| Re-cite a held container's current ancestor path | `POST /containers/:containerId/recite` | [`ContainerReciteRequest`](../packages/validators/src/request/container.ts) |
 | Delete container | `DELETE /containers/:containerId` | n/a |
-| Create document | `POST /documents` | `DocumentCreateRequest` |
-| Link document to container | `POST /documents/:documentId/link` | `DocumentLinkSetMutationRequest` |
+| Create document | `POST /documents` | [`DocumentCreateRequest`](../packages/validators/src/request/document.ts) |
+| Link document to container | `POST /documents/:documentId/link` | [`DocumentLinkSetMutationRequest`](../packages/validators/src/request/document.ts) |
 | Unlink document from container | `POST /documents/:documentId/unlink` | `DocumentLinkSetMutationRequest` |
-| Purge a document | `POST /documents/:documentId/purge` | `DocumentPurgeRequest` |
-| Sync encrypted Loro updates | `POST /documents/:documentId/sync` | `DocumentSyncRequest` |
-| Open a staged rotation baseline | `POST /documents/:documentId/baseline-stages` | `DocumentBaselineStageOpenRequest` |
+| Purge a document | `POST /documents/:documentId/purge` | [`DocumentPurgeRequest`](../packages/validators/src/request/document.ts) |
+| Sync encrypted Loro updates | `POST /documents/:documentId/sync` | [`DocumentSyncRequest`](../packages/validators/src/request/documentSyncSchema.ts) |
+| Open a staged rotation baseline | `POST /documents/:documentId/baseline-stages` | [`DocumentBaselineStageOpenRequest`](../packages/validators/src/request/documentBaselineStage.ts) |
 | Upload a staged rotation-baseline segment | `PUT /documents/:documentId/baseline-stages/:baselineId/segments/:segmentIndex` | `DocumentSyncOutgoingUpdate` |
-| Attach a write header to a staged baseline segment | `PUT /documents/:documentId/baseline-stages/:baselineId/segments/:segmentIndex/write-header` | `DocumentBaselineStageWriteHeaderRequest` |
+| Attach a write header to a staged baseline segment | `PUT /documents/:documentId/baseline-stages/:baselineId/segments/:segmentIndex/write-header` | [`DocumentBaselineStageWriteHeaderRequest`](../packages/validators/src/request/documentBaselineStage.ts) |
 | Discard a staged rotation baseline | `DELETE /documents/:documentId/baseline-stages/:baselineId` | n/a |
-| Initiate multipart blob stage (returns the first parts' upload sources) | `POST /blobs/stages/multipart` | `InitiateMultipartBlobStageRequest` |
-| Authorize a later or renewed direct multipart blob part | `POST /blobs/stages/multipart/:stageId/parts/:partNumber/upload` | `MultipartBlobPartUploadRequest` |
-| Bind or replace blob attachment (completes a staged upload) | `POST /blobs/:blobId/attachment-bindings` | `BlobAttachmentBindRequest` |
-| Detach blob attachment | `POST /blobs/:blobId/attachment-bindings/:bindingId/detach` | `BlobAttachmentDetachRequest` |
+| Initiate multipart blob stage (returns the first parts' upload sources) | `POST /blobs/stages/multipart` | [`InitiateMultipartBlobStageRequest`](../packages/validators/src/request/blob.ts) |
+| Authorize a later or renewed direct multipart blob part | `POST /blobs/stages/multipart/:stageId/parts/:partNumber/upload` | [`MultipartBlobPartUploadRequest`](../packages/validators/src/operation/multipartPartUploads.ts) |
+| Bind or replace blob attachment (completes a staged upload) | `POST /blobs/:blobId/attachment-bindings` | [`BlobAttachmentBindRequest`](../packages/validators/src/request/blob.ts) |
+| Detach blob attachment | `POST /blobs/:blobId/attachment-bindings/:bindingId/detach` | [`BlobAttachmentDetachRequest`](../packages/validators/src/request/blob.ts) |
 
 Read surfaces:
 
@@ -194,9 +194,10 @@ For service-backed routes, this layer:
 
 Document routes own that last step: `respondWithDocumentCreate` in
 [`routes/documents/mutations.ts`](../packages/api/src/routes/documents/mutations.ts)
-calls `publishDocumentUpdateCreatedEvent` after the service returns. A
-publication failure does not roll back a committed mutation; realtime hints
-prompt clients to fetch verified state.
+calls
+[`publishDocumentUpdateCreatedEvent`](../packages/api/src/routes/documents/mutationEvents.ts)
+after the service returns. A publication failure does not roll back a committed
+mutation; realtime hints prompt clients to fetch verified state.
 
 Routes do not import workflows or access modules. Route-local logic is limited
 to thin adapters and simple endpoints that need no service orchestration.
@@ -218,12 +219,14 @@ This is the route-facing use-case facade:
 This layer:
 
 - accepts validated inputs instead of raw HTTP context
-- depends on explicit infrastructure seams from `ApiServiceRuntime`
+- depends on explicit infrastructure seams from
+  [`ApiServiceRuntime`](../packages/api/src/services/runtime.ts)
 - delegates transaction orchestration to workflows
 
 App tests that need real backend behavior call `useTestApiAppHandlers`
 ([`packages/app/test/helpers/msw/server.ts`](../packages/app/test/helpers/msw/server.ts)),
-which proxies every API request into `createRouteApp`, so they exercise these
+which proxies every API request into
+[`createRouteApp`](../packages/api/src/routeApp.ts), so they exercise these
 services without a second backend implementation. The multi-party scenarios in
 [`packages/bob-and-alice`](../packages/bob-and-alice/) serve the same route app
 over real HTTP through the `@tearleads/api/test-runtime` export and drive full
@@ -289,9 +292,10 @@ This boundary exists so that:
 - MSW needs no second fake implementation of backend behavior
 
 Database-only services keep this facade. They use
-`createDatabaseWorkflowService` to select `runtime.db` without repeating a
-delegate-only wrapper. Production routes must not bypass the service boundary
-by importing workflows or selecting the database themselves.
+[`createDatabaseWorkflowService`](../packages/api/src/services/databaseWorkflowService.ts)
+to select `runtime.db` without repeating a delegate-only wrapper. Production
+routes must not bypass the service boundary by importing workflows or selecting
+the database themselves.
 
 Rule: a use case important enough to test from app UI through MSW lives in a
 service module, not only in a route body.
@@ -340,7 +344,8 @@ Auth registration and `POST /containers/with-metadata-document` reach that
 workflow code without importing from [`routes/`](../packages/api/src/routes/).
 
 API route tests, API integration helpers, and in-process API integration tests
-call `routeApp` directly instead of importing a server entry point.
+call [`routeApp`](../packages/api/src/routeApp.ts) directly instead of importing
+a server entry point.
 
 Blob staging lives in blob services. The `/blobs/stages/multipart` routes
 validate request shape and map service errors to HTTP responses, while the

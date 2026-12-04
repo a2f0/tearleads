@@ -18,18 +18,20 @@ hash signed at it.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `ObservePurge` | `storeDocumentPurgeCheckpointInTransaction` |
-| `ObserveIncident` | `appendSecurityIncident` |
+| `ObservePurge` | [`storeDocumentPurgeCheckpointInTransaction`](../../packages/client-sdk/src/data/persistence/keyingCheckpoints/documentPurgeCheckpointPersistence.ts) |
+| `ObserveIncident` | [`appendSecurityIncident`](../../packages/client-sdk/src/data/persistence/securityIncidentPersistence.ts) |
 | `AdvanceCheckpoint` | `advanceKeyingCheckpointsAtomically` |
-| `Preflight` | `preflightSecurityAnchorRestore` |
-| `Restore` | `restoreBackupDatabase` repeats the merge in its write transaction |
-| `Compatible` / `MergePins` | `mergeDocumentPurgeCheckpointBackupTables`, and the owner column in `mergePrincipalPolicyCheckpointBackupTables` |
-| `RestoredIncidents` | `mergeSecurityIncidentBackupTables` |
-| `MergeCheckpoint` / `CheckpointsCompatible` | `mergeAccessManifestCheckpointBackupTables` and the pin columns in `mergePrincipalPolicyCheckpointBackupTables` |
+| `Preflight` | [`preflightSecurityAnchorRestore`](../../packages/client-sdk/src/workflows/backup/backupDatabase.ts) |
+| `Restore` | [`restoreBackupDatabase`](../../packages/client-sdk/src/workflows/backup/backupDatabase.ts) repeats the merge in its write transaction |
+| `Compatible` / `MergePins` | [`mergeDocumentPurgeCheckpointBackupTables`](../../packages/client-sdk/src/data/backup/terminalSecurityAnchorBackupMerge.ts), and the owner column in [`mergePrincipalPolicyCheckpointBackupTables`](../../packages/client-sdk/src/data/backup/principalPolicyCheckpointBackupMerge.ts) |
+| `RestoredIncidents` | [`mergeSecurityIncidentBackupTables`](../../packages/client-sdk/src/data/backup/terminalSecurityAnchorBackupMerge.ts) |
+| `MergeCheckpoint` / `CheckpointsCompatible` | [`mergeAccessManifestCheckpointBackupTables`](../../packages/client-sdk/src/data/backup/keyingCheckpointBackupMerge.ts) and the pin columns in `mergePrincipalPolicyCheckpointBackupTables` |
 
 Every production anchor table is one of the three kinds, except that a
 principal checkpoint row also carries its immutable owner;
-`securityAnchorBackupColumns` lists them, and `mergeSecurityAnchorBackupTables`
+[`securityAnchorBackupColumns`](../../packages/client-sdk/src/data/backup/securityAnchorBackupMerge.ts)
+lists them, and
+[`mergeSecurityAnchorBackupTables`](../../packages/client-sdk/src/data/backup/securityAnchorBackupMerge.ts)
 merges each by its kind:
 
 | Table | Kind | Merge |

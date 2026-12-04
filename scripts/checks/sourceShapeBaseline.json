@@ -60,16 +60,16 @@
       "bytes": 16248
     },
     "docs/developer/client-sdk/public-api.md": {
-      "lines": 698,
-      "bytes": 47649
+      "lines": 740,
+      "bytes": 53140
     },
     "docs/limits-hard.md": {
       "lines": 415,
-      "bytes": 66862
+      "bytes": 70261
     },
     "docs/subsystems.md": {
       "lines": 139,
-      "bytes": 40063
+      "bytes": 40061
     },
     "formal/blob-attachments/StagePromotion.tla": {
       "lines": 503,

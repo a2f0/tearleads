@@ -6,7 +6,7 @@ import {
   dataUsage,
   organizationId,
 } from "../../../test/helpers/data/organizationReadModelFixtures";
-import { OrganizationDataUsageRepository } from "../../data/persistence/organizations/organizationDataUsagePersistence";
+import { OrganizationDataUsageRepository } from "../../data/persistence/organizations/organizationDataUsageRepository";
 import { clientSqlTables } from "../../data/sqlite/schema";
 import { organizationDataUsageSnapshots } from "../../data/sqlite/schema/organizationDataUsageSchema";
 import { getClientSQLitePersistenceRuntime } from "../../data/sqlite/sqlitePersistenceRuntime";

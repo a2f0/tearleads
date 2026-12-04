@@ -7,7 +7,7 @@ import {
 } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { principalMutationJournalFixture } from "../../../test/helpers/data/principalMutationJournalFixture";
-import { PrincipalMutationJournalRepository } from "../../data/persistence/principalMutationJournalPersistence";
+import { PrincipalMutationJournalRepository } from "../../data/persistence/principalMutationJournalRepository";
 import { principalMutationJournalScopeId } from "../../data/principals/principalMutationJournal";
 import type { PrincipalPolicyReadApi } from "../../workflows/organizations/groupPolicy/groupPolicyMutationContext";
 import { clearRemoteSyncState } from "../../workflows/sync/remoteReset";

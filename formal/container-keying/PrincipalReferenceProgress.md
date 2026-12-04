@@ -9,12 +9,12 @@ not require a mutation of a deleted container when the group advances.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Commit` / `EnforceCurrent` | `assertGroupReferenceHeadsCurrent` compares all head fields with stored current states |
-| `Progresses` / `EnforceProgress` | `assertContainerPrincipalReferencesProgress` checks signed predecessor references |
-| `AdvanceGroup` | `applyPrincipalContainerRematerializations` updates direct grants atomically with the group |
-| `Delete` / `FilterDeletedGrants` | `deleteContainer`, `listCurrentPrincipalContainerGrants`, `livePrincipalContainerGrants` preserve history and require mutations only for live containers |
-| `DeletedGrantsDoNotBlockProgress` | `applyPrincipalContainerRematerializations`, `requireOrganizationGroupWithoutDeleteBlockers`, `assertOrganizationUsersHaveNoCurrentDirectContainerGrants` ignore retired grants |
-| `VerifySuccessor` | `verifyContainerAccessManifest` applies reference progress during read verification |
+| `Commit` / `EnforceCurrent` | [`assertGroupReferenceHeadsCurrent`](../../packages/api/src/workflows/containers/mutations/shared/groupReferenceHeads.ts) compares all head fields with stored current states |
+| `Progresses` / `EnforceProgress` | [`assertContainerPrincipalReferencesProgress`](../../packages/crypto/src/keying/containerAccess/containerPrincipalReferences.ts) checks signed predecessor references |
+| `AdvanceGroup` | [`applyPrincipalContainerRematerializations`](../../packages/api/src/workflows/principals/principalContainerRematerialization.ts) updates direct grants atomically with the group |
+| `Delete` / `FilterDeletedGrants` | `deleteContainer`, [`listCurrentPrincipalContainerGrants`](../../packages/api/src/workflows/principals/principalContainerGrants.ts), [`livePrincipalContainerGrants`](../../packages/api/src/workflows/principals/principalContainerGrants.ts) preserve history and require mutations only for live containers |
+| `DeletedGrantsDoNotBlockProgress` | `applyPrincipalContainerRematerializations`, [`requireOrganizationGroupWithoutDeleteBlockers`](../../packages/api/src/workflows/organizations/groupDeletion.ts), [`assertOrganizationUsersHaveNoCurrentDirectContainerGrants`](../../packages/api/src/workflows/organizations/roster.ts) ignore retired grants |
+| `VerifySuccessor` | [`verifyContainerAccessManifest`](../../packages/crypto/src/keying/containerAccess/containerAccess.ts) applies reference progress during read verification |
 
 The configuration contains one granted container and one initially ungranted
 container, with group versions bounded at three. Zero means no group grant.

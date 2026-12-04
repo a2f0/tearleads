@@ -10,12 +10,12 @@ would prevent an honest delayed container from recovering its group key.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `WarmPolicy` | `scopeReferencedPolicyForCache`, `cachePrincipalPolicyBundle` |
-| `DirectoryBindsChain` | `directoryBindsGroupReference`, `principalHeadMatchesReference` |
-| `HasScopeProof` | `createPolicyDirectoryLoader`, `verifyOrganizationAdminPolicy` |
-| `ChooseParent` | `requireContainerPathCurrentParent` |
-| `AdvanceDirectory` | `runCommitOrganizationGroupPolicyWorkflow` commits a group successor and the directory that binds it in one transaction |
-| `ParentEdgesStayInOrganization` | `verifyContainerAccessManifest` |
+| `WarmPolicy` | [`scopeReferencedPolicyForCache`](../../packages/client-sdk/src/workflows/principals/policyCache/principalPolicyCacheScope.ts), [`cachePrincipalPolicyBundle`](../../packages/client-sdk/src/workflows/principals/policyCache/index.ts) |
+| `DirectoryBindsChain` | [`directoryBindsGroupReference`](../../packages/client-sdk/src/workflows/principals/policyCache/principalPolicyOrganizationScope.ts), [`principalHeadMatchesReference`](../../packages/client-sdk/src/data/principalContracts/organizationAuthorityDescriptor.ts) |
+| `HasScopeProof` | [`createPolicyDirectoryLoader`](../../packages/client-sdk/src/workflows/principals/policyCache/principalPolicyOrganizationScope.ts), [`verifyOrganizationAdminPolicy`](../../packages/client-sdk/src/data/principalContracts/principalPolicyAdminSigners.ts) |
+| `ChooseParent` | [`requireContainerPathCurrentParent`](../../packages/crypto/src/keying/containerAccess/containerParentAuthority.ts) |
+| `AdvanceDirectory` | [`runCommitOrganizationGroupPolicyWorkflow`](../../packages/api/src/workflows/principals/commitOrganizationGroupPolicy.ts) commits a group successor and the directory that binds it in one transaction |
+| `ParentEdgesStayInOrganization` | [`verifyContainerAccessManifest`](../../packages/crypto/src/keying/containerAccess/containerAccess.ts) |
 
 The bounds include two organizations, a verified two-state chain that may
 advance to a third version before the cache attempt, a historical or current

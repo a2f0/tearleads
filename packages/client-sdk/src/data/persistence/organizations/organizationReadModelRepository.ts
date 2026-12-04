@@ -14,7 +14,7 @@ import {
   getClientSQLitePersistenceRuntime,
 } from "../../sqlite/sqlitePersistenceRuntime";
 import { type ExecSql, ensureSqlTables } from "../../sqlite/sqlSchema";
-import { purgeOrganizationDataUsageProjectionInTransaction } from "./organizationDataUsagePersistence";
+import { purgeOrganizationDataUsageProjectionInTransaction } from "./organizationDataUsageRepository";
 import type {
   OrganizationPresentationDenialProjection,
   OrganizationPresentationDenialScope,

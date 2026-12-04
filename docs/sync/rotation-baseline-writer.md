@@ -13,15 +13,15 @@ The SDK writes a baseline for two requests: a sync that heals a stale
 A move, a trash, and a purge-unlink are compositions over the unlink. Both
 go through one writer
 ([`baselineStage/`](../../packages/client-sdk/src/workflows/documents/baselineStage/),
-`writeRotationBaseline`).
+[`writeRotationBaseline`](../../packages/client-sdk/src/workflows/documents/baselineStage/rotationBaselineWriter.ts)).
 
 ## Cutting
 
 The writer opens the proven full-history snapshot and cuts it
 into segments of about 4 MiB of plaintext and never more than 11 MiB
-(`DEFAULT_HISTORY_SEGMENT_MAX_BYTES`, the default of
-[`@tearleads/loro`](../../packages/loro/README.md)). Its caller may pass
-smaller sizes (`rotationBaselineSegmentSizes`); larger ones are held to
+([`DEFAULT_HISTORY_SEGMENT_MAX_BYTES`](../../packages/loro/src/historySegments.ts),
+the default of [`@tearleads/loro`](../../packages/loro/README.md)). Its caller
+may pass smaller sizes (`rotationBaselineSegmentSizes`); larger ones are held to
 the cap.
 
 A segment is one update, and the API takes no update that serializes to
@@ -32,10 +32,11 @@ segment's version vectors and its header: a segment 64 KiB under the cap
 measured 14.59 MiB signed, 7.6 KiB of it header and vectors. The room is
 not a proof, since a document of very many peers has vectors of any size.
 So the signer weighs each segment once it is signed
-(`rotationBaselineSigner`) and refuses one over 16 MiB with
-`DocumentRotationBaselineLimitError` before anything is sent, and a staged
-upload that meets one deletes its stage. A heal's group sent whole is
-signed with its request, which is held to the same 16 MiB as a whole.
+([`rotationBaselineSigner`](../../packages/client-sdk/src/workflows/documents/baselineStage/rotationBaselineSigner.ts))
+and refuses one over 16 MiB with `DocumentRotationBaselineLimitError` before
+anything is sent, and a staged upload that meets one deletes its stage. A heal's
+group sent whole is signed with its request, which is held to the same 16 MiB as
+a whole.
 
 The history is exported one segment ahead of the one being encrypted, so
 the writer knows which segment is the final one; each segment is exported,
@@ -53,17 +54,18 @@ after is written again through a stage. The final segment of a staged
 baseline travels in the rotating request beside everything else it
 carries, so the writer cuts the end of the history small: a last segment
 over 1 MiB is cut again at that size
-(`ROTATION_BASELINE_FINAL_SEGMENT_TARGET_BYTES`).
+([`ROTATION_BASELINE_FINAL_SEGMENT_TARGET_BYTES`](../../packages/client-sdk/src/workflows/documents/baselineStage/rotationBaselineEncoder.ts)).
 
 ## One Plan
 
 A staged upload fixes what every attempt to commit it must
-sign alike (`StagedBaselinePlan`): the fresh content key and its epoch,
-and, for an unlink, the signed link-set event. A signature differs each
-time it is made and the manifest an unlink writes hashes its event, so an
-attempt that signed the same event again would name another manifest, and
-every staged header would be stale. An attempt whose event is otherwise the
-same keeps the signature.
+sign alike
+([`StagedBaselinePlan`](../../packages/client-sdk/src/workflows/documents/baselineStage/stagedBaselineUploads.ts)):
+the fresh content key and its epoch, and, for an unlink, the signed link-set
+event. A signature differs each time it is made and the manifest an unlink
+writes hashes its event, so an attempt that signed the same event again would
+name another manifest, and every staged header would be stale. An attempt whose
+event is otherwise the same keeps the signature.
 
 ## Where A Key Has Gone
 
@@ -89,7 +91,7 @@ key would wrap a post-revocation key for that container. So an upload
 records every target its key was wrapped for
 (`StagedBaselineUpload.wrapKeyFor`), and an attempt takes the held plan
 only if its own target set matches those targets exactly
-(`reusableStagedBaselinePlan`):
+([`reusableStagedBaselinePlan`](../../packages/client-sdk/src/workflows/documents/baselineStage/rotationBaselineWriter.ts)):
 
 - A **target** is one key epoch of one linked container: a content-key
   bundle envelope's `containerId` and `containerKeyEpochId`. A container's
@@ -110,9 +112,9 @@ only if its own target set matches those targets exactly
   unlink a new event id and signed time. The writer finds the document's
   upload planned for another key, gives it up, and deletes its stage, whose
   segments the exposed key encrypts, before it opens its own
-  (`writeOnce`). That is what an unlink does with a heal's upload: the heal
-  finds its upload gone on its next pass and plans again at the epoch after
-  the unlink's.
+  ([`writeOnce`](../../packages/client-sdk/src/workflows/documents/baselineStage/rotationBaselineWriter.ts)).
+  That is what an unlink does with a heal's upload: the heal finds its upload
+  gone on its next pass and plans again at the epoch after the unlink's.
 - The writer holds the request's own envelopes to the same rule where they
   are in hand. A key about to be wrapped for a different target set than it
   went to is never sent: the upload is given up and the attempt fails.
@@ -169,10 +171,10 @@ Each refusal is an event of the machine:
 | `not_found`, `expired` | plans again: a new baseline id, a new stage, every segment uploaded again. While uploading, once within the same run. |
 | `epoch_stale` | deletes the stage. The plan it was built for is stale, so the next attempt plans against a fresh projection. |
 | `id_conflict` | at the open, chooses another id. At a commit, a request committed a baseline under the stage's id since it opened: the writer deletes the stage, which can never commit, and builds the baseline anew under another id. A sync does so within the pass, and an unlink on its next attempt. |
-| `segment_out_of_order` | reads the stage and goes on from the index it expects. A run reads its stage three times at most (`MAX_STAGE_READS_PER_RUN`); a stage that still is not where its own answers put it is deleted and the run fails (`stage_unsettled`). |
+| `segment_out_of_order` | reads the stage and goes on from the index it expects. A run reads its stage three times at most ([`MAX_STAGE_READS_PER_RUN`](../../packages/client-sdk/src/workflows/documents/baselineStage/stagedBaselineState.ts)); a stage that still is not where its own answers put it is deleted and the run fails (`stage_unsettled`). |
 | `segment_conflict`, `segment_invalid`, a group refusal with no stage code | deletes the stage and builds the baseline anew |
-| `limit_reached` at the open | abandons the longest idle [orphaned stage](#orphaned-stages) the refusal names and opens once more. If none is an orphan, or the open is refused again, it fails with `DocumentRotationBaselineStageLimitError` and does not retry: the user holds four open stages already. A sync records a failure row with that code, and an unlink reports it. |
-| `too_large` | deletes the stage and fails with `DocumentRotationBaselineLimitError`: the history needs more bytes or span rows than a stage stores. A header signed again counts by its difference from the one it replaces, so signing again can draw this too. |
+| `limit_reached` at the open | abandons the longest idle [orphaned stage](#orphaned-stages) the refusal names and opens once more. If none is an orphan, or the open is refused again, it fails with [`DocumentRotationBaselineStageLimitError`](../../packages/client-sdk/src/workflows/documents/baselineStage/rotationBaselineErrors.ts) and does not retry: the user holds four open stages already. A sync records a failure row with that code, and an unlink reports it. |
+| `too_large` | deletes the stage and fails with [`DocumentRotationBaselineLimitError`](../../packages/client-sdk/src/workflows/documents/baselineStage/rotationBaselineErrors.ts): the history needs more bytes or span rows than a stage stores. A header signed again counts by its difference from the one it replaces, so signing again can draw this too. |
 | A stage request, or the rotating request, refused for the writer itself: access or billing (`403`, `402`), a request the API will not take (`400`, a `413` for a re-signed header over 512 KiB), or the document's own refusal, an uncoded `409`, which a stage route sends when the document is gone or takes no write as it stands | gives the upload up and deletes the stage, so it does not hold one of the user's four open stages until it expires. Nothing is retried. A sync records the failure with the refusal's own status as it records a refused submit; an unlink reports it to its caller with that status. |
 | A stage request that got no answer, a `5xx`, a throttle (`429`), or a timeout (`408`) | stops, and leaves the stage as it is: the failure says nothing about it. The next run reads the stage and goes on. A sync records the failure with its status, as it records any sync request that failed, and the row clears when a later pass commits; an unlink reports it to its caller. |
 | A final segment whose request cannot be made: it is over 16 MiB once an unlink signs it, or a heal's request cannot carry it | gives the upload up and deletes the stage. A commit that was sent and got no answer keeps the stage: the next run reads it. |
@@ -184,11 +186,12 @@ The API bounds every write header where it parses one: a device id of at
 most 128 characters, a signature in canonical base64, and at most 6,400
 cited container manifests, with a re-signed header's request at most
 512 KiB. The writer signs each header, staged, signed again, or final,
-with `signWriteHeader`, which refuses the first and the third before it
-signs and encodes the signature canonically. The device id is
-`signing-key:` and the signing key's fingerprint, 76 characters. A request
-cites at most the 6,400 manifests its 64 authorization paths of depth 100
-name, and a header that cites them all is about 430 KiB.
+with
+[`signWriteHeader`](../../packages/crypto/src/keying/writeHeader/writeHeader.ts),
+which refuses the first and the third before it signs and encodes the signature
+canonically. The device id is `signing-key:` and the signing key's fingerprint,
+76 characters. A request cites at most the 6,400 manifests its 64 authorization
+paths of depth 100 name, and a header that cites them all is about 430 KiB.
 
 ## Confirming A Stage
 
@@ -197,27 +200,28 @@ Before a run relies on a stage it reads it
 stage's digest to be the one its own records chain to. It then exports each
 staged segment's range from the history it was given and compares the keyed
 plaintext hash with the one the staged segment signs
-(`stagedSegmentMatchesHistory`). A history that left a range out, or that
-encodes it otherwise, ends the stage, and the run builds the baseline anew.
-The writer keeps no ciphertext for this: a record is a segment's ids,
-vectors, and hashes.
+([`stagedSegmentMatchesHistory`](../../packages/client-sdk/src/workflows/documents/baselineStage/rotationBaselineEncoder.ts)).
+A history that left a range out, or that encodes it otherwise, ends the stage,
+and the run builds the baseline anew. The writer keeps no ciphertext for this: a
+record is a segment's ids, vectors, and hashes.
 
 ## A Tail
 
 The segments after a stage carry what the history holds past
-the staged ones (`exportHistorySegments` with a start version), in Lamport
-order among themselves. Operations concurrent with the staged segments
-sort among them in the grown history, but a segment only has to start each
-peer where the earlier ones left it and depend on what they carry, and a
-tail does.
+the staged ones
+([`exportHistorySegments`](../../packages/loro/src/historySegments.ts) with a
+start version), in Lamport order among themselves. Operations concurrent with
+the staged segments sort among them in the grown history, but a segment only has
+to start each peer where the earlier ones left it and depend on what they carry,
+and a tail does.
 
 ## Interruption And Restart
 
 An upload lives in a per-database registry backed by local SQLite
-(`getOrCreateStagedBaselineUploads`, `document_staged_baseline_uploads`), one
-a document per database, so a sync's heal and an unlink of one document share
-it, and the next attempt after a refusal, a lost answer, or a process restart
-finds it.
+([`getOrCreateStagedBaselineUploads`](../../packages/client-sdk/src/workflows/documents/baselineStage/stagedBaselineUploads.ts),
+`document_staged_baseline_uploads`), one a document per database, so a sync's
+heal and an unlink of one document share it, and the next attempt after a
+refusal, a lost answer, or a process restart finds it.
 
 The writer persists the stage id, fresh key, wrapped target set, and signed
 unlink event before calling `POST /baseline-stages`, and persists each staged
@@ -238,14 +242,15 @@ A user holds at most four open stages across documents, and the refusal of
 a fifth (`limit_reached`) names the four as `openStages`, each with its
 document, its id, and its expiry. The writer then abandons the orphan
 among them that has been idle longest and sends the open once more
-(`openPastOrphanedStages`). One place is all the open needs, and an abandon
-is not undone, so the other orphans are left to expire or to the next
-upload that is refused. A stage is an orphan when both hold:
+([`openPastOrphanedStages`](../../packages/client-sdk/src/workflows/documents/baselineStage/stagedBaselineOrphans.ts)).
+One place is all the open needs, and an abandon is not undone, so the other
+orphans are left to expire or to the next upload that is refused. A stage is an
+orphan when both hold:
 
 - no upload of this database is filling it
   (`StagedBaselineUploads.tracks`); and
 - it has gone untouched for ten minutes or more
-  (`ORPHANED_STAGE_IDLE_MS`).
+  ([`ORPHANED_STAGE_IDLE_MS`](../../packages/client-sdk/src/workflows/documents/baselineStage/stagedBaselineOrphans.ts)).
 
 A stage expires an hour after its last staged segment or re-signed header,
 so the writer takes the expiry less that hour as the time of the last
@@ -288,8 +293,8 @@ four other uploads open and none of them is an
 [orphan](#orphaned-stages).
 
 - One operation larger than a segment may be:
-  `DocumentSyncRequestLimitError`. A sync's heal ends in the coded failure
-  `document_sync_request_too_large`.
+  [`DocumentSyncRequestLimitError`](../../packages/client-sdk/src/data/documents/shared/sync/documentSyncOutgoingBatch.ts).
+  A sync's heal ends in the coded failure `document_sync_request_too_large`.
 - A history larger than a stage stores (1 GiB, or 1,048,576 span rows), or
   one that needs more than 4,096 segments:
   `DocumentRotationBaselineLimitError`, a request-limit error, so a heal

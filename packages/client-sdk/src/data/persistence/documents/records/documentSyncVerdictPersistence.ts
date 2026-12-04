@@ -20,7 +20,7 @@ import {
   type PullPremise,
   processedCursorTransition,
 } from "./processedCursorState";
-import { deleteRecordedAttachmentSlotsInTransaction } from "./recordedAttachmentSlotPersistence";
+import { deleteRecordedAttachmentSlotsInTransaction } from "./recordedAttachmentSlotRepository";
 
 type VerdictReader = Pick<ClientSQLiteTransactionScope, "select">;
 

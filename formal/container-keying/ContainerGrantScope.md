@@ -11,11 +11,11 @@ is a container KEK rotation in the runtime and in the keyring model.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Grant` / `CheckGrantSubjectType` | `normalizeContainerGrantSubjectType` admits only user and group subjects in the signed grant grammar |
-| `CheckGrantOrganization` | `assertVerifiedContainerGrantReferencesValid` locks each referenced group and refuses one outside the container's organization |
+| `Grant` / `CheckGrantSubjectType` | [`normalizeContainerGrantSubjectType`](../../packages/crypto/src/keying/core/shared.ts) admits only user and group subjects in the signed grant grammar |
+| `CheckGrantOrganization` | [`assertVerifiedContainerGrantReferencesValid`](../../packages/api/src/workflows/containers/mutations/shared/groupReferences.ts) locks each referenced group and refuses one outside the container's organization |
 | `CheckActiveRoster` | `assertVerifiedContainerGrantReferencesValid` refuses a direct user without an active roster entry in the container's organization |
-| `DisableUser` / `BlockDisableWithGrant` | `assertOrganizationUsersHaveNoCurrentDirectContainerGrants` refuses the Members transition while a current direct grant names the user |
-| `Revoke` | a direct or group grant removal through `normalizeContainerAccessEventBody`, which rotates the container KEK |
+| `DisableUser` / `BlockDisableWithGrant` | [`assertOrganizationUsersHaveNoCurrentDirectContainerGrants`](../../packages/api/src/workflows/organizations/roster.ts) refuses the Members transition while a current direct grant names the user |
+| `Revoke` | a direct or group grant removal through [`normalizeContainerAccessEventBody`](../../packages/crypto/src/keying/containerAccess/containerAccessBodies.ts), which rotates the container KEK |
 
 Each refusal is a parameter with a registered negative control:
 

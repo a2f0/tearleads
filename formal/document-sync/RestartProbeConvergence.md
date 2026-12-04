@@ -36,17 +36,17 @@ must cover its target. This abstracts the runtime remote-update signal sequence.
 | --- | --- |
 | `RemoteBodyAdvance` | peer `document_update_created` commit, whether or not its websocket hint arrives |
 | `RemoteSlotAdvance` | peer Loro update changing attachment-slot metadata and emitting the ordinary lossy invalidation (`document_update_created`) |
-| `Restart` | document-store and in-memory event teardown across process restart, re-entered through `initializeDocumentStore` on the next load |
-| `InitializeOpenedPersistedDocument` | `initializeDocumentStore` arming `remoteUpdatePending` for a loaded remote record, or, with its `defer` parameter, `loadDocumentStoreStartupProbe` recording the connect attempt in flight (`serverEventsPendingConnectAttempt`) instead, as the `deferred` state of `transitionStartupProbe`. A store first opened on demand reaches this action when a later default-mode open joins it (`joinDocumentStoreStartupProbe`), at its initialization or at once if it already loaded |
+| `Restart` | document-store and in-memory event teardown across process restart, re-entered through [`initializeDocumentStore`](../../packages/client-sdk/src/stores/documents/documentStore/initialization/index.ts) on the next load |
+| `InitializeOpenedPersistedDocument` | `initializeDocumentStore` arming `remoteUpdatePending` for a loaded remote record, or, with its `defer` parameter, [`loadDocumentStoreStartupProbe`](../../packages/client-sdk/src/stores/documents/documentStore/sync/startupProbeDeferral.ts) recording the connect attempt in flight (`serverEventsPendingConnectAttempt`) instead, as the `deferred` state of [`transitionStartupProbe`](../../packages/client-sdk/src/stores/documents/documentStore/sync/startupProbeMachine.ts). A store first opened on demand reaches this action when a later default-mode open joins it ([`joinDocumentStoreStartupProbe`](../../packages/client-sdk/src/stores/documents/documentStore/sync/startupProbeDeferral.ts)), at its initialization or at once if it already loaded |
 | `DisconnectEvents` | server-events disconnect (`setConnected` drops the connected flag) while retaining accepted document work |
 | `OpenEventsSocket` | the socket `open` event starting `startContainerInterestDeclaration` without marking events connected; the server installs no interest for it |
 | `MarkContainerTreeReady` | the `containerStore` snapshot publishing its ready, hydrated node set |
 | `DeclareKnownContainers` | authoritative current set sent by `startContainerInterestDeclaration` with a fresh declaration id |
 | `AcknowledgeKnownContainers` | matching `known_containers_ack` proving coverage, advancing the connection generation, and requesting revalidation |
-| `AbandonEventsConnect` | a connect attempt ending without an acknowledgement (`onAttemptFailed`, a socket disconnect, no acknowledgement within `CONNECT_ACKNOWLEDGEMENT_TIMEOUT_MS` of socket open, a socket with no interest declaration, or the binding stopping), after which `settleDeferredStartupProbe` arms the deferred startup probe |
-| `ResumeEventsConnect` | `startServerEventsConnectionLoop` starting a later attempt (`onAttemptStart`); nothing obliges it to |
-| `BeginProbe` | document lane captures `remoteUpdateSignalSeq` and starts `requestRemoteDocumentSync` |
-| `FinishProbe` | captured updates are applied and persisted; `canClearRemoteUpdateSignalAfterSync` preserves a newer sequence |
+| `AbandonEventsConnect` | a connect attempt ending without an acknowledgement (`onAttemptFailed`, a socket disconnect, no acknowledgement within [`CONNECT_ACKNOWLEDGEMENT_TIMEOUT_MS`](../../packages/app/src/providers/sdk/connectAttemptTracker.ts) of socket open, a socket with no interest declaration, or the binding stopping), after which [`settleDeferredStartupProbe`](../../packages/client-sdk/src/stores/documents/documentStore/sync/startupProbeDeferral.ts) arms the deferred startup probe |
+| `ResumeEventsConnect` | [`startServerEventsConnectionLoop`](../../packages/app/src/providers/sdk/serverEventsConnectionLoop.ts) starting a later attempt (`onAttemptStart`); nothing obliges it to |
+| `BeginProbe` | document lane captures `remoteUpdateSignalSeq` and starts [`requestRemoteDocumentSync`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncRequest.ts) |
+| `FinishProbe` | captured updates are applied and persisted; [`canClearRemoteUpdateSignalAfterSync`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncRemoteSignals.ts) preserves a newer sequence |
 
 Weak fairness requires initialization, tree readiness, socket open,
 declaration, acknowledgement, and continuously enabled probe actions to run.
@@ -94,17 +94,20 @@ seams with fault injection and record each run as a sequence of the model's
 actions:
 
 - [`packages/client-sdk/src/stores/documents/documentStore/sync/restartProbeProjection.test.ts`](../../packages/client-sdk/src/stores/documents/documentStore/sync/restartProbeProjection.test.ts)
-  drives the probe-signal kernels (`handleDocumentRemoteEvents`,
-  `clearConsumedRemoteUpdateSignal`, the arming helpers) through delivered and
-  echoed hints, a mid-flight hint, a restart, and the post-ack revalidation,
-  recording the implementation-projected `probeRequested` bit after each step.
-  A second scenario drives the deferral kernels
-  (`loadDocumentStoreStartupProbe`, `settleDeferredStartupProbe`) through a
-  restart during a connect attempt that ends without an acknowledgement. A
-  third drives the join (`joinDocumentStoreStartupProbe`): a startup open that
-  joins a store a listing opened on demand arms the probe the listing skipped.
+  drives the probe-signal kernels
+  ([`handleDocumentRemoteEvents`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncRemoteSignals.ts),
+  [`clearConsumedRemoteUpdateSignal`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncRemoteSignals.ts),
+  the arming helpers) through delivered and echoed hints, a mid-flight hint, a
+  restart, and the post-ack revalidation, recording the implementation-projected
+  `probeRequested` bit after each step. A second scenario drives the deferral
+  kernels (`loadDocumentStoreStartupProbe`, `settleDeferredStartupProbe`)
+  through a restart during a connect attempt that ends without an
+  acknowledgement. A third drives the join (`joinDocumentStoreStartupProbe`): a
+  startup open that joins a store a listing opened on demand arms the probe the
+  listing skipped.
 - [`packages/app/src/providers/sdk/restartProbeProjection.test.ts`](../../packages/app/src/providers/sdk/restartProbeProjection.test.ts)
-  drives the interest-barrier seams (`routeIncomingWsMessage`,
+  drives the interest-barrier seams
+  ([`routeIncomingWsMessage`](../../packages/app/src/providers/sdk/serverEventsRouting.ts),
   `startContainerInterestDeclaration`) through a disconnect, reconnect socket
   open, authoritative declaration, a stale-acknowledgement refusal, and the
   matching acknowledgement, recording the observed frame ordering.

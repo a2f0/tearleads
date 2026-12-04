@@ -3,6 +3,7 @@ import {
   type CalendarDateContextMenuHandler,
   handleDelegatedCalendarDateContextMenu,
 } from "../context-menu/CalendarContextMenu";
+import { useCalendarSwipeNavigation } from "../hooks/useCalendarSwipeNavigation";
 import { CALENDAR_LABELS } from "../labels";
 import {
   buildTimedBlocksForDay,
@@ -192,8 +193,10 @@ export function CalendarTimeGrid(params: {
   readonly label: string;
   readonly onCreateAtSlot: (dateIso: string, startTime: string) => void;
   readonly onDateContextMenu: CalendarDateContextMenuHandler;
+  readonly onNext: () => void;
   readonly onOpenDay?: ((dateIso: string) => void) | undefined;
   readonly onOpenEntry: (entry: CalendarRenderedOccurrence) => void;
+  readonly onPrev: () => void;
   readonly todayIso: string;
 }) {
   const {
@@ -203,15 +206,19 @@ export function CalendarTimeGrid(params: {
     label,
     onCreateAtSlot,
     onDateContextMenu,
+    onNext,
     onOpenDay,
     onOpenEntry,
+    onPrev,
     todayIso,
   } = params;
   const longPress = useLongPress(true, { emulateRightClick: true });
+  const swipeRef = useCalendarSwipeNavigation<HTMLElement>({ onNext, onPrev });
 
   return (
     <section
       {...longPress}
+      ref={swipeRef}
       aria-label={label}
       className="calendar-timegrid"
       onContextMenu={(event) =>

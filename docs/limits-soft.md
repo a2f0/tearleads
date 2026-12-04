@@ -55,7 +55,7 @@ Values follow MDN's
 
 | Limit | Value | How the code lives with it | Past the limit |
 | --- | --- | --- | --- |
-| `CryptoKey` cloning on WKWebView | Platform-set: WKWebView shells cannot structured-clone a `CryptoKey` into IndexedDB. | `createWebViewLocalKeyring()` stores raw AES-256 bytes instead, which is weaker at rest ([local keyring](./developer/client-sdk/local-keyring.md)). | — |
+| `CryptoKey` cloning on WKWebView | Platform-set: WKWebView shells cannot structured-clone a `CryptoKey` into IndexedDB. | [`createWebViewLocalKeyring()`](../packages/client-sdk/src/client/localKeyring/browser.ts) stores raw AES-256 bytes instead, which is weaker at rest ([local keyring](./developer/client-sdk/local-keyring.md)). | — |
 | Hung `indexedDB.open()` on WKWebView | Platform behavior: an open can fire no success, error, or blocked event. | Keyring connections are cached and reused, and a cipher-key derivation is bounded at 15 s ([`sqliteCipherKey.ts`](../packages/app/src/providers/db/sqliteCipherKey.ts)). | The unlock fails at the bound rather than hanging. |
 
 ## Tabs and page lifecycle
@@ -99,7 +99,7 @@ Values follow the
 
 | Limit | Value | How the code lives with it | Past the limit |
 | --- | --- | --- | --- |
-| One object per name | Platform rule: an object runs one event at a time, with a soft limit of about 1,000 requests a second. Both objects are global singletons: `KeyValueStore` (`default`) holds every session, sign-in challenge, and WebSocket ticket, and `RealtimeHub` (`hub`) owns every socket ([`environment.ts`](../packages/api/src/worker/environment.ts)). | Serial events make each key/value method atomic without locks ([`keyValueStoreObject.ts`](../packages/api/src/worker/keyValueStoreObject.ts)). Nothing shards either object. | Requests queue, then fail as overloaded. |
+| One object per name | Platform rule: an object runs one event at a time, with a soft limit of about 1,000 requests a second. Both objects are global singletons: `KeyValueStore` (`default`) holds every session, sign-in challenge, and WebSocket ticket, and [`RealtimeHub`](../packages/api/src/worker/realtimeHubObject.ts) (`hub`) owns every socket ([`environment.ts`](../packages/api/src/worker/environment.ts)). | Serial events make each key/value method atomic without locks ([`keyValueStoreObject.ts`](../packages/api/src/worker/keyValueStoreObject.ts)). Nothing shards either object. | Requests queue, then fail as overloaded. |
 | Storage per object | Plan-set: 10 GB for a SQLite-backed object on Paid, 1 GB on Free; a stored value at most 2 MB, a socket attachment at most 2 KiB. | The hub stores interest sets in rows of 16 Ki characters ([`hubSocketStore.ts`](../packages/api/src/worker/hubSocketStore.ts)); the key/value store sweeps expired keys hourly. | Writes fail with "database or disk is full". |
 | WebSocket message received | 32 MiB. | Client messages are capped at [1,000,000 bytes](./limits-hard.md#realtime), the Bun listener's payload bound. | Not reached. |
 | Hibernation and eviction | Platform-set: an idle object hibernates, an evicted one loses its memory, and `waitUntil` holds one for at most 15 minutes. | Socket routing state is stored, so sockets survive hibernation, and the hub keeps no idle timer or pool resident ([hub hibernation](./developer/api/realtime-hints.md#cloudflare-hub-hibernation)). Moved-container memory and pending Sentry counts are accepted as lost. | What an eviction loses is listed in [realtime hints](./developer/api/realtime-hints.md). |

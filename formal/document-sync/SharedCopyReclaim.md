@@ -9,19 +9,19 @@ never be downloaded again.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Hydrate` | `commitHydratedAttachment` writes the copy and commits the slot's row inside `runSerializedDocumentBlobMutation` |
-| `Drop` | `deleteLocalAttachment` removes the row and queues its copy in one transaction; `discardDocumentRowsToShell` queues in its deletion transaction |
-| `ResetToPending` | `clearRemoteSyncState` atomically clears remote identities and moves held copies to pending uploads with the same storage key |
-| `ReloadIdentity` | `saveDocumentRecord` or `installDurableDocumentReload` adopts the local-only identity while the open store retains its attachment map |
-| `RemoveLocalSlot` / `QueueLocalRemoval` | `applyStoredAttachmentRemoval` queues the key in the removal transaction; `installCommittedAttachmentRemoval` schedules `runDocumentOrphanMaintenance` without deleting bytes |
-| `ColdReload` | `installPersistedAttachments` maps slots to copies from held rows only, so a reset slot's copy is known only through its pending upload |
-| `ColdRemove` / `ResolvePendingRemoval` | `persistRemovedAttachment` resolves the removed slot's key from `pendingAttachments` when no held copy is mapped |
-| `Restart` / `RemovalIsDurable` | `recoverDroppedAttachmentSlots` restores a slot that still has a pending upload, so a removal must delete that upload |
-| `DropPending` / `QueueDroppedPending` | `deletePendingAttachment` queues the dropped upload's copy in the same transaction |
-| `UnheldCopyQueued` | Every last-reference removal queues the copy for `reclaimQueuedBlobs` |
-| `BeginReclaim` / `CheckReferences` | `reclaimQueuedBlobs` calls `isDocumentBlobStorageKeyReferenced`, and `acknowledgeDocumentOrphanBlobReclaim` keeps a copy some row still holds |
+| `Hydrate` | [`commitHydratedAttachment`](../../packages/client-sdk/src/stores/documents/documentStore/attachments/attachmentHydrationCommit.ts) writes the copy and commits the slot's row inside [`runSerializedDocumentBlobMutation`](../../packages/client-sdk/src/workflows/documents/attachments/blobMutationLock.ts) |
+| `Drop` | `deleteLocalAttachment` removes the row and queues its copy in one transaction; [`discardDocumentRowsToShell`](../../packages/client-sdk/src/data/persistence/documents/internal/discardDocument.ts) queues in its deletion transaction |
+| `ResetToPending` | [`clearRemoteSyncState`](../../packages/client-sdk/src/workflows/sync/remoteReset.ts) atomically clears remote identities and moves held copies to pending uploads with the same storage key |
+| `ReloadIdentity` | [`saveDocumentRecord`](../../packages/client-sdk/src/stores/documents/documentStore/persistence.ts) or [`installDurableDocumentReload`](../../packages/client-sdk/src/stores/documents/documentStore/history/durableDocumentReload.ts) adopts the local-only identity while the open store retains its attachment map |
+| `RemoveLocalSlot` / `QueueLocalRemoval` | [`applyStoredAttachmentRemoval`](../../packages/client-sdk/src/data/persistence/documents/internal/attachmentStagingPersistence.ts) queues the key in the removal transaction; [`installCommittedAttachmentRemoval`](../../packages/client-sdk/src/stores/documents/documentStore/attachments/attachmentRemoval.ts) schedules [`runDocumentOrphanMaintenance`](../../packages/client-sdk/src/stores/documents/documentStore/orphanMaintenance.ts) without deleting bytes |
+| `ColdReload` | [`installPersistedAttachments`](../../packages/client-sdk/src/stores/documents/documentStore/initialization/initializationAttachments.ts) maps slots to copies from held rows only, so a reset slot's copy is known only through its pending upload |
+| `ColdRemove` / `ResolvePendingRemoval` | [`persistRemovedAttachment`](../../packages/client-sdk/src/stores/documents/documentStore/attachments/attachmentRemoval.ts) resolves the removed slot's key from `pendingAttachments` when no held copy is mapped |
+| `Restart` / `RemovalIsDurable` | [`recoverDroppedAttachmentSlots`](../../packages/client-sdk/src/stores/documents/documentStore/initialization/initializationRecovery.ts) restores a slot that still has a pending upload, so a removal must delete that upload |
+| `DropPending` / `QueueDroppedPending` | [`deletePendingAttachment`](../../packages/client-sdk/src/stores/documents/documentStore/attachments/attachmentPersistence.ts) queues the dropped upload's copy in the same transaction |
+| `UnheldCopyQueued` | Every last-reference removal queues the copy for [`reclaimQueuedBlobs`](../../packages/client-sdk/src/workflows/documents/attachments/orphanBlobReclaims.ts) |
+| `BeginReclaim` / `CheckReferences` | `reclaimQueuedBlobs` calls [`isDocumentBlobStorageKeyReferenced`](../../packages/client-sdk/src/data/persistence/documents/internal/orphanSideRows.ts), and [`acknowledgeDocumentOrphanBlobReclaim`](../../packages/client-sdk/src/data/persistence/documents/internal/orphanSideRows.ts) keeps a copy some row still holds |
 | `FinishReclaim` / `LockReclaim` | `runSerializedDocumentBlobMutation` holds the copy's lock from the reference check through `deleteBytes` |
-| `HeldCopyPresent` | `hydrateDocumentAttachmentBlobs` skips a slot while `localStorageKeyBySlotId` names its copy |
+| `HeldCopyPresent` | [`hydrateDocumentAttachmentBlobs`](../../packages/client-sdk/src/workflows/blobs/hydration/hydrate.ts) skips a slot while `localStorageKeyBySlotId` names its copy |
 
 The bounds are two slots in one organization and one shared copy, with durable
 held/pending references and the open stores' identity/copy views. Reset converts

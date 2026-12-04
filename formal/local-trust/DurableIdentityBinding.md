@@ -13,13 +13,13 @@ not change persistent provenance.
 | Model action or predicate | Production seam |
 | --- | --- |
 | `Login` / `CheckPinCompare` | `compareOrInsertTrustedUserIdentityPin` compares or inserts the pin in one immediate transaction; an exact repeat of a sole-owner pin is answered by one read in a deferred transaction |
-| `CheckReverseBinding` | `compareOrInsertTrustedUserIdentityPin` refuses a signing key already bound to another user; `trustedUserIdentityPins` backs it with a unique index |
-| `Reboot` | `SessionIdentityAcknowledgments` holds only in-memory acknowledgments, while `trustedUserIdentityPins` persist |
+| `CheckReverseBinding` | `compareOrInsertTrustedUserIdentityPin` refuses a signing key already bound to another user; [`trustedUserIdentityPins`](../../packages/client-sdk/src/data/sqlite/schema/trustedUserIdentityPinSchema.ts) backs it with a unique index |
+| `Reboot` | [`SessionIdentityAcknowledgments`](../../packages/client-sdk/src/client/session/sessionIdentityTrust.ts) holds only in-memory acknowledgments, while `trustedUserIdentityPins` persist |
 | `SigningFingerprintsHaveOneUser` | `loadTrustedUserIdForSigningKey` finds at most one user per signing key |
 | `PinCompare` / `RaiseProvenanceOnly` / `ProvenanceOnlyRises` | `compareOrInsertTrustedUserIdentityPin` keeps the stored keys and raises only `provenance`, by `provenanceRank`, never lowering it |
 | `Login` | `pinLocal` pins the user's own local keys as `self` |
 | `Resolve` | `resolve` pins a server answer as `observed`; `verifyLink` compares an independently received identity link and pins it as `link` |
-| `Admit` / `CheckAdmissionProvenance` | `requireVerified` and `resolveVerified` read the pin without writing it and refuse `observed` with `UnverifiedUserIdentityError` |
+| `Admit` / `CheckAdmissionProvenance` | `requireVerified` and `resolveVerified` read the pin without writing it and refuse `observed` with [`UnverifiedUserIdentityError`](../../packages/client-sdk/src/data/trustedUserIdentity/admission.ts) |
 | `AdmittedUsersAreLinked` | direct identity admission uses `resolveVerified` or `requireVerified`; new roster enrollment retains this self/link gate |
 
 `Login` models the immediate transaction in

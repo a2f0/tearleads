@@ -1,34 +1,39 @@
 # Document history
 
-`documents.openHistory(localId)` resolves to a `DocumentHistory`: a read-only
-replay of the document's durable local history, or `null` while the database is
-not ready or the document has no history yet. Every device holds a document's
-complete operation log, so this needs no network. Internal SDK code with a
-workflow runtime uses `openDocumentHistory` in
+`documents.openHistory(localId)` resolves to a
+[`DocumentHistory`](../../../packages/client-sdk/src/workflows/documents/history/documentHistory.ts):
+a read-only replay of the document's durable local history, or `null` while the
+database is not ready or the document has no history yet. Every device holds a
+document's complete operation log, so this needs no network. Internal SDK code
+with a workflow runtime uses `openDocumentHistory` in
 [`workflows/documents`](../../../packages/client-sdk/src/workflows/documents/);
 external hosts call `documents.openHistory`.
 
 ## Reading a replay
 
-- `stops` lists every change, oldest first. Each `DocumentHistoryStop` names
-  the Loro `peerId` and counter range that made it and `committedAt`, the Unix
-  milliseconds the writing device recorded (`null` when it recorded none).
+- `stops` lists every change, oldest first. Each
+  [`DocumentHistoryStop`](../../../packages/client-sdk/src/workflows/documents/history/documentHistory.ts)
+  names the Loro `peerId` and counter range that made it and `committedAt`, the
+  Unix milliseconds the writing device recorded (`null` when it recorded none).
   Resolve a stop's writer by matching `peerId` and its counters against the
   [edit-attribution](../../sync/document-rekey-and-audit-history.md#signed-write-headers)
   segments. The per-upload ranges (`loadDocumentAttributionRanges`) also carry
   `createdAt`, when the server stored each upload: the range that covers a
   stop's `startCounter` bounds `committedAt` from above, since a change cannot
   have been made after it was stored. A stop that only a void update's range
-  would cover has none, and so no such bound (see
-  [edit attribution](../../sync/advisory-op-spans.md#edit-attribution)).
+  would cover has none, and so no such bound (see [edit
+  attribution](../../sync/advisory-op-spans.md#edit-attribution)).
 - `viewAt(index)` returns the document after `stops[0..index]` as a
-  `DocumentHistoryView`: the content fields of a `DocumentSnapshot` (`text`,
-  `structuredFields`, `rows`, `attachments`, `documentKind`, `title`,
+  `DocumentHistoryView`: the content fields of a
+  [`DocumentSnapshot`](../../../packages/client-sdk/src/stores/documents/types.ts)
+  (`text`, `structuredFields`, `rows`, `attachments`, `documentKind`, `title`,
   `fieldValidationIssues`). `-1` is the empty document before the first change.
-- `changeAt(index)` returns a `DocumentHistoryChange`: what that stop changed
-  against the one before it. Text is reported as the single region that
-  differs, in UTF-16 units; fields, row cells, and attachment slots are listed
-  by key. `isEmptyDocumentHistoryChange` tells a step with no visible effect.
+- `changeAt(index)` returns a
+  [`DocumentHistoryChange`](../../../packages/client-sdk/src/workflows/documents/history/documentHistoryChange.ts):
+  what that stop changed against the one before it. Text is reported as the
+  single region that differs, in UTF-16 units; fields, row cells, and attachment
+  slots are listed by key. `isEmptyDocumentHistoryChange` tells a step with no
+  visible effect.
 - `versionAt(index)` returns the `DocumentHistoryVersion` that heads the stop.
 - `close()` releases the replay's WASM document. Always call it.
 
@@ -36,9 +41,11 @@ external hosts call `documents.openHistory`.
 
 `DocumentStore.restoreContent(content, options?)` writes a past version's
 `text`, `structuredFields`, and `rows` back into the live document. Pass a
-`DocumentHistoryView`, or any `DocumentRestoreContent`. It resolves `true` when
-the document durably holds that content, including when it already matched, and
-`false` when the restore was refused or did not persist.
+[`DocumentHistoryView`](../../../packages/client-sdk/src/workflows/documents/history/documentHistory.ts),
+or any
+[`DocumentRestoreContent`](../../../packages/client-sdk/src/data/documents/documentRestore.ts).
+It resolves `true` when the document durably holds that content, including when
+it already matched, and `false` when the restore was refused or did not persist.
 
 - Nothing is rewound. The restore is one ordinary local write made of new
   operations, so it syncs, merges with concurrent edits, and appears in the
@@ -97,9 +104,10 @@ call `viewAt` outside rendering.
 
 ## Founding update
 
-`documents.readFoundingUpdate(localId)` resolves to a `DocumentFoundingUpdate`:
-the first update the server committed for a synced document, replayed alone.
-A seeded create commits its update in the create transaction, so this is the
+`documents.readFoundingUpdate(localId)` resolves to a
+[`DocumentFoundingUpdate`](../../../packages/client-sdk/src/workflows/documents/history/documentFoundingUpdate.ts):
+the first update the server committed for a synced document, replayed alone. A
+seeded create commits its update in the create transaction, so this is the
 content the document was created with, and no later edit changes it.
 
 - `content` is a `DocumentHistoryView` of that update alone.
@@ -124,7 +132,9 @@ order, which this device trusts as it does for every sync page.
 `documents.verifyHistory(localId, options?)` checks the document's durable
 local history against the signed updates the server retains. It resolves to a
 `DocumentHistoryVerification`, or to `null` while the database is not ready.
-Internal SDK code with a workflow runtime uses `verifyDocumentHistory` in
+Internal SDK code with a workflow runtime uses
+[`verifyDocumentHistory`](../../../packages/client-sdk/src/workflows/documents/history/documentHistoryVerification.ts)
+in
 [`workflows/documents`](../../../packages/client-sdk/src/workflows/documents/);
 external hosts call `documents.verifyHistory`.
 
@@ -154,15 +164,16 @@ has not sent is outside it. So is an update the device has not pulled, which
   this version only if it was opened from the same durable history, so
   compare it with `versionAt(stops.length - 1)` before applying a result to
   an open replay.
-- `ranges`: `DocumentHistoryVerifiedRange` items, in the shape of
-  [edit-attribution](../../sync/advisory-op-spans.md#edit-attribution) ranges but
-  built on this device from verified write headers. Each credits a run of one
-  peer's counters to the first accepted update that carried it.
+- `ranges`:
+  [`DocumentHistoryVerifiedRange`](../../../packages/client-sdk/src/workflows/documents/history/documentHistoryProvenance.ts)
+  items, in the shape of
+  [edit-attribution](../../sync/advisory-op-spans.md#edit-attribution) ranges
+  but built on this device from verified write headers. Each credits a run of
+  one peer's counters to the first accepted update that carried it.
   `authorityKind` is `direct` when that update was an ordinary signed upload,
   and `baseline` when only a rotation baseline carried the operations. An
-  operation no range covers is not in the server's history: this device has
-  not sent it, or the server no longer serves it. The result does not say
-  which.
+  operation no range covers is not in the server's history: this device has not
+  sent it, or the server no longer serves it. The result does not say which.
 - `serverAhead`: the server's history holds operations the local one does
   not.
 - `voidUpdateCount`: served updates left out of the rebuild as
@@ -172,7 +183,7 @@ has not sent is outside it. So is an update the device has not pulled, which
 | --- | --- |
 | `offline` | The device is offline, or has no keys or signed-in author. |
 | `not_synced` | The document has no remote record, or the server holds no update of it. |
-| `epoch_key_unreachable` | An older content key cannot be reached from this device. The result carries `contentKeyEpoch` and the `DocumentRawHistoryUnavailableError`. |
+| `epoch_key_unreachable` | An older content key cannot be reached from this device. The result carries `contentKeyEpoch` and the [`DocumentRawHistoryUnavailableError`](../../../packages/client-sdk/src/workflows/documents/syncPlan/syncContentKeys.ts). |
 | `rejected` | A served page failed a signature or integrity check or served a rotation baseline that breaks its [group rules](../../sync/document-rotation-baselines.md#reader-checks), or the server repeated a page cursor. |
 | `unsettled` | This device could not finish reading: a Loro runtime failure, an update the judge held behind one or deferred past its rebuild budget, or a document already reading suspect updates one a page. |
 | `too_large` | The server holds more than 20,000 updates of the document ([limits](../../limits-hard.md#loro-runtime)). |

@@ -29,19 +29,19 @@ local copy survive, and the store's first pass requeues the debt.
 
 | Model action | Production seam |
 | --- | --- |
-| `Init` | registration or a create that commits the metadata seed, saving the cursor through it (`recordCommittedSeedProgressInTransaction`) |
-| `PeerEdit` | a peer's accepted metadata write, which stores one update row (`documentUpdateCountExpression` reads the count the document row keeps of them) and touches the container through `touchAcceptedSyncTargets`, publishing a hint that reaches only connected, subscribed clients |
-| `PeerVoidEdit` | the same write, of an update this client voids when its pull judges it (`recordDocumentSyncVerdicts`) |
-| `OtherTouch` | `touchContainers` for a write into the folder, or `touchContainerStructure` for a move |
-| `WithholdCursor` | `readSendableProcessedProgress` finding no cursor this client may send |
-| `Acknowledge` | `consumePendingContainerContentsReconnectRefresh` after the interest acknowledgement advances the connection generation, or on a store opened after it |
-| `BeginListing` | `refreshAllRemoteHydration` listing the root lane and every held lane from their watermarks |
-| `OweListedRead` | `coversMetadataUpdateCount` in `oweMetadataReadIfBehind`, then `oweContainerMetadataRead` and `requestContainerMetadataRevalidation` |
+| `Init` | registration or a create that commits the metadata seed, saving the cursor through it ([`recordCommittedSeedProgressInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/committedSeedProgress.ts)) |
+| `PeerEdit` | a peer's accepted metadata write, which stores one update row ([`documentUpdateCountExpression`](../../packages/api/src/documents/documentUpdateCount.ts) reads the count the document row keeps of them) and touches the container through [`touchAcceptedSyncTargets`](../../packages/api/src/workflows/documents/mutations/syncWriteCommit.ts), publishing a hint that reaches only connected, subscribed clients |
+| `PeerVoidEdit` | the same write, of an update this client voids when its pull judges it ([`recordDocumentSyncVerdicts`](../../packages/client-sdk/src/workflows/documents/sync/processedCursor.ts)) |
+| `OtherTouch` | [`touchContainers`](../../packages/api/src/workflows/documents/mutations/shared/documentRows.ts) for a write into the folder, or [`touchContainerStructure`](../../packages/api/src/workflows/containers/mutations/shared/containerStructure.ts) for a move |
+| `WithholdCursor` | [`readSendableProcessedProgress`](../../packages/client-sdk/src/data/persistence/documents/records/sendableProcessedCursor.ts) finding no cursor this client may send |
+| `Acknowledge` | [`consumePendingContainerContentsReconnectRefresh`](../../packages/client-sdk/src/stores/container-contents/state.ts) after the interest acknowledgement advances the connection generation, or on a store opened after it |
+| `BeginListing` | [`refreshAllRemoteHydration`](../../packages/client-sdk/src/stores/container-contents/hydration/remoteHydrationRefresh.ts) listing the root lane and every held lane from their watermarks |
+| `OweListedRead` | [`coversMetadataUpdateCount`](../../packages/client-sdk/src/workflows/container-contents/metadata/metadataSyncVerdicts.ts) in [`oweMetadataReadIfBehind`](../../packages/client-sdk/src/workflows/container-contents/remoteHydration/remoteContainers/remoteContainerState.ts), then [`oweContainerMetadataRead`](../../packages/client-sdk/src/stores/container-contents/syncAgent/metadataRevalidation.ts) and [`requestContainerMetadataRevalidation`](../../packages/client-sdk/src/data/persistence/container-contents/containerMetadataRevalidations.ts) |
 | `AdvanceWatermark` | the page's `saveWatermark` after its rows are applied |
-| `BeginRead` | `syncSingleContainerMetadata` snapshotting the signal sequence before its forced read |
-| `ResumeRead` | a pass whose metadata record still holds a pull continuation (`currentMetadataPullContinuation`), reading up to an earlier pull's bound |
-| `FinishRead` | `processedCursorTransition` advancing the cursor to the pull's bound and count, then `coversAdvertisedMetadataUpdates` in `keptContainerMetadataSignals`, `clearMetadataSyncQueueIfUnchanged` and `settleOwedContainerMetadataRead` |
-| `Start` | `restoreOwedContainerMetadataReads` on a store's first sync pass |
+| `BeginRead` | [`syncSingleContainerMetadata`](../../packages/client-sdk/src/stores/container-contents/syncAgent/syncLaneIteration.ts) snapshotting the signal sequence before its forced read |
+| `ResumeRead` | a pass whose metadata record still holds a pull continuation ([`currentMetadataPullContinuation`](../../packages/client-sdk/src/workflows/container-contents/metadata/metadataMutationPreparation.ts)), reading up to an earlier pull's bound |
+| `FinishRead` | [`processedCursorTransition`](../../packages/client-sdk/src/data/persistence/documents/records/processedCursorState.ts) advancing the cursor to the pull's bound and count, then [`coversAdvertisedMetadataUpdates`](../../packages/client-sdk/src/stores/container-contents/syncAgent/metadataRevalidation.ts) in [`keptContainerMetadataSignals`](../../packages/client-sdk/src/stores/container-contents/syncAgent/metadataRevalidation.ts), [`clearMetadataSyncQueueIfUnchanged`](../../packages/client-sdk/src/stores/container-contents/syncAgent/metadataSyncSignal.ts) and [`settleOwedContainerMetadataRead`](../../packages/client-sdk/src/stores/container-contents/syncAgent/metadataRevalidation.ts) |
+| `Start` | [`restoreOwedContainerMetadataReads`](../../packages/client-sdk/src/stores/container-contents/syncAgent/metadataRevalidation.ts) on a store's first sync pass |
 
 `EvidenceRetained` requires that while the client is behind, something still
 obliges a read: a durable debt, a row the next delta listing will return, or,

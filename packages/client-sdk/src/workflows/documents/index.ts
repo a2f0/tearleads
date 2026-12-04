@@ -43,7 +43,7 @@ export {
   DOCUMENT_HISTORY_COMPACTION_MAX_ROWS,
 } from "../../data/persistence/documents/records/documentHistoryPersistence";
 export type { DocumentSyncVerdictOutcome } from "../../data/persistence/documents/records/documentSyncVerdictPersistence";
-export { RecordedAttachmentSlotRepository } from "../../data/persistence/documents/records/recordedAttachmentSlotPersistence";
+export { RecordedAttachmentSlotRepository } from "../../data/persistence/documents/records/recordedAttachmentSlotRepository";
 export {
   classifyDatabaseFailure,
   retryWhileDatabaseBusy,
