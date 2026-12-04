@@ -85,7 +85,7 @@ function requireSigningContext({
   }
 
   return {
-    artifactSigner: deviceSigner ?? null,
+    artifactSigner: null,
     identityTrustDomain,
     organizationId: runtime.auth.organizationId,
     signerDeviceId: "root",

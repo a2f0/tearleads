@@ -87,16 +87,16 @@ test("device-signed leave requests enforce active device status and signer name 
   };
 
   // Root key claiming a device signer name is rejected.
-  expect(
-    (
-      await putLeave(
-        signOrganizationLeaveRequest(
-          { ...base, signerDeviceId, signerKeyFingerprint: member.fingerprint },
-          member.signing,
-        ),
-      )
-    ).status,
-  ).toBe(400);
+  const spoofedRes = await putLeave(
+    signOrganizationLeaveRequest(
+      { ...base, signerDeviceId, signerKeyFingerprint: member.fingerprint },
+      member.signing,
+    ),
+  );
+  expect(spoofedRes.status).toBe(400);
+  expect((await spoofedRes.json()) as { error?: string }).toEqual({
+    error: "Leave request signature is invalid",
+  });
 
   // Active device key succeeds.
   expect(
@@ -115,14 +115,14 @@ test("device-signed leave requests enforce active device status and signer name 
     removeDeviceId: device.deviceId,
     signedAt: "2026-09-02T00:00:00.000Z",
   });
-  expect(
-    (
-      await putLeave(
-        signOrganizationLeaveRequest(
-          { ...base, signerDeviceId, signerKeyFingerprint },
-          device.signingKeyPair,
-        ),
-      )
-    ).status,
-  ).toBe(400);
+  const removedRes = await putLeave(
+    signOrganizationLeaveRequest(
+      { ...base, signerDeviceId, signerKeyFingerprint },
+      device.signingKeyPair,
+    ),
+  );
+  expect(removedRes.status).toBe(400);
+  expect((await removedRes.json()) as { error?: string }).toEqual({
+    error: "Leave request signature is invalid",
+  });
 });
