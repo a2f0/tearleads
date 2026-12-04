@@ -216,11 +216,11 @@ function useCompletePairingEffect(
       options,
     )
       .then((finished) => {
-        if (!mountedRef.current) return;
         if (finished.status === "paired") {
           onPaired();
           return;
         }
+        if (!mountedRef.current) return;
         dispatch({
           message: `Could not finish device pairing: ${finished.reason}`,
           request: completingRequest,
@@ -271,7 +271,9 @@ export function PairThisDevicePanel({
     state.status === "confirming-approval" ||
     state.status === "awaiting-two-factor"
       ? state.pairing.pairingId
-      : null;
+      : state.status === "error"
+        ? (state.pairingId ?? null)
+        : null;
   const cancellablePairingIdRef = useRef<string | null>(null);
   cancellablePairingIdRef.current = cancellablePairingId;
 

@@ -83,4 +83,45 @@ describe("device-backed identity key package (version 2)", () => {
     expect(identity.snapshot).toBe(before);
     expect(notifications).toBe(0);
   });
+
+  test("setDeviceBackedIdentity and discardRootSecrets do not zero a previously captured snapshot's private keys", async () => {
+    const identity = createIdentity(
+      undefined,
+      {
+        prepareIdentityChange: () => ({
+          commit: () => undefined,
+          isCurrent: () => true,
+        }),
+      },
+      () => undefined,
+    );
+    const signing = generateSigningSeedAndKeyPair();
+    const encapsulation = generateKemSeedAndKeyPair();
+    const expectedPrivateKey = new Uint8Array(signing.signingPrivateKey);
+    const expectedSecretKey = new Uint8Array(encapsulation.secretKey);
+    await identity.setKeyPairs({
+      encapsulationKeyPair: encapsulation,
+      signingKeyPair: signing,
+    });
+    const captured = identity.snapshot;
+    if (!captured.rootIdentity) throw new Error("expected rootIdentity");
+
+    await identity.setDeviceBackedIdentity(captured.rootIdentity);
+    expect(captured.signingKeyPair?.signingPrivateKey).toEqual(
+      expectedPrivateKey,
+    );
+    expect(captured.encapsulationKeyPair?.secretKey).toEqual(expectedSecretKey);
+
+    // Restoring the captured snapshot keeps the real private keys intact.
+    await identity.setKeyPairs({
+      encapsulationKeyPair: captured.encapsulationKeyPair,
+      rootIdentity: captured.rootIdentity,
+      seedPhrase: captured.seedPhrase,
+      signingFingerprint: captured.signingFingerprint,
+      signingKeyPair: captured.signingKeyPair,
+    });
+    expect(identity.signingKeyPair?.signingPrivateKey).toEqual(
+      expectedPrivateKey,
+    );
+  });
 });

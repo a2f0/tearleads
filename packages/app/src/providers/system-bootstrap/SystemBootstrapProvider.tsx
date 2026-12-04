@@ -55,8 +55,7 @@ function useSystemBootstrapInput(input: {
   readonly contactsContainerId: string | null;
 } {
   const appData = useTearleadsRuntime();
-  const signingPrivateKey =
-    appData.crypto.signingKeyPair?.signingPrivateKey ?? null;
+  const hasIdentity = appData.crypto.signingFingerprint !== null;
   const contactsSystemContainer = findUserSystemContainer(
     input.systemContainers,
     "contacts",
@@ -81,11 +80,13 @@ function useSystemBootstrapInput(input: {
     if (
       !input.enabled ||
       input.bootstrapContacts === null ||
-      !signingPrivateKey ||
+      !hasIdentity ||
       appData.infra.dbStatus !== "ready" ||
       !appData.state.containerId ||
       !input.storeReady ||
-      (input.bootstrapContacts && !hasContactsSystemContainer) ||
+      (input.bootstrapContacts &&
+        appData.crypto.signingKeyPair !== null &&
+        !hasContactsSystemContainer) ||
       input.systemContainers.length === 0 ||
       !canProvisionSystemContainers
     ) {
@@ -94,12 +95,13 @@ function useSystemBootstrapInput(input: {
 
     return {
       appData,
-      bootstrapContacts: input.bootstrapContacts,
+      bootstrapContacts: input.bootstrapContacts && hasContactsSystemContainer,
       containerContentsStore: input.store,
       systemContainers: input.systemContainers,
       targetKey: createSystemBootstrapTargetKey({
         appData,
-        bootstrapContacts: input.bootstrapContacts,
+        bootstrapContacts:
+          input.bootstrapContacts && hasContactsSystemContainer,
         contactsContainer,
         systemContainers: input.systemContainers,
       }),
@@ -110,13 +112,13 @@ function useSystemBootstrapInput(input: {
     canProvisionSystemContainers,
     contactsContainer,
     hasContactsSystemContainer,
+    hasIdentity,
     input.bootstrapContacts,
     input.enabled,
     input.store,
     input.storeReady,
     input.systemContainers,
     input.tearleads,
-    signingPrivateKey,
   ]);
   return { bootstrapInput, contactsContainerId: contactsContainer?.id ?? null };
 }

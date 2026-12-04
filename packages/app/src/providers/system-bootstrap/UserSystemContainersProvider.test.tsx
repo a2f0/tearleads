@@ -41,7 +41,7 @@ test("derives user system containers once per identity and organization for all 
   ).mockImplementation(({ signingPrivateKey: key }) => {
     const pending =
       deferred<ReadonlyArray<SystemContainers.UserSystemContainer>>();
-    pendingByKey.set(key, pending);
+    if (key) pendingByKey.set(key, pending);
     return pending.promise;
   });
   spyOn(TearleadsProvider, "useTearleadsRuntime").mockImplementation(

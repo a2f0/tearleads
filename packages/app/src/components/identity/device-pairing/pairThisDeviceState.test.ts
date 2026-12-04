@@ -93,6 +93,7 @@ test("transitions starting -> awaiting-approval -> completing and ignores stale 
     }),
   ).toEqual({
     message: "network error",
+    pairingId: "pairing-1",
     status: "error",
   });
 });
@@ -115,6 +116,7 @@ test("handles poll-failed and expired transitions and supports restarting", () =
     }),
   ).toEqual({
     message: "Tag mismatch",
+    pairingId: "pairing-1",
     status: "error",
   });
 

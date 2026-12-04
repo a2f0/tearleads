@@ -18,6 +18,24 @@ import { ORG_MANAGER_LABELS } from "./labels";
 import { canCurrentUserMutateSelectedGroup } from "./permissions";
 import type { OrgManagerGrantRouteRef } from "./routes";
 
+export function deriveOrgManagerCryptoCapabilities(crypto: {
+  readonly artifactSigner?: { readonly publicKey?: unknown } | null | undefined;
+  readonly encapsulationKeyPair: unknown;
+  readonly signingFingerprint: string | null;
+  readonly signingKeyPair: unknown;
+  readonly userEncryptionSecretKeys?: readonly unknown[] | undefined;
+}) {
+  return {
+    hasEncapsulationKeyPair: Boolean(
+      crypto.encapsulationKeyPair || crypto.userEncryptionSecretKeys?.length,
+    ),
+    hasSigningFingerprint: Boolean(crypto.signingFingerprint),
+    hasSigningKeyPair: Boolean(
+      crypto.signingKeyPair ?? crypto.artifactSigner?.publicKey,
+    ),
+  };
+}
+
 interface DeriveOrgManagerStateInput {
   readonly activeDirectory: OrganizationDirectory | null;
   readonly activeGroups: ReadonlyArray<OrganizationGroupSummary>;

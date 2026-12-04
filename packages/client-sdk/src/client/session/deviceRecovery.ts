@@ -215,15 +215,9 @@ async function executeRecoveryWithDerivedKeys(input: {
   readonly rootRecoveryPublicKey: Uint8Array;
   readonly rootSigningPublicKey: Uint8Array;
 }): Promise<RecoverWithSeedPhraseOutcome> {
-  const {
-    dependencies,
-    derived,
-    execSql,
-    identityTrustDomain,
-    rootFingerprint,
-    rootRecoveryPublicKey,
-    rootSigningPublicKey,
-  } = input;
+  const { dependencies, derived, execSql, identityTrustDomain } = input;
+  const { rootFingerprint, rootRecoveryPublicKey, rootSigningPublicKey } =
+    input;
   const previousAuthToken = dependencies.session().authToken;
   const sessionTwoFactorToken =
     dependencies.session().snapshot?.twoFactorDeviceToken ?? undefined;
@@ -258,6 +252,7 @@ async function executeRecoveryWithDerivedKeys(input: {
       userId: rootAuth.userId,
     });
     const checkpoint = await persistEnrolledDeviceIdentity({
+      allowRecoveryReplacement: true,
       database: dependencies.database,
       deviceKeys: newDevice,
       execSql,

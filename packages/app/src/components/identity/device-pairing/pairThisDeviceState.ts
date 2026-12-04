@@ -32,7 +32,11 @@ export type PairThisDeviceState =
       readonly twoFactor?: SessionTwoFactorCode | undefined;
     }
   | { readonly message: string; readonly status: "expired" }
-  | { readonly message: string; readonly status: "error" };
+  | {
+      readonly message: string;
+      readonly pairingId?: string | null | undefined;
+      readonly status: "error";
+    };
 
 export type PairThisDeviceEvent =
   | { readonly request: symbol; readonly type: "start" }
@@ -153,7 +157,12 @@ function transitionCompletionEvent(
         : state;
     case "complete-failed":
       return isMatchingRequest(state, "completing", event.request)
-        ? { message: event.message, status: "error" }
+        ? {
+            message: event.message,
+            pairingId:
+              state.status === "completing" ? state.pairing.pairingId : null,
+            status: "error",
+          }
         : state;
   }
 }
@@ -188,7 +197,11 @@ export function transitionPairThisDevice(
         : state;
     case "poll-failed":
       return isMatchingAwaiting(state, event.pairingId)
-        ? { message: event.message, status: "error" }
+        ? {
+            message: event.message,
+            pairingId: event.pairingId,
+            status: "error",
+          }
         : state;
     case "expired":
       return isMatchingAwaiting(state, event.pairingId)

@@ -111,6 +111,29 @@ describe("userDeviceEnrollmentStore recovery replacement rules", () => {
       const loaded = await loadUserDeviceEnrollment(execSql, scope);
       expect(loaded?.status).toBe("enrolled");
       expect(loaded?.deviceId).toBe(newDevice.deviceId);
+
+      // Even with allowRecoveryReplacement, an active enrolled row is never overwritten directly.
+      const thirdDevice = generateUserDeviceKeys();
+      await expect(
+        saveUserDeviceEnrollment(
+          execSql,
+          scope,
+          {
+            checkpoint: {
+              stateHash: "d".repeat(64),
+              userId: "user-1",
+              version: 4,
+            },
+            deviceId: thirdDevice.deviceId,
+            encapsulationKeyPair: thirdDevice.encapsulationKeyPair,
+            keyEpochSecrets: [secret],
+            signingKeyPair: thirdDevice.signingKeyPair,
+            status: "enrolled",
+          },
+          () => undefined,
+          { allowRecoveryReplacement: true },
+        ),
+      ).rejects.toThrow(UserDeviceEnrollmentConflictError);
     } finally {
       close();
     }

@@ -15,6 +15,7 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
 import {
   type LocalUserIdentityCandidate,
+  loadUserDeviceEnrollment,
   saveUserDeviceEnrollment,
 } from "../../data/trustedUserIdentity";
 import type { Identity, IdentitySnapshot } from "../identity";
@@ -153,6 +154,7 @@ async function restoreIdentitySnapshot(
 }
 
 export async function persistEnrolledDeviceIdentity(input: {
+  readonly allowRecoveryReplacement?: boolean | undefined;
   readonly database: Pick<Database, "execSql">;
   readonly deviceKeys: UserDeviceKeys;
   readonly execSql: NonNullable<Database["execSql"]>;
@@ -175,9 +177,38 @@ export async function persistEnrolledDeviceIdentity(input: {
     signingKeyFingerprint: input.rootFingerprint,
     signingPublicKey: input.rootSigningPublicKey,
   });
+  const assertDbCurrent = () => {
+    if (input.database.execSql !== input.execSql) {
+      throw new Unavailable("local database changed during enrollment");
+    }
+  };
+  const scope = {
+    identityTrustDomain: input.identityTrustDomain,
+    userId: input.userId,
+  };
+  if (input.allowRecoveryReplacement) {
+    const existing = await loadUserDeviceEnrollment(input.execSql, scope);
+    if (
+      existing &&
+      existing.status !== "removed" &&
+      existing.deviceId !== input.deviceKeys.deviceId
+    ) {
+      const existingOnChain = input.progress.devices.find(
+        (device) => device.deviceId === existing.deviceId,
+      );
+      if (existingOnChain && existingOnChain.removedVersion !== null) {
+        await saveUserDeviceEnrollment(
+          input.execSql,
+          scope,
+          { deviceId: existing.deviceId, status: "removed" },
+          assertDbCurrent,
+        );
+      }
+    }
+  }
   await saveUserDeviceEnrollment(
     input.execSql,
-    { identityTrustDomain: input.identityTrustDomain, userId: input.userId },
+    scope,
     {
       checkpoint,
       deviceId: input.deviceKeys.deviceId,
@@ -186,12 +217,8 @@ export async function persistEnrolledDeviceIdentity(input: {
       signingKeyPair: input.deviceKeys.signingKeyPair,
       status: "enrolled",
     },
-    () => {
-      if (input.database.execSql !== input.execSql) {
-        throw new Unavailable("local database changed during enrollment");
-      }
-    },
-    { allowRecoveryReplacement: true },
+    assertDbCurrent,
+    { allowRecoveryReplacement: input.allowRecoveryReplacement },
   );
   return checkpoint;
 }

@@ -87,6 +87,8 @@ export async function commitDeviceAuthenticatedSession(
   const { authentication, deviceKey, rootFingerprint } = input;
   const attempt = sessionLifetime(session).authentication.start(false);
   try {
+    if (!attempt.current()) return;
+    session.setDeviceSignInRemoved(false);
     acknowledgments.remember(authentication.userId, rootFingerprint);
     await commitSessionRootAcknowledgment({
       context: {

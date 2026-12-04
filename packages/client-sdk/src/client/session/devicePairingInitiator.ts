@@ -401,6 +401,7 @@ export function createDevicePairingInitiator(
     );
   return {
     async cancelPairing(pairingId: string): Promise<void> {
+      if (inFlightFinishes.has(pairingId)) return;
       const entry = sessions.get(pairingId);
       sessions.delete(pairingId);
       if (!entry) return;

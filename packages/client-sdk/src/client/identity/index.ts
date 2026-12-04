@@ -207,8 +207,6 @@ class IdentityService implements Identity {
     if (!rootIdentity || !signingFingerprint) {
       throw new Error("Cannot discard root secrets without a root identity.");
     }
-    current.signingKeyPair?.signingPrivateKey.fill(0);
-    current.encapsulationKeyPair?.secretKey.fill(0);
     this.publishSnapshot(
       {
         encapsulationKeyPair: null,
@@ -361,8 +359,6 @@ class IdentityService implements Identity {
         "Device-backed root identity fingerprint does not match its signing public key.",
       );
     }
-    this.snapshotValue.signingKeyPair?.signingPrivateKey.fill(0);
-    this.snapshotValue.encapsulationKeyPair?.secretKey.fill(0);
     this.publishSnapshot(
       {
         encapsulationKeyPair: null,

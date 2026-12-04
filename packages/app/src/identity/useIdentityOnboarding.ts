@@ -1,4 +1,11 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useAppHostConfig } from "../providers/host/AppHostConfigProvider";
 import { sealNewAccountName } from "../providers/identity/accountNamingPersistence";
 import { useIdentity } from "../providers/identity/IdentityProvider";
@@ -222,6 +229,18 @@ export function useIdentityOnboarding(
     send,
     state,
   } = useOnboardingTransitions();
+  // Pairing signs in before its promise settles, which can unmount the pairing
+  // panel ahead of its callback. Leave `pairing-device` as soon as the paired
+  // identity is settled so a later logout never re-enters onboarding.
+  useEffect(() => {
+    if (
+      state.status === "pairing-device" &&
+      signingFingerprint !== null &&
+      !identityTransitionInFlight
+    ) {
+      send({ type: "paired" });
+    }
+  }, [identityTransitionInFlight, send, signingFingerprint, state.status]);
   const navigate = useCallback(
     (phase: OnboardingNavigation) => {
       if (available) send({ type: "navigate", phase: nextPhase(phase) });
