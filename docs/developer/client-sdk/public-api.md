@@ -30,21 +30,25 @@ or `null`. Hidden tombstone holds are excluded.
 `listContainerDocumentSidebarWindow` accepts an optional `documentKind` filter
 applied before counting and paging. Drafts without a canonical id cannot be
 selected as primary until their first sync. Hosts implementing
-`ContainerDocumentQueries` themselves, including test doubles, must implement
+[`ContainerDocumentQueries`](../../../packages/client-sdk/src/workflows/container-contents/documentQueries/index.ts)
+themselves, including test doubles, must implement
 `loadContainerDocumentSummary`, a source-level change.
 `saveContainerDocumentWatermark` became `recordContainerDocumentListing`: its
-root-exported `ContainerDocumentListingRecord` holds the next cursor (`null`
-keeps the stored one) and `settled`, written together; a lane never settled is
+root-exported
+[`ContainerDocumentListingRecord`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentDiscoveryTypes.ts)
+holds the next cursor (`null` keeps the stored one) and `settled`, written
+together; a lane never settled is
 [listed again](device-first.md#owed-document-lanes) at the next start.
-`listCompletedDownloads(refs)` gave way to the [download
-history](runtime-behavior.md#explorer-hydration-and-pending-downloads).
+`listCompletedDownloads(refs)` gave way to the
+[download history](runtime-behavior.md#explorer-hydration-and-pending-downloads).
 
 See [container views](container-views.md) for the app extension point,
 read-only behavior and fallback rules. These methods use existing root-exported
 store/query contracts; there is no new package entry point or schema column.
 [`buildRootContainerCreatePlan`](../../../packages/client-sdk/src/workflows/containers/root/create.ts)
-takes `recipientUserEncryptionKey` (`UserEncryptionKeyTarget`) for the
-recipient's active user encryption key epoch instead of the removed
+takes `recipientUserEncryptionKey`
+([`UserEncryptionKeyTarget`](../../../packages/client-sdk/src/data/trustedUserIdentity/types.ts))
+for the recipient's active user encryption key epoch instead of the removed
 `recipientEncapsulationPublicKey` option.
 
 ## Document icons
@@ -56,11 +60,17 @@ the key: defaults are never stored) and projects it onto
 `DocumentSummary.icon`,
 [`ContainerItemRow`](../../../packages/client-sdk/src/workflows/container-contents/documentQueries/types.ts),
 [`ContainerDocumentSidebarRow`](../../../packages/client-sdk/src/workflows/container-contents/documentQueries/types.ts),
-`DocumentSearchResultRow`, `DocumentInfo.local`, and `BlobInfoDocumentReference`
-expose the projected icon. Adding required `setIcon` on `DocumentStore` and
-`icon` on `DocumentSnapshot` is a source-level change for host-implemented
-stores and test doubles. `OpenContainerDocumentInput` also forwards optional
-`createIfMissing` and `remoteSyncMode` to the document store opener.
+[`DocumentSearchResultRow`](../../../packages/client-sdk/src/workflows/container-contents/search/searchTypes.ts),
+`DocumentInfo.local`, and
+[`BlobInfoDocumentReference`](../../../packages/client-sdk/src/workflows/container-contents/info/blobInfoTypes.ts)
+expose the projected icon. Adding required `setIcon` on
+[`DocumentStore`](../../../packages/client-sdk/src/stores/documents/types.ts)
+and `icon` on
+[`DocumentSnapshot`](../../../packages/client-sdk/src/stores/documents/types.ts)
+is a source-level change for host-implemented stores and test doubles.
+[`OpenContainerDocumentInput`](../../../packages/client-sdk/src/client/containerContents/types.ts)
+also forwards optional `createIfMissing` and `remoteSyncMode` to the document
+store opener.
 
 ## Public API Entry Points
 
@@ -104,7 +114,8 @@ log](../../glossary/keys.md#container-kek-predecessor-bridge), and
 `recoverKeyringEntryFromWraps` recovers a bridge-severed epoch from the caller's
 retained recipient envelope. An override must name exactly the epoch ids of the
 container's verified signed lineage: a foreign id is refused as
-`object_mismatch`. An omitted one throws `ContainerKeyringOverrideStaleError`,
+`object_mismatch`. An omitted one throws
+[`ContainerKeyringOverrideStaleError`](../../../packages/client-sdk/src/workflows/containers/child/rekey/keyringOverrideLineage.ts),
 not a verification error, since that is how a rebuild that predates a concurrent
 rotation fails: rebuild and retry.
 
@@ -166,9 +177,14 @@ mutations](../principals/principal-current-mutations.md). Missing or substituted
 receipts cannot advance the local checkpoint. The runtime journals compound
 policies, standalone organization policies, group creation and group deletion
 before HTTP. Pending work shares one organization lane and blocks another
-mutation. `AuthoredPrincipalMutation` records the kind and route;
-`PrincipalMutationResponse` covers the exact receipt variants. Advanced hosts
-use `submitJournaledPrincipalMutation` and `recoverJournaledPrincipalMutation`
+mutation.
+[`AuthoredPrincipalMutation`](../../../packages/client-sdk/src/data/principals/principalMutationJournalShape.ts)
+records the kind and route;
+[`PrincipalMutationResponse`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalOperationReceipt.ts)
+covers the exact receipt variants. Advanced hosts use
+[`submitJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalSession.ts)
+and
+[`recoverJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalSession.ts)
 with durable SQLite, the actor's signing key and a current-lifetime guard. Their
 `PrincipalMutationJournalContext.submit` callback must dispatch every `kind` to
 its matching API route: `compound`, `group-create`, `group-delete`, or
@@ -182,25 +198,32 @@ history in pages of 32 entries. The API supplies only their directory payloads,
 one boundary predecessor and compact public group sources. Historical group
 proofs do not admit current checkpoints. Custom hosts need private paged
 recovery; older-page errors remain retryable without clearing visible entries.
-Both runtime policy API variants may throw `PendingPrincipalMutationError` or
-`PrincipalMutationOutcomeUnknownError`. `readJournaledPrincipalMutation`
-inspects saved work. `abandonJournaledPrincipalMutation` stops retries only
-after an explicit choice accepting its unknown outcome and matching that exact
-inspected request; it does not undo a remote commit. Later mutations still
-verify current policy. The organization facade exposes
+Both runtime policy API variants may throw
+[`PendingPrincipalMutationError`](../../../packages/client-sdk/src/data/persistence/principalMutationJournalRepository.ts)
+or
+[`PrincipalMutationOutcomeUnknownError`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalSession.ts).
+[`readJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalManagement.ts)
+inspects saved work.
+[`abandonJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalManagement.ts)
+stops retries only after an explicit choice accepting its unknown outcome and
+matching that exact inspected request; it does not undo a remote commit. Later
+mutations still verify current policy. The organization facade exposes
 `readPendingPolicyMutation(organizationId)`,
 `retryPendingPolicyMutation(organizationId)` and `abandonPendingPolicyMutation`,
-whose `AbandonOrganizationPolicyMutationInput` includes the inspected request.
-Org Manager shows saved work and requires confirmation before stopping retries.
-Unreadable inspection throws `UnreadablePrincipalMutationError`, distinguishing
-authentication and format failures. Advanced hosts can use
-`discardUnreadableJournaledPrincipalMutation`; the facade exposes
-`discardUnreadablePolicyMutation` with
-`DiscardUnreadableOrganizationPolicyMutationInput`. Both require the inspected
-opaque record identifier and explicit unknown-outcome acknowledgement. They
-clear only unchanged unreadable bytes, without HTTP or pin changes. Org Manager
-offers the same confirmed discard action. See [principal policy
-outcomes](../principals/principal-policy-outcomes.md) for scope and limits.
+whose
+[`AbandonOrganizationPolicyMutationInput`](../../../packages/client-sdk/src/client/organizations/principalMutationRecovery.ts)
+includes the inspected request. Org Manager shows saved work and requires
+confirmation before stopping retries. Unreadable inspection throws
+[`UnreadablePrincipalMutationError`](../../../packages/client-sdk/src/data/principals/principalMutationJournalRecord.ts),
+distinguishing authentication and format failures. Advanced hosts can use
+[`discardUnreadableJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalManagement.ts);
+the facade exposes `discardUnreadablePolicyMutation` with
+[`DiscardUnreadableOrganizationPolicyMutationInput`](../../../packages/client-sdk/src/client/organizations/principalMutationRecovery.ts).
+Both require the inspected opaque record identifier and explicit unknown-outcome
+acknowledgement. They clear only unchanged unreadable bytes, without HTTP or pin
+changes. Org Manager offers the same confirmed discard action. See
+[principal policy outcomes](../principals/principal-policy-outcomes.md) for
+scope and limits.
 
 `session.registerIdentity(options)` requires `acceptedLegalTermsVersion`: the
 root [`LEGAL_TERMS_VERSION`](../../../packages/validators/src/legalTerms.ts),
@@ -242,12 +265,13 @@ nothing more. `ContainerMutationService.shareRemoteContainer` and
 included, because a grant cites the parent's current epoch and the container's
 key epoch must pin it. An adapter without `rekeyContainer` cannot make that
 repair and gets a plain error, not one that names another member; a sharer who
-cannot reach a stale level gets `ContainerKekRepairInaccessibleError`. Under
-this rule a stale container is never above a granted one, so an honest inline
-repair never strands anything. The API still checks: a document write refused
-that way fails with `document_sync_descendant_rekeys_required`, and the sync
-pass retries with its repairs committed standalone, where each carries its own
-descendants. A blob bind or detach refused that way is an uncoded 409; the
+cannot reach a stale level gets
+[`ContainerKekRepairInaccessibleError`](../../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekCurrency.ts).
+Under this rule a stale container is never above a granted one, so an honest
+inline repair never strands anything. The API still checks: a document write
+refused that way fails with `document_sync_descendant_rekeys_required`, and the
+sync pass retries with its repairs committed standalone, where each carries its
+own descendants. A blob bind or detach refused that way is an uncoded 409; the
 document's next sync pass makes the path current.
 
 If a writer still meets a stale ancestor it cannot re-key (a dishonest server, a
@@ -263,12 +287,15 @@ directly can call
 [`classifyContainerWriteRefusal`](../../../packages/client-sdk/src/workflows/containers/writeRefusal.ts)
 on a thrown error: `repair-required` is retryable, `repair-inaccessible` waits
 on another member and names the container, and `unauthorized` is a
-`ContainerAuthorAccessError`. `ContainerKekRepairRequiredError` and its subclass
-`ContainerKekRepairInaccessibleError` are exported for `instanceof` checks. A
-local create or move whose path would exceed the readable length throws
-`ContainerPathTooDeepError` (`code` `container_path_too_deep`) before anything
-is queued; hosts can map that code to a specific message. A queued move the API
-refuses with that code is abandoned and its previous placement restored.
+[`ContainerAuthorAccessError`](../../../packages/client-sdk/src/data/containers/shared/authorAccess.ts).
+[`ContainerKekRepairRequiredError`](../../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekCurrency.ts)
+and its subclass `ContainerKekRepairInaccessibleError` are exported for
+`instanceof` checks. A local create or move whose path would exceed the readable
+length throws
+[`ContainerPathTooDeepError`](../../../packages/client-sdk/src/data/containers/shared/containerPathLimits.ts)
+(`code` `container_path_too_deep`) before anything is queued; hosts can map that
+code to a specific message. A queued move the API refuses with that code is
+abandoned and its previous placement restored.
 
 Principal rotations and membership changes rematerialize every retained group
 grant against the new current principal head in the same transaction, so
@@ -357,18 +384,18 @@ An otherwise valid but unauthenticated target raises
 [`UnverifiedUserIdentityError`](../../../packages/client-sdk/src/data/trustedUserIdentity/admission.ts)
 before the mutation; availability errors propagate separately. For group adds,
 Members advancing between proof and mutation raises retryable
-`ProjectionDependencyUnavailableError`; the caller must retry against the new
-head. Share admission is checked against the head current at admission and is
-not rechecked before the share. Bundle and current or signed-root-verified
-historical envelope contradictions raise `hash_mismatch`. Signer-pin conflicts
-remain hard verification failures; policy verification may reject them earlier
-as `signer_mismatch`. Chain admission never promotes a pin to `self` or `link`:
-`userIdentities.resolveVerified` and `createLinkFor` still require direct trust.
-Contacts and roster-profile creation do not gain chain-based admission. A valid
-chain trusts each authenticated administrator's vouch and cannot establish
-administrator honesty. No anchor-exchange, cold-start rollback, or global
-fork/currentness guarantee is added; see [roster
-vouching](trusted-user-identity.md#roster-vouching).
+[`ProjectionDependencyUnavailableError`](../../../packages/client-sdk/src/data/shared/dependencyUnavailable.ts);
+the caller must retry against the new head. Share admission is checked against
+the head current at admission and is not rechecked before the share. Bundle and
+current or signed-root-verified historical envelope contradictions raise
+`hash_mismatch`. Signer-pin conflicts remain hard verification failures; policy
+verification may reject them earlier as `signer_mismatch`. Chain admission never
+promotes a pin to `self` or `link`: `userIdentities.resolveVerified` and
+`createLinkFor` still require direct trust. Contacts and roster-profile creation
+do not gain chain-based admission. A valid chain trusts each authenticated
+administrator's vouch and cannot establish administrator honesty. No
+anchor-exchange, cold-start rollback, or global fork/currentness guarantee is
+added; see [roster vouching](trusted-user-identity.md#roster-vouching).
 
 ### Identity-format reset boundary
 
@@ -385,12 +412,14 @@ do not silently clear pins or checkpoints to make obsolete data load.
 
 [`deriveStableDocumentId(localId)`](../../../packages/client-sdk/src/data/documents/shared/stableDocumentId.ts)
 plans a remote ID. Sync prefers a stored `DocumentRecord.documentId` or
-`DocumentRecord.recoveryDocumentId`. `createDocumentHeadLinkSetLoader(runtime)`
+`DocumentRecord.recoveryDocumentId`.
+[`createDocumentHeadLinkSetLoader(runtime)`](../../../packages/client-sdk/src/workflows/container-contents/tombstones/documentTombstoneEvidence.ts)
 verifies a known ID's signed links. Seed within the active organization. A
 verified purge returns `"purged"`. `documents.createSeeded` commits the initial
 content, including attachment metadata, in one online request and returns its
-verified placement. `resolveDocumentCreateAuthor(runtime)` returns the blob
-writer or `null`.
+verified placement.
+[`resolveDocumentCreateAuthor(runtime)`](../../../packages/client-sdk/src/workflows/documents/author.ts)
+returns the blob writer or `null`.
 
 First-birth persistence returns a timestamp, `null` for an existing local row,
 or a `remote-alias` when another row owns the remote identity. A remote alias
@@ -463,28 +492,35 @@ The store merges queued updates under a fresh id. Adapters implement
 `replaceQueuedPendingUpdates` (a
 [`QueuedPendingUpdateRecord`](../../../packages/client-sdk/src/data/persistence/documents/records/documentPersistenceTypes.ts)
 keeps its `origin`) and `settleAttachmentRemovalMarker`
-(`SettleAttachmentRemovalMarkerInput`, `AttachmentRemovalMarkerObservation`,
-`AttachmentRemovalMarkerSettlement`, `AttachmentRemovalMarker`); create and
-commit persist `attachmentNames`. See [custom document
-persistence](custom-document-persistence.md).
+([`SettleAttachmentRemovalMarkerInput`](../../../packages/client-sdk/src/data/persistence/documents/attachmentRecords.ts),
+[`AttachmentRemovalMarkerObservation`](../../../packages/client-sdk/src/data/persistence/documents/attachmentRecords.ts),
+[`AttachmentRemovalMarkerSettlement`](../../../packages/client-sdk/src/data/persistence/documents/attachmentRecords.ts),
+[`AttachmentRemovalMarker`](../../../packages/client-sdk/src/data/documents/attachmentRemovalMarkerMachine.ts));
+create and commit persist `attachmentNames`. See
+[custom document persistence](custom-document-persistence.md).
 
 ### Peer rebase
 
 `SyncRemoteDocumentRequest.rebaseOntoFreshPeer` takes a
 [`DocumentPeerRebaser`](../../../packages/client-sdk/src/workflows/documents/sync/remoteDocumentSyncPass.ts),
-receiving a `PeerRefusal` (`kind`: `PeerRefusalKind`, `peerFrontiers`) and
-resolving to a `DocumentPeerRebaseOutcome`
+receiving a
+[`PeerRefusal`](../../../packages/client-sdk/src/data/documents/shared/sync/peerRefusalRecovery.ts)
+(`kind`:
+[`PeerRefusalKind`](../../../packages/client-sdk/src/data/documents/shared/sync/peerRefusalRecovery.ts),
+`peerFrontiers`) and resolving to a `DocumentPeerRebaseOutcome`
 ([sync](configuration.md#sync-and-container-recitation)); `parked` reports
-`DOCUMENT_PEER_RESTORE_AWAITS_OWNER_ERROR_CODE`, defers queued writes in
-pull-only mode, and wakes when restored or when the owner calls
-`tearleads.documents.allowPeerRestore(documentId, true)` ([peer
-ownership](../../sync/peer-ownership.md#after-a-stale-recreation)).
-`DocumentsPersistence.installPeerRebase` takes a `DocumentPeerRebaseInstall`
-(`"fork"` with `DocumentPeerRebaseRecord`, or `"relay"`) with ordered
-`pendingUpdates` segments ([custom document
-persistence](custom-document-persistence.md)). `DocumentRecord.peerSalt` and
-`committedVersion` persist the rebased peer and acknowledged plus causally
-closed pulled spans.
+[`DOCUMENT_PEER_RESTORE_AWAITS_OWNER_ERROR_CODE`](../../../packages/client-sdk/src/workflows/documents/sync/syncPeerRebase.ts),
+defers queued writes in pull-only mode, and wakes when restored or when the
+owner calls `tearleads.documents.allowPeerRestore(documentId, true)`
+([peer ownership](../../sync/peer-ownership.md#after-a-stale-recreation)).
+`DocumentsPersistence.installPeerRebase` takes a
+[`DocumentPeerRebaseInstall`](../../../packages/client-sdk/src/data/persistence/documents/records/peerRebaseInstall.ts)
+(`"fork"` with
+[`DocumentPeerRebaseRecord`](../../../packages/client-sdk/src/data/persistence/documents/records/peerRebaseInstall.ts),
+or `"relay"`) with ordered `pendingUpdates` segments
+([custom document persistence](custom-document-persistence.md)).
+`DocumentRecord.peerSalt` and `committedVersion` persist the rebased peer and
+acknowledged plus causally closed pulled spans.
 
 ### Organization data usage
 
@@ -497,12 +533,13 @@ or null when no organization runtime is active; it rejects if the local read
 fails. Its fields mirror `OrganizationDataUsage` without update counts:
 `documents.breakdown` holds one
 `OrganizationDeviceDocumentUsageCategoryBreakdown` per category, zero-filled and
-in `ORGANIZATION_DOCUMENT_USAGE_CATEGORIES` order, classified by the server's
-rules. Document bytes are the stored sizes of each document's keys, history, and
-projected text; `blobs` counts each downloaded attachment or pending upload once
-by its recorded plaintext size. The figures are logical sizes, so they exclude
-SQLite page overhead and blob encryption envelopes and are not comparable
-one-to-one with synced usage.
+in
+[`ORGANIZATION_DOCUMENT_USAGE_CATEGORIES`](../../../packages/validators/src/response/organizationDataUsage.ts)
+order, classified by the server's rules. Document bytes are the stored sizes of
+each document's keys, history, and projected text; `blobs` counts each
+downloaded attachment or pending upload once by its recorded plaintext size. The
+figures are logical sizes, so they exclude SQLite page overhead and blob
+encryption envelopes and are not comparable one-to-one with synced usage.
 
 ### Purchase capabilities
 
@@ -589,33 +626,39 @@ FTS5 virtual tables `document_calendar_items_fts_word` and
 documents whose projector definition supplies `extractCalendarItems` whenever
 `snapshot_end_version` or index version changes, single-flighting per database.
 `tearleads.containerContents.listCalendarSources(input)` (and
-`listLocalCalendarSources`) lists visible hydrated calendar documents,
+[`listLocalCalendarSources`](../../../packages/client-sdk/src/workflows/container-contents/calendar/queryCalendar.ts))
+lists visible hydrated calendar documents,
 `tearleads.containerContents.queryCalendarItems(input)` (and
-`queryLocalCalendarItems`) queries non-repeating items and active recurring
-series overlapping `[rangeStart, rangeEnd]`, and
+[`queryLocalCalendarItems`](../../../packages/client-sdk/src/workflows/container-contents/calendar/queryCalendar.ts))
+queries non-repeating items and active recurring series overlapping
+`[rangeStart, rangeEnd]`, and
 `tearleads.containerContents.searchCalendarItems(input)` (and
-`searchLocalCalendarItems`) runs hybrid `unicode61` + `trigram` FTS5 search
-across `title`, `location`, and `notes` for all dates, supporting
-`excludedSourceLocalIds` to hide calendar sources in SQL without dropping
-enabled vault overlays (`expiration`, `birthday`, `todo_due`) and returning
-`<mark>`-ready highlight segments (`CalendarSearchResultRow`,
-`SearchCalendarItemsInput`, `SearchCalendarItemsResult`). All three honor the
-same Trash, ancestor-visibility, hidden-kind, and tombstone-hold rules as
-document search. Pass `documentKinds` to scope `unhydratedDocumentCount` to
-calendar-capable kinds; when omitted, it counts all unhydrated visible documents
-in scope.
+[`searchLocalCalendarItems`](../../../packages/client-sdk/src/workflows/container-contents/calendar/searchCalendar.ts))
+runs hybrid `unicode61` + `trigram` FTS5 search across `title`, `location`, and
+`notes` for all dates, supporting `excludedSourceLocalIds` to hide calendar
+sources in SQL without dropping enabled vault overlays (`expiration`,
+`birthday`, `todo_due`) and returning `<mark>`-ready highlight segments
+([`CalendarSearchResultRow`](../../../packages/client-sdk/src/workflows/container-contents/calendar/calendarTypes.ts),
+[`SearchCalendarItemsInput`](../../../packages/client-sdk/src/workflows/container-contents/calendar/calendarTypes.ts),
+[`SearchCalendarItemsResult`](../../../packages/client-sdk/src/workflows/container-contents/calendar/calendarTypes.ts)).
+All three honor the same Trash, ancestor-visibility, hidden-kind, and
+tombstone-hold rules as document search. Pass `documentKinds` to scope
+`unhydratedDocumentCount` to calendar-capable kinds; when omitted, it counts all
+unhydrated visible documents in scope.
 
 Document projectors supply `extractCalendarItems` returning source metadata and
 items, normalized by
 [`normalizeDocumentCalendarProjection`](../../../packages/client-sdk/src/data/documents/documentCalendarProjection.ts)
-(also invoked by `extractStoredDocumentCalendarProjection`). Root exports also
-expose `DOCUMENT_CALENDAR_CATEGORIES`, `DOCUMENT_CALENDAR_RECURRENCES`,
-`isDocumentCalendarCategory`, `isDocumentCalendarRecurrence`,
-`isValidIsoCalendarDate`, and `isValidCalendarClockTime`. Normalization drops
-items with invalid dates, unknown categories, or empty/`>256`-char `itemKey`s,
-clamps `endDate`/`repeatUntil` earlier than `startDate` up to `startDate`, caps
-each document at 5,000 deduplicated items (last `itemKey` wins even past the
-cap), and canonically sorts `exdates`.
+(also invoked by
+[`extractStoredDocumentCalendarProjection`](../../../packages/client-sdk/src/data/documents/documentCalendarExtractor.ts)).
+Root exports also expose `DOCUMENT_CALENDAR_CATEGORIES`,
+`DOCUMENT_CALENDAR_RECURRENCES`, `isDocumentCalendarCategory`,
+`isDocumentCalendarRecurrence`, `isValidIsoCalendarDate`, and
+`isValidCalendarClockTime`. Normalization drops items with invalid dates,
+unknown categories, or empty/`>256`-char `itemKey`s, clamps
+`endDate`/`repeatUntil` earlier than `startDate` up to `startDate`, caps each
+document at 5,000 deduplicated items (last `itemKey` wins even past the cap),
+and canonically sorts `exdates`.
 
 ### Local document indexes
 
@@ -631,37 +674,50 @@ document from its durable history, so the indexes match the saved documents
 whichever write path saved them; a write that bypasses the document stores, and
 so sends no notification, reaches them at the next pass. `getSnapshot()` returns
 a `DocumentIndexesSnapshot` holding a `search` and a `calendar`
-`DocumentIndexSnapshot`: a `DocumentIndexState` (`idle`, `indexing`, `ready`, or
-`error`) and a `revision` that advances when a finished pass may have changed
-query results, so hosts re-run their queries when it moves. An index becomes
-`ready` only when a pass completes, in the same snapshot as that pass's
-revision. `subscribe(listener)` reports snapshot changes, and `requestRefresh()`
-re-runs both passes and advances both revisions for writes this process cannot
-hear about, such as another tab's. Retiring the scope stops it. Its passes call
-`ensureDocumentSearchIndex` and `ensureDocumentCalendarIndex` with
-`fresh: true`, so a pass never shares a run that began before the save that
-requested it; hosts can still call either for one pass on demand.
+[`DocumentIndexSnapshot`](../../../packages/client-sdk/src/client/deviceFirst/documentIndexMachine.ts):
+a
+[`DocumentIndexState`](../../../packages/client-sdk/src/client/deviceFirst/documentIndexMachine.ts)
+(`idle`, `indexing`, `ready`, or `error`) and a `revision` that advances when a
+finished pass may have changed query results, so hosts re-run their queries when
+it moves. An index becomes `ready` only when a pass completes, in the same
+snapshot as that pass's revision. `subscribe(listener)` reports snapshot
+changes, and `requestRefresh()` re-runs both passes and advances both revisions
+for writes this process cannot hear about, such as another tab's. Retiring the
+scope stops it. Its passes call `ensureDocumentSearchIndex` and
+`ensureDocumentCalendarIndex` with `fresh: true`, so a pass never shares a run
+that began before the save that requested it; hosts can still call either for
+one pass on demand.
 
 ### Local backup
 
 [`exportLocalBackupToSink`](../../../packages/client-sdk/src/workflows/backup/exportBackup.ts),
 [`exportLocalBackupBytes`](../../../packages/client-sdk/src/workflows/backup/exportBackup.ts),
-`restoreLocalBackupFromSource`, `restoreLocalBackupBytes`,
-`backupFileRequiresPassword`, `readBackupFileHeader`, `inspectBackupManifest`,
-and `createBackupFileName` (along with constants `BACKUP_FORMAT_VERSION`,
-`BACKUP_FILE_EXTENSION`, `BACKUP_HEADER_SIZE`, `BACKUP_MIME_TYPE`, and the
-`Backup*`, `ExportLocalBackup*`, and `RestoreLocalBackup*` types) implement the
-streamed `.tbu` local backup format (currently version `19`). Pre-v19 backups
-are strictly refused without legacy conversion. Password-protected exports
-derive a 256-bit AES-GCM key with PBKDF2-HMAC-SHA-256 (`600,000` rounds) and
-authenticate the 56-byte file header and each 12-byte chunk header as
-AES-256-GCM AAD with per-chunk derived IVs. Restore authenticates the full
-stream through its `END` chunk, validates DDL and principal identity tables, and
-runs a dry-run security-anchor preflight before writing attachment bytes or
-replacing SQLite tables; a purge checkpoint conflict records an incident and
-throws `BackupRestoreConflictError` (wrapping
-`DocumentPurgeCheckpointConflictError`). See
-[backup-and-restore.md](../../backup-and-restore.md).
+[`restoreLocalBackupFromSource`](../../../packages/client-sdk/src/workflows/backup/restoreBackup.ts),
+[`restoreLocalBackupBytes`](../../../packages/client-sdk/src/workflows/backup/restoreBackup.ts),
+[`backupFileRequiresPassword`](../../../packages/client-sdk/src/data/backup/backupFileHeader.ts),
+[`readBackupFileHeader`](../../../packages/client-sdk/src/data/backup/backupFileHeader.ts),
+[`inspectBackupManifest`](../../../packages/client-sdk/src/data/backup/backupStreamDecoder.ts),
+and
+[`createBackupFileName`](../../../packages/client-sdk/src/data/backup/backupStreamEncoder.ts)
+(along with constants
+[`BACKUP_FORMAT_VERSION`](../../../packages/client-sdk/src/data/backup/backupConstants.ts),
+[`BACKUP_FILE_EXTENSION`](../../../packages/client-sdk/src/data/backup/backupConstants.ts),
+[`BACKUP_HEADER_SIZE`](../../../packages/client-sdk/src/data/backup/backupConstants.ts),
+[`BACKUP_MIME_TYPE`](../../../packages/client-sdk/src/data/backup/backupConstants.ts),
+and the `Backup*`, `ExportLocalBackup*`, and `RestoreLocalBackup*` types)
+implement the streamed `.tbu` local backup format (currently version `19`).
+Pre-v19 backups are strictly refused without legacy conversion.
+Password-protected exports derive a 256-bit AES-GCM key with PBKDF2-HMAC-SHA-256
+(`600,000` rounds) and authenticate the 56-byte file header and each 12-byte
+chunk header as AES-256-GCM AAD with per-chunk derived IVs. Restore
+authenticates the full stream through its `END` chunk, validates DDL and
+principal identity tables, and runs a dry-run security-anchor preflight before
+writing attachment bytes or replacing SQLite tables; a purge checkpoint conflict
+records an incident and throws
+[`BackupRestoreConflictError`](../../../packages/client-sdk/src/data/backup/backupRestoreConflict.ts)
+(wrapping
+[`DocumentPurgeCheckpointConflictError`](../../../packages/client-sdk/src/data/backup/terminalSecurityAnchorBackupMerge.ts)).
+See [backup-and-restore.md](../../backup-and-restore.md).
 
 ### Two-factor sign-in
 
@@ -670,11 +726,14 @@ The root entry point exports the `tearleads.twoFactor` facade's types
 [`TwoFactorStatus`](../../../packages/client-sdk/src/client/twoFactor/twoFactorTypes.ts),
 [`TwoFactorSetup`](../../../packages/client-sdk/src/client/twoFactor/twoFactorTypes.ts),
 [`TwoFactorAnswer`](../../../packages/client-sdk/src/client/twoFactor/twoFactorTypes.ts)),
-its refusal `TwoFactorRequestError`, the sign-in refusal `TwoFactorLoginError`
-with `TwoFactorLoginErrorCode`, and `SessionTwoFactorCode`, the code
-`session.login` takes. `SessionSnapshot.twoFactorDeviceToken` is the remembered
-device a host persists with the session. See [two-factor
-sign-in](local-keyring.md) for the flow.
+its refusal `TwoFactorRequestError`, the sign-in refusal
+[`TwoFactorLoginError`](../../../packages/api-client/src/twoFactorLogin.ts) with
+[`TwoFactorLoginErrorCode`](../../../packages/api-client/src/twoFactorLogin.ts),
+and
+[`SessionTwoFactorCode`](../../../packages/client-sdk/src/client/session/sessionTypes.ts),
+the code `session.login` takes. `SessionSnapshot.twoFactorDeviceToken` is the
+remembered device a host persists with the session. See
+[two-factor sign-in](local-keyring.md) for the flow.
 
 ### Devices
 
@@ -683,15 +742,19 @@ signed-in user's [device chain](../user-device-state.md): `list()` returns each
 active device as a
 [`UserDeviceSummary`](../../../packages/client-sdk/src/client/session/deviceManagement.ts)
 (`deviceId`, `addedAt`, `isThisInstall`, `label`), `rename(deviceId, label)`
-returns a `RenameUserDeviceOutcome`, and `remove(deviceId)` returns a
-`RemoveUserDeviceOutcome` (`removed` with `thisInstall` and optional
-`personalOrgRotated`, `not_active`, or `unavailable`). To approve a new device
-via public-key pairing, an existing signed-in install calls
-`inspectPairing(rawToken)` and `approvePairing(candidate, options)`
-(`DevicePairingCandidate`, `InspectDevicePairingOutcome`,
-`ApproveDevicePairingOutcome`). The root entry point exports those types and the
-facade's type, `UserDevices`. Sessions report the device that opened them as
-`UserSession.deviceId`.
+returns a
+[`RenameUserDeviceOutcome`](../../../packages/client-sdk/src/client/session/deviceRename.ts),
+and `remove(deviceId)` returns a `RemoveUserDeviceOutcome` (`removed` with
+`thisInstall` and optional `personalOrgRotated`, `not_active`, or
+`unavailable`). To approve a new device via public-key pairing, an existing
+signed-in install calls `inspectPairing(rawToken)` and
+`approvePairing(candidate, options)`
+([`DevicePairingCandidate`](../../../packages/client-sdk/src/client/session/devicePairing.ts),
+[`InspectDevicePairingOutcome`](../../../packages/client-sdk/src/client/session/devicePairing.ts),
+[`ApproveDevicePairingOutcome`](../../../packages/client-sdk/src/client/session/devicePairing.ts)).
+The root entry point exports those types and the facade's type,
+[`UserDevices`](../../../packages/client-sdk/src/client/session/installDevice.ts).
+Sessions report the device that opened them as `UserSession.deviceId`.
 
 ## Package Contract
 

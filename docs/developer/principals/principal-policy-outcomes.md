@@ -120,9 +120,12 @@ stops local retries without asserting rollback or undoing a remote change.
 Automatic recovery never abandons work. Changed requests, corrupt records and
 expired lifetimes cannot use this helper to erase the saved operation. The next
 mutation still reads and verifies current policies before authoring. Hosts
-should handle `PendingPrincipalMutationError` and
-`PrincipalMutationOutcomeUnknownError` from both runtime policy API variants,
-including the nullable convenience method.
+should handle
+[`PendingPrincipalMutationError`](../../../packages/client-sdk/src/data/persistence/principalMutationJournalRepository.ts)
+and
+[`PrincipalMutationOutcomeUnknownError`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalSession.ts)
+from both runtime policy API variants, including the nullable convenience
+method.
 
 Org Manager inspects pending work through the organization facade. It offers a
 retry of the saved change and an explicit stop-retrying confirmation that explains
@@ -141,11 +144,11 @@ Unreadable records remain blocked from submission. Inspection reports an
 [`UnreadablePrincipalMutationError`](../../../packages/client-sdk/src/data/principals/principalMutationJournalRecord.ts)
 with an opaque identifier of the exact local bytes and distinguishes
 authentication failure from an authenticated unsupported format.
-`discardUnreadableJournaledPrincipalMutation` and the organization facade's
-`discardUnreadablePolicyMutation` require that identifier and explicit
-unknown-outcome acknowledgement. They discard only the unchanged,
-still-unreadable record and do not submit it or change policy pins. Org Manager
-exposes the same confirmation for this case.
+[`discardUnreadableJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalManagement.ts)
+and the organization facade's `discardUnreadablePolicyMutation` require that
+identifier and explicit unknown-outcome acknowledgement. They discard only the
+unchanged, still-unreadable record and do not submit it or change policy pins.
+Org Manager exposes the same confirmation for this case.
 
 Journal scope includes the API origin and signing fingerprint. A different
 origin or rotated identity does not inherit or replay the former scope's

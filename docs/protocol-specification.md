@@ -28,16 +28,18 @@ For document sync,
 and
 [`DocumentSyncResponseSchema`](../packages/validators/src/response/documentSyncSchema.ts)
 are normative wire grammar and derive TS types; request and response predicates
-delegate to them. `documentSyncOperation` owns method, auth, parameters,
-statuses, and the canonical path. Parsing never coerces, defaults, strips, or
-replaces signed input.
+delegate to them.
+[`documentSyncOperation`](../packages/validators/src/operation/documentSync.ts)
+owns method, auth, parameters, statuses, and the canonical path. Parsing never
+coerces, defaults, strips, or replaces signed input.
 
 Auth challenge and verification use the same contract path:
 [`ChallengeRequestSchema`](../packages/validators/src/request/auth/challenge.ts),
 [`VerifyRequestSchema`](../packages/validators/src/request/auth/verify.ts), and
-their response schemas are the runtime wire grammar, while `challengeOperation`
-and `verifyOperation` own their HTTP metadata. API client and SDK predicates
-validate against these schemas.
+their response schemas are the runtime wire grammar, while
+[`challengeOperation`](../packages/validators/src/operation/auth.ts) and
+[`verifyOperation`](../packages/validators/src/operation/auth.ts) own their HTTP
+metadata. API client and SDK predicates validate against these schemas.
 
 [`openapi.json`](./openapi.json) (exported schemas as components; operations
 and schemas carry plain-language descriptions) and generated TypeScript are
