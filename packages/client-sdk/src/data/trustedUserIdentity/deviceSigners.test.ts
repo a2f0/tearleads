@@ -367,40 +367,62 @@ test("seedChain serves verified state without network reads and rejects mismatch
   ).toEqual(phone.signingKeyPair.signingPublicKey);
   expect(reads).toEqual([]);
 
-  // Mismatched userId, rootSigningKeyFingerprint, or rootRecoveryKeyFingerprint is refused.
-  expect(() =>
-    resolver.seedChain(identity, {
-      ...genesisProgress,
-      userId: crypto.randomUUID(),
-    }),
-  ).toThrow(KeyingVerificationError);
-  expect(() =>
-    resolver.seedChain(identity, {
-      ...genesisProgress,
-      rootSigningKeyFingerprint: "f".repeat(64),
-    }),
-  ).toThrow(KeyingVerificationError);
-  expect(() =>
-    resolver.seedChain(identity, {
-      ...genesisProgress,
-      rootRecoveryKeyFingerprint: "f".repeat(64),
-    }),
-  ).toThrow(KeyingVerificationError);
+  // Mismatched userId, rootSigningKeyFingerprint, or rootRecoveryKeyFingerprint is refused with object_mismatch.
+  const expectSeedErrorCode = (
+    fn: () => void,
+    code: KeyingVerificationCode,
+  ) => {
+    try {
+      fn();
+      throw new Error(`expected KeyingVerificationError(${code})`);
+    } catch (error) {
+      expect(error).toBeInstanceOf(KeyingVerificationError);
+      expect((error as KeyingVerificationError).code).toBe(code);
+    }
+  };
+  expectSeedErrorCode(
+    () =>
+      resolver.seedChain(identity, {
+        ...genesisProgress,
+        userId: crypto.randomUUID(),
+      }),
+    "object_mismatch",
+  );
+  expectSeedErrorCode(
+    () =>
+      resolver.seedChain(identity, {
+        ...genesisProgress,
+        rootSigningKeyFingerprint: "f".repeat(64),
+      }),
+    "object_mismatch",
+  );
+  expectSeedErrorCode(
+    () =>
+      resolver.seedChain(identity, {
+        ...genesisProgress,
+        rootRecoveryKeyFingerprint: "f".repeat(64),
+      }),
+    "object_mismatch",
+  );
 
-  // Equivocating same-version or longer seed with a different prefix hash is refused.
-  expect(() =>
-    resolver.seedChain(identity, {
-      ...genesisProgress,
-      stateHashes: ["e".repeat(64)],
-    }),
-  ).toThrow(KeyingVerificationError);
-  expect(() =>
-    resolver.seedChain(identity, {
-      ...genesisProgress,
-      head: { ...genesisProgress.head, version: 2 },
-      stateHashes: ["e".repeat(64), "f".repeat(64)],
-    }),
-  ).toThrow(KeyingVerificationError);
+  // Equivocating same-version or longer seed with a different prefix hash is refused with equivocation.
+  expectSeedErrorCode(
+    () =>
+      resolver.seedChain(identity, {
+        ...genesisProgress,
+        stateHashes: ["e".repeat(64)],
+      }),
+    "equivocation",
+  );
+  expectSeedErrorCode(
+    () =>
+      resolver.seedChain(identity, {
+        ...genesisProgress,
+        head: { ...genesisProgress.head, version: 2 },
+        stateHashes: ["e".repeat(64), "f".repeat(64)],
+      }),
+    "equivocation",
+  );
 });
 
 test("a seed arriving during an in-flight read detects server denial and equivocation", async () => {
