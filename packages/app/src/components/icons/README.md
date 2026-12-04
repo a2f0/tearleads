@@ -17,13 +17,14 @@ import { TrashIcon } from "../components/icons/themedIcons";
 ```
 
 Each component is stable and carries its `iconName`, so it can sit in
-module-level tables such as `MINI_APP_ICONS` or a document type's
-`createIcon`. [`IconPackProvider`](../../theme/IconPackProvider.tsx), mounted
-once in `Layout`, holds the user's choice of pack (persisted under
-`tearleads.iconPack.choice`) and fills the windowing package's
-`WindowingIconsProvider` from it. Outside the provider, as in most tests,
-icons draw with the default pack. Settings > General lists the installed packs
-once there are two.
+module-level tables such as [`MINI_APP_ICONS`](../../mini-apps/catalog.ts) or a
+document type's `createIcon`.
+[`IconPackProvider`](../../theme/IconPackProvider.tsx), mounted once in
+[`Layout`](../../shell/layout/Layout.tsx), holds the user's choice of pack
+(persisted under `tearleads.iconPack.choice`) and fills the windowing package's
+`WindowingIconsProvider` from it. Outside the provider, as in most tests, icons
+draw with the default pack. Settings > General lists the installed packs once
+there are two.
 
 ## Stored icons
 
@@ -52,8 +53,8 @@ catalog generated from `@phosphor-icons/react` by
 `scripts/generateBundledIcons.ts`.
 
 1. Add a directory under [`packs/`](packs) whose module exports the pack. Its
-   `glyphs` record must name every `IconName`, so TypeScript reports a missing
-   one.
+   `glyphs` record must name every [`IconName`](iconNames.ts), so TypeScript
+   reports a missing one.
 2. Pick an `id` for good: stored icons name it. `theme` is reserved.
 3. Append the pack to `INSTALLED_ICON_PACKS` in
    [`installedIconPacks.ts`](packs/installedIconPacks.ts).

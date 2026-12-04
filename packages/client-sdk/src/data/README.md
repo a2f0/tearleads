@@ -53,11 +53,11 @@ host adapters -> SDK stores -> SDK workflows -> data/persistence + data/sqlite +
   id derivation) live under [`keying/`](keying/).
 - [`shared/`](shared/) holds the few layer-neutral contracts and helpers every
   layer uses:
-  the `DomainScope` token that keys per-scope singletons, the
-  `SecurityIncidentReporter` port, `errorMessage`, untrusted-record readers,
-  and the on-device User Timing helper that sync lanes and SQLite mutations
-  draw on DevTools tracks. Code that belongs to one subsystem goes in that
-  subsystem's folder instead.
+  the [`DomainScope`](shared/domainScope.ts) token that keys per-scope
+  singletons, the [`SecurityIncidentReporter`](shared/securityIncidents.ts)
+  port, `errorMessage`, untrusted-record readers, and the on-device User Timing
+  helper that sync lanes and SQLite mutations draw on DevTools tracks. Code that
+  belongs to one subsystem goes in that subsystem's folder instead.
 - Shared helpers and domain read-model contracts hold pure or mostly pure
   projection, crypto, event, request, response validation, and view-facing data
   shapes that workflows and stores can reuse without importing provider or UI
@@ -69,15 +69,15 @@ host adapters -> SDK stores -> SDK workflows -> data/persistence + data/sqlite +
 
 [`data/`](./) is an internal SDK layer, not an application integration API. The
 SDK
-root owns the high-level `Tearleads` client facade, top-level service types,
-and public document, store, and workflow facade symbols. SQLite worker runtime
-and executor contracts belong behind `@tearleads/client-sdk/sqlite`. Host
-application code should prefer the `Tearleads` instance and otherwise import
-public local keyring helpers, document contracts, store facades, or workflow
-facade symbols from `@tearleads/client-sdk`.
-Cross-package callers do not import `@tearleads/client-sdk/data/*` subpaths;
-promote the needed contract through the SDK root facade or the SQLite facade
-instead.
+root owns the high-level [`Tearleads`](../Tearleads.ts) client facade, top-level
+service types, and public document, store, and workflow facade symbols. SQLite
+worker runtime and executor contracts belong behind
+`@tearleads/client-sdk/sqlite`. Host application code should prefer the
+`Tearleads` instance and otherwise import public local keyring helpers, document
+contracts, store facades, or workflow facade symbols from
+`@tearleads/client-sdk`. Cross-package callers do not import
+`@tearleads/client-sdk/data/*` subpaths; promote the needed contract through the
+SDK root facade or the SQLite facade instead.
 
 Package exports are explicit and stop at the root SDK and SQLite runtime
 boundaries. A cross-package API means adding or widening a domain facade export

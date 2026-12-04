@@ -29,7 +29,7 @@ encrypted-database fixture must still open under the new runtime.
 | Entry point | Use for |
 | --- | --- |
 | `@tearleads/sqlite-instance` | Version constants and the SQLite type definitions |
-| `@tearleads/sqlite-instance/assets` | `getSqliteWasmAssetUrl` and `getSqliteLicensesUrl` |
+| `@tearleads/sqlite-instance/assets` | [`getSqliteWasmAssetUrl`](src/assets.ts) and [`getSqliteLicensesUrl`](src/assets.ts) |
 | `@tearleads/sqlite-instance/jswasm/sqlite3.mjs` | The module a worker initializes SQLite from |
 | `@tearleads/sqlite-instance/jswasm/*` | The other downloaded files, `sqlite3.wasm` included |
 

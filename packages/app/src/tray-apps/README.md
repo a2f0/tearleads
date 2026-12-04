@@ -19,8 +19,8 @@ apps with their context menus, and `DisplayProperties` lists every app with a
 switch. This folder supplies the apps:
 
 - [`registry.ts`](registry.ts) — `TRAY_APPS`, each app's component, title, and
-  icon, and the tray's order. The shell mounts it once in `Layout`, through the
-  app's windowing config
+  icon, and the tray's order. The shell mounts it once in
+  [`Layout`](../shell/layout/Layout.tsx), through the app's windowing config
   ([`appWindowingConfig.ts`](../shell/layout/appWindowingConfig.ts)), above
   every pane, so every tray and Settings share one choice.
 - [`AppSystemTray.tsx`](AppSystemTray.tsx) — the tray the windowed footer and

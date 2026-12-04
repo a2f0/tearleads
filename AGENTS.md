@@ -64,7 +64,8 @@ Run the smallest command that matches the handoff risk:
   references (`-- --fix`, `-- --external`); see the `validate-docs` skill.
 - `bun run lint:canonical-ordering`: bans `localeCompare` without a locale and
   `Intl.Collator` in hash-adjacent code (`packages/crypto/src`,
-  `packages/client-sdk/src/data`); sort with `compareCanonicalStrings`.
+  `packages/client-sdk/src/data`); sort with
+  [`compareCanonicalStrings`](packages/crypto/src/primitives/canonicalOrdering.ts).
 - `bun run lint:scripts`: ShellCheck over tracked shell files and shell shebangs.
   See [static-analysis maintenance](docs/developer/static-analysis.md) for
   snapshot semantics and explicit script exceptions, and
@@ -149,8 +150,9 @@ deleted as soon as the default branch contains the new contract.
   its navigation (windowed or routed) and the routed shell, and a system tray
   of apps the user can switch off. It is published to npm on its own, so it
   depends on no other workspace package; app behavior reaches a window or the
-  routed shell through slots such as `Window`'s `ContentBoundary` and
-  `RoutedPane`'s chrome props.
+  routed shell through slots such as
+  [`Window`](packages/windowing/src/window/Window.tsx)'s `ContentBoundary` and
+  [`RoutedPane`](packages/windowing/src/routed/RoutedPane.tsx)'s chrome props.
 - `packages/website`: marketing/docs site. It may share UI, but must not import
   application implementation code.
 - `packages/metrics`: static performance-epoch, codebase-growth, and API

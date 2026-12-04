@@ -3,53 +3,58 @@
 Build support for [Loro](https://loro.dev), the CRDT library behind document
 sync.
 
-`@tearleads/loro/bun-plugin` exports `loroWasmPlugin` for Bun build scripts.
-It resolves Loro to its supported base64 entrypoint, embedding WASM and its
-JavaScript glue in the resulting bundle or standalone executable. Use it for
-browser builds and `Bun.build({ compile: ... })` builds so deployment does not
-require files from `node_modules`. Runtime consumers import the regular
-`@tearleads/loro` entrypoints.
+`@tearleads/loro/bun-plugin` exports [`loroWasmPlugin`](src/bunPlugin.ts) for
+Bun build scripts. It resolves Loro to its supported base64 entrypoint,
+embedding WASM and its JavaScript glue in the resulting bundle or standalone
+executable. Use it for browser builds and `Bun.build({ compile: ... })` builds
+so deployment does not require files from `node_modules`. Runtime consumers
+import the regular `@tearleads/loro` entrypoints.
 
 ## Change timestamps
 
 `createDocument` is the only way to make a document that authors. It turns on
 Loro timestamp recording, so every change carries the Unix time, in seconds, of
 its commit, and a writer's consecutive commits share a change only within
-`DOCUMENT_CHANGE_MERGE_INTERVAL_SECONDS` of its timestamp. The setting belongs
-to the document instance rather than its exported bytes: a bare `new LoroDoc()`
-that edits would stamp the newest time it has imported instead of the current
-one. Read-only scratch documents may be bare; `fork()` keeps the setting.
+[`DOCUMENT_CHANGE_MERGE_INTERVAL_SECONDS`](src/changeTimestamps.ts) of its
+timestamp. The setting belongs to the document instance rather than its exported
+bytes: a bare `new LoroDoc()` that edits would stamp the newest time it has
+imported instead of the current one. Read-only scratch documents may be bare;
+`fork()` keeps the setting.
 
 ## History timeline
 
-`openHistoryViewer` takes a scratch document from `createReadOnlyDocument` that
-already holds the history to browse, and returns its changes as ordered `stops`
-with `checkout(index)` and `versionAt(index)`. `orderHistoryStops` is the pure
-ordering: recorded time, then Lamport time, then peer, with a change never
-placed before one it depends on, so every prefix is a real version whatever the
-clocks recorded. The viewer keeps its document detached, so it cannot be
-edited; never hand it a document that is being edited.
+[`openHistoryViewer`](src/historyTimeline.ts) takes a scratch document from
+[`createReadOnlyDocument`](src/historyTimeline.ts) that already holds the
+history to browse, and returns its changes as ordered `stops` with
+`checkout(index)` and `versionAt(index)`.
+[`orderHistoryStops`](src/historyTimeline.ts) is the pure ordering: recorded
+time, then Lamport time, then peer, with a change never placed before one it
+depends on, so every prefix is a real version whatever the clocks recorded. The
+viewer keeps its document detached, so it cannot be edited; never hand it a
+document that is being edited.
 
 ## History segments
 
-`exportHistorySegments` splits the whole history a document holds into
-ordinary update blobs, its segments, that rebuild the document when a reader
-imports them in order through `importUpdates`. It returns a generator that
-exports each segment when the caller asks for it, so a caller that hands each
-one on never holds the history twice. Each segment carries its index and the
-vectors `getUpdateVersionVectors` reads from it. An empty document has no
-segments. The client SDK's rotation writer calls it to cut the history a
+[`exportHistorySegments`](src/historySegments.ts) splits the whole history a
+document holds into ordinary update blobs, its segments, that rebuild the
+document when a reader imports them in order through
+[`importUpdates`](src/document.ts). It returns a generator that exports each
+segment when the caller asks for it, so a caller that hands each one on never
+holds the history twice. Each segment carries its index and the vectors
+[`getUpdateVersionVectors`](src/document.ts) reads from it. An empty document
+has no segments. The client SDK's rotation writer calls it to cut the history a
 rotation proved into the segments of a
-[rotation baseline](../../docs/glossary/keys.md#rotation-baseline), and the
-API walks a baseline group's declared spans by the rule
-`historySegmentsImportInOrder` states.
+[rotation baseline](../../docs/glossary/keys.md#rotation-baseline), and the API
+walks a baseline group's declared spans by the rule
+[`historySegmentsImportInOrder`](src/historySegments.ts) states.
 
 - **Cuts.** A segment may start and end at any counter of any peer: between
   changes, inside a change, or inside one long text or list insert. The
   [history identity](#history-identity) depends only on a history's units, so
-  a reader of the segments computes the writer's `exportFullHistoryIdentity`
-  however Loro regroups the pieces, and `updateMatchesDocumentHistory` holds
-  for every segment on every holder of the same history.
+  a reader of the segments computes the writer's
+  [`exportFullHistoryIdentity`](src/document.ts) however Loro regroups the
+  pieces, and [`updateMatchesDocumentHistory`](src/updateIdentity.ts) holds for
+  every segment on every holder of the same history.
 - **Order.** Changes are taken by Lamport time, then peer, and a segment is a
   stretch of their counters. A change's Lamport time is past that of every
   operation it depends on, so every change comes after what it depends on. A
@@ -63,15 +68,16 @@ API walks a baseline group's declared spans by the rule
   vectors of any list of segments. It cannot tell that a tail is missing.
 - **Size.** A segment aims for `targetBytes` and never exceeds `maxBytes`,
   both measured on the plaintext blob: 4 MiB and 11 MiB unless the caller
-  says otherwise (`DEFAULT_HISTORY_SEGMENT_TARGET_BYTES`,
-  `DEFAULT_HISTORY_SEGMENT_MAX_BYTES`). The cap is what fits a 16 MiB
-  request once the segment is base64 inside its envelope, with room for the
-  update's vectors and header. A size is known only after an export,
-  and a counter is one code point, one list element or one whole operation,
-  not a number of bytes. So a candidate is a number of counters, sized from
-  the bytes per counter of the last export, and kept when it fits the cap. A
-  candidate over the cap is exported again with at most half its counters,
-  sized by what the first export measured.
+  says otherwise
+  ([`DEFAULT_HISTORY_SEGMENT_TARGET_BYTES`](src/historySegments.ts),
+  [`DEFAULT_HISTORY_SEGMENT_MAX_BYTES`](src/historySegments.ts)). The cap is
+  what fits a 16 MiB request once the segment is base64 inside its envelope,
+  with room for the update's vectors and header. A size is known only after an
+  export, and a counter is one code point, one list element or one whole
+  operation, not a number of bytes. So a candidate is a number of counters,
+  sized from the bytes per counter of the last export, and kept when it fits the
+  cap. A candidate over the cap is exported again with at most half its
+  counters, sized by what the first export measured.
 - **Exports.** A segment whose first candidate held `n` counters takes at most
   `1 + ceil(log2(n))` exports. A second export happens only where the bytes
   per counter rise by more than the cap is of the target, so a history of
@@ -82,17 +88,19 @@ API walks a baseline group's declared spans by the rule
 - **One counter.** A counter is the smallest thing an update carries. One
   whose own update is larger than the cap, such as one map value or one list
   element, cannot be cut. The generator throws
-  `HistorySegmentCounterTooLargeError`, with the peer and counter, when it
-  reaches that counter; it has handed over the segments before it by then.
-  The value is the author's own data, so the error is final for that cap: a
-  caller reports that the history cannot be segmented and does not retry.
+  [`HistorySegmentCounterTooLargeError`](src/historySegments.ts), with the peer
+  and counter, when it reaches that counter; it has handed over the segments
+  before it by then. The value is the author's own data, so the error is final
+  for that cap: a caller reports that the history cannot be segmented and does
+  not retry.
 
 Segmenting one document twice gives the same bytes, and a holder restored
-from its snapshot gives them too. `exportHistorySegmentRange` gives a
-segment's bytes again from its declared range, and goes on giving them while
-the document gains history, so a caller can check a segment it kept against
-the document before relying on it. Loro's encoding of a range depends on the
-order its spans are given in, so both functions give them in peer order.
+from its snapshot gives them too.
+[`exportHistorySegmentRange`](src/historySegments.ts) gives a segment's bytes
+again from its declared range, and goes on giving them while the document gains
+history, so a caller can check a segment it kept against the document before
+relying on it. Loro's encoding of a range depends on the order its spans are
+given in, so both functions give them in peer order.
 
 Another holder of the same history cuts elsewhere when it groups operations
 into other changes. A reader of the segments holds a cut change in parts, so
@@ -231,18 +239,18 @@ to each commit, never read from the clock) and the way each holder was fed.
 
 ## Import refusals
 
-Import blobs through `importUpdates` and `importSnapshot`, never through a
-document's own `import`. A rotation baseline's segments are update blobs and
-go through `importUpdates`. Loro throws its refusals as bare strings; these
-helpers name the ones callers act on:
+Import blobs through `importUpdates` and [`importSnapshot`](src/document.ts),
+never through a document's own `import`. A rotation baseline's segments are
+update blobs and go through `importUpdates`. Loro throws its refusals as bare
+strings; these helpers name the ones callers act on:
 
-- `LoroReusedOperationIdError`: the blob carries an operation id the document
-  already holds with other content. It names the first such id Loro met. The
-  sync judge voids the update and, when the update's declared span reuses ids
-  under the peer this device writes with, records a
+- [`LoroReusedOperationIdError`](src/importRefusal.ts): the blob carries an
+  operation id the document already holds with other content. It names the first
+  such id Loro met. The sync judge voids the update and, when the update's
+  declared span reuses ids under the peer this device writes with, records a
   [preemption notice](../../docs/sync/peer-ownership.md#preemption-notices).
-- `LoroImportUnresolvedDependenciesError`: the blob depends on operations the
-  document lacks, which Loro keeps as pending.
+- [`LoroImportUnresolvedDependenciesError`](src/document.ts): the blob depends
+  on operations the document lacks, which Loro keeps as pending.
 
 `importUpdates` is not all-or-nothing. When one update of a batch is refused
 on its own, it throws and the document keeps what the other updates brought.
@@ -250,12 +258,12 @@ Operations a document already holds import again as a no-op.
 
 ## Text writes
 
-Write a document's text through `updateText`, never through a text
-container's own `update`. Loro's diffs run in one synchronous WebAssembly call
-and take time quadratic in how much of the text differs, so `updateText` gives
-each one `TEXT_DIFF_BUDGET_MS` and falls back when it runs out. A diff that
-runs out leaves the document as it was. The result says how the write was
-expressed, which decides how it merges with a concurrent edit:
+Write a document's text through [`updateText`](src/textUpdate.ts), never through
+a text container's own `update`. Loro's diffs run in one synchronous WebAssembly
+call and take time quadratic in how much of the text differs, so `updateText`
+gives each one [`TEXT_DIFF_BUDGET_MS`](src/textUpdate.ts) and falls back when it
+runs out. A diff that runs out leaves the document as it was. The result says
+how the write was expressed, which decides how it merges with a concurrent edit:
 
 - `character`: only the characters that differ were deleted and inserted. An
   ordinary edit or paste takes this path.

@@ -130,10 +130,10 @@ quarantined before live import.
 The root package exports
 [`RemoteResetInput`](../../../packages/client-sdk/src/workflows/sync/remoteResetScope.ts),
 [`RemoteResetReplacement`](../../../packages/client-sdk/src/workflows/sync/remoteResetScope.ts),
-`ClearRemoteSyncStateResult`, and
-`PurgedOrganizationRecoveryBillingRequiredError` for hosts that own session or
-billing orchestration. Most applications should use the session recovery method
-instead of calling the low-level reset directly.
+[`ClearRemoteSyncStateResult`](../../../packages/client-sdk/src/workflows/sync/remoteReset.ts),
+and `PurgedOrganizationRecoveryBillingRequiredError` for hosts that own session
+or billing orchestration. Most applications should use the session recovery
+method instead of calling the low-level reset directly.
 
 ## Stale copies
 
@@ -179,9 +179,10 @@ organization's rows, the purge
 ([`deleteOrganizationRemoteRows`](../../../packages/api/src/workflows/billing/organizationPurgeRows.ts))
 records every container id and every document id the organization's rows named
 in `purged_object_reservations`. Each row names the user whose default
-(personal) organization was purged: the only user `assertReplacementReady` lets
-replace it. A shared organization has no such user and cannot be recovered, so
-its purge reserves nothing.
+(personal) organization was purged: the only user
+[`assertReplacementReady`](../../../packages/api/src/workflows/organizations/createOrganization.ts)
+lets replace it. A shared organization has no such user and cannot be recovered,
+so its purge reserves nothing.
 
 Every create path refuses a reserved id to any other user with a plain 409 and
 no error code:

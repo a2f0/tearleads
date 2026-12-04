@@ -10,7 +10,7 @@
 - Browser hosts can rely on the default module-worker runtime, which expects the
   host to serve a bundled worker at `/worker.js`.
 - Non-browser or custom hosts should provide their own `createSQLiteRuntime`
-  through `AppHostConfig`.
+  through [`AppHostConfig`](../../host/AppHostConfig.ts).
 - Local backups use the SDK's streamed `.tbu` workflow (`exportLocalBackupBytes`,
   `restoreLocalBackupFromSource`, `backupFileRequiresPassword`), supporting
   password encryption or an unencrypted `.tbu` header flag.

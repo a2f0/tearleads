@@ -28,9 +28,9 @@ encrypted with AES or ChaCha20. Twofish-encrypted databases and KeePass 1.x
   one, the order KeePassXC uses; a key file alone is accepted.
 - A file cut off or damaged reads as `corrupt`, though one cut off inside the
   encrypted payload can only be reported as `wrong-key`.
-- Failures are `KeepassReadError`s with a `code` (`wrong-key`, `not-kdbx`,
-  `unsupported`, `corrupt`, `too-large`, `no-credentials`) and a message meant
-  for the person running the import.
+- Failures are [`KeepassReadError`](src/readKeepassDatabase.ts)s with a `code`
+  (`wrong-key`, `not-kdbx`, `unsupported`, `corrupt`, `too-large`,
+  `no-credentials`) and a message meant for the person running the import.
 
 The package depends on no other workspace package (the `keepass-stays-leaf`
 architecture rule), so it can be reused or removed on its own.
@@ -49,7 +49,8 @@ so there is no KeePassXC-written Argon2 fixture; kdbxweb hands the adapter
 memory in KiB, the unit those tags are computed with.
 
 Other packages' tests build databases with the `@tearleads/keepass/test-database`
-entry point: `createKeepassTestDatabase` writes a KDBX 4 Argon2d database from
-a tree of groups and entries (deleting one so the recycle bin is not empty),
-and `createKeepassTestKeyFile` makes a key file for it. Production code must
-not import it.
+entry point: [`createKeepassTestDatabase`](src/keepassTestDatabase.ts) writes a
+KDBX 4 Argon2d database from a tree of groups and entries (deleting one so the
+recycle bin is not empty), and
+[`createKeepassTestKeyFile`](src/keepassTestDatabase.ts) makes a key file for
+it. Production code must not import it.

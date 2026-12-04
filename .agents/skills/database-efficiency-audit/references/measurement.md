@@ -66,24 +66,25 @@ revision and copy its saved JSON and Markdown reports into `measurements/`:
   `packages/client-sdk/src/data/sqlite/sqlTableSchema.ts`, which also
   enforces required columns.
 - **Existing budgets and plans:** non-snapshot tests that call
-  `withDatabaseStatementCounter` (`rg -l withDatabaseStatementCounter packages/api/src`),
-  API plan tests (`rg -l 'explain query plan' packages/api/src`), and client
-  plan tests (`rg -il 'EXPLAIN QUERY PLAN' packages/client-sdk/src`). Record
-  each ceiling and asserted index; they are the current contract and a
-  shipped proposal ratchets them.
+  [`withDatabaseStatementCounter`](../../../../packages/api-shared/src/adapters/databaseStatementCounter.ts)
+  (`rg -l withDatabaseStatementCounter packages/api/src`), API plan tests
+  (`rg -l 'explain query plan' packages/api/src`), and client plan tests
+  (`rg -il 'EXPLAIN QUERY PLAN' packages/client-sdk/src`). Record each ceiling
+  and asserted index; they are the current contract and a shipped proposal
+  ratchets them.
 
 ## Statement capture on the API
 
 Every API dialect logs statements through one object,
-`databaseStatementLogger` in
-`packages/api-shared/src/adapters/databaseStatementCounter.ts`, which Drizzle
-calls with the SQL text and parameters, and which hands each statement to
-any observer registered through `@tearleads/api-shared/statement-observer`.
-The performance package's
+[`databaseStatementLogger`](../../../../packages/api-shared/src/adapters/databaseStatementCounter.ts)
+in `packages/api-shared/src/adapters/databaseStatementCounter.ts`, which Drizzle
+calls with the SQL text and parameters, and which hands each statement to any
+observer registered through `@tearleads/api-shared/statement-observer`. The
+performance package's
 [capture preload](../../../../packages/performance/src/statements/capturePreload.ts)
 registers one and appends a JSON line per statement; the
-[README](../../../../packages/performance/README.md#statement-capture) lists
-the record fields. Run it through the harness, from the measured checkout:
+[README](../../../../packages/performance/README.md#statement-capture) lists the
+record fields. Run it through the harness, from the measured checkout:
 
 ```sh
 # API tests, from packages/api, on PGlite unless API_DATABASE is set
@@ -196,7 +197,8 @@ hot path, and disagreement is itself a lead.
 
 `@tearleads/client-sdk/sqlite` exports opt-in, zero-overhead-when-unused
 observers (`registerClientSqlStatementObserver` and
-`registerClientSqlMutationObserver`) wired into `createExecSql`
+`registerClientSqlMutationObserver`) wired into
+[`createExecSql`](../../../../packages/client-sdk/src/data/sqlite/sqlExec.ts)
 (`packages/client-sdk/src/data/sqlite/sqlExec.ts`) and the local database
 mutation-lock queue (`packages/client-sdk/src/data/sqlite/localDatabase.ts`).
 Each statement is still a separate worker message
@@ -217,11 +219,12 @@ canary and reload flows:
   SELECTs.
 
 For isolated single-operation SDK probes outside the checkout, wrap
-`createTestExecSql` in `packages/test-utils/src/createTestExecSql.ts` (as
+[`createTestExecSql`](../../../../packages/test-utils/src/createTestExecSql.ts)
+in `packages/test-utils/src/createTestExecSql.ts` (as
 `packages/client-sdk/src/data/persistence/principalHistory/principalHistoryStageRetention.plan.test.ts`
-does) or register a temporary observer through
-`@tearleads/client-sdk/sqlite`. Use a fresh executor per measurement when
-separating first-call schema-ensure statements from steady-state work.
+does) or register a temporary observer through `@tearleads/client-sdk/sqlite`.
+Use a fresh executor per measurement when separating first-call schema-ensure
+statements from steady-state work.
 
 ## Query plans
 
