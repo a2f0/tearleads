@@ -22,13 +22,7 @@ import {
   createDocumentRecord,
   enqueuePendingContainerUpdate,
 } from "./metadata.testFixtures";
-import {
-  hasContainerMetadataDocumentUpdateEvent,
-  listContainerMetadataDocumentUpdateIds,
-} from "./metadataEvents";
 import { containerMetadataPeerRebaser } from "./metadataPeerRebase";
-import { shouldDeferMetadataQueuedWrites } from "./metadataQueuedWriteDeferral";
-import { installContainerMetadataRecord } from "./metadataStateInstallation";
 import type { ContainerMetadataState } from "./metadataTypes";
 
 const WRITER_PEER = "11";
@@ -186,18 +180,18 @@ test("relays metadata a stale recreation lost under its own peer", async () => {
   });
 });
 
-test("parks metadata on a lost peer another user owns, then rebases", async () => {
+test("refuses to cut metadata on a lost peer another user owns, then rebases once restored", async () => {
   const { committed, metadataState } = await metadataCommittedBeforeThePurge();
   const live = metadataState.doc;
   const before = await stored();
   const { rebase, signals } = recovery(metadataState);
 
-  const parked = await rebase({
+  const outcome = await rebase({
     kind: "peer_owned",
     peerFrontiers: [{ committedEndCounter: 0, peerId: WRITER_PEER }],
   });
 
-  expect(parked).toBe("parked");
+  expect(outcome).toBe("nothing_to_cut");
   expect(signals.rebased).toBe(0);
   expect(metadataState.doc).toBe(live);
   expect(await stored()).toEqual(before);
@@ -223,7 +217,7 @@ test("parks metadata on a lost peer another user owns, then rebases", async () =
 
 // The stored content holds the device's own unsent writes, so it cannot say
 // what is committed, and neither can a queue that starts a peer at zero.
-test("parks metadata at a frontier that fell although a full history is queued", async () => {
+test("refuses to cut metadata at a frontier that fell although a full history is queued", async () => {
   const { metadataState } = await metadataCommittedBeforeThePurge();
   const live = metadataState.doc;
   await enqueuePendingContainerUpdate(
@@ -240,51 +234,8 @@ test("parks metadata at a frontier that fell although a full history is queued",
     peerFrontiers: [{ committedEndCounter: 0, peerId: WRITER_PEER }],
   });
 
-  expect(outcome).toBe("parked");
+  expect(outcome).toBe("nothing_to_cut");
   expect(signals.rebased).toBe(0);
   expect(metadataState.doc).toBe(live);
   expect(await stored()).toEqual(before);
-});
-
-test("resumes parked metadata on resync_required and resets park on identity change", async () => {
-  const { metadataState } = await metadataCommittedBeforeThePurge();
-  const { rebase } = recovery(metadataState);
-
-  expect(
-    await rebase({
-      kind: "peer_owned",
-      peerFrontiers: [{ committedEndCounter: 0, peerId: WRITER_PEER }],
-    }),
-  ).toBe("parked");
-  expect(shouldDeferMetadataQueuedWrites(metadataState)).toBe(true);
-
-  // Predicate checks without mutating park state; list pass resumes and schedules it.
-  expect(
-    hasContainerMetadataDocumentUpdateEvent(
-      [{ type: "resync_required" }],
-      [metadataState],
-    ),
-  ).toBe(true);
-  expect(shouldDeferMetadataQueuedWrites(metadataState)).toBe(true);
-  expect(
-    listContainerMetadataDocumentUpdateIds(
-      [{ type: "resync_required" }],
-      [metadataState],
-    ),
-  ).toEqual(["metadata-document-1"]);
-  expect(shouldDeferMetadataQueuedWrites(metadataState)).toBe(false);
-
-  // Re-park and replace document identity: park state resets to active.
-  expect(
-    await rebase({
-      kind: "peer_owned",
-      peerFrontiers: [{ committedEndCounter: 0, peerId: WRITER_PEER }],
-    }),
-  ).toBe("parked");
-  expect(shouldDeferMetadataQueuedWrites(metadataState)).toBe(true);
-  installContainerMetadataRecord(metadataState, {
-    ...metadataState.record,
-    documentId: "metadata-document-2",
-  });
-  expect(shouldDeferMetadataQueuedWrites(metadataState)).toBe(false);
 });

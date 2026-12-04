@@ -1,6 +1,5 @@
 import {
   getContainerKekLogOperation,
-  getContainerReplacementAuthorizationsOperation,
   listContainerDocumentLanesOperation,
   listContainerParentLanesOperation,
 } from "@tearleads/validators/operation";
@@ -28,21 +27,10 @@ import type { RequestResultOptions } from "../types";
 import type { ApiClientContext } from "./apiClientContext";
 import { laneListingRequest } from "./laneListingRequest";
 
-/** Container rotation logs, replacement authorizations, and lane listings. */
+/** Container rotation logs and lane listings. */
 export class ContainerReadArea {
   constructor(private readonly context: ApiClientContext) {
     bindPrototypeMethods(this, ContainerReadArea.prototype);
-  }
-
-  getContainerReplacementAuthorizationsResult(
-    containerId: string,
-    replacesOrganizationId: string,
-  ) {
-    return this.context.transport.requestResult(
-      getContainerReplacementAuthorizationsOperation,
-      { params: { containerId, replacesOrganizationId } },
-      { reportErrors: false },
-    );
   }
 
   /**

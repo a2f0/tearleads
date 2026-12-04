@@ -80,6 +80,8 @@ export interface SessionDependencies {
       }) => void)
     | undefined;
   onUserIdentityAvailable?: UserIdentityAvailable | undefined;
+  /** Rotates cached per-scope stores after a remote sync reset commits. */
+  onRemoteSyncReset?: (() => void) | undefined;
   /**
    * Enrolls this install in the user's device chain after a sign-in. It never
    * fails the sign-in; absent in bare test harnesses.

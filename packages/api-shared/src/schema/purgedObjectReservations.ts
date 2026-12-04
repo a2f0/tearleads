@@ -12,22 +12,23 @@ export type PurgedObjectKind = "container" | "document";
 
 /**
  * Container and document ids an organization billing purge freed, each held
- * for the one user who may recover that organization.
+ * for the one user who owned that personal organization.
  *
- * Recovery recreates the purged personal organization's folders and documents
- * under their old ids, so the purge records every id it frees in the same
- * transaction that deletes its rows, naming the user whose default
- * organization was purged: the only user `assertReplacementReady` lets replace
- * it. Every create path refuses a reserved id to any other user, so nobody who
- * learned an id from history can take it before the owner's devices recreate
- * it. The owner's successful create deletes the row in its own transaction;
- * from then on the id's head refuses other creates. A purge of the replacement
- * reserves the id again. A shared organization has no owner who can recover it,
- * so its purge reserves nothing.
+ * Ordinary billing-purge recovery derives fresh HKDF-SHA256 replacement ids
+ * per replacement organization, while canonical objects (such as the owner's
+ * personal "Me" contact) may be created again under their stable id. The purge
+ * records every id it frees in the same transaction that deletes its rows,
+ * naming the user whose default organization was purged: the only user
+ * `assertReplacementReady` lets replace it. Every create path refuses a
+ * reserved id to any other user as anti-squatting defense-in-depth, so nobody
+ * who learned an old id from history can take it in another organization. An
+ * owner's create under a reserved id deletes the row in its own transaction;
+ * from then on the id's head refuses other creates. A shared organization has
+ * no owner who can recover it, so its purge reserves nothing.
  *
- * Rows never expire: an owner device that comes back late must still be able
- * to recreate what it holds. They are bounded by the owner's own unrecovered
- * folders and documents, and go with the owner's user row.
+ * Rows never expire: they guard old purged ids for the lifetime of the owner's
+ * user row, are bounded by the owner's own purged folders and documents, and
+ * cascade away with the owner's user row.
  */
 export const purgedObjectReservations = pgTable(
   "purged_object_reservations",

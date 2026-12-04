@@ -1,5 +1,5 @@
-import { getTableColumns } from "drizzle-orm";
-import type { SQLiteTable } from "drizzle-orm/sqlite-core";
+import { getTableColumns, type SQL, sql } from "drizzle-orm";
+import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 
 /**
  * SQLite's historical default `SQLITE_MAX_VARIABLE_NUMBER`. Some hosts raise
@@ -57,4 +57,40 @@ export function remoteResetBatches<T>(
     batches.push(values.slice(offset, offset + REMOTE_RESET_SQL_BATCH_SIZE));
   }
   return batches;
+}
+
+/**
+ * Builds a batched SQLite `CASE column WHEN ... THEN ... ELSE column END`
+ * expression for remapping primary or foreign keys in one statement per batch.
+ */
+export function sqlCaseText(
+  column: SQLiteColumn,
+  entries: readonly (readonly [string, string])[],
+): SQL {
+  const parts: SQL[] = [sql`CASE ${column}`];
+  for (const [whenValue, thenValue] of entries) {
+    parts.push(sql` WHEN ${whenValue} THEN ${thenValue}`);
+  }
+  parts.push(sql` ELSE ${column} END`);
+  return sql.join(parts, sql.raw(""));
+}
+
+/**
+ * Builds a batched SQLite `CASE column WHEN ... THEN ... ELSE NULL END`
+ * expression for nullable columns.
+ */
+export function sqlCaseNullableText(
+  column: SQLiteColumn,
+  entries: readonly (readonly [string, string | null])[],
+): SQL {
+  const parts: SQL[] = [sql`CASE ${column}`];
+  for (const [whenValue, thenValue] of entries) {
+    if (thenValue === null) {
+      parts.push(sql` WHEN ${whenValue} THEN NULL`);
+    } else {
+      parts.push(sql` WHEN ${whenValue} THEN ${thenValue}`);
+    }
+  }
+  parts.push(sql` ELSE NULL END`);
+  return sql.join(parts, sql.raw(""));
 }

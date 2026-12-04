@@ -298,7 +298,7 @@ JSON `409` responses retain `error` for diagnostics and carry a normative code:
 | `document_sync_checkpoint_coverage_conflict` | Pull-only pass, then heal again.               |
 | `document_sync_dependency_uncommitted`       | Recover from the peer refusal, retry.          |
 | `document_sync_descendant_rekeys_required`   | Commit the container rekeys standalone, retry. |
-| `document_sync_peer_owned`                   | Recover from the peer refusal, retry or park.  |
+| `document_sync_peer_owned`                   | Recover from the peer refusal, retry.          |
 | `document_sync_state_stale`                  | Refetch the writer projection and replan.      |
 | `document_sync_update_id_conflict`           | Run pending-update ID recovery.                |
 | `document_sync_conflict`                     | Report the terminal conflict without retrying. |
@@ -360,12 +360,13 @@ whole with `document_sync_dependency_uncommitted` and the same
 both carries `document_sync_peer_owned`. Other conflict codes ignore
 `peerFrontiers`.
 
-A frontier below what the client has seen committed on that peer means a
-billing purge and a recreation from a stale copy lost operations, and the
-client does not move anything onto a fresh peer: that would write committed
-operations again. For `document_sync_dependency_uncommitted` it queues the
-lost operations again under their own peers and resubmits. For
-`document_sync_peer_owned` it keeps its queue and waits until a device of the
-peer's owner has republished the peer. The rules are in
+A `document_sync_dependency_uncommitted` frontier below what the client has seen
+committed on that peer means the server's stream is missing earlier committed
+operations (for example when another device of the same owner recovered from an
+older local copy). The client does not move those committed operations onto a
+fresh peer: it queues the missing operations again under their own peers and
+resubmits. Re-invited non-owner members receive post-purge folders as fresh
+shares under newly derived ids and never rebind pre-purge copies onto another
+user's recreated streams. The rules are in
 [advisory op spans](./advisory-op-spans.md#what-the-server-checks) and the
-recovery in [peer ownership](./peer-ownership.md#after-a-stale-recreation).
+recovery in [peer ownership](./peer-ownership.md#billing-purge-recovery).

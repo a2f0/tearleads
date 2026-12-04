@@ -1,14 +1,10 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import {
-  documentPeerOwners,
-  documentUpdateSpans,
   type PurgedObjectKind,
-  purgedDocumentPeerOwners,
   purgedObjectReservations,
   users,
 } from "@tearleads/api-shared/schema";
-import { and, eq, sql } from "drizzle-orm";
-import { uuidValue } from "../../utils/postgresSql";
+import { and, eq } from "drizzle-orm";
 import { organizationPurgeBatches } from "./organizationPurgeBatches";
 
 /** The refusal a create of a document id reserved for another user gets. */
@@ -22,7 +18,7 @@ export const PURGED_CONTAINER_ID_RESERVED =
  * The user whose personal (default) organization is `organizationId`, or null
  * for a shared organization. Throws if invariants are violated.
  */
-export async function findPersonalOrganizationOwnerId(
+async function findPersonalOrganizationOwnerId(
   executor: DatabaseTransaction,
   organizationId: string,
 ): Promise<string | null> {
@@ -50,12 +46,12 @@ export async function reservePurgedOrganizationObjects(input: {
   readonly documentIds: readonly string[];
   readonly executor: DatabaseTransaction;
   readonly organizationId: string;
-}): Promise<string | null> {
+}): Promise<void> {
   const ownerId = await findPersonalOrganizationOwnerId(
     input.executor,
     input.organizationId,
   );
-  if (!ownerId) return null;
+  if (!ownerId) return;
   const objects: { objectId: string; objectKind: PurgedObjectKind }[] = [
     ...input.containerIds.map((objectId) => ({
       objectId,
@@ -78,100 +74,6 @@ export async function reservePurgedOrganizationObjects(input: {
       )
       .onConflictDoNothing();
   }
-  return ownerId;
-}
-
-/**
- * Snapshots every committed peer owner and its highest pre-purge frontier for
- * documents being deleted in a personal-organization billing purge. Runs in
- * the same transaction BEFORE `deleteDocumentRows` removes `document_peer_owners`
- * and `document_update_spans`. Taking `GREATEST` preserves the full pre-purge
- * frontier across repeated purge/stale-recreation cycles (#3263).
- */
-export async function snapshotPurgedDocumentPeerOwners(input: {
-  readonly documentIds: readonly string[];
-  readonly executor: DatabaseTransaction;
-  readonly organizationId: string;
-  readonly recoveryOwnerUserId?: string | null | undefined;
-}): Promise<void> {
-  if (input.documentIds.length === 0) return;
-  const ownerId =
-    input.recoveryOwnerUserId === undefined
-      ? await findPersonalOrganizationOwnerId(
-          input.executor,
-          input.organizationId,
-        )
-      : input.recoveryOwnerUserId;
-  if (!ownerId) return;
-  const recoveryOwner = uuidValue(ownerId);
-  for (const batch of organizationPurgeBatches(input.documentIds)) {
-    const idList = sql.join(
-      batch.map((documentId) => uuidValue(documentId)),
-      sql`, `,
-    );
-    await input.executor.execute(sql`
-      insert into ${purgedDocumentPeerOwners} (
-        document_id, peer_id, owner_user_id, purged_end_counter,
-        recovery_owner_user_id
-      )
-      select
-        dpo.document_id,
-        dpo.peer_id,
-        dpo.owner_user_id,
-        greatest(coalesce(spans.max_end_counter, 0), dpo.restorable_end_counter),
-        ${recoveryOwner}
-      from ${documentPeerOwners} dpo
-      left join (
-        select document_id, peer_id, max(end_counter) as max_end_counter
-        from ${documentUpdateSpans}
-        where document_id in (${idList})
-        group by document_id, peer_id
-      ) spans
-        on spans.document_id = dpo.document_id
-        and spans.peer_id = dpo.peer_id
-      where dpo.document_id in (${idList})
-      on conflict (document_id, peer_id) do update set
-        owner_user_id = excluded.owner_user_id,
-        purged_end_counter = greatest(
-          ${purgedDocumentPeerOwners.purgedEndCounter},
-          excluded.purged_end_counter
-        ),
-        recovery_owner_user_id = excluded.recovery_owner_user_id
-    `);
-  }
-}
-
-/**
- * Atomically moves snapshotted pre-purge peer owners back into
- * `document_peer_owners` when the personal organization's owner recreates a
- * reserved document. Returns true when at least one peer owner was restored.
- */
-export async function restorePurgedDocumentPeerOwners(
-  executor: DatabaseTransaction,
-  input: {
-    readonly documentId: string;
-    readonly recoveryOwnerUserId: string;
-  },
-): Promise<boolean> {
-  const result = await executor.execute(sql`
-    with consumed as (
-      delete from ${purgedDocumentPeerOwners}
-      where document_id = ${uuidValue(input.documentId)}
-        and recovery_owner_user_id = ${uuidValue(input.recoveryOwnerUserId)}
-      returning document_id, peer_id, owner_user_id, purged_end_counter,
-        recovery_owner_user_id
-    )
-    insert into ${documentPeerOwners} (
-      document_id, peer_id, owner_user_id, restorable_end_counter,
-      recovery_owner_user_id, allow_member_restore
-    )
-    select
-      document_id, peer_id, owner_user_id, purged_end_counter,
-      recovery_owner_user_id, false
-    from consumed
-    returning peer_id
-  `);
-  return result.rows.length > 0;
 }
 
 /**
@@ -227,30 +129,23 @@ export async function releasePurgedObjectReservation(
 }
 
 /**
- * Discards an unconsumed purged-document ID reservation and its snapshotted
- * peer owners when a recovered container is deleted before its metadata
- * document is ever created.
+ * Discards an unconsumed purged-document ID reservation when a recovered
+ * container is deleted before its metadata document is ever created.
  *
  * Explicit container deletion keeps `container_metadata_documents` permanently
  * across future organization purges, so the retired metadata document id can
- * never be recreated; deleting the snapshot avoids retaining purged-org user
- * ids indefinitely.
+ * never be recreated.
  */
 export async function discardPurgedDocumentReservation(
   executor: DatabaseTransaction,
   documentId: string,
 ): Promise<void> {
-  await Promise.all([
-    executor
-      .delete(purgedObjectReservations)
-      .where(
-        and(
-          eq(purgedObjectReservations.objectKind, "document"),
-          eq(purgedObjectReservations.objectId, documentId),
-        ),
+  await executor
+    .delete(purgedObjectReservations)
+    .where(
+      and(
+        eq(purgedObjectReservations.objectKind, "document"),
+        eq(purgedObjectReservations.objectId, documentId),
       ),
-    executor
-      .delete(purgedDocumentPeerOwners)
-      .where(eq(purgedDocumentPeerOwners.documentId, documentId)),
-  ]);
+    );
 }

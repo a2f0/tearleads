@@ -1,3 +1,4 @@
+import type { DocumentProjectorRegistryInput } from "../../data/documents";
 import {
   loadRemoteResetPrincipalScope,
   type RemoteResetPrincipalKey,
@@ -16,11 +17,13 @@ import {
 } from "../documents/remoteReset/documentRemoteReset";
 
 export interface RemoteResetReplacement {
+  readonly idDerivationSecret: Uint8Array;
   readonly organizationId: string;
   readonly rootContainerId: string;
 }
 
 export interface RemoteResetInput {
+  readonly documentProjectors?: DocumentProjectorRegistryInput | undefined;
   readonly organizationId: string;
   readonly replacement?: RemoteResetReplacement | undefined;
 }
@@ -34,6 +37,7 @@ export interface RemoteSyncStateSnapshot {
   readonly containerIds: readonly string[];
   readonly containerRows: readonly ResetContainerRow[];
   readonly documentLocalIds: readonly string[];
+  readonly documentProjectionContainers: ReadonlyMap<string, string | null>;
   readonly documentRows: readonly ResetDocumentRow[];
   readonly oldDocumentIds: readonly string[];
   readonly principalKeys: readonly RemoteResetPrincipalKey[];

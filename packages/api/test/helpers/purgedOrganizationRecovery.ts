@@ -120,7 +120,7 @@ export async function reservationsOf(
 export interface RecoveryDevice {
   readonly attempt: () => ReturnType<typeof createSdkRemoteDocument>;
   readonly close: () => void;
-  /** Recreates the folder under its old id, as the reset's queued create does. */
+  /** Recreates the folder under its reserved id to exercise reservation consumption. */
   readonly recreateFolder: () => Promise<unknown>;
   readonly terminalFailures: unknown[];
 }

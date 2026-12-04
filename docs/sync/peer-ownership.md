@@ -46,10 +46,10 @@ committed before the update, so the device voids the forged update too.
 
 An honest update depends on operations its writer holds: foreign ones it
 pulled, which are committed, and its own, which are committed or carried by
-an earlier update of the same request. Its dependencies are refused only when
-a billing purge and a recreation from a stale copy lost an operation it
-depends on. The device then sends that operation again
-([after a stale recreation](#after-a-stale-recreation)).
+an earlier update of the same request. If a server ever refuses an update for
+an uncommitted dependency below what the device has seen committed, the device
+sends the missing operations again under their own ids
+([relaying lost operations](#billing-purge-recovery)).
 
 ## Rebasing onto a fresh peer
 
@@ -58,7 +58,7 @@ A device whose sync is refused with `document_sync_peer_owned` or
 named with what it [knows is committed](#what-a-device-knows-is-committed) on
 that peer. A frontier below that means the server's history went backwards,
 and the device does not rebase
-([after a stale recreation](#after-a-stale-recreation)). Otherwise every
+([billing purge recovery](#billing-purge-recovery)). Otherwise every
 operation past a named frontier is one the device has not sent, and it
 rebases.
 
@@ -155,135 +155,57 @@ Three events change what the version describes:
   identity and queues its whole history as unsent, so none of it counts as
   committed on the replacement ([residuals](#residuals)).
 
-A folder that follows its own user's recreation ([purge
-recovery](../developer/billing/billing-purge-recovery.md#stale-copies)) keeps
-its history and queue, and keeps the version with them: that is what lets it see
-that the replacement lacks operations the old stream committed.
+## Billing purge recovery
 
-## After a stale recreation
+After a personal-organization billing purge, the owner's recovery
+([billing purge recovery](../developer/billing/billing-purge-recovery.md))
+derives fresh deterministic container and document ids per replacement
+organization. All recovering devices of the owner converge on those fresh ids
+under one user identity without cross-user peer-ownership conflicts, while
+re-invited non-owner members hydrate recreated folders as fresh shares under
+the new ids instead of rebinding archived pre-purge local copies.
 
-A committed frontier falls only when a billing purge deletes the document and
-the organization's owner recreates it from a device whose copy lacks committed
-operations ([purge recovery](../developer/billing/billing-purge-recovery.md#stale-copies)).
+Because non-owner members never rebind pre-purge streams across a purge, they
+never encounter a stale recreation on a peer another user owns, and write
+liveness holds unconditionally without parking
+([`PeerOwnership.tla`](../../formal/document-sync/PeerOwnership.md)).
 
-**Preserved peer owners and restorable windows.** Before a personal-organization
-billing purge deletes document rows, the server snapshots every document's
-`document_peer_owners` rows together with each peer's highest committed counter
-(`purged_document_peer_owners`, taking `GREATEST` across repeated purges so a
-second purge never shrinks an earlier frontier). When the organization owner
-recreates a reserved document id, the server atomically restores those rows into
-`document_peer_owners` with each peer's original `owner_user_id`, its
-`restorable_end_counter`, `recovery_owner_user_id`, and
-`allow_member_restore = false`.
+If a sync refusal ever names a frontier below what the device
+[knows is committed](#what-a-device-knows-is-committed) on that peer, the
+device never cuts committed history onto a fresh peer (which would duplicate
+operations for readers that still hold the originals):
 
-- The recreating owner's devices may write spans up to `restorable_end_counter`
-  on any pre-purge peer without transferring ownership: recreating from a stale
-  copy never hijacks another member's peer, and the owner's fresh device can
-  always restore the full pre-purge history without being refused.
-- Each pre-purge peer's rightful owner keeps `owner_user_id`, so its devices
-  can restore their own lost operations and continue extending their peer
-  without rebasing.
-- Other members (including a re-invited member who knows a peer absent from a
-  stale copy) cannot claim or extend another user's peer while
-  `allow_member_restore` is `false`.
+- **Relay (`document_sync_dependency_uncommitted`).** The device replaces its
+  queue with ordered update segments bounded by the sync request ceiling,
+  carrying every operation from the named frontier on each regressed peer
+  together with what the queue already held, under the operations' own ids.
+  The document, its history, its writer peer, and its recovery generation stay
+  as they are; the same fenced transaction as a rebase's replaces the queue and
+  raises the record's committed version. If the queue already starts at or
+  below every regressed frontier (`nothing_to_relay`), the pass abandons
+  quietly (`peer-relay-already-queued`) without recording a terminal failure
+  row so the next pass sends the current queue.
+- **Refusal (`document_sync_peer_owned`).** Because committed history cannot be
+  re-written onto a fresh peer and another user owns the regressed peer,
+  `planPeerRefusalRecovery` returns `nothing_to_cut` and leaves the refusal
+  terminal without cutting or mutating local history.
 
-Other devices still hold lost operations under their own ids, and nothing tells
-them the server lost any. A device finds out when an edit of its own depends on
-one: the server refuses it and names a frontier below what the device
-[knows is committed](#what-a-device-knows-is-committed) on that peer. Cutting
-there would write committed operations again under a fresh peer, and every
-device that still holds the originals would then hold both. So the device
-never rebases at such a frontier. What it does depends on which rule refused it.
-
-**Relay.** Refused with `document_sync_dependency_uncommitted`, the device
-sends the lost operations again. It replaces its queue with ordered update
-segments bounded by the sync request ceiling, holding every operation from the
-named frontier on each such peer together with what the queue already held,
-under the operations' own ids. Remote resets
-([`buildResetPlans`](../../packages/client-sdk/src/workflows/documents/remoteReset/remoteResetPlans.ts))
-segment large republished histories the same way. The document, its history, its
-writer peer, and its recovery generation stay as they are; the same fenced
-transaction as a rebase's replaces the queue and raises the record's committed
-version. A refusal names only the peers an update depends on directly, so one
-that depends on several lost peers is refused once for each before it lands.
-
-A relay's updates start below operations the device knows are committed, so the
-queue no longer shows them as such. The install therefore raises the record's
-committed version to what the device knew, every later refusal is judged
-against it, and a rebase that follows a relay still cuts only what the device
-never sent.
-
-A dependency refusal can name a frontier that fell although the queue already
-starts at or below it: another runtime on the database relayed after the
-refused request was built, or the request carried only part of the queue. A
-relay would queue the same operations again, so the device neither relays nor
-parks; it abandons the pass quietly (`peer-relay-already-queued`) without
-recording a terminal failure row, and the next pass sends the queue.
-
-**Park (pull-only while waiting).** Refused with `document_sync_peer_owned` at
-a regressed frontier, the device may not extend another user's peer and parks.
-The queue, the document, and its history stay as they are; the document stays
-readable and editable, and new edits join the queue. The pass reports
-[`DOCUMENT_PEER_RESTORE_AWAITS_OWNER_ERROR_CODE`](../../packages/client-sdk/src/workflows/documents/sync/syncPeerRebase.ts)
-(`document_peer_restore_awaits_owner`) to `onTerminalSubmitFailure`, as it
-reports an
-[ancestor repair it cannot make](../developer/client-sdk/public-api.md#public-api-entry-points),
-and built-in stores keep its message on the
-[write-queue row](./edge-cases.md#queue-statuses). Nothing is logged as an
-error.
-
-While parked, the store's `peerRestoreParkMachine` keeps queued writes deferred
-on disk and runs sync passes **pull-only**, so remote edits arrive live while
-the device waits. Parking triggers one immediate pull-only pass to fetch remote
-edits committed before the refusal and capture the server's pull tip
-(`throughUpdateCount:throughUpdateId`). Whenever a later pull-only pass observes
-an advancing server tip, it applies any missing remote edits first and then
-probes the queued writes once; if the missing peer was restored, the probe
-lands (or rebases past the restored frontier) and clears the row, and otherwise
-it settles back into pull-only mode without spinning.
-
-**Owner-authorized member restore.** If neither the peer's owner nor the
-organization owner's devices retain the lost operations, the personal
-organization owner can explicitly enable bounded member restore via
-`POST /documents/:documentId/peer-owners/allow-restore`
-(`tearleads.documents.allowPeerRestore(documentId, true)`). That sets
-`allow_member_restore = true` on the document's restored peer rows (still
-capped at `restorable_end_counter` and never transferring `owner_user_id`) and
-publishes a `document.peer_restore_allowed` realtime hint. Parked devices wake
-on that hint (or on reconnect), probe their queued writes, restore the lost
-operations under their original peer ids, and converge without duplication.
-
-Parking makes a writer wait on another user's device or the organization owner,
-which the no-brick rule otherwise forbids
-([limits](../limits-hard.md#limits-that-trade-write-liveness)).
-
-Container metadata follows the same rules. Its content is a map, so writing an
-entry again is not visible as a duplicate, but a rebase that would cut a
-committed operation threw before, and now relays or parks with pull-only reads.
+Container metadata follows the same rules.
 
 ## Residuals
 
-- **Recreation preemption.** Only an organization's billing purge frees a
-  document's id, and only for that organization's owner ([reserved
-  ids](../developer/billing/billing-purge-recovery.md#reserved-ids)); a purge of
-  one document is permanent (409 "Document was permanently purged"). Preserved
-  `purged_document_peer_owners` rows keep each pre-purge peer's original
-  `owner_user_id` and cap the owner's recovery restore at
-  `restorable_end_counter`, preventing the owner from preempting future unsent
-  counters beyond what was committed before the purge. A malicious owner can
-  still write forged content inside `[0, restorable_end_counter)` during
-  recovery before honest devices restore those counters, which readers void on
-  later re-assertion; this is an accepted residual of trusting the organization
-  owner to recreate from local history.
+- **Single-document purges and reserved ids.** Only an organization's billing
+  purge deletes an organization's remote rows, and it reserves the purged ids
+  for the personal organization's owner
+  ([reserved ids](../developer/billing/billing-purge-recovery.md#reserved-ids));
+  a purge of one document is permanent (409 "Document was permanently purged").
+  Because owner recovery derives fresh replacement ids per replacement
+  organization, re-invited members never splice pre-purge streams onto
+  recreated documents.
 - **Dependencies on void spans.** The server judges a dependency against the
   committed frontier, which also counts the spans of updates every reader
   voided, since it cannot read a payload. Only a peer's owner raises that
-  frontier past `restorable_end_counter`. Preserved peer owners close the
-  post-purge unowned-peer squatting gap for personal-organization billing
-  purges while `allow_member_restore` remains `false`; if the owner explicitly
-  enables `allow_member_restore` while a dishonest member holds write access,
-  that member can race inside `[F, restorable_end_counter)` before an honest
-  member relays.
+  frontier once the peer is claimed.
 - **Create seeds are known by the queue alone.** A folder's create seed and a
   registration's first updates are on no record
   ([what a device knows is committed](#what-a-device-knows-is-committed)). A

@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   deleteDocumentPlacementRowsByContainerIds,
   deleteDocumentPlacementRowsByDocumentIds,
@@ -18,7 +18,10 @@ import {
 import { containerSyncWatermarks } from "../../../data/sqlite/schema/containerSyncWatermarkSchema";
 import { documentIntentLinkTargets } from "../../../data/sqlite/schema/documentPlacementIntentSchema";
 import { documentContainerProjection } from "../../../data/sqlite/schema/documentProjectionSchema";
-import { remoteResetBatches } from "../../../data/sqlite/sqliteBindBudget";
+import {
+  remoteResetBatches,
+  sqlCaseText,
+} from "../../../data/sqlite/sqliteBindBudget";
 import {
   afterClientSQLiteScopeCommit,
   type ClientSQLiteTransactionScope,
@@ -29,6 +32,7 @@ import { isRemoteResetSyncCursor } from "./remoteResetCursorScope";
 // Container Contents' part of a remote reset. The sync remote reset calls these
 // in one transaction: it forgets the organization's server state, strips server
 // identity from the folders it keeps, and queues them to be created again.
+export { findExistingReplacementContainerIds } from "./containerRemoteResetRemap";
 export { clearRemoteResetSyncCursors } from "./remoteResetCursorScope";
 
 const CONTAINER_CREATE_INTENT_TYPE = "container.create";
@@ -37,6 +41,7 @@ export interface ContainerRemoteReset {
   readonly organizationId: string;
   readonly replacement?:
     | {
+        readonly idDerivationSecret: Uint8Array;
         readonly organizationId: string;
         readonly rootContainerId: string;
       }
@@ -224,45 +229,80 @@ export async function clearDocumentPlacementsForRemoteReset(input: {
   }
 }
 
-/**
- * Drops the folders' server timestamps and metadata document, and moves them
- * to the replacement organization when there is one.
- */
-export async function resetContainerServerIdentity(input: {
-  containerIds: readonly string[];
-  containerRows: readonly ResetContainerRow[];
+interface ContainerMetadataProjectionPatch {
+  readonly icon?: string | null | undefined;
+  readonly name?: string | undefined;
+}
+
+async function applyMergedContainerMetadata(input: {
+  mergedContainerMetadata:
+    | ReadonlyMap<string, ContainerMetadataProjectionPatch>
+    | undefined;
   now: string;
-  reset: ContainerRemoteReset;
   tx: ClientSQLiteTransactionScope;
 }): Promise<void> {
-  const { now, reset, tx } = input;
-  // Replacement re-homes folders under their ids; the purged organization
-  // can never bind them again on this device.
-  for (const containerIds of reset.replacement
-    ? remoteResetBatches(input.containerIds)
-    : []) {
-    await recordSupersededContainerBindingsInTransaction(tx, {
-      containerIds,
-      organizationId: reset.organizationId,
-      supersededAt: now,
-    });
+  if (!input.mergedContainerMetadata) return;
+  for (const [containerId, projection] of input.mergedContainerMetadata) {
+    if (projection.name === undefined && projection.icon === undefined) {
+      continue;
+    }
+    await input.tx
+      .update(containers)
+      .set({
+        ...(projection.name !== undefined
+          ? { displayName: projection.name }
+          : {}),
+        ...(projection.icon !== undefined ? { icon: projection.icon } : {}),
+        localUpdatedAt: input.now,
+      })
+      .where(eq(containers.id, containerId))
+      .run();
   }
-  // One update per batch: SQLite evaluates every SET value against the old
-  // row, and no earlier reset step writes `parent_id`, so COALESCE re-homes
-  // exactly the root folders the snapshot read with a null parent.
-  for (const rowBatch of remoteResetBatches(input.containerRows)) {
+}
+
+async function remapContainersForReplacement(input: {
+  containerRows: readonly ResetContainerRow[];
+  existingIds: ReadonlySet<string> | undefined;
+  now: string;
+  replacement: NonNullable<ContainerRemoteReset["replacement"]>;
+  replacementContainerIds: ReadonlyMap<string, string>;
+  tx: ClientSQLiteTransactionScope;
+}): Promise<void> {
+  const { existingIds, now, replacement, replacementContainerIds, tx } = input;
+  const mergedOldIds: string[] = [];
+  const remappedRows: ResetContainerRow[] = [];
+  for (const row of input.containerRows) {
+    const targetId = replacementContainerIds.get(row.id) ?? row.id;
+    if (existingIds?.has(targetId)) mergedOldIds.push(row.id);
+    else remappedRows.push(row);
+  }
+  for (const mergedBatch of remoteResetBatches(mergedOldIds)) {
+    await tx
+      .delete(containers)
+      .where(inArray(containers.id, mergedBatch))
+      .run();
+  }
+  // One update per batch: SQLite evaluates every SET expression against the
+  // pre-update row, so both `id` and `parent_id` remap cleanly in place.
+  for (const rowBatch of remoteResetBatches(remappedRows)) {
+    const idEntries = rowBatch.map(
+      (row) => [row.id, replacementContainerIds.get(row.id) ?? row.id] as const,
+    );
+    const parentEntries = rowBatch.map((row) => {
+      const nextParentId =
+        row.parentId === null
+          ? replacement.rootContainerId
+          : (replacementContainerIds.get(row.parentId) ?? row.parentId);
+      return [row.id, nextParentId] as const;
+    });
     await tx
       .update(containers)
       .set({
+        id: sqlCaseText(containers.id, idEntries),
         metadataDocumentId: null,
-        organizationId:
-          reset.replacement?.organizationId ?? reset.organizationId,
-        ...(reset.replacement
-          ? {
-              parentId: sql`coalesce(${containers.parentId}, ${reset.replacement.rootContainerId})`,
-              systemSlot: null,
-            }
-          : {}),
+        organizationId: replacement.organizationId,
+        parentId: sqlCaseText(containers.id, parentEntries),
+        systemSlot: null,
         serverCreatedAt: null,
         serverUpdatedAt: null,
         localUpdatedAt: now,
@@ -277,17 +317,96 @@ export async function resetContainerServerIdentity(input: {
   }
 }
 
+/**
+ * Drops the folders' server timestamps and metadata document, and moves them
+ * to the replacement organization under freshly derived replacement ids when
+ * there is one.
+ */
+export async function resetContainerServerIdentity(input: {
+  containerIds: readonly string[];
+  containerRows: readonly ResetContainerRow[];
+  existingReplacementContainerIds?: ReadonlySet<string> | undefined;
+  mergedContainerMetadata?:
+    | ReadonlyMap<string, ContainerMetadataProjectionPatch>
+    | undefined;
+  now: string;
+  replacementContainerIds?: ReadonlyMap<string, string> | undefined;
+  reset: ContainerRemoteReset;
+  tx: ClientSQLiteTransactionScope;
+}): Promise<void> {
+  const { now, reset, tx } = input;
+  const replacement = reset.replacement;
+  const replacementContainerIds = replacement
+    ? input.replacementContainerIds
+    : undefined;
+  // The purged organization can never bind these folders again on this device.
+  for (const containerIds of replacement
+    ? remoteResetBatches(input.containerIds)
+    : []) {
+    await recordSupersededContainerBindingsInTransaction(tx, {
+      containerIds,
+      organizationId: reset.organizationId,
+      supersededAt: now,
+    });
+  }
+  if (!replacement || !replacementContainerIds) {
+    for (const rowBatch of remoteResetBatches(input.containerRows)) {
+      await tx
+        .update(containers)
+        .set({
+          metadataDocumentId: null,
+          organizationId: reset.organizationId,
+          serverCreatedAt: null,
+          serverUpdatedAt: null,
+          localUpdatedAt: now,
+        })
+        .where(
+          inArray(
+            containers.id,
+            rowBatch.map((row) => row.id),
+          ),
+        )
+        .run();
+    }
+    return;
+  }
+  await remapContainersForReplacement({
+    containerRows: input.containerRows,
+    existingIds: input.existingReplacementContainerIds,
+    now,
+    replacement,
+    replacementContainerIds,
+    tx,
+  });
+  await applyMergedContainerMetadata({
+    mergedContainerMetadata: input.mergedContainerMetadata,
+    now,
+    tx,
+  });
+}
+
 /** Queues a create for every kept folder that has a parent to create it in. */
 export async function queueContainerCreatesForRemoteReset(input: {
   containerRows: readonly ResetContainerRow[];
+  existingReplacementContainerIds?: ReadonlySet<string> | undefined;
   now: string;
+  replacementContainerIds?: ReadonlyMap<string, string> | undefined;
   reset: ContainerRemoteReset;
   tx: ClientSQLiteTransactionScope;
 }): Promise<number> {
+  const replacement = input.reset.replacement;
+  const replacementContainerIds = replacement
+    ? input.replacementContainerIds
+    : undefined;
+  const existingIds = input.existingReplacementContainerIds;
   const rows = input.containerRows.flatMap((row) => {
+    const id = replacementContainerIds?.get(row.id) ?? row.id;
+    if (existingIds?.has(id)) return [];
     const parentId =
-      row.parentId ?? input.reset.replacement?.rootContainerId ?? null;
-    return parentId ? [{ id: row.id, parentId }] : [];
+      row.parentId === null
+        ? (replacement?.rootContainerId ?? null)
+        : (replacementContainerIds?.get(row.parentId) ?? row.parentId);
+    return parentId ? [{ id, parentId }] : [];
   });
   if (rows.length === 0) return 0;
   for (const rowBatch of remoteResetBatches(rows)) {

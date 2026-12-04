@@ -10,10 +10,9 @@ import type {
 } from "./types";
 
 /**
- * Apply a re-home verified from the session user's create or the pinned
- * founder's replacement authorization before hydration updates or inserts
- * the folder. Returns false when
- * the held binding changed underneath, leaving the listing unapplied.
+ * Apply a re-home verified from the session user's own signed create before
+ * hydration updates or inserts the folder. Returns false when the held binding
+ * changed underneath, leaving the listing unapplied.
  */
 export async function rebindReHomedContainer(input: {
   existingState: ContainerState | undefined;

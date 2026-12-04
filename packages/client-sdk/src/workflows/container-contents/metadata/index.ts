@@ -203,7 +203,6 @@ async function requestContainerMetadataSync(input: {
           execSql: runtime.infra.execSql,
           isCurrent,
           metadataState: syncInput.metadataState,
-          onPullNeeded: () => syncInput.onDurableStateNeedsReload?.(),
           onRebased: () => syncInput.onDurableStateNeedsReload?.(),
           persistence,
         }),
@@ -423,14 +422,12 @@ async function finalizeContainerMetadataSync(input: {
   // A superseded save ran no recorder; the next pull judges its page again.
   verdicts.settle(input.runtime.util.logError);
 
-  const unparked =
+  const resumedDeferredWrites =
     !persisted.pullContinuationSuperseded &&
     settleMetadataQueuedWriteDeferralAfterSync({
       acceptedRecoveryBaseline: synced.acceptedRecoveryBaseline,
       metadataState: input.liveMetadataState,
-      outgoingUpdateCount: syncAttempt.outgoingUpdateCount,
       pullComplete: !synced.hasIncompletePull && !synced.hasHeldPull,
-      pullPage: synced.response.pullPage,
       settledPendingUpdateCount: synced.settledPendingUpdateIds.length,
       writesDeferred: syncAttempt.writesDeferred,
     });
@@ -440,7 +437,7 @@ async function finalizeContainerMetadataSync(input: {
       ? { resumedEarlierPull: true as const }
       : {}),
     shouldRequestFollowupSync:
-      unparked ||
+      resumedDeferredWrites ||
       shouldRequestContainerMetadataFollowup({
         persisted,
         settleOutgoingPass: () =>

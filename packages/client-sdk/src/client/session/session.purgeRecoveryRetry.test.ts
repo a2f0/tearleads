@@ -157,12 +157,19 @@ test("recovery reuses its durable replacement after a local reset failure", asyn
         .db.select()
         .from(organizationProvisioningAttempts),
     ).toEqual([]);
-    const [oldRoot] = await getClientSQLitePersistenceRuntime(execSql)
+    expect(
+      await getClientSQLitePersistenceRuntime(execSql)
+        .db.select()
+        .from(containers)
+        .where(eq(containers.id, "retry-retained-root")),
+    ).toEqual([]);
+    const [reboundRoot] = await getClientSQLitePersistenceRuntime(execSql)
       .db.select()
       .from(containers)
-      .where(eq(containers.id, "retry-retained-root"));
-    expect(oldRoot?.organizationId).toBe(recovered.organizationId);
-    expect(oldRoot?.parentId).toBe(recovered.containerId);
+      .where(eq(containers.parentId, recovered.containerId));
+    expect(reboundRoot?.organizationId).toBe(recovered.organizationId);
+    expect(reboundRoot?.parentId).toBe(recovered.containerId);
+    expect(reboundRoot?.id).not.toBe("retry-retained-root");
   } finally {
     close();
   }
@@ -217,6 +224,7 @@ test("recovery retries server finalization after the local reset commits", async
     setAuthToken: () => undefined,
   } as unknown as ApiClient;
   const identity = createIdentity({}, noIdentityChange, () => undefined);
+  let remoteSyncResetCount = 0;
   const session = createSession({
     identityTrustDomain: "https://api.example.test",
     api,
@@ -224,6 +232,9 @@ test("recovery retries server finalization after the local reset commits", async
     identity,
     log: () => undefined,
     logError: () => undefined,
+    onRemoteSyncReset: () => {
+      remoteSyncResetCount += 1;
+    },
     onUserIdentityAvailable: async () => undefined,
   });
 
@@ -265,11 +276,21 @@ test("recovery retries server finalization after the local reset commits", async
       true,
     ]);
     expect(session.organizationId).toBe(oldOrganizationId);
+    // The local SQLite id remap already committed before finalization threw,
+    // so cached stores must already have been rotated off the old ids.
+    expect(remoteSyncResetCount).toBe(1);
+    expect(
+      await getClientSQLitePersistenceRuntime(execSql)
+        .db.select()
+        .from(containers)
+        .where(eq(containers.id, "finalization-retry-root")),
+    ).toEqual([]);
     const [reboundRoot] = await getClientSQLitePersistenceRuntime(execSql)
       .db.select()
       .from(containers)
-      .where(eq(containers.id, "finalization-retry-root"));
+      .where(eq(containers.parentId, replacement.rootContainerId));
     expect(reboundRoot?.organizationId).toBe(replacement.organizationId);
+    expect(reboundRoot?.id).not.toBe("finalization-retry-root");
     expect(
       await getClientSQLitePersistenceRuntime(execSql)
         .db.select()

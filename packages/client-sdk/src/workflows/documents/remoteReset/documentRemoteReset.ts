@@ -4,7 +4,6 @@ import {
   queuedUpdateRow,
   unqueueDocumentScopesInTransaction,
 } from "../../../data/persistence/documents/records/documentPendingUpdatePersistence";
-import { CLEARED_DOCUMENT_SYNC_FAILURE } from "../../../data/persistence/documents/records/documentSyncFailurePersistence";
 import { clearDocumentSyncVerdictsInTransaction } from "../../../data/persistence/documents/records/documentSyncVerdictPersistence";
 import {
   documentAttachmentBlobProjection,
@@ -16,8 +15,16 @@ import {
   documentHistoryUpdates,
   documents,
 } from "../../../data/sqlite/schema/documentRecordSchema";
-import { remoteResetBatches } from "../../../data/sqlite/sqliteBindBudget";
+import {
+  remoteResetBatches,
+  sqlCaseNullableText,
+} from "../../../data/sqlite/sqliteBindBudget";
 import type { ClientSQLiteTransactionScope } from "../../../data/sqlite/sqlitePersistenceRuntime";
+import {
+  type MergedContainerMetadataProjection,
+  RESET_DOCUMENT_BASE_FIELDS,
+  resetMetadataRowsWithReplacement,
+} from "./documentRemoteResetRemap";
 import { clearResetPendingAttachments } from "./remoteResetAttachments";
 import type {
   ResetAttachmentUpload,
@@ -31,10 +38,19 @@ import type {
 // attachments to be published again.
 export { clearDocumentDiscoveryEvidenceOnRemoteReset } from "../../../data/persistence/documents/documentDiscoveryReset";
 export {
+  mergePreHydratedReplacementDocuments,
+  remapArchivedCanonicalDocumentLocalIds,
+} from "./documentRemoteResetRemap";
+export {
   buildResetPlans,
   type ResetAttachmentUpload,
   type ResetDocumentUpdate,
 } from "./remoteResetPlans";
+
+export interface DocumentRemoteResetReplacementIds {
+  readonly containerIds: ReadonlyMap<string, string>;
+  readonly documentRecoveryIds: ReadonlyMap<string, string>;
+}
 
 export interface ResetDocumentRow extends ResetDocumentScope {
   readonly documentId: string | null;
@@ -57,6 +73,7 @@ export async function loadDocumentResetScope(input: {
   tx: ClientSQLiteTransactionScope;
 }): Promise<{
   documentLocalIds: string[];
+  documentProjectionContainers: ReadonlyMap<string, string | null>;
   documentRows: ResetDocumentRow[];
   oldDocumentIds: string[];
 }> {
@@ -95,14 +112,23 @@ export async function loadDocumentResetScope(input: {
       (row.appKind === "documents" && projectedLocalIds.has(row.localId)) ||
       (row.documentId !== null && linkedDocumentIds.has(row.documentId)),
   );
+  const documentLocalIds = [
+    ...new Set(
+      documentRows
+        .filter((row) => row.appKind === "documents")
+        .map((row) => row.localId),
+    ),
+  ];
+  const documentLocalIdSet = new Set(documentLocalIds);
+  const documentProjectionContainers = new Map<string, string | null>();
+  for (const row of projectionRows) {
+    if (row.localId && documentLocalIdSet.has(row.localId)) {
+      documentProjectionContainers.set(row.localId, row.containerId);
+    }
+  }
   return {
-    documentLocalIds: [
-      ...new Set(
-        documentRows
-          .filter((row) => row.appKind === "documents")
-          .map((row) => row.localId),
-      ),
-    ],
+    documentLocalIds,
+    documentProjectionContainers,
     documentRows,
     oldDocumentIds: [
       ...new Set(
@@ -158,43 +184,120 @@ export async function clearDocumentRowsForRemoteReset(input: {
 
 /**
  * Drops each document's server id, keys, manifest, and sync position, keeping
- * the old id for recovery, and moves its projection to `organizationId`. What
- * the server was seen to commit goes with them: the reset queues the whole
- * history as unsent, so none of it counts as committed on the replacement.
+ * either its existing recovery id (same-org reset) or its freshly derived
+ * replacement id (purge replacement), and moves its projection to
+ * `organizationId`. What the server was seen to commit goes with them: the
+ * reset queues the whole history as unsent, so none of it counts as committed
+ * on the replacement.
  */
-export async function resetDocumentServerIdentity(input: {
-  documentLocalIds: readonly string[];
-  documentRows: readonly ResetDocumentRow[];
-  now: string;
-  organizationId: string;
-  tx: ClientSQLiteTransactionScope;
-}): Promise<void> {
-  const { now, tx } = input;
+function groupResetDocumentLocalIdsByAppKind(
+  documentRows: readonly ResetDocumentRow[],
+  mergedDocumentTargets: ReadonlyMap<string, string> | undefined,
+): Map<string, string[]> {
   const localIdsByAppKind = new Map<string, string[]>();
-  for (const row of input.documentRows) {
+  for (const row of documentRows) {
+    if (
+      row.appKind === "documents" &&
+      mergedDocumentTargets?.has(row.localId)
+    ) {
+      continue;
+    }
     const localIds = localIdsByAppKind.get(row.appKind);
     if (localIds) localIds.push(row.localId);
     else localIdsByAppKind.set(row.appKind, [row.localId]);
   }
-  // One update per batch: SQLite evaluates every SET value against the old
-  // row, so COALESCE keeps the id being cleared (or the earlier recovery id)
-  // per row; no earlier reset step writes either column.
+  return localIdsByAppKind;
+}
+
+async function resetDocumentProjectionsForRemoteReset(input: {
+  documentLocalIds: readonly string[];
+  documentProjectionContainers?: ReadonlyMap<string, string | null> | undefined;
+  mergedDocumentTargets?: ReadonlyMap<string, string> | undefined;
+  organizationId: string;
+  replacementContainerIds?: ReadonlyMap<string, string> | undefined;
+  tx: ClientSQLiteTransactionScope;
+}): Promise<void> {
+  const remainingDocumentLocalIds = input.documentLocalIds.filter(
+    (localId) => !input.mergedDocumentTargets?.has(localId),
+  );
+  for (const localIdBatch of remoteResetBatches(remainingDocumentLocalIds)) {
+    const containerIdUpdate = input.replacementContainerIds
+      ? {
+          containerId: sqlCaseNullableText(
+            documentProjection.localId,
+            localIdBatch.map((localId) => {
+              const oldContainerId =
+                input.documentProjectionContainers?.get(localId) ?? null;
+              return [
+                localId,
+                oldContainerId === null
+                  ? null
+                  : (input.replacementContainerIds?.get(oldContainerId) ??
+                    oldContainerId),
+              ] as const;
+            }),
+          ),
+        }
+      : {};
+    await input.tx
+      .update(documentProjection)
+      .set({
+        ...containerIdUpdate,
+        documentId: null,
+        organizationId: input.organizationId,
+      })
+      .where(inArray(documentProjection.localId, localIdBatch))
+      .run();
+  }
+}
+
+export async function resetDocumentServerIdentity(input: {
+  documentLocalIds: readonly string[];
+  documentProjectionContainers?: ReadonlyMap<string, string | null> | undefined;
+  documentRows: readonly ResetDocumentRow[];
+  existingReplacementContainerIds?: ReadonlySet<string> | undefined;
+  mergedDocumentTargets?: ReadonlyMap<string, string> | undefined;
+  now: string;
+  organizationId: string;
+  replacementIds?: DocumentRemoteResetReplacementIds | undefined;
+  tx: ClientSQLiteTransactionScope;
+}): Promise<ReadonlyMap<string, MergedContainerMetadataProjection>> {
+  const { now, replacementIds, tx } = input;
+  const localIdsByAppKind = groupResetDocumentLocalIdsByAppKind(
+    input.documentRows,
+    input.mergedDocumentTargets,
+  );
+  let mergedContainerMetadata: ReadonlyMap<
+    string,
+    MergedContainerMetadataProjection
+  > = new Map();
   for (const [appKind, localIds] of localIdsByAppKind) {
+    if (replacementIds && appKind === "container-metadata") {
+      mergedContainerMetadata = await resetMetadataRowsWithReplacement({
+        existingReplacementContainerIds: input.existingReplacementContainerIds,
+        localIds,
+        now,
+        replacementContainerIds: replacementIds.containerIds,
+        tx,
+      });
+      continue;
+    }
     for (const localIdBatch of remoteResetBatches(localIds)) {
+      const recoveryDocumentId =
+        replacementIds && appKind === "documents"
+          ? sqlCaseNullableText(
+              documents.localId,
+              localIdBatch.map((localId) => [
+                localId,
+                replacementIds.documentRecoveryIds.get(localId) ?? null,
+              ]),
+            )
+          : sql`coalesce(${documents.documentId}, ${documents.recoveryDocumentId})`;
       await tx
         .update(documents)
         .set({
-          accessEpoch: 1,
-          accessStateHash: null,
-          committedVersion: null,
-          contentKeyBundle: null,
-          documentId: null,
-          documentKekTargets: null,
-          documentManifestBundle: null,
-          lastCommitLsn: null,
-          pullContinuation: null,
-          recoveryDocumentId: sql`coalesce(${documents.documentId}, ${documents.recoveryDocumentId})`,
-          ...CLEARED_DOCUMENT_SYNC_FAILURE,
+          ...RESET_DOCUMENT_BASE_FIELDS,
+          recoveryDocumentId,
           updatedAt: now,
         })
         .where(
@@ -206,25 +309,37 @@ export async function resetDocumentServerIdentity(input: {
         .run();
     }
   }
-  for (const localIdBatch of remoteResetBatches(input.documentLocalIds)) {
-    await tx
-      .update(documentProjection)
-      .set({
-        documentId: null,
-        organizationId: input.organizationId,
-      })
-      .where(inArray(documentProjection.localId, localIdBatch))
-      .run();
-  }
+  await resetDocumentProjectionsForRemoteReset({
+    documentLocalIds: input.documentLocalIds,
+    documentProjectionContainers: input.documentProjectionContainers,
+    mergedDocumentTargets: input.mergedDocumentTargets,
+    organizationId: input.organizationId,
+    replacementContainerIds: replacementIds?.containerIds,
+    tx,
+  });
+  return mergedContainerMetadata;
 }
 
 /** Queues each document's rebuilt local history as ordered outbox segments. */
 export async function queueDocumentRepublishForRemoteReset(input: {
   documentUpdates: readonly ResetDocumentUpdate[];
+  mergedDocumentTargets?: ReadonlyMap<string, string> | undefined;
   now: string;
+  replacementContainerIds?: ReadonlyMap<string, string> | undefined;
   tx: ClientSQLiteTransactionScope;
 }): Promise<void> {
-  for (const updateBatch of remoteResetBatches(input.documentUpdates)) {
+  const mappedUpdates = input.documentUpdates.map((update) => {
+    if (update.appKind === "container-metadata") {
+      const targetId = input.replacementContainerIds?.get(update.localId);
+      return targetId ? { ...update, localId: targetId } : update;
+    }
+    if (update.appKind === "documents") {
+      const mergedTargetId = input.mergedDocumentTargets?.get(update.localId);
+      return mergedTargetId ? { ...update, localId: mergedTargetId } : update;
+    }
+    return update;
+  });
+  for (const updateBatch of remoteResetBatches(mappedUpdates)) {
     await input.tx
       .insert(documentHistoryUpdates)
       .values(
@@ -245,10 +360,17 @@ export async function queueDocumentRepublishForRemoteReset(input: {
 /** Queues the attachments the documents still advertise for upload. */
 export async function queueAttachmentReuploadsForRemoteReset(input: {
   attachmentUploads: readonly ResetAttachmentUpload[];
+  mergedDocumentTargets?: ReadonlyMap<string, string> | undefined;
   now: string;
   tx: ClientSQLiteTransactionScope;
 }): Promise<void> {
-  for (const attachmentBatch of remoteResetBatches(input.attachmentUploads)) {
+  const mappedAttachments = input.attachmentUploads.map((attachment) => {
+    const mergedTargetId = input.mergedDocumentTargets?.get(attachment.localId);
+    return mergedTargetId
+      ? { ...attachment, localId: mergedTargetId }
+      : attachment;
+  });
+  for (const attachmentBatch of remoteResetBatches(mappedAttachments)) {
     await input.tx
       .insert(documentPendingAttachments)
       .values(
@@ -257,6 +379,7 @@ export async function queueAttachmentReuploadsForRemoteReset(input: {
           createdAt: input.now,
         })),
       )
+      .onConflictDoNothing()
       .run();
     await input.tx
       .delete(documentAttachmentBlobProjection)

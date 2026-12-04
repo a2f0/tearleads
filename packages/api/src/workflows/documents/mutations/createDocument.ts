@@ -21,10 +21,7 @@ import { storeDocumentContentKeyBundleInTransaction } from "../../../access/writ
 import { recordDocumentManifestObservationInTransaction } from "../../../access/write/documentManifestObservationStore";
 import { readCommitCheckpoint } from "../../../documents/commitLsn";
 import { assertOrganizationCanSync } from "../../billing/organizationSyncEligibility";
-import {
-  releasePurgedObjectReservation,
-  restorePurgedDocumentPeerOwners,
-} from "../../billing/purgedObjectReservations";
+import { releasePurgedObjectReservation } from "../../billing/purgedObjectReservations";
 import {
   type AppliedContainerRekey,
   applyContainerRekeys,
@@ -295,32 +292,21 @@ async function insertCreatedDocumentRow(
     executor: input.executor,
     manifest,
   });
-  let hasRestoredPeerOwners = false;
   if (reservedForCreator) {
-    hasRestoredPeerOwners = await restorePurgedDocumentPeerOwners(
-      input.executor,
-      {
-        documentId: manifest.state.documentId,
-        recoveryOwnerUserId: input.userId,
-      },
-    );
     await releasePurgedObjectReservation(input.executor, {
       objectId: manifest.state.documentId,
       objectKind: "document",
       userId: input.userId,
     });
   }
-  return { document, hasRestoredPeerOwners };
+  return document;
 }
 
 async function persistCreatedDocumentArtifacts(
   input: CreateDocumentWithExecutorInput,
   manifest: VerifiedDocumentLinkSetManifest,
 ) {
-  const { document, hasRestoredPeerOwners } = await insertCreatedDocumentRow(
-    input,
-    manifest,
-  );
+  const document = await insertCreatedDocumentRow(input, manifest);
   await storeVerifiedAccessManifestInTransaction(
     { verifiedManifest: manifest },
     input.executor,
@@ -346,7 +332,7 @@ async function persistCreatedDocumentArtifacts(
     },
     input.executor,
   );
-  return { contentKeyBundle, document, hasRestoredPeerOwners };
+  return { contentKeyBundle, document };
 }
 
 // The content-key bundle store resolves the document's current KEK targets
@@ -420,7 +406,7 @@ async function createDocumentInTransaction(
       manifest.state.documentId,
     );
 
-    const { contentKeyBundle, document, hasRestoredPeerOwners } =
+    const { contentKeyBundle, document } =
       await persistCreatedDocumentArtifacts(input, manifest);
 
     return {
@@ -438,7 +424,6 @@ async function createDocumentInTransaction(
         input.executor,
         manifest,
         contentKeyBundle,
-        hasRestoredPeerOwners,
         { context: verifiedContainerContext, principalPolicies },
       ),
     };

@@ -22,6 +22,7 @@ Store, and Google Play, plus lapse and billing-purge recovery.
 
 - [Billing lapse purge and recovery](billing-lapse-recovery.md):
   `disabled -> deleting -> purged` transitions and re-provisioning.
-- [Billing-purge recovery](billing-purge-recovery.md): reserved document IDs,
-  recreation from local history, and stale-copy handling (see also
-  [peer ownership after stale recreation](../../sync/peer-ownership.md#after-a-stale-recreation)).
+- [Billing-purge recovery](billing-purge-recovery.md): fresh derived
+  replacement IDs, owner multi-device convergence, fresh shares for re-invited
+  members, and reserved purged IDs (see also
+  [peer ownership](../../sync/peer-ownership.md#billing-purge-recovery)).

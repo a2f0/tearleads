@@ -13,8 +13,8 @@ are of two kinds:
   pass; nothing is refused.
 
 The [Loro runtime](#loro-runtime) bounds are counts and waits inside the SDK,
-not wire bounds. The remaining rotation-death, partial-baseline, and
-stale-recreation limits trade away write liveness;
+not wire bounds. The remaining rotation-death and partial-baseline limits trade
+away write liveness;
 [the last section](#limits-that-trade-write-liveness) names each such trade.
 For shared terminology, see [glossary.md](./glossary.md).
 
@@ -308,19 +308,6 @@ can leave a writer waiting on another authorized member:
   members: one it starts is refused, and a queued move it cannot prove parks,
   until a new judge (a decoder or void-rules change) starts the count over. It
   still opens, edits, and syncs the document, and no other device waits on it.
-- **A peer a stale recreation lost.** After a personal-organization billing
-  purge, pre-purge [peer owners](./glossary/sync.md#peer-owner) and their
-  restorable counters are preserved, but recreating from a stale copy can leave
-  the server below what another member saw committed on a third user's peer.
-  That member may not extend another user's peer and must not duplicate the
-  operations on a fresh peer. It parks under
-  `document_peer_restore_awaits_owner` while keeping the document readable,
-  editable, and live for remote pulls (writes stay deferred in pull-only mode).
-  Once the peer's owner or a fresh owner device restores the peer—or the
-  personal organization owner authorizes bounded member restore
-  (`allowPeerRestore`) when no owner device holds those operations—the parked
-  device probes its queue and resumes
-  ([after a stale recreation](./sync/peer-ownership.md#after-a-stale-recreation)).
 
 Every reachable organization tree fits the carried-rekey bound structurally.
 For cross-boundary multi-linked documents, authorized writers wrap content keys
@@ -333,10 +320,11 @@ single-path carried descendant rekeys,
 proves the writer is eventually unblocked with fairness only on its own step.
 Its `rotation-without-descendant-repairs-bricks-leaf-writer` negative control
 models a buggy or dishonest server committing a rotation without its carried
-repairs, violating liveness. The stale-recreation park is
-modeled in [PeerOwnership.md](../formal/document-sync/PeerOwnership.md), whose
-liveness property excuses a device only while it awaits the owner of a peer
-whose history fell. See
+repairs, violating liveness. Document peer ownership is modeled in
+[PeerOwnership.md](../formal/document-sync/PeerOwnership.md), where write
+liveness holds unconditionally: after a personal-organization billing purge,
+re-invited non-owner members receive recreated folders as fresh shares under
+newly derived ids instead of rebinding pre-purge local copies. See
 [NoBrickedDevice.md](../formal/container-keying/NoBrickedDevice.md) for the
 invariant and [client-sdk.md](./developer/client-sdk/public-api.md#public-api-entry-points)
 for how the SDK reports the parked state.

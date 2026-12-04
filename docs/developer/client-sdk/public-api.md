@@ -411,7 +411,9 @@ do not silently clear pins or checkpoints to make obsolete data load.
 ### Document identity
 
 [`deriveStableDocumentId(localId)`](../../../packages/client-sdk/src/data/documents/shared/stableDocumentId.ts)
-plans a remote ID. Sync prefers a stored `DocumentRecord.documentId` or
+plans a remote ID, and `SELF_CONTACT_DOCUMENT_ID_PREFIX` (`"self_contact_v1_"`)
+exports the shared canonical prefix for personal "Me" contact local IDs. Sync
+prefers a stored `DocumentRecord.documentId` or
 `DocumentRecord.recoveryDocumentId`.
 [`createDocumentHeadLinkSetLoader(runtime)`](../../../packages/client-sdk/src/workflows/container-contents/tombstones/documentTombstoneEvidence.ts)
 verifies a known ID's signed links. Seed within the active organization. A
@@ -508,11 +510,8 @@ receiving a
 (`kind`:
 [`PeerRefusalKind`](../../../packages/client-sdk/src/data/documents/shared/sync/peerRefusalRecovery.ts),
 `peerFrontiers`) and resolving to a `DocumentPeerRebaseOutcome`
-([sync](configuration.md#sync-and-container-recitation)); `parked` reports
-[`DOCUMENT_PEER_RESTORE_AWAITS_OWNER_ERROR_CODE`](../../../packages/client-sdk/src/workflows/documents/sync/syncPeerRebase.ts),
-defers queued writes in pull-only mode, and wakes when restored or when the
-owner calls `tearleads.documents.allowPeerRestore(documentId, true)`
-([peer ownership](../../sync/peer-ownership.md#after-a-stale-recreation)).
+([sync](configuration.md#sync-and-container-recitation),
+[peer ownership](../../sync/peer-ownership.md#billing-purge-recovery)).
 `DocumentsPersistence.installPeerRebase` takes a
 [`DocumentPeerRebaseInstall`](../../../packages/client-sdk/src/data/persistence/documents/records/peerRebaseInstall.ts)
 (`"fork"` with

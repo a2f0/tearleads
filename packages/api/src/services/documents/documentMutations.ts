@@ -1,15 +1,12 @@
 import {
-  type AllowDocumentPeerRestoreInput,
   type CreateDocumentInput,
   type DocumentCreateWorkflowResult,
   type DocumentLinkSetMutationWorkflowResult,
-  type DocumentPeerRestoreAllowWorkflowResult,
   type DocumentSyncWorkflowResult,
   type MutateDocumentLinkSetInput,
   type PurgeDocumentInput,
   type PurgeDocumentWorkflowResult,
   type QueryDocumentPullsInput,
-  runAllowDocumentPeerRestoreWorkflow,
   runCreateDocumentWorkflow,
   runDocumentLinkSetMutationWorkflow,
   runDocumentPurgeProofWorkflow,
@@ -25,11 +22,6 @@ export {
   buildDocumentSyncErrorBody,
   DocumentMutationError,
 } from "../../workflows/documents/mutations";
-
-export const allowDocumentPeerRestore = createDatabaseWorkflowService<
-  AllowDocumentPeerRestoreInput,
-  DocumentPeerRestoreAllowWorkflowResult
->(runAllowDocumentPeerRestoreWorkflow);
 
 export const createDocument = createDatabaseWorkflowService<
   CreateDocumentInput,

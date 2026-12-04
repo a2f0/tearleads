@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { recordHealRefused } from "../../../../data/documents/shared/sync/healCatchUp";
-import { recordDocumentPeerRestoreParked } from "./peerRestorePark";
 import {
   isDocumentStorePullOwed,
   resetDocumentStoreQueuedWriteDeferral,
@@ -22,9 +21,7 @@ function settle(
   const settledNothing = pass.writesDeferred || pass.sentNoWrites === true;
   return settleDocumentStoreQueuedWriteDeferralAfterSync({
     acceptedRecoveryBaseline: pass.acceptedRecoveryBaseline === true,
-    outgoingUpdateCount: settledNothing ? 0 : 1,
     pullComplete: pass.pullComplete,
-    pullPage: { throughUpdateCount: 1, throughUpdateId: null },
     settledPendingUpdateCount: settledNothing ? 0 : 1,
     state,
     writesDeferred: pass.writesDeferred,
@@ -64,23 +61,9 @@ test("a refused heal defers queued writes until one pull drains", () => {
     false,
   );
   expect(recordHealRefused(state)).toBe(true);
-});
-
-test("a peer-restore park and a refused heal settle on the same pass", () => {
-  const state = {};
-  expect(recordDocumentPeerRestoreParked(state)).toBe(true);
-  expect(recordHealRefused(state)).toBe(true);
-
-  // The heal's pull drained, but the park still withholds the writes.
-  expect(settle(state, { pullComplete: true, writesDeferred: true })).toBe(
-    true,
-  );
-  expect(shouldDeferDocumentStoreQueuedWrites(state)).toBe(true);
-  expect(isDocumentStorePullOwed(state)).toBe(false);
 
   resetDocumentStoreQueuedWriteDeferral(state);
   expect(shouldDeferDocumentStoreQueuedWrites(state)).toBe(false);
-  expect(recordHealRefused(state)).toBe(true);
 });
 
 // A revalidation or an attachment pull sends no queued write and withholds
@@ -142,12 +125,9 @@ test("a heal that commits only its baseline starts over", () => {
 
 // Rotation settlement sends no heal and no sync pass settles it, so a pull
 // owed to a heal must not withhold the ordinary writes it commits.
-test("a pass that cannot heal defers only for a park", () => {
+test("a pass that cannot heal never defers queued writes for heal catch-up", () => {
   const state = {};
   expect(recordHealRefused(state)).toBe(true);
   expect(shouldDeferDocumentStoreQueuedWrites(state)).toBe(true);
   expect(shouldDeferDocumentStoreQueuedWrites(state, false)).toBe(false);
-
-  expect(recordDocumentPeerRestoreParked(state)).toBe(true);
-  expect(shouldDeferDocumentStoreQueuedWrites(state, false)).toBe(true);
 });

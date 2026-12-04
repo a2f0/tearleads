@@ -10,9 +10,14 @@ reaches `purged`; a replacement organization is required before it can resume.
 works while sync is blocked. It clears only that organization's server-derived
 rows, cursors, remote identifiers, and queued remote work; durable local Loro
 history and attachment sources stay available for republishing. A replacement
-reset also accepts a fresh organization id and [root
-container](../../glossary/access.md#root-container) id and rebinds the retained
-local records to them.
+reset also requires a fresh organization id, [root
+container](../../glossary/access.md#root-container) id, and non-empty owner
+derivation secret (`idDerivationSecret`, populated from the owner's enrolled
+epoch-1 user key by `session.recoverPurgedOrganization`, failing closed when
+no enrolled key is available). It deterministically derives fresh replacement
+container and document ids per replacement organization using HKDF-SHA256
+([`buildPurgeReplacementIdMaps`](../../../packages/client-sdk/src/workflows/sync/purgeReplacementIds.ts))
+and rebinds the retained local records to them.
 
 Reset scope comes from local [container](../../glossary/access.md#container)
 ownership and [document](../../glossary/content.md#document) projections, including
@@ -28,16 +33,16 @@ containers and documents. Cached policy bundles may be cleared, but later
 verification still rejects rollback and forks against those durable
 observations. Repeated resets preserve the same anchors. Access checkpoints
 include the organization id in their identity, so a fresh replacement
-organization can reuse local container ids without erasing the old
-organization's trust history. Reset within the same organization cannot make a
-conflicting genesis acceptable. These anchors remain until the local database is
-fully reset; purged-organization cleanup must not remove them. The discovery
-cache compares each signed [head](../../glossary/sync.md#head) against its own
-organization's checkpoint, so retaining an old organization's pin does not
-disable caching after recovery. The cache is keyed by document and organization,
-so their [epoch](../../glossary/keys.md#epoch) counters remain independent; the
-schema guard rejects a cache without its organization column with the local-database-reset
-error.
+organization never erases the old organization's trust history. Reset within
+the same organization cannot make a conflicting genesis acceptable. These
+anchors remain until the local database is fully reset; purged-organization
+cleanup must not remove them. The discovery cache compares each signed
+[head](../../glossary/sync.md#head) against its own organization's checkpoint,
+so retaining an old organization's pin does not disable caching after recovery.
+The cache is keyed by document and organization, so their
+[epoch](../../glossary/keys.md#epoch) counters remain independent; the schema
+guard rejects a cache without its organization column with the
+local-database-reset error.
 
 Replacement provisioning carries an explicit identity signature under the
 `tearleads.organization-replacement.v1` domain. It binds the old organization,
@@ -69,30 +74,36 @@ again before clearing that attempt or switching the session. Stored server
 replacement and native-restore provisioning responses also carry the field.
 Discovery and listing-tombstone verification check each live signed or cached
 head against the listed container's current organization, so an old
-organization's proof cannot populate reused local IDs after recovery. Missing
+organization's proof cannot populate replacement rows after recovery. Missing
 organization scope leaves discovery pending.
 See [the bounded recovery model](../../../formal/local-trust/PurgeRecovery.md).
 
-Re-shared folders also recover on other members' devices. The client pins
-the organization's verified genesis signer and key fingerprint only after
-matching them to the verified personal root's creation signer. A separately
-signed directory citing genuine group policies cannot nominate a different
-founder. The pin survives cache eviction, logout, and backup restore. A
-replacement chain must be signed by that original founder, and the destination
-folder must be created by the same user. The verified destination's
-organization genesis and root genesis must match the proof; its root and
-reserved group genesis checkpoints are pinned before adoption. The held-folder
-rebind keeps queued edits and resets the remote metadata stream.
+## Re-invited members receive fresh shares
 
-`GET /containers/:id/replacement-authorizations/:replacesOrganizationId` serves
-the chain only to a current reader of the destination container, so former
-members cannot discover replacement IDs merely through the old
-[roster](../../glossary/principals.md#organization-roster-entry). A disabled member
-can follow when deliberately invited and granted access in the new organization;
-no old [grant](../../glossary/access.md#grant) or roster status automatically
-grants new access. Missing authority or proof leaves the old binding and queued
-edits untouched. Multiple replacements use a continuous signed chain, without a
-lifetime cap.
+Non-owner members do not rebind pre-purge local copies across a personal
+organization's billing purge. Because the owner's replacement recovery derives
+fresh container and document ids for the replacement organization (using the
+owner's shared epoch-1 user-key secret and the replacement organization id),
+when the owner re-invites a member and shares a recreated folder:
+
+- The member's device keeps its archived pre-purge local rows under their old
+  ids and old organization untouched, with no SQLite primary-key or unique-index
+  collisions and no cross-organization container rebind. Any unsynced pre-purge
+  local edits the member had queued remain in that archived copy and are never
+  merged or relayed into the replacement share.
+- The re-shared folder and its documents hydrate as fresh shares under the new
+  ids, with fresh per-record Loro writer peers. The member's edits land
+  immediately without replaying pre-purge CRDT streams or colliding on
+  pre-purge peer ownership.
+- No old [grant](../../glossary/access.md#grant) or
+  [roster](../../glossary/principals.md#organization-roster-entry) status
+  automatically grants access in the replacement organization; a former member
+  only sees recreated folders after being invited and explicitly granted access.
+- Switching recovery from same-id rebind to HKDF-derived replacement ids and
+  removing cross-purge member rebind is a flag-day contract change (part of
+  [#3588](https://github.com/a2f0/tearleads/issues/3588)): owners and members
+  must run the updated SDK and API together rather than mixing old same-id
+  recreation with clients that refuse foreign cross-organization rebinds.
 
 Normal clients should call `session.recoverPurgedOrganization(...)` only after
 the server reports `purged`. The session provisions a replacement personal
@@ -135,54 +146,47 @@ and `PurgedOrganizationRecoveryBillingRequiredError` for hosts that own session
 or billing orchestration. Most applications should use the session recovery
 method instead of calling the low-level reset directly.
 
-## Stale copies
+## Owner multi-device convergence and stale copies
 
-Each recreated document's seed is the durable history of the device that runs
-the recovery. If that device had not pulled everything the server committed,
-the recreated document lacks those operations, so its committed frontier starts
-lower than before the purge. Before deleting document rows, the purge snapshots
-every document's `document_peer_owners` rows and highest committed counters into
-`purged_document_peer_owners` (taking `GREATEST` across repeated purges). When
-the owner recreates a reserved document id, the server atomically restores each
-pre-purge peer's original `owner_user_id` and `restorable_end_counter` (with
-`allow_member_restore = false`), so a stale recreation never leaves a pre-purge
-peer unowned or hijacks another member's peer. Other devices still hold the lost
-operations. The purge deletes container tombstones instead of sending them, so a
-member's device keeps its local copy, and a re-shared folder rebinds with its
-history and queue.
+Each recreated document's initial seed is the durable history of the first
+owner device that recovers. Because every enrolled device of the personal
+organization's owner holds the same epoch-1 user-key secret and learns the same
+winning replacement organization id, every owner device derives the exact same
+replacement container and document ids:
 
-- Another device of the owner that adopts the replacement queues its whole
-  history from counter zero, restoring pre-purge spans up to
-  `restorable_end_counter` under their original ids without transferring peer
-  ownership.
-- A device whose record was not reset, such as a member's, learns of the loss
-  only when an edit of its own depends on a lost operation and the server
-  refuses it. Because each peer keeps its rightful `owner_user_id`, the member's
-  own devices can restore their own lost operations and continue extending their
-  peer without rebasing, while other members cannot claim or extend someone
-  else's peer ([peer ownership](../../sync/peer-ownership.md#after-a-stale-recreation)).
-  No device ever writes a committed operation again under a fresh peer.
-- A device with nothing queued sends nothing, so an operation only it holds
-  stays off the server until it next edits the document.
+- When a stale owner device recovers first and republishes only the history it
+  held, a fresher owner device adopting the same replacement organization
+  derives the same replacement ids, adopts the recreated containers and
+  documents (folding into already-hydrated replacement rows if it synced the
+  replacement before running local recovery), and queues its whole local
+  history from counter zero.
+- Because all recovering devices belong to the same owner user and no non-owner
+  member rebinds pre-purge copies onto the replacement stream, the fresher
+  owner device's full-history republish (including any pre-purge member edits
+  it had pulled) merges cleanly under ordinary Loro convergence with no
+  cross-user peer-ownership conflicts and no parked writers.
+- Re-invited non-owner members receive the recreated folder as a fresh share
+  under its new ids and never park behind operations missing from a stale owner
+  copy ([peer ownership](../../sync/peer-ownership.md#billing-purge-recovery)).
 
-Recovering from the owner's most recently synced device keeps this rare. What
-remains open is listed with the
-[residuals](../../sync/peer-ownership.md#residuals).
+Recovering from the owner's most recently synced device ensures the recreated
+stream immediately contains the latest pre-purge history.
 
 ## Reserved ids
 
-Recovery recreates the purged organization's folders and documents under their
-old ids, including the old root and system folders, which it rebinds beneath
-the fresh root. Those ids appear in signed history that members and anyone the
-owner shared with hold. So in the same transaction that deletes an
-organization's rows, the purge
+In the same transaction that deletes a purged personal organization's rows, the
+purge
 ([`deleteOrganizationRemoteRows`](../../../packages/api/src/workflows/billing/organizationPurgeRows.ts))
 records every container id and every document id the organization's rows named
 in `purged_object_reservations`. Each row names the user whose default
 (personal) organization was purged: the only user
 [`assertReplacementReady`](../../../packages/api/src/workflows/organizations/createOrganization.ts)
 lets replace it. A shared organization has no such user and cannot be recovered,
-so its purge reserves nothing.
+so its purge reserves nothing. While replacement recovery now derives fresh
+replacement ids per replacement organization, keeping
+`purged_object_reservations` provides defense-in-depth so no other user who
+learned an old id from signed history can recreate or squat a purged id in
+another organization.
 
 Every create path refuses a reserved id to any other user with a plain 409 and
 no error code:
@@ -208,27 +212,29 @@ root, so it reads the reservation after inserting the root row: that insert
 waits out a purge deleting the same row, and a read before it would see the
 pre-purge snapshot and miss the reservation.
 
-The owner's create consumes the reservation in its own transaction: a document
-create, a folder create, and binding a folder's metadata id each delete their
-row, and the id's new head or binding guards it from then on. Another device of
-the owner then gets the ordinary already-exists conflict and adopts that copy.
-A purge of the replacement reserves the recreated ids again; an id not yet
-recovered keeps its first reservation.
+If the owner later creates an object under one of their own reserved ids (for
+example, their canonical personal "Me" contact in the replacement
+organization's fresh `Contacts` folder, while the archived pre-purge copy moves
+off `self_contact_v1_*` onto its derived replacement id), that create consumes
+the reservation in its own transaction and the new head or binding guards it
+from then on. Ordinary folders and documents instead derive fresh HKDF-SHA256
+replacement ids per replacement organization (protected by secrecy of the
+owner's enrolled epoch-1 key rather than by server-side reservation rows).
 
-Reservations never expire. An owner device that comes back late must still be
-able to recreate what it holds, and an expiry would reopen the race the
-reservation closes, leaving that device stuck behind another user's copy.
-Retained `document.purge` events already hold a purged document's id forever,
-and the purge's own group tombstones likewise outlive their groups. The rows
-are bounded by the owner's own unrecovered folders and documents, hold
-only opaque ids, and are deleted with the owner's user row.
+Reservations never expire. Because ordinary recovery derives fresh replacement
+ids, most `purged_object_reservations` rows are not consumed and accumulate per
+purged personal organization as anti-squatting defense-in-depth on the old ids,
+holding only opaque ids until the owner's user row is deleted. Retained
+`document.purge` events already hold a purged document's id forever, and the
+purge's own group tombstones likewise outlive their groups.
 
-Because no other user can create a freed id, a foreign copy under one of the
-owner's recovery ids can now come only from a dishonest server. The client's
-adoption checks
+Because no other user can create a freed id, and outsiders cannot predict the
+owner's HKDF-derived replacement ids, a foreign copy under either an old
+reserved id or a derived replacement id can come only from a dishonest server.
+The client's adoption checks
 ([`assertExpectedAdoptionScope`](../../../packages/client-sdk/src/workflows/documents/create/createAdoption.ts),
 [`assertContainerCreateAdoptable`](../../../packages/client-sdk/src/workflows/container-contents/container-state/create/createAdoption.ts))
 still refuse such a copy, and the folder lane parks it ([container create
 adoption](../../../formal/local-trust/ContainerCreateAdoption.md)).
 [`PurgeRecovery`](../../../formal/local-trust/PurgeRecovery.md) checks that no
-other user's create can stop the owner's recreation.
+other user's create can stop the owner's recreation of a reserved id.

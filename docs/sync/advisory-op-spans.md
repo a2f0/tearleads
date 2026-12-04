@@ -201,8 +201,8 @@ Past a peer's committed frontier only its
 [peer owner](../glossary/sync.md#peer-owner) may write, and an update may depend
 only on committed operations ([what the server checks](#what-the-server-checks)).
 [Peer ownership](./peer-ownership.md) covers why, how a refused device
-recovers (a rebase onto a fresh peer, or after a stale recreation a relay or a
-park), the residuals, and preemption notices.
+recovers (a rebase onto a fresh peer, or relaying missing dependencies), the
+residuals, and preemption notices.
 
 ## The Processed Cursor
 
