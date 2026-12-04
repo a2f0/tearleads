@@ -100,11 +100,6 @@ export {
   listContainerParentLanesOperation,
 } from "./containerReads";
 export {
-  type ContainerReplacementAuthorizationsResponse,
-  ContainerReplacementAuthorizationsResponseSchema,
-  getContainerReplacementAuthorizationsOperation,
-} from "./containerReplacement";
-export {
   defineHttpOperation,
   defineJsonOperation,
   type HttpOperation,
@@ -171,15 +166,12 @@ export {
   stageDocumentBaselineSegmentOperation,
 } from "./documentBaselineStages";
 export {
-  allowDocumentPeerRestoreOperation,
   createDocumentOperation,
   type DocumentMutationPathParams,
   DocumentMutationPathParamsSchema,
   type DocumentPurgeProofQuery,
   DocumentPurgeProofQuerySchema,
   getDocumentPurgeProofOperation,
-  isAllowDocumentPeerRestoreOperationRequest,
-  isAllowDocumentPeerRestoreOperationResponse,
   isCreateDocumentOperationRequest,
   isCreateDocumentOperationResponse,
   isDocumentLinkSetMutationOperationRequest,

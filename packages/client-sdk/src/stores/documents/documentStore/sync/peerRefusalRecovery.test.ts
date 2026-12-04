@@ -254,7 +254,7 @@ test("a superseded relay writes nothing", async () => {
   expect(await storedRecord()).toEqual(before);
 });
 
-test("parks on a lost peer another user owns, reports it, and recovers", async () => {
+test("reports a terminal refusal on a lost peer another user owns, and rebases once restored", async () => {
   const { committed, recordPeer, state } = await noteCommittedBeforeThePurge();
   const liveDoc = state.doc;
   const generation = captureDocumentStoreSyncGeneration(state, liveDoc);
@@ -284,24 +284,25 @@ test("parks on a lost peer another user owns, reports it, and recovers", async (
       },
     );
 
-  // The owner's seed claimed the record peer below what this device saw
-  // committed there.
+  // Another user's peer frontier is below what this device saw committed
+  // there: committed history is never cut onto a fresh peer, so the refusal
+  // is reported terminally without mutating local history or the queue.
   await refusedPass(lost("peer_owned", recordPeer));
 
   expect(state.doc).toBe(liveDoc);
   expect(await listPendingUpdates(state)).toEqual(queue);
-  expect(abandoned).toEqual(["peer-restore-awaits-owner"]);
-  expect(reported).toEqual([]);
+  expect(abandoned).toEqual(["the sync submit failed terminally"]);
+  expect(reported).toEqual(["refusal"]);
   expect(await storedRecord()).toEqual({
     ...before,
-    sync_failure_message:
-      "The server lost committed history on a writer another user now owns; queued changes sync after that user's device restores it",
+    sync_failure_message: "peer owned (409)",
   });
-  // Still editable while parked.
+  // Still editable locally after a terminal refusal.
   await setDocumentText(state, () => undefined, "base more, later");
 
-  // The owner's device restored the peer up to what this device holds, so
-  // the next refusal names that frontier and the device rebases past it.
+  // Once the server's committed frontier reaches what this device saw
+  // committed, the next refusal names that frontier and the device rebases
+  // its unsent edits onto a fresh peer.
   const restored = decodeVersionVector(committed).get(recordPeer) ?? 0;
   await refusedPass({
     kind: "peer_owned",

@@ -12,13 +12,6 @@ import {
   type PeerRefusalRecovery,
   planPeerRefusalRecovery,
 } from "../../../data/documents/shared/sync/peerRefusalRecovery";
-import {
-  documentSyncPullTip,
-  INITIAL_PEER_RESTORE_PARK_STATE,
-  type PeerRestoreParkState,
-  shouldDeferQueuedWritesWhileParked,
-  transitionPeerRestorePark,
-} from "../../../data/documents/shared/sync/peerRestoreParkMachine";
 import type { ContainerContentsPersistence } from "../../../data/persistence/container-contents/containerContentsPersistence";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import {
@@ -30,84 +23,6 @@ import {
 import { containerMetadataScope } from "./metadataSyncVerdicts";
 import type { ContainerMetadataState } from "./metadataTypes";
 
-const metadataPeerRestorePark = new WeakMap<
-  ContainerMetadataState,
-  PeerRestoreParkState
->();
-
-function transitionMetadataPark(
-  metadataState: ContainerMetadataState,
-  event: Parameters<typeof transitionPeerRestorePark>[1],
-): boolean {
-  const current =
-    metadataPeerRestorePark.get(metadataState) ??
-    INITIAL_PEER_RESTORE_PARK_STATE;
-  const next = transitionPeerRestorePark(current, event);
-  if (next.state.status === "active") {
-    metadataPeerRestorePark.delete(metadataState);
-  } else {
-    metadataPeerRestorePark.set(metadataState, next.state);
-  }
-  return next.requestSync;
-}
-
-export function shouldDeferMetadataQueuedWritesWhileParked(
-  metadataState: ContainerMetadataState,
-): boolean {
-  const current =
-    metadataPeerRestorePark.get(metadataState) ??
-    INITIAL_PEER_RESTORE_PARK_STATE;
-  return shouldDeferQueuedWritesWhileParked(current);
-}
-
-export function isMetadataPeerRestorePullNeeded(
-  metadataState: ContainerMetadataState,
-): boolean {
-  return (
-    metadataPeerRestorePark.get(metadataState)?.status === "parked_pull_needed"
-  );
-}
-
-export function settleMetadataPeerRestoreAfterSync(input: {
-  readonly metadataState: ContainerMetadataState;
-  readonly outgoingUpdateCount: number;
-  readonly pullComplete: boolean;
-  readonly pullPage: {
-    readonly throughUpdateCount: number;
-    readonly throughUpdateId: string | null;
-  };
-  readonly settledPendingUpdateCount: number;
-  readonly writesDeferred: boolean | undefined;
-}): boolean {
-  if (input.writesDeferred) {
-    if (!input.pullComplete) return false;
-    return transitionMetadataPark(input.metadataState, {
-      pullTip: documentSyncPullTip(input.pullPage),
-      type: "pull_settled",
-    });
-  }
-  if (input.outgoingUpdateCount > 0 && input.settledPendingUpdateCount > 0) {
-    transitionMetadataPark(input.metadataState, {
-      type: "write_pass_succeeded",
-    });
-  }
-  return false;
-}
-
-export function resumeMetadataPeerRestoreOnHint(
-  metadataState: ContainerMetadataState,
-): boolean {
-  return transitionMetadataPark(metadataState, {
-    type: "peer_restore_allowed_hint",
-  });
-}
-
-export function resetMetadataPeerRestorePark(
-  metadataState: ContainerMetadataState,
-): void {
-  transitionMetadataPark(metadataState, { type: "reset" });
-}
-
 type InstallPeerRebase = NonNullable<
   ContainerContentsPersistence["installPeerRebase"]
 >;
@@ -118,7 +33,6 @@ interface MetadataPeerRebaseContext {
   readonly isCurrent: () => boolean;
   /** The live state, never the pass's detached copy. */
   readonly metadataState: ContainerMetadataState;
-  readonly onPullNeeded?: (() => void) | undefined;
   readonly onRebased: () => void;
   readonly persistence: ContainerContentsPersistence;
 }
@@ -248,12 +162,6 @@ async function recoverLiveMetadata(
     ) {
       return recovery.kind;
     }
-    if (recovery.kind === "park") {
-      if (transitionMetadataPark(metadataState, { type: "parked" })) {
-        context.onPullNeeded?.();
-      }
-      return "parked";
-    }
     const fence = {
       expectedDocumentId: documentId,
       expectedRecoveryGeneration: record.recoveryGeneration ?? 0,
@@ -281,9 +189,9 @@ async function recoverLiveMetadata(
 /**
  * The metadata pass's recovery hook, or none when the adapter cannot install
  * one. It rebases onto a fresh peer, or, when the server's history went
- * backwards, relays the operations the server lost or parks until the
- * owner's device restores them. A recovery that changed the queue, or that
- * lost a race, asks the host for the pass that sends the current queue.
+ * backwards on a dependency, relays the operations the server lost. A recovery
+ * that changed the queue, or that lost a race, asks the host for the pass that
+ * sends the current queue.
  */
 export function containerMetadataPeerRebaser(
   context: Omit<MetadataPeerRebaseContext, "install">,

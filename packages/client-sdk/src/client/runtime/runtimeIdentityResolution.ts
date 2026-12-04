@@ -8,6 +8,7 @@ import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import {
   createApiUserDeviceChainSource,
   createApiUserIdentitySource,
+  createSqliteUserDeviceChainCheckpointStore,
   createTrustedUserIdentityService,
   createUserDeviceChainResolver,
   type DeviceSignerResolver,
@@ -97,6 +98,12 @@ export function createRuntimeIdentityResolution(
     seedChain,
   } = createUserDeviceChainResolver(
     createApiUserDeviceChainSource(dependencies.api),
+    {
+      checkpointStore: createSqliteUserDeviceChainCheckpointStore(
+        getExecSql,
+        getScopeGeneration,
+      ),
+    },
   );
   const userDeviceChain: UserDeviceChainResolver = async (
     identity,

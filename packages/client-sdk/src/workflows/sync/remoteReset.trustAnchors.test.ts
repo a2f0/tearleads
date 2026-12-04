@@ -82,7 +82,11 @@ for (const attack of ["rollback", "equivocation"] as const) {
         ).rejects.toMatchObject({ code: attack });
         await clearRemoteSyncState(execSql, {
           organizationId: OLD_ORG,
-          replacement: { organizationId: NEW_ORG, rootContainerId: "new-root" },
+          replacement: {
+            idDerivationSecret: new Uint8Array(32).fill(4),
+            organizationId: NEW_ORG,
+            rootContainerId: "new-root",
+          },
         });
         await expect(
           advance(
@@ -140,7 +144,11 @@ for (const attack of ["rollback", "equivocation"] as const) {
         // reset still knows which organization owns the policy evidence.
         await clearRemoteSyncState(execSql, {
           organizationId: OLD_ORG,
-          replacement: { organizationId: NEW_ORG, rootContainerId: "new-root" },
+          replacement: {
+            idDerivationSecret: new Uint8Array(32).fill(4),
+            organizationId: NEW_ORG,
+            rootContainerId: "new-root",
+          },
         });
         await expect(
           advance(

@@ -15,7 +15,7 @@ start with the [protocol specification](../protocol-specification.md),
 - [Advisory op spans](advisory-op-spans.md): declared spans, void updates, Loro
   runtime failures, and the processed cursor.
 - [Peer ownership](peer-ownership.md): peer-extension authorization,
-  dependencies, rebasing, stale recreation recovery, and preemption notices.
+  dependencies, rebasing, billing-purge recovery, and preemption notices.
 - [Raw document-history recovery](raw-document-history-recovery.md): rebuilding
   a document from raw updates without trusting a rotation baseline.
 

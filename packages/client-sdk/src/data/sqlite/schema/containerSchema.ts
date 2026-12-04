@@ -93,10 +93,11 @@ export const dormantContainerMetadata = sqliteTable(
 );
 
 /**
- * Organizations a held folder was re-homed away from. Purged-organization
- * recovery re-creates folders under their existing ids and a purged
- * organization never returns, so a later proof binding the folder back to one
- * of these organizations is a replay. Retained across remote resets.
+ * Organizations a held folder was re-homed away from by its own owner's signed
+ * create (ordinary billing-purge recovery derives fresh replacement ids instead
+ * of reusing old container ids). A superseded organization never returns for
+ * that id, so a later proof binding the folder back to one of these
+ * organizations is rejected as a replay. Retained across remote resets.
  */
 export const supersededContainerBindings = sqliteTable(
   "superseded_container_bindings",

@@ -107,8 +107,8 @@ must not enqueue the optional outgoing update.
 with `document_sync_peer_owned` or `document_sync_dependency_uncommitted`
 records a terminal failure; with it the
 document store [rebases onto a fresh peer](../../sync/peer-ownership.md#rebasing-onto-a-fresh-peer),
-or [relays](../../sync/peer-ownership.md#after-a-stale-recreation) operations the
-server lost, and retries.
+or [relays](../../sync/peer-ownership.md#billing-purge-recovery) operations the
+server is missing, and retries.
 
 Its input is a union keyed on `kind`, `"fork"` or `"relay"`, and only a fork
 carries `checkpoint` and `record`. An adapter written for the earlier

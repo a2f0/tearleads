@@ -35,25 +35,19 @@ import type { DocumentSyncTraceEmitter } from "./syncTrace";
  * - `relayed`: the server lost operations this device saw committed; the
  *   host queued them again under their own peers and left the document as
  *   it was.
- * - `parked`: the server lost such operations on a peer another user now
- *   owns. The queue and the document stay as they are, and a later pass
- *   recovers once that user's device has sent them again. The pass reports
- *   `document_peer_restore_awaits_owner` and abandons; it is not a failure.
  * - `superseded`: lost to a concurrent change of the document, so a later
  *   pass is refused and recovers again.
- * - `nothing_to_cut`: found nothing past the named frontiers, which leaves
- *   the refusal terminal.
+ * - `nothing_to_cut`: found nothing past the named frontiers (or a regressed
+ *   peer owned by another user), which leaves the refusal terminal.
  * - `nothing_to_relay`: the server lost such operations and refused a
  *   dependency on them, but the queue already sends them from every
- *   frontier that fell, so the refused request was not this queue. No other
- *   user is waited on, so it is not a park: the pass abandons cleanly
- *   without recording a terminal failure row, and the next pass sends the
- *   queue.
+ *   frontier that fell, so the refused request was not this queue. The pass
+ *   abandons cleanly without recording a terminal failure row, and the next
+ *   pass sends the queue.
  */
 export type DocumentPeerRebaseOutcome =
   | "nothing_to_cut"
   | "nothing_to_relay"
-  | "parked"
   | "rebased"
   | "relayed"
   | "superseded";
@@ -62,7 +56,7 @@ export type DocumentPeerRebaseOutcome =
  * Recovers from a peer refusal and requests a new sync when the queue
  * changed. It rebases the record's unsent operations on the refused peers
  * onto a fresh peer, or, when a named frontier is below what the device saw
- * committed, relays the lost operations or parks. A rebase or a relay
+ * committed on a dependency, relays the lost operations. A rebase or a relay
  * replaces the record's queued updates with one or more ordered segments;
  * every other outcome leaves the queue.
  */
@@ -87,8 +81,8 @@ export interface SyncRemoteDocumentRequest {
   /** Overrides automatic ancestor repair for each submission's current projection. */
   buildContainerRekeys?: DocumentSyncContainerRekeyBuilder;
   /**
-   * Withhold queued writes for this pass and run pull-only (e.g. while parked
-   * behind `document_peer_restore_awaits_owner` so remote reads stay live).
+   * Withhold queued writes for this pass and run pull-only (e.g. while
+   * catching up after a heal refused for coverage so remote reads stay live).
    */
   deferQueuedWrites?: boolean | undefined;
   documentId: string;

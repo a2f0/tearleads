@@ -6,6 +6,7 @@ import {
 import { createTestExecSql } from "@tearleads/test-utils";
 import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import {
+  createSqliteUserDeviceChainCheckpointStore,
   loadUserDeviceEnrollment,
   saveUserDeviceEnrollment,
 } from "../../data/trustedUserIdentity";
@@ -36,10 +37,21 @@ async function enroll(execSql: ExecSql, deviceId: string) {
   );
 }
 
-test("a backup never carries this install's device keys", async () => {
+test("a backup never carries this install's device keys or peer chain checkpoints", async () => {
   const source = await createTestExecSql("device-local-export");
   try {
     await enroll(source.execSql, crypto.randomUUID());
+    const checkpoints = createSqliteUserDeviceChainCheckpointStore(
+      () => source.execSql,
+    );
+    await checkpoints.save({
+      identityTrustDomain: scope.identityTrustDomain,
+      rootRecoveryKeyFingerprint: "r".repeat(64),
+      rootSigningKeyFingerprint: "s".repeat(64),
+      stateHash: "b".repeat(64),
+      userId: crypto.randomUUID(),
+      version: 3,
+    });
     await source.execSql("CREATE TABLE notes (id TEXT PRIMARY KEY)");
     await source.execSql("INSERT INTO notes (id) VALUES ('kept')");
 
@@ -47,7 +59,9 @@ test("a backup never carries this install's device keys", async () => {
     const names = backup.tables.map((table) => table.name);
     expect(names).toContain("notes");
     expect(names).not.toContain("user_device_enrollments");
+    expect(names).not.toContain("user_device_chain_checkpoints");
     expect(backup.tableNames.has("user_device_enrollments")).toBe(false);
+    expect(backup.tableNames.has("user_device_chain_checkpoints")).toBe(false);
     expect(JSON.stringify(backup)).not.toContain("signing_private_key");
   } finally {
     source.close();
@@ -111,6 +125,71 @@ test("a restore keeps this install's device keys and takes none from a backup", 
     expect(
       (await loadUserDeviceEnrollment(target.execSql, scope))?.deviceId,
     ).toBe(mine);
+
+    // Peer device-chain checkpoints also survive backup restores without
+    // regressing, even when a backup archive carries an older checkpoint row.
+    const peerUserId = crypto.randomUUID();
+    const peerCheckpointScope = {
+      identityTrustDomain: scope.identityTrustDomain,
+      rootRecoveryKeyFingerprint: "r".repeat(64),
+      rootSigningKeyFingerprint: "s".repeat(64),
+      userId: peerUserId,
+    };
+    const targetCheckpoints = createSqliteUserDeviceChainCheckpointStore(
+      () => target.execSql,
+    );
+    await targetCheckpoints.save({
+      ...peerCheckpointScope,
+      stateHash: "c".repeat(64),
+      version: 4,
+    });
+    const staleOther = await createTestExecSql(
+      "device-local-restore-stale-checkpoint",
+    );
+    try {
+      const staleCheckpoints = createSqliteUserDeviceChainCheckpointStore(
+        () => staleOther.execSql,
+      );
+      await staleCheckpoints.save({
+        ...peerCheckpointScope,
+        stateHash: "1".repeat(64),
+        version: 1,
+      });
+      const [cpDef] = await staleOther.execSql(
+        "SELECT sql AS ddl FROM sqlite_master WHERE name = 'user_device_chain_checkpoints'",
+      );
+      const { ddl: checkpointDdl } = cpDef ?? {};
+      const [cpRow] = await staleOther.execSql(
+        "SELECT * FROM user_device_chain_checkpoints",
+      );
+      if (!cpRow) throw new Error("missing checkpoint row");
+      const staleRow = Object.fromEntries(
+        Object.entries(cpRow).map(([column, value]) => [
+          column,
+          typeof value === "string" || typeof value === "number" ? value : null,
+        ]),
+      );
+      await restoreBackupDatabase({
+        execSql: target.execSql,
+        indexes: backup.indexes,
+        tables: [
+          ...backup.tables,
+          {
+            columns: Object.keys(staleRow),
+            name: "user_device_chain_checkpoints",
+            rows: [staleRow],
+            sql: String(checkpointDdl ?? ""),
+          },
+        ],
+      });
+    } finally {
+      staleOther.close();
+    }
+    expect(await targetCheckpoints.load(peerCheckpointScope)).toEqual({
+      stateHash: "c".repeat(64),
+      userId: peerUserId,
+      version: 4,
+    });
   } finally {
     source.close();
     target.close();

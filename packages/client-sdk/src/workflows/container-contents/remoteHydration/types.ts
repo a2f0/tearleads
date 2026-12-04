@@ -1,5 +1,4 @@
-import type { ApiClient, RequestResult } from "@tearleads/api-client";
-import type { ContainerReplacementAuthorizationsResponse } from "@tearleads/validators/operation";
+import type { ApiClient } from "@tearleads/api-client";
 import type { ListContainerParentLanesRequest } from "@tearleads/validators/request";
 import type {
   ContainerParentLaneIdsPage,
@@ -83,10 +82,6 @@ export interface ContainerState {
 interface RemoteContainerHydrationApi
   extends Partial<PrincipalPolicyHistoryReader>,
     CurrentPrincipalPolicyReader {
-  getContainerReplacementAuthorizationsResult(
-    containerId: string,
-    replacesOrganizationId: string,
-  ): Promise<RequestResult<ContainerReplacementAuthorizationsResponse>>;
   listContainerDocumentLanes: ApiClient["listContainerDocumentLanes"];
   evictContainerWriterProjection(containerId: string): void;
   evictWriterProjectionsCiting(containerIds: readonly string[]): void;

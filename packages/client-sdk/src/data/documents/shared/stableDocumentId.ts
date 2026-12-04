@@ -9,6 +9,16 @@ const STABLE_DOCUMENT_ID_NAMESPACE_BYTES = new Uint8Array([
 ]);
 
 /**
+ * Canonical `localId` prefix for a signing identity's personal "Me" contact.
+ *
+ * Shared between hosts (which open the personal contact under
+ * `${SELF_CONTACT_DOCUMENT_ID_PREFIX}${signingFingerprint}`) and billing-purge
+ * recovery (which moves archived pre-purge self-contact rows off the canonical
+ * local key onto their derived replacement id).
+ */
+export const SELF_CONTACT_DOCUMENT_ID_PREFIX = "self_contact_v1_";
+
+/**
  * Derives the remote document id for a local document from its stable `localId`.
  *
  * Deriving (rather than generating a fresh `crypto.randomUUID()` per attempt)

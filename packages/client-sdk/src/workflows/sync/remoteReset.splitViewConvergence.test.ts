@@ -47,10 +47,15 @@ import { getClientSQLitePersistenceRuntime } from "../../data/sqlite/sqlitePersi
 import { ensureSqlTables } from "../../data/sqlite/sqlTableSchema";
 import type { ExecSql } from "../../sqlite";
 import { documentWriterProjectionFromCreateResponse } from "../documents/create";
+import {
+  derivePurgeReplacementContainerId,
+  derivePurgeReplacementDocumentId,
+} from "./purgeReplacementIds";
 import { clearRemoteSyncState } from "./remoteReset";
 
 const LOCAL_ID = "shared-note";
 const OLD_CONTAINER_ID = "retained-old-root";
+const TEST_REPLACEMENT_SECRET = new Uint8Array(32).fill(11);
 const STALE = "2026-08-01T00:00:00.000Z";
 
 type SyncDocument = Awaited<ReturnType<typeof createDocument>>;
@@ -115,16 +120,28 @@ async function resetClient(input: {
   await clearRemoteSyncState(execSql, {
     organizationId: input.oldOrganizationId,
     replacement: {
+      idDerivationSecret: TEST_REPLACEMENT_SECRET,
       organizationId: input.replacementOrganizationId,
       rootContainerId: input.replacementRootContainerId,
     },
+  });
+
+  const expectedContainerId = await derivePurgeReplacementContainerId({
+    organizationId: input.replacementOrganizationId,
+    previousId: OLD_CONTAINER_ID,
+    secret: TEST_REPLACEMENT_SECRET,
+  });
+  const expectedDocumentId = await derivePurgeReplacementDocumentId({
+    organizationId: input.replacementOrganizationId,
+    previousId: input.oldDocumentId,
+    secret: TEST_REPLACEMENT_SECRET,
   });
 
   const [record] = await db.select().from(documents);
   expect(record).toEqual(
     expect.objectContaining({
       documentId: null,
-      recoveryDocumentId: input.oldDocumentId,
+      recoveryDocumentId: expectedDocumentId,
     }),
   );
   const [pending] = await db
@@ -138,12 +155,13 @@ async function resetClient(input: {
   ) {
     throw new Error("Expected reset to queue local history");
   }
-  // Reset re-queues the folder's create; a document waits for it, so settle
-  // it as the structural lane would before the document create runs.
+  // Reset re-queues the folder's create under its derived replacement id; a
+  // document waits for it, so settle it as the structural lane would before
+  // the document create runs.
   await db
     .update(localIntents)
     .set({ syncStatus: "synced" })
-    .where(eq(localIntents.subjectId, OLD_CONTAINER_ID))
+    .where(eq(localIntents.subjectId, expectedContainerId))
     .run();
   return {
     close,
@@ -167,8 +185,13 @@ function decryptedPendingUpdate(client: RecoveryClient) {
   };
 }
 
-async function createAdoptionServer(containerId: string) {
+async function createAdoptionServer(oldContainerId: string) {
   const { author, signingPublicKey } = await createAuthor();
+  const containerId = await derivePurgeReplacementContainerId({
+    organizationId: author.organizationId,
+    previousId: oldContainerId,
+    secret: TEST_REPLACEMENT_SECRET,
+  });
   const keyPair = generateKemSeedAndKeyPair();
   const projection = await createContainerWriterProjectionFixture({
     containerId,
@@ -264,6 +287,11 @@ test("two reset clients recreate one remote document and converge their Loro his
   const oldDocumentId = crypto.randomUUID();
   const replacementRootContainerId = crypto.randomUUID();
   const adoptionServer = await createAdoptionServer(OLD_CONTAINER_ID);
+  const replacementDocumentId = await derivePurgeReplacementDocumentId({
+    organizationId: adoptionServer.organizationId,
+    previousId: oldDocumentId,
+    secret: TEST_REPLACEMENT_SECRET,
+  });
   const baseline = await createDocument("pre-purge-baseline");
   baseline.getText("text").update("base");
   baseline.commit();
@@ -296,7 +324,7 @@ test("two reset clients recreate one remote document and converge their Loro his
     await adoptionServer.createThenAdopt(
       left.execSql,
       right.execSql,
-      oldDocumentId,
+      replacementDocumentId,
     );
     const leftUpdate = decryptedPendingUpdate(left);
     const rightUpdate = decryptedPendingUpdate(right);

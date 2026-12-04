@@ -2,7 +2,6 @@
 # The check starts its runs in this order, and any run with no entry
 # before them; only the order matters. Regenerate with
 # bun run generate:protocol-durations <log>...
-371 formal/document-sync/PeerOwnership.tla|formal/document-sync/PeerOwnership.cfg
 257 formal/document-sync/VoidUpdateProgress.tla|formal/document-sync/VoidUpdateProgress.cfg
 211 formal/document-sync/RawHistoryRecovery.tla|formal/document-sync/RawHistoryRecovery.cfg
 201 formal/container-keying/KeyringReachability.tla|formal/container-keying/KeyringReachability.cfg
@@ -14,6 +13,7 @@
 45 formal/document-sync/VoidUpdateProgress.tla|formal/document-sync/VoidUpdateProgressKills.cfg
 41 formal/document-sync/DocumentListingConvergence.tla|formal/document-sync/DocumentListingConvergenceProbe.cfg
 31 formal/document-sync/ContentKeyCommitment.tla|formal/document-sync/ContentKeyCommitment.cfg
+31 formal/document-sync/PeerOwnership.tla|formal/document-sync/PeerOwnership.cfg
 30 formal/document-sync/MetadataListingConvergence.tla|formal/document-sync/MetadataListingConvergenceVoids.cfg
 30 formal/document-sync/OutgoingQueueMerge.tla|formal/document-sync/OutgoingQueueMerge.cfg
 23 formal/container-keying/PrincipalRecoveryReuse.tla|formal/container-keying/PrincipalRecoveryReuse.cfg
@@ -80,4 +80,4 @@
 0 formal/local-trust/SystemDestination.tla|formal/local-trust/SystemDestination.cfg
 0 formal/local-trust/TransactionLease.tla|formal/local-trust/TransactionLease.cfg
 0 formal/local-trust/UnacknowledgedInput.tla|formal/local-trust/UnacknowledgedInput.cfg
-1 formal/local-trust/UserDeviceChain.tla|formal/local-trust/UserDeviceChain.cfg
+3 formal/local-trust/UserDeviceChain.tla|formal/local-trust/UserDeviceChain.cfg

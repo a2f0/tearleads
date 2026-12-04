@@ -5,7 +5,10 @@ import {
   type ClientSQLiteTransactionScope,
   getClientSQLitePersistenceRuntime,
 } from "../../data/sqlite/sqlitePersistenceRuntime";
-import type { ExecSql } from "../../data/sqlite/sqlSchema";
+import {
+  type ExecSql,
+  runSerializedSqlMutation,
+} from "../../data/sqlite/sqlSchema";
 import { ensureSqlTables } from "../../data/sqlite/sqlTableSchema";
 import {
   clearContainerRowsForRemoteReset,
@@ -13,6 +16,7 @@ import {
   clearDormantContainerMetadataForRemoteReset,
   clearRemoteResetSyncCursors,
   clearVerifiedSessionRolesForRemoteReset,
+  findExistingReplacementContainerIds,
   queueContainerCreatesForRemoteReset,
   resetContainerServerIdentity,
 } from "../container-contents/remoteReset/containerRemoteReset";
@@ -20,14 +24,20 @@ import {
   buildResetPlans,
   clearDocumentDiscoveryEvidenceOnRemoteReset,
   clearDocumentRowsForRemoteReset,
+  mergePreHydratedReplacementDocuments,
   queueAttachmentReuploadsForRemoteReset,
   queueDocumentRepublishForRemoteReset,
+  remapArchivedCanonicalDocumentLocalIds,
   resetDocumentServerIdentity,
 } from "../documents/remoteReset/documentRemoteReset";
 import {
   clearOrganizationReadModelsForRemoteReset,
   runOrganizationPresentationReset,
 } from "../organizations/readModel/organizationRemoteReset";
+import {
+  buildPurgeReplacementIdMaps,
+  type PurgeReplacementIdMaps,
+} from "./purgeReplacementIds";
 import {
   type RemoteResetInput,
   type RemoteSyncStateSnapshot,
@@ -52,19 +62,13 @@ export interface ClearRemoteSyncStateResult {
   readonly resetDocumentCount: number;
 }
 
-// Each subsystem resets its own tables; this runs their steps in one
-// transaction. Steps on different tables are independent, and each subsystem
-// clears its rows before it queues new ones.
-async function clearRemoteSyncStateInTransaction(input: {
+async function clearDerivedRemoteTablesInTransaction(input: {
+  organizationId: string;
   plans: Awaited<ReturnType<typeof buildResetPlans>>;
-  reset: RemoteResetInput;
   snapshot: RemoteSyncStateSnapshot;
   tx: ClientSQLiteTransactionScope;
-}): Promise<ClearRemoteSyncStateResult> {
-  const now = new Date().toISOString();
-  const { plans, reset, snapshot, tx } = input;
-  const { organizationId } = reset;
-
+}): Promise<void> {
+  const { organizationId, plans, snapshot, tx } = input;
   // Forget what the server told this device about the organization.
   await clearOrganizationReadModelsForRemoteReset(tx, organizationId);
   await clearDormantContainerMetadataForRemoteReset(tx, organizationId);
@@ -95,38 +99,127 @@ async function clearRemoteSyncStateInTransaction(input: {
     containerIds: snapshot.containerIds,
     tx,
   });
+}
+
+// When a second owner device already hydrated part of the replacement
+// organization before running local purge recovery, fold its old rows into
+// the already-hydrated replacement rows instead of colliding on ids.
+async function foldPreHydratedReplacementRows(input: {
+  documentProjectors?: RemoteResetInput["documentProjectors"];
+  lockedExecSql: ExecSql;
+  now: string;
+  replacement: NonNullable<RemoteResetInput["replacement"]>;
+  replacementIds: PurgeReplacementIdMaps;
+  tx: ClientSQLiteTransactionScope;
+}) {
+  const {
+    documentProjectors,
+    lockedExecSql,
+    now,
+    replacement,
+    replacementIds,
+    tx,
+  } = input;
+  const existingReplacementContainerIds =
+    replacementIds.containerIds.size > 0
+      ? await findExistingReplacementContainerIds({
+          replacementOrganizationId: replacement.organizationId,
+          targetIds: [...replacementIds.containerIds.values()],
+          tx,
+        })
+      : undefined;
+  const mergedDocumentTargets =
+    replacementIds.documentRecoveryIds.size > 0
+      ? await mergePreHydratedReplacementDocuments({
+          documentProjectors,
+          documentRecoveryIds: replacementIds.documentRecoveryIds,
+          lockedExecSql,
+          now,
+          replacementOrganizationId: replacement.organizationId,
+          tx,
+        })
+      : undefined;
+  return { existingReplacementContainerIds, mergedDocumentTargets };
+}
+
+// Each subsystem resets its own tables; this runs their steps in one
+// transaction. Steps on different tables are independent, and each subsystem
+// clears its rows before it queues new ones.
+async function clearRemoteSyncStateInTransaction(input: {
+  lockedExecSql: ExecSql;
+  plans: Awaited<ReturnType<typeof buildResetPlans>>;
+  replacementIds?: PurgeReplacementIdMaps | undefined;
+  reset: RemoteResetInput;
+  snapshot: RemoteSyncStateSnapshot;
+  tx: ClientSQLiteTransactionScope;
+}): Promise<ClearRemoteSyncStateResult> {
+  const now = new Date().toISOString();
+  const { lockedExecSql, plans, replacementIds, reset, snapshot, tx } = input;
+  const { organizationId } = reset;
+
+  await clearDerivedRemoteTablesInTransaction({
+    organizationId,
+    plans,
+    snapshot,
+    tx,
+  });
+
+  const { existingReplacementContainerIds, mergedDocumentTargets } =
+    reset.replacement && replacementIds
+      ? await foldPreHydratedReplacementRows({
+          documentProjectors: reset.documentProjectors,
+          lockedExecSql,
+          now,
+          replacement: reset.replacement,
+          replacementIds,
+          tx,
+        })
+      : {
+          existingReplacementContainerIds: undefined,
+          mergedDocumentTargets: undefined,
+        };
 
   // Strip server identity from the rows the device keeps.
-  await resetDocumentServerIdentity({
+  const mergedContainerMetadata = await resetDocumentServerIdentity({
     documentLocalIds: snapshot.documentLocalIds,
+    documentProjectionContainers: snapshot.documentProjectionContainers,
     documentRows: snapshot.documentRows,
+    existingReplacementContainerIds,
+    mergedDocumentTargets,
     now,
     organizationId: reset.replacement?.organizationId ?? organizationId,
+    replacementIds,
     tx,
   });
   await resetContainerServerIdentity({
     containerIds: snapshot.containerIds,
     containerRows: snapshot.containerRows,
+    existingReplacementContainerIds,
+    mergedContainerMetadata,
     now,
+    replacementContainerIds: replacementIds?.containerIds,
     reset,
     tx,
   });
 
-  // Queue the local content to be published again.
-  await queueDocumentRepublishForRemoteReset({
-    documentUpdates: plans.documentUpdates,
+  const effectiveDocumentTargets =
+    replacementIds && replacementIds.documentLocalIdRemaps.size > 0
+      ? await remapArchivedCanonicalDocumentLocalIds({
+          documentLocalIdRemaps: replacementIds.documentLocalIdRemaps,
+          lockedExecSql,
+          mergedDocumentTargets,
+          tx,
+        })
+      : mergedDocumentTargets;
+
+  const queuedContainerCreateCount = await queueRepublishWorkInTransaction({
+    effectiveDocumentTargets,
+    existingReplacementContainerIds,
     now,
-    tx,
-  });
-  const queuedContainerCreateCount = await queueContainerCreatesForRemoteReset({
-    containerRows: snapshot.containerRows,
-    now,
+    plans,
+    replacementIds,
     reset,
-    tx,
-  });
-  await queueAttachmentReuploadsForRemoteReset({
-    attachmentUploads: plans.attachmentUploads,
-    now,
+    snapshot,
     tx,
   });
   return {
@@ -144,6 +237,50 @@ async function clearRemoteSyncStateInTransaction(input: {
   };
 }
 
+async function queueRepublishWorkInTransaction(input: {
+  effectiveDocumentTargets: ReadonlyMap<string, string> | undefined;
+  existingReplacementContainerIds: ReadonlySet<string> | undefined;
+  now: string;
+  plans: Awaited<ReturnType<typeof buildResetPlans>>;
+  replacementIds?: PurgeReplacementIdMaps | undefined;
+  reset: RemoteResetInput;
+  snapshot: RemoteSyncStateSnapshot;
+  tx: ClientSQLiteTransactionScope;
+}): Promise<number> {
+  const {
+    effectiveDocumentTargets,
+    existingReplacementContainerIds,
+    now,
+    plans,
+    replacementIds,
+    reset,
+    snapshot,
+    tx,
+  } = input;
+  await queueDocumentRepublishForRemoteReset({
+    documentUpdates: plans.documentUpdates,
+    mergedDocumentTargets: effectiveDocumentTargets,
+    now,
+    replacementContainerIds: replacementIds?.containerIds,
+    tx,
+  });
+  const queuedContainerCreateCount = await queueContainerCreatesForRemoteReset({
+    containerRows: snapshot.containerRows,
+    existingReplacementContainerIds,
+    now,
+    replacementContainerIds: replacementIds?.containerIds,
+    reset,
+    tx,
+  });
+  await queueAttachmentReuploadsForRemoteReset({
+    attachmentUploads: plans.attachmentUploads,
+    mergedDocumentTargets: effectiveDocumentTargets,
+    now,
+    tx,
+  });
+  return queuedContainerCreateCount;
+}
+
 export async function clearRemoteSyncState(
   execSql: ExecSql,
   reset: RemoteResetInput,
@@ -152,38 +289,50 @@ export async function clearRemoteSyncState(
   return runOrganizationPresentationReset(
     execSql,
     reset.organizationId,
-    async () => {
-      await ensureSqlTables(execSql, clientSqlTables);
-      const runtime = getClientSQLitePersistenceRuntime(execSql);
-      const resetInTransaction = async (tx: ClientSQLiteTransactionScope) => {
-        if (canCommit && !canCommit()) {
+    async () =>
+      runSerializedSqlMutation(execSql, async (lockedExecSql) => {
+        await ensureSqlTables(lockedExecSql, clientSqlTables);
+        const runtime = getClientSQLitePersistenceRuntime(lockedExecSql);
+        const resetInTransaction = async (tx: ClientSQLiteTransactionScope) => {
+          if (canCommit && !canCommit()) {
+            throw new Error(
+              "Remote sync reset aborted: session identity changed",
+            );
+          }
+          const snapshot = await readRemoteSyncStateSnapshot(
+            tx,
+            reset.organizationId,
+          );
+          const plans = await buildResetPlans(tx, snapshot.documentRows);
+          const replacementIds = reset.replacement
+            ? await buildPurgeReplacementIdMaps({
+                containerIds: snapshot.containerIds,
+                documentRows: snapshot.documentRows,
+                replacement: reset.replacement,
+              })
+            : undefined;
+          return clearRemoteSyncStateInTransaction({
+            lockedExecSql,
+            plans,
+            replacementIds,
+            reset,
+            snapshot,
+            tx,
+          });
+        };
+        if (!canCommit) {
+          return runtime.transaction(resetInTransaction);
+        }
+        const outcome = await runtime.guardedTransaction(
+          resetInTransaction,
+          canCommit,
+        );
+        if (!outcome.committed || !outcome.result) {
           throw new Error(
             "Remote sync reset aborted: session identity changed",
           );
         }
-        const snapshot = await readRemoteSyncStateSnapshot(
-          tx,
-          reset.organizationId,
-        );
-        const plans = await buildResetPlans(tx, snapshot.documentRows);
-        return clearRemoteSyncStateInTransaction({
-          plans,
-          reset,
-          snapshot,
-          tx,
-        });
-      };
-      if (!canCommit) {
-        return runtime.transaction(resetInTransaction);
-      }
-      const outcome = await runtime.guardedTransaction(
-        resetInTransaction,
-        canCommit,
-      );
-      if (!outcome.committed || !outcome.result) {
-        throw new Error("Remote sync reset aborted: session identity changed");
-      }
-      return outcome.result;
-    },
+        return outcome.result;
+      }),
   );
 }

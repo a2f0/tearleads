@@ -132,17 +132,17 @@ async function storedCommittedVersion(): Promise<string> {
   return String(version);
 }
 
-test("parks at a frontier that fell although a full history is queued", async () => {
+test("refuses to cut at a frontier that fell although a full history is queued", async () => {
   const { committed, domainScope, recordPeer, state } =
     await noteWithQueuedFullHistory();
   const liveDoc = state.doc;
   const queue = await listPendingUpdates(state);
   const before = await storedRecord();
-  // The owner's seed claimed two operations of a peer this device saw four
-  // of committed. Cutting there would write "se" again on a fresh peer.
+  // The seed claimed two operations of a peer this device saw four of
+  // committed. Cutting there would write "se" again on a fresh peer.
   const fell = refusedAt("peer_owned", recordPeer, 2);
 
-  expect(await rebaser(state)(fell)).toBe("parked");
+  expect(await rebaser(state)(fell)).toBe("nothing_to_cut");
 
   expect(state.doc).toBe(liveDoc);
   expect(await listPendingUpdates(state)).toEqual(queue);
@@ -152,7 +152,7 @@ test("parks at a frontier that fell although a full history is queued", async ()
 
   // The record keeps what it saw committed across a reload.
   const reloaded = await reopen(domainScope);
-  expect(await rebaser(reloaded)(fell)).toBe("parked");
+  expect(await rebaser(reloaded)(fell)).toBe("nothing_to_cut");
   expect(reloaded.doc?.peerIdStr).toBe(recordPeer);
 
   // Once the owner's device restored the peer, the frontier covers what the

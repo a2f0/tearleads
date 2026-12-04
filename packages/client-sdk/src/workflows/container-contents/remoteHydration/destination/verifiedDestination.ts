@@ -196,7 +196,6 @@ async function verifyDestinationRole(input: {
   const { role } = destination;
   // Refuse a rebinding before group checks or placement pins run for it.
   await assertPermittedDestinationBinding({
-    stillCurrent: isCurrent,
     heldBinding: input.heldBinding,
     listed,
     role,
@@ -355,10 +354,9 @@ async function finalizeVerifiedDestinationRole(input: {
   const { isCurrent, listed, resetEpoch, resolved, runtime } = input;
   const { role, parentId } = resolved;
   // Fresh verification checked this binding before any placement pins.
-  // A cached role still needs the held binding and replacement proof checked.
+  // A cached role still needs the held binding checked.
   if (!resolved.freshlyVerified) {
     await assertPermittedDestinationBinding({
-      stillCurrent: isCurrent,
       heldBinding: input.heldBinding,
       listed,
       role,

@@ -187,8 +187,9 @@ does not estimate undiscovered objects or blob reads.
 ## Documents
 
 [`deriveStableDocumentId(localId)`](../data/documents/shared/stableDocumentId.ts)
-derives the first-creation ID. Persisted remote and recovery IDs take
-precedence. See
+derives the first-creation ID, and `SELF_CONTACT_DOCUMENT_ID_PREFIX` names the
+shared canonical prefix for personal "Me" contact local IDs. Persisted remote
+and recovery IDs take precedence. See
 [document identity](../../../../docs/developer/client-sdk/public-api.md#document-identity).
 [`loadPersistedDocumentContent`](documents/historyContent.ts) returns a detached
 document for inspection.
@@ -337,17 +338,15 @@ diagnostics and UI that must not touch coordinator internals or policy.
 [`getOrCreateDomainSyncCoordinator`](../data/sync/syncCoordinator.ts).
 
 [`clearRemoteSyncState(execSql, { organizationId })`](sync/remoteReset.ts)
-clears the organization's remote-derived rows and child/document cursors, plus
-the global root-list cursor. It retains local Loro history for republish,
-principal-policy checkpoints and ownership, and container/document
-access-manifest checkpoints to detect rollback and forks. Cursor keys omit the
-selected organization. A post-purge reset takes fresh organization/root ids
-through `replacement`. `session.recoverPurgedOrganization(...)` verifies signed
-replacement intent before reset. Until the replacement has sync-eligible
-billing, it exposes those ids through
-[`PurgedOrganizationRecoveryBillingRequiredError`](../client/session/sessionRecoveryErrors.ts).
-It then rebinds retained local data and finalizes the server's
-default-organization pointer.
+clears remote-derived rows, child/document cursors, and the global root-list
+cursor while retaining local Loro history, principal-policy checkpoints, and
+access-manifest checkpoints. A post-purge reset takes replacement org/root ids
+and `idDerivationSecret` via `replacement` to derive fresh container/document
+ids across owner devices. `session.recoverPurgedOrganization` verifies signed
+replacement intent, surfaces
+[`PurgedOrganizationRecoveryBillingRequiredError`](../client/session/sessionRecoveryErrors.ts)
+until billing is sync-eligible, rebinds retained data, and finalizes the
+default org pointer.
 
 Workflow code consumes the resolved `runtime.state.online` value. Host-level
 network detection and any manual online/offline override belong to the SDK

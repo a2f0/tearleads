@@ -3,7 +3,10 @@ export {
   unwrapDocumentContentKeyTarget,
 } from "../../data/documents/shared/projection";
 export { persistedDocumentCreateStateFromResponse } from "../../data/documents/shared/responses";
-export { deriveStableDocumentId } from "../../data/documents/shared/stableDocumentId";
+export {
+  deriveStableDocumentId,
+  SELF_CONTACT_DOCUMENT_ID_PREFIX,
+} from "../../data/documents/shared/stableDocumentId";
 export { validateDocumentSyncUpdateImports } from "../../data/documents/shared/sync/documentSyncImportVerdicts";
 export { selectDocumentSyncOutgoingBatch } from "../../data/documents/shared/sync/documentSyncOutgoingBatch";
 export type {
@@ -243,7 +246,6 @@ export {
   requestDocumentSyncLaneAndWait,
 } from "./sync/syncLane";
 export {
-  DOCUMENT_PEER_RESTORE_AWAITS_OWNER_ERROR_CODE,
   peerRebaseChangedQueue,
   queuedRecoveryUpdates,
 } from "./sync/syncPeerRebase";

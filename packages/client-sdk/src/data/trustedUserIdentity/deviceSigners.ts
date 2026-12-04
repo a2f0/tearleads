@@ -1,4 +1,5 @@
 import {
+  assertUserDeviceChainExtendsCheckpoint,
   KeyingVerificationError,
   type ReferencedUserDeviceHead,
   referencedUserDeviceHeadFromProgress,
@@ -10,6 +11,14 @@ import {
   verifyUserDeviceChain,
 } from "@tearleads/crypto";
 import { ProjectionDependencyUnavailableError } from "../shared/dependencyUnavailable";
+import {
+  type CachedUserDeviceChainEntry,
+  cacheVerifiedChain,
+  createUserDeviceChainMemoryCache,
+  enqueueChainRead,
+  heldProgressSatisfiesRequest,
+  type UserDeviceChainMemoryCache,
+} from "./deviceChainCache";
 import type {
   DeviceSignerResolver,
   TrustedUserIdentity,
@@ -17,6 +26,12 @@ import type {
   UserEncryptionKeyTarget,
   ValidatedUserIdentityCandidate,
 } from "./types";
+import {
+  checkpointScopeForIdentity,
+  persistVerifiedChainCheckpoint,
+  type UserDeviceChainCheckpointReadScope,
+  type UserDeviceChainCheckpointStore,
+} from "./userDeviceChainCheckpointStore";
 
 /** One served page of a user's device chain, oldest link first. */
 export interface UserDeviceChainPage {
@@ -38,6 +53,13 @@ export interface UserDeviceChainSource {
 
 /** A chain is capped at 8192 states and a page serves many; this bounds a read. */
 const MAX_CHAIN_PAGES = 256;
+
+export interface UserDeviceChainResolverOptions {
+  readonly checkpointStore?: UserDeviceChainCheckpointStore | undefined;
+  readonly maxCachedChains?: number | undefined;
+  readonly negativeTtlMs?: number | undefined;
+  readonly now?: (() => number) | undefined;
+}
 
 function rollback(userId: string): KeyingVerificationError {
   return new KeyingVerificationError(
@@ -205,16 +227,86 @@ function chainKey(identity: ValidatedUserIdentityCandidate): string {
   ].join("\n");
 }
 
+async function readAndPersistChain(input: {
+  readonly cache: UserDeviceChainMemoryCache;
+  readonly identity: ValidatedUserIdentityCandidate;
+  readonly key: string;
+  readonly refresh: boolean;
+  readonly requestedStateHash?: string | undefined;
+  readonly satisfiedBy: (held: CachedUserDeviceChainEntry | null) => boolean;
+  readonly scopedCheckpoints?: UserDeviceChainCheckpointReadScope | undefined;
+  readonly source: UserDeviceChainSource;
+}): Promise<UserDeviceChainProgress | null> {
+  const heldEntry = input.cache.getEntry(input.key);
+  if (input.satisfiedBy(heldEntry)) return heldEntry?.progress ?? null;
+  const held = heldEntry?.progress ?? null;
+  const scopedCheckpoints = input.scopedCheckpoints;
+  const checkpointScope = checkpointScopeForIdentity(input.identity);
+  const checkpoint = scopedCheckpoints
+    ? await scopedCheckpoints.load(checkpointScope)
+    : null;
+  const canReuseHeld = heldProgressSatisfiesRequest({
+    checkpoint,
+    held,
+    refresh: input.refresh,
+    requestedStateHash: input.requestedStateHash,
+  });
+  const extended =
+    canReuseHeld && held
+      ? held
+      : await extendChain(input.source, input.identity, held);
+  const latestHeld = input.cache.get(input.key);
+  if (!extended) {
+    if (latestHeld) throw equivocation(input.identity.userId);
+    if (checkpoint) throw rollback(input.identity.userId);
+    return null;
+  }
+  if (checkpoint) assertUserDeviceChainExtendsCheckpoint(extended, checkpoint);
+  const merged = mergeConsistentChainProgress(
+    latestHeld,
+    extended,
+    input.identity.userId,
+  );
+  if (!scopedCheckpoints) {
+    return cacheVerifiedChain({
+      cache: input.cache,
+      key: input.key,
+      merged,
+      persistedScope: null,
+      requestedStateHash: input.requestedStateHash,
+    });
+  }
+  const saved = await persistVerifiedChainCheckpoint({
+    checkpoint,
+    headHash: merged.stateHashes[merged.head.version - 1],
+    headVersion: merged.head.version,
+    scope: checkpointScope,
+    scopedCheckpoints,
+  });
+  if (!saved) return merged;
+  return cacheVerifiedChain({
+    cache: input.cache,
+    key: input.key,
+    merged,
+    persistedScope: scopedCheckpoints.scopeToken,
+    requestedStateHash: input.requestedStateHash,
+  });
+}
+
 /**
  * Resolves device chains and device signers from each user's chain, verified
- * from the user's trusted root identity and held for the life of the resolver.
- * A citation of a state not yet held, or a refresh request, reads the links
- * the server has added since.
+ * from the user's trusted root identity and held in a bounded LRU cache.
+ * Verified head checkpoints persist via `options.checkpointStore` so rollback
+ * and equivocation are caught across restarts and cache evictions, and unknown
+ * `(userId, stateHash)` misses are negative-cached per fetched head version.
  *
  * Reads of one user's chain run one at a time, each extending what the last
  * verified, so two requests arriving together cannot verify two histories.
  */
-export function createUserDeviceChainResolver(source: UserDeviceChainSource): {
+export function createUserDeviceChainResolver(
+  source: UserDeviceChainSource,
+  options?: UserDeviceChainResolverOptions,
+): {
   readonly resolveDeviceSigner: DeviceSignerResolver;
   readonly resolveUserDeviceChain: UserDeviceChainResolver;
   readonly seedChain: (
@@ -222,58 +314,40 @@ export function createUserDeviceChainResolver(source: UserDeviceChainSource): {
     progress: UserDeviceChainProgress,
   ) => void;
 } {
-  const chains = new Map<string, UserDeviceChainProgress>();
+  const cache = createUserDeviceChainMemoryCache(options);
   const reads = new Map<string, Promise<unknown>>();
-
-  const readChain = (
-    key: string,
-    identity: ValidatedUserIdentityCandidate,
-    satisfiedBy: (held: UserDeviceChainProgress | null) => boolean,
-  ): Promise<UserDeviceChainProgress | null> => {
-    const read = (reads.get(key) ?? Promise.resolve())
-      .catch(() => undefined)
-      .then(async () => {
-        const held = chains.get(key) ?? null;
-        if (satisfiedBy(held)) return held;
-        const extended = await extendChain(source, identity, held);
-        const latestHeld = chains.get(key) ?? null;
-        if (!extended) {
-          if (latestHeld) throw equivocation(identity.userId);
-          return null;
-        }
-        const merged = mergeConsistentChainProgress(
-          latestHeld,
-          extended,
-          identity.userId,
-        );
-        chains.set(key, merged);
-        return merged;
-      });
-    reads.set(key, read);
-    const forget = () => {
-      if (reads.get(key) === read) reads.delete(key);
-    };
-    read.then(forget, forget);
-    return read;
-  };
 
   const resolveUserDeviceChain: UserDeviceChainResolver = async (
     identity,
-    options,
+    resolveOptions,
   ) => {
     const key = chainKey(identity);
-    const held = chains.get(key) ?? null;
-    const stateHash = options?.stateHash;
-    const refresh = options?.refresh === true;
-    if (!refresh) {
-      if (stateHash && held?.stateHashes.includes(stateHash)) return held;
-      if (!stateHash && held) return held;
-    }
-    return readChain(key, identity, (current) => {
-      if (refresh) return false;
-      if (stateHash) return current?.stateHashes.includes(stateHash) ?? false;
-      return current !== null;
-    });
+    const stateHash = resolveOptions?.stateHash;
+    const refresh = resolveOptions?.refresh === true;
+    const isHit = (entry: CachedUserDeviceChainEntry | null) =>
+      cache.isHitForRequest({
+        currentScopeToken: options?.checkpointStore
+          ? () => options.checkpointStore?.currentScopeToken() ?? null
+          : undefined,
+        entry,
+        key,
+        stateHash,
+      });
+    const held = cache.getEntry(key);
+    if (!refresh && isHit(held)) return held?.progress ?? null;
+    const scopedCheckpoints = options?.checkpointStore?.beginRead();
+    return enqueueChainRead(reads, key, () =>
+      readAndPersistChain({
+        cache,
+        identity,
+        key,
+        refresh,
+        requestedStateHash: stateHash,
+        satisfiedBy: (current) => !refresh && isHit(current),
+        scopedCheckpoints,
+        source,
+      }),
+    );
   };
 
   const resolveDeviceSigner: DeviceSignerResolver = async (
@@ -306,11 +380,11 @@ export function createUserDeviceChainResolver(source: UserDeviceChainSource): {
     assertSeedMatchesIdentity(progress, identity);
     const key = chainKey(identity);
     const merged = mergeConsistentChainProgress(
-      chains.get(key) ?? null,
+      cache.get(key),
       progress,
       identity.userId,
     );
-    chains.set(key, merged);
+    cache.set(key, merged);
   };
 
   return { resolveDeviceSigner, resolveUserDeviceChain, seedChain };

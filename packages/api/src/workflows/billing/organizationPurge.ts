@@ -14,9 +14,6 @@ import {
 import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
 import { lockPrincipalMutationInTransaction } from "../principals/principalMutationLock";
 import {
-  claimOrganizationForPurge,
-  listOrganizationPurgeCandidates,
-  normalizeOrganizationPurgeLimit,
   type OrganizationPurgeClaim,
   renewOrganizationPurgeClaim,
 } from "./organizationPurgeCandidates";
@@ -95,25 +92,6 @@ export async function purgeClaimedOrganizationRemoteData(input: {
       liveContainerIds: scope.liveContainerIds,
     };
   });
-}
-
-export async function claimDueOrganizationPurges(
-  db: ApiDatabase,
-  input: OrganizationPurgeInput = {},
-): Promise<{ readonly claims: OrganizationPurgeClaim[]; readonly now: Date }> {
-  const now = input.now ?? new Date();
-  const limit = normalizeOrganizationPurgeLimit(input.limit);
-  const candidates = input.organizationIds
-    ? input.organizationIds.slice(0, limit)
-    : await listOrganizationPurgeCandidates(db, { limit, now });
-  const claims: OrganizationPurgeClaim[] = [];
-  for (const organizationId of candidates) {
-    const claim = await claimOrganizationForPurge(db, organizationId, now);
-    if (claim) {
-      claims.push(claim);
-    }
-  }
-  return { claims, now };
 }
 
 async function organizationPurgeIsComplete(

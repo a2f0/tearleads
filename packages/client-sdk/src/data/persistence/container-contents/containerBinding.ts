@@ -3,13 +3,13 @@ import { KeyingVerificationError } from "@tearleads/crypto";
 /**
  * The identity this device holds for a folder: its organization and the
  * metadata document its signed `container.create` names. Both are immutable in
- * every signed successor. Purged-organization recovery may reuse a container
- * id. Its owner follows their own signed create; a re-shared member additionally
- * requires replacement authorization from the original organization's pinned
- * founder. Other changes of organization or metadata target are refused. An
- * empty organization (a pre-login local folder) or a null metadata document (a
- * folder not yet created remotely) is not yet bound and accepts its first
- * binding.
+ * every signed successor. A folder created by the session user follows that
+ * user's own signed create; a folder created by another user stays bound to its
+ * original organization and metadata document (post-purge re-shared folders
+ * arrive as fresh shares under newly derived ids). Other changes of
+ * organization or metadata target are refused. An empty organization (a
+ * pre-login local folder) or a null metadata document (a folder not yet created
+ * remotely) is not yet bound and accepts its first binding.
  */
 export interface HeldContainerBinding {
   readonly organizationId: string;

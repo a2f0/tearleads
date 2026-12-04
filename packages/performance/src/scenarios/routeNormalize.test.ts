@@ -60,14 +60,6 @@ test("normalizes keying, revocation, and baseline staging routes", () => {
   ).toBe("GET /containers/:containerId/kek-log");
   expect(
     normalizeScenarioRoute(
-      "PUT",
-      "http://127.0.0.1:4123/containers/c-1/replacement-authorizations/org-old",
-    ),
-  ).toBe(
-    "PUT /containers/:containerId/replacement-authorizations/:replacesOrganizationId",
-  );
-  expect(
-    normalizeScenarioRoute(
       "GET",
       "http://127.0.0.1:4123/principals/group/g-1/policy/member-envelopes",
     ),

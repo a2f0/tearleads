@@ -15,6 +15,7 @@ import {
   seedTestUserDeviceEnrollment,
 } from "../../../test/helpers/data/seedUserDeviceEnrollment";
 import { clientSqlTables, containers } from "../../data/sqlite/schema";
+import { userDeviceEnrollments } from "../../data/sqlite/schema/userDeviceEnrollmentSchema";
 import { getClientSQLitePersistenceRuntime } from "../../data/sqlite/sqlitePersistenceRuntime";
 import { ensureSqlTables } from "../../data/sqlite/sqlTableSchema";
 import type { ExecSql } from "../../sqlite";
@@ -290,17 +291,24 @@ test("recoverPurgedOrganization waits for purge and rebinds local data to a fres
     expect(session.defaultOrganizationId).toBe(recovered.organizationId);
     expect(session.organizationId).toBe(recovered.organizationId);
     expect(session.containerId).toBe(recovered.containerId);
-    const [oldRoot] = await getClientSQLitePersistenceRuntime(execSql)
+    expect(
+      await getClientSQLitePersistenceRuntime(execSql)
+        .db.select()
+        .from(containers)
+        .where(eq(containers.id, "retained-old-root")),
+    ).toEqual([]);
+    const [reboundRoot] = await getClientSQLitePersistenceRuntime(execSql)
       .db.select()
       .from(containers)
-      .where(eq(containers.id, "retained-old-root"));
-    expect(oldRoot).toEqual(
+      .where(eq(containers.parentId, recovered.containerId));
+    expect(reboundRoot).toEqual(
       expect.objectContaining({
         organizationId: recovered.organizationId,
         parentId: recovered.containerId,
         systemSlot: null,
       }),
     );
+    expect(reboundRoot?.id).not.toBe("retained-old-root");
   } finally {
     close();
   }
@@ -410,5 +418,62 @@ test("recoverPurgedOrganization waits for replacement billing before local rebin
     expect(organizationRequests[2]?.finalizeReplacement).toBe(true);
   } finally {
     close();
+  }
+});
+
+test("recoverPurgedOrganization fails closed before provisioning when enrollment is not enrolled", async () => {
+  for (const status of ["pending", "removed"] as const) {
+    const { close, execSql } = await createTestExecSql(
+      `session-purge-recovery-non-enrolled-${status}`,
+    );
+    const oldOrganizationId = crypto.randomUUID();
+    const userId = crypto.randomUUID();
+    const organizationRequests: Array<
+      Parameters<ApiClient["createOrganization"]>[0]
+    > = [];
+    const { identity, session } = createHarness({
+      databaseId: `session-purge-recovery-non-enrolled-${status}`,
+      execSql,
+      onOrganizationRequest: (request) => organizationRequests.push(request),
+    });
+    try {
+      await ensureSqlTables(execSql, clientSqlTables);
+      await getClientSQLitePersistenceRuntime(execSql)
+        .db.insert(containers)
+        .values({
+          id: "retained-root",
+          organizationId: oldOrganizationId,
+          parentId: null,
+          metadataDocumentId: "old-meta",
+          systemSlot: "root",
+          localCreatedAt: "2026-08-01T00:00:00.000Z",
+          localUpdatedAt: "2026-08-01T00:00:00.000Z",
+        });
+      await setGeneratedIdentity(identity);
+      session.setContext({
+        defaultOrganizationId: oldOrganizationId,
+        organizationId: oldOrganizationId,
+        userId,
+      });
+      await enrollTestDevice(execSql, identity, userId);
+      await getClientSQLitePersistenceRuntime(execSql)
+        .db.update(userDeviceEnrollments)
+        .set({ status })
+        .where(eq(userDeviceEnrollments.userId, userId))
+        .run();
+
+      await expect(
+        session.recoverPurgedOrganization(oldOrganizationId),
+      ).rejects.toThrow("enrolled user device encryption key");
+      expect(organizationRequests).toEqual([]);
+      expect(
+        await getClientSQLitePersistenceRuntime(execSql)
+          .db.select()
+          .from(containers)
+          .where(eq(containers.id, "retained-root")),
+      ).toHaveLength(1);
+    } finally {
+      close();
+    }
   }
 });

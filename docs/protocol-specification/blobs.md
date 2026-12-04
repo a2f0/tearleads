@@ -223,9 +223,9 @@ both, under the same check (see detach below).
 models both interleavings.
 
 `BlobAttachmentBindRequest` also refuses with a terminal `400` when its
-`documentVersionVector` names uncommitted counters past the committed and
-post-purge restorable frontier of a peer owned by another user
-([`namesUncommittedForeignPeerCounter`](../../packages/api/src/documents/documentPeerOwners.ts)),
+`documentVersionVector` names uncommitted counters past the committed frontier
+of a peer owned by another user
+([`extendsPeerOwnedByOthers`](../../packages/api/src/documents/documentPeerOwners.ts)),
 preventing a writer from forging foreign-peer counters into
 `bind_document_version`.
 

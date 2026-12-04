@@ -77,10 +77,6 @@ const routeRules: readonly [RegExp, string][] = [
   [/^\/containers\/[^/]+\/rekey$/u, "/containers/:containerId/rekey"],
   [/^\/containers\/[^/]+\/kek-log$/u, "/containers/:containerId/kek-log"],
   [
-    /^\/containers\/[^/]+\/replacement-authorizations\/[^/]+$/u,
-    "/containers/:containerId/replacement-authorizations/:replacesOrganizationId",
-  ],
-  [
     /^\/containers\/with-metadata-document$/u,
     "/containers/with-metadata-document",
   ],

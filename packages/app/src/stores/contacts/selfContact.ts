@@ -1,6 +1,5 @@
+import { SELF_CONTACT_DOCUMENT_ID_PREFIX } from "@tearleads/client-sdk";
 import type { ContactEntry } from "../../document-types/contact/contactDocumentModel";
-
-const SELF_CONTACT_ID_PREFIX = "self_contact_v1_";
 
 export interface EnsureSelfContactInput {
   readonly deferRemoteSync?: boolean | null | undefined;
@@ -18,7 +17,7 @@ export interface ResolvedSelfContactIdentity {
 }
 
 export function getSelfContactLocalId(signingFingerprint: string): string {
-  return `${SELF_CONTACT_ID_PREFIX}${signingFingerprint.trim()}`;
+  return `${SELF_CONTACT_DOCUMENT_ID_PREFIX}${signingFingerprint.trim()}`;
 }
 
 export function isCurrentSelfContactLocalId(

@@ -257,6 +257,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     seam: "sync workflow facade snapshots",
     paths: [
       `${sdk}/workflows/sync/index.ts`,
+      `${sdk}/workflows/sync/purgeReplacementIds.ts`,
       `${sdk}/workflows/sync/remoteReset.ts`,
       `${sdk}/workflows/sync/remoteResetScope.ts`,
       `${sdk}/sync/`,
