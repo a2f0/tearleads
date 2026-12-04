@@ -215,6 +215,9 @@ export async function runScheduledJob(
     await output.capture(null, async () =>
       console.error("Preparing the job's steps failed:", error),
     );
+    // The Worker hands the rejection to `waitUntil`, which reaches only the
+    // runtime's log; diagnostics hears of it here.
+    input.report(error, "jobs.prepare");
     await finish({
       error: errorRecord(error, output).message,
       status: "failed",

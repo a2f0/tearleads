@@ -52,6 +52,7 @@ Recording never stops a job: a run whose row cannot be written still runs, and
 the failure is reported to diagnostics.
 
 A job is `late` when no run started for a firing more than five minutes past,
+even while a run from an earlier firing is still going,
 `failing` when its latest run failed or was abandoned, `running`, `healthy`, or
 `neverRun` when nothing is recorded (as in local development, where no Cron
 trigger fires). The storage job's last step prunes successful runs after 7 days

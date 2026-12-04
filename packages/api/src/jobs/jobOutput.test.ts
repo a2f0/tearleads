@@ -76,6 +76,26 @@ test("output past its caps is cut and counted", async () => {
   }
 });
 
+test("once a line is dropped for the byte cap, later lines are too, so the kept output has no gap", async () => {
+  const restore = silenced();
+  try {
+    const output = new JobOutput();
+    // Each long line is under the line cap; together they pass the byte cap.
+    const long = "y".repeat(JOB_OUTPUT_LIMITS.maxLineChars);
+    const fits = Math.floor(JOB_OUTPUT_LIMITS.maxBytes / long.length);
+    await output.capture("noisy", async () => {
+      for (let line = 0; line < fits + 1; line += 1) console.log(long);
+      console.log("short");
+    });
+    const record = output.seal();
+    expect(record.lines).toHaveLength(fits);
+    expect(record.lines.some((line) => line.text === "short")).toBe(false);
+    expect(record.omittedLines).toBe(2);
+  } finally {
+    restore();
+  }
+});
+
 test("lines written after the output is sealed are dropped", async () => {
   const restore = silenced();
   try {

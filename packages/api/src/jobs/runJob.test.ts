@@ -296,14 +296,15 @@ test("a run whose end cannot be recorded reports it and keeps its outcome", asyn
   }
 });
 
-test("a run whose steps cannot be prepared is recorded as failed and rejects", async () => {
+test("a run whose steps cannot be prepared is recorded as failed, reported, and rejects", async () => {
   const restore = silenced();
   const { finished, store } = memoryStore();
+  const reported: [string, ApiDiagnosticOperation][] = [];
   try {
     await expect(
       runScheduledJob({
         job: { id: "billing-maintenance" },
-        report: () => {},
+        report: (error, operation) => reported.push([String(error), operation]),
         scheduledAt: new Date(0),
         steps: async () => {
           throw new Error("probe exploded");
@@ -311,6 +312,7 @@ test("a run whose steps cannot be prepared is recorded as failed and rejects", a
         store,
       }),
     ).rejects.toThrow("probe exploded");
+    expect(reported).toEqual([["Error: probe exploded", "jobs.prepare"]]);
     const record = finished[0]?.[1];
     expect(record).toMatchObject({
       error: "probe exploded",

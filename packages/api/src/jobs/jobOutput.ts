@@ -179,7 +179,10 @@ export class JobOutput {
       this.redact(args.map((arg) => formatValue(arg)).join(" ")),
     );
     const bytes = new TextEncoder().encode(text).byteLength;
+    // Once one line is dropped, every later one is too, so what is kept is
+    // always a prefix and `omittedLines` always counts the end.
     if (
+      this.#omittedLines > 0 ||
       this.#lines.length >= JOB_OUTPUT_LIMITS.maxLines ||
       this.#bytes + bytes > JOB_OUTPUT_LIMITS.maxBytes
     ) {
