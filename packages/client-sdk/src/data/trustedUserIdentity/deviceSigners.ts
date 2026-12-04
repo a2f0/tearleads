@@ -229,11 +229,16 @@ async function readAndPersistChain(input: {
 }): Promise<UserDeviceChainProgress | null> {
   const held = input.cache.get(input.key);
   if (input.satisfiedBy(held)) return held;
-  const checkpoint = input.checkpointStore
-    ? await input.checkpointStore.load({
-        identityTrustDomain: input.identity.identityTrustDomain,
-        userId: input.identity.userId,
-      })
+  const scopedCheckpoints =
+    input.checkpointStore?.beginRead?.() ?? input.checkpointStore;
+  const checkpointScope = {
+    identityTrustDomain: input.identity.identityTrustDomain,
+    rootRecoveryKeyFingerprint: input.identity.encapsulationKeyFingerprint,
+    rootSigningKeyFingerprint: input.identity.signingKeyFingerprint,
+    userId: input.identity.userId,
+  };
+  const checkpoint = scopedCheckpoints
+    ? await scopedCheckpoints.load(checkpointScope)
     : null;
   const extended = await extendChain(input.source, input.identity, held);
   const latestHeld = input.cache.get(input.key);
@@ -252,14 +257,13 @@ async function readAndPersistChain(input: {
   );
   const headHash = merged.stateHashes[merged.head.version - 1];
   if (
-    input.checkpointStore &&
+    scopedCheckpoints &&
     headHash &&
     (!checkpoint || merged.head.version > checkpoint.version)
   ) {
-    await input.checkpointStore.save({
-      identityTrustDomain: input.identity.identityTrustDomain,
+    await scopedCheckpoints.save({
+      ...checkpointScope,
       stateHash: headHash,
-      userId: input.identity.userId,
       version: merged.head.version,
     });
   }

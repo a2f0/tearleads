@@ -62,22 +62,32 @@ export const trustedUserIdentityPins = sqliteTable(
 
 /**
  * Durable anti-rollback checkpoints for verified peer (and self) user device
- * chains (#3580). Persisting `(identityTrustDomain, userId, version, stateHash)`
- * prevents a dishonest server from rolling back or equivocating on a peer's
- * device chain after an app restart or in-memory LRU cache eviction.
+ * chains (#3580). Keyed by the full trusted root identity
+ * `(identityTrustDomain, userId, rootSigningKeyFingerprint, rootRecoveryKeyFingerprint)`
+ * so an unpinned or substituted candidate during staged admission can never
+ * poison the honest identity's checkpoint, while preventing a dishonest server
+ * from rolling back or equivocating on a verified chain across restarts or LRU
+ * evictions.
  */
 export const userDeviceChainCheckpoints = sqliteTable(
   "user_device_chain_checkpoints",
   {
     identityTrustDomain: text("identity_trust_domain").notNull(),
     userId: text("user_id").notNull(),
+    rootSigningKeyFingerprint: text("root_signing_key_fingerprint").notNull(),
+    rootRecoveryKeyFingerprint: text("root_recovery_key_fingerprint").notNull(),
     version: integer("version").notNull(),
     stateHash: text("state_hash").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
     primaryKey({
-      columns: [table.identityTrustDomain, table.userId],
+      columns: [
+        table.identityTrustDomain,
+        table.userId,
+        table.rootSigningKeyFingerprint,
+        table.rootRecoveryKeyFingerprint,
+      ],
     }),
   ],
 );

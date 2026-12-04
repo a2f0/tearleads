@@ -199,6 +199,8 @@ test("persisted peer device-chain checkpoints refuse rollback, erasure, and equi
     expect(verified4?.head.version).toBe(4);
     const saved = await checkpointStore.load({
       identityTrustDomain: sharedIdentity.identityTrustDomain,
+      rootRecoveryKeyFingerprint: sharedIdentity.encapsulationKeyFingerprint,
+      rootSigningKeyFingerprint: sharedIdentity.signingKeyFingerprint,
       userId: sharedIdentity.userId,
     });
     expect(saved).toEqual({
@@ -206,6 +208,67 @@ test("persisted peer device-chain checkpoints refuse rollback, erasure, and equi
       userId: sharedIdentity.userId,
       version: 4,
     });
+
+    // 6. Substituted/staged attacker root keys for the SAME userId cannot poison
+    //    the honest identity's checkpoint: an attacker chain at v3 leaves a
+    //    separate root-keyed checkpoint, and a fresh honest identity for that
+    //    same userId still resolves its v1 chain cleanly.
+    const honestUserId = crypto.randomUUID();
+    const attackerRoot = createUserRoot(honestUserId);
+    const honestRoot = createUserRoot(honestUserId);
+    const attackerChain = new UserDeviceChainFixture(attackerRoot);
+    const attackerDev1 = generateUserDeviceKeys();
+    const attackerDev2 = generateUserDeviceKeys();
+    await attackerChain.apply({ add: [attackerDev1] });
+    await attackerChain.apply({ add: [attackerDev2], signer: attackerDev1 });
+    await attackerChain.apply({ remove: [attackerDev2], signer: attackerDev1 });
+    const honestChain = new UserDeviceChainFixture(honestRoot);
+    await honestChain.apply({ add: [generateUserDeviceKeys()] });
+
+    const attackerCandidate = createTestTrustedUserIdentity({
+      encapsulationKeyFingerprint: await toFingerprint(
+        attackerRoot.identity.rootRecoveryPublicKey,
+      ),
+      encapsulationPublicKey: attackerRoot.identity.rootRecoveryPublicKey,
+      signingKeyFingerprint: await toFingerprint(
+        attackerRoot.identity.rootSigningPublicKey,
+      ),
+      signingPublicKey: attackerRoot.identity.rootSigningPublicKey,
+      userId: honestUserId,
+    });
+    const honestCandidate = createTestTrustedUserIdentity({
+      encapsulationKeyFingerprint: await toFingerprint(
+        honestRoot.identity.rootRecoveryPublicKey,
+      ),
+      encapsulationPublicKey: honestRoot.identity.rootRecoveryPublicKey,
+      signingKeyFingerprint: await toFingerprint(
+        honestRoot.identity.rootSigningPublicKey,
+      ),
+      signingPublicKey: honestRoot.identity.rootSigningPublicKey,
+      userId: honestUserId,
+    });
+
+    // Dishonest server serves attacker's v3 chain during staged admission.
+    servedLinks = attackerChain.links;
+    servedHashes = attackerChain.verified.stateHashes;
+    const stagedResolver = createUserDeviceChainResolver(source, {
+      checkpointStore,
+    });
+    expect(
+      (await stagedResolver.resolveUserDeviceChain(attackerCandidate))?.head
+        .version,
+    ).toBe(3);
+
+    // Corrected retry with the honest root identity resolves its v1 chain cleanly!
+    servedLinks = honestChain.links;
+    servedHashes = honestChain.verified.stateHashes;
+    const honestResolver = createUserDeviceChainResolver(source, {
+      checkpointStore,
+    });
+    expect(
+      (await honestResolver.resolveUserDeviceChain(honestCandidate))?.head
+        .version,
+    ).toBe(1);
   } finally {
     close();
   }
@@ -349,6 +412,8 @@ test("checkpoint store enforces monotonic persistence, refuses same-version equi
     const store = createSqliteUserDeviceChainCheckpointStore(() => execSql);
     const scope = {
       identityTrustDomain: "https://api.example.test",
+      rootRecoveryKeyFingerprint: "r".repeat(64),
+      rootSigningKeyFingerprint: "s".repeat(64),
       userId: crypto.randomUUID(),
     };
     const hashV2 = "2".repeat(64);

@@ -46,6 +46,8 @@ test("a backup never carries this install's device keys or peer chain checkpoint
     );
     await checkpoints.save({
       identityTrustDomain: scope.identityTrustDomain,
+      rootRecoveryKeyFingerprint: "r".repeat(64),
+      rootSigningKeyFingerprint: "s".repeat(64),
       stateHash: "b".repeat(64),
       userId: crypto.randomUUID(),
       version: 3,
@@ -127,13 +129,18 @@ test("a restore keeps this install's device keys and takes none from a backup", 
     // Peer device-chain checkpoints also survive backup restores without
     // regressing, even when a backup archive carries an older checkpoint row.
     const peerUserId = crypto.randomUUID();
+    const peerCheckpointScope = {
+      identityTrustDomain: scope.identityTrustDomain,
+      rootRecoveryKeyFingerprint: "r".repeat(64),
+      rootSigningKeyFingerprint: "s".repeat(64),
+      userId: peerUserId,
+    };
     const targetCheckpoints = createSqliteUserDeviceChainCheckpointStore(
       () => target.execSql,
     );
     await targetCheckpoints.save({
-      identityTrustDomain: scope.identityTrustDomain,
+      ...peerCheckpointScope,
       stateHash: "c".repeat(64),
-      userId: peerUserId,
       version: 4,
     });
     const staleOther = await createTestExecSql(
@@ -144,9 +151,8 @@ test("a restore keeps this install's device keys and takes none from a backup", 
         () => staleOther.execSql,
       );
       await staleCheckpoints.save({
-        identityTrustDomain: scope.identityTrustDomain,
+        ...peerCheckpointScope,
         stateHash: "1".repeat(64),
-        userId: peerUserId,
         version: 1,
       });
       const [cpDef] = await staleOther.execSql(
@@ -179,12 +185,7 @@ test("a restore keeps this install's device keys and takes none from a backup", 
     } finally {
       staleOther.close();
     }
-    expect(
-      await targetCheckpoints.load({
-        identityTrustDomain: scope.identityTrustDomain,
-        userId: peerUserId,
-      }),
-    ).toEqual({
+    expect(await targetCheckpoints.load(peerCheckpointScope)).toEqual({
       stateHash: "c".repeat(64),
       userId: peerUserId,
       version: 4,

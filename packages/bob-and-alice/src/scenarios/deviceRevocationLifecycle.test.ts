@@ -191,13 +191,35 @@ test("removed device keeps pre-removal history readable, fails to decrypt post-r
   aliceLaptop.enterOrganization(alicePersonalOrgId);
 
   // Direct cryptographic proof: the new folder's KEK wrap targets Alice's
-  // userKeyEpoch 2, and phone's held epoch-1 key FAILS to unwrap it while
-  // laptop's epoch-2 key DOES unwrap it.
+  // epoch-2 user encryption key (different fingerprint from epoch 1), laptop's
+  // epoch-2 secret unwraps it, and phone's epoch-1 secret rejects both on
+  // recipient-fingerprint check and when ML-KEM decapsulation is forced.
+  const aliceChainRes = await fetch(
+    `${bobDevice.apiOrigin}/auth/device-states/${alice.userId}?afterVersion=0`,
+    {
+      headers: { authorization: `Bearer ${bobDevice.sdk.session.authToken}` },
+    },
+  );
+  expect(aliceChainRes.status).toBe(200);
+  const aliceChainBody = (await aliceChainRes.json()) as {
+    links: Array<{
+      state: { keyEpoch: number; userEncryptionKeyFingerprint: string };
+    }>;
+  };
+  const epoch1Fp = aliceChainBody.links.find((l) => l.state.keyEpoch === 1)
+    ?.state.userEncryptionKeyFingerprint;
+  const epoch2Fp = aliceChainBody.links.find((l) => l.state.keyEpoch === 2)
+    ?.state.userEncryptionKeyFingerprint;
+  if (!epoch1Fp || !epoch2Fp) {
+    throw new Error("expected Alice epoch-1 and epoch-2 key fingerprints");
+  }
   const wrap = await fetchDirectUserContainerWrap(
     bobDevice,
     bobPostRemovalFolder.id,
     alice.userId,
   );
+  expect(wrap.recipientKeyFingerprint).toBe(epoch2Fp);
+  expect(wrap.recipientKeyFingerprint).not.toBe(epoch1Fp);
   const laptopKeys =
     aliceLaptop.sdk.runtime.input().crypto.userEncryptionSecretKeys ?? [];
   expect(laptopKeys).toHaveLength(2);
@@ -218,6 +240,18 @@ test("removed device keeps pre-removal history readable, fails to decrypt post-r
   ).resolves.toBeInstanceOf(Uint8Array);
   await expect(
     unwrapDek(unwrapEntries, phoneEpoch1SecretKey),
+  ).rejects.toThrow();
+  await expect(
+    unwrapDek(
+      [
+        {
+          keyFingerprint: epoch1Fp,
+          kemCipherText: base64ToBytes(wrap.kemCipherText),
+          wrappedKey: base64ToBytes(wrap.wrappedKey),
+        },
+      ],
+      phoneEpoch1SecretKey,
+    ),
   ).rejects.toThrow();
 
   // 4. Self-removal: tablet removes itself, loses its session, and cannot sign back in.

@@ -99,7 +99,10 @@ export function createRuntimeIdentityResolution(
   } = createUserDeviceChainResolver(
     createApiUserDeviceChainSource(dependencies.api),
     {
-      checkpointStore: createSqliteUserDeviceChainCheckpointStore(getExecSql),
+      checkpointStore: createSqliteUserDeviceChainCheckpointStore(
+        getExecSql,
+        getScopeGeneration,
+      ),
     },
   );
   const userDeviceChain: UserDeviceChainResolver = async (
