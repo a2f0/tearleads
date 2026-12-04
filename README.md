@@ -25,8 +25,8 @@ bun run --filter=@tearleads/api dev  # API at http://127.0.0.1:3001
 bun run --filter=app-web dev         # in a second shell: web app at http://localhost:3000
 ```
 
-Trust is specific to the checkout path, so a new clone or evaluation workspace
-needs its own reviewed trust step. Existing clones follow the
+Trust is specific to the checkout path, so a new clone needs its own reviewed
+trust step. Existing clones follow the
 [one-time hook migration](docs/developer/static-analysis.md#ci-and-the-push-gate)
 instead of a fresh hook install. The API keeps its data in memory by default;
 `sh scripts/dev/runApi.sh --help` lists its PGlite and Postgres modes.

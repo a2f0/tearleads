@@ -7,15 +7,10 @@ const strictConfigDefaults = {
 } as const;
 
 const rootToolingWorkspace = {
-  entry: [
-    "scripts/dev/scope/browser-guard.ts",
-    "scripts/dev/scope/judge/server.ts",
-    "scripts/dev/scope/**/*.test.ts",
-  ],
-  project: ["scripts/dev/scope/**/*.ts"],
+  entry: [],
+  project: [],
   ignoreDependencies: ["@commitlint/cli", "lint-staged"],
-  // Codex is an operator-installed CLI, checked during Judge startup.
-  ignoreBinaries: ["codex", "du", "pwsh", "shellcheck", "tokei"],
+  ignoreBinaries: ["du", "pwsh", "shellcheck", "tokei"],
 };
 
 const capacitorNativePluginDependencies = [

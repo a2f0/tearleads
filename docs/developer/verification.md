@@ -128,9 +128,9 @@ OpenAPI changes, and record source fingerprints. Fetch `origin/main` before
 base-sensitive checks, or set `OPENAPI_BASE_REF` to the intended comparison ref.
 
 Review [`.mise.toml`](../../.mise.toml), then run `mise trust` in this checkout
-before `mise install`. Trust is path-specific: a fresh clone or
-[Scope](audits/scope.md) workspace can require a separate review. Do not disable
-trust globally to work around a shell startup error.
+before `mise install`. Trust is path-specific: a fresh clone can require a
+separate review. Do not disable trust globally to work around a shell startup
+error.
 
 | Command | Prerequisites beyond the checkout |
 | --- | --- |
