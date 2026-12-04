@@ -1,4 +1,8 @@
-import type { UserDeviceChainProgress } from "@tearleads/crypto";
+import {
+  parseArtifactSigner,
+  type UserDeviceChainProgress,
+} from "@tearleads/crypto";
+import type { PrincipalHistoryProtectionLease } from "../../data/principals/principalHistoryProtection";
 import {
   runWithSecurityIncidentReporting,
   type SecurityIncidentReporter,
@@ -10,13 +14,19 @@ import {
   createTrustedUserIdentityService,
   createUserDeviceChainResolver,
   type DeviceSignerResolver,
+  loadPinnedUserIdentity,
   type StagedUserIdentityOptions,
   type StagedUserIdentityResolver,
   type TrustedUserIdentityResolver,
   type UserDeviceChainResolver,
 } from "../../data/trustedUserIdentity";
+import {
+  createProvisionedStatePrimer,
+  type ProvisionedStatePrimer,
+} from "../../workflows/registration/provisionedStatePrimer";
 import type { Identity } from "../identity";
 import type { Session } from "../session/sessionTypes";
+import type { Database } from "./database";
 
 /** Compose both direct resolution and scoped structural pin reads with reporting. */
 export function createRuntimeIdentityResolution(
@@ -30,6 +40,13 @@ export function createRuntimeIdentityResolution(
     readonly identityTrustDomain: string | null;
     readonly onOwnUserDeviceChainProgress?:
       | ((progress: UserDeviceChainProgress) => Promise<void>)
+      | undefined;
+    readonly readArtifactSigner?:
+      | (() => {
+          readonly deviceName: string;
+          readonly fingerprint: string;
+          readonly publicKey?: Uint8Array | undefined;
+        } | null)
       | undefined;
     readonly reportSecurityIncident: SecurityIncidentReporter;
     readonly session: Pick<Session, "userId" | "organizationId">;
@@ -70,11 +87,20 @@ export function createRuntimeIdentityResolution(
   // workflow verifying it reports it, as it does any other verification
   // failure of that artifact.
   const {
-    resolveDeviceSigner: deviceSigner,
+    resolveDeviceSigner: rawDeviceSigner,
     resolveUserDeviceChain: rawUserDeviceChain,
+    seedChain,
   } = createUserDeviceChainResolver(
     createApiUserDeviceChainSource(dependencies.api),
   );
+  const deviceSigner = dependencies.readArtifactSigner
+    ? withLocalDeviceSignerShortCircuit({
+        fallback: rawDeviceSigner,
+        readArtifactSigner: dependencies.readArtifactSigner,
+        readRootFingerprint: () => dependencies.identity.signingFingerprint,
+        readUserId: () => dependencies.session.userId,
+      })
+    : rawDeviceSigner;
   const userDeviceChain: UserDeviceChainResolver = async (
     identity,
     options,
@@ -109,7 +135,72 @@ export function createRuntimeIdentityResolution(
       userDeviceChain,
     },
   );
-  return { trustedUserIdentityService, resolveTrustedUserIdentity };
+  const seedUserDeviceChain = createSeedUserDeviceChain(
+    dependencies.identityTrustDomain,
+    seedChain,
+  );
+  return {
+    trustedUserIdentityService,
+    resolveTrustedUserIdentity,
+    seedUserDeviceChain,
+  };
+}
+
+/** Priming reads the runtime's database, identity and trust pins; it pins nothing. */
+export function createRuntimeProvisioningPrimer(input: {
+  readonly bindLease: () => PrincipalHistoryProtectionLease | undefined;
+  readonly database: Pick<Database, "client">;
+  readonly deviceSigner: TrustedUserIdentityResolver["deviceSigner"];
+  readonly deviceSigningFingerprint: () => string | null;
+  readonly identity: Pick<Identity, "signingFingerprint">;
+  readonly identityTrustDomain: string | null;
+  readonly logError: (message: string | Error, cause?: unknown) => void;
+  readonly readyExecSql: () => ExecSql | null;
+}): ProvisionedStatePrimer {
+  return createProvisionedStatePrimer({
+    bindLease: input.bindLease,
+    deviceSigner: input.deviceSigner,
+    deviceSigningFingerprint: input.deviceSigningFingerprint,
+    execSqlFor: (database) =>
+      input.database.client === database ? input.readyExecSql() : null,
+    loadPinnedIdentity: async (execSql, userId) =>
+      input.identityTrustDomain
+        ? loadPinnedUserIdentity({
+            execSql,
+            identityTrustDomain: input.identityTrustDomain,
+            userId,
+          })
+        : null,
+    logError: input.logError,
+    signingFingerprint: () => input.identity.signingFingerprint,
+  });
+}
+
+function createSeedUserDeviceChain(
+  identityTrustDomain: string | null,
+  seedChain: ReturnType<typeof createUserDeviceChainResolver>["seedChain"],
+) {
+  return (input: {
+    readonly encapsulationKeyFingerprint: string;
+    readonly encapsulationPublicKey: Uint8Array;
+    readonly progress: UserDeviceChainProgress;
+    readonly signingFingerprint: string;
+    readonly signingPublicKey: Uint8Array;
+    readonly userId: string;
+  }): void => {
+    if (!identityTrustDomain) return;
+    seedChain(
+      {
+        encapsulationKeyFingerprint: input.encapsulationKeyFingerprint,
+        encapsulationPublicKey: input.encapsulationPublicKey,
+        identityTrustDomain,
+        signingKeyFingerprint: input.signingFingerprint,
+        signingPublicKey: input.signingPublicKey,
+        userId: input.userId,
+      },
+      input.progress,
+    );
+  };
 }
 
 /** A delayed workflow cannot start resolving or pinning an identity in the
@@ -164,5 +255,41 @@ export function bindSessionIdentityResolver(
     }
     cached = { epoch: signIn.epoch, resolve: bound };
     return bound;
+  };
+}
+
+/**
+ * Resolves this install's own already-verified enrolled device signing key
+ * locally when a citation names its current verified device state, avoiding a
+ * redundant `GET /auth/device-states/:userId` round trip during local priming.
+ */
+function withLocalDeviceSignerShortCircuit(input: {
+  readonly fallback: DeviceSignerResolver;
+  readonly readArtifactSigner: () => {
+    readonly deviceName: string;
+    readonly fingerprint: string;
+    readonly publicKey?: Uint8Array | undefined;
+  } | null;
+  readonly readRootFingerprint: () => string | null;
+  readonly readUserId: () => string | null;
+}): DeviceSignerResolver {
+  return async (identity, citation) => {
+    const local = input.readArtifactSigner();
+    if (
+      local?.publicKey &&
+      input.readUserId() === identity.userId &&
+      input.readRootFingerprint() === identity.signingKeyFingerprint &&
+      local.fingerprint === citation.signingKeyFingerprint
+    ) {
+      const parsed = parseArtifactSigner(local.deviceName);
+      if (
+        parsed.kind === "device" &&
+        parsed.deviceId === citation.deviceId &&
+        parsed.stateHash === citation.stateHash
+      ) {
+        return local.publicKey;
+      }
+    }
+    return input.fallback(identity, citation);
   };
 }

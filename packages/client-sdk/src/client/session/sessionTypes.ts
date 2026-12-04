@@ -1,5 +1,9 @@
 import type { ApiClient } from "@tearleads/api-client";
-import type { EncapsulationKeyPair, SigningKeyPair } from "@tearleads/crypto";
+import type {
+  EncapsulationKeyPair,
+  SigningKeyPair,
+  UserDeviceChainProgress,
+} from "@tearleads/crypto";
 import type { DocumentProjectorRegistryInput } from "../../data/documents/documentKinds";
 import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
 import type { ProvisionedSystemContainerSpec } from "../../workflows/registration";
@@ -52,6 +56,16 @@ export interface SessionDependencies {
   logError: (message: string | Error, cause?: unknown) => void;
   /** The user this device's trust store already binds a signing key to. */
   boundUserIdForSigningKey?: BoundUserIdLookup | undefined;
+  onUserDeviceChainSeeded?:
+    | ((input: {
+        readonly encapsulationKeyFingerprint: string;
+        readonly encapsulationPublicKey: Uint8Array;
+        readonly progress: UserDeviceChainProgress;
+        readonly signingFingerprint: string;
+        readonly signingPublicKey: Uint8Array;
+        readonly userId: string;
+      }) => void)
+    | undefined;
   onUserIdentityAvailable?: UserIdentityAvailable | undefined;
   /**
    * Enrolls this install in the user's device chain after a sign-in. It never

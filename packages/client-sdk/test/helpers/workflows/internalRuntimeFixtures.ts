@@ -128,6 +128,7 @@ export function createInternalRuntimeFixture(
     scopeGeneration: 0,
     boundUserId: async () => null,
     pinLocalUserIdentity: async () => {},
+    seedUserDeviceChain: () => undefined,
     primeProvisionedState: async () => {},
     publicRuntime: {
       version: 0,

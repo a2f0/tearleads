@@ -171,6 +171,10 @@ async function extendChain(
 export function createUserDeviceChainResolver(source: UserDeviceChainSource): {
   readonly resolveDeviceSigner: DeviceSignerResolver;
   readonly resolveUserDeviceChain: UserDeviceChainResolver;
+  readonly seedChain: (
+    identity: ValidatedUserIdentityCandidate,
+    progress: UserDeviceChainProgress,
+  ) => void;
 } {
   const chains = new Map<string, UserDeviceChainProgress>();
   const reads = new Map<string, Promise<unknown>>();
@@ -241,7 +245,19 @@ export function createUserDeviceChainResolver(source: UserDeviceChainSource): {
     return signer.value.signingPublicKey;
   };
 
-  return { resolveDeviceSigner, resolveUserDeviceChain };
+  const seedChain = (
+    identity: ValidatedUserIdentityCandidate,
+    progress: UserDeviceChainProgress,
+  ): void => {
+    if (progress.userId !== identity.userId) return;
+    const key = chainKey(identity);
+    const held = chains.get(key);
+    if (!held || progress.head.version > held.head.version) {
+      chains.set(key, progress);
+    }
+  };
+
+  return { resolveDeviceSigner, resolveUserDeviceChain, seedChain };
 }
 
 export function createDeviceSignerResolver(
