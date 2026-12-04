@@ -80,14 +80,20 @@ function toSummary(run: JobRunRow, now: Date): RootJobRunSummaryResponse {
 
 /**
  * Late outranks everything: a job with no run for a firing that is past its
- * grace is not running at all. Otherwise the latest run decides.
+ * grace is not running at all. Otherwise the latest run decides. A run counts
+ * for the firing it was scheduled for, so one the platform dispatched a moment
+ * early, or that started on a clock a little behind, is not late.
  */
 export function jobHealth(
   lastRun: RootJobRunSummaryResponse | null,
   dueBy: Date | null,
 ): RootJobHealth {
   if (lastRun === null) return "neverRun";
-  if (dueBy !== null && new Date(lastRun.startedAt) < dueBy) return "late";
+  const ranFor = Math.max(
+    Date.parse(lastRun.startedAt),
+    Date.parse(lastRun.scheduledAt),
+  );
+  if (dueBy !== null && ranFor < dueBy.getTime()) return "late";
   if (lastRun.status === "running") return "running";
   return lastRun.status === "succeeded" ? "healthy" : "failing";
 }

@@ -21,7 +21,8 @@ export function createJobRunStore(db: DatabaseSession): JobRunStore {
       await db
         .update(jobRuns)
         .set({ error, finishedAt, output, status, steps })
-        .where(eq(jobRuns.id, runId));
+        // A run ends once: running, then succeeded or failed.
+        .where(and(eq(jobRuns.id, runId), eq(jobRuns.status, "running")));
     },
   };
 }

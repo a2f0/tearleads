@@ -133,6 +133,9 @@ export const rootJobsHandlers = [
   http.get<{ jobId: string }>(
     "http://localhost:3001/root/jobs/:jobId/runs",
     ({ params, request }) => {
+      if (!ROOT_TEST_JOBS.jobs.some((job) => job.id === params.jobId)) {
+        return HttpResponse.json({ error: "Job not found" }, { status: 404 });
+      }
       const status = new URL(request.url).searchParams.get("status");
       const runs =
         params.jobId === "storage-maintenance"

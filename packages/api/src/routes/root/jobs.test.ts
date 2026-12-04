@@ -3,6 +3,7 @@ import { db } from "@tearleads/api-shared/postgres";
 import {
   type JobRunStepRecord,
   jobRuns,
+  type RootAuditAction,
   rootAuditEvents,
   users,
 } from "@tearleads/api-shared/schema";
@@ -29,14 +30,14 @@ function request(path: string, token: string | null = root.token) {
   );
 }
 
-async function auditCount(actorUserId: string, action: string) {
+async function auditCount(actorUserId: string, action: RootAuditAction) {
   const rows = await db
     .select({ id: rootAuditEvents.id })
     .from(rootAuditEvents)
     .where(
       and(
         eq(rootAuditEvents.actorUserId, actorUserId),
-        eq(rootAuditEvents.action, action as "root.jobs.list"),
+        eq(rootAuditEvents.action, action),
       ),
     );
   return rows.length;

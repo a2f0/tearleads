@@ -5,6 +5,7 @@ import { jobHealth } from "./jobs";
 function run(
   status: RootJobRunSummaryResponse["status"],
   startedAt: string,
+  scheduledAt = startedAt,
 ): RootJobRunSummaryResponse {
   return {
     durationMs: null,
@@ -13,7 +14,7 @@ function run(
     finishedAt: null,
     id: "11111111-1111-4111-8111-111111111111",
     jobId: "storage-maintenance",
-    scheduledAt: startedAt,
+    scheduledAt,
     startedAt,
     status,
   };
@@ -30,6 +31,11 @@ test.each([
   [run("running", "2026-12-04T12:00:02.000Z"), "running"],
   [run("failed", "2026-12-04T12:00:02.000Z"), "failing"],
   [run("abandoned", "2026-12-04T12:00:02.000Z"), "failing"],
+  // Dispatched just before the firing it ran for.
+  [
+    run("succeeded", "2026-12-04T11:59:59.900Z", "2026-12-04T12:00:00.000Z"),
+    "healthy",
+  ],
 ] as const)("%o is %s", (lastRun, health) => {
   expect(jobHealth(lastRun, dueBy)).toBe(health);
 });

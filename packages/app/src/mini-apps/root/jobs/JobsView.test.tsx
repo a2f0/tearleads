@@ -85,3 +85,33 @@ test("a failed jobs lookup shows its error, and refresh recovers", async () => {
     restore();
   }
 });
+
+test("a job the server no longer lists says so once, without a second error for its runs", async () => {
+  const { restore, tearleads, view } = await renderRootWithSession(true);
+  const listJobs = spyOn(tearleads.root, "listJobs");
+  const listJobRuns = spyOn(tearleads.root, "listJobRuns");
+  try {
+    fireEvent.click(view.getByRole("button", { name: "Jobs" }));
+    const jobs = await view.findByRole("table", { name: "Scheduled jobs" });
+    await within(jobs).findByText("Storage maintenance");
+    // The job is retired between the listing and opening it.
+    listJobs.mockResolvedValue({
+      data: { generatedAt: "2026-12-04T11:30:00.000Z", jobs: [] },
+      ok: true,
+    });
+    listJobRuns.mockResolvedValue({
+      message: "Job not found",
+      ok: false,
+      status: 404,
+    });
+    fireEvent.click(
+      within(jobs).getByRole("button", { name: "Storage maintenance" }),
+    );
+    await view.findByText("No scheduled job is named storage-maintenance.");
+    expect(view.queryByText("Job not found")).toBeNull();
+  } finally {
+    listJobs.mockRestore();
+    listJobRuns.mockRestore();
+    restore();
+  }
+});

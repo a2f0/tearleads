@@ -23,8 +23,10 @@ export function formatJobDuration(durationMs: number | null): string {
   if (durationMs === null) return "Not finished";
   if (durationMs < 1_000) return `${durationMs} ms`;
   if (durationMs < 60_000) return `${(durationMs / 1_000).toFixed(1)} s`;
-  const minutes = Math.floor(durationMs / 60_000);
-  const seconds = Math.round((durationMs % 60_000) / 1_000);
+  // Round once, so 119.6 s reads 2 min 00 s rather than 1 min 60 s.
+  const totalSeconds = Math.round(durationMs / 1_000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
   return `${minutes} min ${String(seconds).padStart(2, "0")} s`;
 }
 

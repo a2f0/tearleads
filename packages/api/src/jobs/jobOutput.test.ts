@@ -92,3 +92,40 @@ test("lines written after the output is sealed are dropped", async () => {
     restore();
   }
 });
+
+test("a URL secret is redacted without its trailing slash, and its password alone", () => {
+  const output = new JobOutput({
+    redact: [
+      " https://hc-ping.com/0d1f7f9e-uuid/ ",
+      "postgres://maintenance:p%40ss-w0rd-long@db.internal:5432/app",
+    ],
+  });
+  expect(output.redact("POST https://hc-ping.com/0d1f7f9e-uuid failed")).toBe(
+    "POST [redacted] failed",
+  );
+  expect(
+    output.redact(
+      "auth failed for p@ss-w0rd-long and postgres://maintenance:p%40ss-w0rd-long@db.internal:5432/app",
+    ),
+  ).toBe("auth failed for [redacted] and [redacted]");
+});
+
+test("a console wrapper installed over the tee does not duplicate captured lines", async () => {
+  const restore = silenced();
+  const original = console.log;
+  try {
+    const first = new JobOutput({ now: () => new Date(0) });
+    await first.capture(null, async () => {});
+    // A library wraps the teed method and calls through, as Sentry does.
+    const teed = console.log;
+    console.log = (...args: unknown[]) => teed(...args);
+    const second = new JobOutput({ now: () => new Date(0) });
+    await second.capture("step", async () => {
+      console.log("once");
+    });
+    expect(second.seal().lines.map((line) => line.text)).toEqual(["once"]);
+  } finally {
+    console.log = original;
+    restore();
+  }
+});

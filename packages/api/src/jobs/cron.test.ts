@@ -88,6 +88,8 @@ describe("cron", () => {
     ["0 * * * MON", "Unsupported cron value"],
     ["0 * L * *", "Unsupported cron value"],
     ["5-1 * * * *", "Empty cron range"],
+    ["*/5/2 * * * *", "Unsupported cron value"],
+    ["1-5-10 * * * *", "Unsupported cron value"],
   ])("refuses %s", (expression, message) => {
     expect(() => parseCron(expression)).toThrow(message);
   });

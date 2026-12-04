@@ -33,6 +33,8 @@ interface CaptureScope {
 }
 
 const scopes = new AsyncLocalStorage<CaptureScope>();
+/** Console calls are synchronous, so this counts tees on the current stack. */
+let teeDepth = 0;
 
 /**
  * Wraps each console method so a call made inside `capture` is also kept for
@@ -48,17 +50,45 @@ function ensureConsoleTee(): void {
       continue;
     }
     const tee = (...args: unknown[]): void => {
-      const scope = scopes.getStore();
-      try {
-        scope?.output.append(level, scope.step, args);
-      } catch {
-        // Keeping a line must never break the console call itself.
+      // A wrapper installed above an older tee is wrapped by a newer one, so
+      // one call can pass through two tees; only the outermost keeps it.
+      if (teeDepth === 0) {
+        const scope = scopes.getStore();
+        try {
+          scope?.output.append(level, scope.step, args);
+        } catch {
+          // Keeping a line must never break the console call itself.
+        }
       }
-      Reflect.apply(current, console, args);
+      teeDepth += 1;
+      try {
+        Reflect.apply(current, console, args);
+      } finally {
+        teeDepth -= 1;
+      }
     };
     Reflect.set(tee, TEE, true);
     Reflect.set(console, level, tee);
   }
+}
+
+/**
+ * The forms of one secret to look for. A URL is also matched without its
+ * trailing slashes, the form a request to one of its paths prints, and a URL
+ * carrying credentials has its password redacted on its own as well, since a
+ * driver may print it apart from the URL.
+ */
+function secretForms(value: string | undefined): string[] {
+  const trimmed = value?.trim().replace(/\/+$/u, "");
+  if (!trimmed) return [];
+  const forms = [trimmed];
+  if (URL.canParse(trimmed)) {
+    const { password } = new URL(trimmed);
+    if (password) forms.push(password, decodeURIComponent(password));
+  }
+  return [...new Set(forms)].filter(
+    (form) => form.length >= MIN_REDACTED_LENGTH,
+  );
 }
 
 function cut(text: string): string {
@@ -106,11 +136,20 @@ export class JobOutput {
       readonly now?: () => Date;
     } = {},
   ) {
-    this.#redactions = (options.redact ?? []).flatMap((value) => {
-      const trimmed = value?.trim();
-      return trimmed && trimmed.length >= MIN_REDACTED_LENGTH ? [trimmed] : [];
-    });
+    // Longest first, so a secret containing another is replaced whole.
+    this.#redactions = [
+      ...new Set((options.redact ?? []).flatMap(secretForms)),
+    ].sort((left, right) => right.length - left.length);
     this.#now = options.now ?? (() => new Date());
+  }
+
+  /** `text` with every secret this output keeps out replaced. */
+  redact(text: string): string {
+    let redacted = text;
+    for (const secret of this.#redactions) {
+      redacted = redacted.replaceAll(secret, REDACTED);
+    }
+    return redacted;
   }
 
   /** Runs `work`, keeping what it writes to the console under `step`. */
@@ -127,11 +166,9 @@ export class JobOutput {
     // Work a step left running (a timer, a detached promise) can still log
     // after the run is stored; those lines have nowhere to go.
     if (this.#sealed) return;
-    let text = args.map((arg) => formatValue(arg)).join(" ");
-    for (const secret of this.#redactions) {
-      text = text.replaceAll(secret, REDACTED);
-    }
-    text = cut(text);
+    const text = cut(
+      this.redact(args.map((arg) => formatValue(arg)).join(" ")),
+    );
     const bytes = new TextEncoder().encode(text).byteLength;
     if (
       this.#lines.length >= JOB_OUTPUT_LIMITS.maxLines ||

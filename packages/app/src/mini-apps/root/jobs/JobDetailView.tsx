@@ -103,7 +103,14 @@ export function JobDetailView({
     refreshing: loading,
   });
   const job = state.data?.jobs.find((candidate) => candidate.id === jobId);
-  const error = state.status === "failed" ? state.message : history.error;
+  const unknownJob = state.status === "loaded" && !job;
+  // An unknown job's history fails too; its own notice says why, once.
+  const error =
+    state.status === "failed"
+      ? state.message
+      : unknownJob
+        ? null
+        : history.error;
   return (
     <MiniAppSection>
       <MiniAppSectionHeading>
@@ -111,7 +118,7 @@ export function JobDetailView({
       </MiniAppSectionHeading>
       {job && <MiniAppStatus>{job.description}</MiniAppStatus>}
       {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
-      {state.status === "loaded" && !job && (
+      {unknownJob && (
         <MiniAppStatus tone="error">
           No scheduled job is named {jobId}.
         </MiniAppStatus>

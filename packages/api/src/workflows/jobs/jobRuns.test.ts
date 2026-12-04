@@ -80,6 +80,19 @@ test("a run is recorded as running, then with its steps and output", async () =>
       status: "succeeded",
       steps,
     });
+    // An ended run is never rewritten.
+    await store.finish(runId, {
+      error: "late",
+      finishedAt: new Date("2041-06-01T13:00:00.000Z"),
+      output: { lines: [], omittedLines: 0 },
+      status: "failed",
+      steps: [],
+    });
+    const [again] = await tx
+      .select({ status: jobRuns.status })
+      .from(jobRuns)
+      .where(eq(jobRuns.id, runId));
+    expect(again?.status).toBe("succeeded");
   });
 });
 

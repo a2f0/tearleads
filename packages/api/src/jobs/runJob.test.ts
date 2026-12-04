@@ -10,7 +10,9 @@ import {
 
 type Finished = Parameters<JobRunStore["finish"]>[1];
 
-function memoryStore(options: { failStart?: boolean } = {}) {
+function memoryStore(
+  options: { failStart?: boolean; failFinish?: boolean } = {},
+) {
   const started: Parameters<JobRunStore["start"]>[0][] = [];
   const finished: [string, Finished][] = [];
   const store: JobRunStore = {
@@ -20,6 +22,7 @@ function memoryStore(options: { failStart?: boolean } = {}) {
       return "run-1";
     },
     async finish(runId, input) {
+      if (options.failFinish) throw new Error("database went away");
       finished.push([runId, input]);
     },
   };
@@ -196,13 +199,26 @@ test("a step whose summary counts failed items fails the run", async () => {
             operation: "billing.purge",
             run: async () => ({ stages: { failed: 0 } }),
           },
+          {
+            // Only a non-negative integer is a count of failed items.
+            name: "malformed",
+            operation: "billing.purge",
+            run: async () => ({ a: { failed: Number.NaN }, b: { failed: -2 } }),
+          },
+          {
+            name: "fractional",
+            operation: "billing.purge",
+            run: async () => ({ failed: 0.5, nested: { failed: 2 } }),
+          },
         ],
         store,
       ),
-    ).rejects.toMatchObject({ failedSteps: ["seat-sync"] });
+    ).rejects.toMatchObject({ failedSteps: ["seat-sync", "fractional"] });
     const steps = finished[0]?.[1].steps ?? [];
     expect(steps[0]).toMatchObject({ failedItems: 1, status: "failed" });
     expect(steps[1]).toMatchObject({ failedItems: 0, status: "succeeded" });
+    expect(steps[2]).toMatchObject({ failedItems: 0, status: "succeeded" });
+    expect(steps[3]).toMatchObject({ failedItems: 2, status: "failed" });
   } finally {
     restore();
   }
@@ -231,6 +247,50 @@ test("a run whose start cannot be recorded still runs, unrecorded", async () => 
     expect(ran).toEqual(["only"]);
     expect(reported).toEqual(["jobs.record"]);
     expect(finished).toEqual([]);
+  } finally {
+    restore();
+  }
+});
+
+test("a run whose end cannot be recorded reports it and keeps its outcome", async () => {
+  const restore = silenced();
+  const reported: ApiDiagnosticOperation[] = [];
+  const report = (_error: unknown, operation: ApiDiagnosticOperation) =>
+    reported.push(operation);
+  try {
+    const succeeded = memoryStore({ failFinish: true });
+    await expect(
+      run(
+        [
+          {
+            name: "only",
+            operation: "billing.purge",
+            run: async () => ({ n: 1 }),
+          },
+        ],
+        succeeded.store,
+        report,
+      ),
+    ).resolves.toEqual({ only: { n: 1 } });
+    expect(reported).toEqual(["jobs.record"]);
+
+    const failed = memoryStore({ failFinish: true });
+    await expect(
+      run(
+        [
+          {
+            name: "only",
+            operation: "billing.purge",
+            run: async () => {
+              throw new Error("purge broke");
+            },
+          },
+        ],
+        failed.store,
+        report,
+      ),
+    ).rejects.toBeInstanceOf(JobFailedError);
+    expect(reported).toEqual(["jobs.record", "billing.purge", "jobs.record"]);
   } finally {
     restore();
   }
@@ -328,6 +388,55 @@ test("secret values are redacted from the recorded output", async () => {
     expect(finished[0]?.[1].output.lines[0]?.text).toBe(
       "ping to [redacted]/start failed (short)",
     );
+  } finally {
+    restore();
+  }
+});
+
+test("secret values are redacted from recorded step and run errors", async () => {
+  const restore = silenced();
+  const secret = "sk_live_0d1f7f9e5a";
+  const throwing = (message: string) => async () => {
+    throw new Error(message);
+  };
+  try {
+    const stepFailure = memoryStore();
+    await expect(
+      runScheduledJob({
+        job: { id: "billing-maintenance" },
+        redact: [secret],
+        report: () => {},
+        scheduledAt: new Date(0),
+        steps: async () => [
+          {
+            name: "sync",
+            operation: "billing.seat-sync",
+            run: throwing(`Stripe refused key ${secret}`),
+          },
+        ],
+        store: stepFailure.store,
+      }),
+    ).rejects.toBeInstanceOf(JobFailedError);
+    const recorded = stepFailure.finished[0]?.[1];
+    expect(recorded?.steps[0]?.error?.message).toBe(
+      "Stripe refused key [redacted]",
+    );
+    expect(JSON.stringify(recorded)).not.toContain(secret);
+
+    const prepareFailure = memoryStore();
+    await expect(
+      runScheduledJob({
+        job: { id: "billing-maintenance" },
+        redact: [secret],
+        report: () => {},
+        scheduledAt: new Date(0),
+        steps: throwing(`connect with ${secret} failed`),
+        store: prepareFailure.store,
+      }),
+    ).rejects.toThrow(secret);
+    const prepared = prepareFailure.finished[0]?.[1];
+    expect(prepared?.error).toBe("connect with [redacted] failed");
+    expect(JSON.stringify(prepared)).not.toContain(secret);
   } finally {
     restore();
   }

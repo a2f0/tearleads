@@ -54,12 +54,14 @@ function countFailedItems(summary: unknown): number {
   let failed = 0;
   for (const [key, value] of Object.entries(summary)) {
     if (key === "failed" && typeof value === "number") {
-      failed += value;
+      // Only a count adds: a stray NaN, negative, or fraction must not reach
+      // the record, whose readers expect a non-negative integer.
+      if (Number.isSafeInteger(value) && value > 0) failed += value;
     } else {
       failed += countFailedItems(value);
     }
   }
-  return failed;
+  return Math.min(failed, Number.MAX_SAFE_INTEGER);
 }
 
 /** At most this many counts are kept per step; summaries are small. */
@@ -91,9 +93,15 @@ export function summaryCounts(summary: unknown): Record<string, number> {
   return counts;
 }
 
-function errorRecord(error: unknown): JobRunStepRecord["error"] {
+/** A thrown value as stored, with the run's secrets kept out of it. */
+function errorRecord(
+  error: unknown,
+  output: JobOutput,
+): NonNullable<JobRunStepRecord["error"]> {
   const name = error instanceof Error ? error.name : "Error";
-  const message = error instanceof Error ? error.message : String(error);
+  const message = output.redact(
+    error instanceof Error ? error.message : String(error),
+  );
   return {
     name,
     message:
@@ -126,7 +134,7 @@ async function runStep(
       record: {
         counts: {},
         durationMs,
-        error: errorRecord(attempt.error),
+        error: errorRecord(attempt.error, output),
         failedItems: 0,
         name: step.name,
         startedAt: startedAt.toISOString(),
@@ -208,7 +216,7 @@ export async function runScheduledJob(
       console.error("Preparing the job's steps failed:", error),
     );
     await finish({
-      error: errorRecord(error)?.message ?? null,
+      error: errorRecord(error, output).message,
       status: "failed",
       steps: [],
     });

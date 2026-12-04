@@ -36,25 +36,33 @@ function parseNumber(text: string, min: number, max: number): number {
   return value;
 }
 
+/** The first and last value of `*`, `a-b`, or `a` (`a/n` runs to `max`). */
+function parseRange(
+  range: string,
+  stepped: boolean,
+  min: number,
+  max: number,
+): readonly [number, number] {
+  if (range === "*") return [min, max];
+  const bounds = range.split("-");
+  if (bounds.length > 2) throw new Error(`Unsupported cron value: ${range}`);
+  const [lowText = "", highText] = bounds;
+  const low = parseNumber(lowText, min, max);
+  if (highText === undefined) return [low, stepped ? max : low];
+  const high = parseNumber(highText, min, max);
+  if (low > high) throw new Error(`Empty cron range: ${range}`);
+  return [low, high];
+}
+
 function parseField(text: string, min: number, max: number): CronField {
   const values = new Set<number>();
   for (const part of text.split(",")) {
-    const [range = "", stepText] = part.split("/");
-    const step = stepText === undefined ? 1 : parseNumber(stepText, 1, max);
-    let low: number;
-    let high: number;
-    if (range === "*") {
-      low = min;
-      high = max;
-    } else if (range.includes("-")) {
-      const [lowText = "", highText = ""] = range.split("-");
-      low = parseNumber(lowText, min, max);
-      high = parseNumber(highText, min, max);
-      if (low > high) throw new Error(`Empty cron range: ${range}`);
-    } else {
-      low = parseNumber(range, min, max);
-      high = stepText === undefined ? low : max;
+    const [range = "", stepText, ...extraSteps] = part.split("/");
+    if (extraSteps.length > 0) {
+      throw new Error(`Unsupported cron value: ${part}`);
     }
+    const step = stepText === undefined ? 1 : parseNumber(stepText, 1, max);
+    const [low, high] = parseRange(range, stepText !== undefined, min, max);
     for (let value = low; value <= high; value += step) values.add(value);
   }
   return { any: text === "*", values };
