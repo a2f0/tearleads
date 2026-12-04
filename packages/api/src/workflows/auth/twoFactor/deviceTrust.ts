@@ -8,8 +8,7 @@ const SINGLE_USE_DEVICE_TRUST_TTL_SECONDS = 60;
 
 export interface DeviceTrustStore {
   readonly get: (key: string) => Promise<string | null>;
-  readonly getdel?: ((key: string) => Promise<string | null>) | undefined;
-  readonly del?: ((key: string) => Promise<void>) | undefined;
+  readonly getdel: (key: string) => Promise<string | null>;
   readonly set: (
     key: string,
     value: string,
@@ -57,7 +56,7 @@ export async function issueTwoFactorDeviceToken(
 }
 
 export async function isTrustedTwoFactorDevice(
-  store: Pick<DeviceTrustStore, "del" | "get" | "getdel">,
+  store: Pick<DeviceTrustStore, "get" | "getdel">,
   input: {
     readonly enabledAt: Date;
     readonly token: string;
@@ -80,10 +79,7 @@ export async function isTrustedTwoFactorDevice(
   }
   if (singleUse === true) {
     // Atomically consume single-use handoff tokens so they can never be reused.
-    if (store.getdel) {
-      return (await store.getdel(key)) === raw;
-    }
-    await store.del?.(key);
+    return (await store.getdel(key)) === raw;
   }
   return true;
 }

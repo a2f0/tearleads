@@ -37,7 +37,6 @@ interface BuildInitialGroupPolicyInput {
     | null
     | undefined;
   readonly creatorEncapsulationKeyPair?: EncapsulationKeyPair | undefined;
-  readonly creatorEncapsulationPublicKey?: Uint8Array | undefined;
   readonly creatorUserEncryptionKey?: UserEncryptionKeyTarget | undefined;
   readonly externalAuthority?:
     | PrincipalPolicyExternalAuthority["currentHead"]
@@ -253,8 +252,7 @@ async function buildInitialGroupCreatorMembership(
     return { memberEnvelopes: [], projection: [] };
   }
   const creatorEncapsulationPublicKey =
-    input.creatorEncapsulationKeyPair?.publicKey ??
-    input.creatorEncapsulationPublicKey;
+    input.creatorEncapsulationKeyPair?.publicKey;
   if (!creatorEncapsulationPublicKey) {
     throw new Error(
       "Initial group policy requires the creator encapsulation public key",

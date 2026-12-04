@@ -9,6 +9,7 @@ import {
   signDevicePairingRequest,
   toFingerprint,
   type UserDeviceKeys,
+  userDeviceStateCheckpoint,
   verifyDevicePairingApprovalTag,
 } from "@tearleads/crypto";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
@@ -20,6 +21,7 @@ import type { LocalUserIdentityCandidate } from "../../data/trustedUserIdentity"
 import type { Identity } from "../identity";
 import type { Database } from "../runtime/database";
 import {
+  assertLocalEnrollmentAvailable,
   commitDeviceBackedIdentitySession,
   persistEnrolledDeviceIdentity,
   readAndUnwrapPairedChain,
@@ -258,19 +260,6 @@ async function persistAndCommitPairedDevice(input: {
     maxAttempts: MAX_FINISH_ATTEMPTS,
     timeoutMs: PAIRING_TIMEOUT_MS,
   });
-  const checkpoint = await persistEnrolledDeviceIdentity({
-    database: dependencies.database,
-    deviceKeys: entry.deviceKeys,
-    execSql,
-    identityTrustDomain,
-    keyEpochSecrets,
-    pinLocalUserIdentity: dependencies.pinLocalUserIdentity,
-    progress,
-    rootFingerprint: approved.rootSigningFingerprint,
-    rootRecoveryPublicKey: approved.rootRecoveryPublicKey,
-    rootSigningPublicKey: approved.rootSigningPublicKey,
-    userId: approved.userId,
-  });
   const liveFingerprint = dependencies.identity.snapshot.signingFingerprint;
   if (
     liveFingerprint !== null &&
@@ -280,6 +269,14 @@ async function persistAndCommitPairedDevice(input: {
       "Active identity changed while completing device pairing",
     );
   }
+  const checkpoint = userDeviceStateCheckpoint(progress);
+  await assertLocalEnrollmentAvailable({
+    checkpoint,
+    deviceId: entry.deviceKeys.deviceId,
+    execSql,
+    identityTrustDomain,
+    userId: approved.userId,
+  });
   await commitDeviceBackedIdentitySession({
     auth,
     checkpoint,
@@ -290,6 +287,24 @@ async function persistAndCommitPairedDevice(input: {
     identity: dependencies.identity,
     keyEpochSecrets,
     onUserEncryptionKeysChanged: dependencies.onUserEncryptionKeysChanged,
+    persistEnrollment: async () => {
+      await persistEnrolledDeviceIdentity({
+        database: dependencies.database,
+        deviceKeys: entry.deviceKeys,
+        execSql,
+        identityTrustDomain,
+        keyEpochSecrets,
+        pinLocalUserIdentity: dependencies.pinLocalUserIdentity,
+        progress,
+        rootFingerprint: approved.rootSigningFingerprint,
+        rootRecoveryPublicKey: approved.rootRecoveryPublicKey,
+        rootSigningPublicKey: approved.rootSigningPublicKey,
+        userId: approved.userId,
+      });
+    },
+    rollbackSession: () => {
+      dependencies.session().logout?.();
+    },
     rootFingerprint: approved.rootSigningFingerprint,
     rootRecoveryPublicKey: approved.rootRecoveryPublicKey,
     rootSigningPublicKey: approved.rootSigningPublicKey,

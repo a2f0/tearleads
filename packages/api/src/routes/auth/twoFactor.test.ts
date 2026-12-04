@@ -251,13 +251,28 @@ test("singleUseDeviceToken with rememberDevice=false works once and is rejected 
   const firstBody = (await first.json()) as { twoFactorDeviceToken?: string };
   invariant(firstBody.twoFactorDeviceToken, "expected single-use token");
 
-  // First redemption succeeds.
-  const redeemed = await verifyWithSecondFactor(user, {
+  // A mismatched user attempting to use this token must be rejected WITHOUT
+  // consuming the token for its owner.
+  const otherUser = await signedInUser();
+  await enableTwoFactorForTest(otherUser.token, false);
+  const wrongUser = await verifyWithSecondFactor(otherUser, {
     twoFactorDeviceToken: firstBody.twoFactorDeviceToken,
   });
-  expect(redeemed.status).toBe(200);
+  expect(wrongUser.status).toBe(401);
 
-  // Second redemption is rejected because the token was consumed on first use.
+  // Concurrent redemptions by the owner allow at most one winner.
+  const [attemptA, attemptB] = await Promise.all([
+    verifyWithSecondFactor(user, {
+      twoFactorDeviceToken: firstBody.twoFactorDeviceToken,
+    }),
+    verifyWithSecondFactor(user, {
+      twoFactorDeviceToken: firstBody.twoFactorDeviceToken,
+    }),
+  ]);
+  const statuses = [attemptA.status, attemptB.status].sort((a, b) => a - b);
+  expect(statuses).toEqual([200, 401]);
+
+  // Subsequent replay is rejected because the token was consumed.
   const replay = await verifyWithSecondFactor(user, {
     twoFactorDeviceToken: firstBody.twoFactorDeviceToken,
   });

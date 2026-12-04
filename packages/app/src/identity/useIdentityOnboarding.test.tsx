@@ -1,5 +1,11 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { createIdentitySeedPhrase } from "@tearleads/crypto";
+import type { Tearleads } from "@tearleads/client-sdk";
+import {
+  createIdentitySeedPhrase,
+  generateKemSeedAndKeyPair,
+  generateSigningSeedAndKeyPair,
+  toFingerprint,
+} from "@tearleads/crypto";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import {
   cleanupIdentityManagerTestEnvironment,
@@ -68,3 +74,58 @@ test.each(["naming-account", "entering-passphrase"] as const)(
     expect(notify).not.toHaveBeenCalled();
   },
 );
+
+test("leaves pairing-device automatically once a paired identity settles", async () => {
+  let tearleads: Tearleads | null = null;
+  let lastStatus: string | null = null;
+  function Probe() {
+    const onboarding = useIdentityOnboarding(
+      true,
+      () => {},
+      () => {},
+    );
+    lastStatus = onboarding?.state.status ?? null;
+    if (!onboarding) return <div>closed</div>;
+    return (
+      <div>
+        <span>{onboarding.state.status}</span>
+        {onboarding.state.status === "choosing-identity" && (
+          <button
+            type="button"
+            onClick={() => onboarding.navigate("pairing-device")}
+          >
+            Pair
+          </button>
+        )}
+      </div>
+    );
+  }
+  const hostConfig = createIdentityManagerHostConfig();
+  const view = render(
+    <IdentityManagerTestRuntime
+      hostConfig={hostConfig}
+      onTearleadsReady={(sdk) => {
+        tearleads = sdk;
+      }}
+    >
+      <Probe />
+    </IdentityManagerTestRuntime>,
+  );
+
+  fireEvent.click(await view.findByText("Pair"));
+  await waitFor(() => expect(lastStatus).toBe("pairing-device"));
+
+  const signing = generateSigningSeedAndKeyPair();
+  const encapsulation = generateKemSeedAndKeyPair();
+  const signingFingerprint = await toFingerprint(signing.signingPublicKey);
+  await act(async () => {
+    await tearleads?.identity.setDeviceBackedIdentity({
+      encapsulationPublicKey: encapsulation.publicKey,
+      signingFingerprint,
+      signingPublicKey: signing.signingPublicKey,
+    });
+  });
+
+  await waitFor(() => expect(view.queryByText("closed")).not.toBeNull());
+  expect(lastStatus).toBeNull();
+});

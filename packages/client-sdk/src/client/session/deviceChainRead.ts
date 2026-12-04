@@ -16,7 +16,9 @@ import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKe
 import {
   type LocalUserIdentityCandidate,
   loadUserDeviceEnrollment,
+  mayReplaceUserDeviceEnrollment,
   saveUserDeviceEnrollment,
+  UserDeviceEnrollmentConflictError,
 } from "../../data/trustedUserIdentity";
 import type { Identity, IdentitySnapshot } from "../identity";
 import type { Database } from "../runtime/database";
@@ -223,6 +225,39 @@ export async function persistEnrolledDeviceIdentity(input: {
   return checkpoint;
 }
 
+export async function assertLocalEnrollmentAvailable(input: {
+  readonly checkpoint: ReturnType<typeof userDeviceStateCheckpoint>;
+  readonly deviceId: string;
+  readonly execSql: NonNullable<Database["execSql"]>;
+  readonly identityTrustDomain: string;
+  readonly userId: string;
+}): Promise<void> {
+  const existing = await loadUserDeviceEnrollment(input.execSql, {
+    identityTrustDomain: input.identityTrustDomain,
+    userId: input.userId,
+  });
+  if (!existing) return;
+  const stored = {
+    chainStateHash:
+      existing.status === "removed"
+        ? ""
+        : (existing.checkpoint?.stateHash ?? ""),
+    chainVersion:
+      existing.status === "removed" ? 0 : (existing.checkpoint?.version ?? 0),
+    deviceId: existing.deviceId,
+    status: existing.status,
+  };
+  const next = {
+    chainStateHash: input.checkpoint.stateHash,
+    chainVersion: input.checkpoint.version,
+    deviceId: input.deviceId,
+    status: "enrolled",
+  };
+  if (!mayReplaceUserDeviceEnrollment(stored, next)) {
+    throw new UserDeviceEnrollmentConflictError();
+  }
+}
+
 export async function commitDeviceBackedIdentitySession(input: {
   readonly auth: Parameters<DevicePairingSessionCommitter>[0]["authentication"];
   readonly checkpoint: ReturnType<typeof userDeviceStateCheckpoint>;
@@ -242,6 +277,8 @@ export async function commitDeviceBackedIdentitySession(input: {
         secretKeys: readonly Uint8Array[],
       ) => void)
     | undefined;
+  readonly persistEnrollment?: (() => Promise<void>) | undefined;
+  readonly rollbackSession?: (() => void) | undefined;
   readonly rootFingerprint: string;
   readonly rootRecoveryPublicKey: Uint8Array;
   readonly rootSigningPublicKey: Uint8Array;
@@ -256,6 +293,7 @@ export async function commitDeviceBackedIdentitySession(input: {
     signingFingerprint: input.rootFingerprint,
     signingPublicKey: input.rootSigningPublicKey,
   });
+  let sessionCommitted = false;
   try {
     await input.commitAuthenticatedSession({
       authentication: input.auth,
@@ -270,7 +308,10 @@ export async function commitDeviceBackedIdentitySession(input: {
       },
       rootFingerprint: input.rootFingerprint,
     });
+    sessionCommitted = true;
+    await input.persistEnrollment?.();
   } catch (error) {
+    if (sessionCommitted) input.rollbackSession?.();
     await restoreIdentitySnapshot(input.identity, previousIdentity);
     throw error;
   }

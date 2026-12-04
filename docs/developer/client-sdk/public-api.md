@@ -658,11 +658,14 @@ device keys inside the SDK. Explicit cold recovery runs
 `recoverWithSeedPhrase(seedPhrase, options)` (`RecoverWithSeedPhraseOptions`,
 `RecoverWithSeedPhraseOutcome`), enrolling a new device and discarding the root
 private keys. `tearleads.identity` also supports seedless device-backed
-identities (`RootPublicIdentity`, `RootIdentityKeyPackage`,
-`DeviceBackedIdentityKeyPackage`, `setDeviceBackedIdentity`,
-`discardRootSecrets`). The root entry point exports those types and the facade's
-type, `UserDevices`. Sessions report the device that opened them as
-`UserSession.deviceId`.
+identities (`RootPublicIdentity`, `Identity.rootIdentity`,
+`IdentitySnapshot.rootIdentity`, the v1/v2 `IdentityKeyPackage` union of
+`RootIdentityKeyPackage | DeviceBackedIdentityKeyPackage`,
+`setDeviceBackedIdentity`, and `discardRootSecrets`). The root entry point
+exports those types and the facade's type, `UserDevices`. Sessions report the
+device that opened them as `UserSession.deviceId` and expose
+`Session.deviceSignInRemoved` when sign-in was refused because this install's
+device was removed from the user's device chain.
 
 ## Package Contract
 

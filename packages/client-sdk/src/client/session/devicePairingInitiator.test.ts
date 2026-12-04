@@ -13,6 +13,7 @@ import {
 } from "@tearleads/crypto";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import { createTestExecSql } from "@tearleads/test-utils";
+import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import { createDevicePairingInitiator } from "./devicePairingInitiator";
 import type { Session } from "./sessionTypes";
 
@@ -185,10 +186,15 @@ async function createInitiatorHarness(options: HarnessOptions = {}) {
     setAuthToken: () => undefined,
   } as unknown as ApiClient;
 
+  let failNextCommit = options.commitError ?? null;
   const initiator = createDevicePairingInitiator({
     api,
     commitAuthenticatedSession: async () => {
-      if (options.commitError) throw options.commitError;
+      if (failNextCommit) {
+        const error = failNextCommit;
+        failNextCommit = null;
+        throw error;
+      }
     },
     database: { execSql, id: "db-1", status: "ready" },
     identity: {
@@ -268,11 +274,13 @@ async function createInitiatorHarness(options: HarnessOptions = {}) {
 
   return {
     close,
+    execSql,
     initiator,
     revocations,
     rootFingerprint,
     snapshotRef,
     startAndApprove,
+    userId,
   };
 }
 
@@ -354,7 +362,7 @@ describe("devicePairingInitiator security guards", () => {
     }
   });
 
-  test("restores previous identity snapshot and revokes token if session commit fails", async () => {
+  test("restores previous identity snapshot, leaves no stranded enrollment, and allows retry if session commit fails", async () => {
     const h = await createInitiatorHarness({
       commitError: new Error("root acknowledgment refused"),
     });
@@ -366,6 +374,26 @@ describe("devicePairingInitiator security guards", () => {
       ).rejects.toThrow("root acknowledgment refused");
       expect(h.snapshotRef.current.signingFingerprint).toBeNull();
       expect(h.revocations).toContain("new-device-token");
+      expect(
+        await loadUserDeviceEnrollment(h.execSql, {
+          identityTrustDomain: "https://api.example.test",
+          userId: h.userId,
+        }),
+      ).toBeNull();
+
+      // A fresh pairing attempt with a new deviceId now succeeds cleanly.
+      const retry = await h.startAndApprove();
+      await h.initiator.pollPairing(retry.pairingId);
+      const outcome = await h.initiator.finishPairing(retry.pairingId);
+      expect(outcome).toMatchObject({ status: "paired", userId: h.userId });
+      expect(
+        (
+          await loadUserDeviceEnrollment(h.execSql, {
+            identityTrustDomain: "https://api.example.test",
+            userId: h.userId,
+          })
+        )?.status,
+      ).toBe("enrolled");
     } finally {
       h.close();
     }
