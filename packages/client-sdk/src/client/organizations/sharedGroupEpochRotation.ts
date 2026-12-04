@@ -1,9 +1,11 @@
 import { KeyingVerificationError } from "@tearleads/crypto";
 import type { OrganizationReadModelDeltaResponse } from "@tearleads/validators/response";
 import { ProjectionDependencyUnavailableError } from "../../data/shared/dependencyUnavailable";
-import type { DomainScope } from "../../data/shared/domainScope";
 import { runWithSecurityIncidentReporting } from "../../data/shared/securityIncidents";
-import type { InternalRuntime } from "../runtime/workflowRuntime";
+import type {
+  InternalRuntime,
+  InternalWorkflowRuntimeInput,
+} from "../runtime/workflowRuntime";
 import type { OrganizationReadModelCoordinator } from "./organizationReadModelCoordinator";
 import {
   type OrganizationEnvelopeScanResult,
@@ -11,15 +13,7 @@ import {
   type SharedRotationHooks,
   selectStaleGroupsForScan,
 } from "./sharedGroupEpochRotationScan";
-import {
-  type CompletedPassSummary,
-  groupHasStaleMemberEnvelope,
-  INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE,
-  type SharedGroupEpochRotationEvent,
-  type SharedGroupEpochRotationState,
-  shouldSkipCooldownScan,
-  transitionSharedGroupEpochRotation,
-} from "./sharedGroupEpochRotationState";
+import { groupHasStaleMemberEnvelope } from "./sharedGroupEpochRotationState";
 
 const MAX_ROTATE_ATTEMPTS = 3;
 
@@ -49,6 +43,7 @@ interface GroupRotationIO {
     groupIds?: readonly string[],
   ) => Promise<OrganizationEnvelopeScanResult>;
   readonly readModelCoordinator?: OrganizationReadModelCoordinator | undefined;
+  readonly reportSecurityIncident: InternalWorkflowRuntimeInput["util"]["reportSecurityIncident"];
   readonly rotateGroup: (groupId: string) => Promise<{
     readonly readModel?: OrganizationReadModelDeltaResponse | undefined;
   }>;
@@ -112,16 +107,33 @@ async function attemptRotateOneGroup(
   return { cursor, rotated: true };
 }
 
-function classifyRotationAttemptError(input: {
+async function classifyRotationAttemptError(input: {
   readonly attempt: number;
   readonly error: unknown;
   readonly groupId: string;
   readonly logError: (message: string | Error, cause?: unknown) => void;
+  readonly organizationId: string;
+  readonly reportSecurityIncident: InternalWorkflowRuntimeInput["util"]["reportSecurityIncident"];
   readonly stillCurrent: () => boolean;
-}): "retry" | "aborted" | "failed" {
-  // Fail closed on verification errors during write/mutation so a compromised
-  // policy mutation aborts the pass instead of continuing with further writes.
-  if (input.error instanceof KeyingVerificationError) throw input.error;
+}): Promise<"retry" | "aborted" | "failed"> {
+  // Isolate per-group verification failures (for example one bad-chain member
+  // in Members) so the incident is reported while unaffected custom groups
+  // still rotate away from the removed device's epoch.
+  if (input.error instanceof KeyingVerificationError) {
+    await runWithSecurityIncidentReporting(
+      input.reportSecurityIncident,
+      {
+        objectId: input.groupId,
+        objectKind: "principal",
+        operation: "organization.shared_group_epoch_rotation.rotate_group",
+        organizationId: input.organizationId,
+      },
+      async () => {
+        throw input.error;
+      },
+    ).catch(() => undefined);
+    return "failed";
+  }
   if (!input.stillCurrent()) return "aborted";
   if (
     isRetryableRotationConflict(input.error) &&
@@ -157,9 +169,11 @@ async function runSingleRotateAttempt(
       return { outcome: recheck };
     }
     if (recheck === "retry") {
-      return {
-        outcome: input.attempt < MAX_ROTATE_ATTEMPTS - 1 ? "retry" : "failed",
-      };
+      if (input.attempt < MAX_ROTATE_ATTEMPTS - 1) return { outcome: "retry" };
+      input.logError(
+        `Automatic shared-group rotation recheck exhausted for group ${input.groupId}`,
+      );
+      return { outcome: "failed" };
     }
   }
   const result = await attemptRotateOneGroup(input);
@@ -182,11 +196,13 @@ async function rotateOneStaleGroupWithRetry(
       if (result.outcome !== "retry")
         return { ...result, outcome: result.outcome };
     } catch (error) {
-      const action = classifyRotationAttemptError({
+      const action = await classifyRotationAttemptError({
         attempt,
         error,
         groupId: input.groupId,
         logError: input.logError,
+        organizationId: input.organizationId,
+        reportSecurityIncident: input.reportSecurityIncident,
         stillCurrent: input.stillCurrent,
       });
       if (action !== "retry") return { outcome: action };
@@ -311,184 +327,10 @@ export async function rotateStaleSharedOrganizationGroups(input: {
         organizationId: input.organizationId,
         readGroups: prepared.readGroups,
         readModelCoordinator: input.readModelCoordinator,
+        reportSecurityIncident: prepared.runtime.util.reportSecurityIncident,
         resolveMemberEpochs: prepared.resolveMemberEpochs,
         rotateGroup: prepared.rotateGroup,
         stillCurrent: input.stillCurrent,
       }),
   );
-}
-
-interface OrgRotationSlot {
-  state: SharedGroupEpochRotationState;
-}
-
-const slotsByScope = new WeakMap<DomainScope, Map<string, OrgRotationSlot>>();
-
-function slotFor(scope: DomainScope, organizationId: string): OrgRotationSlot {
-  let byOrg = slotsByScope.get(scope);
-  if (!byOrg) {
-    byOrg = new Map();
-    slotsByScope.set(scope, byOrg);
-  }
-  let slot = byOrg.get(organizationId);
-  if (!slot) {
-    slot = { state: INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE };
-    byOrg.set(organizationId, slot);
-  }
-  return slot;
-}
-
-function dispatchSlot(
-  slot: OrgRotationSlot,
-  event: SharedGroupEpochRotationEvent,
-): SharedGroupEpochRotationState {
-  slot.state = transitionSharedGroupEpochRotation(slot.state, event);
-  return slot.state;
-}
-
-async function executeScheduledPass(input: {
-  readonly activeCursor: string | null;
-  readonly hooks?: SharedRotationHooks | undefined;
-  readonly logError: (message: string | Error, cause?: unknown) => void;
-  readonly now: () => number;
-  readonly organizationId: string;
-  readonly readModelCoordinator?: OrganizationReadModelCoordinator | undefined;
-  readonly runtime: InternalRuntime;
-  readonly stillCurrent: () => boolean;
-}): Promise<CompletedPassSummary | undefined> {
-  try {
-    const outcome = await rotateStaleSharedOrganizationGroups({
-      hooks: input.hooks,
-      organizationId: input.organizationId,
-      readModelCoordinator: input.readModelCoordinator,
-      runtime: input.runtime,
-      stillCurrent: input.stillCurrent,
-    });
-    if (outcome.status === "aborted" || outcome.status === "skipped") {
-      return undefined;
-    }
-    // Record completion on rotated, up_to_date, and failed passes alike so a
-    // persistently failing group backs off for SCAN_COOLDOWN_MS.
-    return {
-      at: input.now(),
-      cursor:
-        outcome.status === "rotated" && outcome.lastReadModelCursor
-          ? outcome.lastReadModelCursor
-          : input.activeCursor,
-    };
-  } catch (error) {
-    input.logError("Automatic shared-group epoch rotation failed", error);
-    return { at: input.now(), cursor: input.activeCursor };
-  }
-}
-
-async function runScheduledRotationLoop(input: {
-  readonly fallbackCursor: string | null;
-  readonly hooks?: SharedRotationHooks | undefined;
-  readonly initialRun: symbol;
-  readonly logError: (message: string | Error, cause?: unknown) => void;
-  readonly now: () => number;
-  readonly organizationId: string;
-  readonly readModelCoordinator?: OrganizationReadModelCoordinator | undefined;
-  readonly runtime: InternalRuntime;
-  readonly slot: OrgRotationSlot;
-  readonly stillCurrent: () => boolean;
-}): Promise<void> {
-  let activeRun = input.initialRun;
-  // Yield one microtask so the synchronous `start` dispatch immediately after
-  // launching this loop enters `running` before the first state read.
-  await Promise.resolve();
-  try {
-    while (input.stillCurrent()) {
-      const activeCursor =
-        input.slot.state.status === "running"
-          ? input.slot.state.activeCursor
-          : input.fallbackCursor;
-      const completed = await executeScheduledPass({
-        activeCursor,
-        hooks: input.hooks,
-        logError: input.logError,
-        now: input.now,
-        organizationId: input.organizationId,
-        readModelCoordinator: input.readModelCoordinator,
-        runtime: input.runtime,
-        stillCurrent: input.stillCurrent,
-      });
-      const nextRun = input.stillCurrent()
-        ? Symbol("shared-group-epoch-rotation-rescan")
-        : undefined;
-      const nextState = dispatchSlot(input.slot, {
-        completed,
-        nextRun,
-        run: activeRun,
-        type: "finish",
-      });
-      if (nextState.status !== "running" || nextState.run !== nextRun) break;
-      activeRun = nextRun;
-    }
-  } finally {
-    dispatchSlot(input.slot, { run: activeRun, type: "reset" });
-  }
-}
-
-/**
- * Schedules non-blocking automatic stale-epoch rotation for one shared
- * organization, serialized per `(DomainScope, organizationId)` with an explicit
- * state machine owning the active worker promise, coalesced cursor, and
- * completion cooldown record.
- */
-export function scheduleSharedOrganizationEpochRotation(input: {
-  readonly hooks?: SharedRotationHooks | undefined;
-  readonly organizationId: string;
-  readonly readModelCoordinator?: OrganizationReadModelCoordinator | undefined;
-  readonly readModelCursor?: string | null | undefined;
-  readonly runtime: InternalRuntime;
-}): Promise<void> {
-  const snapshot = input.runtime.workflowInput();
-  const domainScope = snapshot.state?.domainScope;
-  const sessionGeneration = input.runtime.sessionGeneration;
-  if (
-    !domainScope ||
-    !input.organizationId ||
-    !snapshot.auth.isAuthenticated ||
-    !snapshot.state.online ||
-    !snapshot.auth.defaultOrganizationId ||
-    input.organizationId === snapshot.auth.defaultOrganizationId
-  ) {
-    return Promise.resolve();
-  }
-  const now = input.hooks?.now ?? Date.now;
-  const cursor = input.readModelCursor ?? null;
-  const slot = slotFor(domainScope, input.organizationId);
-  if (slot.state.status === "running") {
-    dispatchSlot(slot, { cursor, type: "coalesce" });
-    return slot.state.work;
-  }
-  if (shouldSkipCooldownScan(slot.state.lastCompleted, cursor, now())) {
-    return Promise.resolve();
-  }
-  const initialRun = Symbol("shared-group-epoch-rotation");
-  const stillCurrent = () => {
-    const live = input.runtime.workflowInput();
-    return (
-      input.runtime.sessionGeneration === sessionGeneration &&
-      live.state.domainScope === domainScope &&
-      live.auth.isAuthenticated &&
-      live.state.online
-    );
-  };
-  const work = runScheduledRotationLoop({
-    fallbackCursor: cursor,
-    hooks: input.hooks,
-    initialRun,
-    logError: snapshot.util.logError,
-    now,
-    organizationId: input.organizationId,
-    readModelCoordinator: input.readModelCoordinator,
-    runtime: input.runtime,
-    slot,
-    stillCurrent,
-  });
-  dispatchSlot(slot, { cursor, run: initialRun, type: "start", work });
-  return work;
 }

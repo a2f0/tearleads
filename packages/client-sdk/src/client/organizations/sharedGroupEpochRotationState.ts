@@ -32,8 +32,7 @@ export type SharedGroupEpochRotationState =
   | {
       readonly activeCursor: string | null;
       readonly lastCompleted: CompletedRotationRecord | null;
-      readonly pendingCursor: string | null;
-      readonly rescanRequested: boolean;
+      readonly pendingRescan: { readonly cursor: string | null } | null;
       readonly run: symbol;
       readonly status: "running";
       readonly work: Promise<void>;
@@ -65,17 +64,16 @@ function handleCoalesce(
   if (state.status !== "running") return state;
   // An identical non-null feed cursor already being scanned needs no rescan.
   if (
-    !state.rescanRequested &&
+    state.pendingRescan === null &&
     cursor !== null &&
     cursor === state.activeCursor
   ) {
     return state;
   }
-  const pendingCursor = cursor ?? state.pendingCursor;
-  if (state.rescanRequested && pendingCursor === state.pendingCursor) {
+  if (state.pendingRescan !== null && state.pendingRescan.cursor === cursor) {
     return state;
   }
-  return { ...state, pendingCursor, rescanRequested: true };
+  return { ...state, pendingRescan: { cursor } };
 }
 
 function handleFinish(
@@ -86,12 +84,11 @@ function handleFinish(
   const lastCompleted = event.completed
     ? mergeCompletedRotationRecord(state.lastCompleted, event.completed)
     : state.lastCompleted;
-  if (state.rescanRequested && event.nextRun) {
+  if (state.pendingRescan !== null && event.nextRun) {
     return {
-      activeCursor: state.pendingCursor ?? state.activeCursor,
+      activeCursor: state.pendingRescan.cursor,
       lastCompleted,
-      pendingCursor: null,
-      rescanRequested: false,
+      pendingRescan: null,
       run: event.nextRun,
       status: "running",
       work: state.work,
@@ -102,7 +99,7 @@ function handleFinish(
 
 /**
  * Pure state machine for per-organization automatic shared-group epoch
- * rotation. Owns the active worker promise, coalesced rescan cursor, and
+ * rotation. Owns the active worker promise, coalesced rescan trigger, and
  * per-trigger cooldown record so no mutable fields exist outside transitions.
  */
 export function transitionSharedGroupEpochRotation(
@@ -115,8 +112,7 @@ export function transitionSharedGroupEpochRotation(
         ? {
             activeCursor: event.cursor,
             lastCompleted: state.lastCompleted,
-            pendingCursor: null,
-            rescanRequested: false,
+            pendingRescan: null,
             run: event.run,
             status: "running",
             work: event.work,

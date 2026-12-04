@@ -17,8 +17,7 @@ test("transitions through idle -> running -> idle and records lastCompleted", ()
   expect(running).toEqual({
     activeCursor: "cursor-1",
     lastCompleted: null,
-    pendingCursor: null,
-    rescanRequested: false,
+    pendingRescan: null,
     run,
     status: "running",
     work: WORK,
@@ -67,8 +66,7 @@ test("coalesces overlapping triggers and carries the newest pendingCursor into t
   expect(coalesced).toEqual({
     activeCursor: "cursor-1",
     lastCompleted: null,
-    pendingCursor: "cursor-2",
-    rescanRequested: true,
+    pendingRescan: { cursor: "cursor-2" },
     run: run1,
     status: "running",
     work: WORK,
@@ -86,11 +84,51 @@ test("coalesces overlapping triggers and carries the newest pendingCursor into t
       lastFeed: { at: 2_000, cursor: "cursor-1" },
       lastMembershipAt: null,
     },
-    pendingCursor: null,
-    rescanRequested: false,
+    pendingRescan: null,
     run: run2,
     status: "running",
     work: WORK,
+  });
+
+  // Coalescing a cursorless membership refresh onto a running feed pass carries
+  // `activeCursor: null` into the follow-up run so it stamps `lastMembershipAt`.
+  const run3 = Symbol("run-3");
+  const membershipCoalesced = transitionSharedGroupEpochRotation(rescanned, {
+    cursor: null,
+    type: "coalesce",
+  });
+  const membershipRescanned = transitionSharedGroupEpochRotation(
+    membershipCoalesced,
+    {
+      completed: { at: 3_000, cursor: "cursor-2" },
+      nextRun: run3,
+      run: run2,
+      type: "finish",
+    },
+  );
+  expect(membershipRescanned).toEqual({
+    activeCursor: null,
+    lastCompleted: {
+      lastFeed: { at: 3_000, cursor: "cursor-2" },
+      lastMembershipAt: null,
+    },
+    pendingRescan: null,
+    run: run3,
+    status: "running",
+    work: WORK,
+  });
+  expect(
+    transitionSharedGroupEpochRotation(membershipRescanned, {
+      completed: { at: 4_000, cursor: null },
+      run: run3,
+      type: "finish",
+    }),
+  ).toEqual({
+    lastCompleted: {
+      lastFeed: { at: 3_000, cursor: "cursor-2" },
+      lastMembershipAt: 4_000,
+    },
+    status: "idle",
   });
 });
 

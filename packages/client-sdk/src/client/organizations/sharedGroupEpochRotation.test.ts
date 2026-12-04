@@ -4,10 +4,8 @@ import { ProjectionDependencyUnavailableError } from "../../data/shared/dependen
 import { createDomainScope } from "../../data/shared/domainScope";
 import { PrincipalPolicyService } from "../../workflows/principals/principalPolicyService";
 import type { InternalRuntime } from "../runtime/workflowRuntime";
-import {
-  rotateStaleSharedOrganizationGroups,
-  scheduleSharedOrganizationEpochRotation,
-} from "./sharedGroupEpochRotation";
+import { rotateStaleSharedOrganizationGroups } from "./sharedGroupEpochRotation";
+import { scheduleSharedOrganizationEpochRotation } from "./sharedGroupEpochRotationPorts";
 
 import type { OrganizationEnvelopeScan } from "./sharedGroupEpochRotationScan";
 import type { GroupEnvelopeSnapshot } from "./sharedGroupEpochRotationState";
