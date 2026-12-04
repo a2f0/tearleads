@@ -59,9 +59,16 @@ export function useVisibleSearchFolders(
     [scopeKey, tearleads],
   );
   const containerSnapshot = useTearleadsExternalStoreSnapshot(containerStore);
+  const isPersonalOrganization = appData.auth.isAuthenticated
+    ? appData.auth.organizationId !== null &&
+      appData.auth.organizationId === appData.auth.defaultOrganizationId
+    : true;
   const provisioning = useExplorerSystemProvisioning({
+    isPersonalOrganization,
     logError: appData.util.logError,
+    nodes: containerSnapshot.nodes,
     organizationId: appData.auth.organizationId,
+    rootContainerId: appData.state.containerId,
     showBuiltInSystemContainers: false,
   });
   const { trashSystemSlot } = provisioning;

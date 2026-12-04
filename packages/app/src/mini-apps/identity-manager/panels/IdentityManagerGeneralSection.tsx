@@ -96,7 +96,7 @@ function getIdentitySectionActions({
     },
     handleDestroyKeyPair: identityMutations.requestDestroyKeyPackage,
     handleRegisterIdentity: identityMutations.handleRegisterIdentity,
-    hasSigningKeyPair: identity.signingKeyPair !== null,
+    hasSigningKeyPair: identity.signingFingerprint !== null,
     identityBusy: identity.identityTransitionInFlight
       ? "transition"
       : identityMutations.identityBusy,

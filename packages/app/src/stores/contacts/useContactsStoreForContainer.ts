@@ -16,22 +16,34 @@ async function getLocalUserIdentity(input: {
   encapsulationKeyPair: ReturnType<
     typeof useTearleads
   >["identity"]["encapsulationKeyPair"];
+  rootIdentity: ReturnType<typeof useTearleads>["identity"]["rootIdentity"];
   signingFingerprint: ReturnType<
     typeof useTearleads
   >["identity"]["signingFingerprint"];
   signingKeyPair: ReturnType<typeof useTearleads>["identity"]["signingKeyPair"];
   userId: string;
 }): Promise<ResolvedUserIdentity | null> {
-  const { encapsulationKeyPair, signingFingerprint, signingKeyPair, userId } =
-    input;
-  if (!encapsulationKeyPair || !signingKeyPair) {
+  const {
+    encapsulationKeyPair,
+    rootIdentity,
+    signingFingerprint,
+    signingKeyPair,
+    userId,
+  } = input;
+  const signingPublicKey =
+    signingKeyPair?.signingPublicKey ?? rootIdentity?.signingPublicKey ?? null;
+  const encapsulationPublicKey =
+    encapsulationKeyPair?.publicKey ??
+    rootIdentity?.encapsulationPublicKey ??
+    null;
+  if (!encapsulationPublicKey || !signingPublicKey) {
     return null;
   }
 
   const [computedSigningFingerprint, encapsulationKeyFingerprint] =
     await Promise.all([
-      toFingerprint(signingKeyPair.signingPublicKey),
-      toFingerprint(encapsulationKeyPair.publicKey),
+      toFingerprint(signingPublicKey),
+      toFingerprint(encapsulationPublicKey),
     ]);
   if (signingFingerprint && signingFingerprint !== computedSigningFingerprint) {
     return null;
@@ -39,9 +51,9 @@ async function getLocalUserIdentity(input: {
 
   return {
     encapsulationKeyFingerprint,
-    encapsulationPublicKey: bytesToBase64(encapsulationKeyPair.publicKey),
+    encapsulationPublicKey: bytesToBase64(encapsulationPublicKey),
     signingKeyFingerprint: computedSigningFingerprint,
-    signingPublicKey: bytesToBase64(signingKeyPair.signingPublicKey),
+    signingPublicKey: bytesToBase64(signingPublicKey),
     userId,
   };
 }
@@ -153,6 +165,7 @@ function createContactsStore(
       getLocalUserIdentity: (userId) =>
         getLocalUserIdentity({
           encapsulationKeyPair: tearleads.identity.encapsulationKeyPair,
+          rootIdentity: tearleads.identity.rootIdentity,
           signingFingerprint: tearleads.identity.signingFingerprint,
           signingKeyPair: tearleads.identity.signingKeyPair,
           userId,

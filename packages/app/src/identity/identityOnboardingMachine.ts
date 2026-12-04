@@ -13,6 +13,7 @@ export type OnboardingForm = "naming-account" | "entering-passphrase";
 export type IdentityOnboardingState =
   | { readonly status: "choosing-identity" }
   | { readonly status: "accepting-terms" }
+  | { readonly status: "pairing-device" }
   | { readonly status: OnboardingForm; readonly error?: string }
   | {
       readonly status: "creating-identity" | "restoring-identity";
@@ -23,14 +24,16 @@ export type IdentityOnboardingState =
 export type OnboardingNavigation =
   | OnboardingForm
   | "accepting-terms"
-  | "choosing-identity";
+  | "choosing-identity"
+  | "pairing-device";
 
 export type OnboardingEvent =
   | { type: "navigate"; phase: OnboardingNavigation }
   | { type: "terms-agreed" }
   | { type: "submit"; form: OnboardingForm; request: symbol }
   | { type: "finish"; request: symbol; error?: string }
-  | { type: "confirm-backup" };
+  | { type: "confirm-backup" }
+  | { type: "paired" };
 
 export const INITIAL_ONBOARDING = { status: "choosing-identity" } as const;
 
@@ -93,5 +96,7 @@ export function transitionIdentityOnboarding(
         : state;
     case "confirm-backup":
       return state.status === "confirming-backup" ? INITIAL_ONBOARDING : state;
+    case "paired":
+      return state.status === "pairing-device" ? INITIAL_ONBOARDING : state;
   }
 }

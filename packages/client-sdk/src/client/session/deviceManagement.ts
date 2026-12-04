@@ -76,11 +76,76 @@ export function deadlined(caller: DeviceEnrollmentInput): Deadlined {
 }
 
 export function rootIdentity(input: DeviceEnrollmentInput): UserRootIdentity {
+  const rootSigningPublicKey =
+    input.rootIdentity?.rootSigningPublicKey ??
+    input.rootSigningKeyPair?.signingPublicKey;
+  const rootRecoveryPublicKey =
+    input.rootIdentity?.rootRecoveryPublicKey ??
+    input.rootRecoveryKeyPair?.publicKey;
+  if (!rootSigningPublicKey || !rootRecoveryPublicKey) {
+    throw new Unavailable("root public identity is missing");
+  }
   return {
     userId: input.userId,
-    rootSigningPublicKey: input.rootSigningKeyPair.signingPublicKey,
-    rootRecoveryPublicKey: input.rootRecoveryKeyPair.publicKey,
+    rootSigningPublicKey,
+    rootRecoveryPublicKey,
   };
+}
+
+export function resolveRecoveryTarget(
+  input: DeviceEnrollmentInput,
+  activeOwnDevice: Extract<
+    Awaited<ReturnType<typeof loadUserDeviceEnrollment>>,
+    { readonly status: "enrolled" }
+  > | null,
+): { readonly deviceId: string | null; readonly secretKey: Uint8Array } {
+  if (activeOwnDevice) {
+    return {
+      deviceId: activeOwnDevice.deviceId,
+      secretKey: activeOwnDevice.encapsulationKeyPair.secretKey,
+    };
+  }
+  if (input.rootRecoveryKeyPair) {
+    return {
+      deviceId: null,
+      secretKey: input.rootRecoveryKeyPair.secretKey,
+    };
+  }
+  throw new Unavailable(
+    "active device keys are required to unwrap user key epochs",
+  );
+}
+
+export function resolveChainMutationSigner(
+  input: DeviceEnrollmentInput,
+  activeOwnDevice: Extract<
+    Awaited<ReturnType<typeof loadUserDeviceEnrollment>>,
+    { readonly status: "enrolled" }
+  > | null,
+):
+  | {
+      readonly kind: "device";
+      readonly deviceId: string;
+      readonly signingPrivateKey: Uint8Array;
+    }
+  | {
+      readonly kind: "root";
+      readonly signingPrivateKey: Uint8Array;
+    } {
+  if (activeOwnDevice) {
+    return {
+      kind: "device",
+      deviceId: activeOwnDevice.deviceId,
+      signingPrivateKey: activeOwnDevice.signingKeyPair.signingPrivateKey,
+    };
+  }
+  if (input.rootSigningKeyPair) {
+    return {
+      kind: "root",
+      signingPrivateKey: input.rootSigningKeyPair.signingPrivateKey,
+    };
+  }
+  throw new Unavailable("active device keys are required to update devices");
 }
 
 export function scopeOf(input: DeviceEnrollmentInput) {
@@ -147,19 +212,11 @@ async function resolveCurrentEpochSecret(
       ? stored
       : null;
   try {
-    const secrets = await recoverUserKeyEpochSecrets(
-      activeOwnDevice
-        ? {
-            verified: head,
-            deviceId: activeOwnDevice.deviceId,
-            secretKey: activeOwnDevice.encapsulationKeyPair.secretKey,
-          }
-        : {
-            verified: head,
-            deviceId: null,
-            secretKey: input.rootRecoveryKeyPair.secretKey,
-          },
-    );
+    const recoveryTarget = resolveRecoveryTarget(input, activeOwnDevice);
+    const secrets = await recoverUserKeyEpochSecrets({
+      verified: head,
+      ...recoveryTarget,
+    });
     return secrets[keyEpoch - 1] ?? null;
   } catch (error) {
     if (error instanceof KeyingVerificationError) throw error;
@@ -349,19 +406,10 @@ async function attemptRemoval(
       : null;
   // A removal starts a key epoch the removed device's key never unwraps.
   const keyEpochSecrets = [
-    ...(await recoverUserKeyEpochSecrets(
-      activeOwnDevice
-        ? {
-            verified: head,
-            deviceId: activeOwnDevice.deviceId,
-            secretKey: activeOwnDevice.encapsulationKeyPair.secretKey,
-          }
-        : {
-            verified: head,
-            deviceId: null,
-            secretKey: input.rootRecoveryKeyPair.secretKey,
-          },
-    )),
+    ...(await recoverUserKeyEpochSecrets({
+      verified: head,
+      ...resolveRecoveryTarget(input, activeOwnDevice),
+    })),
     createUserKeyEpochSecret(),
   ];
   const authored = await authorUserDeviceState({
@@ -370,16 +418,7 @@ async function attemptRemoval(
     addDevices: [],
     removeDeviceIds: [deviceId],
     keyEpochSecrets,
-    signer: activeOwnDevice
-      ? {
-          kind: "device",
-          deviceId: activeOwnDevice.deviceId,
-          signingPrivateKey: activeOwnDevice.signingKeyPair.signingPrivateKey,
-        }
-      : {
-          kind: "root",
-          signingPrivateKey: input.rootSigningKeyPair.signingPrivateKey,
-        },
+    signer: resolveChainMutationSigner(input, activeOwnDevice),
     signedAt: new Date().toISOString(),
   });
   if (!input.isCurrent()) throw new Unavailable("the sign-in ended");

@@ -65,7 +65,7 @@ export async function remoteCreateGate(
 export async function ensureSeededRemoteDocument(input: {
   readonly consumedRemoteUpdateSignalSeq: number;
   readonly currentDoc: DocumentState;
-  readonly encapsulationKeyPair: EncapsulationKeyPair;
+  readonly encapsulationKeyPair: EncapsulationKeyPair | null;
   readonly generation: DocumentStoreSyncGeneration;
   readonly nextRecord: DocumentRecord;
   readonly pendingUpdates: PendingUpdateRecord[];

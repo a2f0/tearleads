@@ -59,7 +59,8 @@ export interface CreateOrganizationInput {
   dbClient: ExecSqlClientLike;
   execSql?: ExecSql | undefined;
   documentProjectors?: DocumentProjectorRegistryInput | undefined;
-  encapsulationKeyPair: EncapsulationKeyPair;
+  encapsulationKeyPair: Pick<EncapsulationKeyPair, "publicKey"> &
+    Partial<Pick<EncapsulationKeyPair, "secretKey">>;
   /**
    * Returns false once the identity that supplied the key pairs is no longer
    * active. Checked before the remote create (so a stale request is never
@@ -92,7 +93,8 @@ export interface CreateOrganizationInput {
   refreshUserEncryptionKey?: (() => Promise<void>) | undefined;
   /** Overrides the seeded self roster-profile nickname; see registration. */
   rosterProfileNickname?: string | undefined;
-  signingKeyPair: SigningKeyPair;
+  signingKeyPair: Pick<SigningKeyPair, "signingPublicKey"> &
+    Partial<Pick<SigningKeyPair, "signingPrivateKey">>;
   /**
    * Optional pre-resolved current user-key-epoch encryption key pair & target.
    * When omitted, loaded from this install's enrolled `user_device_enrollments`
@@ -226,6 +228,14 @@ async function buildOrganizationCandidate(
     await buildOrganizationProvisioningArtifacts(artifactsInput);
 
   if (input.replacesOrganizationId) {
+    const replacementSigningPrivateKey =
+      userEncryption.artifactSigner?.privateKey ??
+      input.signingKeyPair.signingPrivateKey;
+    if (!replacementSigningPrivateKey) {
+      throw new Error(
+        "Organization replacement requires an artifact signer or signing private key",
+      );
+    }
     artifacts.replacementAuthorization =
       await signOrganizationReplacementAuthorization(
         {
@@ -235,9 +245,7 @@ async function buildOrganizationCandidate(
           userId: input.userId,
         },
         {
-          signingPrivateKey:
-            userEncryption.artifactSigner?.privateKey ??
-            input.signingKeyPair.signingPrivateKey,
+          signingPrivateKey: replacementSigningPrivateKey,
         },
       );
   }

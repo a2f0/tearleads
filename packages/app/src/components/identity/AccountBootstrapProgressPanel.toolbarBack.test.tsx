@@ -46,6 +46,7 @@ function OnboardingWindow() {
             setState((current) =>
               transitionIdentityOnboarding(current, { type: "terms-agreed" }),
             ),
+          completePairing: () => {},
           confirmBackup: () => {},
           // As before agreement: creating asks for the terms first.
           navigate: (phase) =>

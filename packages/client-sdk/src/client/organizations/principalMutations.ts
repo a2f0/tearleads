@@ -62,8 +62,7 @@ function requireSigningContext({
     !identityTrustDomain ||
     !runtime.auth.organizationId ||
     !runtime.auth.userId ||
-    !runtime.crypto.signingFingerprint ||
-    !runtime.crypto.signingKeyPair
+    !runtime.crypto.signingFingerprint
   ) {
     throw new Error("Organization signing context is unavailable");
   }
@@ -84,6 +83,10 @@ function requireSigningContext({
     };
   }
 
+  if (!runtime.crypto.signingKeyPair) {
+    throw new Error("Organization signing context is unavailable");
+  }
+
   return {
     artifactSigner: null,
     identityTrustDomain,
@@ -95,14 +98,12 @@ function requireSigningContext({
   };
 }
 
-function requireEncapsulationKeyPair(
-  runtime: InternalWorkflowRuntimeInput,
-): NonNullable<InternalWorkflowRuntimeInput["crypto"]["encapsulationKeyPair"]> {
-  if (!runtime.crypto.encapsulationKeyPair) {
+function requireUnwrapSecretKey(runtime: InternalWorkflowRuntimeInput) {
+  const secretKey = unwrapSecretKeysFromRuntimeCrypto(runtime.crypto);
+  if (!secretKey) {
     throw new Error("Organization encryption context is unavailable");
   }
-
-  return runtime.crypto.encapsulationKeyPair;
+  return secretKey;
 }
 
 interface PrincipalMutationRuntime extends OrganizationMutationScope {
@@ -178,9 +179,7 @@ export function createGroupForOrganization(
       organizationId: signingContext.organizationId,
     },
     async () => {
-      const creatorEncapsulationKeyPair = requireEncapsulationKeyPair(
-        input.runtime,
-      );
+      const currentUserSecretKey = requireUnwrapSecretKey(input.runtime);
       const mutate = createRuntimeCurrentOrganizationMutation(input.runtime);
       if (!mutate)
         throw new ProjectionDependencyUnavailableError(
@@ -193,10 +192,9 @@ export function createGroupForOrganization(
             ...signingContext,
             context,
             apiClient: input.runtime.apiClient,
-            creatorEncapsulationKeyPair,
-            currentUserSecretKey: unwrapSecretKeysFromRuntimeCrypto(
-              input.runtime.crypto,
-            ),
+            creatorEncapsulationKeyPair:
+              input.runtime.crypto.encapsulationKeyPair ?? undefined,
+            currentUserSecretKey,
             execSql: input.runtime.infra.execSql,
             name: input.name,
             metadataAccess: createRuntimeGroupMetadataAccess(
@@ -317,7 +315,7 @@ export async function revokeOrganizationGrant(
   input: PrincipalMutationRuntime & OrganizationGrantRef,
 ) {
   const signingContext = requireSigningContext(input);
-  requireEncapsulationKeyPair(input.runtime);
+  requireUnwrapSecretKey(input.runtime);
   if (input.runtime.infra.dbStatus !== "ready") {
     throw new Error("Organization local database is unavailable");
   }

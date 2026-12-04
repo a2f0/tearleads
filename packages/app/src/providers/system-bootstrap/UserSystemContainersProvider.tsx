@@ -25,15 +25,30 @@ async function deriveScopedContainers(scope: SystemContainerScope) {
 export function UserSystemContainersProvider({ children }: PropsWithChildren) {
   const runtime = useTearleadsRuntime();
   const tearleads = useTearleads();
-  const signingPrivateKey = runtime.crypto.signingKeyPair?.signingPrivateKey;
+  // `userEncryptionSecretKeys` is ordered newest-first (`deriveUserEncryptionSecretKeys`),
+  // so `.at(-1)` is always epoch 1 — permanent across subsequent key-epoch rotations.
+  const epoch1UserEncryptionSecretKey =
+    runtime.crypto.userEncryptionSecretKeys?.at(-1) ?? null;
+  const signingPrivateKey =
+    runtime.crypto.signingKeyPair?.signingPrivateKey ?? null;
   const organizationId = runtime.auth.organizationId;
   const rootContainerId = runtime.state.containerId;
   const scope = useMemo(
     () =>
-      signingPrivateKey
-        ? { signingPrivateKey, organizationId, rootContainerId }
+      epoch1UserEncryptionSecretKey || signingPrivateKey
+        ? {
+            epoch1UserEncryptionSecretKey,
+            organizationId,
+            rootContainerId,
+            signingPrivateKey,
+          }
         : null,
-    [signingPrivateKey, organizationId, rootContainerId],
+    [
+      epoch1UserEncryptionSecretKey,
+      organizationId,
+      rootContainerId,
+      signingPrivateKey,
+    ],
   );
   const result = useAsyncDerivedState({
     createEmptyValue: emptyResult,

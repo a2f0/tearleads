@@ -283,11 +283,14 @@ session does not limit what the session may submit: see
 
 The SDK signs in with the install's device key once its stored enrollment is
 `enrolled`
-([`installDevice.ts`](../../packages/client-sdk/src/client/session/installDevice.ts)).
-It uses the root key for the first sign-in after registration, whose challenge
-was issued to the root key, and when the server does not know the device key.
-That second fallback is what lets a removed install sign in again with the
-root key it still holds; pairing by public key, a later stage, removes it.
+([`installDeviceHooks.ts`](../../packages/client-sdk/src/client/session/installDeviceHooks.ts)).
+It uses the root key only for the first sign-in after registration (whose
+challenge was issued to the root key) or when the local database and trust
+domain are ready and no device is enrolled yet. When the local database is not
+ready or the trust domain is unset, `deviceSignInKey` returns `unavailable` and
+sign-in fails closed without falling back to the root key. A removed device or
+failed enrollment lookup also never falls back to the root key; recovering a
+removed install requires explicit recovery or re-pairing (#3580).
 `tearleads.session.listSessions()` reports each session's `deviceId`, null for
 a root sign-in.
 
@@ -384,11 +387,15 @@ against the checkpoint the install holds.
 
 After the commit the remover stores the new epoch's secret and the new head,
 or, if it removed itself, forgets its keys. The API ends the removed device's
-sessions and refuses its key, for signing in and for what it signs. The
-removed install finds its removal at its next sign-in, erases what it held,
-and is not enrolled again. It still holds the recovery phrase, so it can sign
-in and sign with the root key; pairing by public key, a later stage, takes
-that away.
+sessions and refuses its key, for signing in and for what it signs. When an
+install verifies a chain that removed it (such as during a live chain read or
+enrollment check), it erases its held device keys and epoch secrets and writes
+a `removed` marker. When an install was offline during removal, its next
+sign-in fails without falling back to the root key and sets
+`session.deviceSignInRemoved` (it does not wipe local SQLite on an
+unauthenticated 404, preventing a server-driven wipe); regaining access
+requires explicit recovery with the recovery phrase or re-pairing, or the user
+may manually destroy the local identity.
 
 ## Enrollment
 

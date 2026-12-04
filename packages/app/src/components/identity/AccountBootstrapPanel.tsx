@@ -41,12 +41,12 @@ function AccountSignInPanel({
   description: string;
   title: string;
 }) {
-  const { signingKeyPair } = useIdentity();
+  const { signingFingerprint } = useIdentity();
   const { status: databaseStatus } = useDatabase();
   const { generation, registration } = useAutoProvisioningStatus();
   const { authenticate, authenticating, error, twoFactorPrompt } =
     useAuthenticateAction();
-  const failedStep = signingKeyPair === null ? generation : registration;
+  const failedStep = signingFingerprint === null ? generation : registration;
   const reason =
     error ?? (failedStep.status === "failed" ? failedStep.message : null);
 
@@ -62,7 +62,7 @@ function AccountSignInPanel({
         <AccountSignInAction
           authenticate={authenticate}
           authenticating={authenticating}
-          canAuthenticate={signingKeyPair !== null}
+          canAuthenticate={signingFingerprint !== null}
           reason={reason}
           twoFactorPrompt={twoFactorPrompt !== null}
         />

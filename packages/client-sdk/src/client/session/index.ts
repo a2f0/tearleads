@@ -1,22 +1,18 @@
 import { createListenerSet } from "../../data/shared/listenerSet";
 import {
   bootstrapRootContainer,
-  registerIdentity as registerIdentityWorkflow,
   removeNativeSubscriptionRestoreProvisioningAttempt,
 } from "../../workflows/registration";
 import type { ClearRemoteSyncStateResult } from "../../workflows/sync";
+import type { DevicePairingSessionCommitter } from "./devicePairingTypes";
 import {
   emptySessionSnapshot,
   hostSessionUpdate,
   mergeSessionContext,
-  registrationSessionResult,
   sessionSnapshotsEqual,
 } from "./sessionContext";
 import {
   currentKeyBoundUserId,
-  registrationKeyAlreadyBound,
-  requireRegistrationIdentityPinner,
-  requireSessionTrustDomain,
   SessionIdentityAcknowledgments,
 } from "./sessionIdentityTrust";
 import {
@@ -25,16 +21,16 @@ import {
   sessionLifetime,
 } from "./sessionLifetime";
 import { userSessionsFromResponse } from "./sessionListing";
-import { authenticateSession } from "./sessionLogin";
+import {
+  authenticateSession,
+  commitDeviceAuthenticatedSession as commitDeviceSession,
+} from "./sessionLogin";
 import { createSessionOrganization } from "./sessionOrganizationCreation";
 import {
   clearSessionRemoteSyncState,
   recoverPurgedSessionOrganization,
 } from "./sessionPurgeRecovery";
-import {
-  adoptEnrolledUserEncryptionKeys,
-  resolveRegistrationPreconditions,
-} from "./sessionRegistration";
+import { registerSessionIdentity } from "./sessionRegistration";
 import {
   acknowledgedSessionRoot,
   commitSessionRootAcknowledgment,
@@ -50,6 +46,7 @@ import type {
   SessionRecoverOrganizationResult,
   SessionRegistrationRefusal,
   SessionRegistrationResult,
+  SessionSignInRefusal,
   SessionSnapshot,
   SessionTwoFactorCode,
   UserSession,
@@ -57,9 +54,10 @@ import type {
 
 export { sessionLifetime } from "./sessionLifetime";
 
-export function createSession(
-  dependencies: SessionDependencies,
-): Session & { renewExpired(): Promise<boolean> } {
+export function createSession(dependencies: SessionDependencies): Session & {
+  commitDeviceAuthenticatedSession: DevicePairingSessionCommitter;
+  renewExpired(): Promise<boolean>;
+} {
   return new SessionService(dependencies);
 }
 
@@ -77,39 +75,35 @@ class SessionService implements Session {
     return sessionLifetime(this).currentSignIn(purpose);
   }
 
-  get authToken(): string | null {
+  // Accessors delegated to snapshotValue.
+  get authToken() {
     return this.snapshotValue.authToken;
   }
-
-  get containerId(): string | null {
+  get containerId() {
     return this.snapshotValue.containerId;
   }
-
-  get defaultOrganizationId(): string | null {
+  get defaultOrganizationId() {
     return this.snapshotValue.defaultOrganizationId;
   }
-
-  get isAuthenticated(): boolean {
+  get deviceSignInRemoved() {
+    return this.snapshotValue.signInRefusal === "device_removed";
+  }
+  get isAuthenticated() {
     return this.snapshotValue.isAuthenticated;
   }
-
-  get isRoot(): boolean {
+  get isRoot() {
     return this.snapshotValue.isRoot;
   }
-
-  get organizationId(): string | null {
+  get organizationId() {
     return this.snapshotValue.organizationId;
   }
-
-  get snapshot(): SessionSnapshot {
+  get snapshot() {
     return this.snapshotValue;
   }
-
-  get syncEnabled(): boolean {
+  get syncEnabled() {
     return this.syncEnabledValue;
   }
-
-  get userId(): string | null {
+  get userId() {
     return this.snapshotValue.userId;
   }
 
@@ -148,21 +142,20 @@ class SessionService implements Session {
     return result;
   }
 
+  /** Returns this identity's sessions. */
   async listSessions(): Promise<UserSession[]> {
     return userSessionsFromResponse(await this.dependencies.api.listSessions());
   }
-
-  async clearRemoteSyncState(
+  clearRemoteSyncState(
     organizationId: string,
   ): Promise<ClearRemoteSyncStateResult> {
     return clearSessionRemoteSyncState(this.dependencies, this, organizationId);
   }
-
   async destroySession(sessionId: string): Promise<boolean> {
-    const response = await this.dependencies.api.destroySession(sessionId);
-    return response?.message === "ok";
+    return (
+      (await this.dependencies.api.destroySession(sessionId))?.message === "ok"
+    );
   }
-
   login(challengeHex?: string, twoFactor?: SessionTwoFactorCode) {
     return authenticateSession(
       this.dependencies,
@@ -172,8 +165,22 @@ class SessionService implements Session {
     );
   }
 
+  commitDeviceAuthenticatedSession(
+    input: Parameters<typeof commitDeviceSession>[3],
+  ): Promise<void> {
+    return commitDeviceSession(
+      this.dependencies,
+      this,
+      this.identityAcknowledgments,
+      input,
+    );
+  }
+
   renewExpired = (): Promise<boolean> => {
-    if (!this.authToken || !this.dependencies.identity.signingKeyPair) {
+    const hasIdentity =
+      this.dependencies.identity.rootIdentity !== null ||
+      this.dependencies.identity.signingKeyPair !== null;
+    if (!this.authToken || !hasIdentity) {
       this.clearAuthentication(true);
       return Promise.resolve(false);
     }
@@ -189,10 +196,13 @@ class SessionService implements Session {
     this.clearAuthentication(false);
   }
 
-  clearAuthentication(renewal: boolean): void {
+  clearAuthentication(
+    renewal: boolean,
+    signInRefusal: SessionSignInRefusal = null,
+  ): void {
     if (renewal) this.refusedSignIn = sessionLifetime(this).signInRevision;
     this.commitContext(
-      { authToken: null, isAuthenticated: false, isRoot: false },
+      { authToken: null, isAuthenticated: false, isRoot: false, signInRefusal },
       renewal ? "renewal-refused" : "boundary",
     );
   }
@@ -229,95 +239,10 @@ class SessionService implements Session {
 
   boundUserId = () => currentKeyBoundUserId(this.dependencies);
 
-  async registerIdentity(
+  registerIdentity(
     options: RegisterIdentityOptions,
   ): Promise<SessionRegistrationResult | SessionRegistrationRefusal | null> {
-    const preconditions = resolveRegistrationPreconditions(
-      this.dependencies,
-      this.containerId,
-    );
-    if (!preconditions) return null;
-    const {
-      containerId,
-      dbClient,
-      encapsulationKeyPair,
-      identitySnapshot,
-      signingKeyPair,
-    } = preconditions;
-    const sessionCurrent = this.captureSignIn();
-    const isCurrent = () =>
-      sessionCurrent() &&
-      this.dependencies.identity.snapshot === identitySnapshot;
-    const pinLocalUserIdentity = requireRegistrationIdentityPinner({
-      identity: this.dependencies.identity,
-      identitySnapshot,
-      isCurrent,
-      onUserIdentityAvailable: this.dependencies.onUserIdentityAvailable,
-    });
-    const keyBound = await registrationKeyAlreadyBound(
-      this.dependencies,
-      identitySnapshot.signingFingerprint,
-    );
-    if (!isCurrent()) return null;
-    if (keyBound) return keyBound;
-
-    let response: Awaited<ReturnType<typeof registerIdentityWorkflow>>;
-    try {
-      response = await registerIdentityWorkflow({
-        ...options,
-        identityTrustDomain: requireSessionTrustDomain(this.dependencies),
-        apiClient: this.dependencies.api,
-        containerId,
-        dbClient,
-        documentProjectors: this.dependencies.documentProjectors,
-        encapsulationKeyPair,
-        isIdentityCurrent: isCurrent,
-        log: this.dependencies.log,
-        logError: this.dependencies.logError,
-        onDeviceEnrolled: (enrolled) =>
-          adoptEnrolledUserEncryptionKeys(
-            this.dependencies,
-            enrolled,
-            identitySnapshot.signingFingerprint,
-            {
-              encapsulationPublicKey: encapsulationKeyPair.publicKey,
-              signingPublicKey: signingKeyPair.signingPublicKey,
-            },
-          ),
-        pinLocalUserIdentity,
-        primeProvisionedState: this.dependencies.primeProvisionedState,
-        provisionedSystemContainers:
-          this.dependencies.provisionedSystemContainers,
-        signingKeyFingerprint: identitySnapshot.signingFingerprint,
-        signingKeyPair,
-      });
-    } catch (error: unknown) {
-      this.dependencies.logError("Identity registration failed", error);
-      throw error;
-    }
-
-    if (!isCurrent()) return null;
-    if (!response) {
-      this.dependencies.log("Registration failed");
-      return null;
-    }
-
-    // The workflow pinned `response.userId` once the server confirmed it,
-    // under the same currency check as above.
-    await commitSessionRootAcknowledgment({
-      context: {
-        containerId: response.rootContainerId,
-        defaultOrganizationId: response.organizationId,
-        organizationId: response.organizationId,
-        userId: response.userId,
-      },
-      reporter: this.dependencies.reportSecurityIncident,
-      root: response,
-      session: this,
-      signingFingerprint: identitySnapshot.signingFingerprint,
-    });
-
-    return registrationSessionResult(response);
+    return registerSessionIdentity(this.dependencies, this, options);
   }
 
   async createOrganization(
@@ -358,13 +283,10 @@ class SessionService implements Session {
 
   prepareNativeSubscriptionRestoreOrganization(
     options?: CreateOrganizationOptions,
-  ): Promise<SessionCreateOrganizationResult | null> {
+  ) {
     return this.createOrganization(options, undefined, true);
   }
-
-  async completeNativeSubscriptionRestoreOrganization(
-    organizationId: string,
-  ): Promise<boolean> {
+  async completeNativeSubscriptionRestoreOrganization(organizationId: string) {
     const userId = this.userId;
     const dbClient = this.dependencies.database.client;
     const identitySnapshot = this.dependencies.identity.snapshot;
@@ -380,8 +302,7 @@ class SessionService implements Session {
       userId,
     });
   }
-
-  async recoverPurgedOrganization(
+  recoverPurgedOrganization(
     organizationId: string,
     options?: CreateOrganizationOptions,
   ): Promise<SessionRecoverOrganizationResult | null> {
@@ -392,16 +313,13 @@ class SessionService implements Session {
       options,
     );
   }
-
   setAuthToken(authToken: string | null): void {
     if (authToken === null) this.logout();
     else this.setSnapshot({ ...this.snapshotValue, authToken });
   }
-
   setContainerId(containerId: string | null): void {
     this.setSnapshot({ ...this.snapshotValue, containerId });
   }
-
   setContext(context: SessionContext): void {
     this.commitContext(...hostSessionUpdate(context));
   }

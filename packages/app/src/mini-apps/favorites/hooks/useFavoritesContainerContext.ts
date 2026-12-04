@@ -24,10 +24,17 @@ export function useFavoritesContainerContext(appData: RuntimeSnapshot) {
     [scopeKey, tearleads],
   );
   const containerSnapshot = useTearleadsExternalStoreSnapshot(containerStore);
+  const isPersonalOrganization = appData.auth.isAuthenticated
+    ? appData.auth.organizationId !== null &&
+      appData.auth.organizationId === appData.auth.defaultOrganizationId
+    : true;
   const { contactsSystemSlot, visibleSystemSlots } =
     useExplorerSystemProvisioning({
+      isPersonalOrganization,
       logError: appData.util.logError,
+      nodes: containerSnapshot.nodes,
       organizationId: appData.auth.organizationId,
+      rootContainerId: appData.state.containerId,
       showBuiltInSystemContainers: isEnabled("built-in-system-containers"),
     });
 

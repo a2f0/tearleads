@@ -30,7 +30,12 @@ function resolveJournalDeviceSigner(
 
 export function buildPrincipalMutationRuntimeScope(input: {
   readonly artifactSigner:
-    | { readonly deviceName: string; readonly fingerprint: string }
+    | {
+        readonly deviceName: string;
+        readonly fingerprint: string;
+        readonly privateKey: Uint8Array;
+        readonly publicKey?: Uint8Array | undefined;
+      }
     | null
     | undefined;
   readonly database: object;
@@ -43,11 +48,27 @@ export function buildPrincipalMutationRuntimeScope(input: {
   readonly signingKeyPair: SigningKeyPair | null | undefined;
   readonly userId: string | null | undefined;
 }): PrincipalMutationRuntimeScope | null {
+  const deviceSigner = resolveJournalDeviceSigner(input.artifactSigner);
+  const usingDeviceKey =
+    !input.signingKeyPair &&
+    deviceSigner !== null &&
+    Boolean(input.artifactSigner?.publicKey);
+  const effectiveSigningKeyPair: SigningKeyPair | null =
+    input.signingKeyPair ??
+    (usingDeviceKey && input.artifactSigner?.publicKey
+      ? {
+          signingPrivateKey: input.artifactSigner.privateKey,
+          signingPublicKey: input.artifactSigner.publicKey,
+        }
+      : null);
+  const effectiveSigningFingerprint = usingDeviceKey
+    ? deviceSigner?.fingerprint
+    : input.signingFingerprint;
   if (
     !input.isAuthenticated ||
     !input.userId ||
-    !input.signingKeyPair ||
-    !input.signingFingerprint ||
+    !effectiveSigningKeyPair ||
+    !effectiveSigningFingerprint ||
     !input.identityTrustDomain ||
     !input.databaseReady
   ) {
@@ -55,12 +76,12 @@ export function buildPrincipalMutationRuntimeScope(input: {
   }
   return {
     database: input.database,
-    deviceSigner: resolveJournalDeviceSigner(input.artifactSigner),
+    deviceSigner,
     execSql: input.execSql(),
     generation: input.generation,
     identityTrustDomain: input.identityTrustDomain,
-    signingFingerprint: input.signingFingerprint,
-    signingKeyPair: input.signingKeyPair,
+    signingFingerprint: effectiveSigningFingerprint,
+    signingKeyPair: effectiveSigningKeyPair,
     userId: input.userId,
   };
 }
@@ -93,7 +114,10 @@ function sameScope(
     current.generation === bound.generation &&
     current.identityTrustDomain === bound.identityTrustDomain &&
     current.signingFingerprint === bound.signingFingerprint &&
-    current.signingKeyPair === bound.signingKeyPair &&
+    current.signingKeyPair.signingPrivateKey ===
+      bound.signingKeyPair.signingPrivateKey &&
+    current.signingKeyPair.signingPublicKey ===
+      bound.signingKeyPair.signingPublicKey &&
     current.userId === bound.userId
   );
 }

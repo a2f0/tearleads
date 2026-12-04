@@ -73,7 +73,10 @@ async function restorePersistedLocalIdentity(input: {
     return;
   }
   input.onIdentitiesChanged(stored.identities);
-  if (!stored.activeKeyPackage || input.tearleads.identity.signingKeyPair) {
+  if (
+    !stored.activeKeyPackage ||
+    input.tearleads.identity.signingFingerprint !== null
+  ) {
     return;
   }
   if (input.generationIdRef.current !== observedGenerationId) {

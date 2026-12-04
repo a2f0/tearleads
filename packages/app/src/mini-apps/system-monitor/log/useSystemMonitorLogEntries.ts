@@ -12,9 +12,9 @@ const BOOT_PANE_LOG_MESSAGE =
  * boot hint shown when the pane has no key pair yet.
  */
 export function useSystemMonitorBootLogEntries(): ReadonlyArray<PaneLogEntry> {
-  const { signingKeyPair } = useIdentity();
+  const { signingFingerprint } = useIdentity();
   const localKeyringLock = useLocalKeyringLock();
-  const hasSigningKeyPair = signingKeyPair !== null;
+  const hasSigningKeyPair = signingFingerprint !== null;
 
   return useBootPaneLogEntries({
     bootMessage: BOOT_PANE_LOG_MESSAGE,

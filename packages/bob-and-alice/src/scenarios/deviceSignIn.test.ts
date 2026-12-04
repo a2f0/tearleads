@@ -209,13 +209,11 @@ test("a removed device loses its session and its device key", async () => {
     "bob reads the laptop's edit",
   );
 
-  // The phone's device key no longer signs in. It still holds the recovery
-  // phrase, so it signs in with the root key, finds its removal, and is not
-  // a device of the chain again.
-  const signedInAgain = await world.restartDevice(alice, phone);
-  expect((await currentSession(signedInAgain)).deviceId).toBeNull();
-  expect(await signedInAgain.sdk.devices.list()).toMatchObject([
-    { deviceId: laptopId, isThisInstall: false },
-  ]);
+  // The phone's device key no longer signs in and does NOT silently fall back
+  // to the root key (#3580).
+  await expect(world.restartDevice(alice, phone)).rejects.toThrow(
+    "could not log in after restart",
+  );
+  alice.devices.splice(alice.devices.indexOf(phone), 1);
   expectNoSecurityIncidents(world);
 }, 300_000);

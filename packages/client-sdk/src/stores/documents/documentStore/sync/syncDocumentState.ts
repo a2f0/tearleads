@@ -45,7 +45,7 @@ import { shouldSkipCleanScheduledDocumentSync } from "./syncShared";
 
 async function requestOutgoingDocumentBatch(input: {
   readonly currentDoc: DocumentState;
-  readonly encapsulationKeyPair: EncapsulationKeyPair;
+  readonly encapsulationKeyPair: EncapsulationKeyPair | null;
   readonly generation: DocumentStoreSyncGeneration;
   readonly loroWindow: DocumentSyncLoroWindow;
   readonly pendingUpdates: PendingUpdateRecord[];
@@ -142,7 +142,7 @@ function requestSyncAgain(
 async function pullAndFinalizeDocumentSync(input: {
   readonly consumedRemoteUpdateSignalSeq: number;
   readonly currentDoc: DocumentState;
-  readonly encapsulationKeyPair: EncapsulationKeyPair;
+  readonly encapsulationKeyPair: EncapsulationKeyPair | null;
   readonly generation: DocumentStoreSyncGeneration;
   readonly loroWindow: DocumentSyncLoroWindow;
   readonly pendingUpdates: PendingUpdateRecord[];
@@ -220,7 +220,7 @@ async function pullAndFinalizeDocumentSync(input: {
 async function ensurePreparedRemoteDocument(input: {
   readonly consumedRemoteUpdateSignalSeq: number;
   readonly currentDoc: DocumentState;
-  readonly encapsulationKeyPair: EncapsulationKeyPair;
+  readonly encapsulationKeyPair: EncapsulationKeyPair | null;
   readonly generation: DocumentStoreSyncGeneration;
   readonly nextRecord: DocumentRecord;
   readonly pendingUpdates: PendingUpdateRecord[];
@@ -273,7 +273,7 @@ export async function syncDocumentState(
   state: DocumentStoreState,
   currentDoc: DocumentState,
   nextRecord: DocumentRecord,
-  encapsulationKeyPair: EncapsulationKeyPair,
+  encapsulationKeyPair: EncapsulationKeyPair | null,
   generation: DocumentStoreSyncGeneration,
   policyOperation: PrincipalPolicyOperation,
   loroWindow: DocumentSyncLoroWindow,

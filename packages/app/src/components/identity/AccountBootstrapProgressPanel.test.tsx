@@ -33,6 +33,7 @@ test("onboarding offers the telemetry opt-in, off, beside creating or restoring"
           generation: AUTO_PROVISIONING_IDLE,
           onboarding: {
             agreeToTerms: () => {},
+            completePairing: () => {},
             confirmBackup: () => {},
             navigate: () => {},
             state: { status: "choosing-identity" },

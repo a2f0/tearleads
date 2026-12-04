@@ -59,7 +59,8 @@ export interface OrganizationProvisioningArtifactsInput {
     | null
     | undefined;
   identityTrustDomain: string;
-  encapsulationKeyPair: EncapsulationKeyPair;
+  encapsulationKeyPair: Pick<EncapsulationKeyPair, "publicKey"> &
+    Partial<Pick<EncapsulationKeyPair, "secretKey">>;
   organizationProfileName?: string | undefined;
   /**
    * App-owned system containers to provision atomically with the organization
@@ -71,7 +72,8 @@ export interface OrganizationProvisioningArtifactsInput {
     | undefined;
   rootContainerId: string;
   rosterProfileNickname?: string | undefined;
-  signingKeyPair: SigningKeyPair;
+  signingKeyPair: Pick<SigningKeyPair, "signingPublicKey"> &
+    Partial<Pick<SigningKeyPair, "signingPrivateKey">>;
   userEncryptionKey: UserEncryptionKeyTarget;
   userEncryptionKeyPair: EncapsulationKeyPair;
   userId: string;
@@ -88,10 +90,12 @@ async function createOrganizationPrincipalPolicies(input: {
     | null
     | undefined;
   identityTrustDomain: string;
-  encapsulationKeyPair: EncapsulationKeyPair;
+  encapsulationKeyPair: Pick<EncapsulationKeyPair, "publicKey"> &
+    Partial<Pick<EncapsulationKeyPair, "secretKey">>;
   organizationMetadataContainerId: string;
   rootContainerId: string;
-  signingKeyPair: SigningKeyPair;
+  signingKeyPair: Pick<SigningKeyPair, "signingPublicKey"> &
+    Partial<Pick<SigningKeyPair, "signingPrivateKey">>;
   userEncryptionKey: UserEncryptionKeyTarget;
   userId: string;
 }): Promise<OrganizationProvisioningPrincipalPolicies> {
@@ -176,7 +180,8 @@ function requireOrganizationProvisioningAuthor(input: {
     | undefined;
   readonly organizationId: string;
   readonly signingFingerprint: string;
-  readonly signingKeyPair: SigningKeyPair;
+  readonly signingKeyPair: Pick<SigningKeyPair, "signingPublicKey"> &
+    Partial<Pick<SigningKeyPair, "signingPrivateKey">>;
   readonly userId: string;
 }) {
   const author = resolveDocumentCreateAuthor({

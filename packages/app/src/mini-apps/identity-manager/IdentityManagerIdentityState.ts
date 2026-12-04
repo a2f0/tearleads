@@ -1,11 +1,11 @@
 export function getIdentityState({
-  signingKeyPair,
+  hasIdentity,
   userId,
 }: {
-  readonly signingKeyPair: unknown;
+  readonly hasIdentity: boolean;
   readonly userId: string | null;
 }): string {
-  if (!signingKeyPair) {
+  if (!hasIdentity) {
     return "No key pair";
   }
 

@@ -5,6 +5,7 @@ import {
   type RecoveryKeyFeedback,
   useRecoveryKeyDisclosure,
 } from "../../../components/identity/recovery-key/useRecoveryKeyDisclosure";
+import { TwoFactorSignInForm } from "../../../components/identity/TwoFactorSignInForm";
 import {
   MiniAppSection,
   MiniAppSectionHeading,
@@ -26,7 +27,7 @@ const RECOVERY_KEY_TABS: ReadonlyArray<MiniAppTabDescriptor<RecoveryKeyTabId>> =
   ];
 
 export function IdentityManagerRecoveryKeySection() {
-  const { seedPhrase, signingFingerprint } = useIdentity();
+  const { seedPhrase, signingFingerprint, signingKeyPair } = useIdentity();
   const localKeyringLock = useLocalKeyringLock();
   const idPrefix = useId();
   const [activeTab, setActiveTab] = useState<RecoveryKeyTabId>("backup");
@@ -59,17 +60,46 @@ export function IdentityManagerRecoveryKeySection() {
           if (tab === "recovery") {
             setStatus(null);
           }
-          if (tab !== "recovery") restore.setRestorePassphrase("");
+          if (tab !== "recovery") {
+            restore.setRestorePassphrase("");
+            restore.clearPendingTwoFactor();
+          }
           setActiveTab(tab);
         }}
         tabs={RECOVERY_KEY_TABS}
       />
       <MiniAppTabPanel activeTab={activeTab} idPrefix={idPrefix}>
         {activeTab === "backup" ? (
-          <RecoveryKeyBackupControls
-            disclosure={disclosure}
-            seedPhrase={seedPhrase}
-          />
+          signingKeyPair === null && signingFingerprint !== null ? (
+            <MiniAppStatus>
+              This device uses per-device keys and does not store your recovery
+              phrase. Keep your recovery phrase backed up off-device, or use the
+              Recovery tab to recover with a phrase.
+            </MiniAppStatus>
+          ) : (
+            <RecoveryKeyBackupControls
+              disclosure={disclosure}
+              seedPhrase={seedPhrase}
+            />
+          )
+        ) : restore.twoFactorPrompt ? (
+          <div>
+            <TwoFactorSignInForm
+              authenticate={restore.submitTwoFactor}
+              authenticating={restore.busy === "restore"}
+            />
+            <button
+              className="button button--secondary"
+              disabled={restore.busy === "restore"}
+              onClick={() => {
+                setError(null);
+                restore.clearPendingTwoFactor();
+              }}
+              type="button"
+            >
+              Cancel
+            </button>
+          </div>
         ) : (
           <RecoveryKeyRestoreForm
             key={signingFingerprint ?? "no-identity"}

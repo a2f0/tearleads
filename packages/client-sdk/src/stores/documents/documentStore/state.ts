@@ -357,7 +357,8 @@ export function canAttachFiles(state: DocumentStoreState): boolean {
   return (
     canWriteDocument(state) &&
     state.runtime.infra.dbStatus === "ready" &&
-    !!state.runtime.crypto.encapsulationKeyPair
+    (state.runtime.crypto.encapsulationKeyPair !== null ||
+      (state.runtime.crypto.userEncryptionSecretKeys?.length ?? 0) > 0)
   );
 }
 

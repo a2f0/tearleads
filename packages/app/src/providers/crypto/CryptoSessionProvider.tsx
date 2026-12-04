@@ -83,7 +83,10 @@ function useCryptoAuthActions(tearleads: ReturnType<typeof useTearleads>) {
       challengeHex?: string,
       twoFactor?: SessionTwoFactorCode,
     ): Promise<boolean> => {
-      if (!tearleads.identity.signingKeyPair) {
+      if (
+        !tearleads.identity.signingKeyPair &&
+        !tearleads.identity.rootIdentity
+      ) {
         return false;
       }
 
@@ -299,7 +302,7 @@ export function CryptoSessionProvider({ children }: PropsWithChildren) {
     ensureIdentityReady: ensureIdentityDatabaseReady,
     status: dbStatus,
   } = useDatabase();
-  const { signingFingerprint, signingKeyPair } = useIdentity();
+  const { signingFingerprint } = useIdentity();
   const localKeyringLock = useLocalKeyringLock();
   const [rootBootstrap] = useState(createRootBootstrapDriver);
   const sessionState = useSdkBackedCryptoSessionState(tearleads);
@@ -313,7 +316,7 @@ export function CryptoSessionProvider({ children }: PropsWithChildren) {
 
   useResetCryptoSession(
     rootBootstrap,
-    signingKeyPair,
+    signingFingerprint,
     sessionState.resetSession,
   );
   useEnsureDatabaseForIdentity(

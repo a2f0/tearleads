@@ -4,7 +4,6 @@ import {
 } from "@tearleads/client-sdk/sqlite";
 import { useEffect } from "react";
 import type { useDatabase } from "../db/DatabaseProvider";
-import type { useIdentity } from "../identity/IdentityProvider";
 import type { useTearleads } from "../sdk/TearleadsProvider";
 import {
   type RootBootstrap,
@@ -106,17 +105,17 @@ async function runRootBootstrap(
 
 export function useResetCryptoSession(
   rootBootstrap: RootBootstrapDriver,
-  signingKeyPair: ReturnType<typeof useIdentity>["signingKeyPair"],
+  signingFingerprint: string | null,
   resetSession: () => void,
 ) {
   useEffect(() => {
-    if (signingKeyPair) {
+    if (signingFingerprint) {
       return;
     }
 
     rootBootstrap.dispatch({ type: "reset" });
     resetSession();
-  }, [resetSession, rootBootstrap, signingKeyPair]);
+  }, [resetSession, rootBootstrap, signingFingerprint]);
 }
 
 export function useBootstrapCryptoSessionContainer(

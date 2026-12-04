@@ -18,7 +18,7 @@ const DESKTOP_ITEMS: ReadonlyArray<{ appId: MiniAppId }> = [
  * fills the desktop with its status and log, so the icons step aside for it.
  */
 export function PaneDesktopIcons() {
-  const { signingKeyPair } = useIdentity();
+  const { signingFingerprint } = useIdentity();
   const { isPinned } = useSystemMonitor();
   const storage = usePaneDesktopStateStorage();
   const visibleItems = useVisibleMiniAppItems(DESKTOP_ITEMS);
@@ -27,7 +27,7 @@ export function PaneDesktopIcons() {
     [visibleItems],
   );
 
-  if (signingKeyPair === null || isPinned) {
+  if (signingFingerprint === null || isPinned) {
     return null;
   }
   return <DesktopIcons appIds={appIds} storage={storage} />;
