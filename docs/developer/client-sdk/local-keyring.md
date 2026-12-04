@@ -33,32 +33,36 @@ Browser hosts can use the built-in durable wiring:
 const keyring = createBrowserLocalKeyring();
 ```
 
-`createBrowserLocalKeyring()` stores both the JSON manifest and the wrapping-key
-handle in IndexedDB (the manifest falls back to localStorage where IndexedDB is
-unavailable); the wrapping key is a non-extractable AES-GCM `CryptoKey`.
-The wrapped account-root secret and browser `CryptoKey` survive same-origin app
-restarts; `keyring.deleteSession(scope)` removes both. Hosts that need custom
-storage can compose `createIndexedDbWrappingKeyKeystore(...)` with an explicit
-manifest store.
+[`createBrowserLocalKeyring()`](../../../packages/client-sdk/src/client/localKeyring/browser.ts)
+stores both the JSON manifest and the wrapping-key handle in IndexedDB (the
+manifest falls back to localStorage where IndexedDB is unavailable); the
+wrapping key is a non-extractable AES-GCM `CryptoKey`. The wrapped account-root
+secret and browser `CryptoKey` survive same-origin app restarts;
+`keyring.deleteSession(scope)` removes both. Hosts that need custom storage can
+compose `createIndexedDbWrappingKeyKeystore(...)` with an explicit manifest
+store.
 
 WKWebView-based shells that cannot structured-clone `CryptoKey` objects into
-IndexedDB can use `createWebViewLocalKeyring()`. It uses the same manifest and
-wrapping-key ids as `createBrowserLocalKeyring()`, but writes new wrapping keys
-as raw AES-256 bytes to avoid the WebKit keychain clone path. Its records do not
-interchange with the browser `CryptoKey` mode, so hosts must choose a storage
-mode before creating local identity data. Raw-byte storage is weaker at rest:
-keep the default `createBrowserLocalKeyring()` when `CryptoKey` cloning works.
-[Soft limits](../../limits-soft.md#keyring-and-indexeddb) lists WKWebView's
-other IndexedDB constraint.
+IndexedDB can use
+[`createWebViewLocalKeyring()`](../../../packages/client-sdk/src/client/localKeyring/browser.ts).
+It uses the same manifest and wrapping-key ids as `createBrowserLocalKeyring()`,
+but writes new wrapping keys as raw AES-256 bytes to avoid the WebKit keychain
+clone path. Its records do not interchange with the browser `CryptoKey` mode, so
+hosts must choose a storage mode before creating local identity data. Raw-byte
+storage is weaker at rest: keep the default `createBrowserLocalKeyring()` when
+`CryptoKey` cloning works. [Soft
+limits](../../limits-soft.md#keyring-and-indexeddb) lists WKWebView's other
+IndexedDB constraint.
 
-`createPinCodeBrowserLocalKeyring({ pinCode })` enables opt-in PIN
-locking.
+[`createPinCodeBrowserLocalKeyring({ pinCode })`](../../../packages/client-sdk/src/client/localKeyring/localKeyringPinCode.ts)
+enables opt-in PIN locking.
 
-`WrappingKeyKeystore` is the platform boundary. Browser, Electron, iOS, and
-Android hosts should implement it with their keychain or secure storage
-primitive. The SDK stores only a manifest containing a wrapped account-root
-secret; [HKDF](../../cipher-suites.md#key-derivation) over the unwrapped account
-root derives:
+[`WrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/types.ts)
+is the platform boundary. Browser, Electron, iOS, and Android hosts should
+implement it with their keychain or secure storage primitive. The SDK stores
+only a manifest containing a wrapped account-root secret;
+[HKDF](../../cipher-suites.md#key-derivation) over the unwrapped account root
+derives:
 
 - `session.sqliteKey` for SQLCipher/SQLite initialization
 - `session.blobStoreKey` for encrypted local blob storage
@@ -67,24 +71,25 @@ root derives:
 
 The manifest is explicit JSON with format
 `tearleads.local-keyring.manifest`. Hosts persist it through
-`LocalKeyringManifestStore`, and can serialize or parse it with
-`serializeLocalKeyringManifest(...)` and `parseLocalKeyringManifest(...)`.
-The wrapped root envelope uses format `tearleads.wrapped-local-secret` and
-binds the wrapping context to the normalized scope plus key purpose.
+[`LocalKeyringManifestStore`](../../../packages/client-sdk/src/client/localKeyring/types.ts),
+and can serialize or parse it with `serializeLocalKeyringManifest(...)` and
+`parseLocalKeyringManifest(...)`. The wrapped root envelope uses format
+`tearleads.wrapped-local-secret` and binds the wrapping context to the
+normalized scope plus key purpose.
 
 Scopes are part of derivation and wrapping associated data:
 `namespace` is required, while `accountId` and `signingFingerprint` are optional
-isolation fields. `localKeyringScopeKey(scope)` provides the canonical storage
-key when a manifest store needs a stable index.
+isolation fields.
+[`localKeyringScopeKey(scope)`](../../../packages/client-sdk/src/client/localKeyring/scope.ts)
+provides the canonical storage key when a manifest store needs a stable index.
 
-`createMemoryWrappingKeyKeystore()` and
-`createMemoryLocalKeyringManifestStore()` are process-local helpers for tests
-and development, not a durable or platform-secure keychain.
-The browser IndexedDB helper is durable but origin-bound: same-origin code can
-ask the stored `CryptoKey` to unwrap the local secret even though it cannot
-export the key bytes. Hosts needing unlock can use
-`createPinCodeWrappingKeyKeystore`, passphrases, OS keychains, or secure
-enclaves.
+[`createMemoryWrappingKeyKeystore()`](../../../packages/client-sdk/src/client/localKeyring/memory.ts)
+and `createMemoryLocalKeyringManifestStore()` are process-local helpers for
+tests and development, not a durable or platform-secure keychain. The browser
+IndexedDB helper is durable but origin-bound: same-origin code can ask the
+stored `CryptoKey` to unwrap the local secret even though it cannot export the
+key bytes. Hosts needing unlock can use `createPinCodeWrappingKeyKeystore`,
+passphrases, OS keychains, or secure enclaves.
 
 Call `session.dispose()` when done with a local keyring session; it zeroes
 the session's in-memory root and derived byte keys.
@@ -114,33 +119,35 @@ if (registration && !("status" in registration)) {
 
 Registration validates local public keys before contacting the API, then
 [pins](../../glossary/principals.md#identity-pin) only the confirmed user.
-`SessionRegistrationRefusal` identifies an `identity-already-bound` result with
-the previously bound `userId`; no registration request is sent. Try login first.
-If the environment was intentionally reset, clear local app data before
-registering again. A `null` result still covers an unavailable prerequisite or
-unconfirmed response. Restore missing prerequisites before retrying; login
-requires the signing key.
+[`SessionRegistrationRefusal`](../../../packages/client-sdk/src/client/session/sessionIdentityTrust.ts)
+identifies an `identity-already-bound` result with the previously bound
+`userId`; no registration request is sent. Try login first. If the environment
+was intentionally reset, clear local app data before registering again. A `null`
+result still covers an unavailable prerequisite or unconfirmed response. Restore
+missing prerequisites before retrying; login requires the signing key.
 
 A platform operator can suspend an account. Its login, including the automatic
 renewal of an expired session, then rejects with an error named
-`AccountSuspendedError` and clears the session, so the expired session's
-requests stop renewing. Retrying cannot succeed until the suspension is lifted;
-name the reason instead of reporting a generic failure.
+[`AccountSuspendedError`](../../../packages/api-client/src/accountSuspension.ts)
+and clears the session, so the expired session's requests stop renewing.
+Retrying cannot succeed until the suspension is lifted; name the reason instead
+of reporting a generic failure.
 
 An identity can turn on two-factor authentication through `tearleads.twoFactor`
 (`status`, `beginSetup`, `enable`, `disable`, `regenerateRecoveryCodes`; a
 refused call throws `TwoFactorRequestError` with the server's `code`). Its
 sign-in then needs a second factor. `session.login(challengeHex?, twoFactor?)`
-takes a `SessionTwoFactorCode`, an authenticator or recovery code with
-`rememberDevice`. Without one, or with a code that misses, login rejects with
-`TwoFactorLoginError` and its `code` (`two_factor_required`,
-`two_factor_invalid`, or `two_factor_locked`) and clears the session; ask the
-person for a code and log in again. Automatic renewal cannot answer it either.
-A remembered device's token arrives in `SessionSnapshot.twoFactorDeviceToken`
-and is sent with each later sign-in for 30 days. Persist it with the session:
-it survives `logout`, and the SDK forgets it when the server refuses it or the
-identity turns two-factor off. Clear it on an identity switch, since it names
-the previous identity's account.
+takes a
+[`SessionTwoFactorCode`](../../../packages/client-sdk/src/client/session/sessionTypes.ts),
+an authenticator or recovery code with `rememberDevice`. Without one, or with a
+code that misses, login rejects with `TwoFactorLoginError` and its `code`
+(`two_factor_required`, `two_factor_invalid`, or `two_factor_locked`) and clears
+the session; ask the person for a code and log in again. Automatic renewal
+cannot answer it either. A remembered device's token arrives in
+`SessionSnapshot.twoFactorDeviceToken` and is sent with each later sign-in for
+30 days. Persist it with the session: it survives `logout`, and the SDK forgets
+it when the server refuses it or the identity turns two-factor off. Clear it on
+an identity switch, since it names the previous identity's account.
 
 `tearleads.twoFactor` is also a store: `snapshot` holds the status this session
 last learned, and `subscribe` reports changes. A new session token resets it to

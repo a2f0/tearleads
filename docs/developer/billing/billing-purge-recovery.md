@@ -6,12 +6,13 @@ retention window expires, the server moves billing to `deleting`, rejects sync,
 and purges organization-owned remote data. Sync remains blocked after the state
 reaches `purged`; a replacement organization is required before it can resume.
 
-`clearRemoteSyncState(execSql, { organizationId })` works while sync is blocked.
-It clears only that organization's server-derived rows, cursors, remote
-identifiers, and queued remote work; durable local Loro history and attachment
-sources stay available for republishing. A replacement reset also accepts a
-fresh organization id and [root container](../../glossary/access.md#root-container)
-id and rebinds the retained local records to them.
+[`clearRemoteSyncState(execSql, { organizationId })`](../../../packages/client-sdk/src/workflows/sync/remoteReset.ts)
+works while sync is blocked. It clears only that organization's server-derived
+rows, cursors, remote identifiers, and queued remote work; durable local Loro
+history and attachment sources stay available for republishing. A replacement
+reset also accepts a fresh organization id and [root
+container](../../glossary/access.md#root-container) id and rebinds the retained
+local records to them.
 
 Reset scope comes from local [container](../../glossary/access.md#container)
 ownership and [document](../../glossary/content.md#document) projections, including
@@ -97,21 +98,21 @@ Normal clients should call `session.recoverPurgedOrganization(...)` only after
 the server reports `purged`. The session provisions a replacement personal
 organization in local-only billing state. Until that replacement has active
 billing and the current user has a sync seat, recovery throws
-`PurgedOrganizationRecoveryBillingRequiredError` with the stable replacement
-organization and root-container ids; callers use the organization id for trial
-or checkout and retry recovery. The app's Organization Billing panel performs
-this handoff automatically. It keeps the purged organization active locally,
-targets every replacement billing read and purchase explicitly, and retries the
-same durable recovery after billing becomes sync-eligible. The old
-organization's local data and the server default-organization pointer
-remain bound to the old id during this billing wait, so re-authentication still
-opens the retained organization. Once the replacement is sync-eligible, the
-session clears the purged organization's remote state transactionally, then
-replays the durable provisioning request with replacement finalization. The
-server rechecks billing and the current user's sync seat before moving the
-default pointer. Only then does the session remove its durable attempt and
-resume under the new id. Lost responses and interrupted resets remain
-idempotent.
+[`PurgedOrganizationRecoveryBillingRequiredError`](../../../packages/client-sdk/src/client/session/sessionRecoveryErrors.ts)
+with the stable replacement organization and root-container ids; callers use the
+organization id for trial or checkout and retry recovery. The app's Organization
+Billing panel performs this handoff automatically. It keeps the purged
+organization active locally, targets every replacement billing read and purchase
+explicitly, and retries the same durable recovery after billing becomes
+sync-eligible. The old organization's local data and the server
+default-organization pointer remain bound to the old id during this billing
+wait, so re-authentication still opens the retained organization. Once the
+replacement is sync-eligible, the session clears the purged organization's
+remote state transactionally, then replays the durable provisioning request with
+replacement finalization. The server rechecks billing and the current user's
+sync seat before moving the default pointer. Only then does the session remove
+its durable attempt and resume under the new id. Lost responses and interrupted
+resets remain idempotent.
 
 SDK organization billing methods that can initiate a replacement purchase
 accept an explicit organization id. While recovery waits, hosts must use
@@ -126,11 +127,13 @@ then sync into the same replacement organization, where ordinary Loro frontier
 convergence applies; divergent operations that reuse the same peer/counter are
 quarantined before live import.
 
-The root package exports `RemoteResetInput`, `RemoteResetReplacement`,
+The root package exports
+[`RemoteResetInput`](../../../packages/client-sdk/src/workflows/sync/remoteResetScope.ts),
+[`RemoteResetReplacement`](../../../packages/client-sdk/src/workflows/sync/remoteResetScope.ts),
 `ClearRemoteSyncStateResult`, and
-`PurgedOrganizationRecoveryBillingRequiredError` for hosts that own session
-or billing orchestration. Most applications should use the session recovery
-method instead of calling the low-level reset directly.
+`PurgedOrganizationRecoveryBillingRequiredError` for hosts that own session or
+billing orchestration. Most applications should use the session recovery method
+instead of calling the low-level reset directly.
 
 ## Stale copies
 
@@ -172,12 +175,13 @@ Recovery recreates the purged organization's folders and documents under their
 old ids, including the old root and system folders, which it rebinds beneath
 the fresh root. Those ids appear in signed history that members and anyone the
 owner shared with hold. So in the same transaction that deletes an
-organization's rows, the purge (`deleteOrganizationRemoteRows`) records every
-container id and every document id the organization's rows named in
-`purged_object_reservations`. Each row names the user whose default (personal)
-organization was purged: the only user `assertReplacementReady` lets replace
-it. A shared organization has no such user and cannot be recovered, so its
-purge reserves nothing.
+organization's rows, the purge
+([`deleteOrganizationRemoteRows`](../../../packages/api/src/workflows/billing/organizationPurgeRows.ts))
+records every container id and every document id the organization's rows named
+in `purged_object_reservations`. Each row names the user whose default
+(personal) organization was purged: the only user `assertReplacementReady` lets
+replace it. A shared organization has no such user and cannot be recovered, so
+its purge reserves nothing.
 
 Every create path refuses a reserved id to any other user with a plain 409 and
 no error code:
@@ -220,8 +224,10 @@ only opaque ids, and are deleted with the owner's user row.
 
 Because no other user can create a freed id, a foreign copy under one of the
 owner's recovery ids can now come only from a dishonest server. The client's
-adoption checks (`assertExpectedAdoptionScope`, `assertContainerCreateAdoptable`)
-still refuse such a copy, and the folder lane parks it
-([container create adoption](../../../formal/local-trust/ContainerCreateAdoption.md)).
+adoption checks
+([`assertExpectedAdoptionScope`](../../../packages/client-sdk/src/workflows/documents/create/createAdoption.ts),
+[`assertContainerCreateAdoptable`](../../../packages/client-sdk/src/workflows/container-contents/container-state/create/createAdoption.ts))
+still refuse such a copy, and the folder lane parks it ([container create
+adoption](../../../formal/local-trust/ContainerCreateAdoption.md)).
 [`PurgeRecovery`](../../../formal/local-trust/PurgeRecovery.md) checks that no
 other user's create can stop the owner's recreation.

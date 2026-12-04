@@ -64,8 +64,10 @@ arrived. This contract minimizes event details; it does not hide traffic timing.
 
 SDK hosts must forward `resync_required` into `tearleads.events` with a fresh
 local event `id` and the frame's `containerIds` before starting HTTP refreshes.
-The app binding does this in `resyncContainerAccess`. Refreshing HTTP caches alone
-does not invalidate projections held by open document stores.
+The app binding does this in
+[`resyncContainerAccess`](../../../packages/app/src/providers/sdk/containerAccessResync.ts).
+Refreshing HTTP caches alone does not invalidate projections held by open
+document stores.
 
 A generic parent hint invalidates the parent's entire known subtree, including
 unaffected siblings. It also refreshes the root lane to cover moves that occurred
@@ -89,13 +91,14 @@ A user who leaves the audience receives one cursorless
 
 ## Cloudflare hub hibernation
 
-`RealtimeHub` accepts sockets through Cloudflare's hibernation API. Each socket
-carries a small server-written attachment containing its identity and storage
-key. The hub's SQLite storage holds that socket's verified container dependency
-paths, organization declaration, session confirmation time, and next check
-schedule. Large snapshots are chunked below SQLite's per-value limit. The
-snapshot serves only a socket that stays connected across eviction; a new
-connection starts empty and declares its own interest.
+[`RealtimeHub`](../../../packages/api/src/worker/realtimeHubObject.ts) accepts
+sockets through Cloudflare's hibernation API. Each socket carries a small
+server-written attachment containing its identity and storage key. The hub's
+SQLite storage holds that socket's verified container dependency paths,
+organization declaration, session confirmation time, and next check schedule.
+Large snapshots are chunked below SQLite's per-value limit. The snapshot serves
+only a socket that stays connected across eviction; a new connection starts
+empty and declares its own interest.
 
 Every entry point restores all connected sockets before routing, including an
 HTTP publish that wakes an idle hub. Restoration preserves absolute proof and

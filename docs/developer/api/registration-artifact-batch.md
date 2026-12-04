@@ -42,10 +42,10 @@ indexes serve both predicates; there is no schema, isolation, locking, or
 protocol change.
 
 Each call still reads fresh artifacts. Existing history verification and
-`verifyPrincipalPolicyCurrent` still bind the payload and envelopes to the
-signed state. The fallback for callers without verified history preserves its
-existing query and missing-payload error order. No verified-policy cache was
-introduced.
+[`verifyPrincipalPolicyCurrent`](../../../packages/crypto/src/keying/principalPolicyCurrent/principalPolicyCurrent.ts)
+still bind the payload and envelopes to the signed state. The fallback for
+callers without verified history preserves its existing query and
+missing-payload error order. No verified-policy cache was introduced.
 
 ## Procedure and provenance
 

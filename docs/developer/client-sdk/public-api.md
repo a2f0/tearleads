@@ -15,31 +15,37 @@ for arguments, exported types, pagination, and outcome handling.
 
 `ContainerContentsStore.setContainerPrimaryDocument(containerId, documentId)`
 sets the optional canonical primary id; pass `null` to clear it. It returns the
-updated `ContainerNode` after durable persistence, `null` on refused or stale
-operations, and may throw on persistence failure or a target that becomes
-unavailable during commit. Callers must handle both refusal and rejection.
-The node exposes `primaryDocumentId` from its encrypted metadata document.
+updated
+[`ContainerNode`](../../../packages/client-sdk/src/stores/container-contents/types.ts)
+after durable persistence, `null` on refused or stale operations, and may throw
+on persistence failure or a target that becomes unavailable during commit.
+Callers must handle both refusal and rejection. The node exposes
+`primaryDocumentId` from its encrypted metadata document.
 
 `ContainerDocumentQueries.loadContainerDocumentSummary({ containerId,
 documentId })` resolves hydrated direct/secondary membership by canonical id,
-returning the current device's `DocumentSummary` or `null`. Hidden tombstone
-holds are excluded. `listContainerDocumentSidebarWindow` accepts an optional
-`documentKind` filter applied before counting and paging. Drafts without a
-canonical id cannot be selected as primary until their first sync.
-Hosts implementing `ContainerDocumentQueries` themselves, including test
-doubles, must implement `loadContainerDocumentSummary`, a source-level change.
+returning the current device's
+[`DocumentSummary`](../../../packages/client-sdk/src/data/documents/documentSummary.ts)
+or `null`. Hidden tombstone holds are excluded.
+`listContainerDocumentSidebarWindow` accepts an optional `documentKind` filter
+applied before counting and paging. Drafts without a canonical id cannot be
+selected as primary until their first sync. Hosts implementing
+`ContainerDocumentQueries` themselves, including test doubles, must implement
+`loadContainerDocumentSummary`, a source-level change.
 `saveContainerDocumentWatermark` became `recordContainerDocumentListing`: its
 root-exported `ContainerDocumentListingRecord` holds the next cursor (`null`
 keeps the stored one) and `settled`, written together; a lane never settled is
 [listed again](device-first.md#owed-document-lanes) at the next start.
-`listCompletedDownloads(refs)` gave way to the [download history](runtime-behavior.md#explorer-hydration-and-pending-downloads).
+`listCompletedDownloads(refs)` gave way to the [download
+history](runtime-behavior.md#explorer-hydration-and-pending-downloads).
 
 See [container views](container-views.md) for the app extension point,
 read-only behavior and fallback rules. These methods use existing root-exported
 store/query contracts; there is no new package entry point or schema column.
-`buildRootContainerCreatePlan` takes `recipientUserEncryptionKey`
-(`UserEncryptionKeyTarget`) for the recipient's active user encryption key
-epoch instead of the removed `recipientEncapsulationPublicKey` option.
+[`buildRootContainerCreatePlan`](../../../packages/client-sdk/src/workflows/containers/root/create.ts)
+takes `recipientUserEncryptionKey` (`UserEncryptionKeyTarget`) for the
+recipient's active user encryption key epoch instead of the removed
+`recipientEncapsulationPublicKey` option.
 
 ## Document icons
 
@@ -47,7 +53,9 @@ epoch instead of the removed `recipientEncapsulationPublicKey` option.
 (`<pack>:<name>`; bare slugs read as none) in Loro `metadata` (`null` deletes
 the key: defaults are never stored) and projects it onto
 `document_projections.icon` (local SQLite migration v19). `DocumentSnapshot.icon`,
-`DocumentSummary.icon`, `ContainerItemRow`, `ContainerDocumentSidebarRow`,
+`DocumentSummary.icon`,
+[`ContainerItemRow`](../../../packages/client-sdk/src/workflows/container-contents/documentQueries/types.ts),
+[`ContainerDocumentSidebarRow`](../../../packages/client-sdk/src/workflows/container-contents/documentQueries/types.ts),
 `DocumentSearchResultRow`, `DocumentInfo.local`, and `BlobInfoDocumentReference`
 expose the projected icon. Adding required `setIcon` on `DocumentStore` and
 `icon` on `DocumentSnapshot` is a source-level change for host-implemented
@@ -60,8 +68,8 @@ Supported package entry points:
 
 | Entry point | Use for |
 | --- | --- |
-| `@tearleads/client-sdk` | `Tearleads`, SDK service types, local keyring helpers, document contracts, sync diagnostics, stores, purchase capabilities, [`BlobAttachmentService`](configuration.md#blob-attachment-service) (`uploadDocumentAttachment` requires `verifiedDocumentVersion` and `detachDocumentAttachment` requires `documentVersionVector`, the version the caller checked the slot at; the service adds the document's processed cursor itself; use `withExpectedDownloads(documentId, sizesBySlot)` for bounded fixture verification; the service replaced the free `uploadDocumentAttachment`, `hydrateDocumentAttachmentBlobs`, and `decryptDocumentAttachmentBlob` exports), the `PrincipalPolicyService` type of workflow runtime views' `principalPolicies` field, [`ContainerMutationService`](configuration.md#container-mutation-service) (which replaced the free `createRemoteContainer`, `shareRemoteContainer`, `moveRemoteContainer`, `rekeyRemoteContainer`, and `revokeRemoteContainer` exports), [`RemoteDocumentService`](configuration.md#remote-document-service) (which replaced the free `syncRemoteDocument` and `createRemoteDocument` exports, with `SyncRemoteDocumentRequest` in place of `SyncRemoteDocumentInput`; `validateDocumentSyncUpdateImports` returns `DocumentSyncImportVerdicts` instead of throwing, now with `heldUpdateIds` and `runtimeFailures` and taking `knownVoids` as a map from update id to void stage, `SyncRemoteDocumentResult` reports `voidedUpdates` and `hasHeldPull`, a `validateIncomingUpdates` that returns no verdicts fails the pass, and `assertNoVoidedDocumentSyncUpdates` with `VoidedDocumentSyncUpdate` restores a fail-on-void pass and returns the verdicts), `ContainerSyncWatermarkRepository` (which replaced `loadContainerSyncWatermark(execSql, lane)` and `saveContainerSyncWatermark(execSql, lane, watermark)` with `new ContainerSyncWatermarkRepository(execSql, now?)` and its `loadWatermark(lane)`, `saveWatermark(lane, watermark, { stillCurrent }?)` returning whether it committed, `loadWatermarkRecords`, `loadCheckRecords`, `markChecked`, `recordLaneFetch`, and `listSettledContainerDocumentLaneIds`), `DocumentContainerProjectionRepository` (which replaced the free `initializeDocumentLinksSchema`, `listDocumentLinkedContainerIds`, and `replaceDocumentLinks` exports), and public workflow symbols. `containerContents.discoverContainerDocuments` accepts an `onPendingDiscovery` callback with the retry delay in milliseconds. A disposable client can set `verificationDeadline` when constructed, pass `requestSignal` to cancel command work while still allowing logout, or set `automaticSessionRenewal` to false to use one sign-in for a bounded command. |
-| `@tearleads/client-sdk/sqlite` | SQLite worker runtime factory, executor contracts, opt-in measurement observers (`observeClientSqlStatements`, `observeClientSqlMutations`, reporting SQL text, bind counts without values, durations, and mutation-lock waits/holds), the error a cross-tab runtime gives its worker-error listeners and in-flight requests when the owner tab holding its database closes or the worker revokes its idle transaction (`DatabaseConnectionLostError`, `isDatabaseConnectionLostError`), `isDatabaseTransactionBusyError` for a statement refused unrun behind another tab's transaction, `classifyDatabaseFailure` (`DatabaseFailureKind`) and `retryWhileDatabaseBusy` (`DATABASE_BUSY_RUN_LIMIT` runs) to keep it out of retry budgets, adapter helpers, and [local schema migration](../../../packages/client-sdk/src/data/sqlite/migrations/README.md) (`ensureLocalSchemaMigrated` at boot; `withLocalSchemaMigrationLock`, `migrateLocalSchema`, `LocalSchemaMigrationLockTimeoutError` / `isLocalSchemaMigrationLockTimeoutError`, and the ledger check in a backup restore) |
+| `@tearleads/client-sdk` | [`Tearleads`](../../../packages/client-sdk/src/Tearleads.ts), SDK service types, local keyring helpers, document contracts, sync diagnostics, stores, purchase capabilities, [`BlobAttachmentService`](configuration.md#blob-attachment-service) (`uploadDocumentAttachment` requires `verifiedDocumentVersion` and `detachDocumentAttachment` requires `documentVersionVector`, the version the caller checked the slot at; the service adds the document's processed cursor itself; use `withExpectedDownloads(documentId, sizesBySlot)` for bounded fixture verification; the service replaced the free `uploadDocumentAttachment`, `hydrateDocumentAttachmentBlobs`, and `decryptDocumentAttachmentBlob` exports), the [`PrincipalPolicyService`](../../../packages/client-sdk/src/workflows/principals/principalPolicyService.ts) type of workflow runtime views' `principalPolicies` field, [`ContainerMutationService`](configuration.md#container-mutation-service) (which replaced the free `createRemoteContainer`, `shareRemoteContainer`, `moveRemoteContainer`, `rekeyRemoteContainer`, and `revokeRemoteContainer` exports), [`RemoteDocumentService`](configuration.md#remote-document-service) (which replaced the free `syncRemoteDocument` and `createRemoteDocument` exports, with [`SyncRemoteDocumentRequest`](../../../packages/client-sdk/src/workflows/documents/sync/remoteDocumentSyncPass.ts) in place of `SyncRemoteDocumentInput`; [`validateDocumentSyncUpdateImports`](../../../packages/client-sdk/src/data/documents/shared/sync/documentSyncImportVerdicts.ts) returns [`DocumentSyncImportVerdicts`](../../../packages/client-sdk/src/data/documents/shared/sync/documentUpdateVerdict.ts) instead of throwing, now with `heldUpdateIds` and `runtimeFailures` and taking `knownVoids` as a map from update id to void stage, [`SyncRemoteDocumentResult`](../../../packages/client-sdk/src/data/documents/shared/sync/documentSyncTypes.ts) reports `voidedUpdates` and `hasHeldPull`, a `validateIncomingUpdates` that returns no verdicts fails the pass, and [`assertNoVoidedDocumentSyncUpdates`](../../../packages/client-sdk/src/data/documents/shared/sync/documentUpdateVerdict.ts) with [`VoidedDocumentSyncUpdate`](../../../packages/client-sdk/src/data/documents/shared/sync/documentUpdateVerdict.ts) restores a fail-on-void pass and returns the verdicts), [`ContainerSyncWatermarkRepository`](../../../packages/client-sdk/src/data/persistence/container-contents/containerSyncWatermarkPersistence.ts) (which replaced `loadContainerSyncWatermark(execSql, lane)` and `saveContainerSyncWatermark(execSql, lane, watermark)` with `new ContainerSyncWatermarkRepository(execSql, now?)` and its `loadWatermark(lane)`, `saveWatermark(lane, watermark, { stillCurrent }?)` returning whether it committed, `loadWatermarkRecords`, `loadCheckRecords`, `markChecked`, `recordLaneFetch`, and `listSettledContainerDocumentLaneIds`), [`DocumentContainerProjectionRepository`](../../../packages/client-sdk/src/data/persistence/container-contents/documentContainerProjectionPersistence.ts) (which replaced the free `initializeDocumentLinksSchema`, `listDocumentLinkedContainerIds`, and `replaceDocumentLinks` exports), and public workflow symbols. `containerContents.discoverContainerDocuments` accepts an `onPendingDiscovery` callback with the retry delay in milliseconds. A disposable client can set `verificationDeadline` when constructed, pass `requestSignal` to cancel command work while still allowing logout, or set `automaticSessionRenewal` to false to use one sign-in for a bounded command. |
+| `@tearleads/client-sdk/sqlite` | SQLite worker runtime factory, executor contracts, opt-in measurement observers ([`observeClientSqlStatements`](../../../packages/client-sdk/src/data/sqlite/observer/sqlObserver.ts), [`observeClientSqlMutations`](../../../packages/client-sdk/src/data/sqlite/observer/sqlObserver.ts), reporting SQL text, bind counts without values, durations, and mutation-lock waits/holds), the error a cross-tab runtime gives its worker-error listeners and in-flight requests when the owner tab holding its database closes or the worker revokes its idle transaction ([`DatabaseConnectionLostError`](../../../packages/sqlite-worker/src/workerCrash.ts), [`isDatabaseConnectionLostError`](../../../packages/sqlite-worker/src/workerCrash.ts)), [`isDatabaseTransactionBusyError`](../../../packages/client-sdk/src/data/sqlite/availability/databaseUnavailable.ts) for a statement refused unrun behind another tab's transaction, [`classifyDatabaseFailure`](../../../packages/client-sdk/src/data/sqlite/availability/databaseBusyRetry.ts) ([`DatabaseFailureKind`](../../../packages/client-sdk/src/data/sqlite/availability/databaseBusyRetry.ts)) and [`retryWhileDatabaseBusy`](../../../packages/client-sdk/src/data/sqlite/availability/databaseBusyRetry.ts) ([`DATABASE_BUSY_RUN_LIMIT`](../../../packages/client-sdk/src/data/sqlite/availability/databaseBusyRetry.ts) runs) to keep it out of retry budgets, adapter helpers, and [local schema migration](../../../packages/client-sdk/src/data/sqlite/migrations/README.md) ([`ensureLocalSchemaMigrated`](../../../packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts) at boot; [`withLocalSchemaMigrationLock`](../../../packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts), [`migrateLocalSchema`](../../../packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts), [`LocalSchemaMigrationLockTimeoutError`](../../../packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts) / [`isLocalSchemaMigrationLockTimeoutError`](../../../packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts), and the ledger check in a backup restore) |
 | `@tearleads/client-sdk/sqlite/worker.js` | The SQLite worker module a host serves for `createSQLiteRuntime` |
 | `@tearleads/client-sdk/sqlite/sqlite3.wasm` | The SQLite WebAssembly the host serves beside `worker.js` |
 | `@tearleads/client-sdk/sqlite/sqlite3-licenses.md` | The licenses that ship with the two SQLite files |
@@ -90,9 +98,9 @@ Container KEK-history recovery is public workflow surface:
 `ContainerMutationService.rekeyRemoteContainer` performs an explicit rotation
 (and, with `keyringEntriesOverride`, the repair that replaces a poisoned
 [keyring snapshot](../../glossary/keys.md#container-kek-keyring)),
-`rebuildKeyringEntriesFromLog` reconstructs history from the
-`GET /containers/:id/kek-log`
-[bridge log](../../glossary/keys.md#container-kek-predecessor-bridge), and
+[`rebuildKeyringEntriesFromLog`](../../../packages/client-sdk/src/data/documents/shared/containerKek/keyringLogWalk.ts)
+reconstructs history from the `GET /containers/:id/kek-log` [bridge
+log](../../glossary/keys.md#container-kek-predecessor-bridge), and
 `recoverKeyringEntryFromWraps` recovers a bridge-severed epoch from the caller's
 retained recipient envelope. An override must name exactly the epoch ids of the
 container's verified signed lineage: a foreign id is refused as
@@ -145,8 +153,9 @@ Principal-policy writes
 the committed head, its server-assigned `createdAt`, and container results,
 never an echo of the submitted state. The SDK refuses a head other than the one
 its authored request commits to and rebuilds the current artifacts from that
-request. Group revocation returns `OrganizationGroupMutationReceipt`, that
-acknowledgement; `addUserToGroup` and `removeUserFromGroup` return
+request. Group revocation returns
+[`OrganizationGroupMutationReceipt`](../../../packages/client-sdk/src/client/organizations/organizationsTypes.ts),
+that acknowledgement; `addUserToGroup` and `removeUserFromGroup` return
 `OrganizationGroupMutationResult`, that receipt plus the read model the SDK
 reconciled after the commit, which a caller applies instead of reading it again;
 `createGroup` adds the same field to its group. Each atomically retains current
@@ -194,13 +203,13 @@ offers the same confirmed discard action. See [principal policy
 outcomes](../principals/principal-policy-outcomes.md) for scope and limits.
 
 `session.registerIdentity(options)` requires `acceptedLegalTermsVersion`: the
-root `LEGAL_TERMS_VERSION`, once the person agrees to the documents at
-`LEGAL_DOCUMENT_URLS`. The API records the revision and registration time on
-the identity. It refuses other revisions with 409 and code
-`legal_terms_outdated`, which registration throws as `LegalTermsOutdatedError`.
-`session.boundUserId()` reads, from local state only, the account this device
-already binds the current key to; registration declines such a key, so a host
-signs it back in without asking for an agreement.
+root [`LEGAL_TERMS_VERSION`](../../../packages/validators/src/legalTerms.ts),
+once the person agrees to the documents at `LEGAL_DOCUMENT_URLS`. The API
+records the revision and registration time on the identity. It refuses other
+revisions with 409 and code `legal_terms_outdated`, which registration throws as
+`LegalTermsOutdatedError`. `session.boundUserId()` reads, from local state only,
+the account this device already binds the current key to; registration declines
+such a key, so a host signs it back in without asking for an agreement.
 
 Ordinary `session.createOrganization` calls durably coalesce unresolved attempts
 for the same identity and full inputs, including concurrent calls and retries
@@ -216,7 +225,8 @@ A container's first direct grant has the matching precondition: the chain above
 it must be current, since its new grantee could not repair it; the API refuses
 one below a stale chain with `container_ancestor_rekeys_required`.
 A group policy change rematerializes the group's granted containers, and a
-rekey or revoke among them is a rotation like any other: `addOrganizationGroupUser`,
+rekey or revoke among them is a rotation like any other:
+[`addOrganizationGroupUser`](../../../packages/client-sdk/src/workflows/organizations/principalPolicy/index.ts),
 `removeOrganizationGroupUser`, and the other group mutations answer the same
 refusal through the prepared batch's `carry` step, which re-signs the whole
 batch parent-first with the named rekeys woven in (a named container the batch
@@ -233,12 +243,12 @@ included, because a grant cites the parent's current epoch and the container's
 key epoch must pin it. An adapter without `rekeyContainer` cannot make that
 repair and gets a plain error, not one that names another member; a sharer who
 cannot reach a stale level gets `ContainerKekRepairInaccessibleError`. Under
-this rule a stale container is never above a granted one, so an honest inline repair
-never strands anything. The API still checks: a document write refused that way
-fails with `document_sync_descendant_rekeys_required`, and the sync pass retries
-with its repairs committed standalone, where each carries its own descendants.
-A blob bind or detach refused that way is an uncoded 409; the document's next
-sync pass makes the path current.
+this rule a stale container is never above a granted one, so an honest inline
+repair never strands anything. The API still checks: a document write refused
+that way fails with `document_sync_descendant_rekeys_required`, and the sync
+pass retries with its repairs committed standalone, where each carries its own
+descendants. A blob bind or detach refused that way is an uncoded 409; the
+document's next sync pass makes the path current.
 
 If a writer still meets a stale ancestor it cannot re-key (a dishonest server, a
 tree past [the cap](../../limits-hard.md#limits-that-trade-write-liveness), or a
@@ -249,10 +259,11 @@ instead of failing the sync lane; built-in stores keep its message, not the
 code, on the [write-queue row](../../sync/edge-cases.md#queue-statuses).
 Its writes stay queued, and built-in stores re-run the pass on the next
 `container_path_changed` hint. Hosts that author container-scoped writes
-directly can call `classifyContainerWriteRefusal` on a thrown error:
-`repair-required` is retryable, `repair-inaccessible` waits on another member
-and names the container, and `unauthorized` is a `ContainerAuthorAccessError`.
-`ContainerKekRepairRequiredError` and its subclass
+directly can call
+[`classifyContainerWriteRefusal`](../../../packages/client-sdk/src/workflows/containers/writeRefusal.ts)
+on a thrown error: `repair-required` is retryable, `repair-inaccessible` waits
+on another member and names the container, and `unauthorized` is a
+`ContainerAuthorAccessError`. `ContainerKekRepairRequiredError` and its subclass
 `ContainerKekRepairInaccessibleError` are exported for `instanceof` checks. A
 local create or move whose path would exceed the readable length throws
 `ContainerPathTooDeepError` (`code` `container_path_too_deep`) before anything
@@ -261,11 +272,11 @@ refuses with that code is abandoned and its previous placement restored.
 
 Principal rotations and membership changes rematerialize every retained group
 grant against the new current principal head in the same transaction, so
-`recoverKeyringEntryFromWraps` resolves group-addressed anchors through current
-verified principal policies. Rematerialization wraps only a container's current
-epoch: an older epoch whose only anchor is a group wrap from before a principal
-key rotation fails with `HistoricalWrapUnavailableError`
-(`principal-key-unreachable`). See
+[`recoverKeyringEntryFromWraps`](../../../packages/client-sdk/src/data/documents/shared/containerKek/keyringRebuild.ts)
+resolves group-addressed anchors through current verified principal policies.
+Rematerialization wraps only a container's current epoch: an older epoch whose
+only anchor is a group wrap from before a principal key rotation fails with
+`HistoricalWrapUnavailableError` (`principal-key-unreachable`). See
 [keying-design.md](../../keying-design/container-keks.md#container-key-epoch-database-row).
 
 ### Principal identity contracts
@@ -286,10 +297,10 @@ invented default or a request origin with the API base path stripped:
 
 | Root export | Identity material used by the writer |
 | --- | --- |
-| `buildInitialGroupPolicyRequest`, `buildInitialMemberGroupPolicyRequest` | `signerUserId`, `signingKeyPair`, and `creatorEncapsulationKeyPair` for the founding member |
-| `buildInitialOrganizationPolicyRequest` | `userId`, `signingKeyPair`, and `encapsulationPublicKey` |
+| [`buildInitialGroupPolicyRequest`](../../../packages/client-sdk/src/data/principals/principalPolicyRequest.ts), [`buildInitialMemberGroupPolicyRequest`](../../../packages/client-sdk/src/data/principals/principalPolicyRequest.ts) | `signerUserId`, `signingKeyPair`, and `creatorEncapsulationKeyPair` for the founding member |
+| [`buildInitialOrganizationPolicyRequest`](../../../packages/client-sdk/src/data/principals/organizationPolicyRequest.ts) | `userId`, `signingKeyPair`, and `encapsulationPublicKey` |
 | `createOrganizationGroup` | Forwards the domain with the creator's signing and encapsulation keys to group-policy construction |
-| `registerIdentity` (`RegisterIdentityInput`) | The local root’s `deriveRegistrationOrganizationId(rootContainerId)` fixes the personal organization ID before registration. Newly generated user ID with `signingKeyPair` and `encapsulationKeyPair`, before the first local self pin |
+| `registerIdentity` ([`RegisterIdentityInput`](../../../packages/client-sdk/src/workflows/registration/registerIdentity.ts)) | The local root’s [`deriveRegistrationOrganizationId(rootContainerId)`](../../../packages/client-sdk/src/workflows/registration/bootstrapRootContainer.ts) fixes the personal organization ID before registration. Newly generated user ID with `signingKeyPair` and `encapsulationKeyPair`, before the first local self pin |
 
 `TearleadsOptions.identityTrustDomain` remains an optional host override. The
 client canonicalizes it; otherwise it canonicalizes an absolute `apiBaseUrl` or
@@ -308,18 +319,20 @@ admission. Shared provisioning orchestration, signer collection,
 identity-commitment helpers, and roster-admission evidence remain
 package-private; this change adds no root export or deep-import entry point.
 
-The existing callable `TrustedUserIdentityResolver` may expose
-`withPinnedIdentities(ids, verify, { publish })` for structural commitment
-checks. The built-in gateway batch-reads immutable pins, revalidates both keys
-and their fingerprints, and passes a scoped resolver to `verify`; self identity
-retains ordinary resolution. A missing pin yields the endpoint's validated
-candidate without pinning it. The gateway pins those candidates as `observed`
-only when `verify` succeeds with `publish` set, which callers set only after the
-projection's signed state verified. The callback must not retain its resolver
-for later work. Plain callable resolvers remain valid and use the ordinary
-per-user path. This capability does not admit recipients, raise provenance, or
-change direct resolution and signer-refetch conflict checks. A changed database,
-account, or runtime generation invalidates the scoped operation.
+The existing callable
+[`TrustedUserIdentityResolver`](../../../packages/client-sdk/src/data/trustedUserIdentity/types.ts)
+may expose `withPinnedIdentities(ids, verify, { publish })` for structural
+commitment checks. The built-in gateway batch-reads immutable pins, revalidates
+both keys and their fingerprints, and passes a scoped resolver to `verify`; self
+identity retains ordinary resolution. A missing pin yields the endpoint's
+validated candidate without pinning it. The gateway pins those candidates as
+`observed` only when `verify` succeeds with `publish` set, which callers set
+only after the projection's signed state verified. The callback must not retain
+its resolver for later work. Plain callable resolvers remain valid and use the
+ordinary per-user path. This capability does not admit recipients, raise
+provenance, or change direct resolution and signer-refetch conflict checks. A
+changed database, account, or runtime generation invalidates the scoped
+operation.
 
 ### Recipient admission
 
@@ -341,19 +354,20 @@ these are not a total network-request budget. Missing evidence, exhausted
 bounds, self-admission, cycles, and forward-only chains cannot establish trust.
 
 An otherwise valid but unauthenticated target raises
-`UnverifiedUserIdentityError` before the mutation; availability errors propagate
-separately. For group adds, Members advancing between proof and mutation raises
-retryable `ProjectionDependencyUnavailableError`; the caller must retry against
-the new head. Share admission is checked against the head current at admission
-and is not rechecked before the share. Bundle and current or
-signed-root-verified historical envelope contradictions raise `hash_mismatch`.
-Signer-pin conflicts remain hard verification failures; policy verification may
-reject them earlier as `signer_mismatch`. Chain admission never promotes a pin
-to `self` or `link`: `userIdentities.resolveVerified` and `createLinkFor` still
-require direct trust. Contacts and roster-profile creation do not gain
-chain-based admission. A valid chain trusts each authenticated administrator's
-vouch and cannot establish administrator honesty. No anchor-exchange, cold-start
-rollback, or global fork/currentness guarantee is added; see [roster
+[`UnverifiedUserIdentityError`](../../../packages/client-sdk/src/data/trustedUserIdentity/admission.ts)
+before the mutation; availability errors propagate separately. For group adds,
+Members advancing between proof and mutation raises retryable
+`ProjectionDependencyUnavailableError`; the caller must retry against the new
+head. Share admission is checked against the head current at admission and is
+not rechecked before the share. Bundle and current or signed-root-verified
+historical envelope contradictions raise `hash_mismatch`. Signer-pin conflicts
+remain hard verification failures; policy verification may reject them earlier
+as `signer_mismatch`. Chain admission never promotes a pin to `self` or `link`:
+`userIdentities.resolveVerified` and `createLinkFor` still require direct trust.
+Contacts and roster-profile creation do not gain chain-based admission. A valid
+chain trusts each authenticated administrator's vouch and cannot establish
+administrator honesty. No anchor-exchange, cold-start rollback, or global
+fork/currentness guarantee is added; see [roster
 vouching](trusted-user-identity.md#roster-vouching).
 
 ### Identity-format reset boundary
@@ -369,22 +383,25 @@ do not silently clear pins or checkpoints to make obsolete data load.
 
 ### Document identity
 
-`deriveStableDocumentId(localId)` plans a remote ID. Sync prefers a stored
-`DocumentRecord.documentId` or `DocumentRecord.recoveryDocumentId`.
-`createDocumentHeadLinkSetLoader(runtime)` verifies a known ID's signed links.
-Seed within the active organization. A verified purge returns `"purged"`.
-`documents.createSeeded` commits the initial content, including attachment
-metadata, in one online request and returns its verified placement.
-`resolveDocumentCreateAuthor(runtime)` returns the blob writer or `null`.
+[`deriveStableDocumentId(localId)`](../../../packages/client-sdk/src/data/documents/shared/stableDocumentId.ts)
+plans a remote ID. Sync prefers a stored `DocumentRecord.documentId` or
+`DocumentRecord.recoveryDocumentId`. `createDocumentHeadLinkSetLoader(runtime)`
+verifies a known ID's signed links. Seed within the active organization. A
+verified purge returns `"purged"`. `documents.createSeeded` commits the initial
+content, including attachment metadata, in one online request and returns its
+verified placement. `resolveDocumentCreateAuthor(runtime)` returns the blob
+writer or `null`.
 
 First-birth persistence returns a timestamp, `null` for an existing local row,
 or a `remote-alias` when another row owns the remote identity. A remote alias
 refuses duplicate creation. Reopen its persisted local ID without creation
 seeds, using the scoped workflow runtime and its readiness and access checks.
-`loadPersistedDocumentContent` returns a detached Loro document or `null` for
-an unhydrated shell. Call `free()` after inspecting the document.
-See [custom document persistence](custom-document-persistence.md) and
-[history, `documents.readFoundingUpdate`, and `documents.verifyHistory`](./document-history.md).
+[`loadPersistedDocumentContent`](../../../packages/client-sdk/src/workflows/documents/historyContent.ts)
+returns a detached Loro document or `null` for an unhydrated shell. Call
+`free()` after inspecting the document. See [custom document
+persistence](custom-document-persistence.md) and [history,
+`documents.readFoundingUpdate`, and
+`documents.verifyHistory`](./document-history.md).
 
 `documents.retryDownload({ localId, documentId })` pulls a synced document again
 to re-list its attachment bindings, resolving `false` when the record no longer
@@ -393,30 +410,36 @@ carries that `documentId`. A view a relink displaces goes read-only
 
 ### Unsaved document writes
 
-`hasPendingLocalDocumentWrites(domainScope)` synchronously reports whether any
-open document store in that domain scope holds local edits that are not durable
-in SQLite yet: queued writes, and applied edits whose save failed and that no
-later save or sync has covered. A store reports the two through
-`hasQueuedWrites()` and `hasUnsavedLocalEdits()`. Hosts can check it before an
-unload that would terminate the SQLite worker. A typing burst keeps at most one
-write in flight and one queued: a queued `setText` superseded by a newer
-`setText`, or an unguarded, non-deferred `setStructuredFields` patch whose
-every field newer unguarded, non-deferred patches set again, never persists on
-its own.
+[`hasPendingLocalDocumentWrites(domainScope)`](../../../packages/client-sdk/src/stores/documents/registry.ts)
+synchronously reports whether any open document store in that domain scope holds
+local edits that are not durable in SQLite yet: queued writes, and applied edits
+whose save failed and that no later save or sync has covered. A store reports
+the two through `hasQueuedWrites()` and `hasUnsavedLocalEdits()`. Hosts can
+check it before an unload that would terminate the SQLite worker. A typing burst
+keeps at most one write in flight and one queued: a queued `setText` superseded
+by a newer `setText`, or an unguarded, non-deferred `setStructuredFields` patch
+whose every field newer unguarded, non-deferred patches set again, never
+persists on its own.
 
 ### Runtime restart
 
-`getRuntimeHealth`, `subscribeRuntimeHealth`, and `prepareRuntimeRestart` (with
-`RuntimeHealthStatus`) let a host offer a reload after a Loro runtime failure
-([runtime restart](runtime-behavior.md#runtime-restart)).
+[`getRuntimeHealth`](../../../packages/client-sdk/src/workflows/documents/sync/runtimeRestart.ts),
+[`subscribeRuntimeHealth`](../../../packages/client-sdk/src/workflows/documents/sync/runtimeRestart.ts),
+and
+[`prepareRuntimeRestart`](../../../packages/client-sdk/src/workflows/documents/sync/runtimeRestart.ts)
+(with `RuntimeHealthStatus`) let a host offer a reload after a Loro runtime
+failure ([runtime restart](runtime-behavior.md#runtime-restart)).
 
 ### Host-controlled mutation admission
 
-`DocumentMutationGuard` and `DocumentMutationOptions` are named SDK root types.
-Pass `{ stillCurrent: () => current }` as the optional final argument to
-`addRow(fields, options)`, `updateRowFields(id, patch, options)`,
-`removeRow(id, options)`, or `setIcon(icon, options)`. `setStructuredFields`
-takes the same guard with `deferRemoteSync`; the others take only the guard.
+[`DocumentMutationGuard`](../../../packages/client-sdk/src/stores/documents/types.ts)
+and
+[`DocumentMutationOptions`](../../../packages/client-sdk/src/stores/documents/types.ts)
+are named SDK root types. Pass `{ stillCurrent: () => current }` as the optional
+final argument to `addRow(fields, options)`,
+`updateRowFields(id, patch, options)`, `removeRow(id, options)`, or
+`setIcon(icon, options)`. `setStructuredFields` takes the same guard with
+`deferRemoteSync`; the others take only the guard.
 
 `stillCurrent` must be synchronous and side-effect-free. The store checks it
 after readiness and when the local write queue admits the operation, before
@@ -437,60 +460,65 @@ Existing unsaved edits remain available for a separately admitted retry.
 ### Queued document updates
 
 The store merges queued updates under a fresh id. Adapters implement
-`replaceQueuedPendingUpdates` (a `QueuedPendingUpdateRecord` keeps its `origin`)
-and `settleAttachmentRemovalMarker` (`SettleAttachmentRemovalMarkerInput`,
-`AttachmentRemovalMarkerObservation`, `AttachmentRemovalMarkerSettlement`,
-`AttachmentRemovalMarker`); create and commit persist `attachmentNames`. See
-[custom document persistence](custom-document-persistence.md).
+`replaceQueuedPendingUpdates` (a
+[`QueuedPendingUpdateRecord`](../../../packages/client-sdk/src/data/persistence/documents/records/documentPersistenceTypes.ts)
+keeps its `origin`) and `settleAttachmentRemovalMarker`
+(`SettleAttachmentRemovalMarkerInput`, `AttachmentRemovalMarkerObservation`,
+`AttachmentRemovalMarkerSettlement`, `AttachmentRemovalMarker`); create and
+commit persist `attachmentNames`. See [custom document
+persistence](custom-document-persistence.md).
 
 ### Peer rebase
 
-`SyncRemoteDocumentRequest.rebaseOntoFreshPeer` takes a `DocumentPeerRebaser`,
+`SyncRemoteDocumentRequest.rebaseOntoFreshPeer` takes a
+[`DocumentPeerRebaser`](../../../packages/client-sdk/src/workflows/documents/sync/remoteDocumentSyncPass.ts),
 receiving a `PeerRefusal` (`kind`: `PeerRefusalKind`, `peerFrontiers`) and
 resolving to a `DocumentPeerRebaseOutcome`
 ([sync](configuration.md#sync-and-container-recitation)); `parked` reports
 `DOCUMENT_PEER_RESTORE_AWAITS_OWNER_ERROR_CODE`, defers queued writes in
 pull-only mode, and wakes when restored or when the owner calls
-`tearleads.documents.allowPeerRestore(documentId, true)`
-([peer ownership](../../sync/peer-ownership.md#after-a-stale-recreation)).
+`tearleads.documents.allowPeerRestore(documentId, true)` ([peer
+ownership](../../sync/peer-ownership.md#after-a-stale-recreation)).
 `DocumentsPersistence.installPeerRebase` takes a `DocumentPeerRebaseInstall`
 (`"fork"` with `DocumentPeerRebaseRecord`, or `"relay"`) with ordered
-`pendingUpdates` segments
-([custom document persistence](custom-document-persistence.md)).
-`DocumentRecord.peerSalt` and `committedVersion` persist the rebased peer and
-acknowledged plus causally closed pulled spans.
+`pendingUpdates` segments ([custom document
+persistence](custom-document-persistence.md)). `DocumentRecord.peerSalt` and
+`committedVersion` persist the rebased peer and acknowledged plus causally
+closed pulled spans.
 
 ### Organization data usage
 
 `Organizations.loadDataUsage()` returns the active organization's synced usage
 as the server counts it, and `loadLocalDataUsage()` the last copy of it cached
 on this device. `loadDeviceDataUsage()` instead measures what this device
-stores for the active organization and resolves `OrganizationDeviceDataUsage`,
+stores for the active organization and resolves
+[`OrganizationDeviceDataUsage`](../../../packages/client-sdk/src/workflows/organizations/readModel/deviceDataUsage.ts),
 or null when no organization runtime is active; it rejects if the local read
 fails. Its fields mirror `OrganizationDataUsage` without update counts:
 `documents.breakdown` holds one
-`OrganizationDeviceDocumentUsageCategoryBreakdown` per category, zero-filled
-and in `ORGANIZATION_DOCUMENT_USAGE_CATEGORIES` order, classified by the
-server's rules. Document bytes are the stored sizes of each document's keys,
-history, and projected text; `blobs` counts each downloaded attachment or
-pending upload once by its recorded plaintext size. The figures are logical
-sizes, so they exclude SQLite page overhead and blob encryption envelopes and
-are not comparable one-to-one with synced usage.
+`OrganizationDeviceDocumentUsageCategoryBreakdown` per category, zero-filled and
+in `ORGANIZATION_DOCUMENT_USAGE_CATEGORIES` order, classified by the server's
+rules. Document bytes are the stored sizes of each document's keys, history, and
+projected text; `blobs` counts each downloaded attachment or pending upload once
+by its recorded plaintext size. The figures are logical sizes, so they exclude
+SQLite page overhead and blob encryption envelopes and are not comparable
+one-to-one with synced usage.
 
 ### Purchase capabilities
 
-`OrganizationBillingView` carries `subscriptionSource` and `canCancelDirectly`
-from the server billing snapshot. Use that snapshot to choose purchase controls
-and inline Stripe cancellation; a native owner can still have a quarantined
-Stripe subscription to cancel. Fetch the management URL separately for a native
-store link. A URL lookup failure must not hide cancellation.
+[`OrganizationBillingView`](../../../packages/client-sdk/src/workflows/organizations/billing.ts)
+carries `subscriptionSource` and `canCancelDirectly` from the server billing
+snapshot. Use that snapshot to choose purchase controls and inline Stripe
+cancellation; a native owner can still have a quarantined Stripe subscription to
+cancel. Fetch the management URL separately for a native store link. A URL
+lookup failure must not hide cancellation.
 
 Org sync billing exposes two provider-neutral capabilities:
 
 | Capability | Who owns the payment UI | Injected by |
 | --- | --- | --- |
-| `PurchasesCapability` | App Store or Play via RevenueCat; web and desktop use the stub | `AppHostConfig.createPurchases` |
-| `DirectCheckoutCapability` | The app around Stripe's mounted element | `AppHostConfig.createDirectCheckout` |
+| [`PurchasesCapability`](../../../packages/client-sdk/src/client/billing/purchases.ts) | App Store or Play via RevenueCat; web and desktop use the stub | `AppHostConfig.createPurchases` |
+| [`DirectCheckoutCapability`](../../../packages/client-sdk/src/client/billing/directCheckout.ts) | The app around Stripe's mounted element | `AppHostConfig.createDirectCheckout` |
 
 Both have unavailable stubs. Web loads no RevenueCat SDK and purchases only
 through direct checkout. `mount` takes the price the form shows, not a client
@@ -514,8 +542,9 @@ admin chose against) returns `upgraded` (charged now and applied), `scheduled`
 (at renewal), or `kept`; it throws `billing_plan_change_payment_failed` for a
 declined upgrade and `billing_plan_change_unavailable` for a plan it cannot
 change to now, including when the current plan changed meanwhile. Native
-purchases are personal-org only. Handle `PurchaseAlreadyOwnedError` with
-`purchases.moveNativeSubscription`: verify the receipt, prepare a fresh org
+purchases are personal-org only. Handle
+[`PurchaseAlreadyOwnedError`](../../../packages/client-sdk/src/client/billing/purchaseErrors.ts)
+with `purchases.moveNativeSubscription`: verify the receipt, prepare a fresh org
 outside the claim deadline, claim it, then publish attribution. Identity pending
 means retry; provider stalled means restart. Before purchase or restore, use
 `checkNativePurchaseEligibility(organizationId, store)` to block a second
@@ -538,17 +567,21 @@ run in progress unless it passes `fresh: true`, which waits out a run begun
 before the call and shares only a later one (as does
 `ensureDocumentCalendarIndex`).
 `tearleads.containerContents.searchDocuments(input)` (and the lower-level
-`searchLocalDocuments` workflow) searches hydrated local documents globally or
-within a folder subtree, ranking word/prefix matches ahead of mid-token trigram
-substring matches, excluding hidden document kinds, hidden tombstone holds, and
-unhydrated remote discovery shells (reported in `unhydratedDocumentCount`).
-Document projector definitions may supply `extractSearchText` to exclude
-sensitive fields from indexed text and snippets.
+[`searchLocalDocuments`](../../../packages/client-sdk/src/workflows/container-contents/search/searchDocuments.ts)
+workflow) searches hydrated local documents globally or within a folder subtree,
+ranking word/prefix matches ahead of mid-token trigram substring matches,
+excluding hidden document kinds, hidden tombstone holds, and unhydrated remote
+discovery shells (reported in `unhydratedDocumentCount`). Document projector
+definitions may supply `extractSearchText` to exclude sensitive fields from
+indexed text and snippets.
 
 ### Local calendar index
 
 `tearleads.containerContents.ensureDocumentCalendarIndex(options?)` (and the
-lower-level `backfillDocumentCalendarIndex` / `ensureDocumentCalendarSchema`
+lower-level
+[`backfillDocumentCalendarIndex`](../../../packages/client-sdk/src/workflows/documents/calendar/documentCalendarBackfill.ts)
+/
+[`ensureDocumentCalendarSchema`](../../../packages/client-sdk/src/data/persistence/documents/internal/documentCalendarIndexPersistence.ts)
 workflows) initializes the local SQLite calendar tables
 (`document_calendar_index`, `document_calendar_items`, and the external-content
 FTS5 virtual tables `document_calendar_items_fts_word` and
@@ -573,29 +606,31 @@ calendar-capable kinds; when omitted, it counts all unhydrated visible documents
 in scope.
 
 Document projectors supply `extractCalendarItems` returning source metadata and
-items, normalized by `normalizeDocumentCalendarProjection` (also invoked by
-`extractStoredDocumentCalendarProjection`). Root exports also expose `DOCUMENT_CALENDAR_CATEGORIES`,
-`DOCUMENT_CALENDAR_RECURRENCES`, `isDocumentCalendarCategory`,
-`isDocumentCalendarRecurrence`, `isValidIsoCalendarDate`, and
-`isValidCalendarClockTime`. Normalization drops items with invalid dates,
-unknown categories, or empty/`>256`-char `itemKey`s, clamps
-`endDate`/`repeatUntil` earlier than `startDate` up to `startDate`, caps each
-document at 5,000 deduplicated items (last `itemKey` wins even past the cap),
-and canonically sorts `exdates`.
+items, normalized by
+[`normalizeDocumentCalendarProjection`](../../../packages/client-sdk/src/data/documents/documentCalendarProjection.ts)
+(also invoked by `extractStoredDocumentCalendarProjection`). Root exports also
+expose `DOCUMENT_CALENDAR_CATEGORIES`, `DOCUMENT_CALENDAR_RECURRENCES`,
+`isDocumentCalendarCategory`, `isDocumentCalendarRecurrence`,
+`isValidIsoCalendarDate`, and `isValidCalendarClockTime`. Normalization drops
+items with invalid dates, unknown categories, or empty/`>256`-char `itemKey`s,
+clamps `endDate`/`repeatUntil` earlier than `startDate` up to `startDate`, caps
+each document at 5,000 deduplicated items (last `itemKey` wins even past the
+cap), and canonically sorts `exdates`.
 
 ### Local document indexes
 
-`tearleads.deviceFirst.open().documentIndexes` (`DocumentIndexes`) keeps both
-indexes above current in the background for its domain scope. `retain()` starts
-it and returns a release; retains nest, and the last release stops indexing and
-cancels a running pass. While retained, it runs one pass per index once the
-scope's database is ready, and another after each document of the scope is saved
-or deleted locally, whether by a local edit or a synced update; changes during a
-pass fold into one follow-up pass. A pass rebuilds each changed document from
-its durable history, so the indexes match the saved documents whichever write
-path saved them; a write that bypasses the document stores, and so sends no
-notification, reaches them at the next pass. `getSnapshot()` returns a
-`DocumentIndexesSnapshot` holding a `search` and a `calendar`
+`tearleads.deviceFirst.open().documentIndexes`
+([`DocumentIndexes`](../../../packages/client-sdk/src/client/deviceFirst/documentIndexes.ts))
+keeps both indexes above current in the background for its domain scope.
+`retain()` starts it and returns a release; retains nest, and the last release
+stops indexing and cancels a running pass. While retained, it runs one pass per
+index once the scope's database is ready, and another after each document of the
+scope is saved or deleted locally, whether by a local edit or a synced update;
+changes during a pass fold into one follow-up pass. A pass rebuilds each changed
+document from its durable history, so the indexes match the saved documents
+whichever write path saved them; a write that bypasses the document stores, and
+so sends no notification, reaches them at the next pass. `getSnapshot()` returns
+a `DocumentIndexesSnapshot` holding a `search` and a `calendar`
 `DocumentIndexSnapshot`: a `DocumentIndexState` (`idle`, `indexing`, `ready`, or
 `error`) and a `revision` that advances when a finished pass may have changed
 query results, so hosts re-run their queries when it moves. An index becomes
@@ -603,54 +638,60 @@ query results, so hosts re-run their queries when it moves. An index becomes
 revision. `subscribe(listener)` reports snapshot changes, and `requestRefresh()`
 re-runs both passes and advances both revisions for writes this process cannot
 hear about, such as another tab's. Retiring the scope stops it. Its passes call
-`ensureDocumentSearchIndex` and `ensureDocumentCalendarIndex` with `fresh:
-true`, so a pass never shares a run that began before the save that requested
-it; hosts can still call either for one pass on demand.
+`ensureDocumentSearchIndex` and `ensureDocumentCalendarIndex` with
+`fresh: true`, so a pass never shares a run that began before the save that
+requested it; hosts can still call either for one pass on demand.
 
 ### Local backup
 
-`exportLocalBackupToSink`, `exportLocalBackupBytes`,
+[`exportLocalBackupToSink`](../../../packages/client-sdk/src/workflows/backup/exportBackup.ts),
+[`exportLocalBackupBytes`](../../../packages/client-sdk/src/workflows/backup/exportBackup.ts),
 `restoreLocalBackupFromSource`, `restoreLocalBackupBytes`,
-`backupFileRequiresPassword`, `readBackupFileHeader`,
-`inspectBackupManifest`, and `createBackupFileName` (along with constants
-`BACKUP_FORMAT_VERSION`, `BACKUP_FILE_EXTENSION`, `BACKUP_HEADER_SIZE`,
-`BACKUP_MIME_TYPE`, and the `Backup*`, `ExportLocalBackup*`, and
-`RestoreLocalBackup*` types) implement the streamed `.tbu` local backup format
-(currently version `19`). Pre-v19 backups are strictly refused without legacy
-conversion. Password-protected exports derive a 256-bit AES-GCM key with
-PBKDF2-HMAC-SHA-256 (`600,000` rounds) and authenticate the 56-byte file header
-and each 12-byte chunk header as AES-256-GCM AAD with per-chunk derived IVs.
-Restore authenticates the full stream through its `END` chunk, validates DDL and
-principal identity tables, and runs a dry-run security-anchor preflight before
-writing attachment bytes or replacing SQLite tables; a purge checkpoint conflict
-records an incident and throws `BackupRestoreConflictError` (wrapping
+`backupFileRequiresPassword`, `readBackupFileHeader`, `inspectBackupManifest`,
+and `createBackupFileName` (along with constants `BACKUP_FORMAT_VERSION`,
+`BACKUP_FILE_EXTENSION`, `BACKUP_HEADER_SIZE`, `BACKUP_MIME_TYPE`, and the
+`Backup*`, `ExportLocalBackup*`, and `RestoreLocalBackup*` types) implement the
+streamed `.tbu` local backup format (currently version `19`). Pre-v19 backups
+are strictly refused without legacy conversion. Password-protected exports
+derive a 256-bit AES-GCM key with PBKDF2-HMAC-SHA-256 (`600,000` rounds) and
+authenticate the 56-byte file header and each 12-byte chunk header as
+AES-256-GCM AAD with per-chunk derived IVs. Restore authenticates the full
+stream through its `END` chunk, validates DDL and principal identity tables, and
+runs a dry-run security-anchor preflight before writing attachment bytes or
+replacing SQLite tables; a purge checkpoint conflict records an incident and
+throws `BackupRestoreConflictError` (wrapping
 `DocumentPurgeCheckpointConflictError`). See
 [backup-and-restore.md](../../backup-and-restore.md).
 
 ### Two-factor sign-in
 
 The root entry point exports the `tearleads.twoFactor` facade's types
-(`TwoFactor`, `TwoFactorStatus`, `TwoFactorSetup`, `TwoFactorAnswer`), its
-refusal `TwoFactorRequestError`, the sign-in refusal `TwoFactorLoginError` with
-`TwoFactorLoginErrorCode`, and `SessionTwoFactorCode`, the code
+([`TwoFactor`](../../../packages/client-sdk/src/client/twoFactor/twoFactorTypes.ts),
+[`TwoFactorStatus`](../../../packages/client-sdk/src/client/twoFactor/twoFactorTypes.ts),
+[`TwoFactorSetup`](../../../packages/client-sdk/src/client/twoFactor/twoFactorTypes.ts),
+[`TwoFactorAnswer`](../../../packages/client-sdk/src/client/twoFactor/twoFactorTypes.ts)),
+its refusal `TwoFactorRequestError`, the sign-in refusal `TwoFactorLoginError`
+with `TwoFactorLoginErrorCode`, and `SessionTwoFactorCode`, the code
 `session.login` takes. `SessionSnapshot.twoFactorDeviceToken` is the remembered
-device a host persists with the session. See
-[two-factor sign-in](local-keyring.md) for the flow.
+device a host persists with the session. See [two-factor
+sign-in](local-keyring.md) for the flow.
 
 ### Devices
 
 `tearleads.devices` lists, renames, pairs, and removes the devices of the
 signed-in user's [device chain](../user-device-state.md): `list()` returns each
-active device as a `UserDeviceSummary` (`deviceId`, `addedAt`, `isThisInstall`,
-`label`), `rename(deviceId, label)` returns a `RenameUserDeviceOutcome`, and
-`remove(deviceId)` returns a `RemoveUserDeviceOutcome` (`removed` with
-`thisInstall` and optional `personalOrgRotated`, `not_active`, or
-`unavailable`). To approve a new device via public-key pairing, an existing
-signed-in install calls `inspectPairing(rawToken)` and
-`approvePairing(candidate, options)` (`DevicePairingCandidate`,
-`InspectDevicePairingOutcome`, `ApproveDevicePairingOutcome`). The root entry
-point exports those types and the facade's type, `UserDevices`. Sessions report
-the device that opened them as `UserSession.deviceId`.
+active device as a
+[`UserDeviceSummary`](../../../packages/client-sdk/src/client/session/deviceManagement.ts)
+(`deviceId`, `addedAt`, `isThisInstall`, `label`), `rename(deviceId, label)`
+returns a `RenameUserDeviceOutcome`, and `remove(deviceId)` returns a
+`RemoveUserDeviceOutcome` (`removed` with `thisInstall` and optional
+`personalOrgRotated`, `not_active`, or `unavailable`). To approve a new device
+via public-key pairing, an existing signed-in install calls
+`inspectPairing(rawToken)` and `approvePairing(candidate, options)`
+(`DevicePairingCandidate`, `InspectDevicePairingOutcome`,
+`ApproveDevicePairingOutcome`). The root entry point exports those types and the
+facade's type, `UserDevices`. Sessions report the device that opened them as
+`UserSession.deviceId`.
 
 ## Package Contract
 
@@ -675,5 +716,7 @@ bun run --filter='@tearleads/client-sdk' build
   and deep implementation package exports are rejected.
 - App code uses SDK root services instead of importing SDK workflow or store
   facades directly.
-- Product window vocabulary such as `OrgManager` and `mini-app` stays in
-  [`packages/app`](../../../packages/app/); SDK source uses platform workflow names.
+- Product window vocabulary such as
+  [`OrgManager`](../../../packages/app/src/mini-apps/org-manager/OrgManager.tsx)
+  and `mini-app` stays in [`packages/app`](../../../packages/app/); SDK source
+  uses platform workflow names.

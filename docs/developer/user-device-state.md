@@ -92,9 +92,10 @@ A device that unwraps the secret holds all three.
 
 ## The signed state
 
-`UnsignedUserDeviceState` is canonical JSON under the keying encoder. Its hash
-(`tearleads.keying.user-device-state`) covers every field and not the
-signature; the signer signs the same fields under
+[`UnsignedUserDeviceState`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateTypes.ts)
+is canonical JSON under the keying encoder. Its hash
+(`tearleads.keying.user-device-state`) covers every field and not the signature;
+the signer signs the same fields under
 `tearleads.keying.user-device-state-signing`.
 
 | Field | Meaning |
@@ -114,15 +115,16 @@ Every key a state names is distinct: no two devices share a key, and no device
 holds the root's, the recovery key, or the user encryption key.
 
 A state names keys by fingerprint. Public keys travel beside it in a
-`UserDeviceStateLink`, which carries exactly what the state introduces: the
-keys of the devices it adds, and the user encryption public key when it opens a
-key epoch. A verifier refuses a link that omits one of these or repeats a key
-the chain already holds. It also refuses an ML-KEM key that encapsulation would
-reject, since a signed fingerprint says which key a device published, not that
-the key is usable.
+[`UserDeviceStateLink`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateTypes.ts),
+which carries exactly what the state introduces: the keys of the devices it
+adds, and the user encryption public key when it opens a key epoch. A verifier
+refuses a link that omits one of these or repeats a key the chain already holds.
+It also refuses an ML-KEM key that encapsulation would reject, since a signed
+fingerprint says which key a device published, not that the key is usable.
 
-Two more artifacts ride in a `UserDeviceStateBundle`. Only the user's own
-devices and the server need them:
+Two more artifacts ride in a
+[`UserDeviceStateBundle`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateTypes.ts).
+Only the user's own devices and the server need them:
 
 - **Key envelopes** wrap the epoch secret to each active device and to the
   recovery key, one envelope each and none besides. A recipient that unwraps
@@ -186,39 +188,44 @@ verifies one link against the pinned root identity and the chain verified so
 far, in this order: shape, root identity, transition rules, key material, then
 the signature under the root key or the predecessor's device key.
 `verifyUserDeviceChain` folds links from genesis or from saved progress, and
-`verifyUserDeviceStateBundle` also checks the envelopes and keyring a state
-signs.
+[`verifyUserDeviceStateBundle`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateBundle.ts)
+also checks the envelopes and keyring a state signs.
 
-The result is a `UserDeviceChainProgress`: the head, each version's state hash,
-every device the chain has held with the versions it was active for, and every
-key epoch's public key. It holds strings and numbers only, so it can be
-persisted; whoever restores one vouches for it.
+The result is a
+[`UserDeviceChainProgress`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateTypes.ts):
+the head, each version's state hash, every device the chain has held with the
+versions it was active for, and every key epoch's public key. It holds strings
+and numbers only, so it can be persisted; whoever restores one vouches for it.
 
-`assertUserDeviceChainExtendsCheckpoint` compares a verified chain with the
-`(userId, version, stateHash)` a device last accepted. An older head is
-`rollback`; a different state at the remembered version is `equivocation`.
+[`assertUserDeviceChainExtendsCheckpoint`](../../packages/crypto/src/keying/userDeviceState/userDeviceChain.ts)
+compares a verified chain with the `(userId, version, stateHash)` a device last
+accepted. An older head is `rollback`; a different state at the remembered
+version is `equivocation`.
 
-`resolveUserDeviceSigner` answers the question a signature that cites a state
-hash raises: was this device active in that state of the verified chain? A
-device removed later still resolves for the states that held it, so history it
-signed stays verifiable. It no longer resolves for later states. Refusing a
-*new* submission from a removed device is the acceptor's job, because a removed
-device can still cite an old state.
+[`resolveUserDeviceSigner`](../../packages/crypto/src/keying/userDeviceState/userDeviceChain.ts)
+answers the question a signature that cites a state hash raises: was this device
+active in that state of the verified chain? A device removed later still
+resolves for the states that held it, so history it signed stays verifiable. It
+no longer resolves for later states. Refusing a *new* submission from a removed
+device is the acceptor's job, because a removed device can still cite an old
+state.
 
-`recoverUserKeyEpochSecrets` is how one of the user's devices, or the recovery
-key, reads a verified bundle: it unwraps the current epoch, opens the keyring,
-and proves each recovered secret is the one the chain records for its epoch. No
-verifier can see inside a keyring, so this is where a keyring that another
-device sealed wrongly is refused.
+[`recoverUserKeyEpochSecrets`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateBundle.ts)
+is how one of the user's devices, or the recovery key, reads a verified bundle:
+it unwraps the current epoch, opens the keyring, and proves each recovered
+secret is the one the chain records for its epoch. No verifier can see inside a
+keyring, so this is where a keyring that another device sealed wrongly is
+refused.
 
 ## Authoring
 
-`authorUserDeviceState` builds the next state from the devices to add and
-remove and from every key epoch's secret, the last being the new state's.
-Appending a fresh secret rotates the epoch. It checks the secrets against the
-chain's epochs, re-wraps the current epoch to every active device and the
-recovery key, seals the keyring, signs, and returns only a bundle the verifier
-accepts, so a refused request throws locally.
+[`authorUserDeviceState`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateAuthoring.ts)
+builds the next state from the devices to add and remove and from every key
+epoch's secret, the last being the new state's. Appending a fresh secret rotates
+the epoch. It checks the secrets against the chain's epochs, re-wraps the
+current epoch to every active device and the recovery key, seals the keyring,
+signs, and returns only a bundle the verifier accepts, so a refused request
+throws locally.
 
 Labels are the one part of a device entry any active device may rewrite. A
 rotation re-seals each kept label under the new epoch; a label that does not
@@ -319,11 +326,12 @@ keeps a session the app restored without signing in again working, since such
 a session cannot know which key opened it. A request that carries several
 artifacts verified under one key, such as a sync's write headers or a blob
 bind's event and header, must name one key for all of them
-(`loadRequestSignerPublicKey`). A document update's stored author is the key
-its write header was verified under.
+([`loadRequestSignerPublicKey`](../../packages/api/src/workflows/signerPublicKey.ts)).
+A document update's stored author is the key its write header was verified
+under.
 
-`loadSignerPublicKey` resolves the root key only. It serves policy states,
-which carry no device name.
+[`loadSignerPublicKey`](../../packages/api/src/workflows/signerPublicKey.ts)
+resolves the root key only. It serves policy states, which carry no device name.
 
 The SDK resolves a signer the same way when it verifies an access event or a
 write header

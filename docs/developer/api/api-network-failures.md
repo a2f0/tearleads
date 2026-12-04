@@ -104,13 +104,14 @@ event any of whose tags leaves this vocabulary.
 
 Headers, tokens, bodies, query values, ids, user ids, concrete URLs, and
 self-hosted or custom origins never leave the device. The app registers the
-operation registry's path templates (`apiRouteTemplates`) with the diagnostics
-client before subscribing; both the reporter and the event boundary admit only
-those exact strings, so a concrete path, even one shaped like a template,
-reads `other`, and before registration every route does. A test checks every
-registered template is sent as itself. Events carry no stack, since no
-application code failed, and the fixed message `API request failed without a
-response (<class>)`.
+operation registry's path templates
+([`apiRouteTemplates`](../../../packages/app/src/host/AppDiagnostics.ts)) with
+the diagnostics client before subscribing; both the reporter and the event
+boundary admit only those exact strings, so a concrete path, even one shaped
+like a template, reads `other`, and before registration every route does. A test
+checks every registered template is sent as itself. Events carry no stack, since
+no application code failed, and the fixed message
+`API request failed without a response (<class>)`.
 
 The first failure of each class in a page load becomes a `warning` event;
 later ones become `api.network` breadcrumbs holding the class, method, path

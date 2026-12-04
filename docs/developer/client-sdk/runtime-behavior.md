@@ -19,10 +19,12 @@ the returned predicate before applying its result. Passive restores pass
 the session that initiated the request. The callback receives a predicate for
 checking ownership again after each asynchronous cleanup step.
 
-Host implementations of `BlobStore` check the optional `assertCurrent` callback
-at the commit point for writes and deletes. Adapters pass it through to their
-backing store. The SDK's OPFS store checks before closing the staged file and
-aborts the write if its owning sign-in has ended.
+Host implementations of
+[`BlobStore`](../../../packages/client-sdk/src/data/blobs/blobContracts.ts)
+check the optional `assertCurrent` callback at the commit point for writes and
+deletes. Adapters pass it through to their backing store. The SDK's OPFS store
+checks before closing the staged file and aborts the write if its owning sign-in
+has ended.
 
 ## Request scope
 
@@ -78,11 +80,12 @@ before the pause can be resumed.
 
 ## Document persistence notifications
 
-`PersistedDocumentListener` supplies a summary and `placementChanged` flag.
-Creates, identity changes, and structural relinks set it, including
-[document links](document-links.md) that retain the preferred container.
-Placement changes invalidate in-flight device-first reads; ordinary content saves
-allow an initial read before the trailing refresh.
+[`PersistedDocumentListener`](../../../packages/client-sdk/src/stores/documents/types.ts)
+supplies a summary and `placementChanged` flag. Creates, identity changes, and
+structural relinks set it, including [document links](document-links.md) that
+retain the preferred container. Placement changes invalidate in-flight
+device-first reads; ordinary content saves allow an initial read before the
+trailing refresh.
 
 ## Organization policy history
 
@@ -94,27 +97,30 @@ are verified against every referenced directory head. This read endpoint is
 available to current organization members, including non-admin members.
 `OrganizationPolicyHistoryEntry.groupChanges` describes group creation,
 deletion, membership, grants, and key rotation; `null` means the additional
-evidence is unavailable. The exported `OrganizationPolicyGroupChange` and
-`OrganizationPolicyGrantChange` types describe those details. Nothing is
+evidence is unavailable. The exported
+[`OrganizationPolicyGroupChange`](../../../packages/client-sdk/src/workflows/organizations/policyHistory/policyHistoryTypes.ts)
+and `OrganizationPolicyGrantChange` types describe those details. Nothing is
 persisted: no database columns, decrypted name snapshots, or summaries. A memory
 cache reuses verified details at the same head within the current
 identity/database scope; access-generation changes invalidate cached entries.
-The app resolves current group names and roster profile names through
-local projections; missing or deleted names fall back to identifiers. Offline
-history retains its verified policy entries and reports unavailable group
-details explicitly. Authoritative access denial purges organization presentation
-through the access-revocation path.
+The app resolves current group names and roster profile names through local
+projections; missing or deleted names fall back to identifiers. Offline history
+retains its verified policy entries and reports unavailable group details
+explicitly. Authoritative access denial purges organization presentation through
+the access-revocation path.
 
 ## Retained folder recovery
 
 Container document queries expose `listRecoveryFolders` and
-`discardRecoveryFolder`. The exported `RecoveryFolder` carries a revision token
-covering the retained metadata and affected placement intents. Discard commits
-only while the container remains absent and that revision is unchanged. Explorer
-shows these copies alongside local folders whose parents disappeared; local
-folder actions can move them to a surviving parent. Explicit container refresh
-resets all discovery lanes, allowing fresh verified state to restore a folder
-without waiting for a timestamp change or an access-restoration event.
+`discardRecoveryFolder`. The exported
+[`RecoveryFolder`](../../../packages/client-sdk/src/workflows/container-contents/recovery/folderRecovery.ts)
+carries a revision token covering the retained metadata and affected placement
+intents. Discard commits only while the container remains absent and that
+revision is unchanged. Explorer shows these copies alongside local folders whose
+parents disappeared; local folder actions can move them to a surviving parent.
+Explicit container refresh resets all discovery lanes, allowing fresh verified
+state to restore a folder without waiting for a timestamp change or an
+access-restoration event.
 
 `ContainerDocumentQueries.listRecoveryFolderMoveIds` lists queued folder moves
 whose local destination parent is unavailable. Recovery uses it to distinguish
@@ -131,48 +137,50 @@ changes. Authority loaders take exact heads, including cached citations. See
 [recovery](../principals/principal-history-recovery.md) for offline reads and
 the key-custody contract.
 
-`recoverProjectionPolicyHistory` resolves compact projection sources into verified
-historical authorization selections. Standalone hosts provide private local
-protection, the projection's manifest references, trusted identity resolution,
-and a lifetime predicate. Attach it through the policy warmer's
-`resolveProjectionHistory` capability and return the same lifetime predicate
-with the selections. Projection verification rechecks that lifetime and the
-latest local pins at final admission. Recovery never advances current-policy
-checkpoints or creates current key material. Terminal
-[purge verification](../../sync/document-purge-verification.md) uses
+[`recoverProjectionPolicyHistory`](../../../packages/client-sdk/src/workflows/principals/publicHistory/recoverProjectionPolicyHistory.ts)
+resolves compact projection sources into verified historical authorization
+selections. Standalone hosts provide private local protection, the projection's
+manifest references, trusted identity resolution, and a lifetime predicate.
+Attach it through the policy warmer's `resolveProjectionHistory` capability and
+return the same lifetime predicate with the selections. Projection verification
+rechecks that lifetime and the latest local pins at final admission. Recovery
+never advances current-policy checkpoints or creates current key material.
+Terminal [purge verification](../../sync/document-purge-verification.md) uses
 `historicalProof: true` to defer currency enforcement until all signed artifacts
 have authenticated; this option alone is not permission to admit a selection.
 Only the complete purge commit admits its public observations together with
 local document teardown, under the original lifetime guard. Requests to
 `RemoteDocumentService.purgeRemoteDocument` and deletion handlers accept
-`warmReferencedPrincipalPolicies` and `stillCurrent` for that purpose.
-For a newer local policy pin, purge also calls `resolveReference` with
+`warmReferencedPrincipalPolicies` and `stillCurrent` for that purpose. For a
+newer local policy pin, purge also calls `resolveReference` with
 `preferLocalHistory: true`: reuse authenticated local ancestry, then recover
-through ordinary authorized pages if needed. This connection never advances
-the recovered newer head or extends the purge grant. Standalone hosts should
-honor that preference so retained evidence works after current access is lost.
+through ordinary authorized pages if needed. This connection never advances the
+recovered newer head or extends the purge grant. Standalone hosts should honor
+that preference so retained evidence works after current access is lost.
 Attachment detach, hydration, retained-wrap checks and relinking accept the same
 private policy warmer and operation-lifetime guard; the document store supplies
 both.
 
-`retainAcknowledgedPrincipalCurrents` retains exact acknowledged current policies
-and recovery progress atomically with their checkpoints. `initialGroup: true`
-permits an actual version-one group genesis with a null predecessor, only when
-the same transaction includes its exactly binding directory acknowledgement.
-The runtime verifies the signature, artifacts and strict Admins authority before
-publishing either policy; existing pins and prefix conflicts are preserved.
-Its predecessor,
-custody and receipt requirements are documented in [current mutations](../principals/principal-current-mutations.md).
+[`retainAcknowledgedPrincipalCurrents`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/retainAcknowledgedPrincipalCurrents.ts)
+retains exact acknowledged current policies and recovery progress atomically
+with their checkpoints. `initialGroup: true` permits an actual version-one group
+genesis with a null predecessor, only when the same transaction includes its
+exactly binding directory acknowledgement. The runtime verifies the signature,
+artifacts and strict Admins authority before publishing either policy; existing
+pins and prefix conflicts are preserved. Its predecessor, custody and receipt
+requirements are documented in [current
+mutations](../principals/principal-current-mutations.md).
 
-`captureAcknowledgedPrincipalPredecessor` captures sealed evidence before sending
-the mutation. Each acknowledgement requires this `AcknowledgedPrincipalPredecessor`
-in `predecessor` (null only for a newly created group). A newer authenticated
-prefix must prove the exact receipt belongs to its history; its progress and
-checkpoint remain monotonic. Concurrent local publication retries retention
-without resubmitting the request.
+[`captureAcknowledgedPrincipalPredecessor`](../../../packages/client-sdk/src/workflows/principals/acknowledgements/acknowledgedPrincipalPredecessor.ts)
+captures sealed evidence before sending the mutation. Each acknowledgement
+requires this `AcknowledgedPrincipalPredecessor` in `predecessor` (null only for
+a newly created group). A newer authenticated prefix must prove the exact
+receipt belongs to its history; its progress and checkpoint remain monotonic.
+Concurrent local publication retries retention without resubmitting the request.
 
-The public `AcknowledgedPrincipalCurrentInput` and
-`AcknowledgedPrincipalCurrentRetirement` types describe batch inputs and
+The public
+[`AcknowledgedPrincipalCurrentInput`](../../../packages/client-sdk/src/workflows/principals/acknowledgements/acknowledgedPrincipalCurrents.ts)
+and `AcknowledgedPrincipalCurrentRetirement` types describe batch inputs and
 signed-grant retirements.
 
 `client.organizations.loadGroupPresentationDetails(groupId, beforeVersion?)`
@@ -204,12 +212,14 @@ p50/p95 over the latest 256 plus count, total, and max since reset.
 [`Server-Timing`](../api/api-request-cost.md) `total` and `db` (I/O wait on Workers),
 null until a response reports them.
 
-Hosts can pass an `ApiRequestMetrics` instance as `apiRequestMetrics` to keep
-counts across SDK disposal/recreation; the app keeps one per API/identity
-namespace for the page's lifetime, shown in System Monitor's **API Requests**
-tab, whose toolbar **Reset request counts** calls `reset`. Reset discards
-earlier in-flight completions without affecting the requests themselves. This
-telemetry never uses durable storage or a remote diagnostics service.
+Hosts can pass an
+[`ApiRequestMetrics`](../../../packages/api-client/src/apiRequestMetrics.ts)
+instance as `apiRequestMetrics` to keep counts across SDK disposal/recreation;
+the app keeps one per API/identity namespace for the page's lifetime, shown in
+System Monitor's **API Requests** tab, whose toolbar **Reset request counts**
+calls `reset`. Reset discards earlier in-flight completions without affecting
+the requests themselves. This telemetry never uses durable storage or a remote
+diagnostics service.
 
 **Copy report for support** includes these counts and client/server/database
 timings even when another System Monitor tab is active. Its **Environment**
@@ -227,25 +237,25 @@ include shells. Orphan-route identity checks use the scoped
 content. `ContainerNode.metadataReady` is false
 for remote folders awaiting metadata; consumers can hide these nodes without
 removing their sync registrations. `containerContents.documentQueries()` exposes
-`listPendingDownloads()` and `PendingDownloadQueueItem` for known document and
-folder metadata pulls (initial hydration or remaining pages), including durable
-errors. The queue does not estimate undiscovered objects or on-demand blob reads.
-The SDK keeps the downloads that finished in each `DomainScope`, newest first,
-like the sync coordinator keeps its lanes: in memory, from scope creation,
-whether or not any view is watching, and gone on reload. It records one as
-`CompletedDownloadItem` when a queued document's pull drains (a key-rotation
-recovery pull included), a queued folder's metadata pull drains, or a file slot
-gets its first local copy. A one-page sync of already-stored content is not a
-download; an update that pages is queued until its last page lands, then
-recorded like any queued pull. A row that left the queue because it was
-deleted, detached, or reset is never recorded. Each
-says where to open it: a document's projected `containerId` (null when
-orphaned), and a file's `storageKey` and `blobId`. Read it through
+`listPendingDownloads()` and
+[`PendingDownloadQueueItem`](../../../packages/client-sdk/src/workflows/container-contents/documentQueries/pendingDownloads.ts)
+for known document and folder metadata pulls (initial hydration or remaining
+pages), including durable errors. The queue does not estimate undiscovered
+objects or on-demand blob reads. The SDK keeps the downloads that finished in
+each `DomainScope`, newest first, like the sync coordinator keeps its lanes: in
+memory, from scope creation, whether or not any view is watching, and gone on
+reload. It records one as `CompletedDownloadItem` when a queued document's pull
+drains (a key-rotation recovery pull included), a queued folder's metadata pull
+drains, or a file slot gets its first local copy. A one-page sync of
+already-stored content is not a download; an update that pages is queued until
+its last page lands, then recorded like any queued pull. A row that left the
+queue because it was deleted, detached, or reset is never recorded. Each says
+where to open it: a document's projected `containerId` (null when orphaned), and
+a file's `storageKey` and `blobId`. Read it through
 `getDomainDownloadHistorySnapshot` and `subscribeToDomainDownloadHistory`.
 `getOrCreateDomainDownloadHistory` returns the scope's history object, as
 `getOrCreateDomainSyncCoordinator` returns its coordinator; its
-`recordCompleted` exists for host tests, since the SDK records downloads
-itself.
+`recordCompleted` exists for host tests, since the SDK records downloads itself.
 
 ## Runtime restart
 
@@ -253,33 +263,36 @@ A Loro runtime failure, such as a WebAssembly trap, can leave the module
 unusable for the rest of the page, and only a new page loads a fresh one
 ([Loro runtime failures](../../sync/advisory-op-spans.md#loro-runtime-failures)).
 The update that failed waits for this device's next lifetime, so the SDK asks
-its host for a restart. `getRuntimeHealth()` returns the page's
-`RuntimeHealthStatus` and `subscribeRuntimeHealth(listener)` reports each
-change: `healthy`, then `restartRequired` after the first failure.
+its host for a restart.
+[`getRuntimeHealth()`](../../../packages/client-sdk/src/workflows/documents/sync/runtimeRestart.ts)
+returns the page's `RuntimeHealthStatus` and `subscribeRuntimeHealth(listener)`
+reports each change: `healthy`, then `restartRequired` after the first failure.
 
 The SDK never restarts the page itself. When the user asks to, the host calls
-`prepareRuntimeRestart()` and then reloads at once. It moves to `draining`,
-admits no new Loro read window until the open ones close, or until a
-10-second wait ends, and resolves at `ready`. It still admits none for a
-5-second hold, so the reload finds no window open. It never rejects, a second
-call while one drains joins it, and in a healthy page it resolves at once. A
-window still open at the reload ends with the page hidden, so the next
-lifetime counts nothing for it. A window asked for meanwhile waits at most the
-window gate's 30 seconds and then opens. A host that keeps the page after
-`ready`, as a browser does when its user cancels the unload prompt, admits
-windows again once the hold ends, and the status returns to `restartRequired`,
-so the host may prepare again.
+[`prepareRuntimeRestart()`](../../../packages/client-sdk/src/workflows/documents/sync/runtimeRestart.ts)
+and then reloads at once. It moves to `draining`, admits no new Loro read window
+until the open ones close, or until a 10-second wait ends, and resolves at
+`ready`. It still admits none for a 5-second hold, so the reload finds no window
+open. It never rejects, a second call while one drains joins it, and in a
+healthy page it resolves at once. A window still open at the reload ends with
+the page hidden, so the next lifetime counts nothing for it. A window asked for
+meanwhile waits at most the window gate's 30 seconds and then opens. A host that
+keeps the page after `ready`, as a browser does when its user cancels the unload
+prompt, admits windows again once the hold ends, and the status returns to
+`restartRequired`, so the host may prepare again.
 
 The app shows a notice with a Reload button and reloads only on that press.
 It first waits up to 10 seconds for open documents to write their edits to
-SQLite (`hasPendingLocalDocumentWrites`, for every runtime in the page), and
-looks again once the SDK has drained, since the user may type meanwhile.
-Native shells ignore the unload prompt, so if edits are still unsaved it asks
-before reloading and losing them. Once its user chooses to reload anyway, that
-reload skips the page's own unload prompt in browsers that dispatch it inside
-`location.reload()` (Chromium and Firefox; Safari dispatches it later, so it
-still asks). A step that throws offers the press again or a reload anyway.
-`location.reload()` returns before the page unloads, so the notice waits on
-"Reloading…" until the status returns to `restartRequired`. The notice takes
-its own row above any billing warning, so both show. The command line runs one
-lifetime per command, so its next command is fresh.
+SQLite
+([`hasPendingLocalDocumentWrites`](../../../packages/client-sdk/src/stores/documents/registry.ts),
+for every runtime in the page), and looks again once the SDK has drained, since
+the user may type meanwhile. Native shells ignore the unload prompt, so if edits
+are still unsaved it asks before reloading and losing them. Once its user
+chooses to reload anyway, that reload skips the page's own unload prompt in
+browsers that dispatch it inside `location.reload()` (Chromium and Firefox;
+Safari dispatches it later, so it still asks). A step that throws offers the
+press again or a reload anyway. `location.reload()` returns before the page
+unloads, so the notice waits on "Reloading…" until the status returns to
+`restartRequired`. The notice takes its own row above any billing warning, so
+both show. The command line runs one lifetime per command, so its next command
+is fresh.

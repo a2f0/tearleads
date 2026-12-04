@@ -71,18 +71,18 @@ compound and standalone organization policy requests.
 
 ## Durable principal requests
 
-The `Tearleads` runtime saves the complete JSON request before submitting a
-compound policy, standalone organization policy, group creation or group
-deletion mutation. A separate signature by the local actor authenticates the
-whole wire body, including ciphertext and envelopes outside individual state
-signatures. Its domain binds the API [identity trust
-domain](../client-sdk/trusted-user-identity.md), organization, actor and signing
-fingerprint. The local SQLite executor owns the journal; a captured
-database/session generation guards every write and dispatch. It requires the
-same signing identity after restart and does not rely on the ephemeral
-history-cache key. Sealing verifies the new journal signature against the
-actor's public key before claiming its lane, so a mismatched signing key pair
-cannot create unreadable work.
+The [`Tearleads`](../../../packages/client-sdk/src/Tearleads.ts) runtime saves
+the complete JSON request before submitting a compound policy, standalone
+organization policy, group creation or group deletion mutation. A separate
+signature by the local actor authenticates the whole wire body, including
+ciphertext and envelopes outside individual state signatures. Its domain binds
+the API [identity trust domain](../client-sdk/trusted-user-identity.md),
+organization, actor and signing fingerprint. The local SQLite executor owns the
+journal; a captured database/session generation guards every write and dispatch.
+It requires the same signing identity after restart and does not rely on the
+ephemeral history-cache key. Sealing verifies the new journal signature against
+the actor's public key before claiming its lane, so a mismatched signing key
+pair cannot create unreadable work.
 
 One unresolved request owns each actor/organization lane. A concurrent author
 cannot replace it. Cache resets retain authored work. The runtime resolves it
@@ -112,15 +112,17 @@ rejected before network submission. A lifetime change also preserves a
 definitive refusal whose old scope can no longer clear the record; a fresh scope
 must recover it or explicitly abandon it.
 
-Hosts can inspect authenticated work with `readJournaledPrincipalMutation`.
+Hosts can inspect authenticated work with
+[`readJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalManagement.ts).
 After an explicit user or host decision, `abandonJournaledPrincipalMutation`
 requires that exact inspected request and `acknowledgeUnknownOutcome: true`. It
 stops local retries without asserting rollback or undoing a remote change.
 Automatic recovery never abandons work. Changed requests, corrupt records and
 expired lifetimes cannot use this helper to erase the saved operation. The next
-mutation still reads and verifies current policies before authoring. Hosts should
-handle `PendingPrincipalMutationError` and `PrincipalMutationOutcomeUnknownError`
-from both runtime policy API variants, including the nullable convenience method.
+mutation still reads and verifies current policies before authoring. Hosts
+should handle `PendingPrincipalMutationError` and
+`PrincipalMutationOutcomeUnknownError` from both runtime policy API variants,
+including the nullable convenience method.
 
 Org Manager inspects pending work through the organization facade. It offers a
 retry of the saved change and an explicit stop-retrying confirmation that explains
@@ -136,13 +138,14 @@ Unlisted failures, including HTTP 404 and 429, conservatively retain the request
 as uncertain; an intermediary's status alone does not prove server rollback.
 
 Unreadable records remain blocked from submission. Inspection reports an
-`UnreadablePrincipalMutationError` with an opaque identifier of the exact local
-bytes and distinguishes authentication failure from an authenticated unsupported
-format. `discardUnreadableJournaledPrincipalMutation` and the organization facade's
+[`UnreadablePrincipalMutationError`](../../../packages/client-sdk/src/data/principals/principalMutationJournalRecord.ts)
+with an opaque identifier of the exact local bytes and distinguishes
+authentication failure from an authenticated unsupported format.
+`discardUnreadableJournaledPrincipalMutation` and the organization facade's
 `discardUnreadablePolicyMutation` require that identifier and explicit
-unknown-outcome acknowledgement. They discard only the unchanged, still-unreadable
-record and do not submit it or change policy pins. Org Manager exposes the same
-confirmation for this case.
+unknown-outcome acknowledgement. They discard only the unchanged,
+still-unreadable record and do not submit it or change policy pins. Org Manager
+exposes the same confirmation for this case.
 
 Journal scope includes the API origin and signing fingerprint. A different
 origin or rotated identity does not inherit or replay the former scope's
@@ -156,8 +159,9 @@ even if the original scope is restored before the response arrives. History
 verification retains its separate, stricter token lifetime. A fresh runtime can
 recover uncertain signed bytes in the same identity scope.
 
-Advanced hosts can call `submitJournaledPrincipalMutation` and
-`recoverJournaledPrincipalMutation` with an explicit
+Advanced hosts can call
+[`submitJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalSession.ts)
+and `recoverJournaledPrincipalMutation` with an explicit
 `PrincipalMutationJournalContext`. Supply a stable trusted scope, the actor's
 signing key pair, durable `ExecSql`, a lifetime guard, and a status-bearing API
 submission function. Resolve pending work before preparing a new request and

@@ -291,9 +291,10 @@ enforces it.
 sources) for `localeCompare` called without a locale and for `Intl.Collator`.
 Everything sorted under those roots feeds a hash, Merkle root, signed encoding,
 or stored identity, and locale collation differs between runtimes, so two honest
-devices would disagree. Sort with `compareCanonicalStrings` from
-`@tearleads/crypto` instead; a display-only sort that needs collation must pass
-an explicit locale and live outside these roots. Roots live in
+devices would disagree. Sort with
+[`compareCanonicalStrings`](../../packages/crypto/src/primitives/canonicalOrdering.ts)
+from `@tearleads/crypto` instead; a display-only sort that needs collation must
+pass an explicit locale and live outside these roots. Roots live in
 [`scripts/checks/canonicalOrdering.ts`](../../scripts/checks/canonicalOrdering.ts).
 
 ## API migration history

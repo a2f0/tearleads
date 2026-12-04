@@ -333,8 +333,9 @@ deploy:
   read the refusal instead of reporting a network error;
 - the billing and blob garbage-collection Cron Triggers are removed;
 - its `exports` `deleted` tombstones delete the `KeyValueStore` and
-  `RealtimeHub` Durable Object namespaces with all their storage: every
-  session, login challenge, WebSocket ticket, and hibernated socket.
+  [`RealtimeHub`](../../../packages/api/src/worker/realtimeHubObject.ts) Durable
+  Object namespaces with all their storage: every session, login challenge,
+  WebSocket ticket, and hibernated socket.
 
 Wrangler prints `Deleted: KeyValueStore` and `Deleted: RealtimeHub` under
 "Durable Object exports reconciliation"; a rerun reports stale tombstones and
