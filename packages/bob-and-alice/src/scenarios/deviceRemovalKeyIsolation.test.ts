@@ -355,9 +355,8 @@ test("removed device loses access to newly rotated personal root, documents, and
     unwrapDek(aliceAdminEntries, aliceRootKem.secretKey),
   ).rejects.toThrow();
 
-  // The removed phone's revoked session is rejected by the API, and even if
-  // restarted (signing in with the Stage-1 root fallback, finding its removal,
-  // and dropping user encryption keys) it cannot decrypt the post-removal doc.
+  // The removed phone's revoked session is rejected by the API, and restarting
+  // fails sign-in without silently falling back to the root key (#3580).
   const revokedSessionRes = await fetch(
     `${alicePhone.apiOrigin}/containers/writer-projections/query`,
     {
@@ -371,19 +370,10 @@ test("removed device loses access to newly rotated personal root, documents, and
   );
   expect(revokedSessionRes.status).toBe(401);
 
-  const restartedAlicePhone = await world.restartDevice(alice, alicePhone);
-  expect(
-    restartedAlicePhone.sdk.runtime.input().crypto.userEncryptionSecretKeys ??
-      [],
-  ).toEqual([]);
-  const phoneRead = await readText(
-    restartedAlicePhone,
-    world.documentRef(postRemovalPersonalDoc),
+  await expect(world.restartDevice(alice, alicePhone)).rejects.toThrow(
+    "could not log in after restart",
   );
-  // Even if the removed phone sees the document metadata under Stage 1's
-  // temporary root-key sign-in fallback, it cannot unwrap the rotated
-  // personal root / folder / document keys, so no plaintext is decrypted.
-  expect(phoneRead === null || phoneRead === "").toBe(true);
+  alice.devices.splice(alice.devices.indexOf(alicePhone), 1);
 
   expectNoSecurityIncidents(world);
 }, 300_000);

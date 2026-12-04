@@ -39,8 +39,9 @@ manifest falls back to localStorage where IndexedDB is unavailable); the
 wrapping key is a non-extractable AES-GCM `CryptoKey`. The wrapped account-root
 secret and browser `CryptoKey` survive same-origin app restarts;
 `keyring.deleteSession(scope)` removes both. Hosts that need custom storage can
-compose `createIndexedDbWrappingKeyKeystore(...)` with an explicit manifest
-store.
+compose
+[`createIndexedDbWrappingKeyKeystore(...)`](../../../packages/client-sdk/src/client/localKeyring/indexedDbKeystore.ts)
+with an explicit manifest store.
 
 WKWebView-based shells that cannot structured-clone `CryptoKey` objects into
 IndexedDB can use
@@ -72,10 +73,12 @@ derives:
 The manifest is explicit JSON with format
 `tearleads.local-keyring.manifest`. Hosts persist it through
 [`LocalKeyringManifestStore`](../../../packages/client-sdk/src/client/localKeyring/types.ts),
-and can serialize or parse it with `serializeLocalKeyringManifest(...)` and
-`parseLocalKeyringManifest(...)`. The wrapped root envelope uses format
-`tearleads.wrapped-local-secret` and binds the wrapping context to the
-normalized scope plus key purpose.
+and can serialize or parse it with
+[`serializeLocalKeyringManifest(...)`](../../../packages/client-sdk/src/client/localKeyring/manifest.ts)
+and
+[`parseLocalKeyringManifest(...)`](../../../packages/client-sdk/src/client/localKeyring/manifest.ts).
+The wrapped root envelope uses format `tearleads.wrapped-local-secret` and binds
+the wrapping context to the normalized scope plus key purpose.
 
 Scopes are part of derivation and wrapping associated data:
 `namespace` is required, while `accountId` and `signingFingerprint` are optional
@@ -88,7 +91,8 @@ and `createMemoryLocalKeyringManifestStore()` are process-local helpers for
 tests and development, not a durable or platform-secure keychain. The browser
 IndexedDB helper is durable but origin-bound: same-origin code can ask the
 stored `CryptoKey` to unwrap the local secret even though it cannot export the
-key bytes. Hosts needing unlock can use `createPinCodeWrappingKeyKeystore`,
+key bytes. Hosts needing unlock can use
+[`createPinCodeWrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/localKeyringPinCode.ts),
 passphrases, OS keychains, or secure enclaves.
 
 Call `session.dispose()` when done with a local keyring session; it zeroes
@@ -140,10 +144,11 @@ sign-in then needs a second factor. `session.login(challengeHex?, twoFactor?)`
 takes a
 [`SessionTwoFactorCode`](../../../packages/client-sdk/src/client/session/sessionTypes.ts),
 an authenticator or recovery code with `rememberDevice`. Without one, or with a
-code that misses, login rejects with `TwoFactorLoginError` and its `code`
-(`two_factor_required`, `two_factor_invalid`, or `two_factor_locked`) and clears
-the session; ask the person for a code and log in again. Automatic renewal
-cannot answer it either. A remembered device's token arrives in
+code that misses, login rejects with
+[`TwoFactorLoginError`](../../../packages/api-client/src/twoFactorLogin.ts) and
+its `code` (`two_factor_required`, `two_factor_invalid`, or `two_factor_locked`)
+and clears the session; ask the person for a code and log in again. Automatic
+renewal cannot answer it either. A remembered device's token arrives in
 `SessionSnapshot.twoFactorDeviceToken` and is sent with each later sign-in for
 30 days. Persist it with the session: it survives `logout`, and the SDK forgets
 it when the server refuses it or the identity turns two-factor off. Clear it on

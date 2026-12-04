@@ -45,12 +45,13 @@ can only do and observe what a deployed client could.
   device has settled, to the model. A member added to another user's
   organization works inside it from then on, on every device, as a member
   switching to that organization would.
-- `expectAccess` reads a document on every device of every user and compares
-  the result with the model. A current reader must see the latest text. Anyone
-  else may see nothing written after they lost access, apart from their own
-  refused edit of that document. Restored writers must converge again.
-  `expectNoSecurityIncidents` requires an honest API to trip no device's
-  trust-boundary checks.
+- [`expectAccess`](src/harness/expectations.ts) reads a document on every device
+  of every user and compares the result with the model. A current reader must
+  see the latest text. Anyone else may see nothing written after they lost
+  access, apart from their own refused edit of that document. Restored writers
+  must converge again.
+  [`expectNoSecurityIncidents`](src/harness/expectations.ts) requires an honest
+  API to trip no device's trust-boundary checks.
 - An edit the actor may make must change local text and settle with nothing
   left pending. Reads by the other devices check that it reached the API.
 - An operation runs on the actor's first device unless a scenario names

@@ -234,3 +234,79 @@ test("disabling and new codes need two-factor to be on", async () => {
     });
   }
 });
+
+test("singleUseDeviceToken with rememberDevice=false works once and is rejected on replay", async () => {
+  const user = await signedInUser();
+  const { secret } = await enableTwoFactorForTest(user.token, false);
+
+  const first = await verifyWithSecondFactor(user, {
+    twoFactor: {
+      code: authenticatorCode(secret, 1),
+      method: "totp",
+      rememberDevice: false,
+      singleUseDeviceToken: true,
+    },
+  });
+  expect(first.status).toBe(200);
+  const firstBody = (await first.json()) as { twoFactorDeviceToken?: string };
+  invariant(firstBody.twoFactorDeviceToken, "expected single-use token");
+
+  // A mismatched user attempting to use this token must be rejected WITHOUT
+  // consuming the token for its owner.
+  const otherUser = await signedInUser();
+  const { secret: otherSecret } = await enableTwoFactorForTest(
+    otherUser.token,
+    false,
+  );
+  const wrongUser = await verifyWithSecondFactor(otherUser, {
+    twoFactorDeviceToken: firstBody.twoFactorDeviceToken,
+  });
+  expect(wrongUser.status).toBe(401);
+
+  // Concurrent redemptions by the owner allow at most one winner.
+  const [attemptA, attemptB] = await Promise.all([
+    verifyWithSecondFactor(user, {
+      twoFactorDeviceToken: firstBody.twoFactorDeviceToken,
+    }),
+    verifyWithSecondFactor(user, {
+      twoFactorDeviceToken: firstBody.twoFactorDeviceToken,
+    }),
+  ]);
+  const statuses = [attemptA.status, attemptB.status].sort((a, b) => a - b);
+  expect(statuses).toEqual([200, 401]);
+
+  // Subsequent replay is rejected because the token was consumed.
+  const replay = await verifyWithSecondFactor(user, {
+    twoFactorDeviceToken: firstBody.twoFactorDeviceToken,
+  });
+  expect(replay.status).toBe(401);
+
+  // When rememberDevice=true, singleUseDeviceToken is ignored and the token stays reusable.
+  const remembered = await verifyWithSecondFactor(otherUser, {
+    twoFactor: {
+      code: authenticatorCode(otherSecret, 1),
+      method: "totp",
+      rememberDevice: true,
+      singleUseDeviceToken: true,
+    },
+  });
+  expect(remembered.status).toBe(200);
+  const rememberedBody = (await remembered.json()) as {
+    twoFactorDeviceToken?: string;
+  };
+  invariant(rememberedBody.twoFactorDeviceToken, "expected remembered token");
+  expect(
+    (
+      await verifyWithSecondFactor(otherUser, {
+        twoFactorDeviceToken: rememberedBody.twoFactorDeviceToken,
+      })
+    ).status,
+  ).toBe(200);
+  expect(
+    (
+      await verifyWithSecondFactor(otherUser, {
+        twoFactorDeviceToken: rememberedBody.twoFactorDeviceToken,
+      })
+    ).status,
+  ).toBe(200);
+});

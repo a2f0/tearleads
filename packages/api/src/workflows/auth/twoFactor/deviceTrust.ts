@@ -4,9 +4,11 @@ import { sha256Hex } from "../../../utils/sha256";
 
 const DEVICE_TRUST_PREFIX = "two-factor-device:";
 const DEVICE_TRUST_TTL_SECONDS = 30 * 24 * 60 * 60;
+const SINGLE_USE_DEVICE_TRUST_TTL_SECONDS = 60;
 
-interface DeviceTrustStore {
+export interface DeviceTrustStore {
   readonly get: (key: string) => Promise<string | null>;
+  readonly getdel: (key: string) => Promise<string | null>;
   readonly set: (
     key: string,
     value: string,
@@ -21,6 +23,7 @@ interface DeviceTrustStore {
  */
 interface DeviceTrustRecord {
   readonly enabledAt: number;
+  readonly singleUse?: boolean | undefined;
   readonly userId: string;
 }
 
@@ -30,30 +33,38 @@ function deviceTrustKey(token: string): string {
 
 export async function issueTwoFactorDeviceToken(
   store: Pick<DeviceTrustStore, "set">,
-  input: { readonly enabledAt: Date; readonly userId: string },
+  input: {
+    readonly enabledAt: Date;
+    readonly singleUse?: boolean | undefined;
+    readonly userId: string;
+  },
 ): Promise<string> {
   const token = bytesToHex(generateChallenge(32));
   const record: DeviceTrustRecord = {
     enabledAt: input.enabledAt.getTime(),
+    ...(input.singleUse ? { singleUse: true } : {}),
     userId: input.userId,
   };
   await store.set(
     deviceTrustKey(token),
     JSON.stringify(record),
-    DEVICE_TRUST_TTL_SECONDS,
+    input.singleUse
+      ? SINGLE_USE_DEVICE_TRUST_TTL_SECONDS
+      : DEVICE_TRUST_TTL_SECONDS,
   );
   return token;
 }
 
 export async function isTrustedTwoFactorDevice(
-  store: Pick<DeviceTrustStore, "get">,
+  store: Pick<DeviceTrustStore, "get" | "getdel">,
   input: {
     readonly enabledAt: Date;
     readonly token: string;
     readonly userId: string;
   },
 ): Promise<boolean> {
-  const raw = await store.get(deviceTrustKey(input.token));
+  const key = deviceTrustKey(input.token);
+  const raw = await store.get(key);
   if (!raw) return false;
   let record: unknown;
   try {
@@ -62,6 +73,13 @@ export async function isTrustedTwoFactorDevice(
     return false;
   }
   if (!isPlainObject(record)) return false;
-  const { enabledAt, userId } = record;
-  return userId === input.userId && enabledAt === input.enabledAt.getTime();
+  const { enabledAt, singleUse, userId } = record;
+  if (userId !== input.userId || enabledAt !== input.enabledAt.getTime()) {
+    return false;
+  }
+  if (singleUse === true) {
+    // Atomically consume single-use handoff tokens so they can never be reused.
+    return (await store.getdel(key)) === raw;
+  }
+  return true;
 }

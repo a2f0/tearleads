@@ -36,12 +36,14 @@ Share uses
 [`ContainerMutationRequest`](../../packages/validators/src/request/container.ts);
 the three rotation routes (`revoke`, `rekey`, `move`) use
 `ContainerRotationRequest`, which adds optional carried descendant
-`containerRekeys[]` (up to `MAX_ROTATION_CONTAINER_REKEYS`, 64). The container
-with metadata document create route wraps a `ContainerMutationRequest` with the
-initial metadata `DocumentCreateRequest`, and an optional `initialMetadataSync`
-seed that follows the [document create
-seed](../sync/document-link-and-sync-protocol.md) rules. Recitation uses
-`ContainerReciteRequest`.
+`containerRekeys[]` (up to
+[`MAX_ROTATION_CONTAINER_REKEYS`](../../packages/validators/src/util/containerKekKeyringWire.ts),
+64). The container with metadata document create route wraps a
+`ContainerMutationRequest` with the initial metadata
+[`DocumentCreateRequest`](../../packages/validators/src/request/document.ts),
+and an optional `initialMetadataSync` seed that follows the
+[document create seed](../sync/document-link-and-sync-protocol.md) rules.
+Recitation uses `ContainerReciteRequest`.
 
 Each signed mutation request carries:
 

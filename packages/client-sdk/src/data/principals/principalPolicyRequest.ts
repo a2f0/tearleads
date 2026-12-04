@@ -36,7 +36,10 @@ interface BuildInitialGroupPolicyInput {
       }
     | null
     | undefined;
-  readonly creatorEncapsulationKeyPair: EncapsulationKeyPair;
+  readonly creatorEncapsulationKeyPair?:
+    | (Pick<EncapsulationKeyPair, "publicKey"> &
+        Partial<Pick<EncapsulationKeyPair, "secretKey">>)
+    | undefined;
   readonly creatorUserEncryptionKey?: UserEncryptionKeyTarget | undefined;
   readonly externalAuthority?:
     | PrincipalPolicyExternalAuthority["currentHead"]
@@ -50,7 +53,8 @@ interface BuildInitialGroupPolicyInput {
   readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
-  readonly signingKeyPair: SigningKeyPair;
+  readonly signingKeyPair: Pick<SigningKeyPair, "signingPublicKey"> &
+    Partial<Pick<SigningKeyPair, "signingPrivateKey">>;
 }
 
 function projectionToStateMembers(
@@ -207,57 +211,23 @@ function resolveInitialGroupSigner(input: BuildInitialGroupPolicyInput) {
       },
     };
   }
+  if (!input.signingKeyPair.signingPrivateKey) {
+    throw new Error(
+      "Initial group policy requires an artifact signer or signing private key",
+    );
+  }
   return {
     signerDeviceId: input.signerDeviceId ?? "root",
     signingFingerprint: input.signingFingerprint,
-    signingKeyPair: input.signingKeyPair,
+    signingKeyPair: {
+      signingPrivateKey: input.signingKeyPair.signingPrivateKey,
+    },
   };
 }
 
-export async function buildInitialGroupPolicyRequest(
+async function buildInitialGroupPayloadCiphertext(
   input: BuildInitialGroupPolicyInput,
-): Promise<CreateOrganizationGroupRequest> {
-  const groupKem = generateKemSeedAndKeyPair();
-  const withSigner = input.includeSignerAsAdmin ?? true;
-  const projection = withSigner
-    ? [
-        await createPrincipalProjectionMember(
-          {
-            userId: input.signerUserId,
-            identityTrustDomain: input.identityTrustDomain,
-            signingPublicKey: input.signingKeyPair.signingPublicKey,
-            encapsulationPublicKey: input.creatorEncapsulationKeyPair.publicKey,
-          },
-          "admin",
-        ),
-      ]
-    : [];
-  const memberEnvelopes: PrincipalMemberEnvelopeRequest[] = [];
-
-  if (withSigner) {
-    const creatorUserKey = input.creatorUserEncryptionKey;
-    if (!creatorUserKey || creatorUserKey.userId !== input.signerUserId) {
-      throw new Error(
-        "Initial group policy requires the creator's verified user encryption key",
-      );
-    }
-    const [creatorEnvelope] = await wrapDekForRecipients(groupKem.secretKey, [
-      creatorUserKey.publicKey,
-    ]);
-
-    if (!creatorEnvelope) {
-      throw new Error("Failed to wrap group key for creator");
-    }
-
-    memberEnvelopes.push({
-      userId: input.signerUserId,
-      userDeviceStateHash: creatorUserKey.userDeviceStateHash,
-      userKeyEpoch: creatorUserKey.userKeyEpoch,
-      memberKeyFingerprint: creatorEnvelope.keyFingerprint,
-      kemCipherText: bytesToBase64(creatorEnvelope.kemCipherText),
-      wrappedKey: bytesToBase64(creatorEnvelope.wrappedKey),
-    });
-  }
+): Promise<string> {
   const name = input.name.trim();
   // A name is compared by canonical key but displayed raw, so an invisible
   // code point would let one signed name render as another. Refuse them
@@ -267,17 +237,83 @@ export async function buildInitialGroupPolicyRequest(
       "Group names must be non-empty and contain no control, format, or surrogate characters",
     );
   }
-  const payloadCiphertext = input.builtinRole
-    ? encodeBuiltinGroupMetadata(input.builtinRole)
-    : input.metadataKey
-      ? await encryptGroupMetadata({
-          key: input.metadataKey,
-          groupId: input.groupId,
-          name,
-        })
-      : (() => {
-          throw new Error("Group metadata encryption context is unavailable");
-        })();
+  if (input.builtinRole) {
+    return encodeBuiltinGroupMetadata(input.builtinRole);
+  }
+  if (!input.metadataKey) {
+    throw new Error("Group metadata encryption context is unavailable");
+  }
+  return await encryptGroupMetadata({
+    key: input.metadataKey,
+    groupId: input.groupId,
+    name,
+  });
+}
+
+async function buildInitialGroupCreatorMembership(
+  input: BuildInitialGroupPolicyInput,
+  groupSecretKey: Uint8Array,
+): Promise<{
+  readonly memberEnvelopes: PrincipalMemberEnvelopeRequest[];
+  readonly projection: Awaited<
+    ReturnType<typeof createPrincipalProjectionMember>
+  >[];
+}> {
+  if (!(input.includeSignerAsAdmin ?? true)) {
+    return { memberEnvelopes: [], projection: [] };
+  }
+  const creatorEncapsulationPublicKey =
+    input.creatorEncapsulationKeyPair?.publicKey;
+  if (!creatorEncapsulationPublicKey) {
+    throw new Error(
+      "Initial group policy requires the creator encapsulation public key",
+    );
+  }
+  const projection = [
+    await createPrincipalProjectionMember(
+      {
+        userId: input.signerUserId,
+        identityTrustDomain: input.identityTrustDomain,
+        signingPublicKey: input.signingKeyPair.signingPublicKey,
+        encapsulationPublicKey: creatorEncapsulationPublicKey,
+      },
+      "admin",
+    ),
+  ];
+  const creatorUserKey = input.creatorUserEncryptionKey;
+  if (!creatorUserKey || creatorUserKey.userId !== input.signerUserId) {
+    throw new Error(
+      "Initial group policy requires the creator's verified user encryption key",
+    );
+  }
+  const [creatorEnvelope] = await wrapDekForRecipients(groupSecretKey, [
+    creatorUserKey.publicKey,
+  ]);
+  if (!creatorEnvelope) {
+    throw new Error("Failed to wrap group key for creator");
+  }
+  return {
+    memberEnvelopes: [
+      {
+        userId: input.signerUserId,
+        userDeviceStateHash: creatorUserKey.userDeviceStateHash,
+        userKeyEpoch: creatorUserKey.userKeyEpoch,
+        memberKeyFingerprint: creatorEnvelope.keyFingerprint,
+        kemCipherText: bytesToBase64(creatorEnvelope.kemCipherText),
+        wrappedKey: bytesToBase64(creatorEnvelope.wrappedKey),
+      },
+    ],
+    projection,
+  };
+}
+
+export async function buildInitialGroupPolicyRequest(
+  input: BuildInitialGroupPolicyInput,
+): Promise<CreateOrganizationGroupRequest> {
+  const groupKem = generateKemSeedAndKeyPair();
+  const { memberEnvelopes, projection } =
+    await buildInitialGroupCreatorMembership(input, groupKem.secretKey);
+  const payloadCiphertext = await buildInitialGroupPayloadCiphertext(input);
   const policyRequest = await signedGroupPolicyRequest({
     encapsulationPublicKey: bytesToBase64(groupKem.publicKey),
     externalAuthority: input.externalAuthority ?? null,
@@ -317,14 +353,18 @@ export async function buildInitialMemberGroupPolicyRequest(input: {
       }
     | null
     | undefined;
-  readonly creatorEncapsulationKeyPair: EncapsulationKeyPair;
+  readonly creatorEncapsulationKeyPair?:
+    | (Pick<EncapsulationKeyPair, "publicKey"> &
+        Partial<Pick<EncapsulationKeyPair, "secretKey">>)
+    | undefined;
   readonly creatorUserEncryptionKey: UserEncryptionKeyTarget;
   readonly groupId: string;
   readonly grants?: readonly PrincipalContainerGrant[] | undefined;
   readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
-  readonly signingKeyPair: SigningKeyPair;
+  readonly signingKeyPair: Pick<SigningKeyPair, "signingPublicKey"> &
+    Partial<Pick<SigningKeyPair, "signingPrivateKey">>;
 }): Promise<CreateOrganizationGroupRequest> {
   return buildInitialGroupPolicyRequest({
     ...input,

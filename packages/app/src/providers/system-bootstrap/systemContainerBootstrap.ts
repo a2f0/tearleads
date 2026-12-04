@@ -2,7 +2,7 @@ import type {
   ContainerContentsStore,
   ContainerNode,
 } from "@tearleads/client-sdk";
-import { findExplorerSystemNode } from "../../stores/explorer/ExplorerSystemContainers";
+import { findUserSystemContainerNode } from "../../stores/explorer/ExplorerSystemContainers";
 import type { UserSystemContainer } from "../../stores/systemContainers";
 
 function findExistingSystemContainer(
@@ -11,11 +11,12 @@ function findExistingSystemContainer(
   store: ContainerContentsStore,
   systemContainer: UserSystemContainer,
 ): ContainerNode | null {
-  return findExplorerSystemNode(
+  return findUserSystemContainerNode(
     store.getSnapshot().nodes,
-    systemContainer.systemSlot,
+    systemContainer,
     currentOrganizationId,
     currentRootContainerId,
+    { allowLegacyPersonalContacts: true },
   );
 }
 
@@ -40,7 +41,7 @@ export async function ensureSystemBootstrapContainer(input: {
     // keep that correction local and let the later promotion carry it up.
     if (!hasConfiguredIcon) {
       return input.store.ensureSystemContainer(
-        input.systemContainer.systemSlot,
+        existing.systemSlot ?? input.systemContainer.systemSlot,
         input.systemContainer.name,
         {
           deferRemoteBootstrap: true,

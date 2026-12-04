@@ -245,7 +245,8 @@ async function ensureChildSystemContainer(
   const createRemote =
     allowSynchronousRemoteBootstrap &&
     state.runtime.auth.isAuthenticated &&
-    Boolean(state.runtime.crypto.encapsulationKeyPair);
+    (Boolean(state.runtime.crypto.encapsulationKeyPair) ||
+      (state.runtime.crypto.userEncryptionSecretKeys?.length ?? 0) > 0);
   const finalized = await createSystemContainer({
     createRemote,
     isCurrent,

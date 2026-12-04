@@ -146,13 +146,21 @@ export function ExplorerProvider({
     runtime,
     view,
   } = useDeviceFirstContainerContents();
+  const storeSnapshot = useTearleadsExternalStoreSnapshot(store);
+  const isPersonalOrganization = runtime.auth.isAuthenticated
+    ? runtime.auth.organizationId !== null &&
+      runtime.auth.organizationId === runtime.auth.defaultOrganizationId
+    : true;
   const {
     builtInSystemContainers,
     contactsSystemSlot,
     trashSystemSlot,
     visibleSystemSlots,
   } = useExplorerSystemProvisioning({
+    isPersonalOrganization,
+    nodes: storeSnapshot.nodes,
     organizationId: runtime.auth.organizationId,
+    rootContainerId: runtime.state.containerId,
     showBuiltInSystemContainers,
     logError: tearleads.logError,
   });

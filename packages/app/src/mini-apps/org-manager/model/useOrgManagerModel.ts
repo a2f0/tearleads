@@ -9,7 +9,10 @@ import { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProv
 import { useMiniAppBusActions } from "../../shared/bus/bus";
 import { useOrgManagerScopedDataUsage } from "../billing/useOrgManagerScopedDataUsage";
 import { useOrgManagerContextMenu } from "../context-menu/OrgManagerContextMenu";
-import { deriveOrgManagerState } from "../deriveOrgManagerState";
+import {
+  deriveOrgManagerCryptoCapabilities,
+  deriveOrgManagerState,
+} from "../deriveOrgManagerState";
 import { useClearMissingOrgManagerUser } from "../directory/useClearMissingOrgManagerUser";
 import {
   getOrgManagerDataUsageScopeKey,
@@ -152,11 +155,7 @@ export function useOrgManagerModel() {
     activeDirectory,
     activeGroups,
     canLoadAuthenticatedOrgData,
-    crypto: {
-      hasEncapsulationKeyPair: Boolean(appData.crypto.encapsulationKeyPair),
-      hasSigningFingerprint: Boolean(appData.crypto.signingFingerprint),
-      hasSigningKeyPair: Boolean(appData.crypto.signingKeyPair),
-    },
+    crypto: deriveOrgManagerCryptoCapabilities(appData.crypto),
     dataUsage,
     databaseReady,
     grants,

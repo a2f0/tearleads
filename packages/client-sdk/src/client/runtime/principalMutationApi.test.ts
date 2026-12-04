@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
 import { ApiClient, type RequestFailure } from "@tearleads/api-client";
+import {
+  deviceSignerName,
+  generateSigningSeedAndKeyPair,
+  toFingerprint,
+} from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { principalMutationJournalFixture } from "../../../test/helpers/data/principalMutationJournalFixture";
 import { PrincipalMutationJournalRepository } from "../../data/persistence/principalMutationJournalRepository";
@@ -7,6 +12,7 @@ import { principalMutationJournalScopeId } from "../../data/principals/principal
 import type { PrincipalPolicyReadApi } from "../../workflows/organizations/groupPolicy/groupPolicyMutationContext";
 import { clearRemoteSyncState } from "../../workflows/sync/remoteReset";
 import {
+  buildPrincipalMutationRuntimeScope,
   createPrincipalMutationApiCustody,
   type PrincipalMutationRuntimeScope,
 } from "./principalMutationApi";
@@ -174,6 +180,62 @@ test("the nullable policy API returns known refusal or exact success for group s
     expect(
       await bound.readPendingPrincipalMutation(fixture.scope.organizationId),
     ).toBeNull();
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("buildPrincipalMutationRuntimeScope falls back to device key and fingerprint on seedless installs", async () => {
+  const deviceSigning = generateSigningSeedAndKeyPair();
+  const rootSigning = generateSigningSeedAndKeyPair();
+  const deviceFingerprint = await toFingerprint(deviceSigning.signingPublicKey);
+  const rootFingerprint = await toFingerprint(rootSigning.signingPublicKey);
+  const deviceId = "44444444-4444-4444-8444-444444444444";
+  const artifactSigner = {
+    deviceName: deviceSignerName({ deviceId, stateHash: "a".repeat(64) }),
+    fingerprint: deviceFingerprint,
+    privateKey: deviceSigning.signingPrivateKey,
+    publicKey: deviceSigning.signingPublicKey,
+  };
+  const sqlite = await createTestExecSql("principal-scope-seedless");
+  try {
+    const seedlessScope = buildPrincipalMutationRuntimeScope({
+      artifactSigner,
+      database: {},
+      databaseReady: true,
+      execSql: () => sqlite.execSql,
+      generation: 1,
+      identityTrustDomain: "https://api.example.test",
+      isAuthenticated: true,
+      signingFingerprint: rootFingerprint,
+      signingKeyPair: null,
+      userId: "user-1",
+    });
+    expect(seedlessScope).not.toBeNull();
+    expect(seedlessScope?.signingFingerprint).toBe(deviceFingerprint);
+    expect(seedlessScope?.signingKeyPair).toEqual({
+      signingPrivateKey: deviceSigning.signingPrivateKey,
+      signingPublicKey: deviceSigning.signingPublicKey,
+    });
+    expect(seedlessScope?.deviceSigner).toEqual({
+      deviceId,
+      fingerprint: deviceFingerprint,
+    });
+
+    const seedBackedScope = buildPrincipalMutationRuntimeScope({
+      artifactSigner,
+      database: {},
+      databaseReady: true,
+      execSql: () => sqlite.execSql,
+      generation: 1,
+      identityTrustDomain: "https://api.example.test",
+      isAuthenticated: true,
+      signingFingerprint: rootFingerprint,
+      signingKeyPair: rootSigning,
+      userId: "user-1",
+    });
+    expect(seedBackedScope?.signingFingerprint).toBe(rootFingerprint);
+    expect(seedBackedScope?.signingKeyPair).toBe(rootSigning);
   } finally {
     sqlite.close();
   }

@@ -24,6 +24,7 @@ import type { ApiServiceRuntime } from "../runtime";
 const TEXT_ENCODER = new TextEncoder();
 
 const DEVICE_PAIRING_TTL_SECONDS = 300;
+const DEVICE_PAIRING_COMPLETED_GRACE_SECONDS = 60;
 const DEVICE_PAIRING_RATE_LIMIT_WINDOW_SECONDS = 60;
 export const DEVICE_PAIRING_RATE_LIMIT_MAX_REQUESTS = 30;
 
@@ -353,12 +354,15 @@ export async function completeDevicePairing(
   }
 
   const remainingTtlSeconds = Math.max(
-    1,
+    DEVICE_PAIRING_COMPLETED_GRACE_SECONDS,
     Math.ceil((Date.parse(consumed.expiresAt) - nowMs) / 1000),
   );
+  const completedExpiresAt = new Date(
+    nowMs + remainingTtlSeconds * 1000,
+  ).toISOString();
   const completedRecord: StoredPairingStatus = {
     approvalTag: body.approvalTag,
-    expiresAt: consumed.expiresAt,
+    expiresAt: completedExpiresAt,
     headStateHash: body.headStateHash,
     rootRecoveryPublicKey: body.rootRecoveryPublicKey,
     rootSigningPublicKey: body.rootSigningPublicKey,

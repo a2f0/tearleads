@@ -12,7 +12,7 @@ import {
 import { useDeviceFirstContainerContents } from "../../stores/device-first/DeviceFirstProvider";
 import {
   canProvisionExplorerSystemContainers,
-  findExplorerSystemNode,
+  findUserSystemContainerNode,
 } from "../../stores/explorer/ExplorerSystemContainers";
 import {
   findUserSystemContainer,
@@ -55,19 +55,19 @@ function useSystemBootstrapInput(input: {
   readonly contactsContainerId: string | null;
 } {
   const appData = useTearleadsRuntime();
-  const signingPrivateKey =
-    appData.crypto.signingKeyPair?.signingPrivateKey ?? null;
+  const hasIdentity = appData.crypto.signingFingerprint !== null;
   const contactsSystemContainer = findUserSystemContainer(
     input.systemContainers,
     "contacts",
   );
   const hasContactsSystemContainer = contactsSystemContainer !== null;
   const contactsContainer = contactsSystemContainer
-    ? findExplorerSystemNode(
+    ? findUserSystemContainerNode(
         input.storeNodes,
-        contactsSystemContainer.systemSlot,
+        contactsSystemContainer,
         appData.auth.organizationId,
         appData.state.containerId,
+        { allowLegacyPersonalContacts: input.bootstrapContacts === true },
       )
     : null;
   const canProvisionSystemContainers = canProvisionExplorerSystemContainers({
@@ -81,7 +81,7 @@ function useSystemBootstrapInput(input: {
     if (
       !input.enabled ||
       input.bootstrapContacts === null ||
-      !signingPrivateKey ||
+      !hasIdentity ||
       appData.infra.dbStatus !== "ready" ||
       !appData.state.containerId ||
       !input.storeReady ||
@@ -110,13 +110,13 @@ function useSystemBootstrapInput(input: {
     canProvisionSystemContainers,
     contactsContainer,
     hasContactsSystemContainer,
+    hasIdentity,
     input.bootstrapContacts,
     input.enabled,
     input.store,
     input.storeReady,
     input.systemContainers,
     input.tearleads,
-    signingPrivateKey,
   ]);
   return { bootstrapInput, contactsContainerId: contactsContainer?.id ?? null };
 }
@@ -160,6 +160,7 @@ export function SystemBootstrapProvider({
   });
 
   usePromoteLocalSystemContainers({
+    allowLegacyPersonalContacts: bootstrapContacts === true,
     currentOrganizationId: appData.auth.organizationId,
     currentRootContainerId: appData.state.containerId,
     enabled,

@@ -15,6 +15,7 @@ import { loadContainers } from "./data/persistence/container-contents/containerP
 
 const EMPTY_IDENTITY_SNAPSHOT = {
   encapsulationKeyPair: null,
+  rootIdentity: null,
   seedPhrase: null,
   signingFingerprint: null,
   signingKeyPair: null,
@@ -160,6 +161,7 @@ describe("Tearleads", () => {
     await setGeneratedIdentity(source.identity);
 
     const keyPackage = await source.identity.exportKeyPackage();
+    if (keyPackage.version !== 1) throw new Error("Expected v1 key package");
     source.identity.destroy();
     await source.identity.importKeyPackage(
       JSON.parse(JSON.stringify(keyPackage)),
@@ -198,6 +200,7 @@ describe("Tearleads", () => {
     });
     await setGeneratedIdentity(sdk.identity);
     const keyPackage = await sdk.identity.exportKeyPackage();
+    if (keyPackage.version !== 1) throw new Error("Expected v1 key package");
     const otherSigningKeyPair = generateSigningSeedAndKeyPair();
 
     await expect(
@@ -220,6 +223,7 @@ describe("Tearleads", () => {
     });
     await setGeneratedIdentity(sdk.identity);
     const keyPackage = await sdk.identity.exportKeyPackage();
+    if (keyPackage.version !== 1) throw new Error("Expected v1 key package");
     const otherEncapsulationKeyPair = generateKemSeedAndKeyPair();
 
     await expect(

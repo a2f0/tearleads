@@ -362,24 +362,26 @@ and batched head/KEK/bundle/page SQL reads while preserving per-document status
 codes and `hasMoreUpdates` cursors. Listing is batched as well:
 `POST /containers/documents/query` lists up to 32
 [container](../glossary/access.md#container) lanes
-(`MAX_CONTAINER_DOCUMENT_LANES`) per request, each through the singular listing
-with its own readable-container gate, access resolver, watermark and page bound.
-The lanes share one request-scoped cache of verified principal policies by
-reference, and a lane's linked containers reuse the policies its gate loaded, so
-batching also saves statements; every [container
-path](../glossary/access.md#authorizing-container-path) is still verified. A
-lane listed with `headsOnly` returns each document's id, access head and update
-count only: it passes the same gate and serves the same rows, and reads neither
-the rows' link sets nor their linked containers' access.
+([`MAX_CONTAINER_DOCUMENT_LANES`](../../packages/validators/src/containerReadSchemas.ts))
+per request, each through the singular listing with its own readable-container
+gate, access resolver, watermark and page bound. The lanes share one
+request-scoped cache of verified principal policies by reference, and a lane's
+linked containers reuse the policies its gate loaded, so batching also saves
+statements; every
+[container path](../glossary/access.md#authorizing-container-path) is still
+verified. A lane listed with `headsOnly` returns each document's id, access head
+and update count only: it passes the same gate and serves the same rows, and
+reads neither the rows' link sets nor their linked containers' access.
 `POST /containers/parent-lanes/query` accepts 32 parent lanes
-(`MAX_CONTAINER_PARENT_LANES`) on the same terms; each returned row includes
-`hasChildContainers` so initial hydration skips empty leaves without spending a
-child-lane round trip, while the root lane counts twice when a crawl also lists
-it for membership. Both routes list four lanes at a time, the size of the
-request's [database pool](../limits-hard.md#database-connections), so a larger
-batch does not hold more database work at once than four singular listings did.
-A document listing pinned to a parent page (`afterParentPage`) lists one lane at
-a time, inside one read-only transaction.
+([`MAX_CONTAINER_PARENT_LANES`](../../packages/validators/src/containerReadSchemas.ts))
+on the same terms; each returned row includes `hasChildContainers` so initial
+hydration skips empty leaves without spending a child-lane round trip, while the
+root lane counts twice when a crawl also lists it for membership. Both routes
+list four lanes at a time, the size of the request's
+[database pool](../limits-hard.md#database-connections), so a larger batch does
+not hold more database work at once than four singular listings did. A document
+listing pinned to a parent page (`afterParentPage`) lists one lane at a time,
+inside one read-only transaction.
 
 ### Separate projection reads
 

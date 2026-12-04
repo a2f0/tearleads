@@ -23,6 +23,8 @@ describeSchema(
       "`totp` for an authenticator code, `recovery_code` for a recovery code.",
     rememberDevice:
       "True to receive a device token, so this device's sign-ins need no code for thirty days.",
+    singleUseDeviceToken:
+      "Optional. When `rememberDevice` is false, true requests a single-use 60-second token for an immediate device-key recovery handoff.",
   },
 );
 

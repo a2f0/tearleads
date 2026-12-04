@@ -274,10 +274,10 @@ function deriveIdentityManagerStatus(
 ) {
   return {
     canAuthenticate:
-      identity.signingKeyPair !== null && !session.isAuthenticated,
+      identity.signingFingerprint !== null && !session.isAuthenticated,
     canManageSessions: session.isAuthenticated && session.authToken !== null,
     identityState: getIdentityState({
-      signingKeyPair: identity.signingKeyPair,
+      hasIdentity: identity.signingFingerprint !== null,
       userId: session.userId,
     }),
   };

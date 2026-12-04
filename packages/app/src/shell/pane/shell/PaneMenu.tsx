@@ -13,10 +13,10 @@ export function PaneMenu({
   position: MenuPosition;
   onClose: () => void;
 }) {
-  const { generateKey, identityTransitionInFlight, signingKeyPair } =
+  const { generateKey, identityTransitionInFlight, signingFingerprint } =
     useIdentity();
   const localKeyringLock = useLocalKeyringLock();
-  const hasSigningKeyPair = signingKeyPair !== null;
+  const hasSigningKeyPair = signingFingerprint !== null;
   const paneLocked = localKeyringLock.isLocked && !hasSigningKeyPair;
   const generateKeyPair = useCallback(() => {
     void generateKey();

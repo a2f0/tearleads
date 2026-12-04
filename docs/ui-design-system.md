@@ -51,12 +51,13 @@ saved windowed choice yields to routed mode on narrow or touch screens.
 
 [`Layout`](../packages/app/src/shell/layout/Layout.tsx) stamps
 `<html data-navigation-mode="routed">` whenever the routed shell is active
-(`useNavigationModeDocumentAttribute` from `@tearleads/windowing`). All touch
-sizing keys off that attribute — deliberately NOT `@media (pointer: coarse)`,
-because an iPad with a mouse reports a fine pointer but still renders the touch
-shell. The routed shell is also the desktop default, so mouse users get these
-sizes until they choose windowed mode. Stamping the root element also lets
-portaled menus and modals inherit the sizing.
+([`useNavigationModeDocumentAttribute`](../packages/windowing/src/launcher/useNavigationModeDocumentAttribute.ts)
+from `@tearleads/windowing`). All touch sizing keys off that attribute —
+deliberately NOT `@media (pointer: coarse)`, because an iPad with a mouse
+reports a fine pointer but still renders the touch shell. The routed shell is
+also the desktop default, so mouse users get these sizes until they choose
+windowed mode. Stamping the root element also lets portaled menus and modals
+inherit the sizing.
 
 Three Apple HIG rules drive the values (see the comment block in
 [`packages/ui/src/styles.routed.css`](../packages/ui/src/styles.routed.css),
@@ -373,7 +374,12 @@ The de-facto component library is [`packages/app/src/components`](../packages/ap
   ([`components/identity/recovery-key/RecoveryKeyDisplay.tsx`](../packages/app/src/components/identity/recovery-key/RecoveryKeyDisplay.tsx)).
 - **Layout**: `MiniAppRoot` /
   [`MiniAppHeader`](../packages/app/src/components/mini-app/layout/MiniAppHeader.tsx)
-  / `MiniAppSection` / `MiniAppPanel` / `MiniAppSidebar` / `MiniAppToolbar`
+  / `MiniAppSection` /
+  [`MiniAppPanel`](../packages/app/src/components/mini-app/layout/MiniAppPanel.tsx)
+  /
+  [`MiniAppSidebar`](../packages/app/src/components/mini-app/layout/MiniAppSidebar.tsx)
+  /
+  [`MiniAppToolbar`](../packages/app/src/components/mini-app/layout/MiniAppToolbar.tsx)
   ([`components/mini-app/layout/`](../packages/app/src/components/mini-app/layout/)),
   modals via the primitives in [Modals](#modals).
 - **Checkboxes**: use `MiniAppCheckbox`

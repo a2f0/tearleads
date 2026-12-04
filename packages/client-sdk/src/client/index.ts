@@ -166,8 +166,11 @@ export type {
   IdentitySnapshot,
 } from "./identity";
 export {
+  type DeviceBackedIdentityKeyPackage,
   IDENTITY_KEY_PACKAGE_FORMAT,
   type IdentityKeyPackage,
+  type RootIdentityKeyPackage,
+  type RootPublicIdentity,
 } from "./identity/keyPackage";
 export {
   type ResolvedUserIdentity,
@@ -312,9 +315,16 @@ export type {
 export type {
   ApproveDevicePairingOutcome,
   DevicePairingCandidate,
+  FinishDevicePairingOptions,
+  FinishDevicePairingOutcome,
   InspectDevicePairingOutcome,
+  PollDevicePairingOutcome,
+  RecoverWithSeedPhraseOptions,
+  RecoverWithSeedPhraseOutcome,
   RemoveUserDeviceOutcome,
   RenameUserDeviceOutcome,
+  StartDevicePairingOutcome,
+  StartedDevicePairing,
   UserDeviceSummary,
   UserDevices,
 } from "./session/installDevice";

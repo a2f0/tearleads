@@ -34,7 +34,7 @@ function useAccountBootstrapPhase(): AccountBootstrapPhase {
     autoRegisterIdentity: features.autoRegisterIdentity,
     databaseFailed: databaseStatus === "error",
     generation: autoProvisioning.generation.status,
-    hasSigningKey: identity.signingKeyPair !== null,
+    hasSigningKey: identity.signingFingerprint !== null,
     identityDestroyed: identity.identityDestroyed,
     identityRestored:
       autoProvisioning.recovered === true ||

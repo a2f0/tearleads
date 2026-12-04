@@ -134,10 +134,10 @@ quarantined before live import.
 The root package exports
 [`RemoteResetInput`](../../../packages/client-sdk/src/workflows/sync/remoteResetScope.ts),
 [`RemoteResetReplacement`](../../../packages/client-sdk/src/workflows/sync/remoteResetScope.ts),
-`ClearRemoteSyncStateResult`, and
-`PurgedOrganizationRecoveryBillingRequiredError` for hosts that own session or
-billing orchestration. Most applications should use the session recovery method
-instead of calling the low-level reset directly.
+[`ClearRemoteSyncStateResult`](../../../packages/client-sdk/src/workflows/sync/remoteReset.ts),
+and `PurgedOrganizationRecoveryBillingRequiredError` for hosts that own session
+or billing orchestration. Most applications should use the session recovery
+method instead of calling the low-level reset directly.
 
 ## Owner multi-device convergence and stale copies
 
@@ -170,13 +170,16 @@ stream immediately contains the latest pre-purge history.
 In the same transaction that deletes a purged personal organization's rows, the
 purge
 ([`deleteOrganizationRemoteRows`](../../../packages/api/src/workflows/billing/organizationPurgeRows.ts))
-records every purged container id and document id in
-`purged_object_reservations`, naming the user whose personal organization was
-purged. A shared organization cannot be recovered, so its purge reserves
-nothing. While replacement recovery now derives fresh replacement ids per
-replacement organization, keeping `purged_object_reservations` provides
-defense-in-depth so no other user who learned an old id from signed history can
-recreate or squat a purged id in another organization.
+records every container id and every document id the organization's rows named
+in `purged_object_reservations`. Each row names the user whose default
+(personal) organization was purged: the only user
+[`assertReplacementReady`](../../../packages/api/src/workflows/organizations/createOrganization.ts)
+lets replace it. A shared organization has no such user and cannot be recovered,
+so its purge reserves nothing. While replacement recovery now derives fresh
+replacement ids per replacement organization, keeping
+`purged_object_reservations` provides defense-in-depth so no other user who
+learned an old id from signed history can recreate or squat a purged id in
+another organization.
 
 Every create path refuses a reserved id to any other user with a plain 409 and
 no error code:

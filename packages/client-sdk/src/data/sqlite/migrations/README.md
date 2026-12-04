@@ -12,9 +12,9 @@ ledger table.
   `fresh`, `legacy`, `behind`, `current`, `ahead`, or `diverged`, using its
   ledger and whether it already has user tables.
 - [`migrateLocalSchema.ts`](migrateLocalSchema.ts) runs the pending steps.
-  `ensureSqlTables` calls it before a connection's first table ensure, so
-  every host migrates before any feature reads or creates a table, and no
-  host has to call it at boot.
+  [`ensureSqlTables`](../sqlTableSchema.ts) calls it before a connection's first
+  table ensure, so every host migrates before any feature reads or creates a
+  table, and no host has to call it at boot.
 
 ## How a database moves
 
@@ -43,16 +43,19 @@ the same steps, each connection's migration check holds the
 rolls back. Hosts without Web Locks have no second tab on the handle. Inside a
 feature's transaction a migration would release that lock before anything is
 durable, so a host that shares the database between tabs calls
-`ensureLocalSchemaMigrated` before any feature runs, as the app does at boot.
-Every later ensure on the connection then finds the migration done. A backup
-restore holds the lock (`withLocalSchemaMigrationLock`) from BEGIN through
-COMMIT and calls `migrateLocalSchema` inside that transaction, so the restored
-data and its migration commit together and no tab checks the ledger in between.
-Migration checks bound their wait for the Web Lock to
-`LOCAL_SCHEMA_MIGRATION_LOCK_TIMEOUT_MS` (5 s) using an `AbortSignal`, failing
-with `LocalSchemaMigrationLockTimeoutError` (recognized by
-`isLocalSchemaMigrationLockTimeoutError`) if another tab still holds it so a
-booting tab can surface a retrying state rather than hanging indefinitely.
+[`ensureLocalSchemaMigrated`](migrateLocalSchema.ts) before any feature runs, as
+the app does at boot. Every later ensure on the connection then finds the
+migration done. A backup restore holds the lock
+([`withLocalSchemaMigrationLock`](migrateLocalSchema.ts)) from BEGIN through
+COMMIT and calls [`migrateLocalSchema`](migrateLocalSchema.ts) inside that
+transaction, so the restored data and its migration commit together and no tab
+checks the ledger in between. Migration checks bound their wait for the Web Lock
+to [`LOCAL_SCHEMA_MIGRATION_LOCK_TIMEOUT_MS`](migrateLocalSchema.ts) (5 s) using
+an `AbortSignal`, failing with
+[`LocalSchemaMigrationLockTimeoutError`](migrateLocalSchema.ts) (recognized by
+[`isLocalSchemaMigrationLockTimeoutError`](migrateLocalSchema.ts)) if another
+tab still holds it so a booting tab can surface a retrying state rather than
+hanging indefinitely.
 
 The lock covers migration checks, not ordinary statements, but the lease
 covers those: a tab that finished its own check earlier (typically one still
@@ -65,10 +68,11 @@ ledger does not yet handle.
 
 1. Change the Drizzle table definition under [`../schema/`](../schema/) and
    list any new column the SDK reads in the table's `requiredColumns`.
-2. Append a step to `localSchemaMigrations` with the next version and a
-   snake_case name. Its `up` turns the previous version's shape into the new
-   one: `ALTER TABLE ... ADD COLUMN`, a backfill `UPDATE`, or for changes
-   SQLite cannot alter in place, the create-copy-drop-rename rebuild.
+2. Append a step to [`localSchemaMigrations`](localSchemaMigrations.ts) with the
+   next version and a snake_case name. Its `up` turns the previous version's
+   shape into the new one: `ALTER TABLE ... ADD COLUMN`, a backfill `UPDATE`, or
+   for changes SQLite cannot alter in place, the create-copy-drop-rename
+   rebuild.
 3. Skip a table the database never created (`context.hasTable`); its ensure
    creates it later in the current shape.
 4. Write the SQL for the previous shape. Do not import current table
@@ -88,12 +92,12 @@ step; those shapes stay flag days (see
 
 Tables owned by a host application (such as app-defined document projections)
 do not belong in `localSchemaMigrations`. Instead, pass an optional idempotent
-`migrate(execSql)` hook on `SqlTableSchema`. `ensureSqlTables` runs it inside a
-savepoint on the connection's first ensure of that table, right before
-`requiredColumns` verification and `CREATE TABLE`. Hook implementations must
-never issue `BEGIN`, `COMMIT`, `ROLLBACK`, or `PRAGMA foreign_keys`, and
-because they are unledgered they should stick to additive upgrades or
-rebuilding derived projection tables.
+`migrate(execSql)` hook on [`SqlTableSchema`](../sqlTableSchema.ts).
+`ensureSqlTables` runs it inside a savepoint on the connection's first ensure of
+that table, right before `requiredColumns` verification and `CREATE TABLE`. Hook
+implementations must never issue `BEGIN`, `COMMIT`, `ROLLBACK`, or
+`PRAGMA foreign_keys`, and because they are unledgered they should stick to
+additive upgrades or rebuilding derived projection tables.
 
 ## Backups
 

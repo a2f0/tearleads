@@ -106,6 +106,21 @@ export class World {
     return device;
   }
 
+  /** A blank unauthenticated install connected to this world's API. */
+  openBlankDevice(label: string): Promise<Device> {
+    return Device.openBlank(this.origin, label);
+  }
+
+  /** Registers a newly paired or recovered device under `user`. */
+  attachDevice(user: User, device: Device): Device {
+    const organizationId = this.workingOrganizations.get(user.userId);
+    if (organizationId) device.enterOrganization(organizationId);
+    if (!user.devices.includes(device)) {
+      user.devices.push(device);
+    }
+    return device;
+  }
+
   async restartDevice(
     user: User,
     device: Device = primary(user),

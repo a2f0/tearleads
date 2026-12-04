@@ -24,10 +24,13 @@ export async function recoverAdvancedEpochKeys(input: {
   readonly currentScope: () => DeviceEncryptionKeyScope;
   readonly database: Database;
   readonly deviceKeys: InstallDeviceKeyHolder;
-  readonly getIdentity: () => Pick<
-    Identity,
-    "encapsulationKeyPair" | "signingKeyPair"
-  >;
+  readonly getIdentity: () => {
+    readonly encapsulationKeyPair?:
+      | Identity["encapsulationKeyPair"]
+      | undefined;
+    readonly rootIdentity?: Identity["rootIdentity"] | undefined;
+    readonly signingKeyPair?: Identity["signingKeyPair"] | undefined;
+  };
   readonly identityTrustDomain: string;
   readonly isDisposed?: (() => boolean) | undefined;
   readonly onEnrolledKeysReady?:
@@ -46,7 +49,10 @@ export async function recoverAdvancedEpochKeys(input: {
     return;
   }
   const identity = input.getIdentity();
-  if (!identity.signingKeyPair || !identity.encapsulationKeyPair) return;
+  const hasRootIdentity =
+    Boolean(identity.rootIdentity) ||
+    Boolean(identity.signingKeyPair && identity.encapsulationKeyPair);
+  if (!hasRootIdentity) return;
   const userId = input.scope.userId;
   const enrollment = await loadUserDeviceEnrollment(execSql, {
     identityTrustDomain: input.identityTrustDomain,

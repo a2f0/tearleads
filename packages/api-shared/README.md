@@ -10,7 +10,7 @@ never import each other. It stays below them and depends only on
 
 | Entry point | Use for |
 | --- | --- |
-| `@tearleads/api-shared` | Database types and lifecycle (`db`, `initializeApiDatabase`, `closeApiDatabase`) |
+| `@tearleads/api-shared` | Database types and lifecycle (`db`, [`initializeApiDatabase`](src/adapters/postgres.ts), [`closeApiDatabase`](src/adapters/postgres.ts)) |
 | `@tearleads/api-shared/postgres` | The database adapter, selected by `API_DATABASE` |
 | `@tearleads/api-shared/postgres-transport` | The Workers Postgres transport, without initializing a database |
 | `@tearleads/api-shared/schema` | Drizzle table definitions |

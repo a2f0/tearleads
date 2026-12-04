@@ -8,6 +8,7 @@ import { useCallback } from "react";
 import { useIdentityLinks } from "../../../providers/identity-links/useIdentityLinks";
 import type { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
+import { deriveOrgManagerCryptoCapabilities } from "../deriveOrgManagerState";
 import { runScopedOrgMutation } from "../hooks/runScopedOrgMutation";
 import { ORG_MANAGER_LABELS } from "../labels";
 import type { useOrgManagerRefreshers } from "../refreshers/useOrgManagerRefreshers";
@@ -80,14 +81,15 @@ type RemoveMemberInput = Pick<
 function signingReadiness(
   appData: OrgManagerMembershipMutationsParams["appData"],
 ) {
+  const capabilities = deriveOrgManagerCryptoCapabilities(appData.crypto);
   const canSign = Boolean(
     appData.auth.userId &&
-      appData.crypto.signingFingerprint &&
-      appData.crypto.signingKeyPair,
+      capabilities.hasSigningFingerprint &&
+      capabilities.hasSigningKeyPair,
   );
   return {
     canSign,
-    canSignAndEncrypt: canSign && Boolean(appData.crypto.encapsulationKeyPair),
+    canSignAndEncrypt: canSign && capabilities.hasEncapsulationKeyPair,
   };
 }
 

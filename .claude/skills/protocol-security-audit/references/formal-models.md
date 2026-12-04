@@ -84,7 +84,8 @@ per-configuration generated and distinct state counts and depth from the
 mark unread models as reviewed.
 
 Keep logs, TLC metadata, and captured counterexamples outside the checkout. To
-inspect an existing configuration directly, follow `runTlc` in
+inspect an existing configuration directly, follow
+[`runTlc`](../../../../scripts/protocol/tlcTools.ts) in
 `scripts/protocol/tlcTools.ts` and use a scratch `-metadir`. Do not regenerate
 fixtures or patch a model to make a finding reproducible. If existing coverage
 cannot express the finding, report the gap and the validation a follow-up must

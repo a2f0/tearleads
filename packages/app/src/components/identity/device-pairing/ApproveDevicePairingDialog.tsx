@@ -23,6 +23,7 @@ import {
   MiniAppModalBackdrop,
   MiniAppModalForm,
   MiniAppModalHighlight,
+  type MiniAppModalLayer,
   MiniAppModalPanel,
   MiniAppStatus,
   useModalEscapeAndFocusRestore,
@@ -45,6 +46,7 @@ const DEVICE_PAIRING_QR_COPY: QrScanCopy = {
 
 interface ApproveDevicePairingDialogProps {
   readonly isOpen: boolean;
+  readonly layer?: MiniAppModalLayer | undefined;
   readonly onApproved?: ((deviceId: string) => void) | undefined;
   readonly onClose: () => void;
 }
@@ -313,6 +315,7 @@ function ConfirmDeviceForm({
 }
 
 function ApproveDevicePairingDialogContent({
+  layer = "raised",
   onApproved,
   onClose,
 }: Omit<ApproveDevicePairingDialogProps, "isOpen">) {
@@ -338,7 +341,11 @@ function ApproveDevicePairingDialogContent({
   );
 
   return (
-    <MiniAppModalBackdrop layer="raised" role="presentation">
+    <MiniAppModalBackdrop
+      layer={layer}
+      onContextMenu={(event) => event.stopPropagation()}
+      role="presentation"
+    >
       <MiniAppModalPanel
         aria-labelledby={titleId}
         aria-modal="true"
@@ -391,12 +398,14 @@ function ApproveDevicePairingDialogContent({
 
 export function ApproveDevicePairingDialog({
   isOpen,
+  layer,
   onApproved,
   onClose,
 }: ApproveDevicePairingDialogProps) {
   if (!isOpen) return null;
   return (
     <ApproveDevicePairingDialogContent
+      layer={layer}
       onApproved={onApproved}
       onClose={onClose}
     />

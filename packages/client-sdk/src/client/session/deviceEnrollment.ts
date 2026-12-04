@@ -9,11 +9,8 @@ import {
   recoverUserKeyEpochSecrets,
   type SigningKeyPair,
   type UserDeviceChainProgress,
-  type UserDeviceStateLink,
   type UserRootIdentity,
   userDeviceStateCheckpoint,
-  verifyUserDeviceChain,
-  verifyUserDeviceHeadArtifacts,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { ExecSql } from "../../data/sqlite/sqlSchema";
@@ -24,6 +21,9 @@ import {
   type UserDeviceEnrollment,
   UserDeviceEnrollmentConflictError,
 } from "../../data/trustedUserIdentity";
+import { readChain, readVerifiedHead, Unavailable } from "./deviceChainRead";
+
+export { readChain, readVerifiedHead, Unavailable };
 
 /**
  * Enrolls this install in the signed-in user's device chain (#3503).
@@ -56,8 +56,14 @@ export interface DeviceEnrollmentInput {
   readonly execSql: ExecSql;
   readonly identityTrustDomain: string;
   readonly userId: string;
-  readonly rootSigningKeyPair: SigningKeyPair;
-  readonly rootRecoveryKeyPair: EncapsulationKeyPair;
+  readonly rootIdentity?:
+    | {
+        readonly rootRecoveryPublicKey: Uint8Array;
+        readonly rootSigningPublicKey: Uint8Array;
+      }
+    | undefined;
+  readonly rootSigningKeyPair?: SigningKeyPair | null | undefined;
+  readonly rootRecoveryKeyPair?: EncapsulationKeyPair | null | undefined;
   /** False once the sign-in this enrollment belongs to has ended. */
   readonly isCurrent: () => boolean;
   /** How long enrollment may hold a sign-in; defaults to 15 seconds. */
@@ -83,8 +89,6 @@ export type DeviceEnrollmentOutcome =
 
 /** Commits lost to another install are re-read and retried this many times. */
 const MAX_ATTEMPTS = 3;
-/** A chain is at most 8192 states, served 64 to a page. */
-const MAX_CHAIN_PAGES = 256;
 const SUPERSEDED = { status: "superseded" } as const;
 /**
  * A conflict, a missing chain, and an unreachable server are all expected
@@ -97,8 +101,6 @@ const QUIET = { reportErrors: false } as const;
  * `unavailable`, as for an unreachable server.
  */
 const DEVICE_ENROLLMENT_TIMEOUT_MS = 15_000;
-
-export class Unavailable extends Error {}
 
 /** The caller's input with the deadline applied to it. */
 export interface Deadlined extends DeviceEnrollmentInput {
@@ -114,84 +116,6 @@ type Step =
       readonly kind: "retry";
       readonly stored: HeldUserDeviceEnrollment | null;
     };
-
-/**
- * Appends one served page and reports whether the chain has reached its
- * head. A page must continue exactly where the last one stopped.
- */
-function appendPage(
-  links: UserDeviceStateLink[],
-  page: {
-    readonly head: { readonly version: number } | null;
-    readonly links: readonly UserDeviceStateLink[];
-  },
-): boolean {
-  if (!page.head) {
-    if (links.length > 0 || page.links.length > 0) {
-      throw new Unavailable("the served device chain has links and no head");
-    }
-    return true;
-  }
-  page.links.forEach((link, index) => {
-    if (link.state.version !== links.length + index + 1) {
-      throw new Unavailable("the served device chain page is out of order");
-    }
-  });
-  links.push(...page.links);
-  if (links.length >= page.head.version) return true;
-  if (page.links.length === 0) {
-    throw new Unavailable("the served device chain does not reach its head");
-  }
-  return false;
-}
-
-/**
- * Reads the whole chain and verifies it. The read is bounded, so a server
- * cannot keep a sign-in reading.
- */
-export async function readChain(
-  input: Deadlined,
-  identity: UserRootIdentity,
-): Promise<UserDeviceChainProgress | null> {
-  const links: UserDeviceStateLink[] = [];
-  for (let pages = 0; ; pages += 1) {
-    if (pages >= MAX_CHAIN_PAGES) {
-      throw new Unavailable("the served device chain does not reach its head");
-    }
-    const page = await input.api.getUserDeviceChainResult(
-      input.userId,
-      links.length,
-      input.request,
-    );
-    if (!page.ok) throw new Unavailable(page.message);
-    if (!input.isCurrent()) throw new Unavailable("the sign-in ended");
-    if (appendPage(links, page.data)) break;
-  }
-  if (links.length === 0) return null;
-  const verified = await verifyUserDeviceChain({ identity, links });
-  if (!verified.ok) throw verified.error;
-  return verified.value;
-}
-
-/**
- * The head's envelopes and keyring, checked against the verified chain, or
- * null when the chain moved between the two reads and must be read again.
- */
-export async function readVerifiedHead(
-  input: Deadlined,
-  progress: UserDeviceChainProgress,
-) {
-  const keys = await input.api.getUserDeviceKeysResult(input.request);
-  if (!keys.ok) throw new Unavailable(keys.message);
-  if (keys.data.head.stateHash !== progress.stateHashes.at(-1)) return null;
-  const verified = await verifyUserDeviceHeadArtifacts({
-    progress,
-    keyEnvelopes: keys.data.keyEnvelopes,
-    sealedUserKeyring: keys.data.sealedUserKeyring,
-  });
-  if (!verified.ok) throw verified.error;
-  return verified.value;
-}
 
 interface Enrolling {
   readonly input: Deadlined;
@@ -250,19 +174,36 @@ async function confirm(
  * between the two never leaves the chain naming keys nobody holds; the next
  * sign-in finds the pending keys and either confirms or sends them again.
  */
+function requireRootKeyPairs(input: Deadlined): {
+  readonly rootRecoveryKeyPair: EncapsulationKeyPair;
+  readonly rootSigningKeyPair: SigningKeyPair;
+} {
+  if (!input.rootSigningKeyPair || !input.rootRecoveryKeyPair) {
+    throw new Unavailable(
+      "root keys are required to enroll an unpaired install",
+    );
+  }
+  return {
+    rootRecoveryKeyPair: input.rootRecoveryKeyPair,
+    rootSigningKeyPair: input.rootSigningKeyPair,
+  };
+}
+
 async function add(
   context: Enrolling,
   stored: HeldUserDeviceEnrollment | null,
   progress: UserDeviceChainProgress | null,
 ): Promise<Step> {
   const { identity, input } = context;
+  const { rootRecoveryKeyPair, rootSigningKeyPair } =
+    requireRootKeyPairs(input);
   const head = progress ? await readVerifiedHead(input, progress) : null;
   if (progress && !head) return { kind: "retry", stored };
   const keyEpochSecrets = head
     ? await recoverUserKeyEpochSecrets({
         verified: head,
         deviceId: null,
-        secretKey: input.rootRecoveryKeyPair.secretKey,
+        secretKey: rootRecoveryKeyPair.secretKey,
       })
     : (stored?.keyEpochSecrets ?? [createUserKeyEpochSecret()]);
   const device = stored ?? generateUserDeviceKeys();
@@ -290,7 +231,7 @@ async function add(
     keyEpochSecrets,
     signer: {
       kind: "root",
-      signingPrivateKey: input.rootSigningKeyPair.signingPrivateKey,
+      signingPrivateKey: rootSigningKeyPair.signingPrivateKey,
     },
     signedAt: new Date().toISOString(),
   });
@@ -442,21 +383,50 @@ export async function enrollUserDevice(
   }
 }
 
+function resolveEnrollmentRootIdentity(
+  input: Deadlined,
+): UserRootIdentity | null {
+  const rootSigningPublicKey =
+    input.rootIdentity?.rootSigningPublicKey ??
+    input.rootSigningKeyPair?.signingPublicKey;
+  const rootRecoveryPublicKey =
+    input.rootIdentity?.rootRecoveryPublicKey ??
+    input.rootRecoveryKeyPair?.publicKey;
+  if (!rootSigningPublicKey || !rootRecoveryPublicKey) return null;
+  return {
+    rootRecoveryPublicKey,
+    rootSigningPublicKey,
+    userId: input.userId,
+  };
+}
+
+function classifyEnrollmentError(
+  error: unknown,
+  caller: DeviceEnrollmentInput,
+): DeviceEnrollmentOutcome {
+  // A chain that failed verification is evidence, whenever it surfaces.
+  if (error instanceof KeyingVerificationError) throw error;
+  if (!caller.isCurrent()) return SUPERSEDED;
+  if (error instanceof Unavailable) {
+    return { status: "unavailable", reason: error.message };
+  }
+  throw error;
+}
+
 async function enroll(
   input: Deadlined,
   caller: DeviceEnrollmentInput,
 ): Promise<DeviceEnrollmentOutcome> {
-  const scope = {
-    identityTrustDomain: input.identityTrustDomain,
-    userId: input.userId,
-  };
+  const identity = resolveEnrollmentRootIdentity(input);
+  if (!identity) {
+    return { status: "unavailable", reason: "root public identity is missing" };
+  }
   const context: Enrolling = {
+    identity,
     input,
-    scope,
-    identity: {
+    scope: {
+      identityTrustDomain: input.identityTrustDomain,
       userId: input.userId,
-      rootSigningPublicKey: input.rootSigningKeyPair.signingPublicKey,
-      rootRecoveryPublicKey: input.rootRecoveryKeyPair.publicKey,
     },
   };
   try {
@@ -470,12 +440,6 @@ async function enroll(
     }
     return { status: "unavailable", reason: "the chain kept changing" };
   } catch (error) {
-    // A chain that failed verification is evidence, whenever it surfaces.
-    if (error instanceof KeyingVerificationError) throw error;
-    if (!caller.isCurrent()) return SUPERSEDED;
-    if (error instanceof Unavailable) {
-      return { status: "unavailable", reason: error.message };
-    }
-    throw error;
+    return classifyEnrollmentError(error, caller);
   }
 }

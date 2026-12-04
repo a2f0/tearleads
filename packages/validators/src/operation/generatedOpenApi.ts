@@ -5870,6 +5870,8 @@ export type components = {
             method: "totp" | "recovery_code";
             /** @description True to receive a device token, so this device's sign-ins need no code for thirty days. */
             rememberDevice: boolean;
+            /** @description Optional. When `rememberDevice` is false, true requests a single-use 60-second token for an immediate device-key recovery handoff. */
+            singleUseDeviceToken?: boolean;
         } & {
             [key: string]: unknown;
         };

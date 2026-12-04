@@ -1,3 +1,4 @@
+import type { ContainerNode } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { useMemo } from "react";
 import { useUserSystemContainers } from "../../providers/system-bootstrap/UserSystemContainersProvider";
@@ -5,11 +6,12 @@ import { useAsyncDerivedState } from "../../utils/useAsyncDerivedState";
 import {
   type BuiltInSystemContainer,
   deriveBuiltInSystemContainers,
+  findUserSystemContainer,
 } from "../systemContainers";
 import {
-  findContactsSystemContainerSlot,
   findTrashSystemContainerSlot,
   getExplorerVisibleSystemSlots,
+  resolveActiveUserSystemContainerSlot,
 } from "./ExplorerSystemContainers";
 
 interface ExplorerSystemProvisioning {
@@ -47,7 +49,10 @@ function useBuiltInSystemContainers(input: {
  * bootstrapper so mini-apps do not race each other.
  */
 export function useExplorerSystemProvisioning(input: {
+  isPersonalOrganization?: boolean | undefined;
+  nodes?: ReadonlyArray<ContainerNode> | null | undefined;
   organizationId: string | null;
+  rootContainerId?: string | null | undefined;
   showBuiltInSystemContainers: boolean;
   logError: (message: string | Error, cause?: unknown) => void;
 }): ExplorerSystemProvisioning {
@@ -58,16 +63,26 @@ export function useExplorerSystemProvisioning(input: {
     organizationId: input.organizationId,
   });
   const trashSystemSlot = findTrashSystemContainerSlot(systemContainers);
-  const contactsSystemSlot = findContactsSystemContainerSlot(systemContainers);
+  const contactsSystemContainer = findUserSystemContainer(
+    systemContainers,
+    "contacts",
+  );
+  const contactsSystemSlot = resolveActiveUserSystemContainerSlot(
+    input.nodes,
+    contactsSystemContainer,
+    input.organizationId,
+    input.rootContainerId,
+    { allowLegacyPersonalContacts: input.isPersonalOrganization },
+  );
   const visibleSystemSlots = useMemo(
     () =>
-      getExplorerVisibleSystemSlots(
-        systemContainers,
-        builtInSystemContainers.map(
+      getExplorerVisibleSystemSlots(systemContainers, [
+        ...builtInSystemContainers.map(
           (builtInSystemContainer) => builtInSystemContainer.systemSlot,
         ),
-      ),
-    [builtInSystemContainers, systemContainers],
+        ...(contactsSystemSlot ? [contactsSystemSlot] : []),
+      ]),
+    [builtInSystemContainers, contactsSystemSlot, systemContainers],
   );
 
   return {

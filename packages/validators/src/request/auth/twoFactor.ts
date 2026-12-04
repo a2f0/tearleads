@@ -28,6 +28,7 @@ export const TwoFactorLoginCodeSchema = loosePlainObject({
   code: TwoFactorCodeSchema,
   method: TwoFactorMethodSchema,
   rememberDevice: z.boolean(),
+  singleUseDeviceToken: z.boolean().optional(),
 });
 
 export type TwoFactorLoginCode = z.infer<typeof TwoFactorLoginCodeSchema>;

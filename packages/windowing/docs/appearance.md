@@ -4,10 +4,12 @@ Part of the [@tearleads/windowing](../README.md).
 
 ## Themes
 
-A host offers its own color themes. `ThemeProvider` takes them as a list of
-`{ id, label, scheme }`, the scheme `light` or `dark`, and stamps the active one
-as `<html data-theme>` and `<html data-theme-scheme>`. The host styles each
-theme with a block of the design tokens (see [Styles](#styles)):
+A host offers its own color themes.
+[`ThemeProvider`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/theme/ThemeProvider.tsx)
+takes them as a list of `{ id, label, scheme }`, the scheme `light` or `dark`,
+and stamps the active one as `<html data-theme>` and `<html data-theme-scheme>`.
+The host styles each theme with a block of the design tokens (see
+[Styles](#styles)):
 
 ```tsx
 const THEMES: readonly ThemeDefinition<"paper" | "ink">[] = [
@@ -37,12 +39,16 @@ color scheme, followed live. The choice persists under `storageKey`; a stored
 id the host no longer offers counts as none, and a default it does not offer
 falls back to its first theme. Define the list once, outside render.
 
-`ThemeSwitch`, for a taskbar's corner, moves to the next theme in order,
-wrapping, and names it ("Switch to Ink theme"). It renders nothing outside a
-provider or for a single theme. It draws a half-filled square unless given an
-`icon`, and is styled as `NavigationModeSwitch` unless given a `className`.
-`useTheme` reads the active and next themes and the list, and sets a theme by
-id; `useOptionalTheme` returns `null` outside a provider.
+[`ThemeSwitch`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/theme/ThemeSwitch.tsx),
+for a taskbar's corner, moves to the next theme in order, wrapping, and names it
+("Switch to Ink theme"). It renders nothing outside a provider or for a single
+theme. It draws a half-filled square unless given an `icon`, and is styled as
+[`NavigationModeSwitch`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/launcher/NavigationModeSwitch.tsx)
+unless given a `className`.
+[`useTheme`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/theme/ThemeProvider.tsx)
+reads the active and next themes and the list, and sets a theme by id;
+[`useOptionalTheme`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/theme/ThemeProvider.tsx)
+returns `null` outside a provider.
 
 Mount one provider above everything themed. It stamps the attributes before
 the browser paints and removes them on unmount; under a dark scheme,
@@ -56,8 +62,9 @@ window chrome and its stylesheets, which the package entry imports.
 
 ## Wallpapers and Display Properties
 
-A host offers its own desktop wallpapers. A `WallpaperDefinition` is
-`{ id, label, tile?, base?, ink? }`: `tile` is one cell of a repeating
+A host offers its own desktop wallpapers. A
+[`WallpaperDefinition`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/wallpaper/wallpapers.ts)
+is `{ id, label, tile?, base?, ink? }`: `tile` is one cell of a repeating
 pattern, as SVG markup with its `width` and `height` in CSS pixels. The tile's
 SVG is a mask rather than a picture: opaque shapes paint the ink, translucent
 ones (`fill-opacity`) a share of it, and the base shows elsewhere. Unless a
@@ -65,14 +72,23 @@ wallpaper names its colors, they come from the theme, resolved on the
 wallpaper's own element: the `--desktop-wallpaper-base` and
 `--desktop-wallpaper-ink` tokens where a host sets them, else the desk color
 (`--desktop-background`, then `--color-light`) under a faint wash of
-`--color-dark`. So one tile suits every theme.
-A wallpaper without a tile is its base alone.
+`--color-dark`. So one tile suits every theme. A wallpaper without a tile is its
+base alone.
 
-The package ships quiet tessellations to choose from: `BLOCKS_WALLPAPER`,
-`HONEYCOMB_WALLPAPER`, `TRIANGLES_WALLPAPER`, `HARLEQUIN_WALLPAPER`,
-`CHEVRON_WALLPAPER`, and `PLAIN_WALLPAPER` (no pattern). List them with the
-host's own in a `WallpaperProvider`, and render `DesktopWallpaper` as the
-first child of the desktop surface, before `DesktopIcons`:
+The package ships quiet tessellations to choose from:
+[`BLOCKS_WALLPAPER`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/wallpaper/tessellations.ts),
+[`HONEYCOMB_WALLPAPER`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/wallpaper/tessellations.ts),
+[`TRIANGLES_WALLPAPER`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/wallpaper/tessellations.ts),
+[`HARLEQUIN_WALLPAPER`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/wallpaper/tessellations.ts),
+[`CHEVRON_WALLPAPER`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/wallpaper/tessellations.ts),
+and
+[`PLAIN_WALLPAPER`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/wallpaper/tessellations.ts)
+(no pattern). List them with the host's own in a
+[`WallpaperProvider`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/wallpaper/WallpaperProvider.tsx),
+and render
+[`DesktopWallpaper`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/wallpaper/DesktopWallpaper.tsx)
+as the first child of the desktop surface, before
+[`DesktopIcons`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/desktop/DesktopIcons.tsx):
 
 ```tsx
 const BRICKS: WallpaperDefinition<"bricks"> = {
@@ -104,26 +120,32 @@ content laid out in flow, so the surface must be a stacking context: give it
 `isolation: isolate` beside its `position`. The wallpaper takes no pointer
 input, so a right-click on it reaches the surface, where a host opens its
 desktop menu. The choice persists under
-`storageKey` like a theme's; `useWallpaper` and `useOptionalWallpaper` read
-and set it. `DesktopWallpaper` paints its `wallpaper` prop instead when given
-one, and nothing without a provider.
+`storageKey` like a theme's;
+[`useWallpaper`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/wallpaper/WallpaperProvider.tsx)
+and
+[`useOptionalWallpaper`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/wallpaper/WallpaperProvider.tsx)
+read and set it. `DesktopWallpaper` paints its `wallpaper` prop instead when
+given one, and nothing without a provider.
 
-`DisplayProperties` is the content of a host's Display Properties mini-app: a
-Background section listing the provider's wallpapers as previews, a Theme
-section listing the theme provider's themes, and a System Tray section with a
-switch per tray app (see [System tray](#system-tray)). Each choice applies at
-once; a section whose provider is missing, a theme list of one, or a tray
-without apps is left out. Both Tearleads and a2f0.net open it from their
-desktop's context menu.
+[`DisplayProperties`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/display/DisplayProperties.tsx)
+is the content of a host's Display Properties mini-app: a Background section
+listing the provider's wallpapers as previews, a Theme section listing the theme
+provider's themes, and a System Tray section with a switch per tray app (see
+[System tray](#system-tray)). Each choice applies at once; a section whose
+provider is missing, a theme list of one, or a tray without apps is left out.
+Both Tearleads and a2f0.net open it from their desktop's context menu.
 
 ## System tray
 
 A host's tray apps are the small controls in its taskbar's corner, such as
-`ThemeSwitch` or a sync status button. A `SystemTrayDefinition` lists them as
-`{ title, icon?, component, defaultEnabled? }` by id, with their order. Set
-`defaultEnabled: false` for an opt-in app. Other apps start on.
-`SystemTrayProvider` persists the user’s visibility choices under `storageKey`.
-Render `SystemTray` in the taskbar's corner:
+`ThemeSwitch` or a sync status button. A
+[`SystemTrayDefinition`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/tray/systemTrayDefinition.ts)
+lists them as `{ title, icon?, component, defaultEnabled? }` by id, with their
+order. Set `defaultEnabled: false` for an opt-in app. Other apps start on.
+[`SystemTrayProvider`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/tray/SystemTrayProvider.tsx)
+persists the user’s visibility choices under `storageKey`. Render
+[`SystemTray`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/tray/SystemTray.tsx)
+in the taskbar's corner:
 
 ```tsx
 const TRAY: SystemTrayDefinition<"layout" | "theme"> = {
@@ -149,20 +171,24 @@ room then. Right-clicking an app, pressing the context-menu key on it, or
 holding a finger on it opens its menu: "Disable" with the app's title, then
 the `menuItems` the host passes as `{ id, label, icon?, onSelect }`, such as
 one that opens Display Properties, where every app has a switch to turn it
-back on. `useSystemTray` and `useOptionalSystemTray` read the definition and
-each app's state and turn apps on and off. Define the definition once,
-outside render, and mount one provider above every taskbar that shares the
-choice.
+back on.
+[`useSystemTray`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/tray/SystemTrayProvider.tsx)
+and
+[`useOptionalSystemTray`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/tray/SystemTrayProvider.tsx)
+read the definition and each app's state and turn apps on and off. Define the
+definition once, outside render, and mount one provider above every taskbar that
+shares the choice.
 
 ## Keyboard shortcuts
 
-`KeyboardShortcutsButton` is a ready-made system-tray control that opens a
-popover listing the keyboard shortcuts available in the current layout mode
-(`windowed` or `routed`). It includes `@tearleads/windowing`'s built-in pane
-navigation and chrome shortcuts (`WINDOWING_KEYBOARD_SHORTCUTS`) by default,
-prepends the active mini-app's `keyboardShortcuts` (from
+[`KeyboardShortcutsButton`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/keyboard/KeyboardShortcutsButton.tsx)
+is a ready-made system-tray control that opens a popover listing the keyboard
+shortcuts available in the current layout mode (`windowed` or `routed`). It
+includes `@tearleads/windowing`'s built-in pane navigation and chrome shortcuts
+([`WINDOWING_KEYBOARD_SHORTCUTS`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/keyboard/keyboardShortcuts.ts))
+by default, prepends the active mini-app's `keyboardShortcuts` (from
 `MiniAppDefinition`), and renders any host sections supplied by the nearest
-`KeyboardShortcutsProvider`:
+[`KeyboardShortcutsProvider`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/keyboard/KeyboardShortcutsProvider.tsx):
 
 ```tsx
 const SHORTCUTS: KeyboardShortcutsDefinition = {
@@ -191,8 +217,10 @@ const SHORTCUTS: KeyboardShortcutsDefinition = {
 
 Outside text inputs, open menus, and the screensaver, pressing `?` (configurable
 via `shortcutKey`, or `null` to disable) toggles the popover and restores focus
-on `Escape`. Use `KeyboardShortcutsPanel` directly to render the same resolved
-sections inside a custom dialog or help window.
+on `Escape`. Use
+[`KeyboardShortcutsPanel`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/keyboard/KeyboardShortcutsPanel.tsx)
+directly to render the same resolved sections inside a custom dialog or help
+window.
 
 ## Styles
 
@@ -235,9 +263,10 @@ specificity, so any host rule wins.
 The window paints its background, behind its body and sidebar, with
 `--window-background`. [`tokens.css`][tokens] leaves it unset, so it falls back
 to `--color-light` wherever that is set, including a scoped theme. Content sets
-its own window's background with `useWindowBackground`, while it is mounted;
-`undefined` keeps the default. A document viewer can use it to set its page
-apart from the window around it:
+its own window's background with
+[`useWindowBackground`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/window/CurrentWindowContext.tsx),
+while it is mounted; `undefined` keeps the default. A document viewer can use it
+to set its page apart from the window around it:
 
 ```tsx
 useWindowBackground(`color-mix(in srgb, ${foreground} 10%, ${page})`);

@@ -19,8 +19,8 @@ apps with their context menus, and `DisplayProperties` lists every app with a
 switch. This folder supplies the apps:
 
 - [`registry.ts`](registry.ts) — `TRAY_APPS`, each app's component, title, and
-  icon, and the tray's order. The shell mounts it once in `Layout`, through the
-  app's windowing config
+  icon, and the tray's order. The shell mounts it once in
+  [`Layout`](../shell/layout/Layout.tsx), through the app's windowing config
   ([`appWindowingConfig.ts`](../shell/layout/appWindowingConfig.ts)), above
   every pane, so every tray and Settings share one choice.
 - [`AppSystemTray.tsx`](AppSystemTray.tsx) — the tray the windowed footer and
@@ -29,9 +29,10 @@ switch. This folder supplies the apps:
   [`navigation-mode/`](navigation-mode/),
   [`keyboard-shortcuts/`](keyboard-shortcuts/), [`pair-device/`](pair-device/),
   [`sync-status/`](sync-status/), and [`network-control/`](network-control/).
-  **Pair Device** reveals the active identity's recovery QR code behind the
-  same typed acknowledgement and privacy-hide guards as Identity Manager, and
-  hides when no unlocked seed-backed identity is ready. Enable
+  **Pair Device** opens the public-key device pairing dialog to scan or paste
+  a new device's pairing code, confirm its verification code, and approve it
+  without moving the recovery phrase. It hides when no unlocked, signed-in
+  identity is ready. Enable
   **Network Control** in Settings to force the current pane online or offline,
   or restore automatic detection.
 

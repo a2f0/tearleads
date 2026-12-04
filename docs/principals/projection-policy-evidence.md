@@ -127,26 +127,30 @@ hashes (`manifests`) and KEK-level digests (`kekLevels`)
 ([`MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS`](../../packages/validators/src/request/writerProjectionQuery.ts))
 plus up to 64 organization directory state hashes (`directories`,
 `MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`); each target in the batch
-contributes up to 48 manifest/KEK citations (`KNOWN_MANIFEST_HINT_LIMIT`) and 8
-directory citations (`KNOWN_DIRECTORY_HINT_LIMIT`): the latest level of each
-container its projection walks first, then the requested object's own lineage,
-then the lineages of the containers its projection walks (its local ancestors,
-or the containers a document is linked to, listed in, or describes as metadata,
-and their ancestors), then the organization's most recently verified bundles. A
-container not yet stored locally, such as a folder a hydration pass prefetches
-from a listing, follows its listed parent's stored lineage. Citations never
-leave the object's organization: every local source (verified bundles of the
-object and of the containers on its walk, a document's verified discovery head,
-listed container rows, and the listing that placed an unstored container) must
-name the same single organization, and any disagreement or absence cites
-nothing. Citing is bounded: a source that has not answered within 250 ms
-(`MANIFEST_CITATION_DEADLINE_MS`), fails, or is overtaken by the caller's abort
-leaves the read uncited, and a late answer is discarded. The citation is
-therefore shared across objects and survives restarts and reconnects. The server
-performs its ordinary authorization, lineage walk, stored-evidence verification
-and policy evidence loading, then omits the bundle bytes of exactly the cited
-hashes it would have served and lists them in the response's `omittedBundles`,
-and replaces each KEK level whose served bytes have a cited digest with
+contributes up to 48 manifest/KEK citations
+([`KNOWN_MANIFEST_HINT_LIMIT`](../../packages/validators/src/util/knownManifestWire.ts))
+and 8 directory citations
+([`KNOWN_DIRECTORY_HINT_LIMIT`](../../packages/validators/src/util/knownManifestWire.ts)):
+the latest level of each container its projection walks first, then the
+requested object's own lineage, then the lineages of the containers its
+projection walks (its local ancestors, or the containers a document is linked
+to, listed in, or describes as metadata, and their ancestors), then the
+organization's most recently verified bundles. A container not yet stored
+locally, such as a folder a hydration pass prefetches from a listing, follows
+its listed parent's stored lineage. Citations never leave the object's
+organization: every local source (verified bundles of the object and of the
+containers on its walk, a document's verified discovery head, listed container
+rows, and the listing that placed an unstored container) must name the same
+single organization, and any disagreement or absence cites nothing. Citing is
+bounded: a source that has not answered within 250 ms
+([`MANIFEST_CITATION_DEADLINE_MS`](../../packages/api-client/src/verifiedManifestCitations.ts)),
+fails, or is overtaken by the caller's abort leaves the read uncited, and a late
+answer is discarded. The citation is therefore shared across objects and
+survives restarts and reconnects. The server performs its ordinary
+authorization, lineage walk, stored-evidence verification and policy evidence
+loading, then omits the bundle bytes of exactly the cited hashes it would have
+served and lists them in the response's `omittedBundles`, and replaces each KEK
+level whose served bytes have a cited digest with
 `{levelDigest, containerManifestHistory}`. Unknown hashes are ignored; a rotated
 or rewrapped level has a new digest and travels in full. The routes disable HTTP
 response caching.

@@ -43,6 +43,7 @@ test("failed identity creation returns to the previous identity", async () => {
     isRoot: false,
     rootAcknowledgments: [],
     organizationId: "organization-a",
+    signInRefusal: null as "device_removed" | null,
     twoFactorDeviceToken: null,
     userId: "user-a",
   };
@@ -91,6 +92,7 @@ test("failed target startup rolls back the live identity, session, and active se
     isRoot: false,
     rootAcknowledgments: [],
     organizationId: "organization-a",
+    signInRefusal: null as "device_removed" | null,
     twoFactorDeviceToken: null,
     userId: "user-a",
   });
@@ -150,6 +152,7 @@ test("failed target startup rolls back the live identity, session, and active se
     isRoot: false,
     rootAcknowledgments: [],
     organizationId: "organization-a",
+    signInRefusal: null as "device_removed" | null,
     twoFactorDeviceToken: null,
     userId: "user-a",
   });
@@ -192,6 +195,7 @@ test("failed key-package import startup leaves the restored identity uncommitted
     isRoot: false,
     rootAcknowledgments: [],
     organizationId: "organization-a",
+    signInRefusal: null as "device_removed" | null,
     twoFactorDeviceToken: null,
     userId: "user-a",
   };

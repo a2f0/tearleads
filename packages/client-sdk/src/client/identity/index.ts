@@ -9,12 +9,17 @@ import { errorMessage } from "../../data/shared/errorMessage";
 import { createListenerSet } from "../../data/shared/listenerSet";
 import {
   createIdentityKeyPackage,
+  deriveRootIdentity,
   type IdentityKeyPackage,
   parseIdentityKeyPackage,
+  type RootPublicIdentity,
 } from "./keyPackage";
+
+export type { RootPublicIdentity };
 
 export interface IdentityOptions {
   encapsulationKeyPair?: EncapsulationKeyPair | null | undefined;
+  rootIdentity?: RootPublicIdentity | null | undefined;
   seedPhrase?: string | null | undefined;
   signingFingerprint?: string | null | undefined;
   signingKeyPair?: SigningKeyPair | null | undefined;
@@ -22,6 +27,7 @@ export interface IdentityOptions {
 
 export interface IdentitySnapshot {
   encapsulationKeyPair: EncapsulationKeyPair | null;
+  rootIdentity: RootPublicIdentity | null;
   seedPhrase: string | null;
   signingFingerprint: string | null;
   signingKeyPair: SigningKeyPair | null;
@@ -37,19 +43,26 @@ export type IdentityListener = () => void;
 
 export interface Identity {
   readonly encapsulationKeyPair: EncapsulationKeyPair | null;
+  readonly rootIdentity: RootPublicIdentity | null;
   readonly seedPhrase: string | null;
   readonly signingFingerprint: string | null;
   readonly signingKeyPair: SigningKeyPair | null;
   readonly snapshot: IdentitySnapshot;
   destroy(): void;
+  /** Drops local root private keys and seed phrase while keeping public root identity. */
+  discardRootSecrets(): Promise<IdentitySnapshot>;
   exportKeyPackage(): Promise<IdentityKeyPackage>;
   generate(): Promise<IdentityGenerationResult>;
   importKeyPackage(keyPackage: unknown): Promise<IdentitySnapshot>;
   importSeedPhrase(seedPhrase: string): Promise<IdentitySnapshot>;
   requireSigningKeyPair(operation?: string): SigningKeyPair;
   refreshSigningFingerprint(): Promise<string | null>;
+  setDeviceBackedIdentity(
+    rootIdentity: RootPublicIdentity,
+  ): Promise<IdentitySnapshot>;
   setKeyPairs(options: {
     encapsulationKeyPair: EncapsulationKeyPair | null;
+    rootIdentity?: RootPublicIdentity | null | undefined;
     seedPhrase?: string | null | undefined;
     signingFingerprint?: string | null | undefined;
     signingKeyPair: SigningKeyPair | null;
@@ -105,11 +118,32 @@ class IdentityService implements Identity {
     private readonly log: (message: string) => void,
     private readonly runtimeHooks: IdentityRuntimeHooks,
   ) {
+    if (
+      options.signingFingerprint &&
+      options.rootIdentity &&
+      options.signingFingerprint !== options.rootIdentity.signingFingerprint
+    ) {
+      throw new Error(
+        "Root identity fingerprint does not match the provided signing fingerprint.",
+      );
+    }
+    const signingFingerprint =
+      options.signingFingerprint ??
+      options.rootIdentity?.signingFingerprint ??
+      null;
+    const encapsulationKeyPair = options.encapsulationKeyPair ?? null;
+    const signingKeyPair = options.signingKeyPair ?? null;
     this.snapshotValue = {
-      encapsulationKeyPair: options.encapsulationKeyPair ?? null,
+      encapsulationKeyPair,
+      rootIdentity: deriveRootIdentity({
+        encapsulationKeyPair,
+        rootIdentity: options.rootIdentity,
+        signingFingerprint,
+        signingKeyPair,
+      }),
       seedPhrase: options.seedPhrase ?? null,
-      signingFingerprint: options.signingFingerprint ?? null,
-      signingKeyPair: options.signingKeyPair ?? null,
+      signingFingerprint,
+      signingKeyPair,
     };
     this.identityChanges
       .prepareIdentityChange(this.signingFingerprint)
@@ -118,6 +152,10 @@ class IdentityService implements Identity {
 
   get encapsulationKeyPair(): EncapsulationKeyPair | null {
     return this.snapshotValue.encapsulationKeyPair;
+  }
+
+  get rootIdentity(): RootPublicIdentity | null {
+    return this.snapshotValue.rootIdentity;
   }
 
   get seedPhrase(): string | null {
@@ -141,6 +179,7 @@ class IdentityService implements Identity {
     this.publishSnapshot(
       {
         encapsulationKeyPair: null,
+        rootIdentity: null,
         seedPhrase: null,
         signingFingerprint: null,
         signingKeyPair: null,
@@ -148,6 +187,38 @@ class IdentityService implements Identity {
       revision,
     );
     this.log("Key pair destroyed");
+  }
+
+  async discardRootSecrets(): Promise<IdentitySnapshot> {
+    const revision = ++this.changeRevision;
+    const current = this.snapshotValue;
+    const signingFingerprint =
+      current.signingFingerprint ??
+      current.rootIdentity?.signingFingerprint ??
+      (current.signingKeyPair
+        ? await toFingerprint(current.signingKeyPair.signingPublicKey)
+        : null);
+    const rootIdentity = deriveRootIdentity({
+      encapsulationKeyPair: current.encapsulationKeyPair,
+      rootIdentity: current.rootIdentity,
+      signingFingerprint,
+      signingKeyPair: current.signingKeyPair,
+    });
+    if (!rootIdentity || !signingFingerprint) {
+      throw new Error("Cannot discard root secrets without a root identity.");
+    }
+    this.publishSnapshot(
+      {
+        encapsulationKeyPair: null,
+        rootIdentity,
+        seedPhrase: null,
+        signingFingerprint,
+        signingKeyPair: null,
+      },
+      revision,
+    );
+    this.log("Root identity secrets discarded");
+    return this.snapshot;
   }
 
   exportKeyPackage(): Promise<IdentityKeyPackage> {
@@ -173,7 +244,17 @@ class IdentityService implements Identity {
       () => this.changeRevision === revision && prepared.isCurrent(),
     );
     this.publishSnapshot(
-      { signingKeyPair, encapsulationKeyPair, seedPhrase, signingFingerprint },
+      {
+        encapsulationKeyPair,
+        rootIdentity: {
+          encapsulationPublicKey: encapsulationKeyPair.publicKey,
+          signingFingerprint,
+          signingPublicKey: signingKeyPair.signingPublicKey,
+        },
+        seedPhrase,
+        signingFingerprint,
+        signingKeyPair,
+      },
       revision,
       prepared,
     );
@@ -190,9 +271,13 @@ class IdentityService implements Identity {
     this.publishSnapshot(
       {
         encapsulationKeyPair: parsed.encapsulationKeyPair,
-        seedPhrase: parsed.package.seedPhrase ?? null,
-        signingKeyPair: parsed.signingKeyPair,
+        rootIdentity: parsed.rootIdentity,
+        seedPhrase:
+          parsed.package.version === 1
+            ? (parsed.package.seedPhrase ?? null)
+            : null,
         signingFingerprint: parsed.package.signingFingerprint,
+        signingKeyPair: parsed.signingKeyPair,
       },
       revision,
     );
@@ -206,7 +291,18 @@ class IdentityService implements Identity {
     const signingFingerprint = await toFingerprint(
       derived.signingKeyPair.signingPublicKey,
     );
-    this.publishSnapshot({ ...derived, signingFingerprint }, revision);
+    this.publishSnapshot(
+      {
+        ...derived,
+        rootIdentity: {
+          encapsulationPublicKey: derived.encapsulationKeyPair.publicKey,
+          signingFingerprint,
+          signingPublicKey: derived.signingKeyPair.signingPublicKey,
+        },
+        signingFingerprint,
+      },
+      revision,
+    );
     this.log("Seed phrase imported");
     return this.snapshot;
   }
@@ -222,31 +318,101 @@ class IdentityService implements Identity {
   async refreshSigningFingerprint(): Promise<string | null> {
     const revision = this.changeRevision;
     const snapshot = this.snapshot;
-    const signingFingerprint = snapshot.signingKeyPair
-      ? await toFingerprint(snapshot.signingKeyPair.signingPublicKey)
+    const signingPublicKey =
+      snapshot.signingKeyPair?.signingPublicKey ??
+      snapshot.rootIdentity?.signingPublicKey ??
+      null;
+    const signingFingerprint = signingPublicKey
+      ? await toFingerprint(signingPublicKey)
       : null;
     if (this.changeRevision !== revision || this.snapshot !== snapshot) {
       return this.signingFingerprint;
     }
-    this.publishSnapshot({ ...snapshot, signingFingerprint }, revision);
+    if (
+      signingFingerprint === snapshot.signingFingerprint &&
+      (signingFingerprint === null || snapshot.rootIdentity !== null)
+    ) {
+      return signingFingerprint;
+    }
+    const rootIdentity = deriveRootIdentity({
+      encapsulationKeyPair: snapshot.encapsulationKeyPair,
+      rootIdentity: snapshot.rootIdentity,
+      signingFingerprint,
+      signingKeyPair: snapshot.signingKeyPair,
+    });
+    this.publishSnapshot(
+      { ...snapshot, rootIdentity, signingFingerprint },
+      revision,
+    );
     return signingFingerprint;
+  }
+
+  async setDeviceBackedIdentity(
+    rootIdentity: RootPublicIdentity,
+  ): Promise<IdentitySnapshot> {
+    const revision = ++this.changeRevision;
+    const signingFingerprint = await toFingerprint(
+      rootIdentity.signingPublicKey,
+    );
+    if (signingFingerprint !== rootIdentity.signingFingerprint) {
+      throw new Error(
+        "Device-backed root identity fingerprint does not match its signing public key.",
+      );
+    }
+    this.publishSnapshot(
+      {
+        encapsulationKeyPair: null,
+        rootIdentity: { ...rootIdentity, signingFingerprint },
+        seedPhrase: null,
+        signingFingerprint,
+        signingKeyPair: null,
+      },
+      revision,
+    );
+    this.log("Device-backed identity loaded");
+    return this.snapshot;
   }
 
   async setKeyPairs(options: {
     encapsulationKeyPair: EncapsulationKeyPair | null;
+    rootIdentity?: RootPublicIdentity | null | undefined;
     seedPhrase?: string | null | undefined;
     signingFingerprint?: string | null | undefined;
     signingKeyPair: SigningKeyPair | null;
   }): Promise<IdentitySnapshot> {
     const revision = ++this.changeRevision;
+    if (!options.signingKeyPair && options.rootIdentity) {
+      const expectedFingerprint = await toFingerprint(
+        options.rootIdentity.signingPublicKey,
+      );
+      if (expectedFingerprint !== options.rootIdentity.signingFingerprint) {
+        throw new Error(
+          "Device-backed root identity fingerprint does not match its signing public key.",
+        );
+      }
+      if (
+        options.signingFingerprint &&
+        options.signingFingerprint !== options.rootIdentity.signingFingerprint
+      ) {
+        throw new Error(
+          "Root identity fingerprint does not match the provided signing fingerprint.",
+        );
+      }
+    }
     const signingFingerprint =
       options.signingFingerprint ||
       (options.signingKeyPair
         ? await toFingerprint(options.signingKeyPair.signingPublicKey)
-        : null);
+        : (options.rootIdentity?.signingFingerprint ?? null));
     this.publishSnapshot(
       {
         encapsulationKeyPair: options.encapsulationKeyPair,
+        rootIdentity: deriveRootIdentity({
+          encapsulationKeyPair: options.encapsulationKeyPair,
+          rootIdentity: options.rootIdentity,
+          signingFingerprint,
+          signingKeyPair: options.signingKeyPair,
+        }),
         seedPhrase: options.seedPhrase ?? null,
         signingKeyPair: options.signingKeyPair,
         signingFingerprint,
@@ -296,6 +462,7 @@ class IdentityService implements Identity {
     if (
       previousSnapshot.encapsulationKeyPair ===
         nextSnapshot.encapsulationKeyPair &&
+      previousSnapshot.rootIdentity === nextSnapshot.rootIdentity &&
       previousSnapshot.seedPhrase === nextSnapshot.seedPhrase &&
       previousSnapshot.signingFingerprint === nextSnapshot.signingFingerprint &&
       previousSnapshot.signingKeyPair === nextSnapshot.signingKeyPair

@@ -47,7 +47,11 @@ export type UserDeviceEnrollment =
       readonly status: "enrolled";
       readonly checkpoint: UserDeviceStateCheckpoint;
     })
-  | { readonly status: "removed"; readonly deviceId: string };
+  | {
+      readonly status: "removed";
+      readonly deviceId: string;
+      readonly chainVersion?: number | undefined;
+    };
 
 export type HeldUserDeviceEnrollment = Exclude<
   UserDeviceEnrollment,
@@ -86,8 +90,21 @@ export class UserDeviceEnrollmentConflictError extends Error {
 export function mayReplaceUserDeviceEnrollment(
   stored: EnrollmentPosition | null,
   next: EnrollmentPosition,
+  options?: { readonly allowRecoveryReplacement?: boolean | undefined },
 ): boolean {
   if (!stored) return next.status !== "removed";
+  if (
+    options?.allowRecoveryReplacement &&
+    stored.status === "removed" &&
+    next.deviceId !== stored.deviceId &&
+    ((next.status === "enrolled" && next.chainVersion > stored.chainVersion) ||
+      (next.status === "pending" && next.chainVersion >= stored.chainVersion))
+  ) {
+    // Explicit root-authorized cold recovery replaces only a `removed` marker
+    // with a brand-new deviceId (`pending` before commit, `enrolled` on a newer
+    // chain version after commit), never an active row.
+    return true;
+  }
   if (stored.status === "removed" || stored.deviceId !== next.deviceId) {
     return false;
   }
@@ -135,7 +152,11 @@ export async function loadUserDeviceEnrollment(
     .limit(1);
   if (!row) return null;
   if (row.status === "removed") {
-    return { status: "removed", deviceId: row.deviceId };
+    return {
+      chainVersion: row.chainVersion,
+      deviceId: row.deviceId,
+      status: "removed",
+    };
   }
   const held: HeldDeviceKeys = {
     deviceId: row.deviceId,
@@ -207,6 +228,7 @@ export async function saveUserDeviceEnrollment(
   scope: EnrollmentScope,
   enrollment: UserDeviceEnrollment,
   assertCurrent: () => void,
+  options?: { readonly allowRecoveryReplacement?: boolean | undefined },
 ): Promise<void> {
   const values = toRow(scope, enrollment);
   await runSerializedSqlMutation(execSql, async (locked) => {
@@ -225,12 +247,26 @@ export async function saveUserDeviceEnrollment(
           .from(userDeviceEnrollments)
           .where(scopeFilter(scope))
           .limit(1);
-        if (!mayReplaceUserDeviceEnrollment(existing ?? null, values)) {
+        const persistedValues =
+          enrollment.status === "removed" && existing
+            ? {
+                ...values,
+                chainStateHash: existing.chainStateHash,
+                chainVersion: existing.chainVersion,
+              }
+            : values;
+        if (
+          !mayReplaceUserDeviceEnrollment(
+            existing ?? null,
+            persistedValues,
+            options,
+          )
+        ) {
           throw new UserDeviceEnrollmentConflictError();
         }
         await tx
           .insert(userDeviceEnrollments)
-          .values(values)
+          .values(persistedValues)
           .onConflictDoUpdate({
             target: [
               userDeviceEnrollments.identityTrustDomain,
