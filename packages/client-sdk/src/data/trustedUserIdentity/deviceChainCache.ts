@@ -1,4 +1,7 @@
-import type { UserDeviceChainProgress } from "@tearleads/crypto";
+import type {
+  UserDeviceChainProgress,
+  UserDeviceStateCheckpoint,
+} from "@tearleads/crypto";
 
 /** Upper bound on verified chains held simultaneously in memory (LRU evicted). */
 const DEFAULT_MAX_CACHED_CHAINS = 256;
@@ -138,4 +141,70 @@ export function createUserDeviceChainMemoryCache(options?: {
       entry.expiresByHash.set(stateHash, now() + ttlMs);
     },
   };
+}
+
+/**
+ * Returns true when in-memory progress already satisfies a non-refresh request
+ * and is at least as fresh as any persisted checkpoint, allowing checkpoint
+ * persistence without an extra network fetch.
+ */
+export function heldProgressSatisfiesRequest(input: {
+  readonly checkpoint: UserDeviceStateCheckpoint | null;
+  readonly held: UserDeviceChainProgress | null;
+  readonly refresh: boolean;
+  readonly requestedStateHash?: string | undefined;
+}): boolean {
+  if (input.refresh || !input.held) return false;
+  if (input.checkpoint && input.held.head.version < input.checkpoint.version) {
+    return false;
+  }
+  return (
+    !input.requestedStateHash ||
+    input.held.stateHashes.includes(input.requestedStateHash)
+  );
+}
+
+/**
+ * Updates the in-memory LRU cache and records any missing cited `stateHash`
+ * in the TTL-bounded negative cache.
+ */
+export function cacheVerifiedChain(input: {
+  readonly cache: UserDeviceChainMemoryCache;
+  readonly key: string;
+  readonly merged: UserDeviceChainProgress;
+  readonly persistedScope: unknown;
+  readonly requestedStateHash?: string | undefined;
+}): UserDeviceChainProgress {
+  input.cache.set(input.key, input.merged, input.persistedScope);
+  if (
+    input.requestedStateHash &&
+    !input.merged.stateHashes.includes(input.requestedStateHash)
+  ) {
+    input.cache.recordNegativeHash(
+      input.key,
+      input.merged.head.version,
+      input.requestedStateHash,
+    );
+  }
+  return input.merged;
+}
+
+/**
+ * Serializes reads of one user's chain so concurrent callers extend what the
+ * previous read verified rather than verifying competing histories in parallel.
+ */
+export function enqueueChainRead<T>(
+  reads: Map<string, Promise<unknown>>,
+  key: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const read = (reads.get(key) ?? Promise.resolve())
+    .catch(() => undefined)
+    .then(work);
+  reads.set(key, read);
+  const forget = () => {
+    if (reads.get(key) === read) reads.delete(key);
+  };
+  read.then(forget, forget);
+  return read;
 }

@@ -138,6 +138,32 @@ test("null execSql and mid-read scope switches never leave a chain un-checkpoint
       (await resolver.resolveUserDeviceChain(identity))?.head.version,
     ).toBe(2);
     expect((await checkpointStore.load(cpScope))?.version).toBe(2);
+    // 3. seedChain followed by resolveUserDeviceChain persists the checkpoint
+    //    locally with zero redundant network reads.
+    const db3 = await createTestExecSql("peer-cp-seed-db3");
+    try {
+      let networkReads = 0;
+      const seedStore = createSqliteUserDeviceChainCheckpointStore(
+        () => db3.execSql,
+      );
+      const seedResolver = createUserDeviceChainResolver(
+        {
+          async loadPage() {
+            networkReads += 1;
+            return { head: null, links: [] };
+          },
+        },
+        { checkpointStore: seedStore },
+      );
+      seedResolver.seedChain(identity, chain.verified);
+      expect(
+        (await seedResolver.resolveUserDeviceChain(identity))?.head.version,
+      ).toBe(2);
+      expect(networkReads).toBe(0);
+      expect((await seedStore.load(cpScope))?.version).toBe(2);
+    } finally {
+      db3.close();
+    }
   } finally {
     db1.close();
     db2.close();

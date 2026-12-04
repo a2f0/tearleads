@@ -13,7 +13,10 @@ import {
 import { ProjectionDependencyUnavailableError } from "../shared/dependencyUnavailable";
 import {
   type CachedUserDeviceChainEntry,
+  cacheVerifiedChain,
   createUserDeviceChainMemoryCache,
+  enqueueChainRead,
+  heldProgressSatisfiesRequest,
   type UserDeviceChainMemoryCache,
 } from "./deviceChainCache";
 import type {
@@ -228,6 +231,7 @@ async function readAndPersistChain(input: {
   readonly cache: UserDeviceChainMemoryCache;
   readonly identity: ValidatedUserIdentityCandidate;
   readonly key: string;
+  readonly refresh: boolean;
   readonly requestedStateHash?: string | undefined;
   readonly satisfiedBy: (held: CachedUserDeviceChainEntry | null) => boolean;
   readonly scopedCheckpoints?: UserDeviceChainCheckpointReadScope | undefined;
@@ -241,63 +245,52 @@ async function readAndPersistChain(input: {
   const checkpoint = scopedCheckpoints
     ? await scopedCheckpoints.load(checkpointScope)
     : null;
-  const extended = await extendChain(input.source, input.identity, held);
+  const canReuseHeld = heldProgressSatisfiesRequest({
+    checkpoint,
+    held,
+    refresh: input.refresh,
+    requestedStateHash: input.requestedStateHash,
+  });
+  const extended =
+    canReuseHeld && held
+      ? held
+      : await extendChain(input.source, input.identity, held);
   const latestHeld = input.cache.get(input.key);
   if (!extended) {
     if (latestHeld) throw equivocation(input.identity.userId);
     if (checkpoint) throw rollback(input.identity.userId);
     return null;
   }
-  if (checkpoint) {
-    assertUserDeviceChainExtendsCheckpoint(extended, checkpoint);
-  }
+  if (checkpoint) assertUserDeviceChainExtendsCheckpoint(extended, checkpoint);
   const merged = mergeConsistentChainProgress(
     latestHeld,
     extended,
     input.identity.userId,
   );
-  let persistedScope: unknown = null;
-  if (scopedCheckpoints) {
-    const saved = await persistVerifiedChainCheckpoint({
-      checkpoint,
-      headHash: merged.stateHashes[merged.head.version - 1],
-      headVersion: merged.head.version,
-      scope: checkpointScope,
-      scopedCheckpoints,
+  if (!scopedCheckpoints) {
+    return cacheVerifiedChain({
+      cache: input.cache,
+      key: input.key,
+      merged,
+      persistedScope: null,
+      requestedStateHash: input.requestedStateHash,
     });
-    // Never cache an un-checkpointed chain when a checkpointStore is active so
-    // a later read once the scope's DB is ready still persists the checkpoint.
-    if (!saved) return merged;
-    persistedScope = scopedCheckpoints.scopeToken;
   }
-  input.cache.set(input.key, merged, persistedScope);
-  if (
-    input.requestedStateHash &&
-    !merged.stateHashes.includes(input.requestedStateHash)
-  ) {
-    input.cache.recordNegativeHash(
-      input.key,
-      merged.head.version,
-      input.requestedStateHash,
-    );
-  }
-  return merged;
-}
-
-function enqueueChainRead<T>(
-  reads: Map<string, Promise<unknown>>,
-  key: string,
-  work: () => Promise<T>,
-): Promise<T> {
-  const read = (reads.get(key) ?? Promise.resolve())
-    .catch(() => undefined)
-    .then(work);
-  reads.set(key, read);
-  const forget = () => {
-    if (reads.get(key) === read) reads.delete(key);
-  };
-  read.then(forget, forget);
-  return read;
+  const saved = await persistVerifiedChainCheckpoint({
+    checkpoint,
+    headHash: merged.stateHashes[merged.head.version - 1],
+    headVersion: merged.head.version,
+    scope: checkpointScope,
+    scopedCheckpoints,
+  });
+  if (!saved) return merged;
+  return cacheVerifiedChain({
+    cache: input.cache,
+    key: input.key,
+    merged,
+    persistedScope: scopedCheckpoints.scopeToken,
+    requestedStateHash: input.requestedStateHash,
+  });
 }
 
 /**
@@ -348,6 +341,7 @@ export function createUserDeviceChainResolver(
         cache,
         identity,
         key,
+        refresh,
         requestedStateHash: stateHash,
         satisfiedBy: (current) => !refresh && isHit(current),
         scopedCheckpoints,
