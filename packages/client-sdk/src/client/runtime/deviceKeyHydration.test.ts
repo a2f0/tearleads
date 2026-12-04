@@ -400,3 +400,57 @@ test("dispose stops captured snapshot key refreshers from hitting the network", 
     user.close();
   }
 });
+
+test("stale hydration read finishing after newer epoch adoption or removal does not downgrade keys", async () => {
+  const user = await createUser();
+  try {
+    const laptop = await user.install("race-laptop");
+    await laptop.enroll();
+    const laptopHeld = await laptop.held();
+    if (!laptopHeld) throw new Error("expected enrolled laptop");
+
+    const rootFingerprint = await toFingerprint(
+      user.identity.rootSigningPublicKey,
+    );
+    const scope: DeviceEncryptionKeyScope = {
+      databaseId: "db-race",
+      rootFingerprint,
+      userId: user.identity.userId,
+    };
+    const gate = Promise.withResolvers<void>();
+    const gatedExecSql = (async (...args: unknown[]) => {
+      await gate.promise;
+      return (
+        laptop.input.execSql as (...callArgs: unknown[]) => Promise<unknown>
+      )(...args);
+    }) as NonNullable<Database["execSql"]>;
+    const deviceKeys = new InstallDeviceKeyHolder();
+    const hydrator = createUserEncryptionKeyHydrator({
+      api: user.server.api,
+      currentScope: () => scope,
+      database: readyDatabase(gatedExecSql),
+      deviceKeys,
+      getIdentity: () => ({
+        encapsulationKeyPair: laptop.input.rootRecoveryKeyPair,
+        signingKeyPair: laptop.input.rootSigningKeyPair,
+      }),
+      identityTrustDomain,
+    });
+    // Hydration starts while DB holds epoch 1; before it resolves, live
+    // enrollment adopts epoch 2 keys.
+    hydrator.hydrate(scope);
+    const epoch1Keys = deriveUserEncryptionSecretKeys(
+      laptopHeld.keyEpochSecrets,
+    );
+    const epoch2Key = new Uint8Array(epoch1Keys[0] ?? []);
+    epoch2Key[0] = (epoch2Key[0] ?? 0) ^ 0xff;
+    deviceKeys.adoptUserEncryptionKeys([epoch2Key, ...epoch1Keys], scope);
+    gate.resolve();
+    await flushMicrotasks();
+
+    expect(deviceKeys.encryptionSecretKeysFor(scope)).toHaveLength(2);
+    expect(deviceKeys.encryptionSecretKeysFor(scope)[0]).toEqual(epoch2Key);
+  } finally {
+    user.close();
+  }
+});

@@ -127,15 +127,17 @@ async function tryUnwrapWithCandidatePolicies(
 }
 
 export async function unwrapKeyEnvelopesWithPrincipalPolicies(input: {
+  allowRefresh?: boolean | undefined;
   envelopes: ReadonlyArray<SerializedKeyEnvelope>;
   execSql?: ExecSql | undefined;
   secretKey: UnwrapSecretKey;
 }): Promise<Uint8Array> {
+  const allowRefresh = input.allowRefresh !== false;
   const keyEntries = toKeyEnvelopeEntries(input.envelopes);
 
   try {
     return await unwrapDekWithSecretKeys(keyEntries, input.secretKey, {
-      allowRefresh: !input.execSql,
+      allowRefresh: allowRefresh && !input.execSql,
     });
   } catch {
     if (!input.execSql) {
@@ -160,7 +162,9 @@ export async function unwrapKeyEnvelopesWithPrincipalPolicies(input: {
   // Refresh the install's own device chain at most once after every held-key
   // and cached-policy attempt has missed, so non-member candidate groups never
   // trigger self-chain fetches.
-  const refreshedKeys = await refreshUnwrapSecretKeys(input.secretKey);
+  const refreshedKeys = allowRefresh
+    ? await refreshUnwrapSecretKeys(input.secretKey)
+    : null;
   if (refreshedKeys && refreshedKeys.length > 0) {
     try {
       return await unwrapDekWithSecretKeys(keyEntries, refreshedKeys, {

@@ -115,12 +115,15 @@ function applyAdoptEnrolled(
 ): UserEncryptionKeysState {
   if (isStaleEncryptionScope(state.scope, scope)) return state;
   const nextKeys = keys.length > 0 ? [...keys] : EMPTY_SECRET_KEYS;
-  if (
-    state.status === "enrolled" &&
-    sameEncryptionScope(state.scope, scope) &&
-    equalSecretKeyLists(state.keys, nextKeys)
-  ) {
-    return state;
+  if (sameEncryptionScope(state.scope, scope)) {
+    if (state.status === "removed") return state;
+    if (
+      state.status === "enrolled" &&
+      (nextKeys.length < state.keys.length ||
+        equalSecretKeyLists(state.keys, nextKeys))
+    ) {
+      return state;
+    }
   }
   return { status: "enrolled", scope, keys: nextKeys };
 }

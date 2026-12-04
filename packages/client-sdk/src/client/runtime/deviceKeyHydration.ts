@@ -218,6 +218,21 @@ async function recoverAdvancedEpochKeys(input: {
   }
 }
 
+type RetryEnrollmentOutcome =
+  | "enrolled"
+  | "removed"
+  | "unavailable"
+  | "superseded"
+  | undefined;
+
+type RetryEnrollmentFn = (
+  scope: DeviceEncryptionKeyScope,
+  onEnrolledKeysReady: (
+    scope: DeviceEncryptionKeyScope,
+    keyEpochCount: number,
+  ) => void,
+) => Promise<RetryEnrollmentOutcome>;
+
 async function hydrateEnrollmentKeys(input: {
   readonly currentScope: () => DeviceEncryptionKeyScope;
   readonly database: Database;
@@ -231,20 +246,10 @@ async function hydrateEnrollmentKeys(input: {
     | ((scope: DeviceEncryptionKeyScope) => void)
     | undefined;
   readonly allowEnrollmentRetry: boolean;
-  readonly retryEnrollment?:
-    | ((
-        scope: DeviceEncryptionKeyScope,
-        onEnrolledKeysReady: (
-          scope: DeviceEncryptionKeyScope,
-          keyEpochCount: number,
-        ) => void,
-      ) => Promise<
-        "enrolled" | "removed" | "unavailable" | "superseded" | undefined
-      >)
-    | undefined;
+  readonly retryEnrollment?: RetryEnrollmentFn | undefined;
   readonly scope: DeviceEncryptionKeyScope;
   readonly userId: string;
-}): Promise<"enrolled" | "removed" | "unavailable" | "superseded" | undefined> {
+}): Promise<RetryEnrollmentOutcome> {
   const enrollment = await loadUserDeviceEnrollment(input.execSql, {
     identityTrustDomain: input.identityTrustDomain,
     userId: input.userId,
@@ -290,23 +295,11 @@ function createHydrateRunner(input: {
   readonly onUnenrolled?:
     | ((scope: DeviceEncryptionKeyScope) => void)
     | undefined;
-  readonly retryEnrollment?:
-    | ((
-        scope: DeviceEncryptionKeyScope,
-        onEnrolledKeysReady: (
-          scope: DeviceEncryptionKeyScope,
-          keyEpochCount: number,
-        ) => void,
-      ) => Promise<
-        "enrolled" | "removed" | "unavailable" | "superseded" | undefined
-      >)
-    | undefined;
+  readonly retryEnrollment?: RetryEnrollmentFn | undefined;
 }): (
   scope: DeviceEncryptionKeyScope,
   allowEnrollmentRetry: boolean,
-) => Promise<
-  "enrolled" | "removed" | "unavailable" | "superseded" | undefined
-> {
+) => Promise<RetryEnrollmentOutcome> {
   let hydratingScopeKey: string | null = null;
   return (scope, allowEnrollmentRetry) => {
     const execSql = input.database.execSql;
@@ -372,17 +365,7 @@ interface CreateUserEncryptionKeyHydratorInput {
     | ((message: string | Error, cause?: unknown) => void)
     | undefined;
   readonly reportSecurityIncident?: SecurityIncidentReporter | undefined;
-  readonly retryEnrollment?:
-    | ((
-        scope: DeviceEncryptionKeyScope,
-        onEnrolledKeysReady: (
-          scope: DeviceEncryptionKeyScope,
-          keyEpochCount: number,
-        ) => void,
-      ) => Promise<
-        "enrolled" | "removed" | "unavailable" | "superseded" | undefined
-      >)
-    | undefined;
+  readonly retryEnrollment?: RetryEnrollmentFn | undefined;
 }
 
 function createSyncChainProgressRunner(
@@ -467,6 +450,7 @@ export function createUserEncryptionKeyHydrator(
   }
   let scheduleDeferred: ((scope: DeviceEncryptionKeyScope) => void) | null =
     null;
+  const retryEnrollment = input.retryEnrollment;
   const runHydrate = createHydrateRunner({
     currentScope: input.currentScope,
     database: input.database,
@@ -474,7 +458,14 @@ export function createUserEncryptionKeyHydrator(
     identityTrustDomain: input.identityTrustDomain,
     onEnrolledKeysReady,
     onUnenrolled: (scope) => scheduleDeferred?.(scope),
-    retryEnrollment: input.retryEnrollment,
+    retryEnrollment: retryEnrollment
+      ? (scope, onReady) =>
+          reportSelfDeviceChainOperation(
+            input.reportSecurityIncident,
+            scope.userId ?? "",
+            () => retryEnrollment(scope, onReady),
+          )
+      : undefined,
   });
   const deferredRetry = createDeferredEnrollmentRetryScheduler({
     currentScope: input.currentScope,

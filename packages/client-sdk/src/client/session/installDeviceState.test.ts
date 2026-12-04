@@ -131,3 +131,46 @@ test("mark_unenrolled never demotes an already enrolled or removed scope", () =>
     }),
   ).toBe(removed);
 });
+
+test("removed is terminal and adopt_enrolled never downgrades to fewer epochs", () => {
+  const key1 = new Uint8Array([1]);
+  const key2 = new Uint8Array([2]);
+  const epoch1 = transitionUserEncryptionKeys(
+    initialUserEncryptionKeysState(),
+    {
+      keys: [key1],
+      scope: SCOPE_A,
+      type: "adopt_enrolled",
+    },
+  );
+  const epoch2 = transitionUserEncryptionKeys(epoch1, {
+    keys: [key2, key1],
+    scope: SCOPE_A,
+    type: "adopt_enrolled",
+  });
+  expect(epoch2).toEqual({
+    status: "enrolled",
+    scope: SCOPE_A,
+    keys: [key2, key1],
+  });
+  // A stale hydration carrying only epoch 1 must not overwrite epoch 2.
+  expect(
+    transitionUserEncryptionKeys(epoch2, {
+      keys: [key1],
+      scope: SCOPE_A,
+      type: "adopt_enrolled",
+    }),
+  ).toBe(epoch2);
+  // Once removed, a late adopt_enrolled for the same scope cannot un-remove it.
+  const removed = transitionUserEncryptionKeys(epoch2, {
+    scope: SCOPE_A,
+    type: "mark_removed",
+  });
+  expect(
+    transitionUserEncryptionKeys(removed, {
+      keys: [key2, key1],
+      scope: SCOPE_A,
+      type: "adopt_enrolled",
+    }),
+  ).toBe(removed);
+});
