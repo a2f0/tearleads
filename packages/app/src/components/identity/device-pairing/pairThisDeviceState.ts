@@ -10,6 +10,7 @@ export type PairThisDeviceState =
   | {
       readonly pairing: StartedDevicePairing;
       readonly request: symbol;
+      readonly signingFingerprint: string;
       readonly status: "completing";
     }
   | { readonly message: string; readonly status: "expired" }
@@ -31,7 +32,13 @@ export type PairThisDeviceEvent =
   | {
       readonly pairingId: string;
       readonly request: symbol;
+      readonly signingFingerprint: string;
       readonly type: "approved";
+    }
+  | {
+      readonly message: string;
+      readonly pairingId: string;
+      readonly type: "poll-failed";
     }
   | {
       readonly message: string;
@@ -95,8 +102,13 @@ export function transitionPairThisDevice(
         ? {
             pairing: state.pairing,
             request: event.request,
+            signingFingerprint: event.signingFingerprint,
             status: "completing",
           }
+        : state;
+    case "poll-failed":
+      return isMatchingAwaiting(state, event.pairingId)
+        ? { message: event.message, status: "error" }
         : state;
     case "expired":
       return isMatchingAwaiting(state, event.pairingId)

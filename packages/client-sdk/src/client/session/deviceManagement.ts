@@ -261,10 +261,7 @@ export async function listUserDevices(
               userId: progress.userId,
               deviceId: device.deviceId,
               encryptedLabel,
-            }).catch((error: unknown) => {
-              if (error instanceof KeyingVerificationError) throw error;
-              return null;
-            })
+            }).catch(() => null)
           : null;
       return {
         deviceId: device.deviceId,

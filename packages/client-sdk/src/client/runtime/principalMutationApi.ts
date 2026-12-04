@@ -48,19 +48,27 @@ export function buildPrincipalMutationRuntimeScope(input: {
   readonly signingKeyPair: SigningKeyPair | null | undefined;
   readonly userId: string | null | undefined;
 }): PrincipalMutationRuntimeScope | null {
+  const deviceSigner = resolveJournalDeviceSigner(input.artifactSigner);
+  const usingDeviceKey =
+    !input.signingKeyPair &&
+    deviceSigner !== null &&
+    Boolean(input.artifactSigner?.publicKey);
   const effectiveSigningKeyPair: SigningKeyPair | null =
     input.signingKeyPair ??
-    (input.artifactSigner?.publicKey
+    (usingDeviceKey && input.artifactSigner?.publicKey
       ? {
           signingPrivateKey: input.artifactSigner.privateKey,
           signingPublicKey: input.artifactSigner.publicKey,
         }
       : null);
+  const effectiveSigningFingerprint = usingDeviceKey
+    ? deviceSigner?.fingerprint
+    : input.signingFingerprint;
   if (
     !input.isAuthenticated ||
     !input.userId ||
     !effectiveSigningKeyPair ||
-    !input.signingFingerprint ||
+    !effectiveSigningFingerprint ||
     !input.identityTrustDomain ||
     !input.databaseReady
   ) {
@@ -68,11 +76,11 @@ export function buildPrincipalMutationRuntimeScope(input: {
   }
   return {
     database: input.database,
-    deviceSigner: resolveJournalDeviceSigner(input.artifactSigner),
+    deviceSigner,
     execSql: input.execSql(),
     generation: input.generation,
     identityTrustDomain: input.identityTrustDomain,
-    signingFingerprint: input.signingFingerprint,
+    signingFingerprint: effectiveSigningFingerprint,
     signingKeyPair: effectiveSigningKeyPair,
     userId: input.userId,
   };

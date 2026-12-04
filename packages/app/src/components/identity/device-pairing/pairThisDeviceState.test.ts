@@ -16,7 +16,6 @@ test("transitions starting -> awaiting-approval -> completing and ignores stale 
   const req2 = Symbol("req2");
   const starting = createInitialPairThisDeviceState(req1);
 
-  // Stale start response is ignored.
   expect(
     transitionPairThisDevice(starting, {
       pairing: PAIRING,
@@ -46,7 +45,6 @@ test("transitions starting -> awaiting-approval -> completing and ignores stale 
     status: "awaiting-approval",
   });
 
-  // Wrong pairingId does not transition.
   expect(
     transitionPairThisDevice(copied, {
       message: "expired",
@@ -59,15 +57,16 @@ test("transitions starting -> awaiting-approval -> completing and ignores stale 
   const completing = transitionPairThisDevice(copied, {
     pairingId: "pairing-1",
     request: finishReq,
+    signingFingerprint: "a".repeat(64),
     type: "approved",
   });
   expect(completing).toEqual({
     pairing: PAIRING,
     request: finishReq,
+    signingFingerprint: "a".repeat(64),
     status: "completing",
   });
 
-  // Matching finish failure moves to error; stale finish failure is ignored.
   expect(
     transitionPairThisDevice(completing, {
       message: "stale",
@@ -87,7 +86,7 @@ test("transitions starting -> awaiting-approval -> completing and ignores stale 
   });
 });
 
-test("transitions awaiting-approval -> expired and supports restarting", () => {
+test("handles poll-failed and expired transitions and supports restarting", () => {
   const req1 = Symbol("req1");
   const awaiting = transitionPairThisDevice(
     createInitialPairThisDeviceState(req1),
@@ -97,6 +96,17 @@ test("transitions awaiting-approval -> expired and supports restarting", () => {
       type: "started",
     },
   );
+  expect(
+    transitionPairThisDevice(awaiting, {
+      message: "Tag mismatch",
+      pairingId: "pairing-1",
+      type: "poll-failed",
+    }),
+  ).toEqual({
+    message: "Tag mismatch",
+    status: "error",
+  });
+
   const expired = transitionPairThisDevice(awaiting, {
     message: "Pairing expired",
     pairingId: "pairing-1",

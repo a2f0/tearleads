@@ -518,6 +518,19 @@ request. The public `AcknowledgedPrincipalCurrentInput` and
 `AcknowledgedPrincipalCurrentRetirement` types describe batch inputs and
 signed-grant retirements.
 
+## Devices And Pairing
+
+`tearleads.devices` manages the signed-in user's device chain (`list`,
+`rename`, `remove`), public-key pairing approval (`inspectPairing`,
+`approvePairing`), seedless pairing initiation (`startPairing`, `pollPairing`,
+`finishPairing`, `cancelPairing`), and explicit seed-phrase cold recovery
+(`recoverWithSeedPhrase`). Private device keys generated for pairing remain
+inside the SDK; paired and recovered installs persist a v2
+`DeviceBackedIdentityKeyPackage` (`RootPublicIdentity`,
+`RootIdentityKeyPackage`, `DeviceBackedIdentityKeyPackage`) with no root
+private keys or recovery phrase. See
+[public API](../../../../docs/developer/client-sdk/public-api.md#devices).
+
 ## API Request Counts
 
 `tearleads.apiRequests` exposes in-memory HTTP attempt counts by identity and

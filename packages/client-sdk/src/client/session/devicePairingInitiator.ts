@@ -2,7 +2,6 @@ import type { ApiClient } from "@tearleads/api-client";
 import {
   computeDevicePairingCommitment,
   createDevicePairingNonceHex,
-  deviceSignerName,
   formatDevicePairingSasCode,
   formatDevicePairingToken,
   generateUserDeviceKeys,
@@ -19,11 +18,11 @@ import {
   runWithSecurityIncidentReporting,
   type SecurityIncidentReporter,
 } from "../../data/shared/securityIncidents";
-import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
 import type { LocalUserIdentityCandidate } from "../../data/trustedUserIdentity";
 import type { Identity } from "../identity";
 import type { Database } from "../runtime/database";
 import {
+  commitDeviceBackedIdentitySession,
   persistEnrolledDeviceIdentity,
   readChain,
   readVerifiedHead,
@@ -66,7 +65,9 @@ export interface DevicePairingInitiatorDependencies {
   readonly commitAuthenticatedSession: DevicePairingSessionCommitter;
   readonly database: Pick<Database, "execSql" | "id" | "status">;
   readonly identity: Pick<Identity, "snapshot"> &
-    Partial<Pick<Identity, "setDeviceBackedIdentity">>;
+    Partial<
+      Pick<Identity, "destroy" | "setDeviceBackedIdentity" | "setKeyPairs">
+    >;
   readonly identityTrustDomain: string | null;
   readonly onUserEncryptionKeysChanged?:
     | ((
@@ -333,35 +334,21 @@ async function persistAndCommitPairedDevice(input: {
     rootSigningPublicKey: approved.rootSigningPublicKey,
     userId: approved.userId,
   });
-  if (!dependencies.identity.setDeviceBackedIdentity) {
-    throw new Unavailable("Identity does not support device-backed pairing");
-  }
-  await dependencies.identity.setDeviceBackedIdentity({
-    encapsulationPublicKey: approved.rootRecoveryPublicKey,
-    signingFingerprint: approved.rootSigningFingerprint,
-    signingPublicKey: approved.rootSigningPublicKey,
-  });
-  await dependencies.commitAuthenticatedSession({
-    authentication: auth,
-    deviceKey: {
-      deviceName: deviceSignerName({
-        deviceId: entry.deviceKeys.deviceId,
-        stateHash: checkpoint.stateHash,
-      }),
-      fingerprint: input.deviceFingerprint,
-      privateKey: entry.deviceKeys.signingKeyPair.signingPrivateKey,
-      publicKey: entry.deviceKeys.signingKeyPair.signingPublicKey,
-    },
+  await commitDeviceBackedIdentitySession({
+    auth,
+    checkpoint,
+    commitAuthenticatedSession: dependencies.commitAuthenticatedSession,
+    databaseId: dependencies.database.id,
+    deviceFingerprint: input.deviceFingerprint,
+    deviceKeys: entry.deviceKeys,
+    identity: dependencies.identity,
+    keyEpochSecrets,
+    onUserEncryptionKeysChanged: dependencies.onUserEncryptionKeysChanged,
     rootFingerprint: approved.rootSigningFingerprint,
+    rootRecoveryPublicKey: approved.rootRecoveryPublicKey,
+    rootSigningPublicKey: approved.rootSigningPublicKey,
+    unavailableReason: "Identity does not support device-backed pairing",
   });
-  dependencies.onUserEncryptionKeysChanged?.(
-    {
-      databaseId: dependencies.database.id,
-      rootFingerprint: approved.rootSigningFingerprint,
-      userId: approved.userId,
-    },
-    deriveUserEncryptionSecretKeys(keyEpochSecrets),
-  );
 }
 
 async function finishPairingSession(
@@ -387,6 +374,17 @@ async function finishPairingSession(
   ) {
     return {
       reason: "Local database must be ready to complete device pairing",
+      status: "unavailable",
+    };
+  }
+  const currentFingerprint = dependencies.identity.snapshot.signingFingerprint;
+  if (
+    currentFingerprint !== null &&
+    currentFingerprint !== approved.rootSigningFingerprint
+  ) {
+    return {
+      reason:
+        "Clear or switch away from the active identity before pairing another account",
       status: "unavailable",
     };
   }

@@ -34,6 +34,10 @@ beforeEach(() => {
     destroyKey: async () => false,
     generateKey: async () => false,
     persistSession: async () => false,
+    recoverWithSeedPhrase: async () => ({
+      reason: "unavailable",
+      status: "unavailable",
+    }),
     rootIdentity: null,
     switchIdentity: async () => false,
     restoreSeedPhrase,

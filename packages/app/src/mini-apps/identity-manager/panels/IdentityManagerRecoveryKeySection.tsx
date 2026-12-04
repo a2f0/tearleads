@@ -26,7 +26,7 @@ const RECOVERY_KEY_TABS: ReadonlyArray<MiniAppTabDescriptor<RecoveryKeyTabId>> =
   ];
 
 export function IdentityManagerRecoveryKeySection() {
-  const { seedPhrase, signingFingerprint } = useIdentity();
+  const { seedPhrase, signingFingerprint, signingKeyPair } = useIdentity();
   const localKeyringLock = useLocalKeyringLock();
   const idPrefix = useId();
   const [activeTab, setActiveTab] = useState<RecoveryKeyTabId>("backup");
@@ -66,7 +66,7 @@ export function IdentityManagerRecoveryKeySection() {
       />
       <MiniAppTabPanel activeTab={activeTab} idPrefix={idPrefix}>
         {activeTab === "backup" ? (
-          seedPhrase === null && signingFingerprint !== null ? (
+          signingKeyPair === null && signingFingerprint !== null ? (
             <MiniAppStatus>
               This device uses per-device keys and does not store your recovery
               phrase. Keep your recovery phrase backed up off-device, or use the

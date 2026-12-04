@@ -32,144 +32,199 @@ interface PairThisDevicePanelProps {
   readonly onBack: () => void;
 }
 
-async function pollPairingOnce(input: {
-  readonly activePairingIdRef: { current: string | null };
-  readonly completeDevicePairing: ReturnType<
-    typeof useIdentity
-  >["completeDevicePairing"];
-  readonly dispatch: Dispatch<PairThisDeviceEvent>;
-  readonly isCancelled: () => boolean;
-  readonly pairingId: string;
-  readonly tearleads: ReturnType<typeof useTearleads>;
-}): Promise<void> {
-  const { activePairingIdRef, dispatch, isCancelled, pairingId } = input;
-  const outcome = await input.tearleads.devices.pollPairing(pairingId);
-  if (isCancelled()) return;
+function useStartPairingEffect(
+  state: PairThisDeviceState,
+  dispatch: Dispatch<PairThisDeviceEvent>,
+  activePairingIdRef: { current: string | null },
+) {
+  const tearleads = useTearleads();
+  const startRequest = state.status === "starting" ? state.request : null;
+
+  useEffect(() => {
+    if (startRequest === null) return;
+    let cancelled = false;
+    void tearleads.devices
+      .startPairing()
+      .then((outcome) => {
+        if (outcome.status === "started") {
+          if (cancelled) {
+            void tearleads.devices.cancelPairing(outcome.pairing.pairingId);
+            return;
+          }
+          activePairingIdRef.current = outcome.pairing.pairingId;
+          dispatch({
+            pairing: outcome.pairing,
+            request: startRequest,
+            type: "started",
+          });
+          return;
+        }
+        if (!cancelled) {
+          dispatch({
+            message: `Could not start device pairing: ${outcome.reason}`,
+            request: startRequest,
+            type: "start-failed",
+          });
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          dispatch({
+            message:
+              error instanceof Error
+                ? error.message
+                : "Could not start device pairing.",
+            request: startRequest,
+            type: "start-failed",
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activePairingIdRef, dispatch, startRequest, tearleads]);
+}
+
+function dispatchPollOutcome(
+  outcome: Awaited<
+    ReturnType<ReturnType<typeof useTearleads>["devices"]["pollPairing"]>
+  >,
+  pollingId: string,
+  dispatch: Dispatch<PairThisDeviceEvent>,
+  activePairingIdRef: { current: string | null },
+) {
   if (outcome.status === "expired") {
     activePairingIdRef.current = null;
     dispatch({
       message: "This pairing code expired. Generate a new code and try again.",
-      pairingId,
+      pairingId: pollingId,
       type: "expired",
     });
     return;
   }
-  if (outcome.status !== "approved") return;
-  const request = Symbol("finish-pairing");
-  dispatch({ pairingId, request, type: "approved" });
-  const finished = await input.completeDevicePairing(
-    pairingId,
-    outcome.signingFingerprint,
-  );
-  if (isCancelled()) return;
-  if (finished.status === "paired") {
-    activePairingIdRef.current = null;
-    return;
+  if (outcome.status === "approved") {
+    dispatch({
+      pairingId: pollingId,
+      request: Symbol("finish-pairing"),
+      signingFingerprint: outcome.signingFingerprint,
+      type: "approved",
+    });
   }
-  dispatch({
-    message: `Could not finish device pairing: ${finished.reason}`,
-    request,
-    type: "complete-failed",
-  });
 }
 
-function reportPollFailure(
-  dispatch: Dispatch<PairThisDeviceEvent>,
-  pairingId: string,
-  error: unknown,
-): void {
-  const request = Symbol("poll-error");
-  dispatch({ pairingId, request, type: "approved" });
-  dispatch({
-    message:
-      error instanceof Error
-        ? error.message
-        : "Could not verify pairing approval.",
-    request,
-    type: "complete-failed",
-  });
+async function runPairingPoll(input: {
+  readonly activePairingIdRef: { current: string | null };
+  readonly dispatch: Dispatch<PairThisDeviceEvent>;
+  readonly isCancelled: () => boolean;
+  readonly pollingId: string;
+  readonly tearleads: ReturnType<typeof useTearleads>;
+}) {
+  try {
+    const outcome = await input.tearleads.devices.pollPairing(input.pollingId);
+    if (input.isCancelled()) return;
+    dispatchPollOutcome(
+      outcome,
+      input.pollingId,
+      input.dispatch,
+      input.activePairingIdRef,
+    );
+  } catch (error: unknown) {
+    if (input.isCancelled()) return;
+    input.dispatch({
+      message:
+        error instanceof Error
+          ? error.message
+          : "Could not verify pairing approval.",
+      pairingId: input.pollingId,
+      type: "poll-failed",
+    });
+  }
 }
 
-function usePollActivePairing(
+function usePollPairingEffect(
   state: PairThisDeviceState,
   dispatch: Dispatch<PairThisDeviceEvent>,
   activePairingIdRef: { current: string | null },
 ) {
   const tearleads = useTearleads();
-  const { completeDevicePairing } = useIdentity();
+  const pollingId =
+    state.status === "awaiting-approval" ? state.pairing.pairingId : null;
 
   useEffect(() => {
-    if (state.status !== "awaiting-approval") return;
-    const { pairingId } = state.pairing;
+    if (pollingId === null) return;
     let cancelled = false;
     let inFlight = false;
-    const runPoll = async () => {
+    const pollOnce = async () => {
       if (cancelled || inFlight) return;
       inFlight = true;
-      try {
-        await pollPairingOnce({
-          activePairingIdRef,
-          completeDevicePairing,
-          dispatch,
-          isCancelled: () => cancelled,
-          pairingId,
-          tearleads,
-        });
-      } catch (error: unknown) {
-        if (!cancelled) reportPollFailure(dispatch, pairingId, error);
-      } finally {
-        inFlight = false;
-      }
+      await runPairingPoll({
+        activePairingIdRef,
+        dispatch,
+        isCancelled: () => cancelled,
+        pollingId,
+        tearleads,
+      });
+      inFlight = false;
     };
-    const timer = setInterval(() => void runPoll(), POLL_INTERVAL_MS);
+    const timer = setInterval(() => void pollOnce(), POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [activePairingIdRef, completeDevicePairing, dispatch, state, tearleads]);
+  }, [activePairingIdRef, dispatch, pollingId, tearleads]);
 }
 
-function usePairingLifecycle(
+function useCompletePairingEffect(
   state: PairThisDeviceState,
   dispatch: Dispatch<PairThisDeviceEvent>,
   activePairingIdRef: { current: string | null },
 ) {
-  const tearleads = useTearleads();
+  const { completeDevicePairing } = useIdentity();
+  const completing = state.status === "completing" ? state : null;
+  const completingPairingId = completing?.pairing.pairingId ?? null;
+  const completingFingerprint = completing?.signingFingerprint ?? null;
+  const completingRequest = completing?.request ?? null;
 
-  const startFreshPairing = useCallback(
-    async (request: symbol) => {
-      try {
-        const outcome = await tearleads.devices.startPairing();
-        if (outcome.status === "started") {
-          activePairingIdRef.current = outcome.pairing.pairingId;
-          dispatch({ pairing: outcome.pairing, request, type: "started" });
+  useEffect(() => {
+    if (
+      completingPairingId === null ||
+      completingFingerprint === null ||
+      completingRequest === null
+    ) {
+      return;
+    }
+    // Completion is gated on the reducer's request symbol, not effect teardown,
+    // so an approval state transition never drops a finish failure.
+    void completeDevicePairing(completingPairingId, completingFingerprint)
+      .then((finished) => {
+        if (finished.status === "paired") {
+          activePairingIdRef.current = null;
           return;
         }
         dispatch({
-          message: `Could not start device pairing: ${outcome.reason}`,
-          request,
-          type: "start-failed",
+          message: `Could not finish device pairing: ${finished.reason}`,
+          request: completingRequest,
+          type: "complete-failed",
         });
-      } catch (error: unknown) {
+      })
+      .catch((error: unknown) => {
         dispatch({
           message:
             error instanceof Error
               ? error.message
-              : "Could not start device pairing.",
-          request,
-          type: "start-failed",
+              : "Could not finish device pairing.",
+          request: completingRequest,
+          type: "complete-failed",
         });
-      }
-    },
-    [activePairingIdRef, dispatch, tearleads],
-  );
-
-  useEffect(() => {
-    if (state.status !== "starting") return;
-    void startFreshPairing(state.request);
-  }, [startFreshPairing, state]);
-
-  usePollActivePairing(state, dispatch, activePairingIdRef);
+      });
+  }, [
+    activePairingIdRef,
+    completeDevicePairing,
+    completingFingerprint,
+    completingPairingId,
+    completingRequest,
+    dispatch,
+  ]);
 }
 
 function AwaitingApprovalBody({
@@ -232,7 +287,9 @@ export function PairThisDevicePanel({ onBack }: PairThisDevicePanelProps) {
   );
   const activePairingIdRef = useRef<string | null>(null);
 
-  usePairingLifecycle(state, dispatch, activePairingIdRef);
+  useStartPairingEffect(state, dispatch, activePairingIdRef);
+  usePollPairingEffect(state, dispatch, activePairingIdRef);
+  useCompletePairingEffect(state, dispatch, activePairingIdRef);
 
   const cancelActive = useCallback(() => {
     const pairingId = activePairingIdRef.current;

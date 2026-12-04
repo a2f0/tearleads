@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
 import { useAppHostConfig } from "../providers/host/AppHostConfigProvider";
 import { sealNewAccountName } from "../providers/identity/accountNamingPersistence";
 import { useIdentity } from "../providers/identity/IdentityProvider";
@@ -32,11 +33,19 @@ const FAILURE_MESSAGE = {
 } as const;
 
 /**
- * An operation in flight, or a created identity awaiting its backup, keeps
- * onboarding on screen after the new key has made it unavailable.
+ * An operation in flight, an active device pairing before sign-in settles, or
+ * a created identity awaiting its backup keeps onboarding on screen after the
+ * new key has made it unavailable.
  */
-function holdsOnboarding(state: IdentityOnboardingState): boolean {
-  return "request" in state || state.status === "confirming-backup";
+function holdsOnboarding(
+  state: IdentityOnboardingState,
+  isAuthenticated: boolean,
+): boolean {
+  return (
+    "request" in state ||
+    state.status === "confirming-backup" ||
+    (state.status === "pairing-device" && !isAuthenticated)
+  );
 }
 
 function useOnboardingTransitions() {
@@ -89,6 +98,7 @@ export function useIdentityOnboarding(
   onRecovered: (fingerprint: string) => void,
 ): IdentityOnboarding | null {
   const sdk = useTearleads();
+  const { isAuthenticated } = useCryptoSession();
   const { localIdentityNamespace } = useAppHostConfig();
   const { createLocalKeyring, isLocked } = useLocalKeyringLock();
   const {
@@ -160,7 +170,9 @@ export function useIdentityOnboarding(
       send,
     ],
   );
-  const visible = available || (holdsOnboarding(state) && enabled && !isLocked);
+  const visible =
+    available ||
+    (holdsOnboarding(state, isAuthenticated) && enabled && !isLocked);
   return useMemo(
     () =>
       visible ? { agreeToTerms, confirmBackup, navigate, state, submit } : null,

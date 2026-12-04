@@ -203,14 +203,15 @@ export async function shareRemoteContainerWithGroup(input: {
     recipientGroupId: input.recipientGroupId,
     resolveProjectionUserKey: input.resolveProjectionUserKey,
     resolveTrustedUserIdentity: collaborators.resolveTrustedUserIdentity,
-    signingKeyPair:
-      input.runtime.crypto.signingKeyPair ??
-      (input.runtime.crypto.artifactSigner?.publicKey
-        ? {
-            signingPrivateKey: input.runtime.crypto.artifactSigner.privateKey,
-            signingPublicKey: input.runtime.crypto.artifactSigner.publicKey,
-          }
-        : null),
+    signerDeviceId: input.runtime.crypto.artifactSigner?.publicKey
+      ? input.runtime.crypto.artifactSigner.deviceName
+      : "root",
+    signingKeyPair: input.runtime.crypto.artifactSigner?.publicKey
+      ? {
+          signingPrivateKey: input.runtime.crypto.artifactSigner.privateKey,
+          signingPublicKey: input.runtime.crypto.artifactSigner.publicKey,
+        }
+      : input.runtime.crypto.signingKeyPair,
     stillCurrent: input.stillCurrent,
     targetSecretKey: collaborators.encapsulationSecretKey,
     warmReferencedPrincipalPolicies:

@@ -11,8 +11,12 @@ import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
 export type RecoveryKeyBusyState = "restore" | null;
 
 export function useRecoveryKeyRestore(feedback: RecoveryKeyFeedback) {
-  const { restoreSeedPhrase, identityTransitionInFlight, signingFingerprint } =
-    useIdentity();
+  const {
+    identityTransitionInFlight,
+    recoverWithSeedPhrase,
+    restoreSeedPhrase,
+    signingFingerprint,
+  } = useIdentity();
   const { login } = useCryptoSession();
   const localKeyringLock = useLocalKeyringLock();
   const { log, logError } = useLog();
@@ -55,7 +59,10 @@ export function useRecoveryKeyRestore(feedback: RecoveryKeyFeedback) {
     feedback.setStatus(null);
     try {
       await restoreSeedPhrase(passphrase);
-      await login();
+      const signedIn = await login();
+      if (!signedIn) {
+        await recoverWithSeedPhrase(passphrase);
+      }
       setRestorePassphrase("");
       feedback.setStatus("Recovery key restored.");
       log("Recovery key restored");

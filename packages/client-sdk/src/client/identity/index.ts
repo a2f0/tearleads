@@ -112,7 +112,6 @@ function deriveRootIdentity(options: {
   signingFingerprint: string | null;
   signingKeyPair: SigningKeyPair | null;
 }): RootPublicIdentity | null {
-  if (options.rootIdentity) return options.rootIdentity;
   if (
     options.signingKeyPair &&
     options.encapsulationKeyPair &&
@@ -124,7 +123,7 @@ function deriveRootIdentity(options: {
       signingPublicKey: options.signingKeyPair.signingPublicKey,
     };
   }
-  return null;
+  return options.rootIdentity ?? null;
 }
 
 class IdentityService implements Identity {
@@ -386,12 +385,11 @@ class IdentityService implements Identity {
     signingKeyPair: SigningKeyPair | null;
   }): Promise<IdentitySnapshot> {
     const revision = ++this.changeRevision;
-    const signingFingerprint =
-      options.signingFingerprint ||
-      options.rootIdentity?.signingFingerprint ||
-      (options.signingKeyPair
-        ? await toFingerprint(options.signingKeyPair.signingPublicKey)
-        : null);
+    const signingFingerprint = options.signingKeyPair
+      ? await toFingerprint(options.signingKeyPair.signingPublicKey)
+      : (options.rootIdentity?.signingFingerprint ??
+        options.signingFingerprint ??
+        null);
     this.publishSnapshot(
       {
         encapsulationKeyPair: options.encapsulationKeyPair,

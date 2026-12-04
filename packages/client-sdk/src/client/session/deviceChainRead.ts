@@ -1,5 +1,6 @@
 import type { ApiClient } from "@tearleads/api-client";
 import {
+  deviceSignerName,
   type UserDeviceChainProgress,
   type UserDeviceKeys,
   type UserDeviceStateLink,
@@ -8,11 +9,15 @@ import {
   verifyUserDeviceChain,
   verifyUserDeviceHeadArtifacts,
 } from "@tearleads/crypto";
+import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
 import {
   type LocalUserIdentityCandidate,
   saveUserDeviceEnrollment,
 } from "../../data/trustedUserIdentity";
+import type { Identity, IdentitySnapshot } from "../identity";
 import type { Database } from "../runtime/database";
+import type { DevicePairingSessionCommitter } from "./devicePairingTypes";
+import type { DeviceEncryptionKeyScope } from "./installDeviceState";
 
 /** A chain is at most 8192 states, served 64 to a page. */
 const MAX_CHAIN_PAGES = 256;
@@ -121,6 +126,29 @@ export async function revokeSessionBestEffort(
   }
 }
 
+async function restoreIdentitySnapshot(
+  identity: Partial<
+    Pick<Identity, "destroy" | "setDeviceBackedIdentity" | "setKeyPairs">
+  >,
+  previous: IdentitySnapshot,
+): Promise<void> {
+  if (previous.signingKeyPair || previous.encapsulationKeyPair) {
+    await identity.setKeyPairs?.({
+      encapsulationKeyPair: previous.encapsulationKeyPair,
+      rootIdentity: previous.rootIdentity,
+      seedPhrase: previous.seedPhrase,
+      signingFingerprint: previous.signingFingerprint,
+      signingKeyPair: previous.signingKeyPair,
+    });
+    return;
+  }
+  if (previous.rootIdentity) {
+    await identity.setDeviceBackedIdentity?.(previous.rootIdentity);
+    return;
+  }
+  identity.destroy?.();
+}
+
 export async function persistEnrolledDeviceIdentity(input: {
   readonly database: Pick<Database, "execSql">;
   readonly deviceKeys: UserDeviceKeys;
@@ -163,4 +191,66 @@ export async function persistEnrolledDeviceIdentity(input: {
     { allowRecoveryReplacement: true },
   );
   return checkpoint;
+}
+
+export async function commitDeviceBackedIdentitySession(input: {
+  readonly auth: Parameters<DevicePairingSessionCommitter>[0]["authentication"];
+  readonly checkpoint: ReturnType<typeof userDeviceStateCheckpoint>;
+  readonly commitAuthenticatedSession: DevicePairingSessionCommitter;
+  readonly databaseId: string | null;
+  readonly deviceFingerprint: string;
+  readonly deviceKeys: UserDeviceKeys;
+  readonly identity: Pick<Identity, "snapshot"> &
+    Partial<
+      Pick<Identity, "destroy" | "setDeviceBackedIdentity" | "setKeyPairs">
+    >;
+  readonly keyEpochSecrets: readonly Uint8Array[];
+  readonly onCommitted?: (() => void) | undefined;
+  readonly onUserEncryptionKeysChanged?:
+    | ((
+        scope: DeviceEncryptionKeyScope,
+        secretKeys: readonly Uint8Array[],
+      ) => void)
+    | undefined;
+  readonly rootFingerprint: string;
+  readonly rootRecoveryPublicKey: Uint8Array;
+  readonly rootSigningPublicKey: Uint8Array;
+  readonly unavailableReason: string;
+}): Promise<void> {
+  if (!input.identity.setDeviceBackedIdentity) {
+    throw new Unavailable(input.unavailableReason);
+  }
+  const previousIdentity = input.identity.snapshot;
+  await input.identity.setDeviceBackedIdentity({
+    encapsulationPublicKey: input.rootRecoveryPublicKey,
+    signingFingerprint: input.rootFingerprint,
+    signingPublicKey: input.rootSigningPublicKey,
+  });
+  try {
+    await input.commitAuthenticatedSession({
+      authentication: input.auth,
+      deviceKey: {
+        deviceName: deviceSignerName({
+          deviceId: input.deviceKeys.deviceId,
+          stateHash: input.checkpoint.stateHash,
+        }),
+        fingerprint: input.deviceFingerprint,
+        privateKey: input.deviceKeys.signingKeyPair.signingPrivateKey,
+        publicKey: input.deviceKeys.signingKeyPair.signingPublicKey,
+      },
+      rootFingerprint: input.rootFingerprint,
+    });
+  } catch (error) {
+    await restoreIdentitySnapshot(input.identity, previousIdentity);
+    throw error;
+  }
+  input.onCommitted?.();
+  input.onUserEncryptionKeysChanged?.(
+    {
+      databaseId: input.databaseId,
+      rootFingerprint: input.rootFingerprint,
+      userId: input.auth.userId,
+    },
+    deriveUserEncryptionSecretKeys(input.keyEpochSecrets),
+  );
 }

@@ -2,6 +2,8 @@ import type {
   FinishDevicePairingOptions,
   FinishDevicePairingOutcome,
   IdentitySnapshot,
+  RecoverWithSeedPhraseOptions,
+  RecoverWithSeedPhraseOutcome,
   RootPublicIdentity,
 } from "@tearleads/client-sdk";
 import type { EncapsulationKeyPair, SigningKeyPair } from "@tearleads/crypto";
@@ -45,6 +47,7 @@ import {
   useSwitchLocalIdentity,
 } from "./localIdentitySwitching";
 import { useDestroyKey } from "./useDestroyKey";
+import { useDevicePairingAndRecoveryActions } from "./useDevicePairingAndRecoveryActions";
 
 export interface IdentityContextValue {
   completeDevicePairing: (
@@ -76,6 +79,10 @@ export interface IdentityContextValue {
   localIdentityRestoredFingerprint: string | null;
   /** Flushes the current SDK session to encrypted local persistence. */
   persistSession: () => Promise<boolean>;
+  recoverWithSeedPhrase: (
+    seedPhrase: string,
+    options?: RecoverWithSeedPhraseOptions,
+  ) => Promise<RecoverWithSeedPhraseOutcome>;
   restoreSeedPhrase: (seedPhrase: string) => Promise<void>;
   rootIdentity: RootPublicIdentity | null;
   seedPhrase: string | null;
@@ -194,21 +201,14 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
     useLocalIdentitySwitcherActions({ ...input, generateKey });
   const restoreKeyPackage = useRestoreKeyPackage({ importIdentityPackage });
   const restoreSeedPhrase = useRestoreSeedPhrase({ restoreKeyPackage });
-  const completeDevicePairing = useCallback(
-    async (
-      pairingId: string,
-      signingFingerprint: string,
-      options?: FinishDevicePairingOptions,
-    ): Promise<FinishDevicePairingOutcome> => {
-      await ensureIdentityDatabaseReady(signingFingerprint);
-      const outcome = await tearleads.devices.finishPairing(pairingId, options);
-      if (outcome.status === "paired") {
-        await persistLocalIdentity();
-      }
-      return outcome;
-    },
-    [ensureIdentityDatabaseReady, persistLocalIdentity, tearleads],
-  );
+  const { completeDevicePairing, recoverWithSeedPhrase } =
+    useDevicePairingAndRecoveryActions({
+      ensureIdentityDatabaseReady,
+      persistLocalIdentity,
+      setTransitionInFlight: input.setTransitionInFlight,
+      tearleads,
+      transitionInFlightRef: input.transitionInFlightRef,
+    });
 
   return useMemo(
     () => ({
@@ -217,6 +217,7 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
       destroyKey,
       generateKey,
       identityDestroyed,
+      recoverWithSeedPhrase,
       restoreSeedPhrase,
       switchIdentity,
     }),
@@ -226,6 +227,7 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
       destroyKey,
       generateKey,
       identityDestroyed,
+      recoverWithSeedPhrase,
       restoreSeedPhrase,
       switchIdentity,
     ],
@@ -266,6 +268,7 @@ function useIdentityContextValue(input: {
       localIdentityRestoredFingerprint,
       localIdentitySwitchingAvailable: localPersistence !== null,
       persistSession,
+      recoverWithSeedPhrase: identityActions.recoverWithSeedPhrase,
       restoreSeedPhrase: identityActions.restoreSeedPhrase,
       rootIdentity: snapshot.rootIdentity,
       seedPhrase: snapshot.seedPhrase,
