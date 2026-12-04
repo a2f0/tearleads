@@ -269,12 +269,6 @@ async function buildInitialGroupCreatorMembership(
       "Initial group policy requires the creator encapsulation public key",
     );
   }
-  const creatorUserKey = input.creatorUserEncryptionKey;
-  if (!creatorUserKey || creatorUserKey.userId !== input.signerUserId) {
-    throw new Error(
-      "Initial group policy requires the creator's verified user encryption key",
-    );
-  }
   const projection = [
     await createPrincipalProjectionMember(
       {
@@ -286,6 +280,12 @@ async function buildInitialGroupCreatorMembership(
       "admin",
     ),
   ];
+  const creatorUserKey = input.creatorUserEncryptionKey;
+  if (!creatorUserKey || creatorUserKey.userId !== input.signerUserId) {
+    throw new Error(
+      "Initial group policy requires the creator's verified user encryption key",
+    );
+  }
   const [creatorEnvelope] = await wrapDekForRecipients(groupSecretKey, [
     creatorUserKey.publicKey,
   ]);

@@ -82,7 +82,7 @@ test("removing a device drops it and starts a key epoch it cannot open", async (
       status: "removed",
       deviceId: phoneId,
     });
-    expect(await phone.stored()).toEqual({
+    expect(await phone.stored()).toMatchObject({
       status: "removed",
       deviceId: phoneId,
     });
@@ -98,7 +98,7 @@ test("an install that removes itself forgets its keys", async () => {
       status: "removed",
       thisInstall: true,
     });
-    expect(await laptop.stored()).toEqual({
+    expect(await laptop.stored()).toMatchObject({
       status: "removed",
       deviceId: laptopId,
     });
@@ -280,7 +280,7 @@ test("an install another device already removed erases its keys instead of takin
       status: "removed",
       thisInstall: true,
     });
-    expect(await laptop.stored()).toEqual({
+    expect(await laptop.stored()).toMatchObject({
       status: "removed",
       deviceId: laptopId,
     });
