@@ -28,6 +28,7 @@ import {
   runConflictBoundary,
 } from "../errors";
 import type { ContainerMutationContext, StoredContainerRow } from "../types";
+import { assertOrganizationCarriedRekeyCap } from "./carriedRekeyCap";
 import type { VerifiedContainerKekMutationState } from "./containerKek";
 import { persistContainerStructure } from "./containerStructure";
 import {
@@ -298,6 +299,40 @@ async function persistMutationTombstones(input: {
   }
 }
 
+async function enforceCarriedRekeyCapIfNeeded(input: {
+  readonly container: StoredContainerRow;
+  readonly context: ContainerMutationContext;
+  readonly manifest: VerifiedContainerAccessManifest;
+  readonly previousManifest: VerifiedContainerAccessManifest | null;
+}): Promise<void> {
+  // Enforce the carried-rekey ceiling structurally at share (first direct
+  // grant, including group grant additions and creates with inline grants) and
+  // subtree move under a non-root parent — never at revoke, rekey, or recite.
+  const eventType = input.manifest.event.event.eventType;
+  const addsFirstDirectGrant =
+    (eventType === "container.grant" &&
+      (input.previousManifest?.state.directGrants.length ?? 0) === 0 &&
+      input.manifest.state.directGrants.length > 0) ||
+    (eventType === "container.create" &&
+      input.manifest.state.directGrants.length > 0);
+  const movesUnderNonRoot =
+    eventType === "container.move" && input.container.depth >= 2;
+  if (
+    !(addsFirstDirectGrant && input.container.depth >= 2) &&
+    !movesUnderNonRoot
+  ) {
+    return;
+  }
+  if (input.context.deferCarriedRekeyCapCheck) {
+    input.context.deferCarriedRekeyCapCheck();
+    return;
+  }
+  await assertOrganizationCarriedRekeyCap(
+    input.context.executor,
+    input.manifest.state.organizationId,
+  );
+}
+
 export async function persistVerifiedMutation(
   context: ContainerMutationContext,
   requesterUserId: string,
@@ -329,6 +364,12 @@ export async function persistVerifiedMutation(
   if (manifestHead.manifestHash !== manifest.manifestHash) {
     throw mutationStateStale("Container manifest head is stale");
   }
+  await enforceCarriedRekeyCapIfNeeded({
+    container,
+    context,
+    manifest,
+    previousManifest,
+  });
   await markStoredContainerManifest(executor, manifest.manifestHash);
   context.manifestHeadByContainerId.set(
     manifest.state.containerId,

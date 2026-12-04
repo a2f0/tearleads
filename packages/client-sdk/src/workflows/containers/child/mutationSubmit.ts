@@ -3,12 +3,18 @@ import {
   CONTAINER_MUTATION_ERROR_CODES,
   type ContainerRotationResponse,
 } from "@tearleads/validators/response";
-import { ContainerPathTooDeepError } from "../../../data/containers/shared/containerPathLimits";
+import {
+  ContainerCarriedRekeyLimitError,
+  ContainerPathTooDeepError,
+} from "../../../data/containers/shared/containerPathLimits";
 import {
   acknowledgeContainerMutation,
   acknowledgeContainerMutationBatch,
 } from "../../../data/containers/shared/mutationAcknowledgement";
-import { isContainerPathTooDeepFailure } from "../../../data/containers/shared/mutationFailures";
+import {
+  isContainerCarriedRekeyLimitFailure,
+  isContainerPathTooDeepFailure,
+} from "../../../data/containers/shared/mutationFailures";
 import type { ContainerReciteApi } from "../../../data/containers/shared/reciteApi";
 import type {
   ContainerMutationAuthor,
@@ -148,9 +154,11 @@ export async function submitAcknowledgedContainerMutation<
   if (input.stillCurrent?.() === false) return null;
   const submitted = await submitRotationCarryingDescendants(input);
   if (!submitted.result.ok) {
-    // Final, unlike the other refusals: a queued move must not retry it.
+    // Final structural refusals: a queued move must not replay them.
     if (isContainerPathTooDeepFailure(submitted.result))
       throw new ContainerPathTooDeepError();
+    if (isContainerCarriedRekeyLimitFailure(submitted.result))
+      throw new ContainerCarriedRekeyLimitError();
     return null;
   }
   input.onAccepted?.();

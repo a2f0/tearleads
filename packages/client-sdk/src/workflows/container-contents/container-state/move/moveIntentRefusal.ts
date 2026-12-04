@@ -24,3 +24,43 @@ export async function settleRefusedContainerMove(
   });
   return "failed";
 }
+
+/**
+ * A move refused for a structural bound (path length or carried-rekey cap) did
+ * not apply on the server. Drop the queued move and restore the previous parent
+ * so the local tree stays truthful and does not replay doomed 409s.
+ */
+export async function abandonStructuralRefusalMove(
+  syncInput: ContainerMoveIntentSyncInput,
+  reason: string,
+): Promise<"abandoned" | "failed"> {
+  const { host, intent, state } = syncInput;
+  const previousParentId = intent.previousParentContainerId;
+  if (previousParentId === null) {
+    throw new Error("A queued container move must name its previous parent");
+  }
+  const abandoned = await state.persistence.abandonMoveIntentRevision(
+    state.runtime.infra.execSql,
+    {
+      containerId: intent.containerId,
+      expectedIntentId: intent.id,
+      expectedUpdatedAt: intent.updatedAt,
+      previousParentContainerId: previousParentId,
+      stillCurrent: syncInput.isCurrent,
+    },
+  );
+  if (!syncInput.isCurrent()) return "abandoned";
+  if (!abandoned) return "failed";
+  const containerState = state.containersById.get(intent.containerId);
+  if (containerState) {
+    containerState.container = {
+      ...containerState.container,
+      parentId: previousParentId,
+    };
+  }
+  host.updateSnapshot();
+  state.runtime.util.log(
+    `Container contents: abandoned queued move of ${intent.containerId}; ${reason}`,
+  );
+  return "failed";
+}

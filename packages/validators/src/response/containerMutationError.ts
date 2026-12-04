@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { arraySchema, nonEmptyStringSchema } from "../schema";
 import { MAX_ROTATION_CONTAINER_REKEYS } from "../util";
+import { CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE } from "./containerCarriedRekeyLimitError";
 import { CONTAINER_MUTATION_STATE_STALE_ERROR_CODE } from "./containerMutationStateStaleError";
 import { CONTAINER_UNAVAILABLE_ERROR_CODE } from "./containerUnavailableError";
 import { CONTAINER_DESCENDANT_REKEYS_REQUIRED_ERROR_CODE } from "./descendantRekeysRequiredError";
@@ -8,12 +9,16 @@ import { DocumentMutationErrorCodeSchema } from "./documentMutationError";
 import { PrincipalPolicyStaleErrorResponseSchema } from "./principal";
 
 export const CONTAINER_MUTATION_ERROR_CODES = {
-  // Same literal as DOCUMENT_MUTATION_ERROR_CODES.containerUnavailable; the
-  // envelope schema below already admits it through the document union.
   // A first direct grant sits below a chain pinned to a retired epoch, which
   // its grantee could never re-key. Not `stateStale`: refetching will not help,
   // the sharer must re-key that chain first.
   ancestorRekeysRequired: "container_ancestor_rekeys_required",
+  // Same literals as DOCUMENT_MUTATION_ERROR_CODES.carriedRekeyLimitReached and
+  // containerUnavailable; the envelope schema below already admits them through
+  // the document union.
+  // A share, create-with-grant, or move would push the organization's non-root
+  // structural carry-node count past `MAX_ROTATION_CONTAINER_REKEYS`.
+  carriedRekeyLimitReached: CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE,
   containerUnavailable: CONTAINER_UNAVAILABLE_ERROR_CODE,
   // A rotation left a descendant above a granted container pinned to a retired
   // epoch. Not `stateStale`: refetching will not help, the client must sign and

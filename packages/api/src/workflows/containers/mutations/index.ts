@@ -30,6 +30,7 @@ import type {
   MutateContainerWithExecutorInput,
 } from "./types";
 
+export { assertOrganizationCarriedRekeyCap } from "./shared/carriedRekeyCap";
 export { assertContainerPathEdges } from "./shared/manifests";
 export type { AppliedContainerRekey, MutateContainerRotationInput };
 export { ContainerMutationError };

@@ -45,6 +45,10 @@ export async function createLeafWriterAncestorEdit(input: {
   const requests: DocumentSyncRequest[] = [];
   const standaloneRepairs: string[] = [];
   const terminalCodes: Array<string | undefined> = [];
+  const terminalFailures: Array<{
+    code?: string | undefined;
+    status: number | null;
+  }> = [];
   const apiClient = input.apiClient ?? context.common.apiClient;
   // The SDK prefers the status-bearing rekey, so that is the call to observe.
   const rekeyResult = apiClient.rekeyContainerResult?.bind(apiClient);
@@ -66,8 +70,12 @@ export async function createLeafWriterAncestorEdit(input: {
     onSyncAbandoned: (reason: string) => {
       abandoned.push(reason);
     },
-    onTerminalSubmitFailure: (failure: { code?: string | undefined }) => {
+    onTerminalSubmitFailure: (failure: {
+      code?: string | undefined;
+      status: number | null;
+    }) => {
       terminalCodes.push(failure.code);
+      terminalFailures.push({ code: failure.code, status: failure.status });
     },
     resolveWriterPublicKey: async (reference: {
       writerSigningKeyFingerprint: string;
@@ -123,6 +131,7 @@ export async function createLeafWriterAncestorEdit(input: {
     requests,
     standaloneRepairs,
     terminalCodes,
+    terminalFailures,
     updateId,
   };
 }

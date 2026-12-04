@@ -2,7 +2,6 @@ import type {
   ApiDatabase,
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
-import { normalizeDocumentAccessEventBody } from "@tearleads/crypto";
 import type { DocumentLinkSetMutationRequest } from "@tearleads/validators/request";
 import type { DocumentLinkSetMutationResponse } from "@tearleads/validators/response";
 import type { StoredAccessManifestHead } from "../../../access/read/accessManifestStore";
@@ -14,6 +13,7 @@ import { assertOrganizationCanSync } from "../../billing/organizationSyncEligibi
 import {
   type AppliedContainerRekey,
   applyContainerRekeys,
+  assertOrganizationCarriedRekeyCap,
 } from "../../containers/mutations";
 import { assertOrganizationProfileBindingPreserved } from "../../organizations/organizationProfileBindingInvariant";
 import { appendOrganizationReadModelChangeInTransaction } from "../../organizations/readModelChanges";
@@ -26,12 +26,14 @@ import {
   appendAtomicRotationBaseline,
   assertAtomicRotationBaselineCoversCommittedFrontier,
   assertBaselinelessUnlinkHasEmptyCommittedFrontier,
+  requireMutationRotationBaseline,
+  stagedBaselineRequest,
 } from "./atomicRotationBaseline";
 import { DocumentMutationError, toMutationError } from "./errors";
 import { assertLinkKeepsCommittedContentKeyEpoch } from "./linkContentKeyEpoch";
 import {
   applyDocumentLinkBlobRewraps,
-  lockDocumentLinkBlobRewraps,
+  prepareDocumentLinkBlobRewraps,
 } from "./linkSetBlobRewraps";
 import { lockDocumentLinkSetMutationHeads } from "./linkSetMutationLocks";
 import {
@@ -71,32 +73,6 @@ interface MutateDocumentLinkSetWithExecutorInput {
   readonly userId: string;
 }
 
-function requireMutationRotationBaseline(input: {
-  readonly eventType: "document.link" | "document.unlink";
-  readonly request: DocumentLinkSetMutationRequest;
-}) {
-  const baseline = input.request.rotationBaseline;
-  if (input.request.baselineStageId !== undefined && !baseline) {
-    throw new DocumentMutationError(
-      "A staged rotation baseline is committed with its final segment",
-      400,
-    );
-  }
-  if (input.eventType === "document.link") {
-    if (baseline) {
-      throw new DocumentMutationError(
-        "Document link must not include a rotation baseline",
-        400,
-      );
-    }
-    return null;
-  }
-  // An unlink may omit its rotation baseline only when the document has no
-  // committed updates; advanceDocumentLinkSet proves that emptiness under the
-  // manifest-head lock before replacing the link set.
-  return baseline ?? null;
-}
-
 async function toDocumentLinkSetMutationResult(input: {
   readonly containerRekeys: readonly AppliedContainerRekey[];
   readonly contentKeyBundle: Awaited<
@@ -134,21 +110,6 @@ async function toDocumentLinkSetMutationResult(input: {
   };
 }
 
-/** What an unlink that names a stage commits it with. */
-function stagedBaselineRequest(input: {
-  readonly request: DocumentLinkSetMutationRequest;
-  readonly userId: string;
-}) {
-  const { baselineStageId } = input.request;
-  return baselineStageId === undefined
-    ? undefined
-    : {
-        baselineStageId,
-        requestContentKeyEpoch: input.request.contentKeyBundle.contentKeyEpoch,
-        userId: input.userId,
-      };
-}
-
 async function advanceDocumentLinkSet(input: {
   readonly baseline: DocumentLinkSetMutationRequest["rotationBaseline"];
   readonly documentId: string;
@@ -168,6 +129,19 @@ async function advanceDocumentLinkSet(input: {
     { verifiedManifest: input.manifest },
     input.executor,
   );
+  // Linking a document so it spans >= 2 containers brings each linked
+  // container (at depth >= 1) and its proper ancestors into the carried-rekey
+  // closure. Enforce the org-wide structural cap under the organization lock
+  // taken by applyContainerRekeys; unlink shrinks the set and is never refused.
+  if (
+    input.eventType === "document.link" &&
+    input.manifest.state.linkedContainerIds.length >= 2
+  ) {
+    await assertOrganizationCarriedRekeyCap(
+      input.executor,
+      input.manifest.state.organizationId,
+    );
+  }
   await markStoredDocumentManifest(input.executor, input.manifest.manifestHash);
   if (input.baseline) {
     stagedBaseline = await assertAtomicRotationBaselineCoversCommittedFrontier(
@@ -306,7 +280,9 @@ async function commitLinkSetSideEffects(input: {
   readonly authorization: Awaited<
     ReturnType<typeof verifyDocumentLinkSetMutationAuthorizationFromRequest>
   >;
-  readonly blobRewraps: Awaited<ReturnType<typeof prepareDocumentBlobRewraps>>;
+  readonly blobRewraps: Awaited<
+    ReturnType<typeof prepareDocumentLinkBlobRewraps>
+  >;
   readonly mutation: MutateDocumentLinkSetWithExecutorInput;
   readonly previousManifest: Parameters<
     typeof documentMutationAcknowledgement
@@ -416,7 +392,11 @@ async function mutateDocumentLinkSetWithExecutor(
       executor: input.executor,
       manifest,
     });
-    const blobRewraps = await prepareDocumentBlobRewraps(input, event.body);
+    const blobRewraps = await prepareDocumentLinkBlobRewraps({
+      body: event.body,
+      documentId: input.documentId,
+      executor: input.executor,
+    });
     const rotationBaseline = requireMutationRotationBaseline(input);
     const advanced = await advanceDocumentLinkSet({
       ...input,
@@ -481,17 +461,4 @@ export async function runDocumentLinkSetMutationWorkflow(
     }
     throw error;
   }
-}
-
-async function prepareDocumentBlobRewraps(
-  input: MutateDocumentLinkSetWithExecutorInput,
-  body: Parameters<typeof normalizeDocumentAccessEventBody>[0],
-) {
-  const { blobRewraps } = normalizeDocumentAccessEventBody(body);
-  await lockDocumentLinkBlobRewraps({
-    documentId: input.documentId,
-    executor: input.executor,
-    rewraps: blobRewraps,
-  });
-  return blobRewraps;
 }

@@ -1,6 +1,9 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { attachmentBindings } from "@tearleads/api-shared/schema";
-import type { DocumentLinkAccessEventBody } from "@tearleads/crypto";
+import {
+  type DocumentLinkAccessEventBody,
+  normalizeDocumentAccessEventBody,
+} from "@tearleads/crypto";
 import { DOCUMENT_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import { and, eq, isNull } from "drizzle-orm";
 import { BlobKekTargetError } from "../../../access/read/blobKekTargets";
@@ -14,8 +17,22 @@ import { DocumentMutationError } from "./errors";
 
 type BlobRewraps = DocumentLinkAccessEventBody["blobRewraps"];
 
+export async function prepareDocumentLinkBlobRewraps(input: {
+  readonly body: Parameters<typeof normalizeDocumentAccessEventBody>[0];
+  readonly documentId: string;
+  readonly executor: DatabaseTransaction;
+}): Promise<BlobRewraps> {
+  const { blobRewraps } = normalizeDocumentAccessEventBody(input.body);
+  await lockDocumentLinkBlobRewraps({
+    documentId: input.documentId,
+    executor: input.executor,
+    rewraps: blobRewraps,
+  });
+  return blobRewraps;
+}
+
 /** The exclusive document head precedes these blob locks, as in attachment bind. */
-export async function lockDocumentLinkBlobRewraps(input: {
+async function lockDocumentLinkBlobRewraps(input: {
   documentId: string;
   executor: DatabaseTransaction;
   rewraps: BlobRewraps;

@@ -6,6 +6,7 @@ import {
 } from "@tearleads/crypto";
 import {
   ContainerMutationError,
+  containerCarriedRekeyLimitReached,
   descendantRekeysRequired,
   mutationStateStale,
 } from "../containers/mutations/errors";
@@ -94,5 +95,13 @@ test("policy wrapping preserves a stale container conflict without classifying p
   ).toMatchObject({
     status: 409,
     requiredContainerIds: ["descendant"],
+  });
+  expect(
+    principalPolicyErrorFromContainerMutation(
+      containerCarriedRekeyLimitReached(),
+    ),
+  ).toMatchObject({
+    status: 409,
+    code: "container_carried_rekey_limit_reached",
   });
 });

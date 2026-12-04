@@ -80,6 +80,11 @@ export type CurrentAccessManifestHead = Awaited<
 export interface ContainerMutationContext {
   readonly executor: DatabaseTransaction;
   /**
+   * Callback supplied by `withDeferredCarriedRekeyCapCheck` when a multi-
+   * container batch enforces the carried-rekey cap once on its post-state.
+   */
+  readonly deferCarriedRekeyCapCheck?: (() => void) | undefined;
+  /**
    * Group grant additions, removals, and level changes are valid only while
    * the same transaction advances the matching signed group grant index.
    */

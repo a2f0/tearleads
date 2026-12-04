@@ -110,6 +110,7 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "BlobAttachmentService",
   "Blobs",
   "ContainerAuthorAccessError",
+  "ContainerCarriedRekeyLimitError",
   "ContainerKekRepairInaccessibleError",
   "ContainerKekRepairRequiredError",
   "ContainerKeyringOverrideStaleError",

@@ -20,7 +20,8 @@ export class PrincipalPolicyError extends Error {
     readonly status: 400 | 403 | 404 | 409 | 500 | 503,
     readonly code?:
       | BillingErrorCode
-      | typeof CONTAINER_MUTATION_ERROR_CODES.stateStale,
+      | typeof CONTAINER_MUTATION_ERROR_CODES.stateStale
+      | typeof CONTAINER_MUTATION_ERROR_CODES.carriedRekeyLimitReached,
     /**
      * Present when a rematerialized rotation would strand a level above a
      * directly granted container: the descendant rekeys the batch must carry.
@@ -49,7 +50,8 @@ export function principalPolicyErrorFromContainerMutation(
   return new PrincipalPolicyError(
     error.message,
     error.status,
-    body?.code === CONTAINER_MUTATION_ERROR_CODES.stateStale
+    body?.code === CONTAINER_MUTATION_ERROR_CODES.stateStale ||
+      body?.code === CONTAINER_MUTATION_ERROR_CODES.carriedRekeyLimitReached
       ? body.code
       : undefined,
     body && "requiredContainerIds" in body

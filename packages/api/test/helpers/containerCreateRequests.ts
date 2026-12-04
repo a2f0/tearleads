@@ -26,6 +26,7 @@ import type {
   ContainerMutationRequest,
   DocumentCreateRequest,
 } from "@tearleads/validators/request";
+import { userRecipientKey } from "./containerGrantMutation";
 import { createTestContainerKekId } from "./containerKekMaterial";
 import {
   createContainerKeyEpoch,
@@ -87,6 +88,7 @@ export async function signAndCheckContainerEvent(input: {
 
 export async function buildCreateRequest(input: {
   readonly containerId: string;
+  readonly directUserGrant?: TestUser | undefined;
   readonly systemSlot?: string | null;
   readonly dependencyManifestHashesOverride?: readonly string[];
   readonly parent: AccessManifestBundleWire;
@@ -104,6 +106,28 @@ export async function buildCreateRequest(input: {
   const parentManifestHash =
     input.parentManifestHashOverride ?? input.parent.manifestHash;
   const metadataDocumentId = crypto.randomUUID();
+  const grantRecipientKey = input.directUserGrant
+    ? await userRecipientKey(input.directUserGrant)
+    : null;
+  const directGrants = grantRecipientKey
+    ? [
+        {
+          accessLevel: "read" as const,
+          subjectId: grantRecipientKey.userId,
+          subjectType: "user" as const,
+        },
+      ]
+    : [];
+  const referencedUserDeviceHeads = grantRecipientKey
+    ? [
+        {
+          keyFingerprint: grantRecipientKey.recipientKeyFingerprint,
+          userDeviceStateHash: grantRecipientKey.userDeviceStateHash,
+          userId: grantRecipientKey.userId,
+          userKeyEpoch: grantRecipientKey.userKeyEpoch,
+        },
+      ]
+    : [];
   const body: ContainerAccessEventBody = {
     containerKeyPublicKey:
       containerWrappingPublicKeyForTest(containerKeyEpochId),
@@ -113,9 +137,9 @@ export async function buildCreateRequest(input: {
     parentManifestHash,
     metadataDocumentId,
     containerKeyEpochId,
-    directGrants: [],
+    directGrants,
     referencedPrincipalHeads: [],
-    referencedUserDeviceHeads: [],
+    referencedUserDeviceHeads,
   };
   const event = await signAndCheckContainerEvent({
     body,
@@ -142,9 +166,9 @@ export async function buildCreateRequest(input: {
       parentManifestHash,
       metadataDocumentId,
       containerKeyEpochId,
-      directGrants: [],
+      directGrants,
       referencedPrincipalHeads: [],
-      referencedUserDeviceHeads: [],
+      referencedUserDeviceHeads,
     },
     event,
   );
@@ -163,6 +187,18 @@ export async function buildCreateRequest(input: {
       recipientKeyFingerprint: input.parentKekState.keyEpochHash,
       wrapManifestHash: bundle.manifestHash,
     }),
+    ...(grantRecipientKey
+      ? [
+          createContainerKeyWrap({
+            containerKeyEpochId,
+            recipientId: grantRecipientKey.userId,
+            recipientKeyEpochId: grantRecipientKey.recipientKeyEpochId,
+            recipientKeyFingerprint: grantRecipientKey.recipientKeyFingerprint,
+            recipientKind: "user",
+            wrapManifestHash: bundle.manifestHash,
+          }),
+        ]
+      : []),
   ];
   const principalPolicies = await loadPrincipalPoliciesForContainerPaths([
     parentContainerPath,
@@ -179,7 +215,9 @@ export async function buildCreateRequest(input: {
     predecessorBridge: null,
     wraps: wraps as unknown as Record<string, unknown>[],
     parentKekRef: parentKekRef(input.parentKekState),
-    userRecipientKeys: [],
+    userRecipientKeys: grantRecipientKey
+      ? [grantRecipientKey as unknown as Record<string, unknown>]
+      : [],
   };
 }
 

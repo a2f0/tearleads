@@ -830,7 +830,7 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "maxItems": 64
+                "maxItems": 256
               }
             },
             "required": [
@@ -846,6 +846,24 @@
               "code": {
                 "type": "string",
                 "const": "container_mutation_state_stale"
+              },
+              "error": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "code",
+              "error"
+            ],
+            "additionalProperties": {}
+          },
+          {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "container_carried_rekey_limit_reached"
               },
               "error": {
                 "type": "string",
@@ -1965,7 +1983,7 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "maxItems": 64
+                "maxItems": 256
               },
               "systemSlotTaken": {
                 "type": "boolean",
@@ -2551,7 +2569,7 @@
             "items": {
               "$ref": "#/components/schemas/ContainerMutationRequest"
             },
-            "maxItems": 64,
+            "maxItems": 256,
             "description": "Descendant rekeys, parent first; they commit with the rotation or not at all."
           }
         },
@@ -4338,6 +4356,10 @@
           {
             "type": "string",
             "const": "document_unlink_rotation_baseline_stale"
+          },
+          {
+            "type": "string",
+            "const": "container_carried_rekey_limit_reached"
           }
         ],
         "description": "A machine-readable reason a document mutation was refused."

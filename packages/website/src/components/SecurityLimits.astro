@@ -55,10 +55,11 @@ const limits = [
       <p>
         Revocation is forward-looking: it cannot erase keys or plaintext a former
         member already obtained while authorized. Rotating a parent container
-        KEK rekeys intermediate descendants that sit above a directly shared
-        container (within the carried-rekey cap), while unshared nested branches
-        are not eagerly rekeyed until rotated directly or repaired along the
-        path of a later write. Best-effort descendant re-citation (refreshing a
+        KEK rekeys intermediate descendants above a directly shared container —
+        as well as containers holding multi-linked documents and their
+        ancestors — under a structurally enforced carry cap, while unshared
+        nested branches without multi-linked documents are not eagerly rekeyed
+        until rotated directly or repaired along the path of a later write. Best-effort descendant re-citation (refreshing a
         held child folder's signed manifest citations to newer ancestor heads)
         narrows the stale-authorization window without rotating child KEKs or
         promising post-revocation confidentiality from a former member.

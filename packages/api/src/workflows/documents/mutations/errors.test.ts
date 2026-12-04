@@ -6,6 +6,7 @@ import {
 import { DocumentKekTargetError } from "../../../access/read/documentKekTargets";
 import {
   ContainerMutationError,
+  containerCarriedRekeyLimitReached,
   mutationStateStale,
 } from "../../containers/mutations/errors";
 import { ContainerWriterProjectionError } from "../../containers/writerProjection/types";
@@ -112,6 +113,13 @@ test("container stale-policy repair heads survive document error mapping", () =>
   expect(converted).toMatchObject({
     code: DOCUMENT_SYNC_ERROR_CODES.stateStale,
     details: { principalHeads: [] },
+    status: 409,
+  });
+});
+
+test("container carried-rekey limit refusal survives document error mapping", () => {
+  expect(toMutationError(containerCarriedRekeyLimitReached())).toMatchObject({
+    code: DOCUMENT_MUTATION_ERROR_CODES.carriedRekeyLimitReached,
     status: 409,
   });
 });

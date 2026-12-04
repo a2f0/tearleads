@@ -66,14 +66,18 @@ for (const accessLevel of ["write", "read"] as const) {
           recipientUserId: writer.userId,
         }),
       ).not.toBeNull();
-      // The read-only target itself becomes stale. The writer still has document
-      // write authority through its other link, but cannot sign this target's rekey.
+      // Rotating `otherParent` above the multi-linked container `readable` must
+      // carry `readable`'s rekey atomically (#3588 B1), so `readable` is never
+      // left stale below `otherParent`. A writer with write access through the
+      // other link can therefore commit immediately without waiting on another
+      // member to repair `readable`; a read-only member is still refused.
+      const rotated = await ownerContainers.rekeyRemoteContainer({
+        ...context.mutation,
+        containerId: otherParent,
+      });
       expect(
-        await ownerContainers.rekeyRemoteContainer({
-          ...context.mutation,
-          containerId: otherParent,
-        }),
-      ).not.toBeNull();
+        rotated?.response.containerRekeys?.map((rekey) => rekey.containerId),
+      ).toEqual([readable]);
       const edit = await createLeafWriterAncestorEdit({
         apiClient: writerApi,
         documentId: created.documentId,
@@ -82,27 +86,20 @@ for (const accessLevel of ["write", "read"] as const) {
         writer,
       });
       try {
-        expect(await edit.attemptWrite()).toBeNull();
-        expect(edit.terminalCodes).toEqual([
-          accessLevel === "write"
-            ? "document_ancestor_repair_inaccessible"
-            : "unauthorized",
-        ]);
-        expect(edit.abandoned).toEqual([
-          accessLevel === "write" ? "inaccessible" : "refused",
-        ]);
-        expect(edit.standaloneRepairs).toEqual([]);
-        if (accessLevel === "read") return;
-        // The same queued update can proceed as soon as a capable member repairs
-        // that target. The writer was never revoked from the document.
-        expect(
-          await ownerContainers.rekeyRemoteContainer({
-            ...context.mutation,
-            containerId: readable,
-          }),
-        ).not.toBeNull();
-        const written = await edit.attemptWrite();
-        expect(written?.settledPendingUpdateIds).toContain(edit.updateId);
+        if (accessLevel === "write") {
+          const written = await edit.attemptWrite();
+          expect(written?.settledPendingUpdateIds).toContain(edit.updateId);
+          expect(edit.abandoned).toEqual([]);
+          expect(edit.terminalCodes).toEqual([]);
+          expect(edit.standaloneRepairs).toEqual([]);
+        } else {
+          expect(await edit.attemptWrite()).toBeNull();
+          expect(edit.abandoned).toEqual(["the sync submit failed terminally"]);
+          expect(edit.terminalFailures).toEqual([
+            { code: undefined, status: 403 },
+          ]);
+          expect(edit.standaloneRepairs).toEqual([]);
+        }
       } finally {
         edit.close();
       }

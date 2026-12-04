@@ -15,6 +15,7 @@ import {
 } from "../../keyingProjectionSchemas";
 import { ContainerMutationError } from "../containers/mutations/errors";
 import { assertCarriedRekeysBelowRotations } from "../containers/mutations/shared/carriedRekeyAncestry";
+import { withDeferredCarriedRekeyCapCheck } from "../containers/mutations/shared/carriedRekeyCap";
 import { assertGrantedPathsCurrentBelowRotations } from "../containers/mutations/shared/grantedPathCurrency";
 import {
   mutateContainerWithExecutorOutcome,
@@ -306,6 +307,44 @@ function rematerializationInputs(input: {
   };
 }
 
+async function runPrincipalRematerializationBatch(input: {
+  readonly executor: DatabaseTransaction;
+  readonly mutationInputs: readonly MutateContainerInput[];
+  readonly organizationId: string;
+  readonly principalId: string;
+}): Promise<ContainerMutationResponse[]> {
+  return withDeferredCarriedRekeyCapCheck(
+    input.executor,
+    input.organizationId,
+    async (deferCarriedRekeyCapCheck) => {
+      const context: ContainerMutationContext = {
+        deferCarriedRekeyCapCheck,
+        executor: input.executor,
+        mutatingGroupPrincipalId: input.principalId,
+        manifestHeadByContainerId: new Map(),
+        verifiedManifestByHash: new Map(),
+        writerProjectionContext: createContainerWriterProjectionContext(
+          input.executor,
+        ),
+      };
+      await prelockContainerMutationBatch(context, input.mutationInputs);
+      const applied: ContainerMutationResponse[] = [];
+      for (const mutation of input.mutationInputs) {
+        applied.push(
+          (
+            await mutateContainerWithExecutorOutcome({
+              ...mutation,
+              context,
+              executor: input.executor,
+            })
+          ).response,
+        );
+      }
+      return applied;
+    },
+  );
+}
+
 export async function applyPrincipalContainerRematerializations(input: {
   readonly executor: DatabaseTransaction;
   readonly fingerprint: string;
@@ -348,28 +387,12 @@ export async function applyPrincipalContainerRematerializations(input: {
     return [];
   }
 
-  const context: ContainerMutationContext = {
+  const responses = await runPrincipalRematerializationBatch({
     executor: input.executor,
-    mutatingGroupPrincipalId: input.nextHead.principalId,
-    manifestHeadByContainerId: new Map(),
-    verifiedManifestByHash: new Map(),
-    writerProjectionContext: createContainerWriterProjectionContext(
-      input.executor,
-    ),
-  };
-  await prelockContainerMutationBatch(context, mutationInputs);
-  const responses: ContainerMutationResponse[] = [];
-  for (const mutation of mutationInputs) {
-    responses.push(
-      (
-        await mutateContainerWithExecutorOutcome({
-          ...mutation,
-          context,
-          executor: input.executor,
-        })
-      ).response,
-    );
-  }
+    mutationInputs,
+    organizationId: input.organizationId,
+    principalId: input.nextHead.principalId,
+  });
 
   const unresolved = await listRequiredContainerRematerializations({
     executor: input.executor,
