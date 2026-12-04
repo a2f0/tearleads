@@ -95,6 +95,7 @@ export function createPendingRotationRetryScheduler(input: {
   readonly database: Database;
   readonly getRuntime?: (() => InternalRuntime | null) | undefined;
   readonly identityTrustDomain: string | null;
+  readonly isDisposed?: (() => boolean) | undefined;
   readonly logError?:
     | ((message: string | Error, cause?: unknown) => void)
     | undefined;
@@ -103,7 +104,14 @@ export function createPendingRotationRetryScheduler(input: {
   return (scope, keyEpochCount) => {
     const runtime = input.getRuntime?.();
     const identityTrustDomain = input.identityTrustDomain;
-    if (!runtime || !identityTrustDomain || !scope.userId) return;
+    if (
+      input.isDisposed?.() ||
+      !runtime ||
+      !identityTrustDomain ||
+      !scope.userId
+    ) {
+      return;
+    }
     const retryKey = JSON.stringify([
       scope.databaseId,
       scope.rootFingerprint,
@@ -118,7 +126,9 @@ export function createPendingRotationRetryScheduler(input: {
       identityTrustDomain,
       logError: input.logError ?? (() => undefined),
       runtime,
-      stillCurrent: () => sameHydrationScope(input.currentScope(), scope),
+      stillCurrent: () =>
+        !input.isDisposed?.() &&
+        sameHydrationScope(input.currentScope(), scope),
       userId: scope.userId,
     })
       .catch(() => undefined)

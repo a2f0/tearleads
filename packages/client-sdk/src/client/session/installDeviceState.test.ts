@@ -174,3 +174,42 @@ test("removed is terminal and adopt_enrolled never downgrades to fewer epochs", 
     }),
   ).toBe(removed);
 });
+
+test("dispose is terminal and ignores all subsequent scope and key events", () => {
+  const key1 = new Uint8Array([1]);
+  const enrolled = transitionUserEncryptionKeys(
+    initialUserEncryptionKeysState(),
+    {
+      keys: [key1],
+      scope: SCOPE_A,
+      type: "adopt_enrolled",
+    },
+  );
+  const disposed = transitionUserEncryptionKeys(enrolled, { type: "dispose" });
+  expect(disposed).toEqual({ status: "disposed" });
+  expect(
+    transitionUserEncryptionKeys(disposed, {
+      keys: [key1],
+      scope: SCOPE_A,
+      type: "adopt_enrolled",
+    }),
+  ).toBe(disposed);
+  expect(
+    transitionUserEncryptionKeys(disposed, {
+      scope: SCOPE_A,
+      type: "set_scope",
+    }),
+  ).toBe(disposed);
+  expect(
+    transitionUserEncryptionKeys(disposed, {
+      scope: SCOPE_A,
+      type: "mark_unenrolled",
+    }),
+  ).toBe(disposed);
+  expect(
+    transitionUserEncryptionKeys(disposed, {
+      scope: SCOPE_A,
+      type: "mark_removed",
+    }),
+  ).toBe(disposed);
+});

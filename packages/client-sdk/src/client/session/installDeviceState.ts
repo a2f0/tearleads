@@ -21,7 +21,8 @@ export type UserEncryptionKeysState =
       readonly scope: DeviceEncryptionKeyScope;
       readonly keys: readonly Uint8Array[];
     }
-  | { readonly status: "removed"; readonly scope: DeviceEncryptionKeyScope };
+  | { readonly status: "removed"; readonly scope: DeviceEncryptionKeyScope }
+  | { readonly status: "disposed" };
 
 export type UserEncryptionKeysEvent =
   | { readonly type: "set_scope"; readonly scope: DeviceEncryptionKeyScope }
@@ -34,7 +35,8 @@ export type UserEncryptionKeysEvent =
       readonly type: "mark_unenrolled";
       readonly scope: DeviceEncryptionKeyScope;
     }
-  | { readonly type: "mark_removed"; readonly scope: DeviceEncryptionKeyScope };
+  | { readonly type: "mark_removed"; readonly scope: DeviceEncryptionKeyScope }
+  | { readonly type: "dispose" };
 
 function isCompleteEncryptionScope(scope: DeviceEncryptionKeyScope): boolean {
   return (
@@ -61,7 +63,7 @@ export function initialUserEncryptionKeysState(): UserEncryptionKeysState {
 }
 
 function applySetScope(
-  state: UserEncryptionKeysState,
+  state: Exclude<UserEncryptionKeysState, { readonly status: "disposed" }>,
   scope: DeviceEncryptionKeyScope,
 ): UserEncryptionKeysState {
   if (!isCompleteEncryptionScope(scope)) {
@@ -109,7 +111,7 @@ function isStaleEncryptionScope(
 }
 
 function applyAdoptEnrolled(
-  state: UserEncryptionKeysState,
+  state: Exclude<UserEncryptionKeysState, { readonly status: "disposed" }>,
   scope: DeviceEncryptionKeyScope,
   keys: readonly Uint8Array[],
 ): UserEncryptionKeysState {
@@ -132,6 +134,8 @@ export function transitionUserEncryptionKeys(
   state: UserEncryptionKeysState,
   event: UserEncryptionKeysEvent,
 ): UserEncryptionKeysState {
+  if (state.status === "disposed") return state;
+  if (event.type === "dispose") return { status: "disposed" };
   if (event.type === "set_scope") return applySetScope(state, event.scope);
   if (!isCompleteEncryptionScope(event.scope)) return state;
   if (event.type === "mark_removed") {

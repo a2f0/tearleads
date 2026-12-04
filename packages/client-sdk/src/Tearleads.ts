@@ -474,10 +474,7 @@ export class Tearleads {
    * fresh state.
    */
   dispose(): void {
-    this.deviceKeys.keepOnlyFor(
-      { authToken: null, rootFingerprint: null },
-      { databaseId: null, rootFingerprint: null, userId: null },
-    );
+    this.deviceKeys.dispose();
     const coordinator = getOrCreateDomainSyncCoordinator(this.domainScope);
     this.disposeDeviceSupport();
     this.disposeSecurityIncidents();

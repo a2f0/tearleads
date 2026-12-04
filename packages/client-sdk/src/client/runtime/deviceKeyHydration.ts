@@ -1,17 +1,8 @@
 import type { ApiClient } from "@tearleads/api-client";
-import {
-  assertUserDeviceChainExtendsCheckpoint,
-  recoverUserKeyEpochSecrets,
-  type UserDeviceChainProgress,
-  userDeviceStateCheckpoint,
-  verifyUserDeviceHeadArtifacts,
-} from "@tearleads/crypto";
+import type { UserDeviceChainProgress } from "@tearleads/crypto";
 import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
-import {
-  loadUserDeviceEnrollment,
-  saveUserDeviceEnrollment,
-} from "../../data/trustedUserIdentity";
+import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import type { Identity } from "../identity";
 import {
   type createUserDevices,
@@ -22,6 +13,7 @@ import {
 } from "../session/installDevice";
 import type { Session } from "../session/sessionTypes";
 import type { Database } from "./database";
+import { recoverAdvancedEpochKeys } from "./deviceKeyEpochRecovery";
 import {
   createDeferredEnrollmentRetryScheduler,
   createPendingRotationRetryScheduler,
@@ -113,111 +105,6 @@ export interface UserEncryptionKeyHydrator {
   syncChainProgress(progress: UserDeviceChainProgress): Promise<void>;
 }
 
-async function recoverAdvancedEpochKeys(input: {
-  readonly api: Pick<ApiClient, "getUserDeviceKeysResult">;
-  readonly currentScope: () => DeviceEncryptionKeyScope;
-  readonly database: Database;
-  readonly deviceKeys: InstallDeviceKeyHolder;
-  readonly getIdentity: () => Pick<
-    Identity,
-    "encapsulationKeyPair" | "signingKeyPair"
-  >;
-  readonly identityTrustDomain: string;
-  readonly onEnrolledKeysReady?:
-    | ((scope: DeviceEncryptionKeyScope, keyEpochCount: number) => void)
-    | undefined;
-  readonly progress: UserDeviceChainProgress;
-  readonly scope: DeviceEncryptionKeyScope;
-}): Promise<void> {
-  const execSql = input.database.execSql;
-  if (input.database.status !== "ready" || !execSql || !input.scope.userId) {
-    return;
-  }
-  const identity = input.getIdentity();
-  if (!identity.signingKeyPair || !identity.encapsulationKeyPair) return;
-  const userId = input.scope.userId;
-  const enrollment = await loadUserDeviceEnrollment(execSql, {
-    identityTrustDomain: input.identityTrustDomain,
-    userId,
-  });
-  if (enrollment?.status !== "enrolled") return;
-  assertUserDeviceChainExtendsCheckpoint(input.progress, enrollment.checkpoint);
-  const assertScopeCurrent = () => {
-    if (
-      input.database.execSql !== execSql ||
-      !sameHydrationScope(input.currentScope(), input.scope)
-    ) {
-      throw new Error("Device key refresh superseded by scope change");
-    }
-  };
-  const activeDevice = input.progress.devices.find(
-    (device) =>
-      device.deviceId === enrollment.deviceId && device.removedVersion === null,
-  );
-  if (!activeDevice) {
-    await saveUserDeviceEnrollment(
-      execSql,
-      { identityTrustDomain: input.identityTrustDomain, userId },
-      {
-        status: "removed",
-        deviceId: enrollment.deviceId,
-      },
-      assertScopeCurrent,
-    );
-    if (
-      input.database.execSql === execSql &&
-      sameHydrationScope(input.currentScope(), input.scope)
-    ) {
-      input.deviceKeys.adoptUserEncryptionKeys([], input.scope);
-    }
-    return;
-  }
-  const keysResult = await input.api.getUserDeviceKeysResult({
-    reportErrors: false,
-  });
-  if (
-    !keysResult.ok ||
-    keysResult.data.head.version < input.progress.head.version
-  ) {
-    return;
-  }
-  if (keysResult.data.head.stateHash !== input.progress.stateHashes.at(-1)) {
-    return;
-  }
-  const verified = await verifyUserDeviceHeadArtifacts({
-    progress: input.progress,
-    keyEnvelopes: keysResult.data.keyEnvelopes,
-    sealedUserKeyring: keysResult.data.sealedUserKeyring,
-  });
-  if (!verified.ok) throw verified.error;
-  const keyEpochSecrets = await recoverUserKeyEpochSecrets({
-    verified: verified.value,
-    deviceId: enrollment.deviceId,
-    secretKey: enrollment.encapsulationKeyPair.secretKey,
-  });
-  await saveUserDeviceEnrollment(
-    execSql,
-    { identityTrustDomain: input.identityTrustDomain, userId },
-    {
-      ...enrollment,
-      status: "enrolled",
-      keyEpochSecrets,
-      checkpoint: userDeviceStateCheckpoint(input.progress),
-    },
-    assertScopeCurrent,
-  );
-  if (
-    input.database.execSql === execSql &&
-    sameHydrationScope(input.currentScope(), input.scope)
-  ) {
-    input.deviceKeys.adoptUserEncryptionKeys(
-      deriveUserEncryptionSecretKeys(keyEpochSecrets),
-      input.scope,
-    );
-    input.onEnrolledKeysReady?.(input.scope, keyEpochSecrets.length);
-  }
-}
-
 type RetryEnrollmentOutcome =
   | "enrolled"
   | "removed"
@@ -239,6 +126,7 @@ async function hydrateEnrollmentKeys(input: {
   readonly deviceKeys: InstallDeviceKeyHolder;
   readonly execSql: NonNullable<Database["execSql"]>;
   readonly identityTrustDomain: string;
+  readonly isDisposed?: (() => boolean) | undefined;
   readonly onEnrolledKeysReady?:
     | ((scope: DeviceEncryptionKeyScope, keyEpochCount: number) => void)
     | undefined;
@@ -255,6 +143,7 @@ async function hydrateEnrollmentKeys(input: {
     userId: input.userId,
   });
   if (
+    input.isDisposed?.() ||
     input.database.execSql !== input.execSql ||
     !sameHydrationScope(input.currentScope(), input.scope)
   ) {
@@ -288,6 +177,7 @@ function createHydrateRunner(input: {
   readonly database: Database;
   readonly deviceKeys: InstallDeviceKeyHolder;
   readonly identityTrustDomain: string | null;
+  readonly isDisposed: () => boolean;
   readonly onEnrolledKeysReady: (
     scope: DeviceEncryptionKeyScope,
     keyEpochCount: number,
@@ -301,10 +191,12 @@ function createHydrateRunner(input: {
   allowEnrollmentRetry: boolean,
 ) => Promise<RetryEnrollmentOutcome> {
   let hydratingScopeKey: string | null = null;
+  let hydratingPromise: Promise<RetryEnrollmentOutcome> | null = null;
   return (scope, allowEnrollmentRetry) => {
     const execSql = input.database.execSql;
     const identityTrustDomain = input.identityTrustDomain;
     if (
+      input.isDisposed() ||
       input.database.status !== "ready" ||
       !execSql ||
       !identityTrustDomain ||
@@ -326,15 +218,18 @@ function createHydrateRunner(input: {
       scope.userId,
       allowEnrollmentRetry,
     ]);
-    if (hydratingScopeKey === scopeKey) return Promise.resolve(undefined);
+    if (hydratingScopeKey === scopeKey && hydratingPromise) {
+      return hydratingPromise;
+    }
     hydratingScopeKey = scopeKey;
-    return hydrateEnrollmentKeys({
+    const run = hydrateEnrollmentKeys({
       allowEnrollmentRetry,
       currentScope: input.currentScope,
       database: input.database,
       deviceKeys: input.deviceKeys,
       execSql,
       identityTrustDomain,
+      isDisposed: input.isDisposed,
       onEnrolledKeysReady: input.onEnrolledKeysReady,
       onUnenrolled: input.onUnenrolled,
       retryEnrollment: input.retryEnrollment,
@@ -343,8 +238,13 @@ function createHydrateRunner(input: {
     })
       .catch(() => undefined)
       .finally(() => {
-        if (hydratingScopeKey === scopeKey) hydratingScopeKey = null;
+        if (hydratingScopeKey === scopeKey) {
+          hydratingScopeKey = null;
+          hydratingPromise = null;
+        }
       });
+    hydratingPromise = run;
+    return run;
   };
 }
 
@@ -370,6 +270,7 @@ interface CreateUserEncryptionKeyHydratorInput {
 
 function createSyncChainProgressRunner(
   input: CreateUserEncryptionKeyHydratorInput,
+  isDisposed: () => boolean,
   onEnrolledKeysReady: (
     scope: DeviceEncryptionKeyScope,
     keyEpochCount: number,
@@ -378,6 +279,7 @@ function createSyncChainProgressRunner(
   let syncingEpochKey: string | null = null;
   let syncingEpochPromise: Promise<void> | null = null;
   return async (progress) => {
+    if (isDisposed()) return;
     const identityTrustDomain = input.identityTrustDomain;
     const scope = input.currentScope();
     if (
@@ -407,6 +309,7 @@ function createSyncChainProgressRunner(
         recoverAdvancedEpochKeys({
           ...input,
           identityTrustDomain,
+          isDisposed,
           onEnrolledKeysReady,
           progress,
           scope,
@@ -428,9 +331,14 @@ export function createUserEncryptionKeyHydrator(
   input: CreateUserEncryptionKeyHydratorInput,
 ): UserEncryptionKeyHydrator {
   let disposed = false;
-  const onEnrolledKeysReady = createPendingRotationRetryScheduler(input);
+  const isDisposed = () => disposed;
+  const onEnrolledKeysReady = createPendingRotationRetryScheduler({
+    ...input,
+    isDisposed,
+  });
   const syncChainProgress = createSyncChainProgressRunner(
     input,
+    isDisposed,
     onEnrolledKeysReady,
   );
   if (input.api.getUserDeviceChainResult) {
@@ -442,7 +350,7 @@ export function createUserEncryptionKeyHydrator(
         getUserDeviceChainResult: input.api.getUserDeviceChainResult.bind(
           input.api,
         ),
-        isDisposed: () => disposed,
+        isDisposed,
         reportSecurityIncident: input.reportSecurityIncident,
         syncChainProgress,
       }),
@@ -456,6 +364,7 @@ export function createUserEncryptionKeyHydrator(
     database: input.database,
     deviceKeys: input.deviceKeys,
     identityTrustDomain: input.identityTrustDomain,
+    isDisposed,
     onEnrolledKeysReady,
     onUnenrolled: (scope) => scheduleDeferred?.(scope),
     retryEnrollment: retryEnrollment
@@ -463,7 +372,10 @@ export function createUserEncryptionKeyHydrator(
           reportSelfDeviceChainOperation(
             input.reportSecurityIncident,
             scope.userId ?? "",
-            () => retryEnrollment(scope, onReady),
+            () =>
+              retryEnrollment(scope, (readyScope, count) => {
+                if (!disposed) onReady(readyScope, count);
+              }),
           )
       : undefined,
   });
