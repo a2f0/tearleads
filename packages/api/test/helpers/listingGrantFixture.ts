@@ -58,6 +58,7 @@ export async function seedListingGroup(input: {
       projectionRoot: "listing-fixture",
       signature: "listing-fixture",
       signedAt: new Date("2026-10-01T00:00:00.000Z"),
+      signerDeviceId: "root",
       signerUserId: crypto.randomUUID(),
       signerUserKeyFingerprint: "listing-fixture",
       stateHash,

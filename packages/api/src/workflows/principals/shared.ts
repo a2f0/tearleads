@@ -110,6 +110,7 @@ export function toPrincipalStateResponse(state: {
   externalAuthority: PrincipalStateExternalAuthority | null;
   signedAt: string;
   signerUserId: string;
+  signerDeviceId: string;
   signerUserKeyFingerprint: string;
   signature: string;
   stateHash: string;
@@ -134,6 +135,7 @@ export function toPrincipalStateResponse(state: {
     externalAuthority: state.externalAuthority,
     signedAt: state.signedAt,
     signerUserId: state.signerUserId,
+    signerDeviceId: state.signerDeviceId,
     signerUserKeyFingerprint: state.signerUserKeyFingerprint,
     signature: state.signature,
     stateHash: state.stateHash,

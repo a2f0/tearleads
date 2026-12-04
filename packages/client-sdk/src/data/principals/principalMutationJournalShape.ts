@@ -1,3 +1,4 @@
+import { parseArtifactSigner } from "@tearleads/crypto";
 import {
   type CommitOrganizationGroupPolicyRequest,
   CommitOrganizationGroupPolicyRequestSchema,
@@ -99,11 +100,14 @@ function assertStateScope(
   principalId: string,
   scope: SignerScope,
 ) {
+  const isDeviceSigned =
+    parseArtifactSigner(state.signerDeviceId).kind === "device";
   if (
     state.principalType !== principalType ||
     state.principalId !== principalId ||
     state.signerUserId !== scope.userId ||
-    state.signerUserKeyFingerprint !== scope.signingFingerprint
+    (!isDeviceSigned &&
+      state.signerUserKeyFingerprint !== scope.signingFingerprint)
   )
     throw new Error("Principal mutation journal target or signer differs");
 }

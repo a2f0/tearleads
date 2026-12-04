@@ -93,6 +93,7 @@ test("principal state rows' RETURNING rows equal their read-backs", async () => 
       externalAuthority: JSON.parse(JSON.stringify(awkwardJson)),
       stateHash,
       signedAt,
+      signerDeviceId: "root",
       signerUserId: crypto.randomUUID(),
       signerUserKeyFingerprint: "signer-fingerprint",
       signature: "signature",

@@ -71,6 +71,7 @@ async function createPrincipalInput() {
     payloadCiphertext: "ciphertext",
     externalAuthority: null,
     signedAt: "2026-09-12T00:00:00.000Z",
+    signerDeviceId: "root",
     signerUserId: "alice",
     signerUserKeyFingerprint: await toFingerprint(signing.signingPublicKey),
   });

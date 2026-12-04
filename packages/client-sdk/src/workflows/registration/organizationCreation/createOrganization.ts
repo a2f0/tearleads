@@ -1,5 +1,6 @@
 import {
   deriveUserEncryptionKeyPair,
+  deviceSignerName,
   type EncapsulationKeyPair,
   type SigningKeyPair,
   signOrganizationReplacementAuthorization,
@@ -14,7 +15,10 @@ import type {
 } from "../../../data/sqlite/sqlSchema";
 import { createExecSql } from "../../../data/sqlite/sqlSchema";
 import {
+  createApiUserDeviceChainSource,
+  createUserDeviceChainResolver,
   loadUserDeviceEnrollment,
+  type TrustedUserIdentityResolver,
   type UserEncryptionKeyTarget,
 } from "../../../data/trustedUserIdentity";
 import {
@@ -41,6 +45,15 @@ export type { CreateOrganizationApi } from "./organizationCreationIntent";
 export { removeNativeSubscriptionRestoreProvisioningAttempt };
 
 export interface CreateOrganizationInput {
+  artifactSigner?:
+    | {
+        readonly deviceName: string;
+        readonly fingerprint: string;
+        readonly privateKey: Uint8Array;
+      }
+    | null
+    | undefined;
+  deviceSigner?: TrustedUserIdentityResolver["deviceSigner"] | undefined;
   identityTrustDomain: string;
   apiClient: CreateOrganizationApi;
   dbClient: ExecSqlClientLike;
@@ -127,11 +140,19 @@ function isAdoptedReplacementResponse(input: {
 async function resolveOrganizationCreatorUserEncryptionKey(
   input: CreateOrganizationInput,
 ): Promise<{
+  readonly artifactSigner: {
+    readonly deviceName: string;
+    readonly fingerprint: string;
+    readonly privateKey: Uint8Array;
+  } | null;
   readonly keyPair: EncapsulationKeyPair;
   readonly target: UserEncryptionKeyTarget;
 }> {
   if (input.userEncryptionKey) {
-    return input.userEncryptionKey;
+    return {
+      artifactSigner: input.artifactSigner ?? null,
+      ...input.userEncryptionKey,
+    };
   }
   const enrollment = await loadUserDeviceEnrollment(
     input.execSql ?? createExecSql(input.dbClient),
@@ -156,7 +177,21 @@ async function resolveOrganizationCreatorUserEncryptionKey(
   }
   const keyPair = deriveUserEncryptionKeyPair(latestSecret);
   const keyFingerprint = await toFingerprint(keyPair.publicKey);
+  const artifactSigner =
+    input.artifactSigner !== undefined
+      ? input.artifactSigner
+      : {
+          deviceName: deviceSignerName({
+            deviceId: enrollment.deviceId,
+            stateHash: enrollment.checkpoint.stateHash,
+          }),
+          fingerprint: await toFingerprint(
+            enrollment.signingKeyPair.signingPublicKey,
+          ),
+          privateKey: enrollment.signingKeyPair.signingPrivateKey,
+        };
   return {
+    artifactSigner,
     keyPair,
     target: {
       userId: input.userId,
@@ -175,6 +210,7 @@ async function buildOrganizationCandidate(
   const userEncryption =
     await resolveOrganizationCreatorUserEncryptionKey(input);
   const artifactsInput: OrganizationProvisioningArtifactsInput = {
+    artifactSigner: userEncryption.artifactSigner,
     identityTrustDomain: input.identityTrustDomain,
     encapsulationKeyPair: input.encapsulationKeyPair,
     organizationProfileName: input.organizationProfileName,
@@ -198,7 +234,11 @@ async function buildOrganizationCandidate(
           rootContainerId,
           userId: input.userId,
         },
-        input.signingKeyPair,
+        {
+          signingPrivateKey:
+            userEncryption.artifactSigner?.privateKey ??
+            input.signingKeyPair.signingPrivateKey,
+        },
       );
   }
 
@@ -319,9 +359,28 @@ export async function createOrganization(
     return null;
   }
 
+  const getUserDeviceChainResult = input.apiClient.getUserDeviceChainResult;
+  const replacementDeviceSigner =
+    input.deviceSigner ??
+    (getUserDeviceChainResult
+      ? createUserDeviceChainResolver(
+          createApiUserDeviceChainSource({
+            getUserDeviceChainResult: (userId, afterVersion, options) =>
+              getUserDeviceChainResult.call(
+                input.apiClient,
+                userId,
+                afterVersion,
+                options,
+              ),
+          }),
+        ).resolveDeviceSigner
+      : undefined);
+
   if (
     input.replacesOrganizationId &&
     !(await pinOrganizationReplacementResponse({
+      deviceSigner: replacementDeviceSigner,
+      encapsulationPublicKey: input.encapsulationKeyPair.publicKey,
       replacesOrganizationId: input.replacesOrganizationId,
       response,
       signingPublicKey: input.signingKeyPair.signingPublicKey,

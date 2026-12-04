@@ -8,7 +8,6 @@ import {
   serializeKeyingCanonicalJson,
   verifySignedPrincipalState,
 } from "@tearleads/crypto";
-import { base64ToBytes } from "@tearleads/encoding";
 import type { CreateOrganizationRequest } from "@tearleads/validators/request";
 import {
   type CreateOrganizationResponse,
@@ -25,6 +24,7 @@ import {
   OrganizationSyncDisabledError,
 } from "../billing/organizationSyncEligibility";
 import { lockPrincipalMutationInTransaction } from "../principals/principalMutationLock";
+import { loadArtifactSignerPublicKey } from "../signerPublicKey";
 import {
   readOrganizationCreationReplay,
   recordOrganizationCreationReplay,
@@ -53,36 +53,48 @@ function nativeRestoreRequestSha256(input: CreateOrganizationRequest): string {
 }
 
 /**
- * Resolves the founding admin's stored key material into an
- * {@link OrganizationProvisioningSigner}. Unlike registration (which receives
- * fresh keys on the wire), an additional organization is signed with the
- * caller's existing identity, so the signer is reconstructed from the `users`
- * row rather than the request body.
+ * Resolves the founding admin's stored identity and the public key that signed
+ * `initialOrganizationPolicy.state` (either the root signing key or an active
+ * device signing key). Pre-transaction verification allows stored (possibly
+ * removed) devices so lost-response replays still verify; a fresh provisioning
+ * re-checks that the device is currently active inside the transaction.
  */
 async function readProvisioningUser(
   db: ApiDatabase,
-  userId: string,
+  input: CreateOrganizationRequest,
 ): Promise<{
+  readonly deviceName: string;
   readonly encapsulationFingerprint: string;
   readonly fingerprint: string;
+  readonly rootFingerprint: string;
   readonly signingPublicKey: Uint8Array;
 }> {
   const [user] = await db
     .select({
       encapsulationKeyFingerprint: users.encapsulationKeyFingerprint,
       fingerprint: users.fingerprint,
-      signingPublicKey: users.signingPublicKey,
     })
     .from(users)
-    .where(eq(users.id, userId))
+    .where(eq(users.id, input.userId))
     .limit(1);
   if (!user) {
     throw new OrganizationProvisioningError("User not found", 404);
   }
+  const { signerDeviceId, signerUserKeyFingerprint } =
+    input.initialOrganizationPolicy.state;
+  const signingPublicKey = await loadArtifactSignerPublicKey(db, {
+    artifact: { deviceName: signerDeviceId, stored: true },
+    error: () =>
+      new OrganizationProvisioningError("Invalid provisioning signer", 400),
+    fingerprint: signerUserKeyFingerprint,
+    userId: input.userId,
+  });
   return {
+    deviceName: signerDeviceId,
     encapsulationFingerprint: user.encapsulationKeyFingerprint,
-    fingerprint: user.fingerprint,
-    signingPublicKey: base64ToBytes(user.signingPublicKey),
+    fingerprint: signerUserKeyFingerprint,
+    rootFingerprint: user.fingerprint,
+    signingPublicKey,
   };
 }
 
@@ -96,12 +108,20 @@ async function resolveProvisioningSignerInTransaction(
   }
 > {
   await lockUserDeviceChainsShared(tx, [userId]);
+  const signingPublicKey = await loadArtifactSignerPublicKey(tx, {
+    artifact: { deviceName: user.deviceName, stored: false },
+    error: () =>
+      new OrganizationProvisioningError("Invalid provisioning signer", 403),
+    fingerprint: user.fingerprint,
+    userId,
+  });
   const deviceHead = await loadCurrentUserDeviceHead(tx, userId);
   if (!deviceHead) {
     throw new OrganizationProvisioningError("User device state not found", 409);
   }
   return {
     ...user,
+    signingPublicKey,
     requireExactUserDeviceStateHash: false,
     userDeviceStateHash: deviceHead.stateHash,
     userKeyEpoch: deviceHead.keyEpoch,
@@ -325,7 +345,7 @@ export async function runCreateOrganizationWorkflow(
       400,
     );
   }
-  const user = await readProvisioningUser(db, input.userId);
+  const user = await readProvisioningUser(db, input);
   // Prove the caller's signature before opening a transaction or reading
   // replay state, so unauthenticated requests cannot probe replays and
   // expensive ML-DSA verification does not hold a DB connection.

@@ -125,16 +125,44 @@ export async function cacheGroupPolicy(input: {
   return bundle;
 }
 
-export async function loadGroupPolicyMutationContext(input: {
+interface LoadGroupPolicyMutationContextInput {
   readonly apiClient: PrincipalPolicyReadApi;
   readonly execSql: ExecSql;
   readonly groupId: string;
   readonly organizationId: string;
   readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
+  readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
-}): Promise<LoadedGroupPolicyMutationContext> {
+}
+
+function verifyLoadedGroupPolicy(input: {
+  readonly currentPolicy: PrincipalPolicyBundleResponse;
+  readonly externalAuthority: PrincipalPolicyExternalAuthority;
+  readonly isOrganizationAdminsGroup: boolean;
+  readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
+  readonly verification: Awaited<
+    ReturnType<typeof prepareGroupPolicyVerification>
+  >;
+}) {
+  const shared = {
+    currentPolicy: input.currentPolicy,
+    localPolicyCheckpoint: input.verification.localPolicyCheckpoint,
+    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+    signerPublicKeys: input.verification.currentPolicySignerPublicKeys,
+  };
+  return input.isOrganizationAdminsGroup
+    ? verifyGroupPolicy(shared)
+    : verifyGroupPolicyWithExternalOrganizationAdmins({
+        ...shared,
+        loadExternalAuthority: async () => input.externalAuthority,
+      });
+}
+
+export async function loadGroupPolicyMutationContext(
+  input: LoadGroupPolicyMutationContextInput,
+): Promise<LoadedGroupPolicyMutationContext> {
   await input.apiClient.recoverPendingPrincipalMutation?.(input.organizationId);
   const adminPolicy = await loadOrganizationExternalAdminPolicy({
     currentPolicyReader: input.apiClient,
@@ -171,37 +199,31 @@ export async function loadGroupPolicyMutationContext(input: {
   if (!currentOrgAdminUserIds.includes(input.signerUserId)) {
     throw new Error("Organization admin authority is required");
   }
-  const verified = isOrganizationAdminsGroup
-    ? await verifyGroupPolicy({
-        currentPolicy,
-        localPolicyCheckpoint: verification.localPolicyCheckpoint,
-        resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
-        signerPublicKeys: verification.currentPolicySignerPublicKeys,
-      })
-    : await verifyGroupPolicyWithExternalOrganizationAdmins({
-        currentPolicy,
-        loadExternalAuthority: async () => externalAuthority,
-        localPolicyCheckpoint: verification.localPolicyCheckpoint,
-        resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
-        signerPublicKeys: verification.currentPolicySignerPublicKeys,
-      });
+  const verified = await verifyLoadedGroupPolicy({
+    currentPolicy,
+    externalAuthority,
+    isOrganizationAdminsGroup,
+    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+    verification,
+  });
   assertGroupMetadataBinding(currentPolicy, adminPolicy.descriptor);
   requireSignerCanManageGroup(
     currentPolicy,
     currentOrgAdminUserIds,
     input.signerUserId,
   );
+  const retainedEntries = [
+    ...externalAdminPolicyPersistenceEntries(adminPolicy).filter(
+      (entry) =>
+        entry.policy.principalType !== verified.principalType ||
+        entry.policy.principalId !== verified.principalId,
+    ),
+    { bundle: currentPolicy, policy: verified },
+  ];
   await new PrincipalPolicyBundleRepository(
     input.execSql,
   ).persistVerifiedPrincipalPolicyBundlesAtomically({
-    entries: [
-      ...externalAdminPolicyPersistenceEntries(adminPolicy).filter(
-        (entry) =>
-          entry.policy.principalType !== verified.principalType ||
-          entry.policy.principalId !== verified.principalId,
-      ),
-      { bundle: currentPolicy, policy: verified },
-    ],
+    entries: retainedEntries,
     organizationId: input.organizationId,
   });
 
@@ -217,6 +239,7 @@ export async function loadGroupPolicyMutationContext(input: {
     organizationPolicyBundle: adminPolicy.bundle,
     ...verification,
     localPolicyCheckpoint: verified.checkpoint,
+    signerDeviceId: input.signerDeviceId,
     signerUserId: input.signerUserId,
     signingFingerprint: input.signingFingerprint,
     signingKeyPair: input.signingKeyPair,

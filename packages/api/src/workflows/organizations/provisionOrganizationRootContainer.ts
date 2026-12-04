@@ -3,6 +3,7 @@ import {
   type ContainerKeyEpoch,
   type PrincipalPolicyAuthorization,
   readKeyingCanonicalJson,
+  sameArtifactSignerDevice,
   type VerifiedAccessEvent,
   type VerifiedContainerAccessManifest,
   verifyContainerAccessManifest,
@@ -28,6 +29,7 @@ import { assertPrincipalPoliciesCurrent } from "../containers/mutations/shared/p
 import { OrganizationProvisioningError } from "./provisionOrganizationError";
 
 interface RootContainerSigner {
+  readonly deviceName: string;
   readonly fingerprint: string;
   readonly signingPublicKey: Uint8Array;
 }
@@ -64,11 +66,12 @@ function requireRootVerification<T>(
 }
 
 function assertInitialRootEventMatchesRegistration(input: {
+  deviceName: string;
   event: VerifiedAccessEvent;
   fingerprint: string;
   registration: OrganizationProvisioningRequest;
 }): void {
-  const { event, fingerprint, registration } = input;
+  const { deviceName, event, fingerprint, registration } = input;
 
   if (
     event.event.eventType !== "container.create" ||
@@ -76,6 +79,7 @@ function assertInitialRootEventMatchesRegistration(input: {
     event.event.objectId !== registration.rootContainerId ||
     event.event.organizationId !== registration.organizationId ||
     event.event.signerUserId !== registration.userId ||
+    !sameArtifactSignerDevice(event.event.signerDeviceId, deviceName) ||
     event.event.signerKeyFingerprint !== fingerprint
   ) {
     throw new OrganizationProvisioningError(
@@ -176,6 +180,7 @@ export async function storeInitialRootContainer(
   );
 
   assertInitialRootEventMatchesRegistration({
+    deviceName: signer.deviceName,
     event,
     fingerprint: signer.fingerprint,
     registration: input,

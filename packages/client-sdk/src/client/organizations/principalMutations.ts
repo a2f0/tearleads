@@ -37,8 +37,10 @@ export interface RemoveOrganizationGroupUserInput
 }
 
 interface OrganizationSigningContext {
+  artifactSigner: InternalWorkflowRuntimeInput["crypto"]["artifactSigner"];
   identityTrustDomain: string;
   organizationId: string;
+  signerDeviceId: string;
   signerUserId: string;
   signingFingerprint: string;
   signingKeyPair: NonNullable<
@@ -66,9 +68,27 @@ function requireSigningContext({
     throw new Error("Organization signing context is unavailable");
   }
 
+  const deviceSigner = runtime.crypto.artifactSigner;
+  if (deviceSigner?.publicKey) {
+    return {
+      artifactSigner: deviceSigner,
+      identityTrustDomain,
+      organizationId: runtime.auth.organizationId,
+      signerDeviceId: deviceSigner.deviceName,
+      signerUserId: runtime.auth.userId,
+      signingFingerprint: deviceSigner.fingerprint,
+      signingKeyPair: {
+        signingPrivateKey: deviceSigner.privateKey,
+        signingPublicKey: deviceSigner.publicKey,
+      },
+    };
+  }
+
   return {
+    artifactSigner: deviceSigner ?? null,
     identityTrustDomain,
     organizationId: runtime.auth.organizationId,
+    signerDeviceId: "root",
     signerUserId: runtime.auth.userId,
     signingFingerprint: runtime.crypto.signingFingerprint,
     signingKeyPair: runtime.crypto.signingKeyPair,

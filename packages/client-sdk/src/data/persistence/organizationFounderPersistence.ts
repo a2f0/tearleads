@@ -1,6 +1,7 @@
 import {
   KeyingVerificationError,
   type PrincipalPolicyAuthorization,
+  parseArtifactSigner,
 } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
 import { principalPolicyEvidenceEntries } from "../principalContracts/principalPolicyEvidence";
@@ -53,6 +54,8 @@ export async function loadOrganizationFounder(
 /** Pin verified genesis, never a later administrator or a folder's creator. */
 export async function rememberOrganizationFounder(input: {
   readonly execSql: ExecSql;
+  /** The founder's canonical root signing key fingerprint when genesis is device-signed. */
+  readonly founderSigningKeyFingerprint?: string | undefined;
   readonly organization: PrincipalPolicyAuthorization;
 }): Promise<void> {
   const genesis = principalPolicyEvidenceEntries(input.organization).find(
@@ -66,10 +69,19 @@ export async function rememberOrganizationFounder(input: {
       "missing_dependency",
       "Organization founder requires verified genesis",
     );
+  const isDeviceSigned =
+    parseArtifactSigner(genesis.signerDeviceId).kind === "device";
+  if (isDeviceSigned && !input.founderSigningKeyFingerprint) {
+    throw new KeyingVerificationError(
+      "missing_dependency",
+      "Device-signed organization founder requires the founder's root signing fingerprint",
+    );
+  }
   const founder = {
     organizationId: genesis.principalId,
     userId: genesis.signerUserId,
-    signingKeyFingerprint: genesis.signerUserKeyFingerprint,
+    signingKeyFingerprint:
+      input.founderSigningKeyFingerprint ?? genesis.signerUserKeyFingerprint,
     genesisStateHash: genesis.stateHash,
   };
   const held = await loadOrganizationFounder(

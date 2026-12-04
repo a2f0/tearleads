@@ -78,6 +78,7 @@ interface RemoteContainerGroupShareInput {
   resolveProjectionUserKey: ProjectionUserKeyResolver;
   resolveTrustedUserIdentity: TrustedUserIdentityResolver;
   signedAt?: string | undefined;
+  signerDeviceId?: string | undefined;
   signingKeyPair?: SigningKeyPair | null | undefined;
   stillCurrent?: (() => boolean) | undefined;
   targetSecretKey: UnwrapSecretKey;
@@ -177,9 +178,8 @@ async function commitMissingGroupGrantPolicy(
         return preparedTarget;
       },
       resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+      signerDeviceId: input.signerDeviceId,
       signerUserId: input.author.signerUserId,
-      // The policy state is signed with the root key, whichever key signs
-      // the share's access events.
       signingFingerprint: await toFingerprint(signingKeyPair.signingPublicKey),
       signingKeyPair,
     });

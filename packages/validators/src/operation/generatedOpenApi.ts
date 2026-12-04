@@ -4009,6 +4009,8 @@ export type components = {
             organizationId: string;
             requestedAt: string;
             signature: string;
+            signerDeviceId: string;
+            signerKeyFingerprint: string;
             userId: string;
         };
         /** @description One organization the caller belongs to, as the caller's own settings for it; it grants nothing. */
@@ -4124,6 +4126,7 @@ export type components = {
                 projectionRoot: string;
                 signature: string;
                 signedAt: string;
+                signerDeviceId: string;
                 signerUserId: string;
                 signerUserKeyFingerprint: string;
                 version: number;
@@ -4456,8 +4459,12 @@ export type components = {
             rootContainerId: string;
             rootManifestHash: string;
             rootMetadataDocumentId: string;
-            /** @description The identity's ML-DSA-87 signature over the other fields. */
+            /** @description The signer's ML-DSA-87 signature over the other fields. */
             signature: string;
+            /** @description Signer device name (`device:<deviceId>:<stateHash>` for device-signed authorizations, or a non-device name for root-signed ones). */
+            signerDeviceId: string;
+            /** @description Signing key fingerprint of the signer. */
+            signerKeyFingerprint: string;
             userId: string;
         };
         /** @description Refusal when an organization requires two-factor sign-in for a session that did not pass a second factor. */
@@ -4719,6 +4726,8 @@ export type components = {
             /** @description ML-DSA-87 signature over the canonical state. */
             signature: string;
             signedAt: string;
+            /** @description Signer device name (`device:<deviceId>:<stateHash>` for device-signed states, or a non-device name for root-signed states). */
+            signerDeviceId: string;
             signerUserId: string;
             /** @description Signing key fingerprint of the signer. */
             signerUserKeyFingerprint: string;
@@ -4857,6 +4866,7 @@ export type components = {
                 projectionRoot: string;
                 signature: string;
                 signedAt: string;
+                signerDeviceId: string;
                 signerUserId: string;
                 signerUserKeyFingerprint: string;
                 version: number;

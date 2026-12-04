@@ -18,6 +18,8 @@ export const OrganizationReplacementAuthorizationSchema = z.strictObject({
   memberGroupStateHash: sha256HexStringSchema,
   rootManifestHash: sha256HexStringSchema,
   rootMetadataDocumentId: uuidV4StringSchema,
+  signerDeviceId: nonEmptyStringSchema,
+  signerKeyFingerprint: sha256HexStringSchema,
   signature: nonEmptyStringSchema,
 });
 

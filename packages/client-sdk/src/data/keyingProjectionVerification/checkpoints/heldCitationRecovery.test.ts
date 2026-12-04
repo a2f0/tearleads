@@ -98,6 +98,7 @@ test("verifyWithHeldBundleRecovery rejects uncited projections, drops refused KE
           projectionRoot: "0".repeat(64),
           signature: "sig",
           signedAt: "2026-01-01T00:00:00.000Z",
+          signerDeviceId: "root",
           signerUserId: parent.userId,
           signerUserKeyFingerprint: "f".repeat(64),
           stateHash: dirStateHash,

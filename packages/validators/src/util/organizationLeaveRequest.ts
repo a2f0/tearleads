@@ -3,6 +3,7 @@ import { registerJsonSchemaFragment } from "../jsonSchema";
 import {
   boundedPositiveIntegerSchema,
   nonEmptyStringSchema,
+  sha256HexStringSchema,
   uuidV4StringSchema,
 } from "../schema";
 import {
@@ -47,6 +48,8 @@ export const OrganizationLeaveRequestSchema = z.strictObject({
     { pattern: CANONICAL_SIGNED_AT_PATTERN.source, type: "string" },
   ),
   membersHead: OrganizationLeaveRequestMembersHeadSchema,
+  signerDeviceId: nonEmptyStringSchema,
+  signerKeyFingerprint: sha256HexStringSchema,
   signature: nonEmptyStringSchema,
 });
 

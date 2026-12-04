@@ -16,6 +16,7 @@ import type { NormalizedPrincipalPolicyStateChainEntry } from "../principalPolic
  */
 export interface PrincipalHistorySigner {
   readonly userId: string;
+  readonly signerDeviceId: string;
   readonly signingKeyFingerprint: string;
   readonly identityBundleFingerprint: string | null;
 }
@@ -24,7 +25,7 @@ export interface PrincipalHistorySigner {
 const PRINCIPAL_HISTORY_SIGNER_LIMIT = 4096;
 
 function signerKey(signer: PrincipalHistorySigner): string {
-  return `${signer.userId}\u0000${signer.signingKeyFingerprint}\u0000${signer.identityBundleFingerprint ?? ""}`;
+  return `${signer.userId}\u0000${signer.signerDeviceId}\u0000${signer.signingKeyFingerprint}\u0000${signer.identityBundleFingerprint ?? ""}`;
 }
 
 function committedBundle(
@@ -47,9 +48,14 @@ export function recordAcceptedSigners(
   const signers = new Map(recorded);
   let predecessor = previous;
   for (const entry of entries) {
-    const { signerUserId: userId, signerUserKeyFingerprint } = entry.state;
+    const {
+      signerDeviceId,
+      signerUserId: userId,
+      signerUserKeyFingerprint,
+    } = entry.state;
     const signer = {
       userId,
+      signerDeviceId,
       signingKeyFingerprint: signerUserKeyFingerprint,
       identityBundleFingerprint:
         committedBundle(predecessor, userId) ??
@@ -87,11 +93,21 @@ export function normalizeHistorySigners(
   for (const item of value) {
     const record = assertExactKeys(
       item,
-      ["userId", "signingKeyFingerprint", "identityBundleFingerprint"],
+      [
+        "userId",
+        "signerDeviceId",
+        "signingKeyFingerprint",
+        "identityBundleFingerprint",
+      ],
       "principal history signer",
     );
     const signer = {
       userId: readString(record, "userId", "principal history signer"),
+      signerDeviceId: readString(
+        record,
+        "signerDeviceId",
+        "principal history signer",
+      ),
       signingKeyFingerprint: readString(
         record,
         "signingKeyFingerprint",

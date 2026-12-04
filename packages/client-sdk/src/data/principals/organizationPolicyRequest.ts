@@ -16,18 +16,31 @@ import type { UserEncryptionKeyTarget } from "../trustedUserIdentity";
 export async function buildInitialOrganizationPolicyRequest(input: {
   identityTrustDomain: string;
   adminGroupId: string;
+  artifactSigner?:
+    | {
+        readonly deviceName: string;
+        readonly fingerprint: string;
+        readonly privateKey: Uint8Array;
+      }
+    | null
+    | undefined;
   groupHeads: readonly ReferencedPrincipalHead[];
   encapsulationPublicKey: Uint8Array;
   memberGroupId: string;
   organizationId: string;
+  signerDeviceId?: string | undefined;
   signingKeyPair: SigningKeyPair;
   userEncryptionKey: UserEncryptionKeyTarget;
   userId: string;
 }): Promise<RegistrationRequest["initialOrganizationPolicy"]> {
   const organizationKem = generateKemSeedAndKeyPair();
-  const signerUserKeyFingerprint = await toFingerprint(
-    input.signingKeyPair.signingPublicKey,
-  );
+  const signerDeviceId =
+    input.artifactSigner?.deviceName ?? input.signerDeviceId ?? "root";
+  const signerUserKeyFingerprint =
+    input.artifactSigner?.fingerprint ??
+    (await toFingerprint(input.signingKeyPair.signingPublicKey));
+  const signingPrivateKey =
+    input.artifactSigner?.privateKey ?? input.signingKeyPair.signingPrivateKey;
   if (input.userEncryptionKey.userId !== input.userId) {
     throw new Error(
       "Initial organization policy user encryption key does not match user",
@@ -90,10 +103,11 @@ export async function buildInitialOrganizationPolicyRequest(input: {
       payloadCiphertext,
       externalAuthority: null,
       signedAt: new Date().toISOString(),
+      signerDeviceId,
       signerUserId: input.userId,
       signerUserKeyFingerprint,
     }),
-    input.signingKeyPair.signingPrivateKey,
+    signingPrivateKey,
   );
 
   return {

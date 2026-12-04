@@ -77,6 +77,7 @@ async function createPrincipalPolicyBundle() {
       payloadCiphertext,
       externalAuthority: null,
       signedAt: "2026-04-08T00:00:00.000Z",
+      signerDeviceId: "root",
       signerUserId,
       signerUserKeyFingerprint,
     }),

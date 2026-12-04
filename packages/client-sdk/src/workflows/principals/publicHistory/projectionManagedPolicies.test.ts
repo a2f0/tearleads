@@ -132,6 +132,7 @@ async function createGroupPrincipalPolicyBundle(input: {
       payloadCiphertext,
       externalAuthority: null,
       signedAt: input.signedAt,
+      signerDeviceId: "root",
       signerUserId: input.signer.signerUserId,
       signerUserKeyFingerprint: input.signer.signerKeyFingerprint,
     }),

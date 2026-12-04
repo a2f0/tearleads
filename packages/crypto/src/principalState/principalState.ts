@@ -104,6 +104,7 @@ export function encodeUnsignedPrincipalState(
       grantCount: state.grantCount,
       externalAuthority: state.externalAuthority,
       signedAt: state.signedAt,
+      signerDeviceId: state.signerDeviceId,
       signerUserId: state.signerUserId,
       signerUserKeyFingerprint: state.signerUserKeyFingerprint,
     }),
@@ -131,6 +132,7 @@ export function toUnsignedPrincipalState(
     grantCount: state.grantCount,
     externalAuthority: state.externalAuthority,
     signedAt: state.signedAt,
+    signerDeviceId: state.signerDeviceId,
     signerUserId: state.signerUserId,
     signerUserKeyFingerprint: state.signerUserKeyFingerprint,
   };
@@ -167,6 +169,13 @@ function validatePrincipalStateIdentityFields(
 
   if (state.keyFingerprint.length === 0) {
     throw new Error("Principal state keyFingerprint cannot be empty");
+  }
+
+  if (
+    typeof state.signerDeviceId !== "string" ||
+    state.signerDeviceId.length === 0
+  ) {
+    throw new Error("Principal state signerDeviceId cannot be empty");
   }
 
   if (state.signerUserId.length === 0) {
@@ -332,6 +341,7 @@ export async function normalizeUnsignedPrincipalState(
     grantCount: state.grantCount,
     externalAuthority: normalizeExternalAuthority(state.externalAuthority),
     signedAt: state.signedAt,
+    signerDeviceId: state.signerDeviceId,
     signerUserId: state.signerUserId,
     signerUserKeyFingerprint: state.signerUserKeyFingerprint,
   };
@@ -451,6 +461,7 @@ export async function buildPrincipalStateSigningInput(
     grantCount: input.grants.length,
     externalAuthority: input.externalAuthority,
     signedAt: input.signedAt,
+    signerDeviceId: input.signerDeviceId,
     signerUserId: input.signerUserId,
     signerUserKeyFingerprint: input.signerUserKeyFingerprint,
   };

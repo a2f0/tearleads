@@ -59,6 +59,7 @@ function entry(
       projectionRoot: "projection",
       signature: "signature",
       signedAt: "2026-10-22T12:00:00.000Z",
+      signerDeviceId: "root",
       signerUserId: ADMIN,
       signerUserKeyFingerprint: "admin-key",
       stateHash: `members-state-${version}`,
@@ -106,6 +107,8 @@ function requestCiting(
     organizationId: "6a1f3c2e-8d4b-4f6a-9c1e-2b3d4e5f6a7b",
     requestedAt: "2026-10-22T12:00:00.000Z",
     signature: "signature",
+    signerDeviceId: "root",
+    signerKeyFingerprint: "member-key",
     userId: MEMBER,
   };
 }

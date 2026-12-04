@@ -45,6 +45,7 @@ test("isRegistrationRequest", () => {
       grantCount: 0,
       externalAuthority: null,
       signedAt: new Date().toISOString(),
+      signerDeviceId: "root",
       signerUserId: userId,
       signerUserKeyFingerprint: "signing-fingerprint",
       signature: "signature",

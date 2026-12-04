@@ -46,6 +46,7 @@ async function insertPrincipalState(principalId: string, stateHash: string) {
     externalAuthority: null,
     stateHash,
     signedAt,
+    signerDeviceId: "root",
     signerUserId: crypto.randomUUID(),
     signerUserKeyFingerprint: "signer-fp",
     signature: "signature",

@@ -28,7 +28,10 @@ import {
 } from "../../../src/workflows/registration/registrationPrincipalPolicyPersistence";
 import { execSqlClientFromExecSql } from "../data/execSqlClient";
 import { respondToOrganizationProvisioning } from "../data/organizationProvisioningResponder";
-import { seedTestUserDeviceEnrollment } from "../data/seedUserDeviceEnrollment";
+import {
+  seedTestUserDeviceEnrollment,
+  testDeviceSignerForSeededExecSql,
+} from "../data/seedUserDeviceEnrollment";
 import { createTestTrustedUserIdentity } from "../data/trustedUserIdentity";
 
 const PRIMING_TRUST_DOMAIN = "https://api.example.test";
@@ -113,6 +116,7 @@ export function createPrimingRuntime(input: {
   const primer: ProvisionedPrincipalHistoryPrimer =
     createProvisionedPrincipalHistoryPrimer({
       bindLease: () => input.lease ?? scopeLease,
+      deviceSigner: testDeviceSignerForSeededExecSql(input.database.execSql),
       execSqlFor: (client) =>
         state.database.client === client ? state.database.execSql : null,
       loadPinnedIdentity: (execSql, userId) =>
@@ -214,8 +218,13 @@ export async function recoverFoundingGroups(input: {
       organizationId: input.request.organizationId,
       protection,
       reference: principalPolicyReferenceFromBundle(group),
-      resolveTrustedUserIdentity: async (userId) =>
-        userId === input.founder.userId ? input.founder.trusted : null,
+      resolveTrustedUserIdentity: Object.assign(
+        async (userId: string) =>
+          userId === input.founder.userId ? input.founder.trusted : null,
+        {
+          deviceSigner: testDeviceSignerForSeededExecSql(input.execSql),
+        },
+      ),
       stillCurrent: () => true,
     });
   return server.reads;

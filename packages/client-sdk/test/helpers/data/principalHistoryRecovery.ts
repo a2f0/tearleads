@@ -119,6 +119,7 @@ export async function signedRecoveryHistory(
         keyFingerprint: await toFingerprint(principalKey.publicKey),
         externalAuthority: null,
         signedAt: "2026-10-06T00:00:00.000Z",
+        signerDeviceId: "root",
         signerUserId: userId,
         signerUserKeyFingerprint: signerFingerprint,
       },

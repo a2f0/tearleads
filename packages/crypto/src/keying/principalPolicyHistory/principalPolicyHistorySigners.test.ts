@@ -53,6 +53,7 @@ test("finish returns each signer once, bound to its committed bundle, across a r
   expect(history.signers).toEqual([
     {
       userId: fixture.signer.userId,
+      signerDeviceId: fixture.first.state.signerDeviceId,
       signingKeyFingerprint: fixture.first.state.signerUserKeyFingerprint,
       identityBundleFingerprint: committed ?? null,
     },

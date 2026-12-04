@@ -21,6 +21,8 @@ const payload = {
   memberGroupStateHash: "c".repeat(64),
   rootManifestHash: "d".repeat(64),
   rootMetadataDocumentId: crypto.randomUUID(),
+  signerDeviceId: "root",
+  signerKeyFingerprint: "f".repeat(64),
 };
 const authorization: OrganizationReplacementAuthorization = {
   ...payload,
@@ -48,7 +50,10 @@ for (const field of Object.keys(payload) as Array<keyof typeof payload>) {
   test(`replacement authorization binds ${field}`, () => {
     const changed = {
       ...authorization,
-      [field]: field.endsWith("Hash") ? "e".repeat(64) : crypto.randomUUID(),
+      [field]:
+        field.endsWith("Hash") || field.endsWith("Fingerprint")
+          ? "e".repeat(64)
+          : crypto.randomUUID(),
     };
     expect(() =>
       verifyOrganizationReplacementAuthorization(

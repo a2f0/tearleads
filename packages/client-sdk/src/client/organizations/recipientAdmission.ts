@@ -5,6 +5,7 @@ import type {
 import {
   computeUserIdentityBundleFingerprint,
   resolveUserEncryptionKey,
+  toFingerprint,
   userDeviceChainMatchesReference,
 } from "@tearleads/crypto";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
@@ -112,6 +113,40 @@ async function resolveStagedUserEncryptionKeyFingerprint(input: {
     : null;
 }
 
+async function verifyStagedDeviceSigner(input: {
+  readonly candidate: NonNullable<
+    Awaited<ReturnType<StagedUserIdentityResolver>>
+  >;
+  readonly claim: {
+    readonly deviceId: string;
+    readonly signingKeyFingerprint: string;
+    readonly stateHash: string;
+  };
+  readonly evidence: RosterAdmissionEvidence;
+  readonly id: string;
+  readonly pin: RosterAdmissionPin | undefined;
+  readonly resolve: StagedUserIdentityResolver;
+  readonly resolver: TrustedUserIdentityResolver;
+  readonly userId: string;
+}): Promise<boolean> {
+  if (input.evidence.verifyDeviceSigner) {
+    const direct = await input.evidence.verifyDeviceSigner(
+      input.id,
+      input.claim,
+      input.pin,
+    );
+    if (direct) return true;
+  }
+  const deviceSigner = input.resolver.deviceSigner;
+  if (!deviceSigner) return false;
+  const staged =
+    input.id === input.userId ? input.candidate : await input.resolve(input.id);
+  if (!staged) return false;
+  const deviceKey = await deviceSigner(staged, input.claim);
+  if (!deviceKey) return false;
+  return (await toFingerprint(deviceKey)) === input.claim.signingKeyFingerprint;
+}
+
 async function isStagedRosterVouchedRecipient(
   userId: string,
   evidence: RosterAdmissionEvidence,
@@ -143,6 +178,17 @@ async function isStagedRosterVouchedRecipient(
                 id,
                 pin,
                 reference,
+                resolve,
+                resolver,
+                userId,
+              }),
+            verifyDeviceSigner: (id, claim, pin) =>
+              verifyStagedDeviceSigner({
+                candidate,
+                claim,
+                evidence,
+                id,
+                pin,
                 resolve,
                 resolver,
                 userId,

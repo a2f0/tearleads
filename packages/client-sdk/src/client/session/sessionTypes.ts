@@ -39,6 +39,7 @@ export interface InstallDeviceKey {
   readonly deviceName: string;
   readonly fingerprint: string;
   readonly privateKey: Uint8Array;
+  readonly publicKey?: Uint8Array | undefined;
 }
 
 export interface SessionDependencies {

@@ -98,6 +98,7 @@ async function departedSignerHistory(lastXVersion = 2) {
         keyFingerprint: await toFingerprint(principalKey.publicKey),
         externalAuthority: null,
         signedAt: "2026-10-06T00:00:00.000Z",
+        signerDeviceId: "root",
         signerUserId: xSigns ? ADMIN_X : owner.userId,
         signerUserKeyFingerprint: xSigns
           ? honestX.identity.signingKeyFingerprint

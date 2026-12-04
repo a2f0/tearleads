@@ -1,4 +1,5 @@
 import type {
+  PrincipalPolicySignerPublicKey,
   SigningKeyPair,
   VerifiedPrincipalPolicyCurrent,
 } from "@tearleads/crypto";
@@ -47,6 +48,7 @@ interface CommitInput extends GroupPolicyChange {
   readonly apiClient: PrincipalPolicyReadWriteApi;
   readonly groupId: string;
   readonly organizationId: string;
+  readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
@@ -66,11 +68,11 @@ export async function commitCurrentGroupPolicyMutation(
 ): Promise<CommittedGroupPolicy> {
   const { context } = input;
   assertProjectionVerificationCurrent(context.stillCurrent);
-  const [signer] = await resolveRequiredUserIdentities({
-    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
-    userIds: [input.signerUserId],
-  });
-  if (!signer) throw new Error("Group policy signer is unavailable");
+  const signer: PrincipalPolicySignerPublicKey = {
+    userId: input.signerUserId,
+    signingKeyFingerprint: input.signingFingerprint,
+    signingPublicKey: input.signingKeyPair.signingPublicKey,
+  };
   const member = input.member
     ? await prepareChange(input.member, signer)
     : null;
@@ -150,7 +152,7 @@ export async function commitCurrentGroupPolicyMutation(
 
 async function prepareChange(
   change: GroupPolicyChange,
-  signer: Awaited<ReturnType<typeof resolveRequiredUserIdentities>>[number],
+  signer: PrincipalPolicySignerPublicKey,
   preceding?: PrincipalRematerializationPredecessor,
 ) {
   const expectedHead = await groupPolicyMutationHead(change.request);
@@ -245,6 +247,7 @@ async function prepareDirectory(
         refresh: true,
         resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
       }),
+    signerDeviceId: input.signerDeviceId,
     signerUserId: input.signerUserId,
     signingFingerprint: input.signingFingerprint,
     signingKeyPair: input.signingKeyPair,

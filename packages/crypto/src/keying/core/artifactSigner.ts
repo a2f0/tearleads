@@ -40,3 +40,15 @@ export function parseArtifactSigner(deviceName: string): ArtifactSigner {
     ? { kind: "device", deviceId, stateHash }
     : { kind: "root" };
 }
+
+/**
+ * Whether two signed device names designate the same signing authority: any
+ * two root names match (container events use `signing-key:<fp>` while policy
+ * states may use `"root"`), whereas a device-signed name must match verbatim.
+ */
+export function sameArtifactSignerDevice(left: string, right: string): boolean {
+  const a = parseArtifactSigner(left);
+  const b = parseArtifactSigner(right);
+  if (a.kind === "root" && b.kind === "root") return true;
+  return left === right;
+}

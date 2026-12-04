@@ -2,6 +2,7 @@ import type { RequestResult } from "@tearleads/api-client";
 import {
   type SigningKeyPair,
   signOrganizationLeaveRequest,
+  toFingerprint,
 } from "@tearleads/crypto";
 import type { OrganizationMembershipResponse } from "@tearleads/validators/response";
 import type {
@@ -39,7 +40,10 @@ export async function setOrganizationLeaveRequested(input: {
   readonly organizationId: string;
   readonly requested: boolean;
   readonly signer: {
-    readonly signingKeyPair: Pick<SigningKeyPair, "signingPrivateKey">;
+    readonly signerDeviceId?: string | undefined;
+    readonly signerKeyFingerprint?: string | undefined;
+    readonly signingKeyPair: Pick<SigningKeyPair, "signingPrivateKey"> &
+      Partial<Pick<SigningKeyPair, "signingPublicKey">>;
     readonly userId: string;
   };
   readonly now?: () => Date;
@@ -56,11 +60,25 @@ export async function setOrganizationLeaveRequested(input: {
         status: "failed",
       };
     }
+    const signerKeyFingerprint =
+      input.signer.signerKeyFingerprint ??
+      (input.signer.signingKeyPair.signingPublicKey
+        ? await toFingerprint(input.signer.signingKeyPair.signingPublicKey)
+        : null);
+    if (!signerKeyFingerprint) {
+      return {
+        httpStatus: null,
+        message: "Could not resolve your signing key fingerprint. Try again.",
+        status: "failed",
+      };
+    }
     request = signOrganizationLeaveRequest(
       {
         membersHead,
         organizationId: input.organizationId,
         requestedAt: (input.now?.() ?? new Date()).toISOString(),
+        signerDeviceId: input.signer.signerDeviceId ?? "root",
+        signerKeyFingerprint,
         userId: input.signer.userId,
       },
       input.signer.signingKeyPair,

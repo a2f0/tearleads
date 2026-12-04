@@ -79,6 +79,8 @@ describeSchema(
     payloadCiphertextHash: "Hash of the state's encrypted payload.",
     prevStateHash: "Hash of the previous state, or null for the first.",
     signature: "ML-DSA-87 signature over the canonical state.",
+    signerDeviceId:
+      "Signer device name (`device:<deviceId>:<stateHash>` for device-signed states, or a non-device name for root-signed states).",
     signerUserKeyFingerprint: "Signing key fingerprint of the signer.",
     stateHash: "Hash of this signed state; other objects cite the head by it.",
     version: "Position in the chain, starting at 1.",
@@ -337,7 +339,12 @@ describeSchema(
 describeSchema(
   OrganizationReplacementAuthorizationSchema,
   "An identity's signed statement that one fresh personal organization replaces a purged one, binding the new organization's root and reserved group heads.",
-  { signature: "The identity's ML-DSA-87 signature over the other fields." },
+  {
+    signature: "The signer's ML-DSA-87 signature over the other fields.",
+    signerDeviceId:
+      "Signer device name (`device:<deviceId>:<stateHash>` for device-signed authorizations, or a non-device name for root-signed ones).",
+    signerKeyFingerprint: "Signing key fingerprint of the signer.",
+  },
 );
 
 describeSchema(

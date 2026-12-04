@@ -9,13 +9,14 @@ import {
   users,
 } from "@tearleads/api-shared/schema";
 import { isValidOrganizationLeaveRequest } from "@tearleads/crypto";
-import { base64ToBytes } from "@tearleads/encoding";
 import type {
   OrganizationMembershipResponse,
   OrganizationMembershipsResponse,
 } from "@tearleads/validators/response";
 import type { OrganizationLeaveRequest } from "@tearleads/validators/util";
 import { and, asc, eq } from "drizzle-orm";
+import { lockUserDeviceChainsShared } from "../../access/read/userDeviceHeads";
+import { loadArtifactSignerPublicKey } from "../signerPublicKey";
 import { OrganizationManagerError } from "./errors";
 import { readStoredLeaveRequest } from "./leaveRequest";
 import { assertLeaveRequestMembershipCurrent } from "./leaveRequestMembership";
@@ -53,7 +54,6 @@ async function loadMemberUser(executor: DatabaseSession, userId: string) {
   const [user] = await executor
     .select({
       personalOrganizationId: users.defaultOrganizationId,
-      signingPublicKey: users.signingPublicKey,
     })
     .from(users)
     .where(eq(users.id, userId))
@@ -165,7 +165,11 @@ export async function runUpdateOrganizationMembershipWorkflow(
 
 function assertLeaveRequestFor(
   request: OrganizationLeaveRequest,
-  input: { organizationId: string; signingPublicKey: string; userId: string },
+  input: {
+    organizationId: string;
+    signingPublicKey: Uint8Array;
+    userId: string;
+  },
 ): void {
   if (
     request.organizationId !== input.organizationId ||
@@ -182,12 +186,7 @@ function assertLeaveRequestFor(
   ) {
     throw new OrganizationManagerError("Leave request is not current", 400);
   }
-  if (
-    !isValidOrganizationLeaveRequest(
-      request,
-      base64ToBytes(input.signingPublicKey),
-    )
-  ) {
+  if (!isValidOrganizationLeaveRequest(request, input.signingPublicKey)) {
     throw new OrganizationManagerError(
       "Leave request signature is invalid",
       400,
@@ -245,9 +244,17 @@ export async function runRequestOrganizationLeaveWorkflow(
         409,
       );
     }
+    await lockUserDeviceChainsShared(tx, [input.userId]);
+    const signingPublicKey = await loadArtifactSignerPublicKey(tx, {
+      artifact: { deviceName: input.request.signerDeviceId },
+      error: () =>
+        new OrganizationManagerError("Leave request signature is invalid", 400),
+      fingerprint: input.request.signerKeyFingerprint,
+      userId: input.userId,
+    });
     assertLeaveRequestFor(input.request, {
       organizationId: input.organizationId,
-      signingPublicKey: user.signingPublicKey,
+      signingPublicKey,
       userId: input.userId,
     });
     await lockOrganizationHead(tx, input.organizationId);

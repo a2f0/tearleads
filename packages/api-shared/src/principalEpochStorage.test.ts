@@ -42,6 +42,7 @@ test("principal key epoch columns round-trip positive safe integers beyond int32
           containerGrants: [],
           stateHash: String(keyEpoch),
           signedAt: new Date(),
+          signerDeviceId: "root",
           signerUserId: crypto.randomUUID(),
           signerUserKeyFingerprint: "fixture",
           signature: "fixture",

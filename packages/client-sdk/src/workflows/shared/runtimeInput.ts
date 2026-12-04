@@ -34,6 +34,7 @@ export interface WorkflowRuntimeCryptoInput {
         readonly deviceName: string;
         readonly fingerprint: string;
         readonly privateKey: Uint8Array;
+        readonly publicKey?: Uint8Array | undefined;
       }
     | null
     | undefined;

@@ -11,7 +11,7 @@ import {
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { CreateOrganizationGroupRequest } from "@tearleads/validators/request";
 import { API_TEST_IDENTITY_TRUST_DOMAIN } from "../policyProjection";
-import { REGISTER_SIGNED_AT } from "./signing";
+import { createSignerDeviceId, REGISTER_SIGNED_AT } from "./signing";
 
 interface InitialGroupInput {
   identityTrustDomain?: string;
@@ -79,6 +79,7 @@ async function createInitialBuiltinGroupRequest(
       wrappedKey: bytesToBase64(memberEnvelope.wrappedKey),
     },
   ];
+  const signerUserKeyFingerprint = await toFingerprint(input.signingPublicKey);
   const state = await signPrincipalState(
     await buildPrincipalStateSigningInput({
       principalType: "group",
@@ -95,8 +96,9 @@ async function createInitialBuiltinGroupRequest(
       payloadCiphertext,
       externalAuthority: null,
       signedAt: REGISTER_SIGNED_AT,
+      signerDeviceId: createSignerDeviceId(signerUserKeyFingerprint),
       signerUserId: input.userId,
-      signerUserKeyFingerprint: await toFingerprint(input.signingPublicKey),
+      signerUserKeyFingerprint,
     }),
     input.signingPrivateKey,
   );

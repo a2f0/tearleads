@@ -161,6 +161,7 @@ export async function signPolicyState(input: {
       signedAt:
         input.signedAt ??
         `2026-04-26T12:${String(input.version).padStart(2, "0")}:00.000Z`,
+      signerDeviceId: "root",
       signerUserId: input.signer.userId,
       signerUserKeyFingerprint: input.signer.signingKeyFingerprint,
     }),

@@ -186,6 +186,7 @@ test.each(["memberCount", "grantCount", "grantRoot"] as const)(
         grantCount: mismatchedArtifact === "grantCount" ? 1 : 0,
         externalAuthority: null,
         signedAt: "2026-04-07T12:07:00.000Z",
+        signerDeviceId: "root",
         signerUserId: signer.signerUserId,
         signerUserKeyFingerprint: signer.signerUserKeyFingerprint,
       },

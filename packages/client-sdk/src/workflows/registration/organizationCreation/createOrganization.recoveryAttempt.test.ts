@@ -7,6 +7,7 @@ import { createTestExecSql } from "@tearleads/test-utils";
 import type { CreateOrganizationRequest } from "@tearleads/validators/request";
 import { execSqlClientFromExecSql } from "../../../../test/helpers/data/execSqlClient";
 import { respondToOrganizationProvisioning } from "../../../../test/helpers/data/organizationProvisioningResponder";
+import { seededUserDeviceChainResult } from "../../../../test/helpers/data/seedUserDeviceEnrollment";
 import { createEnrolledOrganization as createOrganization } from "../../../../test/helpers/workflows/createEnrolledOrganization";
 import { sqlContainerContentsPersistence } from "../../../data/persistence/container-contents/containerContentsPersistence";
 import { principalPolicyCheckpoints } from "../../../data/sqlite/schema";
@@ -98,6 +99,11 @@ test("two devices adopt the same winning replacement organization", async () => 
       winningResponse ??= await respondToOrganizationProvisioning(request);
       return winningResponse;
     },
+    getUserDeviceChainResult: async (
+      requestedUserId: string,
+      afterVersion?: number,
+    ) =>
+      seededUserDeviceChainResult(left.execSql, requestedUserId, afterVersion),
   };
 
   try {
@@ -105,6 +111,7 @@ test("two devices adopt the same winning replacement organization", async () => 
       identityTrustDomain: "https://api.example.test",
       apiClient,
       dbClient: execSqlClientFromExecSql(left.execSql),
+      execSql: left.execSql,
       encapsulationKeyPair,
       replacesOrganizationId,
       signingKeyPair,
@@ -114,6 +121,7 @@ test("two devices adopt the same winning replacement organization", async () => 
       identityTrustDomain: "https://api.example.test",
       apiClient,
       dbClient: execSqlClientFromExecSql(right.execSql),
+      execSql: right.execSql,
       encapsulationKeyPair,
       replacesOrganizationId,
       signingKeyPair,

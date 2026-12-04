@@ -11,7 +11,10 @@ import {
   setGeneratedIdentity,
 } from "../../../test/helpers/data/clientTestSupport";
 import { respondToOrganizationProvisioning } from "../../../test/helpers/data/organizationProvisioningResponder";
-import { seedTestUserDeviceEnrollment } from "../../../test/helpers/data/seedUserDeviceEnrollment";
+import {
+  seededUserDeviceChainResult,
+  seedTestUserDeviceEnrollment,
+} from "../../../test/helpers/data/seedUserDeviceEnrollment";
 import { clientSqlTables, containers } from "../../data/sqlite/schema";
 import { organizationProvisioningAttempts } from "../../data/sqlite/schema/organizationProvisioningAttemptSchema";
 import { getClientSQLitePersistenceRuntime } from "../../data/sqlite/sqlitePersistenceRuntime";
@@ -81,6 +84,10 @@ test("recovery reuses its durable replacement after a local reset failure", asyn
         trialEndsAt: null,
       };
     },
+    getUserDeviceChainResult: async (
+      requestedUserId: string,
+      afterVersion?: number,
+    ) => seededUserDeviceChainResult(execSql, requestedUserId, afterVersion),
     getAuthToken: () => null,
     setAuthToken: () => undefined,
   } as unknown as ApiClient;
@@ -202,6 +209,10 @@ test("recovery retries server finalization after the local reset commits", async
         trialEndsAt: null,
       };
     },
+    getUserDeviceChainResult: async (
+      requestedUserId: string,
+      afterVersion?: number,
+    ) => seededUserDeviceChainResult(execSql, requestedUserId, afterVersion),
     getAuthToken: () => null,
     setAuthToken: () => undefined,
   } as unknown as ApiClient;

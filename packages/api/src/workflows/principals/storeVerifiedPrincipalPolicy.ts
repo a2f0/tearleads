@@ -81,10 +81,10 @@ export async function storeVerifiedPrincipalPolicyInTransaction(
           return cachedCarriedOver;
         }
       : undefined;
-  await lockUserDeviceChainsShared(
-    tx,
-    input.projection.map((member) => member.userId),
-  );
+  await lockUserDeviceChainsShared(tx, [
+    ...input.projection.map((member) => member.userId),
+    input.state.signerUserId,
+  ]);
   await assertPrincipalIdentityBundles({
     ...input,
     executor: tx,

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   generateSigningSeedAndKeyPair,
   signOrganizationLeaveRequest,
+  toFingerprint,
 } from "@tearleads/crypto";
 import { createMockApiClient, createTestExecSql } from "@tearleads/test-utils";
 import { TEST_LEAVE_REQUEST_MEMBERS_HEAD } from "../../../test/helpers/data/leaveRequestFixtures";
@@ -30,6 +31,8 @@ test("a roster update response cannot carry a forged leave request", async () =>
         membersHead: TEST_LEAVE_REQUEST_MEMBERS_HEAD,
         organizationId: ORGANIZATION_ID,
         requestedAt: "2026-10-22T12:00:00.000Z",
+        signerDeviceId: "root",
+        signerKeyFingerprint: await toFingerprint(server.signingPublicKey),
         userId: MEMBER_ID,
       },
       server,
@@ -49,7 +52,7 @@ test("a roster update response cannot carry a forged leave request", async () =>
     );
     // This device pinned the member's real key when it first trusted them.
     const pinned = createTestTrustedUserIdentity({
-      signingKeyFingerprint: "member-fingerprint",
+      signingKeyFingerprint: await toFingerprint(member.signingPublicKey),
       signingPublicKey: member.signingPublicKey,
       userId: MEMBER_ID,
     });
@@ -116,6 +119,8 @@ test("a genuine request is not shown while this device cannot place the membersh
         membersHead: TEST_LEAVE_REQUEST_MEMBERS_HEAD,
         organizationId: ORGANIZATION_ID,
         requestedAt: "2026-10-22T12:00:00.000Z",
+        signerDeviceId: "root",
+        signerKeyFingerprint: await toFingerprint(member.signingPublicKey),
         userId: MEMBER_ID,
       },
       member,
@@ -131,7 +136,7 @@ test("a genuine request is not shown while this device cannot place the membersh
       }),
     );
     const pinned = createTestTrustedUserIdentity({
-      signingKeyFingerprint: "member-fingerprint",
+      signingKeyFingerprint: await toFingerprint(member.signingPublicKey),
       signingPublicKey: member.signingPublicKey,
       userId: MEMBER_ID,
     });

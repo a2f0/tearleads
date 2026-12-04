@@ -371,6 +371,7 @@ export {
   resolveUserDeviceSigner,
   resolveUserEncryptionKey,
   restorePrincipalPolicyHistoryVerifier,
+  sameArtifactSignerDevice,
   sealContainerKekKeyring,
   selectPrincipalPolicyAuthorization,
   selectPrincipalPolicyCurrentPredecessorReferences,

@@ -3,6 +3,7 @@ import { db } from "@tearleads/api-shared/postgres";
 import {
   organizationBilling,
   organizationRosterEntries,
+  userDevices,
   users,
 } from "@tearleads/api-shared/schema";
 import {
@@ -263,15 +264,27 @@ for (const loseCommittedResponse of [false, true]) {
           return routeApp.fetch(request);
         requests.push(await request.clone().json());
         const reject = requests.length === rejectedRequestNumber;
+        const previousDeviceKeys = reject
+          ? await db
+              .select({
+                deviceId: userDevices.deviceId,
+                signingPublicKey: userDevices.signingPublicKey,
+              })
+              .from(userDevices)
+              .where(eq(userDevices.userId, user.userId))
+          : [];
         if (reject) {
+          const wrongKey = bytesToBase64(
+            generateSigningSeedAndKeyPair().signingPublicKey,
+          );
           await db
             .update(users)
-            .set({
-              signingPublicKey: bytesToBase64(
-                generateSigningSeedAndKeyPair().signingPublicKey,
-              ),
-            })
+            .set({ signingPublicKey: wrongKey })
             .where(eq(users.id, user.userId));
+          await db
+            .update(userDevices)
+            .set({ signingPublicKey: wrongKey })
+            .where(eq(userDevices.userId, user.userId));
         }
         try {
           // A real validation rejection proves no commit by THIS request,
@@ -284,13 +297,20 @@ for (const loseCommittedResponse of [false, true]) {
           }
           return response;
         } finally {
-          if (reject)
+          if (reject) {
             await db
               .update(users)
               .set({
                 signingPublicKey: bytesToBase64(user.signing.signingPublicKey),
               })
               .where(eq(users.id, user.userId));
+            for (const row of previousDeviceKeys) {
+              await db
+                .update(userDevices)
+                .set({ signingPublicKey: row.signingPublicKey })
+                .where(eq(userDevices.deviceId, row.deviceId));
+            }
+          }
         }
       },
     });

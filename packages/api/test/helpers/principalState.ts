@@ -89,12 +89,17 @@ export function toPrincipalStateExternalAuthority(
 export async function signPrincipalStateBundle(
   input: Omit<
     PrincipalStateHeaderInput,
-    "externalAuthority" | "grants" | "memberEnvelopes" | "projection"
+    | "externalAuthority"
+    | "grants"
+    | "memberEnvelopes"
+    | "projection"
+    | "signerDeviceId"
   > & {
     projection: readonly FixtureProjectionMember[];
     externalAuthority?: PrincipalStateHeaderInput["externalAuthority"];
     grants?: PrincipalStateHeaderInput["grants"];
     memberEnvelopes?: PrincipalStateHeaderInput["memberEnvelopes"];
+    signerDeviceId?: string;
     signingPrivateKey: Uint8Array;
   },
 ): Promise<PrincipalStateBundleInput> {
@@ -104,6 +109,7 @@ export async function signPrincipalStateBundle(
   const state = await signPrincipalState(
     await buildPrincipalStateSigningInput({
       ...input,
+      signerDeviceId: input.signerDeviceId ?? "root",
       projection,
       externalAuthority: input.externalAuthority ?? null,
       grants,

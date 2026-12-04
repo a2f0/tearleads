@@ -15,7 +15,7 @@ export function organizationLeaveRequestSigningBytes(
 ): Uint8Array {
   return new TextEncoder().encode(
     serializeKeyingCanonicalJson({
-      domain: "tearleads.organization-leave-request.v2",
+      domain: "tearleads.organization-leave-request.v3",
       membersHead: {
         keyEpoch: payload.membersHead.keyEpoch,
         keyFingerprint: payload.membersHead.keyFingerprint,
@@ -25,6 +25,8 @@ export function organizationLeaveRequestSigningBytes(
       },
       organizationId: payload.organizationId,
       requestedAt: payload.requestedAt,
+      signerDeviceId: payload.signerDeviceId,
+      signerKeyFingerprint: payload.signerKeyFingerprint,
       userId: payload.userId,
     }),
   );

@@ -1,11 +1,14 @@
 import type { PrincipalPolicyAuthorization } from "@tearleads/crypto";
 import {
   KeyingVerificationError,
+  parseArtifactSigner,
+  sameArtifactSignerDevice,
   type VerifiedContainerAccessManifest,
 } from "@tearleads/crypto";
 import { rememberOrganizationFounder } from "../../persistence/organizationFounderPersistence";
 import type { ExecSql } from "../../sqlite/sqlSchema";
 import { verifiedContainerCreateManifest } from "../container/containerCreateManifest";
+import type { ProjectionUserKeyResolver } from "../types";
 
 /**
  * A directory can cite someone else's public policies. Bind its founder to the
@@ -17,6 +20,7 @@ import { verifiedContainerCreateManifest } from "../container/containerCreateMan
 export async function rememberRootBoundOrganizationFounder(input: {
   readonly execSql: ExecSql;
   readonly policies: readonly PrincipalPolicyAuthorization[] | undefined;
+  readonly resolveUserKey?: ProjectionUserKeyResolver | undefined;
   readonly root: VerifiedContainerAccessManifest | undefined;
   readonly verifiedByHash: ReadonlyMap<string, VerifiedContainerAccessManifest>;
 }): Promise<void> {
@@ -45,7 +49,11 @@ export async function rememberRootBoundOrganizationFounder(input: {
     verifiedByHash: input.verifiedByHash,
   });
   if (
-    genesis?.signerUserId !== created.event.event.signerUserId ||
+    genesis.signerUserId !== created.event.event.signerUserId ||
+    !sameArtifactSignerDevice(
+      genesis.signerDeviceId,
+      created.event.event.signerDeviceId,
+    ) ||
     genesis.signerUserKeyFingerprint !==
       created.event.event.signerKeyFingerprint
   )
@@ -53,8 +61,20 @@ export async function rememberRootBoundOrganizationFounder(input: {
       "signer_mismatch",
       "Organization founder does not match its verified personal root's creator",
     );
+  let founderSigningKeyFingerprint = genesis.signerUserKeyFingerprint;
+  if (parseArtifactSigner(genesis.signerDeviceId).kind === "device") {
+    const identity = await input.resolveUserKey?.(genesis.signerUserId);
+    if (!identity) {
+      throw new KeyingVerificationError(
+        "missing_dependency",
+        "Device-signed organization founder requires the founder's root identity",
+      );
+    }
+    founderSigningKeyFingerprint = identity.signingKeyFingerprint;
+  }
   await rememberOrganizationFounder({
     execSql: input.execSql,
+    founderSigningKeyFingerprint,
     organization,
   });
 }

@@ -39,6 +39,7 @@ const state = {
   prevStateHash: null,
   projectionRoot: "b".repeat(64),
   signature: "signature",
+  signerDeviceId: "root",
   signerUserId: backupProjection[0]?.userId,
   signerUserKeyFingerprint: "c".repeat(64),
 };

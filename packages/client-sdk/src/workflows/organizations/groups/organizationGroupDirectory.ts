@@ -72,6 +72,7 @@ export async function commitCreatedGroupToDirectory(input: {
   readonly reportSecurityIncident: SecurityIncidentReporter;
   readonly request: Awaited<ReturnType<typeof buildInitialGroupPolicyRequest>>;
   readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
+  readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
@@ -127,6 +128,7 @@ export async function commitCreatedGroupToDirectory(input: {
         ...input.externalAdminPolicy.descriptor.groupHeads,
         organizationGroupHead(expectedHead),
       ],
+      signerDeviceId: input.signerDeviceId,
       signerUserId: input.signerUserId,
       signingFingerprint: input.signingFingerprint,
       signingKeyPair: input.signingKeyPair,

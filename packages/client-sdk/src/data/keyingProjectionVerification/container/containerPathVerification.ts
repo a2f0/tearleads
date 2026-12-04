@@ -77,6 +77,7 @@ export async function verifyContainerManifestPath(input: {
   await rememberRootBoundOrganizationFounder({
     execSql: input.checkpointContext.execSql,
     policies: input.authorizationEvidence,
+    resolveUserKey: input.resolveUserKey,
     root: verifiedPath[0],
     verifiedByHash: input.verifiedByHash,
   });

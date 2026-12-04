@@ -90,6 +90,7 @@ function isSignedState(value: unknown): value is PrincipalPolicySignedState {
     "grantRoot",
     "payloadCiphertextHash",
     "signedAt",
+    "signerDeviceId",
     "signerUserId",
     "signerUserKeyFingerprint",
     "signature",

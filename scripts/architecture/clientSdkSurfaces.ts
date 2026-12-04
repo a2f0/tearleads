@@ -55,6 +55,7 @@ export const principalPolicyContractsSurface = [
     "principalPolicyAdminSigners",
     "principalPolicyEvidence",
     "principalPolicyStates",
+    "principalSignerKey",
   ].map((module) => `${sdk}/data/principalContracts/${module}.ts`),
   `${sdk}/data/persistence/principalContracts/principalGrantRetirementPersistence.ts`,
 ];

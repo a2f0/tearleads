@@ -118,6 +118,7 @@ async function createPrincipalPolicyBundle(input: {
       payloadCiphertext,
       externalAuthority: null,
       signedAt: input.signedAt,
+      signerDeviceId: "root",
       signerUserId,
       signerUserKeyFingerprint,
     }),

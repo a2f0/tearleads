@@ -13,6 +13,14 @@ type OrganizationContainerGrantSubject = Pick<
 
 export async function revokeOrganizationContainerGrant(input: {
   readonly stillCurrent: () => boolean;
+  readonly artifactSigner?:
+    | {
+        readonly deviceName: string;
+        readonly fingerprint: string;
+        readonly privateKey: Uint8Array;
+      }
+    | null
+    | undefined;
   readonly containerId: string;
   /** Bound to the runtime snapshot whose encapsulation key reaches the container. */
   readonly containers: ContainerMutationService;
@@ -35,6 +43,7 @@ export async function revokeOrganizationContainerGrant(input: {
       userId: input.signerUserId,
     },
     crypto: {
+      artifactSigner: input.artifactSigner ?? null,
       signingFingerprint: input.signingFingerprint,
       signingKeyPair: input.signingKeyPair,
     },

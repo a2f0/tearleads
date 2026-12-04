@@ -2,6 +2,7 @@ import {
   computePrincipalMemberEnvelopesRoot,
   KeyingVerificationError,
   PrincipalMemberEnvelopeValidationError,
+  parseArtifactSigner,
   type ReferencedPrincipalHead,
 } from "@tearleads/crypto";
 import type {
@@ -52,6 +53,22 @@ export interface RosterAdmissionEvidence {
     },
     pin?: RosterAdmissionPin | undefined,
   ) => Promise<string | null>;
+  /**
+   * Verifies that `(deviceId, stateHash, signingKeyFingerprint)` belongs to an
+   * active device of `userId` at `stateHash`, pinned to `userId`'s root
+   * identity. Required only when a Members admission state is device-signed.
+   */
+  readonly verifyDeviceSigner?:
+    | ((
+        userId: string,
+        claim: {
+          readonly deviceId: string;
+          readonly signingKeyFingerprint: string;
+          readonly stateHash: string;
+        },
+        pin?: RosterAdmissionPin | undefined,
+      ) => Promise<boolean>)
+    | undefined;
   /**
    * The server's member envelopes for one state, or null when it has none.
    * Unauthenticated: checked here against the state's signed root.
@@ -144,6 +161,37 @@ interface AdmissionSearch {
   readonly visited: Set<string>;
 }
 
+async function assertAdmissionSignerMatches(
+  state: PrincipalStateResponse,
+  signer: RosterAdmissionPin,
+  evidence: RosterAdmissionEvidence,
+): Promise<void> {
+  const cited = parseArtifactSigner(state.signerDeviceId);
+  if (cited.kind === "root") {
+    if (signer.signingKeyFingerprint !== state.signerUserKeyFingerprint)
+      throw new KeyingVerificationError(
+        "hash_mismatch",
+        "Members signer differs from pinned identity",
+      );
+    return;
+  }
+  const deviceMatches =
+    (await evidence.verifyDeviceSigner?.(
+      state.signerUserId,
+      {
+        deviceId: cited.deviceId,
+        signingKeyFingerprint: state.signerUserKeyFingerprint,
+        stateHash: cited.stateHash,
+      },
+      signer,
+    )) ?? false;
+  if (!deviceMatches)
+    throw new KeyingVerificationError(
+      "hash_mismatch",
+      "Members signer differs from pinned identity",
+    );
+}
+
 async function authenticate(
   id: string,
   pin: RosterAdmissionPin,
@@ -163,11 +211,7 @@ async function authenticate(
   assertIdentityCommitment(member.identityBundleFingerprint, pin);
   const signer = await evidence.loadPin(start.state.signerUserId);
   if (!signer) return false;
-  if (signer.signingKeyFingerprint !== start.state.signerUserKeyFingerprint)
-    throw new KeyingVerificationError(
-      "hash_mismatch",
-      "Members signer differs from pinned identity",
-    );
+  await assertAdmissionSignerMatches(start.state, signer, evidence);
   const signerMember = start.projection.find(
     (item) => item.userId === start.state.signerUserId,
   );

@@ -56,7 +56,9 @@ import {
  * from the stored `users` row.
  */
 export interface OrganizationProvisioningSigner {
+  readonly deviceName: string;
   readonly fingerprint: string;
+  readonly rootFingerprint: string;
   readonly encapsulationFingerprint: string;
   readonly signingPublicKey: Uint8Array;
   readonly userDeviceStateHash: string;
@@ -233,7 +235,7 @@ async function createInitialRootMetadataDocument(
     await createDocumentWithExecutor({
       containerTouch: "seed",
       executor: tx,
-      fingerprint: signer.fingerprint,
+      fingerprint: signer.rootFingerprint,
       request: input.initialRootMetadataDocument,
       userId: input.userId,
       verifiedContainerContext: provisioningContext.verifiedContainerContext,
@@ -253,7 +255,7 @@ async function createInitialRootMetadataDocument(
   await appendProvisionedDocumentInitialUpdate({
     documentId: created.id,
     executor: tx,
-    fingerprint: signer.fingerprint,
+    fingerprint: signer.rootFingerprint,
     lockedContainerHeads,
     createdDocumentSeed,
     request: documentCreateSeedSyncRequest(
@@ -478,14 +480,12 @@ export async function provisionOrganizationInTransaction(
       rootMetadata,
       provisioningContext,
     );
-  await assertProvisionedGroupGrantIndex(
-    tx,
+  for (const policy of [
     input.initialAdminGroup.initialGroupPolicy,
-  );
-  await assertProvisionedGroupGrantIndex(
-    tx,
     input.initialMemberGroup.initialGroupPolicy,
-  );
+  ]) {
+    await assertProvisionedGroupGrantIndex(tx, policy);
+  }
   return {
     organizationId,
     rootBundleDigest: rootMetadata.bundleDigest,

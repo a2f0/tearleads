@@ -58,6 +58,7 @@ const emptyState: {
   externalAuthority: sql`null`,
   signedAt: sql`null`,
   signerUserId: sql`null`,
+  signerDeviceId: sql`null`,
   signerUserKeyFingerprint: sql`null`,
   signature: sql`null`,
   stateHash: sql`null`,

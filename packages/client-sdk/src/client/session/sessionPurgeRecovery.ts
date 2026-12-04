@@ -1,4 +1,8 @@
 import type { ApiClient } from "@tearleads/api-client";
+import {
+  createApiUserDeviceChainSource,
+  createUserDeviceChainResolver,
+} from "../../data/trustedUserIdentity";
 import { resolveOrganizationBillingView } from "../../workflows/organizations";
 import {
   loadOrganizationReplacementFinalizationRequest,
@@ -72,13 +76,15 @@ export async function clearSessionRemoteSyncState(
   return result;
 }
 
-function verifyFinalizedReplacement(
+async function verifyFinalizedReplacement(
   finalizedReplacement: Awaited<ReturnType<ApiClient["createOrganization"]>>,
   replacement: SessionCreateOrganizationResult,
   replacesOrganizationId: string,
   userId: string,
-  signingKeyPair: Identity["snapshot"]["signingKeyPair"],
-): void {
+  identitySnapshot: Identity["snapshot"],
+  api: Pick<ApiClient, "createOrganization"> &
+    Partial<Pick<ApiClient, "getUserDeviceChainResult">>,
+): Promise<void> {
   if (
     !finalizedReplacement ||
     finalizedReplacement.organizationId !== replacement.organizationId ||
@@ -87,12 +93,29 @@ function verifyFinalizedReplacement(
   ) {
     throw new Error("Organization replacement finalization was inconsistent");
   }
+  const { encapsulationKeyPair, signingKeyPair } = identitySnapshot;
   if (!signingKeyPair) {
     throw new Error(
       "Organization replacement requires the current signing identity",
     );
   }
-  verifyOrganizationReplacementResponse({
+  const getUserDeviceChainResult = api.getUserDeviceChainResult;
+  const deviceSigner = getUserDeviceChainResult
+    ? createUserDeviceChainResolver(
+        createApiUserDeviceChainSource({
+          getUserDeviceChainResult: (targetUserId, afterVersion, options) =>
+            getUserDeviceChainResult.call(
+              api,
+              targetUserId,
+              afterVersion,
+              options,
+            ),
+        }),
+      ).resolveDeviceSigner
+    : undefined;
+  await verifyOrganizationReplacementResponse({
+    deviceSigner,
+    encapsulationPublicKey: encapsulationKeyPair?.publicKey,
     replacesOrganizationId,
     response: finalizedReplacement,
     signingPublicKey: signingKeyPair.signingPublicKey,
@@ -107,7 +130,8 @@ export async function recoverPurgedSessionOrganization(
       | "clearWriterProjectionCaches"
       | "createOrganization"
       | "getOrganizationBilling"
-    >;
+    > &
+      Partial<Pick<ApiClient, "getUserDeviceChainResult">>;
   },
   session: SessionPurgeRecoveryContext,
   organizationId: string,
@@ -166,12 +190,13 @@ export async function recoverPurgedSessionOrganization(
   const finalizedReplacement =
     await dependencies.api.createOrganization(finalizationRequest);
   if (!isRecoveryCurrent()) return null;
-  verifyFinalizedReplacement(
+  await verifyFinalizedReplacement(
     finalizedReplacement,
     replacement,
     organizationId,
     userId,
-    identitySnapshot.signingKeyPair,
+    identitySnapshot,
+    dependencies.api,
   );
   const attemptRemoved = await removeOrganizationProvisioningAttempt({
     canCommit: isRecoveryCurrent,

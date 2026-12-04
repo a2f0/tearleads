@@ -192,9 +192,11 @@ function createRuntimeProvisioningPrimer(
   dependencies: WorkflowRuntimeDependencies,
   bindLease: () => PrincipalHistoryProtectionLease | undefined,
   readyExecSql: () => ExecSql | null,
+  deviceSigner: TrustedUserIdentityResolver["deviceSigner"],
 ): ProvisionedStatePrimer {
   return createProvisionedStatePrimer({
     bindLease,
+    deviceSigner,
     execSqlFor: (database) =>
       dependencies.database.client === database ? readyExecSql() : null,
     loadPinnedIdentity: async (execSql, userId) =>
@@ -310,6 +312,7 @@ export function createRuntime(
       dependencies,
       historyProtection.bind,
       readyExecSql,
+      resolveTrustedUserIdentity.deviceSigner,
     ),
     publicRuntime: {
       get version() {

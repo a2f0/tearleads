@@ -7199,6 +7199,16 @@
             ],
             "additionalProperties": false
           },
+          "signerDeviceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "signerKeyFingerprint": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string"
+          },
           "signature": {
             "type": "string",
             "minLength": 1
@@ -7209,6 +7219,8 @@
           "userId",
           "requestedAt",
           "membersHead",
+          "signerDeviceId",
+          "signerKeyFingerprint",
           "signature"
         ],
         "additionalProperties": false
@@ -7593,6 +7605,10 @@
                 "pattern": "^(?:19[7-9]\\d|[2-9]\\d{3})-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
                 "type": "string"
               },
+              "signerDeviceId": {
+                "type": "string",
+                "minLength": 1
+              },
               "signerUserId": {
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
                 "type": "string"
@@ -7624,6 +7640,7 @@
               "projectionRoot",
               "signature",
               "signedAt",
+              "signerDeviceId",
               "signerUserId",
               "signerUserKeyFingerprint",
               "version"
@@ -9277,10 +9294,22 @@
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "type": "string"
           },
+          "signerDeviceId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Signer device name (`device:<deviceId>:<stateHash>` for device-signed authorizations, or a non-device name for root-signed ones)."
+          },
+          "signerKeyFingerprint": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "Signing key fingerprint of the signer."
+          },
           "signature": {
             "type": "string",
             "minLength": 1,
-            "description": "The identity's ML-DSA-87 signature over the other fields."
+            "description": "The signer's ML-DSA-87 signature over the other fields."
           }
         },
         "required": [
@@ -9295,6 +9324,8 @@
           "memberGroupStateHash",
           "rootManifestHash",
           "rootMetadataDocumentId",
+          "signerDeviceId",
+          "signerKeyFingerprint",
           "signature"
         ],
         "additionalProperties": false,
@@ -10108,6 +10139,10 @@
           "signedAt": {
             "type": "string"
           },
+          "signerDeviceId": {
+            "type": "string",
+            "description": "Signer device name (`device:<deviceId>:<stateHash>` for device-signed states, or a non-device name for root-signed states)."
+          },
           "signerUserId": {
             "type": "string"
           },
@@ -10145,6 +10180,7 @@
           "projectionRoot",
           "signature",
           "signedAt",
+          "signerDeviceId",
           "signerUserId",
           "signerUserKeyFingerprint",
           "stateHash",
@@ -10597,6 +10633,10 @@
                 "pattern": "^(?:19[7-9]\\d|[2-9]\\d{3})-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
                 "type": "string"
               },
+              "signerDeviceId": {
+                "type": "string",
+                "minLength": 1
+              },
               "signerUserId": {
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
                 "type": "string"
@@ -10628,6 +10668,7 @@
               "projectionRoot",
               "signature",
               "signedAt",
+              "signerDeviceId",
               "signerUserId",
               "signerUserKeyFingerprint",
               "version"

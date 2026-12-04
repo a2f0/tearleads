@@ -73,6 +73,7 @@ export {
   type ArtifactSigner,
   deviceSignerName,
   parseArtifactSigner,
+  sameArtifactSignerDevice,
 } from "./core/artifactSigner";
 export {
   computeDocumentBaselineSegmentsDigest,
