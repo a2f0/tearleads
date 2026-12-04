@@ -274,9 +274,9 @@ export async function recoverPurgedSessionOrganization(
   );
   if (!isRecoveryCurrent()) return null;
   // Local ids and projections are already remapped in SQLite; retire cached
-  // stores and projections now so a later finalization failure or supersede
-  // cannot leave live stores pointed at pre-remap ids.
-  dependencies.api.clearWriterProjectionCaches();
+  // stores now so a later finalization failure or supersede cannot leave live
+  // stores pointed at pre-remap ids. Writer-projection caches clear only after
+  // server finalization verifies cleanly.
   dependencies.onRemoteSyncReset?.();
   const finalized = await finalizeRecoveredReplacement({
     api: dependencies.api,
@@ -289,6 +289,7 @@ export async function recoverPurgedSessionOrganization(
     userId,
   });
   if (!finalized) return null;
+  dependencies.api.clearWriterProjectionCaches();
   session.setContext({
     containerId: replacement.containerId,
     defaultOrganizationId: replacement.organizationId,
