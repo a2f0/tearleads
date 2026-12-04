@@ -666,7 +666,10 @@ exports those types and the facade's type, `UserDevices`. Sessions report the
 device that opened them as `UserSession.deviceId` and expose
 `SessionSnapshot.signInRefusal` (`"device_removed" | null`) and
 `Session.deviceSignInRemoved` when sign-in was refused because this install's
-device was removed from the user's device chain.
+device was removed from the user's device chain. Sign-in fails closed without
+falling back to the root key whenever the local database is not ready, the
+identity trust domain is unset, or the local enrollment lookup fails or reports
+`removed`.
 
 ## Package Contract
 

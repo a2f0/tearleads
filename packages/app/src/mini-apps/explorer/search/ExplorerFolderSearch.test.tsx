@@ -313,7 +313,7 @@ test("the folder search sees the system containers Explorer lists, built-in ones
   const userSystemContainers = await deriveUserSystemContainers({
     organizationId: "org-1",
     rootContainerId: null,
-    signingPublicKey: new Uint8Array(32).fill(7),
+    signingPrivateKey: new Uint8Array(32).fill(7),
   });
   // What Explorer lists with the built-in-system-containers flag on.
   const visibleSystemSlots = getExplorerVisibleSystemSlots(

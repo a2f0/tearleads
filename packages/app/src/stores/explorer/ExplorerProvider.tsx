@@ -146,13 +146,16 @@ export function ExplorerProvider({
     runtime,
     view,
   } = useDeviceFirstContainerContents();
+  const storeSnapshot = useTearleadsExternalStoreSnapshot(store);
   const {
     builtInSystemContainers,
     contactsSystemSlot,
     trashSystemSlot,
     visibleSystemSlots,
   } = useExplorerSystemProvisioning({
+    nodes: storeSnapshot.nodes,
     organizationId: runtime.auth.organizationId,
+    rootContainerId: runtime.state.containerId,
     showBuiltInSystemContainers,
     logError: tearleads.logError,
   });

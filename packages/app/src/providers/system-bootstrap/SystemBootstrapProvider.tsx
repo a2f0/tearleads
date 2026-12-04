@@ -15,6 +15,7 @@ import {
   findExplorerSystemNode,
 } from "../../stores/explorer/ExplorerSystemContainers";
 import {
+  allUserSystemContainerSlots,
   findUserSystemContainer,
   type UserSystemContainer,
 } from "../../stores/systemContainers";
@@ -64,7 +65,7 @@ function useSystemBootstrapInput(input: {
   const contactsContainer = contactsSystemContainer
     ? findExplorerSystemNode(
         input.storeNodes,
-        contactsSystemContainer.systemSlot,
+        allUserSystemContainerSlots(contactsSystemContainer),
         appData.auth.organizationId,
         appData.state.containerId,
       )
@@ -93,13 +94,12 @@ function useSystemBootstrapInput(input: {
 
     return {
       appData,
-      bootstrapContacts: input.bootstrapContacts && hasContactsSystemContainer,
+      bootstrapContacts: input.bootstrapContacts,
       containerContentsStore: input.store,
       systemContainers: input.systemContainers,
       targetKey: createSystemBootstrapTargetKey({
         appData,
-        bootstrapContacts:
-          input.bootstrapContacts && hasContactsSystemContainer,
+        bootstrapContacts: input.bootstrapContacts,
         contactsContainer,
         systemContainers: input.systemContainers,
       }),

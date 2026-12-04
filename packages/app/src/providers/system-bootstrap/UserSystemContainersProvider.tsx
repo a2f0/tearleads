@@ -1,7 +1,6 @@
 import {
   createContext,
   type PropsWithChildren,
-  useCallback,
   useContext,
   useMemo,
 } from "react";
@@ -12,7 +11,6 @@ import {
 } from "../../stores/systemContainers";
 import { useAsyncDerivedState } from "../../utils/useAsyncDerivedState";
 import { useTearleads, useTearleadsRuntime } from "../sdk/TearleadsProvider";
-import { useTearleadsExternalValue } from "../sdk/useTearleadsSubscription";
 
 const UserSystemContainersContext =
   createContext<ReadonlyArray<UserSystemContainer> | null>(null);
@@ -24,32 +22,31 @@ async function deriveScopedContainers(scope: SystemContainerScope) {
   return { scope, containers: await deriveUserSystemContainers(scope) };
 }
 
-const NOOP_UNSUBSCRIBE = () => undefined;
-
 export function UserSystemContainersProvider({ children }: PropsWithChildren) {
   const runtime = useTearleadsRuntime();
   const tearleads = useTearleads();
-  const subscribeIdentity = useCallback(
-    (listener: () => void) =>
-      tearleads.identity?.subscribe?.(listener) ?? NOOP_UNSUBSCRIBE,
-    [tearleads],
-  );
-  const rootIdentity = useTearleadsExternalValue(
-    subscribeIdentity,
-    () => tearleads.identity?.rootIdentity ?? null,
-  );
-  const signingPublicKey =
-    rootIdentity?.signingPublicKey ??
-    runtime.crypto.signingKeyPair?.signingPublicKey ??
-    null;
+  const epoch1UserEncryptionSecretKey =
+    runtime.crypto.userEncryptionSecretKeys?.[0] ?? null;
+  const signingPrivateKey =
+    runtime.crypto.signingKeyPair?.signingPrivateKey ?? null;
   const organizationId = runtime.auth.organizationId;
   const rootContainerId = runtime.state.containerId;
   const scope = useMemo(
     () =>
-      signingPublicKey
-        ? { signingPublicKey, organizationId, rootContainerId }
+      epoch1UserEncryptionSecretKey || signingPrivateKey
+        ? {
+            epoch1UserEncryptionSecretKey,
+            organizationId,
+            rootContainerId,
+            signingPrivateKey,
+          }
         : null,
-    [signingPublicKey, organizationId, rootContainerId],
+    [
+      epoch1UserEncryptionSecretKey,
+      organizationId,
+      rootContainerId,
+      signingPrivateKey,
+    ],
   );
   const result = useAsyncDerivedState({
     createEmptyValue: emptyResult,

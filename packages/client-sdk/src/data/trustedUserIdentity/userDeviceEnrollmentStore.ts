@@ -92,12 +92,13 @@ export function mayReplaceUserDeviceEnrollment(
   if (
     options?.allowRecoveryReplacement &&
     stored.status === "removed" &&
-    next.status === "enrolled" &&
     next.deviceId !== stored.deviceId &&
-    next.chainVersion > stored.chainVersion
+    ((next.status === "enrolled" && next.chainVersion > stored.chainVersion) ||
+      (next.status === "pending" && next.chainVersion >= stored.chainVersion))
   ) {
     // Explicit root-authorized cold recovery replaces only a `removed` marker
-    // with a brand-new deviceId on a newer chain version, never an active row.
+    // with a brand-new deviceId (`pending` before commit, `enrolled` on a newer
+    // chain version after commit), never an active row.
     return true;
   }
   if (stored.status === "removed" || stored.deviceId !== next.deviceId) {

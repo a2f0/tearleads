@@ -7,6 +7,7 @@ import {
   deriveOrganizationTrashSystemSlot,
 } from "@tearleads/validators/containerSystemSlot";
 import {
+  allUserSystemContainerSlots,
   CONTACTS_CONTAINER_NAME,
   findUserSystemContainer,
   isTrashSystemContainerNode,
@@ -163,16 +164,14 @@ type SystemContainerLookupNode = Pick<
   "id" | "organizationId" | "parentId" | "systemSlot"
 >;
 
-export function findExplorerSystemNode<T extends SystemContainerLookupNode>(
-  nodes: ReadonlyArray<T> | null | undefined,
-  systemSlot: ContainerSystemSlot | null,
+function findExplorerSystemNodeForSingleSlot<
+  T extends SystemContainerLookupNode,
+>(
+  nodes: ReadonlyArray<T>,
+  systemSlot: ContainerSystemSlot,
   organizationId?: string | null | undefined,
   rootContainerId?: string | null | undefined,
 ): T | null {
-  if (!systemSlot || !nodes) {
-    return null;
-  }
-
   let fallback: T | null = null;
   for (const node of nodes) {
     if (node.systemSlot !== systemSlot) {
@@ -189,15 +188,61 @@ export function findExplorerSystemNode<T extends SystemContainerLookupNode>(
       fallback ??= node;
     }
   }
-
   return fallback;
+}
+
+export function findExplorerSystemNode<T extends SystemContainerLookupNode>(
+  nodes: ReadonlyArray<T> | null | undefined,
+  systemSlot: ContainerSystemSlot | ReadonlyArray<ContainerSystemSlot> | null,
+  organizationId?: string | null | undefined,
+  rootContainerId?: string | null | undefined,
+): T | null {
+  if (!systemSlot || !nodes) {
+    return null;
+  }
+  if (typeof systemSlot === "string") {
+    return findExplorerSystemNodeForSingleSlot(
+      nodes,
+      systemSlot,
+      organizationId,
+      rootContainerId,
+    );
+  }
+  for (const candidateSlot of systemSlot) {
+    const found = findExplorerSystemNodeForSingleSlot(
+      nodes,
+      candidateSlot,
+      organizationId,
+      rootContainerId,
+    );
+    if (found) return found;
+  }
+  return null;
+}
+
+export function resolveActiveUserSystemContainerSlot<
+  T extends SystemContainerLookupNode,
+>(
+  nodes: ReadonlyArray<T> | null | undefined,
+  systemContainer: UserSystemContainer | null,
+  organizationId?: string | null | undefined,
+  rootContainerId?: string | null | undefined,
+): ContainerSystemSlot | null {
+  if (!systemContainer) return null;
+  const existing = findExplorerSystemNode(
+    nodes,
+    allUserSystemContainerSlots(systemContainer),
+    organizationId,
+    rootContainerId,
+  );
+  return existing?.systemSlot ?? systemContainer.systemSlot;
 }
 
 export function getExplorerSystemContainerId<
   T extends SystemContainerLookupNode,
 >(
   nodes: ReadonlyArray<T> | null | undefined,
-  systemSlot: ContainerSystemSlot | null,
+  systemSlot: ContainerSystemSlot | ReadonlyArray<ContainerSystemSlot> | null,
   organizationId?: string | null | undefined,
   rootContainerId?: string | null | undefined,
 ): string | null {
@@ -375,23 +420,10 @@ export function isContainerUnderTrashByLookup(
   return false;
 }
 
-function findExplorerSystemContainerSlot(
-  systemContainers: ReadonlyArray<UserSystemContainer>,
-  kind: UserSystemContainer["kind"],
-): ContainerSystemSlot | null {
-  return findUserSystemContainer(systemContainers, kind)?.systemSlot ?? null;
-}
-
-export function findContactsSystemContainerSlot(
-  systemContainers: ReadonlyArray<UserSystemContainer>,
-): ContainerSystemSlot | null {
-  return findExplorerSystemContainerSlot(systemContainers, "contacts");
-}
-
 export function findTrashSystemContainerSlot(
   systemContainers: ReadonlyArray<UserSystemContainer>,
 ): ContainerSystemSlot | null {
-  return findExplorerSystemContainerSlot(systemContainers, "trash");
+  return findUserSystemContainer(systemContainers, "trash")?.systemSlot ?? null;
 }
 
 export function getExplorerVisibleSystemSlots(
@@ -404,7 +436,9 @@ export function getExplorerVisibleSystemSlots(
 
   const visibleSlots = new Set<ContainerSystemSlot>();
   for (const systemContainer of systemContainers) {
-    visibleSlots.add(systemContainer.systemSlot);
+    for (const slot of allUserSystemContainerSlots(systemContainer)) {
+      visibleSlots.add(slot);
+    }
   }
   for (const systemSlot of extraSystemSlots) {
     visibleSlots.add(systemSlot);

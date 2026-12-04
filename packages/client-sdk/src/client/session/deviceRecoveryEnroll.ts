@@ -10,6 +10,7 @@ import {
 import {
   type loadUserDeviceEnrollment,
   markPendingPersonalOrgRotation,
+  saveUserDeviceEnrollment,
 } from "../../data/trustedUserIdentity";
 import type { Database } from "../runtime/database";
 import { readVerifiedHead, Unavailable } from "./deviceChainRead";
@@ -20,6 +21,7 @@ const RECOVERY_TIMEOUT_MS = 30_000;
 
 export interface EnrollRecoveredDeviceInput {
   readonly api: ApiClient;
+  readonly database: Pick<Database, "execSql">;
   readonly execSql: NonNullable<Database["execSql"]>;
   readonly identityTrustDomain: string;
   readonly label: string | null;
@@ -37,6 +39,7 @@ export interface EnrollRecoveredDeviceInput {
 }
 
 export interface EnrolledRecoveredDevice {
+  readonly deviceKeys: UserDeviceKeys;
   readonly keyEpochSecrets: readonly Uint8Array[];
   readonly progress: UserDeviceChainProgress;
   readonly removedDeviceCount: number;
@@ -73,6 +76,157 @@ function assertLocalEnrollmentReplaceable(
   }
 }
 
+async function persistPendingRecoveredDevice(input: {
+  readonly deviceKeys: UserDeviceKeys;
+  readonly enrollmentInput: EnrollRecoveredDeviceInput;
+  readonly keyEpochSecrets: readonly Uint8Array[];
+  readonly progress: UserDeviceChainProgress | null;
+  readonly stored: Awaited<ReturnType<typeof loadUserDeviceEnrollment>>;
+}): Promise<void> {
+  const { deviceKeys, enrollmentInput, keyEpochSecrets, progress, stored } =
+    input;
+  const scope = {
+    identityTrustDomain: enrollmentInput.identityTrustDomain,
+    userId: enrollmentInput.userId,
+  };
+  const assertDbCurrent = () => {
+    if (enrollmentInput.database.execSql !== enrollmentInput.execSql) {
+      throw new Unavailable("local database changed during recovery");
+    }
+  };
+  if (stored?.status === "enrolled") {
+    const existingOnChain = progress?.devices.find(
+      (device) => device.deviceId === stored.deviceId,
+    );
+    if (!existingOnChain || existingOnChain.removedVersion === null) {
+      // Do not overwrite an active local enrollment before the commit lands;
+      // if commit fails transiently, the existing active device remains intact.
+      return;
+    }
+    await saveUserDeviceEnrollment(
+      enrollmentInput.execSql,
+      scope,
+      { deviceId: stored.deviceId, status: "removed" },
+      assertDbCurrent,
+    );
+  }
+  await saveUserDeviceEnrollment(
+    enrollmentInput.execSql,
+    scope,
+    {
+      checkpoint: progress ? userDeviceStateCheckpoint(progress) : null,
+      deviceId: deviceKeys.deviceId,
+      encapsulationKeyPair: deviceKeys.encapsulationKeyPair,
+      keyEpochSecrets,
+      signingKeyPair: deviceKeys.signingKeyPair,
+      status: "pending",
+    },
+    assertDbCurrent,
+    { allowRecoveryReplacement: true },
+  );
+}
+
+function adoptActivePendingRecoveryDevice(
+  stored: Awaited<ReturnType<typeof loadUserDeviceEnrollment>>,
+  progress: UserDeviceChainProgress | null,
+  priorSecrets: readonly Uint8Array[],
+): EnrolledRecoveredDevice | null {
+  if (
+    stored?.status !== "pending" ||
+    !progress?.devices.some(
+      (device) =>
+        device.deviceId === stored.deviceId && device.removedVersion === null,
+    )
+  ) {
+    return null;
+  }
+  return {
+    deviceKeys: {
+      deviceId: stored.deviceId,
+      encapsulationKeyPair: stored.encapsulationKeyPair,
+      signingKeyPair: stored.signingKeyPair,
+    },
+    keyEpochSecrets: priorSecrets,
+    progress,
+    removedDeviceCount: 0,
+  };
+}
+
+async function authorAndCommitRecoveryDevice(input: {
+  readonly deadlinedInput: Deadlined;
+  readonly deviceKeys: UserDeviceKeys;
+  readonly enrollmentInput: EnrollRecoveredDeviceInput;
+  readonly identity: {
+    readonly rootRecoveryPublicKey: Uint8Array;
+    readonly rootSigningPublicKey: Uint8Array;
+    readonly userId: string;
+  };
+  readonly keyEpochSecrets: readonly Uint8Array[];
+  readonly progress: UserDeviceChainProgress | null;
+  readonly removeDeviceIds: readonly string[];
+}): Promise<EnrolledRecoveredDevice | null> {
+  const {
+    deadlinedInput,
+    deviceKeys,
+    enrollmentInput,
+    identity,
+    keyEpochSecrets,
+    progress,
+    removeDeviceIds,
+  } = input;
+  const authored = await authorUserDeviceState({
+    addDevices: [
+      {
+        deviceId: deviceKeys.deviceId,
+        encapsulationPublicKey: deviceKeys.encapsulationKeyPair.publicKey,
+        label: enrollmentInput.label,
+        signingPublicKey: deviceKeys.signingKeyPair.signingPublicKey,
+      },
+    ],
+    identity,
+    keyEpochSecrets,
+    progress,
+    removeDeviceIds,
+    signedAt: new Date().toISOString(),
+    signer: {
+      kind: "root",
+      signingPrivateKey: enrollmentInput.rootSigningKeyPair.signingPrivateKey,
+    },
+  });
+  if (removeDeviceIds.length > 0) {
+    await markPendingPersonalOrgRotation(
+      enrollmentInput.execSql,
+      {
+        identityTrustDomain: enrollmentInput.identityTrustDomain,
+        userId: enrollmentInput.userId,
+      },
+      authored.bundle.link.state.keyEpoch,
+    );
+  }
+  const result = await enrollmentInput.api.commitUserDeviceStateResult(
+    authored.bundle,
+    deadlinedInput.request,
+  );
+  if (!result.ok) {
+    if (result.status === 409) return null;
+    throw new Unavailable(result.message);
+  }
+  const committed = userDeviceStateCheckpoint(authored.progress);
+  if (
+    result.data.head.userId !== committed.userId ||
+    result.data.head.version !== committed.version ||
+    result.data.head.stateHash !== committed.stateHash
+  ) {
+    throw new Unavailable("the server reported a head it was not sent");
+  }
+  return {
+    deviceKeys,
+    keyEpochSecrets,
+    progress: authored.progress,
+    removedDeviceCount: removeDeviceIds.length,
+  };
+}
+
 async function attemptEnrollRecoveredDevice(
   input: EnrollRecoveredDeviceInput,
   deadlinedInput: Deadlined,
@@ -96,6 +250,22 @@ async function attemptEnrollRecoveredDevice(
         verified: head,
       })
     : [];
+  // If a prior recovery persisted `pending` keys and crashed after the chain
+  // commit landed, adopt that active device instead of authoring a duplicate.
+  const adopted = adoptActivePendingRecoveryDevice(
+    stored,
+    progress,
+    priorSecrets,
+  );
+  if (adopted) return adopted;
+  const deviceKeys: UserDeviceKeys =
+    stored?.status === "pending"
+      ? {
+          deviceId: stored.deviceId,
+          encapsulationKeyPair: stored.encapsulationKeyPair,
+          signingKeyPair: stored.signingKeyPair,
+        }
+      : input.newDevice;
   const removeDeviceIds =
     input.removeOtherDevices && progress
       ? progress.devices
@@ -109,53 +279,24 @@ async function attemptEnrollRecoveredDevice(
     priorSecrets,
     removeDeviceIds.length,
   );
-  const authored = await authorUserDeviceState({
-    addDevices: [
-      {
-        deviceId: input.newDevice.deviceId,
-        encapsulationPublicKey: input.newDevice.encapsulationKeyPair.publicKey,
-        label: input.label,
-        signingPublicKey: input.newDevice.signingKeyPair.signingPublicKey,
-      },
-    ],
+  // Durably persist pending keys BEFORE committing on the chain so a crash
+  // after commit never leaves an active device whose private keys were lost.
+  await persistPendingRecoveredDevice({
+    deviceKeys,
+    enrollmentInput: input,
+    keyEpochSecrets,
+    progress,
+    stored,
+  });
+  return authorAndCommitRecoveryDevice({
+    deadlinedInput,
+    deviceKeys,
+    enrollmentInput: input,
     identity,
     keyEpochSecrets,
     progress,
     removeDeviceIds,
-    signedAt: new Date().toISOString(),
-    signer: {
-      kind: "root",
-      signingPrivateKey: input.rootSigningKeyPair.signingPrivateKey,
-    },
   });
-  if (removeDeviceIds.length > 0) {
-    await markPendingPersonalOrgRotation(
-      input.execSql,
-      { identityTrustDomain: input.identityTrustDomain, userId: input.userId },
-      authored.bundle.link.state.keyEpoch,
-    );
-  }
-  const result = await input.api.commitUserDeviceStateResult(
-    authored.bundle,
-    deadlinedInput.request,
-  );
-  if (!result.ok) {
-    if (result.status === 409) return null;
-    throw new Unavailable(result.message);
-  }
-  const committed = userDeviceStateCheckpoint(authored.progress);
-  if (
-    result.data.head.userId !== committed.userId ||
-    result.data.head.version !== committed.version ||
-    result.data.head.stateHash !== committed.stateHash
-  ) {
-    throw new Unavailable("the server reported a head it was not sent");
-  }
-  return {
-    keyEpochSecrets,
-    progress: authored.progress,
-    removedDeviceCount: removeDeviceIds.length,
-  };
 }
 
 export async function enrollRecoveredDeviceOnChain(

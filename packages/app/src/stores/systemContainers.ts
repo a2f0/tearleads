@@ -26,11 +26,19 @@ export const CONTACTS_CONTAINER_NAME = "Contacts";
 // uses the same initial icon, including racing creators.
 export const CONTACTS_CONTAINER_ICON =
   "theme:address-book" satisfies ThemeIconId;
-// Version 2 derives from the root signing public key so both seed-backed and
-// seedless paired/recovered installs resolve the same slot. Contacts only ever
-// bootstraps in the user's single-user personal organization (see
-// `resolveContactsBootstrapPolicy`), so no co-admin exists to pre-claim it.
-const CONTACTS_CONTAINER_SYSTEM_SLOT_DEFINITION: ContainerSystemSlotDefinition =
+// Version 1 (legacy & offline pre-enrollment) derives from the root signing
+// private key. Version 2 derives from the epoch-1 user encryption secret key
+// (`userEncryptionSecretKeys[0]`): secret from the server and co-admins, yet
+// held by every enrolled install (seed-backed, paired seedless, and recovered)
+// across all subsequent key-epoch rotations.
+const CONTACTS_CONTAINER_SYSTEM_SLOT_V1_DEFINITION: ContainerSystemSlotDefinition =
+  {
+    namespace: "tearleads.contacts",
+    projectorId: "contact",
+    slotId: "contacts",
+    version: 1,
+  };
+const CONTACTS_CONTAINER_SYSTEM_SLOT_V2_DEFINITION: ContainerSystemSlotDefinition =
   {
     namespace: "tearleads.contacts",
     projectorId: "contact",
@@ -116,6 +124,19 @@ export interface UserSystemContainer {
   // containers.
   readonly provisionedAtOrganizationCreation: boolean;
   readonly systemSlot: ContainerSystemSlot;
+  /** Earlier-version slots accepted when resolving an existing system folder. */
+  readonly legacySystemSlots?: ReadonlyArray<ContainerSystemSlot> | undefined;
+}
+
+export function allUserSystemContainerSlots(
+  systemContainer: Pick<
+    UserSystemContainer,
+    "legacySystemSlots" | "systemSlot"
+  >,
+): ReadonlyArray<ContainerSystemSlot> {
+  return systemContainer.legacySystemSlots?.length
+    ? [systemContainer.systemSlot, ...systemContainer.legacySystemSlots]
+    : [systemContainer.systemSlot];
 }
 
 export const USER_SYSTEM_CONTAINER_DEFINITIONS: readonly UserSystemContainerDefinition[] =
@@ -278,13 +299,15 @@ export function getUserSystemContainerRulesByKind(
 }
 
 export interface SystemContainerScope {
-  signingPublicKey: Uint8Array | null;
+  epoch1UserEncryptionSecretKey?: Uint8Array | null | undefined;
+  signingPrivateKey: Uint8Array | null;
   organizationId: string | null;
   rootContainerId: string | null;
 }
 
 export async function deriveUserSystemContainers({
-  signingPublicKey,
+  epoch1UserEncryptionSecretKey = null,
+  signingPrivateKey,
   organizationId,
   rootContainerId,
 }: SystemContainerScope): Promise<ReadonlyArray<UserSystemContainer>> {
@@ -292,23 +315,40 @@ export async function deriveUserSystemContainers({
     organizationId ??
     (rootContainerId &&
       (await deriveRegistrationOrganizationId(rootContainerId)));
-  // Derived from the root signing public key so both seed-backed and seedless
-  // paired/recovered installs resolve the exact same Contacts system slot.
-  const contactsSlot = signingPublicKey
+  const contactsV2Slot = epoch1UserEncryptionSecretKey
     ? await deriveContainerSystemSlot({
-        definition: CONTACTS_CONTAINER_SYSTEM_SLOT_DEFINITION,
-        secretKey: signingPublicKey,
+        definition: CONTACTS_CONTAINER_SYSTEM_SLOT_V2_DEFINITION,
+        secretKey: epoch1UserEncryptionSecretKey,
       })
     : null;
+  const contactsV1Slot = signingPrivateKey
+    ? await deriveContainerSystemSlot({
+        definition: CONTACTS_CONTAINER_SYSTEM_SLOT_V1_DEFINITION,
+        secretKey: signingPrivateKey,
+      })
+    : null;
+  const contactsSlot = contactsV2Slot ?? contactsV1Slot;
+  const legacyContactsSlots =
+    contactsV2Slot && contactsV1Slot ? [contactsV1Slot] : undefined;
   const trashSlot = trashOrganizationId
     ? deriveOrganizationTrashSystemSlot(trashOrganizationId)
     : null;
   return USER_SYSTEM_CONTAINER_DEFINITIONS.flatMap(
     ({ icon, kind, name, provisionedAtOrganizationCreation }) => {
       const systemSlot = kind === "contacts" ? contactsSlot : trashSlot;
-      return systemSlot
-        ? [{ icon, kind, name, provisionedAtOrganizationCreation, systemSlot }]
-        : [];
+      if (!systemSlot) return [];
+      const legacySystemSlots =
+        kind === "contacts" ? legacyContactsSlots : undefined;
+      return [
+        {
+          icon,
+          kind,
+          ...(legacySystemSlots ? { legacySystemSlots } : {}),
+          name,
+          provisionedAtOrganizationCreation,
+          systemSlot,
+        },
+      ];
     },
   );
 }

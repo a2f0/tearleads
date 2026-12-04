@@ -4,7 +4,10 @@ import type {
 } from "@tearleads/client-sdk";
 import { useEffect, useRef } from "react";
 import { findExplorerSystemNode } from "../../stores/explorer/ExplorerSystemContainers";
-import type { UserSystemContainer } from "../../stores/systemContainers";
+import {
+  allUserSystemContainerSlots,
+  type UserSystemContainer,
+} from "../../stores/systemContainers";
 import {
   INITIAL_PROVISIONED_PULL_STATE,
   PROVISIONED_PULL_INTERVAL_MS,
@@ -69,13 +72,13 @@ export function usePromoteLocalSystemContainers(input: {
       return;
     }
     for (const systemContainer of systemContainers) {
-      const slot = systemContainer.systemSlot;
       const node = findExplorerSystemNode(
         snapshotNodes,
-        slot,
+        allUserSystemContainerSlots(systemContainer),
         currentOrganizationId,
         currentRootContainerId,
       );
+      const slot = node?.systemSlot ?? systemContainer.systemSlot;
       if (
         node?.syncState.status !== "local-only" ||
         promotingSystemSlotsRef.current.has(slot)

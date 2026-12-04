@@ -45,11 +45,10 @@ export async function authenticateSession(
 }
 
 /**
- * Enrolls this install in the user's device chain. A renewal keeps the
- * enrollment of the sign-in it renews, unless its device key was refused,
- * which the caller reports as not a renewal: a removed install finds its
- * removal there and stops offering the key. The sign-in check login held ended when
- * the context committed, so enrollment gets one for the session it belongs to.
+ * Enrolls this install in the user's device chain on fresh sign-ins. Renewals
+ * never enroll (a removed device fails sign-in without falling back to root).
+ * The sign-in check login held ended when the context committed, so enrollment
+ * gets one for the session it belongs to.
  */
 async function enrollAfterSignIn(
   dependencies: SessionDependencies,

@@ -32,7 +32,10 @@ import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
 import { useTearleadsExternalStoreSnapshot } from "../../providers/sdk/useTearleadsSubscription";
 import { useUserSystemContainers } from "../../providers/system-bootstrap/UserSystemContainersProvider";
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
-import { getExplorerSystemContainerId } from "../explorer/ExplorerSystemContainers";
+import {
+  getExplorerSystemContainerId,
+  resolveActiveUserSystemContainerSlot,
+} from "../explorer/ExplorerSystemContainers";
 import {
   CONTACTS_CONTAINER_ICON,
   CONTACTS_CONTAINER_NAME,
@@ -133,8 +136,18 @@ function useContactsSystemContainerResolution(input: {
 }) {
   const { appData, nodes } = input;
   const systemContainers = useUserSystemContainers();
-  const contactsSystemSlot =
-    findUserSystemContainer(systemContainers, "contacts")?.systemSlot ?? null;
+  const contactsSystemContainer = findUserSystemContainer(
+    systemContainers,
+    "contacts",
+  );
+  const contactsSystemSlot = resolveActiveUserSystemContainerSlot(
+    nodes,
+    contactsSystemContainer,
+    appData.auth.isAuthenticated
+      ? (appData.auth.defaultOrganizationId ?? null)
+      : appData.auth.organizationId,
+    appData.state.containerId,
+  );
   const contactsContainer = useMemo(() => {
     // Contacts is a personal system container. Activating a custom org changes
     // the tree runtime, but the Contacts projection must stay on the

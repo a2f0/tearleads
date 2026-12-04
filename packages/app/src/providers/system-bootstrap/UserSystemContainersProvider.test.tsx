@@ -1,6 +1,10 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { act, cleanup, render } from "@testing-library/react";
 import { useEffect } from "react";
+import {
+  findExplorerSystemNode,
+  resolveActiveUserSystemContainerSlot,
+} from "../../stores/explorer/ExplorerSystemContainers";
 import * as SystemContainers from "../../stores/systemContainers";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";
 import {
@@ -29,7 +33,7 @@ function deferred<T>(): Deferred<T> {
 test("derives user system containers once per identity and organization for all consumers", async () => {
   const firstKey = new Uint8Array([1]);
   const secondKey = new Uint8Array([2]);
-  let signingPublicKey = firstKey;
+  let signingPrivateKey = firstKey;
   let organizationId = "first-org";
   const pendingByKey = new Map<
     Uint8Array,
@@ -38,7 +42,7 @@ test("derives user system containers once per identity and organization for all 
   const derive = spyOn(
     SystemContainers,
     "deriveUserSystemContainers",
-  ).mockImplementation(({ signingPublicKey: key }) => {
+  ).mockImplementation(({ signingPrivateKey: key }) => {
     const pending =
       deferred<ReadonlyArray<SystemContainers.UserSystemContainer>>();
     if (key) pendingByKey.set(key, pending);
@@ -49,7 +53,7 @@ test("derives user system containers once per identity and organization for all 
       ({
         state: { containerId: "root" },
         auth: { organizationId },
-        crypto: { signingKeyPair: { signingPublicKey } },
+        crypto: { signingKeyPair: { signingPrivateKey } },
       }) as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>,
   );
   spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
@@ -112,7 +116,7 @@ test("derives user system containers once per identity and organization for all 
   expect(firstConsumerValues.at(-1)).toBe(firstContainers);
   expect(secondConsumerValues.at(-1)).toBe(firstContainers);
 
-  signingPublicKey = secondKey;
+  signingPrivateKey = secondKey;
   view.rerender(<Harness tick={1} />);
   expect(derive).toHaveBeenCalledTimes(2);
   expect(firstConsumerValues.at(-1)).toEqual([]);
@@ -138,12 +142,67 @@ test("derives user system containers once per identity and organization for all 
   expect(secondConsumerValues.at(-1)).toEqual([]);
 });
 
-test("derives both Contacts and Trash slots for seedless device-backed identities", async () => {
-  const signingPublicKey = new Uint8Array(32).fill(9);
-  const containers = await SystemContainers.deriveUserSystemContainers({
-    organizationId: "11111111-1111-4111-8111-111111111111",
+test("derives secret-keyed v2 Contacts for seedless devices and preserves existing v1 Contacts continuity", async () => {
+  const epoch1Secret = new Uint8Array(32).fill(0x22);
+  const signingPrivateKey = new Uint8Array(32).fill(0x11);
+  const orgId = "11111111-1111-4111-8111-111111111111";
+
+  // Seedless paired/recovered device has only epoch1UserEncryptionSecretKey.
+  const seedless = await SystemContainers.deriveUserSystemContainers({
+    epoch1UserEncryptionSecretKey: epoch1Secret,
+    organizationId: orgId,
     rootContainerId: null,
-    signingPublicKey,
+    signingPrivateKey: null,
   });
-  expect(containers.map((item) => item.kind)).toEqual(["contacts", "trash"]);
+  expect(seedless.map((item) => item.kind)).toEqual(["contacts", "trash"]);
+
+  // Seed-backed enrolled device derives the exact same v2 Contacts slot AND
+  // carries the v1 slot as a legacy fallback for existing accounts.
+  const seedBacked = await SystemContainers.deriveUserSystemContainers({
+    epoch1UserEncryptionSecretKey: epoch1Secret,
+    organizationId: orgId,
+    rootContainerId: null,
+    signingPrivateKey,
+  });
+  const seedlessContacts = SystemContainers.findUserSystemContainer(
+    seedless,
+    "contacts",
+  );
+  const seedBackedContacts = SystemContainers.findUserSystemContainer(
+    seedBacked,
+    "contacts",
+  );
+  expect(seedlessContacts?.systemSlot).toBe(seedBackedContacts?.systemSlot);
+  expect(seedBackedContacts?.legacySystemSlots).toHaveLength(1);
+  const v1Slot = seedBackedContacts?.legacySystemSlots?.[0] ?? null;
+  expect(v1Slot).not.toBeNull();
+  expect(v1Slot).not.toBe(seedBackedContacts?.systemSlot);
+
+  // Existing v1 Contacts container resolves without creating a second Contacts folder.
+  const existingV1Nodes = [
+    {
+      id: "legacy-contacts-id",
+      organizationId: orgId,
+      parentId: "root-1",
+      systemSlot: v1Slot,
+    },
+  ];
+  expect(
+    findExplorerSystemNode(
+      existingV1Nodes,
+      seedBackedContacts
+        ? SystemContainers.allUserSystemContainerSlots(seedBackedContacts)
+        : null,
+      orgId,
+      "root-1",
+    )?.id,
+  ).toBe("legacy-contacts-id");
+  expect(
+    resolveActiveUserSystemContainerSlot(
+      existingV1Nodes,
+      seedBackedContacts,
+      orgId,
+      "root-1",
+    ),
+  ).toBe(v1Slot);
 });

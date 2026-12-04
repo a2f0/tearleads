@@ -3,7 +3,10 @@ import type {
   ContainerNode,
 } from "@tearleads/client-sdk";
 import { findExplorerSystemNode } from "../../stores/explorer/ExplorerSystemContainers";
-import type { UserSystemContainer } from "../../stores/systemContainers";
+import {
+  allUserSystemContainerSlots,
+  type UserSystemContainer,
+} from "../../stores/systemContainers";
 
 function findExistingSystemContainer(
   currentOrganizationId: string | null | undefined,
@@ -13,7 +16,7 @@ function findExistingSystemContainer(
 ): ContainerNode | null {
   return findExplorerSystemNode(
     store.getSnapshot().nodes,
-    systemContainer.systemSlot,
+    allUserSystemContainerSlots(systemContainer),
     currentOrganizationId,
     currentRootContainerId,
   );
@@ -40,7 +43,7 @@ export async function ensureSystemBootstrapContainer(input: {
     // keep that correction local and let the later promotion carry it up.
     if (!hasConfiguredIcon) {
       return input.store.ensureSystemContainer(
-        input.systemContainer.systemSlot,
+        existing.systemSlot ?? input.systemContainer.systemSlot,
         input.systemContainer.name,
         {
           deferRemoteBootstrap: true,

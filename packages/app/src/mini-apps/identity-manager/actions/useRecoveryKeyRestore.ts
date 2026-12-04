@@ -318,6 +318,16 @@ export function useRecoveryKeyRestore(feedback: RecoveryKeyFeedback) {
 
   useRecoveryKeyPrivacy(() => {
     setRestorePassphrase("");
+    // Switching apps to read a TOTP code triggers page-hide; keep a login-only
+    // 2FA prompt alive since it holds no recovery phrase, while clearing any
+    // recovery-mode prompt that carries the raw phrase.
+    const current = stateRef.current;
+    if (
+      current.status === "awaiting-two-factor" &&
+      current.pending.mode === "login"
+    ) {
+      return;
+    }
     dispatch({ type: "reset" });
   });
   useEffect(() => {

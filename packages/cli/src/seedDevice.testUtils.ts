@@ -24,8 +24,11 @@ export async function onFreshDevice(
     async (session) => {
       const { sdk } = session;
       const { nodes } = await loadFolderTree(session);
-      const keys = sdk.identity.signingKeyPair;
-      if (!keys || !input.rootContainerId)
+      const epoch1Secret =
+        sdk.runtime.input().crypto.userEncryptionSecretKeys?.[0] ?? null;
+      const secretKey =
+        epoch1Secret ?? sdk.identity.signingKeyPair?.signingPrivateKey ?? null;
+      if (!secretKey || !input.rootContainerId)
         throw new Error("Missing account root or keys");
       // Resolve the Contacts mini-app's system slot from the second device's
       // identity and the downloaded tree, without provisioning anything.
@@ -34,9 +37,9 @@ export async function onFreshDevice(
           namespace: "tearleads.contacts",
           projectorId: "contact",
           slotId: "contacts",
-          version: 2,
+          version: epoch1Secret ? 2 : 1,
         },
-        secretKey: keys.signingPublicKey,
+        secretKey,
       });
       const matchingFolders = nodes.filter(
         (node) =>

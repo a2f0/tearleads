@@ -25,15 +25,18 @@ async function waitForStoreReady(store: {
 }
 
 export async function continuityContactsDefinition(sdk: Tearleads) {
-  const signingPublicKey =
-    sdk.identity.rootIdentity?.signingPublicKey ??
-    sdk.identity.signingKeyPair?.signingPublicKey ??
-    null;
-  if (!signingPublicKey) {
-    throw new Error("create Contacts requires a signing identity.");
+  const epoch1UserEncryptionSecretKey =
+    sdk.runtime.input().crypto.userEncryptionSecretKeys?.[0] ?? null;
+  const signingPrivateKey =
+    sdk.identity.signingKeyPair?.signingPrivateKey ?? null;
+  if (!epoch1UserEncryptionSecretKey && !signingPrivateKey) {
+    throw new Error(
+      "create Contacts requires an enrolled user encryption key or signing key pair.",
+    );
   }
   const systemContainers = await deriveUserSystemContainers({
-    signingPublicKey,
+    epoch1UserEncryptionSecretKey,
+    signingPrivateKey,
     rootContainerId: sdk.session.containerId,
     organizationId: sdk.session.organizationId,
   });

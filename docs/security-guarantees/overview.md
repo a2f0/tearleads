@@ -100,23 +100,27 @@ binds only to its own user's create. Transactions recheck the durable binding.
 
 ## Recovery Key Disclosure
 
-The recovery QR (in Identity Manager and the Pair Device system tray app), like
-the printed recovery key, contains the plaintext recovery phrase. It is
-generated and decoded locally, with the same acknowledgement as revealing the
-phrase. In Identity Manager, scanning stages a
-validated phrase for the existing restore/login flow. During onboarding, a
-device with no identity has nothing a restore could replace, so a validated
-scan restores at once, from the first valid recovery QR the live camera reads,
-and the phrase is never shown in a field. Validation proves the phrase's format
-and checksum, not its ownership; users must scan their own backup, since
-restoring another person's QR selects that person's identity, and onboarding
-offers no chance to review the phrase first. Revealed keys are hidden and
-staged restore phrases are cleared on page hiding or backgrounding, but this
-cannot prevent screenshots or photographs. Every platform, native shells
-included, scans live camera frames in memory: each frame's pixel copy is
-zeroed after decoding, the scratch canvas is released when the scan stops, and
-no photo or temporary file is written. Any retained image of the QR grants the
-same identity access as the recovery phrase itself.
+The recovery QR (in Identity Manager), like the printed recovery key, contains
+the plaintext recovery phrase; the Pair Device system tray app instead uses
+mutually authenticated public-key device pairing so paired installs hold only
+their own device keys and never receive root private keys or the recovery
+phrase. Removed installs never silently fall back to root-key sign-in and
+require explicit cold recovery (which enrolls a fresh device and discards the
+root private keys) or re-pairing. The recovery QR is generated and decoded
+locally, with the same acknowledgement as revealing the phrase. In Identity
+Manager, scanning stages a validated phrase for the existing restore/login
+flow. During onboarding, a device with no identity has nothing a restore could
+replace, so a validated scan restores at once, from the first valid recovery QR
+the live camera reads, and the phrase is never shown in a field. Validation
+proves the phrase's format and checksum, not its ownership; users must scan
+their own backup, since restoring another person's QR selects that person's
+identity, and onboarding offers no chance to review the phrase first. Revealed
+keys are hidden and staged restore phrases are cleared on page hiding or
+backgrounding, but this cannot prevent screenshots or photographs. Every
+platform, native shells included, scans live camera frames in memory: each
+frame's pixel copy is zeroed after decoding, the scratch canvas is released
+when the scan stops, and no photo or temporary file is written. Any retained
+image of the QR grants the same identity access as the recovery phrase itself.
 
 ## Document Decrypt Verdicts Do Not Depend On The Reader's Key
 

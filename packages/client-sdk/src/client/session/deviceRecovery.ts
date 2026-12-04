@@ -247,6 +247,7 @@ async function executeRecoveryWithDerivedKeys(input: {
     const newDevice = generateUserDeviceKeys();
     const enrolled = await enrollRecoveredDeviceOnChain({
       api: dependencies.api,
+      database: dependencies.database,
       execSql,
       identityTrustDomain,
       label: input.normalizedLabel,
@@ -259,7 +260,7 @@ async function executeRecoveryWithDerivedKeys(input: {
     const checkpoint = await persistEnrolledDeviceIdentity({
       allowRecoveryReplacement: true,
       database: dependencies.database,
-      deviceKeys: newDevice,
+      deviceKeys: enrolled.deviceKeys,
       execSql,
       identityTrustDomain,
       keyEpochSecrets: enrolled.keyEpochSecrets,
@@ -275,7 +276,7 @@ async function executeRecoveryWithDerivedKeys(input: {
       dependencies,
       enrolled,
       execSql,
-      newDevice,
+      newDevice: enrolled.deviceKeys,
       onSessionCommitted: () => {
         committed = true;
       },
