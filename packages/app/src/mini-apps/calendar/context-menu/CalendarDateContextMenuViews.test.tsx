@@ -151,8 +151,10 @@ test("Month view right-click opens date menu for cells and ignores weekday heade
           entriesByDay={monthEntries}
           onCreateAtDate={() => undefined}
           onDateContextMenu={onDateContextMenu}
+          onNext={() => undefined}
           onOpenDay={() => undefined}
           onOpenEntry={() => undefined}
+          onPrev={() => undefined}
           todayIso="2026-12-01"
           weekStartsOn={0}
         />
@@ -244,8 +246,10 @@ test("TimeGrid right-click targets day headers, all-day cells, and timed slots i
             label="Time grid"
             onCreateAtSlot={() => undefined}
             onDateContextMenu={onDateContextMenu}
+            onNext={() => undefined}
             onOpenDay={withOpenDay ? () => undefined : undefined}
             onOpenEntry={() => undefined}
+            onPrev={() => undefined}
             todayIso="2026-12-01"
           />
         )}
