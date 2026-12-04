@@ -259,9 +259,10 @@ async function recordRejectedDocumentMove(input: {
   unavailable: boolean;
 }): Promise<void> {
   await recordPendingDocumentMoveIntentError({
-    // A permission denial parks the intent for the access-restored signal
-    // instead of replaying on every structural pass (row 7).
-    denied: input.failure.sawPermissionDenial,
+    // A permission denial or carried-rekey cap parks the intent out of routine
+    // structural replays until access/capacity changes, next launch, or retry.
+    denied:
+      input.failure.sawPermissionDenial || input.failure.sawCarriedRekeyLimit,
     documentId: input.intent.documentId,
     expectedIntentId: input.intent.id,
     expectedUpdatedAt: input.intent.updatedAt,
@@ -322,9 +323,10 @@ async function settleMovedDocumentIntent<TRuntime>(input: {
     // An unlink refused by a billing pause keeps its link and no error.
     if (input.isSyncBlocked()) return "partial";
     await recordPendingDocumentMoveIntentError({
-      // An unlink refused for permissions parks like any other denied
-      // move (row 7); other partials keep row 15's replay.
-      denied: input.failure.sawPermissionDenial,
+      // An unlink refused for permissions or a link refused for the carry cap
+      // parks out of routine replays; other partials keep row 15's replay.
+      denied:
+        input.failure.sawPermissionDenial || input.failure.sawCarriedRekeyLimit,
       documentId: intent.documentId,
       expectedIntentId: intent.id,
       expectedUpdatedAt: intent.updatedAt,

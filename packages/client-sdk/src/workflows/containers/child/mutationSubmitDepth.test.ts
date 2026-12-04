@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
-import { ContainerPathTooDeepError } from "../../../data/containers/shared/containerPathLimits";
+import {
+  ContainerCarriedRekeyLimitError,
+  ContainerPathTooDeepError,
+} from "../../../data/containers/shared/containerPathLimits";
 import { submitAcknowledgedContainerMutation } from "./mutationSubmit";
 
 type SubmitInput = Parameters<typeof submitAcknowledgedContainerMutation>[0];
@@ -18,12 +21,17 @@ function refusal(code: string) {
   } satisfies SubmitInput;
 }
 
-test("a path-length refusal is final, unlike other refusals", async () => {
+test("structural path-length and carried-rekey cap refusals throw typed errors, unlike retryable refusals", async () => {
   await expect(
     submitAcknowledgedContainerMutation(
       refusal(CONTAINER_MUTATION_ERROR_CODES.pathTooDeep),
     ),
   ).rejects.toBeInstanceOf(ContainerPathTooDeepError);
+  await expect(
+    submitAcknowledgedContainerMutation(
+      refusal(CONTAINER_MUTATION_ERROR_CODES.carriedRekeyLimitReached),
+    ),
+  ).rejects.toBeInstanceOf(ContainerCarriedRekeyLimitError);
   await expect(
     submitAcknowledgedContainerMutation(
       refusal(CONTAINER_MUTATION_ERROR_CODES.stateStale),

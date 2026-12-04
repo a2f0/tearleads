@@ -552,6 +552,7 @@ export {
   buildMaterializedContainerRekeyPlan,
   buildRootContainerCreatePlan,
   ContainerAuthorAccessError,
+  ContainerCarriedRekeyLimitError,
   ContainerKekRepairInaccessibleError,
   ContainerKekRepairRequiredError,
   ContainerKeyringOverrideStaleError,

@@ -36,31 +36,33 @@ export async function countOrganizationCarriedRekeyNodes(
   const result = await executor.execute(sql`
     with recursive seeds as (
       select c.parent_id as id
-      from ${accessManifestContainerGrantProjection} grant_row
-      inner join ${accessManifestHeads} head
-        on head.object_kind = 'container'
-       and head.object_id = grant_row.container_id
-       and head.manifest_hash = grant_row.manifest_hash
+      from ${accessManifestHeads} head
+      inner join ${accessManifestContainerGrantProjection} grant_row
+        on grant_row.manifest_hash = head.manifest_hash
+       and grant_row.container_id = head.object_id
       inner join ${containers} c
-        on c.id = grant_row.container_id
-      where c.organization_id = ${uuidValue(organizationId)}
+        on c.id = head.object_id
+      where head.organization_id = ${uuidValue(organizationId)}
+        and head.object_kind = 'container'
+        and c.organization_id = ${uuidValue(organizationId)}
         and c.depth >= 2
         and c.parent_id is not null
       union
       select c.id as id
-      from ${containers} c
+      from ${accessManifestHeads} head
       inner join ${accessManifestDocumentLinkProjection} link
-        on link.container_id = c.id
-      inner join ${accessManifestHeads} head
-        on head.object_kind = 'document'
-       and head.object_id = link.document_id
-       and head.manifest_hash = link.manifest_hash
-      where c.organization_id = ${uuidValue(organizationId)}
+        on link.manifest_hash = head.manifest_hash
+       and link.document_id = head.object_id
+      inner join ${containers} c
+        on c.id = link.container_id
+      where head.organization_id = ${uuidValue(organizationId)}
+        and head.object_kind = 'document'
+        and c.organization_id = ${uuidValue(organizationId)}
         and c.depth >= 1
         and exists (
           select 1
           from ${accessManifestDocumentLinkProjection} sibling
-          where sibling.manifest_hash = link.manifest_hash
+          where sibling.manifest_hash = head.manifest_hash
             and sibling.container_id <> link.container_id
         )
     ),
@@ -106,4 +108,25 @@ export async function assertOrganizationCarriedRekeyCap(
   if (count > MAX_ROTATION_CONTAINER_REKEYS) {
     throw containerCarriedRekeyLimitReached();
   }
+}
+
+/**
+ * Runs a multi-container batch whose mutations defer the carried-rekey cap
+ * check, then enforces the cap once on the post-batch state if any mutation
+ * could have grown the org's carry set. The wrapper owns the final assert so
+ * a batch caller cannot defer the check and forget to enforce it.
+ */
+export async function withDeferredCarriedRekeyCapCheck<T>(
+  executor: DatabaseTransaction,
+  organizationId: string,
+  run: (deferCarriedRekeyCapCheck: () => void) => Promise<T>,
+): Promise<T> {
+  let capCheckNeeded = false;
+  const result = await run(() => {
+    capCheckNeeded = true;
+  });
+  if (capCheckNeeded) {
+    await assertOrganizationCarriedRekeyCap(executor, organizationId);
+  }
+  return result;
 }

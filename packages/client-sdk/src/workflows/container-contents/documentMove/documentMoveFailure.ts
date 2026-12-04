@@ -1,4 +1,5 @@
 import {
+  isContainerCarriedRekeyLimitFailure,
   isOrganizationTwoFactorRefusal,
   isVanishedContainerFailure,
 } from "../../../data/containers/shared/mutationFailures";
@@ -11,6 +12,13 @@ import type { DocumentLinkSetMutationFailure } from "../../documents";
  */
 export interface DocumentMoveFailureState {
   current: DocumentLinkSetMutationFailure | null;
+  /**
+   * The server refused a link because the organization reached its structural
+   * carried-rekey cap (`container_carried_rekey_limit_reached`, 409). Parks
+   * the intent out of routine replays with a distinct message until a later
+   * launch or manual retry once carry capacity frees up.
+   */
+  sawCarriedRekeyLimit: boolean;
   /**
    * A 403 anywhere in the pass parks the intent as denied (row 7), except an
    * organization's refusal of a session without a second factor: that move
@@ -30,6 +38,7 @@ export interface DocumentMoveFailureState {
 export function createDocumentMoveFailureState(): DocumentMoveFailureState {
   return {
     current: null,
+    sawCarriedRekeyLimit: false,
     sawPermissionDenial: false,
     sawVanishedContainer: false,
   };
@@ -40,6 +49,8 @@ export function recordDocumentMoveFailure(
   failure: DocumentLinkSetMutationFailure,
 ): void {
   state.current = failure;
+  state.sawCarriedRekeyLimit =
+    state.sawCarriedRekeyLimit || isContainerCarriedRekeyLimitFailure(failure);
   state.sawPermissionDenial =
     state.sawPermissionDenial ||
     (failure.status === 403 && !isOrganizationTwoFactorRefusal(failure));
@@ -58,7 +69,9 @@ export function describeRejectedDocumentMove(
 ): string {
   const prefix = state.sawVanishedContainer
     ? "Remote document move cites a container deleted on the server"
-    : "Remote document move was rejected or unavailable";
+    : state.sawCarriedRekeyLimit
+      ? "Remote document move reached the organization carried-rekey limit"
+      : "Remote document move was rejected or unavailable";
   const failure = state.current;
   if (!failure) {
     return prefix;

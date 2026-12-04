@@ -95,6 +95,9 @@ for (const accessLevel of ["write", "read"] as const) {
         } else {
           expect(await edit.attemptWrite()).toBeNull();
           expect(edit.abandoned).toEqual(["the sync submit failed terminally"]);
+          expect(edit.terminalFailures).toEqual([
+            { code: undefined, status: 403 },
+          ]);
           expect(edit.standaloneRepairs).toEqual([]);
         }
       } finally {

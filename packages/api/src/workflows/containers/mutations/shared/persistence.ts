@@ -324,7 +324,7 @@ async function enforceCarriedRekeyCapIfNeeded(input: {
     return;
   }
   if (input.context.deferCarriedRekeyCapCheck) {
-    input.context.carriedRekeyCapCheckPending = true;
+    input.context.deferCarriedRekeyCapCheck();
     return;
   }
   await assertOrganizationCarriedRekeyCap(

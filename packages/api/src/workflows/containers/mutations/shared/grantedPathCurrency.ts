@@ -39,7 +39,8 @@ interface PathNode {
  * Every reachable tree fits inside `MAX_ROTATION_CONTAINER_REKEYS` because
  * share, link, and move enforce the org-wide structural carry-node cap before
  * committing, so there is no lazy-remainder waiver: if any level in
- * `closureIds` is stranded, the entire closure is owed.
+ * `closureIds` is stranded, the entire closure is owed. Assumes greenfield
+ * organizations obeying the structural cap invariant.
  */
 export function requiredCarriedRekeys(input: {
   readonly closureIds: readonly string[];
@@ -105,30 +106,32 @@ async function loadClosureSeeds(
 ): Promise<Array<{ readonly id: string; readonly includeSelf: boolean }>> {
   const result = await executor.execute(sql`
     select c.id as id, false as include_self
-    from ${accessManifestContainerGrantProjection} grant_row
-    inner join ${accessManifestHeads} head
-      on head.object_kind = 'container'
-     and head.object_id = grant_row.container_id
-     and head.manifest_hash = grant_row.manifest_hash
+    from ${accessManifestHeads} head
+    inner join ${accessManifestContainerGrantProjection} grant_row
+      on grant_row.manifest_hash = head.manifest_hash
+     and grant_row.container_id = head.object_id
     inner join ${containers} c
-      on c.id = grant_row.container_id
-    where c.organization_id = ${uuidValue(organizationId)}
+      on c.id = head.object_id
+    where head.organization_id = ${uuidValue(organizationId)}
+      and head.object_kind = 'container'
+      and c.organization_id = ${uuidValue(organizationId)}
       and c.depth >= ${shallowest + 2}
     union
     select c.id as id, true as include_self
-    from ${containers} c
+    from ${accessManifestHeads} head
     inner join ${accessManifestDocumentLinkProjection} link
-      on link.container_id = c.id
-    inner join ${accessManifestHeads} head
-      on head.object_kind = 'document'
-     and head.object_id = link.document_id
-     and head.manifest_hash = link.manifest_hash
-    where c.organization_id = ${uuidValue(organizationId)}
+      on link.manifest_hash = head.manifest_hash
+     and link.document_id = head.object_id
+    inner join ${containers} c
+      on c.id = link.container_id
+    where head.organization_id = ${uuidValue(organizationId)}
+      and head.object_kind = 'document'
+      and c.organization_id = ${uuidValue(organizationId)}
       and c.depth >= ${shallowest + 1}
       and exists (
         select 1
         from ${accessManifestDocumentLinkProjection} sibling
-        where sibling.manifest_hash = link.manifest_hash
+        where sibling.manifest_hash = head.manifest_hash
           and sibling.container_id <> link.container_id
       )
   `);
@@ -208,9 +211,10 @@ async function loadAncestry(
  *   and its proper ancestors (a writer accessing the document through another
  *   link may lack write access on this sibling container and cannot re-key it).
  *
- * Walks up from the organization's directly granted and multi-linked
- * containers rather than down the rotated subtree, so the cost follows how
- * much the organization shares or cross-links rather than how much it stores.
+ * Scans only current `access_manifest_heads` for the organization (never
+ * historical link or grant rows) to find directly granted and multi-linked
+ * seeds, then walks upward only from those seeds rather than down the whole
+ * rotated subtree.
  */
 async function listGrantedPathDescendants(
   executor: DatabaseTransaction,

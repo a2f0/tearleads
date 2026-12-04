@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { ContainerCarriedRekeyLimitError } from "@tearleads/client-sdk";
 import { createTestUser } from "@tearleads/test-utils";
 import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import { MAX_ROTATION_CONTAINER_REKEYS } from "@tearleads/validators/util";
@@ -264,15 +265,16 @@ test("move enforces the 256 carry-node cap atomically while move-to-root shrinks
     };
 
     // Moving granted `depth1Target` under `holder` would turn `holder` into
-    // carry node #257 -> refused with 409 and rolled back atomically.
+    // carry node #257 -> refused with 409, surfaces ContainerCarriedRekeyLimitError,
+    // and rolls back atomically.
     const targetBefore = await containerStructureOf(depth1Target);
-    expect(
-      await ctx.containers.moveRemoteContainer({
+    await expect(
+      ctx.containers.moveRemoteContainer({
         ...ctx.mutation,
         containerId: depth1Target,
         destinationParentContainerId: holder,
       }),
-    ).toBeNull();
+    ).rejects.toBeInstanceOf(ContainerCarriedRekeyLimitError);
     expect(moveResults).toEqual([
       expect.objectContaining({
         code: CONTAINER_MUTATION_ERROR_CODES.carriedRekeyLimitReached,

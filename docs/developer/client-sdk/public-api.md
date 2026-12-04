@@ -143,13 +143,15 @@ repairs sign those rekeys against the path the batch leaves behind, resubmit
 once with `containerRekeys`, and pin the batch together. Access inherits down
 only while authority remains: a self-revoke losing write access on an owed
 level fails with `container_descendant_rekeys_inaccessible` (SDK reports and
-returns null; another authorized member must complete it), and proactively
-carried rekeys still pass batch authorization checks. Most rotations carry
-nothing. The 256-rekey cap is enforced structurally on share, move, and
-multi-container link (`container_carried_rekey_limit_reached`, never revoke,
-rekey, unlink, or purge), leaving no lazy remainder. Custom adapters opt in via
-`rekeyContainerResult`, `revokeContainerResult`, or `moveContainerResult`, plus
-`getContainerWriterProjection`.
+returns null; another authorized member completes it), and proactively carried
+rekeys remain subject to batch authorization checks. Most rotations carry
+nothing. Share, move, and multi-container link enforce the 256-rekey cap
+(`container_carried_rekey_limit_reached`, never revoke/rekey/unlink/purge),
+leaving no lazy remainder: container mutations throw
+[`ContainerCarriedRekeyLimitError`](../../../packages/client-sdk/src/data/containers/shared/containerPathLimits.ts)
+(abandoning queued moves); queued document moves park until freed.
+Custom adapters supply `rekeyContainerResult`, `revokeContainerResult`, or
+`moveContainerResult` and `getContainerWriterProjection`.
 
 A user share whose path advanced in flight, most often under this device's own
 held-descendant re-citation, is planned once more from a fresh projection that
