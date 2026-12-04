@@ -203,8 +203,9 @@ most two distinct proposals per default batch; keep the rest pending.
 - Work High-impact proposals and proposals from the Insights top ten first.
 - Re-read the cited code on the production call path, including the
   transaction or executor it runs under. Inside a transaction every
-  statement is serial on one connection (`gatherWithExecutor` in
-  `packages/api-shared/src/adapters/executor.ts`); outside it, independent
+  statement is serial on one connection
+  ([`gatherWithExecutor`](../../../packages/api-shared/src/adapters/executor.ts)
+  in `packages/api-shared/src/adapters/executor.ts`); outside it, independent
   reads can fan out across the request pool.
 - Re-derive the saving with a statement capture of the operation before
   and after the change, made in the probe's own copy of the query or

@@ -74,14 +74,17 @@ reviewing this skill does not request a reset.
      migrations. Never collapse, edit, or delete shipped API Drizzle or client
      SQLite migration steps.
    - **Backup, keyring, and local-storage bridges:** remove pre-current
-     `BACKUP_FORMAT_VERSION` converters, obsolete column bridges in
-     `packages/app/src/providers/db/` (`securityAnchorBackupMerge.ts` and sibling
-     validators, bumping `BACKUP_FORMAT_VERSION` whenever retiring an older
-     local-schema backup shape), legacy OPFS/IndexedDB/keyring key fallbacks,
-     and retired key-package import aliases.
+     [`BACKUP_FORMAT_VERSION`](../../../packages/client-sdk/src/data/backup/backupConstants.ts)
+     converters, obsolete column bridges in `packages/app/src/providers/db/`
+     (`securityAnchorBackupMerge.ts` and sibling validators, bumping
+     `BACKUP_FORMAT_VERSION` whenever retiring an older local-schema backup
+     shape), legacy OPFS/IndexedDB/keyring key fallbacks, and retired
+     key-package import aliases.
    - **SDK, app, and Worker rollout flags:** prune pass-through re-export shims,
-     deprecated `TearleadsOptions` or root barrel exports (updating public SDK
-     docs in lockstep), and one-off rollout Worker defines or env toggles.
+     deprecated
+     [`TearleadsOptions`](../../../packages/client-sdk/src/TearleadsOptions.ts)
+     or root barrel exports (updating public SDK docs in lockstep), and one-off
+     rollout Worker defines or env toggles.
    - **Phantom pre-identity fallbacks and orphaned provider controls:** audit
      app providers (`packages/app/src/providers/`) and client storage boundaries
      for fallback database/cache names that no production path opens, runtime
@@ -97,22 +100,24 @@ reviewing this skill does not request a reset.
      accepting or converting retired shapes.
 
    **Guardrails to preserve:** keep fresh schema initialization, strict refusal
-   of obsolete shapes (`assertExactKeys`, `BACKUP_FORMAT_VERSION`,
-   `LOCAL_SCHEMA_BASELINE`, and negative security tests proving refusal),
-   ordinary sync and purge recovery, and signed-history verification. Make only
-   justified changes. If there are changes, run the matching checks and invoke
-   the sibling [ship-pr](../ship-pr/SKILL.md) end to end, titling the PR
-   `refactor` or `cleanup` with `greenfield` in its description (for example
-   `cleanup: drop greenfield backup bridges`) so the metrics site records it.
-   Do not begin teardown while that PR remains unmerged or a required check is
-   failing. Once it merges, ship the refreshed line counts and API surface
-   using
+   of obsolete shapes
+   ([`assertExactKeys`](../../../packages/crypto/src/keying/core/shared.ts),
+   `BACKUP_FORMAT_VERSION`,
+   [`LOCAL_SCHEMA_BASELINE`](../../../packages/client-sdk/src/data/sqlite/migrations/localSchemaMigrations.ts),
+   and negative security tests proving refusal), ordinary sync and purge
+   recovery, and signed-history verification. Make only justified changes. If
+   there are changes, run the matching checks and invoke the sibling
+   [ship-pr](../ship-pr/SKILL.md) end to end, titling the PR `refactor` or
+   `cleanup` with `greenfield` in its description (for example
+   `cleanup: drop greenfield backup bridges`) so the metrics site records it. Do
+   not begin teardown while that PR remains unmerged or a required check is
+   failing. Once it merges, ship the refreshed line counts and API surface using
    `bun run metrics:lines --pr <number> --agent "<agent>" --effort "<effort>"`
    as [cleanup passes](../../../packages/metrics/README.md#cleanup-passes)
-   describes, before freezing. If the audit is clean, record that result
-   without making an empty PR. Freeze the clean merged `origin/main` commit
-   used for every deployment and release (`soft-reset` refuses unmerged
-   commits when `origin` is configured).
+   describes, before freezing. If the audit is clean, record that result without
+   making an empty PR. Freeze the clean merged `origin/main` commit used for
+   every deployment and release (`soft-reset` refuses unmerged commits when
+   `origin` is configured).
 3. **Destroy and rebuild via `soft-reset`.** Process one environment through
    restored service before taking the next down. Run the hardened soft-reset
    command from the clean merged checkout:

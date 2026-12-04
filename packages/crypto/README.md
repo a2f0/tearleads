@@ -49,7 +49,8 @@ A new module goes in the folder for its artifact, not in `src` or
 
 The root entry point exports the public functions. Keep canonical hashing
 domains and exported names stable: signed artifacts already in storage depend
-on them. Sort hash-adjacent strings with `compareCanonicalStrings`, never a
+on them. Sort hash-adjacent strings with
+[`compareCanonicalStrings`](src/primitives/canonicalOrdering.ts), never a
 locale-dependent comparison (`bun run lint:canonical-ordering` enforces this).
 
 ## Test fixtures

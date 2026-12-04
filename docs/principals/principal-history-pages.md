@@ -40,10 +40,11 @@ is not a full snapshot. On `finish`, its `retainedEntries` contains reached
 requested entries, the reached local checkpoint, and the current entry, ordered
 by version. Do not index it by version or treat it as complete history. Each
 verifier accepts up to 128 distinct reference versions; checkpoint retention
-adds at most one entry. The factory throws `KeyingVerificationError` for invalid
-scope, checkpoints, or references. Its `append` and `finish` methods return
-results. These batch/retention limits impose no lifetime version limit; callers
-can process more references in successive batches.
+adds at most one entry. The factory throws
+[`KeyingVerificationError`](../../packages/crypto/src/keying/core/verificationError.ts)
+for invalid scope, checkpoints, or references. Its `append` and `finish` methods
+return results. These batch/retention limits impose no lifetime version limit;
+callers can process more references in successive batches.
 
 ## Index proofs
 
@@ -60,9 +61,10 @@ transparency authority, witness or gossip dependency.
 reads at most one node per tree level from a caller-owned node store. It
 validates every node's hash while constructing a proof.
 `resolvePrincipalHistoryIndexProof` also returns the signature-bound leaf hash
-for exact entry lookup. `verifyPrincipalPolicyHistoryReferences` checks up to
-128 requested entries against the private root of an issued history capability.
-It checks their head fields, signed-state hash, projection and
+for exact entry lookup.
+[`verifyPrincipalPolicyHistoryReferences`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryReferences.ts)
+checks up to 128 requested entries against the private root of an issued history
+capability. It checks their head fields, signed-state hash, projection and
 [grant](../glossary/access.md#grant) commitments, and proof position/size; it
 does not repeat signature verification. An independently signed fork is
 insufficient: the exact entry must belong to this accepted prefix. Proof paths
@@ -98,9 +100,10 @@ stand in for a verified full keying bundle.
 checks current payload and member envelopes against a successfully finished
 history. It also checks the current projection, grants, header hash, and exact
 accepted signature bytes. The distinct result type,
-`VerifiedPrincipalPolicyCurrent`, exposes only `retainedHistory`. It cannot be
-passed to full-history policy consumers. Authorization helpers accept the
-separate `PrincipalPolicyAuthorization` union and resolve only exact current or
+[`VerifiedPrincipalPolicyCurrent`](../../packages/crypto/src/keying/principalPolicy/principalPolicyTypes.ts),
+exposes only `retainedHistory`. It cannot be passed to full-history policy
+consumers. Authorization helpers accept the separate
+`PrincipalPolicyAuthorization` union and resolve only exact current or
 explicitly retained citations. A historical membership citation does not restore
 current access after revocation.
 
@@ -134,7 +137,8 @@ protocol fields are saved; checkpoint metadata and reference ordering do not
 affect the binding. A changed checkpoint, scope, reference set, context, or key
 refuses resumption; callers can verify signed pages again from genesis. Losing
 or rotating the protection key has the same safe fallback. Changing accepted
-verification rules requires bumping `PRINCIPAL_HISTORY_VERIFICATION_REVISION`
+verification rules requires bumping
+[`PRINCIPAL_HISTORY_VERIFICATION_REVISION`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryPage.ts)
 next to the page verifier so earlier attestations are retired. A caller whose
 [identity trust policy](../developer/client-sdk/trusted-user-identity.md)
 changes retrospectively must also change its context or key. Ordinary membership

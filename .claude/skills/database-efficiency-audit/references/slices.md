@@ -65,10 +65,11 @@ it.
 - Read-then-write pairs that one statement could do (`INSERT ... ON
   CONFLICT ... RETURNING`, `UPDATE ... RETURNING`), and per-row loops a
   multi-row statement could replace.
-- Lock order: name each prelock (`prelockContainerMutationBatch` in
-  `workflows/containers/mutations/shared/mutationRunner.ts`), `FOR UPDATE`
-  read, and head row each transaction takes, and the concurrency test that
-  pins it. A batching proposal must keep the order.
+- Lock order: name each prelock
+  ([`prelockContainerMutationBatch`](../../../../packages/api/src/workflows/containers/mutations/shared/mutationRunner.ts)
+  in `workflows/containers/mutations/shared/mutationRunner.ts`), `FOR UPDATE`
+  read, and head row each transaction takes, and the concurrency test that pins
+  it. A batching proposal must keep the order.
 - Reads that run inside a transaction but do not need its snapshot or locks
   and could run before it, shortening lock hold time; prove the isolation
   argument.
@@ -83,7 +84,8 @@ it.
 - Container and document listings, the interest-set document query, sync
   pull pages, the organization read model, principal history pages, and
   data usage: statements per page and how they scale with page size.
-- Per-row access checks inside a listing (`resolveReadableContainerAccessBatch`
+- Per-row access checks inside a listing
+  ([`resolveReadableContainerAccessBatch`](../../../../packages/api/src/workflows/keyingReadAccess.ts)
   exists; find callers that still check one container at a time).
 - `ORDER BY` and cursor predicates that no PostgreSQL index serves.
 
@@ -132,7 +134,9 @@ it.
   `USE TEMP B-TREE`.
 - Indexes no production query uses, and indexes duplicated by a primary key
   or a wider index.
-- The schema ensure path (`ensureSqlTables`, `assertRequiredColumns` in
-  `data/sqlite/sqlTableSchema.ts`): statements per connection and whether
-  any hot path repeats it.
+- The schema ensure path
+  ([`ensureSqlTables`](../../../../packages/client-sdk/src/data/sqlite/sqlTableSchema.ts),
+  [`assertRequiredColumns`](../../../../packages/client-sdk/src/data/sqlite/sqlTableSchema.ts)
+  in `data/sqlite/sqlTableSchema.ts`): statements per connection and whether any
+  hot path repeats it.
 - Collate the other client slices' findings; propose a target index list.

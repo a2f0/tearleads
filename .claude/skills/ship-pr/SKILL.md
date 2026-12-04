@@ -76,7 +76,10 @@ command, so they can be found and stopped.
    still runs on the new HEAD.
 4. Run `agent-tool branch push <reviewed-head> --remote <remote>` through
    normal hooks; it verifies local and remote identity afterward. If a hook
-   changed content or HEAD, review that result.
+   changed content or HEAD, review that result. When the `binaries` guard
+   refuses a file, stop and ask the user: `binaries.allow` holds the paths
+   the user chose, so add one only when the user names it, and ship that
+   addition in its own PR before the files it allows.
    Open the PR using the open-pr skill, or update the existing PR as needed.
 5. Allow configured review bots time to respond, then use
    `agent-tool pr threads list` to fetch review threads and all comments. Follow repository policy for feedback: fix valid findings,

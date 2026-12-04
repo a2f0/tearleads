@@ -27,7 +27,11 @@ versioning.
    an option bag.
 3. List its process-local state: module-level `WeakMap`, `Map`, `Set`, and
    counters. Note what each is keyed by, and whether that key is the canonical
-   executor (`resolveCanonicalExecSql`), a `DomainScope`, or something else.
+   executor
+   ([`resolveCanonicalExecSql`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts)),
+   a
+   [`DomainScope`](../../../packages/client-sdk/src/data/shared/domainScope.ts),
+   or something else.
 4. For each collaborator, note every implementation that exists today:
    production, alternate production paths (local bundles, pinned or replayed
    data), and test fakes. A collaborator with only one implementation is a

@@ -329,8 +329,10 @@ When changes depend on another repository's release, ship the producer first and
 confirm publishing and registry availability before pinning the consumer; include
 its exact version/commit and API migration notes. Independent groups may proceed.
 Complete the installed `ship-pr` workflow within the requested scope, including
-independent review of every changed HEAD, required CI and review feedback, merge,
-and verification of the merge's normal publication or deployment. Do not stop at
+independent review of every changed HEAD (except a post-clean base-merge and
+versions-only HEAD that `agent-tool review carry` accepts, as `ship-pr` defines),
+required CI and review feedback, merge, and verification of the merge's normal
+publication or deployment. Do not stop at
 an open PR unless the user requested that stopping point or a concrete blocker
 prevents continuing. Check deployment safety again before push/open/merge;
 shipping defaults do not waive the preview gates above.
