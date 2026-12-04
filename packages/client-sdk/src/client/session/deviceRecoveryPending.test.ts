@@ -22,7 +22,7 @@ import {
 import type { Session, SessionDependencies } from "./sessionTypes";
 
 async function createPendingRecoveryHarness(options: {
-  readonly localStatus: "enrolled" | "removed";
+  readonly localStatus: "none" | "enrolled" | "removed";
   readonly name: string;
   readonly seedByte: number;
   readonly serverRemovedOldDevice: boolean;
@@ -74,19 +74,21 @@ async function createPendingRecoveryHarness(options: {
         },
       })
     : null;
-  await saveUserDeviceEnrollment(
-    execSql,
-    { identityTrustDomain: trustDomain, userId },
-    {
-      checkpoint: userDeviceStateCheckpoint(v1.progress),
-      deviceId: oldDevice.deviceId,
-      encapsulationKeyPair: oldDevice.encapsulationKeyPair,
-      keyEpochSecrets: [epoch1],
-      signingKeyPair: oldDevice.signingKeyPair,
-      status: "enrolled",
-    },
-    () => undefined,
-  );
+  if (options.localStatus !== "none") {
+    await saveUserDeviceEnrollment(
+      execSql,
+      { identityTrustDomain: trustDomain, userId },
+      {
+        checkpoint: userDeviceStateCheckpoint(v1.progress),
+        deviceId: oldDevice.deviceId,
+        encapsulationKeyPair: oldDevice.encapsulationKeyPair,
+        keyEpochSecrets: [epoch1],
+        signingKeyPair: oldDevice.signingKeyPair,
+        status: "enrolled",
+      },
+      () => undefined,
+    );
+  }
   if (options.localStatus === "removed") {
     await saveUserDeviceEnrollment(
       execSql,
@@ -377,6 +379,44 @@ describe("recoverUserDeviceWithSeedPhrase pending key durability", () => {
       if (recovered.status !== "recovered")
         throw new Error("expected recovery");
       expect(recovered.deviceId).not.toBe(h.oldDevice.deviceId);
+    } finally {
+      h.close();
+    }
+  });
+
+  test("revokes other active devices when retrying an interrupted pending recovery with removeOtherDevices=true", async () => {
+    const h = await createPendingRecoveryHarness({
+      localStatus: "none",
+      name: "device-recovery-pending-remove-others",
+      seedByte: 0x8b,
+      serverRemovedOldDevice: false,
+    });
+    try {
+      // Simulate an interrupted removeOtherDevices=false recovery: new device
+      // is committed on-chain alongside `oldDevice`, and local row is `pending`.
+      await expect(
+        recoverUserDeviceWithSeedPhrase(h.deps, h.seedPhrase, {
+          removeOtherDevices: false,
+        }),
+      ).rejects.toThrow("simulated crash after chain commit");
+      expect(h.state.commitCalls).toBe(1);
+      const pendingId = h.state.pendingSeenAtCommit;
+      expect(pendingId).not.toBeNull();
+
+      // Retrying with removeOtherDevices=true keeps the already-active pending
+      // device and revokes `oldDevice` (removedDeviceCount === 1).
+      const retry = await recoverUserDeviceWithSeedPhrase(
+        h.deps,
+        h.seedPhrase,
+        { removeOtherDevices: true },
+      );
+      expect(retry).toMatchObject({
+        deviceId: pendingId,
+        removedDeviceCount: 1,
+        status: "recovered",
+        userId: h.userId,
+      });
+      expect(h.state.commitCalls).toBe(2);
     } finally {
       h.close();
     }

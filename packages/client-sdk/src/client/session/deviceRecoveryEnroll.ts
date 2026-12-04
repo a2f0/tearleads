@@ -151,9 +151,18 @@ function adoptActiveLocalRecoveryDevice(
   if (!activeOnChain) {
     return null;
   }
-  // When replacing an already-enrolled local device with `removeOtherDevices: true`,
-  // proceed to mint a fresh device and remove the prior enrollment as requested.
-  if (stored.status === "enrolled" && removeOtherDevices) {
+  // When `removeOtherDevices: true`:
+  // - Replacing an already-enrolled local device mints a fresh device and removes all prior ones.
+  // - If a pending device is already active alongside other active devices, proceed
+  //   so those other devices are revoked and the key epoch rotates.
+  const hasOtherActiveDevices = progress.devices.some(
+    (device) =>
+      device.deviceId !== stored.deviceId && device.removedVersion === null,
+  );
+  if (
+    removeOtherDevices &&
+    (stored.status === "enrolled" || hasOtherActiveDevices)
+  ) {
     return null;
   }
   return {
@@ -169,6 +178,7 @@ function adoptActiveLocalRecoveryDevice(
 }
 
 async function authorAndCommitRecoveryDevice(input: {
+  readonly alreadyActiveOnChain?: boolean | undefined;
   readonly deadlinedInput: Deadlined;
   readonly deviceKeys: UserDeviceKeys;
   readonly enrollmentInput: EnrollRecoveredDeviceInput;
@@ -182,6 +192,7 @@ async function authorAndCommitRecoveryDevice(input: {
   readonly removeDeviceIds: readonly string[];
 }): Promise<EnrolledRecoveredDevice | null> {
   const {
+    alreadyActiveOnChain = false,
     deadlinedInput,
     deviceKeys,
     enrollmentInput,
@@ -191,14 +202,16 @@ async function authorAndCommitRecoveryDevice(input: {
     removeDeviceIds,
   } = input;
   const authored = await authorUserDeviceState({
-    addDevices: [
-      {
-        deviceId: deviceKeys.deviceId,
-        encapsulationPublicKey: deviceKeys.encapsulationKeyPair.publicKey,
-        label: enrollmentInput.label,
-        signingPublicKey: deviceKeys.signingKeyPair.signingPublicKey,
-      },
-    ],
+    addDevices: alreadyActiveOnChain
+      ? []
+      : [
+          {
+            deviceId: deviceKeys.deviceId,
+            encapsulationPublicKey: deviceKeys.encapsulationKeyPair.publicKey,
+            label: enrollmentInput.label,
+            signingPublicKey: deviceKeys.signingKeyPair.signingPublicKey,
+          },
+        ],
     identity,
     keyEpochSecrets,
     progress,
@@ -284,15 +297,30 @@ async function attemptEnrollRecoveredDevice(
           signingKeyPair: stored.signingKeyPair,
         }
       : input.newDevice;
+  const pendingAlreadyActiveOnChain =
+    stored?.status === "pending" &&
+    Boolean(
+      progress?.devices.some(
+        (device) =>
+          device.deviceId === stored.deviceId && device.removedVersion === null,
+      ),
+    );
   const removeDeviceIds =
     input.removeOtherDevices && progress
       ? progress.devices
-          .filter((device) => device.removedVersion === null)
+          .filter(
+            (device) =>
+              device.removedVersion === null &&
+              (!pendingAlreadyActiveOnChain ||
+                device.deviceId !== deviceKeys.deviceId),
+          )
           .map((device) => device.deviceId)
       : [];
   // Verify local enrollment replaceability BEFORE authoring or committing on
   // the chain so recovery never leaves an orphaned device active on the chain.
-  assertLocalEnrollmentReplaceable(stored, progress, removeDeviceIds);
+  if (!pendingAlreadyActiveOnChain) {
+    assertLocalEnrollmentReplaceable(stored, progress, removeDeviceIds);
+  }
   const keyEpochSecrets = selectNextRecoveryEpochSecrets(
     priorSecrets,
     removeDeviceIds.length,
@@ -308,6 +336,7 @@ async function attemptEnrollRecoveredDevice(
     stored,
   });
   return authorAndCommitRecoveryDevice({
+    alreadyActiveOnChain: pendingAlreadyActiveOnChain,
     deadlinedInput,
     deviceKeys,
     enrollmentInput: input,

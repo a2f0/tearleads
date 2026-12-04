@@ -90,49 +90,58 @@ async function startPairingSession(
     signingPrivateKey: deviceKeys.signingKeyPair.signingPrivateKey,
     signingPublicKey: deviceKeys.signingKeyPair.signingPublicKey,
   });
-  const created = await dependencies.api.createDevicePairingResult(
-    {
+  let stored = false;
+  try {
+    const created = await dependencies.api.createDevicePairingResult(
+      {
+        deviceId: deviceKeys.deviceId,
+        encapsulationPublicKey,
+        selfSignature,
+        signingPublicKey,
+      },
+      { reportErrors: false },
+    );
+    if (!created.ok) {
+      return { reason: created.message, status: "unavailable" };
+    }
+    const pairingNonceHex = createDevicePairingNonceHex();
+    const commitmentHex = computeDevicePairingCommitment({
       deviceId: deviceKeys.deviceId,
       encapsulationPublicKey,
-      selfSignature,
+      pairingId: created.data.pairingId,
       signingPublicKey,
-    },
-    { reportErrors: false },
-  );
-  if (!created.ok) {
-    return { reason: created.message, status: "unavailable" };
-  }
-  const pairingNonceHex = createDevicePairingNonceHex();
-  const commitmentHex = computeDevicePairingCommitment({
-    deviceId: deviceKeys.deviceId,
-    encapsulationPublicKey,
-    pairingId: created.data.pairingId,
-    signingPublicKey,
-  });
-  const sasCode = formatDevicePairingSasCode(commitmentHex);
-  const token = formatDevicePairingToken({
-    commitmentHex,
-    pairingId: created.data.pairingId,
-    pairingNonceHex,
-    version: 1,
-  });
-  sessions.set(created.data.pairingId, {
-    deviceKeys,
-    expiresAt: created.data.expiresAt,
-    pairingId: created.data.pairingId,
-    pairingNonceHex,
-    state: { status: "pending" },
-    statusToken: created.data.statusToken,
-  });
-  return {
-    pairing: {
+    });
+    const sasCode = formatDevicePairingSasCode(commitmentHex);
+    const token = formatDevicePairingToken({
+      commitmentHex,
+      pairingId: created.data.pairingId,
+      pairingNonceHex,
+      version: 1,
+    });
+    sessions.set(created.data.pairingId, {
+      deviceKeys,
       expiresAt: created.data.expiresAt,
       pairingId: created.data.pairingId,
-      sasCode,
-      token,
-    },
-    status: "started",
-  };
+      pairingNonceHex,
+      state: { status: "pending" },
+      statusToken: created.data.statusToken,
+    });
+    stored = true;
+    return {
+      pairing: {
+        expiresAt: created.data.expiresAt,
+        pairingId: created.data.pairingId,
+        sasCode,
+        token,
+      },
+      status: "started",
+    };
+  } finally {
+    if (!stored) {
+      deviceKeys.signingKeyPair.signingPrivateKey.fill(0);
+      deviceKeys.encapsulationKeyPair.secretKey.fill(0);
+    }
+  }
 }
 
 async function pollPairingSession(
