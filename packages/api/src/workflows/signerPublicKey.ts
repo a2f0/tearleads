@@ -1,6 +1,6 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { type AccessEvent, parseArtifactSigner } from "@tearleads/crypto";
-import { base64ToBytes } from "@tearleads/encoding";
+import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import {
   loadDeviceSignerKey,
   loadSignerFingerprint,
@@ -169,14 +169,37 @@ export async function loadArtifactSignerPublicKey(
     if (cited.kind === "device") throw input.error("Forbidden", 403);
     return base64ToBytes(user.signingPublicKey);
   }
+  const allowRemoved = Boolean(input.artifact.stored);
+  if (allowRemoved && requestCache) {
+    const cacheKey = `device:${input.userId}:${input.artifact.deviceName}:${input.fingerprint}`;
+    let cached = requestCache.get(cacheKey);
+    if (!cached) {
+      cached = loadDeviceSignerKey(executor, {
+        allowRemoved: true,
+        cited,
+        fingerprint: input.fingerprint,
+        userId: input.userId,
+      }).then((deviceKey) =>
+        deviceKey
+          ? {
+              fingerprint: input.fingerprint,
+              signingPublicKey: bytesToBase64(deviceKey.signingPublicKey),
+            }
+          : undefined,
+      );
+      requestCache.set(cacheKey, cached);
+    }
+    const resolved = await cached;
+    if (!resolved) throw input.error("Forbidden", 403);
+    return base64ToBytes(resolved.signingPublicKey);
+  }
   const deviceKey = await loadDeviceSignerKey(executor, {
+    allowRemoved,
     cited,
     fingerprint: input.fingerprint,
     userId: input.userId,
   });
-  if (!deviceKey || (!input.artifact.stored && deviceKey.removed)) {
-    throw input.error("Forbidden", 403);
-  }
+  if (!deviceKey) throw input.error("Forbidden", 403);
   return deviceKey.signingPublicKey;
 }
 

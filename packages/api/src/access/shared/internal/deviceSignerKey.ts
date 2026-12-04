@@ -11,16 +11,17 @@ export interface LoadedDeviceSignerKey {
 
 /**
  * The public key of the user's device whose signing key has `fingerprint`,
- * or null when the user has no such device or the citation does not hold.
+ * or null when the user has no such device, the citation does not hold, or
+ * (unless `allowRemoved` is true) the device has already been removed.
  *
  * A citation holds when it names this device and a state of the user's chain
  * in which the device was active: added at or before it, and not yet removed.
- * One statement, by the unique index on device signing keys. Callers accepting
- * a freshly submitted artifact must also reject `removed === true`.
+ * One statement, by the unique index on device signing keys.
  */
 export async function loadDeviceSignerKey(
   executor: DatabaseSession,
   input: {
+    readonly allowRemoved?: boolean | undefined;
     readonly cited: ArtifactSigner;
     readonly fingerprint: string;
     readonly userId: string;
@@ -51,6 +52,7 @@ export async function loadDeviceSignerKey(
     )
     .limit(1);
   if (!device) return null;
+  if (!input.allowRemoved && device.removedVersion !== null) return null;
   // A driver may hand a bigint back as text; the columns beside it are
   // already numbers, so compare numbers.
   const version =

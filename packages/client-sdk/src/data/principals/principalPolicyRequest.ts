@@ -156,7 +156,7 @@ export async function signedGroupPolicyRequest(input: {
   readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
-  readonly signingKeyPair: SigningKeyPair;
+  readonly signingKeyPair: Pick<SigningKeyPair, "signingPrivateKey">;
 }): Promise<PutPrincipalPolicyRequest> {
   const projection = normalizePrincipalProjectionMembers(input.projection);
   const grants = normalizePrincipalContainerGrants(input.grants);
@@ -204,7 +204,6 @@ function resolveInitialGroupSigner(input: BuildInitialGroupPolicyInput) {
       signingFingerprint: input.artifactSigner.fingerprint,
       signingKeyPair: {
         signingPrivateKey: input.artifactSigner.privateKey,
-        signingPublicKey: input.signingKeyPair.signingPublicKey,
       },
     };
   }

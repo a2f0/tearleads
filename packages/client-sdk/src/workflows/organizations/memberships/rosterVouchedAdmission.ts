@@ -175,16 +175,21 @@ async function assertAdmissionSignerMatches(
       );
     return;
   }
-  const deviceMatches =
-    (await evidence.verifyDeviceSigner?.(
-      state.signerUserId,
-      {
-        deviceId: cited.deviceId,
-        signingKeyFingerprint: state.signerUserKeyFingerprint,
-        stateHash: cited.stateHash,
-      },
-      signer,
-    )) ?? false;
+  if (!evidence.verifyDeviceSigner) {
+    throw new KeyingVerificationError(
+      "missing_dependency",
+      "Members device signer requires a device chain verifier",
+    );
+  }
+  const deviceMatches = await evidence.verifyDeviceSigner(
+    state.signerUserId,
+    {
+      deviceId: cited.deviceId,
+      signingKeyFingerprint: state.signerUserKeyFingerprint,
+      stateHash: cited.stateHash,
+    },
+    signer,
+  );
   if (!deviceMatches)
     throw new KeyingVerificationError(
       "hash_mismatch",

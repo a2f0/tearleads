@@ -25,6 +25,7 @@ interface SessionPurgeRecoveryDependencies {
   api: Pick<ApiClient, "clearWriterProjectionCaches">;
   database: Pick<Database, "requireExecSql">;
   identity: Pick<Identity, "snapshot">;
+  identityTrustDomain?: string | null | undefined;
   log: (message: string) => void;
 }
 
@@ -82,6 +83,7 @@ async function verifyFinalizedReplacement(
   replacesOrganizationId: string,
   userId: string,
   identitySnapshot: Identity["snapshot"],
+  identityTrustDomain: string | null | undefined,
   api: Pick<ApiClient, "createOrganization"> &
     Partial<Pick<ApiClient, "getUserDeviceChainResult">>,
 ): Promise<void> {
@@ -100,7 +102,7 @@ async function verifyFinalizedReplacement(
     );
   }
   const getUserDeviceChainResult = api.getUserDeviceChainResult;
-  const deviceSigner = getUserDeviceChainResult
+  const chainResolver = getUserDeviceChainResult
     ? createUserDeviceChainResolver(
         createApiUserDeviceChainSource({
           getUserDeviceChainResult: (targetUserId, afterVersion, options) =>
@@ -111,14 +113,16 @@ async function verifyFinalizedReplacement(
               options,
             ),
         }),
-      ).resolveDeviceSigner
-    : undefined;
+      )
+    : null;
   await verifyOrganizationReplacementResponse({
-    deviceSigner,
+    deviceSigner: chainResolver?.resolveDeviceSigner,
     encapsulationPublicKey: encapsulationKeyPair?.publicKey,
+    identityTrustDomain: identityTrustDomain ?? undefined,
     replacesOrganizationId,
     response: finalizedReplacement,
     signingPublicKey: signingKeyPair.signingPublicKey,
+    userDeviceChain: chainResolver?.resolveUserDeviceChain,
     userId,
   });
 }
@@ -196,6 +200,7 @@ export async function recoverPurgedSessionOrganization(
     organizationId,
     userId,
     identitySnapshot,
+    dependencies.identityTrustDomain,
     dependencies.api,
   );
   const attemptRemoved = await removeOrganizationProvisioningAttempt({

@@ -1,82 +1,37 @@
 import {
   KeyingVerificationError,
-  parseArtifactSigner,
   toFingerprint,
   type VerifiedOrganizationReplacementAuthorization,
   verifyOrganizationReplacementAuthorization,
 } from "@tearleads/crypto";
 import type { CreateOrganizationResponse } from "@tearleads/validators/response";
 import { KeyingCheckpointRepository } from "../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
+import { resolveReplacementAuthorizationSignerPublicKey } from "../../../data/principalContracts/principalSignerKey";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
-import type { TrustedUserIdentityResolver } from "../../../data/trustedUserIdentity";
+import type {
+  TrustedUserIdentityResolver,
+  ValidatedUserIdentityCandidate,
+} from "../../../data/trustedUserIdentity";
 
-async function resolveReplacementSignerPublicKey(input: {
-  readonly authorization: unknown;
-  readonly deviceSigner?:
-    | TrustedUserIdentityResolver["deviceSigner"]
-    | undefined;
+async function buildOptionalReplacementIdentity(input: {
   readonly encapsulationPublicKey?: Uint8Array | undefined;
+  readonly identityTrustDomain?: string | undefined;
   readonly signingPublicKey: Uint8Array;
   readonly userId: string;
-}): Promise<Uint8Array> {
-  if (typeof input.authorization !== "object" || input.authorization === null) {
-    return input.signingPublicKey;
+}): Promise<ValidatedUserIdentityCandidate | null> {
+  if (!input.encapsulationPublicKey || !input.identityTrustDomain) {
+    return null;
   }
-  const signerDeviceId: unknown = Reflect.get(
-    input.authorization,
-    "signerDeviceId",
-  );
-  const signerKeyFingerprint: unknown = Reflect.get(
-    input.authorization,
-    "signerKeyFingerprint",
-  );
-  if (
-    typeof signerDeviceId !== "string" ||
-    typeof signerKeyFingerprint !== "string"
-  ) {
-    return input.signingPublicKey;
-  }
-  const cited = parseArtifactSigner(signerDeviceId);
-  const rootSigningFingerprint = await toFingerprint(input.signingPublicKey);
-  if (cited.kind === "root") {
-    if (rootSigningFingerprint !== signerKeyFingerprint) {
-      throw new KeyingVerificationError(
-        "signer_mismatch",
-        "Organization replacement signer fingerprint does not match root key",
-      );
-    }
-    return input.signingPublicKey;
-  }
-  if (!input.deviceSigner || !input.encapsulationPublicKey) {
-    throw new KeyingVerificationError(
-      "missing_dependency",
-      "A device-signed organization replacement needs a device chain reader",
-    );
-  }
-  const deviceKey = await input.deviceSigner(
-    {
-      encapsulationKeyFingerprint: await toFingerprint(
-        input.encapsulationPublicKey,
-      ),
-      encapsulationPublicKey: input.encapsulationPublicKey,
-      identityTrustDomain: "",
-      signingKeyFingerprint: rootSigningFingerprint,
-      signingPublicKey: input.signingPublicKey,
-      userId: input.userId,
-    },
-    {
-      deviceId: cited.deviceId,
-      signingKeyFingerprint: signerKeyFingerprint,
-      stateHash: cited.stateHash,
-    },
-  );
-  if (!deviceKey || (await toFingerprint(deviceKey)) !== signerKeyFingerprint) {
-    throw new KeyingVerificationError(
-      "signer_mismatch",
-      "Organization replacement device signer could not be verified",
-    );
-  }
-  return deviceKey;
+  return {
+    encapsulationKeyFingerprint: await toFingerprint(
+      input.encapsulationPublicKey,
+    ),
+    encapsulationPublicKey: input.encapsulationPublicKey,
+    identityTrustDomain: input.identityTrustDomain,
+    signingKeyFingerprint: await toFingerprint(input.signingPublicKey),
+    signingPublicKey: input.signingPublicKey,
+    userId: input.userId,
+  };
 }
 
 /** The API's user/organization echoes are not authority to rehome local data. */
@@ -85,18 +40,23 @@ export async function verifyOrganizationReplacementResponse(input: {
     | TrustedUserIdentityResolver["deviceSigner"]
     | undefined;
   readonly encapsulationPublicKey?: Uint8Array | undefined;
+  readonly identityTrustDomain?: string | undefined;
   readonly replacesOrganizationId: string;
   readonly response: CreateOrganizationResponse;
   readonly signingPublicKey: Uint8Array;
+  readonly userDeviceChain?:
+    | TrustedUserIdentityResolver["userDeviceChain"]
+    | undefined;
   readonly userId: string;
 }): Promise<VerifiedOrganizationReplacementAuthorization> {
   const { response } = input;
-  const signerPublicKey = await resolveReplacementSignerPublicKey({
-    authorization: response.replacementAuthorization,
+  const identity = await buildOptionalReplacementIdentity(input);
+  const signerPublicKey = await resolveReplacementAuthorizationSignerPublicKey({
+    candidate: response.replacementAuthorization,
     deviceSigner: input.deviceSigner,
-    encapsulationPublicKey: input.encapsulationPublicKey,
-    signingPublicKey: input.signingPublicKey,
-    userId: input.userId,
+    identity,
+    rootSigningPublicKey: input.signingPublicKey,
+    userDeviceChain: input.userDeviceChain,
   });
   const authorization = verifyOrganizationReplacementAuthorization(
     response.replacementAuthorization,

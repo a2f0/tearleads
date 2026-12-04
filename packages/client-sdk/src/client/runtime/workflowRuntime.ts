@@ -49,6 +49,7 @@ import {
   type PrincipalHistoryKeyProvider,
 } from "./principalHistoryProtection";
 import {
+  buildPrincipalMutationRuntimeScope,
   createPrincipalMutationApiCustody,
   type PrincipalMutationApi,
 } from "./principalMutationApi";
@@ -149,6 +150,17 @@ interface WorkflowRuntimeDependencies {
   syncBillingGate?: SyncBillingGate | undefined;
 }
 
+function currentDeviceArtifactSigner(
+  dependencies: WorkflowRuntimeDependencies,
+) {
+  return (
+    dependencies.deviceKeys?.for({
+      authToken: dependencies.session.authToken,
+      rootFingerprint: dependencies.identity.signingFingerprint,
+    }) ?? null
+  );
+}
+
 function createRuntimeMutationApi(
   dependencies: WorkflowRuntimeDependencies,
   readGeneration: () => number,
@@ -159,31 +171,22 @@ function createRuntimeMutationApi(
     readSessionGeneration,
     signIn: sessionLifetime(dependencies.session),
     principalMutationTimeoutMs: dependencies.principalMutationTimeoutMs,
-    readScope: () => {
-      const { signingKeyPair, signingFingerprint } = dependencies.identity;
-      const { userId, isAuthenticated } = dependencies.session;
-      const identityTrustDomain = dependencies.identityTrustDomain;
-      if (
-        !isAuthenticated ||
-        !userId ||
-        !signingKeyPair ||
-        !signingFingerprint ||
-        !identityTrustDomain ||
-        dependencies.database.status !== "ready"
-      )
-        return null;
-      return {
+    readScope: () =>
+      buildPrincipalMutationRuntimeScope({
+        artifactSigner: currentDeviceArtifactSigner(dependencies),
         database: dependencies.getDomainScope(),
-        execSql: sessionLifetime(dependencies.session).bind(
-          dependencies.database.requireExecSql("principal mutation"),
-        ),
+        databaseReady: dependencies.database.status === "ready",
+        execSql: () =>
+          sessionLifetime(dependencies.session).bind(
+            dependencies.database.requireExecSql("principal mutation"),
+          ),
         generation: readGeneration(),
-        identityTrustDomain,
-        signingFingerprint,
-        signingKeyPair,
-        userId,
-      };
-    },
+        identityTrustDomain: dependencies.identityTrustDomain,
+        isAuthenticated: dependencies.session.isAuthenticated,
+        signingFingerprint: dependencies.identity.signingFingerprint,
+        signingKeyPair: dependencies.identity.signingKeyPair,
+        userId: dependencies.session.userId,
+      }),
   });
 }
 
@@ -379,11 +382,7 @@ function buildRuntimeCryptoInput(
   dependencies: WorkflowRuntimeDependencies,
 ): WorkflowRuntimeCryptoInput {
   return {
-    artifactSigner:
-      dependencies.deviceKeys?.for({
-        authToken: dependencies.session.authToken,
-        rootFingerprint: dependencies.identity.signingFingerprint,
-      }) ?? null,
+    artifactSigner: currentDeviceArtifactSigner(dependencies),
     encapsulationKeyPair: dependencies.identity.encapsulationKeyPair,
     signingFingerprint: dependencies.identity.signingFingerprint,
     signingKeyPair: dependencies.identity.signingKeyPair,

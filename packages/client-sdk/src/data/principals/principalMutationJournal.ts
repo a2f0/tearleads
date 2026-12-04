@@ -14,6 +14,13 @@ import {
 } from "./principalMutationJournalShape";
 
 export interface PrincipalMutationJournalScope {
+  readonly deviceSigner?:
+    | {
+        readonly deviceId: string;
+        readonly fingerprint: string;
+      }
+    | null
+    | undefined;
   readonly identityTrustDomain: string;
   readonly organizationId: string;
   readonly userId: string;

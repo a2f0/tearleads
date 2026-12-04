@@ -1,5 +1,5 @@
 import type { ApiClient } from "@tearleads/api-client";
-import type { SigningKeyPair } from "@tearleads/crypto";
+import { parseArtifactSigner, type SigningKeyPair } from "@tearleads/crypto";
 import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import { recoverJournaledPrincipalMutation } from "../../workflows/organizations";
 import {
@@ -15,8 +15,65 @@ import {
   type JournaledPrincipalMutationMethods,
 } from "./principalMutationDispatch";
 
+function resolveJournalDeviceSigner(
+  artifactSigner:
+    | { readonly deviceName: string; readonly fingerprint: string }
+    | null
+    | undefined,
+): PrincipalMutationRuntimeScope["deviceSigner"] {
+  if (!artifactSigner) return null;
+  const parsed = parseArtifactSigner(artifactSigner.deviceName);
+  return parsed.kind === "device"
+    ? { deviceId: parsed.deviceId, fingerprint: artifactSigner.fingerprint }
+    : null;
+}
+
+export function buildPrincipalMutationRuntimeScope(input: {
+  readonly artifactSigner:
+    | { readonly deviceName: string; readonly fingerprint: string }
+    | null
+    | undefined;
+  readonly database: object;
+  readonly databaseReady: boolean;
+  readonly execSql: () => ExecSql;
+  readonly generation: number;
+  readonly identityTrustDomain: string | null | undefined;
+  readonly isAuthenticated: boolean;
+  readonly signingFingerprint: string | null | undefined;
+  readonly signingKeyPair: SigningKeyPair | null | undefined;
+  readonly userId: string | null | undefined;
+}): PrincipalMutationRuntimeScope | null {
+  if (
+    !input.isAuthenticated ||
+    !input.userId ||
+    !input.signingKeyPair ||
+    !input.signingFingerprint ||
+    !input.identityTrustDomain ||
+    !input.databaseReady
+  ) {
+    return null;
+  }
+  return {
+    database: input.database,
+    deviceSigner: resolveJournalDeviceSigner(input.artifactSigner),
+    execSql: input.execSql(),
+    generation: input.generation,
+    identityTrustDomain: input.identityTrustDomain,
+    signingFingerprint: input.signingFingerprint,
+    signingKeyPair: input.signingKeyPair,
+    userId: input.userId,
+  };
+}
+
 export interface PrincipalMutationRuntimeScope {
   readonly database: object;
+  readonly deviceSigner?:
+    | {
+        readonly deviceId: string;
+        readonly fingerprint: string;
+      }
+    | null
+    | undefined;
   readonly execSql: ExecSql;
   readonly generation: number;
   readonly identityTrustDomain: string;
@@ -69,6 +126,7 @@ function mutationContext(
     execSql: scope.execSql,
     signingKeyPair: scope.signingKeyPair,
     scope: {
+      deviceSigner: scope.deviceSigner ?? null,
       identityTrustDomain: scope.identityTrustDomain,
       organizationId,
       signingFingerprint: scope.signingFingerprint,

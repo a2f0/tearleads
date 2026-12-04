@@ -36,8 +36,10 @@ export async function withVerifiedDirectoryUser(
     ? await resolvePolicyArtifactSignerPublicKey({
         deviceSigner: verifier.resolveTrustedUserIdentity.deviceSigner,
         identity,
+        requireActiveAtHead: true,
         signerDeviceId: request.signerDeviceId,
         signingKeyFingerprint: request.signerKeyFingerprint,
+        userDeviceChain: verifier.resolveTrustedUserIdentity.userDeviceChain,
       }).catch(() => null)
     : null;
   const signed =

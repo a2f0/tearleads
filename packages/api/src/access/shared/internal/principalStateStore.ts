@@ -277,9 +277,8 @@ export async function storeVerifiedPrincipalStateInTransaction(
 
   const stateHash = await computePrincipalStateHash(normalizedInput.state);
   if (signer.isRemovedDevice) {
-    // Removed devices cannot author new states or probe version conflicts,
-    // while an exact replay of a state already committed before removal stays
-    // idempotent.
+    // Removed devices cannot author new states or probe past versions; only an
+    // exact replay of the current committed head remains idempotent.
     const existing = await getCurrentPrincipalState(
       normalizedInput.state.principalType,
       normalizedInput.state.principalId,

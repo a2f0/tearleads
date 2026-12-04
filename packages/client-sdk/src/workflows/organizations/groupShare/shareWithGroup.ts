@@ -78,7 +78,6 @@ interface RemoteContainerGroupShareInput {
   resolveProjectionUserKey: ProjectionUserKeyResolver;
   resolveTrustedUserIdentity: TrustedUserIdentityResolver;
   signedAt?: string | undefined;
-  signerDeviceId?: string | undefined;
   signingKeyPair?: SigningKeyPair | null | undefined;
   stillCurrent?: (() => boolean) | undefined;
   targetSecretKey: UnwrapSecretKey;
@@ -178,7 +177,6 @@ async function commitMissingGroupGrantPolicy(
         return preparedTarget;
       },
       resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
-      signerDeviceId: input.signerDeviceId,
       signerUserId: input.author.signerUserId,
       signingFingerprint: await toFingerprint(signingKeyPair.signingPublicKey),
       signingKeyPair,

@@ -50,7 +50,11 @@ export async function loadPrincipalStateSigner(
     };
   }
 
+  // Allow removed devices here only so `principalStateStore` can keep an
+  // exact replay of the current committed head idempotent while rejecting any
+  // new or conflicting state from a removed device.
   const deviceKey = await loadDeviceSignerKey(executor, {
+    allowRemoved: true,
     cited,
     fingerprint: state.signerUserKeyFingerprint,
     userId: state.signerUserId,

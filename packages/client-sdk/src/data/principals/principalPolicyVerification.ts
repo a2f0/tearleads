@@ -9,7 +9,10 @@ import {
   publishVerifiedPolicyBundle,
   withUnauthenticatedPolicyIdentities,
 } from "../principalContracts/principalIdentityCommitments";
-import { resolvePolicyArtifactSignerPublicKey } from "../principalContracts/principalSignerKey";
+import {
+  createPolicyDeviceMonotonicityTracker,
+  resolvePolicyArtifactSignerPublicKey,
+} from "../principalContracts/principalSignerKey";
 import {
   requireTrustedUserIdentityResolver,
   type StagedUserIdentityResolver,
@@ -59,6 +62,9 @@ async function loadTrustedSigner(input: {
     | undefined;
   readonly resolve: StagedUserIdentityResolver;
   readonly state: PrincipalPolicyBundleResponse["currentState"];
+  readonly userDeviceChain?:
+    | TrustedUserIdentityResolver["userDeviceChain"]
+    | undefined;
 }): Promise<TrustedSigner> {
   const signerKey = await input.resolve(input.state.signerUserId);
 
@@ -71,6 +77,7 @@ async function loadTrustedSigner(input: {
     identity: signerKey,
     signerDeviceId: input.state.signerDeviceId,
     signingKeyFingerprint: input.state.signerUserKeyFingerprint,
+    userDeviceChain: input.userDeviceChain,
   });
 
   if (!signingPublicKey) {
@@ -108,6 +115,58 @@ function committedSignerBundle(
   return predecessor.projection.find(
     (member) => member.userId === state.signerUserId,
   )?.identityBundleFingerprint;
+}
+
+async function verifyStateSignerCommitment(input: {
+  readonly monotonicity: ReturnType<
+    typeof createPolicyDeviceMonotonicityTracker
+  >;
+  readonly predecessors: ReadonlyMap<number, SignedProjection>;
+  readonly resolve: StagedUserIdentityResolver;
+  readonly signers: Map<string, TrustedSigner>;
+  readonly state: PrincipalPolicyBundleResponse["currentState"];
+  readonly trustedResolver: TrustedUserIdentityResolver;
+  readonly uniquePublicKeys: Map<string, PrincipalPolicySignerPublicKey>;
+}): Promise<void> {
+  const { state } = input;
+  const cacheKey = signerCacheKey({
+    signerDeviceId: state.signerDeviceId,
+    signerUserId: state.signerUserId,
+    signingFingerprint: state.signerUserKeyFingerprint,
+  });
+  let signer = input.signers.get(cacheKey);
+  if (!signer) {
+    signer = await loadTrustedSigner({
+      deviceSigner: input.trustedResolver.deviceSigner,
+      resolve: input.resolve,
+      state,
+      userDeviceChain: input.trustedResolver.userDeviceChain,
+    });
+    input.signers.set(cacheKey, signer);
+    // A single signing key may appear under multiple device-chain citations
+    // across states; every citation is verified above, while the verifier's
+    // signer-key map is keyed by (userId, fingerprint).
+    const keyId = `${signer.publicKey.userId}:${signer.publicKey.signingKeyFingerprint}`;
+    if (!input.uniquePublicKeys.has(keyId)) {
+      input.uniquePublicKeys.set(keyId, signer.publicKey);
+    }
+  }
+  if (
+    !(await input.monotonicity.checkState({
+      identity: signer.identity,
+      signerDeviceId: state.signerDeviceId,
+      signerUserKeyFingerprint: state.signerUserKeyFingerprint,
+    }))
+  ) {
+    throw new SignerLoadRefusal("fingerprint-mismatch");
+  }
+  const committed = committedSignerBundle(state, input.predecessors);
+  if (committed === undefined) return;
+  signer.bundleFingerprint ??= computeUserIdentityBundleFingerprint(
+    signer.identity,
+  );
+  if ((await signer.bundleFingerprint) !== committed)
+    throw new SignerLoadRefusal("fingerprint-mismatch");
 }
 
 export async function collectPrincipalPolicySignerPublicKeys(input: {
@@ -157,35 +216,20 @@ export async function collectPrincipalPolicySignerPublicKeys(input: {
           string,
           PrincipalPolicySignerPublicKey
         >();
-        for (const state of states) {
-          const cacheKey = signerCacheKey({
-            signerDeviceId: state.signerDeviceId,
-            signerUserId: state.signerUserId,
-            signingFingerprint: state.signerUserKeyFingerprint,
+        const monotonicity = createPolicyDeviceMonotonicityTracker(
+          trustedResolver.userDeviceChain,
+        );
+        const orderedStates = states.toSorted((a, b) => a.version - b.version);
+        for (const state of orderedStates) {
+          await verifyStateSignerCommitment({
+            monotonicity,
+            predecessors,
+            resolve,
+            signers,
+            state,
+            trustedResolver,
+            uniquePublicKeys,
           });
-          let signer = signers.get(cacheKey);
-          if (!signer) {
-            signer = await loadTrustedSigner({
-              deviceSigner: trustedResolver.deviceSigner,
-              resolve,
-              state,
-            });
-            signers.set(cacheKey, signer);
-            // A single signing key may appear under multiple device-chain
-            // citations across states; every citation is verified above, while
-            // the verifier's signer-key map is keyed by (userId, fingerprint).
-            const keyId = `${signer.publicKey.userId}:${signer.publicKey.signingKeyFingerprint}`;
-            if (!uniquePublicKeys.has(keyId)) {
-              uniquePublicKeys.set(keyId, signer.publicKey);
-            }
-          }
-          const committed = committedSignerBundle(state, predecessors);
-          if (committed === undefined) continue;
-          signer.bundleFingerprint ??= computeUserIdentityBundleFingerprint(
-            signer.identity,
-          );
-          if ((await signer.bundleFingerprint) !== committed)
-            throw new SignerLoadRefusal("fingerprint-mismatch");
         }
         return {
           signerPublicKeys: [...uniquePublicKeys.values()],

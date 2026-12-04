@@ -8,7 +8,7 @@ import {
 } from "../../../../data/persistence/container-contents/containerBinding";
 import { KeyingCheckpointRepository } from "../../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import { loadOrganizationFounder } from "../../../../data/persistence/organizationFounderPersistence";
-import { resolvePolicyArtifactSignerPublicKey } from "../../../../data/principalContracts/principalSignerKey";
+import { resolveReplacementAuthorizationSignerPublicKey } from "../../../../data/principalContracts/principalSignerKey";
 import { ProjectionDependencyUnavailableError } from "../../../../data/shared/dependencyUnavailable";
 import type {
   TrustedUserIdentity,
@@ -59,6 +59,7 @@ async function acceptsSharedReplacement(
     deviceSigner: runtime.resolveTrustedUserIdentity.deviceSigner,
     identity,
     oldOrganizationId,
+    userDeviceChain: runtime.resolveTrustedUserIdentity.userDeviceChain,
     userId: founder.userId,
   });
   const replacementFounder = await loadOrganizationFounder(
@@ -90,48 +91,12 @@ async function acceptsSharedReplacement(
   return true;
 }
 
-async function resolveReplacementCandidateSigningKey(input: {
-  readonly candidate: unknown;
-  readonly deviceSigner: TrustedUserIdentityResolver["deviceSigner"];
-  readonly identity: TrustedUserIdentity;
-}): Promise<Uint8Array> {
-  if (typeof input.candidate !== "object" || input.candidate === null) {
-    return input.identity.signingPublicKey;
-  }
-  const signerDeviceId: unknown = Reflect.get(
-    input.candidate,
-    "signerDeviceId",
-  );
-  const signerKeyFingerprint: unknown = Reflect.get(
-    input.candidate,
-    "signerKeyFingerprint",
-  );
-  if (
-    typeof signerDeviceId !== "string" ||
-    typeof signerKeyFingerprint !== "string"
-  ) {
-    return input.identity.signingPublicKey;
-  }
-  const signingPublicKey = await resolvePolicyArtifactSignerPublicKey({
-    deviceSigner: input.deviceSigner,
-    identity: input.identity,
-    signerDeviceId,
-    signingKeyFingerprint: signerKeyFingerprint,
-  });
-  if (!signingPublicKey) {
-    throw new KeyingVerificationError(
-      "signer_mismatch",
-      "Replacement authorization signer could not be verified",
-    );
-  }
-  return signingPublicKey;
-}
-
 async function verifyReplacementLineage(input: {
   readonly authorizations: readonly unknown[];
   readonly deviceSigner: TrustedUserIdentityResolver["deviceSigner"];
   readonly identity: TrustedUserIdentity;
   readonly oldOrganizationId: string;
+  readonly userDeviceChain: TrustedUserIdentityResolver["userDeviceChain"];
   readonly userId: string;
 }) {
   let expected = input.oldOrganizationId;
@@ -140,11 +105,14 @@ async function verifyReplacementLineage(input: {
     | ReturnType<typeof verifyOrganizationReplacementAuthorization>
     | undefined;
   for (const candidate of input.authorizations) {
-    const signingPublicKey = await resolveReplacementCandidateSigningKey({
-      candidate,
-      deviceSigner: input.deviceSigner,
-      identity: input.identity,
-    });
+    const signingPublicKey =
+      await resolveReplacementAuthorizationSignerPublicKey({
+        candidate,
+        deviceSigner: input.deviceSigner,
+        identity: input.identity,
+        rootSigningPublicKey: input.identity.signingPublicKey,
+        userDeviceChain: input.userDeviceChain,
+      });
     const proof = verifyOrganizationReplacementAuthorization(
       candidate,
       signingPublicKey,

@@ -360,30 +360,32 @@ export async function createOrganization(
   }
 
   const getUserDeviceChainResult = input.apiClient.getUserDeviceChainResult;
+  const replacementChainResolver = getUserDeviceChainResult
+    ? createUserDeviceChainResolver(
+        createApiUserDeviceChainSource({
+          getUserDeviceChainResult: (userId, afterVersion, options) =>
+            getUserDeviceChainResult.call(
+              input.apiClient,
+              userId,
+              afterVersion,
+              options,
+            ),
+        }),
+      )
+    : null;
   const replacementDeviceSigner =
-    input.deviceSigner ??
-    (getUserDeviceChainResult
-      ? createUserDeviceChainResolver(
-          createApiUserDeviceChainSource({
-            getUserDeviceChainResult: (userId, afterVersion, options) =>
-              getUserDeviceChainResult.call(
-                input.apiClient,
-                userId,
-                afterVersion,
-                options,
-              ),
-          }),
-        ).resolveDeviceSigner
-      : undefined);
+    input.deviceSigner ?? replacementChainResolver?.resolveDeviceSigner;
 
   if (
     input.replacesOrganizationId &&
     !(await pinOrganizationReplacementResponse({
       deviceSigner: replacementDeviceSigner,
       encapsulationPublicKey: input.encapsulationKeyPair.publicKey,
+      identityTrustDomain: input.identityTrustDomain,
       replacesOrganizationId: input.replacesOrganizationId,
       response,
       signingPublicKey: input.signingKeyPair.signingPublicKey,
+      userDeviceChain: replacementChainResolver?.resolveUserDeviceChain,
       userId: input.userId,
       execSql: createExecSql(input.dbClient),
       stillCurrent: input.isIdentityCurrent,
