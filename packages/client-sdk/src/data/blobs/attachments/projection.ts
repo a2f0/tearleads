@@ -10,6 +10,8 @@ import type {
 } from "@tearleads/validators/response";
 import { assertDocumentKekPathsCurrent } from "../../documents/shared/containerKek";
 import {
+  deriveDocumentTargetWithPublicKeyFromProjection,
+  deriveDocumentTargetWithPublicKeyFromPublicPath,
   readLinkedContainerIdsFromDocumentManifest,
   unwrapContainerKekPath,
   unwrapContentKeyTargetForKind,
@@ -109,36 +111,38 @@ async function collectContainerKeks(
   return keksByEpochId;
 }
 
-export async function wrapBlobContentKey(
-  input: {
-    blobId: string;
-    contentKey: Uint8Array;
-    contentKeyEpoch: number;
-    execSql?: ExecSql | undefined;
-    secretKey: UnwrapSecretKey;
-    targets: readonly BlobContentKeyTarget[];
-    writerProjection: DocumentWriterProjectionResponse;
-  } & ProjectionVerificationOptions,
-): Promise<BlobContentKeyTargetEnvelopeRequest[]> {
+/**
+ * Wraps a blob content key to each target container's signed ML-KEM-1024
+ * public wrapping key. Callers must pass a previously verified
+ * `writerProjection` (e.g. from `resolveBlobMutationWriterProjection`).
+ */
+export async function wrapBlobContentKey(input: {
+  readonly blobId: string;
+  readonly contentKey: Uint8Array;
+  readonly contentKeyEpoch: number;
+  readonly targets: readonly BlobContentKeyTarget[];
+  readonly writerProjection: DocumentWriterProjectionResponse;
+}): Promise<BlobContentKeyTargetEnvelopeRequest[]> {
   assertDocumentKekPathsCurrent(
     input.writerProjection,
     new Set(input.targets.map((target) => target.containerId)),
   );
-  const verifiedTargets = verifiedDocumentWrapTargets({
-    linkedContainerIds: readLinkedContainerIdsFromDocumentManifest(
-      input.writerProjection,
-    ),
-    serverTargets: normalizeDocumentKekTargetResponse(
-      input.writerProjection.documentKekTargets,
-    ),
-    writerProjection: input.writerProjection,
-  });
-  const publicKeysByTargetKey = new Map(
-    verifiedTargets.map((target) => [
-      targetKey(target),
-      target.containerKeyPublicKey,
-    ]),
-  );
+  const publicKeysByTargetKey = new Map<string, string>();
+  for (const projection of input.writerProjection.authorizingContainerPaths) {
+    const verified =
+      deriveDocumentTargetWithPublicKeyFromProjection(projection);
+    publicKeysByTargetKey.set(
+      targetKey(verified),
+      verified.containerKeyPublicKey,
+    );
+  }
+  for (const entry of input.writerProjection.linkedContainerPublicPaths ?? []) {
+    const verified = deriveDocumentTargetWithPublicKeyFromPublicPath(entry);
+    publicKeysByTargetKey.set(
+      targetKey(verified),
+      verified.containerKeyPublicKey,
+    );
+  }
 
   return Promise.all(
     input.targets.map(async (target) => {

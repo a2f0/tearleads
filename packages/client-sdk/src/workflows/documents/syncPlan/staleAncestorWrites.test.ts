@@ -30,7 +30,7 @@ test("stale ancestors permit read-only sync but cannot receive new document ciph
 });
 
 test("stale ancestors cannot receive newly wrapped blob content keys", async () => {
-  const { database, input, projection } = await documentWithStaleAncestors();
+  const { database, projection } = await documentWithStaleAncestors();
   try {
     const targets = verifiedBlobWrapTargetsFromDocumentProjection({
       bindingId: crypto.randomUUID(),
@@ -40,11 +40,9 @@ test("stale ancestors cannot receive newly wrapped blob content keys", async () 
     expect(targets.length).toBeGreaterThan(0);
     await expect(
       wrapBlobContentKey({
-        ...input,
         blobId: crypto.randomUUID(),
         contentKey: crypto.getRandomValues(new Uint8Array(32)),
         contentKeyEpoch: 1,
-        secretKey: input.targetSecretKey,
         targets,
         writerProjection: projection,
       }),

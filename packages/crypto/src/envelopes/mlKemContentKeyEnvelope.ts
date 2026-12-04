@@ -285,10 +285,14 @@ export async function wrapContentKeyToContainerPublicKey<
  *
  * Security note: ML-KEM-1024 wrapping provides confidentiality and target
  * binding, not sender authentication — anyone who knows the container's public
- * key can construct a syntactically valid envelope. Callers must verify sender
- * authenticity through the surrounding signed write header / manifest /
- * device-signed bundle and check the unwrapped DEK against the epoch's
- * `contentKeyCommitment`.
+ * key (including the server) can construct a syntactically valid envelope for
+ * an arbitrary key. Callers must therefore verify payload/key integrity
+ * outside the wrap: documents check the unwrapped DEK against the epoch's
+ * `contentKeyCommitment` (and surrounding signed write header / manifest /
+ * bundle), while blobs — which carry no key commitment — rely on the
+ * writer-signed `WriteHeader` (`ciphertextHash`) plus AEAD chunk decryption
+ * so a server-forged wrap causes an availability failure rather than a
+ * plaintext forgery.
  */
 export async function unwrapContentKeyFromContainerKek(input: {
   readonly binding: ContentKeyWrapBinding;

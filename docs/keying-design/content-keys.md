@@ -39,16 +39,24 @@ every linked container's verified ML-KEM-1024 wrapping public key
 (`containerKeyPublicKey`) committed in its signed manifest, without requiring
 that container's secret KEK. For co-linked containers outside the caller's own
 access boundary (`authorizingContainerPaths`), the writer projection serves
-only their current public root-to-leaf signed manifest paths
-(`linkedContainerPublicPaths`) and public principal-policy evidence — never
-their KEKs, wraps, keyrings, or cleartext metadata documents. Clients verify
-checkpoints, document lineage floors, and whole-path public KEK currency
-(confirming each child's pinned parent manifest carries the current parent's
-`containerKeyEpochId`) before wrapping; combined with carried rekeys for
-multi-linked containers and their ancestors, any authorized writer can heal or
-rotate a multi-linked document independently without a spanning member. If a
-co-linked or ancestor path is still stale under an un-carried rotation, the SDK
-refuses to wrap to the stale key, keeps queued writes, and parks under
+their current root-to-leaf signed access manifest paths
+(`linkedContainerPublicPaths`) and public principal-policy evidence. This
+intentionally discloses structural signed manifest fields for those co-linked
+containers (`containerId`, `parentContainerId`, `parentManifestHash`,
+`containerKeyEpochId`, `containerKeyPublicKey`, `metadataDocumentId`, `directGrants`,
+`referencedPrincipalHeads`, `referencedUserDeviceHeads`) so the caller can
+cryptographically verify signatures, chain authority, checkpoints, document
+lineage floors, and whole-path KEK currency (confirming each child's pinned
+parent manifest carries the current parent's `containerKeyEpochId`) before
+wrapping. It never discloses folder cleartext names/metadata, container KEKs,
+wrapped KEKs, sealed keyrings, predecessor bridges, or any other document or
+blob ciphertext, and the served manifests are read-only verification inputs
+that confer no decryption or manifest/grant mutation authority over the
+co-linked container. Combined with carried rekeys for multi-linked containers
+and their ancestors, any authorized writer can heal or rotate a multi-linked
+document independently without a spanning member. If a co-linked or ancestor
+path is still stale under an un-carried rotation, the SDK refuses to wrap to
+the stale key, keeps queued writes, and parks under
 `document_ancestor_repair_inaccessible` until repaired; losing all linked write
 access remains an authorization refusal.
 
@@ -177,7 +185,14 @@ target fails the epoch's commitment and cannot read the epoch until a member
 holding the committed key opens a new one; see [Availability Is Out Of
 Scope](../security-guarantees/boundaries.md#availability-is-out-of-scope).
 [`ContentKeyCommitment.tla`](../../formal/document-sync/ContentKeyCommitment.tla)
-model checks these rules. Blob content keys and records carry no commitment.
+model checks these rules. Blob content keys and records carry no key commitment;
+because ML-KEM-1024 public-key wrapping does not authenticate the wrapper, a
+dishonest server holding a container's signed `containerKeyPublicKey` can
+substitute a valid wrap for an arbitrary key, but the writer-signed
+`WriteHeader` (`ciphertextHash`) and AES-256-GCM chunk decryption reject both
+the authentic ciphertext under the wrong key and any server-re-encrypted
+ciphertext, keeping forged blob wraps strictly an availability fault rather
+than a plaintext forgery.
 
 ### Content-Key And KEK Wrapping Suites
 

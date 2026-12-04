@@ -385,37 +385,33 @@ The content-record [suite](../cipher-suites.md#aes-256-gcm-symmetric)
 records. Document and blob [content-key](../glossary/keys.md#content-key) wraps
 use `tearleads.*.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek` sealed
 to the target container's signed `containerKeyPublicKey` (HKDF-SHA-256 +
-AES-GCM, canonical AAD binding suite, object, epoch, target, and key
-fingerprint); container KEK wraps use ML-KEM-1024 plus AES-GCM sealed to a
-principal key or derived parent KEK public key; predecessor KEKs are sealed
-under AES-GCM by their successor. Rotations write two artifacts: a write-once
+AES-GCM; canonical AAD binds suite, object, epoch, target, and public-key
+fingerprint so a server cannot serve one object's or epoch's wrap as another's).
+Because ML-KEM wrapping does not authenticate the wrapper, documents verify
+unwrapped DEKs against `contentKeyCommitment`, while blobs rely on the
+writer-signed `WriteHeader` `ciphertextHash` plus AEAD chunk decryption so a
+server-forged wrap is an availability fault rather than plaintext forgery.
+For multi-linked documents spanning access boundaries,
+`linkedContainerPublicPaths` discloses co-linked containers' signed structural
+manifests (`directGrants`, principal/device heads, `metadataDocumentId`, parent
+pins, and `containerKeyPublicKey`) plus public policy evidence for verification,
+but never cleartext names, KEKs, wraps, keyrings, or mutation authority.
+Container KEK wraps use ML-KEM-1024 plus AES-GCM sealed to a principal key or
+derived parent KEK public key; predecessor KEKs are sealed under AES-GCM by
+their successor. Rotations write a write-once
 [predecessor bridge](../glossary/keys.md#container-kek-predecessor-bridge)
-under the `tearleads.container-kek-wrap.aes-256-gcm-predecessor-kek` suite (the
-append-only log) and the complete predecessor key history sealed under the
-`tearleads.container-kek-keyring.aes-256-gcm-current-kek` suite (the snapshot
-current clients open for history). Each rotation event signs both canonical
-hashes; AES-GCM additionally binds the container and epoch ids during
-decryption, and the sealed keyring's ciphertext length is an equality in the
-epoch number, enforced server-side at write time. A keyring for epoch `n` must
-open to exactly `n - 1` entries, each verified against its material-committing
-epoch id, so omission, reordering, and padding all fail closed. Failure to
-verify a keyring makes that history unavailable but does not invalidate an
-independently verified current KEK; current-epoch reads continue while
-operations that require the damaged epochs fail explicitly, and the bridge log
-(`GET /containers/:id/kek-log`) remains the deterministic rebuild path — any
-current member walks the write-once bridges from the current KEK, verifies every
-recovered key by its epoch-id commitment, and repairs the snapshot with an
-ordinary `container.rekey`. This deliberately widens what a key compromise
-exposes: possession of the current container KEK also reveals every retained
-predecessor KEK through the sealed keyring. That is the cost of
-history-inclusive current access. It does not weaken forward revocation—a user
-who lacks a post-revocation KEK still cannot derive that KEK or later epochs—but
-current-key compromise exposes retained historical content for that container.
-Current members also learn retained-history metadata—including rotation count
-(from the keyring length), epoch ids and numbers, access-manifest hashes, and
-parent epoch references—even though the sealing still protects the old plaintext
-keys. A descendant path may carry this ciphertext metadata for ancestor epochs
-even when that descendant-only member cannot unwrap the ancestor KEKs.
+(`tearleads.container-kek-wrap.aes-256-gcm-predecessor-kek`) and the complete
+sealed keyring (`tearleads.container-kek-keyring.aes-256-gcm-current-kek`).
+Each rotation signs both hashes; AES-GCM binds container and epoch ids, and
+sealed-keyring length equals the epoch formula server-side. An epoch `n`
+keyring must open to `n - 1` commitment-verified entries, so omission,
+reordering, and padding fail closed. Keyring failure blocks only damaged
+history while current reads continue and `GET /containers/:id/kek-log` remains
+the rebuild path via write-once bridges and ordinary `container.rekey`. This
+widens key-compromise scope to retained historical content (the cost of
+history-inclusive current access) without weakening forward revocation. Current
+members also see retained-history metadata (rotation count, epoch ids/numbers,
+manifest hashes, parent pins) even when unable to unwrap ancestor KEKs.
 
 The server validates the signed artifacts' shape, length equality, and hash
 commitments but cannot validate their plaintext without a KEK. A malicious

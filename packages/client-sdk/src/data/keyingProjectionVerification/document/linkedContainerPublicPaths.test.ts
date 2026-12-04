@@ -292,7 +292,6 @@ test("current co-linked public path verifies across parent grants and wraps docu
       blobId,
       contentKey: freshBlobDek,
       contentKeyEpoch: 1,
-      secretKey: new Uint8Array(32),
       targets: [
         {
           bindingId: "binding-1",
@@ -303,7 +302,6 @@ test("current co-linked public path verifies across parent grants and wraps docu
           documentId: f.documentId,
         },
       ],
-      trustedLocalProjection: true,
       writerProjection: projection,
     });
     if (!blobEnvelope) throw new Error("Expected blob envelope");
@@ -356,7 +354,6 @@ test("stale co-linked public path allows verification for reads but refuses wrap
         blobId: crypto.randomUUID(),
         contentKey: crypto.getRandomValues(new Uint8Array(32)),
         contentKeyEpoch: 1,
-        secretKey: new Uint8Array(32),
         targets: [
           {
             bindingId: "binding-1",
@@ -367,7 +364,6 @@ test("stale co-linked public path allows verification for reads but refuses wrap
             documentId: f.documentId,
           },
         ],
-        trustedLocalProjection: true,
         writerProjection: staleProjection,
       }),
     ).rejects.toBeInstanceOf(ContainerKekRepairInaccessibleError);

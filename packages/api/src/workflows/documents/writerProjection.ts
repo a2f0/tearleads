@@ -130,6 +130,7 @@ async function resolveLinkedContainerPublicPaths(input: {
           throw new DocumentWriterProjectionError(
             error.message,
             error.status === 404 ? 409 : error.status,
+            DOCUMENT_PROJECTION_ERROR_CODES.kekTargetsUnavailable,
           );
         }
         throw error;
