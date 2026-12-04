@@ -88,6 +88,29 @@ describe("userDeviceEnrollmentStore recovery replacement rules", () => {
         ),
       ).rejects.toThrow(UserDeviceEnrollmentConflictError);
 
+      // A brand-new deviceId at a non-advancing chain version is also rejected
+      // because the removed marker preserves the last verified chainVersion.
+      await expect(
+        saveUserDeviceEnrollment(
+          execSql,
+          scope,
+          {
+            checkpoint: {
+              stateHash: "e".repeat(64),
+              userId: "user-1",
+              version: 1,
+            },
+            deviceId: newDevice.deviceId,
+            encapsulationKeyPair: newDevice.encapsulationKeyPair,
+            keyEpochSecrets: [secret],
+            signingKeyPair: newDevice.signingKeyPair,
+            status: "enrolled",
+          },
+          () => undefined,
+          { allowRecoveryReplacement: true },
+        ),
+      ).rejects.toThrow(UserDeviceEnrollmentConflictError);
+
       // With a brand-new deviceId and higher chain version, recovery replacement succeeds.
       await saveUserDeviceEnrollment(
         execSql,

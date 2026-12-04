@@ -22,6 +22,8 @@ interface HarnessOptions {
   readonly authUserIdOverride?: string;
   readonly commitError?: Error;
   readonly omitDeviceFromChain?: boolean;
+  readonly onCommit?: () => Promise<void>;
+  readonly onPollStatus?: (callIndex: number) => Promise<"404" | "default">;
   readonly overrideHeadHashInApproval?: string;
   readonly pinError?: Error;
   readonly tamperApprovalTag?: boolean;
@@ -72,6 +74,7 @@ async function createInitiatorHarness(options: HarnessOptions = {}) {
   > | null = null;
   let storedToken = "";
 
+  let pollCallCount = 0;
   const api = {
     authenticate: async () => ({
       authenticated: true,
@@ -108,6 +111,13 @@ async function createInitiatorHarness(options: HarnessOptions = {}) {
       };
     },
     getDevicePairingStatusResult: async () => {
+      const callIndex = ++pollCallCount;
+      if (options.onPollStatus) {
+        const decision = await options.onPollStatus(callIndex);
+        if (decision === "404") {
+          return { message: "not found", ok: false as const, status: 404 };
+        }
+      }
       if (!createdPairing || !committedBundle) {
         return { message: "not found", ok: false as const, status: 404 };
       }
@@ -188,15 +198,18 @@ async function createInitiatorHarness(options: HarnessOptions = {}) {
   } as unknown as ApiClient;
 
   let sessionLogouts = 0;
+  let adoptedPrivateKey: Uint8Array | null = null;
   let failNextCommit = options.commitError ?? null;
   const initiator = createDevicePairingInitiator({
     api,
-    commitAuthenticatedSession: async () => {
+    commitAuthenticatedSession: async (commitInput) => {
+      if (options.onCommit) await options.onCommit();
       if (failNextCommit) {
         const error = failNextCommit;
         failNextCommit = null;
         throw error;
       }
+      adoptedPrivateKey = commitInput.deviceKey.privateKey;
     },
     database: { execSql, id: "db-1", status: "ready" },
     identity: {
@@ -281,9 +294,14 @@ async function createInitiatorHarness(options: HarnessOptions = {}) {
 
   return {
     close,
-    execSql,
+    getAdoptedPrivateKey: () => adoptedPrivateKey,
     getSessionLogouts: () => sessionLogouts,
     initiator,
+    loadEnrollment: () =>
+      loadUserDeviceEnrollment(execSql, {
+        identityTrustDomain: "https://api.example.test",
+        userId,
+      }),
     revocations,
     rootFingerprint,
     snapshotRef,
@@ -382,26 +400,14 @@ describe("devicePairingInitiator security guards", () => {
       ).rejects.toThrow("root acknowledgment refused");
       expect(h.snapshotRef.current.signingFingerprint).toBeNull();
       expect(h.revocations).toContain("new-device-token");
-      expect(
-        await loadUserDeviceEnrollment(h.execSql, {
-          identityTrustDomain: "https://api.example.test",
-          userId: h.userId,
-        }),
-      ).toBeNull();
+      expect(await h.loadEnrollment()).toBeNull();
 
       // A fresh pairing attempt with a new deviceId now succeeds cleanly.
       const retry = await h.startAndApprove();
       await h.initiator.pollPairing(retry.pairingId);
       const outcome = await h.initiator.finishPairing(retry.pairingId);
       expect(outcome).toMatchObject({ status: "paired", userId: h.userId });
-      expect(
-        (
-          await loadUserDeviceEnrollment(h.execSql, {
-            identityTrustDomain: "https://api.example.test",
-            userId: h.userId,
-          })
-        )?.status,
-      ).toBe("enrolled");
+      expect((await h.loadEnrollment())?.status).toBe("enrolled");
     } finally {
       h.close();
     }
@@ -420,12 +426,63 @@ describe("devicePairingInitiator security guards", () => {
       expect(h.getSessionLogouts()).toBe(1);
       expect(h.snapshotRef.current.signingFingerprint).toBeNull();
       expect(h.revocations).toContain("new-device-token");
-      expect(
-        await loadUserDeviceEnrollment(h.execSql, {
-          identityTrustDomain: "https://api.example.test",
-          userId: h.userId,
-        }),
-      ).toBeNull();
+      expect(await h.loadEnrollment()).toBeNull();
+    } finally {
+      h.close();
+    }
+  });
+
+  test("a late 404 poll after finish succeeds does not wipe the adopted device signing key", async () => {
+    const delayed404 = Promise.withResolvers<"404" | "default">();
+    const h = await createInitiatorHarness({
+      onPollStatus: (callIndex) =>
+        callIndex === 1 ? delayed404.promise : Promise.resolve("default"),
+    });
+    try {
+      const pairing = await h.startAndApprove();
+      const stalePoll = h.initiator.pollPairing(pairing.pairingId);
+      await expect(
+        h.initiator.pollPairing(pairing.pairingId),
+      ).resolves.toMatchObject({
+        status: "approved",
+      });
+      await expect(
+        h.initiator.finishPairing(pairing.pairingId),
+      ).resolves.toMatchObject({ status: "paired" });
+      delayed404.resolve("404");
+      await expect(stalePoll).resolves.toEqual({ status: "expired" });
+      expect(h.getAdoptedPrivateKey()?.some((byte) => byte !== 0)).toBe(true);
+    } finally {
+      h.close();
+    }
+  });
+
+  test("an in-flight poll completing during finish does not overwrite finishing state", async () => {
+    const delayedPoll = Promise.withResolvers<"404" | "default">();
+    const holdCommit = Promise.withResolvers<void>();
+    const commitEntered = Promise.withResolvers<void>();
+    const h = await createInitiatorHarness({
+      onCommit: async () => {
+        commitEntered.resolve();
+        await holdCommit.promise;
+      },
+      onPollStatus: (callIndex) =>
+        callIndex === 1 ? delayedPoll.promise : Promise.resolve("default"),
+    });
+    try {
+      const pairing = await h.startAndApprove();
+      const stalePoll = h.initiator.pollPairing(pairing.pairingId);
+      await h.initiator.pollPairing(pairing.pairingId);
+      const firstFinish = h.initiator.finishPairing(pairing.pairingId);
+      await commitEntered.promise;
+      delayedPoll.resolve("default");
+      await stalePoll;
+      // Second finish while first is still running must still be rejected.
+      await expect(
+        h.initiator.finishPairing(pairing.pairingId),
+      ).resolves.toMatchObject({ status: "unavailable" });
+      holdCommit.resolve();
+      await expect(firstFinish).resolves.toMatchObject({ status: "paired" });
     } finally {
       h.close();
     }

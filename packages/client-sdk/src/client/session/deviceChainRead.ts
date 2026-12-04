@@ -303,8 +303,12 @@ export async function commitDeviceBackedIdentitySession(input: {
           stateHash: input.checkpoint.stateHash,
         }),
         fingerprint: input.deviceFingerprint,
-        privateKey: input.deviceKeys.signingKeyPair.signingPrivateKey,
-        publicKey: input.deviceKeys.signingKeyPair.signingPublicKey,
+        privateKey: new Uint8Array(
+          input.deviceKeys.signingKeyPair.signingPrivateKey,
+        ),
+        publicKey: new Uint8Array(
+          input.deviceKeys.signingKeyPair.signingPublicKey,
+        ),
       },
       rootFingerprint: input.rootFingerprint,
     });

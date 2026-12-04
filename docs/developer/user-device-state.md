@@ -278,9 +278,12 @@ The SDK signs in with the install's device key once its stored enrollment is
 `enrolled`
 ([`installDeviceHooks.ts`](../../packages/client-sdk/src/client/session/installDeviceHooks.ts)).
 It uses the root key only for the first sign-in after registration (whose
-challenge was issued to the root key) or when no device is enrolled yet. A
-removed device or failed enrollment lookup never falls back to the root key;
-recovering a removed install requires explicit recovery or re-pairing (#3580).
+challenge was issued to the root key) or when the local database and trust
+domain are ready and no device is enrolled yet. When the local database is not
+ready or the trust domain is unset, `deviceSignInKey` returns `unavailable` and
+sign-in fails closed without falling back to the root key. A removed device or
+failed enrollment lookup also never falls back to the root key; recovering a
+removed install requires explicit recovery or re-pairing (#3580).
 `tearleads.session.listSessions()` reports each session's `deviceId`, null for
 a root sign-in.
 

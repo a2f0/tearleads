@@ -238,14 +238,26 @@ export async function saveUserDeviceEnrollment(
           .from(userDeviceEnrollments)
           .where(scopeFilter(scope))
           .limit(1);
+        const persistedValues =
+          enrollment.status === "removed" && existing
+            ? {
+                ...values,
+                chainStateHash: existing.chainStateHash,
+                chainVersion: existing.chainVersion,
+              }
+            : values;
         if (
-          !mayReplaceUserDeviceEnrollment(existing ?? null, values, options)
+          !mayReplaceUserDeviceEnrollment(
+            existing ?? null,
+            persistedValues,
+            options,
+          )
         ) {
           throw new UserDeviceEnrollmentConflictError();
         }
         await tx
           .insert(userDeviceEnrollments)
-          .values(values)
+          .values(persistedValues)
           .onConflictDoUpdate({
             target: [
               userDeviceEnrollments.identityTrustDomain,
