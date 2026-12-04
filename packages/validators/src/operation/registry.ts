@@ -35,6 +35,13 @@ import {
 } from "./containerReads";
 import { getContainerReplacementAuthorizationsOperation } from "./containerReplacement";
 import {
+  cancelDevicePairingOperation,
+  completeDevicePairingOperation,
+  createDevicePairingOperation,
+  getDevicePairingOperation,
+  getDevicePairingStatusOperation,
+} from "./devicePairing";
+import {
   getDocumentAttributionOperation,
   listDocumentAttributionRangesOperation,
 } from "./documentAttribution";
@@ -165,6 +172,11 @@ export const protocolOperations: readonly [
   typeof commitUserDeviceStateOperation,
   typeof getUserDeviceChainOperation,
   typeof getUserDeviceKeysOperation,
+  typeof createDevicePairingOperation,
+  typeof getDevicePairingOperation,
+  typeof completeDevicePairingOperation,
+  typeof getDevicePairingStatusOperation,
+  typeof cancelDevicePairingOperation,
   typeof getBlobBytesOperation,
   typeof getBlobDownloadOperation,
   typeof receiveRevenueCatWebhookOperation,
@@ -265,6 +277,11 @@ export const protocolOperations: readonly [
   commitUserDeviceStateOperation,
   getUserDeviceChainOperation,
   getUserDeviceKeysOperation,
+  createDevicePairingOperation,
+  getDevicePairingOperation,
+  completeDevicePairingOperation,
+  getDevicePairingStatusOperation,
+  cancelDevicePairingOperation,
   getBlobBytesOperation,
   getBlobDownloadOperation,
   receiveRevenueCatWebhookOperation,

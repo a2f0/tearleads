@@ -121,6 +121,26 @@ export {
   type RuntimeRefinement,
 } from "./definition";
 export {
+  cancelDevicePairingOperation,
+  completeDevicePairingOperation,
+  createDevicePairingOperation,
+  type DevicePairingPathParams,
+  DevicePairingPathParamsSchema,
+  type DevicePairingStatusRequestHeaders,
+  DevicePairingStatusRequestHeadersSchema,
+  devicePairingWireHeaderKeys,
+  devicePairingWireHeaderNames,
+  getDevicePairingOperation,
+  getDevicePairingStatusOperation,
+  isCancelDevicePairingOperationResponse,
+  isCompleteDevicePairingOperationRequest,
+  isCompleteDevicePairingOperationResponse,
+  isCreateDevicePairingOperationRequest,
+  isCreateDevicePairingOperationResponse,
+  isGetDevicePairingOperationResponse,
+  isGetDevicePairingStatusOperationResponse,
+} from "./devicePairing";
+export {
   type DocumentAttributionPathParams,
   DocumentAttributionPathParamsSchema,
   type DocumentAttributionRangesQuery,

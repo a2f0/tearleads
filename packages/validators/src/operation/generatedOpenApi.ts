@@ -41,6 +41,90 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/auth/device-pairing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open a public-key device pairing rendezvous
+         * @description Registers a short-lived, single-use rendezvous record holding a new device's self-signed ML-DSA-87 and ML-KEM-1024 public keys. The server verifies the device's self-signature and returns a pairing id and a secret status token that only the initiating device uses to poll or cancel the session.
+         */
+        post: operations["auth.devicePairing.create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/device-pairing/{pairingId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fetch a pending device pairing request
+         * @description Returns the new device's public keys and self-signature for a pending pairing rendezvous. The approving device never trusts the server alone: it verifies the self-signature and compares the keys against the out-of-band QR commitment or SAS code before committing a successor device state.
+         */
+        get: operations["auth.devicePairing.get"];
+        put?: never;
+        post?: never;
+        /**
+         * Cancel a device pairing rendezvous
+         * @description Deletes a pairing rendezvous immediately when the initiating device cancels or finishes onboarding. Requires the secret `X-Pairing-Status-Token`.
+         */
+        delete: operations["auth.devicePairing.cancel"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/device-pairing/{pairingId}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete a pending device pairing rendezvous
+         * @description Atomically consumes a pending pairing rendezvous after the approving device has added the new device to the user's device chain, storing the caller's root public keys, committed head hash, and HMAC approval tag for the new device to retrieve.
+         */
+        post: operations["auth.devicePairing.complete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/device-pairing/{pairingId}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Poll a device pairing rendezvous status
+         * @description Returns whether the pairing rendezvous is still pending or has been completed with the approving device's root public keys, head hash, and approval tag. Requires the secret `X-Pairing-Status-Token` issued when the rendezvous was created.
+         */
+        get: operations["auth.devicePairing.status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/device-state": {
         parameters: {
             query?: never;
@@ -2176,6 +2260,16 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
+        /** @description Confirmation that the pairing rendezvous has been deleted. */
+        CancelDevicePairingResponse: {
+            /**
+             * @description Always `true`.
+             * @constant
+             */
+            cancelled: true;
+        } & {
+            [key: string]: unknown;
+        };
         /** @description Asks for a sign-in challenge for a registered identity. */
         ChallengeRequest: {
             /** @description Lowercase hex SHA-256 fingerprint of the ML-DSA-87 public key signing in: the identity's root signing key, or an active device's. */
@@ -2357,6 +2451,57 @@ export type components = {
             } & {
                 [key: string]: unknown;
             };
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Status returned once an existing device has approved the pairing and committed the new device to the chain. */
+        CompletedDevicePairingStatusResponse: {
+            /** @description HMAC-SHA-256 hex tag verified by the new device using its local pairing nonce. */
+            approvalTag: string;
+            /** @description ISO-8601 UTC expiration timestamp of the rendezvous. */
+            expiresAt: string;
+            /** @description SHA-256 hex hash of the committed user device state containing the new device. */
+            headStateHash: string;
+            /** @description 128-bit hex identifier of the rendezvous. */
+            pairingId: string;
+            /** @description Base64 ML-KEM-1024 root recovery public key of the approving account. */
+            rootRecoveryPublicKey: string;
+            /** @description Base64 ML-DSA-87 root signing public key of the approving account. */
+            rootSigningPublicKey: string;
+            /**
+             * @description Always `completed`.
+             * @constant
+             */
+            status: "completed";
+            /** @description UUIDv4 of the approving account. */
+            userId: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Approval payload stored once the approving device has added the new device to the user's device chain. */
+        CompleteDevicePairingRequest: {
+            /** @description HMAC-SHA-256 hex tag keyed by the out-of-band pairing nonce authenticating the root keys and head state hash. */
+            approvalTag: string;
+            /** @description SHA-256 hex hash of the committed user device state that includes the newly paired device. */
+            headStateHash: string;
+            /** @description Base64 ML-KEM-1024 root recovery public key of the approving user. */
+            rootRecoveryPublicKey: string;
+            /** @description Base64 ML-DSA-87 root signing public key of the approving user. */
+            rootSigningPublicKey: string;
+            /** @description UUIDv4 of the approving user. */
+            userId: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Confirmation that the pairing rendezvous was consumed and marked completed. */
+        CompleteDevicePairingResponse: {
+            /** @description 128-bit hex identifier of the completed rendezvous. */
+            pairingId: string;
+            /**
+             * @description Always `completed`.
+             * @constant
+             */
+            status: "completed";
         } & {
             [key: string]: unknown;
         };
@@ -2803,6 +2948,30 @@ export type components = {
             /** @enum {number} */
             status: 403 | 404 | 409;
         };
+        /** @description A new device's self-signed public keys for opening a public-key pairing rendezvous. */
+        CreateDevicePairingRequest: {
+            /** @description Random UUIDv4 identifying the new device. */
+            deviceId: string;
+            /** @description Base64 ML-KEM-1024 public key of the new device. */
+            encapsulationPublicKey: string;
+            /** @description Base64 ML-DSA-87 signature by the new device proving possession of its signing private key. */
+            selfSignature: string;
+            /** @description Base64 ML-DSA-87 public key of the new device. */
+            signingPublicKey: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Identifiers for a newly opened pairing rendezvous. */
+        CreateDevicePairingResponse: {
+            /** @description ISO-8601 UTC timestamp after which the rendezvous expires. */
+            expiresAt: string;
+            /** @description 128-bit hex identifier shared out-of-band with the approving device. */
+            pairingId: string;
+            /** @description Secret 256-bit hex bearer token used only by the new device to poll or cancel this rendezvous. */
+            statusToken: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** @description A new group's id and first signed policy. */
         CreateOrganizationGroupRequest: {
             groupId: string;
@@ -2917,6 +3086,8 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
+        /** @description Current status of a device pairing rendezvous: either pending approval or completed with the authenticated root identity payload. */
+        DevicePairingStatusResponse: components["schemas"]["PendingDevicePairingStatusResponse"] | components["schemas"]["CompletedDevicePairingStatusResponse"];
         /** @description Acknowledges that a stage and its staged segments were deleted. */
         DocumentBaselineStageAbandonResponse: {
             /** @description The abandoned baseline's id. */
@@ -3613,6 +3784,23 @@ export type components = {
         /** @description The plain error envelope: a human-readable message for diagnostics, never for program decisions. */
         ErrorResponse: {
             error: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Pending device pairing details returned to an authenticated approving device. */
+        GetDevicePairingResponse: {
+            /** @description UUIDv4 of the new device requesting enrollment. */
+            deviceId: string;
+            /** @description Base64 ML-KEM-1024 public key of the new device. */
+            encapsulationPublicKey: string;
+            /** @description ISO-8601 UTC expiration timestamp of the rendezvous. */
+            expiresAt: string;
+            /** @description 128-bit hex identifier of the rendezvous. */
+            pairingId: string;
+            /** @description Base64 ML-DSA-87 proof-of-possession signature. */
+            selfSignature: string;
+            /** @description Base64 ML-DSA-87 public key of the new device. */
+            signingPublicKey: string;
         } & {
             [key: string]: unknown;
         };
@@ -4517,6 +4705,20 @@ export type components = {
             blobs: components["schemas"]["PendingBlobDeletion"][];
             /** @description Opaque continuation passed as cursor, or null at the end. */
             nextAfterId: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Status returned while waiting for an existing device to approve the pairing. */
+        PendingDevicePairingStatusResponse: {
+            /** @description ISO-8601 UTC expiration timestamp. */
+            expiresAt: string;
+            /** @description 128-bit hex identifier of the rendezvous. */
+            pairingId: string;
+            /**
+             * @description Always `pending`.
+             * @constant
+             */
+            status: "pending";
         } & {
             [key: string]: unknown;
         };
@@ -6091,6 +6293,342 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChallengeResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "auth.devicePairing.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDevicePairingRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateDevicePairingResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "auth.devicePairing.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pairingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetDevicePairingResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "auth.devicePairing.cancel": {
+        parameters: {
+            query?: never;
+            header: {
+                "x-pairing-status-token": string;
+            };
+            path: {
+                pairingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelDevicePairingResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "auth.devicePairing.complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pairingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteDevicePairingRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompleteDevicePairingResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "auth.devicePairing.status": {
+        parameters: {
+            query?: never;
+            header: {
+                "x-pairing-status-token": string;
+            };
+            path: {
+                pairingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevicePairingStatusResponse"];
                 };
             };
             /** @description Bad Request */

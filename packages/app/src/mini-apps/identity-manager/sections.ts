@@ -1,4 +1,5 @@
 import {
+  ClockCounterClockwiseIcon,
   DevicesIcon,
   HardDriveIcon,
   IdentificationCardIcon,
@@ -22,6 +23,11 @@ export const IDENTITY_MANAGER_SECTIONS: ReadonlyArray<
   { icon: ShieldCheckIcon, label: "Two-Factor", view: "two-factor" },
   {
     icon: DevicesIcon,
+    label: "Devices",
+    view: "devices",
+  },
+  {
+    icon: ClockCounterClockwiseIcon,
     label: "Active Sessions",
     view: "active-sessions",
   },

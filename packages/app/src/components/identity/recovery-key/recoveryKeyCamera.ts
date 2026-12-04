@@ -2,6 +2,8 @@ import type { Quad } from "qr/decode.js";
 import type { RecoveryQrFrame } from "./recoveryKeyScanState";
 
 interface RecoveryKeyCameraCallbacks {
+  /** Fallback text appended to camera errors (e.g. "enter your passphrase"). */
+  readonly fallbackAction?: string | undefined;
   /** Returns true when the value finishes the scan and the camera may stop. */
   readonly onDecode: (value: string) => boolean;
   readonly onError: (message: string) => void;
@@ -29,16 +31,18 @@ interface RecoveryQrRead {
   readonly value: string | undefined;
 }
 
-function cameraErrorMessage(error: unknown): string {
+const DEFAULT_FALLBACK_ACTION = "enter your passphrase";
+
+function cameraErrorMessage(error: unknown, fallbackAction: string): string {
   if (error instanceof Error) {
     if (error.name === "NotAllowedError" || error.name === "SecurityError") {
-      return "Camera access was denied. Allow camera access and try again, or enter your passphrase.";
+      return `Camera access was denied. Allow camera access and try again, or ${fallbackAction}.`;
     }
     if (error.name === "NotFoundError") {
-      return "No camera was found. Connect a camera or enter your passphrase.";
+      return `No camera was found. Connect a camera or ${fallbackAction}.`;
     }
   }
-  return "Could not start the camera. Close other apps using it and try again, or enter your passphrase.";
+  return `Could not start the camera. Close other apps using it and try again, or ${fallbackAction}.`;
 }
 
 function readRecoveryQrFrame(
@@ -84,7 +88,12 @@ function readRecoveryQrFrame(
 /** Own the stream even while permission or video playback is still pending. */
 export function startRecoveryKeyCamera(
   video: HTMLVideoElement,
-  { onDecode, onError, onFrame }: RecoveryKeyCameraCallbacks,
+  {
+    fallbackAction = DEFAULT_FALLBACK_ACTION,
+    onDecode,
+    onError,
+    onFrame,
+  }: RecoveryKeyCameraCallbacks,
 ): () => void {
   let stopped = false;
   let stream: MediaStream | undefined;
@@ -124,7 +133,7 @@ export function startRecoveryKeyCamera(
   const start = async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
       fail(
-        "Camera scanning is unavailable here. Allow camera access in your browser or device settings, or enter your passphrase.",
+        `Camera scanning is unavailable here. Allow camera access in your browser or device settings, or ${fallbackAction}.`,
       );
       return;
     }
@@ -133,7 +142,7 @@ export function startRecoveryKeyCamera(
     if (stopped) return;
     if (!decoder) {
       fail(
-        "Could not load QR scanning. Check your connection and try again, or enter your passphrase.",
+        `Could not load QR scanning. Check your connection and try again, or ${fallbackAction}.`,
       );
       return;
     }
@@ -150,8 +159,10 @@ export function startRecoveryKeyCamera(
     if (stopped) return;
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) {
+      const capitalized =
+        fallbackAction.charAt(0).toUpperCase() + fallbackAction.slice(1);
       fail(
-        "Camera scanning is unavailable on this device. Enter your passphrase instead.",
+        `Camera scanning is unavailable on this device. ${capitalized} instead.`,
       );
       return;
     }
@@ -166,13 +177,15 @@ export function startRecoveryKeyCamera(
         timer = setTimeout(scan, Math.max(MIN_SCAN_GAP_MS, elapsed));
       } catch {
         fail(
-          "Could not read the camera. Try scanning again or enter your passphrase.",
+          `Could not read the camera. Try scanning again or ${fallbackAction}.`,
         );
       }
     };
     scan();
   };
 
-  void start().catch((error: unknown) => fail(cameraErrorMessage(error)));
+  void start().catch((error: unknown) =>
+    fail(cameraErrorMessage(error, fallbackAction)),
+  );
   return stop;
 }

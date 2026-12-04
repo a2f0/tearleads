@@ -733,6 +733,21 @@
         "additionalProperties": {},
         "description": "Names the blob stage an attachment bind completes, with the blob's signed write header."
       },
+      "CancelDevicePairingResponse": {
+        "type": "object",
+        "properties": {
+          "cancelled": {
+            "type": "boolean",
+            "const": true,
+            "description": "Always `true`."
+          }
+        },
+        "required": [
+          "cancelled"
+        ],
+        "additionalProperties": {},
+        "description": "Confirmation that the pairing rendezvous has been deleted."
+      },
       "ChallengeRequest": {
         "type": "object",
         "properties": {
@@ -1314,6 +1329,144 @@
         ],
         "additionalProperties": {},
         "description": "The chain's head after the commit."
+      },
+      "CompleteDevicePairingRequest": {
+        "type": "object",
+        "properties": {
+          "approvalTag": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "HMAC-SHA-256 hex tag keyed by the out-of-band pairing nonce authenticating the root keys and head state hash."
+          },
+          "headStateHash": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "SHA-256 hex hash of the committed user device state that includes the newly paired device."
+          },
+          "rootRecoveryPublicKey": {
+            "maxLength": 2092,
+            "minLength": 2092,
+            "pattern": "^(?:[A-Za-z0-9+/]{4}){522}[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=$",
+            "type": "string",
+            "description": "Base64 ML-KEM-1024 root recovery public key of the approving user."
+          },
+          "rootSigningPublicKey": {
+            "maxLength": 3456,
+            "minLength": 3456,
+            "pattern": "^(?:[A-Za-z0-9+/]{4}){864}$",
+            "type": "string",
+            "description": "Base64 ML-DSA-87 root signing public key of the approving user."
+          },
+          "userId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string",
+            "description": "UUIDv4 of the approving user."
+          }
+        },
+        "required": [
+          "approvalTag",
+          "headStateHash",
+          "rootRecoveryPublicKey",
+          "rootSigningPublicKey",
+          "userId"
+        ],
+        "additionalProperties": {},
+        "description": "Approval payload stored once the approving device has added the new device to the user's device chain."
+      },
+      "CompleteDevicePairingResponse": {
+        "type": "object",
+        "properties": {
+          "pairingId": {
+            "maxLength": 32,
+            "minLength": 32,
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string",
+            "description": "128-bit hex identifier of the completed rendezvous."
+          },
+          "status": {
+            "type": "string",
+            "const": "completed",
+            "description": "Always `completed`."
+          }
+        },
+        "required": [
+          "pairingId",
+          "status"
+        ],
+        "additionalProperties": {},
+        "description": "Confirmation that the pairing rendezvous was consumed and marked completed."
+      },
+      "CompletedDevicePairingStatusResponse": {
+        "type": "object",
+        "properties": {
+          "approvalTag": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "HMAC-SHA-256 hex tag verified by the new device using its local pairing nonce."
+          },
+          "expiresAt": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string",
+            "description": "ISO-8601 UTC expiration timestamp of the rendezvous."
+          },
+          "headStateHash": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "SHA-256 hex hash of the committed user device state containing the new device."
+          },
+          "pairingId": {
+            "maxLength": 32,
+            "minLength": 32,
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string",
+            "description": "128-bit hex identifier of the rendezvous."
+          },
+          "rootRecoveryPublicKey": {
+            "maxLength": 2092,
+            "minLength": 2092,
+            "pattern": "^(?:[A-Za-z0-9+/]{4}){522}[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=$",
+            "type": "string",
+            "description": "Base64 ML-KEM-1024 root recovery public key of the approving account."
+          },
+          "rootSigningPublicKey": {
+            "maxLength": 3456,
+            "minLength": 3456,
+            "pattern": "^(?:[A-Za-z0-9+/]{4}){864}$",
+            "type": "string",
+            "description": "Base64 ML-DSA-87 root signing public key of the approving account."
+          },
+          "status": {
+            "type": "string",
+            "const": "completed",
+            "description": "Always `completed`."
+          },
+          "userId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string",
+            "description": "UUIDv4 of the approving account."
+          }
+        },
+        "required": [
+          "approvalTag",
+          "expiresAt",
+          "headStateHash",
+          "pairingId",
+          "rootRecoveryPublicKey",
+          "rootSigningPublicKey",
+          "status",
+          "userId"
+        ],
+        "additionalProperties": {},
+        "description": "Status returned once an existing device has approved the pairing and committed the new device to the chain."
       },
       "ContainerCreateWithMetadataDocumentRequest": {
         "type": "object",
@@ -2868,6 +3021,77 @@
         "additionalProperties": false,
         "description": "Per-container access or consistency failure inside a batched writer-projection response."
       },
+      "CreateDevicePairingRequest": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string",
+            "description": "Random UUIDv4 identifying the new device."
+          },
+          "encapsulationPublicKey": {
+            "maxLength": 2092,
+            "minLength": 2092,
+            "pattern": "^(?:[A-Za-z0-9+/]{4}){522}[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=$",
+            "type": "string",
+            "description": "Base64 ML-KEM-1024 public key of the new device."
+          },
+          "selfSignature": {
+            "maxLength": 6172,
+            "minLength": 6172,
+            "pattern": "^(?:[A-Za-z0-9+/]{4}){1542}[A-Za-z0-9+/][AQgw]==$",
+            "type": "string",
+            "description": "Base64 ML-DSA-87 signature by the new device proving possession of its signing private key."
+          },
+          "signingPublicKey": {
+            "maxLength": 3456,
+            "minLength": 3456,
+            "pattern": "^(?:[A-Za-z0-9+/]{4}){864}$",
+            "type": "string",
+            "description": "Base64 ML-DSA-87 public key of the new device."
+          }
+        },
+        "required": [
+          "deviceId",
+          "encapsulationPublicKey",
+          "selfSignature",
+          "signingPublicKey"
+        ],
+        "additionalProperties": {},
+        "description": "A new device's self-signed public keys for opening a public-key pairing rendezvous."
+      },
+      "CreateDevicePairingResponse": {
+        "type": "object",
+        "properties": {
+          "expiresAt": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string",
+            "description": "ISO-8601 UTC timestamp after which the rendezvous expires."
+          },
+          "pairingId": {
+            "maxLength": 32,
+            "minLength": 32,
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string",
+            "description": "128-bit hex identifier shared out-of-band with the approving device."
+          },
+          "statusToken": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "Secret 256-bit hex bearer token used only by the new device to poll or cancel this rendezvous."
+          }
+        },
+        "required": [
+          "expiresAt",
+          "pairingId",
+          "statusToken"
+        ],
+        "additionalProperties": {},
+        "description": "Identifiers for a newly opened pairing rendezvous."
+      },
       "CreateOrganizationGroupRequest": {
         "type": "object",
         "properties": {
@@ -3213,6 +3437,17 @@
         ],
         "additionalProperties": {},
         "description": "Confirms that a session was signed out."
+      },
+      "DevicePairingStatusResponse": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/PendingDevicePairingStatusResponse"
+          },
+          {
+            "$ref": "#/components/schemas/CompletedDevicePairingStatusResponse"
+          }
+        ],
+        "description": "Current status of a device pairing rendezvous: either pending approval or completed with the authenticated root identity payload."
       },
       "DocumentBaselineStageAbandonResponse": {
         "type": "object",
@@ -5509,6 +5744,60 @@
         ],
         "additionalProperties": {},
         "description": "The plain error envelope: a human-readable message for diagnostics, never for program decisions."
+      },
+      "GetDevicePairingResponse": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string",
+            "description": "UUIDv4 of the new device requesting enrollment."
+          },
+          "encapsulationPublicKey": {
+            "maxLength": 2092,
+            "minLength": 2092,
+            "pattern": "^(?:[A-Za-z0-9+/]{4}){522}[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=$",
+            "type": "string",
+            "description": "Base64 ML-KEM-1024 public key of the new device."
+          },
+          "expiresAt": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string",
+            "description": "ISO-8601 UTC expiration timestamp of the rendezvous."
+          },
+          "pairingId": {
+            "maxLength": 32,
+            "minLength": 32,
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string",
+            "description": "128-bit hex identifier of the rendezvous."
+          },
+          "selfSignature": {
+            "maxLength": 6172,
+            "minLength": 6172,
+            "pattern": "^(?:[A-Za-z0-9+/]{4}){1542}[A-Za-z0-9+/][AQgw]==$",
+            "type": "string",
+            "description": "Base64 ML-DSA-87 proof-of-possession signature."
+          },
+          "signingPublicKey": {
+            "maxLength": 3456,
+            "minLength": 3456,
+            "pattern": "^(?:[A-Za-z0-9+/]{4}){864}$",
+            "type": "string",
+            "description": "Base64 ML-DSA-87 public key of the new device."
+          }
+        },
+        "required": [
+          "deviceId",
+          "encapsulationPublicKey",
+          "expiresAt",
+          "pairingId",
+          "selfSignature",
+          "signingPublicKey"
+        ],
+        "additionalProperties": {},
+        "description": "Pending device pairing details returned to an authenticated approving device."
       },
       "HealthResponse": {
         "type": "object",
@@ -9512,6 +9801,36 @@
         ],
         "additionalProperties": {},
         "description": "A bounded page of pending blob deletions, ordered by blob id."
+      },
+      "PendingDevicePairingStatusResponse": {
+        "type": "object",
+        "properties": {
+          "expiresAt": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string",
+            "description": "ISO-8601 UTC expiration timestamp."
+          },
+          "pairingId": {
+            "maxLength": 32,
+            "minLength": 32,
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string",
+            "description": "128-bit hex identifier of the rendezvous."
+          },
+          "status": {
+            "type": "string",
+            "const": "pending",
+            "description": "Always `pending`."
+          }
+        },
+        "required": [
+          "expiresAt",
+          "pairingId",
+          "status"
+        ],
+        "additionalProperties": {},
+        "description": "Status returned while waiting for an existing device to approve the pairing."
       },
       "PrincipalContainerGrantRequest": {
         "type": "object",
@@ -15121,6 +15440,474 @@
               }
             },
             "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": []
+      }
+    },
+    "/auth/device-pairing/{pairingId}/complete": {
+      "post": {
+        "operationId": "auth.devicePairing.complete",
+        "summary": "Complete a pending device pairing rendezvous",
+        "description": "Atomically consumes a pending pairing rendezvous after the approving device has added the new device to the user's device chain, storing the caller's root public keys, committed head hash, and HMAC approval tag for the new device to retrieve.",
+        "tags": [
+          "Auth"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "pairingId",
+            "required": true,
+            "schema": {
+              "maxLength": 32,
+              "minLength": 32,
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteDevicePairingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompleteDevicePairingResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/auth/device-pairing/{pairingId}/status": {
+      "get": {
+        "operationId": "auth.devicePairing.status",
+        "summary": "Poll a device pairing rendezvous status",
+        "description": "Returns whether the pairing rendezvous is still pending or has been completed with the approving device's root public keys, head hash, and approval tag. Requires the secret `X-Pairing-Status-Token` issued when the rendezvous was created.",
+        "tags": [
+          "Auth"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "pairingId",
+            "required": true,
+            "schema": {
+              "maxLength": 32,
+              "minLength": 32,
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-pairing-status-token",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]+$",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevicePairingStatusResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": []
+      }
+    },
+    "/auth/device-pairing/{pairingId}": {
+      "delete": {
+        "operationId": "auth.devicePairing.cancel",
+        "summary": "Cancel a device pairing rendezvous",
+        "description": "Deletes a pairing rendezvous immediately when the initiating device cancels or finishes onboarding. Requires the secret `X-Pairing-Status-Token`.",
+        "tags": [
+          "Auth"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "pairingId",
+            "required": true,
+            "schema": {
+              "maxLength": 32,
+              "minLength": 32,
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-pairing-status-token",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]+$",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelDevicePairingResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": []
+      },
+      "get": {
+        "operationId": "auth.devicePairing.get",
+        "summary": "Fetch a pending device pairing request",
+        "description": "Returns the new device's public keys and self-signature for a pending pairing rendezvous. The approving device never trusts the server alone: it verifies the self-signature and compares the keys against the out-of-band QR commitment or SAS code before committing a successor device state.",
+        "tags": [
+          "Auth"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "pairingId",
+            "required": true,
+            "schema": {
+              "maxLength": 32,
+              "minLength": 32,
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetDevicePairingResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/auth/device-pairing": {
+      "post": {
+        "operationId": "auth.devicePairing.create",
+        "summary": "Open a public-key device pairing rendezvous",
+        "description": "Registers a short-lived, single-use rendezvous record holding a new device's self-signed ML-DSA-87 and ML-KEM-1024 public keys. The server verifies the device's self-signature and returns a pairing id and a secret status token that only the initiating device uses to poll or cancel the session.",
+        "tags": [
+          "Auth"
+        ],
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDevicePairingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateDevicePairingResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
           },
           "500": {
             "content": {

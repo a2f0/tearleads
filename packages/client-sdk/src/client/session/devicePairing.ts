@@ -1,0 +1,349 @@
+import type { ApiClient } from "@tearleads/api-client";
+import {
+  authorUserDeviceState,
+  computeDevicePairingApprovalTag,
+  computeDevicePairingCommitment,
+  formatDevicePairingSasCode,
+  KeyingVerificationError,
+  parseDevicePairingToken,
+  recoverUserKeyEpochSecrets,
+  userDeviceStateCheckpoint,
+  verifyDevicePairingRequest,
+} from "@tearleads/crypto";
+import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import {
+  saveUserDeviceEnrollment,
+  UserDeviceEnrollmentConflictError,
+} from "../../data/trustedUserIdentity";
+import {
+  type Deadlined,
+  type DeviceEnrollmentInput,
+  readVerifiedHead,
+  Unavailable,
+} from "./deviceEnrollment";
+import {
+  deadlined,
+  MAX_ATTEMPTS,
+  readOwnChain,
+  rootIdentity,
+  scopeOf,
+  standing,
+} from "./deviceManagement";
+import { normalizeDeviceLabel } from "./deviceRename";
+
+export {
+  cancelDevicePairing,
+  type PollDevicePairingOutcome,
+  pollDevicePairing,
+  type StartedDevicePairing,
+  startDevicePairing,
+} from "./devicePairingInitiator";
+
+export interface DevicePairingApproverInput
+  extends Omit<DeviceEnrollmentInput, "api"> {
+  readonly api: DeviceEnrollmentInput["api"] &
+    Pick<ApiClient, "completeDevicePairingResult" | "getDevicePairingResult">;
+}
+
+type DeadlinedApprover = Omit<Deadlined, "api"> & {
+  readonly api: DevicePairingApproverInput["api"];
+};
+
+export interface DevicePairingCandidate {
+  readonly pairingId: string;
+  readonly pairingNonceHex: string;
+  readonly commitmentHex: string;
+  readonly sasCode: string;
+  readonly deviceId: string;
+  readonly signingPublicKey: string;
+  readonly encapsulationPublicKey: string;
+  readonly expiresAt: string;
+}
+
+export type InspectDevicePairingOutcome =
+  | { readonly status: "ready"; readonly candidate: DevicePairingCandidate }
+  | { readonly status: "invalid_token" }
+  | { readonly status: "not_found" }
+  | { readonly status: "unavailable"; readonly reason: string };
+
+export type ApproveDevicePairingOutcome =
+  | { readonly status: "approved"; readonly deviceId: string }
+  | { readonly status: "not_found" }
+  | { readonly status: "unavailable"; readonly reason: string };
+
+/**
+ * Approving device: parses a scanned or pasted token, fetches the rendezvous
+ * record, and verifies both the device's ML-DSA-87 self-signature and its
+ * out-of-band SHA-256 commitment.
+ */
+export async function inspectDevicePairing(
+  caller: DevicePairingApproverInput,
+  rawToken: string,
+): Promise<InspectDevicePairingOutcome> {
+  const token = parseDevicePairingToken(rawToken);
+  if (!token) return { status: "invalid_token" };
+
+  const input: DeadlinedApprover = {
+    ...deadlined(caller),
+    api: caller.api,
+  };
+  const result = await input.api.getDevicePairingResult(
+    token.pairingId,
+    input.request,
+  );
+  if (!result.ok) {
+    if (result.status === 404) return { status: "not_found" };
+    return { status: "unavailable", reason: result.message };
+  }
+
+  const record = result.data;
+  if (
+    record.pairingId !== token.pairingId ||
+    !verifyDevicePairingRequest({
+      deviceId: record.deviceId,
+      encapsulationPublicKey: record.encapsulationPublicKey,
+      selfSignature: record.selfSignature,
+      signingPublicKey: record.signingPublicKey,
+    })
+  ) {
+    throw new KeyingVerificationError(
+      "signature_mismatch",
+      "Device pairing request self-signature is invalid",
+    );
+  }
+
+  const computedCommitment = computeDevicePairingCommitment({
+    deviceId: record.deviceId,
+    encapsulationPublicKey: record.encapsulationPublicKey,
+    pairingId: token.pairingId,
+    signingPublicKey: record.signingPublicKey,
+  });
+  if (computedCommitment !== token.commitmentHex) {
+    throw new KeyingVerificationError(
+      "hash_mismatch",
+      "Served device pairing keys do not match the scanned commitment",
+    );
+  }
+
+  return {
+    candidate: {
+      commitmentHex: token.commitmentHex,
+      deviceId: record.deviceId,
+      encapsulationPublicKey: record.encapsulationPublicKey,
+      expiresAt: record.expiresAt,
+      pairingId: token.pairingId,
+      pairingNonceHex: token.pairingNonceHex,
+      sasCode: formatDevicePairingSasCode(token.commitmentHex),
+      signingPublicKey: record.signingPublicKey,
+    },
+    status: "ready",
+  };
+}
+
+async function persistApprovedEnrollment(
+  input: Deadlined,
+  activeOwnDevice: Extract<
+    Awaited<ReturnType<typeof readOwnChain>>["stored"],
+    { readonly status: "enrolled" }
+  > | null,
+  committed: ReturnType<typeof userDeviceStateCheckpoint>,
+  keyEpochSecrets: readonly Uint8Array[],
+): Promise<void> {
+  if (!activeOwnDevice) return;
+  await saveUserDeviceEnrollment(
+    input.execSql,
+    scopeOf(input),
+    {
+      ...activeOwnDevice,
+      checkpoint: committed,
+      keyEpochSecrets,
+    },
+    () => {
+      if (!input.isCurrent()) throw new Unavailable("the sign-in ended");
+    },
+  ).catch((error: unknown) => {
+    if (
+      input.isCurrent() &&
+      !(error instanceof UserDeviceEnrollmentConflictError)
+    ) {
+      throw error;
+    }
+  });
+}
+
+async function attemptApprovePairing(
+  input: Deadlined,
+  candidate: DevicePairingCandidate,
+  label: string | null,
+): Promise<{ readonly headStateHash: string } | null> {
+  const { progress, stored } = await readOwnChain(input);
+  if (!progress) {
+    throw new Unavailable("this account has no device chain yet");
+  }
+  const head = await readVerifiedHead(input, progress);
+  if (!head) return null;
+
+  const activeOwnDevice =
+    stored?.status === "enrolled" &&
+    standing(progress, stored.deviceId) === "active"
+      ? stored
+      : null;
+
+  const keyEpochSecrets = await recoverUserKeyEpochSecrets(
+    activeOwnDevice
+      ? {
+          verified: head,
+          deviceId: activeOwnDevice.deviceId,
+          secretKey: activeOwnDevice.encapsulationKeyPair.secretKey,
+        }
+      : {
+          verified: head,
+          deviceId: null,
+          secretKey: input.rootRecoveryKeyPair.secretKey,
+        },
+  );
+
+  // If the exact device (id + both public keys) is already active from an earlier retry, reuse the head hash.
+  const alreadyActive = progress.devices.some(
+    (device) =>
+      device.deviceId === candidate.deviceId &&
+      device.signingPublicKey === candidate.signingPublicKey &&
+      device.encapsulationPublicKey === candidate.encapsulationPublicKey &&
+      device.removedVersion === null,
+  );
+  if (alreadyActive) {
+    const headStateHash = progress.stateHashes.at(-1);
+    if (!headStateHash) {
+      throw new Unavailable("missing device chain head hash");
+    }
+    return { headStateHash };
+  }
+
+  const authored = await authorUserDeviceState({
+    identity: rootIdentity(input),
+    progress,
+    addDevices: [
+      {
+        deviceId: candidate.deviceId,
+        encapsulationPublicKey: base64ToBytes(candidate.encapsulationPublicKey),
+        label,
+        signingPublicKey: base64ToBytes(candidate.signingPublicKey),
+      },
+    ],
+    removeDeviceIds: [],
+    keyEpochSecrets,
+    signer: activeOwnDevice
+      ? {
+          kind: "device",
+          deviceId: activeOwnDevice.deviceId,
+          signingPrivateKey: activeOwnDevice.signingKeyPair.signingPrivateKey,
+        }
+      : {
+          kind: "root",
+          signingPrivateKey: input.rootSigningKeyPair.signingPrivateKey,
+        },
+    signedAt: new Date().toISOString(),
+  });
+  if (!input.isCurrent()) throw new Unavailable("the sign-in ended");
+
+  const commitResult = await input.api.commitUserDeviceStateResult(
+    authored.bundle,
+    input.request,
+  );
+  if (!commitResult.ok) {
+    if (commitResult.status === 409) return null;
+    throw new Unavailable(commitResult.message);
+  }
+  const committed = userDeviceStateCheckpoint(authored.progress);
+  if (
+    commitResult.data.head.userId !== committed.userId ||
+    commitResult.data.head.version !== committed.version ||
+    commitResult.data.head.stateHash !== committed.stateHash
+  ) {
+    throw new Unavailable("the server reported a head it was not sent");
+  }
+
+  await persistApprovedEnrollment(
+    input,
+    activeOwnDevice,
+    committed,
+    keyEpochSecrets,
+  );
+  return { headStateHash: committed.stateHash };
+}
+
+/**
+ * Approving device: adds the verified candidate device to the user's device
+ * chain and completes the rendezvous with an HMAC-authenticated root payload.
+ */
+export async function approveDevicePairing(
+  caller: DevicePairingApproverInput,
+  candidate: DevicePairingCandidate,
+  options?: { readonly label?: string | null | undefined },
+): Promise<ApproveDevicePairingOutcome> {
+  const normalizedLabel = normalizeDeviceLabel(options?.label);
+  const input: DeadlinedApprover = {
+    ...deadlined(caller),
+    api: caller.api,
+  };
+  try {
+    let headStateHash: string | null = null;
+    for (let tries = 0; tries < MAX_ATTEMPTS; tries += 1) {
+      const committed = await attemptApprovePairing(
+        input,
+        candidate,
+        normalizedLabel,
+      );
+      if (committed) {
+        headStateHash = committed.headStateHash;
+        break;
+      }
+    }
+    if (!headStateHash) {
+      return { status: "unavailable", reason: "the chain kept changing" };
+    }
+
+    const rootSigningPublicKey = bytesToBase64(
+      input.rootSigningKeyPair.signingPublicKey,
+    );
+    const rootRecoveryPublicKey = bytesToBase64(
+      input.rootRecoveryKeyPair.publicKey,
+    );
+    const approvalTag = computeDevicePairingApprovalTag({
+      headStateHash,
+      pairingId: candidate.pairingId,
+      pairingNonceHex: candidate.pairingNonceHex,
+      rootRecoveryPublicKey,
+      rootSigningPublicKey,
+      userId: input.userId,
+    });
+
+    const completeResult = await input.api.completeDevicePairingResult(
+      candidate.pairingId,
+      {
+        approvalTag,
+        headStateHash,
+        rootRecoveryPublicKey,
+        rootSigningPublicKey,
+        userId: input.userId,
+      },
+      input.request,
+    );
+    if (!completeResult.ok) {
+      if (completeResult.status === 404 || completeResult.status === 409) {
+        return { status: "not_found" };
+      }
+      return { status: "unavailable", reason: completeResult.message };
+    }
+    return { deviceId: candidate.deviceId, status: "approved" };
+  } catch (error) {
+    if (error instanceof KeyingVerificationError) throw error;
+    if (error instanceof Unavailable) {
+      return { status: "unavailable", reason: error.message };
+    }
+    if (!caller.isCurrent()) {
+      return { status: "unavailable", reason: "the sign-in ended" };
+    }
+    throw error;
+  }
+}

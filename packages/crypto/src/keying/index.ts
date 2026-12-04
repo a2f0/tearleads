@@ -206,6 +206,25 @@ export {
 } from "./transparency/transparencyTree";
 export * from "./transparency/transparencyTypes";
 export {
+  computeDevicePairingApprovalTag,
+  computeDevicePairingCommitment,
+  createDevicePairingNonceHex,
+  DEVICE_PAIRING_COMMITMENT_HEX_LENGTH,
+  DEVICE_PAIRING_ID_HEX_LENGTH,
+  DEVICE_PAIRING_NONCE_BYTES,
+  DEVICE_PAIRING_NONCE_HEX_LENGTH,
+  DEVICE_PAIRING_TOKEN_PREFIX,
+  type DevicePairingApprovalPayload,
+  type DevicePairingRequestInput,
+  type DevicePairingToken,
+  formatDevicePairingSasCode,
+  formatDevicePairingToken,
+  parseDevicePairingToken,
+  signDevicePairingRequest,
+  verifyDevicePairingApprovalTag,
+  verifyDevicePairingRequest,
+} from "./userDeviceState/devicePairing";
+export {
   advanceUserDeviceChain,
   assertUserDeviceChainExtendsCheckpoint,
   resolveUserDeviceSigner,

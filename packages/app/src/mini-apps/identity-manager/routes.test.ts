@@ -22,6 +22,8 @@ test("identity manager routes preserve each section", () => {
     "general",
     "recovery-key",
     "pin-lock",
+    "two-factor",
+    "devices",
     "active-sessions",
     "local-data",
   ] as const) {

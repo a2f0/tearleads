@@ -1,0 +1,173 @@
+import { afterEach, expect, spyOn, test } from "bun:test";
+import type {
+  DevicePairingCandidate,
+  Tearleads,
+  UserDeviceSummary,
+} from "@tearleads/client-sdk";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import {
+  cleanupIdentityManagerTestEnvironment,
+  createIdentityManagerHostConfig,
+  IdentityManagerTestRuntime,
+  TestWebSocket,
+} from "../../../../test/helpers/identityManagerTestRuntime";
+import "../../../../test/helpers/msw/server";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+import { IdentityManagerDevicesSection } from "./IdentityManagerDevicesSection";
+
+const TEST_HOST_CONFIG = createIdentityManagerHostConfig();
+
+afterEach(async () => {
+  await cleanupIdentityManagerTestEnvironment();
+}, MOCK_SERVER_RESET_TIMEOUT_MS);
+
+test("lists devices, supports inline rename, remove confirmation, and pairing approval dialog", async () => {
+  const originalWebSocket = globalThis.WebSocket;
+  Reflect.set(globalThis, "WebSocket", TestWebSocket);
+
+  const devices: UserDeviceSummary[] = [
+    {
+      addedAt: "2026-12-04T01:00:00.000Z",
+      deviceId: "11111111-1111-4111-8111-111111111111",
+      isThisInstall: true,
+      label: "MacBook Pro",
+    },
+    {
+      addedAt: "2026-12-04T02:00:00.000Z",
+      deviceId: "22222222-2222-4222-8222-222222222222",
+      isThisInstall: false,
+      label: null,
+    },
+  ];
+  const candidate: DevicePairingCandidate = {
+    commitmentHex: "a".repeat(64),
+    deviceId: "33333333-3333-4333-8333-333333333333",
+    encapsulationPublicKey: "encap",
+    expiresAt: "2026-12-04T05:00:00.000Z",
+    pairingId: "0123456789abcdef0123456789abcdef",
+    pairingNonceHex: "fedcba9876543210fedcba9876543210",
+    sasCode: "WXYZ-2345",
+    signingPublicKey: "sign",
+  };
+  const renamed: Array<{ deviceId: string; label: string | null }> = [];
+  const removed: string[] = [];
+  const approvedLabels: Array<string | null | undefined> = [];
+  const tearleadsRef: { current: Tearleads | null } = { current: null };
+
+  try {
+    const view = render(
+      <IdentityManagerTestRuntime
+        hostConfig={TEST_HOST_CONFIG}
+        onTearleadsReady={(sdk) => {
+          tearleadsRef.current = sdk;
+          spyOn(sdk, "requestWebSocketTicket").mockResolvedValue(null);
+          spyOn(sdk.devices, "list").mockImplementation(async () => [
+            ...devices,
+          ]);
+          spyOn(sdk.devices, "rename").mockImplementation(
+            async (deviceId, label) => {
+              renamed.push({ deviceId, label });
+              const idx = devices.findIndex((d) => d.deviceId === deviceId);
+              const existing = devices[idx];
+              if (existing) devices[idx] = { ...existing, label };
+              return { label, status: "renamed" };
+            },
+          );
+          spyOn(sdk.devices, "remove").mockImplementation(async (deviceId) => {
+            removed.push(deviceId);
+            const idx = devices.findIndex((d) => d.deviceId === deviceId);
+            if (idx !== -1) devices.splice(idx, 1);
+            return { status: "removed", thisInstall: false };
+          });
+          spyOn(sdk.devices, "inspectPairing").mockResolvedValue({
+            candidate,
+            status: "ready",
+          });
+          spyOn(sdk.devices, "approvePairing").mockImplementation(
+            async (target, options) => {
+              approvedLabels.push(options?.label);
+              devices.push({
+                addedAt: "2026-12-04T03:00:00.000Z",
+                deviceId: target.deviceId,
+                isThisInstall: false,
+                label: options?.label ?? null,
+              });
+              return { deviceId: target.deviceId, status: "approved" };
+            },
+          );
+        }}
+      >
+        <IdentityManagerDevicesSection />
+      </IdentityManagerTestRuntime>,
+    );
+
+    await waitFor(() => {
+      expect(view.getByText("MacBook Pro")).toBeTruthy();
+    });
+    expect(view.getByText("This device")).toBeTruthy();
+    expect(view.getByText("Device 22222222")).toBeTruthy();
+
+    // Rename the second device.
+    const renameButtons = view.getAllByRole("button", { name: "Rename" });
+    const secondRename = renameButtons[1];
+    if (!secondRename) throw new Error("expected second rename button");
+    fireEvent.click(secondRename);
+    fireEvent.change(view.getByLabelText("Device name"), {
+      target: { value: "Work Phone" },
+    });
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Save" }));
+    });
+    await waitFor(() => {
+      expect(view.getByText("Work Phone")).toBeTruthy();
+    });
+    expect(renamed).toEqual([
+      {
+        deviceId: "22222222-2222-4222-8222-222222222222",
+        label: "Work Phone",
+      },
+    ]);
+
+    // Remove the second device via confirmation dialog.
+    const removeButtons = view.getAllByRole("button", { name: "Remove" });
+    const secondRemove = removeButtons[1];
+    if (!secondRemove) throw new Error("expected second remove button");
+    fireEvent.click(secondRemove);
+    expect(view.getByRole("dialog")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Remove Device" }));
+    });
+    await waitFor(() => {
+      expect(view.queryByText("Work Phone")).toBeNull();
+    });
+    expect(removed).toEqual(["22222222-2222-4222-8222-222222222222"]);
+
+    // Open Pair a new device dialog and complete SAS confirmation + approval.
+    fireEvent.click(view.getByRole("button", { name: "Pair a new device" }));
+    fireEvent.change(view.getByLabelText("Pairing code"), {
+      target: { value: "tearleads-pair:v1:code" },
+    });
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Continue" }));
+    });
+    await waitFor(() => {
+      expect(view.getByText("WXYZ-2345")).toBeTruthy();
+    });
+    fireEvent.change(view.getByLabelText("Device name (optional)"), {
+      target: { value: "iPad Mini" },
+    });
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Approve Device" }));
+    });
+    await waitFor(() => {
+      expect(view.getByText("Device paired")).toBeTruthy();
+    });
+    expect(approvedLabels).toEqual(["iPad Mini"]);
+    fireEvent.click(view.getByRole("button", { name: "Done" }));
+    await waitFor(() => {
+      expect(view.getByText("iPad Mini")).toBeTruthy();
+    });
+  } finally {
+    Reflect.set(globalThis, "WebSocket", originalWebSocket);
+  }
+});

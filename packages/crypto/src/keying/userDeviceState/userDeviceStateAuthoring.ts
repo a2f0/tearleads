@@ -50,6 +50,13 @@ export interface AuthorUserDeviceStateInput {
   readonly addDevices: readonly AuthoredUserDevice[];
   readonly removeDeviceIds: readonly string[];
   /**
+   * Optional label updates for kept active devices (`deviceId -> new label or
+   * null to clear`). Devices absent from this map carry their existing label.
+   */
+  readonly updateDeviceLabels?:
+    | Readonly<Record<string, string | null>>
+    | undefined;
+  /**
    * Every key epoch's secret, oldest first, ending with the secret of the
    * state being authored. Appending a fresh secret rotates the key epoch.
    */
@@ -129,26 +136,54 @@ function keptDevices(
 async function keptDeviceEntries(
   input: AuthorUserDeviceStateInput,
   kept: readonly UserDeviceChainDevice[],
+  currentSecret: Uint8Array,
 ): Promise<UserDeviceEntry[]> {
   const head = input.progress?.head;
+  const labelUpdates = input.updateDeviceLabels;
+  if (labelUpdates) {
+    const keptIds = new Set(kept.map((device) => device.deviceId));
+    for (const deviceId of Object.keys(labelUpdates)) {
+      if (!keptIds.has(deviceId)) {
+        throwVerification(
+          "missing_dependency",
+          "a user device label update may target only a kept active device",
+        );
+      }
+    }
+  }
   return Promise.all(
     kept.map(async (device) => {
       const entry = head?.devices.find(
         (candidate) => candidate.deviceId === device.deviceId,
       );
-      return {
-        deviceId: device.deviceId,
-        signingKeyFingerprint: device.signingKeyFingerprint,
-        encapsulationKeyFingerprint: device.encapsulationKeyFingerprint,
-        addedAt: device.addedAt,
-        encryptedLabel:
+      let encryptedLabel: string | null;
+      if (labelUpdates && Object.hasOwn(labelUpdates, device.deviceId)) {
+        const nextLabel = labelUpdates[device.deviceId] ?? null;
+        encryptedLabel =
+          nextLabel === null
+            ? null
+            : await sealUserDeviceLabel({
+                secret: currentSecret,
+                userId: input.identity.userId,
+                deviceId: device.deviceId,
+                label: nextLabel,
+              });
+      } else {
+        encryptedLabel =
           head && entry
             ? await carryLabel({
                 device: entry,
                 head,
                 secrets: input.keyEpochSecrets,
               })
-            : null,
+            : null;
+      }
+      return {
+        deviceId: device.deviceId,
+        signingKeyFingerprint: device.signingKeyFingerprint,
+        encapsulationKeyFingerprint: device.encapsulationKeyFingerprint,
+        addedAt: device.addedAt,
+        encryptedLabel,
       };
     }),
   );
@@ -289,7 +324,7 @@ export async function authorUserDeviceState(
         userEncryptionPublicKey,
       ),
       devices: [
-        ...(await keptDeviceEntries(input, kept)),
+        ...(await keptDeviceEntries(input, kept, currentSecret)),
         ...(await addedDeviceEntries(input, currentSecret)),
       ],
       keyEnvelopesHash: await computeUserKeyEnvelopesHash(keyEnvelopes),

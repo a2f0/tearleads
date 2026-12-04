@@ -7,6 +7,25 @@ export {
   isChallengeResponse,
 } from "./challenge";
 export {
+  type CancelDevicePairingResponse,
+  CancelDevicePairingResponseSchema,
+  type CompleteDevicePairingResponse,
+  CompleteDevicePairingResponseSchema,
+  CompletedDevicePairingStatusResponseSchema,
+  type CreateDevicePairingResponse,
+  CreateDevicePairingResponseSchema,
+  type DevicePairingStatusResponse,
+  DevicePairingStatusResponseSchema,
+  type GetDevicePairingResponse,
+  GetDevicePairingResponseSchema,
+  isCancelDevicePairingResponse,
+  isCompleteDevicePairingResponse,
+  isCreateDevicePairingResponse,
+  isDevicePairingStatusResponse,
+  isGetDevicePairingResponse,
+  PendingDevicePairingStatusResponseSchema,
+} from "./devicePairing";
+export {
   type RegistrationConflictResponse,
   RegistrationConflictResponseSchema,
 } from "./registrationConflict";

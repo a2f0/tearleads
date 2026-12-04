@@ -5,7 +5,9 @@ import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   generateUserDeviceKeys,
+  signDevicePairingRequest,
 } from "@tearleads/crypto";
+import { bytesToBase64 } from "@tearleads/encoding";
 import { HttpResponse, http } from "msw";
 import {
   apiBaseUrl,
@@ -111,3 +113,152 @@ testApiClient("a commit reports its head or a conflict", async () => {
   ).rejects.toBeInstanceOf(TypeError);
   expect(bodies).toHaveLength(2);
 });
+
+testApiClient(
+  "device pairing rendezvous methods send expected paths, headers, and bodies",
+  async () => {
+    const seen: { method: string; path: string; header: string | null }[] = [];
+    const pairingId = "0123456789abcdef0123456789abcdef";
+    const statusToken = "a".repeat(64);
+    const device = generateUserDeviceKeys();
+    const signingPublicKey = bytesToBase64(
+      device.signingKeyPair.signingPublicKey,
+    );
+    const encapsulationPublicKey = bytesToBase64(
+      device.encapsulationKeyPair.publicKey,
+    );
+    const selfSignature = signDevicePairingRequest({
+      deviceId: device.deviceId,
+      signingPrivateKey: device.signingKeyPair.signingPrivateKey,
+      signingPublicKey: device.signingKeyPair.signingPublicKey,
+      encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
+    });
+    const rootSigningPublicKey = bytesToBase64(
+      generateSigningSeedAndKeyPair().signingPublicKey,
+    );
+    const rootRecoveryPublicKey = bytesToBase64(
+      generateKemSeedAndKeyPair().publicKey,
+    );
+    const expiresAt = "2026-12-04T04:00:00.000Z";
+    const headStateHash = "b".repeat(64);
+    const approvalTag = "c".repeat(64);
+
+    const record = (request: Request) => {
+      seen.push({
+        header: request.headers.get("x-pairing-status-token"),
+        method: request.method,
+        path: new URL(request.url).pathname,
+      });
+    };
+
+    server.use(
+      http.post(`${apiBaseUrl}/auth/device-pairing`, ({ request }) => {
+        record(request);
+        return HttpResponse.json({ expiresAt, pairingId, statusToken });
+      }),
+      http.get(
+        `${apiBaseUrl}/auth/device-pairing/${pairingId}`,
+        ({ request }) => {
+          record(request);
+          return HttpResponse.json({
+            deviceId: device.deviceId,
+            encapsulationPublicKey,
+            expiresAt,
+            pairingId,
+            selfSignature,
+            signingPublicKey,
+          });
+        },
+      ),
+      http.post(
+        `${apiBaseUrl}/auth/device-pairing/${pairingId}/complete`,
+        ({ request }) => {
+          record(request);
+          return HttpResponse.json({ pairingId, status: "completed" });
+        },
+      ),
+      http.get(
+        `${apiBaseUrl}/auth/device-pairing/${pairingId}/status`,
+        ({ request }) => {
+          record(request);
+          return HttpResponse.json({
+            approvalTag,
+            expiresAt,
+            headStateHash,
+            pairingId,
+            rootRecoveryPublicKey,
+            rootSigningPublicKey,
+            status: "completed",
+            userId,
+          });
+        },
+      ),
+      http.delete(
+        `${apiBaseUrl}/auth/device-pairing/${pairingId}`,
+        ({ request }) => {
+          record(request);
+          return HttpResponse.json({ cancelled: true });
+        },
+      ),
+    );
+
+    const client = new ApiClient(apiBaseUrl);
+    client.setAuthToken("token-1");
+
+    expect(
+      await client.createDevicePairingResult({
+        deviceId: device.deviceId,
+        encapsulationPublicKey,
+        selfSignature,
+        signingPublicKey,
+      }),
+    ).toMatchObject({ data: { pairingId, statusToken }, ok: true });
+
+    expect(await client.getDevicePairingResult(pairingId)).toMatchObject({
+      data: { deviceId: device.deviceId, pairingId },
+      ok: true,
+    });
+
+    expect(
+      await client.completeDevicePairingResult(pairingId, {
+        approvalTag,
+        headStateHash,
+        rootRecoveryPublicKey,
+        rootSigningPublicKey,
+        userId,
+      }),
+    ).toMatchObject({ data: { pairingId, status: "completed" }, ok: true });
+
+    expect(
+      await client.getDevicePairingStatusResult(pairingId, statusToken),
+    ).toMatchObject({ data: { status: "completed", userId }, ok: true });
+
+    expect(
+      await client.cancelDevicePairingResult(pairingId, statusToken),
+    ).toMatchObject({ data: { cancelled: true }, ok: true });
+
+    expect(seen).toEqual([
+      { header: null, method: "POST", path: "/auth/device-pairing" },
+      {
+        header: null,
+        method: "GET",
+        path: `/auth/device-pairing/${pairingId}`,
+      },
+      {
+        header: null,
+        method: "POST",
+        path: `/auth/device-pairing/${pairingId}/complete`,
+      },
+      {
+        header: statusToken,
+        method: "GET",
+        path: `/auth/device-pairing/${pairingId}/status`,
+      },
+      {
+        header: statusToken,
+        method: "DELETE",
+        path: `/auth/device-pairing/${pairingId}`,
+      },
+    ]);
+  },
+);
