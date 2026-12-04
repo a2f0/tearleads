@@ -12,6 +12,10 @@ export const DOCUMENT_CONTENT_KEY_WRAP_SUITE =
   "tearleads.document.content-key-wrap.aes-256-gcm-container-kek" as const;
 export const BLOB_CONTENT_KEY_WRAP_SUITE =
   "tearleads.blob.content-key-wrap.aes-256-gcm-container-kek" as const;
+export const DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE =
+  "tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek" as const;
+export const BLOB_CONTENT_KEY_KEM_WRAP_SUITE =
+  "tearleads.blob.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek" as const;
 
 export interface BlobAccessManifest {
   version: 1;

@@ -20,8 +20,17 @@ const wrappingKeyDomain = utf8.encode(
   "tearleads.container-kek.parent-wrapping.ml-kem-1024.v1",
 );
 
-/** A separate KEM key pair for each container KEK, without another secret to store. */
-async function deriveContainerKekWrappingKeyPair(input: {
+/**
+ * Derive a deterministic ML-KEM-1024 key pair from one container KEK without
+ * storing a second secret. The same derived key pair opens both parent-KEK
+ * wraps (`unwrapContainerKekParentWrap`, which uses the raw KEM shared secret
+ * via `unwrapDek`) and document/blob content-key wraps
+ * (`unwrapContentKeyFromContainerKek`, which feeds the shared secret through
+ * HKDF-SHA-256 with salt `tearleads.content-key-kem-wrap.hkdf-salt.v1` and
+ * canonical AAD). Protocol separation between the two relies on that raw vs
+ * salted-HKDF key derivation difference.
+ */
+export async function deriveContainerKekWrappingKeyPair(input: {
   readonly containerId: string;
   readonly keyMaterial: Uint8Array;
 }): Promise<EncapsulationKeyPair> {

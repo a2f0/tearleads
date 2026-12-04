@@ -53,7 +53,7 @@ bun run generate:protocol-durations <log>...
 
 Model documentation that maps abstract actions to production seams does so in
 `Model action … | Production …` tables; the registry in
-[`scripts/protocol/lintFormalAbstractionMaps.ts`](../scripts/protocol/lintFormalAbstractionMaps.ts)
+[`scripts/protocol/formalAbstractionMapRegistry.ts`](../scripts/protocol/formalAbstractionMapRegistry.ts)
 pins which documents carry them. `bun run lint:formal-maps` (part of
 `check:fast`) verifies every backticked model token is declared in the module
 the table documents and every backticked production seam occurs in production
