@@ -65,6 +65,7 @@ export const pendingPersonalOrgRotations = sqliteTable(
  */
 export const DEVICE_LOCAL_TABLE_NAMES: ReadonlySet<string> = new Set([
   "pending_personal_org_rotations",
+  "user_device_chain_checkpoints",
   "user_device_enrollments",
 ]);
 

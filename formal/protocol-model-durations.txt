@@ -80,4 +80,4 @@
 0 formal/local-trust/SystemDestination.tla|formal/local-trust/SystemDestination.cfg
 0 formal/local-trust/TransactionLease.tla|formal/local-trust/TransactionLease.cfg
 0 formal/local-trust/UnacknowledgedInput.tla|formal/local-trust/UnacknowledgedInput.cfg
-1 formal/local-trust/UserDeviceChain.tla|formal/local-trust/UserDeviceChain.cfg
+3 formal/local-trust/UserDeviceChain.tla|formal/local-trust/UserDeviceChain.cfg

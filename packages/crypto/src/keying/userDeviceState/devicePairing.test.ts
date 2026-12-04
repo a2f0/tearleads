@@ -117,6 +117,25 @@ describe("devicePairing", () => {
     ).toBeNull();
   });
 
+  test("formatDevicePairingSasCode matches known-answer 5-bit extraction vectors across all byte boundaries", () => {
+    // Alphabet: "23456789ABCDEFGHJKLMNPQRSTUVWXYZ" (0='2' .. 31='Z', omitting 0/1/I/O).
+    expect(formatDevicePairingSasCode("00".repeat(32))).toBe("2222-2222");
+    expect(formatDevicePairingSasCode("ff".repeat(32))).toBe("ZZZZ-ZZZZ");
+    // 5-bit groups [1, 2, 3, 4, 5, 6, 7, 8] pack into leading 5 bytes 08 86 42 98 e8.
+    expect(formatDevicePairingSasCode(`08864298e8${"00".repeat(27)}`)).toBe(
+      "3456-789A",
+    );
+    // Bytes after the leading 40 bits (bytes 5..31) do not change the SAS code.
+    expect(formatDevicePairingSasCode(`08864298e8${"ff".repeat(27)}`)).toBe(
+      "3456-789A",
+    );
+    // 5-bit groups [16, 17, 18, 19, 20, 21, 22, 23] pack into 84 65 3a 56 d7
+    // and exercise high bits across every byte boundary plus the I/O alphabet skips.
+    expect(formatDevicePairingSasCode(`84653a56d7${"ab".repeat(27)}`)).toBe(
+      "JKLM-NPQR",
+    );
+  });
+
   test("approval tag binds root identity and headStateHash to pairingNonce", () => {
     const pairingNonceHex = createDevicePairingNonceHex();
     const payload = {

@@ -31,6 +31,7 @@ export type {
   UserEncryptionKeyTarget,
   ValidatedUserIdentityCandidate,
 } from "./types";
+export { createSqliteUserDeviceChainCheckpointStore } from "./userDeviceChainCheckpointStore";
 export {
   type HeldUserDeviceEnrollment,
   loadUserDeviceEnrollment,
