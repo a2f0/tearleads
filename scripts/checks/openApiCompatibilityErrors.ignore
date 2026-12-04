@@ -1,4 +1,0 @@
-# Issue #3588 (5B): removed cross-purge non-owner member container replacement-authorization endpoint; remove once `main` contains this contract.
-GET /containers/{containerId}/replacement-authorizations/{replacesOrganizationId} api path removed without deprecation
-# Issue #3588 (5B): removed post-purge member peer-restore override endpoint; remove once `main` contains this contract.
-POST /documents/{documentId}/peer-owners/allow-restore api path removed without deprecation

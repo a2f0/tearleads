@@ -2,6 +2,7 @@ import {
   BuildingsIcon,
   ChartBarIcon,
   ClipboardTextIcon,
+  ClockCounterClockwiseIcon,
   UsersThreeIcon,
 } from "../../components/icons/themedIcons";
 import type { MiniAppSection } from "../../components/mini-app/MiniAppSectionNavigation";
@@ -13,5 +14,6 @@ export const ROOT_SECTIONS: ReadonlyArray<
   { icon: UsersThreeIcon, label: "Identities", view: "identities" },
   { icon: BuildingsIcon, label: "Organizations", view: "organizations" },
   { icon: ChartBarIcon, label: "Reports", view: "reports" },
+  { icon: ClockCounterClockwiseIcon, label: "Jobs", view: "jobs" },
   { icon: ClipboardTextIcon, label: "Audit", view: "audit" },
 ];

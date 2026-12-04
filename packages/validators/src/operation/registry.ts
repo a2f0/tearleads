@@ -109,6 +109,11 @@ import {
   listRootIdentityOrganizationsOperation,
 } from "./root";
 import { listRootAuditEventsOperation } from "./rootAudit";
+import {
+  getRootJobRunOperation,
+  listRootJobRunsOperation,
+  listRootJobsOperation,
+} from "./rootJobs";
 import { getRootOpsHealthReportOperation } from "./rootOpsHealth";
 import {
   getRootOrganizationDataUsageOperation,
@@ -248,6 +253,9 @@ export const protocolOperations: readonly [
   typeof listRootIdentityOrganizationsOperation,
   typeof listRootAuditEventsOperation,
   typeof getRootOpsHealthReportOperation,
+  typeof listRootJobsOperation,
+  typeof listRootJobRunsOperation,
+  typeof getRootJobRunOperation,
   typeof listRootOrganizationRevenuecatEventsOperation,
   typeof listRootRevenuecatEventsReportOperation,
   typeof suspendRootIdentityOperation,
@@ -351,6 +359,9 @@ export const protocolOperations: readonly [
   listRootIdentityOrganizationsOperation,
   listRootAuditEventsOperation,
   getRootOpsHealthReportOperation,
+  listRootJobsOperation,
+  listRootJobRunsOperation,
+  getRootJobRunOperation,
   listRootOrganizationRevenuecatEventsOperation,
   listRootRevenuecatEventsReportOperation,
   suspendRootIdentityOperation,

@@ -1,6 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
+  jobRuns,
   type RootAuditAction,
   rootAuditEvents,
   users,
@@ -23,6 +24,7 @@ const member = createTestUser();
 const suspendee = createTestUser();
 const OPERATOR_IP = "198.51.100.4";
 let memberOrganizationId = "";
+let jobRunId = "";
 
 function rootRequest(
   path: string,
@@ -71,6 +73,16 @@ beforeAll(async () => {
     .where(eq(users.id, member.userId));
   memberOrganizationId = row?.organizationId ?? "";
   expect(memberOrganizationId).not.toBe("");
+  const [run] = await db
+    .insert(jobRuns)
+    .values({
+      jobId: "billing-maintenance",
+      scheduledAt: new Date(),
+      startedAt: new Date(),
+      status: "running",
+    })
+    .returning({ id: jobRuns.id });
+  jobRunId = run?.id ?? "";
 });
 
 test("every root operation records who asked for what before it answers", async () => {
@@ -136,6 +148,23 @@ test("every root operation records who asked for what before it answers", async 
       action: "root.reports.opsHealth.get",
       path: "/root/reports/ops-health",
       expected: {},
+    },
+    {
+      action: "root.jobs.list",
+      path: "/root/jobs",
+      expected: {},
+    },
+    {
+      action: "root.jobs.runs.list",
+      path: "/root/jobs/billing-maintenance/runs?status=failed",
+      expected: { filter: "jobId=billing-maintenance&status=failed" },
+    },
+    {
+      action: "root.jobs.runs.get",
+      path: `/root/jobs/billing-maintenance/runs/${jobRunId}`,
+      expected: {
+        filter: `jobId=billing-maintenance&runId=${jobRunId}`,
+      },
     },
     {
       action: "root.organizations.revenuecatEvents.list",

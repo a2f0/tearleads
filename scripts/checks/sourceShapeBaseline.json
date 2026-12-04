@@ -60,16 +60,16 @@
       "bytes": 16248
     },
     "docs/developer/client-sdk/public-api.md": {
-      "lines": 803,
-      "bytes": 58482
+      "lines": 814,
+      "bytes": 59014
     },
     "docs/limits-hard.md": {
       "lines": 396,
       "bytes": 69296
     },
     "docs/subsystems.md": {
-      "lines": 139,
-      "bytes": 40061
+      "lines": 140,
+      "bytes": 40744
     },
     "formal/blob-attachments/StagePromotion.tla": {
       "lines": 503,
@@ -96,20 +96,20 @@
       "bytes": 38101
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 828,
-      "bytes": 24359
+      "lines": 838,
+      "bytes": 24564
     },
     "packages/client-sdk/src/workflows/README.md": {
       "lines": 598,
-      "bytes": 45381
+      "bytes": 45527
     },
     "packages/crypto/src/index.ts": {
       "lines": 581,
       "bytes": 18968
     },
     "scripts/architecture/subsystems.ts": {
-      "lines": 622,
-      "bytes": 23940
+      "lines": 630,
+      "bytes": 24486
     }
   },
   "suppressions": {

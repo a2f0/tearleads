@@ -3,6 +3,7 @@ import type { SessionEnv } from "../../middleware/session";
 import { createRootAuditRoute } from "./audit";
 import { createRootDataUsageRoute } from "./dataUsage";
 import { createRootIdentitiesRoute } from "./identities";
+import { createRootJobsRoute } from "./jobs";
 import { createRootOpsHealthRoute } from "./opsHealth";
 import { createRootOrganizationsRoute } from "./organizations";
 import { createRootPendingBlobDeletionsRoute } from "./pendingBlobDeletions";
@@ -28,6 +29,8 @@ export function createRootRouter(deps: RootRouterDeps) {
   rootRouter.route("/", createRootPendingBlobDeletionsRoute(deps));
 
   rootRouter.route("/", createRootOpsHealthRoute(deps));
+
+  rootRouter.route("/", createRootJobsRoute(deps));
 
   rootRouter.route("/", createRootRevenuecatEventsRoute(deps));
 

@@ -196,7 +196,7 @@ async function handleScheduled(
   const [{ runScheduledMaintenance }, { withRequestDatabase }] =
     await Promise.all([import("./maintenance"), loadApp()]);
   await withRequestDatabase(
-    () => runScheduledMaintenance(controller.cron),
+    () => runScheduledMaintenance(controller.cron, controller.scheduledTime),
     (closing) => ctx.waitUntil(closing),
   );
 }

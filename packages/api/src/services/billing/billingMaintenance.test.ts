@@ -10,6 +10,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import type { ApiDiagnosticOperation } from "@tearleads/diagnostics/server";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
+import { findScheduledJob } from "../../jobs/catalog";
 import * as probeModule from "../../workflows/billing/billingMaintenanceProbe";
 import { probeBillingMaintenance } from "../../workflows/billing/billingMaintenanceProbe";
 import { billingMaintenancePhases } from "./billingMaintenance";
@@ -37,14 +38,22 @@ async function runPhases(
 test("an idle billing pass is one statement", async () => {
   const counter = { statements: 0 };
   let summary: Record<string, unknown> | undefined;
+  let names: string[] = [];
   // Other files share this database, so run on emptied billing tables.
   await withEmptyBillingTables(async (tx) => {
     const runtime = createServiceTestRuntime(tx);
-    summary = await withDatabaseStatementCounter(counter, async () =>
-      runPhases(await billingMaintenancePhases(runtime, () => {}, NOW)),
-    );
+    summary = await withDatabaseStatementCounter(counter, async () => {
+      const phases = await billingMaintenancePhases(runtime, () => {}, NOW);
+      names = phases.map((phase) => phase.name);
+      return runPhases(phases);
+    });
   });
   expect(counter.statements).toBe(1);
+  // The root console lists the job's steps from the catalog.
+  expect(names).toEqual(
+    findScheduledJob("billing-maintenance")?.steps.map((step) => step.name) ??
+      [],
+  );
   expect(summary).toEqual({
     organizationPurge: { claimed: 0, failed: 0, purged: 0 },
     stripeSeatSync: { attempted: 0, failed: 0, synced: 0 },
