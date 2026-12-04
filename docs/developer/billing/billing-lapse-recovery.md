@@ -3,7 +3,9 @@
 [Organization](../../glossary/principals.md#organization) billing moves through
 `disabled -> deleting -> purged` after its
 [entitlement](./revenuecat-billing.md#entitlement) ends and the 30-day grace
-period (`LAPSED_BILLING_PURGE_GRACE_MS`) expires.
+period
+([`LAPSED_BILLING_PURGE_GRACE_MS`](../../../packages/api/src/billing/organizationBilling.ts))
+expires.
 
 - `disabled`: sync writes (including blob multipart staging, which returns
   `402`) are rejected, but read-only [document](../../glossary/content.md#document)
@@ -32,26 +34,28 @@ state and durable object-deletion work are both complete.
 
 ## Client recovery
 
-`clearRemoteSyncState(organizationId)` is organization-specific. It clears only
-that organization's remote identities, projections, intents, and cursor lanes,
-then queues the retained local histories for
-[republish](./billing-purge-recovery.md). Sync remains blocked while the server
-reports `deleting`.
+[`clearRemoteSyncState(organizationId)`](../../../packages/client-sdk/src/workflows/sync/remoteReset.ts)
+is organization-specific. It clears only that organization's remote identities,
+projections, intents, and cursor lanes, then queues the retained local histories
+for [republish](./billing-purge-recovery.md). Sync remains blocked while the
+server reports `deleting`.
 
 After the old organization reports `purged`, `recoverPurgedOrganization`
 provisions a fresh organization id and
 [root container](../../glossary/access.md#root-container) in local-only billing
-state. It throws `PurgedOrganizationRecoveryBillingRequiredError` with that id
-and its root-container id until the host activates sync billing and the current
-user has a seat. A retry then rebinds the old local root beneath the fresh root.
-The old organization remains the server default until that local reset commits;
-a final provisioning replay rechecks sync eligibility and atomically moves the default
-pointer. Retained documents are recreated using their former server document ids
-as deterministic recovery identities. This lets multiple devices race safely:
-the first create wins and the other clients adopt the same remote document
-rather than creating duplicates. Only the owner's devices can make that create:
-the purge [reserved](./billing-purge-recovery.md#reserved-ids) each freed id for
-the owner, so no other user takes it first.
+state. It throws
+[`PurgedOrganizationRecoveryBillingRequiredError`](../../../packages/client-sdk/src/client/session/sessionRecoveryErrors.ts)
+with that id and its root-container id until the host activates sync billing and
+the current user has a seat. A retry then rebinds the old local root beneath the
+fresh root. The old organization remains the server default until that local
+reset commits; a final provisioning replay rechecks sync eligibility and
+atomically moves the default pointer. Retained documents are recreated using
+their former server document ids as deterministic recovery identities. This lets
+multiple devices race safely: the first create wins and the other clients adopt
+the same remote document rather than creating duplicates. Only the owner's
+devices can make that create: the purge
+[reserved](./billing-purge-recovery.md#reserved-ids) each freed id for the
+owner, so no other user takes it first.
 
 Before submitting the replacement, the client durably checkpoints its exact
 [signed provisioning artifacts](../../principals/container-dek-onboarding.md#registration-flow).

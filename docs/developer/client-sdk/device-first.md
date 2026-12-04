@@ -10,7 +10,7 @@ and remote reconciliation patches the same state in the background.
 
 Its public handle joins three parts in `client-sdk`:
 
-- **`ContainerContentsStore`**
+- **[`ContainerContentsStore`](../../../packages/client-sdk/src/stores/container-contents/types.ts)**
   ([`stores/container-contents/`](../../../packages/client-sdk/src/stores/container-contents/)):
   the shared locally durable tree and ordinary container mutation path.
 - **Layer A — `LocalProjectionStore`**

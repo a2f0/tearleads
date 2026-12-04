@@ -8,9 +8,10 @@ or restore the identity. Examples assume the public `@tearleads/client-sdk` and
 
 `new Tearleads(...)` does not initialize SQLite or call `client.init(...)`. The
 constructor only captures the database `client`, `execSql`, and `id` and
-derives the status from them; `TearleadsDatabaseOptions` takes no `status`. If
-the worker is already initialized, pass the runtime in; the SDK infers
-`status: "ready"`:
+derives the status from them;
+[`TearleadsDatabaseOptions`](../../../packages/client-sdk/src/TearleadsOptions.ts)
+takes no `status`. If the worker is already initialized, pass the runtime in;
+the SDK infers `status: "ready"`:
 
 ```ts
 new Tearleads({
@@ -29,9 +30,10 @@ exists but is still initializing (`"idle"`) or a failed initialization
 `tearleads.database.clear("terminated")`.
 
 Browser and Electron hosts create worker-backed SQLite runtimes with
-`createSQLiteRuntime()` from `@tearleads/client-sdk/sqlite`. `SQLiteRuntime` is
-the host lifecycle object with required `id`, `client`, `destroy()`,
-`deleteData()`, and `terminateNow()` members and optional `renewClient()` and
+`createSQLiteRuntime()` from `@tearleads/client-sdk/sqlite`.
+[`SQLiteRuntime`](../../../packages/client-sdk/src/sqlite/index.ts) is the host
+lifecycle object with required `id`, `client`, `destroy()`, `deleteData()`, and
+`terminateNow()` members and optional `renewClient()` and
 `subscribeWorkerError(listener)` methods. Use the exported type when
 implementing a host adapter; the factories provide these methods according to
 their worker capabilities. The runtime starts its worker from `/worker.js`
@@ -47,18 +49,20 @@ SQLite vocabulary:
 | SDK export | Use for |
 | --- | --- |
 | `createSQLiteRuntime(options?)` | Creating the default module-worker runtime, optionally with `workerUrl` or a custom `workerConstructor` |
-| `createSQLiteRuntimeFromWorker(worker)` | Wrapping a host-created terminable worker-like object |
+| [`createSQLiteRuntimeFromWorker(worker)`](../../../packages/client-sdk/src/sqlite/index.ts) | Wrapping a host-created terminable worker-like object |
 | `SQLiteRuntime` | The lifecycle contract described above, returned by both runtime factories |
-| `SQLiteWorkerClient` | The worker client contract accepted by `database.client` through `ExecSqlClientLike` |
-| `CreateSQLiteRuntimeOptions`, `SQLiteModuleWorkerConstructor`, `SQLiteModuleWorkerLike` | Host adapter types for custom module-worker construction |
+| [`SQLiteWorkerClient`](../../../packages/client-sdk/src/sqlite/index.ts) | The worker client contract accepted by `database.client` through [`ExecSqlClientLike`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts) |
+| [`CreateSQLiteRuntimeOptions`](../../../packages/client-sdk/src/sqlite/index.ts), [`SQLiteModuleWorkerConstructor`](../../../packages/client-sdk/src/sqlite/index.ts), [`SQLiteModuleWorkerLike`](../../../packages/client-sdk/src/sqlite/index.ts) | Host adapter types for custom module-worker construction |
 | `getSQLitePersistenceRuntime(execSql)` | Building typed Drizzle queries against the active SDK SQLite executor |
-| `defineSqlTableSchema(table)` | Rendering app-owned Drizzle SQLite table definitions for `ensureSqlTables` |
-| `ExecSql`, `SqlTableSchema`, `ensureSqlTables`, `runSerializedSqlMutation` | Explicit executor, schema (including optional idempotent `migrate` hooks for host-owned projection tables), and mutation helpers for host-owned persistence edges |
-| `resetConnectionSchemaMemo(execSql)` | Forgetting the connection's completed schema-ensure memo after a host operation rebuilds tables out from under the runtime (local backup restore) |
-| `wipeOpfsStorage(options?)` | Device reset: removing every entry in the origin's OPFS. It resolves `"unavailable"` where the calling thread has no OPFS (a WKWebView main thread); there the worker client's `wipeStorage()`, sent before the first `init`, does the same |
+| `defineSqlTableSchema(table)` | Rendering app-owned Drizzle SQLite table definitions for [`ensureSqlTables`](../../../packages/client-sdk/src/data/sqlite/sqlTableSchema.ts) |
+| `ExecSql`, [`SqlTableSchema`](../../../packages/client-sdk/src/data/sqlite/sqlTableSchema.ts), `ensureSqlTables`, [`runSerializedSqlMutation`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts) | Explicit executor, schema (including optional idempotent `migrate` hooks for host-owned projection tables), and mutation helpers for host-owned persistence edges |
+| [`resetConnectionSchemaMemo(execSql)`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts) | Forgetting the connection's completed schema-ensure memo after a host operation rebuilds tables out from under the runtime (local backup restore) |
+| [`wipeOpfsStorage(options?)`](../../../packages/sqlite-worker/src/wipeOpfsStorage.ts) | Device reset: removing every entry in the origin's OPFS. It resolves `"unavailable"` where the calling thread has no OPFS (a WKWebView main thread); there the worker client's `wipeStorage()`, sent before the first `init`, does the same |
 
 Host runtime code should use this facade instead of importing
-`createDatabaseRuntime`, `createModuleDatabaseRuntime`, `DatabaseRuntime`, or
+[`createDatabaseRuntime`](../../../packages/sqlite-worker/src/runtime.ts),
+[`createModuleDatabaseRuntime`](../../../packages/sqlite-worker/src/runtime.ts),
+[`DatabaseRuntime`](../../../packages/sqlite-worker/src/runtime.ts), or
 `DatabaseWorkerClient` from `@tearleads/sqlite-worker` directly. Low-level
 SQLite tests import the underlying worker package to exercise the worker itself.
 
@@ -110,10 +114,10 @@ database's local root. Direct callers of
 `session.bootstrapLocalRootContainer(isCurrent?)` can supply the same currency
 predicate to prevent a superseded call selecting its root.
 
-The `Tearleads` constructor stays synchronous, so constructor-provided identity
-key pairs are available through `tearleads.identity.snapshot`; use
-`refreshSigningFingerprint()` or `setKeyPairs(...)` to obtain the derived
-fingerprint asynchronously.
+The [`Tearleads`](../../../packages/client-sdk/src/Tearleads.ts) constructor
+stays synchronous, so constructor-provided identity key pairs are available
+through `tearleads.identity.snapshot`; use `refreshSigningFingerprint()` or
+`setKeyPairs(...)` to obtain the derived fingerprint asynchronously.
 
 Generated identities are seed-backed: `generate()` creates a 24-word BIP39
 English phrase on the result/snapshot. `importSeedPhrase(...)` regenerates the
@@ -135,11 +139,11 @@ cancelling setup can handle that log outcome and explicitly generate when ready.
 
 When an identity fingerprint is available, the default blob store switches from
 an ephemeral memory store to the identity-scoped store returned by
-`createBlobStore(signingFingerprint)`. Hosts that need a custom blob backend
-pass a fixed `blobStore`, or `blobStoreFactory` for identity-scoped stores, at
-construction. The default and factory-backed stores still switch namespaces
-automatically with identity (and via
-`useEphemeralStore`/`useIdentityNamespace`); a fixed `blobStore` is used as
+[`createBlobStore(signingFingerprint)`](../../../packages/client-sdk/src/data/blobs/createBlobStore.ts).
+Hosts that need a custom blob backend pass a fixed `blobStore`, or
+`blobStoreFactory` for identity-scoped stores, at construction. The default and
+factory-backed stores still switch namespaces automatically with identity (and
+via `useEphemeralStore`/`useIdentityNamespace`); a fixed `blobStore` is used as
 given until the host explicitly switches namespaces.
 
 `blobs.updateIdentityNamespace(fingerprint)` follows identity storage policy:
@@ -158,17 +162,18 @@ new Tearleads({
 });
 ```
 
-The example uses a `LocalKeyringSession`-derived key; hosts can pass any
-supported key type directly, or use
+The example uses a
+[`LocalKeyringSession`](../../../packages/client-sdk/src/client/localKeyring/types.ts)-derived
+key; hosts can pass any supported key type directly, or use
 `createLazyEncryptedBlobStore(namespace, keyProvider)` to defer async
 [keyring](../../glossary/keys.md#local-keyring) loading and retry transient load
 failures.
 
-`createEncryptedBlobStore(namespace, options)` requires OPFS and stores
-authenticated 5 MiB chunks. String keys use PBKDF2-SHA256; raw 32-byte and
-AES-GCM keys are supported. Ranged methods provide bounded-memory I/O. Store
-factories throw without OPFS; tests and hosts can explicitly opt into ephemeral
-`createMemoryBlobStore()` storage.
+[`createEncryptedBlobStore(namespace, options)`](../../../packages/client-sdk/src/data/blobs/encryptedBlobStore.ts)
+requires OPFS and stores authenticated 5 MiB chunks. String keys use
+PBKDF2-SHA256; raw 32-byte and AES-GCM keys are supported. Ranged methods
+provide bounded-memory I/O. Store factories throw without OPFS; tests and hosts
+can explicitly opt into ephemeral `createMemoryBlobStore()` storage.
 
 A host without OPFS can supply `blobStoreFactory: () => createMemoryBlobStore()`
 for disposable blobs, or a durable host-owned factory. The initial anonymous

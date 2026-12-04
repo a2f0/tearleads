@@ -9,10 +9,11 @@ retain the exact [compound receipt](./principal-policy-outcomes.md) before
 acknowledging container plans. Missing custody refuses the operation before
 dispatch.
 
-`verifyPrincipalPolicyCurrentSuccessor` verifies exactly one signed successor of
-a `VerifiedPrincipalPolicyCurrent` issued by the local crypto verifier. It
-checks scope, consecutive version and predecessor hash, signing identity,
-authorization, key rotation, projection/grant commitments, payload and [member
+[`verifyPrincipalPolicyCurrentSuccessor`](../../../packages/crypto/src/keying/principalPolicyCurrent/principalPolicyCurrentSuccessor.ts)
+verifies exactly one signed successor of a `VerifiedPrincipalPolicyCurrent`
+issued by the local crypto verifier. It checks scope, consecutive version and
+predecessor hash, signing identity, authorization, key rotation,
+projection/grant commitments, payload and [member
 envelopes](../../glossary/keys.md#member-envelope). The caller supplies trusted
 signing keys and already verified external authority. A server-provided
 [head](../../glossary/sync.md#head) or a serialized copy of a policy is
@@ -37,14 +38,16 @@ checkpoint older than the retained predecessor needs additional verified
 history; the two-entry result alone cannot advance it.
 
 The SDK request builders can accept this verified current evidence and a lifetime
-guard. `verifyPrincipalPolicyCurrentMutation` binds the group's artifacts to the
-crypto verifier's private snapshot and checks the next signer at the selected
-external authority, including its remembered authority floor. Copied public
-verification objects are refused. Builders own mutable inputs before yielding,
-check the supplied local checkpoint and signer authority, and refuse to return
-a signed request after expiry. The full-bundle variant still performs complete
-bundle verification. These checks authorize construction of a request; the API
-must independently verify it and commit against its current policy heads.
+guard.
+[`verifyPrincipalPolicyCurrentMutation`](../../../packages/crypto/src/keying/principalPolicyCurrent/principalPolicyCurrentMutation.ts)
+binds the group's artifacts to the crypto verifier's private snapshot and checks
+the next signer at the selected external authority, including its remembered
+authority floor. Copied public verification objects are refused. Builders own
+mutable inputs before yielding, check the supplied local checkpoint and signer
+authority, and refuse to return a signed request after expiry. The full-bundle
+variant still performs complete bundle verification. These checks authorize
+construction of a request; the API must independently verify it and commit
+against its current policy heads.
 
 The internal preparation and state-acknowledgement helpers also accept verified
 current evidence. They verify a single group or
@@ -67,13 +70,14 @@ run only after exact durable acknowledgement and follow the session lifetime, so
 releasing private-key custody does not cancel that post-commit work. A session
 change still stops it.
 
-`retainAcknowledgedPrincipalCurrents` provides the atomic retention primitive
-for advanced hosts. Each `AcknowledgedPrincipalCurrentInput` supplies the exact
-authored request and complete receipt, plus the same recovery scope, local key,
-verification mode and authenticated authority loader used for its predecessor.
-Before submission, call `captureAcknowledgedPrincipalPredecessor` with that
-recovery context and keep its sealed result in the required `predecessor` field.
-The predecessor must have a durable checkpoint and an authenticated completed
+[`retainAcknowledgedPrincipalCurrents`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/retainAcknowledgedPrincipalCurrents.ts)
+provides the atomic retention primitive for advanced hosts. Each
+`AcknowledgedPrincipalCurrentInput` supplies the exact authored request and
+complete receipt, plus the same recovery scope, local key, verification mode and
+authenticated authority loader used for its predecessor. Before submission, call
+`captureAcknowledgedPrincipalPredecessor` with that recovery context and keep
+its sealed result in the required `predecessor` field. The predecessor must have
+a durable checkpoint and an authenticated completed
 [prefix](../../principals/principal-history-pages.md#saved-progress) at capture
 time. Built-in mutation leases capture this evidence before calling the
 authoring and dispatch callback. This function does not fetch policy history or
@@ -102,9 +106,10 @@ still refuses any pin. Missing pins, equal-version conflicts, forks proven by
 scoped history and tampered evidence still fail; no exception handler treats
 verification failures as successful races. Optional grant retirements must refer
 to an included policy's signed current or predecessor grants; the exported
-`AcknowledgedPrincipalCurrentRetirement` type describes those inputs. When a
-batch contains groups, it must also contain their directory receipt, whose
-signed descriptor binds each group's exact acknowledged head.
+[`AcknowledgedPrincipalCurrentRetirement`](../../../packages/client-sdk/src/data/persistence/principalCurrentAcknowledgementPersistence.ts)
+type describes those inputs. When a batch contains groups, it must also contain
+their directory receipt, whose signed descriptor binds each group's exact
+acknowledged head.
 
 Completed exact-head stages retain earlier encrypted envelopes when the reusable
 prefix advances. If only a completed prefix survives for the predecessor, its
@@ -114,26 +119,26 @@ predecessor; see [cache retention](principal-history-cache.md) for stage
 pruning, the encrypted key-candidate archive and offline availability. Current
 wire artifacts never contain manufactured `previousStates`.
 
-`selectPrincipalPolicyCurrentPredecessorReferences` combines a privately
-verified successor with selected citations from its exact private predecessor.
-Scope, consecutive version and predecessor hash must match. It retains at most
-128 requested citations plus the predecessor/successor pair, preserving
-successor membership and its private authority cursor. Copies and mutated public
-artifacts cannot supply evidence. Container rematerialization selects only each
-path's citations, including carried descendant
+[`selectPrincipalPolicyCurrentPredecessorReferences`](../../../packages/crypto/src/keying/principalPolicyCurrent/principalPolicyCurrentPredecessorReferences.ts)
+combines a privately verified successor with selected citations from its exact
+private predecessor. Scope, consecutive version and predecessor hash must match.
+It retains at most 128 requested citations plus the predecessor/successor pair,
+preserving successor membership and its private authority cursor. Copies and
+mutated public artifacts cannot supply evidence. Container rematerialization
+selects only each path's citations, including carried descendant
 [rekeys](../../glossary/keys.md#rekey). Planning never admits a speculative
 successor; served historical references still resolve to acknowledged policies.
 
 `Organizations.addUserToGroup` and `removeUserFromGroup` return
-`OrganizationGroupMutationResult`, carrying `receipt`
-(`OrganizationGroupMutationReceipt`) and the reconciled `directoryAndGroups`;
-the group result of `revokeGrant` returns `OrganizationGroupMutationReceipt`
-directly. The receipt carries the committed head, its server-assigned
-`createdAt` and container receipts; the SDK rebuilt and retained the current
-artifacts from its authored request after the head matched. Built-in group
-sharing uses the same verified-current and durable-receipt flow. Explicit
-standalone full-bundle utilities retain their complete-bundle contracts; the
-runtime never selects them as a fallback.
+[`OrganizationGroupMutationResult`](../../../packages/client-sdk/src/client/organizations/organizationsTypes.ts),
+carrying `receipt` (`OrganizationGroupMutationReceipt`) and the reconciled
+`directoryAndGroups`; the group result of `revokeGrant` returns
+`OrganizationGroupMutationReceipt` directly. The receipt carries the committed
+head, its server-assigned `createdAt` and container receipts; the SDK rebuilt
+and retained the current artifacts from its authored request after the head
+matched. Built-in group sharing uses the same verified-current and
+durable-receipt flow. Explicit standalone full-bundle utilities retain their
+complete-bundle contracts; the runtime never selects them as a fallback.
 
 Mutation builders clear their owned signing-key copies on success and failure;
 member addition also clears its temporary encapsulation secret. Caller-owned

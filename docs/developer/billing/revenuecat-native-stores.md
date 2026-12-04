@@ -22,7 +22,8 @@ higher-capacity products are **Upgrade**, lower-capacity products are
 **Scheduled** until the effective lifecycle event arrives.
 
 [`capacitorPurchases.ts`](../../../packages/app-capacitor/src/billing/capacitorPurchases.ts)
-adapts `@revenuecat/purchases-capacitor` to the shared `RevenueCatBackend`.
+adapts `@revenuecat/purchases-capacitor` to the shared
+[`RevenueCatBackend`](../../../packages/client-sdk/src/client/billing/purchases.ts).
 Native-specific behavior:
 
 - **The bridge is untyped at runtime.** A `CustomerInfo` or package can arrive
@@ -52,8 +53,11 @@ Native-specific behavior:
   serializes RevenueCat's `PurchasesError` into a plain object, so `instanceof`
   cannot match it as on web. The adapter matches
   `code === PURCHASE_CANCELLED_ERROR` and rethrows the shared
-  `PurchaseCancelledError`, the only rejection `useSubscribeAction` treats as a
-  no-op. Without it, backing out of the sheet surfaces "Failed to subscribe".
+  [`PurchaseCancelledError`](../../../packages/client-sdk/src/client/billing/purchaseErrors.ts),
+  the only rejection
+  [`useSubscribeAction`](../../../packages/app/src/mini-apps/org-manager/billing/useSubscribeAction.ts)
+  treats as a no-op. Without it, backing out of the sheet surfaces "Failed to
+  subscribe".
 - **`abortSignal` is honored before the native purchase call, and only before
   it.** A presented StoreKit or Play sheet has no programmatic dismissal, so the
   abort is checked on entry and after both the adapter and native package
@@ -311,7 +315,8 @@ The dev run-on-device scripts have no Fastlane in the path, so
 [`runAndroid.sh`](../../../scripts/dev/runAndroid.sh) read production's
 `shared.env` through
 [`exportRevenueCatKeys.sh`](../../../scripts/lib/exportRevenueCatKeys.sh). Without
-it, a simulator or device build inlines no key, `createCapacitorPurchases()`
+it, a simulator or device build inlines no key,
+[`createCapacitorPurchases()`](../../../packages/app-capacitor/src/billing/capacitorPurchases.ts)
 returns the unavailable stub, and the billing panel offers no purchase to
 exercise. Each script prints whether its platform's key made it in. An
 already-exported value wins, so a one-off key can be passed inline.
@@ -331,10 +336,11 @@ billing. Stripe's own attribution stands in for the guard: a foreign-mode
 subscription resolves through neither the durable binding nor the exact `sub_…`
 lookup, both of which run against that tier's own Stripe key and fail closed.
 
-`classifyRevenueCatEvent` therefore ignores sandbox events unless the tier sets
-`REVENUECAT_ALLOW_SANDBOX_EVENTS=true`. It fails closed, so production omits
-the variable; set it on the tier where native purchases are exercised, or
-sandbox testing there looks like a webhook that silently does nothing.
+[`classifyRevenueCatEvent`](../../../packages/api/src/billing/revenuecatWebhook.ts)
+therefore ignores sandbox events unless the tier sets
+`REVENUECAT_ALLOW_SANDBOX_EVENTS=true`. It fails closed, so production omits the
+variable; set it on the tier where native purchases are exercised, or sandbox
+testing there looks like a webhook that silently does nothing.
 
 - Both halves are ignored, not just grants. Applying a sandbox *revoke* against
   a production tier could disable sync an organization actually paid for.

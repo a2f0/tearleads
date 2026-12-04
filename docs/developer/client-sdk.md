@@ -37,7 +37,9 @@ protocol-level sync internals, see [`docs/sync/`](../sync/README.md).
 - [Hosting browser SDK clients](./client-sdk/sdk-hosting.md): CORS, API base
   URLs, and browser deployment considerations.
 - [Custom document persistence](./client-sdk/custom-document-persistence.md):
-  contract for replacing the built-in `DocumentsPersistence` adapter.
+  contract for replacing the built-in
+  [`DocumentsPersistence`](../../packages/client-sdk/src/data/persistence/documents/types.ts)
+  adapter.
 
 ## Documents, views, and architecture
 

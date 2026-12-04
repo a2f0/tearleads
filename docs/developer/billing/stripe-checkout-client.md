@@ -24,17 +24,17 @@ flow and can style it from its theme tokens.
 ## Purchase flow
 
 Nothing exists on the server until the buyer pays.
-`useDirectCheckoutFlow` loads every plan whose capacity covers the
-organization's roster, smallest first, and the panel lists each with its own
-Subscribe. Subscribe mounts the Payment Element in Stripe's deferred mode
-(`mode: "subscription"`) for that plan's amount and currency. While the form
-is open, a plan picker switches to another offered plan: the session
-re-prices the form in place (`elements.update`), keeping what the buyer typed,
-and Pay then starts the new plan. On Pay, the session validates the form
-(`elements.submit()`), then asks the server to start the subscription at the
-chosen plan's `priceId` and confirms the returned PaymentIntent. Success hands
-off to activation polling; the entitlement arrives asynchronously through
-Stripe, RevenueCat, and the
+[`useDirectCheckoutFlow`](../../../packages/app/src/mini-apps/org-manager/billing/useDirectCheckout.ts)
+loads every plan whose capacity covers the organization's roster, smallest
+first, and the panel lists each with its own Subscribe. Subscribe mounts the
+Payment Element in Stripe's deferred mode (`mode: "subscription"`) for that
+plan's amount and currency. While the form is open, a plan picker switches to
+another offered plan: the session re-prices the form in place
+(`elements.update`), keeping what the buyer typed, and Pay then starts the new
+plan. On Pay, the session validates the form (`elements.submit()`), then asks
+the server to start the subscription at the chosen plan's `priceId` and confirms
+the returned PaymentIntent. Success hands off to activation polling; the
+entitlement arrives asynchronously through Stripe, RevenueCat, and the
 [Tearleads webhook](revenuecat-billing.md#direct-stripe-checkout-server-side).
 
 Stripe does not check the form's amount against the PaymentIntent it

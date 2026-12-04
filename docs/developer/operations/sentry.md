@@ -23,9 +23,10 @@ receiving services see the IP address, but it does not yet name this opt-in and
 still reads as if app reports are always sent. Do not add copy or a link beside
 the switch without the owner's say.
 
-Each shell creates the store with `createTelemetryConsent()` (from
-`app/host/telemetryConsent`) before its collectors and passes it to them and to
-the app's host config. The private browser client takes it as a required
+Each shell creates the store with
+[`createTelemetryConsent()`](../../../packages/app/src/host/telemetryConsent.ts)
+(from `app/host/telemetryConsent`) before its collectors and passes it to them
+and to the app's host config. The private browser client takes it as a required
 `CollectionConsent`:
 
 - While it is off, the client records no breadcrumbs, network failures never
@@ -202,12 +203,13 @@ remounts the failed view. It does not clear the user's cache or identity.
 Unhandled browser errors and promise rejections with application frames are also
 reported.
 
-System Monitor gathers its local logs through `LogProvider`. Actual `Error`
-objects supplied to `logError` also go through the private adapter; formatted
-messages never become remote breadcrumbs. Safe actions appear locally as
-`Activity: explorer.move-to-trash`. The local report and Sentry trail can be
-compared without exporting raw logs. Mini-app render failures also enter the
-local log when Sentry is disabled. Activity entries share the local log's
+System Monitor gathers its local logs through
+[`LogProvider`](../../../packages/app/src/providers/logging/LogProvider.tsx).
+Actual `Error` objects supplied to `logError` also go through the private
+adapter; formatted messages never become remote breadcrumbs. Safe actions appear
+locally as `Activity: explorer.move-to-trash`. The local report and Sentry trail
+can be compared without exporting raw logs. Mini-app render failures also enter
+the local log when Sentry is disabled. Activity entries share the local log's
 1,000-entry retention limit. **Clear logs** in the System Monitor toolbar
 empties the local log at once; anything already sent to Sentry stays there.
 
@@ -313,10 +315,11 @@ verifies it first, so a mistyped PIN is a refusal rather than a report.
 All mini-apps record opening and route changes. Explorer additionally records
 root/Trash/folder/document views and explicit context-menu actions. Notes
 records moving documents to Trash; Backup / Restore records export/import
-actions. To instrument another action, use `useDiagnosticBreadcrumb()` or the
-typed `diagnosticAction` prop on `MiniAppButton` / `DiagnosticMenuItem`. Add
-vocabulary to `@tearleads/diagnostics/activity` deliberately. Never derive it
-from text, IDs, or routes.
+actions. To instrument another action, use
+[`useDiagnosticBreadcrumb()`](../../../packages/app/src/providers/logging/useDiagnosticBreadcrumb.ts)
+or the typed `diagnosticAction` prop on `MiniAppButton` / `DiagnosticMenuItem`.
+Add vocabulary to `@tearleads/diagnostics/activity` deliberately. Never derive
+it from text, IDs, or routes.
 
 ## Mobile, desktop, and API coverage
 

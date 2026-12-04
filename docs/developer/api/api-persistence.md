@@ -70,10 +70,11 @@ the active protocol throughout normal operation.
 ### Signed-shape invariants
 
 Signed-shape changes are flag days: stored rows in another shape are refused
-outright (`assertExactKeys`), never migrated or dual-read, so deploying one
-onto an existing database requires resetting every server and client database.
-A migration cannot rewrite signed or encrypted content.
-The stored shapes enforce:
+outright
+([`assertExactKeys`](../../../packages/crypto/src/keying/core/shared.ts)), never
+migrated or dual-read, so deploying one onto an existing database requires
+resetting every server and client database. A migration cannot rewrite signed or
+encrypted content. The stored shapes enforce:
 
 - Principal wrapping-key [epochs](../../glossary/keys.md#epoch) and
   [principal-state](../../glossary/principals.md#principal-policy-state) versions

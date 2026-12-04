@@ -30,6 +30,8 @@ their package:
   of the two stacks; the name is kept on both.
 - **store** — app: a React/UI state container. client-sdk: a headless,
   React-free state machine. api `access`: a low-level persistence sink.
-- **runtime** — api `ApiServiceRuntime`: an infrastructure-injection dependency
-  object. client-sdk: live client state + the workflow context value. app
-  `AppRuntimeProvider`: the React provider aggregate.
+- **runtime** — api
+  [`ApiServiceRuntime`](../../packages/api/src/services/runtime.ts): an
+  infrastructure-injection dependency object. client-sdk: live client state +
+  the workflow context value. app `AppRuntimeProvider`: the React provider
+  aggregate.

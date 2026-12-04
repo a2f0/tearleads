@@ -139,11 +139,12 @@ Provider setup, identity, checkout preparation, and ordinary calls have
 authentication or reconnection. A lost callback requires an app restart; its
 eventual arrival clears the block.
 
-`PurchaseIdentityPendingError` means a call timed out before reaching the
-provider, including while queued behind checkout or restore; retry after that
-flow settles. `PurchaseProviderStalledError` means active provider work exceeded
-its deadline; restart the app. Timed-out provider work stays serialized and may
-still take effect.
+[`PurchaseIdentityPendingError`](../../../packages/client-sdk/src/client/billing/purchaseErrors.ts)
+means a call timed out before reaching the provider, including while queued
+behind checkout or restore; retry after that flow settles.
+`PurchaseProviderStalledError` means active provider work exceeded its deadline;
+restart the app. Timed-out provider work stays serialized and may still take
+effect.
 
 A native-move server claim has its own 30-second deadline. A timeout releases
 the queue and gets billing-server-specific retry guidance. HTTP may still
@@ -396,10 +397,12 @@ The API Worker's per-minute Cron Trigger (`* * * * *` in
 [`packages/api/wrangler.jsonc`](../../../packages/api/wrangler.jsonc)) runs
 these phases through
 [`src/worker/maintenance.ts`](../../../packages/api/src/worker/maintenance.ts).
-One probe statement (`billingMaintenancePhases`) first reads all three phases'
-candidates, so an idle pass costs that statement alone; a phase runs only when
-the probe found work, the purge phase selects again when a trial expired in the
-same pass, and a failed probe falls back to running every phase.
+One probe statement
+([`billingMaintenancePhases`](../../../packages/api/src/services/billing/billingMaintenance.ts))
+first reads all three phases' candidates, so an idle pass costs that statement
+alone; a phase runs only when the probe found work, the purge phase selects
+again when a trial expired in the same pass, and a failed probe falls back to
+running every phase.
 [`stripeSeatSync.ts`](../../../packages/api/scripts/stripeSeatSync.ts) is the
 out-of-process entrypoint for local or on-demand runs (`--limit <n>`). By
 default each run processes up to 100 trial expiries, 25 purge candidates, and

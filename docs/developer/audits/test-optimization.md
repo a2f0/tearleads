@@ -80,7 +80,8 @@ Some of that cost is deliberate:
   [`packages/app/test/helpers/appRuntimeIdle.tsx`](../../../packages/app/test/helpers/appRuntimeIdle.tsx)
   waits in slices of 250 ms, or twice the combined sync and API quiet windows
   when that is longer, and logs a timeout only for the final slice.
-  `importPeerIntoRoster`, `addPeerToAdminsGroup`, and `shareContainerWithGroup`
+  `importPeerIntoRoster`, `addPeerToAdminsGroup`, and
+  [`shareContainerWithGroup`](../../../packages/app/test/helpers/dual-pane/dualPaneSharingKit.tsx)
   use it and assert the result, so a stall fails at the step that caused it.
   Other call sites wrap `waitForAppTestRuntimeToSettle` in one `act` scope; a
   stall there shows up as `App runtime settle timed out` in the app log. The
@@ -95,8 +96,9 @@ Some of that cost is deliberate:
   opt-in [16,384-version
   regression](../../principals/principal-history-acceptance.md) in
   [`test/slow/principalHistoryAvailability.test.ts`](../../../packages/api/test/slow/principalHistoryAvailability.test.ts).
-  Both paths call `signPrincipalState`, and signing does not populate
-  verification caches.
+  Both paths call
+  [`signPrincipalState`](../../../packages/crypto/src/principalState/principalState.ts),
+  and signing does not populate verification caches.
 - **Swap ML-DSA-87 for a stand-in while iterating.** Instrumented runs spent
   48% of the client SDK suite's CPU, 60% of the API suite's, and 17% of the
   app suite's in ML-DSA-87; signing alone took 258 of the SDK's 619 s. With
@@ -167,10 +169,11 @@ Some of that cost is deliberate:
   parallel.
 - **Scope a process-wide swap to the calls that need it.** Which file runs first
   in a worker decides which one pays for process-wide setup.
-  `runWithBunFetchLock` in `@tearleads/sqlite-worker` used to point
-  `globalThis.fetch` at `Bun.fetch` while SQLite loaded and while each database
-  opened, so any request in that window skipped MSW and failed with
-  `ECONNREFUSED`. Serially an early file always paid for the load; in a worker
+  [`runWithBunFetchLock`](../../../packages/sqlite-worker/src/bunFetchLock.ts)
+  in `@tearleads/sqlite-worker` used to point `globalThis.fetch` at `Bun.fetch`
+  while SQLite loaded and while each database opened, so any request in that
+  window skipped MSW and failed with `ECONNREFUSED`. Serially an early file
+  always paid for the load; in a worker
   [`Root.suspension.test.tsx`](../../../packages/app/src/mini-apps/root/Root.suspension.test.tsx)
   could be the first, and alone it failed 17 of 30 runs. The lock now sends only
   the loader's `file:` asset to `Bun.fetch` and every other request to the fetch
@@ -252,12 +255,13 @@ bug the test correctly detected.
 
 - [`DualPaneProvider.sameIdentity.test.tsx`](../../../packages/app/src/shell/pane/tests/DualPaneProvider.sameIdentity.test.tsx)
   exposed one: a recovered pane's Explorer tree reloads from empty, through a
-  root-only list, to the identity's containers. `useExplorerSelection` therefore
-  remembers the slot of a vanished device-local system container until exactly
-  one node has it, stops following on an ambiguous slot, and lets any explicit
-  selection cancel it. Because the reload can still remove the table briefly,
-  `expectSingleYouContact` reads the user-ID button from the snapshot that
-  satisfied its wait instead of querying again.
+  root-only list, to the identity's containers.
+  [`useExplorerSelection`](../../../packages/app/src/mini-apps/explorer/hooks/useExplorerSelection.ts)
+  therefore remembers the slot of a vanished device-local system container until
+  exactly one node has it, stops following on an ambiguous slot, and lets any
+  explicit selection cancel it. Because the reload can still remove the table
+  briefly, `expectSingleYouContact` reads the user-ID button from the snapshot
+  that satisfied its wait instead of querying again.
 - [`SystemMonitorRequests.restore.test.tsx`](../../../packages/app/src/mini-apps/system-monitor/requests/SystemMonitorRequests.restore.test.tsx)
   waits until neither identity has a request in flight and reads the client
   totals and proxied request count from that same snapshot. The runtime settle

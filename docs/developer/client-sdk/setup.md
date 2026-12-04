@@ -45,9 +45,11 @@ recording also checks the intent revision; settlement is never unconditional.
 
 Local SQLite databases advance in place through the ordered migration ledger in
 [`packages/client-sdk/src/data/sqlite/migrations/README.md`](../../../packages/client-sdk/src/data/sqlite/migrations/README.md)
-before table ensures (and at boot via `ensureLocalSchemaMigrated` for multi-tab
-hosts). Only a database older than the version-1 baseline, with an ahead or
-diverged ledger, or holding obsolete data a step refuses requires a reset.
+before table ensures (and at boot via
+[`ensureLocalSchemaMigrated`](../../../packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts)
+for multi-tab hosts). Only a database older than the version-1 baseline, with an
+ahead or diverged ledger, or holding obsolete data a step refuses requires a
+reset.
 
 Verified [writer projections](../../glossary/sync.md#writer-projection) leave their
 [access-manifest](../../glossary/access.md#access-manifest) bundles and
