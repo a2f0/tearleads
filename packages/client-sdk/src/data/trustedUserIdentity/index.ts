@@ -14,7 +14,6 @@ export {
   clearPendingPersonalOrgRotation,
   loadPendingPersonalOrgRotation,
   markPendingPersonalOrgRotation,
-  type PendingPersonalOrgRotationScope,
 } from "./pendingPersonalOrgRotationStore";
 export { loadPinnedUserIdentity } from "./pinnedIdentity";
 export { requireTrustedUserIdentityResolver } from "./requiredResolver";

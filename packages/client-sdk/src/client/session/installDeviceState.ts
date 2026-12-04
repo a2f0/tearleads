@@ -36,9 +36,7 @@ export type UserEncryptionKeysEvent =
     }
   | { readonly type: "mark_removed"; readonly scope: DeviceEncryptionKeyScope };
 
-export function isCompleteEncryptionScope(
-  scope: DeviceEncryptionKeyScope,
-): boolean {
+function isCompleteEncryptionScope(scope: DeviceEncryptionKeyScope): boolean {
   return (
     scope.databaseId !== null &&
     scope.rootFingerprint !== null &&

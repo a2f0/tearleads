@@ -54,7 +54,7 @@ export function sameHydrationScope(
  * an install that survived a removal performed by another device can discover
  * and unwrap newly minted key epochs mid-session.
  */
-export async function fetchVerifiedSelfDeviceChain(input: {
+async function fetchVerifiedSelfDeviceChain(input: {
   readonly api: Pick<ApiClient, "getUserDeviceChainResult">;
   readonly identity: Pick<Identity, "encapsulationKeyPair" | "signingKeyPair">;
   readonly userId: string;

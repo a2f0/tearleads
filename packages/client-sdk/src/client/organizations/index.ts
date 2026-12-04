@@ -100,7 +100,6 @@ export type {
 export {
   flushPendingPersonalOrgRotation,
   recordAndRotatePersonalOrganizationAfterDeviceRemoval,
-  rotatePersonalOrganizationAfterDeviceRemoval,
 } from "./deviceRemovalRotation";
 export type {
   OrganizationContentReconciler,
