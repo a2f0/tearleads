@@ -62,7 +62,8 @@ Because any reader with the current content key can usually produce fresh
 ciphertext under that key, write verification must treat write authorization as
 part of the signed-header proof.
 
-`verifyWriteHeader` must verify that:
+[`verifyWriteHeader`](../../packages/crypto/src/keying/writeHeader/writeHeader.ts)
+must verify that:
 
 - the signer identity/device key is trusted for the signed identity state
  referenced by the header;

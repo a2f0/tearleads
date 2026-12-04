@@ -67,7 +67,8 @@ conflict; the container's own metadata document, which every container links to
 itself, is excluded from that guard. An unknown container id returns not found.
 A successful delete runs in one transaction: it writes a per-recipient
 `deleted` sync tombstone (the peer discovery signal), removes the container
-row, then tears down its metadata document: the `containerMetadataDocuments`
+row, then tears down its metadata document: the
+[`containerMetadataDocuments`](../../packages/api-shared/src/schema/documentLinks.ts)
 binding and, when the composite create path materialized document rows, those
 rows and any blobs they orphan (dereferenced after required row locks using the
 database wall clock, so lock waits cannot consume the garbage-collection grace

@@ -29,17 +29,19 @@ Signed container mutation routes are:
 - `POST /containers/:containerId/revoke`
 - `POST /containers/:containerId/rekey`
 - `POST /containers/:containerId/move`
-- `POST /containers/:containerId/recite` (`ContainerReciteRequest`)
+- `POST /containers/:containerId/recite`
+  ([`ContainerReciteRequest`](../../packages/validators/src/request/container.ts))
 
-Share uses `ContainerMutationRequest`; the three
-rotation routes (`revoke`, `rekey`, `move`) use `ContainerRotationRequest`,
-which adds optional carried descendant `containerRekeys[]` (up to
-`MAX_ROTATION_CONTAINER_REKEYS`, 64). The container with
-metadata document create route wraps a `ContainerMutationRequest` with the
-initial metadata `DocumentCreateRequest`, and an optional
-`initialMetadataSync` seed that follows the
-[document create seed](../sync/document-link-and-sync-protocol.md) rules. Recitation
-uses `ContainerReciteRequest`.
+Share uses
+[`ContainerMutationRequest`](../../packages/validators/src/request/container.ts);
+the three rotation routes (`revoke`, `rekey`, `move`) use
+`ContainerRotationRequest`, which adds optional carried descendant
+`containerRekeys[]` (up to `MAX_ROTATION_CONTAINER_REKEYS`, 64). The container
+with metadata document create route wraps a `ContainerMutationRequest` with the
+initial metadata `DocumentCreateRequest`, and an optional `initialMetadataSync`
+seed that follows the [document create
+seed](../sync/document-link-and-sync-protocol.md) rules. Recitation uses
+`ContainerReciteRequest`.
 
 Each signed mutation request carries:
 
@@ -56,7 +58,9 @@ Each signed mutation request carries:
   before any citation is read; the history then loads in one bulk read
 - `principalPolicyRefs`: `{principalType, principalId, version, stateHash}`
   heads of the principal policies the mutation was planned against, at most
-  4,096 (`MAX_CONTAINER_PRINCIPAL_POLICY_REFS`), never the policies themselves
+  4,096
+  ([`MAX_CONTAINER_PRINCIPAL_POLICY_REFS`](../../packages/validators/src/util/containerLimits.ts)),
+  never the policies themselves
 - a container key epoch
 - a required nullable
   [predecessor bridge](../glossary/keys.md#container-kek-predecessor-bridge) (`null`
@@ -98,15 +102,16 @@ current epoch to exactly the proposed next epoch, that the keyring is sealed to
 the new epoch with a ciphertext length exactly matching the epoch number
 (`8 + (n - 1) * 64 + 16` bytes — over- and under-length both reject), and that
 both artifact hashes match the signed event body. Epoch numbers above
-`MAX_CONTAINER_KEY_EPOCH` (65536) are rejected at rotation time as a
-runaway-rotation backstop; the other protocol bounds are listed in
-[limits-hard.md](../limits-hard.md). Writer projections are gated by current
-access and return the sealed keyring for each path epoch (null exactly at epoch
-1). Consequently current document access includes retained history; projections
-do not return superseded recipient envelopes or filter old epochs by requester
-membership era. `GET /containers/:containerId/kek-log` serves the append-only
-rotation log — every epoch with its write-once bridge and sealed keyring — as
-the rebuild/repair read path for any current reader.
+[`MAX_CONTAINER_KEY_EPOCH`](../../packages/validators/src/util/containerKekKeyringWire.ts)
+(65536) are rejected at rotation time as a runaway-rotation backstop; the other
+protocol bounds are listed in [limits-hard.md](../limits-hard.md). Writer
+projections are gated by current access and return the sealed keyring for each
+path epoch (null exactly at epoch 1). Consequently current document access
+includes retained history; projections do not return superseded recipient
+envelopes or filter old epochs by requester membership era.
+`GET /containers/:containerId/kek-log` serves the append-only rotation log —
+every epoch with its write-once bridge and sealed keyring — as the
+rebuild/repair read path for any current reader.
 
 Container and document writer projections carry each access-manifest bundle
 once, in a `bundles` map keyed by manifest hash. Every manifest position cites
@@ -146,32 +151,32 @@ JSON body: unique digests of bytes the device durably holds verified.
 `knownCitations.manifests` names manifest bundles by manifest hash and
 `knownCitations.kekLevels` names container KEK levels by a domain-separated
 SHA-256 of their canonical wire JSON (its manifest history cited by hash), up to
-`MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS` (512) of each. After its ordinary
-authorization and stored-evidence verification, the API omits the bundle of each
-listed hash the projection cites and lists those hashes in the required
-`omittedBundles`; every other cited hash travels in `bundles`, and unknown
-hashes are ignored. A KEK level whose served bytes have a listed digest travels
-as `{levelDigest, containerManifestHistory}`, so its manifest citations still
-count; a rotated epoch, a new wrap, or any other change gives the level a new
-digest, and it travels in full. A hash must not be both served and omitted, and
-an omitted hash must be cited. The client fills an omitted bundle, and replaces
-each level stub with its own copy of the held level, only from the bytes its
-request cited, and only when the held level's manifest citations equal the
-stub's; otherwise it refetches once with no hints. Hints grant nothing: the
-projection is authorized, and the rebuilt projection validated and verified,
-exactly as without them.
+[`MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS`](../../packages/validators/src/request/writerProjectionQuery.ts)
+(512) of each. After its ordinary authorization and stored-evidence
+verification, the API omits the bundle of each listed hash the projection cites
+and lists those hashes in the required `omittedBundles`; every other cited hash
+travels in `bundles`, and unknown hashes are ignored. A KEK level whose served
+bytes have a listed digest travels as `{levelDigest, containerManifestHistory}`,
+so its manifest citations still count; a rotated epoch, a new wrap, or any other
+change gives the level a new digest, and it travels in full. A hash must not be
+both served and omitted, and an omitted hash must be cited. The client fills an
+omitted bundle, and replaces each level stub with its own copy of the held
+level, only from the bytes its request cited, and only when the held level's
+manifest citations equal the stub's; otherwise it refetches once with no hints.
+Hints grant nothing: the projection is authorized, and the rebuilt projection
+validated and verified, exactly as without them.
 
 Beside those, `knownCitations.directories` may carry up to
-`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS` (64) organization state hashes:
-organization states whose directory payloads the device holds in its verified
-policy bundles. The client cites one only when the payload hashes to the
-`payloadCiphertextHash` its signed state commits. The API serves
+[`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`](../../packages/validators/src/request/writerProjectionQuery.ts)
+(64) organization state hashes: organization states whose directory payloads the
+device holds in its verified policy bundles. The client cites one only when the
+payload hashes to the `payloadCiphertextHash` its signed state commits. The API
+serves
 `policyEvidenceByOrganization[organizationId].organizationPayloads[].payload` as
-`null` for
-each cited state, and the client fills each null from the payload it cited
-before verifying the evidence as usual; an uncited null makes the response
-unusable, and the client refetches once with no hints (see
-[directory payload citations](../principals/projection-policy-evidence.md#directory-payload-citations)).
+`null` for each cited state, and the client fills each null from the payload it
+cited before verifying the evidence as usual; an uncited null makes the response
+unusable, and the client refetches once with no hints (see [directory payload
+citations](../principals/projection-policy-evidence.md#directory-payload-citations)).
 
 The client cites from its
 [verified-bundle cache](../principals/projection-policy-evidence.md#cost-and-retained-history-tradeoff),

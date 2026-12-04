@@ -169,15 +169,17 @@ Related docs:
 ## Sync Lane
 
 A named unit of queued client sync work scheduled by the SDK's sync
-coordinator, one per `DomainScope`. The structural `container-contents` lane
-drains before any document lane, and each [document](./content.md#document)
-store owns a `documents:${localId}` lane that also performs its blob attachment
-work; up to four document lanes run concurrently. The coordinator is
-non-preemptive, and a lane exceeding its watchdog is abandoned, not cancelled,
-while its run token prevents same-lane overlap. Container listing requests and the
-[organization read model](./principals.md#organization-read-model) also say
-"lane" for a per-container listing page or a cursor-stamped read-model section;
-those are request and feed units, not coordinator lanes.
+coordinator, one per
+[`DomainScope`](../../packages/client-sdk/src/data/shared/domainScope.ts). The
+structural `container-contents` lane drains before any document lane, and each
+[document](./content.md#document) store owns a `documents:${localId}` lane that
+also performs its blob attachment work; up to four document lanes run
+concurrently. The coordinator is non-preemptive, and a lane exceeding its
+watchdog is abandoned, not cancelled, while its run token prevents same-lane
+overlap. Container listing requests and the [organization read
+model](./principals.md#organization-read-model) also say "lane" for a
+per-container listing page or a cursor-stamped read-model section; those are
+request and feed units, not coordinator lanes.
 
 Related docs:
 

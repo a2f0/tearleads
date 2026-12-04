@@ -55,13 +55,13 @@ The device records the document's rotation as unavailable and starts no more
 when a rebuild leaving updates out shows the device holds one or ends the
 process reading several updates, when the third death read several updates,
 or when eight updates are already left out
-(`DocumentRotationUnavailableError`). It
-cannot unlink, move, or purge-unlink that document, and leaves those to other
+([`DocumentRotationUnavailableError`](../../packages/client-sdk/src/workflows/documents/sync/rotationAvailability.ts)).
+It cannot unlink, move, or purge-unlink that document, and leaves those to other
 members, none of which waits on it. A queued move it cannot prove parks as a
-denied one does, replaying once a launch. It still opens, edits, and syncs
-the document. A completed rebuild below the limit starts the count over, and
-so does a new judge (a decoder or void rules change); an unavailable
-rotation, or an update left out, stays so until then.
+denied one does, replaying once a launch. It still opens, edits, and syncs the
+document. A completed rebuild below the limit starts the count over, and so does
+a new judge (a decoder or void rules change); an unavailable rotation, or an
+update left out, stays so until then.
 
 A completed sync pull of the document clears the suspects a rotation's death
 left, though it never reads them. A death outside a rotation page's window,

@@ -111,14 +111,16 @@ Both accept `cursor` and `limit` (default 50, maximum 100) and return the public
 `{ ok: false, status, message }`. Local session/access changes suppress in-flight
 outcomes with a null status.
 
-The root entry point exports `PendingBlobDeletion`, `PendingBlobDeletionsPage`,
+The root entry point exports
+[`PendingBlobDeletion`](../../packages/validators/src/response/pendingBlobDeletions.ts),
+[`PendingBlobDeletionsPage`](../../packages/client-sdk/src/workflows/root/pendingBlobDeletions.ts),
 `PendingBlobDeletionsQueryInput`, and `RootPendingBlobDeletionsQueryInput`.
 Pages contain `blobs` and `nextAfterId`; pass that opaque continuation as
 `cursor`, or stop when it is null. Snapshots are not cached. Status is
 `grace-period`, `eligible`, or `deletion-pending`; eligibility is not a
 guaranteed deletion time. This read-only surface exposes no content, storage
-keys, download URLs, restore, or immediate deletion operation.
-Blob IDs accept UUID versions 1–5, matching the existing blob route contract.
+keys, download URLs, restore, or immediate deletion operation. Blob IDs accept
+UUID versions 1–5, matching the existing blob route contract.
 
 ## Rationale
 

@@ -206,11 +206,13 @@ let an honest rotation launder poisoned history into its new signed commitment.
 There is deliberately no depth cap and no truncation: the keyring for epoch
 `n` must contain exactly `n - 1` entries, over- and under-length payloads are
 rejected by the same equality, and a keyring that omits an epoch fails the
-structural entry-count check. The `MAX_CONTAINER_KEY_EPOCH` write-time bound
-(65536) is a runaway-rotation backstop sized to be unreachable by legitimate
-use, enforced when a rotation is accepted — never against existing data — so
-it can never make retained ciphertext unreadable. Every keying bound and what
-lies past it is tabulated in [limits-hard.md](../limits-hard.md#container-keying).
+structural entry-count check. The
+[`MAX_CONTAINER_KEY_EPOCH`](../../packages/validators/src/util/containerKekKeyringWire.ts)
+write-time bound (65536) is a runaway-rotation backstop sized to be unreachable
+by legitimate use, enforced when a rotation is accepted — never against existing
+data — so it can never make retained ciphertext unreadable. Every keying bound
+and what lies past it is tabulated in
+[limits-hard.md](../limits-hard.md#container-keying).
 
 Every keyring entry is checked twice on the read path: against the material-id
 its ordinal commits to, and — for any epoch the projection's signed material
@@ -245,9 +247,10 @@ envelope additionally requires the principal secret key for the key epoch it was
 addressed to, which KEK-log wrap recovery resolves only through locally held or
 current principal-policy bundles; after a principal key rotation a pristine
 client cannot unwrap the older ones, and deleted groups erase their envelopes.
-The client fails closed with a distinct `HistoricalWrapUnavailableError` (reason
-`principal-key-unreachable`) rather than reporting corruption, so the condition
-is diagnosable (see
+The client fails closed with a distinct
+[`HistoricalWrapUnavailableError`](../../packages/client-sdk/src/data/documents/shared/containerKek/keyringRebuild.ts)
+(reason `principal-key-unreachable`) rather than reporting corruption, so the
+condition is diagnosable (see
 [protocol-specification.md](../protocol-specification/container-access.md#container-access-and-kek-protocol)).
 The only wholly unrecoverable case is a sole-ever member destroying their own
 history.

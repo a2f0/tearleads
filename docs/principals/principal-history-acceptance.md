@@ -107,12 +107,12 @@ history](principal-history-transport.md#public-projection-history)). The current
 per-workflow budgets are listed under [current-policy request
 costs](../developer/principals/current-principal-consumers.md#request-costs).
 
-`principalPolicyCacheForVerifiedPolicies` retains signatures and exact
-references but does not bind entries to an organization, dependency set or live
-recovery lease, so built-in verifiers consult the scoped resolver before that
-cache, even for entries produced earlier in the same caller. Current-only
-entries with `retainedHistory` never take the bare-cache path, and a complete
-cached history cannot bypass scoped resolution.
+[`principalPolicyCacheForVerifiedPolicies`](../../packages/client-sdk/src/data/keyingProjectionVerification/principalPolicy/principalPolicyCache.ts)
+retains signatures and exact references but does not bind entries to an
+organization, dependency set or live recovery lease, so built-in verifiers
+consult the scoped resolver before that cache, even for entries produced earlier
+in the same caller. Current-only entries with `retainedHistory` never take the
+bare-cache path, and a complete cached history cannot bypass scoped resolution.
 [`runtimePolicyRecoveryLocal.test.ts`](../../packages/client-sdk/src/workflows/principals/runtimePolicyRecoveryLocal.test.ts)
 proves that a held full bundle cannot replace protected evidence; recovery tests
 also reject expired lifetimes and changed or conflicting dependency pins. Reuse

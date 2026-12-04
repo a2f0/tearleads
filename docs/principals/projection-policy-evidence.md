@@ -124,21 +124,21 @@ projection query (`POST /containers/writer-projections/query` or
 `POST /documents/writer-projections/query`) may send `knownCitations` in its
 JSON body listing [up to 512](../limits-hard.md#container-keying) manifest
 hashes (`manifests`) and KEK-level digests (`kekLevels`)
-(`MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS`) plus up to 64 organization
-directory state hashes (`directories`,
+([`MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS`](../../packages/validators/src/request/writerProjectionQuery.ts))
+plus up to 64 organization directory state hashes (`directories`,
 `MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`); each target in the batch
-contributes up to 48 manifest/KEK citations (`KNOWN_MANIFEST_HINT_LIMIT`) and
-8 directory citations (`KNOWN_DIRECTORY_HINT_LIMIT`): the latest
-level of each container its projection walks first, then the requested object's
-own lineage, then the lineages of the containers its projection walks (its local
-ancestors, or the containers a document is linked to, listed in, or describes as
-metadata, and their ancestors), then the organization's most recently verified
-bundles. A container not yet stored locally, such as a folder a hydration pass
-prefetches from a listing, follows its listed parent's stored lineage. Citations
-never leave the object's organization: every local source (verified bundles of
-the object and of the containers on its walk, a document's verified discovery
-head, listed container rows, and the listing that placed an unstored container)
-must name the same single organization, and any disagreement or absence cites
+contributes up to 48 manifest/KEK citations (`KNOWN_MANIFEST_HINT_LIMIT`) and 8
+directory citations (`KNOWN_DIRECTORY_HINT_LIMIT`): the latest level of each
+container its projection walks first, then the requested object's own lineage,
+then the lineages of the containers its projection walks (its local ancestors,
+or the containers a document is linked to, listed in, or describes as metadata,
+and their ancestors), then the organization's most recently verified bundles. A
+container not yet stored locally, such as a folder a hydration pass prefetches
+from a listing, follows its listed parent's stored lineage. Citations never
+leave the object's organization: every local source (verified bundles of the
+object and of the containers on its walk, a document's verified discovery head,
+listed container rows, and the listing that placed an unstored container) must
+name the same single organization, and any disagreement or absence cites
 nothing. Citing is bounded: a source that has not answered within 250 ms
 (`MANIFEST_CITATION_DEADLINE_MS`), fails, or is overtaken by the caller's abort
 leaves the read uncited, and a late answer is discarded. The citation is
@@ -189,12 +189,13 @@ Verified bundles are stored inside the transaction that advances, or for a move
 destination re-validates, the projection's checkpoints. They commit only under
 that transaction's generation and lease guard, and no cache write outlives the
 verification or holds the database after it settles. The table keeps at most
-1,024 bundles (`MAX_VERIFIED_MANIFEST_BUNDLES`) and evicts the least recently
-verified first; eviction and an organization's remote reset only remove
-citations. The API cannot skip loading a cited manifest: its own KEK
-verification consumes the same states, and the policy evidence it serves must
-cover every bundle the device re-verifies. Citation saves response bytes, not
-server work. The [manifest history
+1,024 bundles
+([`MAX_VERIFIED_MANIFEST_BUNDLES`](../../packages/client-sdk/src/data/persistence/verifiedManifestBundlePersistence.ts))
+and evicts the least recently verified first; eviction and an organization's
+remote reset only remove citations. The API cannot skip loading a cited
+manifest: its own KEK verification consumes the same states, and the policy
+evidence it serves must cover every bundle the device re-verifies. Citation
+saves response bytes, not server work. The [manifest history
 model](../../formal/container-keying/ManifestHistory.md) checks that citing only
 held bytes and omitting only cited hashes keep every honest read available under
 any eviction.
@@ -202,26 +203,26 @@ any eviction.
 ### Directory payload citations
 
 `knownCitations.directories` may cite up to 64
-(`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`) organization states per batch
-request (up to 8 per target via `KNOWN_DIRECTORY_HINT_LIMIT`) whose directory
-payloads the device holds in its verified policy bundles
-(`principal_policy_bundles`), its current organization state first, then the
-most recently stored. These sit beside the 512 manifest and 512 KEK-level hints
-and never take their place. The API
-client cites a held payload only when its signed state recomputes to the state
-hash and the payload's bytes hash to the `payloadCiphertextHash` that state
-signs; the state hash commits that payload hash, so a refill is exactly the
-payload the server would serve for that state. A payload is only its
-ciphertext, so the state's signed hash is its whole identity: the client
-checks every payload, refilled or served, against it. The API loads and checks the
-evidence as for any reader, then serves `payload: null` for each directory
-payload whose organization state the request cited, and ignores unknown
-hashes. The client fills each null from the bytes it cited for that request
-and verifies the evidence exactly as when every payload travels: each payload
-is hashed against its signed organization state and bound to the group heads
-it lists. A null the request did not cite makes the response unusable, and the
-client refetches once with no hints. A device that holds no policy bundle, or
-cannot read them, cites no directory and receives every payload.
+([`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`](../../packages/validators/src/request/writerProjectionQuery.ts))
+organization states per batch request (up to 8 per target via
+`KNOWN_DIRECTORY_HINT_LIMIT`) whose directory payloads the device holds in its
+verified policy bundles (`principal_policy_bundles`), its current organization
+state first, then the most recently stored. These sit beside the 512 manifest
+and 512 KEK-level hints and never take their place. The API client cites a held
+payload only when its signed state recomputes to the state hash and the
+payload's bytes hash to the `payloadCiphertextHash` that state signs; the state
+hash commits that payload hash, so a refill is exactly the payload the server
+would serve for that state. A payload is only its ciphertext, so the state's
+signed hash is its whole identity: the client checks every payload, refilled or
+served, against it. The API loads and checks the evidence as for any reader,
+then serves `payload: null` for each directory payload whose organization state
+the request cited, and ignores unknown hashes. The client fills each null from
+the bytes it cited for that request and verifies the evidence exactly as when
+every payload travels: each payload is hashed against its signed organization
+state and bound to the group heads it lists. A null the request did not cite
+makes the response unusable, and the client refetches once with no hints. A
+device that holds no policy bundle, or cannot read them, cites no directory and
+receives every payload.
 
 Principal-state and [access-event](../glossary/access.md#access-event) signature
 results are separately memoized by the exact signature, message bytes, and resolved
@@ -278,9 +279,11 @@ JavaScript integers through `Number.MAX_SAFE_INTEGER`; PostgreSQL stores them
 as `bigint` and SQLite as `INTEGER`, with matching range checks on state and
 manifest-head projection columns. Overflow is rejected before hashing or
 signing. Policy-history artifact reads load membership and grants in batches of
-100 states (`PRINCIPAL_HISTORY_BATCH_SIZE`). Bulk current-head reads select the
-maximum version per principal in SQL and transfer only those rows, rather than
-fetching all historical signatures to choose heads in memory.
+100 states
+([`PRINCIPAL_HISTORY_BATCH_SIZE`](../../packages/api/src/access/shared/internal/principalHistoryArtifacts.ts)).
+Bulk current-head reads select the maximum version per principal in SQL and
+transfer only those rows, rather than fetching all historical signatures to
+choose heads in memory.
 
 The opt-in command `bun run --cwd packages/api test:principal-history` builds
 complete signed group and organization histories through 16,384 versions,

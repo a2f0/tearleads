@@ -111,9 +111,10 @@ lifetimes have each failed the update, it is a final void like the others, is
 reported as such, and is never read again under that judge. A new decoder
 judges it from zero. An update that imports on a retry joins. The app asks its
 user to reload after a page's first failure and reloads only on that press,
-once `prepareRuntimeRestart` lets the read windows close; each reload counts
-the update once more
-([runtime restart](../developer/client-sdk/runtime-behavior.md#runtime-restart)).
+once
+[`prepareRuntimeRestart`](../../packages/client-sdk/src/workflows/documents/sync/runtimeRestart.ts)
+lets the read windows close; each reload counts the update once more ([runtime
+restart](../developer/client-sdk/runtime-behavior.md#runtime-restart)).
 
 A payload can also kill the process outright (an out-of-memory crash, or a
 renderer crash) rather than throw. Document sync reads a page inside a read
@@ -216,16 +217,17 @@ replaced, so a container listing's `metadataUpdateCount` at or below it owes no
 read
 ([container metadata under lost hints](./client-sync-ordering.md#container-metadata-under-lost-hints)).
 A create or registration that commits a container's metadata seed stores the
-cursor that seed stands for (`recordCommittedSeedProgressInTransaction`): the
-seed is its new document's one update, so the cursor names it with a count of
-1, and a listing of a container this device created owes it no read.
-Its next pull sends the cursor as `processedThroughUpdateId`. The server then
-starts the pull after the cursor's commit position, never past the pull's upper
-bound, so a void update is served once instead of on every pull. An id that is
-not an update of this document is ignored. A cursor needs a non-null
-`localVersionVector`, so a raw-history pull carries none. A first page that
-starts after a cursor still goes straight to the latest readable rotation
-baseline when the baseline covers every update between the cursor and it.
+cursor that seed stands for
+([`recordCommittedSeedProgressInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/committedSeedProgress.ts)):
+the seed is its new document's one update, so the cursor names it with a count
+of 1, and a listing of a container this device created owes it no read. Its next
+pull sends the cursor as `processedThroughUpdateId`. The server then starts the
+pull after the cursor's commit position, never past the pull's upper bound, so a
+void update is served once instead of on every pull. An id that is not an update
+of this document is ignored. A cursor needs a non-null `localVersionVector`, so
+a raw-history pull carries none. A first page that starts after a cursor still
+goes straight to the latest readable rotation baseline when the baseline covers
+every update between the cursor and it.
 
 The reader withholds its cursor, and the next pull judges everything its
 frontier does not cover again, when:
@@ -290,8 +292,9 @@ cursor, because what it judged is the server's history, not the record's.
 
 While an update is unsettled after a runtime failure, the cursor stays before
 it, so a bind or detach on that document is refused until the update imports
-or is voided: at most `MAX_LORO_RUNTIME_ATTEMPTS` process lifetimes, never a
-wait on another device.
+or is voided: at most
+[`MAX_LORO_RUNTIME_ATTEMPTS`](../../packages/client-sdk/src/data/documents/shared/sync/loroRuntimeFailureLedger.ts)
+process lifetimes, never a wait on another device.
 [`AttachmentBindDocumentVersion`](../../formal/blob-attachments/AttachmentBindDocumentVersion.md)
 and
 [`AttachmentRemovedSlotDetach`](../../formal/blob-attachments/AttachmentRemovedSlotDetach.md)

@@ -10,22 +10,22 @@ Blob bytes are staged before attachment binding:
 - `GET /blobs/stages/multipart/:stageId`
 - `POST /blobs/stages/multipart/:stageId/parts/:partNumber/upload`
 
-`InitiateMultipartBlobStageRequest` declares the completed encrypted object's
-`organizationId`, `byteLength`, and `sha256`, plus `firstParts`: the number,
-exact byte length, and base64 Content-MD5 of each part the client sends first
-(one to four, its upload concurrency). The caller must have direct
-organization access. Before creating any upload, the API refuses first parts
-that repeat a number, exceed the declared object alone or together, or name a
-part number the declared size cannot reach with 5 MiB parts. The response's
-`partUploads` carries one signed upload source per first part, so the parts
-the client starts at once need no authorization request of their own. Later
-parts, and a renewal after a URL expires or fails, are authorized one at a
-time with the same byte length, Content-MD5, and upload ID. Sources are
-five-minute signed UploadPart URLs scoped to the stored key, upload ID, part
-number, checksum, and exact byte length; the client sends
-`application/octet-stream` directly to object storage and confirms the
-returned ETag. URL expiry never invalidates uploaded parts or extends the
-one-hour stage.
+[`InitiateMultipartBlobStageRequest`](../../packages/validators/src/request/blob.ts)
+declares the completed encrypted object's `organizationId`, `byteLength`, and
+`sha256`, plus `firstParts`: the number, exact byte length, and base64
+Content-MD5 of each part the client sends first (one to four, its upload
+concurrency). The caller must have direct organization access. Before creating
+any upload, the API refuses first parts that repeat a number, exceed the
+declared object alone or together, or name a part number the declared size
+cannot reach with 5 MiB parts. The response's `partUploads` carries one signed
+upload source per first part, so the parts the client starts at once need no
+authorization request of their own. Later parts, and a renewal after a URL
+expires or fails, are authorized one at a time with the same byte length,
+Content-MD5, and upload ID. Sources are five-minute signed UploadPart URLs
+scoped to the stored key, upload ID, part number, checksum, and exact byte
+length; the client sends `application/octet-stream` directly to object storage
+and confirms the returned ETag. URL expiry never invalidates uploaded parts or
+extends the one-hour stage.
 
 There is no completion request. Attachment binding completes the stage: before
 its transaction it assembles parts 1..k of the stage's upload, the run whose
@@ -88,7 +88,8 @@ Binding uses:
 
 - `POST /blobs/:blobId/attachment-bindings`
 
-`BlobAttachmentBindRequest` carries:
+[`BlobAttachmentBindRequest`](../../packages/validators/src/request/blob.ts)
+carries:
 
 - signed `attachment.bind` event and body
 - `authorizingContainerPathRefs` citing stored container manifests; the API
@@ -136,16 +137,17 @@ under the blob row lock, recomputes the merged target hash, stores the blob
 write header, registers the blob in `blob_audit_objects`, and touches the
 document plus linked containers for sync discovery.
 
-`BlobAttachmentBindResponse` acknowledges by hash: the binding identity,
-`previousBindingId`, `documentManifestHash`, the signed event's `eventHash`,
-the stored `contentKeyEpoch`, the stored write header's `writeHeaderHash`, and
-the hashes of the resolved KEK targets, `blobKeyTargetHash`, and blob access
-manifest, `blobAccessManifestHash`. The client compares each with what it
-signed; the access manifest hash commits to the blob's organization, active
-bindings, document manifests, and linked container manifests and KEKs, so a
-match proves the server resolved exactly the targets the client wrapped to. The
-[realtime hint](../developer/api/realtime-hints.md) names the containers of the
-targets the API resolved.
+[`BlobAttachmentBindResponse`](../../packages/validators/src/response/blob.ts)
+acknowledges by hash: the binding identity, `previousBindingId`,
+`documentManifestHash`, the signed event's `eventHash`, the stored
+`contentKeyEpoch`, the stored write header's `writeHeaderHash`, and the hashes
+of the resolved KEK targets, `blobKeyTargetHash`, and blob access manifest,
+`blobAccessManifestHash`. The client compares each with what it signed; the
+access manifest hash commits to the blob's organization, active bindings,
+document manifests, and linked container manifests and KEKs, so a match proves
+the server resolved exactly the targets the client wrapped to. The [realtime
+hint](../developer/api/realtime-hints.md) names the containers of the targets
+the API resolved.
 
 When the request carries `documentSync`, the API then commits it in the same
 transaction, after the binding row, under every check a standalone sync makes
@@ -208,46 +210,48 @@ is quiet for one window, never indefinitely once edits stop. The comparison
 trusts the span each update declares, which the API cannot check against the
 ciphertext; the processed cursor is what keeps a false span from refusing
 binds forever. An update the Loro runtime fails on is held for up to
-`MAX_LORO_RUNTIME_ATTEMPTS` process lifetimes before it is voided, and the
-cursor stays before it meanwhile, so binds to that document wait at most that
-long. The client SDK bounds the immediate retries (three re-checks
-per upload call, then three re-armed passes in a row per pending upload in a
-document store) and then records the stuck upload until a later sync signal.
-The API never refuses a document update because of a binding: an edit that
-commits after the bind can still remove the slot, and detaching that binding
-is reconciliation by a device that observes both, under the same check (see
-detach below).
+[`MAX_LORO_RUNTIME_ATTEMPTS`](../../packages/client-sdk/src/data/documents/shared/sync/loroRuntimeFailureLedger.ts)
+process lifetimes before it is voided, and the cursor stays before it meanwhile,
+so binds to that document wait at most that long. The client SDK bounds the
+immediate retries (three re-checks per upload call, then three re-armed passes
+in a row per pending upload in a document store) and then records the stuck
+upload until a later sync signal. The API never refuses a document update
+because of a binding: an edit that commits after the bind can still remove the
+slot, and detaching that binding is reconciliation by a device that observes
+both, under the same check (see detach below).
 [`AttachmentBindDocumentVersion.tla`](../../formal/blob-attachments/AttachmentBindDocumentVersion.tla)
 models both interleavings.
 
 `BlobAttachmentBindRequest` also refuses with a terminal `400` when its
 `documentVersionVector` names uncommitted counters past the committed and
 post-purge restorable frontier of a peer owned by another user
-(`namesUncommittedForeignPeerCounter`), preventing a writer from forging
-foreign-peer counters into `bind_document_version`.
+([`namesUncommittedForeignPeerCounter`](../../packages/api/src/documents/documentPeerOwners.ts)),
+preventing a writer from forging foreign-peer counters into
+`bind_document_version`.
 
 Detach uses:
 
 - `POST /blobs/:blobId/attachment-bindings/:bindingId/detach`
 
-`BlobAttachmentDetachRequest` carries the signed `attachment.detach` event and
-body, `authorizingContainerPathRefs`, optional `containerRekeys[]`, a
-required `documentVersionVector`: the version of the document the client read
-the slot removed at, holding none of its own unsent ops, and an optional
+[`BlobAttachmentDetachRequest`](../../packages/validators/src/request/blob.ts)
+carries the signed `attachment.detach` event and body,
+`authorizingContainerPathRefs`, optional `containerRekeys[]`, a required
+`documentVersionVector`: the version of the document the client read the slot
+removed at, holding none of its own unsent ops, and an optional
 `processedThroughUpdateId`, sent and weighed as on a bind. The API verifies the
 active binding, signed event, document manifest, authorizing paths, and
 referenced principal policies. Then, still under the document head lock, it
 refuses the detach with `409 attachment_document_changed` when a committed
-update holds an op that version lacks (the bind's check) or when the version
-the binding was bound at holds an op no committed update declares. A bind
-stores the version it checked with the binding for that second check: an
-uploader may bind before pushing the update that records its slot, and until
-that update commits, the slot may still ask for these bytes. Once it commits,
-the first check makes the detaching client read it, or have voided it, like
-any other committed op, so the detach version need not hold the bind
-version's ops. A bind version that names ops every reader voided therefore
-never holds its binding, and one that names a counter no update ever commits
-holds only its own binding, whose bytes stay reachable through it alone.
+update holds an op that version lacks (the bind's check) or when the version the
+binding was bound at holds an op no committed update declares. A bind stores the
+version it checked with the binding for that second check: an uploader may bind
+before pushing the update that records its slot, and until that update commits,
+the slot may still ask for these bytes. Once it commits, the first check makes
+the detaching client read it, or have voided it, like any other committed op, so
+the detach version need not hold the bind version's ops. A bind version that
+names ops every reader voided therefore never holds its binding, and one that
+names a counter no update ever commits holds only its own binding, whose bytes
+stay reachable through it alone.
 
 A client detaches a listed binding once its synced document holds no entry
 for the slot, readable or not: a device that held the bytes settles its

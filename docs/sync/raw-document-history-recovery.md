@@ -154,12 +154,13 @@ dispatch.
 If a retained update references a present, verified content-key bundle whose
 key is no longer reachable — including a predecessor epoch whose retained
 [keyring](../glossary/keys.md#container-kek-keyring) is absent — the public
-`DocumentRawHistoryUnavailableError` reports the stable code
-`document_raw_history_epoch_unavailable` and numeric `contentKeyEpoch`. Callers
-do not need to parse an integrity-error message, and the failed recovery does
-not install partial document state. An absent bundle cannot establish that
-distinction before its update is authenticated, so it remains a poison incident
-instead of being reported as benign history unavailability.
+[`DocumentRawHistoryUnavailableError`](../../packages/client-sdk/src/workflows/documents/syncPlan/syncContentKeys.ts)
+reports the stable code `document_raw_history_epoch_unavailable` and numeric
+`contentKeyEpoch`. Callers do not need to parse an integrity-error message, and
+the failed recovery does not install partial document state. An absent bundle
+cannot establish that distinction before its update is authenticated, so it
+remains a poison incident instead of being reported as benign history
+unavailability.
 
 The raw consumer checks every referenced epoch before reporting unavailability
 so a malformed bundle in the same page always takes poison-isolation precedence.
@@ -204,8 +205,9 @@ and 6 apply to neither: they prove no pending delta, settle no row, and
 install nothing. So they need no open store, sync lane, or write chain, and a
 read that fails leaves the device as it was.
 
-History verification (`verifyDocumentHistory`) differs from the rotation
-preflight in these ways:
+History verification
+([`verifyDocumentHistory`](../../packages/client-sdk/src/workflows/documents/history/documentHistoryVerification.ts))
+differs from the rotation preflight in these ways:
 
 - **It compares where the preflight requires.** The preflight fails unless
   the rebuild covers the live history and equals it. Verification compares
@@ -292,11 +294,11 @@ queued row, because nothing queues a baseline.
 | --- | --- |
 | `CommitPendingOrdinary` | identity-write-serialized bounded ordinary queue settlement only when every initial pending row belongs to the explicit `preliminaryProven` set |
 | `ValidatePreliminaryPage` | the first complete raw pull validates every bounded page before ordinary provenance settlement can start |
-| `ValidatePage` | `rotationIncomingUpdateIsolation` plus scratch import and verified projection-state carry-forward in `pullVerifiedRawHistoryForRotation`; invalid empty continuations fail instead of retrying |
-| `VoidUpdates` | the voids `rotationIncomingUpdateIsolation` leaves out of the rebuild, recorded by `RotationRawHistoryVoids` once the rebuild is proven |
-| `AcceptedServedCheckpoints` / `RebuildCheckpoints` | served rotation baseline segments the judge accepted, held to their group rules by `judgeServedBaselineGroups` and imported with each page through `importSyncedDocumentUpdates`, the import sync applies to the live document |
-| `UnsettledUpdates` | `assertRotationVerdictsSettled` fails the pass on a held or runtime-pending verdict |
-| `RejectInexactHistory` | `assertExactDocumentHistory` fails with unverified local history when the rebuild differs from the live history |
+| `ValidatePage` | [`rotationIncomingUpdateIsolation`](../../packages/client-sdk/src/stores/documents/documentStore/rotation/rotationRawHistoryJudge.ts) plus scratch import and verified projection-state carry-forward in [`pullVerifiedRawHistoryForRotation`](../../packages/client-sdk/src/stores/documents/documentStore/rotation/rotationRawHistoryPull.ts); invalid empty continuations fail instead of retrying |
+| `VoidUpdates` | the voids `rotationIncomingUpdateIsolation` leaves out of the rebuild, recorded by [`RotationRawHistoryVoids`](../../packages/client-sdk/src/stores/documents/documentStore/rotation/rotationRawHistoryJudge.ts) once the rebuild is proven |
+| `AcceptedServedCheckpoints` / `RebuildCheckpoints` | served rotation baseline segments the judge accepted, held to their group rules by [`judgeServedBaselineGroups`](../../packages/client-sdk/src/data/documents/shared/sync/baselineGroupProgress.ts) and imported with each page through [`importSyncedDocumentUpdates`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncUpdateImport.ts), the import sync applies to the live document |
+| `UnsettledUpdates` | [`assertRotationVerdictsSettled`](../../packages/client-sdk/src/stores/documents/documentStore/rotation/rotationRawHistoryJudge.ts) fails the pass on a held or runtime-pending verdict |
+| `RejectInexactHistory` | [`assertExactDocumentHistory`](../../packages/client-sdk/src/stores/documents/documentStore/rotation/rotationProvenance.ts) fails with unverified local history when the rebuild differs from the live history |
 | `RejectPreliminaryUnavailablePage` / `RejectUnavailablePage` | `DocumentRawHistoryUnavailableError` after a present verified bundle cannot yield a key on either pull |
 | `RejectPreliminaryInvalidPage` / `RejectInvalidPage` | poison isolation on either pull, which takes precedence over availability reporting |
 | `VerifyOrdinaryProvenance` / `RejectUnverifiedLocalGap` | preliminary raw reconstruction plus exact full-history comparison proves queued deltas before settlement and rejects local history no served update or queued delta carries |
@@ -305,7 +307,7 @@ queued row, because nothing queues a baseline.
 | `VerifyExactLocalHistoryBeforeInstall` / `ready` | final exact-history provenance is an explicit publication prerequisite inside the identity-write section |
 | `ChangeGeneration` / `RejectChangedGeneration` | a document, domain, database, or trust-resolver swap invalidates collection and install |
 | `RejectSupersededInstall` | a newer durable record or checkpoint lacking the stored operation-log prefix rejects and rolls back the guarded install |
-| `AppendCheckpointArtifact` | a local history checkpoint written before the install transaction acquires its write lock; the atomic install (`installRebuiltDocument`) replaces it without importing it as history |
+| `AppendCheckpointArtifact` | a local history checkpoint written before the install transaction acquires its write lock; the atomic install ([`installRebuiltDocument`](../../packages/client-sdk/src/stores/documents/documentStore/history/historyRebuild.ts)) replaces it without importing it as history |
 | `BeginBlockedWriter` / `CommitBlockedWriterBeforeRecovery` | a writer that wins the queue before recovery becomes an unverified artifact and atomically aborts publication |
 | `FinishBlockedWriterAfterRecovery` / `blockedWriterFence` | recovery advances the durable generation, so a writer that captured the prior generation is rejected; the model fault control disables this check and lets its stale checkpoint overwrite recovered history |
 | `PublishRecovery` | identity-write-serialized final verification and guarded `installRebuiltDocument`, including commit-time generation revalidation and atomic replacement of the local history checkpoint and its covered tail |

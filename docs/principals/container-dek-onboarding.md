@@ -150,16 +150,19 @@ async function wrapDekForRecipients(
 ): Promise<RecipientEntry[]>
 ```
 
-Each `RecipientEntry` contains:
+Each [`RecipientEntry`](../../packages/crypto/src/encapsulation/types.ts)
+contains:
 
 - `keyFingerprint`: SHA-256 hex of the recipient's public key.
 - `kemCipherText`: ML-KEM-1024 ciphertext (1568 bytes).
 - `wrappedKey`: AES-256-GCM encrypted DEK (48 bytes for a 32-byte DEK).
 
 The wrapping IV is derived from `kemCipherText.slice(0, 12)`, matching the
-convention used by `encryptForRecipients`.
+convention used by
+[`encryptForRecipients`](../../packages/crypto/src/encapsulation/encryptForRecipients.ts).
 
-`encryptForRecipients` delegates key wrapping to `wrapDekForRecipients`.
+`encryptForRecipients` delegates key wrapping to
+[`wrapDekForRecipients`](../../packages/crypto/src/encapsulation/wrapDek.ts).
 
 ### `unwrapDek`
 

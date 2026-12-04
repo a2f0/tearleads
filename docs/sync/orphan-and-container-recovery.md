@@ -50,14 +50,17 @@ Dangling non-null projections — where a document still points at a container i
 whose local container row is missing, such as a cold-cache sign-in whose session
 root points at a deleted pre-auth device-first root — do not belong to orphan
 priming. They are handled by stale-session-root recovery
-(`recoverStaleSessionRoot`), which verifies the session-acknowledged remote root
-in the default organization, durably reassigns documents from the stale root id
-to that remote root, and adopts it in live session state.
+([`recoverStaleSessionRoot`](../../packages/client-sdk/src/workflows/container-contents/recovery/staleRootRecovery.ts)),
+which verifies the session-acknowledged remote root in the default organization,
+durably reassigns documents from the stale root id to that remote root, and
+adopts it in live session state.
 
 ## Container tombstone recovery and observation-generation fences
 
 Access restoration prunes stale `access_revoked` container sync tombstones
-server-side (`pruneRegainedAccessTombstones`), which is wired into the
+server-side
+([`pruneRegainedAccessTombstones`](../../packages/api/src/workflows/regainedAccessTombstones.ts)),
+which is wired into the
 [principal-policy](../glossary/principals.md#principal-policy-state) transition
 (`putPrincipalPolicy`) and `container.grant` mutation flows. Restores that
 advance no container timestamp — such as group re-adds or policy changes — can
@@ -113,13 +116,15 @@ retires the in-memory document store and repeats document teardown
 (`deleteDocumentSideRowsIfAbsent`) to remove side writes that queued after
 deletion.
 
-Detached orphan maintenance (`deleteOrphanedDocumentSideRows`) sweeps aged crash
-residue (older than 24 hours, in batches of 32) without touching fresh
-in-progress writes or live documents; the attachment side tables are
-document-only and check across all `app_kind` values. Orphan-blob maintenance
-runs detached on document store initialization and after delete, discard, purge,
-and resurrect-refusal paths: the explicit reclaim queue drains on every trigger,
-while the aged side-row sweep runs at most once per database connection.
+Detached orphan maintenance
+([`deleteOrphanedDocumentSideRows`](../../packages/client-sdk/src/data/persistence/documents/internal/orphanSideRows.ts))
+sweeps aged crash residue (older than 24 hours, in batches of 32) without
+touching fresh in-progress writes or live documents; the attachment side tables
+are document-only and check across all `app_kind` values. Orphan-blob
+maintenance runs detached on document store initialization and after delete,
+discard, purge, and resurrect-refusal paths: the explicit reclaim queue drains
+on every trigger, while the aged side-row sweep runs at most once per database
+connection.
 
 Canonical SQL deletion queues [attachment bytes](./attachment-retention.md) in
 `document_orphan_blob_reclaims` for durable reclamation across store delete,

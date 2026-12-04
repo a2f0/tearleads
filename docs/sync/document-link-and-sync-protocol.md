@@ -10,7 +10,9 @@ document. Document create and link-set mutation routes use signed document
 - `POST /documents/:documentId/link`
 - `POST /documents/:documentId/unlink`
 
-`DocumentCreateRequest` and `DocumentLinkSetMutationRequest` carry:
+[`DocumentCreateRequest`](../../packages/validators/src/request/document.ts) and
+[`DocumentLinkSetMutationRequest`](../../packages/validators/src/request/document.ts)
+carry:
 
 - signed `event` and typed `body`
 - `expectedManifestHash`, never the manifest: the API derives the manifest
@@ -136,7 +138,9 @@ proof; otherwise the link is rejected as a conflict. A stored baseline segment
 counts as a committed update. Honest clients link at the current epoch.
 
 Encrypted [Loro sync](./loro-e2ee-sync-protocol.md) uses
-`POST /documents/:documentId/sync`. `DocumentSyncRequest` carries:
+`POST /documents/:documentId/sync`.
+[`DocumentSyncRequest`](../../packages/validators/src/request/documentSyncSchema.ts)
+carries:
 
 - `contentKeyEpoch`
 - `expectedLinkSetManifestHash`

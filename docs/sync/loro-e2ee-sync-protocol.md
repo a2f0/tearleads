@@ -42,12 +42,14 @@ Document write routes:
   - creates a
     [document link-set manifest](../glossary/access.md#document-link-set-manifest)
     and initial [content-key bundle](../glossary/keys.md#content-key-bundle)
-  - request shape: `DocumentCreateRequest`
+  - request shape:
+    [`DocumentCreateRequest`](../../packages/validators/src/request/document.ts)
   - key fields: signed `event`, event `body`, `expectedManifestHash` (the server
     derives the manifest), optional `targetContainerPathRefs`, optional
     `authorizingContainerPathRefs`, optional signed `containerRekeys[]`,
     required `contentKeyBundle`, and optional `initialSync` (no predecessor)
-  - response shape: `DocumentCreateResponse`
+  - response shape:
+    [`DocumentCreateResponse`](../../packages/validators/src/response/documentMutation.ts)
 - `POST /documents/:documentId/link`
 - `POST /documents/:documentId/unlink`
   - advances the signed document link-set manifest
