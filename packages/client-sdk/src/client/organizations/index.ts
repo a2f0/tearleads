@@ -64,6 +64,7 @@ import {
   revokeOrganizationGrant,
 } from "./principalMutations";
 import { admitGroupMutation } from "./recipientAdmission";
+import { createSharedOrgRotationPorts } from "./sharedGroupEpochRotationPorts";
 
 export type {
   LocalOrganizationSummary,
@@ -139,12 +140,18 @@ class OrganizationsService implements Organizations {
     this.dataUsageCoordinator = createOrganizationDataUsageCoordinator(
       this.runtimeService,
     );
+    const rotationPorts = createSharedOrgRotationPorts(
+      this.runtimeService,
+      () => this.readModelCoordinator,
+    );
     this.readModelCoordinator = createOrganizationReadModelCoordinator(
       this.runtimeService,
+      { onAdminFeedReconciled: rotationPorts.onAdminFeedReconciled },
     );
     this.memberships = createOrganizationMemberships(
       this.runtimeService,
       openReconciler,
+      rotationPorts.onMembershipsRefreshed,
     );
   }
 

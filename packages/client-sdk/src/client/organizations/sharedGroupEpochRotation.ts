@@ -1,0 +1,336 @@
+import { KeyingVerificationError } from "@tearleads/crypto";
+import type { OrganizationReadModelDeltaResponse } from "@tearleads/validators/response";
+import { ProjectionDependencyUnavailableError } from "../../data/shared/dependencyUnavailable";
+import { runWithSecurityIncidentReporting } from "../../data/shared/securityIncidents";
+import type {
+  InternalRuntime,
+  InternalWorkflowRuntimeInput,
+} from "../runtime/workflowRuntime";
+import type { OrganizationReadModelCoordinator } from "./organizationReadModelCoordinator";
+import {
+  type OrganizationEnvelopeScanResult,
+  prepareSharedRotationContext,
+  type SharedRotationHooks,
+  selectStaleGroupsForScan,
+} from "./sharedGroupEpochRotationScan";
+import { groupHasStaleMemberEnvelope } from "./sharedGroupEpochRotationState";
+
+const MAX_ROTATE_ATTEMPTS = 3;
+
+export type SharedOrganizationRotationOutcome =
+  | {
+      readonly failedGroupIds?: readonly string[] | undefined;
+      readonly lastReadModelCursor?: string | undefined;
+      readonly rotatedGroupIds: readonly string[];
+      readonly status: "rotated";
+    }
+  | { readonly status: "up_to_date" }
+  | { readonly status: "aborted" }
+  | { readonly failedGroupIds: readonly string[]; readonly status: "failed" }
+  | { readonly reason: string; readonly status: "skipped" };
+
+function isRetryableRotationConflict(error: unknown): boolean {
+  return (
+    error instanceof ProjectionDependencyUnavailableError ||
+    (error instanceof Error && error.message === "Group policy update failed")
+  );
+}
+
+interface GroupRotationIO {
+  readonly logError: (message: string | Error, cause?: unknown) => void;
+  readonly organizationId: string;
+  readonly readGroups: (
+    groupIds?: readonly string[],
+  ) => Promise<OrganizationEnvelopeScanResult>;
+  readonly readModelCoordinator?: OrganizationReadModelCoordinator | undefined;
+  readonly reportSecurityIncident: InternalWorkflowRuntimeInput["util"]["reportSecurityIncident"];
+  readonly rotateGroup: (groupId: string) => Promise<{
+    readonly readModel?: OrganizationReadModelDeltaResponse | undefined;
+  }>;
+  readonly stillCurrent: () => boolean;
+}
+
+type GroupStalenessRecheck = "stale" | "already_current" | "retry" | "aborted";
+
+async function recheckGroupStaleness(
+  input: Pick<GroupRotationIO, "readGroups" | "stillCurrent"> & {
+    readonly groupId: string;
+    readonly memberEpochs: ReadonlyMap<string, number>;
+  },
+): Promise<GroupStalenessRecheck> {
+  const fresh = await input.readGroups([input.groupId]);
+  if (!input.stillCurrent()) return "aborted";
+  if (fresh.status === "not_admin") return "aborted";
+  // Superseded authority or unavailable policy resolver must NEVER fail open
+  // as already_current; retry (or mark failed once attempts are exhausted).
+  if (fresh.status !== "ok") return "retry";
+  if (fresh.unreadableGroupIds.includes(input.groupId)) return "retry";
+  const currentGroup = fresh.groups.find(
+    (group) => group.groupId === input.groupId,
+  );
+  if (!currentGroup) {
+    // Omitted cleanly from groupHeads without being unreadable -> group removed.
+    return "already_current";
+  }
+  return groupHasStaleMemberEnvelope(currentGroup, input.memberEpochs)
+    ? "stale"
+    : "already_current";
+}
+
+async function attemptRotateOneGroup(
+  input: Omit<GroupRotationIO, "readGroups"> & { readonly groupId: string },
+): Promise<{
+  readonly cursor?: string | undefined;
+  readonly rotated: true;
+}> {
+  const response = await input.rotateGroup(input.groupId);
+  let cursor = response.readModel?.nextCursor;
+  // For non-active organizations reconcileAfterOwnMutation is a no-op returning
+  // undefined; the server state is committed and the org's local read model
+  // catches up on its next open/reconcile.
+  if (input.readModelCoordinator && input.stillCurrent()) {
+    const presented = await input.readModelCoordinator
+      .reconcileAfterOwnMutation(
+        input.organizationId,
+        response.readModel,
+        input.stillCurrent,
+      )
+      .catch((error: unknown) => {
+        input.logError(
+          "Failed to refresh read model after shared-group rotation",
+          error,
+        );
+        return undefined;
+      });
+    if (presented?.readModelCursor) cursor = presented.readModelCursor;
+  }
+  return { cursor, rotated: true };
+}
+
+async function classifyRotationAttemptError(input: {
+  readonly attempt: number;
+  readonly error: unknown;
+  readonly groupId: string;
+  readonly logError: (message: string | Error, cause?: unknown) => void;
+  readonly organizationId: string;
+  readonly reportSecurityIncident: InternalWorkflowRuntimeInput["util"]["reportSecurityIncident"];
+  readonly stillCurrent: () => boolean;
+}): Promise<"retry" | "aborted" | "failed"> {
+  // Isolate per-group verification failures (for example one bad-chain member
+  // in Members) so the incident is reported while unaffected custom groups
+  // still rotate away from the removed device's epoch.
+  if (input.error instanceof KeyingVerificationError) {
+    await runWithSecurityIncidentReporting(
+      input.reportSecurityIncident,
+      {
+        objectId: input.groupId,
+        objectKind: "principal",
+        operation: "organization.shared_group_epoch_rotation.rotate_group",
+        organizationId: input.organizationId,
+      },
+      async () => {
+        throw input.error;
+      },
+    ).catch(() => undefined);
+    return "failed";
+  }
+  if (!input.stillCurrent()) return "aborted";
+  if (
+    isRetryableRotationConflict(input.error) &&
+    input.attempt < MAX_ROTATE_ATTEMPTS - 1
+  ) {
+    return "retry";
+  }
+  input.logError(
+    `Automatic shared-group rotation failed for group ${input.groupId}`,
+    input.error,
+  );
+  return "failed";
+}
+
+async function runSingleRotateAttempt(
+  input: GroupRotationIO & {
+    readonly attempt: number;
+    readonly groupId: string;
+    readonly memberEpochs: ReadonlyMap<string, number>;
+  },
+): Promise<{
+  readonly cursor?: string | undefined;
+  readonly outcome:
+    | "rotated"
+    | "already_current"
+    | "aborted"
+    | "failed"
+    | "retry";
+}> {
+  if (input.attempt > 0) {
+    const recheck = await recheckGroupStaleness(input);
+    if (recheck === "aborted" || recheck === "already_current") {
+      return { outcome: recheck };
+    }
+    if (recheck === "retry") {
+      if (input.attempt < MAX_ROTATE_ATTEMPTS - 1) return { outcome: "retry" };
+      input.logError(
+        `Automatic shared-group rotation recheck exhausted for group ${input.groupId}`,
+      );
+      return { outcome: "failed" };
+    }
+  }
+  const result = await attemptRotateOneGroup(input);
+  return { cursor: result.cursor, outcome: "rotated" };
+}
+
+async function rotateOneStaleGroupWithRetry(
+  input: GroupRotationIO & {
+    readonly groupId: string;
+    readonly memberEpochs: ReadonlyMap<string, number>;
+  },
+): Promise<{
+  readonly cursor?: string | undefined;
+  readonly outcome: "rotated" | "already_current" | "aborted" | "failed";
+}> {
+  for (let attempt = 0; attempt < MAX_ROTATE_ATTEMPTS; attempt += 1) {
+    if (!input.stillCurrent()) return { outcome: "aborted" };
+    try {
+      const result = await runSingleRotateAttempt({ ...input, attempt });
+      if (result.outcome !== "retry")
+        return { ...result, outcome: result.outcome };
+    } catch (error) {
+      const action = await classifyRotationAttemptError({
+        attempt,
+        error,
+        groupId: input.groupId,
+        logError: input.logError,
+        organizationId: input.organizationId,
+        reportSecurityIncident: input.reportSecurityIncident,
+        stillCurrent: input.stillCurrent,
+      });
+      if (action !== "retry") return { outcome: action };
+    }
+  }
+  return { outcome: "failed" };
+}
+
+async function rotateStaleGroupsPass(
+  input: GroupRotationIO & {
+    readonly resolveMemberEpochs: (
+      userIds: readonly string[],
+    ) => Promise<Map<string, number>>;
+  },
+): Promise<SharedOrganizationRotationOutcome> {
+  const scan = await input.readGroups();
+  if (!input.stillCurrent() || scan.status === "superseded") {
+    return { status: "aborted" };
+  }
+  if (scan.status === "not_admin") {
+    return { reason: "not_organization_admin", status: "skipped" };
+  }
+  if (scan.status === "unavailable") {
+    return { reason: "policy_resolver_unavailable", status: "skipped" };
+  }
+  const uniqueMemberIds = [
+    ...new Set(
+      scan.groups.flatMap((group) =>
+        group.envelopes.map((envelope) => envelope.userId),
+      ),
+    ),
+  ];
+  const memberEpochs = await input.resolveMemberEpochs(uniqueMemberIds);
+  if (!input.stillCurrent()) return { status: "aborted" };
+  const staleGroupIds = selectStaleGroupsForScan(scan, memberEpochs);
+  if (staleGroupIds.length === 0) {
+    return scan.unreadableGroupIds.length > 0
+      ? { failedGroupIds: scan.unreadableGroupIds, status: "failed" }
+      : { status: "up_to_date" };
+  }
+  return rotateOrderedGroups({
+    ...input,
+    initialFailedGroupIds: scan.unreadableGroupIds,
+    memberEpochs,
+    staleGroupIds,
+  });
+}
+
+function finalizeOrderedRotationOutcome(
+  rotatedGroupIds: readonly string[],
+  failedGroupIds: readonly string[],
+  lastReadModelCursor: string | undefined,
+): SharedOrganizationRotationOutcome {
+  if (rotatedGroupIds.length > 0) {
+    return {
+      ...(failedGroupIds.length > 0 ? { failedGroupIds } : {}),
+      lastReadModelCursor,
+      rotatedGroupIds,
+      status: "rotated",
+    };
+  }
+  return failedGroupIds.length > 0
+    ? { failedGroupIds, status: "failed" }
+    : { status: "up_to_date" };
+}
+
+async function rotateOrderedGroups(
+  input: GroupRotationIO & {
+    readonly initialFailedGroupIds: readonly string[];
+    readonly memberEpochs: ReadonlyMap<string, number>;
+    readonly staleGroupIds: readonly string[];
+  },
+): Promise<SharedOrganizationRotationOutcome> {
+  const rotatedGroupIds: string[] = [];
+  const failedGroupIds: string[] = [...input.initialFailedGroupIds];
+  let lastReadModelCursor: string | undefined;
+  for (const groupId of input.staleGroupIds) {
+    if (!input.stillCurrent()) return { status: "aborted" };
+    const result = await rotateOneStaleGroupWithRetry({ ...input, groupId });
+    if (result.outcome === "aborted") return { status: "aborted" };
+    if (result.outcome === "rotated") {
+      rotatedGroupIds.push(groupId);
+      if (result.cursor) lastReadModelCursor = result.cursor;
+    } else if (result.outcome === "failed") {
+      failedGroupIds.push(groupId);
+    }
+  }
+  return finalizeOrderedRotationOutcome(
+    rotatedGroupIds,
+    failedGroupIds,
+    lastReadModelCursor,
+  );
+}
+
+/**
+ * Inspects a shared organization's active groups read-only as an online admin and
+ * automatically rotates any group whose member envelopes lag behind a member's
+ * verified device-chain `userKeyEpoch` (#3580 Option 4B).
+ */
+export async function rotateStaleSharedOrganizationGroups(input: {
+  readonly hooks?: SharedRotationHooks | undefined;
+  readonly organizationId: string;
+  readonly readModelCoordinator?: OrganizationReadModelCoordinator | undefined;
+  readonly runtime: InternalRuntime;
+  readonly stillCurrent: () => boolean;
+}): Promise<SharedOrganizationRotationOutcome> {
+  const prepared = prepareSharedRotationContext(input);
+  if (!prepared.ok) {
+    return { reason: prepared.failure, status: "skipped" };
+  }
+  return runWithSecurityIncidentReporting(
+    prepared.runtime.util.reportSecurityIncident,
+    {
+      objectId: input.organizationId,
+      objectKind: "principal",
+      operation: "organization.shared_group_epoch_rotation",
+      organizationId: input.organizationId,
+    },
+    () =>
+      rotateStaleGroupsPass({
+        logError: prepared.runtime.util.logError,
+        organizationId: input.organizationId,
+        readGroups: prepared.readGroups,
+        readModelCoordinator: input.readModelCoordinator,
+        reportSecurityIncident: prepared.runtime.util.reportSecurityIncident,
+        resolveMemberEpochs: prepared.resolveMemberEpochs,
+        rotateGroup: prepared.rotateGroup,
+        stillCurrent: input.stillCurrent,
+      }),
+  );
+}
