@@ -30,13 +30,19 @@ export type DeviceEnroller = (input: {
   readonly isCurrent: () => boolean;
 }) => Promise<void>;
 
+export type DeviceSignInKeyResolution =
+  | { readonly status: "enrolled"; readonly key: InstallDeviceKey }
+  | { readonly status: "not_enrolled" }
+  | { readonly status: "removed" };
+
 /**
- * The key an enrolled install signs in with: its own device key (#3503), or
- * null when this install is not enrolled for the identity's user.
+ * The key an enrolled install signs in with: its own device key (#3503),
+ * `not_enrolled` when this install has not yet enrolled for the identity's
+ * user, or `removed` when a prior enrollment was removed from the chain.
  */
 export type DeviceSignInKeyLookup = (
   rootSigningFingerprint: string,
-) => Promise<InstallDeviceKey | null>;
+) => Promise<DeviceSignInKeyResolution>;
 
 /** This install's device signing key, and the name it signs artifacts under. */
 export interface InstallDeviceKey {
@@ -233,6 +239,11 @@ export interface Session {
   readonly containerId: string | null;
   /** Server-backed personal organization; independent of the active org. */
   readonly defaultOrganizationId: string | null;
+  /**
+   * True when the latest sign-in failed because this install's device was
+   * removed (locally marked `removed` or rejected as unknown by the server).
+   */
+  readonly deviceSignInRemoved: boolean;
   readonly isAuthenticated: boolean;
   /**
    * Platform-operator flag reported by the server at login. It only decides

@@ -12,28 +12,54 @@ import {
 import { type MutableRefObject, useCallback } from "react";
 import type { useTearleads } from "../sdk/TearleadsProvider";
 
-export function useDevicePairingAndRecoveryActions(input: {
+interface DevicePairingAndRecoveryActionsInput {
   readonly ensureIdentityDatabaseReady: (
     signingFingerprint: string,
   ) => Promise<void>;
+  readonly generationIdRef: MutableRefObject<number>;
+  readonly generationInFlight: MutableRefObject<boolean>;
   readonly persistLocalIdentity: () => Promise<void>;
   readonly setTransitionInFlight: (inFlight: boolean) => void;
   readonly tearleads: ReturnType<typeof useTearleads>;
   readonly transitionInFlightRef: MutableRefObject<boolean>;
-}) {
+}
+
+function useCompleteDevicePairingAction(
+  input: DevicePairingAndRecoveryActionsInput,
+) {
   const {
     ensureIdentityDatabaseReady,
+    generationIdRef,
+    generationInFlight,
     persistLocalIdentity,
     setTransitionInFlight,
     tearleads,
     transitionInFlightRef,
   } = input;
-  const completeDevicePairing = useCallback(
+  return useCallback(
     async (
       pairingId: string,
       signingFingerprint: string,
       options?: FinishDevicePairingOptions,
     ): Promise<FinishDevicePairingOutcome> => {
+      if (generationInFlight.current || transitionInFlightRef.current) {
+        return {
+          reason: "Another identity change is already in progress.",
+          status: "unavailable",
+        };
+      }
+      const currentFingerprint = tearleads.identity.signingFingerprint;
+      if (
+        currentFingerprint !== null &&
+        currentFingerprint !== signingFingerprint
+      ) {
+        return {
+          reason:
+            "Clear or switch away from the active identity before pairing another account.",
+          status: "unavailable",
+        };
+      }
+      generationIdRef.current += 1;
       transitionInFlightRef.current = true;
       setTransitionInFlight(true);
       try {
@@ -53,13 +79,29 @@ export function useDevicePairingAndRecoveryActions(input: {
     },
     [
       ensureIdentityDatabaseReady,
+      generationIdRef,
+      generationInFlight,
       persistLocalIdentity,
       setTransitionInFlight,
       tearleads,
       transitionInFlightRef,
     ],
   );
-  const recoverWithSeedPhrase = useCallback(
+}
+
+function useRecoverWithSeedPhraseAction(
+  input: DevicePairingAndRecoveryActionsInput,
+) {
+  const {
+    ensureIdentityDatabaseReady,
+    generationIdRef,
+    generationInFlight,
+    persistLocalIdentity,
+    setTransitionInFlight,
+    tearleads,
+    transitionInFlightRef,
+  } = input;
+  return useCallback(
     async (
       seedPhrase: string,
       options?: RecoverWithSeedPhraseOptions,
@@ -67,12 +109,27 @@ export function useDevicePairingAndRecoveryActions(input: {
       if (!validateIdentitySeedPhrase(seedPhrase)) {
         return { status: "invalid_seed_phrase" };
       }
+      if (generationInFlight.current || transitionInFlightRef.current) {
+        return {
+          reason: "Another identity change is already in progress.",
+          status: "unavailable",
+        };
+      }
       const derived = await generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
       const fingerprint = await toFingerprint(
         derived.signingKeyPair.signingPublicKey,
       );
       derived.signingKeyPair.signingPrivateKey.fill(0);
       derived.encapsulationKeyPair.secretKey.fill(0);
+      const currentFingerprint = tearleads.identity.signingFingerprint;
+      if (currentFingerprint !== null && currentFingerprint !== fingerprint) {
+        return {
+          reason:
+            "Clear or switch away from the active identity before recovering another account.",
+          status: "unavailable",
+        };
+      }
+      generationIdRef.current += 1;
       transitionInFlightRef.current = true;
       setTransitionInFlight(true);
       try {
@@ -92,11 +149,20 @@ export function useDevicePairingAndRecoveryActions(input: {
     },
     [
       ensureIdentityDatabaseReady,
+      generationIdRef,
+      generationInFlight,
       persistLocalIdentity,
       setTransitionInFlight,
       tearleads,
       transitionInFlightRef,
     ],
   );
+}
+
+export function useDevicePairingAndRecoveryActions(
+  input: DevicePairingAndRecoveryActionsInput,
+) {
+  const completeDevicePairing = useCompleteDevicePairingAction(input);
+  const recoverWithSeedPhrase = useRecoverWithSeedPhraseAction(input);
   return { completeDevicePairing, recoverWithSeedPhrase };
 }

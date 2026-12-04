@@ -1,17 +1,11 @@
-import type { ApiClient } from "@tearleads/api-client";
-import { deviceSignerName, toFingerprint } from "@tearleads/crypto";
 import {
   runWithSecurityIncidentReporting,
   type SecurityIncidentReporter,
 } from "../../data/shared/securityIncidents";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
-import {
-  type LocalUserIdentityCandidate,
-  loadUserDeviceEnrollment,
-} from "../../data/trustedUserIdentity";
+import type { LocalUserIdentityCandidate } from "../../data/trustedUserIdentity";
 import type { Identity } from "../identity";
 import type { Database } from "../runtime/database";
-import { enrollUserDevice } from "./deviceEnrollment";
 import {
   listUserDevices,
   type RemoveUserDeviceOutcome,
@@ -41,136 +35,12 @@ import {
   recoverUserDeviceWithSeedPhrase,
 } from "./deviceRecovery";
 import { type RenameUserDeviceOutcome, renameUserDevice } from "./deviceRename";
+import {
+  createInstallDeviceHooks,
+  type InstallDeviceDependencies,
+} from "./installDeviceHooks";
 import type { DeviceEncryptionKeyScope } from "./installDeviceState";
 import { sessionLifetime } from "./sessionLifetime";
-import type {
-  DeviceEnroller,
-  DeviceSignInKeyLookup,
-  Session,
-} from "./sessionTypes";
-
-interface InstallDeviceDependencies {
-  readonly api: ApiClient;
-  /** The user this install's trust store binds a root signing key to. */
-  readonly boundUserId: (rootFingerprint: string) => Promise<string | null>;
-  readonly database: Pick<Database, "execSql" | "id" | "status">;
-  readonly identityTrustDomain: string | null;
-  readonly log: (message: string) => void;
-  /** Schedules retry when initial post-login enrollment fails transiently. */
-  readonly onEnrollmentDeferred?:
-    | ((scope: DeviceEncryptionKeyScope) => void)
-    | undefined;
-  /** Updates in-memory user encryption epoch keys when enrollment settles. */
-  readonly onUserEncryptionKeysChanged?:
-    | ((
-        scope: DeviceEncryptionKeyScope,
-        secretKeys: readonly Uint8Array[],
-      ) => void)
-    | undefined;
-  /** The session, which is created after these hooks are. */
-  readonly session: () => Session;
-}
-
-/**
- * The session's two hooks into this install's place in its user's device
- * chain (#3503): the key it signs in with, and enrollment after a sign-in.
- * Both need a ready local database and a stable trust domain, and do nothing
- * without them.
- */
-export function createInstallDeviceHooks(
-  dependencies: InstallDeviceDependencies,
-): {
-  readonly deviceSignInKey: DeviceSignInKeyLookup;
-  readonly enrollDevice: DeviceEnroller;
-} {
-  const { database, identityTrustDomain } = dependencies;
-  const store = () =>
-    database.execSql && database.status === "ready" && identityTrustDomain
-      ? { execSql: database.execSql, identityTrustDomain }
-      : null;
-  return {
-    /**
-     * The install's device key, once enrollment has confirmed the chain
-     * names it. Before that, and for a removed install, there is none.
-     */
-    async deviceSignInKey(rootFingerprint) {
-      const ready = store();
-      if (!ready) return null;
-      const userId = await dependencies.boundUserId(rootFingerprint);
-      if (!userId) return null;
-      const enrollment = await loadUserDeviceEnrollment(ready.execSql, {
-        identityTrustDomain: ready.identityTrustDomain,
-        userId,
-      });
-      if (enrollment?.status !== "enrolled") return null;
-      return {
-        deviceName: deviceSignerName({
-          deviceId: enrollment.deviceId,
-          stateHash: enrollment.checkpoint.stateHash,
-        }),
-        fingerprint: await toFingerprint(
-          enrollment.signingKeyPair.signingPublicKey,
-        ),
-        privateKey: enrollment.signingKeyPair.signingPrivateKey,
-        publicKey: enrollment.signingKeyPair.signingPublicKey,
-      };
-    },
-    /**
-     * Enrollment never decides a sign-in: an unreachable server is only
-     * logged, and a chain that fails verification is thrown to the session,
-     * which logs it as an error.
-     */
-    async enrollDevice(input) {
-      const ready = store();
-      if (!ready) return;
-      const { execSql } = ready;
-      let enrolledKeyEpochSecrets: readonly Uint8Array[] | null = null;
-      const outcome = await enrollUserDevice({
-        ...input,
-        api: dependencies.api,
-        // Bound to this sign-in: a statement after it ends is refused.
-        execSql: sessionLifetime(dependencies.session()).bind(execSql),
-        identityTrustDomain: ready.identityTrustDomain,
-        isCurrent: () => input.isCurrent() && database.execSql === execSql,
-        onEnrolledKeyEpochSecrets: (secrets) => {
-          enrolledKeyEpochSecrets = secrets;
-        },
-      });
-      const publishKeys = async (secretKeys: readonly Uint8Array[]) => {
-        const rootFingerprint = await toFingerprint(
-          input.rootIdentity.rootSigningPublicKey,
-        );
-        if (!input.isCurrent() || database.execSql !== execSql) return;
-        dependencies.onUserEncryptionKeysChanged?.(
-          { databaseId: database.id, rootFingerprint, userId: input.userId },
-          secretKeys,
-        );
-      };
-      if (outcome.status === "enrolled" && enrolledKeyEpochSecrets) {
-        await publishKeys(
-          deriveUserEncryptionSecretKeys(enrolledKeyEpochSecrets),
-        );
-      } else if (outcome.status === "unavailable") {
-        dependencies.log(`Device enrollment deferred: ${outcome.reason}`);
-        const rootFingerprint = await toFingerprint(
-          input.rootIdentity.rootSigningPublicKey,
-        );
-        if (input.isCurrent() && database.execSql === execSql) {
-          dependencies.onEnrollmentDeferred?.({
-            databaseId: database.id,
-            rootFingerprint,
-            userId: input.userId,
-          });
-        }
-      } else if (outcome.status === "removed") {
-        await publishKeys([]);
-        dependencies.log(
-          "This device was removed from the account's device chain",
-        );
-      }
-    },
-  };
-}
 
 /** The signed-in user's devices and pairing workflow: what `tearleads.devices` offers a host. */
 export interface UserDevices {
@@ -496,3 +366,4 @@ export type {
   StartedDevicePairing,
   UserDeviceSummary,
 };
+export { createInstallDeviceHooks };

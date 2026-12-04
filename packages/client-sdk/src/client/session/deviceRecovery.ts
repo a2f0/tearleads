@@ -32,30 +32,18 @@ import {
 } from "./deviceChainRead";
 import type { Deadlined } from "./deviceEnrollment";
 import { MAX_ATTEMPTS } from "./deviceManagement";
-import type { DevicePairingSessionCommitter } from "./devicePairingTypes";
+import type {
+  DevicePairingSessionCommitter,
+  RecoverWithSeedPhraseOptions,
+  RecoverWithSeedPhraseOutcome,
+} from "./devicePairingTypes";
 import { normalizeDeviceLabel } from "./deviceRename";
 import type { DeviceEncryptionKeyScope } from "./installDeviceState";
-import type { Session, SessionTwoFactorCode } from "./sessionTypes";
+import type { Session } from "./sessionTypes";
+
+export type { RecoverWithSeedPhraseOptions, RecoverWithSeedPhraseOutcome };
 
 const RECOVERY_TIMEOUT_MS = 30_000;
-
-export interface RecoverWithSeedPhraseOptions {
-  readonly label?: string | null | undefined;
-  readonly removeOtherDevices?: boolean | undefined;
-  readonly twoFactor?: SessionTwoFactorCode | undefined;
-}
-
-export type RecoverWithSeedPhraseOutcome =
-  | {
-      readonly status: "recovered";
-      readonly deviceId: string;
-      readonly userId: string;
-      readonly signingFingerprint: string;
-      readonly removedDeviceCount: number;
-      readonly personalOrgRotated?: boolean | undefined;
-    }
-  | { readonly status: "invalid_seed_phrase" }
-  | { readonly status: "unavailable"; readonly reason: string };
 
 export interface DeviceRecoveryDependencies {
   readonly api: ApiClient;
@@ -302,13 +290,19 @@ async function commitRecoveredDeviceSession(input: {
   let personalOrgRotated: boolean | undefined;
   if (enrolled.removedDeviceCount > 0 && dependencies.onOtherDeviceRemoved) {
     const signedIn = dependencies.session().captureSignIn();
-    const rotation = await dependencies.onOtherDeviceRemoved({
-      execSql,
-      stillCurrent: signedIn,
-      targetKeyEpoch: enrolled.progress.head.keyEpoch,
-      userId: deviceAuth.userId,
-    });
-    personalOrgRotated = rotation.rotated;
+    try {
+      const rotation = await dependencies.onOtherDeviceRemoved({
+        execSql,
+        stillCurrent: signedIn,
+        targetKeyEpoch: enrolled.progress.head.keyEpoch,
+        userId: deviceAuth.userId,
+      });
+      personalOrgRotated = rotation.rotated;
+    } catch {
+      // The durable pending-rotation marker is already persisted in SQLite and
+      // will retry on the next sync; never fail an already-committed recovery.
+      personalOrgRotated = false;
+    }
   }
   return {
     deviceId: newDevice.deviceId,

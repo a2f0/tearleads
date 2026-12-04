@@ -137,6 +137,15 @@ class IdentityService implements Identity {
     private readonly log: (message: string) => void,
     private readonly runtimeHooks: IdentityRuntimeHooks,
   ) {
+    if (
+      options.signingFingerprint &&
+      options.rootIdentity &&
+      options.signingFingerprint !== options.rootIdentity.signingFingerprint
+    ) {
+      throw new Error(
+        "Root identity fingerprint does not match the provided signing fingerprint.",
+      );
+    }
     const signingFingerprint =
       options.signingFingerprint ??
       options.rootIdentity?.signingFingerprint ??
@@ -385,6 +394,16 @@ class IdentityService implements Identity {
     signingKeyPair: SigningKeyPair | null;
   }): Promise<IdentitySnapshot> {
     const revision = ++this.changeRevision;
+    if (!options.signingKeyPair && options.rootIdentity) {
+      const expectedFingerprint = await toFingerprint(
+        options.rootIdentity.signingPublicKey,
+      );
+      if (expectedFingerprint !== options.rootIdentity.signingFingerprint) {
+        throw new Error(
+          "Device-backed root identity fingerprint does not match its signing public key.",
+        );
+      }
+    }
     const signingFingerprint = options.signingKeyPair
       ? await toFingerprint(options.signingKeyPair.signingPublicKey)
       : (options.rootIdentity?.signingFingerprint ??

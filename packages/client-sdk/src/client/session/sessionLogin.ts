@@ -1,99 +1,34 @@
+import type { ApiClient } from "@tearleads/api-client";
 import {
-  type ApiClient,
-  type LoginSecondFactor,
-  TwoFactorLoginError,
-} from "@tearleads/api-client";
+  commitDeviceAuthenticatedSession,
+  commitSignedIn,
+  type SessionAuthController,
+  type SignInAttempt,
+  signInWithInstallKey,
+} from "./sessionDeviceSignIn";
 import {
   requireUserIdentityAvailable,
   type SessionIdentityAcknowledgments,
 } from "./sessionIdentityTrust";
 import { sessionLifetime } from "./sessionLifetime";
-import {
-  authenticateUnlessRefused,
-  refuseSessionLogin,
-} from "./sessionLoginRefusal";
+import { refuseSessionLogin } from "./sessionLoginRefusal";
 import { commitSessionRootAcknowledgment } from "./sessionRootAuthority";
 import type {
-  InstallDeviceKey,
   Session,
   SessionContext,
   SessionDependencies,
-  SessionTwoFactorCode,
 } from "./sessionTypes";
 
-/** One sign-in: a fresh login, or the silent renewal of an expired session. */
-interface SignIn {
-  readonly challengeHex?: string | undefined;
-  readonly renewal: boolean;
-  /** A typed second factor; renewal never has one. */
-  readonly twoFactor?: SessionTwoFactorCode | undefined;
-}
-
-export async function commitDeviceAuthenticatedSession(
-  dependencies: SessionDependencies,
-  session: Parameters<typeof authenticateSession>[1],
-  acknowledgments: SessionIdentityAcknowledgments,
-  input: {
-    readonly authentication: {
-      readonly isRoot: boolean;
-      readonly organizationId: string;
-      readonly rootContainerId: string | null;
-      readonly token: string;
-      readonly twoFactorDeviceToken?: string | undefined;
-      readonly userId: string;
-      readonly wsTicket: string;
-    };
-    readonly deviceKey: InstallDeviceKey;
-    readonly rootFingerprint: string;
-  },
-): Promise<void> {
-  const { authentication, deviceKey, rootFingerprint } = input;
-  acknowledgments.remember(authentication.userId, rootFingerprint);
-  await commitSessionRootAcknowledgment({
-    context: {
-      authToken: authentication.token,
-      defaultOrganizationId: authentication.organizationId,
-      isAuthenticated: true,
-      isRoot: authentication.isRoot,
-      organizationId: authentication.organizationId,
-      ...(authentication.twoFactorDeviceToken
-        ? { twoFactorDeviceToken: authentication.twoFactorDeviceToken }
-        : {}),
-      userId: authentication.userId,
-    },
-    onRefused: () => {
-      session.clearAuthentication(false);
-    },
-    reporter: dependencies.reportSecurityIncident,
-    root: authentication,
-    session: {
-      setContext: (context) =>
-        commitSignedIn(dependencies, session, context, {
-          authentication,
-          deviceKey,
-          renewal: false,
-          rootFingerprint,
-        }),
-      snapshot: session.snapshot,
-    },
-    signingFingerprint: rootFingerprint,
-  });
-}
+export { commitDeviceAuthenticatedSession };
 
 export async function authenticateSession(
   dependencies: SessionDependencies,
-  session: Session & {
-    commitContext(
-      context: SessionContext,
-      kind: "renewal" | "boundary",
-      verifiedTicket: string,
-    ): void;
-    clearAuthentication(renewal: boolean): void;
-  },
+  session: SessionAuthController,
   acknowledgments: SessionIdentityAcknowledgments,
-  signIn: SignIn,
+  signIn: SignInAttempt,
 ): Promise<boolean> {
   const attempt = sessionLifetime(session).authentication.start(signIn.renewal);
+  session.setDeviceSignInRemoved(false);
   try {
     return (
       attempt.current() &&
@@ -108,143 +43,6 @@ export async function authenticateSession(
   } finally {
     attempt.finish();
   }
-}
-
-/** A typed code wins; otherwise a remembered device's token, if any. */
-function loginSecondFactor(
-  signIn: SignIn,
-  deviceToken: string | null,
-): LoginSecondFactor {
-  if (signIn.twoFactor) return { twoFactor: { ...signIn.twoFactor } };
-  return deviceToken ? { twoFactorDeviceToken: deviceToken } : {};
-}
-
-/** The server no longer honors this device's token; stop sending it. */
-function forgetRefusedDeviceToken(
-  session: Session,
-  sent: LoginSecondFactor,
-  error: unknown,
-): void {
-  if (
-    sent.twoFactorDeviceToken &&
-    error instanceof TwoFactorLoginError &&
-    error.code === "two_factor_required" &&
-    session.snapshot.twoFactorDeviceToken === sent.twoFactorDeviceToken
-  )
-    session.setContext({ twoFactorDeviceToken: null });
-}
-
-/**
- * Sends the sign-in. A refusal that ends the session (a suspension, or a
- * second factor silent renewal cannot give) clears the session it started
- * from, unless another sign-in replaced that session meanwhile.
- */
-function requestSignIn(
-  api: ApiClient,
-  session: Parameters<typeof authenticateSession>[1],
-  input: {
-    readonly fingerprint: string;
-    readonly isCurrent: () => boolean;
-    readonly privateKey: Uint8Array;
-    readonly signIn: SignIn;
-    readonly snapshotAtStart: Session["snapshot"];
-  },
-) {
-  const { isCurrent, signIn, snapshotAtStart } = input;
-  const secondFactor = loginSecondFactor(
-    signIn,
-    snapshotAtStart.twoFactorDeviceToken,
-  );
-  return authenticate(
-    api,
-    { fingerprint: input.fingerprint, privateKey: input.privateKey },
-    { challengeHex: signIn.challengeHex, secondFactor },
-    (error) => {
-      if (!isCurrent()) return;
-      forgetRefusedDeviceToken(session, secondFactor, error);
-      if (session.authToken === snapshotAtStart.authToken)
-        session.clearAuthentication(signIn.renewal);
-    },
-  );
-}
-
-/**
- * Signs in with this install's device key when it is enrolled, and otherwise
- * with the root key in `root` (when this install still holds one). A challenge
- * handed to the sign-in was issued to the root key at registration, so it is
- * answered with that key.
- *
- * A rejected device key does NOT silently fall back to the root key (#3580):
- * once a device has been enrolled and removed, it loses sign-in access until
- * explicitly recovered with the recovery phrase or re-paired.
- */
-async function signInWithInstallKey(
-  dependencies: SessionDependencies,
-  session: Parameters<typeof authenticateSession>[1],
-  root: Omit<Parameters<typeof requestSignIn>[2], "privateKey"> & {
-    readonly privateKey: Uint8Array | null;
-  },
-) {
-  const deviceKey = root.signIn.challengeHex
-    ? null
-    : await dependencies
-        .deviceSignInKey?.(root.fingerprint)
-        .catch((error: unknown) => {
-          dependencies.logError("Device sign-in key unavailable", error);
-          return null;
-        });
-  // A newer sign-in replaced this one while the key was read.
-  if (!root.isCurrent()) {
-    return { authentication: null, deviceKey: null };
-  }
-  if (!deviceKey) {
-    if (!root.privateKey) {
-      return { authentication: null, deviceKey: null };
-    }
-    return {
-      authentication: await requestSignIn(dependencies.api, session, {
-        ...root,
-        privateKey: root.privateKey,
-      }),
-      deviceKey: null,
-    };
-  }
-  const signedIn = await requestSignIn(dependencies.api, session, {
-    ...root,
-    ...deviceKey,
-  });
-  return {
-    authentication: signedIn,
-    deviceKey: signedIn ? deviceKey : null,
-  };
-}
-
-/**
- * Commits a sign-in's session, and with it the key the install signs its
- * artifacts with in that session: the device key that signed in, or none.
- * Nothing adopts a key for a sign-in that was superseded or refused.
- */
-function commitSignedIn(
-  dependencies: SessionDependencies,
-  session: Parameters<typeof authenticateSession>[1],
-  context: SessionContext,
-  signedIn: {
-    readonly authentication: { token: string; wsTicket: string };
-    readonly deviceKey: InstallDeviceKey | null;
-    readonly renewal: boolean;
-    readonly rootFingerprint: string;
-  },
-): void {
-  const { authentication, deviceKey, renewal } = signedIn;
-  dependencies.deviceKeys?.adopt(deviceKey, {
-    authToken: authentication.token,
-    rootFingerprint: signedIn.rootFingerprint,
-  });
-  session.commitContext(
-    context,
-    renewal ? "renewal" : "boundary",
-    authentication.wsTicket,
-  );
 }
 
 /**
@@ -339,9 +137,9 @@ async function prepareLoginIdentity(
 
 async function runAuthentication(
   dependencies: SessionDependencies,
-  session: Parameters<typeof authenticateSession>[1],
+  session: SessionAuthController,
   acknowledgments: SessionIdentityAcknowledgments,
-  signIn: SignIn,
+  signIn: SignInAttempt,
   isCurrent: () => boolean,
 ): Promise<boolean> {
   const { challengeHex, renewal } = signIn;
@@ -359,7 +157,7 @@ async function runAuthentication(
   dependencies.log(
     challengeHex ? "Authenticating with challenge..." : "Authenticating...",
   );
-  const { authentication, deviceKey } = await signInWithInstallKey(
+  const { authentication, deviceKey, removed } = await signInWithInstallKey(
     dependencies,
     session,
     {
@@ -376,6 +174,7 @@ async function runAuthentication(
 
   if (!authentication) {
     session.clearAuthentication(renewal);
+    if (removed) session.setDeviceSignInRemoved(true);
     dependencies.log("Authentication failed");
     return false;
   }
@@ -437,7 +236,9 @@ async function runAuthentication(
 
 function authenticatedSessionContext(
   session: Session,
-  authentication: NonNullable<Awaited<ReturnType<typeof authenticate>>>,
+  authentication: NonNullable<
+    Awaited<ReturnType<typeof signInWithInstallKey>>["authentication"]
+  >,
   renewal: boolean,
 ): SessionContext {
   // An independently selected organization survives renewal. A selection
@@ -470,29 +271,4 @@ async function revokeRefusedSession(api: ApiClient, token: string) {
 
 function assertSignInCurrent(isCurrent: () => boolean): void {
   if (!isCurrent()) throw new Error("Sign-in attempt was superseded");
-}
-
-function authenticate(
-  api: ApiClient,
-  key: { readonly fingerprint: string; readonly privateKey: Uint8Array },
-  request: {
-    readonly challengeHex: string | undefined;
-    readonly secondFactor: LoginSecondFactor;
-  },
-  clear: (error: unknown) => void,
-) {
-  const { fingerprint, privateKey } = key;
-  const { challengeHex, secondFactor } = request;
-  return authenticateUnlessRefused(
-    () =>
-      challengeHex
-        ? api.authenticateWithChallenge(
-            fingerprint,
-            privateKey,
-            challengeHex,
-            secondFactor,
-          )
-        : api.authenticate(fingerprint, privateKey, secondFactor),
-    clear,
-  );
 }

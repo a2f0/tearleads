@@ -160,6 +160,7 @@ export function AccountBootstrapProgressPanel({
     return (
       <PairThisDevicePanel
         onBack={() => onboarding.navigate("choosing-identity")}
+        onPaired={onboarding.completePairing}
       />
     );
   }

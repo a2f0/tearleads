@@ -1,7 +1,6 @@
 import { createListenerSet } from "../../data/shared/listenerSet";
 import {
   bootstrapRootContainer,
-  registerIdentity as registerIdentityWorkflow,
   removeNativeSubscriptionRestoreProvisioningAttempt,
 } from "../../workflows/registration";
 import type { ClearRemoteSyncStateResult } from "../../workflows/sync";
@@ -10,14 +9,10 @@ import {
   emptySessionSnapshot,
   hostSessionUpdate,
   mergeSessionContext,
-  registrationSessionResult,
   sessionSnapshotsEqual,
 } from "./sessionContext";
 import {
   currentKeyBoundUserId,
-  registrationKeyAlreadyBound,
-  requireRegistrationIdentityPinner,
-  requireSessionTrustDomain,
   SessionIdentityAcknowledgments,
 } from "./sessionIdentityTrust";
 import {
@@ -35,10 +30,7 @@ import {
   clearSessionRemoteSyncState,
   recoverPurgedSessionOrganization,
 } from "./sessionPurgeRecovery";
-import {
-  adoptEnrolledUserEncryptionKeys,
-  resolveRegistrationPreconditions,
-} from "./sessionRegistration";
+import { registerSessionIdentity } from "./sessionRegistration";
 import {
   acknowledgedSessionRoot,
   commitSessionRootAcknowledgment,
@@ -72,6 +64,7 @@ class SessionService implements Session {
   private readonly identityAcknowledgments =
     new SessionIdentityAcknowledgments();
   private readonly listeners = createListenerSet();
+  private deviceSignInRemovedValue = false;
   private syncEnabledValue = true;
   private refusedSignIn: number | null = null;
   private snapshotValue = emptySessionSnapshot();
@@ -91,6 +84,9 @@ class SessionService implements Session {
   }
   get defaultOrganizationId() {
     return this.snapshotValue.defaultOrganizationId;
+  }
+  get deviceSignInRemoved() {
+    return this.deviceSignInRemovedValue;
   }
   get isAuthenticated() {
     return this.snapshotValue.isAuthenticated;
@@ -201,11 +197,16 @@ class SessionService implements Session {
   }
 
   clearAuthentication(renewal: boolean): void {
+    this.deviceSignInRemovedValue = false;
     if (renewal) this.refusedSignIn = sessionLifetime(this).signInRevision;
     this.commitContext(
       { authToken: null, isAuthenticated: false, isRoot: false },
       renewal ? "renewal-refused" : "boundary",
     );
+  }
+
+  setDeviceSignInRemoved(removed: boolean): void {
+    this.deviceSignInRemovedValue = removed;
   }
 
   async logoutRemote(
@@ -240,95 +241,10 @@ class SessionService implements Session {
 
   boundUserId = () => currentKeyBoundUserId(this.dependencies);
 
-  async registerIdentity(
+  registerIdentity(
     options: RegisterIdentityOptions,
   ): Promise<SessionRegistrationResult | SessionRegistrationRefusal | null> {
-    const preconditions = resolveRegistrationPreconditions(
-      this.dependencies,
-      this.containerId,
-    );
-    if (!preconditions) return null;
-    const {
-      containerId,
-      dbClient,
-      encapsulationKeyPair,
-      identitySnapshot,
-      signingKeyPair,
-    } = preconditions;
-    const sessionCurrent = this.captureSignIn();
-    const isCurrent = () =>
-      sessionCurrent() &&
-      this.dependencies.identity.snapshot === identitySnapshot;
-    const pinLocalUserIdentity = requireRegistrationIdentityPinner({
-      identity: this.dependencies.identity,
-      identitySnapshot,
-      isCurrent,
-      onUserIdentityAvailable: this.dependencies.onUserIdentityAvailable,
-    });
-    const keyBound = await registrationKeyAlreadyBound(
-      this.dependencies,
-      identitySnapshot.signingFingerprint,
-    );
-    if (!isCurrent()) return null;
-    if (keyBound) return keyBound;
-
-    let response: Awaited<ReturnType<typeof registerIdentityWorkflow>>;
-    try {
-      response = await registerIdentityWorkflow({
-        ...options,
-        identityTrustDomain: requireSessionTrustDomain(this.dependencies),
-        apiClient: this.dependencies.api,
-        containerId,
-        dbClient,
-        documentProjectors: this.dependencies.documentProjectors,
-        encapsulationKeyPair,
-        isIdentityCurrent: isCurrent,
-        log: this.dependencies.log,
-        logError: this.dependencies.logError,
-        onDeviceEnrolled: (enrolled) =>
-          adoptEnrolledUserEncryptionKeys(
-            this.dependencies,
-            enrolled,
-            identitySnapshot.signingFingerprint,
-            {
-              encapsulationPublicKey: encapsulationKeyPair.publicKey,
-              signingPublicKey: signingKeyPair.signingPublicKey,
-            },
-          ),
-        pinLocalUserIdentity,
-        primeProvisionedState: this.dependencies.primeProvisionedState,
-        provisionedSystemContainers:
-          this.dependencies.provisionedSystemContainers,
-        signingKeyFingerprint: identitySnapshot.signingFingerprint,
-        signingKeyPair,
-      });
-    } catch (error: unknown) {
-      this.dependencies.logError("Identity registration failed", error);
-      throw error;
-    }
-
-    if (!isCurrent()) return null;
-    if (!response) {
-      this.dependencies.log("Registration failed");
-      return null;
-    }
-
-    // The workflow pinned `response.userId` once the server confirmed it,
-    // under the same currency check as above.
-    await commitSessionRootAcknowledgment({
-      context: {
-        containerId: response.rootContainerId,
-        defaultOrganizationId: response.organizationId,
-        organizationId: response.organizationId,
-        userId: response.userId,
-      },
-      reporter: this.dependencies.reportSecurityIncident,
-      root: response,
-      session: this,
-      signingFingerprint: identitySnapshot.signingFingerprint,
-    });
-
-    return registrationSessionResult(response);
+    return registerSessionIdentity(this.dependencies, this, options);
   }
 
   async createOrganization(

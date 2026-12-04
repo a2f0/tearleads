@@ -1,8 +1,22 @@
 import type { UserDeviceChainProgress } from "@tearleads/crypto";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
-import type { SessionDependencies } from "./sessionTypes";
+import { registerIdentity as registerIdentityWorkflow } from "../../workflows/registration";
+import { registrationSessionResult } from "./sessionContext";
+import {
+  registrationKeyAlreadyBound,
+  requireRegistrationIdentityPinner,
+  requireSessionTrustDomain,
+} from "./sessionIdentityTrust";
+import { commitSessionRootAcknowledgment } from "./sessionRootAuthority";
+import type {
+  RegisterIdentityOptions,
+  Session,
+  SessionDependencies,
+  SessionRegistrationRefusal,
+  SessionRegistrationResult,
+} from "./sessionTypes";
 
-export function resolveRegistrationPreconditions(
+function resolveRegistrationPreconditions(
   dependencies: SessionDependencies,
   containerId: string | null,
 ) {
@@ -74,4 +88,95 @@ export function adoptEnrolledUserEncryptionKeys(
       );
     }
   }
+}
+
+export async function registerSessionIdentity(
+  dependencies: SessionDependencies,
+  session: Session,
+  options: RegisterIdentityOptions,
+): Promise<SessionRegistrationResult | SessionRegistrationRefusal | null> {
+  const preconditions = resolveRegistrationPreconditions(
+    dependencies,
+    session.containerId,
+  );
+  if (!preconditions) return null;
+  const {
+    containerId,
+    dbClient,
+    encapsulationKeyPair,
+    identitySnapshot,
+    signingKeyPair,
+  } = preconditions;
+  const sessionCurrent = session.captureSignIn();
+  const isCurrent = () =>
+    sessionCurrent() && dependencies.identity.snapshot === identitySnapshot;
+  const pinLocalUserIdentity = requireRegistrationIdentityPinner({
+    identity: dependencies.identity,
+    identitySnapshot,
+    isCurrent,
+    onUserIdentityAvailable: dependencies.onUserIdentityAvailable,
+  });
+  const keyBound = await registrationKeyAlreadyBound(
+    dependencies,
+    identitySnapshot.signingFingerprint,
+  );
+  if (!isCurrent()) return null;
+  if (keyBound) return keyBound;
+
+  let response: Awaited<ReturnType<typeof registerIdentityWorkflow>>;
+  try {
+    response = await registerIdentityWorkflow({
+      ...options,
+      identityTrustDomain: requireSessionTrustDomain(dependencies),
+      apiClient: dependencies.api,
+      containerId,
+      dbClient,
+      documentProjectors: dependencies.documentProjectors,
+      encapsulationKeyPair,
+      isIdentityCurrent: isCurrent,
+      log: dependencies.log,
+      logError: dependencies.logError,
+      onDeviceEnrolled: (enrolled) =>
+        adoptEnrolledUserEncryptionKeys(
+          dependencies,
+          enrolled,
+          identitySnapshot.signingFingerprint,
+          {
+            encapsulationPublicKey: encapsulationKeyPair.publicKey,
+            signingPublicKey: signingKeyPair.signingPublicKey,
+          },
+        ),
+      pinLocalUserIdentity,
+      primeProvisionedState: dependencies.primeProvisionedState,
+      provisionedSystemContainers: dependencies.provisionedSystemContainers,
+      signingKeyFingerprint: identitySnapshot.signingFingerprint,
+      signingKeyPair,
+    });
+  } catch (error: unknown) {
+    dependencies.logError("Identity registration failed", error);
+    throw error;
+  }
+
+  if (!isCurrent()) return null;
+  if (!response) {
+    dependencies.log("Registration failed");
+    return null;
+  }
+
+  // The workflow pinned `response.userId` once the server confirmed it,
+  // under the same currency check as above.
+  await commitSessionRootAcknowledgment({
+    context: {
+      containerId: response.rootContainerId,
+      defaultOrganizationId: response.organizationId,
+      organizationId: response.organizationId,
+      userId: response.userId,
+    },
+    reporter: dependencies.reportSecurityIncident,
+    root: response,
+    session,
+    signingFingerprint: identitySnapshot.signingFingerprint,
+  });
+
+  return registrationSessionResult(response);
 }

@@ -1,0 +1,118 @@
+import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import { act, cleanup, render } from "@testing-library/react";
+import * as Identity from "../../../providers/identity/IdentityProvider";
+import * as Sdk from "../../../providers/sdk/TearleadsProvider";
+import * as BackAction from "../../mini-app/useMiniAppDetailBackAction";
+import { PairThisDevicePanel } from "./PairThisDevicePanel";
+
+const PAIRING = {
+  expiresAt: "2026-12-04T12:00:00.000Z",
+  pairingId: "pairing-1",
+  sasCode: "ABCD-EFGH",
+  token: "tearleads-pair:v1:token",
+} as const;
+
+const restorers: Array<() => void> = [];
+
+beforeEach(() => {
+  const back = spyOn(
+    BackAction,
+    "useMiniAppDetailBackAction",
+  ).mockImplementation(() => undefined);
+  restorers.push(() => back.mockRestore());
+});
+
+afterEach(() => {
+  cleanup();
+  for (const restore of restorers.splice(0)) restore();
+});
+
+test("starts pairing, polls until approved, invokes completeDevicePairing once, and calls onPaired", async () => {
+  let scheduledPoll: (() => void) | null = null;
+  const setIntervalSpy = spyOn(globalThis, "setInterval").mockImplementation(((
+    callback: () => void,
+  ) => {
+    scheduledPoll = callback;
+    return 1 as unknown as ReturnType<typeof setInterval>;
+  }) as typeof setInterval);
+  const clearIntervalSpy = spyOn(
+    globalThis,
+    "clearInterval",
+  ).mockImplementation(() => undefined);
+
+  const finishDeferred = Promise.withResolvers<{
+    deviceId: string;
+    signingFingerprint: string;
+    status: "paired";
+    userId: string;
+  }>();
+  const completeDevicePairing = mock(() => finishDeferred.promise);
+  const cancelPairing = mock(async () => undefined);
+  const pollPairing = mock(async () => ({
+    signingFingerprint: "a".repeat(64),
+    status: "approved" as const,
+    userId: "user-1",
+  }));
+  const startPairing = mock(async () => ({
+    pairing: PAIRING,
+    status: "started" as const,
+  }));
+
+  let completeFn = completeDevicePairing;
+  const identity = spyOn(Identity, "useIdentity").mockImplementation(
+    () =>
+      ({
+        completeDevicePairing: (...args: Parameters<typeof completeFn>) =>
+          completeFn(...args),
+      }) as unknown as ReturnType<typeof Identity.useIdentity>,
+  );
+  const sdk = spyOn(Sdk, "useTearleads").mockReturnValue({
+    devices: { cancelPairing, pollPairing, startPairing },
+  } as unknown as ReturnType<typeof Sdk.useTearleads>);
+  restorers.push(
+    () => setIntervalSpy.mockRestore(),
+    () => clearIntervalSpy.mockRestore(),
+    () => identity.mockRestore(),
+    () => sdk.mockRestore(),
+  );
+
+  const onBack = mock(() => undefined);
+  const onPaired = mock(() => undefined);
+  const view = render(
+    <PairThisDevicePanel onBack={onBack} onPaired={onPaired} />,
+  );
+
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(view.getByText("ABCD-EFGH")).toBeTruthy();
+  expect(startPairing).toHaveBeenCalledTimes(1);
+
+  // Trigger poll approval.
+  await act(async () => {
+    scheduledPoll?.();
+    await Promise.resolve();
+  });
+  expect(completeDevicePairing).toHaveBeenCalledTimes(1);
+
+  // Rerender with a new completeDevicePairing callback identity while completing:
+  // startedRequestRef must prevent a duplicate finishPairing call.
+  completeFn = mock(() => finishDeferred.promise);
+  view.rerender(<PairThisDevicePanel onBack={onBack} onPaired={onPaired} />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(completeFn).not.toHaveBeenCalled();
+
+  await act(async () => {
+    finishDeferred.resolve({
+      deviceId: "dev-2",
+      signingFingerprint: "a".repeat(64),
+      status: "paired",
+      userId: "user-1",
+    });
+    await Promise.resolve();
+  });
+  expect(onPaired).toHaveBeenCalledTimes(1);
+  expect(cancelPairing).not.toHaveBeenCalled();
+});

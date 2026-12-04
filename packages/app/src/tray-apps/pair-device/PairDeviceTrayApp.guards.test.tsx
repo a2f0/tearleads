@@ -278,6 +278,7 @@ test("hides while onboarding backup confirmation is pending and shows once confi
           onboarding: pending
             ? {
                 agreeToTerms: () => {},
+                completePairing: () => {},
                 confirmBackup: () => setPending(false),
                 navigate: () => {},
                 state: { status: "confirming-backup" },

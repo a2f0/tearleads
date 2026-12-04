@@ -32,7 +32,8 @@ export type OnboardingEvent =
   | { type: "terms-agreed" }
   | { type: "submit"; form: OnboardingForm; request: symbol }
   | { type: "finish"; request: symbol; error?: string }
-  | { type: "confirm-backup" };
+  | { type: "confirm-backup" }
+  | { type: "paired" };
 
 export const INITIAL_ONBOARDING = { status: "choosing-identity" } as const;
 
@@ -95,5 +96,7 @@ export function transitionIdentityOnboarding(
         : state;
     case "confirm-backup":
       return state.status === "confirming-backup" ? INITIAL_ONBOARDING : state;
+    case "paired":
+      return state.status === "pairing-device" ? INITIAL_ONBOARDING : state;
   }
 }

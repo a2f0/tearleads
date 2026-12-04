@@ -30,7 +30,7 @@ async function harness(options: {
   removedAtVerify?: readonly string[];
   /** A verify failure left behind by an earlier, unrelated sign-in. */
   staleVerifyStatus?: number;
-  deviceKey?: typeof deviceKey | null | "throws";
+  deviceKey?: typeof deviceKey | null | "removed" | "throws";
   enrollDevice?: DeviceEnroller;
   onUserIdentityAvailable?: () => Promise<void>;
 }) {
@@ -79,7 +79,10 @@ async function harness(options: {
     enrollDevice: options.enrollDevice,
     deviceSignInKey: async () => {
       if (options.deviceKey === "throws") throw new Error("database busy");
-      return options.deviceKey ?? null;
+      if (options.deviceKey === "removed") return { status: "removed" };
+      return options.deviceKey
+        ? { key: options.deviceKey, status: "enrolled" }
+        : { status: "not_enrolled" };
     },
     logger: {
       log: () => undefined,
@@ -187,15 +190,25 @@ test("a registration challenge is answered with the root key", async () => {
   ]);
 });
 
-test("a failed device key lookup is logged and the root key signs in", async () => {
-  const { attempts, errors, identity, session } = await harness({
+test("a failed device key lookup is logged and refuses sign-in without falling back to the root key", async () => {
+  const { attempts, errors, session } = await harness({
     deviceKey: "throws",
   });
-  await expect(session.login()).resolves.toBe(true);
+  await expect(session.login()).resolves.toBe(false);
   expect(errors).toEqual(["Device sign-in key unavailable"]);
-  expect(attempts.map((attempt) => attempt.fingerprint)).toEqual([
-    identity.signingFingerprint ?? "",
-  ]);
+  expect(attempts).toEqual([]);
+  expect(session.isAuthenticated).toBe(false);
+  expect(session.deviceSignInRemoved).toBe(false);
+});
+
+test("a removed stored enrollment refuses sign-in without falling back to the root key", async () => {
+  const { attempts, session } = await harness({
+    deviceKey: "removed",
+  });
+  await expect(session.login()).resolves.toBe(false);
+  expect(attempts).toEqual([]);
+  expect(session.isAuthenticated).toBe(false);
+  expect(session.deviceSignInRemoved).toBe(true);
 });
 
 test("an unreachable server does not fall back to the root key", async () => {
@@ -233,6 +246,7 @@ test("a device removed between challenge and verify fails without falling back t
     deviceKey.fingerprint,
   ]);
   expect(session.isAuthenticated).toBe(false);
+  expect(session.deviceSignInRemoved).toBe(true);
 });
 
 test("another sign-in's leftover verify refusal does not excuse an outage", async () => {
@@ -245,6 +259,7 @@ test("another sign-in's leftover verify refusal does not excuse an outage", asyn
   expect(attempts.map((attempt) => attempt.fingerprint)).toEqual([
     deviceKey.fingerprint,
   ]);
+  expect(session.deviceSignInRemoved).toBe(false);
 });
 
 test("a device key is forgotten once its session or identity is another", async () => {

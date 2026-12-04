@@ -204,6 +204,8 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
   const { completeDevicePairing, recoverWithSeedPhrase } =
     useDevicePairingAndRecoveryActions({
       ensureIdentityDatabaseReady,
+      generationIdRef,
+      generationInFlight,
       persistLocalIdentity,
       setTransitionInFlight: input.setTransitionInFlight,
       tearleads,

@@ -1,30 +1,57 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import type { RecoverWithSeedPhraseOutcome } from "@tearleads/client-sdk";
 import { act, cleanup, fireEvent, renderHook } from "@testing-library/react";
 import type { FormEvent } from "react";
 import * as Session from "../../../providers/crypto/CryptoSessionProvider";
 import * as Identity from "../../../providers/identity/IdentityProvider";
 import * as Lock from "../../../providers/local-keyring/LocalKeyringLockProvider";
 import * as Logging from "../../../providers/logging/LogProvider";
+import * as Sdk from "../../../providers/sdk/TearleadsProvider";
 import { useRecoveryKeyRestore } from "./useRecoveryKeyRestore";
 
 const restoreSeedPhrase = mock((_phrase: string) => Promise.resolve());
+const recoverWithSeedPhrase = mock(
+  async (_phrase: string): Promise<RecoverWithSeedPhraseOutcome> => ({
+    deviceId: "dev-recovered",
+    removedDeviceCount: 0,
+    signingFingerprint: "identity-a",
+    status: "recovered",
+    userId: "user-1",
+  }),
+);
 const login = mock(() => Promise.resolve(true));
 const feedback = {
   setError: mock(() => undefined),
   setStatus: mock(() => undefined),
 };
-const state = { locked: false, transitioning: false };
+const state = {
+  deviceSignInRemoved: false,
+  locked: false,
+  transitioning: false,
+};
 const restorers: Array<() => void> = [];
 const submit = {
   preventDefault: () => undefined,
 } as FormEvent<HTMLFormElement>;
 
 beforeEach(() => {
+  state.deviceSignInRemoved = false;
   state.locked = false;
   state.transitioning = false;
   restoreSeedPhrase.mockReset();
   restoreSeedPhrase.mockImplementation(() => Promise.resolve());
-  login.mockClear();
+  recoverWithSeedPhrase.mockReset();
+  recoverWithSeedPhrase.mockImplementation(async () => ({
+    deviceId: "dev-recovered",
+    removedDeviceCount: 0,
+    signingFingerprint: "identity-a",
+    status: "recovered" as const,
+    userId: "user-1",
+  }));
+  login.mockReset();
+  login.mockImplementation(() => Promise.resolve(true));
+  feedback.setError.mockClear();
+  feedback.setStatus.mockClear();
   const identity = spyOn(Identity, "useIdentity").mockImplementation(() => ({
     completeDevicePairing: async () => ({
       reason: "unavailable",
@@ -34,10 +61,7 @@ beforeEach(() => {
     destroyKey: async () => false,
     generateKey: async () => false,
     persistSession: async () => false,
-    recoverWithSeedPhrase: async () => ({
-      reason: "unavailable",
-      status: "unavailable",
-    }),
+    recoverWithSeedPhrase,
     rootIdentity: null,
     switchIdentity: async () => false,
     restoreSeedPhrase,
@@ -76,11 +100,22 @@ beforeEach(() => {
     log: () => undefined,
     logError: () => undefined,
   } as ReturnType<typeof Logging.useLog>);
+  const sdk = spyOn(Sdk, "useTearleads").mockImplementation(
+    () =>
+      ({
+        session: {
+          get deviceSignInRemoved() {
+            return state.deviceSignInRemoved;
+          },
+        },
+      }) as unknown as ReturnType<typeof Sdk.useTearleads>,
+  );
   restorers.push(
     () => identity.mockRestore(),
     () => session.mockRestore(),
     () => lock.mockRestore(),
     () => logging.mockRestore(),
+    () => sdk.mockRestore(),
   );
 });
 afterEach(() => {
@@ -168,3 +203,42 @@ test.each(["visibilitychange", "pagehide"])(
     }
   },
 );
+
+test("falls back to cold recovery only when login fails because the device was removed", async () => {
+  login.mockImplementation(() => Promise.resolve(false));
+  state.deviceSignInRemoved = true;
+  const view = renderHook(() => useRecoveryKeyRestore(feedback));
+  act(() => view.result.current.setRestorePassphrase("recovery phrase"));
+  await act(() => view.result.current.restoreRecoveryKey(submit));
+
+  expect(recoverWithSeedPhrase).toHaveBeenCalledTimes(1);
+  expect(feedback.setStatus).toHaveBeenCalledWith("Recovery key restored.");
+  expect(feedback.setError).toHaveBeenLastCalledWith(null);
+});
+
+test("reports an error and does not claim success when cold recovery returns unavailable", async () => {
+  login.mockImplementation(() => Promise.resolve(false));
+  state.deviceSignInRemoved = true;
+  recoverWithSeedPhrase.mockImplementation(async () => ({
+    reason: "Server unavailable",
+    status: "unavailable" as const,
+  }));
+  const view = renderHook(() => useRecoveryKeyRestore(feedback));
+  act(() => view.result.current.setRestorePassphrase("recovery phrase"));
+  await act(() => view.result.current.restoreRecoveryKey(submit));
+
+  expect(recoverWithSeedPhrase).toHaveBeenCalledTimes(1);
+  expect(feedback.setError).toHaveBeenLastCalledWith("Server unavailable");
+  expect(feedback.setStatus).not.toHaveBeenCalledWith("Recovery key restored.");
+});
+
+test("does not run cold recovery when login fails for a non-removal reason such as offline", async () => {
+  login.mockImplementation(() => Promise.resolve(false));
+  state.deviceSignInRemoved = false;
+  const view = renderHook(() => useRecoveryKeyRestore(feedback));
+  act(() => view.result.current.setRestorePassphrase("recovery phrase"));
+  await act(() => view.result.current.restoreRecoveryKey(submit));
+
+  expect(recoverWithSeedPhrase).not.toHaveBeenCalled();
+  expect(feedback.setStatus).toHaveBeenCalledWith("Recovery key restored.");
+});

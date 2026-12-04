@@ -6,9 +6,30 @@ import { useCryptoSession } from "../../../providers/crypto/CryptoSessionProvide
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../../providers/local-keyring/LocalKeyringLockProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
+import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
 
 export type RecoveryKeyBusyState = "restore" | null;
+
+async function recoverIfDeviceRemoved(input: {
+  readonly deviceSignInRemoved: boolean;
+  readonly feedback: RecoveryKeyFeedback;
+  readonly passphrase: string;
+  readonly recoverWithSeedPhrase: ReturnType<
+    typeof useIdentity
+  >["recoverWithSeedPhrase"];
+  readonly signedIn: boolean;
+}): Promise<boolean> {
+  if (input.signedIn || !input.deviceSignInRemoved) return true;
+  const recovery = await input.recoverWithSeedPhrase(input.passphrase);
+  if (recovery.status === "recovered") return true;
+  input.feedback.setError(
+    recovery.status === "invalid_seed_phrase"
+      ? "Invalid recovery key passphrase."
+      : recovery.reason,
+  );
+  return false;
+}
 
 export function useRecoveryKeyRestore(feedback: RecoveryKeyFeedback) {
   const {
@@ -18,6 +39,7 @@ export function useRecoveryKeyRestore(feedback: RecoveryKeyFeedback) {
     signingFingerprint,
   } = useIdentity();
   const { login } = useCryptoSession();
+  const tearleads = useTearleads();
   const localKeyringLock = useLocalKeyringLock();
   const { log, logError } = useLog();
   const [restorePassphrase, setRestorePassphrase] = useState("");
@@ -60,9 +82,14 @@ export function useRecoveryKeyRestore(feedback: RecoveryKeyFeedback) {
     try {
       await restoreSeedPhrase(passphrase);
       const signedIn = await login();
-      if (!signedIn) {
-        await recoverWithSeedPhrase(passphrase);
-      }
+      const settled = await recoverIfDeviceRemoved({
+        deviceSignInRemoved: tearleads.session.deviceSignInRemoved,
+        feedback,
+        passphrase,
+        recoverWithSeedPhrase,
+        signedIn,
+      });
+      if (!settled) return;
       setRestorePassphrase("");
       feedback.setStatus("Recovery key restored.");
       log("Recovery key restored");

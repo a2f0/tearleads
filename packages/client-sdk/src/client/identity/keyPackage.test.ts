@@ -1,0 +1,57 @@
+import { describe, expect, test } from "bun:test";
+import {
+  generateKemSeedAndKeyPair,
+  generateSigningSeedAndKeyPair,
+  toFingerprint,
+} from "@tearleads/crypto";
+import { bytesToBase64 } from "@tearleads/encoding";
+import {
+  createIdentityKeyPackage,
+  IDENTITY_KEY_PACKAGE_FORMAT,
+  parseIdentityKeyPackage,
+} from "./keyPackage";
+
+describe("device-backed identity key package (version 2)", () => {
+  test("round-trips a valid version 2 key package", async () => {
+    const signing = generateSigningSeedAndKeyPair();
+    const encapsulation = generateKemSeedAndKeyPair();
+    const signingFingerprint = await toFingerprint(signing.signingPublicKey);
+    const pkg = await createIdentityKeyPackage({
+      encapsulationKeyPair: null,
+      rootIdentity: {
+        encapsulationPublicKey: encapsulation.publicKey,
+        signingFingerprint,
+        signingPublicKey: signing.signingPublicKey,
+      },
+      signingFingerprint,
+      signingKeyPair: null,
+    });
+    expect(pkg.version).toBe(2);
+    const parsed = await parseIdentityKeyPackage(pkg);
+    expect(parsed.signingKeyPair).toBeNull();
+    expect(parsed.encapsulationKeyPair).toBeNull();
+    expect(parsed.rootIdentity.signingFingerprint).toBe(signingFingerprint);
+    expect(parsed.rootIdentity.signingPublicKey).toEqual(
+      signing.signingPublicKey,
+    );
+    expect(parsed.rootIdentity.encapsulationPublicKey).toEqual(
+      encapsulation.publicKey,
+    );
+  });
+
+  test("rejects a version 2 key package whose signingFingerprint does not match rootSigningPublicKey", async () => {
+    const signing = generateSigningSeedAndKeyPair();
+    const encapsulation = generateKemSeedAndKeyPair();
+    const forgedPackage = {
+      createdAt: "2026-12-04T06:00:00.000Z",
+      format: IDENTITY_KEY_PACKAGE_FORMAT,
+      rootRecoveryPublicKey: bytesToBase64(encapsulation.publicKey),
+      rootSigningPublicKey: bytesToBase64(signing.signingPublicKey),
+      signingFingerprint: "f".repeat(64),
+      version: 2 as const,
+    };
+    await expect(parseIdentityKeyPackage(forgedPackage)).rejects.toThrow(
+      "fingerprint does not match",
+    );
+  });
+});

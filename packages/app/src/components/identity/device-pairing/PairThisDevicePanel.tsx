@@ -30,6 +30,7 @@ const POLL_INTERVAL_MS = 2_000;
 
 interface PairThisDevicePanelProps {
   readonly onBack: () => void;
+  readonly onPaired: () => void;
 }
 
 function useStartPairingEffect(
@@ -178,8 +179,10 @@ function useCompletePairingEffect(
   state: PairThisDeviceState,
   dispatch: Dispatch<PairThisDeviceEvent>,
   activePairingIdRef: { current: string | null },
+  onPaired: () => void,
 ) {
   const { completeDevicePairing } = useIdentity();
+  const startedRequestRef = useRef<symbol | null>(null);
   const completing = state.status === "completing" ? state : null;
   const completingPairingId = completing?.pairing.pairingId ?? null;
   const completingFingerprint = completing?.signingFingerprint ?? null;
@@ -189,16 +192,20 @@ function useCompletePairingEffect(
     if (
       completingPairingId === null ||
       completingFingerprint === null ||
-      completingRequest === null
+      completingRequest === null ||
+      startedRequestRef.current === completingRequest
     ) {
       return;
     }
-    // Completion is gated on the reducer's request symbol, not effect teardown,
-    // so an approval state transition never drops a finish failure.
+    startedRequestRef.current = completingRequest;
+    // Completion is gated on the reducer's request symbol and startedRequestRef
+    // so an approval state transition or callback identity change never drops
+    // a finish failure or invokes finishPairing twice.
     void completeDevicePairing(completingPairingId, completingFingerprint)
       .then((finished) => {
         if (finished.status === "paired") {
           activePairingIdRef.current = null;
+          onPaired();
           return;
         }
         dispatch({
@@ -224,6 +231,7 @@ function useCompletePairingEffect(
     completingPairingId,
     completingRequest,
     dispatch,
+    onPaired,
   ]);
 }
 
@@ -274,7 +282,10 @@ function AwaitingApprovalBody({
   );
 }
 
-export function PairThisDevicePanel({ onBack }: PairThisDevicePanelProps) {
+export function PairThisDevicePanel({
+  onBack,
+  onPaired,
+}: PairThisDevicePanelProps) {
   const tearleads = useTearleads();
   const initialRequestRef = useRef<symbol | null>(null);
   if (initialRequestRef.current === null) {
@@ -289,7 +300,7 @@ export function PairThisDevicePanel({ onBack }: PairThisDevicePanelProps) {
 
   useStartPairingEffect(state, dispatch, activePairingIdRef);
   usePollPairingEffect(state, dispatch, activePairingIdRef);
-  useCompletePairingEffect(state, dispatch, activePairingIdRef);
+  useCompletePairingEffect(state, dispatch, activePairingIdRef, onPaired);
 
   const cancelActive = useCallback(() => {
     const pairingId = activePairingIdRef.current;

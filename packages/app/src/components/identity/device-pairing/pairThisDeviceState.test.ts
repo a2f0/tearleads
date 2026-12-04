@@ -118,10 +118,29 @@ test("handles poll-failed and expired transitions and supports restarting", () =
   });
 
   const req2 = Symbol("req2");
-  expect(
-    transitionPairThisDevice(expired, { request: req2, type: "start" }),
-  ).toEqual({
+  const restarted = transitionPairThisDevice(expired, {
+    request: req2,
+    type: "start",
+  });
+  expect(restarted).toEqual({
     request: req2,
     status: "starting",
+  });
+  expect(
+    transitionPairThisDevice(restarted, {
+      message: "stale failure",
+      request: req1,
+      type: "start-failed",
+    }),
+  ).toBe(restarted);
+  expect(
+    transitionPairThisDevice(restarted, {
+      message: "Cannot reach rendezvous",
+      request: req2,
+      type: "start-failed",
+    }),
+  ).toEqual({
+    message: "Cannot reach rendezvous",
+    status: "error",
   });
 });

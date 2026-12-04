@@ -47,3 +47,21 @@ export type DevicePairingSessionCommitter = (input: {
   readonly deviceKey: InstallDeviceKey;
   readonly rootFingerprint: string;
 }) => Promise<void>;
+
+export interface RecoverWithSeedPhraseOptions {
+  readonly label?: string | null | undefined;
+  readonly removeOtherDevices?: boolean | undefined;
+  readonly twoFactor?: SessionTwoFactorCode | undefined;
+}
+
+export type RecoverWithSeedPhraseOutcome =
+  | {
+      readonly status: "recovered";
+      readonly deviceId: string;
+      readonly userId: string;
+      readonly signingFingerprint: string;
+      readonly removedDeviceCount: number;
+      readonly personalOrgRotated?: boolean | undefined;
+    }
+  | { readonly status: "invalid_seed_phrase" }
+  | { readonly status: "unavailable"; readonly reason: string };
