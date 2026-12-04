@@ -97,6 +97,7 @@ function handleRequestError(input: {
   if (!input.controller.isCurrentRequest(input.request)) return;
   const code = twoFactorRefusal(input.error);
   if (code && input.pending) {
+    input.controller.setRestorePassphrase("");
     input.controller.dispatch({
       pending: input.pending,
       prompt: code,

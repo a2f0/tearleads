@@ -30,7 +30,7 @@ async function harness(options: {
   removedAtVerify?: readonly string[];
   /** A verify failure left behind by an earlier, unrelated sign-in. */
   staleVerifyStatus?: number;
-  deviceKey?: typeof deviceKey | null | "removed" | "throws";
+  deviceKey?: typeof deviceKey | null | "removed" | "throws" | "unavailable";
   enrollDevice?: DeviceEnroller;
   onUserIdentityAvailable?: () => Promise<void>;
 }) {
@@ -80,6 +80,7 @@ async function harness(options: {
     deviceSignInKey: async () => {
       if (options.deviceKey === "throws") throw new Error("database busy");
       if (options.deviceKey === "removed") return { status: "removed" };
+      if (options.deviceKey === "unavailable") return { status: "unavailable" };
       return options.deviceKey
         ? { key: options.deviceKey, status: "enrolled" }
         : { status: "not_enrolled" };
@@ -196,6 +197,16 @@ test("a failed device key lookup is logged and refuses sign-in without falling b
   });
   await expect(session.login()).resolves.toBe(false);
   expect(errors).toEqual(["Device sign-in key unavailable"]);
+  expect(attempts).toEqual([]);
+  expect(session.isAuthenticated).toBe(false);
+  expect(session.deviceSignInRemoved).toBe(false);
+});
+
+test("an unready enrollment store refuses sign-in without falling back to the root key", async () => {
+  const { attempts, session } = await harness({
+    deviceKey: "unavailable",
+  });
+  await expect(session.login()).resolves.toBe(false);
   expect(attempts).toEqual([]);
   expect(session.isAuthenticated).toBe(false);
   expect(session.deviceSignInRemoved).toBe(false);

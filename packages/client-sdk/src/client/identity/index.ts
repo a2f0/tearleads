@@ -390,12 +390,20 @@ class IdentityService implements Identity {
           "Device-backed root identity fingerprint does not match its signing public key.",
         );
       }
+      if (
+        options.signingFingerprint &&
+        options.signingFingerprint !== options.rootIdentity.signingFingerprint
+      ) {
+        throw new Error(
+          "Root identity fingerprint does not match the provided signing fingerprint.",
+        );
+      }
     }
-    const signingFingerprint = options.signingKeyPair
-      ? await toFingerprint(options.signingKeyPair.signingPublicKey)
-      : (options.rootIdentity?.signingFingerprint ??
-        options.signingFingerprint ??
-        null);
+    const signingFingerprint =
+      options.signingFingerprint ||
+      (options.signingKeyPair
+        ? await toFingerprint(options.signingKeyPair.signingPublicKey)
+        : (options.rootIdentity?.signingFingerprint ?? null));
     this.publishSnapshot(
       {
         encapsulationKeyPair: options.encapsulationKeyPair,

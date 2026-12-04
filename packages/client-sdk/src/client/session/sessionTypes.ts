@@ -33,12 +33,15 @@ export type DeviceEnroller = (input: {
 export type DeviceSignInKeyResolution =
   | { readonly status: "enrolled"; readonly key: InstallDeviceKey }
   | { readonly status: "not_enrolled" }
-  | { readonly status: "removed" };
+  | { readonly status: "removed" }
+  | { readonly status: "unavailable" };
 
 /**
  * The key an enrolled install signs in with: its own device key (#3503),
- * `not_enrolled` when this install has not yet enrolled for the identity's
- * user, or `removed` when a prior enrollment was removed from the chain.
+ * `not_enrolled` when this install has a ready local store and has not yet
+ * enrolled for the identity's user, `removed` when a prior enrollment was
+ * removed from the chain, or `unavailable` when the local store or trust
+ * domain is not ready (sign-in must fail closed without falling back to root).
  */
 export type DeviceSignInKeyLookup = (
   rootSigningFingerprint: string,

@@ -23,6 +23,7 @@ interface HarnessOptions {
   readonly commitError?: Error;
   readonly omitDeviceFromChain?: boolean;
   readonly overrideHeadHashInApproval?: string;
+  readonly pinError?: Error;
   readonly tamperApprovalTag?: boolean;
 }
 
@@ -186,6 +187,7 @@ async function createInitiatorHarness(options: HarnessOptions = {}) {
     setAuthToken: () => undefined,
   } as unknown as ApiClient;
 
+  let sessionLogouts = 0;
   let failNextCommit = options.commitError ?? null;
   const initiator = createDevicePairingInitiator({
     api,
@@ -222,11 +224,16 @@ async function createInitiatorHarness(options: HarnessOptions = {}) {
       },
     },
     identityTrustDomain: "https://api.example.test",
-    pinLocalUserIdentity: async () => undefined,
+    pinLocalUserIdentity: async () => {
+      if (options.pinError) throw options.pinError;
+    },
     reportSecurityIncident: async () => undefined,
     session: () =>
       ({
         authToken: null,
+        logout: () => {
+          sessionLogouts += 1;
+        },
         organizationId: null,
       }) as unknown as Session,
   });
@@ -275,6 +282,7 @@ async function createInitiatorHarness(options: HarnessOptions = {}) {
   return {
     close,
     execSql,
+    getSessionLogouts: () => sessionLogouts,
     initiator,
     revocations,
     rootFingerprint,
@@ -394,6 +402,30 @@ describe("devicePairingInitiator security guards", () => {
           })
         )?.status,
       ).toBe("enrolled");
+    } finally {
+      h.close();
+    }
+  });
+
+  test("logs out, restores identity, and revokes token if enrollment persistence fails after session commit", async () => {
+    const h = await createInitiatorHarness({
+      pinError: new Error("pin persistence failed"),
+    });
+    try {
+      const pairing = await h.startAndApprove();
+      await h.initiator.pollPairing(pairing.pairingId);
+      await expect(
+        h.initiator.finishPairing(pairing.pairingId),
+      ).rejects.toThrow("pin persistence failed");
+      expect(h.getSessionLogouts()).toBe(1);
+      expect(h.snapshotRef.current.signingFingerprint).toBeNull();
+      expect(h.revocations).toContain("new-device-token");
+      expect(
+        await loadUserDeviceEnrollment(h.execSql, {
+          identityTrustDomain: "https://api.example.test",
+          userId: h.userId,
+        }),
+      ).toBeNull();
     } finally {
       h.close();
     }

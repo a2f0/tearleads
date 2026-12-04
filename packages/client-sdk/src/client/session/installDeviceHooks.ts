@@ -56,13 +56,14 @@ export function createInstallDeviceHooks(
      * Resolves how this install may sign in:
      * - `enrolled`: use the install's own device key.
      * - `removed`: this install was removed; never silently fall back to root.
-     * - `not_enrolled`: no enrollment yet (or an initial pre-commit `pending`
-     *   row that has never been confirmed on the chain — `mayReplaceUserDeviceEnrollment`
-     *   forbids moving `enrolled` or `removed` back to `pending`).
+     * - `unavailable`: the local database or trust domain is not ready, so
+     *   sign-in must fail closed instead of falling back to a root key.
+     * - `not_enrolled`: ready database with no enrollment yet (or an initial
+     *   pre-commit `pending` row never confirmed on the chain).
      */
     async deviceSignInKey(rootFingerprint) {
       const ready = store();
-      if (!ready) return { status: "not_enrolled" };
+      if (!ready) return { status: "unavailable" };
       const userId = await dependencies.boundUserId(rootFingerprint);
       if (!userId) return { status: "not_enrolled" };
       const enrollment = await loadUserDeviceEnrollment(ready.execSql, {

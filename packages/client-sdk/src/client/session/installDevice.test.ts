@@ -125,11 +125,11 @@ test("no key without a bound user, a ready database, or a trust domain", async (
     device.state.boundUserId = userId;
 
     device.state.status = "idle";
-    expect(await device.key()).toEqual({ status: "not_enrolled" });
+    expect(await device.key()).toEqual({ status: "unavailable" });
     device.state.status = "ready";
 
     device.state.identityTrustDomain = null;
-    expect(await device.key()).toEqual({ status: "not_enrolled" });
+    expect(await device.key()).toEqual({ status: "unavailable" });
   } finally {
     device.close();
   }

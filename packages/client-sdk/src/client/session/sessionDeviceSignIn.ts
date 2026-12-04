@@ -87,7 +87,9 @@ export async function commitDeviceAuthenticatedSession(
   const { authentication, deviceKey, rootFingerprint } = input;
   const attempt = sessionLifetime(session).authentication.start(false);
   try {
-    if (!attempt.current()) return;
+    if (!attempt.current()) {
+      throw new Error("Device sign-in attempt was superseded");
+    }
     session.setDeviceSignInRemoved(false);
     acknowledgments.remember(authentication.userId, rootFingerprint);
     await commitSessionRootAcknowledgment({
@@ -256,7 +258,7 @@ export async function signInWithInstallKey(
   if (!root.isCurrent()) {
     return { authentication: null, deviceKey: null, removed: false };
   }
-  if (resolution === "lookup_failed") {
+  if (resolution === "lookup_failed" || resolution.status === "unavailable") {
     return { authentication: null, deviceKey: null, removed: false };
   }
   if (resolution.status === "removed") {
