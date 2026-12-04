@@ -7,6 +7,7 @@ export type PendingTwoFactorRestore =
 export type RecoveryKeyRestoreState =
   | { readonly status: "idle" }
   | { readonly request: symbol; readonly status: "restoring" }
+  | { readonly request: symbol; readonly status: "draining" }
   | {
       readonly pending: PendingTwoFactorRestore;
       readonly prompt: TwoFactorLoginErrorCode;
@@ -39,8 +40,27 @@ export const INITIAL_RECOVERY_KEY_RESTORE_STATE: RecoveryKeyRestoreState = {
 function matchesActiveRequest(
   state: RecoveryKeyRestoreState,
   request: symbol,
-): state is Extract<RecoveryKeyRestoreState, { readonly request: symbol }> {
-  return "request" in state && state.request === request;
+): state is Extract<
+  RecoveryKeyRestoreState,
+  { readonly status: "restoring" | "verifying-two-factor" }
+> {
+  return (
+    (state.status === "restoring" || state.status === "verifying-two-factor") &&
+    state.request === request
+  );
+}
+
+function resetRecoveryKeyRestoreState(
+  state: RecoveryKeyRestoreState,
+): RecoveryKeyRestoreState {
+  // Resetting while a request is in flight moves to `draining` so late
+  // results/errors are ignored while `busy` stays true until settlement.
+  if (state.status === "restoring" || state.status === "verifying-two-factor") {
+    return { request: state.request, status: "draining" };
+  }
+  return state.status === "draining"
+    ? state
+    : INITIAL_RECOVERY_KEY_RESTORE_STATE;
 }
 
 export function transitionRecoveryKeyRestore(
@@ -49,7 +69,7 @@ export function transitionRecoveryKeyRestore(
 ): RecoveryKeyRestoreState {
   switch (event.type) {
     case "reset":
-      return INITIAL_RECOVERY_KEY_RESTORE_STATE;
+      return resetRecoveryKeyRestoreState(state);
     case "start":
       return state.status === "idle" || state.status === "awaiting-two-factor"
         ? { request: event.request, status: "restoring" }
@@ -81,7 +101,7 @@ export function transitionRecoveryKeyRestore(
           }
         : state;
     case "finish":
-      return matchesActiveRequest(state, event.request)
+      return "request" in state && state.request === event.request
         ? INITIAL_RECOVERY_KEY_RESTORE_STATE
         : state;
   }

@@ -26,12 +26,16 @@ export const CONTACTS_CONTAINER_NAME = "Contacts";
 // uses the same initial icon, including racing creators.
 export const CONTACTS_CONTAINER_ICON =
   "theme:address-book" satisfies ThemeIconId;
+// Version 2 derives from the root signing public key so both seed-backed and
+// seedless paired/recovered installs resolve the same slot. Contacts only ever
+// bootstraps in the user's single-user personal organization (see
+// `resolveContactsBootstrapPolicy`), so no co-admin exists to pre-claim it.
 const CONTACTS_CONTAINER_SYSTEM_SLOT_DEFINITION: ContainerSystemSlotDefinition =
   {
     namespace: "tearleads.contacts",
     projectorId: "contact",
     slotId: "contacts",
-    version: 1,
+    version: 2,
   };
 
 export const EXPLORER_TRASH_CONTAINER_NAME = "Trash";

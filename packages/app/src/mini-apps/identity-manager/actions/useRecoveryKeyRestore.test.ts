@@ -329,20 +329,25 @@ test("recoveryKeyRestoreMachine ignores stale requests after reset and settles o
   );
   expect(restoring).toEqual({ request: req1, status: "restoring" });
 
-  const reset = transitionRecoveryKeyRestore(restoring, { type: "reset" });
-  expect(reset).toEqual({ status: "idle" });
+  const draining = transitionRecoveryKeyRestore(restoring, { type: "reset" });
+  expect(draining).toEqual({ request: req1, status: "draining" });
   expect(
-    transitionRecoveryKeyRestore(reset, {
+    transitionRecoveryKeyRestore(draining, {
       pending: { mode: "recover", passphrase: "secret" },
       prompt: "two_factor_required",
       request: req1,
       type: "require-two-factor",
     }),
-  ).toEqual({ status: "idle" });
+  ).toEqual({ request: req1, status: "draining" });
+  const settled = transitionRecoveryKeyRestore(draining, {
+    request: req1,
+    type: "finish",
+  });
+  expect(settled).toEqual({ status: "idle" });
 
   const req2 = Symbol("req2");
   const awaiting = transitionRecoveryKeyRestore(
-    transitionRecoveryKeyRestore(reset, { request: req2, type: "start" }),
+    transitionRecoveryKeyRestore(settled, { request: req2, type: "start" }),
     {
       pending: { mode: "recover", passphrase: "secret" },
       prompt: "two_factor_required",

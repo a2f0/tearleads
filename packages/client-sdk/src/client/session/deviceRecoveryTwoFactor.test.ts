@@ -6,10 +6,12 @@ import {
   createUserKeyEpochSecret,
   generateIdentityKeyPairsFromSeedPhrase,
   generateUserDeviceKeys,
+  KeyingVerificationError,
   userDeviceStateCheckpoint,
   verifyUserDeviceChain,
 } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
+import { saveUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import { recoverUserDeviceWithSeedPhrase } from "./deviceRecovery";
 import type { Session } from "./sessionTypes";
 
@@ -333,6 +335,127 @@ describe("recoverUserDeviceWithSeedPhrase with 2FA", () => {
       expect(outcome.status).toBe("unavailable");
       expect(revokedTokens).toEqual(["root-temp-token"]);
       expect(setAuthTokens).toEqual(["root-temp-token", "prior-session-token"]);
+    } finally {
+      close();
+    }
+  });
+
+  test("rejects a rolled-back pre-removal chain prefix during cold recovery", async () => {
+    const { close, execSql } = await createTestExecSql(
+      "device-recovery-rollback",
+    );
+    try {
+      const seedPhrase = createIdentitySeedPhraseFromEntropy(
+        new Uint8Array(32).fill(0x77),
+      );
+      const derived = await generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
+      const userId = "77777777-7777-4777-8777-777777777777";
+      const trustDomain = "https://api.example.test";
+      const oldDevice = generateUserDeviceKeys();
+      const epoch1 = createUserKeyEpochSecret();
+      const v1 = await authorUserDeviceState({
+        addDevices: [
+          {
+            deviceId: oldDevice.deviceId,
+            encapsulationPublicKey: oldDevice.encapsulationKeyPair.publicKey,
+            label: null,
+            signingPublicKey: oldDevice.signingKeyPair.signingPublicKey,
+          },
+        ],
+        identity: {
+          rootRecoveryPublicKey: derived.encapsulationKeyPair.publicKey,
+          rootSigningPublicKey: derived.signingKeyPair.signingPublicKey,
+          userId,
+        },
+        keyEpochSecrets: [epoch1],
+        progress: null,
+        removeDeviceIds: [],
+        signedAt: "2026-12-04T06:00:00.000Z",
+        signer: {
+          kind: "root",
+          signingPrivateKey: derived.signingKeyPair.signingPrivateKey,
+        },
+      });
+      await saveUserDeviceEnrollment(
+        execSql,
+        { identityTrustDomain: trustDomain, userId },
+        {
+          checkpoint: userDeviceStateCheckpoint(v1.progress),
+          deviceId: oldDevice.deviceId,
+          encapsulationKeyPair: oldDevice.encapsulationKeyPair,
+          keyEpochSecrets: [epoch1],
+          signingKeyPair: oldDevice.signingKeyPair,
+          status: "enrolled",
+        },
+        () => undefined,
+      );
+      await saveUserDeviceEnrollment(
+        execSql,
+        { identityTrustDomain: trustDomain, userId },
+        { deviceId: oldDevice.deviceId, status: "removed" },
+        () => undefined,
+      );
+      let commitCalls = 0;
+      const cp1 = userDeviceStateCheckpoint(v1.progress);
+      // Dishonest server replays v1 (where oldDevice is still active) instead
+      // of serving the later removal state.
+      const api = {
+        authenticate: async () => ({
+          authenticated: true,
+          isRoot: false,
+          organizationId: "org-1",
+          rootContainerId: "root-1",
+          token: "root-temp-token",
+          userId,
+          wsTicket: "ws-1",
+        }),
+        commitUserDeviceStateResult: async () => {
+          commitCalls += 1;
+          throw new Error("must not commit on rollback");
+        },
+        getUserDeviceChainResult: async () => ({
+          data: {
+            head: { stateHash: cp1.stateHash, userId, version: cp1.version },
+            links: [v1.bundle.link],
+          },
+          ok: true as const,
+          status: 200,
+        }),
+        logout: async () => ({ message: "ok" }),
+        setAuthToken: () => undefined,
+      } as unknown as ApiClient;
+
+      await expect(
+        recoverUserDeviceWithSeedPhrase(
+          {
+            api,
+            commitAuthenticatedSession: async () => undefined,
+            database: { execSql, id: "db-1", status: "ready" },
+            identity: {
+              snapshot: {
+                encapsulationKeyPair: null,
+                rootIdentity: null,
+                seedPhrase: null,
+                signingFingerprint: null,
+                signingKeyPair: null,
+              },
+            },
+            identityTrustDomain: trustDomain,
+            pinLocalUserIdentity: async () => undefined,
+            reportSecurityIncident: async () => undefined,
+            session: () =>
+              ({
+                authToken: null,
+                organizationId: null,
+                snapshot: { twoFactorDeviceToken: null },
+                userId: null,
+              }) as unknown as Session,
+          },
+          seedPhrase,
+          { removeOtherDevices: true },
+        ),
+      ).rejects.toThrow(KeyingVerificationError);
+      expect(commitCalls).toBe(0);
     } finally {
       close();
     }

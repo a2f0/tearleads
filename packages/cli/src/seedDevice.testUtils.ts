@@ -34,7 +34,7 @@ export async function onFreshDevice(
           namespace: "tearleads.contacts",
           projectorId: "contact",
           slotId: "contacts",
-          version: 1,
+          version: 2,
         },
         secretKey: keys.signingPublicKey,
       });

@@ -228,6 +228,112 @@ test("explicit cold recovery mints a new device, discards root keys, and optiona
   expect(recovered.incidents).toEqual([]);
 }, 180_000);
 
+test("seedless paired devices can create organizations, create groups, share containers with groups, and request to leave organizations", async () => {
+  const activeWorld = await World.create();
+  world = activeWorld;
+  const alice = await activeWorld.register("alice");
+  const bob = await activeWorld.register("bob");
+  const aliceLaptop = await activeWorld.restartDevice(alice);
+  const bobLaptop = await activeWorld.restartDevice(bob);
+
+  // Pair seedless devices for both Alice and Bob.
+  async function pairSeedless(
+    user: typeof alice,
+    approver: typeof aliceLaptop,
+    name: string,
+  ) {
+    const blank = await activeWorld.openBlankDevice(name);
+    extraDevices.push(blank);
+    const started = await blank.sdk.devices.startPairing();
+    if (started.status !== "started") throw new Error("startPairing failed");
+    const inspected = await approver.sdk.devices.inspectPairing(
+      started.pairing.token,
+    );
+    if (inspected.status !== "ready") throw new Error("inspectPairing failed");
+    const approved = await approver.sdk.devices.approvePairing(
+      inspected.candidate,
+      { label: name },
+    );
+    if (approved.status !== "approved") {
+      throw new Error("approvePairing failed");
+    }
+    const polled = await blank.sdk.devices.pollPairing(
+      started.pairing.pairingId,
+    );
+    if (polled.status !== "approved") throw new Error("pollPairing failed");
+    const finished = await blank.sdk.devices.finishPairing(
+      started.pairing.pairingId,
+    );
+    if (finished.status !== "paired") throw new Error("finishPairing failed");
+    activeWorld.attachDevice(user, blank);
+    expect(blank.sdk.identity.signingKeyPair).toBeNull();
+    expect(blank.sdk.identity.encapsulationKeyPair).toBeNull();
+    return blank;
+  }
+
+  const alicePaired = await pairSeedless(alice, aliceLaptop, "alice-paired");
+  const bobPaired = await pairSeedless(bob, bobLaptop, "bob-paired");
+
+  // 1. Seedless paired Alice creates a brand-new organization (no root keys).
+  const createdOrg = await alicePaired.sdk.session.createOrganization({
+    organizationProfileName: "Seedless Team",
+  });
+  expect(createdOrg).not.toBeNull();
+  if (!createdOrg) throw new Error("seedless createOrganization returned null");
+  alicePaired.enterOrganization(createdOrg.organizationId);
+  await alicePaired.sdk.organizations.startTrial();
+  await alicePaired.idle();
+
+  // 2. Seedless paired Alice creates a group, adds Bob, and shares a folder
+  //    with the group using her device signer + user encryption key.
+  const createdGroup =
+    await alicePaired.sdk.organizations.createGroup("Editors");
+  const bobLink = await bobLaptop.sdk.userIdentities.createLink(
+    "https://app.example.test",
+  );
+  await alicePaired.sdk.userIdentities.verifyLink(bobLink);
+  const directory =
+    createdGroup.directoryAndGroups ??
+    (await alicePaired.sdk.organizations.loadDirectoryAndGroups());
+  if (!directory?.memberGroupId) throw new Error("expected memberGroupId");
+  await alicePaired.sdk.organizations.addUserToGroup({
+    expectedGroupName: "Members",
+    groupId: directory.memberGroupId,
+    targetUserId: bob.userId,
+  });
+  await alicePaired.sdk.organizations.addUserToGroup({
+    expectedGroupName: "Editors",
+    groupId: createdGroup.groupId,
+    targetUserId: bob.userId,
+  });
+
+  const tree = await alicePaired.tree();
+  const folder = await tree.createChild(
+    createdOrg.containerId,
+    "Seedless Shared",
+  );
+  if (!folder) throw new Error("seedless createContainer failed");
+  await alicePaired.idle();
+  const shared = await tree.shareWithGroup(
+    folder.id,
+    createdGroup.groupId,
+    "read",
+    { expectedGroupName: "Editors" },
+  );
+  expect(shared).toBe(true);
+  await alicePaired.idle();
+
+  // 3. Seedless paired Bob submits a device-signed leave request for the org.
+  await bobPaired.sdk.organizations.memberships.refresh();
+  const leaveResult =
+    await bobPaired.sdk.organizations.memberships.setLeaveRequested(
+      createdOrg.organizationId,
+      true,
+    );
+  expect(leaveResult).toMatchObject({ status: "updated" });
+  expectNoSecurityIncidents(activeWorld);
+}, 180_000);
+
 function never(): never {
   throw new Error("the world ended");
 }

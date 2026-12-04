@@ -18,7 +18,7 @@ interface DocumentAuthorRuntime {
     signingFingerprint?: string | null;
     signingKeyPair?:
       | {
-          signingPrivateKey: Uint8Array;
+          signingPrivateKey?: Uint8Array | undefined;
         }
       | null
       | undefined;
@@ -49,7 +49,7 @@ export function resolveDocumentCreateAuthor(
     };
   }
 
-  if (!runtime.crypto.signingKeyPair) {
+  if (!runtime.crypto.signingKeyPair?.signingPrivateKey) {
     return null;
   }
 

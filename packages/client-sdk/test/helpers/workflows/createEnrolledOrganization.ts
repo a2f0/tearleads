@@ -1,3 +1,4 @@
+import type { EncapsulationKeyPair, SigningKeyPair } from "@tearleads/crypto";
 import {
   createExecSql,
   type ExecSql,
@@ -15,7 +16,10 @@ import {
 const enrollmentSeedQueue = new WeakMap<ExecSql, Promise<void>>();
 
 export async function createEnrolledOrganization(
-  input: CreateOrganizationInput,
+  input: CreateOrganizationInput & {
+    encapsulationKeyPair: EncapsulationKeyPair;
+    signingKeyPair: SigningKeyPair;
+  },
 ) {
   const execSql = input.execSql ?? createExecSql(input.dbClient);
   const previous = enrollmentSeedQueue.get(execSql) ?? Promise.resolve();

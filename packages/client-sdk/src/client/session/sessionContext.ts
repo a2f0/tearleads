@@ -33,8 +33,9 @@ function mergedSignInRefusal(
   context: SessionContext,
   isAuthenticated: boolean,
 ): SessionSnapshot["signInRefusal"] {
+  if (isAuthenticated) return null;
   if ("signInRefusal" in context) return context.signInRefusal ?? null;
-  return isAuthenticated ? null : previous.signInRefusal;
+  return previous.signInRefusal;
 }
 
 export function mergeSessionContext(

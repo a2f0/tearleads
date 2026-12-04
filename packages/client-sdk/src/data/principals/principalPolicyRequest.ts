@@ -36,7 +36,10 @@ interface BuildInitialGroupPolicyInput {
       }
     | null
     | undefined;
-  readonly creatorEncapsulationKeyPair?: EncapsulationKeyPair | undefined;
+  readonly creatorEncapsulationKeyPair?:
+    | (Pick<EncapsulationKeyPair, "publicKey"> &
+        Partial<Pick<EncapsulationKeyPair, "secretKey">>)
+    | undefined;
   readonly creatorUserEncryptionKey?: UserEncryptionKeyTarget | undefined;
   readonly externalAuthority?:
     | PrincipalPolicyExternalAuthority["currentHead"]
@@ -50,7 +53,8 @@ interface BuildInitialGroupPolicyInput {
   readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
-  readonly signingKeyPair: SigningKeyPair;
+  readonly signingKeyPair: Pick<SigningKeyPair, "signingPublicKey"> &
+    Partial<Pick<SigningKeyPair, "signingPrivateKey">>;
 }
 
 function projectionToStateMembers(
@@ -207,10 +211,17 @@ function resolveInitialGroupSigner(input: BuildInitialGroupPolicyInput) {
       },
     };
   }
+  if (!input.signingKeyPair.signingPrivateKey) {
+    throw new Error(
+      "Initial group policy requires an artifact signer or signing private key",
+    );
+  }
   return {
     signerDeviceId: input.signerDeviceId ?? "root",
     signingFingerprint: input.signingFingerprint,
-    signingKeyPair: input.signingKeyPair,
+    signingKeyPair: {
+      signingPrivateKey: input.signingKeyPair.signingPrivateKey,
+    },
   };
 }
 
@@ -342,14 +353,18 @@ export async function buildInitialMemberGroupPolicyRequest(input: {
       }
     | null
     | undefined;
-  readonly creatorEncapsulationKeyPair?: EncapsulationKeyPair | undefined;
+  readonly creatorEncapsulationKeyPair?:
+    | (Pick<EncapsulationKeyPair, "publicKey"> &
+        Partial<Pick<EncapsulationKeyPair, "secretKey">>)
+    | undefined;
   readonly creatorUserEncryptionKey: UserEncryptionKeyTarget;
   readonly groupId: string;
   readonly grants?: readonly PrincipalContainerGrant[] | undefined;
   readonly signerDeviceId?: string | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
-  readonly signingKeyPair: SigningKeyPair;
+  readonly signingKeyPair: Pick<SigningKeyPair, "signingPublicKey"> &
+    Partial<Pick<SigningKeyPair, "signingPrivateKey">>;
 }): Promise<CreateOrganizationGroupRequest> {
   return buildInitialGroupPolicyRequest({
     ...input,

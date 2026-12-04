@@ -150,9 +150,25 @@ describe("recoverUserDeviceWithSeedPhrase", () => {
         () => undefined,
       );
 
-      let latestBundle = genesis.bundle;
-      let latestProgress = genesis.progress;
-      const chainLinks = [genesis.bundle.link];
+      const removed = await authorUserDeviceState({
+        addDevices: [],
+        identity: {
+          rootRecoveryPublicKey: derived.encapsulationKeyPair.publicKey,
+          rootSigningPublicKey: derived.signingKeyPair.signingPublicKey,
+          userId,
+        },
+        keyEpochSecrets: [epochSecret, createUserKeyEpochSecret()],
+        progress: genesis.progress,
+        removeDeviceIds: [oldDevice.deviceId],
+        signedAt: "2026-12-04T06:05:00.000Z",
+        signer: {
+          kind: "root",
+          signingPrivateKey: derived.signingKeyPair.signingPrivateKey,
+        },
+      });
+      let latestBundle = removed.bundle;
+      let latestProgress = removed.progress;
+      const chainLinks = [genesis.bundle.link, removed.bundle.link];
       const rootIdentity = {
         rootRecoveryPublicKey: derived.encapsulationKeyPair.publicKey,
         rootSigningPublicKey: derived.signingKeyPair.signingPublicKey,

@@ -8,13 +8,13 @@ import {
   userDeviceStateCheckpoint,
 } from "@tearleads/crypto";
 import {
-  loadUserDeviceEnrollment,
+  type loadUserDeviceEnrollment,
   markPendingPersonalOrgRotation,
 } from "../../data/trustedUserIdentity";
 import type { Database } from "../runtime/database";
-import { readChain, readVerifiedHead, Unavailable } from "./deviceChainRead";
+import { readVerifiedHead, Unavailable } from "./deviceChainRead";
 import type { Deadlined } from "./deviceEnrollment";
-import { MAX_ATTEMPTS } from "./deviceManagement";
+import { MAX_ATTEMPTS, readOwnChain } from "./deviceManagement";
 
 const RECOVERY_TIMEOUT_MS = 30_000;
 
@@ -52,15 +52,11 @@ function selectNextRecoveryEpochSecrets(
     : priorSecrets;
 }
 
-async function assertLocalEnrollmentReplaceable(
-  input: EnrollRecoveredDeviceInput,
+function assertLocalEnrollmentReplaceable(
+  existingEnrollment: Awaited<ReturnType<typeof loadUserDeviceEnrollment>>,
   progress: UserDeviceChainProgress | null,
   removeDeviceIds: readonly string[],
-): Promise<void> {
-  const existingEnrollment = await loadUserDeviceEnrollment(input.execSql, {
-    identityTrustDomain: input.identityTrustDomain,
-    userId: input.userId,
-  });
+): void {
   if (!existingEnrollment || existingEnrollment.status === "removed") return;
   const existingOnChain = progress?.devices.find(
     (device) => device.deviceId === existingEnrollment.deviceId,
@@ -86,7 +82,9 @@ async function attemptEnrollRecoveredDevice(
     readonly userId: string;
   },
 ): Promise<EnrolledRecoveredDevice | null> {
-  const progress = await readChain(deadlinedInput, identity);
+  // Enforce the same checkpoint-extension and removal-rollback invariants as
+  // normal chain reads before authoring a recovery state on top of the chain.
+  const { progress, stored } = await readOwnChain(deadlinedInput);
   const head = progress
     ? await readVerifiedHead(deadlinedInput, progress)
     : null;
@@ -106,7 +104,7 @@ async function attemptEnrollRecoveredDevice(
       : [];
   // Verify local enrollment replaceability BEFORE authoring or committing on
   // the chain so recovery never leaves an orphaned device active on the chain.
-  await assertLocalEnrollmentReplaceable(input, progress, removeDeviceIds);
+  assertLocalEnrollmentReplaceable(stored, progress, removeDeviceIds);
   const keyEpochSecrets = selectNextRecoveryEpochSecrets(
     priorSecrets,
     removeDeviceIds.length,

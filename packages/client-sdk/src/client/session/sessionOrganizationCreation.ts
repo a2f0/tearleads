@@ -32,20 +32,10 @@ function resolveOrganizationCreationKeyPairs(snapshot: Identity["snapshot"]) {
   const { encapsulationKeyPair, rootIdentity, signingKeyPair } = snapshot;
   const effectiveEncapsulationKeyPair =
     encapsulationKeyPair ??
-    (rootIdentity
-      ? {
-          publicKey: rootIdentity.encapsulationPublicKey,
-          secretKey: new Uint8Array(0),
-        }
-      : null);
+    (rootIdentity ? { publicKey: rootIdentity.encapsulationPublicKey } : null);
   const effectiveSigningKeyPair =
     signingKeyPair ??
-    (rootIdentity
-      ? {
-          signingPrivateKey: new Uint8Array(0),
-          signingPublicKey: rootIdentity.signingPublicKey,
-        }
-      : null);
+    (rootIdentity ? { signingPublicKey: rootIdentity.signingPublicKey } : null);
   if (!effectiveSigningKeyPair || !effectiveEncapsulationKeyPair) return null;
   return {
     effectiveEncapsulationKeyPair,

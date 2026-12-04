@@ -1,6 +1,7 @@
 import {
   createContext,
   type PropsWithChildren,
+  useCallback,
   useContext,
   useMemo,
 } from "react";
@@ -11,6 +12,7 @@ import {
 } from "../../stores/systemContainers";
 import { useAsyncDerivedState } from "../../utils/useAsyncDerivedState";
 import { useTearleads, useTearleadsRuntime } from "../sdk/TearleadsProvider";
+import { useTearleadsExternalValue } from "../sdk/useTearleadsSubscription";
 
 const UserSystemContainersContext =
   createContext<ReadonlyArray<UserSystemContainer> | null>(null);
@@ -22,11 +24,22 @@ async function deriveScopedContainers(scope: SystemContainerScope) {
   return { scope, containers: await deriveUserSystemContainers(scope) };
 }
 
+const NOOP_UNSUBSCRIBE = () => undefined;
+
 export function UserSystemContainersProvider({ children }: PropsWithChildren) {
   const runtime = useTearleadsRuntime();
   const tearleads = useTearleads();
+  const subscribeIdentity = useCallback(
+    (listener: () => void) =>
+      tearleads.identity?.subscribe?.(listener) ?? NOOP_UNSUBSCRIBE,
+    [tearleads],
+  );
+  const rootIdentity = useTearleadsExternalValue(
+    subscribeIdentity,
+    () => tearleads.identity?.rootIdentity ?? null,
+  );
   const signingPublicKey =
-    tearleads.identity?.rootIdentity?.signingPublicKey ??
+    rootIdentity?.signingPublicKey ??
     runtime.crypto.signingKeyPair?.signingPublicKey ??
     null;
   const organizationId = runtime.auth.organizationId;
