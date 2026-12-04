@@ -47,7 +47,9 @@ step writes is captured with `AsyncLocalStorage`, so requests the same isolate
 serves meanwhile are never mixed in. Output is capped at 200 lines and 64 KiB
 per run, each line at 4,000 characters. The Worker's secrets (the Healthchecks
 ping URL, database URL and password, Stripe, RevenueCat, and S3 keys, and the
-server HMAC keys) are redacted from the output and from recorded errors.
+server HMAC keys) are redacted from the output and from recorded errors. A
+value shorter than eight characters is left as is, since it would match by
+chance; deployed secrets are far longer.
 Recording never stops a job: a run whose row cannot be written still runs, and
 the failure is reported to diagnostics.
 

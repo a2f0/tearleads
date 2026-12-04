@@ -75,6 +75,14 @@ export function parseCron(expression: string): CronSchedule {
   }
   const [minute = "", hour = "", dayOfMonth = "", month = "", dayOfWeek = ""] =
     fields;
+  // Cron implementations disagree on whether a stepped day field (`*/2`)
+  // restricts the day, which decides how the two day fields combine; refuse it
+  // rather than risk computing other times than the platform fires.
+  for (const field of [dayOfMonth, dayOfWeek]) {
+    if (field.includes("/")) {
+      throw new Error(`Unsupported cron value in a day field: ${field}`);
+    }
+  }
   const weekdays = parseField(dayOfWeek, 0, 7);
   // 7 is another name for Sunday.
   const normalizedWeekdays = new Set(
