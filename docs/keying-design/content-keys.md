@@ -37,20 +37,21 @@ Write authorization requires one linked write path. Creating, linking,
 unlinking, healing, or attaching a blob to a document wraps the content key to
 every linked container's verified ML-KEM-1024 wrapping public key
 (`containerKeyPublicKey`) committed in its signed manifest, without requiring
-that container's secret KEK. For co-linked containers outside the caller's own
-access boundary (`authorizingContainerPaths`), the writer projection serves
-their current root-to-leaf signed access manifest paths
-(`linkedContainerPublicPaths`) and public principal-policy evidence. This
-intentionally discloses structural signed manifest fields for those co-linked
-containers (`containerId`, `parentContainerId`, `parentManifestHash`,
-`containerKeyEpochId`, `containerKeyPublicKey`, `metadataDocumentId`, `directGrants`,
-`referencedPrincipalHeads`, `referencedUserDeviceHeads`) so the caller can
-cryptographically verify signatures, chain authority, checkpoints, document
-lineage floors, and whole-path KEK currency (confirming each child's pinned
-parent manifest carries the current parent's `containerKeyEpochId`) before
-wrapping. It never discloses folder cleartext names/metadata, container KEKs,
-wrapped KEKs, sealed keyrings, predecessor bridges, or any other document or
-blob ciphertext, and the served manifests are read-only verification inputs
+that container's secret KEK. For co-linked containers outside an authorized
+writer's own access boundary (`authorizingContainerPaths`), the writer
+projection serves their current root-to-leaf signed access manifest paths
+(`linkedContainerPublicPaths`) and public principal-policy evidence; read-only
+readers do not receive `linkedContainerPublicPaths`. This intentionally
+discloses structural signed manifest fields for those co-linked containers
+(`containerId`, `parentContainerId`, `parentManifestHash`,
+`containerKeyEpochId`, `containerKeyPublicKey`, `metadataDocumentId`,
+`directGrants`, `referencedPrincipalHeads`, `referencedUserDeviceHeads`) so the
+caller can cryptographically verify signatures, chain authority, checkpoints,
+document lineage floors, and whole-path KEK currency (confirming each child's
+pinned parent manifest carries the current parent's `containerKeyEpochId`)
+before wrapping. It never discloses folder cleartext names/metadata, container
+KEKs, wrapped KEKs, sealed keyrings, predecessor bridges, or any other document
+or blob ciphertext, and the served manifests are read-only verification inputs
 that confer no decryption or manifest/grant mutation authority over the
 co-linked container. Combined with carried rekeys for multi-linked containers
 and their ancestors, any authorized writer can heal or rotate a multi-linked

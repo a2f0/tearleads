@@ -365,6 +365,8 @@ export async function uploadPreparedDocumentAttachment(
   }: PreparedUploadDocumentAttachmentRequest,
 ): Promise<UploadDocumentAttachmentResult | null> {
   const { api: apiClient, execSql } = blobs;
+  // Kept as an unlocked-session precondition gate even though ML-KEM blob
+  // wraps encapsulate solely to each container's signed public wrapping key.
   requireEncapsulationSecretKey(blobs, "Document attachment upload");
   if (contentKey.byteLength !== 32) {
     throw new Error("Blob content key must be 32 bytes");

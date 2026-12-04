@@ -278,6 +278,26 @@ is internally consistent with that fake key.
 
 Result: not reliably detected without prior trust in the identity key binding.
 
+### Co-Linked Container Public Manifests
+
+For a document linked into multiple containers across access boundaries, an
+authorized writer (`write` or `admin` on at least one linked container) receives
+current root-to-leaf signed public access manifests
+(`linkedContainerPublicPaths`) and public principal-policy evidence for
+co-linked containers outside its own access paths. Read-only readers do not
+receive `linkedContainerPublicPaths`.
+
+This is an intentional structural-metadata trade-off to eliminate cross-boundary
+write deadlocks (`#3588` Option 2B): those signed manifests expose structural
+fields (`containerId`, `parentContainerId`, `parentManifestHash`,
+`containerKeyEpochId`, `containerKeyPublicKey`, `metadataDocumentId`,
+`directGrants`, `referencedPrincipalHeads`, `referencedUserDeviceHeads`) so the
+writer can verify signatures, checkpoints, lineage floors, and whole-path KEK
+currency before wrapping content keys under ML-KEM-1024. No folder cleartext
+names or content, container KEKs, wrapped KEKs, sealed keyrings, predecessor
+bridges, or other documents are disclosed, and the read-only manifests grant no
+decryption or manifest/grant mutation authority over the co-linked container.
+
 ## Invariant Summary
 
 - Signed principal policy state is the authority for group and organization

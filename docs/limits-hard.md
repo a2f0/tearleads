@@ -322,12 +322,13 @@ can leave a writer waiting on another authorized member:
   device probes its queue and resumes
   ([after a stale recreation](./sync/peer-ownership.md#after-a-stale-recreation)).
 
-For both single-path and cross-boundary multi-linked documents, every reachable
-organization tree fits the carried-rekey bound structurally, and co-linked
-containers outside a writer's own access boundary wrap under their verified
-ML-KEM-1024 container public keys (`linkedContainerPublicPaths`, carrying only
-public signed manifests and zero secret KEKs or cleartext metadata). The model
-in
+Every reachable organization tree fits the carried-rekey bound structurally.
+For cross-boundary multi-linked documents, authorized writers wrap content keys
+under each co-linked container's verified ML-KEM-1024 public key
+(`linkedContainerPublicPaths`, served only to authorized writers with signed
+public manifests and zero secret KEKs or cleartext metadata; tested in
+`crossBoundaryMultiLink.test.ts` and `linkedContainerPublicPaths.test.ts`). For
+single-path carried descendant rekeys,
 [InaccessibleIntermediateRepair.md](../formal/container-keying/InaccessibleIntermediateRepair.md)
 proves the writer is eventually unblocked with fairness only on its own step.
 Its `rotation-without-descendant-repairs-bricks-leaf-writer` negative control

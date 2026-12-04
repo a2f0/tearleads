@@ -232,6 +232,13 @@ described under [existing client devices](#external-and-operational-state-to-add
 
 Merging the format change does not perform or authorize a deployed-data reset.
 
+### ML-KEM-1024 content-key wrap format
+
+Switching document and blob content-key wraps from symmetric AES-GCM to
+ML-KEM-1024 + HKDF-SHA-256 + AES-256-GCM (`#3588` Option 2B) is a reset-only
+format change with no legacy symmetric reader or mixed-format rollout. Deploy
+only after an authorized environment reset with fresh client databases.
+
 ## Preflight before downtime
 
 `bun run soft-reset` automates the application preflight, mode-0700 run record,

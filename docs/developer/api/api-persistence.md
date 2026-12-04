@@ -115,9 +115,13 @@ encrypted content. The stored shapes enforce:
 - [Container path](../../glossary/access.md#authorizing-container-path) references
   resolve against live `containers` rows; a path through a missing container
   fails with 409 `container_unavailable`.
-- Document and blob [content-key](../../glossary/keys.md#content-key) wraps authenticate
-  the suite, object id, content-key epoch, and target as AES-GCM associated
-  data.
+- Document and blob [content-key](../../glossary/keys.md#content-key) wraps
+  encapsulate under ML-KEM-1024 to the target container's signed
+  `containerKeyPublicKey` (`kemCipherText` + HKDF-SHA-256 + AES-256-GCM) and
+  authenticate the suite, object id, content-key epoch, target, and public-key
+  fingerprint as HKDF info and AES-GCM associated data. Switching away from the
+  legacy symmetric AES-GCM content-key wrap suite (`#3588`) is a reset-only
+  format break requiring the reset above and fresh client databases.
 - Each document content-key epoch stores the
   [content-key commitment](../../glossary/keys.md#content-key-commitment) its
   opening bundle declared, and every document update envelope names it

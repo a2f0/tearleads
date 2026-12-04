@@ -170,7 +170,7 @@ async function resolveAuthorizingContainerPaths(input: {
     throw new DocumentWriterProjectionError("Forbidden", 403);
   }
 
-  return candidates.paths;
+  return candidates;
 }
 
 async function loadDocumentWriterProjectionManifestState(input: {
@@ -206,6 +206,52 @@ async function loadDocumentWriterProjectionManifestState(input: {
   return documentState;
 }
 
+async function resolveDocumentTargetsAndAuthorizingPaths(input: {
+  readonly authorizingContainerPathsOverride?:
+    | DocumentWriterProjectionResponse["authorizingContainerPaths"]
+    | undefined;
+  readonly containerProjectionContext: ContainerWriterProjectionContext;
+  readonly documentId: string;
+  readonly executor: DatabaseSession;
+  readonly linkedContainerIds: readonly string[];
+  readonly userId: string;
+}) {
+  try {
+    // Run sequentially: this projection always executes inside a transaction,
+    // so both reads share one pinned connection. Issuing them concurrently
+    // only trips pg's already-executing-query deprecation without parallelism.
+    const documentKekTargets = await resolveCurrentDocumentKekTargets(
+      input.documentId,
+      input.executor,
+      true,
+    );
+    const authorizing = input.authorizingContainerPathsOverride
+      ? {
+          hasWriteAccess: false,
+          paths: input.authorizingContainerPathsOverride,
+        }
+      : await resolveAuthorizingContainerPaths({
+          containerIds: input.linkedContainerIds,
+          context: input.containerProjectionContext,
+          executor: input.executor,
+          userId: input.userId,
+        });
+    return { authorizing, documentKekTargets };
+  } catch (error) {
+    if (error instanceof DocumentKekTargetError) {
+      // The coded existence check above already ran, so a 404 here (e.g. a
+      // link-set head that vanished mid-projection) is not proof of deletion;
+      // keep it away from the client's 404-triggered wipe.
+      throw new DocumentWriterProjectionError(
+        error.message,
+        error.status === 404 ? 409 : error.status,
+        DOCUMENT_PROJECTION_ERROR_CODES.kekTargetsUnavailable,
+      );
+    }
+    throw error;
+  }
+}
+
 export async function resolveDocumentWriterProjectionWithoutPolicyEvidence(input: {
   readonly authorizingContainerPathsOverride?:
     | DocumentWriterProjectionResponse["authorizingContainerPaths"]
@@ -226,40 +272,17 @@ export async function resolveDocumentWriterProjectionWithoutPolicyEvidence(input
     documentManifest,
     expectedSingleLinkedContainerId: input.expectedSingleLinkedContainerId,
   });
-  let documentKekTargets: Awaited<
-    ReturnType<typeof resolveCurrentDocumentKekTargets>
-  >;
-  let authorizingContainerPaths: DocumentWriterProjectionResponse["authorizingContainerPaths"];
-  try {
-    // Run sequentially: this projection always executes inside a transaction,
-    // so both reads share one pinned connection. Issuing them concurrently
-    // only trips pg's already-executing-query deprecation without parallelism.
-    documentKekTargets = await resolveCurrentDocumentKekTargets(
-      input.documentId,
-      input.executor,
-      true,
-    );
-    authorizingContainerPaths =
-      input.authorizingContainerPathsOverride ??
-      (await resolveAuthorizingContainerPaths({
-        containerIds: documentState.linkedContainerIds,
-        context: containerProjectionContext,
-        executor: input.executor,
-        userId: input.userId,
-      }));
-  } catch (error) {
-    if (error instanceof DocumentKekTargetError) {
-      // The coded existence check above already ran, so a 404 here (e.g. a
-      // link-set head that vanished mid-projection) is not proof of deletion;
-      // keep it away from the client's 404-triggered wipe.
-      throw new DocumentWriterProjectionError(
-        error.message,
-        error.status === 404 ? 409 : error.status,
-        DOCUMENT_PROJECTION_ERROR_CODES.kekTargetsUnavailable,
-      );
-    }
-    throw error;
-  }
+  const { authorizing, documentKekTargets } =
+    await resolveDocumentTargetsAndAuthorizingPaths({
+      authorizingContainerPathsOverride:
+        input.authorizingContainerPathsOverride,
+      containerProjectionContext,
+      documentId: input.documentId,
+      executor: input.executor,
+      linkedContainerIds: documentState.linkedContainerIds,
+      userId: input.userId,
+    });
+  const authorizingContainerPaths = authorizing.paths;
   const contentKeyBundle = await loadWriterProjectionContentKey(
     input.executor,
     input.documentId,
@@ -268,9 +291,14 @@ export async function resolveDocumentWriterProjectionWithoutPolicyEvidence(input
   const authorizingContainerIds = new Set(
     authorizingContainerPaths.map((path) => path.containerId),
   );
-  const publicOnlyContainerIds = documentState.linkedContainerIds.filter(
-    (containerId) => !authorizingContainerIds.has(containerId),
-  );
+  // Serve co-linked public paths only to authorized writers (write/admin on at
+  // least one linked container); read-only members only need their own
+  // authorizing paths to decrypt content and never wrap new content keys.
+  const publicOnlyContainerIds = authorizing.hasWriteAccess
+    ? documentState.linkedContainerIds.filter(
+        (containerId) => !authorizingContainerIds.has(containerId),
+      )
+    : [];
   const linkedContainerPublicPaths = await resolveLinkedContainerPublicPaths({
     containerIds: publicOnlyContainerIds,
     context: containerProjectionContext,
