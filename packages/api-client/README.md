@@ -14,12 +14,12 @@ contracts, but must not import server, app, SDK, UI, or deployment code.
 ## Entry point
 
 `@tearleads/api-client` is the only entry point. It exports the transport
-surface: `ApiClient`, request results and failures, the options and ports its
-methods take, the reachability probe, request metrics, and
-`openServerEventsSocket`. It does not re-export wire or protocol types:
-import those, such as `PrincipalPolicyPageCurrent` or the held writer
-projection citation types, from `@tearleads/validators/response`. The
-`api-client-exports-only-transport-surface` check in
+surface: [`ApiClient`](src/ApiClient.ts), request results and failures, the
+options and ports its methods take, the reachability probe, request metrics, and
+[`openServerEventsSocket`](src/webSocketTickets.ts). It does not re-export wire
+or protocol types: import those, such as `PrincipalPolicyPageCurrent` or the
+held writer projection citation types, from `@tearleads/validators/response`.
+The `api-client-exports-only-transport-surface` check in
 `bun run lint:architecture` holds the export list to
 [`apiClientRootExports`](../../scripts/architecture/apiClientSurface.ts).
 
@@ -49,9 +49,10 @@ failures.
 
 ## Organization creation results
 
-`createOrganizationResult(request)` preserves the validated `RequestResult`
-(including failure status and registered code). `createOrganization(request)`
-continues to return the successful response or `null`.
+`createOrganizationResult(request)` preserves the validated
+[`RequestResult`](src/types.ts) (including failure status and registered code).
+`createOrganization(request)` continues to return the successful response or
+`null`.
 
 Only HTTP 410 with `code: "organization_creation_purged"` certifies that an
 ordinary create committed and its organization was irreversibly purged. The

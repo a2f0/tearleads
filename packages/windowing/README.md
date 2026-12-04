@@ -54,9 +54,11 @@ Windows are absolutely positioned and clamp to their parent element, so the
 desktop surface must be a positioned container.
 
 An application built on these pieces can describe its mini-apps, layouts,
-window behavior, and display preferences in one `WindowingAppConfig` and
-mount them with `WindowingAppProvider` (see
-[App configuration](./docs/app.md)).
+window behavior, and display preferences in one
+[`WindowingAppConfig`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/app/windowingAppConfig.ts)
+and mount them with
+[`WindowingAppProvider`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/app/WindowingAppProvider.tsx)
+(see [App configuration](./docs/app.md)).
 
 ## Guides
 

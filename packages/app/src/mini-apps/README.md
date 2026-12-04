@@ -40,8 +40,8 @@ whose `AppBoundary` slot takes `LauncherMiniAppBoundary` from
 [`../components/mini-app/MiniAppBoundary.tsx`][file-2]) or shows one at a time
 in its
 routed shell. Both the regular app and the demo run this one launcher; their
-host profiles differ in the layout they prefer. `isMiniAppId` narrows a
-window's `appId` back to a `MiniAppId`.
+host profiles differ in the layout they prefer. [`isMiniAppId`](types.ts)
+narrows a window's `appId` back to a [`MiniAppId`](types.ts).
 
 [`catalog.ts`](catalog.ts) holds each app's title, icon, and menu order without
 importing

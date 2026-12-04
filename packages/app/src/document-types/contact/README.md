@@ -44,10 +44,11 @@ already underway. The adapter still refuses a stale completion.
 
 Self-contact bootstrap and self-import use one canonical document for the
 current signing identity. Its creation-local ID is
-`getSelfContactLocalId(signingFingerprint)`; its remote ID is the public SDK's
-`deriveStableDocumentId` of that local ID. Recovery may use another local alias
-for the same remote document. A persisted `documentId` or `recoveryDocumentId`
-takes precedence over deriving a planned ID from an alias.
+[`getSelfContactLocalId(signingFingerprint)`](../../stores/contacts/selfContact.ts);
+its remote ID is the public SDK's `deriveStableDocumentId` of that local ID.
+Recovery may use another local alias for the same remote document. A persisted
+`documentId` or `recoveryDocumentId` takes precedence over deriving a planned ID
+from an alias.
 
 This is a greenfield contract: there is no compatibility lookup or migration
 for older container/user-derived self-contact IDs. A separate contact is not

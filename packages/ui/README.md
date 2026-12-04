@@ -7,8 +7,8 @@ It depends only on React and must not import application implementation code.
 
 | Export | Use for |
 | --- | --- |
-| `TearleadsFrame`, `TearleadsHeader`, `TearleadsFooter` | The branded page frame, header, and footer |
-| `TearleadsLogo` | The Tearleads mark |
+| [`TearleadsFrame`](src/TearleadsFrame.tsx), [`TearleadsHeader`](src/TearleadsFrame.tsx), [`TearleadsFooter`](src/TearleadsFrame.tsx) | The branded page frame, header, and footer |
+| [`TearleadsLogo`](src/TearleadsLogo.tsx) | The Tearleads mark |
 | `ThemeInvertIcon` | The light/dark toggle icon |
 
 The `@tearleads/ui/legal` entry point holds the Privacy Policy and Terms of
@@ -17,9 +17,9 @@ identity before it agrees. Each surface styles the markup itself.
 
 | `@tearleads/ui/legal` export | Use for |
 | --- | --- |
-| `PrivacyPolicyDocument`, `TermsOfServiceDocument` | A document's sections; `idPrefix` keeps their ids unique on a page, and `siteHref` resolves links to other website pages |
-| `PRIVACY_POLICY_SECTIONS`, `TERMS_OF_SERVICE_SECTIONS` | Each document's section ids and labels, for a table of contents |
-| `LegalContact`, `legalContactDetails` | The operator's legal contact |
+| [`PrivacyPolicyDocument`](src/legal/privacy-policy/PrivacyPolicyDocument.tsx), [`TermsOfServiceDocument`](src/legal/terms-of-service/TermsOfServiceDocument.tsx) | A document's sections; `idPrefix` keeps their ids unique on a page, and `siteHref` resolves links to other website pages |
+| [`PRIVACY_POLICY_SECTIONS`](src/legal/privacy-policy/PrivacyPolicyDocument.tsx), [`TERMS_OF_SERVICE_SECTIONS`](src/legal/terms-of-service/TermsOfServiceDocument.tsx) | Each document's section ids and labels, for a table of contents |
+| [`LegalContact`](src/legal/LegalContact.tsx), [`legalContactDetails`](src/legal/legalContactDetails.ts) | The operator's legal contact |
 
 Revise the text only through the website's
 [legal publication review](../website/LEGAL_REVIEW.md), which also moves the

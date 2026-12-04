@@ -166,15 +166,15 @@ a suppression that breaks convergence measured nothing.
 
 ## Statements per request
 
-`withDatabaseStatementCounter` in
-`packages/api-shared/src/adapters/databaseStatementCounter.ts` counts ORM
+[`withDatabaseStatementCounter`](../../../../packages/api-shared/src/adapters/databaseStatementCounter.ts)
+in `packages/api-shared/src/adapters/databaseStatementCounter.ts` counts ORM
 statements inside a scope. Existing uses in
 `packages/api/src/services/auth/registration.batching.test.ts` and
 `packages/api/src/access/read/accessManifestBundles.test.ts` show the shape:
 wrap the route or service call in the counter and assert or log
 `counter.statements`. Write such probes outside the checkout, drive the real
-route with `API_DATABASE=memory`, and record the count with the fixture size
-it was taken at.
+route with `API_DATABASE=memory`, and record the count with the fixture size it
+was taken at.
 
 ## Inventories
 
