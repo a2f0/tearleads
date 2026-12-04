@@ -77,6 +77,20 @@ export function isContainerPathTooDeepFailure(
 }
 
 /**
+ * The server refused a share, move, or multi-container link because the
+ * organization's non-root structural carry-node count would exceed
+ * `MAX_ROTATION_CONTAINER_REKEYS`.
+ */
+export function isContainerCarriedRekeyLimitFailure(
+  failure: ContainerBehaviorFailure,
+): boolean {
+  return (
+    failure.status === 409 &&
+    failure.code === CONTAINER_MUTATION_ERROR_CODES.carriedRekeyLimitReached
+  );
+}
+
+/**
  * The organization already holds a container in the create's system slot.
  * Final for that create: only a fold into the listed container settles it.
  */

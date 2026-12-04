@@ -73,3 +73,15 @@ export function readAccessEventName(
     MAX_ACCESS_EVENT_NAME_LENGTH,
   );
 }
+
+/** The device that signed a document content-key bundle. */
+export function readBundleSignerDeviceId(
+  record: Record<string, unknown>,
+): string {
+  return readSignedName(
+    record,
+    "signerDeviceId",
+    "document content-key bundle",
+    MAX_ACCESS_EVENT_NAME_LENGTH,
+  );
+}

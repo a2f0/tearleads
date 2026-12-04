@@ -199,11 +199,30 @@ Content-key and KEK wraps do not use the content-record HKDF suite. Their
 - predecessor keyring sealed under the current container KEK:
   `tearleads.container-kek-keyring.aes-256-gcm-current-kek`
 
-Document and blob content-key target envelopes carry `wrappingMetadata.suite`
-and an AES-GCM IV; the AAD binds suite, object id, content-key epoch and
-target. Container KEK wraps carry no suite field: `recipientKind` selects the
-user/managed-principal ML-KEM wrap path or the parent-container ML-KEM wrap
-path.
+Cryptographic primitives for the baseline-free document DEK keyring and
+public-key cross-boundary wrapping transition ([#3588](https://github.com/a2f0/tearleads/issues/3588))
+also live in `@tearleads/crypto` and `@tearleads/validators`:
+
+- document content-key to container public key (ML-KEM-1024 + HKDF-SHA-256 + AES-256-GCM):
+  `tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
+- blob content-key to container public key (ML-KEM-1024 + HKDF-SHA-256 + AES-256-GCM):
+  `tearleads.blob.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
+- predecessor document DEK sealed under successor DEK:
+  `tearleads.document.content-key-wrap.aes-256-gcm-predecessor-dek`
+- fixed-width document DEK keyring sealed under current DEK:
+  `tearleads.document.content-key-keyring.aes-256-gcm-current-dek`
+- device-signed document content-key bundle (`signDocumentContentKeyBundle` /
+  `verifyDocumentContentKeyBundle`) committing to the manifest, target hash,
+  target envelopes hash, predecessor bridge, and sealed DEK keyring.
+
+Existing symmetric document and blob content-key target envelopes carry
+`wrappingMetadata.suite` and an AES-GCM IV; the AAD binds suite, object id,
+content-key epoch, and target. The `#3588` ML-KEM-1024 content-key suites above
+carry `wrappingMetadata.suite` and `kemCipherText`, derive the AES-GCM key from
+the KEM shared secret via HKDF-SHA-256 with canonical AAD, and take the 12-byte
+IV from the KEM ciphertext prefix. Container KEK wraps carry no suite field:
+`recipientKind` selects the user/managed-principal ML-KEM wrap path or the
+parent-container ML-KEM wrap path.
 
 Every keyed container signs `containerKeyPublicKey` in its access event and
 manifest key-target commitment. Grant and recitation events preserve it with
@@ -243,31 +262,40 @@ intermediate's key: besides being reachable by the revoked holder, it opens the
 intermediate's other children, which that grant does not cover.
 
 No device may wait on another device's write, so that state is never committed.
-The invariant is that every proper ancestor of a directly granted container has
-a current parent edge. A rekey, revoke, or move must carry, in its own
-transaction, the rekeys of every descendant that sits above a directly granted
-container; the API refuses it otherwise and names them. A self-revoker losing
-write access on owed levels is refused with `container_descendant_rekeys_inaccessible`;
-another authorized member must complete that revoke. Retained access inherits downward.
-A container's first direct grant requires the chain above it to be current, and
-the sharer repairs a lazily stale path first; those repairs need not be atomic,
-since a repair never strands anyone. A container that already carries a grant
-owes nothing more for a further one. Inline repairs inside document and blob
-writes are checked against the same rule, though under it a stale container is
-never above a granted one, so an honest inline repair cannot trip it. With
-those levels current and within the carried-rekey bound, a grantee repairs its
-own subtree independently. A document linked outside that subtree can still
-wait on another member's repair, as described under content-key bundles above.
+The invariant is that every proper ancestor of a directly granted container —
+and every container holding a multi-linked document (`>= 2` linked containers)
+along with its proper ancestors — has a current parent edge. A rekey, revoke,
+or move must carry, in its own transaction, the rekeys of every owed descendant
+strictly below it; the API refuses it otherwise and names them. A self-revoker
+losing write access on owed levels is refused with
+`container_descendant_rekeys_inaccessible`; another authorized member must
+complete that revoke. Retained access inherits downward. A container's first
+direct grant requires the chain above it to be current, and the sharer repairs
+a lazily stale path first; those repairs need not be atomic, since a repair
+never strands anyone. A container that already carries a grant owes nothing
+more for a further one. Inline repairs inside document and blob writes are
+checked against the same rule, though under it a stale container is never above
+a granted one or a multi-linked container, so an honest inline repair cannot
+trip it. With those levels current, a grantee repairs its own subtree
+independently. A document linked outside that subtree can still wait on another
+member's repair when a content-key bundle target itself is inaccessible, as
+described under content-key bundles above.
 
-Containers with no grant beneath them still repair lazily, first writer wins,
-which keeps a rotation's cost proportional to what is shared below it rather
-than to the subtree. A child container carries no direct grant unless shared, so
-the carried set is usually empty. It is capped at 64 per rotation; past the cap
-the remainder repairs lazily rather than refuse a revocation, and a writer who
-meets such a level parks under an explicit
-`document_ancestor_repair_inaccessible` state until the dependent-path hint that
-follows its repair; [limits-hard.md](../limits-hard.md#limits-that-trade-write-liveness)
-records that trade. Group rematerialization is held to the same rule: a
+Containers with no grant or multi-linked document beneath them still repair
+lazily, first writer wins, which keeps a rotation's cost proportional to what
+is shared or multi-linked below it rather than to the subtree. A child
+container carries no direct grant unless shared, so the carried set is usually
+empty. The organization's non-root structural carry-node count is capped
+structurally at 256 (`MAX_ROTATION_CONTAINER_REKEYS`): `share` (including group
+policy grant additions and creates with direct grants), subtree `move` under a
+non-root parent, and multi-container document `link` refuse atomically with
+`409 container_carried_rekey_limit_reached` before growing past 256, while
+`revoke`, `rekey`, `unlink`, and `purge` are never refused. Every reachable
+tree therefore fits the single-rotation cap with no lazy remainder (staged
+scale-up past 256 is tracked in
+[#3602](https://github.com/a2f0/tearleads/issues/3602); see
+[limits-hard.md](../limits-hard.md#container-keying)). Group rematerialization
+is held to the same rule: a
 rekey or revoke among a policy's containers carries what it owes in its batch,
 parent-first under the rotation it rides; a level its rotations strand between
 two of its containers is carried unnamed; and each entry cites the heads

@@ -96,12 +96,10 @@ function carriedCount(batch: BatchPlanning): number {
 
 /**
  * Sign a rekey of `served` under the batch's rotations above it, and add it.
- * The server accepts at most `MAX_ROTATION_CONTAINER_REKEYS` carried entries;
- * past that a rematerialization below them could not be signed on a current
- * path, so the batch is refused here, before signing what the server would
- * refuse anyway, and the policy change has to wait for a lazy repair of the
- * tree. Groups granted that far apart on one chain are not a shape the SDK
- * creates.
+ * The server accepts at most `MAX_ROTATION_CONTAINER_REKEYS` carried entries,
+ * and structural share/link/move guards keep every reachable organization
+ * within that ceiling; this guard refuses before signing anything over the
+ * wire bound.
  */
 export async function carryLevel(
   batch: BatchPlanning,

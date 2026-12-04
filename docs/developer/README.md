@@ -34,4 +34,4 @@ For protocol specifications and security guarantees, see the
 - [`operations/`](operations/README.md): greenfield resets, soft-reset drift,
   root operator API, Sentry diagnostics, and click analytics.
 - [`audits/`](audits/README.md): efficiency and security audit procedures,
-  usage receipts, dependency audits, test optimization, and Scope evaluations.
+  usage receipts, dependency audits, and test optimization.

@@ -75,3 +75,28 @@ export function presentOrganizationReadModelPass(
     return stillCurrent() ? presented : obsolete();
   });
 }
+
+export type AdminFeedReconciledHandler = (input: {
+  readonly hasOtherMembers: boolean;
+  readonly organizationId: string;
+  readonly readModelCursor: string;
+}) => void | Promise<void>;
+
+export function notifyAdminFeedReconciled(
+  handler: AdminFeedReconciledHandler | undefined,
+  presented: OrganizationDirectoryAndGroups,
+  organizationId: string,
+): void {
+  if (!handler || !presented.directory.currentUser.isOrgAdmin) return;
+  try {
+    void Promise.resolve(
+      handler({
+        hasOtherMembers: presented.directory.users.some((user) => !user.isSelf),
+        organizationId,
+        readModelCursor: presented.readModelCursor,
+      }),
+    ).catch(() => undefined);
+  } catch {
+    // Scheduling side effects must never fail or delay reconcile().
+  }
+}

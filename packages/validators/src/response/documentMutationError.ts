@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE } from "./containerCarriedRekeyLimitError";
 import { CONTAINER_UNAVAILABLE_ERROR_CODE } from "./containerUnavailableError";
 import { DocumentBaselineStageErrorCodeSchema } from "./documentBaselineStage";
 import {
@@ -7,6 +8,10 @@ import {
 } from "./documentSyncError";
 
 export const DOCUMENT_MUTATION_ERROR_CODES = {
+  // Shared with container mutations and group policy commits: adding this
+  // multi-container link would push the organization's non-root structural
+  // carry-node count past `MAX_ROTATION_CONTAINER_REKEYS`.
+  carriedRekeyLimitReached: CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE,
   // Shared with container mutations: the cited container path element has no
   // live row. Registered once here because the container envelope unions this
   // schema (see ContainerMutationErrorCodeSchema).
@@ -33,6 +38,7 @@ export const DocumentMutationErrorCodeSchema = z.union([
   z.literal(DOCUMENT_MUTATION_ERROR_CODES.containerUnavailable),
   z.literal(DOCUMENT_MUTATION_ERROR_CODES.linkAttachmentsChanged),
   z.literal(DOCUMENT_MUTATION_ERROR_CODES.unlinkRotationBaselineStale),
+  z.literal(DOCUMENT_MUTATION_ERROR_CODES.carriedRekeyLimitReached),
 ]);
 
 export type DocumentMutationErrorCode = z.infer<

@@ -1,4 +1,7 @@
-import { ContainerPathTooDeepError } from "../../../../data/containers/shared/containerPathLimits";
+import {
+  ContainerCarriedRekeyLimitError,
+  ContainerPathTooDeepError,
+} from "../../../../data/containers/shared/containerPathLimits";
 import { errorMessage } from "../../../../data/shared/errorMessage";
 import { reportAndRethrowKeyingVerificationError } from "../../../../data/shared/securityIncidents";
 
@@ -22,7 +25,10 @@ import {
   unacknowledgedAcceptedMove,
   unpersistedAcceptedMove,
 } from "./acceptedMoveSettlement";
-import { settleRefusedContainerMove } from "./moveIntentRefusal";
+import {
+  abandonStructuralRefusalMove,
+  settleRefusedContainerMove,
+} from "./moveIntentRefusal";
 
 type MoveIntentSyncResult = "abandoned" | "blocked" | "failed" | "moved";
 
@@ -191,48 +197,16 @@ export async function persistAcceptedMoveIntent(input: {
   return true;
 }
 
-/**
- * A move refused for path length never succeeds; the queue-time check saw only
- * the descendants this device holds. Drop the queued move and restore the
- * previous parent together: the server row never changed, so no listing would
- * ever put the folder back.
- */
-async function abandonTooDeepMove(
+function abandonTooDeepMove(
   syncInput: ContainerMoveIntentSyncInput,
 ): Promise<MoveIntentSyncResult> {
-  const { host, intent, state } = syncInput;
-  const previousParentId = intent.previousParentContainerId;
-  if (previousParentId === null) {
-    throw new Error("A queued container move must name its previous parent");
-  }
-  const abandoned = await state.persistence.abandonMoveIntentRevision(
-    state.runtime.infra.execSql,
-    {
-      containerId: intent.containerId,
-      expectedIntentId: intent.id,
-      expectedUpdatedAt: intent.updatedAt,
-      previousParentContainerId: previousParentId,
-      stillCurrent: syncInput.isCurrent,
-    },
+  return abandonStructuralRefusalMove(
+    syncInput,
+    "its path would exceed the maximum depth",
   );
-  if (!syncInput.isCurrent()) return "abandoned";
-  // A newer local move superseded this revision; it replays on its own.
-  if (!abandoned) return "failed";
-  const containerState = state.containersById.get(intent.containerId);
-  if (containerState) {
-    containerState.container = {
-      ...containerState.container,
-      parentId: previousParentId,
-    };
-  }
-  host.updateSnapshot();
-  state.runtime.util.log(
-    `Container contents: abandoned queued move of ${intent.containerId}; its path would exceed the maximum depth`,
-  );
-  return "failed";
 }
 
-/** A replay that threw: refused for depth, tampered, or left unsettled. */
+/** A replay that threw: structurally refused, tampered, or left unsettled. */
 async function failedMoveReplay(input: {
   abandonAppliedMove: () => "abandoned";
   error: unknown;
@@ -253,6 +227,11 @@ async function failedMoveReplay(input: {
   }
   if (error instanceof ContainerPathTooDeepError)
     return abandonTooDeepMove(syncInput);
+  if (error instanceof ContainerCarriedRekeyLimitError)
+    return abandonStructuralRefusalMove(
+      syncInput,
+      "organization reached the carried-rekey limit",
+    );
   // Even a refused acknowledgement leaves the move on the server; its replay
   // verifies the head again before settling.
   if (remoteMoveApplied && error instanceof Error)

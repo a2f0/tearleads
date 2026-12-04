@@ -125,7 +125,7 @@ async function selectPersonalOrgGroupsToRotate(input: {
   );
 }
 
-function resolveRotationSigningContext(
+export function resolveRotationSigningContext(
   crypto: ReturnType<InternalRuntime["workflowInput"]>["crypto"],
 ) {
   const deviceSigner = crypto.artifactSigner;

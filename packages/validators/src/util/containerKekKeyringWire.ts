@@ -74,19 +74,26 @@ export const MAX_INLINE_CONTAINER_REKEYS = 16;
 
 /**
  * Maximum descendant rekeys one container rotation may carry. A rotation must
- * re-key, in its own transaction, every descendant that sits above a directly
- * granted container, or a writer granted only further down would wait on
- * another device's write. The set is empty for almost every rotation, since
- * child containers carry no direct grant unless shared, so this bounds the
- * body rather than shaping ordinary traffic. A rotation is never refused for
- * exceeding it: beyond the cap the remainder repairs lazily.
+ * re-key, in its own transaction, every descendant strictly below the topmost
+ * rotated container that sits above a directly granted container or holds (or
+ * sits above) a multi-linked document (`>= 2` linked containers), so no writer
+ * ever waits on another device's write.
  *
- * A sealed keyring is 64 bytes per retained epoch, so a full batch stays far
- * inside the API's 32 MiB request limit unless its containers average tens of
- * thousands of rotations each, which `MAX_CONTAINER_KEY_EPOCH` already treats
- * as a runaway rather than a use.
+ * The ceiling is enforced structurally at `share`, `link`, and `move` (counting
+ * every non-root structural carry node in the organization — a superset of any
+ * single-container or group rotation's carried closure) and never at `revoke`
+ * or `rekey`. Every reachable tree therefore fits inside one rotation with no
+ * lazy remainder.
+ *
+ * Each carried rekey carries one ML-DSA-87 signature (~6.2 KiB base64), one
+ * ML-KEM-1024 public key (~2.1 KiB base64), its parent ML-KEM-1024 wrap
+ * (~2.1 KiB base64), path/policy references, and a sealed keyring (64 bytes per
+ * retained epoch, ~85.3 bytes base64). Even a full 256-rekey batch at
+ * multi-epoch histories stays comfortably inside the 32 MiB request ceiling
+ * (`MAX_MULTIPART_BLOB_PART_BYTES`) and the single-request signature
+ * verification budget.
  */
-export const MAX_ROTATION_CONTAINER_REKEYS = 64;
+export const MAX_ROTATION_CONTAINER_REKEYS = 256;
 
 /**
  * Maximum recipient envelopes one kek-log epoch may serve, applied PER EPOCH

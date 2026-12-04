@@ -46,6 +46,10 @@ export {
   type ListContainersResponse,
   ListContainersResponseSchema,
 } from "../container";
+export {
+  CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE,
+  type ContainerCarriedRekeyLimitReachedErrorCode,
+} from "../containerCarriedRekeyLimitError";
 export type { ListContainerDocumentLanesResponse } from "../containerDocumentLanes";
 export {
   type ContainerCreateWithMetadataDocumentResponse,

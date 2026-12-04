@@ -8,26 +8,29 @@ import {
   type CommittedReadModelOutcome,
   claimCommittedReadModelOffer,
   loadHeldOrganizationReadModelCursor,
-  loadLocalOrganizationContainerGrants,
-  loadLocalOrganizationDirectoryAndGroups,
-  loadLocalOrganizationGroupContainers,
-  loadLocalOrganizationGroupMembers,
-  loadLocalOrganizationUserDetail,
   type OrganizationDirectoryAndGroups,
   reconcileOrganizationDirectoryAndGroups,
-  withVerifiedLeaveRequests,
-  withVerifiedUserLeaveRequest,
 } from "../../workflows/organizations";
 import { organizationAccessScopeKey } from "../../workflows/organizations/readModel/organizationPresentationAccessState";
 import type { InternalRuntime } from "../runtime/workflowRuntime";
 import { loadBoundedOrganizationGroupHistory } from "./organizationGroupHistory";
 import { loadBoundedOrganizationHistory } from "./organizationHistory";
-import { leaveRequestVerifier } from "./organizationLeaveRequestVerifier";
 import type { OrganizationReadModelCoordinator } from "./organizationReadModelCoordinator";
+import {
+  loadLocalOrganizationDirectory,
+  loadLocalOrgGrants,
+  loadLocalOrgGroupContainers,
+  loadLocalOrgGroupMembers,
+  loadLocalOrgUserDetail,
+} from "./organizationReadModelLocal";
 
 export type { OrganizationReadModelCoordinator } from "./organizationReadModelCoordinator";
 
-import { presentOrganizationReadModelPass } from "./organizationReadModelPresentation";
+import {
+  type AdminFeedReconciledHandler,
+  notifyAdminFeedReconciled,
+  presentOrganizationReadModelPass,
+} from "./organizationReadModelPresentation";
 import {
   committedScope,
   type InFlightReadModelPass,
@@ -43,7 +46,7 @@ import {
 
 const coordinatorsByRuntime = new WeakMap<
   InternalRuntime,
-  OrganizationReadModelCoordinator
+  OrganizationReadModelCoordinatorImpl
 >();
 
 class OrganizationReadModelCoordinatorImpl
@@ -63,75 +66,41 @@ class OrganizationReadModelCoordinatorImpl
     DomainScope,
     Map<string, string>
   >();
-  constructor(private readonly runtimeService: InternalRuntime) {}
+  constructor(
+    private readonly runtimeService: InternalRuntime,
+    private onAdminFeedReconciled?: AdminFeedReconciledHandler | undefined,
+  ) {}
+
+  setAdminFeedReconciledHandler(handler: AdminFeedReconciledHandler): void {
+    this.onAdminFeedReconciled = handler;
+  }
 
   private reconciliationMap(active: ActiveOrganizationDataRuntime) {
     return scopedMap(this.reconciliationsByScope, active);
   }
 
-  async loadLocal(organizationId?: string) {
-    const active = activeOrganizationDataRuntime(
-      this.runtimeService,
-      organizationId,
-    );
-    if (!active) {
-      return null;
-    }
-    return withVerifiedLeaveRequests(
-      await loadLocalOrganizationDirectoryAndGroups({
-        currentUserId: active.userId,
-        execSql: active.runtime.infra.execSql,
-        organizationId: active.organizationId,
-      }),
-      leaveRequestVerifier(this.runtimeService, active.runtime, active),
-    );
+  loadLocal(organizationId?: string) {
+    return loadLocalOrganizationDirectory(this.runtimeService, organizationId);
   }
 
-  async loadLocalGrants(organizationId?: string) {
-    const active = activeOrganizationDataRuntime(
-      this.runtimeService,
-      organizationId,
-    );
-    if (!active) {
-      return null;
-    }
-    return loadLocalOrganizationContainerGrants({
-      currentUserId: active.userId,
-      execSql: active.runtime.infra.execSql,
-      organizationId: active.organizationId,
-    });
+  loadLocalGrants(organizationId?: string) {
+    return loadLocalOrgGrants(this.runtimeService, organizationId);
   }
 
-  async loadLocalGroupContainers(groupId: string, organizationId?: string) {
-    const active = activeOrganizationDataRuntime(
+  loadLocalGroupContainers(groupId: string, organizationId?: string) {
+    return loadLocalOrgGroupContainers(
       this.runtimeService,
-      organizationId,
-    );
-    if (!active || groupId.length === 0) {
-      return null;
-    }
-    return loadLocalOrganizationGroupContainers({
-      currentUserId: active.userId,
-      execSql: active.runtime.infra.execSql,
       groupId,
-      organizationId: active.organizationId,
-    });
-  }
-
-  async loadLocalGroupMembers(groupId: string, organizationId?: string) {
-    const active = activeOrganizationDataRuntime(
-      this.runtimeService,
       organizationId,
     );
-    if (!active || groupId.length === 0) {
-      return null;
-    }
-    return loadLocalOrganizationGroupMembers({
-      currentUserId: active.userId,
-      execSql: active.runtime.infra.execSql,
+  }
+
+  loadLocalGroupMembers(groupId: string, organizationId?: string) {
+    return loadLocalOrgGroupMembers(
+      this.runtimeService,
       groupId,
-      organizationId: active.organizationId,
-    });
+      organizationId,
+    );
   }
 
   async loadGroupPolicyHistory(
@@ -172,24 +141,8 @@ class OrganizationReadModelCoordinatorImpl
     });
   }
 
-  async loadLocalUserDetail(userId: string, organizationId?: string) {
-    const active = activeOrganizationDataRuntime(
-      this.runtimeService,
-      organizationId,
-    );
-    if (!active || userId.length === 0) {
-      return null;
-    }
-    return withVerifiedUserLeaveRequest(
-      await loadLocalOrganizationUserDetail({
-        currentUserId: active.userId,
-        execSql: active.runtime.infra.execSql,
-        organizationId: active.organizationId,
-        userId,
-      }),
-      active.organizationId,
-      leaveRequestVerifier(this.runtimeService, active.runtime, active),
-    );
+  loadLocalUserDetail(userId: string, organizationId?: string) {
+    return loadLocalOrgUserDetail(this.runtimeService, userId, organizationId);
   }
 
   reconcile(
@@ -258,7 +211,16 @@ class OrganizationReadModelCoordinatorImpl
     )
       .then(
         (presented) => {
-          if (presented) presentedCursors.set(key, presented.readModelCursor);
+          if (presented) {
+            presentedCursors.set(key, presented.readModelCursor);
+            if (kind === "feed") {
+              notifyAdminFeedReconciled(
+                this.onAdminFeedReconciled,
+                presented,
+                active.organizationId,
+              );
+            }
+          }
           // A delta that did not apply leaves what was presented standing.
           else if (kind === "feed") presentedCursors.delete(key);
           return presented;
@@ -480,13 +442,21 @@ class OrganizationReadModelCoordinatorImpl
 
 export function createOrganizationReadModelCoordinator(
   runtimeService: InternalRuntime,
+  options?: {
+    readonly onAdminFeedReconciled?: AdminFeedReconciledHandler | undefined;
+  },
 ): OrganizationReadModelCoordinator {
   const existing = coordinatorsByRuntime.get(runtimeService);
   if (existing) {
+    if (options?.onAdminFeedReconciled) {
+      existing.setAdminFeedReconciledHandler(options.onAdminFeedReconciled);
+    }
     return existing;
   }
-
-  const coordinator = new OrganizationReadModelCoordinatorImpl(runtimeService);
+  const coordinator = new OrganizationReadModelCoordinatorImpl(
+    runtimeService,
+    options?.onAdminFeedReconciled,
+  );
   coordinatorsByRuntime.set(runtimeService, coordinator);
   return coordinator;
 }

@@ -1,11 +1,19 @@
 import { expect, test } from "bun:test";
 import {
+  commitOrganizationGroupPolicyOperation,
   createContainerWithMetadataDocumentOperation,
   documentSyncOperation,
+  linkDocumentOperation,
+  moveContainerOperation,
   rekeyContainerOperation,
+  shareContainerOperation,
   webSocketTicketOperation,
 } from "@tearleads/validators/operation";
-import { SESSION_ERROR_CODES } from "@tearleads/validators/response";
+import {
+  CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE,
+  SESSION_ERROR_CODES,
+} from "@tearleads/validators/response";
+import { MAX_ROTATION_CONTAINER_REKEYS } from "@tearleads/validators/util";
 import {
   describeErrorResponse,
   isRefreshableSessionError,
@@ -298,3 +306,59 @@ test("describeErrorResponse rejects a malformed container id list", async () => 
     await describeErrorResponse(response, rekeyContainerOperation),
   ).not.toHaveProperty("requiredContainerIds");
 });
+
+test("describeErrorResponse accepts up to MAX_ROTATION_CONTAINER_REKEYS (256) descendant ids and rejects overflow", async () => {
+  const atCap = Array.from(
+    { length: MAX_ROTATION_CONTAINER_REKEYS },
+    (_, index) => `container-${index}`,
+  );
+  const accepted = await describeErrorResponse(
+    Response.json(
+      {
+        code: "container_descendant_rekeys_required",
+        error: "Container rotation must carry its descendant rekeys",
+        requiredContainerIds: atCap,
+      },
+      { status: 409 },
+    ),
+    rekeyContainerOperation,
+  );
+  expect(accepted.code).toBe("container_descendant_rekeys_required");
+  expect(accepted.requiredContainerIds).toEqual(atCap);
+
+  const rejected = await describeErrorResponse(
+    Response.json(
+      {
+        code: "container_descendant_rekeys_required",
+        error: "Container rotation must carry its descendant rekeys",
+        requiredContainerIds: [...atCap, "overflow"],
+      },
+      { status: 409 },
+    ),
+    rekeyContainerOperation,
+  );
+  expect(rejected.code).toBeNull();
+  expect(rejected).not.toHaveProperty("requiredContainerIds");
+});
+
+test.each([
+  ["share", shareContainerOperation],
+  ["move", moveContainerOperation],
+  ["link", linkDocumentOperation],
+  ["group policy commit", commitOrganizationGroupPolicyOperation],
+] as const)(
+  "describeErrorResponse preserves container_carried_rekey_limit_reached on %s 409",
+  async (_label, operation) => {
+    const response = Response.json(
+      {
+        code: CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE,
+        error: "Organization carried descendant rekey limit reached",
+      },
+      { status: 409 },
+    );
+    expect(await describeErrorResponse(response, operation)).toMatchObject({
+      code: CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE,
+      error: "Organization carried descendant rekey limit reached",
+    });
+  },
+);

@@ -4,8 +4,9 @@
  * must occur in the TLA+ module that table documents (the nearest `.tla`
  * link above it), and every backticked production seam must occur in
  * production package source — with all segments of a dotted seam like
- * `Type.member` found together in one file. The registry below pins exactly
- * which documents carry maps and how many, so a whole table cannot vanish or
+ * `Type.member` found together in one file. The registry in
+ * `scripts/protocol/formalAbstractionMapRegistry.ts` pins exactly which
+ * documents carry maps and how many, so a whole table cannot vanish or
  * change headers without failing. A rename or deletion on either side of a
  * map fails this check instead of silently making the documentation
  * prose-only.
@@ -13,84 +14,12 @@
 
 import { dirname, join, relative, resolve } from "node:path";
 import { checkRoot } from "../lib/checkRoot";
+import { EXPECTED_ABSTRACTION_MAP_TABLES } from "./formalAbstractionMapRegistry";
 import { readSourceFiles, walkFiles } from "./formalSourceFiles";
 
 const TABLE_HEADER_PATTERN =
   /^\|\s*Model action(?: or predicate)?\s*\|\s*Production (?:implementation|seam)\s*\|$/;
 const TLA_LINK_PATTERN = /\(([^()\s]+\.tla)\)/g;
-
-/** Every document that carries abstraction-map tables, with its exact count. */
-const EXPECTED_TABLES: Readonly<Record<string, number>> = {
-  "formal/blob-attachments/AttachmentBindDocumentVersion.md": 1,
-  "formal/blob-attachments/AttachmentReaddReconcile.md": 1,
-  "formal/blob-attachments/AttachmentRemovedSlotDetach.md": 1,
-  "formal/blob-attachments/PendingAttachmentDetach.md": 1,
-  "formal/container-keying/ContainerGrantScope.md": 1,
-  "formal/document-sync/CatchUpCoordination.md": 1,
-  "formal/document-sync/DocumentLanePolling.md": 1,
-  "formal/document-sync/DocumentListingConvergence.md": 1,
-  "formal/document-sync/EmptyFrontierUnlink.md": 1,
-  "formal/document-sync/MetadataListingConvergence.md": 1,
-  "formal/document-sync/SharedDatabaseListing.md": 1,
-  "formal/document-sync/VoidUpdateProgress.md": 1,
-  "formal/local-trust/PurgeRecovery.md": 1,
-  "formal/local-trust/SubtreePurgeScope.md": 1,
-  "formal/local-trust/SessionRetryIdentity.md": 1,
-  "formal/local-trust/TransactionLease.md": 1,
-  "formal/local-trust/PrincipalAcknowledgementRace.md": 1,
-  "formal/local-trust/SystemDestination.md": 1,
-  "formal/local-trust/RootDocumentPriming.md": 1,
-  "formal/local-trust/ContainerAuthoring.md": 1,
-  "formal/backup-restore/TerminalAnchors.md": 1,
-  "formal/container-keying/ContainerDeletion.md": 1,
-  "formal/container-keying/ContainerDepth.md": 1,
-  "formal/container-keying/ContainerTombstoneRecovery.md": 1,
-  "formal/local-trust/OrganizationScope.md": 1,
-  "formal/container-keying/NoBrickedDevice.md": 1,
-  "formal/container-keying/ManifestHistory.md": 1,
-  "formal/container-keying/PrincipalHistory.md": 1,
-  "formal/container-keying/PrincipalHistoryPages.md": 1,
-  "formal/container-keying/PrincipalHistoryResume.md": 1,
-  "formal/container-keying/PrincipalRecoveryReuse.md": 1,
-  "formal/container-keying/GroupGrantRevocation.md": 1,
-  "formal/container-keying/OrganizationDirectoryKey.md": 1,
-  "formal/container-keying/KeyringReachability.md": 1,
-  "formal/container-keying/InaccessibleIntermediateRepair.md": 1,
-  "formal/container-keying/PrincipalReferenceProgress.md": 1,
-  "formal/document-sync/AttachmentContentIdentity.md": 1,
-  "formal/blob-attachments/BlobSourceAuthority.md": 1,
-  "formal/blob-attachments/StagePromotion.md": 1,
-  "formal/document-sync/AttachmentKeyReachability.md": 1,
-  "formal/document-sync/BaselineCursorCoverage.md": 1,
-  "formal/document-sync/BaselineDominance.md": 1,
-  "formal/document-sync/BlobEnvelopeAuthority.md": 1,
-  "formal/document-sync/ContentKeyCommitment.md": 1,
-  "formal/document-sync/ContentWriteAuthority.md": 1,
-  "formal/document-sync/DeferredTailSettlement.md": 1,
-  "formal/document-sync/DiscoveryLaneResumption.md": 1,
-  "formal/document-sync/OutgoingQueueMerge.md": 1,
-  "formal/document-sync/PeerOwnership.md": 1,
-  "formal/document-sync/RawHistoryRecovery.md": 1,
-  "formal/document-sync/RestartProbeConvergence.md": 1,
-  "formal/document-sync/SharedCopyReclaim.md": 1,
-  "formal/document-sync/StagedBaselineCommit.md": 1,
-  "formal/document-sync/SyncLaneConcurrency.md": 1,
-  "formal/local-trust/UnacknowledgedInput.md": 1,
-  "formal/local-trust/ContainerCreateAdoption.md": 1,
-  "formal/local-trust/ContainerMoveReplay.md": 1,
-  "formal/local-trust/SystemSlotFold.md": 1,
-  "formal/local-trust/CanonicalMeSelection.md": 1,
-  "formal/local-trust/ContactAddressRecovery.md": 1,
-  "formal/local-trust/ProfileDocumentIdentity.md": 1,
-  "formal/local-trust/QueuedDocumentCreate.md": 1,
-  "formal/local-trust/DocumentMovePlacement.md": 1,
-  "formal/local-trust/DurableIdentityBinding.md": 1,
-  "formal/local-trust/MemberIdentityCommitment.md": 1,
-  "formal/local-trust/MemberIdentityChain.md": 1,
-  "formal/local-trust/UserDeviceChain.md": 1,
-  "formal/realtime/ContainerInterest.md": 1,
-  "formal/realtime/OrganizationReadModelStamps.md": 1,
-};
 
 export interface FormalSourceFile {
   readonly content: string;
@@ -415,14 +344,14 @@ export function verifyAbstractionMaps(input: {
     const found = tablesByDoc.get(doc) ?? 0;
     if (found !== expected) {
       problems.push(
-        `${doc}: expected ${expected} abstraction-map tables, found ${found}. Update the registry in scripts/protocol/lintFormalAbstractionMaps.ts alongside intentional map changes.`,
+        `${doc}: expected ${expected} abstraction-map tables, found ${found}. Update the registry in scripts/protocol/formalAbstractionMapRegistry.ts alongside intentional map changes.`,
       );
     }
   }
   for (const [doc, found] of tablesByDoc) {
     if (!(doc in input.expectedTables)) {
       problems.push(
-        `${doc}: carries ${found} abstraction-map tables but is not registered in scripts/protocol/lintFormalAbstractionMaps.ts.`,
+        `${doc}: carries ${found} abstraction-map tables but is not registered in scripts/protocol/formalAbstractionMapRegistry.ts.`,
       );
     }
   }
@@ -475,7 +404,7 @@ if (import.meta.main) {
 
   const problems = verifyAbstractionMaps({
     docs,
-    expectedTables: EXPECTED_TABLES,
+    expectedTables: EXPECTED_ABSTRACTION_MAP_TABLES,
     modulesByPath: new Map(
       modules.map((module) => [module.path, module.content]),
     ),

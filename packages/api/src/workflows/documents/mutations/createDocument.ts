@@ -311,6 +311,9 @@ async function persistCreatedDocumentArtifacts(
     { verifiedManifest: manifest },
     input.executor,
   );
+  // Epoch-1 document creates always have a single linked container (enforced
+  // by `verifyDocumentLinkSetManifest`), so only `document.link` can reach >= 2
+  // links and grow the organization's carried-rekey closure.
   await markStoredDocumentManifest(input.executor, manifest.manifestHash);
   await recordDocumentManifestObservationInTransaction(input.executor, {
     documentId: manifest.state.documentId,

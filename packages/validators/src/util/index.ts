@@ -45,6 +45,19 @@ export {
 } from "./containerKekKeyringWire";
 export { MAX_CONTAINER_PATH_LENGTH } from "./containerLimits";
 export {
+  DOCUMENT_DEK_LOG_PAGE_LIMIT,
+  DocumentContentKeyKeyringWireRecordSchema,
+  DocumentContentKeyPredecessorBridgeWireRecordSchema,
+  isDocumentContentKeyKeyringWireRecord,
+  isDocumentContentKeyPredecessorBridgeWireRecord,
+  MAX_DOCUMENT_CONTENT_KEY_EPOCH,
+  MAX_SEALED_DOCUMENT_CONTENT_KEY_KEYRING_BASE64_LENGTH,
+  SEALED_DOCUMENT_CONTENT_KEY_KEYRING_AEAD_OVERHEAD_BYTES,
+  SEALED_DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES,
+  SEALED_DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES,
+  sealedDocumentContentKeyKeyringBytes,
+} from "./documentContentKeyWire";
+export {
   DOCUMENT_BASELINE_STAGE_BUSY_RETRY_AFTER_SECONDS,
   DOCUMENT_BASELINE_STAGE_IDLE_SECONDS,
   DOCUMENT_BASELINE_STAGE_MAX_SECONDS,

@@ -26,15 +26,16 @@ import type { DocumentRecord } from "../../persistence/documents/records";
 import type { DocumentBaselineStageApi } from "./sync/baselineStageApi";
 import type { DocumentSyncSubmitFailure } from "./sync/syncSubmitFailure";
 
-export { DOCUMENT_ENCRYPTED_LORO_UPDATE_FORMAT } from "@tearleads/crypto";
+export {
+  DOCUMENT_CONTENT_RECORD_HKDF_SALT,
+  DOCUMENT_ENCRYPTED_LORO_UPDATE_FORMAT,
+} from "@tearleads/crypto";
 export const DOCUMENT_CONTENT_RECORD_KEY_INFO_DOMAIN =
   "tearleads.document.content-record-key-info";
 export const DOCUMENT_CONTENT_RECORD_PLAINTEXT_HASH_KEY_INFO_DOMAIN =
   "tearleads.document.content-record-plaintext-hash-key-info";
 export const DOCUMENT_CONTENT_RECORD_AAD_DOMAIN =
   "tearleads.document.content-record-aad";
-export const DOCUMENT_CONTENT_RECORD_HKDF_SALT: Uint8Array<ArrayBuffer> =
-  new TextEncoder().encode("tearleads.document.content-record-hkdf-salt");
 export const TEXT_ENCODER = new TextEncoder();
 
 export type DocumentCreateAuthor = ContainerMutationAuthor;

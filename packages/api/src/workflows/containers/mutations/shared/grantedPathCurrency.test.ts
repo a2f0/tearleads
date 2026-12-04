@@ -32,18 +32,18 @@ test("a fully current closure refuses nothing", () => {
   ).toBeNull();
 });
 
-// A revocation must never be blockable by the size of a tree, so an overflowing
-// closure is owed only as its parent-first prefix.
+// Structural guards at share, link, and move keep every reachable tree within
+// MAX_ROTATION_CONTAINER_REKEYS, so requiredCarriedRekeys never waives stranded
+// levels past the cap.
 
-test("past the limit only the parent-first prefix is owed", () => {
+test("no lazy-remainder waiver: any stranded level in a closure owes the whole closure", () => {
   const overflowing = levels(MAX_ROTATION_CONTAINER_REKEYS + 2);
-  const prefix = overflowing.slice(0, MAX_ROTATION_CONTAINER_REKEYS);
   expect(
     requiredCarriedRekeys({
       closureIds: overflowing,
       strandedIds: new Set(overflowing.slice(MAX_ROTATION_CONTAINER_REKEYS)),
     }),
-  ).toBeNull();
+  ).toEqual(overflowing);
   expect(
     requiredCarriedRekeys({
       closureIds: overflowing,
@@ -51,7 +51,7 @@ test("past the limit only the parent-first prefix is owed", () => {
         overflowing.slice(MAX_ROTATION_CONTAINER_REKEYS - 1),
       ),
     }),
-  ).toEqual(prefix);
+  ).toEqual(overflowing);
 });
 
 // Unkeyed levels wrap nothing to their parent, so they are never stranded, but
@@ -106,6 +106,21 @@ test("a container rotated below another is still owed", () => {
 test("a grant directly below the rotation, or on another branch, owes nothing", () => {
   expect(owedLevelsOnChain([level("a")], new Set(["a"]))).toEqual([]);
   expect(owedLevelsOnChain(chain, new Set(["elsewhere"]))).toEqual([]);
+});
+
+// For a multi-linked container `b` sitting directly below rotated `a`, the
+// chain starts at `b` itself (`[b, a]`), so `b` is owed; rotating `b` alone
+// owes nothing.
+test("a multi-linked container chain starting at itself owes itself below a rotated ancestor", () => {
+  expect(owedLevelsOnChain([level("b"), level("a")], new Set(["a"]))).toEqual([
+    level("b"),
+  ]);
+  expect(owedLevelsOnChain([level("b"), level("a")], new Set(["b"]))).toEqual(
+    [],
+  );
+  expect(
+    owedLevelsOnChain([level("b"), level("a")], new Set(["a", "b"])),
+  ).toEqual([level("b")]);
 });
 
 // Create and move cap tree depth. The bounded walk still fails safe for a
