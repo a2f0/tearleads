@@ -12,6 +12,7 @@ import {
 } from "@tearleads/crypto";
 import { ProjectionDependencyUnavailableError } from "../shared/dependencyUnavailable";
 import {
+  type CachedUserDeviceChainEntry,
   createUserDeviceChainMemoryCache,
   type UserDeviceChainMemoryCache,
 } from "./deviceChainCache";
@@ -22,7 +23,12 @@ import type {
   UserEncryptionKeyTarget,
   ValidatedUserIdentityCandidate,
 } from "./types";
-import type { UserDeviceChainCheckpointStore } from "./userDeviceChainCheckpointStore";
+import {
+  checkpointScopeForIdentity,
+  persistVerifiedChainCheckpoint,
+  type UserDeviceChainCheckpointReadScope,
+  type UserDeviceChainCheckpointStore,
+} from "./userDeviceChainCheckpointStore";
 
 /** One served page of a user's device chain, oldest link first. */
 export interface UserDeviceChainPage {
@@ -220,23 +226,18 @@ function chainKey(identity: ValidatedUserIdentityCandidate): string {
 
 async function readAndPersistChain(input: {
   readonly cache: UserDeviceChainMemoryCache;
-  readonly checkpointStore?: UserDeviceChainCheckpointStore | undefined;
   readonly identity: ValidatedUserIdentityCandidate;
   readonly key: string;
   readonly requestedStateHash?: string | undefined;
-  readonly satisfiedBy: (held: UserDeviceChainProgress | null) => boolean;
+  readonly satisfiedBy: (held: CachedUserDeviceChainEntry | null) => boolean;
+  readonly scopedCheckpoints?: UserDeviceChainCheckpointReadScope | undefined;
   readonly source: UserDeviceChainSource;
 }): Promise<UserDeviceChainProgress | null> {
-  const held = input.cache.get(input.key);
-  if (input.satisfiedBy(held)) return held;
-  const scopedCheckpoints =
-    input.checkpointStore?.beginRead?.() ?? input.checkpointStore;
-  const checkpointScope = {
-    identityTrustDomain: input.identity.identityTrustDomain,
-    rootRecoveryKeyFingerprint: input.identity.encapsulationKeyFingerprint,
-    rootSigningKeyFingerprint: input.identity.signingKeyFingerprint,
-    userId: input.identity.userId,
-  };
+  const heldEntry = input.cache.getEntry(input.key);
+  if (input.satisfiedBy(heldEntry)) return heldEntry?.progress ?? null;
+  const held = heldEntry?.progress ?? null;
+  const scopedCheckpoints = input.scopedCheckpoints;
+  const checkpointScope = checkpointScopeForIdentity(input.identity);
   const checkpoint = scopedCheckpoints
     ? await scopedCheckpoints.load(checkpointScope)
     : null;
@@ -255,19 +256,21 @@ async function readAndPersistChain(input: {
     extended,
     input.identity.userId,
   );
-  const headHash = merged.stateHashes[merged.head.version - 1];
-  if (
-    scopedCheckpoints &&
-    headHash &&
-    (!checkpoint || merged.head.version > checkpoint.version)
-  ) {
-    await scopedCheckpoints.save({
-      ...checkpointScope,
-      stateHash: headHash,
-      version: merged.head.version,
+  let persistedScope: unknown = null;
+  if (scopedCheckpoints) {
+    const saved = await persistVerifiedChainCheckpoint({
+      checkpoint,
+      headHash: merged.stateHashes[merged.head.version - 1],
+      headVersion: merged.head.version,
+      scope: checkpointScope,
+      scopedCheckpoints,
     });
+    // Never cache an un-checkpointed chain when a checkpointStore is active so
+    // a later read once the scope's DB is ready still persists the checkpoint.
+    if (!saved) return merged;
+    persistedScope = scopedCheckpoints.scopeToken;
   }
-  input.cache.set(input.key, merged);
+  input.cache.set(input.key, merged, persistedScope);
   if (
     input.requestedStateHash &&
     !merged.stateHashes.includes(input.requestedStateHash)
@@ -279,6 +282,22 @@ async function readAndPersistChain(input: {
     );
   }
   return merged;
+}
+
+function enqueueChainRead<T>(
+  reads: Map<string, Promise<unknown>>,
+  key: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const read = (reads.get(key) ?? Promise.resolve())
+    .catch(() => undefined)
+    .then(work);
+  reads.set(key, read);
+  const forget = () => {
+    if (reads.get(key) === read) reads.delete(key);
+  };
+  read.then(forget, forget);
+  return read;
 }
 
 /**
@@ -305,52 +324,35 @@ export function createUserDeviceChainResolver(
   const cache = createUserDeviceChainMemoryCache(options);
   const reads = new Map<string, Promise<unknown>>();
 
-  const readChain = (
-    key: string,
-    identity: ValidatedUserIdentityCandidate,
-    satisfiedBy: (held: UserDeviceChainProgress | null) => boolean,
-    requestedStateHash?: string,
-  ): Promise<UserDeviceChainProgress | null> => {
-    const read = (reads.get(key) ?? Promise.resolve())
-      .catch(() => undefined)
-      .then(() =>
-        readAndPersistChain({
-          cache,
-          checkpointStore: options?.checkpointStore,
-          identity,
-          key,
-          requestedStateHash,
-          satisfiedBy,
-          source,
-        }),
-      );
-    reads.set(key, read);
-    const forget = () => {
-      if (reads.get(key) === read) reads.delete(key);
-    };
-    read.then(forget, forget);
-    return read;
-  };
-
   const resolveUserDeviceChain: UserDeviceChainResolver = async (
     identity,
     resolveOptions,
   ) => {
     const key = chainKey(identity);
-    const held = cache.get(key);
     const stateHash = resolveOptions?.stateHash;
     const refresh = resolveOptions?.refresh === true;
-    const isHit = (current: UserDeviceChainProgress | null) =>
-      current !== null &&
-      (!stateHash ||
-        current.stateHashes.includes(stateHash) ||
-        cache.isNegativeCached(key, current.head.version, stateHash));
-    if (!refresh && isHit(held)) return held;
-    return readChain(
-      key,
-      identity,
-      (current) => !refresh && isHit(current),
-      stateHash,
+    const isHit = (entry: CachedUserDeviceChainEntry | null) =>
+      cache.isHitForRequest({
+        currentScopeToken: options?.checkpointStore
+          ? () => options.checkpointStore?.currentScopeToken() ?? null
+          : undefined,
+        entry,
+        key,
+        stateHash,
+      });
+    const held = cache.getEntry(key);
+    if (!refresh && isHit(held)) return held?.progress ?? null;
+    const scopedCheckpoints = options?.checkpointStore?.beginRead();
+    return enqueueChainRead(reads, key, () =>
+      readAndPersistChain({
+        cache,
+        identity,
+        key,
+        requestedStateHash: stateHash,
+        satisfiedBy: (current) => !refresh && isHit(current),
+        scopedCheckpoints,
+        source,
+      }),
     );
   };
 

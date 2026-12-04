@@ -366,11 +366,15 @@ event with the root key, which is as valid: it takes an explicit root signing
 context, like the policy change it accompanies.
 
 The SDK holds verified chains in a bounded in-memory LRU cache (with a
-head-version-keyed negative cache for unknown state citations) and persists
-each verified `(identityTrustDomain, userId, version, stateHash)` checkpoint in
-SQLite (`user_device_chain_checkpoints`,
+head-version-keyed, TTL-bounded negative cache for unknown state citations) and
+persists each verified checkpoint keyed by the full root identity
+(`identityTrustDomain`, `userId`, `rootSigningKeyFingerprint`, and
+`rootRecoveryKeyFingerprint`, storing `version` and `stateHash`) in SQLite
+(`user_device_chain_checkpoints`,
 [`userDeviceChainCheckpointStore.ts`](../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceChainCheckpointStore.ts)),
-so rollback and equivocation are refused across app restarts and LRU evictions.
+so rollback and equivocation are refused across app restarts and LRU evictions
+without letting an unpinned or substituted identity poison an honest user's
+checkpoint.
 
 ## Managing devices
 

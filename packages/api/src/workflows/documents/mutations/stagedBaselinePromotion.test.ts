@@ -407,7 +407,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   60_000,
 );
 
-test("promoted staged baseline records the device writerKeyFingerprint in document_updates.author_fingerprint", async () => {
+test("promoted staged baseline copies finalHeader.writerKeyFingerprint into document_updates.author_fingerprint", async () => {
   const deviceKeyFingerprint = "d".repeat(64);
   const { documentId, promote } = await stagedGroup({
     writerKeyFingerprint: deviceKeyFingerprint,

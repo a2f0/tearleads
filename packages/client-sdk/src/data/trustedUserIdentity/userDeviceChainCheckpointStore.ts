@@ -1,4 +1,7 @@
-import { KeyingVerificationError } from "@tearleads/crypto";
+import {
+  KeyingVerificationError,
+  type UserDeviceStateCheckpoint,
+} from "@tearleads/crypto";
 import { and, eq } from "drizzle-orm";
 import {
   trustedUserIdentityPinTables,
@@ -11,12 +14,6 @@ import {
   runSerializedSqlMutation,
 } from "../sqlite/sqlSchema";
 
-export interface UserDeviceChainCheckpoint {
-  readonly stateHash: string;
-  readonly userId: string;
-  readonly version: number;
-}
-
 export interface UserDeviceChainCheckpointScope {
   readonly identityTrustDomain: string;
   readonly rootRecoveryKeyFingerprint: string;
@@ -24,21 +21,39 @@ export interface UserDeviceChainCheckpointScope {
   readonly userId: string;
 }
 
-export interface UserDeviceChainCheckpointStore {
-  /**
-   * Captures a consistent database/scope handle for one chain read so a
-   * mid-read database switch cannot save a checkpoint into another scope's DB.
-   */
-  beginRead?(): UserDeviceChainCheckpointStore;
+export interface UserDeviceChainCheckpointReadScope {
+  /** Token identifying the database/scope captured for this read, or null if unavailable. */
+  readonly scopeToken: unknown;
+  isCurrent(): boolean;
   load(
     scope: UserDeviceChainCheckpointScope,
-  ): Promise<UserDeviceChainCheckpoint | null>;
+  ): Promise<UserDeviceStateCheckpoint | null>;
+  /**
+   * Persists the checkpoint if the captured database/scope is still current.
+   * Returns `true` if durably present in that database, `false` if skipped.
+   */
   save(
     input: UserDeviceChainCheckpointScope & {
       readonly stateHash: string;
       readonly version: number;
     },
-  ): Promise<void>;
+  ): Promise<boolean>;
+}
+
+export interface UserDeviceChainCheckpointStore {
+  /** Captures a consistent database/scope handle for one chain read. */
+  beginRead(): UserDeviceChainCheckpointReadScope;
+  /** Returns the currently active database/scope token, or null when DB is not ready. */
+  currentScopeToken(): unknown;
+  load(
+    scope: UserDeviceChainCheckpointScope,
+  ): Promise<UserDeviceStateCheckpoint | null>;
+  save(
+    input: UserDeviceChainCheckpointScope & {
+      readonly stateHash: string;
+      readonly version: number;
+    },
+  ): Promise<boolean>;
 }
 
 function assertMonotonicCheckpointTransition(
@@ -88,7 +103,7 @@ function scopeFilter(scope: UserDeviceChainCheckpointScope) {
 async function loadCheckpointFromDb(
   execSql: ExecSql,
   scope: UserDeviceChainCheckpointScope,
-): Promise<UserDeviceChainCheckpoint | null> {
+): Promise<UserDeviceStateCheckpoint | null> {
   await ensureSqlTables(execSql, trustedUserIdentityPinTables);
   const db = getClientSQLitePersistenceRuntime(execSql).db;
   const rows = await db
@@ -163,6 +178,38 @@ async function saveCheckpointToDb(
   });
 }
 
+export function checkpointScopeForIdentity(identity: {
+  readonly encapsulationKeyFingerprint: string;
+  readonly identityTrustDomain: string;
+  readonly signingKeyFingerprint: string;
+  readonly userId: string;
+}): UserDeviceChainCheckpointScope {
+  return {
+    identityTrustDomain: identity.identityTrustDomain,
+    rootRecoveryKeyFingerprint: identity.encapsulationKeyFingerprint,
+    rootSigningKeyFingerprint: identity.signingKeyFingerprint,
+    userId: identity.userId,
+  };
+}
+
+export async function persistVerifiedChainCheckpoint(input: {
+  readonly checkpoint: UserDeviceStateCheckpoint | null;
+  readonly headHash: string | undefined;
+  readonly headVersion: number;
+  readonly scope: UserDeviceChainCheckpointScope;
+  readonly scopedCheckpoints: UserDeviceChainCheckpointReadScope;
+}): Promise<boolean> {
+  const needsSave =
+    !input.checkpoint || input.headVersion > input.checkpoint.version;
+  if (!needsSave) return input.scopedCheckpoints.isCurrent();
+  if (!input.headHash) return false;
+  return input.scopedCheckpoints.save({
+    ...input.scope,
+    stateHash: input.headHash,
+    version: input.headVersion,
+  });
+}
+
 /**
  * Creates a SQLite-backed monotonic checkpoint store for verified user device
  * chains, keyed by the full root identity and fenced by `(execSql, scopeGeneration)`.
@@ -171,35 +218,30 @@ export function createSqliteUserDeviceChainCheckpointStore(
   getExecSql: () => ExecSql | null,
   getScopeGeneration?: () => unknown,
 ): UserDeviceChainCheckpointStore {
-  const createScoped = (
-    capturedExecSql: ExecSql | null,
-    capturedGeneration: unknown,
-  ): UserDeviceChainCheckpointStore => ({
-    async load(scope) {
-      if (!capturedExecSql) return null;
-      if (
-        getExecSql() !== capturedExecSql ||
-        (getScopeGeneration && getScopeGeneration() !== capturedGeneration)
-      ) {
-        return null;
-      }
-      return loadCheckpointFromDb(capturedExecSql, scope);
-    },
-    async save(input) {
-      if (!capturedExecSql) return;
-      if (
-        getExecSql() !== capturedExecSql ||
-        (getScopeGeneration && getScopeGeneration() !== capturedGeneration)
-      ) {
-        return;
-      }
-      await saveCheckpointToDb(capturedExecSql, input);
-    },
-  });
-
   return {
     beginRead() {
-      return createScoped(getExecSql(), getScopeGeneration?.());
+      const capturedExecSql = getExecSql();
+      const capturedGeneration = getScopeGeneration?.();
+      const isCurrent = () =>
+        capturedExecSql !== null &&
+        getExecSql() === capturedExecSql &&
+        (!getScopeGeneration || getScopeGeneration() === capturedGeneration);
+      return {
+        isCurrent,
+        scopeToken: capturedExecSql,
+        async load(scope) {
+          if (!capturedExecSql || !isCurrent()) return null;
+          return loadCheckpointFromDb(capturedExecSql, scope);
+        },
+        async save(input) {
+          if (!capturedExecSql || !isCurrent()) return false;
+          await saveCheckpointToDb(capturedExecSql, input);
+          return true;
+        },
+      };
+    },
+    currentScopeToken() {
+      return getExecSql();
     },
     async load(scope) {
       const execSql = getExecSql();
@@ -207,8 +249,9 @@ export function createSqliteUserDeviceChainCheckpointStore(
     },
     async save(input) {
       const execSql = getExecSql();
-      if (!execSql) return;
+      if (!execSql) return false;
       await saveCheckpointToDb(execSql, input);
+      return true;
     },
   };
 }

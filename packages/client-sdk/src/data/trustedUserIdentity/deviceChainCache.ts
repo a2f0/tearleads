@@ -7,15 +7,47 @@ const MAX_NEGATIVE_HASHES_PER_CHAIN = 64;
 /** Bounded TTL for negative-cached unknown stateHash misses so a lagging server view recovers. */
 const DEFAULT_NEGATIVE_HASH_TTL_MS = 30_000;
 
+export interface CachedUserDeviceChainEntry {
+  readonly persistedScope: unknown;
+  readonly progress: UserDeviceChainProgress;
+}
+
 export interface UserDeviceChainMemoryCache {
   get(key: string): UserDeviceChainProgress | null;
-  set(key: string, progress: UserDeviceChainProgress): void;
-  isNegativeCached(
+  getEntry(key: string): CachedUserDeviceChainEntry | null;
+  isHitForRequest(input: {
+    readonly currentScopeToken?: (() => unknown) | undefined;
+    readonly entry: CachedUserDeviceChainEntry | null;
+    readonly key: string;
+    readonly stateHash?: string | undefined;
+  }): boolean;
+  set(
     key: string,
-    headVersion: number,
-    stateHash: string,
-  ): boolean;
+    progress: UserDeviceChainProgress,
+    persistedScope?: unknown,
+  ): void;
   recordNegativeHash(key: string, headVersion: number, stateHash: string): void;
+}
+
+interface NegativeHashBucket {
+  readonly expiresByHash: Map<string, number>;
+  readonly headVersion: number;
+}
+
+function isNegativeHashActive(
+  bucket: NegativeHashBucket | undefined,
+  headVersion: number,
+  stateHash: string,
+  nowMs: number,
+): boolean {
+  if (!bucket || bucket.headVersion !== headVersion) return false;
+  const expiresAt = bucket.expiresByHash.get(stateHash);
+  if (expiresAt === undefined) return false;
+  if (nowMs >= expiresAt) {
+    bucket.expiresByHash.delete(stateHash);
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -39,48 +71,56 @@ export function createUserDeviceChainMemoryCache(options?: {
     options?.negativeTtlMs ?? DEFAULT_NEGATIVE_HASH_TTL_MS,
   );
   const now = options?.now ?? Date.now;
-  const chains = new Map<string, UserDeviceChainProgress>();
-  const negativeHashes = new Map<
-    string,
-    {
-      readonly headVersion: number;
-      readonly expiresByHash: Map<string, number>;
-    }
-  >();
+  const chains = new Map<string, CachedUserDeviceChainEntry>();
+  const negativeHashes = new Map<string, NegativeHashBucket>();
+
+  const getEntry = (key: string): CachedUserDeviceChainEntry | null => {
+    const held = chains.get(key);
+    if (!held) return null;
+    chains.delete(key);
+    chains.set(key, held);
+    return held;
+  };
 
   return {
     get(key) {
-      const held = chains.get(key);
-      if (!held) return null;
-      // Refresh recency for LRU ordering.
-      chains.delete(key);
-      chains.set(key, held);
-      return held;
+      return getEntry(key)?.progress ?? null;
     },
-    set(key, progress) {
+    getEntry,
+    isHitForRequest(input) {
+      if (!input.entry) return false;
+      if (input.currentScopeToken) {
+        const liveScope = input.currentScopeToken();
+        if (liveScope === null || input.entry.persistedScope !== liveScope) {
+          return false;
+        }
+      }
+      return (
+        !input.stateHash ||
+        input.entry.progress.stateHashes.includes(input.stateHash) ||
+        isNegativeHashActive(
+          negativeHashes.get(input.key),
+          input.entry.progress.head.version,
+          input.stateHash,
+          now(),
+        )
+      );
+    },
+    set(key, progress, persistedScope = null) {
+      // Same-version equivocation is refused upstream in mergeConsistentChainProgress,
+      // so clearing negative entries only when head.version advances is safe.
       const existingNeg = negativeHashes.get(key);
       if (existingNeg && existingNeg.headVersion !== progress.head.version) {
         negativeHashes.delete(key);
       }
       chains.delete(key);
-      chains.set(key, progress);
+      chains.set(key, { persistedScope, progress });
       while (chains.size > cap) {
         const oldest = chains.keys().next().value;
         if (oldest === undefined) break;
         chains.delete(oldest);
         negativeHashes.delete(oldest);
       }
-    },
-    isNegativeCached(key, headVersion, stateHash) {
-      const entry = negativeHashes.get(key);
-      if (!entry || entry.headVersion !== headVersion) return false;
-      const expiresAt = entry.expiresByHash.get(stateHash);
-      if (expiresAt === undefined) return false;
-      if (now() >= expiresAt) {
-        entry.expiresByHash.delete(stateHash);
-        return false;
-      }
-      return true;
     },
     recordNegativeHash(key, headVersion, stateHash) {
       if (ttlMs === 0) return;
