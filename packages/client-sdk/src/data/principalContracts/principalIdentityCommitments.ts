@@ -128,6 +128,7 @@ async function publishVerifiedPolicyIdentities(input: {
           identity,
           signerDeviceId: signer.signerDeviceId,
           signingKeyFingerprint: signer.signingKeyFingerprint,
+          userDeviceChain: input.resolveTrustedUserIdentity.userDeviceChain,
         });
         if (!resolvedKey)
           throw new KeyingVerificationError(

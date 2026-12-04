@@ -1,7 +1,8 @@
-import type {
-  PrincipalPolicySignerPublicKey,
-  SigningKeyPair,
-  VerifiedPrincipalPolicyCurrent,
+import {
+  type PrincipalPolicySignerPublicKey,
+  parseArtifactSigner,
+  type SigningKeyPair,
+  type VerifiedPrincipalPolicyCurrent,
 } from "@tearleads/crypto";
 import type { PutPrincipalPolicyRequest } from "@tearleads/validators/request";
 import {
@@ -62,17 +63,39 @@ export type CommittedGroupPolicy = PrincipalPolicyMutationResponse & {
   readonly readModel?: OrganizationReadModelDeltaResponse | undefined;
 };
 
+async function resolveCommittedPolicySigner(
+  input: CommitInput,
+): Promise<PrincipalPolicySignerPublicKey> {
+  if (parseArtifactSigner(input.request.state.signerDeviceId).kind === "root") {
+    const trusted = await input.resolveTrustedUserIdentity(input.signerUserId);
+    if (
+      !trusted ||
+      trusted.signingKeyFingerprint !== input.signingFingerprint
+    ) {
+      throw new Error(
+        "Group policy signer identity could not be verified against trusted pin",
+      );
+    }
+    return {
+      userId: input.signerUserId,
+      signingKeyFingerprint: trusted.signingKeyFingerprint,
+      signingPublicKey: trusted.signingPublicKey,
+    };
+  }
+  return {
+    userId: input.signerUserId,
+    signingKeyFingerprint: input.signingFingerprint,
+    signingPublicKey: input.signingKeyPair.signingPublicKey,
+  };
+}
+
 /** Commit and retain the group, optional roster enrollment and directory together. */
 export async function commitCurrentGroupPolicyMutation(
   input: CommitInput,
 ): Promise<CommittedGroupPolicy> {
   const { context } = input;
   assertProjectionVerificationCurrent(context.stillCurrent);
-  const signer: PrincipalPolicySignerPublicKey = {
-    userId: input.signerUserId,
-    signingKeyFingerprint: input.signingFingerprint,
-    signingPublicKey: input.signingKeyPair.signingPublicKey,
-  };
+  const signer = await resolveCommittedPolicySigner(input);
   const member = input.member
     ? await prepareChange(input.member, signer)
     : null;

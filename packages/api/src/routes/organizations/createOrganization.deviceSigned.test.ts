@@ -109,13 +109,14 @@ test("POST /organizations accepts active device, replays pre-removal commit as 2
     },
   });
   const database = await createTestExecSql("create-org-device-signed-test");
+  let sdk: Tearleads | null = null;
   try {
     await seedSdkUserDeviceEnrollment(
       database.execSql,
       alice,
       API_TEST_IDENTITY_TRUST_DOMAIN,
     );
-    const sdk = new Tearleads({
+    sdk = new Tearleads({
       apiBaseUrl: server.url.toString().replace(/\/$/, ""),
       identityTrustDomain: API_TEST_IDENTITY_TRUST_DOMAIN,
       blobStoreFactory: () => createMemoryBlobStore(),
@@ -189,8 +190,8 @@ test("POST /organizations accepts active device, replays pre-removal commit as 2
       postOrganizations(alice.token, uncommittedRequest),
     );
     expect(freshRes.status).toBe(403);
-    await sdk.dispose();
   } finally {
+    await sdk?.dispose();
     await server.stop(true);
     database.close();
   }

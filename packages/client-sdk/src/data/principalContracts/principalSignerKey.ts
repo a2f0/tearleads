@@ -11,13 +11,6 @@ import type {
   ValidatedUserIdentityCandidate,
 } from "../trustedUserIdentity";
 
-function isUnresolvedDeviceSignerError(error: unknown): boolean {
-  return (
-    error instanceof KeyingVerificationError &&
-    (error.code === "signer_mismatch" || error.code === "missing_dependency")
-  );
-}
-
 async function verifyKeyMatchesFingerprint(
   key: Uint8Array | null,
   fingerprint: string,
@@ -39,7 +32,12 @@ async function resolveDeviceKeyFromChain(input: {
   const progress = await input.userDeviceChain(input.identity, {
     stateHash: input.stateHash,
   });
-  if (!progress) return null;
+  if (!progress) {
+    throw new KeyingVerificationError(
+      "missing_dependency",
+      `${input.identity.userId} has no device chain for the cited signer`,
+    );
+  }
   const resolved = resolveUserDeviceSigner({
     deviceId: input.deviceId,
     progress,
@@ -47,7 +45,7 @@ async function resolveDeviceKeyFromChain(input: {
     stateHash: input.stateHash,
   });
   if (!resolved.ok) {
-    if (isUnresolvedDeviceSignerError(resolved.error)) return null;
+    if (resolved.error.code === "signer_mismatch") return null;
     throw resolved.error;
   }
   if (
@@ -106,9 +104,11 @@ async function resolveDeviceKeyFromFallback(input: {
  * - Live artifacts (`requireActiveAtHead: true`, used for leave requests) also
  *   refuse devices removed at the current device-chain head.
  * - Ordered policy chains additionally run `createPolicyDeviceMonotonicityTracker`
- *   so a removed device cannot sign a later policy state citing a pre-removal
- *   device state once any earlier policy state by that user already proved a
- *   device-chain version at or past that device's removal.
+ *   over each verified bundle/page so a removed device cannot sign a later
+ *   policy state citing a pre-removal device state once an earlier state in
+ *   that bundle/page already proved a device-chain version at or past removal.
+ *   (Paged history checks each page independently; cross-page carry is tracked
+ *   for future hardening.)
  * - Between a device's removal and the user's next policy commit on a surviving
  *   device, an honest server refuses new submissions from the removed device;
  *   without an independent timestamp, a client cannot distinguish a state
@@ -146,6 +146,12 @@ export async function resolvePolicyArtifactSignerPublicKey(input: {
       stateHash: cited.stateHash,
       userDeviceChain: input.userDeviceChain,
     });
+  }
+  if (input.requireActiveAtHead) {
+    throw new KeyingVerificationError(
+      "missing_dependency",
+      "checking active device status at head needs a device chain reader",
+    );
   }
   if (!input.deviceSigner) {
     throw new KeyingVerificationError(

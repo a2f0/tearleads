@@ -198,6 +198,33 @@ test("resolvePolicyArtifactSignerPublicKey verifies root and device signers and 
       userDeviceChain,
     }),
   ).toBeNull();
+
+  // requireActiveAtHead refuses the deviceSigner fallback when no chain reader is supplied
+  await expect(
+    resolvePolicyArtifactSignerPublicKey({
+      deviceSigner: async () => f.phone.signingKeyPair.signingPublicKey,
+      identity: f.identity,
+      requireActiveAtHead: true,
+      signerDeviceId: deviceSignerName({
+        deviceId: f.phone.deviceId,
+        stateHash: f.v1Hash,
+      }),
+      signingKeyFingerprint: f.phoneFp,
+    }),
+  ).rejects.toMatchObject({ code: "missing_dependency" });
+
+  // Null chain progress raises missing_dependency rather than null mismatch
+  await expect(
+    resolvePolicyArtifactSignerPublicKey({
+      identity: f.identity,
+      signerDeviceId: deviceSignerName({
+        deviceId: f.laptop.deviceId,
+        stateHash: f.v2Hash,
+      }),
+      signingKeyFingerprint: f.laptopFp,
+      userDeviceChain: async () => null,
+    }),
+  ).rejects.toMatchObject({ code: "missing_dependency" });
 });
 
 test("createPolicyDeviceMonotonicityTracker rejects a removed device citing pre-removal state after a post-removal state", async () => {

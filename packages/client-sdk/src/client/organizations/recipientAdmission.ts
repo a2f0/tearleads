@@ -136,6 +136,9 @@ async function verifyStagedDeviceSigner(input: {
       input.pin,
     );
     if (direct) return true;
+    // A false verdict against an existing pin is a real mismatch, not a missing
+    // pin; only fall back to the staged candidate when no durable pin exists.
+    if (input.pin) return false;
   }
   const deviceSigner = input.resolver.deviceSigner;
   if (!deviceSigner) return false;

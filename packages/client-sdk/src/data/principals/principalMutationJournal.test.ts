@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
+import {
+  deviceSignerName,
+  generateSigningSeedAndKeyPair,
+  toFingerprint,
+} from "@tearleads/crypto";
 import { principalMutationJournalFixture as fixture } from "../../../test/helpers/data/principalMutationJournalFixture";
 import {
   openPrincipalMutation,
@@ -111,4 +115,65 @@ test("journal rejects a duplicate Members policy before persistence", async () =
   expect(() => readPrincipalMutation(input.mutation, input.scope)).toThrow(
     "Principal mutation journal Members target is duplicated",
   );
+});
+
+test("journal binds device-signed states to the current device id and fingerprint", async () => {
+  const input = await fixture();
+  const deviceId = "11111111-1111-4111-8111-111111111111";
+  const otherDeviceId = "22222222-2222-4222-8222-222222222222";
+  const deviceFp = await toFingerprint(
+    generateSigningSeedAndKeyPair().signingPublicKey,
+  );
+  const otherFp = await toFingerprint(
+    generateSigningSeedAndKeyPair().signingPublicKey,
+  );
+  const stateHash = "a".repeat(64);
+  const deviceSignedMutation = {
+    ...input.mutation,
+    request: {
+      ...input.mutation.request,
+      groupPolicy: {
+        ...input.mutation.request.groupPolicy,
+        state: {
+          ...input.mutation.request.groupPolicy.state,
+          signerDeviceId: deviceSignerName({ deviceId, stateHash }),
+          signerUserKeyFingerprint: deviceFp,
+        },
+      },
+      organizationPolicy: {
+        ...input.mutation.request.organizationPolicy,
+        state: {
+          ...input.mutation.request.organizationPolicy.state,
+          signerDeviceId: deviceSignerName({ deviceId, stateHash }),
+          signerUserKeyFingerprint: deviceFp,
+        },
+      },
+    },
+  };
+  const deviceScope = {
+    ...input.scope,
+    deviceSigner: { deviceId, fingerprint: deviceFp },
+  };
+
+  expect(readPrincipalMutation(deviceSignedMutation, deviceScope).kind).toBe(
+    "compound",
+  );
+  // Missing deviceSigner rejects device-signed states
+  expect(() =>
+    readPrincipalMutation(deviceSignedMutation, input.scope),
+  ).toThrow("target or signer differs");
+  // Wrong deviceId rejects
+  expect(() =>
+    readPrincipalMutation(deviceSignedMutation, {
+      ...input.scope,
+      deviceSigner: { deviceId: otherDeviceId, fingerprint: deviceFp },
+    }),
+  ).toThrow("target or signer differs");
+  // Wrong fingerprint rejects
+  expect(() =>
+    readPrincipalMutation(deviceSignedMutation, {
+      ...input.scope,
+      deviceSigner: { deviceId, fingerprint: otherFp },
+    }),
+  ).toThrow("target or signer differs");
 });

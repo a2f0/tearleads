@@ -1,21 +1,59 @@
 import { expect, test } from "bun:test";
-import { deviceSignerName, sameArtifactSignerDevice } from "./artifactSigner";
+import {
+  deviceSignerName,
+  parseArtifactSigner,
+  sameArtifactSignerDevice,
+} from "./artifactSigner";
 
-const DEVICE_A = "11111111-1111-4111-8111-111111111111";
-const DEVICE_B = "22222222-2222-4222-8222-222222222222";
-const HASH_1 = "a".repeat(64);
-const HASH_2 = "b".repeat(64);
+const deviceId = "11111111-1111-4111-8111-111111111111";
+const otherDeviceId = "22222222-2222-4222-8222-222222222222";
+const stateHash = "a".repeat(64);
+const otherStateHash = "b".repeat(64);
+
+test("a device signer name round-trips", () => {
+  const name = deviceSignerName({ deviceId, stateHash });
+  expect(name.length).toBeLessThanOrEqual(128);
+  expect(parseArtifactSigner(name)).toEqual({
+    kind: "device",
+    deviceId,
+    stateHash,
+  });
+});
+
+test("any other name is the root key", () => {
+  for (const name of [
+    `signing-key:${"b".repeat(64)}`,
+    "laptop",
+    `device:${deviceId}`,
+    `device:${deviceId}:${"a".repeat(63)}`,
+    `device:${deviceId}:${"A".repeat(64)}`,
+    `device:${deviceId}:${stateHash} `,
+    ` device:${deviceId}:${stateHash}`,
+    `device:${deviceId}:${stateHash}\n`,
+  ]) {
+    expect(parseArtifactSigner(name)).toEqual({ kind: "root" });
+  }
+});
+
+test("a malformed device or state is refused when naming", () => {
+  expect(() => deviceSignerName({ deviceId: "laptop", stateHash })).toThrow();
+  expect(() => deviceSignerName({ deviceId, stateHash: "abc" })).toThrow();
+});
 
 test("sameArtifactSignerDevice matches any two root signer names", () => {
   expect(sameArtifactSignerDevice("root", "root")).toBe(true);
-  expect(sameArtifactSignerDevice("root", `signing-key:${HASH_1}`)).toBe(true);
-  expect(sameArtifactSignerDevice(`signing-key:${HASH_1}`, "root")).toBe(true);
+  expect(sameArtifactSignerDevice("root", `signing-key:${stateHash}`)).toBe(
+    true,
+  );
+  expect(sameArtifactSignerDevice(`signing-key:${stateHash}`, "root")).toBe(
+    true,
+  );
 });
 
 test("sameArtifactSignerDevice requires exact device and state-hash match for devices", () => {
-  const nameA1 = deviceSignerName({ deviceId: DEVICE_A, stateHash: HASH_1 });
-  const nameA2 = deviceSignerName({ deviceId: DEVICE_A, stateHash: HASH_2 });
-  const nameB1 = deviceSignerName({ deviceId: DEVICE_B, stateHash: HASH_1 });
+  const nameA1 = deviceSignerName({ deviceId, stateHash });
+  const nameA2 = deviceSignerName({ deviceId, stateHash: otherStateHash });
+  const nameB1 = deviceSignerName({ deviceId: otherDeviceId, stateHash });
 
   expect(sameArtifactSignerDevice(nameA1, nameA1)).toBe(true);
   expect(sameArtifactSignerDevice(nameA1, nameA2)).toBe(false);

@@ -7200,8 +7200,9 @@
             "additionalProperties": false
           },
           "signerDeviceId": {
-            "type": "string",
-            "minLength": 1
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
           },
           "signerKeyFingerprint": {
             "maxLength": 64,
@@ -7606,8 +7607,9 @@
                 "type": "string"
               },
               "signerDeviceId": {
-                "type": "string",
-                "minLength": 1
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
               },
               "signerUserId": {
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
@@ -9295,8 +9297,9 @@
             "type": "string"
           },
           "signerDeviceId": {
-            "type": "string",
+            "maxLength": 128,
             "minLength": 1,
+            "type": "string",
             "description": "Signer device name (`device:<deviceId>:<stateHash>` for device-signed authorizations, or a non-device name for root-signed ones)."
           },
           "signerKeyFingerprint": {
@@ -10634,8 +10637,9 @@
                 "type": "string"
               },
               "signerDeviceId": {
-                "type": "string",
-                "minLength": 1
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
               },
               "signerUserId": {
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
