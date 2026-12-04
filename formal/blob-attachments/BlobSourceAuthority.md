@@ -6,10 +6,10 @@ ciphertext already stored in the organization.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Bind` / `CheckSourceAuthority` | `assertExistingBlobSourceAuthority` runs before installing the new binding |
-| `sourceReadable` | `resolveReadableBlobAccess` checks current signed document/container access |
-| `ciphertextAuthor` | `listBlobContentWriteHeaders` identifies the original verified ciphertext author |
-| `destinationWritable` / `CheckDestinationWrite` | `verifyAttachmentBindingEvent` verifies destination write authority |
+| `Bind` / `CheckSourceAuthority` | [`assertExistingBlobSourceAuthority`](../../packages/api/src/workflows/blobs/mutations/existingBlobAuthority.ts) runs before installing the new binding |
+| `sourceReadable` | [`resolveReadableBlobAccess`](../../packages/api/src/workflows/keyingReadAccess.ts) checks current signed document/container access |
+| `ciphertextAuthor` | [`listBlobContentWriteHeaders`](../../packages/api/src/access/shared/internal/blobContentWriteHeaderStore.ts) identifies the original verified ciphertext author |
+| `destinationWritable` / `CheckDestinationWrite` | [`verifyAttachmentBindingEvent`](../../packages/crypto/src/keying/documentAccess/attachmentAccessEvent.ts) verifies destination write authority |
 
 The bounded model enumerates the three independent authority facts. It
 abstracts signatures, membership and SQL lock acquisition. Production checks

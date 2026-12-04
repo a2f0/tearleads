@@ -21,19 +21,20 @@ cites the version of the store's own copy. The shared cursor was recorded with
 a version that copy does not cover, so it is not sent, and the server returns
 every update the copy lacks. If a runtime's catch-up listing fails, neither
 the shared watermark nor the debt moves; production probes open stores in
-unlisted lanes (`probeUnlistedLanes` via `requestDocumentContentPull`),
-reports the lane unlisted (`reportLaneListed`), and still runs the catch-up's
-owed-read ask.
+unlisted lanes
+([`probeUnlistedLanes`](../../packages/client-sdk/src/sync/reconciliation/knownContainerSweep.ts)
+via `requestDocumentContentPull`), reports the lane unlisted
+(`reportLaneListed`), and still runs the catch-up's owed-read ask.
 
 | Model action | Production seam |
 | --- | --- |
-| `PeerEdit` | a peer's accepted write; `enqueueReconciliationForEvents` forces a listing of the hinted lane and names the document for a pull in each runtime whose socket received the hint |
-| `Disconnect` / `Acknowledge` | the runtime's own server-events connection; `flushPendingReconcileSignals` raises the acknowledged-connection signal after the interest acknowledgement |
-| `HintListing` / `CatchUpListing` | `applyListedContainerDocuments`: `oweListedDocumentReadsBehindListing` against the saved cursor, then `recordAppliedContainerDocumentListing`, both on the shared database |
+| `PeerEdit` | a peer's accepted write; [`enqueueReconciliationForEvents`](../../packages/client-sdk/src/sync/reconciliation/triggers.ts) forces a listing of the hinted lane and names the document for a pull in each runtime whose socket received the hint |
+| `Disconnect` / `Acknowledge` | the runtime's own server-events connection; [`flushPendingReconcileSignals`](../../packages/client-sdk/src/stores/local-projection/reconcileSignals.ts) raises the acknowledged-connection signal after the interest acknowledgement |
+| `HintListing` / `CatchUpListing` | [`applyListedContainerDocuments`](../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentDiscoveryApply.ts): [`oweListedDocumentReadsBehindListing`](../../packages/client-sdk/src/workflows/documents/sync/listingRevalidation.ts) against the saved cursor, then [`recordAppliedContainerDocumentListing`](../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentDiscoveryApply.ts), both on the shared database |
 | `FailCatchUpListing` | a failed catch-up listing probing open stores via `probeUnlistedLanes` (`requestDocumentContentPull`) and reporting `reportLaneListed` with false while `requestOwedDocumentReads` still runs |
-| `CatchUpAsk` | `requestOwedDocumentReads` at the end of `reconcileAcknowledgedConnection`: `listOwedDocumentListingReads` and `requestRemoteSyncsOfOwedRecords` for each owed record's loaded store, then `requestRemoteSyncsOfRecordsSavedElsewhere`, which compares each registered store's document in memory (`describeLoadedDocumentRecord`) with the frontier its record has on disk |
-| `BeginRead` | `findOwedListingReadBeforePull`, then `requestRemoteDocumentSync`; `readProcessedCursorForSync` withholds a cursor recorded with a version the store's record does not cover |
-| `FinishRead` | `finalizeDocumentSync` saving the record, then `settleCoveredDocumentListingRead` |
+| `CatchUpAsk` | `requestOwedDocumentReads` at the end of `reconcileAcknowledgedConnection`: [`listOwedDocumentListingReads`](../../packages/client-sdk/src/workflows/documents/sync/listingRevalidation.ts) and [`requestRemoteSyncsOfOwedRecords`](../../packages/client-sdk/src/stores/documents/savedElsewhere.ts) for each owed record's loaded store, then [`requestRemoteSyncsOfRecordsSavedElsewhere`](../../packages/client-sdk/src/stores/documents/savedElsewhere.ts), which compares each registered store's document in memory ([`describeLoadedDocumentRecord`](../../packages/client-sdk/src/stores/documents/documentStore/sync/loadedRecord.ts)) with the frontier its record has on disk |
+| `BeginRead` | [`findOwedListingReadBeforePull`](../../packages/client-sdk/src/stores/documents/documentStore/sync/listingCoverage.ts), then [`requestRemoteDocumentSync`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncRequest.ts); [`readProcessedCursorForSync`](../../packages/client-sdk/src/workflows/documents/sync/processedCursor.ts) withholds a cursor recorded with a version the store's record does not cover |
+| `FinishRead` | [`finalizeDocumentSync`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncFinalize.ts) saving the record, then [`settleCoveredDocumentListingRead`](../../packages/client-sdk/src/workflows/documents/sync/listingRevalidation.ts) |
 
 `OpenCopyEvidenceRetained` requires that while a connected runtime's copy is
 behind the server, something of that runtime's own still obliges a read: a
@@ -66,8 +67,9 @@ A listing owes the read and advances the watermark in one step here; the order
 of those two writes, crashes, lagging replicas and access heads are
 [DocumentListingConvergence](./DocumentListingConvergence.md)'s subject. A
 save never moves the record's frontier back: every save merges its frontier
-with the durable one (`mergeMutationFrontiers`). A runtime that starts reads
-the saved record, so a restart is not modeled. Outside the model: a local edit
-one runtime has saved and not yet submitted, which the other runtime's pull
-cannot fetch; it arrives with the hint for its accepted write, or when that
-store next saves.
+with the durable one
+([`mergeMutationFrontiers`](../../packages/client-sdk/src/workflows/documents/documentMutationPreparation.ts)).
+A runtime that starts reads the saved record, so a restart is not modeled.
+Outside the model: a local edit one runtime has saved and not yet submitted,
+which the other runtime's pull cannot fetch; it arrives with the hint for its
+accepted write, or when that store next saves.

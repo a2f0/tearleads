@@ -34,8 +34,9 @@ while the start waits lists each owed lane once, in its catch-up; the resume
 runs when the attempt ends without one or none was pending. Once the resume
 has run, while the device stays online without an acknowledged connection
 (including across flapping reconnect attempts), periodic watermarked catch-up
-(`transitionUnacknowledgedCatchUp`) discovers peer writes made after startup.
-A later acknowledged connection is a new catch-up and may list any lane again.
+([`transitionUnacknowledgedCatchUp`](../../packages/client-sdk/src/sync/reconciliation/unacknowledgedCatchUpMachine.ts))
+discovers peer writes made after startup. A later acknowledged connection is a
+new catch-up and may list any lane again.
 
 Issue #3255 was the cut-short sign-in gap; issue #3291 was the settled-lane
 staleness gap when a start or ongoing session has no acknowledged realtime
@@ -44,19 +45,19 @@ connection. The seams of
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Init` | remote tree growth raising the remote-containers-added signal, which runs `enqueueKnownContainersForIdleBackfill` |
-| `Start` | `publishHydration` in the local projection: the hydrated signal, then one `transitionOwedDiscoveryResume` step on its hydrated event, with an acknowledgement latched in `pendingConnectionAcknowledged` |
-| `ResumeOwed` / `Owed` | the owed-discovery signal, which `connectReconciliationTriggers` maps to `resumeOwedDiscovery`, running `crawlTreeForCatchUp` and listing `listOwedDocumentLaneContainerIds` |
+| `Init` | remote tree growth raising the remote-containers-added signal, which runs [`enqueueKnownContainersForIdleBackfill`](../../packages/client-sdk/src/sync/reconciliation/idleBackfill.ts) |
+| `Start` | [`publishHydration`](../../packages/client-sdk/src/stores/local-projection/localProjectionStore.ts) in the local projection: the hydrated signal, then one [`transitionOwedDiscoveryResume`](../../packages/client-sdk/src/stores/local-projection/owedDiscoveryResumeMachine.ts) step on its hydrated event, with an acknowledgement latched in `pendingConnectionAcknowledged` |
+| `ResumeOwed` / `Owed` | the owed-discovery signal, which [`connectReconciliationTriggers`](../../packages/client-sdk/src/sync/reconciliation/triggers.ts) maps to `resumeOwedDiscovery`, running `crawlTreeForCatchUp` and listing [`listOwedDocumentLaneContainerIds`](../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentLaneDiscovery.ts) |
 | `PollUnacknowledged` | periodic unacknowledged catch-up scheduled by `transitionUnacknowledgedCatchUp` when online with no acknowledged connection (including across flapping reconnect attempts) |
-| `PeerWrite` | a peer document create or update calling `touchContainers` to move the container row past the tree watermark and publishing a best-effort realtime hint |
+| `PeerWrite` | a peer document create or update calling [`touchContainers`](../../packages/api/src/workflows/documents/mutations/shared/documentRows.ts) to move the container row past the tree watermark and publishing a best-effort realtime hint |
 | `Connect` | `beginConnectAttempt`, which sets `serverEventsPendingConnectAttempt` |
-| `Acknowledge` | `setConnected` advancing `serverEventsConnectionGeneration`; the connection-acknowledged signal runs `reconcileAcknowledgedConnection`, whose `sweepKnownContainers` lists every owed lane |
-| `AttemptEnds` | `endConnectAttempt` clearing the pending attempt, or the app's acknowledgement deadline doing so; the runtime event of `transitionOwedDiscoveryResume`, decided by `transitionConnectAttemptWait`, then resumes a waiting start |
+| `Acknowledge` | `setConnected` advancing `serverEventsConnectionGeneration`; the connection-acknowledged signal runs `reconcileAcknowledgedConnection`, whose [`sweepKnownContainers`](../../packages/client-sdk/src/sync/reconciliation/knownContainerSweep.ts) lists every owed lane |
+| `AttemptEnds` | `endConnectAttempt` clearing the pending attempt, or the app's acknowledgement deadline doing so; the runtime event of `transitionOwedDiscoveryResume`, decided by [`transitionConnectAttemptWait`](../../packages/client-sdk/src/workflows/shared/connectAttemptWaitMachine.ts), then resumes a waiting start |
 | `Disconnect` | `setConnected` with false |
-| `BeginListing` | `discoverContainerDocumentLanes` paging every lane through `listAllContainerDocumentLanes` |
-| `ApplyLane` | `applyListedContainerDocuments`: `verifyDiscoveredDocuments`, the projection upserts, then `recordContainerDocumentListing` writing the cursor, settling `document_lane_revalidations`, and setting the settled mark |
+| `BeginListing` | [`discoverContainerDocumentLanes`](../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentDiscoveryLanes.ts) paging every lane through [`listAllContainerDocumentLanes`](../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/containerDocumentListing.ts) |
+| `ApplyLane` | [`applyListedContainerDocuments`](../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentDiscoveryApply.ts): `verifyDiscoveredDocuments`, the projection upserts, then `recordContainerDocumentListing` writing the cursor, settling `document_lane_revalidations`, and setting the settled mark |
 | `RetryLane` | the in-memory `onPendingDiscovery` retry of a lane holding staged candidates |
-| `Crash` / `Restart` | a reload or process exit; `stopReconciliationService` on the old scope |
+| `Crash` / `Restart` | a reload or process exit; [`stopReconciliationService`](../../packages/client-sdk/src/sync/reconciliation/service.ts) on the old scope |
 
 `UnappliedLaneIsOwed` requires durable evidence that a lane still owes a
 listing whenever the projection lags the version observed by the tree crawl.

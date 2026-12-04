@@ -20,18 +20,18 @@ The abstraction maps to production at these seams:
 
 | Model action or predicate | Production implementation |
 | --- | --- |
-| `Edit` | `insertDocumentPendingUpdateWithHistoryInTransaction` gives every local write its own row with a fresh `update_id` |
-| `QueueFullState` | a remote-reset outbox row, the one queued row that carries a whole history; `planQueuedUpdateMerge` never merges it and cuts a run at it. A rotation baseline is built for the request that rotates and never queued |
-| `BeginSubmit` | `selectDocumentSyncOutgoingBatch` sending queued rows in queue order |
-| `Accept` / `Conflicted` | the server storing each new id with its content and answering 409 for a stored id; `assertRetryUpdateMatchesAcceptedContent` |
-| `LoseAck` | a response lost after the server committed the request; the rows stay queued, so the next pass repeats their ids and `isRecoverableDocumentUpdateIdConflict` sends its 409 to recovery |
-| `Settle` | `settleQueuedDocumentUpdatesInTransaction` for `acceptedOutgoingUpdateIds`, or `settledPendingUpdateIdsFromSync` after a conflict |
-| `Rekey` / `RekeyedId` | `rekeyUnsettledRecoveryPendingUpdates` calling `rekeyDocumentPendingUpdate`, which compares the row's current `update_id` |
+| `Edit` | [`insertDocumentPendingUpdateWithHistoryInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/documentPendingUpdatePersistence.ts) gives every local write its own row with a fresh `update_id` |
+| `QueueFullState` | a remote-reset outbox row, the one queued row that carries a whole history; [`planQueuedUpdateMerge`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncQueueMergePlan.ts) never merges it and cuts a run at it. A rotation baseline is built for the request that rotates and never queued |
+| `BeginSubmit` | [`selectDocumentSyncOutgoingBatch`](../../packages/client-sdk/src/data/documents/shared/sync/documentSyncOutgoingBatch.ts) sending queued rows in queue order |
+| `Accept` / `Conflicted` | the server storing each new id with its content and answering 409 for a stored id; [`assertRetryUpdateMatchesAcceptedContent`](../../packages/api/src/workflows/documents/mutations/outgoingUpdateVerification.ts) |
+| `LoseAck` | a response lost after the server committed the request; the rows stay queued, so the next pass repeats their ids and [`isRecoverableDocumentUpdateIdConflict`](../../packages/client-sdk/src/workflows/documents/syncFailures/syncFailureClassification.ts) sends its 409 to recovery |
+| `Settle` | [`settleQueuedDocumentUpdatesInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/documentPendingUpdatePersistence.ts) for `acceptedOutgoingUpdateIds`, or [`settledPendingUpdateIdsFromSync`](../../packages/client-sdk/src/workflows/documents/syncRekeys/syncRecoveryRekey.ts) after a conflict |
+| `Rekey` / `RekeyedId` | [`rekeyUnsettledRecoveryPendingUpdates`](../../packages/client-sdk/src/workflows/documents/syncRekeys/syncRecoveryRekey.ts) calling `rekeyDocumentPendingUpdate`, which compares the row's current `update_id` |
 | `Restart` | `loadDocumentHistoryRestoreState` rebuilding the live document from durable history |
-| `Merge` | `mergeQueuedDocumentUpdates` in `syncDocumentState`, after `prepareDocumentOutgoingCoverage`, inside `runDocumentRemoteWork` |
-| `ProvesRow` | `updateMatchesDocumentHistory` against the live document, for rows with no source version vector and the update import mode |
+| `Merge` | [`mergeQueuedDocumentUpdates`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncQueueMerge.ts) in [`syncDocumentState`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncDocumentState.ts), after [`prepareDocumentOutgoingCoverage`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncOutgoingCoverage.ts), inside [`runDocumentRemoteWork`](../../packages/client-sdk/src/stores/documents/documentStore/sync/remoteWork.ts) |
+| `ProvesRow` | [`updateMatchesDocumentHistory`](../../packages/loro/src/updateIdentity.ts) against the live document, for rows with no source version vector and the update import mode |
 | `ConsecutiveRun` / `Skipped` | `planQueuedUpdateMerge` taking runs of consecutive mergeable rows only; `replaceDocumentQueuedUpdates` refusing a run with another queued row between its members |
-| `ExportedOps` / `SpansContiguous` | `exportUpdatesInVersionRange` over each peer's span from its first start to its last end; `planQueuedUpdateMerge` cutting a run at a per-peer gap |
+| `ExportedOps` / `SpansContiguous` | [`exportUpdatesInVersionRange`](../../packages/loro/src/versionRange.ts) over each peer's span from its first start to its last end; `planQueuedUpdateMerge` cutting a run at a per-peer gap |
 | `FirstMember` / `MergedRowKeepsPosition` | `replaceQueuedPendingUpdates` updating the first member's row in place, so it keeps its `created_at` and rowid, and deleting the rest |
 | `MergeReusesId` / `ServerIdContentStable` | `replaceDocumentQueuedUpdates` giving the merged row a fresh `update_id` |
 

@@ -10,11 +10,11 @@ fail and rearm once. Each callback can time out once without releasing its token
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Start` / `BoundedWorkers` | `runRequestedSyncLanes` admits up to `DOCUMENT_LANE_CONCURRENCY` document callbacks |
+| `Start` / `BoundedWorkers` | [`runRequestedSyncLanes`](../../packages/client-sdk/src/data/sync/coordinatorPump.ts) admits up to [`DOCUMENT_LANE_CONCURRENCY`](../../packages/client-sdk/src/data/sync/coordinatorPump.ts) document callbacks |
 | `StructuralBarrier` | `runRequestedSyncLanes` drains running documents before structural work and blocks new documents behind a structural request |
-| `ExclusiveLane` / `Watchdog` | `transitionSyncLaneRun` keeps the run's token when the watchdog in `runCoordinatorLane` abandons it; only `settleAbandonedSyncLaneRun` frees the lane |
-| `RequestOnce` / `TrailingRequestSurvives` | `requestLaneSync` coalesces a trailing request without completion clearing it |
-| `Fail` / `BackoffIsLocal` | `runCoordinatorLane` backs a failed lane off for `FAILED_LANE_REARM_BACKOFF_MS` while `selectNextRequestedLane` admits healthy peers |
+| `ExclusiveLane` / `Watchdog` | [`transitionSyncLaneRun`](../../packages/client-sdk/src/data/sync/syncLaneMachine.ts) keeps the run's token when the watchdog in [`runCoordinatorLane`](../../packages/client-sdk/src/data/sync/coordinatorLaneRun.ts) abandons it; only [`settleAbandonedSyncLaneRun`](../../packages/client-sdk/src/data/sync/coordinatorLaneRun.ts) frees the lane |
+| `RequestOnce` / `TrailingRequestSurvives` | [`requestLaneSync`](../../packages/client-sdk/src/data/sync/coordinatorPump.ts) coalesces a trailing request without completion clearing it |
+| `Fail` / `BackoffIsLocal` | `runCoordinatorLane` backs a failed lane off for [`FAILED_LANE_REARM_BACKOFF_MS`](../../packages/client-sdk/src/data/sync/coordinatorLaneRun.ts) while [`selectNextRequestedLane`](../../packages/client-sdk/src/data/sync/coordinatorPump.ts) admits healthy peers |
 | `Finish` / `AllLanesProgress` | `runCoordinatorLane` releases workers and wakes the pump; late callbacks retain exclusive ownership until settlement |
 
 Safety checks cover capacity, the phase barrier at admission, lane exclusivity,
@@ -37,12 +37,13 @@ concurrency and watchdog tests exercise those production seams.
 
 The model abstracts timestamps, dynamic lane registration, disposal, priority
 ranking, byte transfers, and document/SQL/cryptographic behavior. It does not
-model pump teardown, wake-up delivery, or the `hasRunnableLaneWork` restart
-check; runtime regressions cover those mechanisms. Negative controls mutate
-model guards, so they establish property sensitivity within this abstraction,
-not automatic detection of arbitrary implementation faults. It is not a
-throughput proof or a guarantee of progress through permanent network failure.
-The single-document RestartProbeConvergence model and its implementation trace
-projection retain their per-document exclusive-probe contract; concurrent
-independent document lanes do not change that abstraction. Attachment hydration
-continues to honor its intent and generation checks.
+model pump teardown, wake-up delivery, or the
+[`hasRunnableLaneWork`](../../packages/client-sdk/src/data/sync/coordinatorPump.ts)
+restart check; runtime regressions cover those mechanisms. Negative controls
+mutate model guards, so they establish property sensitivity within this
+abstraction, not automatic detection of arbitrary implementation faults. It is
+not a throughput proof or a guarantee of progress through permanent network
+failure. The single-document RestartProbeConvergence model and its
+implementation trace projection retain their per-document exclusive-probe
+contract; concurrent independent document lanes do not change that abstraction.
+Attachment hydration continues to honor its intent and generation checks.

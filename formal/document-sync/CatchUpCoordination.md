@@ -31,14 +31,14 @@ the lane and cause the fallback to swallow its retry.
 
 | Model action | Production seam |
 | --- | --- |
-| `Acknowledged` | `transitionCatchUp` on an acknowledged event via `dispatchCatchUp`, sharing the wait during crawl wait or superseding turn wait and overdue states |
+| `Acknowledged` | [`transitionCatchUp`](../../packages/client-sdk/src/sync/reconciliation/catchUpMachine.ts) on an acknowledged event via [`dispatchCatchUp`](../../packages/client-sdk/src/sync/reconciliation/catchUpMachine.ts), sharing the wait during crawl wait or superseding turn wait and overdue states |
 | `CrawlSettled` | `transitionCatchUp` on crawl settlement once `whenCrawlSettles` resolves for the active wait |
 | `TurnOverdue` | `transitionCatchUp` on turn-overdue timeout when the bounded turn wait expires |
-| `OpenedOrAlreadyOwed` | `transitionCatchUp` on opened or already-owed events, adding the container to `listedNowContainerIds` so `defersToCatchUp` returns false |
-| `BeginListing` | `reconcileMarkedContainers` snapshotting `acknowledgements` and `pendingGenerations` before calling `listContainerDocumentLanesFromApi` |
-| `PendingDiscovery` | `schedulePendingDiscovery` dispatching a pending-discovery event, removing the container from `listedSinceContainerIds` and raising `pendingGenerations` |
+| `OpenedOrAlreadyOwed` | `transitionCatchUp` on opened or already-owed events, adding the container to `listedNowContainerIds` so [`defersToCatchUp`](../../packages/client-sdk/src/sync/reconciliation/catchUpMachine.ts) returns false |
+| `BeginListing` | [`reconcileMarkedContainers`](../../packages/client-sdk/src/sync/reconciliation/knownContainerSweep.ts) snapshotting `acknowledgements` and `pendingGenerations` before calling [`listContainerDocumentLanesFromApi`](../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/containerDocumentListing.ts) |
+| `PendingDiscovery` | [`schedulePendingDiscovery`](../../packages/client-sdk/src/sync/reconciliation/knownContainerSweep.ts) dispatching a pending-discovery event, removing the container from `listedSinceContainerIds` and raising `pendingGenerations` |
 | `FinishListing` | `transitionCatchUp` on a listed event, recording the lane in `listedSinceContainerIds` only when wait, `acknowledgements`, and `pendingGenerations` still match |
-| `TurnTaken` | `transitionCatchUp` on turn-taken once the catch-up's sweep takes its turn and `listedSinceAcknowledgement` reads the vouched set |
+| `TurnTaken` | `transitionCatchUp` on turn-taken once the catch-up's sweep takes its turn and [`listedSinceAcknowledgement`](../../packages/client-sdk/src/sync/reconciliation/catchUpMachine.ts) reads the vouched set |
 | `StaleTurnTaken` | `transitionCatchUp` ignoring a turn-taken event whose wait was superseded by a newer acknowledgement |
 
 `VouchIsFresh` requires that any lane vouched for the incomplete-crawl fallback
@@ -69,4 +69,6 @@ explores 3,294 generated states, 833 distinct states, and depth 12.
 The model tracks one known container lane. A lane discovered after the
 acknowledgement is absent from `knownContainerIds`, so `defersToCatchUp`
 always returns false for it. Stopping the reconciliation service (`stopped`)
-clears the state to `IDLE_CATCH_UP` and cancels every active wait.
+clears the state to
+[`IDLE_CATCH_UP`](../../packages/client-sdk/src/sync/reconciliation/catchUpMachine.ts)
+and cancels every active wait.

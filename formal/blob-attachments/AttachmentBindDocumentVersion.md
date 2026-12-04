@@ -13,19 +13,19 @@ stops refusing binds once the uploader has judged it.
 | Model action or predicate | Production seam |
 | --- | --- |
 | `Check` | `verifiedDocumentVersion` pulls, re-checks the slot, and returns the checked version, or abandons the bind |
-| `Check` | `resolveAttachmentSourceUpload` encodes the version in the same step as a store pass's last slot check |
-| `Bind` | `verifyAndLockBindSlot` verifies the signed bind and keeps the existing binding-generation precondition |
-| `Bind` | `assertAttachmentDocumentVersionCurrent` then runs `hasDocumentOpsBeyondVersion`, still under the document head lock `lockAttachmentAuthorizationForShare` took |
-| `Uncovered` | `hasDocumentOpsBeyondVersion` weighs only spans committed after `readProcessedThroughSequence` resolves the bind's `processedThroughUpdateId` |
-| `SentCursor` | `bindAtVerifiedDocumentVersion` sends the cursor `readProcessedCursorForVersion` returns for each version it binds at: one whose recorded version that version covers (`readProcessedCursorCoveredBy`) |
-| `BackgroundPull` | `recordDocumentSyncVerdicts` advances the cursor when a sync pass's pull completes |
-| `Overclaim` | `appendDocumentUpdates` stores the declared span of an update a reader then voids (`validateDocumentSyncUpdateImports`) |
-| `Bind` (refused) | `classifyBindRefusal` reads `attachment_document_changed` from the request the bind just sent |
+| `Check` | [`resolveAttachmentSourceUpload`](../../packages/client-sdk/src/stores/documents/documentStore/attachmentUpload/attachmentSourceUpload.ts) encodes the version in the same step as a store pass's last slot check |
+| `Bind` | [`verifyAndLockBindSlot`](../../packages/api/src/workflows/blobs/mutations/bind.ts) verifies the signed bind and keeps the existing binding-generation precondition |
+| `Bind` | [`assertAttachmentDocumentVersionCurrent`](../../packages/api/src/workflows/blobs/mutations/documentVersionPrecondition.ts) then runs [`hasDocumentOpsBeyondVersion`](../../packages/api/src/documents/documentUpdateStore.ts), still under the document head lock [`lockAttachmentAuthorizationForShare`](../../packages/api/src/workflows/blobs/mutations/authorization.ts) took |
+| `Uncovered` | `hasDocumentOpsBeyondVersion` weighs only spans committed after [`readProcessedThroughSequence`](../../packages/api/src/documents/documentProcessedCursor.ts) resolves the bind's `processedThroughUpdateId` |
+| `SentCursor` | [`bindAtVerifiedDocumentVersion`](../../packages/client-sdk/src/workflows/blobs/upload/bindAtDocumentVersion.ts) sends the cursor [`readProcessedCursorForVersion`](../../packages/client-sdk/src/workflows/documents/sync/processedCursor.ts) returns for each version it binds at: one whose recorded version that version covers ([`readProcessedCursorCoveredBy`](../../packages/client-sdk/src/data/persistence/documents/records/processedCursorForVersion.ts)) |
+| `BackgroundPull` | [`recordDocumentSyncVerdicts`](../../packages/client-sdk/src/workflows/documents/sync/processedCursor.ts) advances the cursor when a sync pass's pull completes |
+| `Overclaim` | [`appendDocumentUpdates`](../../packages/api/src/workflows/documents/mutations/appendOutgoingUpdates.ts) stores the declared span of an update a reader then voids ([`validateDocumentSyncUpdateImports`](../../packages/client-sdk/src/data/documents/shared/sync/documentSyncImportVerdicts.ts)) |
+| `Bind` (refused) | [`classifyBindRefusal`](../../packages/client-sdk/src/workflows/blobs/upload/bindAtDocumentVersion.ts) reads `attachment_document_changed` from the request the bind just sent |
 | `Retry` / `RecheckOnRefresh` | `bindAtVerifiedDocumentVersion` asks for a re-checked version after a refusal |
-| `Retry` / `PullOnRefusal` | `pendingAttachmentDocumentVersion` pulls in the same store pass through `pullRemoteDocumentForAttachments` before its re-check |
-| `Retry` / `PullOnRefusal` | `recordDocumentChangedRefusal` re-arms a store pass when an upload call used up its re-checks |
-| `Retry` / `PullOnRefusal` | `bindAtVerifiedDocumentVersion` ends in one closed `DocumentVersionBindEnd` (bound, abandoned, document changed, or failed); only an abandoned or document-changed end re-arms, so a later bind that fails otherwise is reported |
-| `Remove` / `Restore` / `Replace` / `Unrelated` | `appendDocumentUpdates` commits another device's update under `lockSyncDocumentWriteFrontier` |
+| `Retry` / `PullOnRefusal` | [`pendingAttachmentDocumentVersion`](../../packages/client-sdk/src/stores/documents/documentStore/attachmentUpload/attachmentDocumentVersion.ts) pulls in the same store pass through [`pullRemoteDocumentForAttachments`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncRevalidation.ts) before its re-check |
+| `Retry` / `PullOnRefusal` | [`recordDocumentChangedRefusal`](../../packages/client-sdk/src/stores/documents/documentStore/attachmentUpload/attachmentDocumentVersion.ts) re-arms a store pass when an upload call used up its re-checks |
+| `Retry` / `PullOnRefusal` | `bindAtVerifiedDocumentVersion` ends in one closed [`DocumentVersionBindEnd`](../../packages/client-sdk/src/workflows/blobs/upload/bindAtDocumentVersion.ts) (bound, abandoned, document changed, or failed); only an abandoned or document-changed end re-arms, so a later bind that fails otherwise is reported |
+| `Remove` / `Restore` / `Replace` / `Unrelated` | `appendDocumentUpdates` commits another device's update under [`lockSyncDocumentWriteFrontier`](../../packages/api/src/workflows/documents/mutations/syncWriteFrontier.ts) |
 | `OtherBind` | `bindBlobAttachment` commits the replacing device's own bytes |
 
 The finite model bounds one slot, one uploader, and `MaxEdits` foreign edits.
@@ -74,9 +74,10 @@ document: a writer can always bind at a current version, so a cursor it
 claims falsely gains it nothing.
 
 An update the Loro runtime fails on is held, not voided, for up to
-`MAX_LORO_RUNTIME_ATTEMPTS` process lifetimes; the cursor stays before it, so
-binds behind it are refused until it settles. That bound, not the cursor,
-limits how long one crafted update can stall binds on a document.
+[`MAX_LORO_RUNTIME_ATTEMPTS`](../../packages/client-sdk/src/data/documents/shared/sync/loroRuntimeFailureLedger.ts)
+process lifetimes; the cursor stays before it, so binds behind it are refused
+until it settles. That bound, not the cursor, limits how long one crafted update
+can stall binds on a document.
 
 The model also abstracts encryption, signatures, staging, and lost bind
 responses ([PendingAttachmentDetach](./PendingAttachmentDetach.md) covers

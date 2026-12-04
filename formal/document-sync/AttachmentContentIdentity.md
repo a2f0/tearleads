@@ -6,13 +6,13 @@ current authenticated document.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `BeginHydration` / `CheckContentDigest` | `hydrateDocumentAttachmentBlobs` compares `attachmentContentSha256` with the document attachment intent |
-| `AdvanceView` | `addDocumentAttachments` records the content digest inside encrypted Loro content |
+| `BeginHydration` / `CheckContentDigest` | [`hydrateDocumentAttachmentBlobs`](../../packages/client-sdk/src/workflows/blobs/hydration/hydrate.ts) compares [`attachmentContentSha256`](../../packages/client-sdk/src/data/blobs/attachmentContentIdentity.ts) with the document attachment intent |
+| `AdvanceView` | [`addDocumentAttachments`](../../packages/client-sdk/src/data/documents/documentContent.ts) records the content digest inside encrypted Loro content |
 | `PersistView` | `saveDocument` advances the durable document frontier after local content changes |
-| `CheckLiveIntent` | `commitHydratedAttachment` rechecks the current document before the guarded commit |
-| `CompareStoredCopy` | `saveHydratedAttachment` compares the durable slot inside a SQLite transaction |
+| `CheckLiveIntent` | [`commitHydratedAttachment`](../../packages/client-sdk/src/stores/documents/documentStore/attachments/attachmentHydrationCommit.ts) rechecks the current document before the guarded commit |
+| `CompareStoredCopy` | [`saveHydratedAttachment`](../../packages/client-sdk/src/data/persistence/documents/internal/hydratedAttachmentPersistence.ts) compares the durable slot inside a SQLite transaction |
 | `CheckStoredIntent` | `saveHydratedAttachment` checks the captured document `snapshotEndVersion` in the same transaction |
-| `Cancel` / `RefreshRefusedCopy` / `RefusedCopyReloaded` | `refreshRefusedAttachmentSlot` reloads the durable winner after a refused compare-and-set |
+| `Cancel` / `RefreshRefusedCopy` / `RefusedCopyReloaded` | [`refreshRefusedAttachmentSlot`](../../packages/client-sdk/src/stores/documents/documentStore/attachments/attachmentHydrationCommit.ts) reloads the durable winner after a refused compare-and-set |
 | `StaleCopyCannotReplaceWinner` | `saveHydratedAttachment` rejects an outdated storage-key comparison even when document intent is unchanged |
 | `CommitHydration` | `guardedTransaction` checks the synchronous guard before dispatching commit |
 | `OtherFacadeInstalls` | `saveLocalAttachment` can install a competing copy while hydration is in flight |
@@ -66,13 +66,14 @@ never drops the queued row and never publishes content naming an unbound
 attachment.
 
 Pending upload rows persist the staging digest with the bytes and slot metadata.
-`recoverDroppedAttachmentSlots` restores that local intent without reading the
-byte file, including after the file becomes unavailable. This is the local
-input boundary for the model; runtime crash-recovery tests cover the interrupted
-write and unavailable-file cases.
-Once sync is running, a removed or replaced slot supersedes its pending upload.
-Queue settlement checks that intent before upload and after byte inspection,
-deleting only the obsolete storage identity under the live-generation guard.
-Runtime regressions cover queue progress, a concurrent replacement, cancellation,
-and corruption of bytes that still belong to the current intent. These queue
-availability cases are outside this model's hydration safety claim.
+[`recoverDroppedAttachmentSlots`](../../packages/client-sdk/src/stores/documents/documentStore/initialization/initializationRecovery.ts)
+restores that local intent without reading the byte file, including after the
+file becomes unavailable. This is the local input boundary for the model;
+runtime crash-recovery tests cover the interrupted write and unavailable-file
+cases. Once sync is running, a removed or replaced slot supersedes its pending
+upload. Queue settlement checks that intent before upload and after byte
+inspection, deleting only the obsolete storage identity under the
+live-generation guard. Runtime regressions cover queue progress, a concurrent
+replacement, cancellation, and corruption of bytes that still belong to the
+current intent. These queue availability cases are outside this model's
+hydration safety claim.

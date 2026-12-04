@@ -21,26 +21,26 @@ The abstraction maps to production at these seams:
 
 | Model action or predicate | Production implementation |
 | --- | --- |
-| `OpenStage` / `OpenReplacesPriorStage` | `openDocumentBaselineStage`, which checks write access and billing (`requireStageWriter`) before any lock and again under the document lifecycle lock, roots the stage in the stored document id, and replaces the caller's prior stage for the document |
-| `StageSegment` | `stageDocumentBaselineSegment`, which locks the stage row, checks write access and billing again (`requireStageWriter`), takes only the stage's next index, verifies the segment, walks its spans against the stage frontier and refuses one that extends another user's peer; `resignStagedBaselineSegmentHeader` makes the same checks, re-signs a staged header and changes no span |
-| `StageUsable` / `RotatorSeesRefusal` | `judgeDocumentBaselineStage`, whose verdict the stage routes and the commit return as a coded refusal |
-| `CommitGate` / `FinalIndexes` / `CommitRequiresNextIndex` | `lockStagedBaselineForCommit`, called from `assertSyncRotationBaselinesSound` and `assertAtomicRotationBaselineCoversCommittedFrontier` |
-| `CommitRefusedStale` / `CoverageFromSpans` | `assertStagedBaselineCoversCommittedFrontier`, which compares the stage's walked spans and the final segment's own with `committedFrontierAfterBaselineCursor` |
-| `Promote` / `PromoteAllOrNone` | `assertStagedBaselinePromotable` and `promoteStagedBaselineSegments` inside `appendDocumentUpdates`: the first makes every check that can refuse the stage and writes nothing, the second inserts the staged rows in index order ahead of the final segment and deletes the stage row |
-| `Write` / `CommitUnderHeadLock` | the exclusive manifest-head locks in `lockDocumentLinkSetMutationFrontier` and `lockSyncDocumentWriteFrontier` |
-| `Abandon` | `abandonDocumentBaselineStage`, whoever asks: the stage's own writer, or another device of its user whose `abandonOrphanedStage` took the stage, idle for ten minutes or more, for one a restart left. The rotator that loses its stage plans again either way |
-| `Sweep` / `SweepLocksStageRow` | `cleanupExpiredDocumentBaselineStages`, which deletes each expired stage row and then its segments in one transaction, stage after stage until none is left or its budget ends |
-| `KeptAfterDelete` / `DeleteKeepsCommitted` | `deleteUncommittedBaselineSegments`, the one delete the sweep, abandon and replace-on-open share |
-| `ReaderPage` / `ServeOnlyCommittedRows` | `loadDocumentUpdatePageRows`, which reads committed update rows and joins a staged segment's payload to its row |
-| `RotatorStep` | the SDK writer: `writeRotationBaseline` decides whether a group travels whole, and `runStagedBaselineUpload` drives `transitionStagedBaseline` through one effect a state |
-| `OpenStage` (rotator) | `openStage`, the effect of the machine's `opening` state |
-| `StageSegment` (rotator) / `known` | `stageNext`, the effect of `staging`: it signs the segment, records it, and uploads it at the stage's next index. The records are the machine's own state (`records`), so only the current attempt's events change them |
-| `CommitGate` (rotator) | `submitLinkSetLeg` and `submitDocumentSyncAttempt`, which send the final segment with the stage's id and pass the answer to `settleStagedBaselineCommit` |
-| `Reprove` | `confirmStaged`, which holds every staged segment to the re-proven history with `stagedSegmentMatchesHistory`, and `continueRotationBaselineEncoder`, which cuts the tail after them |
-| `RotatorSeesRefusal` (rotator) | `stagedBaselineRefusalEvent`, which turns each stage code into the machine's event, and `dropStagedBaselineUpload`, after which the next run plans again |
+| `OpenStage` / `OpenReplacesPriorStage` | `openDocumentBaselineStage`, which checks write access and billing ([`requireStageWriter`](../../packages/api/src/workflows/documents/baselineStages/stageAccess.ts)) before any lock and again under the document lifecycle lock, roots the stage in the stored document id, and replaces the caller's prior stage for the document |
+| `StageSegment` | `stageDocumentBaselineSegment`, which locks the stage row, checks write access and billing again (`requireStageWriter`), takes only the stage's next index, verifies the segment, walks its spans against the stage frontier and refuses one that extends another user's peer; [`resignStagedBaselineSegmentHeader`](../../packages/api/src/workflows/documents/baselineStages/resignSegmentHeader.ts) makes the same checks, re-signs a staged header and changes no span |
+| `StageUsable` / `RotatorSeesRefusal` | [`judgeDocumentBaselineStage`](../../packages/api/src/documents/documentBaselineStageState.ts), whose verdict the stage routes and the commit return as a coded refusal |
+| `CommitGate` / `FinalIndexes` / `CommitRequiresNextIndex` | [`lockStagedBaselineForCommit`](../../packages/api/src/workflows/documents/mutations/stagedBaselineCommit.ts), called from [`assertSyncRotationBaselinesSound`](../../packages/api/src/workflows/documents/mutations/syncRotationAdvance.ts) and [`assertAtomicRotationBaselineCoversCommittedFrontier`](../../packages/api/src/workflows/documents/mutations/atomicRotationBaseline.ts) |
+| `CommitRefusedStale` / `CoverageFromSpans` | [`assertStagedBaselineCoversCommittedFrontier`](../../packages/api/src/workflows/documents/mutations/stagedBaselineCommit.ts), which compares the stage's walked spans and the final segment's own with [`committedFrontierAfterBaselineCursor`](../../packages/api/src/workflows/documents/mutations/committedDocumentUpdates.ts) |
+| `Promote` / `PromoteAllOrNone` | [`assertStagedBaselinePromotable`](../../packages/api/src/workflows/documents/mutations/stagedBaselinePromotion.ts) and [`promoteStagedBaselineSegments`](../../packages/api/src/workflows/documents/mutations/stagedBaselinePromotion.ts) inside [`appendDocumentUpdates`](../../packages/api/src/workflows/documents/mutations/appendOutgoingUpdates.ts): the first makes every check that can refuse the stage and writes nothing, the second inserts the staged rows in index order ahead of the final segment and deletes the stage row |
+| `Write` / `CommitUnderHeadLock` | the exclusive manifest-head locks in [`lockDocumentLinkSetMutationFrontier`](../../packages/api/src/workflows/documents/mutations/mutateDocumentLinkSet.ts) and [`lockSyncDocumentWriteFrontier`](../../packages/api/src/workflows/documents/mutations/syncWriteFrontier.ts) |
+| `Abandon` | `abandonDocumentBaselineStage`, whoever asks: the stage's own writer, or another device of its user whose [`abandonOrphanedStage`](../../packages/client-sdk/src/workflows/documents/baselineStage/stagedBaselineOrphans.ts) took the stage, idle for ten minutes or more, for one a restart left. The rotator that loses its stage plans again either way |
+| `Sweep` / `SweepLocksStageRow` | [`cleanupExpiredDocumentBaselineStages`](../../packages/api/src/workflows/documents/baselineStages/cleanupExpiredStages.ts), which deletes each expired stage row and then its segments in one transaction, stage after stage until none is left or its budget ends |
+| `KeptAfterDelete` / `DeleteKeepsCommitted` | [`deleteUncommittedBaselineSegments`](../../packages/api/src/documents/documentBaselineStageStore.ts), the one delete the sweep, abandon and replace-on-open share |
+| `ReaderPage` / `ServeOnlyCommittedRows` | [`loadDocumentUpdatePageRows`](../../packages/api/src/documents/documentUpdatePageRows.ts), which reads committed update rows and joins a staged segment's payload to its row |
+| `RotatorStep` | the SDK writer: [`writeRotationBaseline`](../../packages/client-sdk/src/workflows/documents/baselineStage/rotationBaselineWriter.ts) decides whether a group travels whole, and [`runStagedBaselineUpload`](../../packages/client-sdk/src/workflows/documents/baselineStage/stagedBaselineRun.ts) drives [`transitionStagedBaseline`](../../packages/client-sdk/src/workflows/documents/baselineStage/stagedBaselineMachine.ts) through one effect a state |
+| `OpenStage` (rotator) | [`openStage`](../../packages/client-sdk/src/workflows/documents/baselineStage/stagedBaselineRun.ts), the effect of the machine's `opening` state |
+| `StageSegment` (rotator) / `known` | [`stageNext`](../../packages/client-sdk/src/workflows/documents/baselineStage/stagedBaselineRun.ts), the effect of `staging`: it signs the segment, records it, and uploads it at the stage's next index. The records are the machine's own state (`records`), so only the current attempt's events change them |
+| `CommitGate` (rotator) | [`submitLinkSetLeg`](../../packages/client-sdk/src/workflows/documents/linkSet/linkSetSubmit.ts) and [`submitDocumentSyncAttempt`](../../packages/client-sdk/src/workflows/documents/syncFailures/index.ts), which send the final segment with the stage's id and pass the answer to [`settleStagedBaselineCommit`](../../packages/client-sdk/src/workflows/documents/baselineStage/rotationBaselineWriter.ts) |
+| `Reprove` | [`confirmStaged`](../../packages/client-sdk/src/workflows/documents/baselineStage/stagedBaselineRun.ts), which holds every staged segment to the re-proven history with [`stagedSegmentMatchesHistory`](../../packages/client-sdk/src/workflows/documents/baselineStage/rotationBaselineEncoder.ts), and [`continueRotationBaselineEncoder`](../../packages/client-sdk/src/workflows/documents/baselineStage/rotationBaselineEncoder.ts), which cuts the tail after them |
+| `RotatorSeesRefusal` (rotator) | [`stagedBaselineRefusalEvent`](../../packages/client-sdk/src/workflows/documents/baselineStage/stagedBaselineMachine.ts), which turns each stage code into the machine's event, and [`dropStagedBaselineUpload`](../../packages/client-sdk/src/workflows/documents/baselineStage/stagedBaselineUploads.ts), after which the next run plans again |
 | `RotatorRestart` | a restart after local state was lost or reset (`document_staged_baseline_uploads` absent): the next run opens a new stage that replaces the one left |
-| `RotatorCrash` / `ResumeStage` / `ResumeChecksStage` | durable stage resume across restart (`loadDocumentStagedBaselineUploads`, `saveDocumentStagedBaselineUpload`, and `getOrCreateStagedBaselineUploads`): the writer persists its stage id, key, targets, and segment records before each request, hydrates via `StagedBaselineUpload.hydrate` into the resuming state on restart, reads the server stage (`readStage`), confirms acknowledged segments against the re-proven history (`confirmStaged`), and continues from `nextSegmentIndex` — or drops the row and opens anew if the stage expired or vanished |
-| `RedirectStart` / `RedirectCandidates` / `GroupWhole` / `RedirectRequiresWholeGroup` | `findLatestWholeStoredBaselineGroup`, which finds the newest group whose rows are whole, and `readStoredBaselineGroupCoverage`, which reads what it covers from its spans; `resolveBaselineRedirectAfterSequence` and `loadLatestStoredDocumentBaselineGroup` call both |
+| `RotatorCrash` / `ResumeStage` / `ResumeChecksStage` | durable stage resume across restart ([`loadDocumentStagedBaselineUploads`](../../packages/client-sdk/src/data/persistence/documents/records/documentBaselineStagePersistence.ts), [`saveDocumentStagedBaselineUpload`](../../packages/client-sdk/src/data/persistence/documents/records/documentBaselineStagePersistence.ts), and [`getOrCreateStagedBaselineUploads`](../../packages/client-sdk/src/workflows/documents/baselineStage/stagedBaselineUploads.ts)): the writer persists its stage id, key, targets, and segment records before each request, hydrates via `StagedBaselineUpload.hydrate` into the resuming state on restart, reads the server stage ([`readStage`](../../packages/client-sdk/src/workflows/documents/baselineStage/stagedBaselineRun.ts)), confirms acknowledged segments against the re-proven history (`confirmStaged`), and continues from `nextSegmentIndex` — or drops the row and opens anew if the stage expired or vanished |
+| `RedirectStart` / `RedirectCandidates` / `GroupWhole` / `RedirectRequiresWholeGroup` | [`findLatestWholeStoredBaselineGroup`](../../packages/api/src/documents/documentStoredBaselineGroup.ts), which finds the newest group whose rows are whole, and [`readStoredBaselineGroupCoverage`](../../packages/api/src/documents/documentStoredBaselineGroup.ts), which reads what it covers from its spans; [`resolveBaselineRedirectAfterSequence`](../../packages/api/src/documents/documentSyncBaselineRedirect.ts) and [`loadLatestStoredDocumentBaselineGroup`](../../packages/api/src/documents/documentStoredBaselineGroup.ts) call both |
 
 ## Properties
 
@@ -168,8 +168,9 @@ states.
   baseline may stand for, is
   [BaselineDominance](./BaselineDominance.md)'s; here a reader applies every
   row it is served. Which attempt may commit the key an upload holds is
-  production's rule too (`reusableStagedBaselinePlan`): the key goes on only
-  to an attempt that wraps it for the exact same targets.
+  production's rule too
+  ([`reusableStagedBaselinePlan`](../../packages/client-sdk/src/workflows/documents/baselineStage/rotationBaselineWriter.ts)):
+  the key goes on only to an attempt that wraps it for the exact same targets.
 - The model has one rotator and one run of it at a time. Production runs
   can overlap, and a superseded run's answers are events of an attempt the
   machine no longer takes.
@@ -179,20 +180,23 @@ states.
   promoted.
 - A document purge, which deletes a document's stages and segments with its
   updates, is not modeled. An open takes the lifecycle lock a purge holds
-  (`lockDocumentLifecycleInTransaction`), so no stage is opened for a
-  document a purge removed. An open waits for no stage row: one that finds
-  the caller's stage held by another request is refused and changes
-  nothing, a step the rotator did not take.
+  ([`lockDocumentLifecycleInTransaction`](../../packages/api/src/workflows/documents/mutations/documentLifecycleLock.ts)),
+  so no stage is opened for a document a purge removed. An open waits for no
+  stage row: one that finds the caller's stage held by another request is
+  refused and changes nothing, a step the rotator did not take.
 - Access and billing are left out: the rotator can always write. Production
   checks both on every stage request and on the commit. A refusal changes
   nothing a stage holds, so to the model it is a step the rotator did not
   take, and a rotator that stays refused is one whose stage meets `Expire`.
 - The bounds on a stage are left out: its bytes, a re-signed header's
-  among them (`MAX_DOCUMENT_BASELINE_STAGE_BYTES`), its span rows
-  (`MAX_DOCUMENT_BASELINE_STAGE_SPANS`), and a user's open stages
-  (`MAX_OPEN_DOCUMENT_BASELINE_STAGES_PER_USER`). Each refuses a request and
-  changes nothing. `RotatorEventuallyCommits` is about a history that fits
-  them: one that does not is never staged whole.
+  among them
+  ([`MAX_DOCUMENT_BASELINE_STAGE_BYTES`](../../packages/validators/src/util/documentSyncLimits.ts)),
+  its span rows
+  ([`MAX_DOCUMENT_BASELINE_STAGE_SPANS`](../../packages/validators/src/util/documentSyncLimits.ts)),
+  and a user's open stages
+  ([`MAX_OPEN_DOCUMENT_BASELINE_STAGES_PER_USER`](../../packages/validators/src/util/documentSyncLimits.ts)).
+  Each refuses a request and changes nothing. `RotatorEventuallyCommits` is
+  about a history that fits them: one that does not is never staged whole.
 - The document has one name. That a stage is rooted in the stored document
   id, whatever spelling a request used, is production's rule.
 - A content record two segments share is refused when the second is staged
