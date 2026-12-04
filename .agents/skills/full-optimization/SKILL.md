@@ -320,13 +320,15 @@ After the last optimization PR merges:
    `organization_founders`) plus fresh-read warm-prefix write skipping captures
    the vast majority of client SQLite savings (`-40%` statements, `-71%`
    `BEGIN`/`COMMIT` controls) with zero cross-tab staleness risk.
-3. **Track full SQL statement syntax on `createExecSql` handles.** Any
-   connection-scoped SQLite cache must activate only for `createExecSql`-tracked
-   handles (bypassing untracked raw test adapters), strip `--` / `/*...*/`
-   comments, split multi-statement batches outside quoted strings/identifiers,
-   track `SAVEPOINT`/`RELEASE`/`ROLLBACK TO` stacks alongside `BEGIN`/`COMMIT`,
-   allowlist read-only `PRAGMA`s (excluding `=` and non-query argument forms),
-   and conservatively invalidate on any DML after `CREATE TRIGGER`.
+3. **Track full SQL statement syntax on
+   [`createExecSql`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts)
+   handles.** Any connection-scoped SQLite cache must activate only for
+   `createExecSql`-tracked handles (bypassing untracked raw test adapters),
+   strip `--` / `/*...*/` comments, split multi-statement batches outside quoted
+   strings/identifiers, track `SAVEPOINT`/`RELEASE`/`ROLLBACK TO` stacks
+   alongside `BEGIN`/`COMMIT`, allowlist read-only `PRAGMA`s (excluding `=` and
+   non-query argument forms), and conservatively invalidate on any DML after
+   `CREATE TRIGGER`.
 4. **History-invariant KEK digests beat non-lineage citation widening.**
    Hashing KEK levels independently of `containerManifestHistory` lets authored
    KEK levels match wire stubs and adopt updated history without refetching,

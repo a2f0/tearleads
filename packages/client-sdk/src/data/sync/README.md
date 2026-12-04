@@ -4,7 +4,7 @@ This directory owns the shared in-process scheduler for SDK sync work. It does
 not own a sync protocol, API request shape, persistence store, or blob store.
 
 [`syncCoordinator.ts`](syncCoordinator.ts) keeps one coordinator per
-`DomainScope`. A domain scope is
+[`DomainScope`](../shared/domainScope.ts). A domain scope is
 the identity token for the active local database/signing runtime, so sync lanes
 registered for different scopes do not share pending-work state.
 

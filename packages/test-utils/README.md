@@ -5,9 +5,10 @@ support: production code must not import it.
 
 ## Transport fault harness
 
-`createTransportFaultHarness` runs a strict sequence of fetch requests. Each step
-matches an exact method and complete URL, including the origin and query. The
-harness never falls back to a live network. It can:
+[`createTransportFaultHarness`](src/createTransportFaultHarness.ts) runs a
+strict sequence of fetch requests. Each step matches an exact method and
+complete URL, including the origin and query. The harness never falls back to a
+live network. It can:
 
 - Throw a network error before a request reaches the supplied delegate.
 - Forward a request to an in-process server or another explicit delegate.
@@ -60,11 +61,12 @@ For explicit fetch injection, use `harness.fetch` directly and call
 `harness.assertComplete()` after awaiting the requests. This requires no global
 scope and permits independent harnesses to run concurrently.
 
-`createTransportGate()` returns `entered`, `release()`, and `wait(signal)`. Attach
-the gate to a step, start a request, await `gate.entered`, inspect intermediate
-state, then call `gate.release()` and await the request. Abort signals also
-release a blocked request by rejecting it. Steps are consumed at request entry,
-so multiple gates can complete in a different order from the request script.
+[`createTransportGate()`](src/createTransportGate.ts) returns `entered`,
+`release()`, and `wait(signal)`. Attach the gate to a step, start a request,
+await `gate.entered`, inspect intermediate state, then call `gate.release()` and
+await the request. Abort signals also release a blocked request by rejecting it.
+Steps are consumed at request entry, so multiple gates can complete in a
+different order from the request script.
 
 `harness.attempts` returns snapshots of request order, step names, methods, URLs,
 outcomes, response statuses, and errors. It does not capture bodies or headers.

@@ -4,9 +4,10 @@ Part of the [@tearleads/windowing](../README.md).
 
 An application built on this package is a set of mini-apps, the layouts it
 shows them in, how its windows open, and the display preferences its user can
-change. A `WindowingAppConfig` describes all of that in one object, so two
-deployments of one app (a product and its demo, say) differ by a few fields
-rather than by a second provider tree.
+change. A
+[`WindowingAppConfig`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/app/windowingAppConfig.ts)
+describes all of that in one object, so two deployments of one app (a product
+and its demo, say) differ by a few fields rather than by a second provider tree.
 
 ```tsx
 import type { WindowingAppConfig } from "@tearleads/windowing";
@@ -37,9 +38,11 @@ compare its sections by identity.
 
 ## Sections
 
-- **`launcher`** (required): the `LauncherDefinition` of the app's mini-apps
-  (see [Launching mini-apps](./launcher.md#launching-mini-apps)). The start
-  menu's preferences list its apps, and each launcher opens them.
+- **`launcher`** (required): the
+  [`LauncherDefinition`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/launcher/launcherDefinition.ts)
+  of the app's mini-apps (see
+  [Launching mini-apps](./launcher.md#launching-mini-apps)). The start menu's
+  preferences list its apps, and each launcher opens them.
 - **`navigation`** (required): how the app picks its layout, and the
   `storageKey` the user's layout choice persists under. `preferredMode` is the
   layout when nothing forces one (default `routed`), and `forcedMode` a layout
@@ -68,12 +71,15 @@ wallpaper section draws none, for example.
 
 ## Mounting an app
 
-`WindowingAppProvider` mounts the config's providers once, above every desktop
-and routed shell that shares them, picks the layout, and stamps it on
-`<html data-navigation-mode>`. Inside it, each `WindowingAppLauncher` is one
-desktop or routed shell: its window state and a launcher of the config's
+[`WindowingAppProvider`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/app/WindowingAppProvider.tsx)
+mounts the config's providers once, above every desktop and routed shell that
+shares them, picks the layout, and stamps it on `<html data-navigation-mode>`.
+Inside it, each
+[`WindowingAppLauncher`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/app/WindowingAppLauncher.tsx)
+is one desktop or routed shell: its window state and a launcher of the config's
 mini-apps in the app's layout, opening windows as `windows` says.
-`useWindowingApp()` returns the config and the layout showing:
+[`useWindowingApp()`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/app/WindowingAppProvider.tsx)
+returns the config and the layout showing:
 
 ```tsx
 import {
@@ -111,5 +117,8 @@ and `routeWindowEnabled` picks the one launcher that opens the app the URL
 names.
 
 Hosts that need a provider between these, or another arrangement, can still
-compose `ThemeProvider`, `SystemTrayProvider`, `LauncherNavigationProvider`,
+compose
+[`ThemeProvider`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/theme/ThemeProvider.tsx),
+[`SystemTrayProvider`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/tray/SystemTrayProvider.tsx),
+[`LauncherNavigationProvider`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/launcher/LauncherNavigationProvider.tsx),
 and the rest directly.

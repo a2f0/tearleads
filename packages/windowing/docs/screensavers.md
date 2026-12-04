@@ -2,11 +2,13 @@
 
 Part of [@tearleads/windowing](../README.md).
 
-Mount one `ScreensaverProvider` around the host's desktop and taskbar. It needs
-no window-state or launcher provider. Use the bundled grayscale
-`LaserScreensaver` or supply your own animation. The host supplies the control
-that starts it; this package adds no idle timer, saved preference, or global
-launch shortcut.
+Mount one
+[`ScreensaverProvider`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/screensaver/ScreensaverProvider.tsx)
+around the host's desktop and taskbar. It needs no window-state or launcher
+provider. Use the bundled grayscale
+[`LaserScreensaver`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/screensaver/LaserScreensaver.tsx)
+or supply your own animation. The host supplies the control that starts it; this
+package adds no idle timer, saved preference, or global launch shortcut.
 
 ```tsx
 import {
@@ -90,12 +92,12 @@ Pass `verifyPin` only when the host has a PIN configured:
 </ScreensaverProvider>
 ```
 
-`ScreensaverPinVerifier` is `(pin, signal) => Promise<boolean>`. It checks the
-host's existing PIN without changing the host's session or keyring state;
-only `true` removes the gate. Windowing never stores a PIN configuration or
-verifies one itself. The verifier is captured for that session, so removing
-the prop cannot bypass an already-started PIN gate. Keep the provider mounted
-across host layout changes.
+[`ScreensaverPinVerifier`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/screensaver/screensaverPinVerifier.ts)
+is `(pin, signal) => Promise<boolean>`. It checks the host's existing PIN
+without changing the host's session or keyring state; only `true` removes the
+gate. Windowing never stores a PIN configuration or verifies one itself. The
+verifier is captured for that session, so removing the prop cannot bypass an
+already-started PIN gate. Keep the provider mounted across host layout changes.
 
 Wake input drains its release/click tail, then shows a full-screen unlock
 surface with a focused password field. **Cancel** or **Escape** returns to the
