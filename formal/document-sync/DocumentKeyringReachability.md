@@ -58,7 +58,7 @@ two single-folder members (`alice` and `bob`):
   - historical wraps keep every covered epoch recoverable for retained members
     even after later poisoned bridges or keyrings
     (`WrapBackstopPreservesRetainedRecovery`).
-  It explores 356,041 generated and 33,754 distinct states at depth 8.
+  It explores 356,041 generated and 33,754 distinct states at depth 7.
 - [`DocumentKeyringReachabilityStalePathGuard.cfg`](./DocumentKeyringReachabilityStalePathGuard.cfg)
   disables `CarryMultiLinkedFolders` while keeping `RequireFolderPathCurrent =
   TRUE`, proving that the path-currency check alone still enforces

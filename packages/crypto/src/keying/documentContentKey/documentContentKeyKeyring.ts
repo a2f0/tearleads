@@ -343,11 +343,17 @@ export async function sealDocumentContentKeyKeyring(input: {
     contentKeyEpoch: input.contentKeyEpoch,
     contentKeyCommitment: input.successorContentKeyCommitment,
   };
-  const encrypted = await encryptWithDek(
-    encodeKeyringEntries(input.entries),
-    input.successorContentKey,
-    keyringAdditionalData(metadata),
-  );
+  const encodedPlaintext = encodeKeyringEntries(input.entries);
+  let encrypted: Awaited<ReturnType<typeof encryptWithDek>>;
+  try {
+    encrypted = await encryptWithDek(
+      encodedPlaintext,
+      input.successorContentKey,
+      keyringAdditionalData(metadata),
+    );
+  } finally {
+    encodedPlaintext.fill(0);
+  }
   const keyring: DocumentContentKeyKeyring = {
     version: 1,
     sealingSuite: DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE,
@@ -363,18 +369,26 @@ export async function sealDocumentContentKeyKeyring(input: {
     keyring,
     successorContentKey: input.successorContentKey,
   });
-  for (const [index, entry] of reopened.entries()) {
-    const sealedEntry = input.entries[index];
-    if (
-      !sealedEntry ||
-      entry.contentKeyEpoch !== sealedEntry.contentKeyEpoch ||
-      entry.contentKeyCommitment !== sealedEntry.contentKeyCommitment
-    ) {
-      throwVerification(
-        "hash_mismatch",
-        `${LABEL} failed local round-trip verification`,
-      );
+  try {
+    for (const [index, entry] of reopened.entries()) {
+      const sealedEntry = input.entries[index];
+      if (
+        !sealedEntry ||
+        entry.contentKeyEpoch !== sealedEntry.contentKeyEpoch ||
+        entry.contentKeyCommitment !== sealedEntry.contentKeyCommitment ||
+        entry.keyMaterial.byteLength !== sealedEntry.keyMaterial.byteLength ||
+        !entry.keyMaterial.every(
+          (byte, byteIndex) => byte === sealedEntry.keyMaterial[byteIndex],
+        )
+      ) {
+        throwVerification(
+          "hash_mismatch",
+          `${LABEL} failed local round-trip verification`,
+        );
+      }
     }
+  } finally {
+    for (const entry of reopened) entry.keyMaterial.fill(0);
   }
   return keyring;
 }
@@ -405,36 +419,42 @@ export async function openDocumentContentKeyKeyring(input: {
       `${LABEL} does not authenticate for its document and content-key epoch`,
     ),
   );
-  const view = new DataView(
-    plaintext.buffer,
-    plaintext.byteOffset,
-    plaintext.byteLength,
-  );
-  if (view.getUint32(0) !== DOCUMENT_CONTENT_KEY_KEYRING_FORMAT_VERSION) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL} format version is unsupported`,
+  try {
+    const view = new DataView(
+      plaintext.buffer,
+      plaintext.byteOffset,
+      plaintext.byteLength,
     );
+    if (view.getUint32(0) !== DOCUMENT_CONTENT_KEY_KEYRING_FORMAT_VERSION) {
+      throwVerification(
+        "invalid_shape",
+        `${LABEL} format version is unsupported`,
+      );
+    }
+    const entryCount = view.getUint32(4);
+    if (entryCount !== input.contentKeyEpoch - 1) {
+      throwVerification(
+        "invalid_shape",
+        `${LABEL} entry count does not match its contentKeyEpoch`,
+      );
+    }
+    const entries: DocumentContentKeyKeyringEntry[] = [];
+    for (let index = 0; index < entryCount; index += 1) {
+      const offset =
+        DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES +
+        index * DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES;
+      entries.push({
+        contentKeyEpoch: index + 1,
+        contentKeyCommitment: bytesToHex(
+          plaintext.subarray(offset, offset + 32),
+        ),
+        keyMaterial: plaintext.slice(offset + 32, offset + 64),
+      });
+    }
+    return entries;
+  } finally {
+    plaintext.fill(0);
   }
-  const entryCount = view.getUint32(4);
-  if (entryCount !== input.contentKeyEpoch - 1) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL} entry count does not match its contentKeyEpoch`,
-    );
-  }
-  const entries: DocumentContentKeyKeyringEntry[] = [];
-  for (let index = 0; index < entryCount; index += 1) {
-    const offset =
-      DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES +
-      index * DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES;
-    entries.push({
-      contentKeyEpoch: index + 1,
-      contentKeyCommitment: bytesToHex(plaintext.subarray(offset, offset + 32)),
-      keyMaterial: plaintext.slice(offset + 32, offset + 64),
-    });
-  }
-  return entries;
 }
 
 /**

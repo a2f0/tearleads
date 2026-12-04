@@ -361,5 +361,52 @@ describe("documentContentKeyKeyring", () => {
     ).rejects.toMatchObject({
       code: "hash_mismatch",
     });
+
+    // Spreading a verified entry to substitute keyMaterial must NOT bypass
+    // commitment verification.
+    const firstVerified = verifiedEntries[0];
+    const secondVerified = verifiedEntries[1];
+    if (!firstVerified || !secondVerified) {
+      throw new Error("Expected verified entries");
+    }
+    const forgedSpread = {
+      ...firstVerified,
+      keyMaterial: makeKey(211),
+    };
+    await expect(
+      sealDocumentContentKeyKeyring({
+        documentId,
+        entries: [forgedSpread, secondVerified],
+        contentKeyEpoch: 3,
+        successorContentKey,
+        successorContentKeyCommitment,
+      }),
+    ).rejects.toMatchObject({
+      code: "hash_mismatch",
+    });
+
+    // Mutating keyMaterial in place after verification must NOT seal zeroed or
+    // altered bytes unchecked.
+    const mutableEntry = await verifyDocumentContentKeyKeyringEntry({
+      documentId,
+      entry: {
+        contentKeyEpoch: firstVerified.contentKeyEpoch,
+        contentKeyCommitment: firstVerified.contentKeyCommitment,
+        keyMaterial: firstVerified.keyMaterial.slice(),
+      },
+      expectedCommitment: firstVerified.contentKeyCommitment,
+    });
+    mutableEntry.keyMaterial.fill(0);
+    await expect(
+      sealDocumentContentKeyKeyring({
+        documentId,
+        entries: [mutableEntry, secondVerified],
+        contentKeyEpoch: 3,
+        successorContentKey,
+        successorContentKeyCommitment,
+      }),
+    ).rejects.toMatchObject({
+      code: "hash_mismatch",
+    });
   });
 });

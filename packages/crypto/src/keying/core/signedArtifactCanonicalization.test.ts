@@ -17,6 +17,8 @@ import { sign } from "../../signing/sign";
 import { verify } from "../../signing/verify";
 import { verifySignedAccessEvent } from "../access/accessEvent";
 import { createSignedContainerEvent } from "../access/accessEvent.testFixtures";
+import { verifyDocumentContentKeyBundle } from "../documentContentKey/documentContentKeyBundle";
+import { makeEpoch2BundleFixture } from "../documentContentKey/documentContentKeyBundle.testFixtures";
 import { verifySignedTransparencyTreeHead } from "../transparency/transparency";
 import { signTransparencyTreeHeadFixture } from "../transparency/transparency.testFixtures";
 import { verifyWriteHeader } from "../writeHeader/writeHeader";
@@ -228,6 +230,36 @@ test("transparency heads reject correctly signed noncanonical timestamps", async
       await verifySignedTransparencyTreeHead({
         treeHead: { ...unsigned, signature: bytesToBase64(signature) },
         logPublicKey: signing.signingPublicKey,
+      }),
+    ).toMatchObject({ ok: false, error: { code: "invalid_shape" } });
+  }
+});
+
+test("document content-key bundles reject correctly signed noncanonical timestamps", async () => {
+  const fx = await makeEpoch2BundleFixture("doc-noncanonical-signed-at");
+  const { signature: _signature, ...original } = fx.signed;
+  for (const signedAt of nonCanonicalTimestamps) {
+    const unsigned = { ...original, signedAt };
+    const signature = sign(
+      encodeDomainPayload(
+        "tearleads.keying.document-content-key-bundle-signing",
+        unsigned,
+      ),
+      fx.signer.signingPrivateKey,
+    );
+    expect(
+      await verifyDocumentContentKeyBundle({
+        bundle: { ...unsigned, signature: bytesToBase64(signature) },
+        signerPublicKey: fx.signer.signingPublicKey,
+        expectedDocumentId: fx.documentId,
+        expectedOrganizationId: fx.organizationId,
+        expectedLinkSetManifestHash: fx.linkSetManifestHash,
+        expectedTargetHash: fx.targetHash,
+        expectedSignerUserId: "user-alice",
+        expectedSignerDeviceId: "device-alice-1",
+        targets: [fx.targetA],
+        predecessorBridge: fx.bridge,
+        sealedKeyring: fx.keyring,
       }),
     ).toMatchObject({ ok: false, error: { code: "invalid_shape" } });
   }

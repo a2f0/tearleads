@@ -35,34 +35,61 @@ export interface DocumentContentKeyKeyringEntry {
   readonly keyMaterial: Uint8Array;
 }
 
-const verifiedDocumentContentKeyKeyringEntryDocumentId: unique symbol = Symbol(
-  "verifiedDocumentContentKeyKeyringEntryDocumentId",
-);
+declare const verifiedDocumentContentKeyKeyringEntryBrand: unique symbol;
 
 export interface VerifiedDocumentContentKeyKeyringEntry
   extends DocumentContentKeyKeyringEntry {
-  readonly [verifiedDocumentContentKeyKeyringEntryDocumentId]: string;
+  readonly [verifiedDocumentContentKeyKeyringEntryBrand]: true;
+}
+
+interface VerifiedKeyringEntryRecord {
+  readonly contentKeyCommitment: string;
+  readonly contentKeyEpoch: number;
+  readonly documentId: string;
+  readonly keyMaterialCopy: Uint8Array;
+}
+
+const verifiedKeyringEntries = new WeakMap<
+  object,
+  VerifiedKeyringEntryRecord
+>();
+
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return (
+    left.byteLength === right.byteLength &&
+    left.every((byte, index) => byte === right[index])
+  );
 }
 
 export function makeVerifiedDocumentContentKeyKeyringEntry(
   entry: DocumentContentKeyKeyringEntry,
   documentId: string,
 ): VerifiedDocumentContentKeyKeyringEntry {
-  return {
+  const verified = Object.freeze({
     contentKeyEpoch: entry.contentKeyEpoch,
     contentKeyCommitment: entry.contentKeyCommitment,
     keyMaterial: entry.keyMaterial,
-    [verifiedDocumentContentKeyKeyringEntryDocumentId]: documentId,
-  };
+  }) as VerifiedDocumentContentKeyKeyringEntry;
+  verifiedKeyringEntries.set(verified, {
+    documentId,
+    contentKeyEpoch: entry.contentKeyEpoch,
+    contentKeyCommitment: entry.contentKeyCommitment,
+    keyMaterialCopy: entry.keyMaterial.slice(),
+  });
+  return verified;
 }
 
 export function isVerifiedDocumentContentKeyKeyringEntryForDocument(
   entry: DocumentContentKeyKeyringEntry,
   documentId: string,
 ): entry is VerifiedDocumentContentKeyKeyringEntry {
+  const record = verifiedKeyringEntries.get(entry);
   return (
-    Reflect.get(entry, verifiedDocumentContentKeyKeyringEntryDocumentId) ===
-    documentId
+    record !== undefined &&
+    record.documentId === documentId &&
+    record.contentKeyEpoch === entry.contentKeyEpoch &&
+    record.contentKeyCommitment === entry.contentKeyCommitment &&
+    sameBytes(entry.keyMaterial, record.keyMaterialCopy)
   );
 }
 

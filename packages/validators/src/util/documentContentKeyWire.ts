@@ -7,12 +7,10 @@ import { base64Length, SHA256_HEX_LENGTH } from "./protocol";
  * Shared wire arithmetic for document content-key predecessor bridges and
  * sealed DEK keyrings (#3588).
  *
- * Mirrors `containerKekKeyringWire.ts`: the server rejects a rotation whose
- * sealed DEK keyring ciphertext differs from
- * `sealedDocumentContentKeyKeyringBytes(contentKeyEpoch)`, and response guards
- * reject oversized payloads before cryptographic work. `@tearleads/crypto`
- * consumes these same constants for seal/open so one equation governs every
- * layer.
+ * Mirrors `containerKekKeyringWire.ts`: defines the exact sealed DEK keyring
+ * length equation (`sealedDocumentContentKeyKeyringBytes(contentKeyEpoch)`)
+ * and parse-time schemas consumed by `@tearleads/crypto` and by the follow-up
+ * API/SDK wire cutover so every layer shares one equation.
  */
 export const MAX_DOCUMENT_CONTENT_KEY_EPOCH = 65536;
 export const SEALED_DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES = 8;

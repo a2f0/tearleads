@@ -230,8 +230,8 @@ export interface VerifyDocumentContentKeyBundleInput {
   readonly expectedOrganizationId: string;
   readonly expectedLinkSetManifestHash: string;
   readonly expectedTargetHash: string;
-  readonly expectedSignerUserId?: string | undefined;
-  readonly expectedSignerDeviceId?: string | undefined;
+  readonly expectedSignerUserId: string;
+  readonly expectedSignerDeviceId: string;
   readonly targets: readonly DocumentContentKeyBundleTarget[];
   readonly predecessorBridge: DocumentContentKeyPredecessorBridge | null;
   readonly sealedKeyring: DocumentContentKeyKeyring | null;
@@ -265,19 +265,13 @@ function assertExpectedBundleBindings(
       `${LABEL} targetHash does not match expected target set`,
     );
   }
-  if (
-    input.expectedSignerUserId !== undefined &&
-    bundle.signerUserId !== input.expectedSignerUserId
-  ) {
+  if (bundle.signerUserId !== input.expectedSignerUserId) {
     throwVerification(
       "signer_mismatch",
       `${LABEL} signerUserId does not match expected user`,
     );
   }
-  if (
-    input.expectedSignerDeviceId !== undefined &&
-    bundle.signerDeviceId !== input.expectedSignerDeviceId
-  ) {
+  if (bundle.signerDeviceId !== input.expectedSignerDeviceId) {
     throwVerification(
       "signer_mismatch",
       `${LABEL} signerDeviceId does not match expected device`,

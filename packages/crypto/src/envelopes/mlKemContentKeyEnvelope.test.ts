@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
-import { deriveContainerKekWrappingPublicKey } from "../keying/containerKek/containerKekWrapping";
+import { wrapDekForRecipients } from "../encapsulation/wrapDek";
+import {
+  deriveContainerKekWrappingPublicKey,
+  unwrapContainerKekParentWrap,
+} from "../keying/containerKek/containerKekWrapping";
 import {
   BLOB_CONTENT_KEY_KEM_WRAP_SUITE,
   DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
@@ -309,6 +313,54 @@ describe("ML-KEM-1024 content-key envelopes", () => {
         containerKek,
         envelope: wrapped,
         expectedContainerKeyPublicKey: "not-a-valid-ml-kem-public-key",
+      }),
+    ).rejects.toThrow(ContentKeyEnvelopeError);
+  });
+
+  test("enforces cross-protocol separation from parent-KEK wraps sharing the derived ML-KEM key pair", async () => {
+    const containerId = "container-shared-kem";
+    const containerKek = makeKey(23);
+    const containerPublicKey = await deriveContainerKekWrappingPublicKey({
+      containerId,
+      keyMaterial: containerKek,
+    });
+    const containerPublicKeyBytes = base64ToBytes(containerPublicKey);
+    const dek = makeKey(55);
+    const bound = binding({ containerId });
+
+    // A content-key wrap (HKDF + canonical AAD) must fail parent-KEK unwrap
+    // (raw KEM shared secret, no AAD).
+    const contentWrap = await wrapContentKeyToContainerPublicKey({
+      binding: bound,
+      containerKeyPublicKey: containerPublicKey,
+      contentKey: dek,
+    });
+    await expect(
+      unwrapContainerKekParentWrap({
+        parentContainerId: containerId,
+        parentKeyMaterial: containerKek,
+        kemCipherText: contentWrap.wrappingMetadata.kemCipherText,
+        wrappedKey: contentWrap.wrappedKey,
+      }),
+    ).rejects.toThrow();
+
+    // Conversely, a parent-KEK wrap (raw KEM shared secret) must fail
+    // content-key unwrap (HKDF + canonical AAD) with ContentKeyEnvelopeError.
+    const [parentEntry] = await wrapDekForRecipients(dek, [
+      containerPublicKeyBytes,
+    ]);
+    if (!parentEntry) throw new Error("Expected parent wrap entry");
+    await expect(
+      unwrapContentKeyFromContainerKek({
+        binding: bound,
+        containerKek,
+        envelope: {
+          wrappedKey: bytesToBase64(parentEntry.wrappedKey),
+          wrappingMetadata: {
+            suite: DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
+            kemCipherText: bytesToBase64(parentEntry.kemCipherText),
+          },
+        },
       }),
     ).rejects.toThrow(ContentKeyEnvelopeError);
   });

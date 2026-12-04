@@ -7,6 +7,7 @@ import {
 import { toFingerprint } from "../../primitives/fingerprint";
 import {
   computeDocumentContentKeyBundleTargetEnvelopesHash,
+  normalizeSignedDocumentContentKeyBundle,
   signDocumentContentKeyBundle,
   verifyDocumentContentKeyBundle,
 } from "./documentContentKeyBundle";
@@ -35,6 +36,8 @@ describe("documentContentKeyBundle rejections", () => {
       expectedOrganizationId: fx.organizationId,
       expectedLinkSetManifestHash: fx.linkSetManifestHash,
       expectedTargetHash: fx.targetHash,
+      expectedSignerUserId: "user-alice",
+      expectedSignerDeviceId: "device-alice-1",
       targets: [fx.targetA],
       predecessorBridge: fx.bridge,
       sealedKeyring: fx.keyring,
@@ -141,6 +144,8 @@ describe("documentContentKeyBundle rejections", () => {
       expectedOrganizationId: fx.organizationId,
       expectedLinkSetManifestHash: fx.linkSetManifestHash,
       expectedTargetHash: fx.targetHash,
+      expectedSignerUserId: "user-alice",
+      expectedSignerDeviceId: "device-alice-1",
       targets: [staleTarget],
       predecessorBridge: fx.bridge,
       sealedKeyring: fx.keyring,
@@ -161,6 +166,8 @@ describe("documentContentKeyBundle rejections", () => {
       expectedOrganizationId: fx.organizationId,
       expectedLinkSetManifestHash: fx.linkSetManifestHash,
       expectedTargetHash: fx.targetHash,
+      expectedSignerUserId: "user-alice",
+      expectedSignerDeviceId: "device-alice-1",
       targets: [fx.targetA],
       predecessorBridge: fx.bridge,
       sealedKeyring: fx.keyring,
@@ -345,5 +352,19 @@ describe("documentContentKeyBundle rejections", () => {
         },
       ]),
     ).rejects.toMatchObject({ code: "invalid_shape" });
+
+    expect(() =>
+      normalizeSignedDocumentContentKeyBundle({
+        ...fx.signed,
+        extraField: "unexpected",
+      }),
+    ).toThrow(/unexpected keys/i);
+
+    expect(() =>
+      normalizeSignedDocumentContentKeyBundle({
+        ...fx.signed,
+        version: 2,
+      }),
+    ).toThrow(/version must be 1/i);
   });
 });
