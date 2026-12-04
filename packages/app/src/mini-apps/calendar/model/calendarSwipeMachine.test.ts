@@ -29,7 +29,7 @@ function run(
     });
     const step = enteredCalendarSwipeStep(state, next);
     if (step !== null) steps.push(step);
-    claimed.push(claimsCalendarSwipeWheel(next));
+    claimed.push(claimsCalendarSwipeWheel(next, { deltaX, deltaY }));
     state = next;
   }
   return { claimed, state, steps };
@@ -93,15 +93,18 @@ describe("calendar swipe machine", () => {
     expect(steps).toEqual([]);
   });
 
-  test("a vertical scroll never navigates and is left to the browser", () => {
+  test("a vertical scroll with sideways jitter never navigates", () => {
     const { claimed, state, steps } = run([
       [0, 20, 0],
-      [80, 10, 16],
-      [80, 10, 32],
+      [4, 3, 16],
+      [0, 20, 32],
+      [5, 4, 48],
+      [0, 20, 64],
     ]);
     expect(steps).toEqual([]);
     expect(state.status).toBe("vertical");
-    expect(claimed).toEqual([false, false, false]);
+    // Only the jitter itself is held back while its axis is unclear.
+    expect(claimed).toEqual([false, true, false, true, false]);
   });
 
   test("a sideways start that turns vertical is released as a scroll", () => {
@@ -113,6 +116,27 @@ describe("calendar swipe machine", () => {
     expect(steps).toEqual([]);
     expect(state.status).toBe("vertical");
     expect(claimed).toEqual([true, false, false]);
+  });
+
+  test("a vertical scroll right after a swipe scrolls and does not step", () => {
+    const { claimed, steps } = run([
+      ...swipe(30, 2, 0),
+      [0, 20, 48],
+      [1, 20, 64],
+      [12, 2, 80],
+    ]);
+    expect(steps).toEqual([1]);
+    expect(claimed).toEqual([true, true, false, false, true]);
+  });
+
+  test("a swipe right after a vertical scroll steps", () => {
+    const { claimed, steps } = run([
+      [0, 20, 0],
+      [0, 20, 16],
+      ...swipe(30, 2, 32),
+    ]);
+    expect(steps).toEqual([1]);
+    expect(claimed).toEqual([false, false, true, true]);
   });
 
   test("wheel events without movement leave the machine idle", () => {

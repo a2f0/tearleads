@@ -28,11 +28,18 @@ export type CalendarSwipeState =
       readonly status: "navigated";
     };
 
-export interface CalendarSwipeWheelEvent {
+export interface CalendarSwipeDelta {
   readonly deltaX: number;
   readonly deltaY: number;
+}
+
+export interface CalendarSwipeWheelEvent extends CalendarSwipeDelta {
   readonly timeStamp: number;
   readonly type: "wheel";
+}
+
+function isHorizontal(delta: CalendarSwipeDelta): boolean {
+  return Math.abs(delta.deltaX) > Math.abs(delta.deltaY);
 }
 
 export const INITIAL_CALENDAR_SWIPE_STATE: CalendarSwipeState = {
@@ -74,7 +81,7 @@ function startGesture(event: CalendarSwipeWheelEvent): CalendarSwipeState {
   if (deltaX === 0 && deltaY === 0) {
     return INITIAL_CALENDAR_SWIPE_STATE;
   }
-  if (Math.abs(deltaX) > Math.abs(deltaY)) {
+  if (isHorizontal(event)) {
     return trackHorizontal({
       gestureStartedAt: timeStamp,
       lastEventAt: timeStamp,
@@ -107,7 +114,11 @@ export function transitionCalendarSwipe(
       // One step per swipe: the rest of the swipe and its momentum is spent.
       return { ...state, lastEventAt: event.timeStamp };
     case "vertical":
-      return { lastEventAt: event.timeStamp, status: "vertical" };
+      // A swipe can follow a scroll with no pause (touching the trackpad
+      // stops the scroll's momentum), so sideways motion starts a new one.
+      return isHorizontal(event)
+        ? startGesture(event)
+        : { lastEventAt: event.timeStamp, status: "vertical" };
   }
 }
 
@@ -132,8 +143,20 @@ export function enteredCalendarSwipeStep(
 /**
  * Whether the view should cancel the wheel event's default action. A
  * horizontal swipe is the calendar's, so the browser must not also treat it
- * as a back/forward history swipe; a vertical one scrolls the grid as usual.
+ * as a back/forward history swipe; a vertical one scrolls the grid as usual,
+ * including a scroll begun right after a swipe stepped.
  */
-export function claimsCalendarSwipeWheel(state: CalendarSwipeState): boolean {
-  return state.status === "horizontal" || state.status === "navigated";
+export function claimsCalendarSwipeWheel(
+  state: CalendarSwipeState,
+  delta: CalendarSwipeDelta,
+): boolean {
+  switch (state.status) {
+    case "horizontal":
+      return true;
+    case "navigated":
+      return Math.abs(delta.deltaY) <= Math.abs(delta.deltaX);
+    case "idle":
+    case "vertical":
+      return false;
+  }
 }

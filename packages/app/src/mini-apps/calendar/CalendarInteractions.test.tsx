@@ -260,9 +260,13 @@ test(
       ["3", "Day grid"],
     ] as const) {
       fireEvent.keyDown(calendarRoot, { key });
+      fireEvent.click(cal.getByRole("button", { name: "Next period" }));
+      const next = heading();
+      fireEvent.click(cal.getByRole("button", { name: "Previous period" }));
       const before = heading();
+      expect(next).not.toBe(before);
       swipe(region, 120);
-      expect(heading()).not.toBe(before);
+      expect(heading()).toBe(next);
       swipe(region, -120);
       expect(heading()).toBe(before);
     }

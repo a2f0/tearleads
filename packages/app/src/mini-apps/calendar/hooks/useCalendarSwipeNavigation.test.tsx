@@ -17,19 +17,27 @@ function SwipeSurface(props: {
   );
 }
 
-// happy-dom's WheelEvent ignores ctrlKey in its init and stamps its own
-// time, so both are defined on the event directly.
+// happy-dom's WheelEvent ignores modifier keys in its init and stamps its
+// own time, so those are defined on the event directly.
 function wheel(
   target: Element,
   init: WheelEventInit & { readonly timeStamp: number },
 ): WheelEvent {
-  const { ctrlKey = false, timeStamp, ...rest } = init;
+  const {
+    altKey = false,
+    ctrlKey = false,
+    metaKey = false,
+    timeStamp,
+    ...rest
+  } = init;
   const event = new WheelEvent("wheel", {
     bubbles: true,
     cancelable: true,
     ...rest,
   });
-  Object.defineProperty(event, "ctrlKey", { value: ctrlKey });
+  for (const [key, value] of Object.entries({ altKey, ctrlKey, metaKey })) {
+    Object.defineProperty(event, key, { value });
+  }
   Object.defineProperty(event, "timeStamp", { value: timeStamp });
   target.dispatchEvent(event);
   return event;
@@ -61,17 +69,23 @@ test("a horizontal swipe over a child steps once and cancels the browser swipe",
   expect(calls).toEqual(["next", "prev"]);
 });
 
-test("vertical scrolls and pinch-zoom pass through untouched", () => {
+test("vertical scrolls, pinch-zoom, and modified wheels pass through untouched", () => {
   const { calls, inner } = renderSurface();
   const scroll = wheel(inner, { deltaY: 120, timeStamp: 0 });
-  const pinch = wheel(inner, {
-    ctrlKey: true,
-    deltaX: 200,
-    timeStamp: 1000,
-  });
+  const modified = (["altKey", "ctrlKey", "metaKey"] as const).map(
+    (key, index) =>
+      wheel(inner, { deltaX: 200, [key]: true, timeStamp: 1000 * (index + 1) }),
+  );
   expect(calls).toEqual([]);
   expect(scroll.defaultPrevented).toBe(false);
-  expect(pinch.defaultPrevented).toBe(false);
+  expect(modified.some((event) => event.defaultPrevented)).toBe(false);
+});
+
+test("a wheel an inner element already handled does not step", () => {
+  const { calls, inner } = renderSurface();
+  inner.addEventListener("wheel", (event) => event.preventDefault());
+  wheel(inner, { deltaX: 200, timeStamp: 0 });
+  expect(calls).toEqual([]);
 });
 
 test("line-mode horizontal wheels navigate", () => {

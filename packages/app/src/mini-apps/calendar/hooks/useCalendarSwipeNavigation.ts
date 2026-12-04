@@ -31,17 +31,28 @@ export function useCalendarSwipeNavigation<T extends HTMLElement>(params: {
     let state: CalendarSwipeState = INITIAL_CALENDAR_SWIPE_STATE;
 
     const handleWheel = (event: WheelEvent) => {
-      // Trackpad pinch-zoom arrives as a wheel event with ctrlKey set.
-      if (event.ctrlKey) return;
-      const next = transitionCalendarSwipe(state, {
+      // Trackpad pinch-zoom arrives as a wheel event with ctrlKey set, and
+      // modified or already-handled wheels belong to someone else.
+      if (
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      const delta = {
         deltaX: wheelDeltaToPixels(event.deltaX, event.deltaMode),
         deltaY: wheelDeltaToPixels(event.deltaY, event.deltaMode),
+      };
+      const next = transitionCalendarSwipe(state, {
+        ...delta,
         timeStamp: event.timeStamp,
         type: "wheel",
       });
       const direction = enteredCalendarSwipeStep(state, next);
       state = next;
-      if (claimsCalendarSwipeWheel(next) && event.cancelable) {
+      if (claimsCalendarSwipeWheel(next, delta) && event.cancelable) {
         event.preventDefault();
       }
       if (direction !== null) step(direction);
