@@ -217,6 +217,9 @@ export class Device {
   async reload(online = true): Promise<Device> {
     if (this.retired) throw new Error(`${this.label} is already retired`);
     const snapshot = this.sdk.session.snapshot;
+    const hadEncryptionKeys =
+      (this.sdk.runtime.input().crypto.userEncryptionSecretKeys?.length ?? 0) >
+      0;
     const restored: SessionContext = {
       authToken: snapshot.authToken,
       containerId: snapshot.containerId,
@@ -241,6 +244,15 @@ export class Device {
         online,
       );
       next.sdk.session.setContext(restored);
+      if (hadEncryptionKeys && restored.userId) {
+        const reloaded = next;
+        await until(
+          () =>
+            (reloaded.sdk.runtime.input().crypto.userEncryptionSecretKeys
+              ?.length ?? 0) > 0,
+          `${this.label} user encryption keys`,
+        );
+      }
       return next;
     } catch (error) {
       next?.sdk.dispose();

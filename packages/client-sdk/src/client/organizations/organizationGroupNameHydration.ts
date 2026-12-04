@@ -4,6 +4,7 @@ import { createSelectedCurrentGroupMetadataContainerVerifier } from "../../workf
 import { createRuntimeGroupMetadataAccess } from "../../workflows/organizations/groupMetadata/groupMetadataRuntime";
 import { hydrateOrganizationGroupNames } from "../../workflows/organizations/groupNames/organizationGroupNames";
 import type { OrganizationDirectoryAndGroups } from "../../workflows/organizations/readModel";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../workflows/shared/runtimeInput";
 
 import type { InternalRuntime } from "../runtime/workflowRuntime";
 import {
@@ -17,31 +18,36 @@ export async function hydrateOrganizationGroupNamesForRuntime(
   domainScope: DomainScope,
   directoryAndGroups: OrganizationDirectoryAndGroups | null | undefined,
 ) {
-  if (directoryAndGroups && active.runtime.crypto.encapsulationKeyPair) {
+  const currentRuntime = runtimeService.workflowInput();
+  if (
+    directoryAndGroups &&
+    isOrganizationDataRuntimeCurrent(runtimeService, active, domainScope) &&
+    unwrapSecretKeysFromRuntimeCrypto(currentRuntime.crypto)
+  ) {
     const stillCurrent = () =>
       isOrganizationDataRuntimeCurrent(runtimeService, active, domainScope);
     // Labels and their metadata root belong to this one reconciliation view.
     const currentRecovery = {
       resolveCurrentPolicy:
-        active.runtime.principalPolicies.createCurrentPolicyResolver(),
+        currentRuntime.principalPolicies.createCurrentPolicyResolver(),
       recoveryBatch: {},
     };
     return hydrateOrganizationGroupNames({
-      apiClient: active.runtime.apiClient,
+      apiClient: currentRuntime.apiClient,
       directory: directoryAndGroups,
-      execSql: active.runtime.infra.execSql,
+      execSql: currentRuntime.infra.execSql,
       organizationId: active.organizationId,
       organizationPolicyReference: await loadLocalOrganizationPolicyReference({
         currentUserId: active.userId,
-        execSql: active.runtime.infra.execSql,
+        execSql: currentRuntime.infra.execSql,
         organizationId: active.organizationId,
         principalId: active.organizationId,
         principalType: "organization",
       }),
-      reportSecurityIncident: active.runtime.util.reportSecurityIncident,
+      reportSecurityIncident: currentRuntime.util.reportSecurityIncident,
       createCurrentNameReader: (authority) =>
         createRuntimeGroupMetadataAccess(
-          active.runtime,
+          currentRuntime,
           active.organizationId,
           stillCurrent,
           createSelectedCurrentGroupMetadataContainerVerifier({
@@ -51,13 +57,13 @@ export async function hydrateOrganizationGroupNamesForRuntime(
           }),
         ).readName,
       readEncryptedName: createRuntimeGroupMetadataAccess(
-        active.runtime,
+        currentRuntime,
         active.organizationId,
         stillCurrent,
         undefined,
         currentRecovery,
       ).readName,
-      resolveTrustedUserIdentity: active.runtime.resolveTrustedUserIdentity,
+      resolveTrustedUserIdentity: currentRuntime.resolveTrustedUserIdentity,
       ...currentRecovery,
       stillCurrent,
     });
