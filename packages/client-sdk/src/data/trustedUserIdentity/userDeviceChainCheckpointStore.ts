@@ -42,11 +42,11 @@ function assertMonotonicCheckpointTransition(
     readonly version: number;
   },
 ): "unchanged" | "advance" {
+  // Another concurrent tab/window sharing the same SQLite database may already
+  // have persisted a newer verified head; keep the higher checkpoint instead
+  // of regressing or emitting a spurious rollback error.
   if (next.version < existing.version) {
-    throw new KeyingVerificationError(
-      "rollback",
-      `refusing to regress device-chain checkpoint for ${next.userId}`,
-    );
+    return "unchanged";
   }
   if (next.version === existing.version) {
     if (existing.stateHash !== next.stateHash) {

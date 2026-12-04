@@ -276,14 +276,18 @@ test("bounded LRU cache evicts oldest chains while preserving durable checkpoint
   }
 });
 
-test("negative cache suppresses repeated fetches for unknown stateHash at same head version and clears on advance or refresh", async () => {
+test("negative cache suppresses repeated fetches for unknown stateHash within TTL and clears on TTL expiry, advance, or refresh", async () => {
   const peer = await buildPeerChainFixture(3);
   let servedCount = 2;
+  let nowMs = 1_000;
   const { reads, source } = makeChainSource(() => ({
     hashes: peer.chain.verified.stateHashes.slice(0, servedCount),
     links: peer.chain.links.slice(0, servedCount),
   }));
-  const resolver = createUserDeviceChainResolver(source);
+  const resolver = createUserDeviceChainResolver(source, {
+    negativeTtlMs: 30_000,
+    now: () => nowMs,
+  });
   const v3Hash = peer.chain.verified.stateHashes[2] ?? "";
   const bogusHash = "f".repeat(64);
 
@@ -311,22 +315,19 @@ test("negative cache suppresses repeated fetches for unknown stateHash at same h
   await resolver.resolveUserDeviceChain(peer.identity, { stateHash: v3Hash });
   expect(reads).toHaveLength(3);
 
-  // Once the server advances to v3, explicit refresh bypasses and clears the v2 negative cache.
+  // Once the negative-cache TTL elapses, a lagging server view that caught up
+  // to v3 is re-probed automatically without requiring an explicit refresh.
   servedCount = 3;
-  const refreshed = await resolver.resolveUserDeviceChain(peer.identity, {
-    refresh: true,
-  });
-  expect(refreshed?.head.version).toBe(3);
-  expect(reads).toHaveLength(4);
-
-  // Now v3Hash resolves immediately from cache with zero additional fetches,
-  // and bogusHash probes once at v3 before caching the v3 miss.
-  const hitV3 = await resolver.resolveUserDeviceChain(peer.identity, {
+  nowMs += 30_001;
+  const caughtUp = await resolver.resolveUserDeviceChain(peer.identity, {
     stateHash: v3Hash,
   });
-  expect(hitV3?.stateHashes).toContain(v3Hash);
+  expect(caughtUp?.head.version).toBe(3);
+  expect(caughtUp?.stateHashes).toContain(v3Hash);
   expect(reads).toHaveLength(4);
 
+  // Advancing to v3 cleared the v2 negative cache, so bogusHash probes once at
+  // v3 before caching the v3 miss (and explicit refresh still bypasses cache).
   await resolver.resolveUserDeviceChain(peer.identity, {
     stateHash: bogusHash,
   });
@@ -335,4 +336,44 @@ test("negative cache suppresses repeated fetches for unknown stateHash at same h
     stateHash: bogusHash,
   });
   expect(reads).toHaveLength(5);
+
+  await resolver.resolveUserDeviceChain(peer.identity, { refresh: true });
+  expect(reads).toHaveLength(6);
+});
+
+test("checkpoint store enforces monotonic persistence, refuses same-version equivocation, and preserves a concurrent higher version", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "peer-device-chain-checkpoint-store-direct",
+  );
+  try {
+    const store = createSqliteUserDeviceChainCheckpointStore(() => execSql);
+    const scope = {
+      identityTrustDomain: "https://api.example.test",
+      userId: crypto.randomUUID(),
+    };
+    const hashV2 = "2".repeat(64);
+    const hashV3 = "3".repeat(64);
+    const conflictingHashV3 = "e".repeat(64);
+
+    await store.save({ ...scope, stateHash: hashV2, version: 2 });
+    await store.save({ ...scope, stateHash: hashV3, version: 3 });
+    // Same version + same hash is idempotent.
+    await store.save({ ...scope, stateHash: hashV3, version: 3 });
+    // Same version + different hash refuses equivocation.
+    await expect(
+      store.save({ ...scope, stateHash: conflictingHashV3, version: 3 }),
+    ).rejects.toMatchObject({
+      code: "equivocation",
+      name: KeyingVerificationError.name,
+    });
+    // A concurrent stale write (older version than stored) is a non-regressing no-op.
+    await store.save({ ...scope, stateHash: hashV2, version: 2 });
+    expect(await store.load(scope)).toEqual({
+      stateHash: hashV3,
+      userId: scope.userId,
+      version: 3,
+    });
+  } finally {
+    close();
+  }
 });

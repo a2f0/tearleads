@@ -299,8 +299,8 @@ An access event's `signerDeviceId` and a write header's `writerDeviceId` are
 names the signer chooses and the signature covers. A device names itself and
 the chain state it signed under there, as `device:<deviceId>:<stateHash>`
 ([`artifactSigner.ts`](../../packages/crypto/src/keying/core/artifactSigner.ts)).
-Any other name means the user's root signing key, which is what every
-artifact carries today. The name only says which key to look for: the
+Any other name means the user's root signing key (used during initial
+registration or cold recovery). The name only says which key to look for: the
 signature must still verify under that key, so a root key that names a device
 and a device key under a free name both fail.
 
@@ -331,7 +331,9 @@ A document update's stored author is the key its write header was verified
 under.
 
 [`loadSignerPublicKey`](../../packages/api/src/workflows/signerPublicKey.ts)
-resolves the root key only. It serves policy states, which carry no device name.
+resolves the root key only; live policy states, leave requests, and replacement
+authorizations resolve active device signers through
+`loadArtifactSignerPublicKey`.
 
 The SDK resolves a signer the same way when it verifies an access event or a
 write header
@@ -341,9 +343,12 @@ For a device name it reads the signer's chain from
 already trusts for that user, and takes the cited device's key if the device
 was active in the cited state
 ([`deviceSigners.ts`](../../packages/client-sdk/src/data/trustedUserIdentity/deviceSigners.ts)).
-A verified chain is held in memory and extended when a citation names a state
-it does not hold yet. A served chain that is shorter than the one verified, or
-differs from it, is refused as a rollback or an equivocation.
+Verified chains are held in a bounded LRU cache with persisted SQLite
+checkpoints (`user_device_chain_checkpoints`, a device-local table excluded
+from backup export/restore) and extended when a citation names a state not yet
+held. A served chain that is shorter than the verified checkpoint, or differs
+from it, is refused as a rollback or an equivocation across restarts and cache
+evictions.
 
 A client cannot tell when a device signed: an artifact that cites a state the
 device was active in verifies even if the device was removed afterwards.
@@ -411,8 +416,10 @@ After a sign-in that is not a renewal, the SDK enrolls the install
 - A chain that already names this install: it verifies the chain against its
   checkpoint, checks the head's envelopes and keyring, and unwraps every key
   epoch with its device key.
-- A chain that does not name this install: the root identity unwraps the key
-  epochs through the recovery key and signs a state that adds the install.
+- A chain that does not name this install (cold recovery): when signing in with
+  the 24-word recovery phrase, the root identity unwraps the key epochs through
+  the recovery key and signs a state that adds the install. Everyday additional
+  installs instead pair via public-key rendezvous without the recovery phrase.
 - A chain that named this install and no longer does: the install overwrites
   its device private keys and key epoch secrets in its encrypted database and
   keeps a marker, so it is not enrolled again. Enrolling again would undo a

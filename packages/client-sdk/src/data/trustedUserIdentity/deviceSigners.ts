@@ -48,6 +48,8 @@ const MAX_CHAIN_PAGES = 256;
 export interface UserDeviceChainResolverOptions {
   readonly checkpointStore?: UserDeviceChainCheckpointStore | undefined;
   readonly maxCachedChains?: number | undefined;
+  readonly negativeTtlMs?: number | undefined;
+  readonly now?: (() => number) | undefined;
 }
 
 function rollback(userId: string): KeyingVerificationError {
@@ -296,8 +298,7 @@ export function createUserDeviceChainResolver(
     progress: UserDeviceChainProgress,
   ) => void;
 } {
-  const checkpointStore = options?.checkpointStore;
-  const cache = createUserDeviceChainMemoryCache(options?.maxCachedChains);
+  const cache = createUserDeviceChainMemoryCache(options);
   const reads = new Map<string, Promise<unknown>>();
 
   const readChain = (
@@ -311,7 +312,7 @@ export function createUserDeviceChainResolver(
       .then(() =>
         readAndPersistChain({
           cache,
-          checkpointStore,
+          checkpointStore: options?.checkpointStore,
           identity,
           key,
           requestedStateHash,
@@ -367,6 +368,11 @@ export function createUserDeviceChainResolver(
     return signer.value.signingPublicKey;
   };
 
+  /**
+   * Seeds the in-memory cache with locally authored and verified progress
+   * (such as genesis from `authorUserDeviceState` during registration).
+   * Callers must only pass progress they authored or verified locally.
+   */
   const seedChain = (
     identity: ValidatedUserIdentityCandidate,
     progress: UserDeviceChainProgress,
