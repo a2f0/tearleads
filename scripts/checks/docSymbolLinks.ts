@@ -90,10 +90,11 @@ function symbolLinkAt(
   const resolved = linkDestination(document, destination.target);
   if (resolved.kind !== "path") return null;
   const path = resolved.path.replace(/\/+$/, "");
+  // `a` linking a.ts names the file; `a()` names the function in it.
   const isSymbolTarget =
     repo.files.has(path) &&
     sourceFilePattern.test(path) &&
-    posix.basename(path).split(".")[0] !== name;
+    posix.basename(path).split(".")[0] !== span.content;
   return isSymbolTarget
     ? {
         line: line.number,
@@ -115,9 +116,9 @@ function lineRange(fragment: string | undefined): [number, number] | null {
 }
 
 /**
- * One-based lines on which `source` declares `name` at top level, or lists it
- * in an `export { … }` (a barrel re-exporting it is a fine link target) unless
- * `exportLists` is false.
+ * One-based lines on which `source` declares `name` at top level, or exports
+ * it from an `export { … }` list (a barrel re-exporting it is a fine link
+ * target) unless `exportLists` is false.
  */
 export function declarationLines(
   source: string,
@@ -125,20 +126,42 @@ export function declarationLines(
   exportLists = true,
 ): number[] {
   if (!source.includes(name)) return [];
-  const id = name.replace(/\$/g, "\\$");
-  const patterns = [
+  const id = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const declaration = new RegExp(
     String.raw`^(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:interface|type|class|(?:const\s+)?enum|namespace|function(?:\s*\*\s*|\s+)|const|let|var)\s*(?<![\w$])${id}(?![\w$])`,
-  ];
-  if (exportLists) {
-    patterns.push(
-      String.raw`^export\s+(?:type\s+)?\{[^}]*?(?<![\w$])${id}(?![\w$])[^}]*\}`,
+    "gm",
+  );
+  const offsets = [...source.matchAll(declaration)].map((match) => match.index);
+  if (exportLists) offsets.push(...exportListOffsets(source, name));
+  return offsets
+    .map((offset) => source.slice(0, offset).split("\n").length)
+    .sort((left, right) => left - right);
+}
+
+/**
+ * Offsets of `name` where an `export { … }` list exports it: `name` or
+ * `local as name`, not the local side of `name as other`.
+ */
+function exportListOffsets(source: string, name: string): number[] {
+  const offsets: number[] = [];
+  for (const list of source.matchAll(/^export\s+(?:type\s+)?\{([^}]*)\}/dgm)) {
+    const [start = 0] = list.indices?.[1] ?? [];
+    // Blank the list's comments to spaces so offsets still index `source`.
+    const entries = (list[1] ?? "").replace(
+      /\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+      (comment) => comment.replace(/[^\n]/g, " "),
     );
+    for (const entry of entries.matchAll(
+      /(?:^|,)\s*(?:type\s+)?([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?/dg,
+    )) {
+      const group = entry[2] === undefined ? 1 : 2;
+      const offset = entry.indices?.[group]?.[0];
+      if (entry[group] === name && offset !== undefined) {
+        offsets.push(start + offset);
+      }
+    }
   }
-  const lines: number[] = [];
-  for (const match of source.matchAll(new RegExp(patterns.join("|"), "gm"))) {
-    lines.push(source.slice(0, match.index).split("\n").length);
-  }
-  return lines;
+  return offsets;
 }
 
 /**

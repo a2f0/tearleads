@@ -30,6 +30,7 @@ const { repo, read } = sources({
   // A barrel re-exporting a name does not make its new home ambiguous.
   "src/index.ts": 'export { Moved } from "./b";\n',
   "src/notes.md": "# Moved\n",
+  "src/moved.ts": "export {};\n",
 });
 
 const document = [
@@ -40,6 +41,7 @@ const document = [
   "[`Kept`](../src/a.ts#L3-L4)",
   "[`Moved`](https://github.com/a2f0/tearleads/blob/main/src/a.ts#L2)",
   "[`Moved`](<../src/a.ts> 'Title')",
+  "[`moved()`](../src/moved.ts) [`Listed`](../src/a.ts#L7)",
   "",
 ].join("\n");
 
@@ -55,6 +57,8 @@ test("symbol links must name a declaration of their target", () => {
     "5:10 `Kept` is declared in src/a.ts on line 1, outside #L3-L4",
     "6:11 `Moved` is not declared at the top level of src/a.ts; src/b.ts declares it; `--fix` relinks it",
     "7:11 `Moved` is not declared at the top level of src/a.ts; src/b.ts declares it; `--fix` relinks it",
+    // Call text names the function even where the file shares its name.
+    "8:13 `moved` is not declared at the top level of src/moved.ts; no tracked source declares it",
   ]);
 });
 
@@ -70,7 +74,7 @@ test("--fix relinks a declaration only to the one source declaring it", () => {
     document.split("\n").slice(0, 3),
   );
   expect(relinkSymbols(repo, "docs/x.md", fixed, read)).toBe(fixed);
-  expect(symbolLinkIssues(repo, "docs/x.md", fixed, read)).toHaveLength(3);
+  expect(symbolLinkIssues(repo, "docs/x.md", fixed, read)).toHaveLength(4);
 });
 
 test("declarations are found at the top level in each declaring form", () => {
@@ -88,10 +92,16 @@ test("declarations are found at the top level in each declaring form", () => {
     "  export const Foo = 1;",
     "// const Foo = 1;",
     "let $Foo = 1;",
+    "export { Foo as Baz, Bar as Foo /* , Foo */ };",
+    'const pattern = "packages/*/src";',
+    "export type { Qux, // Foo",
+    "  Quux as Foo };",
     "",
   ].join("\n");
-  expect(declarationLines(source, "Foo")).toEqual([1, 2, 3, 4, 5]);
+  // An export list counts on the line naming the export, not `name as other`.
+  expect(declarationLines(source, "Foo")).toEqual([1, 2, 3, 4, 7, 14, 17]);
   expect(declarationLines(source, "Foo", false)).toEqual([1, 2, 3, 4]);
+  expect(declarationLines(source, "Baz")).toEqual([14]);
   expect(declarationLines(source, "$Foo")).toEqual([13]);
   expect(declarationLines(source, "Missing")).toEqual([]);
 });
