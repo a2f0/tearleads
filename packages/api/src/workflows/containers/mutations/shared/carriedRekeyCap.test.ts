@@ -14,10 +14,8 @@ import {
   countOrganizationCarriedRekeyNodes,
 } from "./carriedRekeyCap";
 
-let hashCounter = 0;
 function nextManifestHash(): string {
-  hashCounter += 1;
-  return hashCounter.toString(16).padStart(64, "0");
+  return `${crypto.randomUUID().replaceAll("-", "")}${crypto.randomUUID().replaceAll("-", "")}`;
 }
 
 async function seedContainer(input: {

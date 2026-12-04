@@ -323,10 +323,10 @@ async function settleMovedDocumentIntent<TRuntime>(input: {
     // An unlink refused by a billing pause keeps its link and no error.
     if (input.isSyncBlocked()) return "partial";
     await recordPendingDocumentMoveIntentError({
-      // An unlink refused for permissions or a link refused for the carry cap
-      // parks out of routine replays; other partials keep row 15's replay.
-      denied:
-        input.failure.sawPermissionDenial || input.failure.sawCarriedRekeyLimit,
+      // An unlink refused for permissions parks like any other denied move
+      // (row 7); unlinks are never cap-refused and must keep retrying so the
+      // document does not stay multi-linked holding carry capacity.
+      denied: input.failure.sawPermissionDenial,
       documentId: intent.documentId,
       expectedIntentId: intent.id,
       expectedUpdatedAt: intent.updatedAt,

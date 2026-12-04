@@ -10,6 +10,10 @@ import {
   manifestHeadHash,
   seedCarryNodes,
 } from "../../../test/helpers/carriedRekeyCapSeed";
+import {
+  buildCreateRequest,
+  buildMetadataDocumentCreateRequest,
+} from "../../../test/helpers/containerCreateRequests";
 import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
 import {
   buildRekeyRequest,
@@ -20,6 +24,7 @@ import {
   createChild,
   expectMutationSuccess,
   kekStateFromResponse,
+  postJson,
   postMutation,
 } from "../../../test/helpers/containerMutationRoutes";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
@@ -313,4 +318,69 @@ test("move enforces the 256 carry-node cap atomically while move-to-root shrinks
   } finally {
     ctx.close();
   }
+}, 60_000);
+
+test("container create with inline direct grant at depth 2 enforces the 256 carry-node cap atomically", async () => {
+  const owner = createTestUser();
+  const recipient = createTestUser();
+  for (const user of [owner, recipient]) {
+    await registerAndAuthenticate(user);
+  }
+  const root = await bootstrapRoot(owner);
+  const organizationId = String(
+    Reflect.get(root.bundle.state, "organizationId"),
+  );
+  await addOrganizationMember({
+    actor: owner,
+    member: recipient,
+    organizationId,
+  });
+
+  const mid = await createChild({
+    parent: root.bundle,
+    parentKekState: root.kekState,
+    signer: owner,
+  });
+  const midBundle = accessManifestFromResponse(mid);
+  const midKek = kekStateFromResponse(mid);
+
+  // Fill the org to 256 structural carry nodes; creating a granted child under
+  // ungranted `mid` would turn `mid` into carry node #257 -> 409 + rollback.
+  await seedCarryNodes(
+    organizationId,
+    root.kekState.containerId,
+    MAX_ROTATION_CONTAINER_REKEYS,
+  );
+
+  const containerId = crypto.randomUUID();
+  const container = await buildCreateRequest({
+    containerId,
+    directUserGrant: recipient,
+    parent: midBundle,
+    parentContainerPath: [root.bundle, midBundle],
+    parentKekState: midKek,
+    signer: owner,
+  });
+  const metadataDocument = await buildMetadataDocumentCreateRequest({
+    containerId,
+    containerRequest: container,
+    parent: midBundle,
+    parentContainerPath: [root.bundle, midBundle],
+    signer: owner,
+  });
+  const metadataDocumentId = String(
+    Reflect.get(Object(container.body), "metadataDocumentId"),
+  );
+
+  await expectCarriedRekeyLimitReached(
+    await postJson({
+      path: "/containers/with-metadata-document",
+      request: { container, metadataDocument },
+      token: owner.token,
+    }),
+  );
+  // Atomic rollback: neither container nor metadata document was persisted.
+  expect(await containerStructureOf(containerId)).toBeNull();
+  expect(await manifestHeadHash("container", containerId)).toBeNull();
+  expect(await manifestHeadHash("document", metadataDocumentId)).toBeNull();
 }, 60_000);

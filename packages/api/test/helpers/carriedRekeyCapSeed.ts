@@ -9,10 +9,8 @@ import {
 import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 
-let seedHashSeq = 0;
 function nextSeedHash(): string {
-  seedHashSeq += 1;
-  return `beef${seedHashSeq.toString(16).padStart(60, "0")}`;
+  return `${crypto.randomUUID().replaceAll("-", "")}${crypto.randomUUID().replaceAll("-", "")}`;
 }
 
 /**

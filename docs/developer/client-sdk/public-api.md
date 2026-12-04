@@ -147,7 +147,7 @@ returns null; another authorized member completes it), and proactively carried
 rekeys remain subject to batch authorization checks. Most rotations carry
 nothing. Share, move, and multi-container link enforce the 256-rekey cap
 (`container_carried_rekey_limit_reached`, never revoke/rekey/unlink/purge),
-leaving no lazy remainder: container mutations throw
+leaving no lazy remainder: direct user shares and container moves throw
 [`ContainerCarriedRekeyLimitError`](../../../packages/client-sdk/src/data/containers/shared/containerPathLimits.ts)
 (abandoning queued moves); queued document moves park until freed.
 Custom adapters supply `rekeyContainerResult`, `revokeContainerResult`, or
@@ -267,20 +267,20 @@ key epoch must pin it. An adapter without `rekeyContainer` cannot make that
 repair and gets a plain error, not one that names another member; a sharer who
 cannot reach a stale level gets
 [`ContainerKekRepairInaccessibleError`](../../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekCurrency.ts).
-Under this rule a stale container is never above a granted one, so an honest
-inline repair never strands anything. The API still checks: a document write
-refused that way fails with `document_sync_descendant_rekeys_required`, and the
-sync pass retries with its repairs committed standalone, where each carries its
-own descendants. A blob bind or detach refused that way is an uncoded 409; the
-document's next sync pass makes the path current.
+Under this rule a stale container is never above a granted or multi-linked
+container, so an honest inline repair never strands anything. The API still
+checks: a document write refused that way fails with
+`document_sync_descendant_rekeys_required`, and the sync pass retries with its
+repairs committed standalone, where each carries its own descendants. A blob
+bind or detach refused that way is an uncoded 409; the document's next sync pass
+makes the path current.
 
-If a writer still meets a stale ancestor it cannot re-key (a dishonest server, a
-tree past [the cap](../../limits-hard.md#limits-that-trade-write-liveness), or a
-race), its
-pass refetches once, then abandons with the `inaccessible` trace reason and
-reports `document_ancestor_repair_inaccessible` to `onTerminalSubmitFailure`
-instead of failing the sync lane; built-in stores keep its message, not the
-code, on the [write-queue row](../../sync/edge-cases.md#queue-statuses).
+If a writer still meets a stale ancestor it cannot re-key (a dishonest server or
+a race), its pass refetches once, then abandons with the `inaccessible` trace
+reason and reports `document_ancestor_repair_inaccessible` to
+`onTerminalSubmitFailure` instead of failing the sync lane; built-in stores keep
+its message, not the code, on the
+[write-queue row](../../sync/edge-cases.md#queue-statuses).
 Its writes stay queued, and built-in stores re-run the pass on the next
 `container_path_changed` hint. Hosts that author container-scoped writes
 directly can call

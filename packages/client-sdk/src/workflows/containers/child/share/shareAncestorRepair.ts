@@ -61,9 +61,10 @@ function firstStaleLevelId(
  * strands anyone.
  *
  * Every share does this, not only a first grant, which is all the server
- * insists on. A container that already carries a grant is stale only past the
- * carried-rekey cap, and its grantees are then parked behind exactly these
- * levels; the sharer is already here and able.
+ * insists on. Because the structural carry-node cap ensures rotations carry
+ * every owed ancestor, an already-granted container is stale only after an
+ * anomalous or dishonest server state; the sharer repairs any reachable level
+ * while it is already here.
  */
 function boundRekeyResult(
   apiClient: Partial<Pick<ContainerRekeyApi, "rekeyContainerResult">>,
@@ -74,10 +75,9 @@ function boundRekeyResult(
     : {};
 }
 
-// This sharer may be unable to re-key a level above a container that already
-// carries a grant, stale past the carried-rekey cap. The server asks a current
-// chain only of a first grant, so it decides rather than this blocking a grant
-// it would accept.
+// Defensive fallback: if an anomalous or dishonest server ever left a level
+// above an already-granted container stale where this sharer cannot re-key it,
+// let the server decide rather than blocking a grant it would accept.
 function serverDecidesStaleLevel(
   staleLevelId: string,
   containerId: string,

@@ -132,6 +132,7 @@ async function loadClosureSeeds(
         select 1
         from ${accessManifestDocumentLinkProjection} sibling
         where sibling.manifest_hash = head.manifest_hash
+          and sibling.document_id = head.object_id
           and sibling.container_id <> link.container_id
       )
   `);
