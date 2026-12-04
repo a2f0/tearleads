@@ -52,10 +52,27 @@ export async function refreshUnwrapSecretKeys(
 }
 
 /** Normalizes a single key or list into a non-mutated array. */
-export function normalizeUnwrapSecretKeys(
+function normalizeUnwrapSecretKeys(
   secretKey: UnwrapSecretKey,
 ): readonly Uint8Array[] {
   return secretKey instanceof Uint8Array ? [secretKey] : secretKey;
+}
+
+/**
+ * Clones each secret key byte array so callers can zero their local copies in
+ * `finally` without dropping an attached self-chain key-epoch refresher.
+ */
+export function cloneUnwrapSecretKeys(
+  secretKey: UnwrapSecretKey,
+): Uint8Array[] {
+  const cloned = normalizeUnwrapSecretKeys(secretKey).map((key) => key.slice());
+  if (!(secretKey instanceof Uint8Array)) {
+    const refresh = secretKeyRefreshers.get(secretKey);
+    if (refresh && cloned.length > 0) {
+      secretKeyRefreshers.set(cloned, refresh);
+    }
+  }
+  return cloned;
 }
 
 /**

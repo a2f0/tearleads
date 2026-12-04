@@ -44,6 +44,7 @@ import {
   buildSetGroupContainerGrantPolicyRequest,
 } from "../groupPolicy/groupPolicyRequests";
 import {
+  createUserEncryptionTargetsRefresher,
   projectionUserIds,
   resolveRequiredUserEncryptionTargets,
   resolveRequiredUserIdentities,
@@ -107,11 +108,7 @@ function createPolicyMutationCommitGuard(
   };
 }
 
-/**
- * Plan the container mutations the policy change rematerializes and place their
- * requests on the policy request. A bare request list has nothing to
- * acknowledge or carry; a prepared batch does both.
- */
+/** Plan the container mutations for a policy change and attach them to the request. */
 async function prepareGroupContainerMutations(
   input: CommitAndCacheGroupPolicyMutationInput,
   expectedHead: ReferencedPrincipalHead,
@@ -166,6 +163,10 @@ async function commitAndCacheGroupPolicyMutation(
         descriptor: input.policyContext.organizationDescriptor,
         nextHead: expectedHead,
       }),
+      refreshAdminUserEncryptionKeys: createUserEncryptionTargetsRefresher(
+        adminUsers,
+        input.resolveTrustedUserIdentity,
+      ),
       signerUserId: input.policyContext.signerUserId,
       signingFingerprint: input.policyContext.signingFingerprint,
       signingKeyPair: input.policyContext.signingKeyPair,
@@ -276,14 +277,19 @@ export async function addOrganizationGroupUser(input: {
       `User encryption key could not be loaded for ${input.targetUserId}`,
     );
   }
+  const currentUsers = identities.filter(
+    (identity) => identity.userId !== input.targetUserId,
+  );
   const request = await buildAddGroupUserPolicyRequest({
     ...policyContext,
     currentUserEncryptionKeys: userEncryptionKeys.filter(
       (target) => target.userId !== input.targetUserId,
     ),
     currentUserSecretKey: input.currentUserSecretKey,
-    currentUsers: identities.filter(
-      (identity) => identity.userId !== input.targetUserId,
+    currentUsers,
+    refreshCurrentUserEncryptionKeys: createUserEncryptionTargetsRefresher(
+      currentUsers,
+      input.resolveTrustedUserIdentity,
     ),
     reportSecurityIncident: input.reportSecurityIncident,
     targetUser,

@@ -158,6 +158,67 @@ async function rotatedKeying(input: {
   };
 }
 
+function hasMismatchedAdminUserEpoch(
+  currentEnvelopes: ReadonlyArray<PrincipalMemberEnvelopeRequest>,
+  userEncryptionKeys: ReadonlyArray<UserEncryptionKeyTarget>,
+): boolean {
+  const encryptionKeysByUserId = new Map(
+    userEncryptionKeys.map((target) => [target.userId, target]),
+  );
+  return currentEnvelopes.some((envelope) => {
+    const target = encryptionKeysByUserId.get(envelope.userId);
+    return (
+      !target ||
+      target.userKeyEpoch !== envelope.userKeyEpoch ||
+      target.keyFingerprint !== envelope.memberKeyFingerprint
+    );
+  });
+}
+
+function hasStrictlyStaleAdminUserEpoch(
+  currentEnvelopes: ReadonlyArray<PrincipalMemberEnvelopeRequest>,
+  userEncryptionKeys: ReadonlyArray<UserEncryptionKeyTarget>,
+): boolean {
+  const encryptionKeysByUserId = new Map(
+    userEncryptionKeys.map((target) => [target.userId, target]),
+  );
+  return currentEnvelopes.some((envelope) => {
+    const target = encryptionKeysByUserId.get(envelope.userId);
+    return (
+      !target ||
+      target.userKeyEpoch > envelope.userKeyEpoch ||
+      (target.userKeyEpoch === envelope.userKeyEpoch &&
+        target.keyFingerprint !== envelope.memberKeyFingerprint)
+    );
+  });
+}
+
+async function resolveDirectoryEpochDecision(input: {
+  readonly currentEnvelopes: ReadonlyArray<PrincipalMemberEnvelopeRequest>;
+  readonly ensureFreshUserEncryptionKeys: () => Promise<
+    ReadonlyArray<UserEncryptionKeyTarget>
+  >;
+  readonly hasRefresher: boolean;
+  readonly userEncryptionKeys: ReadonlyArray<UserEncryptionKeyTarget>;
+}): Promise<boolean> {
+  if (
+    !hasMismatchedAdminUserEpoch(
+      input.currentEnvelopes,
+      input.userEncryptionKeys,
+    )
+  ) {
+    return false;
+  }
+  if (input.hasRefresher) {
+    const freshKeys = await input.ensureFreshUserEncryptionKeys();
+    return hasMismatchedAdminUserEpoch(input.currentEnvelopes, freshKeys);
+  }
+  return hasStrictlyStaleAdminUserEpoch(
+    input.currentEnvelopes,
+    input.userEncryptionKeys,
+  );
+}
+
 /**
  * Key material for the next organization directory state. An unchanged admin
  * projection keeps the key, epoch and envelopes; a projection that only adds
@@ -168,12 +229,29 @@ async function rotatedKeying(input: {
 export async function organizationDirectoryKeying(input: {
   readonly currentPolicy: OrganizationDirectoryCurrentPolicy;
   readonly currentUserSecretKey: UnwrapSecretKey | null;
+  readonly refreshUserEncryptionKeys?:
+    | (() => Promise<ReadonlyArray<UserEncryptionKeyTarget>>)
+    | undefined;
   /** The signing admin; only its envelope is opened to check the key. */
   readonly signerUserId: string;
   readonly projection: ReadonlyArray<PrincipalProjectionMemberRequest>;
   readonly userEncryptionKeys: ReadonlyArray<UserEncryptionKeyTarget>;
   readonly users: ReadonlyArray<TrustedUserIdentity>;
 }): Promise<OrganizationDirectoryKeying> {
+  let userEncryptionKeys = input.userEncryptionKeys;
+  let refreshed = false;
+  const ensureFreshUserEncryptionKeys = async () => {
+    if (!refreshed && input.refreshUserEncryptionKeys) {
+      refreshed = true;
+      userEncryptionKeys = await input.refreshUserEncryptionKeys();
+    }
+    return userEncryptionKeys;
+  };
+  const rotateWithFreshKeys = async () =>
+    rotatedKeying({
+      ...input,
+      userEncryptionKeys: await ensureFreshUserEncryptionKeys(),
+    });
   const previous = new Set(
     normalizePrincipalProjectionMembers(
       input.currentPolicy.currentProjection,
@@ -182,11 +260,9 @@ export async function organizationDirectoryKeying(input: {
   const added = input.projection.filter(
     (member) => !previous.has(projectionMemberKey(member)),
   );
-  const keepsEveryMember =
-    input.projection.length - added.length === previous.size;
-  if (!keepsEveryMember) return rotatedKeying(input);
-  // The predecessor's signed envelopes, re-served with only their signed
-  // fields: a response may carry fields the request must not forward.
+  if (input.projection.length - added.length !== previous.size) {
+    return rotateWithFreshKeys();
+  }
   const currentEnvelopes =
     input.currentPolicy.currentMemberEnvelopes.envelopes.map(
       (envelope): PrincipalMemberEnvelopeRequest => ({
@@ -198,29 +274,20 @@ export async function organizationDirectoryKeying(input: {
         wrappedKey: envelope.wrappedKey,
       }),
     );
-  // Rotate if any retained admin's device chain has moved to a newer user key
-  // epoch so removed devices lose access to the directory key too.
-  const encryptionKeysByUserId = new Map(
-    input.userEncryptionKeys.map((target) => [target.userId, target]),
-  );
-  const hasStaleAdminUserEpoch = currentEnvelopes.some((envelope) => {
-    const target = encryptionKeysByUserId.get(envelope.userId);
-    return (
-      !target ||
-      target.userKeyEpoch !== envelope.userKeyEpoch ||
-      target.keyFingerprint !== envelope.memberKeyFingerprint
-    );
+  const needsEpochRotation = await resolveDirectoryEpochDecision({
+    currentEnvelopes,
+    ensureFreshUserEncryptionKeys,
+    hasRefresher: input.refreshUserEncryptionKeys !== undefined,
+    userEncryptionKeys,
   });
-  if (hasStaleAdminUserEpoch) return rotatedKeying(input);
-  // Envelopes that share an encapsulation key are never re-served: rotating
-  // re-wraps for every admin, which refuses a shared key as it always has.
+  if (needsEpochRotation) return rotateWithFreshKeys();
   if (
     new Set(currentEnvelopes.map((envelope) => envelope.memberKeyFingerprint))
       .size !== currentEnvelopes.length
   )
-    return rotatedKeying(input);
+    return rotateWithFreshKeys();
   const secret = await heldOrganizationSecret(input);
-  if (!secret) return rotatedKeying(input);
+  if (!secret) return rotateWithFreshKeys();
   await assertKeptRecipients(input, currentEnvelopes);
   if (added.length === 0)
     return keptKeying(input.currentPolicy, currentEnvelopes);
@@ -229,7 +296,7 @@ export async function organizationDirectoryKeying(input: {
     ...(await rewrapProjectionMemberEnvelopes({
       projection: added,
       secretKey: secret,
-      userEncryptionKeys: input.userEncryptionKeys,
+      userEncryptionKeys,
       users: input.users,
     })),
   ]);

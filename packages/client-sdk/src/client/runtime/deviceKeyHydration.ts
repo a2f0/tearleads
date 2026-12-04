@@ -444,6 +444,7 @@ function createSyncChainProgressRunner(
 export function createUserEncryptionKeyHydrator(
   input: CreateUserEncryptionKeyHydratorInput,
 ): UserEncryptionKeyHydrator {
+  let disposed = false;
   const onEnrolledKeysReady = createPendingRotationRetryScheduler(input);
   const syncChainProgress = createSyncChainProgressRunner(
     input,
@@ -458,6 +459,7 @@ export function createUserEncryptionKeyHydrator(
         getUserDeviceChainResult: input.api.getUserDeviceChainResult.bind(
           input.api,
         ),
+        isDisposed: () => disposed,
         reportSecurityIncident: input.reportSecurityIncident,
         syncChainProgress,
       }),
@@ -483,15 +485,12 @@ export function createUserEncryptionKeyHydrator(
   scheduleDeferred = deferredRetry.schedule;
   return {
     dispose() {
+      disposed = true;
       deferredRetry.dispose();
       input.deviceKeys.setUserEncryptionKeyRefresher(null);
     },
-    hydrate: (scope) => {
-      void runHydrate(scope, false);
-    },
-    retryUnenrolled: (scope) => {
-      void runHydrate(scope, true);
-    },
+    hydrate: (scope) => void runHydrate(scope, false),
+    retryUnenrolled: (scope) => void runHydrate(scope, true),
     scheduleDeferredEnrollmentRetry: deferredRetry.schedule,
     syncChainProgress,
   };

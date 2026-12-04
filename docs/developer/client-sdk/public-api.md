@@ -37,6 +37,9 @@ keeps the stored one) and `settled`, written together; a lane never settled is
 See [container views](container-views.md) for the app extension point,
 read-only behavior and fallback rules. These methods use existing root-exported
 store/query contracts; there is no new package entry point or schema column.
+`buildRootContainerCreatePlan` takes `recipientUserEncryptionKey`
+(`UserEncryptionKeyTarget`) for the recipient's active user encryption key
+epoch instead of the removed `recipientEncapsulationPublicKey` option.
 
 ## Document icons
 
@@ -643,10 +646,7 @@ as a `UserDeviceSummary` (`deviceId`, `addedAt`, `isThisInstall`), and
 `thisInstall` and optional `personalOrgRotated`, `not_active`, or
 `unavailable`). The root entry point exports those types and the facade's type,
 `UserDevices`. Sessions report the device that opened them as
-`UserSession.deviceId`. Direct-user root container plans built with `buildRootContainerCreatePlan`
-accept `recipientUserEncryptionKey` (exported from the root entry point as
-`UserEncryptionKeyTarget`) targeting the recipient's active user encryption key
-epoch, replacing the removed `recipientEncapsulationPublicKey` option.
+`UserSession.deviceId`.
 
 ## Package Contract
 

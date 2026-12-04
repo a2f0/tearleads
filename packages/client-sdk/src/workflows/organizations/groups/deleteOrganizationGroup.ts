@@ -73,6 +73,12 @@ export async function deleteOrganizationGroup(input: {
         descriptor: externalAdminPolicy.descriptor,
         groupId: input.groupId,
       }),
+      refreshAdminUserEncryptionKeys: () =>
+        resolveRequiredUserEncryptionTargets({
+          identities: adminUsers,
+          refresh: true,
+          resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+        }),
       signerUserId: input.signerUserId,
       signingFingerprint: input.signingFingerprint,
       signingKeyPair: input.signingKeyPair,

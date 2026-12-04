@@ -138,6 +138,7 @@ export function createSelfKeyRefresher(input: {
     "encapsulationKeyPair" | "signingKeyPair"
   >;
   readonly getUserDeviceChainResult: ApiClient["getUserDeviceChainResult"];
+  readonly isDisposed?: (() => boolean) | undefined;
   readonly reportSecurityIncident?: SecurityIncidentReporter | undefined;
   readonly syncChainProgress: (
     progress: UserDeviceChainProgress,
@@ -148,7 +149,11 @@ export function createSelfKeyRefresher(input: {
   let lastFinishedKey: string | null = null;
   let lastFinishedAt = 0;
   return (scope) => {
-    if (!scope.userId || !sameHydrationScope(input.currentScope(), scope)) {
+    if (
+      input.isDisposed?.() ||
+      !scope.userId ||
+      !sameHydrationScope(input.currentScope(), scope)
+    ) {
       return Promise.resolve(input.deviceKeys.encryptionSecretKeysFor(scope));
     }
     const key = JSON.stringify([

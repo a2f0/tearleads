@@ -20,7 +20,7 @@ import {
 import { signedGroupPolicyRequest } from "../../../data/principals/principalPolicyRequest";
 import type { SecurityIncidentReporter } from "../../../data/shared/securityIncidents";
 import {
-  normalizeUnwrapSecretKeys,
+  cloneUnwrapSecretKeys,
   type UnwrapSecretKey,
   unwrapDekWithSecretKeys,
 } from "../../../data/shared/unwrapSecretKeys";
@@ -38,6 +38,9 @@ type BuildAddGroupUserPolicyInput = BuildGroupMembershipMutationInput & {
   readonly currentUserEncryptionKeys: ReadonlyArray<UserEncryptionKeyTarget>;
   readonly currentUsers: ReadonlyArray<TrustedUserIdentity>;
   readonly currentUserSecretKey: UnwrapSecretKey;
+  readonly refreshCurrentUserEncryptionKeys?:
+    | (() => Promise<ReadonlyArray<UserEncryptionKeyTarget>>)
+    | undefined;
   readonly reportSecurityIncident?: SecurityIncidentReporter | undefined;
   readonly targetUser: TrustedUserIdentity;
   readonly targetUserEncryptionKey: UserEncryptionKeyTarget;
@@ -133,22 +136,79 @@ function isCorruptGroupEnvelopeUnwrapError(error: unknown): boolean {
   );
 }
 
-function hasStaleMemberUserKeyEpoch(
-  input: BuildAddGroupUserPolicyInput,
+function hasMismatchedMemberUserKeyEpoch(
+  currentPolicy: BuildAddGroupUserPolicyInput["currentPolicy"],
+  currentUserEncryptionKeys: ReadonlyArray<UserEncryptionKeyTarget>,
 ): boolean {
   const currentKeysByUserId = new Map(
-    input.currentUserEncryptionKeys.map((target) => [target.userId, target]),
+    currentUserEncryptionKeys.map((target) => [target.userId, target]),
   );
-  return input.currentPolicy.currentMemberEnvelopes.envelopes.some(
-    (envelope) => {
-      const target = currentKeysByUserId.get(envelope.userId);
-      return (
-        target !== undefined &&
-        (target.userKeyEpoch !== envelope.userKeyEpoch ||
-          target.keyFingerprint !== envelope.memberKeyFingerprint)
-      );
-    },
+  return currentPolicy.currentMemberEnvelopes.envelopes.some((envelope) => {
+    const target = currentKeysByUserId.get(envelope.userId);
+    return (
+      target !== undefined &&
+      (target.userKeyEpoch !== envelope.userKeyEpoch ||
+        target.keyFingerprint !== envelope.memberKeyFingerprint)
+    );
+  });
+}
+
+function hasStrictlyStaleMemberUserKeyEpoch(
+  currentPolicy: BuildAddGroupUserPolicyInput["currentPolicy"],
+  currentUserEncryptionKeys: ReadonlyArray<UserEncryptionKeyTarget>,
+): boolean {
+  const currentKeysByUserId = new Map(
+    currentUserEncryptionKeys.map((target) => [target.userId, target]),
   );
+  return currentPolicy.currentMemberEnvelopes.envelopes.some((envelope) => {
+    const target = currentKeysByUserId.get(envelope.userId);
+    return (
+      target !== undefined &&
+      (target.userKeyEpoch > envelope.userKeyEpoch ||
+        (target.userKeyEpoch === envelope.userKeyEpoch &&
+          target.keyFingerprint !== envelope.memberKeyFingerprint))
+    );
+  });
+}
+
+async function resolveAddMemberEpochRefresh(
+  input: BuildAddGroupUserPolicyInput,
+): Promise<{
+  readonly currentUserEncryptionKeys: ReadonlyArray<UserEncryptionKeyTarget>;
+  readonly refreshed: boolean;
+  readonly shouldRotate: boolean;
+}> {
+  if (
+    !hasMismatchedMemberUserKeyEpoch(
+      input.currentPolicy,
+      input.currentUserEncryptionKeys,
+    )
+  ) {
+    return {
+      currentUserEncryptionKeys: input.currentUserEncryptionKeys,
+      refreshed: false,
+      shouldRotate: false,
+    };
+  }
+  if (input.refreshCurrentUserEncryptionKeys) {
+    const freshKeys = await input.refreshCurrentUserEncryptionKeys();
+    return {
+      currentUserEncryptionKeys: freshKeys,
+      refreshed: true,
+      shouldRotate: hasMismatchedMemberUserKeyEpoch(
+        input.currentPolicy,
+        freshKeys,
+      ),
+    };
+  }
+  return {
+    currentUserEncryptionKeys: input.currentUserEncryptionKeys,
+    refreshed: false,
+    shouldRotate: hasStrictlyStaleMemberUserKeyEpoch(
+      input.currentPolicy,
+      input.currentUserEncryptionKeys,
+    ),
+  };
 }
 
 async function buildDirectAdminAddGroupUserPolicyRequest(
@@ -157,17 +217,13 @@ async function buildDirectAdminAddGroupUserPolicyRequest(
   targetKey: string,
 ): Promise<PutPrincipalPolicyRequest> {
   const allUsers = [...input.currentUsers, input.targetUser];
-  const allUserEncryptionKeys = [
-    ...input.currentUserEncryptionKeys,
-    input.targetUserEncryptionKey,
-  ];
-  if (hasStaleMemberUserKeyEpoch(input)) {
-    return buildRotatedKeyGroupPolicyRequest(
-      input,
-      projection,
-      allUsers,
-      allUserEncryptionKeys,
-    );
+  const epochCheck = await resolveAddMemberEpochRefresh(input);
+  let currentUserEncryptionKeys = epochCheck.currentUserEncryptionKeys;
+  if (epochCheck.shouldRotate) {
+    return buildRotatedKeyGroupPolicyRequest(input, projection, allUsers, [
+      ...currentUserEncryptionKeys,
+      input.targetUserEncryptionKey,
+    ]);
   }
   let groupSecretKey: Uint8Array | null = null;
   try {
@@ -188,12 +244,14 @@ async function buildDirectAdminAddGroupUserPolicyRequest(
     ))
   ) {
     await reportPrincipalEnvelopeMismatch(input);
-    return buildRotatedKeyGroupPolicyRequest(
-      input,
-      projection,
-      allUsers,
-      allUserEncryptionKeys,
-    );
+    if (!epochCheck.refreshed && input.refreshCurrentUserEncryptionKeys) {
+      currentUserEncryptionKeys =
+        await input.refreshCurrentUserEncryptionKeys();
+    }
+    return buildRotatedKeyGroupPolicyRequest(input, projection, allUsers, [
+      ...currentUserEncryptionKeys,
+      input.targetUserEncryptionKey,
+    ]);
   }
   const [targetEnvelope] = await wrapDekForRecipients(groupSecretKey, [
     input.targetUserEncryptionKey.publicKey,
@@ -238,9 +296,7 @@ async function buildDirectAdminAddGroupUserPolicyRequest(
 export async function buildAddGroupUserPolicyRequest(
   input: BuildAddGroupUserPolicyInput,
 ): Promise<PutPrincipalPolicyRequest> {
-  const clonedSecretKeys = normalizeUnwrapSecretKeys(
-    input.currentUserSecretKey,
-  ).map((key) => key.slice());
+  const clonedSecretKeys = cloneUnwrapSecretKeys(input.currentUserSecretKey);
   input = {
     ...input,
     currentUserEncryptionKeys: structuredClone(input.currentUserEncryptionKeys),
@@ -265,18 +321,22 @@ export async function buildAddGroupUserPolicyRequest(
         ),
       ];
 
-      return isDirectGroupAdmin(input.currentPolicy, input.signerUserId)
-        ? buildDirectAdminAddGroupUserPolicyRequest(
-            input,
-            projection,
-            targetKey,
-          )
-        : buildRotatedKeyGroupPolicyRequest(
-            input,
-            projection,
-            [...input.currentUsers, input.targetUser],
-            [...input.currentUserEncryptionKeys, input.targetUserEncryptionKey],
-          );
+      if (isDirectGroupAdmin(input.currentPolicy, input.signerUserId)) {
+        return buildDirectAdminAddGroupUserPolicyRequest(
+          input,
+          projection,
+          targetKey,
+        );
+      }
+      const currentUserEncryptionKeys = input.refreshCurrentUserEncryptionKeys
+        ? await input.refreshCurrentUserEncryptionKeys()
+        : input.currentUserEncryptionKeys;
+      return buildRotatedKeyGroupPolicyRequest(
+        input,
+        projection,
+        [...input.currentUsers, input.targetUser],
+        [...currentUserEncryptionKeys, input.targetUserEncryptionKey],
+      );
     });
   } finally {
     for (const key of clonedSecretKeys) {

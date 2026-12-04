@@ -51,6 +51,12 @@ export async function deleteCurrentOrganizationGroup(input: {
       descriptor: context.descriptor,
       groupId: input.groupId,
     }),
+    refreshAdminUserEncryptionKeys: () =>
+      resolveRequiredUserEncryptionTargets({
+        identities: adminUsers,
+        refresh: true,
+        resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+      }),
   });
   assertProjectionVerificationCurrent(context.stillCurrent);
   const stored = await input.apiClient.deleteOrganizationGroup(

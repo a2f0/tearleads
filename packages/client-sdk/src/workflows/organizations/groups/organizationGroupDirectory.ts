@@ -117,6 +117,12 @@ export async function commitCreatedGroupToDirectory(input: {
         input.currentUserSecretKey ??
         input.creatorEncapsulationKeyPair.secretKey,
       descriptor: input.externalAdminPolicy.descriptor,
+      refreshAdminUserEncryptionKeys: () =>
+        resolveRequiredUserEncryptionTargets({
+          identities: adminUsers,
+          refresh: true,
+          resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+        }),
       groupHeads: [
         ...input.externalAdminPolicy.descriptor.groupHeads,
         organizationGroupHead(expectedHead),

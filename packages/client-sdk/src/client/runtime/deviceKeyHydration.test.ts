@@ -4,7 +4,10 @@ import {
   createUser,
   identityTrustDomain,
 } from "../../../test/helpers/client/deviceEnrollmentFixtures";
-import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
+import {
+  deriveUserEncryptionSecretKeys,
+  refreshUnwrapSecretKeys,
+} from "../../data/shared/unwrapSecretKeys";
 import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import { removeUserDevice } from "../session/deviceManagement";
 import {
@@ -343,6 +346,56 @@ test("syncChainProgress recovers advanced epoch keys for a surviving device and 
     await hydrator.syncChainProgress(progress);
     expect(deviceKeys.encryptionSecretKeysFor(scope)).toHaveLength(2);
     expect((await tablet.held())?.keyEpochSecrets).toHaveLength(2);
+  } finally {
+    user.close();
+  }
+});
+
+test("dispose stops captured snapshot key refreshers from hitting the network", async () => {
+  const user = await createUser();
+  try {
+    const laptop = await user.install("dispose-laptop");
+    await laptop.enroll();
+    const laptopHeld = await laptop.held();
+    if (!laptopHeld) throw new Error("expected enrolled laptop");
+
+    const rootFingerprint = await toFingerprint(
+      user.identity.rootSigningPublicKey,
+    );
+    const scope: DeviceEncryptionKeyScope = {
+      databaseId: "db-dispose",
+      rootFingerprint,
+      userId: user.identity.userId,
+    };
+    const deviceKeys = new InstallDeviceKeyHolder();
+    let chainCalls = 0;
+    const hydrator = createUserEncryptionKeyHydrator({
+      api: {
+        getUserDeviceChainResult: async (...args) => {
+          chainCalls += 1;
+          return user.server.api.getUserDeviceChainResult(...args);
+        },
+        getUserDeviceKeysResult: () =>
+          user.server.api.getUserDeviceKeysResult(),
+      },
+      currentScope: () => scope,
+      database: readyDatabase(laptop.input.execSql),
+      deviceKeys,
+      getIdentity: () => ({
+        encapsulationKeyPair: laptop.input.rootRecoveryKeyPair,
+        signingKeyPair: laptop.input.rootSigningKeyPair,
+      }),
+      identityTrustDomain,
+    });
+    deviceKeys.adoptUserEncryptionKeys(
+      deriveUserEncryptionSecretKeys(laptopHeld.keyEpochSecrets),
+      scope,
+    );
+    const capturedKeys = deviceKeys.encryptionSecretKeysFor(scope);
+    hydrator.dispose();
+
+    await refreshUnwrapSecretKeys(capturedKeys);
+    expect(chainCalls).toBe(0);
   } finally {
     user.close();
   }

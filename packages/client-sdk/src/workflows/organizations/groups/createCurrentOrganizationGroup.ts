@@ -143,6 +143,12 @@ export async function createCurrentOrganizationGroup(input: {
       adminProjection,
       adminUserEncryptionKeys,
       adminUsers,
+      refreshAdminUserEncryptionKeys: () =>
+        resolveRequiredUserEncryptionTargets({
+          identities: adminUsers,
+          refresh: true,
+          resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+        }),
     });
   assertProjectionVerificationCurrent(context.stillCurrent);
   const stored = await input.apiClient.createOrganizationGroup(

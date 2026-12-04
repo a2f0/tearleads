@@ -187,6 +187,9 @@ async function buildAddMemberPolicyRequest(
   if (!targetUserEncryptionKey) {
     throw new Error("Group target encryption key is unavailable");
   }
+  const currentUsers = identities.filter(
+    (identity) => identity.userId !== targetUserId,
+  );
   return buildAddGroupUserPolicyRequest({
     ...shared,
     currentUserEncryptionKeys: userEncryptionKeys.filter(
@@ -195,9 +198,13 @@ async function buildAddMemberPolicyRequest(
     currentUserSecretKey,
     targetUser,
     targetUserEncryptionKey,
-    currentUsers: identities.filter(
-      (identity) => identity.userId !== targetUserId,
-    ),
+    currentUsers,
+    refreshCurrentUserEncryptionKeys: () =>
+      resolveRequiredUserEncryptionTargets({
+        identities: currentUsers,
+        refresh: true,
+        resolveTrustedUserIdentity: input.runtime.resolveTrustedUserIdentity,
+      }),
     reportSecurityIncident: input.runtime.util.reportSecurityIncident,
   });
 }

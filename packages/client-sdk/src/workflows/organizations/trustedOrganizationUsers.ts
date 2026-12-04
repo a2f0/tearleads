@@ -52,3 +52,15 @@ export async function resolveRequiredUserEncryptionTargets(input: {
     ),
   );
 }
+
+export function createUserEncryptionTargetsRefresher(
+  identities: readonly TrustedUserIdentity[],
+  resolveTrustedUserIdentity: TrustedUserIdentityResolver,
+): () => Promise<UserEncryptionKeyTarget[]> {
+  return () =>
+    resolveRequiredUserEncryptionTargets({
+      identities,
+      refresh: true,
+      resolveTrustedUserIdentity,
+    });
+}

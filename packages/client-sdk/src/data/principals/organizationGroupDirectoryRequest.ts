@@ -63,6 +63,9 @@ export async function buildOrganizationGroupDirectoryPolicyRequest(input: {
   readonly currentUserSecretKey: UnwrapSecretKey | null;
   readonly descriptor: OrganizationAuthorityDescriptor;
   readonly groupHeads: readonly OrganizationGroupHead[];
+  readonly refreshAdminUserEncryptionKeys?:
+    | (() => Promise<readonly UserEncryptionKeyTarget[]>)
+    | undefined;
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
@@ -78,6 +81,7 @@ export async function buildOrganizationGroupDirectoryPolicyRequest(input: {
     currentPolicy: input.currentPolicy,
     currentUserSecretKey: input.currentUserSecretKey,
     projection,
+    refreshUserEncryptionKeys: input.refreshAdminUserEncryptionKeys,
     signerUserId: input.signerUserId,
     userEncryptionKeys: input.adminUserEncryptionKeys,
     users: input.adminUsers,

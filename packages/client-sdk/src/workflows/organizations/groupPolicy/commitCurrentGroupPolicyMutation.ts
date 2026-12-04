@@ -239,6 +239,12 @@ async function prepareDirectory(
     currentUserSecretKey: input.currentUserSecretKey,
     descriptor: context.organizationDescriptor,
     groupHeads,
+    refreshAdminUserEncryptionKeys: () =>
+      resolveRequiredUserEncryptionTargets({
+        identities: adminUsers,
+        refresh: true,
+        resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
+      }),
     signerUserId: input.signerUserId,
     signingFingerprint: input.signingFingerprint,
     signingKeyPair: input.signingKeyPair,

@@ -386,3 +386,95 @@ test("a kept key is refused when a resolved identity breaks its commitment", asy
     }),
   ).rejects.toThrow();
 });
+
+test("rotates when a retained admin advances to a newer user key epoch", async () => {
+  const [a, b] = [await admin("a"), await admin("b")];
+  const { policy } = await directory([a, b]);
+  const bEpoch2Kem = generateKemSeedAndKeyPair();
+  const bEpoch2Target: UserEncryptionKeyTarget = {
+    keyFingerprint: await toFingerprint(bEpoch2Kem.publicKey),
+    publicKey: bEpoch2Kem.publicKey,
+    userDeviceStateHash: "b".repeat(64),
+    userId: "b",
+    userKeyEpoch: 2,
+  };
+  let refreshed = 0;
+  const keying = await organizationDirectoryKeying({
+    signerUserId: "a",
+    currentPolicy: policy,
+    currentUserSecretKey: a.kem.secretKey,
+    projection: [a.member, b.member],
+    refreshUserEncryptionKeys: async () => {
+      refreshed += 1;
+      return [a.encryptionKey, bEpoch2Target];
+    },
+    userEncryptionKeys: [a.encryptionKey, bEpoch2Target],
+    users: [a.identity, b.identity],
+  });
+  expect(refreshed).toBe(1);
+  expect(keying.keyEpoch).toBe(4);
+  expect(keying.keyFingerprint).not.toBe(policy.currentState.keyFingerprint);
+  const bEnvelope = keying.memberEnvelopes.find((env) => env.userId === "b");
+  expect(bEnvelope?.userKeyEpoch).toBe(2);
+  expect(bEnvelope?.userDeviceStateHash).toBe(
+    bEpoch2Target.userDeviceStateHash,
+  );
+  await expect(
+    unwrapDek(toRecipientEntries(keying.memberEnvelopes), bEpoch2Kem.secretKey),
+  ).resolves.toBeInstanceOf(Uint8Array);
+});
+
+test("refreshes a stale local cache behind a newer served envelope instead of downgrading", async () => {
+  const aEpoch1 = await admin("a");
+  const aEpoch2Kem = generateKemSeedAndKeyPair();
+  const aEpoch2Target: UserEncryptionKeyTarget = {
+    keyFingerprint: await toFingerprint(aEpoch2Kem.publicKey),
+    publicKey: aEpoch2Kem.publicKey,
+    userDeviceStateHash: "c".repeat(64),
+    userId: "a",
+    userKeyEpoch: 2,
+  };
+  const organizationKem = generateKemSeedAndKeyPair();
+  const [wrappedEpoch2] = await wrapDekForRecipients(
+    organizationKem.secretKey,
+    [aEpoch2Kem.publicKey],
+  );
+  if (!wrappedEpoch2) throw new Error("expected epoch-2 envelope");
+  const policy: OrganizationDirectoryCurrentPolicy = {
+    currentMemberEnvelopes: {
+      envelopes: [
+        {
+          kemCipherText: bytesToBase64(wrappedEpoch2.kemCipherText),
+          memberKeyFingerprint: wrappedEpoch2.keyFingerprint,
+          userDeviceStateHash: aEpoch2Target.userDeviceStateHash,
+          userId: "a",
+          userKeyEpoch: 2,
+          wrappedKey: bytesToBase64(wrappedEpoch2.wrappedKey),
+        },
+      ],
+    },
+    currentProjection: [aEpoch1.member],
+    currentState: {
+      encapsulationPublicKey: bytesToBase64(organizationKem.publicKey),
+      keyEpoch: 3,
+      keyFingerprint: await toFingerprint(organizationKem.publicKey),
+    },
+  };
+  let refreshed = 0;
+  const keying = await organizationDirectoryKeying({
+    signerUserId: "a",
+    currentPolicy: policy,
+    currentUserSecretKey: [aEpoch2Kem.secretKey, aEpoch1.kem.secretKey],
+    projection: [aEpoch1.member],
+    refreshUserEncryptionKeys: async () => {
+      refreshed += 1;
+      return [aEpoch2Target];
+    },
+    userEncryptionKeys: [aEpoch1.encryptionKey],
+    users: [aEpoch1.identity],
+  });
+  expect(refreshed).toBe(1);
+  expect(keying.keyEpoch).toBe(3);
+  expect(keying.keyFingerprint).toBe(policy.currentState.keyFingerprint);
+  expect(keying.memberEnvelopes[0]?.userKeyEpoch).toBe(2);
+});
