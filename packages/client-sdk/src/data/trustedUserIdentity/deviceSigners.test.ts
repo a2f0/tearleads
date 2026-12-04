@@ -145,9 +145,9 @@ test("a state the chain does not hold is no citation", async () => {
   const { reads, resolve } = server(() => links);
   const unknown = { ...(await citation(laptop, 3)), stateHash: "e".repeat(64) };
   expect(await refusal(resolve(identity, unknown))).toBe("missing_dependency");
-  // Each such citation asks the server once whether the chain has grown.
+  // Repeated unknown citations at the same verified head hit the negative cache.
   expect(await refusal(resolve(identity, unknown))).toBe("missing_dependency");
-  expect(reads).toEqual([0, 3]);
+  expect(reads).toEqual([0]);
 });
 
 test("a user with no chain has no device signers", async () => {

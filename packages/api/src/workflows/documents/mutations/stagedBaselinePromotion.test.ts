@@ -42,7 +42,11 @@ import {
 const SEGMENTS = 200;
 const COMMITMENT = "c".repeat(64);
 
-function header(updateId: string, organizationId: string): WriteHeader {
+function header(
+  updateId: string,
+  organizationId: string,
+  writerKeyFingerprint = "f".repeat(64),
+): WriteHeader {
   // Only what a commit reads from a stored header; nothing here verifies one.
   return {
     accessManifestHash: "a".repeat(64),
@@ -56,7 +60,7 @@ function header(updateId: string, organizationId: string): WriteHeader {
     organizationId,
     targetHash: "b".repeat(64),
     version: 1,
-    writerKeyFingerprint: "f".repeat(64),
+    writerKeyFingerprint,
     writerUserId: "writer",
   } as unknown as WriteHeader;
 }
@@ -68,6 +72,8 @@ async function stagedGroup(
     readonly authorizationHash?: (index: number) => string | undefined;
     /** Whether the staged segments carry spans; they do unless said. */
     readonly spans?: boolean;
+    /** Writer key fingerprint stamped on the final and staged headers. */
+    readonly writerKeyFingerprint?: string | undefined;
   } = {},
 ) {
   const documentId = crypto.randomUUID();
@@ -93,7 +99,11 @@ async function stagedGroup(
     })
     .returning();
   if (!stage) throw new Error("Expected a stage");
-  const finalHeader = header(crypto.randomUUID(), organizationId);
+  const finalHeader = header(
+    crypto.randomUUID(),
+    organizationId,
+    input.writerKeyFingerprint,
+  );
   const authorizationHash = writeHeaderAuthorizationHash(finalHeader);
   const ids = Array.from({ length: SEGMENTS }, () => crypto.randomUUID());
   // Stored last index first, so the table's own order is the reverse of
@@ -110,7 +120,7 @@ async function stagedGroup(
       dependencyVersionVector: "dependency",
       documentId,
       encryptedData: `payload-${index}`,
-      header: header(updateId, organizationId),
+      header: header(updateId, organizationId, input.writerKeyFingerprint),
       headerHash: `header-${updateId}`,
       nonceDomainHash: `nonce-${updateId}`,
       partialEndVersionVector: "end",
@@ -396,3 +406,19 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   },
   60_000,
 );
+
+test("promoted staged baseline records the device writerKeyFingerprint in document_updates.author_fingerprint", async () => {
+  const deviceKeyFingerprint = "d".repeat(64);
+  const { documentId, promote } = await stagedGroup({
+    writerKeyFingerprint: deviceKeyFingerprint,
+  });
+  await promote();
+  const rows = await db
+    .select({ authorFingerprint: documentUpdates.authorFingerprint })
+    .from(documentUpdates)
+    .where(eq(documentUpdates.documentId, documentId));
+  expect(rows).toHaveLength(SEGMENTS);
+  expect(new Set(rows.map((row) => row.authorFingerprint))).toEqual(
+    new Set([deviceKeyFingerprint]),
+  );
+});

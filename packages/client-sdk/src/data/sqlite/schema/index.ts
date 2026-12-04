@@ -70,6 +70,7 @@ import {
 import {
   trustedUserIdentityPins,
   trustedUserIdentityPinTables,
+  userDeviceChainCheckpoints,
 } from "./trustedUserIdentityPinSchema";
 import {
   userDeviceEnrollments,
@@ -164,6 +165,7 @@ export const clientSQLiteSchema = {
   principalPolicyCheckpoints,
   verifiedAccessManifestBundles,
   trustedUserIdentityPins,
+  userDeviceChainCheckpoints,
   userDeviceEnrollments,
   securityIncidents,
   ...containerSQLiteSchema,

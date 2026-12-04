@@ -60,9 +60,32 @@ export const trustedUserIdentityPins = sqliteTable(
   ],
 );
 
+/**
+ * Durable anti-rollback checkpoints for verified peer (and self) user device
+ * chains (#3580). Persisting `(identityTrustDomain, userId, version, stateHash)`
+ * prevents a dishonest server from rolling back or equivocating on a peer's
+ * device chain after an app restart or in-memory LRU cache eviction.
+ */
+export const userDeviceChainCheckpoints = sqliteTable(
+  "user_device_chain_checkpoints",
+  {
+    identityTrustDomain: text("identity_trust_domain").notNull(),
+    userId: text("user_id").notNull(),
+    version: integer("version").notNull(),
+    stateHash: text("state_hash").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.identityTrustDomain, table.userId],
+    }),
+  ],
+);
+
 export const trustedUserIdentityPinTables: ReadonlyArray<SqlTableSchema> = [
   {
     ...defineSqlTableSchema(trustedUserIdentityPins),
     requiredColumns: ["provenance"],
   },
+  defineSqlTableSchema(userDeviceChainCheckpoints),
 ];
