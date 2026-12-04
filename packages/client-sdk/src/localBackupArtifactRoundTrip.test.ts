@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
+  parseArtifactSigner,
   toFingerprint,
 } from "@tearleads/crypto";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
@@ -174,8 +175,20 @@ test("real compound journal output survives encrypted backup and authentication"
         organizationPolicy: request.initialOrganizationPolicy,
       },
     };
+    const parsedSigner = parseArtifactSigner(
+      request.initialOrganizationPolicy.state.signerDeviceId,
+    );
     const context = {
       scope: {
+        deviceSigner:
+          parsedSigner.kind === "device"
+            ? {
+                deviceId: parsedSigner.deviceId,
+                fingerprint:
+                  request.initialOrganizationPolicy.state
+                    .signerUserKeyFingerprint,
+              }
+            : null,
         identityTrustDomain: "https://api.example.test",
         organizationId: request.organizationId,
         userId: input.userId,
