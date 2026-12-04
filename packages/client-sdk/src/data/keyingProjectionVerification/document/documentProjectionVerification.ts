@@ -165,6 +165,7 @@ async function verifyProjectionContainerPaths(input: {
     string,
     readonly VerifiedContainerAccessManifest[]
   >;
+  readonly verifiedAuthorizingPaths: readonly (readonly VerifiedContainerAccessManifest[])[];
   readonly verifiedByHash: Map<string, VerifiedContainerAccessManifest>;
   readonly verifiedPublicPaths: readonly (readonly VerifiedContainerAccessManifest[])[];
 }> {
@@ -180,6 +181,8 @@ async function verifyProjectionContainerPaths(input: {
   const verifiedByHash =
     input.verifiedByHash ?? new Map<string, VerifiedContainerAccessManifest>();
   const authorizingContainerIds = new Set<string>();
+  const verifiedAuthorizingPaths: (readonly VerifiedContainerAccessManifest[])[] =
+    [];
   for (const projection of documentContainerProjections(input.projection)) {
     authorizingContainerIds.add(projection.containerId);
     const path = await verifyContainerWriterProjectionWithContext(
@@ -193,6 +196,7 @@ async function verifyProjectionContainerPaths(input: {
       },
       input.checkpointContext,
     );
+    verifiedAuthorizingPaths.push(path);
     recordContainerPathLeaf(containerPathByManifestHash, path, true);
     for (const manifest of path) {
       verifiedByHash.set(manifest.manifestHash, manifest);
@@ -245,6 +249,7 @@ async function verifyProjectionContainerPaths(input: {
 
   return {
     containerPathByManifestHash,
+    verifiedAuthorizingPaths,
     verifiedByHash,
     verifiedPublicPaths,
   };
@@ -311,6 +316,7 @@ async function verifyDocumentWriterProjectionWithContext(
   });
   const {
     containerPathByManifestHash,
+    verifiedAuthorizingPaths,
     verifiedByHash: verifiedContainerManifests,
     verifiedPublicPaths,
   } = await verifyProjectionContainerPaths({
@@ -336,6 +342,7 @@ async function verifyDocumentWriterProjectionWithContext(
     headFloors,
     headManifest,
     manifestsByHash: verifiedContainerManifests,
+    verifiedAuthorizingPaths,
     verifiedPaths: verifiedPublicPaths,
   });
   await rejectPurgedDocumentProjection(

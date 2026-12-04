@@ -72,9 +72,9 @@ export function verifiedBlobWrapTargetsFromDocumentProjection(input: {
   );
 }
 
-// Not collectContainerKeksForDocumentSync: the blob upload retry classifier
-// keys on the bare "Container writer projection KEK… could not be unwrapped"
-// message, which the sync collector would wrap with document-sync context.
+// Used by `unwrapBlobContentKey` to unwrap container KEKs for blob reads;
+// keeps the bare "Container writer projection KEK… could not be unwrapped"
+// message distinct from document-sync KEK unwrap context.
 async function collectContainerKeks(
   input: {
     execSql?: ExecSql | undefined;

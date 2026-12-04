@@ -202,6 +202,9 @@ export function deriveDocumentTargetWithPublicKeyFromPublicPath(
     containerId: publicPath.containerId,
     containerManifestHash: leaf.manifestHash,
     containerKeyEpochId,
+    // Server-asserted epoch number cross-checked against `documentKekTargets`;
+    // the signed manifest and ML-KEM wrap AAD bind `containerKeyEpochId` and
+    // `containerKeyPublicKey` rather than this integer.
     containerKeyEpoch: publicPath.containerKeyEpoch,
     containerKeyPublicKey,
   };

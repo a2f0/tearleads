@@ -135,26 +135,51 @@ export async function verifyLinkedContainerPublicPaths(input: {
       warmReferencedPrincipalPolicies: input.warmReferencedPrincipalPolicies,
     });
 
-    const leaf = assertVerifiedPublicPathLeaf(
-      index,
-      entry.containerId,
-      verifiedPath,
-    );
+    assertVerifiedPublicPathLeaf(index, entry.containerId, verifiedPath);
     assertVerifiedPublicPathEdges(index, verifiedPath, input.verifiedByHash);
 
-    verifiedHeads.push(leaf);
+    verifiedHeads.push(...verifiedPath);
     verifiedPaths.push(verifiedPath);
   }
 
   return { verifiedHeads, verifiedPaths };
 }
 
+function recordConsistentContainerPathNodes(input: {
+  readonly citedByContainerId: Map<string, VerifiedContainerAccessManifest>;
+  readonly expectedOrganizationId: string;
+  readonly label: string;
+  readonly paths: readonly (readonly VerifiedContainerAccessManifest[])[];
+}): void {
+  for (const [index, path] of input.paths.entries()) {
+    for (const node of path) {
+      if (node.state.organizationId !== input.expectedOrganizationId) {
+        throw new KeyingVerificationError(
+          "object_mismatch",
+          `${input.label}[${index}] crosses organizations`,
+        );
+      }
+      const existing = input.citedByContainerId.get(node.state.containerId);
+      if (existing && existing.manifestHash !== node.manifestHash) {
+        throw new KeyingVerificationError(
+          "equivocation",
+          `${input.label} disagrees with verified paths on container ${node.state.containerId}`,
+        );
+      }
+      input.citedByContainerId.set(node.state.containerId, node);
+    }
+  }
+}
+
 /**
  * Ensures every verified co-linked public path stays within the document's
- * organization, agrees on shared ancestors, and descends from every container
- * lineage floor proved by the document's signed manifest history — closing
- * rollback attacks even on a cold device with no local checkpoints for the
- * co-linked folder.
+ * organization, agrees on shared ancestors both across public paths and with
+ * the caller's verified `authorizingContainerPaths` (preventing a dishonest
+ * server from pairing a fresh authorizing root with a pre-revocation shared
+ * root on a co-linked path), and descends from every container lineage floor
+ * cited by the document's signed manifest history. An uncited co-linked head
+ * with no local checkpoint or shared-ancestor divergence remains subject to
+ * the standard cold-start rollback boundary.
  */
 export function assertLinkedContainerPublicPathsConsistentWithDocument(input: {
   readonly headFloors:
@@ -165,30 +190,23 @@ export function assertLinkedContainerPublicPathsConsistentWithDocument(input: {
     string,
     VerifiedContainerAccessManifest
   >;
+  readonly verifiedAuthorizingPaths: readonly (readonly VerifiedContainerAccessManifest[])[];
   readonly verifiedPaths: readonly (readonly VerifiedContainerAccessManifest[])[];
 }): void {
   if (input.verifiedPaths.length === 0) return;
   const citedByContainerId = new Map<string, VerifiedContainerAccessManifest>();
-  for (const [index, path] of input.verifiedPaths.entries()) {
-    for (const node of path) {
-      if (
-        node.state.organizationId !== input.headManifest.state.organizationId
-      ) {
-        throw new KeyingVerificationError(
-          "object_mismatch",
-          `Document writer projection linked container public path[${index}] crosses organizations`,
-        );
-      }
-      const existing = citedByContainerId.get(node.state.containerId);
-      if (existing && existing.manifestHash !== node.manifestHash) {
-        throw new KeyingVerificationError(
-          "equivocation",
-          `Document writer projection linked container public paths disagree on container ${node.state.containerId}`,
-        );
-      }
-      citedByContainerId.set(node.state.containerId, node);
-    }
-  }
+  recordConsistentContainerPathNodes({
+    citedByContainerId,
+    expectedOrganizationId: input.headManifest.state.organizationId,
+    label: "Document writer projection authorizing container path",
+    paths: input.verifiedAuthorizingPaths,
+  });
+  recordConsistentContainerPathNodes({
+    citedByContainerId,
+    expectedOrganizationId: input.headManifest.state.organizationId,
+    label: "Document writer projection linked container public path",
+    paths: input.verifiedPaths,
+  });
   if (input.headFloors?.size) {
     assertContainerHeadsDescendFromFloors({
       citedByContainerId,
