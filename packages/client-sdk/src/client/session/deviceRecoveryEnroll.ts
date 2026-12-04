@@ -135,18 +135,25 @@ async function persistPendingRecoveredDevice(input: {
   );
 }
 
-function adoptActivePendingRecoveryDevice(
+function adoptActiveLocalRecoveryDevice(
   stored: Awaited<ReturnType<typeof loadUserDeviceEnrollment>>,
   progress: UserDeviceChainProgress | null,
   priorSecrets: readonly Uint8Array[],
+  removeOtherDevices: boolean,
 ): EnrolledRecoveredDevice | null {
-  if (
-    stored?.status !== "pending" ||
-    !progress?.devices.some(
-      (device) =>
-        device.deviceId === stored.deviceId && device.removedVersion === null,
-    )
-  ) {
+  if (!stored || stored.status === "removed" || !progress) {
+    return null;
+  }
+  const activeOnChain = progress.devices.some(
+    (device) =>
+      device.deviceId === stored.deviceId && device.removedVersion === null,
+  );
+  if (!activeOnChain) {
+    return null;
+  }
+  // When replacing an already-enrolled local device with `removeOtherDevices: true`,
+  // proceed to mint a fresh device and remove the prior enrollment as requested.
+  if (stored.status === "enrolled" && removeOtherDevices) {
     return null;
   }
   return {
@@ -259,12 +266,14 @@ async function attemptEnrollRecoveredDevice(
         verified: head,
       })
     : [];
-  // If a prior recovery persisted `pending` keys and crashed after the chain
-  // commit landed, adopt that active device instead of authoring a duplicate.
-  const adopted = adoptActivePendingRecoveryDevice(
+  // If a prior recovery persisted `pending` or `enrolled` keys whose device is
+  // already active on the verified chain (e.g. a failure between enrollment and
+  // device-key sign-in), adopt that active device instead of authoring a duplicate.
+  const adopted = adoptActiveLocalRecoveryDevice(
     stored,
     progress,
     priorSecrets,
+    input.removeOtherDevices,
   );
   if (adopted) return adopted;
   const deviceKeys: UserDeviceKeys =

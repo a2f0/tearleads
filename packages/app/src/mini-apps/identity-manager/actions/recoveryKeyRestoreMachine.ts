@@ -1,8 +1,6 @@
 import type { TwoFactorLoginErrorCode } from "@tearleads/client-sdk";
 
-export type PendingTwoFactorRestore =
-  | { readonly mode: "login" }
-  | { readonly mode: "recover"; readonly passphrase: string };
+export type PendingTwoFactorRestore = "login" | "recover";
 
 export type RecoveryKeyRestoreState =
   | { readonly status: "idle" }
@@ -37,7 +35,7 @@ export const INITIAL_RECOVERY_KEY_RESTORE_STATE: RecoveryKeyRestoreState = {
   status: "idle",
 };
 
-function matchesActiveRequest(
+export function matchesActiveRequest(
   state: RecoveryKeyRestoreState,
   request: symbol,
 ): state is Extract<

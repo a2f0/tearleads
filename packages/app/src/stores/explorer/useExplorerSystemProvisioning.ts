@@ -49,6 +49,7 @@ function useBuiltInSystemContainers(input: {
  * bootstrapper so mini-apps do not race each other.
  */
 export function useExplorerSystemProvisioning(input: {
+  isPersonalOrganization?: boolean | undefined;
   nodes?: ReadonlyArray<ContainerNode> | null | undefined;
   organizationId: string | null;
   rootContainerId?: string | null | undefined;
@@ -71,16 +72,17 @@ export function useExplorerSystemProvisioning(input: {
     contactsSystemContainer,
     input.organizationId,
     input.rootContainerId,
+    { allowLegacyPersonalContacts: input.isPersonalOrganization },
   );
   const visibleSystemSlots = useMemo(
     () =>
-      getExplorerVisibleSystemSlots(
-        systemContainers,
-        builtInSystemContainers.map(
+      getExplorerVisibleSystemSlots(systemContainers, [
+        ...builtInSystemContainers.map(
           (builtInSystemContainer) => builtInSystemContainer.systemSlot,
         ),
-      ),
-    [builtInSystemContainers, systemContainers],
+        ...(contactsSystemSlot ? [contactsSystemSlot] : []),
+      ]),
+    [builtInSystemContainers, contactsSystemSlot, systemContainers],
   );
 
   return {

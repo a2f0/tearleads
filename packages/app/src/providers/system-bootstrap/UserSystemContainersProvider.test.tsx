@@ -3,6 +3,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { useEffect } from "react";
 import {
   findExplorerSystemNode,
+  findUserSystemContainerNode,
   resolveActiveUserSystemContainerSlot,
 } from "../../stores/explorer/ExplorerSystemContainers";
 import * as SystemContainers from "../../stores/systemContainers";
@@ -235,6 +236,70 @@ test("derives secret-keyed v2 Contacts for seedless devices and preserves existi
       "root-1",
     ),
   ).toBe(v1Slot);
+
+  // Seedless install (no signingPrivateKey, only v2 slot) joining an existing
+  // v1 account in its personal org resolves the existing v1 Contacts folder
+  // instead of creating a second v2 Contacts folder — zero split across devices.
+  const existingV1NamedNodes = [
+    {
+      id: "legacy-contacts-id",
+      name: SystemContainers.CONTACTS_CONTAINER_NAME,
+      organizationId: orgId,
+      parentId: "root-1",
+      systemSlot: v1Slot,
+    },
+  ];
+  expect(
+    findUserSystemContainerNode(
+      existingV1NamedNodes,
+      seedlessContacts,
+      orgId,
+      "root-1",
+      { allowLegacyPersonalContacts: true },
+    )?.id,
+  ).toBe("legacy-contacts-id");
+  expect(
+    resolveActiveUserSystemContainerSlot(
+      existingV1NamedNodes,
+      seedlessContacts,
+      orgId,
+      "root-1",
+      { allowLegacyPersonalContacts: true },
+    ),
+  ).toBe(v1Slot);
+
+  // Even if both v2 and legacy v1 nodes exist in the personal org, seedless
+  // and seed-backed installs converge on the same legacy v1 Contacts folder.
+  expect(
+    findUserSystemContainerNode(
+      [
+        {
+          id: "v2-contacts-id",
+          name: SystemContainers.CONTACTS_CONTAINER_NAME,
+          organizationId: orgId,
+          parentId: "root-1",
+          systemSlot: seedlessContacts?.systemSlot ?? null,
+        },
+        ...existingV1NamedNodes,
+      ],
+      seedlessContacts,
+      orgId,
+      "root-1",
+      { allowLegacyPersonalContacts: true },
+    )?.id,
+  ).toBe("legacy-contacts-id");
+
+  // In a shared/non-personal org, legacy name fallback is disabled so a
+  // co-admin cannot spoof a Contacts folder under another system slot.
+  expect(
+    findUserSystemContainerNode(
+      existingV1NamedNodes,
+      seedlessContacts,
+      orgId,
+      "root-1",
+      { allowLegacyPersonalContacts: false },
+    ),
+  ).toBeNull();
 });
 
 test("derives identical v2 Contacts slot before and after key-epoch rotation (newest-first keyring)", async () => {

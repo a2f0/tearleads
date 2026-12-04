@@ -1,4 +1,5 @@
 import type { Tearleads } from "@tearleads/client-sdk";
+import { resolveActiveUserSystemContainerSlot } from "../../stores/explorer/ExplorerSystemContainers";
 import {
   CONTACTS_CONTAINER_NAME,
   deriveUserSystemContainers,
@@ -75,8 +76,16 @@ export async function ensureContactsContainer(sdk: Tearleads): Promise<string> {
   const contactsSystemContainer = await continuityContactsDefinition(sdk);
   scope.assertCurrent();
   const tree = await openReadyContainerTree(sdk, scope);
+  const contactsSlot =
+    resolveActiveUserSystemContainerSlot(
+      tree.getSnapshot().nodes,
+      contactsSystemContainer,
+      sdk.session.organizationId,
+      sdk.session.containerId,
+      { allowLegacyPersonalContacts: true },
+    ) ?? contactsSystemContainer.systemSlot;
   const contactsNode = await tree.ensureSystemContainer(
-    contactsSystemContainer.systemSlot,
+    contactsSlot,
     CONTACTS_CONTAINER_NAME,
     { icon: contactsSystemContainer.icon },
   );

@@ -83,10 +83,23 @@ export function IdentityManagerRecoveryKeySection() {
             />
           )
         ) : restore.twoFactorPrompt ? (
-          <TwoFactorSignInForm
-            authenticate={restore.submitTwoFactor}
-            authenticating={restore.busy === "restore"}
-          />
+          <div>
+            <TwoFactorSignInForm
+              authenticate={restore.submitTwoFactor}
+              authenticating={restore.busy === "restore"}
+            />
+            <button
+              className="button button--secondary"
+              disabled={restore.busy === "restore"}
+              onClick={() => {
+                setError(null);
+                restore.clearPendingTwoFactor();
+              }}
+              type="button"
+            >
+              Cancel
+            </button>
+          </div>
         ) : (
           <RecoveryKeyRestoreForm
             key={signingFingerprint ?? "no-identity"}

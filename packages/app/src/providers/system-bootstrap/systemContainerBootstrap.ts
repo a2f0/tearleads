@@ -2,11 +2,8 @@ import type {
   ContainerContentsStore,
   ContainerNode,
 } from "@tearleads/client-sdk";
-import { findExplorerSystemNode } from "../../stores/explorer/ExplorerSystemContainers";
-import {
-  allUserSystemContainerSlots,
-  type UserSystemContainer,
-} from "../../stores/systemContainers";
+import { findUserSystemContainerNode } from "../../stores/explorer/ExplorerSystemContainers";
+import type { UserSystemContainer } from "../../stores/systemContainers";
 
 function findExistingSystemContainer(
   currentOrganizationId: string | null | undefined,
@@ -14,11 +11,12 @@ function findExistingSystemContainer(
   store: ContainerContentsStore,
   systemContainer: UserSystemContainer,
 ): ContainerNode | null {
-  return findExplorerSystemNode(
+  return findUserSystemContainerNode(
     store.getSnapshot().nodes,
-    allUserSystemContainerSlots(systemContainer),
+    systemContainer,
     currentOrganizationId,
     currentRootContainerId,
+    { allowLegacyPersonalContacts: true },
   );
 }
 

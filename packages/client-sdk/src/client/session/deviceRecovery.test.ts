@@ -176,6 +176,8 @@ describe("recoverUserDeviceWithSeedPhrase", () => {
       };
       const revocations: string[] = [];
       let authCalls = 0;
+      let commitCalls = 0;
+      let failSessionCommitOnce = true;
       const snapshotRef = {
         current: {
           encapsulationKeyPair: null,
@@ -204,6 +206,7 @@ describe("recoverUserDeviceWithSeedPhrase", () => {
           };
         },
         commitUserDeviceStateResult: async (bundle: typeof latestBundle) => {
+          commitCalls += 1;
           latestBundle = bundle;
           chainLinks.push(bundle.link);
           const verified = await verifyUserDeviceChain({
@@ -255,50 +258,55 @@ describe("recoverUserDeviceWithSeedPhrase", () => {
         setAuthToken: () => undefined,
       } as unknown as ApiClient;
 
-      await expect(
-        recoverUserDeviceWithSeedPhrase(
-          {
-            api,
-            commitAuthenticatedSession: async () => {
-              throw new Error("session commit refused");
-            },
-            database: { execSql, id: "db-1", status: "ready" },
-            identity: {
-              destroy: () => {
-                snapshotRef.current = {
-                  encapsulationKeyPair: null,
-                  rootIdentity: null,
-                  seedPhrase: null,
-                  signingFingerprint: null,
-                  signingKeyPair: null,
-                };
-              },
-              setDeviceBackedIdentity: async (rootIdentity) => {
-                snapshotRef.current = {
-                  encapsulationKeyPair: null,
-                  rootIdentity,
-                  seedPhrase: null,
-                  signingFingerprint: rootIdentity.signingFingerprint,
-                  signingKeyPair: null,
-                };
-                return snapshotRef.current;
-              },
-              get snapshot() {
-                return snapshotRef.current;
-              },
-            },
-            identityTrustDomain: trustDomain,
-            pinLocalUserIdentity: async () => undefined,
-            reportSecurityIncident: async () => undefined,
-            session: () =>
-              ({
-                authToken: null,
-                organizationId: null,
-                userId: null,
-              }) as unknown as Session,
+      const recoveryDeps = {
+        api,
+        commitAuthenticatedSession: async () => {
+          if (failSessionCommitOnce) {
+            failSessionCommitOnce = false;
+            throw new Error("session commit refused");
+          }
+        },
+        database: { execSql, id: "db-1", status: "ready" as const },
+        identity: {
+          destroy: () => {
+            snapshotRef.current = {
+              encapsulationKeyPair: null,
+              rootIdentity: null,
+              seedPhrase: null,
+              signingFingerprint: null,
+              signingKeyPair: null,
+            };
           },
-          seedPhrase,
-        ),
+          setDeviceBackedIdentity: async (rootIdentity: {
+            encapsulationPublicKey: Uint8Array;
+            signingFingerprint: string;
+            signingPublicKey: Uint8Array;
+          }) => {
+            snapshotRef.current = {
+              encapsulationKeyPair: null,
+              rootIdentity,
+              seedPhrase: null,
+              signingFingerprint: rootIdentity.signingFingerprint,
+              signingKeyPair: null,
+            };
+            return snapshotRef.current;
+          },
+          get snapshot() {
+            return snapshotRef.current;
+          },
+        },
+        identityTrustDomain: trustDomain,
+        pinLocalUserIdentity: async () => undefined,
+        reportSecurityIncident: async () => undefined,
+        session: () =>
+          ({
+            authToken: null,
+            organizationId: null,
+            userId: null,
+          }) as unknown as Session,
+      };
+      await expect(
+        recoverUserDeviceWithSeedPhrase(recoveryDeps, seedPhrase),
       ).rejects.toThrow("session commit refused");
 
       // Both the temporary root token AND the uncommitted device token were revoked,
@@ -312,13 +320,27 @@ describe("recoverUserDeviceWithSeedPhrase", () => {
       });
       expect(stored?.status).toBe("enrolled");
       expect(stored?.deviceId).not.toBe(oldDevice.deviceId);
+      expect(commitCalls).toBe(1);
       expect(rootFingerprint).toHaveLength(64);
+
+      // Retrying recovery after a failure between enrollment and session commit
+      // adopts the active enrolled device without committing a duplicate device.
+      const retried = await recoverUserDeviceWithSeedPhrase(
+        recoveryDeps,
+        seedPhrase,
+      );
+      expect(retried).toMatchObject({
+        deviceId: stored?.deviceId,
+        status: "recovered",
+        userId,
+      });
+      expect(commitCalls).toBe(1);
     } finally {
       close();
     }
   });
 
-  test("refuses recovery with removeOtherDevices=false BEFORE committing when an active local enrollment exists", async () => {
+  test("refuses recovery with removeOtherDevices=false BEFORE committing when an off-chain active local enrollment exists", async () => {
     const { close, execSql } = await createTestExecSql("recovery-no-orphan");
     try {
       const seedPhrase = createIdentitySeedPhraseFromEntropy(
@@ -327,15 +349,16 @@ describe("recoverUserDeviceWithSeedPhrase", () => {
       const derived = await generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
       const userId = "55555555-5555-4555-8555-555555555555";
       const trustDomain = "https://api.example.test";
-      const activeDevice = generateUserDeviceKeys();
+      const chainDevice = generateUserDeviceKeys();
+      const localUnchainedDevice = generateUserDeviceKeys();
       const epochSecret = createUserKeyEpochSecret();
       const genesis = await authorUserDeviceState({
         addDevices: [
           {
-            deviceId: activeDevice.deviceId,
-            encapsulationPublicKey: activeDevice.encapsulationKeyPair.publicKey,
+            deviceId: chainDevice.deviceId,
+            encapsulationPublicKey: chainDevice.encapsulationKeyPair.publicKey,
             label: null,
-            signingPublicKey: activeDevice.signingKeyPair.signingPublicKey,
+            signingPublicKey: chainDevice.signingKeyPair.signingPublicKey,
           },
         ],
         identity: {
@@ -357,10 +380,10 @@ describe("recoverUserDeviceWithSeedPhrase", () => {
         { identityTrustDomain: trustDomain, userId },
         {
           checkpoint: userDeviceStateCheckpoint(genesis.progress),
-          deviceId: activeDevice.deviceId,
-          encapsulationKeyPair: activeDevice.encapsulationKeyPair,
+          deviceId: localUnchainedDevice.deviceId,
+          encapsulationKeyPair: localUnchainedDevice.encapsulationKeyPair,
           keyEpochSecrets: [epochSecret],
-          signingKeyPair: activeDevice.signingKeyPair,
+          signingKeyPair: localUnchainedDevice.signingKeyPair,
           status: "enrolled",
         },
         () => undefined,

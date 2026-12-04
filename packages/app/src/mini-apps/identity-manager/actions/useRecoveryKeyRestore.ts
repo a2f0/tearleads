@@ -21,6 +21,7 @@ import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
 import {
   INITIAL_RECOVERY_KEY_RESTORE_STATE,
+  matchesActiveRequest,
   type PendingTwoFactorRestore,
   type RecoveryKeyRestoreEvent,
   type RecoveryKeyRestoreState,
@@ -82,6 +83,7 @@ interface RecoveryRestoreController {
   readonly feedback: RecoveryKeyFeedback;
   readonly identityTransitionInFlight: boolean;
   readonly isCurrentRequest: (request: symbol) => boolean;
+  readonly pendingRecoveryPassphraseRef: { current: string | null };
   readonly restorePassphrase: string;
   readonly setRestorePassphrase: (value: string) => void;
   readonly stateRef: { current: RecoveryKeyRestoreState };
@@ -91,6 +93,7 @@ function handleRequestError(input: {
   readonly controller: RecoveryRestoreController;
   readonly error: unknown;
   readonly logError: (message: string, error: unknown) => void;
+  readonly passphrase?: string | null | undefined;
   readonly pending: PendingTwoFactorRestore | null;
   readonly request: symbol;
 }): void {
@@ -98,6 +101,8 @@ function handleRequestError(input: {
   const code = twoFactorRefusal(input.error);
   if (code && input.pending) {
     input.controller.setRestorePassphrase("");
+    input.controller.pendingRecoveryPassphraseRef.current =
+      input.pending === "recover" ? (input.passphrase ?? null) : null;
     input.controller.dispatch({
       pending: input.pending,
       prompt: code,
@@ -107,6 +112,7 @@ function handleRequestError(input: {
     input.controller.feedback.setError(TWO_FACTOR_MESSAGES[code]);
     return;
   }
+  input.controller.pendingRecoveryPassphraseRef.current = null;
   input.controller.dispatch({ request: input.request, type: "finish" });
   input.logError("Failed to restore recovery key", input.error);
   input.controller.feedback.setError(unknownErrorMessage(input.error));
@@ -126,13 +132,13 @@ async function executeInitialRestoreRequest(input: {
 }): Promise<"superseded" | "failed" | "restored"> {
   await input.restoreSeedPhrase(input.passphrase);
   if (!input.controller.isCurrentRequest(input.request)) return "superseded";
-  input.onStage({ mode: "login" });
+  input.onStage("login");
   const signedIn = await input.login();
   if (!input.controller.isCurrentRequest(input.request)) return "superseded";
   if (signedIn || !input.tearleads.session.deviceSignInRemoved) {
     return "restored";
   }
-  input.onStage({ mode: "recover", passphrase: input.passphrase });
+  input.onStage("recover");
   const recovered = await runColdRecovery({
     feedback: input.controller.feedback,
     isCurrent: () => input.controller.isCurrentRequest(input.request),
@@ -190,6 +196,7 @@ function useInitialRecoveryRestore(controller: RecoveryRestoreController) {
         controller,
         error: operationError,
         logError,
+        passphrase,
         pending,
         request,
       });
@@ -203,6 +210,7 @@ async function executeTwoFactorVerification(input: {
   readonly loginWithSecondFactor: (
     twoFactor: SessionTwoFactorCode,
   ) => Promise<boolean>;
+  readonly passphrase: string | null;
   readonly pending: PendingTwoFactorRestore;
   readonly recoverWithSeedPhrase: ReturnType<
     typeof useIdentity
@@ -210,11 +218,17 @@ async function executeTwoFactorVerification(input: {
   readonly request: symbol;
   readonly twoFactor: SessionTwoFactorCode;
 }): Promise<boolean> {
-  if (input.pending.mode === "recover") {
+  if (input.pending === "recover") {
+    if (!input.passphrase) {
+      input.controller.feedback.setError(
+        "Re-enter your recovery key passphrase to finish recovery.",
+      );
+      return false;
+    }
     return await runColdRecovery({
       feedback: input.controller.feedback,
       isCurrent: () => input.controller.isCurrentRequest(input.request),
-      passphrase: input.pending.passphrase,
+      passphrase: input.passphrase,
       recoverWithSeedPhrase: input.recoverWithSeedPhrase,
       twoFactor: input.twoFactor,
     });
@@ -242,6 +256,7 @@ function useTwoFactorRecoverySubmit(controller: RecoveryRestoreController) {
       return false;
     }
     const { pending } = current;
+    const passphrase = controller.pendingRecoveryPassphraseRef.current;
     const request = Symbol("verify-recovery-2fa");
     controller.dispatch({ request, type: "submit-two-factor" });
     if (!controller.isCurrentRequest(request)) return false;
@@ -251,6 +266,7 @@ function useTwoFactorRecoverySubmit(controller: RecoveryRestoreController) {
       const settled = await executeTwoFactorVerification({
         controller,
         loginWithSecondFactor,
+        passphrase,
         pending,
         recoverWithSeedPhrase,
         request,
@@ -264,6 +280,7 @@ function useTwoFactorRecoverySubmit(controller: RecoveryRestoreController) {
         controller.dispatch({ request, type: "retry-two-factor" });
         return false;
       }
+      controller.pendingRecoveryPassphraseRef.current = null;
       controller.dispatch({ request, type: "finish" });
       controller.setRestorePassphrase("");
       controller.feedback.setStatus("Recovery key restored.");
@@ -274,6 +291,7 @@ function useTwoFactorRecoverySubmit(controller: RecoveryRestoreController) {
         controller,
         error: operationError,
         logError,
+        passphrase,
         pending,
         request,
       });
@@ -285,6 +303,66 @@ function useTwoFactorRecoverySubmit(controller: RecoveryRestoreController) {
   };
 }
 
+function useRecoveryRestoreResetEffects(input: {
+  readonly dispatch: (event: RecoveryKeyRestoreEvent) => void;
+  readonly isLocked: boolean;
+  readonly pendingRecoveryPassphraseRef: { current: string | null };
+  readonly setRestorePassphrase: (value: string) => void;
+  readonly signingFingerprint: string | null;
+  readonly stateRef: { current: RecoveryKeyRestoreState };
+}) {
+  const {
+    dispatch,
+    isLocked,
+    pendingRecoveryPassphraseRef,
+    setRestorePassphrase,
+    signingFingerprint,
+    stateRef,
+  } = input;
+  const [inputIdentity, setInputIdentity] = useState(signingFingerprint);
+
+  useEffect(
+    () => () => {
+      pendingRecoveryPassphraseRef.current = null;
+    },
+    [pendingRecoveryPassphraseRef],
+  );
+  useRecoveryKeyPrivacy(() => {
+    setRestorePassphrase("");
+    // Switching to an authenticator app to copy a TOTP code triggers page-hide;
+    // keep the active 2FA prompt alive (the visible phrase input was already
+    // cleared and the recovery phrase lives only in a non-rendered ref wiped on
+    // lock, cancel, unmount, or completion).
+    if (stateRef.current.status === "awaiting-two-factor") return;
+    pendingRecoveryPassphraseRef.current = null;
+    dispatch({ type: "reset" });
+  });
+  useEffect(() => {
+    if (!isLocked) return;
+    setRestorePassphrase("");
+    pendingRecoveryPassphraseRef.current = null;
+    dispatch({ type: "reset" });
+  }, [dispatch, isLocked, pendingRecoveryPassphraseRef, setRestorePassphrase]);
+  useEffect(() => {
+    if (inputIdentity === signingFingerprint) return;
+    setInputIdentity(signingFingerprint);
+    // Do not reset while a restore is actively running: restoring a different
+    // passphrase intentionally updates `signingFingerprint` before `login()`.
+    if (stateRef.current.status !== "restoring") {
+      setRestorePassphrase("");
+      pendingRecoveryPassphraseRef.current = null;
+      dispatch({ type: "reset" });
+    }
+  }, [
+    dispatch,
+    inputIdentity,
+    pendingRecoveryPassphraseRef,
+    setRestorePassphrase,
+    signingFingerprint,
+    stateRef,
+  ]);
+}
+
 export function useRecoveryKeyRestore(feedback: RecoveryKeyFeedback) {
   const { identityTransitionInFlight, signingFingerprint } = useIdentity();
   const localKeyringLock = useLocalKeyringLock();
@@ -293,7 +371,7 @@ export function useRecoveryKeyRestore(feedback: RecoveryKeyFeedback) {
     INITIAL_RECOVERY_KEY_RESTORE_STATE,
   );
   const stateRef = useRef<RecoveryKeyRestoreState>(machine);
-  const [inputIdentity, setInputIdentity] = useState(signingFingerprint);
+  const pendingRecoveryPassphraseRef = useRef<string | null>(null);
   const canRestore = !localKeyringLock.isLocked && !identityTransitionInFlight;
 
   const dispatch = useCallback((event: RecoveryKeyRestoreEvent) => {
@@ -303,49 +381,23 @@ export function useRecoveryKeyRestore(feedback: RecoveryKeyFeedback) {
       setMachine(next);
     }
   }, []);
-  const clearPendingTwoFactor = useCallback(
-    () => dispatch({ type: "reset" }),
-    [dispatch],
-  );
-  const isCurrentRequest = useCallback((request: symbol) => {
-    const current = stateRef.current;
-    return (
-      (current.status === "restoring" ||
-        current.status === "verifying-two-factor") &&
-      current.request === request
-    );
-  }, []);
-
-  useRecoveryKeyPrivacy(() => {
-    setRestorePassphrase("");
-    // Switching apps to read a TOTP code triggers page-hide; keep a login-only
-    // 2FA prompt alive since it holds no recovery phrase, while clearing any
-    // recovery-mode prompt that carries the raw phrase.
-    const current = stateRef.current;
-    if (
-      current.status === "awaiting-two-factor" &&
-      current.pending.mode === "login"
-    ) {
-      return;
-    }
+  const clearPendingTwoFactor = useCallback(() => {
+    pendingRecoveryPassphraseRef.current = null;
     dispatch({ type: "reset" });
+  }, [dispatch]);
+  const isCurrentRequest = useCallback(
+    (request: symbol) => matchesActiveRequest(stateRef.current, request),
+    [],
+  );
+
+  useRecoveryRestoreResetEffects({
+    dispatch,
+    isLocked: localKeyringLock.isLocked,
+    pendingRecoveryPassphraseRef,
+    setRestorePassphrase,
+    signingFingerprint,
+    stateRef,
   });
-  useEffect(() => {
-    if (localKeyringLock.isLocked) {
-      setRestorePassphrase("");
-      dispatch({ type: "reset" });
-    }
-  }, [dispatch, localKeyringLock.isLocked]);
-  useEffect(() => {
-    if (inputIdentity === signingFingerprint) return;
-    setInputIdentity(signingFingerprint);
-    // Do not reset while a restore is actively running: restoring a different
-    // passphrase intentionally updates `signingFingerprint` before `login()`.
-    if (stateRef.current.status !== "restoring") {
-      setRestorePassphrase("");
-      dispatch({ type: "reset" });
-    }
-  }, [dispatch, inputIdentity, signingFingerprint]);
 
   const controller: RecoveryRestoreController = {
     canRestore,
@@ -353,6 +405,7 @@ export function useRecoveryKeyRestore(feedback: RecoveryKeyFeedback) {
     feedback,
     identityTransitionInFlight,
     isCurrentRequest,
+    pendingRecoveryPassphraseRef,
     restorePassphrase,
     setRestorePassphrase,
     stateRef,

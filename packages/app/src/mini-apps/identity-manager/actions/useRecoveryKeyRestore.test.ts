@@ -296,6 +296,53 @@ test("prompts for two-factor code during removed-device cold recovery and retrie
   expect(feedback.setStatus).toHaveBeenCalledWith("Recovery key restored.");
 });
 
+test("keeps recover-mode two-factor prompt alive across page-hide for mobile authenticator switching", async () => {
+  login.mockImplementation(() => Promise.resolve(false));
+  state.deviceSignInRemoved = true;
+  let calls = 0;
+  recoverWithSeedPhrase.mockImplementation(
+    async (phrase, options?: unknown) => {
+      calls += 1;
+      if (calls === 1) throw new TwoFactorLoginError("two_factor_required");
+      expect(phrase).toBe("recovery phrase");
+      expect(options).toEqual({
+        twoFactor: { code: "246810", method: "totp", rememberDevice: false },
+      });
+      return {
+        deviceId: "dev-mobile-2fa",
+        removedDeviceCount: 0,
+        signingFingerprint: "identity-a",
+        status: "recovered",
+        userId: "user-1",
+      };
+    },
+  );
+
+  const view = renderHook(() => useRecoveryKeyRestore(feedback));
+  act(() => view.result.current.setRestorePassphrase("recovery phrase"));
+  await act(() => view.result.current.restoreRecoveryKey(submit));
+  expect(view.result.current.twoFactorPrompt).toBe("two_factor_required");
+  expect(view.result.current.restorePassphrase).toBe("");
+
+  // Switching to an authenticator app triggers pagehide; recover-mode 2FA
+  // stays open so the user can return and submit their TOTP code.
+  fireEvent(window, new Event("pagehide"));
+  fireEvent(window, new Event("pageshow"));
+  expect(view.result.current.twoFactorPrompt).toBe("two_factor_required");
+
+  let ok = false;
+  await act(async () => {
+    ok = await view.result.current.submitTwoFactor({
+      code: "246810",
+      method: "totp",
+      rememberDevice: false,
+    });
+  });
+  expect(ok).toBe(true);
+  expect(view.result.current.twoFactorPrompt).toBeNull();
+  expect(feedback.setStatus).toHaveBeenCalledWith("Recovery key restored.");
+});
+
 test("drops stale two-factor prompts if keyring locks while cold recovery is in flight", async () => {
   login.mockImplementation(() => Promise.resolve(false));
   state.deviceSignInRemoved = true;
@@ -336,7 +383,7 @@ test("recoveryKeyRestoreMachine ignores stale requests after reset and settles o
   expect(draining).toEqual({ request: req1, status: "draining" });
   expect(
     transitionRecoveryKeyRestore(draining, {
-      pending: { mode: "recover", passphrase: "secret" },
+      pending: "recover",
       prompt: "two_factor_required",
       request: req1,
       type: "require-two-factor",
@@ -352,7 +399,7 @@ test("recoveryKeyRestoreMachine ignores stale requests after reset and settles o
   const awaiting = transitionRecoveryKeyRestore(
     transitionRecoveryKeyRestore(settled, { request: req2, type: "start" }),
     {
-      pending: { mode: "recover", passphrase: "secret" },
+      pending: "recover",
       prompt: "two_factor_required",
       request: req2,
       type: "require-two-factor",

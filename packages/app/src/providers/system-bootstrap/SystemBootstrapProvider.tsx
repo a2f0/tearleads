@@ -12,10 +12,9 @@ import {
 import { useDeviceFirstContainerContents } from "../../stores/device-first/DeviceFirstProvider";
 import {
   canProvisionExplorerSystemContainers,
-  findExplorerSystemNode,
+  findUserSystemContainerNode,
 } from "../../stores/explorer/ExplorerSystemContainers";
 import {
-  allUserSystemContainerSlots,
   findUserSystemContainer,
   type UserSystemContainer,
 } from "../../stores/systemContainers";
@@ -63,11 +62,12 @@ function useSystemBootstrapInput(input: {
   );
   const hasContactsSystemContainer = contactsSystemContainer !== null;
   const contactsContainer = contactsSystemContainer
-    ? findExplorerSystemNode(
+    ? findUserSystemContainerNode(
         input.storeNodes,
-        allUserSystemContainerSlots(contactsSystemContainer),
+        contactsSystemContainer,
         appData.auth.organizationId,
         appData.state.containerId,
+        { allowLegacyPersonalContacts: input.bootstrapContacts === true },
       )
     : null;
   const canProvisionSystemContainers = canProvisionExplorerSystemContainers({
@@ -160,6 +160,7 @@ export function SystemBootstrapProvider({
   });
 
   usePromoteLocalSystemContainers({
+    allowLegacyPersonalContacts: bootstrapContacts === true,
     currentOrganizationId: appData.auth.organizationId,
     currentRootContainerId: appData.state.containerId,
     enabled,

@@ -158,9 +158,11 @@ function DocumentsProviderSession({
     runtime.auth.isAuthenticated,
     runtime.auth.organizationId,
     runtime.auth.userId,
+    runtime.crypto.artifactSigner,
     runtime.crypto.encapsulationKeyPair,
     runtime.crypto.signingFingerprint,
     runtime.crypto.signingKeyPair,
+    runtime.crypto.userEncryptionSecretKeys,
     runtime.state.online,
     store,
   ]);

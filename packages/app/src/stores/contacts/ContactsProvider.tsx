@@ -147,6 +147,7 @@ function useContactsSystemContainerResolution(input: {
       ? (appData.auth.defaultOrganizationId ?? null)
       : appData.auth.organizationId,
     appData.state.containerId,
+    { allowLegacyPersonalContacts: true },
   );
   const contactsContainer = useMemo(() => {
     // Contacts is a personal system container. Activating a custom org changes

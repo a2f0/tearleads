@@ -9,6 +9,7 @@ import {
 import {
   allUserSystemContainerSlots,
   CONTACTS_CONTAINER_NAME,
+  findLegacyPersonalContactsNode,
   findUserSystemContainer,
   isTrashSystemContainerNode,
   isUnderForeignSharedRoot,
@@ -162,7 +163,7 @@ export function getVisibleExplorerNodes(
 type SystemContainerLookupNode = Pick<
   ContainerNode,
   "id" | "organizationId" | "parentId" | "systemSlot"
->;
+> & { readonly name?: string | undefined };
 
 function findExplorerSystemNodeForSingleSlot<
   T extends SystemContainerLookupNode,
@@ -197,18 +198,9 @@ export function findExplorerSystemNode<T extends SystemContainerLookupNode>(
   organizationId?: string | null | undefined,
   rootContainerId?: string | null | undefined,
 ): T | null {
-  if (!systemSlot || !nodes) {
-    return null;
-  }
-  if (typeof systemSlot === "string") {
-    return findExplorerSystemNodeForSingleSlot(
-      nodes,
-      systemSlot,
-      organizationId,
-      rootContainerId,
-    );
-  }
-  for (const candidateSlot of systemSlot) {
+  if (!systemSlot || !nodes) return null;
+  const slots = typeof systemSlot === "string" ? [systemSlot] : systemSlot;
+  for (const candidateSlot of slots) {
     const found = findExplorerSystemNodeForSingleSlot(
       nodes,
       candidateSlot,
@@ -220,6 +212,37 @@ export function findExplorerSystemNode<T extends SystemContainerLookupNode>(
   return null;
 }
 
+export function findUserSystemContainerNode<
+  T extends SystemContainerLookupNode,
+>(
+  nodes: ReadonlyArray<T> | null | undefined,
+  systemContainer: UserSystemContainer | null,
+  organizationId?: string | null | undefined,
+  rootContainerId?: string | null | undefined,
+  options?: { readonly allowLegacyPersonalContacts?: boolean | undefined },
+): T | null {
+  if (!systemContainer || !nodes) return null;
+  if (
+    systemContainer.kind === "contacts" &&
+    !systemContainer.legacySystemSlots?.length &&
+    options?.allowLegacyPersonalContacts
+  ) {
+    const legacy = findLegacyPersonalContactsNode(
+      nodes,
+      systemContainer.systemSlot,
+      organizationId,
+      rootContainerId,
+    );
+    if (legacy) return legacy;
+  }
+  return findExplorerSystemNode(
+    nodes,
+    allUserSystemContainerSlots(systemContainer),
+    organizationId,
+    rootContainerId,
+  );
+}
+
 export function resolveActiveUserSystemContainerSlot<
   T extends SystemContainerLookupNode,
 >(
@@ -227,15 +250,18 @@ export function resolveActiveUserSystemContainerSlot<
   systemContainer: UserSystemContainer | null,
   organizationId?: string | null | undefined,
   rootContainerId?: string | null | undefined,
+  options?: { readonly allowLegacyPersonalContacts?: boolean | undefined },
 ): ContainerSystemSlot | null {
   if (!systemContainer) return null;
-  const existing = findExplorerSystemNode(
-    nodes,
-    allUserSystemContainerSlots(systemContainer),
-    organizationId,
-    rootContainerId,
+  return (
+    findUserSystemContainerNode(
+      nodes,
+      systemContainer,
+      organizationId,
+      rootContainerId,
+      options,
+    )?.systemSlot ?? systemContainer.systemSlot
   );
-  return existing?.systemSlot ?? systemContainer.systemSlot;
 }
 
 export function getExplorerSystemContainerId<

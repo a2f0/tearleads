@@ -3,11 +3,8 @@ import type {
   ContainerNode,
 } from "@tearleads/client-sdk";
 import { useEffect, useRef } from "react";
-import { findExplorerSystemNode } from "../../stores/explorer/ExplorerSystemContainers";
-import {
-  allUserSystemContainerSlots,
-  type UserSystemContainer,
-} from "../../stores/systemContainers";
+import { findUserSystemContainerNode } from "../../stores/explorer/ExplorerSystemContainers";
+import type { UserSystemContainer } from "../../stores/systemContainers";
 import {
   INITIAL_PROVISIONED_PULL_STATE,
   PROVISIONED_PULL_INTERVAL_MS,
@@ -45,6 +42,7 @@ import {
 // principal exactly like a normal child create, so promotion under an org-managed
 // (admins-group) root is correct, not skippable.
 export function usePromoteLocalSystemContainers(input: {
+  readonly allowLegacyPersonalContacts?: boolean | undefined;
   readonly currentOrganizationId: string | null | undefined;
   readonly currentRootContainerId: string | null | undefined;
   readonly enabled: boolean;
@@ -56,6 +54,7 @@ export function usePromoteLocalSystemContainers(input: {
   readonly systemContainers: ReadonlyArray<UserSystemContainer>;
 }): void {
   const {
+    allowLegacyPersonalContacts,
     enabled,
     currentOrganizationId,
     currentRootContainerId,
@@ -72,11 +71,12 @@ export function usePromoteLocalSystemContainers(input: {
       return;
     }
     for (const systemContainer of systemContainers) {
-      const node = findExplorerSystemNode(
+      const node = findUserSystemContainerNode(
         snapshotNodes,
-        allUserSystemContainerSlots(systemContainer),
+        systemContainer,
         currentOrganizationId,
         currentRootContainerId,
+        { allowLegacyPersonalContacts },
       );
       const slot = node?.systemSlot ?? systemContainer.systemSlot;
       if (
@@ -102,6 +102,7 @@ export function usePromoteLocalSystemContainers(input: {
     // nodes lookup) rather than the whole snapshot object, so it does not re-run on
     // every unrelated store update.
   }, [
+    allowLegacyPersonalContacts,
     enabled,
     currentOrganizationId,
     currentRootContainerId,
