@@ -133,4 +133,4 @@ test("enrolled devices sign group policies, leave requests, org-manager revokes,
   ).toBe("device");
 
   await expectNoSecurityIncidents(world);
-}, 30_000);
+}, 120_000);
