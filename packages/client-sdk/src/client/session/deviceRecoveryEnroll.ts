@@ -81,10 +81,17 @@ async function persistPendingRecoveredDevice(input: {
   readonly enrollmentInput: EnrollRecoveredDeviceInput;
   readonly keyEpochSecrets: readonly Uint8Array[];
   readonly progress: UserDeviceChainProgress | null;
+  readonly removeDeviceIds: readonly string[];
   readonly stored: Awaited<ReturnType<typeof loadUserDeviceEnrollment>>;
 }): Promise<void> {
-  const { deviceKeys, enrollmentInput, keyEpochSecrets, progress, stored } =
-    input;
+  const {
+    deviceKeys,
+    enrollmentInput,
+    keyEpochSecrets,
+    progress,
+    removeDeviceIds,
+    stored,
+  } = input;
   const scope = {
     identityTrustDomain: enrollmentInput.identityTrustDomain,
     userId: enrollmentInput.userId,
@@ -98,9 +105,11 @@ async function persistPendingRecoveredDevice(input: {
     const existingOnChain = progress?.devices.find(
       (device) => device.deviceId === stored.deviceId,
     );
-    if (!existingOnChain || existingOnChain.removedVersion === null) {
-      // Do not overwrite an active local enrollment before the commit lands;
-      // if commit fails transiently, the existing active device remains intact.
+    const beingReplaced =
+      (existingOnChain !== undefined &&
+        existingOnChain.removedVersion !== null) ||
+      removeDeviceIds.includes(stored.deviceId);
+    if (!beingReplaced) {
       return;
     }
     await saveUserDeviceEnrollment(
@@ -286,6 +295,7 @@ async function attemptEnrollRecoveredDevice(
     enrollmentInput: input,
     keyEpochSecrets,
     progress,
+    removeDeviceIds,
     stored,
   });
   return authorAndCommitRecoveryDevice({

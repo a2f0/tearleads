@@ -25,8 +25,10 @@ async function deriveScopedContainers(scope: SystemContainerScope) {
 export function UserSystemContainersProvider({ children }: PropsWithChildren) {
   const runtime = useTearleadsRuntime();
   const tearleads = useTearleads();
+  // `userEncryptionSecretKeys` is ordered newest-first (`deriveUserEncryptionSecretKeys`),
+  // so `.at(-1)` is always epoch 1 — permanent across subsequent key-epoch rotations.
   const epoch1UserEncryptionSecretKey =
-    runtime.crypto.userEncryptionSecretKeys?.[0] ?? null;
+    runtime.crypto.userEncryptionSecretKeys?.at(-1) ?? null;
   const signingPrivateKey =
     runtime.crypto.signingKeyPair?.signingPrivateKey ?? null;
   const organizationId = runtime.auth.organizationId;

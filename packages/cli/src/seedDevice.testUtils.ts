@@ -24,8 +24,9 @@ export async function onFreshDevice(
     async (session) => {
       const { sdk } = session;
       const { nodes } = await loadFolderTree(session);
+      // `userEncryptionSecretKeys` is ordered newest-first; `.at(-1)` is epoch 1.
       const epoch1Secret =
-        sdk.runtime.input().crypto.userEncryptionSecretKeys?.[0] ?? null;
+        sdk.runtime.input().crypto.userEncryptionSecretKeys?.at(-1) ?? null;
       const secretKey =
         epoch1Secret ?? sdk.identity.signingKeyPair?.signingPrivateKey ?? null;
       if (!secretKey || !input.rootContainerId)

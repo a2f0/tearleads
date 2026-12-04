@@ -165,6 +165,32 @@ test("public-key pairing creates a seedless device that reads, writes, pairs a 3
   );
   alice.devices.splice(alice.devices.indexOf(restartedTablet), 1);
 
+  // Surviving seedless phone restarts after epoch rotation (1 -> 2), unwraps the
+  // rotated keyring, stays seedless, and continues reading and writing documents.
+  const restartedPhone = await world.restartDevice(alice, phone);
+  expect(restartedPhone.sdk.identity.seedPhrase).toBeNull();
+  expect(restartedPhone.sdk.identity.signingKeyPair).toBeNull();
+  expect(restartedPhone.sdk.identity.encapsulationKeyPair).toBeNull();
+  expect(await currentDeviceId(restartedPhone)).toBe(
+    phoneInspect.candidate.deviceId,
+  );
+  await until(
+    async () =>
+      (await readText(restartedPhone, world?.documentRef(doc) ?? never())) ===
+      "edited by seedless tablet",
+    "restarted seedless phone reads doc after epoch rotation",
+  );
+  const phoneDoc = await readDocument(restartedPhone, world.documentRef(doc));
+  if (!phoneDoc) throw new Error("Expected restarted phone document store");
+  await phoneDoc.setText("edited by restarted seedless phone at epoch 2");
+  await restartedPhone.idle();
+  await until(
+    async () =>
+      (await readText(laptop, world?.documentRef(doc) ?? never())) ===
+      "edited by restarted seedless phone at epoch 2",
+    "laptop reads restarted seedless phone epoch-2 edit",
+  );
+
   expectNoSecurityIncidents(world);
 }, 180_000);
 

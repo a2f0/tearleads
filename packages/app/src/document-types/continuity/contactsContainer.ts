@@ -25,8 +25,9 @@ async function waitForStoreReady(store: {
 }
 
 export async function continuityContactsDefinition(sdk: Tearleads) {
+  // `userEncryptionSecretKeys` is ordered newest-first; `.at(-1)` is epoch 1.
   const epoch1UserEncryptionSecretKey =
-    sdk.runtime.input().crypto.userEncryptionSecretKeys?.[0] ?? null;
+    sdk.runtime.input().crypto.userEncryptionSecretKeys?.at(-1) ?? null;
   const signingPrivateKey =
     sdk.identity.signingKeyPair?.signingPrivateKey ?? null;
   if (!epoch1UserEncryptionSecretKey && !signingPrivateKey) {

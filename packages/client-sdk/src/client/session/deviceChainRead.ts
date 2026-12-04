@@ -254,7 +254,9 @@ export async function assertLocalEnrollmentAvailable(input: {
         ? ""
         : (existing.checkpoint?.stateHash ?? ""),
     chainVersion:
-      existing.status === "removed" ? 0 : (existing.checkpoint?.version ?? 0),
+      existing.status === "removed"
+        ? (existing.chainVersion ?? 0)
+        : (existing.checkpoint?.version ?? 0),
     deviceId: existing.deviceId,
     status: removedOnVerifiedChain ? "removed" : existing.status,
   };

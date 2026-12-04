@@ -134,8 +134,10 @@ export function allUserSystemContainerSlots(
     "legacySystemSlots" | "systemSlot"
   >,
 ): ReadonlyArray<ContainerSystemSlot> {
+  // Check legacy slots before the current slot so an existing v1 system folder
+  // is never hidden if a v2 node also exists in the same root.
   return systemContainer.legacySystemSlots?.length
-    ? [systemContainer.systemSlot, ...systemContainer.legacySystemSlots]
+    ? [...systemContainer.legacySystemSlots, systemContainer.systemSlot]
     : [systemContainer.systemSlot];
 }
 

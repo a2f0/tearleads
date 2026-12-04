@@ -47,7 +47,11 @@ export type UserDeviceEnrollment =
       readonly status: "enrolled";
       readonly checkpoint: UserDeviceStateCheckpoint;
     })
-  | { readonly status: "removed"; readonly deviceId: string };
+  | {
+      readonly status: "removed";
+      readonly deviceId: string;
+      readonly chainVersion?: number | undefined;
+    };
 
 export type HeldUserDeviceEnrollment = Exclude<
   UserDeviceEnrollment,
@@ -148,7 +152,11 @@ export async function loadUserDeviceEnrollment(
     .limit(1);
   if (!row) return null;
   if (row.status === "removed") {
-    return { status: "removed", deviceId: row.deviceId };
+    return {
+      chainVersion: row.chainVersion,
+      deviceId: row.deviceId,
+      status: "removed",
+    };
   }
   const held: HeldDeviceKeys = {
     deviceId: row.deviceId,

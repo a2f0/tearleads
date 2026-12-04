@@ -205,4 +205,100 @@ test("derives secret-keyed v2 Contacts for seedless devices and preserves existi
       "root-1",
     ),
   ).toBe(v1Slot);
+
+  // Even if a v2 node also appears alongside an existing v1 Contacts folder,
+  // legacy-first ordering keeps the existing v1 folder active.
+  const bothV1AndV2Nodes = [
+    {
+      id: "v2-contacts-id",
+      organizationId: orgId,
+      parentId: "root-1",
+      systemSlot: seedBackedContacts?.systemSlot ?? null,
+    },
+    ...existingV1Nodes,
+  ];
+  expect(
+    findExplorerSystemNode(
+      bothV1AndV2Nodes,
+      seedBackedContacts
+        ? SystemContainers.allUserSystemContainerSlots(seedBackedContacts)
+        : null,
+      orgId,
+      "root-1",
+    )?.id,
+  ).toBe("legacy-contacts-id");
+  expect(
+    resolveActiveUserSystemContainerSlot(
+      bothV1AndV2Nodes,
+      seedBackedContacts,
+      orgId,
+      "root-1",
+    ),
+  ).toBe(v1Slot);
+});
+
+test("derives identical v2 Contacts slot before and after key-epoch rotation (newest-first keyring)", async () => {
+  const epoch1Secret = new Uint8Array(32).fill(0x31);
+  const epoch2Secret = new Uint8Array(32).fill(0x32);
+  let userEncryptionSecretKeys: readonly Uint8Array[] = [epoch1Secret];
+  const orgId = "22222222-2222-4222-8222-222222222222";
+
+  spyOn(TearleadsProvider, "useTearleadsRuntime").mockImplementation(
+    () =>
+      ({
+        auth: { organizationId: orgId },
+        crypto: {
+          signingKeyPair: null,
+          userEncryptionSecretKeys,
+        },
+        state: { containerId: "root-1" },
+      }) as unknown as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>,
+  );
+  spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
+    logError: () => undefined,
+  } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>);
+
+  const observed: Array<ReadonlyArray<SystemContainers.UserSystemContainer>> =
+    [];
+  function Probe() {
+    const value = useUserSystemContainers();
+    useEffect(() => {
+      if (value.length > 0) observed.push(value);
+    }, [value]);
+    return null;
+  }
+
+  function Harness({ tick }: { tick: number }) {
+    return (
+      <UserSystemContainersProvider>
+        <output>{tick}</output>
+        <Probe />
+      </UserSystemContainersProvider>
+    );
+  }
+
+  const view = render(<Harness tick={0} />);
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  const beforeRotationSlot = SystemContainers.findUserSystemContainer(
+    observed.at(-1) ?? [],
+    "contacts",
+  )?.systemSlot;
+  expect(beforeRotationSlot).toBeDefined();
+
+  // After a key-epoch rotation, `userEncryptionSecretKeys` is ordered newest-first
+  // `[epoch2, epoch1]`. The provider must still select epoch 1 (`.at(-1)`).
+  userEncryptionSecretKeys = [epoch2Secret, epoch1Secret];
+  view.rerender(<Harness tick={1} />);
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  const afterRotationSlot = SystemContainers.findUserSystemContainer(
+    observed.at(-1) ?? [],
+    "contacts",
+  )?.systemSlot;
+  expect(afterRotationSlot).toBe(beforeRotationSlot);
 });

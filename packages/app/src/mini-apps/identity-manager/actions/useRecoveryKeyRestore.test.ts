@@ -27,6 +27,7 @@ const recoverWithSeedPhrase = mock(
   }),
 );
 const login = mock(() => Promise.resolve(true));
+const loginWithSecondFactor = mock(() => Promise.resolve(true));
 const feedback = {
   setError: mock(() => undefined),
   setStatus: mock(() => undefined),
@@ -59,6 +60,8 @@ beforeEach(() => {
   }));
   login.mockReset();
   login.mockImplementation(() => Promise.resolve(true));
+  loginWithSecondFactor.mockReset();
+  loginWithSecondFactor.mockImplementation(() => Promise.resolve(true));
   feedback.setError.mockClear();
   feedback.setStatus.mockClear();
   const identity = spyOn(Identity, "useIdentity").mockImplementation(() => ({
@@ -88,7 +91,7 @@ beforeEach(() => {
   const session = spyOn(Session, "useCryptoSession").mockReturnValue({
     login,
     loginWithChallenge: async () => true,
-    loginWithSecondFactor: async () => true,
+    loginWithSecondFactor,
     logout: () => undefined,
     prepareForRestoreReload: async () => null,
     authToken: null,
@@ -383,4 +386,41 @@ test("restoring a different identity's recovery phrase still calls login after s
   expect(login).toHaveBeenCalledTimes(1);
   expect(feedback.setStatus).toHaveBeenCalledWith("Recovery key restored.");
   expect(view.result.current.restorePassphrase).toBe("");
+});
+
+test("keeps login-mode two-factor prompt alive across page-hide and completes via loginWithSecondFactor", async () => {
+  login.mockImplementation(() =>
+    Promise.reject(new TwoFactorLoginError("two_factor_required")),
+  );
+  const view = renderHook(() => useRecoveryKeyRestore(feedback));
+  act(() => view.result.current.setRestorePassphrase("recovery phrase"));
+  await act(() => view.result.current.restoreRecoveryKey(submit));
+
+  expect(view.result.current.twoFactorPrompt).toBe("two_factor_required");
+  expect(view.result.current.restorePassphrase).toBe("");
+  expect(recoverWithSeedPhrase).not.toHaveBeenCalled();
+
+  // Switching to an authenticator app triggers pagehide; login-mode 2FA carries
+  // no recovery phrase so its prompt remains open.
+  fireEvent(window, new Event("pagehide"));
+  fireEvent(window, new Event("pageshow"));
+  expect(view.result.current.twoFactorPrompt).toBe("two_factor_required");
+
+  let ok = false;
+  await act(async () => {
+    ok = await view.result.current.submitTwoFactor({
+      code: "654321",
+      method: "totp",
+      rememberDevice: true,
+    });
+  });
+  expect(ok).toBe(true);
+  expect(loginWithSecondFactor).toHaveBeenCalledWith({
+    code: "654321",
+    method: "totp",
+    rememberDevice: true,
+  });
+  expect(recoverWithSeedPhrase).not.toHaveBeenCalled();
+  expect(view.result.current.twoFactorPrompt).toBeNull();
+  expect(feedback.setStatus).toHaveBeenCalledWith("Recovery key restored.");
 });
