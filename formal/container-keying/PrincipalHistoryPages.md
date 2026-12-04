@@ -9,10 +9,10 @@ later rollback.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Stage` | `verifyPrincipalHistoryPage` owns and validates the incoming page before returning its staged result |
+| `Stage` | [`verifyPrincipalHistoryPage`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryPage.ts) owns and validates the incoming page before returning its staged result |
 | `Accept` | `PrincipalPolicyHistoryVerifierImpl.append` publishes the predecessor and authority only after the entire page succeeds |
-| `Reject` | `runVerifier` returns an error while the verifier retains its previous progress |
-| `AuthorityProgress` / `RefuseCitationRegression` | `verifyPrincipalPolicyExternalAuthorityProgress` compares each citation against the last observed authority, including across uncited pages |
+| `Reject` | [`runVerifier`](../../packages/crypto/src/keying/core/shared.ts) returns an error while the verifier retains its previous progress |
+| `AuthorityProgress` / `RefuseCitationRegression` | [`verifyPrincipalPolicyExternalAuthorityProgress`](../../packages/crypto/src/keying/principalPolicy/principalPolicyExternalAuthority.ts) compares each citation against the last observed authority, including across uncited pages |
 
 The negative controls publish progress before checking a page, forget the
 previous authority on an uncited page, or accept a page citing below the held

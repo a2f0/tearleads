@@ -7,12 +7,12 @@ path has depths zero through 99.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Create` / `GuardCreateDepth` | `persistCreatedContainerStructure` checks `assertContainerDepth` before insertion, against the parent row the transaction read under the organization lock |
-| `Move` / `GuardMoveDepth` | `persistContainerStructure` checks the destination in `assertContainerMoveDepth` |
+| `Create` / `GuardCreateDepth` | [`persistCreatedContainerStructure`](../../packages/api/src/workflows/containers/mutations/shared/containerStructure.ts) checks [`assertContainerDepth`](../../packages/api/src/workflows/containers/mutations/shared/containerDepth.ts) before insertion, against the parent row the transaction read under the organization lock |
+| `Move` / `GuardMoveDepth` | [`persistContainerStructure`](../../packages/api/src/workflows/containers/mutations/shared/containerStructure.ts) checks the destination in [`assertContainerMoveDepth`](../../packages/api/src/workflows/containers/mutations/shared/containerDepth.ts) |
 | `Subtree` / `GuardSubtreeDepth` | `assertContainerMoveDepth` walks descendants and checks the deepest resulting depth |
-| `HonestReadsAvailable` | `MAX_CONTAINER_PATH_LENGTH` bounds `loadContainerAccessPath` and `assertContainerChildPathFits` |
-| `CommitMax` / `ApiReadMax` / `ClientReadMax` | the one shared `MAX_CONTAINER_PATH_LENGTH`: `assertContainerDepth` for commits, `loadContainerPath` for API path reads, `assertContainerPathLengthFits` for client reads |
-| `GuardMoveCycle` / `PathsReachRoot` | `deriveContainerMoveManifestState` refuses a destination parent path containing the moved container |
+| `HonestReadsAvailable` | [`MAX_CONTAINER_PATH_LENGTH`](../../packages/validators/src/util/containerLimits.ts) bounds [`loadContainerAccessPath`](../../packages/api/src/workflows/containers/writerProjection/accessPaths.ts) and [`assertContainerChildPathFits`](../../packages/client-sdk/src/data/containers/shared/containerPathLimits.ts) |
+| `CommitMax` / `ApiReadMax` / `ClientReadMax` | the one shared `MAX_CONTAINER_PATH_LENGTH`: `assertContainerDepth` for commits, [`loadContainerPath`](../../packages/api/src/workflows/containers/writerProjection/accessPaths.ts) for API path reads, [`assertContainerPathLengthFits`](../../packages/client-sdk/src/data/containers/shared/containerPathLimits.ts) for client reads |
+| `GuardMoveCycle` / `PathsReachRoot` | [`deriveContainerMoveManifestState`](../../packages/crypto/src/keying/containerAccess/containerAccessTransitions.ts) refuses a destination parent path containing the moved container |
 
 The bounded configuration explores five nodes and paths of up to three
 containers, including moves where the moved root fits but a descendant does

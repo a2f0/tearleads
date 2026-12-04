@@ -9,21 +9,21 @@ reloads exactly the entities whose stamp exceeds `c`. See the
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Begin` | A mutation writes uncommitted domain rows (group row, tombstone, roster, policy) before `appendOrganizationReadModelChangeInTransaction` |
-| `AdvanceHead` | `advanceOrganizationReadModelHead` increments the cursor and stamps head-row lanes in one update that holds the head row lock until commit |
-| `GroupStamp` | `stampGroupMembershipChanges` stamps group rows and tombstones with the cursor that update returned |
+| `Begin` | A mutation writes uncommitted domain rows (group row, tombstone, roster, policy) before [`appendOrganizationReadModelChangeInTransaction`](../../packages/api/src/workflows/organizations/readModelChanges.ts) |
+| `AdvanceHead` | [`advanceOrganizationReadModelHead`](../../packages/api/src/workflows/organizations/readModelChanges.ts) increments the cursor and stamps head-row lanes in one update that holds the head row lock until commit |
+| `GroupStamp` | [`stampGroupMembershipChanges`](../../packages/api/src/workflows/organizations/readModelChanges.ts) stamps group rows and tombstones with the cursor that update returned |
 | `Commit` / `Abort` | `appendOrganizationReadModelChangeInTransaction` runs in the source mutation's transaction, which commits or rolls back its domain rows, head, and stamps together |
-| `Reconcile` | `lockOrganizationReadModelHeadInTransaction` reads the head and lane stamps under the shared lock, `loadDeltaResponse` reloads every lane stamped after the cursor (the organization-policy lane serves the head `requireDirectOrganizationAccess` verified under that lock), and `applyOrganizationReadModelResponse` applies the page and cursor atomically |
+| `Reconcile` | [`lockOrganizationReadModelHeadInTransaction`](../../packages/api/src/workflows/organizations/readModelChanges.ts) reads the head and lane stamps under the shared lock, [`loadDeltaResponse`](../../packages/api/src/workflows/organizations/readModelFeed.ts) reloads every lane stamped after the cursor (the organization-policy lane serves the head [`requireDirectOrganizationAccess`](../../packages/api/src/workflows/organizations/access.ts) verified under that lock), and `applyOrganizationReadModelResponse` applies the page and cursor atomically |
 | `CursorCoversChanges` | `loadDeltaResponse` never lets `applyOrganizationReadModelResponse` adopt a cursor that covers a change the page did not carry |
 | `CaughtUpClientIsCurrent` | After `applyOrganizationReadModelResponse` adopts the head cursor, the local projection equals the server's current lanes |
-| `Begin` with `promotes` / `StampDirectoryOnAdminsChange` | `appendPolicyReadModelChanges` stamps the `directory` lane when `isOrganizationAdminsGroup` names the changed group |
-| `held` | A group create, group policy commit or share sends the cursor `beginCommittedReadModel` reads from the client's projection as its `readModelCursor` query |
-| `AdvanceAgain` | A group write's second `appendOrganizationReadModelChangeInTransaction` in the same transaction: `appendCreatedGroupReadModelChanges` or the group's `appendPolicyReadModelChanges`, then the organization policy's |
-| `first` / `WriterStamp` / `WriterVer` | `transactionOrganizationReadModelStamps` records the first and last cursor a transaction stamped, and the transaction reads its own uncommitted stamps and rows |
-| `BuildDelta` / `DeltaAfterLastStamp` | `loadCommittedReadModelDeltaInTransaction` runs after the transaction's last write and serves `loadOrganizationReadModelDeltaInTransaction` only when the held cursor is the head before the first stamp |
+| `Begin` with `promotes` / `StampDirectoryOnAdminsChange` | [`appendPolicyReadModelChanges`](../../packages/api/src/workflows/principals/principalPolicyRosterSync.ts) stamps the `directory` lane when `isOrganizationAdminsGroup` names the changed group |
+| `held` | A group create, group policy commit or share sends the cursor [`beginCommittedReadModel`](../../packages/client-sdk/src/workflows/organizations/readModel/committedReadModel.ts) reads from the client's projection as its `readModelCursor` query |
+| `AdvanceAgain` | A group write's second `appendOrganizationReadModelChangeInTransaction` in the same transaction: [`appendCreatedGroupReadModelChanges`](../../packages/api/src/workflows/organizations/createGroup.ts) or the group's `appendPolicyReadModelChanges`, then the organization policy's |
+| `first` / `WriterStamp` / `WriterVer` | [`transactionOrganizationReadModelStamps`](../../packages/api/src/workflows/organizations/readModelChanges.ts) records the first and last cursor a transaction stamped, and the transaction reads its own uncommitted stamps and rows |
+| `BuildDelta` / `DeltaAfterLastStamp` | [`loadCommittedReadModelDeltaInTransaction`](../../packages/api/src/workflows/organizations/readModelMutationDelta.ts) runs after the transaction's last write and serves [`loadOrganizationReadModelDeltaInTransaction`](../../packages/api/src/workflows/organizations/readModelFeed.ts) only when the held cursor is the head before the first stamp |
 | `Commit` with `sent` | The mutation response carries `readModel`; a rolled-back transaction responds with none |
-| `ApplyDelta` | `applyCommittedOrganizationReadModel` applies that page only while the projection still holds the cursor the mutation sent |
-| `admin` / `seenAdmin` / `CaughtUpDirectoryMatchesRole` | `loadOrganizationDirectoryInTransaction` serves pending leave requests only to administrators and the member, so a reader's directory depends on its role at the time of the read |
+| `ApplyDelta` | [`applyCommittedOrganizationReadModel`](../../packages/client-sdk/src/workflows/organizations/readModel/committedReadModel.ts) applies that page only while the projection still holds the cursor the mutation sent |
+| `admin` / `seenAdmin` / `CaughtUpDirectoryMatchesRole` | [`loadOrganizationDirectoryInTransaction`](../../packages/api/src/workflows/organizations/directory.ts) serves pending leave requests only to administrators and the member, so a reader's directory depends on its role at the time of the read |
 
 Bounds are two writers and one client. Each writer changes the head-row lane,
 the group row, or both, may advance the head once more in the same

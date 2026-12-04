@@ -11,9 +11,9 @@ confused with a monotonic application
 | --- | --- |
 | `VerifyPage` | `PrincipalPolicyHistoryVerifierImpl.append` publishes an accepted page; page validation is covered by the page model |
 | `Save` | `exportProgress` captures accepted private state before asynchronous encryption |
-| `Crash` | Discarding `PrincipalPolicyHistoryVerifierImpl` loses its volatile progress |
-| `Restore` | `openPrincipalHistoryProgress`, `normalizeAuthenticatedPrincipalHistoryProgress`, and the private constructor authenticate and restore saved state |
-| `ProgressBinding` | `ownPrincipalHistoryProgressProtection` binds the local key, verification revision, operation context, scope, checkpoint, and requested references |
+| `Crash` | Discarding [`PrincipalPolicyHistoryVerifierImpl`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistory.ts) loses its volatile progress |
+| `Restore` | [`openPrincipalHistoryProgress`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryProgressProtection.ts), [`normalizeAuthenticatedPrincipalHistoryProgress`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryProgress.ts), and the private constructor authenticate and restore saved state |
+| `ProgressBinding` | [`ownPrincipalHistoryProgressProtection`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryProgressProtection.ts) binds the local key, verification revision, operation context, scope, checkpoint, and requested references |
 | `AuthorityProgress` | Restoration preserves `latestAuthority`, including after an uncited page |
 
 Ghost evidence records verified versions and their authorities independently of

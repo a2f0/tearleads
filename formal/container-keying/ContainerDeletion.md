@@ -9,13 +9,13 @@ pairs survive later organization purge.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `BeginCreate` | `lockCreateContainerPath` takes shared manifest-head locks |
-| `CheckLiveContainer` | `loadLiveContainerOrganizations` requires a live row |
-| `CommitCreate` | `insertDocumentRow` and `storeVerifiedAccessManifestInTransaction` commit the document, its head and its target links (the head's link projection) |
+| `BeginCreate` | [`lockCreateContainerPath`](../../packages/api/src/workflows/documents/mutations/createDocument.ts) takes shared manifest-head locks |
+| `CheckLiveContainer` | [`loadLiveContainerOrganizations`](../../packages/api/src/workflows/containers/liveContainerRows.ts) requires a live row |
+| `CommitCreate` | [`insertDocumentRow`](../../packages/api/src/workflows/documents/mutations/shared/documentRows.ts) and [`storeVerifiedAccessManifestInTransaction`](../../packages/api/src/access/shared/internal/accessManifestStore.ts) commit the document, its head and its target links (the head's link projection) |
 | `BeginDelete` | `deleteContainer` takes an exclusive manifest-head lock |
-| `CommitDelete` / `RefuseNonemptyDelete` | `deleteLeafContainerRow` rejects containers with children or with a document whose current head links them (`containerHasCurrentDocumentLink`) |
-| `PreserveMetadataReservation` | `teardownContainerMetadataDocument` retains the metadata binding |
-| `BeginMetadataCreate` | `assertCreateCanAdvanceDocumentHead` rejects retired IDs |
+| `CommitDelete` / `RefuseNonemptyDelete` | [`deleteLeafContainerRow`](../../packages/api/src/workflows/containers/deleteContainer.ts) rejects containers with children or with a document whose current head links them ([`containerHasCurrentDocumentLink`](../../packages/api/src/access/shared/internal/currentDocumentLinks.ts)) |
+| `PreserveMetadataReservation` | [`teardownContainerMetadataDocument`](../../packages/api/src/workflows/documents/mutations/purgeDocument.ts) retains the metadata binding |
+| `BeginMetadataCreate` | [`assertCreateCanAdvanceDocumentHead`](../../packages/api/src/workflows/documents/mutations/shared/documentRows.ts) rejects retired IDs |
 | `CheckMetadataScope` | `assertCreateCanAdvanceDocumentHead` binds metadata to its owning container |
 | `CommitMetadataCreate` | `insertDocumentRow` and `storeVerifiedAccessManifestInTransaction` commit metadata creation |
 

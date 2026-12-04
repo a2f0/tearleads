@@ -116,9 +116,11 @@ dropping `CheckSignedLineage` accepts an invented epoch, dropping
 `CheckWriteCurrency` commits over a stale pin, and denying `WriterRepairs`
 leaves the writer unable to write.
 
-The production seams are `resolveContainerKekParentBinding` (signed historical
-epoch membership) and `assertContainerKekParentEdgesCurrent` (current epochs
-required for writes). The API and SDK
+The production seams are
+[`resolveContainerKekParentBinding`](../packages/crypto/src/keying/containerKek/containerKekParent.ts)
+(signed historical epoch membership) and
+[`assertContainerKekParentEdgesCurrent`](../packages/api/src/access/shared/internal/containerKekTargets.ts)
+(current epochs required for writes). The API and SDK
 [`ancestorRotationRecovery.test.ts`](../packages/api/src/routes/documents/ancestorRotationRecovery.test.ts)
 and
 [`ancestorRotationRecovery.test.ts`](../packages/client-sdk/src/workflows/containers/child/rekey/ancestorRotationRecovery.test.ts)

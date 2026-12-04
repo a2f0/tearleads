@@ -8,28 +8,28 @@ cache restores it, so the socket's own client must declare again.
 
 | Model action or predicate | Production implementation |
 | --- | --- |
-| `BeginAuthorization` | `WsEventRouter.handleClientMessage` parses the socket's own `known_containers` frame; `ContainerInterestAuthorizer.apply` queues it and `ContainerInterestQueries.run` calls `authorizeContainerAccessWithWorkflow` |
-| `Dependencies` | `ContainerInterestDependencies` indexes verified container paths and principal policies |
+| `BeginAuthorization` | `WsEventRouter.handleClientMessage` parses the socket's own `known_containers` frame; `ContainerInterestAuthorizer.apply` queues it and `ContainerInterestQueries.run` calls [`authorizeContainerAccessWithWorkflow`](../../packages/api/src/realtime/containerInterestAccess.ts) |
+| `Dependencies` | [`ContainerInterestDependencies`](../../packages/api/src/realtime/containerInterestDependencies.ts) indexes verified container paths and principal policies |
 | `ApplyAuthorization` | `ContainerInterestAuthorizer.apply` calls `WsEventRouter.applyAuthorizedContainerInterest` synchronously within the query observation window, then sends `known_containers_ack` |
 | `QuerySocketOpen` | `ContainerInterestAuthorizer.isOpen` checks the query's own socket object, so another socket of the session cannot receive its result |
 | `SettleOrphanedAuthorization` | A closed socket's query settles; `ContainerInterestAuthorizer.enqueue` drops its install because the socket has no state |
 | `ReopenSocket` | A fresh-ticket upgrade calls `ContainerInterestAuthorizer.open` and `WsEventRouter.open`, which start the socket with an empty interest set and send no frame |
-| `RetryAuthorization` | `authorizationWasInvalidated` checks requested IDs and accepted proof dependencies |
+| `RetryAuthorization` | [`authorizationWasInvalidated`](../../packages/api/src/realtime/containerInterestQueries.ts) checks requested IDs and accepted proof dependencies |
 | `ChangeAccess` | Container mutation and principal policy routes publish invalidations; `ContainerInterestAuthorizer.invalidateAccess` and `WsEventRouter.routeServerEvent` observe them |
 | `CloseSocket` | `ContainerInterestAuthorizer.close` and `WsEventRouter.close` |
 | `UndeclaredSocketsReceiveNoHints` | `WsEventRouter.routeHint` reaches only sockets indexed by their own authorized declaration |
-| `EndSession` | `destroyUserSession` publishes `session_revoked` once through `createSessionRevocationNotifier`, and `WsEventRouter.closeSession` closes the session's sockets if it arrives; expiry publishes nothing |
-| `ReadSession` | Each session's own `RevalidationSchedule` tick in `WsSessionLiveness`, and every `addSubscriberReconnectListener` pass through `WsSessionLiveness.checkAll` (16 sessions at a time), reads `isLiveUserSession` once per session. A check joins a read already in flight and waits at most `sessionReadTimeoutMs`; only a live answer reaches `WsSessionLiveness.confirm` |
+| `EndSession` | `destroyUserSession` publishes `session_revoked` once through [`createSessionRevocationNotifier`](../../packages/api/src/realtime/sessionRevocation.ts), and `WsEventRouter.closeSession` closes the session's sockets if it arrives; expiry publishes nothing |
+| `ReadSession` | Each session's own [`RevalidationSchedule`](../../packages/api/src/realtime/containerInterestRevalidation.ts) tick in [`WsSessionLiveness`](../../packages/api/src/realtime/wsSessionLiveness.ts), and every [`addSubscriberReconnectListener`](../../packages/api/src/adapters/pubSub.ts) pass through `WsSessionLiveness.checkAll` (16 sessions at a time), reads [`isLiveUserSession`](../../packages/api/src/middleware/session.ts) once per session. A check joins a read already in flight and waits at most `sessionReadTimeoutMs`; only a live answer reaches `WsSessionLiveness.confirm` |
 | `CompletePass` | The read's own continuation in `WsSessionLiveness.startRead` calls `WsEventRouter.closeSession` for an ended session, even when its check already timed out |
 | `Elapse` | Time as read by `ProofAgePolicy.now` |
-| `SessionDeadline` | `WsSessionLiveness.confirm` arms one deadline per session at the last confirmation plus `maxProofAgeMs`; when it fires, `WsEventRouter.closeSession` closes the session's sockets with `SESSION_UNVERIFIED_CLOSE` |
-| `EndedSessionsCloseByNextPass` | `WsEventRouter.closeSession` closes an ended session's sockets with `SESSION_ENDED_CLOSE` once a read the store answers after the end completes |
+| `SessionDeadline` | `WsSessionLiveness.confirm` arms one deadline per session at the last confirmation plus `maxProofAgeMs`; when it fires, `WsEventRouter.closeSession` closes the session's sockets with [`SESSION_UNVERIFIED_CLOSE`](../../packages/api/src/realtime/wsRouting.ts) |
+| `EndedSessionsCloseByNextPass` | `WsEventRouter.closeSession` closes an ended session's sockets with [`SESSION_ENDED_CLOSE`](../../packages/api/src/realtime/wsRouting.ts) once a read the store answers after the end completes |
 | `UnconfirmedSessionsLapse` | A failed or timed-out read neither reaches `WsSessionLiveness.confirm` nor moves the session deadline |
 | `Move` | `WsEventRouter.routeServerEvent` records the moved container's new `ancestorIds` in `MovedContainerMemory.remember` |
-| `Publish` | Publishers attach verified `ancestorIds` / `containerPaths`; `WsEventRouter.routeHint` and `scopeHintToInterest` route only to sockets holding an installed proof covering the published path |
-| `PublishStale` | `resolveHintPaths` rewrites stale prefixes against `MovedContainerMemory.resolvePath` / `MovedContainerMemory.resolveAncestors` before recipient lookup and scoping |
+| `Publish` | Publishers attach verified `ancestorIds` / `containerPaths`; `WsEventRouter.routeHint` and [`scopeHintToInterest`](../../packages/api/src/realtime/hintScoping.ts) route only to sockets holding an installed proof covering the published path |
+| `PublishStale` | [`resolveHintPaths`](../../packages/api/src/realtime/hintScoping.ts) rewrites stale prefixes against `MovedContainerMemory.resolvePath` / `MovedContainerMemory.resolveAncestors` before recipient lookup and scoping |
 | `DescendantHintRequiresCoverage` | `scopeHintToInterest` covers a container only when the socket holds a live proof for the container itself or an ancestor on its published path (failing closed when no path is attached) |
-| `StaleHintBlockedAfterMove` | `MovedContainerMemory` replaces stale pre-move prefixes on post-move hints (60 s TTL) so sockets covering only the old subtree receive no frame |
+| `StaleHintBlockedAfterMove` | [`MovedContainerMemory`](../../packages/api/src/realtime/movedContainerMemory.ts) replaces stale pre-move prefixes on post-move hints (60 s TTL) so sockets covering only the old subtree receive no frame |
 | (boundary assumption) lost pub/sub delivery | `ContainerInterestAuthorizer.revalidate` re-verifies installed proofs on each socket's jittered `RevalidationSchedule` interval and on every subscriber reconnect via `addSubscriberReconnectListener` |
 
 The bounded model has a child subscription that depends on its root and a group

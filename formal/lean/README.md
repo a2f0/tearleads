@@ -10,7 +10,7 @@ through a committed vector fixture that the TypeScript verifiers replay.
 | Module | Production counterpart |
 | --- | --- |
 | [`Tearleads/Transparency/Tree.lean`](Tearleads/Transparency/Tree.lean) | `computeTransparencyMerkleRoot`, `largestPowerOfTwoLessThan`, and the empty and node hashes in [`transparencyTree.ts`](../../packages/crypto/src/keying/transparency/transparencyTree.ts) |
-| [`Tearleads/Transparency/Generate.lean`](Tearleads/Transparency/Generate.lean) | `createTransparencyInclusionProof` and `createTransparencyConsistencyProof` |
+| [`Tearleads/Transparency/Generate.lean`](Tearleads/Transparency/Generate.lean) | [`createTransparencyInclusionProof`](../../packages/crypto/src/keying/transparency/transparencyTree.ts) and [`createTransparencyConsistencyProof`](../../packages/crypto/src/keying/transparency/transparencyTree.ts) |
 | [`Tearleads/Transparency/Verify.lean`](Tearleads/Transparency/Verify.lean) | `assertTransparencyInclusion` and `assertTransparencyConsistency` in [`transparencyProofs.ts`](../../packages/crypto/src/keying/transparency/transparencyProofs.ts), check for check, with the same refusal codes |
 | [`Tearleads/Transparency/Theorems.lean`](Tearleads/Transparency/Theorems.lean) | The F3 theorem statements |
 | `*.lean` in [`formal/lean/Tearleads/Transparency/Proof/`](Tearleads/Transparency/Proof/) | Their proofs |
@@ -88,7 +88,8 @@ network access.
 `lake exe transparency-vectors` prints
 [`vectors/transparency.json`](vectors/transparency.json). Each digest in it is
 named by the leaf range `[lo, size]` it is the root of, and each case records
-the outcome the model reaches: `ok` or a `KeyingVerificationCode`.
+the outcome the model reaches: `ok` or a
+[`KeyingVerificationCode`](../../packages/crypto/src/keying/core/verificationError.ts).
 
 - Honest inclusion and consistency proofs cover every size pair through 32 leaves.
 - Mutations cover every pair through 16 leaves: appended, dropped, replaced,
@@ -138,7 +139,9 @@ on every change.
 
 - The digest is symbolic. The model assumes a collision-free hash with leaf,
   node, and empty-tree inputs kept apart. That holds only if callers pass leaf
-  hashes from `computeTransparencyLeafHash`, never an arbitrary digest.
+  hashes from
+  [`computeTransparencyLeafHash`](../../packages/crypto/src/keying/transparency/transparencyLeaf.ts),
+  never an arbitrary digest.
 - Input normalization, log-id equality, and the proof-size versus
   checkpoint-size checks are outside the model. A proof's sizes are the
   checkpoint sizes.

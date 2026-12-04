@@ -18,15 +18,15 @@ signed bundle and continuing-member immutability checked by
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Check` / `PinMatches` / `CheckPins` | `isRosterVouchedRecipient` requires a current projection member and `assertIdentityCommitment` checks the complete `identityBundleFingerprint`, not only the KEM key |
+| `Check` / `PinMatches` / `CheckPins` | [`isRosterVouchedRecipient`](../../packages/client-sdk/src/workflows/organizations/memberships/rosterVouchedAdmission.ts) requires a current projection member and [`assertIdentityCommitment`](../../packages/client-sdk/src/workflows/organizations/memberships/rosterVouchedAdmission.ts) checks the complete `identityBundleFingerprint`, not only the KEM key |
 | `Input` / `Rooted` | `loadAdmissionPin` supplies the pinned bundle and `verified` flag; only self/link provenance is an independent root |
-| `Scan` / `IntervalStart` / `CheckInterval` | `createRosterAdmissionHistory` and `membershipStart` locate the current recipient interval, or the latest historical signer interval at or before the event cutoff |
+| `Scan` / `IntervalStart` / `CheckInterval` | [`createRosterAdmissionHistory`](../../packages/client-sdk/src/workflows/organizations/memberships/rosterAdmissionHistory.ts) and [`membershipStart`](../../packages/client-sdk/src/workflows/organizations/memberships/rosterAdmissionHistory.ts) locate the current recipient interval, or the latest historical signer interval at or before the event cutoff |
 | `Follow` / `CheckHistoricalTime` | `isRosterVouchedRecipient` recurses with the admitting state's version minus one; `membershipStart` skips newer entries without using them as authority |
-| `Follow` / `CheckAuthority` | `verifySuccessorPrincipalPolicyChainEntry` and `externalAuthorityIncludesAdminSigner` check signer authority at the signed event, before recovered history reaches admission |
+| `Follow` / `CheckAuthority` | [`verifySuccessorPrincipalPolicyChainEntry`](../../packages/crypto/src/keying/principalPolicy/principalPolicyChainEntry.ts) and [`externalAuthorityIncludesAdminSigner`](../../packages/crypto/src/keying/principalPolicy/principalPolicyExternalAuthority.ts) check signer authority at the signed event, before recovered history reaches admission |
 | `CheckVisited` / `NoRepeatedSigner` / `CheckSelfAdmission` / `NoSelfVouch` | `isRosterVouchedRecipient` rejects a visited user and a membership-start event whose signer is the admitted user |
-| `CheckDepth` / `CheckScan` / `WorkBounded` | `MAX_ADMISSION_DEPTH`, `MAX_HISTORY_PAGES`, and `MAX_PAGE_ENTRIES` bound one admission operation; the shared history reader caches entries across recursive links |
+| `CheckDepth` / `CheckScan` / `WorkBounded` | [`MAX_ADMISSION_DEPTH`](../../packages/client-sdk/src/workflows/organizations/memberships/rosterVouchedAdmission.ts), [`MAX_HISTORY_PAGES`](../../packages/client-sdk/src/workflows/organizations/memberships/rosterAdmissionScanMachine.ts), and [`MAX_PAGE_ENTRIES`](../../packages/client-sdk/src/workflows/organizations/memberships/rosterAdmissionScanMachine.ts) bound one admission operation; the shared history reader caches entries across recursive links |
 | `RequireSignerCurrent` / `HonestEvidenceAdmitted` | `membershipStart` allows a historical signer to have departed; `isRosterVouchedRecipient` also accepts an independently verified external Admin without Members membership |
-| (boundary assumption) | `assertStateEnvelopes` retains signed envelope-root, exact-member-set, and state-binding checks; `memberKeyFingerprint` checks the admitted user's envelope key |
+| (boundary assumption) | [`assertStateEnvelopes`](../../packages/client-sdk/src/workflows/organizations/memberships/rosterVouchedAdmission.ts) retains signed envelope-root, exact-member-set, and state-binding checks; `memberKeyFingerprint` checks the admitted user's envelope key |
 | (boundary assumption) | `requireVerified` is still the direct self/link admission boundary; `isRosterVouchedRecipient` returns an operation-local boolean, not a persistent provenance write |
 
 Sources:

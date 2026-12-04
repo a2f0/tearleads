@@ -8,11 +8,11 @@ terminally deleted.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `ObserveHint` | `applyContainerTombstones`, `deleteStoredContainers` quarantine listings while retaining metadata and structural intents |
-| `LateProofNeverRestores` | `recordContainerHydrationTombstones` fences every removed descendant; an earlier fetch cannot make it visible |
-| `Fetch` | `fetchContainerParentLaneBatch`, `verifyRemoteContainerDestination` observe local generations before verifying restoration evidence |
-| `Restore` / `LateProofNeverRestores` | `commitStoredHydratedContainer` compares the observed generation and metadata before committing; cleared fences retain their counters |
-| `LocalWorkSurvives` | `completeRestorationSweeps` retains unavailable metadata instead of purging it from an unsigned 404 |
+| `ObserveHint` | [`applyContainerTombstones`](../../packages/client-sdk/src/workflows/container-contents/remoteHydration/tombstoneApplication.ts), [`deleteStoredContainers`](../../packages/client-sdk/src/data/persistence/container-contents/containerDeletionPersistence.ts) quarantine listings while retaining metadata and structural intents |
+| `LateProofNeverRestores` | [`recordContainerHydrationTombstones`](../../packages/client-sdk/src/data/persistence/container-contents/containerHydrationPersistence.ts) fences every removed descendant; an earlier fetch cannot make it visible |
+| `Fetch` | [`fetchContainerParentLaneBatch`](../../packages/client-sdk/src/workflows/container-contents/remoteHydration/lanes/parentLaneFetch.ts), [`verifyRemoteContainerDestination`](../../packages/client-sdk/src/workflows/container-contents/remoteHydration/destination/verifiedDestination.ts) observe local generations before verifying restoration evidence |
+| `Restore` / `LateProofNeverRestores` | [`commitStoredHydratedContainer`](../../packages/client-sdk/src/data/persistence/container-contents/containerHydrationPersistence.ts) compares the observed generation and metadata before committing; cleared fences retain their counters |
+| `LocalWorkSurvives` | [`completeRestorationSweeps`](../../packages/client-sdk/src/stores/container-contents/accessRestorationSweep.ts) retains unavailable metadata instead of purging it from an unsigned 404 |
 
 The bound contains a parent, a child, three kinds of local work, and two
 removal generations. A second device can move the child and delete its old

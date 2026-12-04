@@ -6,16 +6,16 @@ receipt or a later descendant.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `CapturePredecessor` | `captureAcknowledgedPrincipalPredecessor` owns sealed predecessor evidence before dispatch; retention authenticates this snapshot |
-| `Reader` | `recoverScopedPrincipalPolicyHistory` saves a newer authenticated prefix and may admit its checkpoint before the originating acknowledgement |
-| `PinOnlyReader` | `admitDocumentPurgePolicyCheckpoints` pins a verified purge-proof source head without advancing this scope's prefix |
-| `UncoveredPin` | `reconcileReceiptOnly` defers a receipt older than a pin that no scoped prefix covers with `PrincipalHistoryEvidenceUnavailableError` instead of a rollback incident |
+| `CapturePredecessor` | [`captureAcknowledgedPrincipalPredecessor`](../../packages/client-sdk/src/workflows/principals/acknowledgements/acknowledgedPrincipalPredecessor.ts) owns sealed predecessor evidence before dispatch; retention authenticates this snapshot |
+| `Reader` | [`recoverScopedPrincipalPolicyHistory`](../../packages/client-sdk/src/workflows/principals/historyRecovery/recoverScopedPrincipalPolicyHistory.ts) saves a newer authenticated prefix and may admit its checkpoint before the originating acknowledgement |
+| `PinOnlyReader` | [`admitDocumentPurgePolicyCheckpoints`](../../packages/client-sdk/src/data/keyingProjectionVerification/documentPurge/documentPurgePolicyCheckpoints.ts) pins a verified purge-proof source head without advancing this scope's prefix |
+| `UncoveredPin` | [`reconcileReceiptOnly`](../../packages/client-sdk/src/workflows/principals/acknowledgements/reconcileAcknowledgedPrincipalCurrent.ts) defers a receipt older than a pin that no scoped prefix covers with [`PrincipalHistoryEvidenceUnavailableError`](../../packages/client-sdk/src/workflows/principals/historyRecovery/principalHistoryRecoveryReferences.ts) instead of a rollback incident |
 | `UncoveredPinIsNotIncident` | `reconcileReceiptOnly` cannot prove receipt membership from a newer pin alone, so both honest and fork pins defer without an incident |
-| `RecoverAndRetry` / `RetryDeferredReceipt` | A later `recoverScopedPrincipalPolicyHistory` call covers the pin, then the host retries `retainAcknowledgedPrincipalCurrents` with the same receipt |
-| `Prepare` | `reconcileAcknowledgedPrincipalCurrent` authenticates the live prefix and proves the exact receipt and durable pin against its private history root |
+| `RecoverAndRetry` / `RetryDeferredReceipt` | A later `recoverScopedPrincipalPolicyHistory` call covers the pin, then the host retries [`retainAcknowledgedPrincipalCurrents`](../../packages/client-sdk/src/workflows/organizations/principalMutations/retainAcknowledgedPrincipalCurrents.ts) with the same receipt |
+| `Prepare` | [`reconcileAcknowledgedPrincipalCurrent`](../../packages/client-sdk/src/workflows/principals/acknowledgements/reconcileAcknowledgedPrincipalCurrent.ts) authenticates the live prefix and proves the exact receipt and durable pin against its private history root |
 | `Commit` | `persistAcknowledgedPrincipalCurrents` compares both observed prefix progress and checkpoint inside one guarded transaction; it preserves newer progress and admits the compound receipt atomically |
-| `LostCAS` | `PrincipalAcknowledgementChangedError` retries local reconciliation without repeating HTTP; it is an ordinary error, never an incident |
-| `ReceiptIsOnCurrentBranch` | `selectRecoveredPrincipalHistory` proves receipt membership in the current branch even when a reader advanced the version |
+| `LostCAS` | [`PrincipalAcknowledgementChangedError`](../../packages/client-sdk/src/data/persistence/principalCurrentAcknowledgementPersistence.ts) retries local reconciliation without repeating HTTP; it is an ordinary error, never an incident |
+| `ReceiptIsOnCurrentBranch` | [`selectRecoveredPrincipalHistory`](../../packages/client-sdk/src/workflows/principals/historyRecovery/principalHistoryRecoveryReferences.ts) proves receipt membership in the current branch even when a reader advanced the version |
 | `ProgressIsMonotonic` | `persistAcknowledgedPrincipalCurrents` cannot replace a newer prefix or checkpoint with its older acknowledged head |
 
 Bounds are two principals, a predecessor, its acknowledged successor and one
