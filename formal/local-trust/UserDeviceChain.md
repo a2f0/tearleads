@@ -15,7 +15,9 @@ never moves back, and that the root identity can always add a device.
 | `Successor` / `CheckRemovalOpensEpoch` / `RemovedDevicesCannotOpenHead` | [`authorUserDeviceState`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateAuthoring.ts) opens a new key epoch for a removal and wraps it to the devices that remain; `getUserDeviceStateTransitionMismatch` refuses a removal that keeps the epoch |
 | `SendSigned` / `CheckExpectedVersion` / `StatesFormOneChain` | [`runCommitUserDeviceStateWorkflow`](../../packages/api/src/workflows/auth/userDevices/commit.ts) verifies a state against the head under [`lockUserDeviceChain`](../../packages/api/src/workflows/auth/userDevices/store.ts), so a successor of an earlier state is refused |
 | `Store` / `CheckSweepSessions` / `SessionsBelongToActiveDevices` | [`commitUserDeviceState`](../../packages/api/src/services/auth/userDeviceState.ts) ends the sessions of the devices a state removes; [`sessionStandingRefusal`](../../packages/api/src/middleware/userActivity.ts) refuses one the sweep missed |
-| `SignIn` / `CheckSignInActive` | [`signInKeyOwner`](../../packages/api/src/services/auth/signInKey.ts) finds a device key only on a device the chain holds active |
+| `SignIn` / `StartSignIn` / `FinishSignIn` / `CheckSignInActive` / `CheckFinishSignInActive` | [`signInKeyOwner`](../../packages/api/src/services/auth/signInKey.ts) and [`verifyChallenge`](../../packages/api/src/services/auth/verifyChallenge.ts) require the signing device to remain active both when issuing a challenge and when completing verification |
+| `WrapToUser` / `CheckUserWrapTargetsHead` / `RemovedDevicesCannotOpenNewUserWraps` | [`resolveCurrentUserEncryptionTarget`](../../packages/client-sdk/src/data/trustedUserIdentity/deviceSigners.ts) wraps recipient envelopes and container KEKs to the user's active key epoch |
+| `StartPairing` / `ApprovePairing` / `CheckPairingCommitment` / `PairedDevicesWereCommitted` | [`computeDevicePairingCommitment`](../../packages/crypto/src/keying/userDeviceState/devicePairing.ts) and [`approveDevicePairing`](../../packages/client-sdk/src/client/session/devicePairing.ts) verify the out-of-band commitment before enrolling a paired device |
 | `Submit` / `CheckSubmittedActive` / `CheckCitation` / `AcceptedArtifactsWereSignedByActiveDevices` | [`loadArtifactSignerPublicKey`](../../packages/api/src/workflows/signerPublicKey.ts) requires a submitted artifact's device to be active and to cite a state it was active in; [`loadStoredAccessEventSigner`](../../packages/api/src/workflows/signerPublicKey.ts) requires only the citation |
 | `Read` / `CheckCheckpoint` / `CheckpointsNeverRegress` | [`assertUserDeviceChainExtendsCheckpoint`](../../packages/crypto/src/keying/userDeviceState/userDeviceChain.ts) refuses a served chain behind the stored checkpoint |
 | `RootCanAlwaysAddADevice` | [`enrollUserDevice`](../../packages/client-sdk/src/client/session/deviceEnrollment.ts) adds an install's device with the root identity's signature |
@@ -57,8 +59,11 @@ behind or dishonest. The client keeps the longest prefix it has verified.
   the device was active in verifies after the device's removal. Refusing a
   removed device's new artifacts is the API's `CheckSubmittedActive`, and the
   model does not claim it of a client.
-- The root signing key stays on installs today, so a removed install can
-  still act as the root. The model's `Root` is the root identity wherever its
-  key is held.
-- Sealed keyrings and reading earlier key epochs are not modeled, nor are
-  sign-ins in flight during a removal.
+- The root signing key is kept off paired everyday devices (`seedless`
+  installs). The model's `Root` represents the recovery phrase wherever it is
+  entered for cold recovery.
+- Sealed keyrings and reading earlier key epochs are not modeled.
+- `StartSignIn` and `FinishSignIn` model a sign-in challenge that overlaps a
+  concurrent device removal; `WrapToUser` models user-targeted key wraps;
+  `StartPairing` and `ApprovePairing` model out-of-band public-key pairing
+  commitment checks (#3580).

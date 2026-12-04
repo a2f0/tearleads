@@ -13,8 +13,10 @@ import { sha256Hex } from "../utils/sha256";
  * own final segment in full and then requires this hash of every staged
  * header to equal the final segment's, in one statement over the stage. The
  * fields that differ between segments (the content record, its hashes and
- * nonce domain, the signing time and the signature) are not in it; the
- * device id is not either, since no check reads it.
+ * nonce domain, the signing time and the signature) are not in it;
+ * `writerDeviceId` is omitted because the API verifies it against
+ * `writerKeyFingerprint` via the user's device chain when staging or committing
+ * each header.
  */
 export function writeHeaderAuthorizationHash(header: WriteHeader): string {
   return sha256Hex(

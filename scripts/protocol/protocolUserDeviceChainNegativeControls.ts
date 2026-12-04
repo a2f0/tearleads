@@ -82,4 +82,28 @@ export const USER_DEVICE_CHAIN_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     expect: { kind: "action", name: "CheckpointsNeverRegress" },
     why: "A client must refuse a served chain behind the one it verified. (#3503)",
   },
+  {
+    ...model,
+    id: "device-chain-inflight-signin-survives-removal",
+    constants: { CheckFinishSignInActive: "FALSE" },
+    expect: { kind: "invariant", name: "SessionsBelongToActiveDevices" },
+    why: "A sign-in challenge started before removal must not complete after the device is removed. (#3580)",
+  },
+  {
+    ...model,
+    id: "device-chain-user-wrap-targets-stale-epoch",
+    constants: { CheckUserWrapTargetsHead: "FALSE" },
+    expect: {
+      kind: "invariant",
+      name: "RemovedDevicesCannotOpenNewUserWraps",
+    },
+    why: "A new user-targeted wrap must target the user's current key epoch so removed devices cannot unwrap it. (#3580)",
+  },
+  {
+    ...model,
+    id: "device-chain-pairing-skips-commitment",
+    constants: { CheckPairingCommitment: "FALSE" },
+    expect: { kind: "invariant", name: "PairedDevicesWereCommitted" },
+    why: "An approving device must verify the out-of-band pairing commitment so a rendezvous server cannot substitute another device key. (#3580)",
+  },
 ];
