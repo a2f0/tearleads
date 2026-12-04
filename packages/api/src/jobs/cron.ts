@@ -1,8 +1,11 @@
 /**
  * Five-field UTC cron expressions as Cloudflare Cron Triggers read them:
- * minute, hour, day of month, month, day of week (0 or 7 is Sunday). Each
- * field takes `*`, a number, a range `a-b`, a step `*\/n` or `a-b/n`, or a
- * comma list of those. Names (`MON`, `JAN`) and `L`, `W`, `#` are refused, so
+ * minute, hour, day of month, month, day of week. Each field takes `*`, a
+ * number, a range `a-b`, a step `*\/n` or `a-b/n`, or a comma list of those.
+ * The day of week must be `*`: cron implementations number weekdays
+ * differently (Cloudflare documents 1-7), and how two restricted day fields
+ * combine varies too, so a weekday schedule is refused rather than evaluated
+ * on a guess. Names (`MON`, `JAN`) and `L`, `W`, `#` are refused as well, so
  * the catalog's schedules stay in the subset this module evaluates.
  */
 
@@ -17,7 +20,6 @@ export interface CronSchedule {
   readonly hour: CronField;
   readonly dayOfMonth: CronField;
   readonly month: CronField;
-  readonly dayOfWeek: CronField;
 }
 
 const MINUTE_MS = 60_000;
@@ -75,37 +77,23 @@ export function parseCron(expression: string): CronSchedule {
   }
   const [minute = "", hour = "", dayOfMonth = "", month = "", dayOfWeek = ""] =
     fields;
-  // Cron implementations disagree on whether a stepped day field (`*/2`)
-  // restricts the day, which decides how the two day fields combine; refuse it
-  // rather than risk computing other times than the platform fires.
-  for (const field of [dayOfMonth, dayOfWeek]) {
-    if (field.includes("/")) {
-      throw new Error(`Unsupported cron value in a day field: ${field}`);
-    }
+  if (dayOfWeek !== "*") {
+    throw new Error(`Unsupported cron day of week: ${dayOfWeek}`);
   }
-  const weekdays = parseField(dayOfWeek, 0, 7);
-  // 7 is another name for Sunday.
-  const normalizedWeekdays = new Set(
-    [...weekdays.values].map((day) => day % 7),
-  );
   return {
     expression,
     minute: parseField(minute, 0, 59),
     hour: parseField(hour, 0, 23),
     dayOfMonth: parseField(dayOfMonth, 1, 31),
     month: parseField(month, 1, 12),
-    dayOfWeek: { any: weekdays.any, values: normalizedWeekdays },
   };
 }
 
-/** Cron's day rule: when both day fields are restricted, either may match. */
 function matchesDay(schedule: CronSchedule, day: Date): boolean {
-  if (!schedule.month.values.has(day.getUTCMonth() + 1)) return false;
-  const byMonthDay = schedule.dayOfMonth.values.has(day.getUTCDate());
-  const byWeekday = schedule.dayOfWeek.values.has(day.getUTCDay());
-  if (schedule.dayOfMonth.any) return byWeekday;
-  if (schedule.dayOfWeek.any) return byMonthDay;
-  return byMonthDay || byWeekday;
+  return (
+    schedule.month.values.has(day.getUTCMonth() + 1) &&
+    schedule.dayOfMonth.values.has(day.getUTCDate())
+  );
 }
 
 function sortedValues(field: CronField, direction: 1 | -1): number[] {
@@ -174,8 +162,7 @@ function single(field: CronField): number | null {
 export function describeCron(schedule: CronSchedule): string {
   const fields = schedule.expression.trim().split(/\s+/u);
   const [minuteText = ""] = fields;
-  const daily =
-    schedule.dayOfMonth.any && schedule.month.any && schedule.dayOfWeek.any;
+  const daily = schedule.dayOfMonth.any && schedule.month.any;
   if (!daily) return `Cron ${schedule.expression} (UTC)`;
   const minute = single(schedule.minute);
   const hour = single(schedule.hour);

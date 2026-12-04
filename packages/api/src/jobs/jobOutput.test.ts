@@ -158,3 +158,18 @@ test("a URL password with a malformed escape is redacted as written, without thr
     "login [redacted] refused",
   );
 });
+
+test("a secret inside a logged object is redacted in its JSON-escaped form", async () => {
+  const restore = silenced();
+  try {
+    const secret = 'pa"ss\\word-long';
+    const output = new JobOutput({ now: () => new Date(0), redact: [secret] });
+    await output.capture(null, async () => {
+      console.error({ connection: { password: secret } });
+    });
+    const [line] = output.seal().lines;
+    expect(line?.text).toBe('{"connection":{"password":"[redacted]"}}');
+  } finally {
+    restore();
+  }
+});

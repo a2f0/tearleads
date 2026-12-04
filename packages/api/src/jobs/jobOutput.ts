@@ -85,7 +85,8 @@ function decodedPassword(password: string): string {
  * The forms of one secret to look for. A URL is also matched without its
  * trailing slashes, the form a request to one of its paths prints, and a URL
  * carrying credentials has its password redacted on its own as well, since a
- * driver may print it apart from the URL.
+ * driver may print it apart from the URL. Each form is also matched as JSON
+ * escapes it, since a logged object is written as JSON.
  */
 function secretForms(value: string | undefined): string[] {
   const trimmed = value?.trim().replace(/\/+$/u, "");
@@ -95,9 +96,11 @@ function secretForms(value: string | undefined): string[] {
     const { password } = new URL(trimmed);
     if (password) forms.push(password, decodedPassword(password));
   }
-  return [...new Set(forms)].filter(
-    (form) => form.length >= MIN_REDACTED_LENGTH,
-  );
+  return [
+    ...new Set(
+      forms.flatMap((form) => [form, JSON.stringify(form).slice(1, -1)]),
+    ),
+  ].filter((form) => form.length >= MIN_REDACTED_LENGTH);
 }
 
 function cut(text: string): string {
