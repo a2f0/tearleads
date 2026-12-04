@@ -36,7 +36,7 @@ export async function onFreshDevice(
           slotId: "contacts",
           version: 1,
         },
-        secretKey: keys.signingPrivateKey,
+        secretKey: keys.signingPublicKey,
       });
       const matchingFolders = nodes.filter(
         (node) =>

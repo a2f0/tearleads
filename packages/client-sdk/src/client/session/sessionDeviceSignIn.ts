@@ -17,6 +17,7 @@ import type {
   Session,
   SessionContext,
   SessionDependencies,
+  SessionSignInRefusal,
   SessionTwoFactorCode,
 } from "./sessionTypes";
 
@@ -34,8 +35,10 @@ export type SessionAuthController = Session & {
     kind: "renewal" | "boundary",
     verifiedTicket: string,
   ): void;
-  clearAuthentication(renewal: boolean): void;
-  setDeviceSignInRemoved(removed: boolean): void;
+  clearAuthentication(
+    renewal: boolean,
+    signInRefusal?: SessionSignInRefusal,
+  ): void;
 };
 
 /**
@@ -90,7 +93,6 @@ export async function commitDeviceAuthenticatedSession(
     if (!attempt.current()) {
       throw new Error("Device sign-in attempt was superseded");
     }
-    session.setDeviceSignInRemoved(false);
     acknowledgments.remember(authentication.userId, rootFingerprint);
     await commitSessionRootAcknowledgment({
       context: {
@@ -99,6 +101,7 @@ export async function commitDeviceAuthenticatedSession(
         isAuthenticated: true,
         isRoot: authentication.isRoot,
         organizationId: authentication.organizationId,
+        signInRefusal: null,
         ...(authentication.twoFactorDeviceToken
           ? { twoFactorDeviceToken: authentication.twoFactorDeviceToken }
           : {}),

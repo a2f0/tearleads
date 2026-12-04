@@ -28,7 +28,6 @@ export async function authenticateSession(
   signIn: SignInAttempt,
 ): Promise<boolean> {
   const attempt = sessionLifetime(session).authentication.start(signIn.renewal);
-  session.setDeviceSignInRemoved(false);
   try {
     return (
       attempt.current() &&
@@ -173,8 +172,7 @@ async function runAuthentication(
   if (!identityCurrent()) return false;
 
   if (!authentication) {
-    session.clearAuthentication(renewal);
-    if (removed) session.setDeviceSignInRemoved(true);
+    session.clearAuthentication(renewal, removed ? "device_removed" : null);
     dependencies.log("Authentication failed");
     return false;
   }
@@ -254,6 +252,7 @@ function authenticatedSessionContext(
       renewal && selected && selected !== session.defaultOrganizationId
         ? selected
         : serverDefault,
+    signInRefusal: null,
     ...(authentication.twoFactorDeviceToken
       ? { twoFactorDeviceToken: authentication.twoFactorDeviceToken }
       : {}),

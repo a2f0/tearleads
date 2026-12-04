@@ -254,7 +254,10 @@ test("singleUseDeviceToken with rememberDevice=false works once and is rejected 
   // A mismatched user attempting to use this token must be rejected WITHOUT
   // consuming the token for its owner.
   const otherUser = await signedInUser();
-  await enableTwoFactorForTest(otherUser.token, false);
+  const { secret: otherSecret } = await enableTwoFactorForTest(
+    otherUser.token,
+    false,
+  );
   const wrongUser = await verifyWithSecondFactor(otherUser, {
     twoFactorDeviceToken: firstBody.twoFactorDeviceToken,
   });
@@ -277,4 +280,33 @@ test("singleUseDeviceToken with rememberDevice=false works once and is rejected 
     twoFactorDeviceToken: firstBody.twoFactorDeviceToken,
   });
   expect(replay.status).toBe(401);
+
+  // When rememberDevice=true, singleUseDeviceToken is ignored and the token stays reusable.
+  const remembered = await verifyWithSecondFactor(otherUser, {
+    twoFactor: {
+      code: authenticatorCode(otherSecret, 1),
+      method: "totp",
+      rememberDevice: true,
+      singleUseDeviceToken: true,
+    },
+  });
+  expect(remembered.status).toBe(200);
+  const rememberedBody = (await remembered.json()) as {
+    twoFactorDeviceToken?: string;
+  };
+  invariant(rememberedBody.twoFactorDeviceToken, "expected remembered token");
+  expect(
+    (
+      await verifyWithSecondFactor(otherUser, {
+        twoFactorDeviceToken: rememberedBody.twoFactorDeviceToken,
+      })
+    ).status,
+  ).toBe(200);
+  expect(
+    (
+      await verifyWithSecondFactor(otherUser, {
+        twoFactorDeviceToken: rememberedBody.twoFactorDeviceToken,
+      })
+    ).status,
+  ).toBe(200);
 });

@@ -120,6 +120,8 @@ export interface SessionDependencies {
   reportSecurityIncident?: SecurityIncidentReporter | undefined;
 }
 
+export type SessionSignInRefusal = "device_removed" | null;
+
 export interface SessionContext {
   /** Fingerprint-bound host restore only; view selections never acknowledge roots. */
   rootAcknowledgments?: SessionSnapshot["rootAcknowledgments"] | undefined;
@@ -131,6 +133,8 @@ export interface SessionContext {
   /** Platform-operator flag reported by the server at login. */
   isRoot?: boolean | undefined;
   organizationId?: string | null | undefined;
+  /** Reason the latest sign-in attempt was refused, when known. */
+  signInRefusal?: SessionSignInRefusal | undefined;
   /** The token a remembered device signs in with in place of a code. */
   twoFactorDeviceToken?: string | null | undefined;
   userId?: string | null | undefined;
@@ -156,6 +160,8 @@ export interface SessionSnapshot {
   /** Platform-operator flag reported by the server at login. */
   isRoot: boolean;
   organizationId: string | null;
+  /** Reason the latest sign-in attempt was refused, or null when clear. */
+  signInRefusal: SessionSignInRefusal;
   /**
    * Issued when a sign-in with a typed second factor asked to remember this
    * device. Later sign-ins, silent renewal included, send it instead of a

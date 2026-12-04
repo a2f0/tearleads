@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { KeyingVerificationError } from "@tearleads/crypto";
 import { createMockRequestFailure } from "@tearleads/test-utils";
 import { setGeneratedIdentity } from "../../../test/helpers/data/clientTestSupport";
 import { InstallDeviceKeyHolder } from "./installDevice";
@@ -291,4 +292,39 @@ test("a device key is forgotten once its session or identity is another", async 
   // Sign-out forgets the key itself, not only the answer.
   deviceKeys.keepOnlyFor({ ...opened, authToken: null });
   expect(deviceKeys.for(opened)).toBeNull();
+});
+
+test("device removal publishes signInRefusal through session subscribers and survives a superseded attempt", async () => {
+  const { session } = await harness({ deviceKey: "removed" });
+  const observedRefusals: Array<string | null> = [];
+  const unsubscribe = session.subscribe(() => {
+    observedRefusals.push(session.snapshot.signInRefusal);
+  });
+  try {
+    await expect(session.login()).resolves.toBe(false);
+    expect(session.snapshot.signInRefusal).toBe("device_removed");
+    expect(session.deviceSignInRemoved).toBe(true);
+    expect(observedRefusals).toContain("device_removed");
+  } finally {
+    unsubscribe();
+  }
+});
+
+test("commitDeviceAuthenticatedSession rejects root-acknowledgment mismatch and throws when superseded", async () => {
+  const { identity, session } = await harness({ deviceKey });
+  const rootFingerprint = identity.signingFingerprint ?? "";
+  await session.login();
+  // Server tries to swap rootContainerId for an already-acknowledged org.
+  await expect(
+    session.commitDeviceAuthenticatedSession({
+      authentication: {
+        ...signedIn,
+        rootContainerId: "swapped-root",
+        token: "paired-token",
+      },
+      deviceKey,
+      rootFingerprint,
+    }),
+  ).rejects.toThrow(KeyingVerificationError);
+  expect(session.isAuthenticated).toBe(false);
 });

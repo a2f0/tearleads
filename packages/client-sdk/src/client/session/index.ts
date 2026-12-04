@@ -46,6 +46,7 @@ import type {
   SessionRecoverOrganizationResult,
   SessionRegistrationRefusal,
   SessionRegistrationResult,
+  SessionSignInRefusal,
   SessionSnapshot,
   SessionTwoFactorCode,
   UserSession,
@@ -64,7 +65,6 @@ class SessionService implements Session {
   private readonly identityAcknowledgments =
     new SessionIdentityAcknowledgments();
   private readonly listeners = createListenerSet();
-  private deviceSignInRemovedValue = false;
   private syncEnabledValue = true;
   private refusedSignIn: number | null = null;
   private snapshotValue = emptySessionSnapshot();
@@ -86,7 +86,7 @@ class SessionService implements Session {
     return this.snapshotValue.defaultOrganizationId;
   }
   get deviceSignInRemoved() {
-    return this.deviceSignInRemovedValue;
+    return this.snapshotValue.signInRefusal === "device_removed";
   }
   get isAuthenticated() {
     return this.snapshotValue.isAuthenticated;
@@ -196,17 +196,15 @@ class SessionService implements Session {
     this.clearAuthentication(false);
   }
 
-  clearAuthentication(renewal: boolean): void {
-    this.deviceSignInRemovedValue = false;
+  clearAuthentication(
+    renewal: boolean,
+    signInRefusal: SessionSignInRefusal = null,
+  ): void {
     if (renewal) this.refusedSignIn = sessionLifetime(this).signInRevision;
     this.commitContext(
-      { authToken: null, isAuthenticated: false, isRoot: false },
+      { authToken: null, isAuthenticated: false, isRoot: false, signInRefusal },
       renewal ? "renewal-refused" : "boundary",
     );
-  }
-
-  setDeviceSignInRemoved(removed: boolean): void {
-    this.deviceSignInRemovedValue = removed;
   }
 
   async logoutRemote(

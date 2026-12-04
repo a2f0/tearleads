@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
 import {
+  deriveOrgManagerCryptoCapabilities,
+  deriveOrgManagerState,
+} from "../deriveOrgManagerState";
+import {
   getOrgManagerDataUsageScopeKey,
   scopeOrganizationDirectory,
   scopeOrganizationList,
@@ -104,4 +108,47 @@ test("org-manager state scope hides detail from a previous selection", () => {
       "user-b",
     ),
   ).toBeNull();
+});
+
+test("deriveOrgManagerCryptoCapabilities and mutation permissions support seedless device-backed installs", () => {
+  const capabilities = deriveOrgManagerCryptoCapabilities({
+    artifactSigner: { publicKey: new Uint8Array([1, 2, 3]) },
+    encapsulationKeyPair: null,
+    signingFingerprint: "a".repeat(64),
+    signingKeyPair: null,
+    userEncryptionSecretKeys: [new Uint8Array([4, 5, 6])],
+  });
+  expect(capabilities).toEqual({
+    hasEncapsulationKeyPair: true,
+    hasSigningFingerprint: true,
+    hasSigningKeyPair: true,
+  });
+  const state = deriveOrgManagerState({
+    activeDirectory: {
+      currentUser: { isOrgAdmin: true },
+      organizationId: "org-1",
+      profileDocumentId: null,
+      users: [],
+    },
+    activeGroups: [],
+    canLoadAuthenticatedOrgData: true,
+    crypto: capabilities,
+    dataUsage: null,
+    databaseReady: true,
+    grants: null,
+    groupContainers: null,
+    groupPolicyHistory: null,
+    memberGroupId: "members-1",
+    members: null,
+    organizationId: "org-1",
+    organizationPolicyHistory: null,
+    selectedGrantRef: null,
+    selectedGroupId: null,
+    selectedUserId: null,
+    userDetail: null,
+    userId: "user-1",
+  });
+  expect(state.canCreateGroup).toBe(true);
+  expect(state.canDisableRosterUsers).toBe(true);
+  expect(state.canImportRosterUser).toBe(true);
 });

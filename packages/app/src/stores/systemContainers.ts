@@ -274,13 +274,13 @@ export function getUserSystemContainerRulesByKind(
 }
 
 export interface SystemContainerScope {
-  signingPrivateKey: Uint8Array | null;
+  signingPublicKey: Uint8Array | null;
   organizationId: string | null;
   rootContainerId: string | null;
 }
 
 export async function deriveUserSystemContainers({
-  signingPrivateKey,
+  signingPublicKey,
   organizationId,
   rootContainerId,
 }: SystemContainerScope): Promise<ReadonlyArray<UserSystemContainer>> {
@@ -288,13 +288,12 @@ export async function deriveUserSystemContainers({
     organizationId ??
     (rootContainerId &&
       (await deriveRegistrationOrganizationId(rootContainerId)));
-  // Seedless paired installs do not hold the root signingPrivateKey; Trash
-  // derives from organizationId/rootContainerId while the Contacts slot waits
-  // for a follow-up that migrates its derivation off the root private key.
-  const contactsSlot = signingPrivateKey
+  // Derived from the root signing public key so both seed-backed and seedless
+  // paired/recovered installs resolve the exact same Contacts system slot.
+  const contactsSlot = signingPublicKey
     ? await deriveContainerSystemSlot({
         definition: CONTACTS_CONTAINER_SYSTEM_SLOT_DEFINITION,
-        secretKey: signingPrivateKey,
+        secretKey: signingPublicKey,
       })
     : null;
   const trashSlot = trashOrganizationId

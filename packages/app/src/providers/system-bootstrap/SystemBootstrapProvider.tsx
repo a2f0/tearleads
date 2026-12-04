@@ -84,9 +84,7 @@ function useSystemBootstrapInput(input: {
       appData.infra.dbStatus !== "ready" ||
       !appData.state.containerId ||
       !input.storeReady ||
-      (input.bootstrapContacts &&
-        appData.crypto.signingKeyPair !== null &&
-        !hasContactsSystemContainer) ||
+      (input.bootstrapContacts && !hasContactsSystemContainer) ||
       input.systemContainers.length === 0 ||
       !canProvisionSystemContainers
     ) {

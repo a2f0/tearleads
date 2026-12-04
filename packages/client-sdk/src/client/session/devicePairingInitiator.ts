@@ -345,6 +345,7 @@ async function finishPairingSession(
     });
     committed = true;
     sessions.delete(pairingId);
+    wipePairingSession(entry);
     void dependencies.api
       .cancelDevicePairingResult(pairingId, entry.statusToken, {
         reportErrors: false,

@@ -25,17 +25,18 @@ async function deriveScopedContainers(scope: SystemContainerScope) {
 export function UserSystemContainersProvider({ children }: PropsWithChildren) {
   const runtime = useTearleadsRuntime();
   const tearleads = useTearleads();
-  const signingPrivateKey =
-    runtime.crypto.signingKeyPair?.signingPrivateKey ?? null;
-  const signingFingerprint = runtime.crypto.signingFingerprint;
+  const signingPublicKey =
+    tearleads.identity?.rootIdentity?.signingPublicKey ??
+    runtime.crypto.signingKeyPair?.signingPublicKey ??
+    null;
   const organizationId = runtime.auth.organizationId;
   const rootContainerId = runtime.state.containerId;
   const scope = useMemo(
     () =>
-      signingPrivateKey || signingFingerprint
-        ? { signingPrivateKey, organizationId, rootContainerId }
+      signingPublicKey
+        ? { signingPublicKey, organizationId, rootContainerId }
         : null,
-    [signingFingerprint, signingPrivateKey, organizationId, rootContainerId],
+    [signingPublicKey, organizationId, rootContainerId],
   );
   const result = useAsyncDerivedState({
     createEmptyValue: emptyResult,

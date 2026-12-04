@@ -83,7 +83,9 @@ interface RecoveryRestoreController {
   readonly identityTransitionInFlight: boolean;
   readonly isCurrentRequest: (request: symbol) => boolean;
   readonly restorePassphrase: string;
+  readonly restoringInFlightRef: { current: boolean };
   readonly setRestorePassphrase: (value: string) => void;
+  readonly setRestoringInFlight: (inFlight: boolean) => void;
   readonly stateRef: { current: RecoveryKeyRestoreState };
 }
 
@@ -152,13 +154,25 @@ function useInitialRecoveryRestore(controller: RecoveryRestoreController) {
   return async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const current = controller.stateRef.current;
-    if ("request" in current || controller.identityTransitionInFlight) return;
+    if (
+      "request" in current ||
+      controller.restoringInFlightRef.current ||
+      controller.identityTransitionInFlight
+    ) {
+      return;
+    }
     const passphrase = validateRestoreSubmission(controller);
     if (!passphrase) return;
 
     const request = Symbol("restore-recovery-key");
+    controller.restoringInFlightRef.current = true;
+    controller.setRestoringInFlight(true);
     controller.dispatch({ request, type: "start" });
-    if (!controller.isCurrentRequest(request)) return;
+    if (!controller.isCurrentRequest(request)) {
+      controller.restoringInFlightRef.current = false;
+      controller.setRestoringInFlight(false);
+      return;
+    }
     controller.feedback.setError(null);
     controller.feedback.setStatus(null);
     let pending: PendingTwoFactorRestore | null = null;
@@ -190,6 +204,9 @@ function useInitialRecoveryRestore(controller: RecoveryRestoreController) {
         pending,
         request,
       });
+    } finally {
+      controller.restoringInFlightRef.current = false;
+      controller.setRestoringInFlight(false);
     }
   };
 }
@@ -282,6 +299,8 @@ export function useRecoveryKeyRestore(feedback: RecoveryKeyFeedback) {
   const [machine, setMachine] = useState<RecoveryKeyRestoreState>(
     INITIAL_RECOVERY_KEY_RESTORE_STATE,
   );
+  const [restoringInFlight, setRestoringInFlight] = useState(false);
+  const restoringInFlightRef = useRef(false);
   const stateRef = useRef<RecoveryKeyRestoreState>(machine);
   const [inputIdentity, setInputIdentity] = useState(signingFingerprint);
   const canRestore = !localKeyringLock.isLocked && !identityTransitionInFlight;
@@ -330,7 +349,9 @@ export function useRecoveryKeyRestore(feedback: RecoveryKeyFeedback) {
     identityTransitionInFlight,
     isCurrentRequest,
     restorePassphrase,
+    restoringInFlightRef,
     setRestorePassphrase,
+    setRestoringInFlight,
     stateRef,
   };
   const restoreRecoveryKey = useInitialRecoveryRestore(controller);
@@ -338,6 +359,7 @@ export function useRecoveryKeyRestore(feedback: RecoveryKeyFeedback) {
 
   return {
     busy:
+      restoringInFlight ||
       machine.status === "restoring" ||
       machine.status === "verifying-two-factor"
         ? ("restore" as const)

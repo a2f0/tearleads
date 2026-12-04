@@ -664,6 +664,7 @@ identities (`RootPublicIdentity`, `Identity.rootIdentity`,
 `setDeviceBackedIdentity`, and `discardRootSecrets`). The root entry point
 exports those types and the facade's type, `UserDevices`. Sessions report the
 device that opened them as `UserSession.deviceId` and expose
+`SessionSnapshot.signInRefusal` (`"device_removed" | null`) and
 `Session.deviceSignInRemoved` when sign-in was refused because this install's
 device was removed from the user's device chain.
 

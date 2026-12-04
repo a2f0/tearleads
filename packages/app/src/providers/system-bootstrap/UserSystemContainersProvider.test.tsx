@@ -29,7 +29,7 @@ function deferred<T>(): Deferred<T> {
 test("derives user system containers once per identity and organization for all consumers", async () => {
   const firstKey = new Uint8Array([1]);
   const secondKey = new Uint8Array([2]);
-  let signingPrivateKey = firstKey;
+  let signingPublicKey = firstKey;
   let organizationId = "first-org";
   const pendingByKey = new Map<
     Uint8Array,
@@ -38,7 +38,7 @@ test("derives user system containers once per identity and organization for all 
   const derive = spyOn(
     SystemContainers,
     "deriveUserSystemContainers",
-  ).mockImplementation(({ signingPrivateKey: key }) => {
+  ).mockImplementation(({ signingPublicKey: key }) => {
     const pending =
       deferred<ReadonlyArray<SystemContainers.UserSystemContainer>>();
     if (key) pendingByKey.set(key, pending);
@@ -49,7 +49,7 @@ test("derives user system containers once per identity and organization for all 
       ({
         state: { containerId: "root" },
         auth: { organizationId },
-        crypto: { signingKeyPair: { signingPrivateKey } },
+        crypto: { signingKeyPair: { signingPublicKey } },
       }) as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>,
   );
   spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
@@ -112,7 +112,7 @@ test("derives user system containers once per identity and organization for all 
   expect(firstConsumerValues.at(-1)).toBe(firstContainers);
   expect(secondConsumerValues.at(-1)).toBe(firstContainers);
 
-  signingPrivateKey = secondKey;
+  signingPublicKey = secondKey;
   view.rerender(<Harness tick={1} />);
   expect(derive).toHaveBeenCalledTimes(2);
   expect(firstConsumerValues.at(-1)).toEqual([]);
@@ -136,4 +136,14 @@ test("derives user system containers once per identity and organization for all 
   expect(derive).toHaveBeenCalledTimes(3);
   expect(derive.mock.lastCall?.[0].organizationId).toBe(organizationId);
   expect(secondConsumerValues.at(-1)).toEqual([]);
+});
+
+test("derives both Contacts and Trash slots for seedless device-backed identities", async () => {
+  const signingPublicKey = new Uint8Array(32).fill(9);
+  const containers = await SystemContainers.deriveUserSystemContainers({
+    organizationId: "11111111-1111-4111-8111-111111111111",
+    rootContainerId: null,
+    signingPublicKey,
+  });
+  expect(containers.map((item) => item.kind)).toEqual(["contacts", "trash"]);
 });

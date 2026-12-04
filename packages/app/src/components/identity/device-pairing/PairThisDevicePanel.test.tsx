@@ -215,3 +215,70 @@ test("prompts for a two-factor code when finishPairing throws TwoFactorLoginErro
   expect(completeDevicePairing).toHaveBeenCalledTimes(2);
   expect(onPaired).toHaveBeenCalledTimes(1);
 });
+
+test("cancels active pairing on Back and unmount, and retries after a start failure", async () => {
+  let startAttempt = 0;
+  const startPairing = mock(async () => {
+    startAttempt += 1;
+    if (startAttempt === 1) {
+      return { reason: "Network offline", status: "unavailable" as const };
+    }
+    return { pairing: PAIRING, status: "started" as const };
+  });
+  const cancelPairing = mock(async () => undefined);
+  const identity = spyOn(Identity, "useIdentity").mockReturnValue({
+    completeDevicePairing: mock(async () => ({
+      reason: "unexpected",
+      status: "unavailable" as const,
+    })),
+  } as unknown as ReturnType<typeof Identity.useIdentity>);
+  const sdk = spyOn(Sdk, "useTearleads").mockReturnValue({
+    devices: {
+      cancelPairing,
+      pollPairing: mock(async () => ({
+        expiresAt: PAIRING.expiresAt,
+        status: "pending" as const,
+      })),
+      startPairing,
+    },
+  } as unknown as ReturnType<typeof Sdk.useTearleads>);
+  restorers.push(
+    () => identity.mockRestore(),
+    () => sdk.mockRestore(),
+  );
+
+  const onBack = mock(() => undefined);
+  const view = render(
+    <PairThisDevicePanel onBack={onBack} onPaired={() => undefined} />,
+  );
+
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(view.getByText("Could not pair this device")).toBeTruthy();
+
+  await act(async () => {
+    fireEvent.click(view.getByRole("button", { name: "Generate new code" }));
+    await Promise.resolve();
+  });
+  expect(view.getByText("ABCD-EFGH")).toBeTruthy();
+  expect(startPairing).toHaveBeenCalledTimes(2);
+
+  await act(async () => {
+    fireEvent.click(view.getByRole("button", { name: "Back" }));
+    await Promise.resolve();
+  });
+  expect(cancelPairing).toHaveBeenCalledWith("pairing-1");
+  expect(onBack).toHaveBeenCalledTimes(1);
+
+  // Unmounting while a pairing session is active also cancels it.
+  cancelPairing.mockClear();
+  const second = render(
+    <PairThisDevicePanel onBack={onBack} onPaired={() => undefined} />,
+  );
+  await act(async () => {
+    await Promise.resolve();
+  });
+  second.unmount();
+  expect(cancelPairing).toHaveBeenCalledWith("pairing-1");
+});

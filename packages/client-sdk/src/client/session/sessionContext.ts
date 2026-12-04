@@ -28,6 +28,15 @@ export function hostSessionUpdate(
   return [context];
 }
 
+function mergedSignInRefusal(
+  previous: SessionSnapshot,
+  context: SessionContext,
+  isAuthenticated: boolean,
+): SessionSnapshot["signInRefusal"] {
+  if ("signInRefusal" in context) return context.signInRefusal ?? null;
+  return isAuthenticated ? null : previous.signInRefusal;
+}
+
 export function mergeSessionContext(
   previous: SessionSnapshot,
   context: SessionContext,
@@ -39,6 +48,10 @@ export function mergeSessionContext(
     signingFingerprint,
     mergedUserId(previous, context),
   );
+  const isAuthenticated =
+    "isAuthenticated" in context
+      ? (context.isAuthenticated ?? false)
+      : previous.isAuthenticated;
   return {
     rootAcknowledgments,
     authToken:
@@ -51,15 +64,13 @@ export function mergeSessionContext(
       "defaultOrganizationId" in context
         ? (context.defaultOrganizationId ?? null)
         : previous.defaultOrganizationId,
-    isAuthenticated:
-      "isAuthenticated" in context
-        ? (context.isAuthenticated ?? false)
-        : previous.isAuthenticated,
+    isAuthenticated,
     isRoot: "isRoot" in context ? (context.isRoot ?? false) : previous.isRoot,
     organizationId:
       "organizationId" in context
         ? (context.organizationId ?? null)
         : previous.organizationId,
+    signInRefusal: mergedSignInRefusal(previous, context, isAuthenticated),
     twoFactorDeviceToken:
       "twoFactorDeviceToken" in context
         ? (context.twoFactorDeviceToken ?? null)
@@ -80,6 +91,7 @@ export function sessionSnapshotsEqual(
     previous.isAuthenticated === next.isAuthenticated &&
     previous.isRoot === next.isRoot &&
     previous.organizationId === next.organizationId &&
+    previous.signInRefusal === next.signInRefusal &&
     previous.twoFactorDeviceToken === next.twoFactorDeviceToken &&
     previous.userId === next.userId
   );
@@ -94,6 +106,7 @@ export function emptySessionSnapshot(): SessionSnapshot {
     isAuthenticated: false,
     isRoot: false,
     organizationId: null,
+    signInRefusal: null,
     twoFactorDeviceToken: null,
     userId: null,
   };

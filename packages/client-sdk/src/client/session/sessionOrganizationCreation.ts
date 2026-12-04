@@ -28,6 +28,33 @@ interface SessionOrganizationCreationDependencies {
     | undefined;
 }
 
+function resolveOrganizationCreationKeyPairs(snapshot: Identity["snapshot"]) {
+  const { encapsulationKeyPair, rootIdentity, signingKeyPair } = snapshot;
+  const effectiveEncapsulationKeyPair =
+    encapsulationKeyPair ??
+    (rootIdentity
+      ? {
+          publicKey: rootIdentity.encapsulationPublicKey,
+          secretKey: new Uint8Array(0),
+        }
+      : null);
+  const effectiveSigningKeyPair =
+    signingKeyPair ??
+    (rootIdentity
+      ? {
+          signingPrivateKey: new Uint8Array(0),
+          signingPublicKey: rootIdentity.signingPublicKey,
+        }
+      : null);
+  if (!effectiveSigningKeyPair || !effectiveEncapsulationKeyPair) return null;
+  return {
+    effectiveEncapsulationKeyPair,
+    effectiveSigningKeyPair,
+    encapsulationKeyPair,
+    signingKeyPair,
+  };
+}
+
 export async function createSessionOrganization(
   dependencies: SessionOrganizationCreationDependencies,
   input: {
@@ -44,13 +71,19 @@ export async function createSessionOrganization(
   }
 
   const identitySnapshot = dependencies.identity.snapshot;
-  const { encapsulationKeyPair, signingKeyPair } = identitySnapshot;
-  if (!signingKeyPair || !encapsulationKeyPair) {
+  const resolvedKeys = resolveOrganizationCreationKeyPairs(identitySnapshot);
+  if (!resolvedKeys) {
     dependencies.log(
       "Create organization skipped: identity keys are unavailable",
     );
     return null;
   }
+  const {
+    effectiveEncapsulationKeyPair,
+    effectiveSigningKeyPair,
+    encapsulationKeyPair,
+    signingKeyPair,
+  } = resolvedKeys;
 
   const dbClient = dependencies.database.client;
   if (!dbClient) {
@@ -73,7 +106,7 @@ export async function createSessionOrganization(
       dbClient,
       execSql: dependencies.database.execSql ?? undefined,
       documentProjectors: dependencies.documentProjectors,
-      encapsulationKeyPair,
+      encapsulationKeyPair: effectiveEncapsulationKeyPair,
       isIdentityCurrent,
       log: dependencies.log,
       logError: dependencies.logError,
@@ -86,8 +119,8 @@ export async function createSessionOrganization(
             await dependencies.enrollDevice?.({
               isCurrent: isIdentityCurrent,
               rootIdentity: {
-                rootRecoveryPublicKey: encapsulationKeyPair.publicKey,
-                rootSigningPublicKey: signingKeyPair.signingPublicKey,
+                rootRecoveryPublicKey: effectiveEncapsulationKeyPair.publicKey,
+                rootSigningPublicKey: effectiveSigningKeyPair.signingPublicKey,
               },
               rootRecoveryKeyPair: encapsulationKeyPair,
               rootSigningKeyPair: signingKeyPair,
@@ -97,7 +130,7 @@ export async function createSessionOrganization(
         : undefined,
       replacesOrganizationId: input.replacesOrganizationId,
       rosterProfileNickname: input.options?.rosterProfileNickname,
-      signingKeyPair,
+      signingKeyPair: effectiveSigningKeyPair,
       userId,
     });
   } catch (error: unknown) {
