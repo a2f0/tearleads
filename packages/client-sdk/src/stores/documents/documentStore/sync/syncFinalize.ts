@@ -474,9 +474,7 @@ export async function finalizeDocumentSync(
   if (
     settleDocumentStoreQueuedWriteDeferralAfterSync({
       acceptedRecoveryBaseline: synced.acceptedRecoveryBaseline,
-      outgoingUpdateCount: syncAttempt.outgoingUpdateCount,
       pullComplete: !synced.hasIncompletePull && !synced.hasHeldPull,
-      pullPage: synced.response.pullPage,
       settledPendingUpdateCount: synced.settledPendingUpdateIds.length,
       state,
       writesDeferred: syncAttempt.writesDeferred,

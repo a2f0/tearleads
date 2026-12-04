@@ -11,6 +11,7 @@ import { getClientSQLitePersistenceRuntime } from "../../data/sqlite/sqlitePersi
 import { ensureSqlTables } from "../../data/sqlite/sqlTableSchema";
 import { ORGANIZATION_PROFILE_DOCUMENT_KIND } from "../organizations/organizationProfile";
 import { ROSTER_PROFILE_DOCUMENT_KIND } from "../organizations/rosterProfileContainer";
+import { derivePurgeReplacementDocumentId } from "./purgeReplacementIds";
 import { clearRemoteSyncState } from "./remoteReset";
 
 const NOW = "2026-09-27T00:00:00.000Z";
@@ -99,9 +100,11 @@ for (const pointer of ["organization", "roster"] as const) {
       }
       const beforeDocuments = await db.select().from(documents);
       const beforeProjections = await db.select().from(documentProjection);
+      const secret = new Uint8Array(32).fill(5);
       const result = await clearRemoteSyncState(execSql, {
         organizationId: "old-org",
         replacement: {
+          idDerivationSecret: secret,
           organizationId: "replacement-org",
           rootContainerId: "replacement-root",
         },
@@ -119,7 +122,11 @@ for (const pointer of ["organization", "roster"] as const) {
         afterDocuments.find((row) => row.localId === "owned-local"),
       ).toMatchObject({
         documentId: null,
-        recoveryDocumentId: "owned-document",
+        recoveryDocumentId: await derivePurgeReplacementDocumentId({
+          organizationId: "replacement-org",
+          previousId: "owned-document",
+          secret,
+        }),
       });
       expect(
         afterProjections.find((row) => row.localId === "owned-local"),

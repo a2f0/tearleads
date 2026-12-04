@@ -53,10 +53,7 @@ import {
 import { deleteDocumentRows } from "../documents/mutations/purgeDocumentRows";
 import { organizationPurgeBatches } from "./organizationPurgeBatches";
 import type { OrganizationRemotePurgeScope } from "./organizationPurgeScope";
-import {
-  reservePurgedOrganizationObjects,
-  snapshotPurgedDocumentPeerOwners,
-} from "./purgedObjectReservations";
+import { reservePurgedOrganizationObjects } from "./purgedObjectReservations";
 
 async function deleteContainerRows(input: {
   readonly executor: DatabaseTransaction;
@@ -317,13 +314,10 @@ async function clearOrganizationControlPlaneReferences(input: {
 
 async function deletePurgedOrganizationDocuments(input: {
   readonly executor: DatabaseTransaction;
-  readonly organizationId: string;
-  readonly recoveryOwnerUserId: string | null;
   readonly scope: OrganizationRemotePurgeScope;
 }): Promise<void> {
-  // Lock every document head in UUID order before snapshotting and deleting
-  // document rows so purge serializes after in-flight syncs and allow-restore
-  // mutations, matching their head -> document_peer_owners lock order.
+  // Lock every document head in UUID order before deleting document rows so
+  // purge serializes after in-flight syncs.
   const sortedDocumentIds = uniqueSortedStrings(input.scope.documentIds);
   for (const documentBatch of organizationPurgeBatches(sortedDocumentIds)) {
     await lockUnheldAccessManifestHeads(
@@ -333,14 +327,6 @@ async function deletePurgedOrganizationDocuments(input: {
       "update",
     );
   }
-  // Snapshot pre-purge peer owners and frontiers before deleting document rows
-  // so post-purge recreations preserve rightful ownership and restorable bounds.
-  await snapshotPurgedDocumentPeerOwners({
-    documentIds: sortedDocumentIds,
-    executor: input.executor,
-    organizationId: input.organizationId,
-    recoveryOwnerUserId: input.recoveryOwnerUserId,
-  });
   for (const documentBatch of organizationPurgeBatches(sortedDocumentIds)) {
     await deleteDocumentRows({
       documentIds: documentBatch,
@@ -375,7 +361,7 @@ export async function deleteOrganizationRemoteRows(input: {
   await clearOrganizationControlPlaneReferences(input);
   // Same transaction as the deletes: a create sees the rows or the
   // reservation, never neither.
-  const recoveryOwnerUserId = await reservePurgedOrganizationObjects({
+  await reservePurgedOrganizationObjects({
     containerIds: input.scope.liveContainerIds,
     documentIds: input.scope.freedDocumentIds,
     executor: input.executor,
@@ -383,8 +369,6 @@ export async function deleteOrganizationRemoteRows(input: {
   });
   await deletePurgedOrganizationDocuments({
     executor: input.executor,
-    organizationId: input.organizationId,
-    recoveryOwnerUserId,
     scope: input.scope,
   });
   await input.executor

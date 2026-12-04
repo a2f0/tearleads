@@ -13,7 +13,6 @@
 28 recovery-never-finishes-verified-install
 12 recovery-rebuilds-local-checkpoints
 12 recovery-rebuilds-unsettled-checkpoints
-10 peer-ownership-forgets-relayed
 9 recovery-fails-on-void
 5 content-key-commitment-aead-failure-holds
 5 document-lane-forgets-durable-request
@@ -38,8 +37,6 @@
 4 baseline-redirect-ignores-coverage
 4 baseline-redirect-raw-mode
 4 no-brick-writer-waits-for-fresh-dependent
-4 peer-ownership-forgets-queued-history
-4 peer-ownership-no-relay
 4 purged-queue-clears-replacement
 4 read-model-admins-change-skips-directory
 4 read-model-cursor-allocated-outside-head-lock
@@ -280,6 +277,7 @@
 1 outgoing-merge-across-checkpoint
 1 outgoing-merge-reuses-update-id
 1 peer-ownership-no-dependency-check
+1 peer-ownership-no-relay
 1 peer-ownership-undeclared-dependency
 1 pending-removal-loses-detach-marker
 1 pending-removal-unmapped-in-open-store

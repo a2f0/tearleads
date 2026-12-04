@@ -195,25 +195,20 @@ test("the detach route names a refused version's code for the client to pull", a
   expect(await activeBoundBlobIds(fixture.document.id)).toEqual([blobId]);
 }, 20_000);
 
-test("bind refuses uncommitted counters past another user's peer frontier while allowing post-purge restorable counters", async () => {
+test("bind refuses uncommitted counters past another user's peer frontier", async () => {
   const fixture = await documentWithRoot();
   const peerId = "555002";
-  // Simulate a post-purge foreign peer whose pre-purge frontier was 5, with
-  // member restore disabled (`allowMemberRestore: false`) and another user as
-  // recovery owner.
+  // Another user owns `peerId` with committed frontier 0.
   await db.insert(documentPeerOwners).values({
-    allowMemberRestore: false,
     documentId: fixture.document.id,
     ownerUserId: crypto.randomUUID(),
     peerId,
-    recoveryOwnerUserId: crypto.randomUUID(),
-    restorableEndCounter: 5,
   });
 
-  // 1. Forging a counter past the foreign peer's known committed/restorable
-  //    frontier (6 > 5) is refused with a terminal 400.
+  // Forging a counter past the foreign peer's committed frontier (1 > 0) is
+  // refused with a terminal 400.
   const refused = await stagedBind(fixture);
-  const forgedForeignPeer = encodeVersionVectorCounters({ [peerId]: 6 });
+  const forgedForeignPeer = encodeVersionVectorCounters({ [peerId]: 1 });
   await expect(
     bindForTest({
       blobId: refused.blobId,
@@ -227,23 +222,5 @@ test("bind refuses uncommitted counters past another user's peer frontier while 
       },
     }),
   ).rejects.toMatchObject({ status: 400 });
-
-  // 2. An honest member whose local document still holds pre-purge ops within
-  //    `restorableEndCounter` (5 <= 5) is NOT refused at bind time.
-  const allowed = await stagedBind(fixture);
-  const restorableForeignPeer = encodeVersionVectorCounters({ [peerId]: 5 });
-  await bindForTest({
-    blobId: allowed.blobId,
-    owner: fixture.owner,
-    request: {
-      ...allowed.request,
-      documentVersionVector: mergeVersionVectors([
-        allowed.request.documentVersionVector,
-        restorableForeignPeer,
-      ]),
-    },
-  });
-  expect(await activeBoundBlobIds(fixture.document.id)).toEqual([
-    allowed.blobId,
-  ]);
+  expect(await activeBoundBlobIds(fixture.document.id)).toEqual([]);
 }, 20_000);

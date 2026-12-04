@@ -1,13 +1,11 @@
 import {
   isContainerProjectionInvalidationHint,
-  isDocumentPeerRestoreAllowedEvent,
   isDocumentUpdateCreatedEvent,
 } from "../../../../data/documents/documentSync";
 import { sequenceUnchanged } from "../../../../workflows/documents/sync/syncLane";
 import { resumeAfterAncestorRepairHint } from "../ancestorRepairPark";
 import type { DocumentStoreState } from "../state";
 import { invalidateDocumentWriterProjection } from "../writerProjectionGeneration";
-import { resumeDocumentPeerRestoreOnHint } from "./peerRestorePark";
 import {
   allowDocumentStoreRemoteSync,
   markDocumentStoreRemoteSyncPending,
@@ -117,21 +115,6 @@ export function handleDocumentRemoteEvents(
     projectionInvalidated &&
     resumeAfterAncestorRepairHint(state)
   ) {
-    scheduleSync();
-  }
-
-  const peerRestoreAllowed =
-    documentId !== null &&
-    documentId !== undefined &&
-    nextEvents.some(
-      (event) =>
-        (isDocumentPeerRestoreAllowedEvent(event) &&
-          event.documentId === documentId) ||
-        (typeof event === "object" &&
-          event !== null &&
-          Reflect.get(event, "type") === "resync_required"),
-    );
-  if (peerRestoreAllowed && resumeDocumentPeerRestoreOnHint(state)) {
     scheduleSync();
   }
 

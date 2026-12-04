@@ -145,28 +145,29 @@ refuses a write that extends a peer another user owns
 ([peer owner](../glossary/sync.md#peer-owner)), so once a device's peer has
 committed, another user can preempt its later operations only by recreating
 the document from history; the refused device then moves them to a fresh peer
-([peer ownership](../sync/peer-ownership.md)). Only a billing
-purge of a whole organization frees a document's id, and the owner's devices
-recreate it by republishing local history under the same id
-(`recoverPurgedOrganization`). The purge reserves each freed container and
-document id for that owner, and the server refuses it to every other user
+([peer ownership](../sync/peer-ownership.md)). A billing purge of a whole
+organization removes its remote rows and reserves each purged container and
+document id for the owner
 ([reserved ids](../developer/billing/billing-purge-recovery.md#reserved-ids)), so
-nobody who learned an id from history can stall that recovery. A purge of one
-document is permanent: a create of its id is refused
-with 409 "Document was permanently purged". The server also refuses an update
-that depends on an operation nobody committed, and readers void one whose
-payload depends on other operations than it declares, so another user cannot
-make a device alone accept an update by depending on that device's unsent
-operations ([dependencies](../sync/peer-ownership.md#dependencies)), except on a
-peer that the owner's recovery from a stale copy left unowned. A member the
-owner re-invites can claim such a peer if it acts before a device holding the
-peer's operations relays them, an accepted residual
-([residuals](../sync/peer-ownership.md#residuals)). Such a recovery also lowers
-committed frontiers below what other devices saw committed. A device refused
-at one sends the lost operations again under their own ids, or, where the
-recovery claimed the peer for the owner, keeps its edits queued until a device
-of the owner restores it; it never writes them again under a fresh peer
-([after a stale recreation](../sync/peer-ownership.md#after-a-stale-recreation)).
+nobody who learned an id from history can squat on it. Owner recovery
+(`recoverPurgedOrganization`) derives fresh deterministic replacement container
+and document ids per replacement organization using HKDF-SHA256 keyed by the
+owner's enrolled epoch-1 user key so the owner's own devices converge under one
+user while re-invited non-owner members receive recreated folders as fresh
+shares instead of rebinding pre-purge CRDT copies onto the owner's recreated
+streams. (Residual: a removed device of the owner retains the epoch-1 secret
+from before removal, though its device session is revoked so it cannot read
+replacement organization ids or write to the replacement organization.) A purge
+of one document is permanent: a create of its id is refused with 409 "Document
+was permanently purged". The server also refuses an update that depends on an
+operation nobody committed, and readers void one whose payload depends on other
+operations than it declares, so another user cannot make a device alone accept
+an update by depending on that device's unsent operations
+([dependencies](../sync/peer-ownership.md#dependencies)). Where the owner's own
+devices recover from copies at different depths and one sees a committed
+frontier below what it previously saw committed on a dependency, it relays the
+missing operations under their own ids without writing them again under a fresh
+peer ([billing purge recovery](../sync/peer-ownership.md#billing-purge-recovery)).
 An update whose payload fails the Loro runtime, or ends the reader's process
 while the app is visible, holds a reader's sync of that document for up to
 three process lifetimes before it is void

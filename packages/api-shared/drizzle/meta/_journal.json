@@ -169,6 +169,13 @@
       "when": 1796356689660,
       "tag": "0023_device_signed_policy_states",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796407819251,
+      "tag": "0024_drop_purged_document_peer_owners",
+      "breakpoints": true
     }
   ]
 }

@@ -284,6 +284,7 @@ export class Tearleads {
         session: () => this.session,
       }),
       deviceKeys: this.deviceKeys,
+      onRemoteSyncReset: () => this.rotateDomainScope(),
       onUserDeviceChainSeeded: (seeded) => this.seedUserDeviceChain(seeded),
       onUserIdentityAvailable: (...args) => this.pinLocalUserIdentity(...args),
       primeProvisionedState: (input) => this.primeProvisionedState(input),
@@ -416,25 +417,25 @@ export class Tearleads {
 
   private bindDomainScopeLifecycle(session: Session): void {
     this.domainScopeKey = this.currentDomainScopeKey();
-    this.database.subscribe(() => {
+    const syncScopeAndKeys = () => {
       this.syncDomainScope();
       this.keepDeviceKeyForSession(session);
-    });
-    this.identity.subscribe(() => {
-      this.syncDomainScope();
-      this.keepDeviceKeyForSession(session);
-    });
+    };
+    this.database.subscribe(syncScopeAndKeys);
+    this.identity.subscribe(syncScopeAndKeys);
     // The device key signs only in the session it opened: sign-out, a
     // session the host restored, and another identity each drop it.
     session.subscribe(() => this.keepDeviceKeyForSession(session));
-    sessionLifetime(session).onBoundary = () => {
-      const previous = this.domainScopeValue;
-      this.domainScopeKey = this.currentDomainScopeKey();
-      this.domainScopeValue = createDomainScope();
-      this.deviceFirst.dispose();
-      disposeDomainSyncCoordinator(previous);
-      this.events.clear();
-    };
+    sessionLifetime(session).onBoundary = () => this.rotateDomainScope();
+  }
+
+  private rotateDomainScope(): void {
+    const previous = this.domainScopeValue;
+    this.domainScopeKey = this.currentDomainScopeKey();
+    this.domainScopeValue = createDomainScope();
+    this.deviceFirst.dispose();
+    disposeDomainSyncCoordinator(previous);
+    this.events.clear();
   }
 
   private currentEncryptionKeyScope(session: Session) {

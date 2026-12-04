@@ -96,6 +96,26 @@ conflicting purge checkpoint stops the restore before it changes local data.
 Restoring an older snapshot preserves known document purges, founders, identity
 pins, grant retirements, security incidents, and monotone checkpoints.
 
+### Interaction with billing-purge recovery
+
+Because personal-organization
+[billing-purge recovery](./developer/billing/billing-purge-recovery.md)
+derives fresh container and document IDs for the replacement organization:
+
+- **Owner device restoring a pre-purge backup.** Restoring an older backup of a
+  purged personal organization keeps all local Loro history and trust anchors
+  intact. Running `recoverPurgedOrganization` from that restored database
+  derives the same deterministic replacement IDs (using the owner's enrolled
+  user-key epoch secret and the replacement organization ID) and merges the
+  restored history into the replacement organization without peer-ownership
+  conflicts.
+- **Re-invited member restoring a pre-purge backup.** A non-owner member's
+  archived pre-purge folders and documents keep their old IDs and old
+  organization scope, which stay disjoint from the replacement organization's
+  freshly derived IDs. Restoring a pre-purge backup does not rebind old CRDT
+  streams onto recreated folders or collide with re-shared documents; re-shared
+  folders hydrate as fresh shares alongside the archived pre-purge local copy.
+
 The SDK streams each verified attachment into the local blob store, then
 rebuilds and migrates the database inside a SQLite transaction. If that
 transaction fails, SQLite rolls it back and the SDK attempts to undo each

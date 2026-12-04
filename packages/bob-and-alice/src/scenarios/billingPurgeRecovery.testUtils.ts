@@ -5,9 +5,10 @@ import { until } from "../harness/until";
 import type { Folder, SharedDocument, User, World } from "../harness/world";
 
 /** Runs the full billing-purge replacement flow, starting a trial when required. */
-async function recoverPersonalOrganization(
+export async function recoverPersonalOrganization(
   device: Device,
   purgedOrganizationId: string,
+  options?: { readonly expectBillingRequired?: boolean },
 ) {
   const firstAttempt = await device.sdk.session
     .recoverPurgedOrganization(purgedOrganizationId)
@@ -16,7 +17,18 @@ async function recoverPersonalOrganization(
       (error: unknown) => ({ kind: "error" as const, error }),
     );
   if (firstAttempt.kind === "recovered") {
-    throw new Error("Expected billing-required error before starting a trial");
+    if (options?.expectBillingRequired !== false) {
+      throw new Error(
+        "Expected billing-required error before starting a trial",
+      );
+    }
+    if (!firstAttempt.result) {
+      throw device.failure("purged organization recovery returned null");
+    }
+    expect(firstAttempt.result.replacedOrganizationId).toBe(
+      purgedOrganizationId,
+    );
+    return firstAttempt.result;
   }
   if (
     !(
@@ -24,7 +36,7 @@ async function recoverPersonalOrganization(
       PurgedOrganizationRecoveryBillingRequiredError
     )
   ) {
-    throw new Error("Expected PurgedOrganizationRecoveryBillingRequiredError");
+    throw firstAttempt.error;
   }
   const billingError = firstAttempt.error;
   const trial = await device.sdk.organizations.startTrial(
@@ -114,7 +126,7 @@ export async function connectDocumentRealtime(input: {
   return { close: () => ws.close(), frames };
 }
 
-/** Recovers `staleOwner` after a purge and waits for `document` to republish. */
+/** Recovers `staleOwner` after a purge and waits for `document` to republish under fresh derived ids. */
 export async function recoverAndRepublishDocument(input: {
   readonly document: SharedDocument;
   readonly expectedSeedText: string;
@@ -139,8 +151,22 @@ export async function recoverAndRepublishDocument(input: {
   recoveredTree.requestSync();
   await ownerDevice.idle();
 
+  const recoveredNode = recoveredTree
+    .getSnapshot()
+    .nodes.find((node) => node.name === input.folder.name);
+  if (!recoveredNode) {
+    throw ownerDevice.failure(
+      `recovered folder ${input.folder.name} missing from replacement tree`,
+    );
+  }
+  expect(recoveredNode.id).not.toBe(input.folder.id);
+  const recoveredFolder: Folder = {
+    id: recoveredNode.id,
+    name: input.folder.name,
+  };
+
   const recoveredDocStore = ownerDevice.sdk.documents.open({
-    containerId: input.folder.id,
+    containerId: recoveredFolder.id,
     localId: input.staleDocLocalId,
   });
   await recoveredDocStore.ensureInitialized();
@@ -150,19 +176,56 @@ export async function recoverAndRepublishDocument(input: {
   await ownerDevice.idle();
   await until(
     async () =>
-      recoveredDocStore.getSnapshot().documentId ===
-        input.document.documentId &&
+      recoveredDocStore.getSnapshot().documentId !== null &&
       !(
         await ownerDevice.sdk.containerContents
           .documentQueries()
           .listPendingWrites()
-      ).some(
-        (item) =>
-          item.localId === input.staleDocLocalId ||
-          item.remoteId === input.document.documentId,
-      ),
+      ).some((item) => item.localId === input.staleDocLocalId),
     "recovered folder and document to republish",
   );
+  const recoveredDocumentId = recoveredDocStore.getSnapshot().documentId;
+  if (!recoveredDocumentId) {
+    throw ownerDevice.failure("recovered document has no remote id");
+  }
+  expect(recoveredDocumentId).not.toBe(input.document.documentId);
   expect(recoveredDocStore.getSnapshot().text).toBe(input.expectedSeedText);
-  return { ownerDevice, recovered, recoveredDocStore };
+
+  const recoveredDocument: SharedDocument = {
+    containerId: recoveredFolder.id,
+    documentId: recoveredDocumentId,
+  };
+  input.world.model.addContainer({
+    containerId: recovered.containerId,
+    owner: input.owner.userId,
+    parentId: null,
+  });
+  if (
+    recoveredNode.parentId &&
+    recoveredNode.parentId !== recovered.containerId
+  ) {
+    input.world.model.addContainer({
+      containerId: recoveredNode.parentId,
+      owner: input.owner.userId,
+      parentId: recovered.containerId,
+    });
+  }
+  input.world.model.addContainer({
+    containerId: recoveredFolder.id,
+    owner: input.owner.userId,
+    parentId: recoveredNode.parentId ?? recovered.containerId,
+  });
+  input.world.model.addDocument(
+    recoveredDocument.documentId,
+    recoveredFolder.id,
+    input.expectedSeedText,
+  );
+
+  return {
+    ownerDevice,
+    recovered,
+    recoveredDocStore,
+    recoveredDocument,
+    recoveredFolder,
+  };
 }

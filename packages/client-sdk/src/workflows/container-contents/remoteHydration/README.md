@@ -34,11 +34,11 @@ placement against durable checkpoints.
 A held folder keeps its organization and metadata document id. Hydration loads
 the held binding (in-memory state, else the durable row or retained dormant
 metadata). A listing that repeats a held ordinary binding needs no second proof.
-A conflicting proof requires the session user's own signed create, or a signed
-replacement chain from the held organization's durably pinned founder. For a
-shared rehome, the new folder must also be created by that founder. Proof reads
-require current access to the destination folder; former membership alone does
-not disclose replacement IDs. The rebind resets the metadata record's remote
+A conflicting proof requires the session user's own signed create; folders
+created by another user stay bound to their original organization and metadata
+document id (post-purge re-shared folders arrive as fresh shares under newly
+derived ids instead of rebinding held copies). When the session user's own
+create rebinds a held folder, the rebind resets the metadata record's remote
 stream and keeps queued edits. Other conflicts are refused before placement
 pins advance or the role is cached. Metadata-mutation and hydration-commit
 transactions recheck the durable binding; a conflicting dormant record is

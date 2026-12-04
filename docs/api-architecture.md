@@ -98,7 +98,6 @@ Read surfaces:
 | List container documents by lane | `POST /containers/documents/query` |
 | Query container writer projections | `POST /containers/writer-projections/query` |
 | Page a container's KEK rotation log | `GET /containers/:containerId/kek-log` |
-| Get a re-shared container's replacement lineage | `GET /containers/:containerId/replacement-authorizations/:replacesOrganizationId` |
 | Query document writer projections | `POST /documents/writer-projections/query` |
 | Get staged rotation-baseline status | `GET /documents/:documentId/baseline-stages/:baselineId` |
 | Get a document purge proof | `GET /documents/:documentId/purge` |

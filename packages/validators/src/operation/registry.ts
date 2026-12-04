@@ -33,7 +33,6 @@ import {
   listContainerDocumentLanesOperation,
   listContainerParentLanesOperation,
 } from "./containerReads";
-import { getContainerReplacementAuthorizationsOperation } from "./containerReplacement";
 import {
   cancelDevicePairingOperation,
   completeDevicePairingOperation,
@@ -53,7 +52,6 @@ import {
   stageDocumentBaselineSegmentOperation,
 } from "./documentBaselineStages";
 import {
-  allowDocumentPeerRestoreOperation,
   createDocumentOperation,
   getDocumentPurgeProofOperation,
   linkDocumentOperation,
@@ -154,7 +152,6 @@ import {
 // Name each imported operation type instead of expanding every Zod schema in
 // the emitted declaration; the exact readonly tuple and runtime order stay intact.
 export const protocolOperations: readonly [
-  typeof getContainerReplacementAuthorizationsOperation,
   typeof getHealthOperation,
   typeof challengeOperation,
   typeof destroySessionOperation,
@@ -190,7 +187,6 @@ export const protocolOperations: readonly [
   typeof getDocumentAttributionOperation,
   typeof listDocumentAttributionRangesOperation,
   typeof createDocumentOperation,
-  typeof allowDocumentPeerRestoreOperation,
   typeof getDocumentPurgeProofOperation,
   typeof linkDocumentOperation,
   typeof purgeDocumentOperation,
@@ -259,7 +255,6 @@ export const protocolOperations: readonly [
   typeof documentSyncOperation,
   typeof queryDocumentPullsOperation,
 ] = [
-  getContainerReplacementAuthorizationsOperation,
   getHealthOperation,
   challengeOperation,
   destroySessionOperation,
@@ -295,7 +290,6 @@ export const protocolOperations: readonly [
   getDocumentAttributionOperation,
   listDocumentAttributionRangesOperation,
   createDocumentOperation,
-  allowDocumentPeerRestoreOperation,
   getDocumentPurgeProofOperation,
   linkDocumentOperation,
   purgeDocumentOperation,

@@ -461,7 +461,6 @@ export async function commitSyncDocumentWrites(
     documentInsertedInTransaction,
     executor: input.tx,
     fingerprint: input.fingerprint,
-    hasRestoredPeerOwners: createdDocument?.hasRestoredPeerOwners ?? true,
     organizationId: currentTargets.organizationId,
     request: input.request,
     signingAuthority: input.signingAuthority,

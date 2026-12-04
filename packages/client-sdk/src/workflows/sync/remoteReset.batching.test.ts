@@ -77,6 +77,7 @@ test("remote reset batches organizations beyond SQLite bind limits", async () =>
     const result = await clearRemoteSyncState(boundedExecSql, {
       organizationId,
       replacement: {
+        idDerivationSecret: new Uint8Array(32).fill(6),
         organizationId: "batch-reset-new-organization",
         rootContainerId: "batch-reset-new-root",
       },

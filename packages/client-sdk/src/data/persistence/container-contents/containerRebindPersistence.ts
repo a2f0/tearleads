@@ -22,12 +22,11 @@ function sameBinding(
 }
 
 /**
- * Move a held folder to the binding its own user re-created it under: purged
- * organization recovery re-homes folders under their existing ids. Local
- * content and queued edits follow, as they do on the recovering device, and
- * the metadata record's remote stream starts over at the new target. An
- * already-applied re-home succeeds; any other change to the held binding since
- * it was read returns false and changes nothing.
+ * Move a held folder to the binding its own user re-created it under (when an
+ * owner's own signed create explicitly re-homes a container id). Local content
+ * and queued edits follow, and the metadata record's remote stream starts over
+ * at the new target. An already-applied re-home succeeds; any other change to
+ * the held binding since it was read returns false and changes nothing.
  */
 export async function rebindStoredHeldContainer(
   execSql: ExecSql,
