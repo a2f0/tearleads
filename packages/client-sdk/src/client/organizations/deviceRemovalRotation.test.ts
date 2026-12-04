@@ -270,3 +270,45 @@ test("a higher-epoch removal does not join an in-flight lower-epoch rotation or 
     close();
   }
 });
+
+test("flushPendingPersonalOrgRotation inspects stale envelopes on any install at keyEpoch > 1 even without a local marker", async () => {
+  const { close, execSql } = await createTestExecSql("cross-device-rotation");
+  try {
+    const scope = {
+      identityTrustDomain: "https://api.example.test",
+      userId: "user-cross-device",
+    };
+    const database = { execSql, id: "db-cross", status: "ready" as const };
+    const logged: Array<{ message: string | Error; cause: unknown }> = [];
+
+    // Epoch 1 with no marker is a fast no-op (no remote inspection).
+    const epoch1 = await flushPendingPersonalOrgRotation({
+      currentKeyEpoch: 1,
+      database,
+      identityTrustDomain: scope.identityTrustDomain,
+      logError: (message, cause) => logged.push({ message, cause }),
+      runtime: stubRuntime(),
+      stillCurrent: () => true,
+      userId: scope.userId,
+    });
+    expect(epoch1).toEqual({ status: "none" });
+    expect(logged).toEqual([]);
+
+    // Epoch > 1 with no local marker inspects the personal org for stale
+    // envelopes so another surviving install recovers if the removing install
+    // went offline before rotating.
+    const epoch2 = await flushPendingPersonalOrgRotation({
+      currentKeyEpoch: 2,
+      database,
+      identityTrustDomain: scope.identityTrustDomain,
+      logError: (message, cause) => logged.push({ message, cause }),
+      runtime: stubRuntime(),
+      stillCurrent: () => true,
+      userId: scope.userId,
+    });
+    expect(epoch2.status).toBe("failed");
+    expect(logged).toHaveLength(1);
+  } finally {
+    close();
+  }
+});

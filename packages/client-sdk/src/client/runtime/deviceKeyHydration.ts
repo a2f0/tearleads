@@ -98,6 +98,10 @@ export {
 export interface UserEncryptionKeyHydrator {
   dispose(): void;
   hydrate(scope: DeviceEncryptionKeyScope): void;
+  notifyEnrolledKeysReady(
+    scope: DeviceEncryptionKeyScope,
+    keyEpochCount: number,
+  ): void;
   retryUnenrolled(scope: DeviceEncryptionKeyScope): void;
   scheduleDeferredEnrollmentRetry(scope: DeviceEncryptionKeyScope): void;
   syncChainProgress(progress: UserDeviceChainProgress): Promise<void>;
@@ -411,6 +415,9 @@ export function createUserEncryptionKeyHydrator(
       input.deviceKeys.invalidateRefreshers();
     },
     hydrate: (scope) => void runHydrate(scope, false),
+    notifyEnrolledKeysReady: (scope, keyEpochCount) => {
+      onEnrolledKeysReady(scope, keyEpochCount, generation);
+    },
     retryUnenrolled: (scope) => void runHydrate(scope, true),
     scheduleDeferredEnrollmentRetry: deferredRetry.schedule,
     syncChainProgress,

@@ -1,3 +1,4 @@
+import type { DomainScope } from "../../data/shared/domainScope";
 import {
   clearPendingPersonalOrgRotation,
   loadPendingPersonalOrgRotation,
@@ -9,7 +10,7 @@ import type { InternalRuntime } from "../runtime/workflowRuntime";
 import { createCurrentPrincipalMutation } from "./currentPrincipalMutations";
 
 export type PersonalOrgRotationOutcome =
-  | { readonly rotated: true }
+  | { readonly rotated: true; readonly skipped?: boolean | undefined }
   | { readonly rotated: false; readonly reason: string };
 
 export type PendingPersonalOrgRotationFlushOutcome =
@@ -17,35 +18,111 @@ export type PendingPersonalOrgRotationFlushOutcome =
   | { readonly status: "rotated" }
   | { readonly status: "failed"; readonly reason: string };
 
-const inFlightPersonalOrgRotations = new Map<
-  string,
-  Promise<PersonalOrgRotationOutcome>
->();
-const scopeRotationTails = new Map<string, Promise<unknown>>();
+interface RotationQueueState {
+  readonly inFlight: Map<string, Promise<PersonalOrgRotationOutcome>>;
+  readonly tails: Map<string, Promise<unknown>>;
+}
+
+function createRotationQueueState(): RotationQueueState {
+  return { inFlight: new Map(), tails: new Map() };
+}
+
+const rotationQueueByScope = new WeakMap<DomainScope, RotationQueueState>();
+const fallbackRotationQueue = createRotationQueueState();
+
+function rotationQueueFor(runtime: InternalRuntime): RotationQueueState {
+  const domainScope = runtime.workflowInput().state?.domainScope;
+  if (!domainScope) return fallbackRotationQueue;
+  let state = rotationQueueByScope.get(domainScope);
+  if (!state) {
+    state = createRotationQueueState();
+    rotationQueueByScope.set(domainScope, state);
+  }
+  return state;
+}
 
 function runSerializedPersonalOrgRotation(
+  runtime: InternalRuntime,
   scopeKey: string,
   targetKeyEpoch: number,
   run: () => Promise<PersonalOrgRotationOutcome>,
 ): Promise<PersonalOrgRotationOutcome> {
+  const queue = rotationQueueFor(runtime);
   const epochKey = `${scopeKey}:${targetKeyEpoch}`;
-  const existing = inFlightPersonalOrgRotations.get(epochKey);
+  const existing = queue.inFlight.get(epochKey);
   if (existing) return existing;
-  const previous = scopeRotationTails.get(scopeKey) ?? Promise.resolve();
+  const previous = queue.tails.get(scopeKey) ?? Promise.resolve();
   const promise = previous
     .catch(() => undefined)
     .then(run)
     .finally(() => {
-      if (inFlightPersonalOrgRotations.get(epochKey) === promise) {
-        inFlightPersonalOrgRotations.delete(epochKey);
+      if (queue.inFlight.get(epochKey) === promise) {
+        queue.inFlight.delete(epochKey);
       }
-      if (scopeRotationTails.get(scopeKey) === promise) {
-        scopeRotationTails.delete(scopeKey);
+      if (queue.tails.get(scopeKey) === promise) {
+        queue.tails.delete(scopeKey);
       }
     });
-  inFlightPersonalOrgRotations.set(epochKey, promise);
-  scopeRotationTails.set(scopeKey, promise);
+  queue.inFlight.set(epochKey, promise);
+  queue.tails.set(scopeKey, promise);
   return promise;
+}
+
+function selfEnvelopeNeedsRotation(
+  envelopes: ReadonlyArray<{
+    readonly userId: string;
+    readonly userKeyEpoch: number;
+  }>,
+  userId: string,
+  minUserKeyEpoch: number,
+): boolean {
+  const self = envelopes.find((entry) => entry.userId === userId);
+  return self !== undefined && self.userKeyEpoch < minUserKeyEpoch;
+}
+
+async function selectPersonalOrgGroupsToRotate(input: {
+  readonly minUserKeyEpoch: number | undefined;
+  readonly mutateOrg: NonNullable<
+    ReturnType<typeof createRuntimeCurrentOrganizationMutation>
+  >;
+  readonly organizationId: string;
+  readonly signerUserId: string;
+  readonly stillCurrent: () => boolean;
+}) {
+  return input.mutateOrg(
+    {
+      organizationId: input.organizationId,
+      signerUserId: input.signerUserId,
+      stillCurrent: input.stillCurrent,
+    },
+    async (context) => {
+      const adminGroupId = context.descriptor.adminGroupId;
+      const memberGroupId = context.descriptor.memberGroupId;
+      if (input.minUserKeyEpoch === undefined) {
+        return {
+          adminGroupId,
+          memberGroupId,
+          rotateAdmins: true,
+          rotateMembers: true,
+        };
+      }
+      const members = await context.readGroup(memberGroupId);
+      return {
+        adminGroupId,
+        memberGroupId,
+        rotateAdmins: selfEnvelopeNeedsRotation(
+          context.admins.current.currentMemberEnvelopes.envelopes,
+          input.signerUserId,
+          input.minUserKeyEpoch,
+        ),
+        rotateMembers: selfEnvelopeNeedsRotation(
+          members.current.currentMemberEnvelopes.envelopes,
+          input.signerUserId,
+          input.minUserKeyEpoch,
+        ),
+      };
+    },
+  );
 }
 
 /**
@@ -53,12 +130,16 @@ function runSerializedPersonalOrgRotation(
  * reserved groups, their directory, and all granted containers including the
  * personal root) after another device is removed from the user's device chain.
  *
+ * When `minUserKeyEpoch` is provided, skips any reserved group whose self
+ * member envelope already targets `>= minUserKeyEpoch`.
+ *
  * Returns whether rotation completed so `devices.remove()` can surface
  * `personalOrgRotated` to callers if rotation failed or the session ended
  * before completion.
  */
 export async function rotatePersonalOrganizationAfterDeviceRemoval(input: {
   readonly logError: (message: string | Error, cause?: unknown) => void;
+  readonly minUserKeyEpoch?: number | undefined;
   readonly runtime: InternalRuntime;
   readonly stillCurrent: () => boolean;
 }): Promise<PersonalOrgRotationOutcome> {
@@ -98,17 +179,17 @@ export async function rotatePersonalOrganizationAfterDeviceRemoval(input: {
         reason: "Organization mutation runtime is unavailable",
       };
     }
-    const { adminGroupId, memberGroupId } = await mutateOrg(
-      {
+    const { adminGroupId, memberGroupId, rotateAdmins, rotateMembers } =
+      await selectPersonalOrgGroupsToRotate({
+        minUserKeyEpoch: input.minUserKeyEpoch,
+        mutateOrg,
         organizationId,
         signerUserId,
         stillCurrent: input.stillCurrent,
-      },
-      async (context) => ({
-        adminGroupId: context.descriptor.adminGroupId,
-        memberGroupId: context.descriptor.memberGroupId,
-      }),
-    );
+      });
+    if (!rotateAdmins && !rotateMembers) {
+      return { rotated: true, skipped: true };
+    }
     if (!input.stillCurrent()) {
       return { rotated: false, reason: "Sign-in ended before rotation" };
     }
@@ -126,11 +207,15 @@ export async function rotatePersonalOrganizationAfterDeviceRemoval(input: {
         reason: "Principal mutation runtime is unavailable",
       };
     }
-    await mutateCurrent(adminGroupId, { kind: "rotate" });
+    if (rotateAdmins) {
+      await mutateCurrent(adminGroupId, { kind: "rotate" });
+    }
     if (!input.stillCurrent()) {
       return { rotated: false, reason: "Sign-in ended during rotation" };
     }
-    await mutateCurrent(memberGroupId, { kind: "rotate" });
+    if (rotateMembers) {
+      await mutateCurrent(memberGroupId, { kind: "rotate" });
+    }
     return { rotated: true };
   } catch (error) {
     input.logError(
@@ -197,11 +282,13 @@ export async function recordAndRotatePersonalOrganizationAfterDeviceRemoval(inpu
     ? `${dbId}:${scope.identityTrustDomain}:${scope.userId}`
     : `${dbId}:anon:${input.userId ?? ""}`;
   const outcome = await runSerializedPersonalOrgRotation(
+    input.runtime,
     scopeKey,
     input.targetKeyEpoch,
     () =>
       rotatePersonalOrganizationAfterDeviceRemoval({
         logError: input.logError,
+        minUserKeyEpoch: input.targetKeyEpoch,
         runtime: input.runtime,
         stillCurrent: input.stillCurrent,
       }),
@@ -223,7 +310,10 @@ export async function recordAndRotatePersonalOrganizationAfterDeviceRemoval(inpu
 
 /**
  * Retries any pending personal organization rotation recorded for this user
- * once the install holds enrolled encryption keys covering the pending epoch.
+ * once the install holds enrolled encryption keys covering the pending epoch,
+ * and on any surviving enrolled install at `currentKeyEpoch > 1` checks
+ * whether personal-org Admins/Members envelopes still target an older epoch
+ * (e.g. if another install removed a device and went offline before rotating).
  */
 export async function flushPendingPersonalOrgRotation(input: {
   readonly currentKeyEpoch: number;
@@ -250,16 +340,26 @@ export async function flushPendingPersonalOrgRotation(input: {
     userId: input.userId,
   };
   const pendingEpoch = await loadPendingPersonalOrgRotation(execSql, scope);
-  if (pendingEpoch === null || input.currentKeyEpoch < pendingEpoch) {
+  const hasSatisfiedPendingMarker =
+    pendingEpoch !== null && input.currentKeyEpoch >= pendingEpoch;
+  const shouldInspectStaleEnvelopes =
+    pendingEpoch === null && input.currentKeyEpoch > 1;
+  if (!hasSatisfiedPendingMarker && !shouldInspectStaleEnvelopes) {
     return { status: "none" };
   }
+  const targetKeyEpoch =
+    pendingEpoch === null
+      ? input.currentKeyEpoch
+      : Math.max(pendingEpoch, input.currentKeyEpoch);
   const scopeKey = `${input.database.id ?? ""}:${scope.identityTrustDomain}:${scope.userId}`;
   const outcome = await runSerializedPersonalOrgRotation(
+    input.runtime,
     scopeKey,
-    input.currentKeyEpoch,
+    targetKeyEpoch,
     () =>
       rotatePersonalOrganizationAfterDeviceRemoval({
         logError: input.logError,
+        minUserKeyEpoch: targetKeyEpoch,
         runtime: input.runtime,
         stillCurrent: input.stillCurrent,
       }),
@@ -267,15 +367,17 @@ export async function flushPendingPersonalOrgRotation(input: {
   if (!outcome.rotated) {
     return { status: "failed", reason: outcome.reason };
   }
-  await clearPendingPersonalOrgRotation(
-    execSql,
-    scope,
-    input.currentKeyEpoch,
-  ).catch((error: unknown) => {
-    input.logError(
-      "Failed to clear pending personal organization rotation",
-      error,
+  if (hasSatisfiedPendingMarker) {
+    await clearPendingPersonalOrgRotation(execSql, scope, targetKeyEpoch).catch(
+      (error: unknown) => {
+        input.logError(
+          "Failed to clear pending personal organization rotation",
+          error,
+        );
+      },
     );
-  });
-  return { status: "rotated" };
+  }
+  return outcome.skipped && !hasSatisfiedPendingMarker
+    ? { status: "none" }
+    : { status: "rotated" };
 }

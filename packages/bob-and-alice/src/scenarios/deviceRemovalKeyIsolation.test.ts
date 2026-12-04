@@ -387,3 +387,85 @@ test("removed device loses access to newly rotated personal root, documents, and
 
   expectNoSecurityIncidents(world);
 }, 300_000);
+
+test("a surviving enrolled device with no local pending marker rotates stale personal-org groups when the removing device failed to rotate", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const aliceLaptop = await world.restartDevice(alice);
+  const aliceTablet = await world.restartDevice(
+    alice,
+    await world.newDevice(alice),
+  );
+  const alicePhone = await world.restartDevice(
+    alice,
+    await world.newDevice(alice),
+  );
+  const alicePhoneId = (await currentSession(alicePhone)).deviceId;
+  if (!alicePhoneId) throw new Error("expected alice phone device");
+
+  const aliceDirectory =
+    await aliceLaptop.sdk.organizations.loadDirectoryAndGroups();
+  const aliceAdminGroupId = aliceDirectory?.groups.find(
+    (group) =>
+      group.isBuiltin && group.groupId !== aliceDirectory.memberGroupId,
+  )?.groupId;
+  if (!aliceAdminGroupId) throw new Error("expected alice admin group");
+
+  // Simulate the removing device committing the device removal (advancing
+  // userKeyEpoch 1 -> 2) while failing its immediate personal-org rotation
+  // (e.g. losing connectivity immediately after PUT /auth/device-state).
+  aliceLaptop.transport.overrideResponses(
+    (req) => req.method === "POST" || req.path.includes("/principals/"),
+    () => new Response("offline", { status: 503 }),
+  );
+  const removeOutcome = await aliceLaptop.sdk.devices.remove(alicePhoneId);
+  expect(removeOutcome).toEqual({
+    personalOrgRotated: false,
+    status: "removed",
+    thisInstall: false,
+  });
+
+  // Confirm Admins still wraps to epoch 1 right after the failed rotation.
+  const readGroupEnvelopeEpoch = async (
+    device: Device,
+    groupId: string,
+  ): Promise<number | null> => {
+    const res = await fetch(
+      `${device.apiOrigin}/principals/group/${groupId}/policy`,
+      {
+        headers: {
+          authorization: `Bearer ${device.sdk.session.authToken}`,
+        },
+      },
+    );
+    if (res.status === 202) return null;
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      currentMemberEnvelopes: {
+        envelopes: Array<{ userId: string; userKeyEpoch: number }>;
+      };
+    };
+    const self = body.currentMemberEnvelopes.envelopes.find(
+      (env) => env.userId === alice.userId,
+    );
+    if (!self) throw new Error(`expected self envelope in group ${groupId}`);
+    return self.userKeyEpoch;
+  };
+  const aliceMemberGroupId = aliceDirectory?.memberGroupId;
+  if (!aliceMemberGroupId) throw new Error("expected alice member group");
+  expect(await readGroupEnvelopeEpoch(aliceTablet, aliceAdminGroupId)).toBe(1);
+  expect(await readGroupEnvelopeEpoch(aliceTablet, aliceMemberGroupId)).toBe(1);
+
+  // Alice's surviving tablet NEVER performed the removal and has NO local
+  // pending_personal_org_rotations marker. Signing in recovers epoch 2 and
+  // automatically detects and rotates the stale personal-org groups to epoch 2.
+  const restartedTablet = await world.restartDevice(alice, aliceTablet);
+  await until(
+    async () =>
+      (await readGroupEnvelopeEpoch(restartedTablet, aliceAdminGroupId)) ===
+        2 &&
+      (await readGroupEnvelopeEpoch(restartedTablet, aliceMemberGroupId)) === 2,
+    "surviving tablet with no local marker to auto-rotate stale personal-org Admins and Members groups to epoch 2",
+  );
+  expectNoSecurityIncidents(world);
+}, 180_000);

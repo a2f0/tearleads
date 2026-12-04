@@ -37,10 +37,12 @@ key. Policy states, leave requests, and replacement authorizations are still
 signed with the seed-derived signing key. Removing a device ends its sessions,
 rotates the user encryption key epoch (so a removed device's own keys and
 previously held epoch secrets cannot unwrap new direct-user shares or rotated
-personal org keys; `devices.remove()` records a durable pending rotation marker,
-rotates personal organization keys immediately when online, surfaces
-`personalOrgRotated` on the outcome, and retries automatically on subsequent
-sign-in or key hydration if the immediate rotation could not complete), stops
+personal org `Admins`/`Members` keys; `devices.remove()` records a durable
+pending rotation marker, rotates personal organization `Admins` and `Members`
+keys immediately when online, surfaces `personalOrgRotated` on the outcome, and
+any surviving enrolled install at a newer key epoch automatically detects and
+rotates stale personal-org `Admins`/`Members` envelopes on sign-in or key
+hydration; custom groups and shared organizations rotate in later stages), stops
 its device key signing in, and stops the API accepting what it signs, but an
 install that still holds the recovery phrase can still sign in, recover newer
 key epochs with the root recovery key, and sign with the root key; taking that

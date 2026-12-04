@@ -269,8 +269,15 @@ export class Tearleads {
         log: this.log,
         onEnrollmentDeferred: (scope) =>
           this.userEncryptionKeyHydrator.scheduleDeferredEnrollmentRetry(scope),
-        onUserEncryptionKeysChanged: (scope, secretKeys) =>
-          this.deviceKeys.adoptUserEncryptionKeys(secretKeys, scope),
+        onUserEncryptionKeysChanged: (scope, secretKeys) => {
+          this.deviceKeys.adoptUserEncryptionKeys(secretKeys, scope);
+          if (secretKeys.length > 0) {
+            this.userEncryptionKeyHydrator.notifyEnrolledKeysReady(
+              scope,
+              secretKeys.length,
+            );
+          }
+        },
         session: () => this.session,
       }),
       deviceKeys: this.deviceKeys,
