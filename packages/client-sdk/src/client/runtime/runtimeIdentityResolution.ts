@@ -1,7 +1,4 @@
-import {
-  parseArtifactSigner,
-  type UserDeviceChainProgress,
-} from "@tearleads/crypto";
+import type { UserDeviceChainProgress } from "@tearleads/crypto";
 import type { PrincipalHistoryProtectionLease } from "../../data/principals/principalHistoryProtection";
 import {
   runWithSecurityIncidentReporting,
@@ -40,13 +37,6 @@ export function createRuntimeIdentityResolution(
     readonly identityTrustDomain: string | null;
     readonly onOwnUserDeviceChainProgress?:
       | ((progress: UserDeviceChainProgress) => Promise<void>)
-      | undefined;
-    readonly readArtifactSigner?:
-      | (() => {
-          readonly deviceName: string;
-          readonly fingerprint: string;
-          readonly publicKey?: Uint8Array | undefined;
-        } | null)
       | undefined;
     readonly reportSecurityIncident: SecurityIncidentReporter;
     readonly session: Pick<Session, "userId" | "organizationId">;
@@ -87,20 +77,12 @@ export function createRuntimeIdentityResolution(
   // workflow verifying it reports it, as it does any other verification
   // failure of that artifact.
   const {
-    resolveDeviceSigner: rawDeviceSigner,
+    resolveDeviceSigner: deviceSigner,
     resolveUserDeviceChain: rawUserDeviceChain,
     seedChain,
   } = createUserDeviceChainResolver(
     createApiUserDeviceChainSource(dependencies.api),
   );
-  const deviceSigner = dependencies.readArtifactSigner
-    ? withLocalDeviceSignerShortCircuit({
-        fallback: rawDeviceSigner,
-        readArtifactSigner: dependencies.readArtifactSigner,
-        readRootFingerprint: () => dependencies.identity.signingFingerprint,
-        readUserId: () => dependencies.session.userId,
-      })
-    : rawDeviceSigner;
   const userDeviceChain: UserDeviceChainResolver = async (
     identity,
     options,
@@ -255,41 +237,5 @@ export function bindSessionIdentityResolver(
     }
     cached = { epoch: signIn.epoch, resolve: bound };
     return bound;
-  };
-}
-
-/**
- * Resolves this install's own already-verified enrolled device signing key
- * locally when a citation names its current verified device state, avoiding a
- * redundant `GET /auth/device-states/:userId` round trip during local priming.
- */
-function withLocalDeviceSignerShortCircuit(input: {
-  readonly fallback: DeviceSignerResolver;
-  readonly readArtifactSigner: () => {
-    readonly deviceName: string;
-    readonly fingerprint: string;
-    readonly publicKey?: Uint8Array | undefined;
-  } | null;
-  readonly readRootFingerprint: () => string | null;
-  readonly readUserId: () => string | null;
-}): DeviceSignerResolver {
-  return async (identity, citation) => {
-    const local = input.readArtifactSigner();
-    if (
-      local?.publicKey &&
-      input.readUserId() === identity.userId &&
-      input.readRootFingerprint() === identity.signingKeyFingerprint &&
-      local.fingerprint === citation.signingKeyFingerprint
-    ) {
-      const parsed = parseArtifactSigner(local.deviceName);
-      if (
-        parsed.kind === "device" &&
-        parsed.deviceId === citation.deviceId &&
-        parsed.stateHash === citation.stateHash
-      ) {
-        return local.publicKey;
-      }
-    }
-    return input.fallback(identity, citation);
   };
 }

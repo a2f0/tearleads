@@ -232,10 +232,7 @@ export function createRuntime(
   const readyExecSql = () => sessionExecutor(dependencies);
   const runtimeSubscription = createRuntimeSubscription(dependencies);
   const identityResolution = createRuntimeIdentityResolution(
-    {
-      ...dependencies,
-      readArtifactSigner: () => currentDeviceArtifactSigner(dependencies),
-    },
+    dependencies,
     readyExecSql,
     () => runtimeSubscription.recoveryGeneration,
   );

@@ -38,13 +38,13 @@ export function resolveRegistrationPreconditions(
 export function adoptEnrolledUserEncryptionKeys(
   dependencies: SessionDependencies,
   enrolled: {
-    readonly encapsulationKeyFingerprint?: string | undefined;
+    readonly encapsulationKeyFingerprint: string;
     readonly userId: string;
     readonly keyEpochSecrets: readonly Uint8Array[];
-    readonly progress?: UserDeviceChainProgress | undefined;
+    readonly progress: UserDeviceChainProgress;
   },
   rootFingerprint: string | null,
-  rootKeys?: {
+  rootKeys: {
     readonly encapsulationPublicKey: Uint8Array;
     readonly signingPublicKey: Uint8Array;
   },
@@ -57,12 +57,7 @@ export function adoptEnrolledUserEncryptionKeys(
       userId: enrolled.userId,
     },
   );
-  if (
-    enrolled.progress &&
-    enrolled.encapsulationKeyFingerprint &&
-    rootFingerprint &&
-    rootKeys
-  ) {
+  if (rootFingerprint) {
     dependencies.onUserDeviceChainSeeded?.({
       encapsulationKeyFingerprint: enrolled.encapsulationKeyFingerprint,
       encapsulationPublicKey: rootKeys.encapsulationPublicKey,

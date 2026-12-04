@@ -226,6 +226,10 @@ async function persistRegisteredDeviceEnrollment(input: {
     authoredDeviceState,
   } = input;
   if (!(registerInput.isIdentityCurrent?.() ?? true)) return;
+  const encapsulationKeyFingerprint = await toFingerprint(
+    registerInput.encapsulationKeyPair.publicKey,
+  );
+  if (!(registerInput.isIdentityCurrent?.() ?? true)) return;
   await saveUserDeviceEnrollment(
     createExecSql(registerInput.dbClient),
     {
@@ -246,10 +250,9 @@ async function persistRegisteredDeviceEnrollment(input: {
       }
     },
   );
+  if (!(registerInput.isIdentityCurrent?.() ?? true)) return;
   registerInput.onDeviceEnrolled?.({
-    encapsulationKeyFingerprint: await toFingerprint(
-      registerInput.encapsulationKeyPair.publicKey,
-    ),
+    encapsulationKeyFingerprint,
     userId: newUserId,
     keyEpochSecrets: [epoch1Secret],
     progress: authoredDeviceState.progress,

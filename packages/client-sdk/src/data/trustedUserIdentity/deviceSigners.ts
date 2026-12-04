@@ -159,6 +159,37 @@ async function extendChain(
   );
 }
 
+function mergeVerifiedChainProgress(
+  held: UserDeviceChainProgress | null,
+  candidate: UserDeviceChainProgress,
+  identity: ValidatedUserIdentityCandidate,
+): UserDeviceChainProgress {
+  if (
+    candidate.userId !== identity.userId ||
+    candidate.rootSigningKeyFingerprint !== identity.signingKeyFingerprint ||
+    candidate.rootRecoveryKeyFingerprint !==
+      identity.encapsulationKeyFingerprint ||
+    candidate.head.version < 1 ||
+    candidate.head.version !== candidate.stateHashes.length
+  ) {
+    throw new KeyingVerificationError(
+      "object_mismatch",
+      `device chain progress does not match trusted identity for ${identity.userId}`,
+    );
+  }
+  if (!held) return candidate;
+  const shared = Math.min(
+    held.stateHashes.length,
+    candidate.stateHashes.length,
+  );
+  for (let i = 0; i < shared; i += 1) {
+    if (held.stateHashes[i] !== candidate.stateHashes[i]) {
+      throw equivocation(identity.userId);
+    }
+  }
+  return candidate.head.version > held.head.version ? candidate : held;
+}
+
 /**
  * Resolves device chains and device signers from each user's chain, verified
  * from the user's trusted root identity and held for the life of the resolver.
@@ -197,7 +228,15 @@ export function createUserDeviceChainResolver(source: UserDeviceChainSource): {
         const held = chains.get(key) ?? null;
         if (satisfiedBy(held)) return held;
         const extended = await extendChain(source, identity, held);
-        if (extended) chains.set(key, extended);
+        if (extended) {
+          const merged = mergeVerifiedChainProgress(
+            chains.get(key) ?? null,
+            extended,
+            identity,
+          );
+          chains.set(key, merged);
+          return merged;
+        }
         return extended;
       });
     reads.set(key, read);
@@ -249,12 +288,13 @@ export function createUserDeviceChainResolver(source: UserDeviceChainSource): {
     identity: ValidatedUserIdentityCandidate,
     progress: UserDeviceChainProgress,
   ): void => {
-    if (progress.userId !== identity.userId) return;
     const key = chainKey(identity);
-    const held = chains.get(key);
-    if (!held || progress.head.version > held.head.version) {
-      chains.set(key, progress);
-    }
+    const merged = mergeVerifiedChainProgress(
+      chains.get(key) ?? null,
+      progress,
+      identity,
+    );
+    chains.set(key, merged);
   };
 
   return { resolveDeviceSigner, resolveUserDeviceChain, seedChain };
