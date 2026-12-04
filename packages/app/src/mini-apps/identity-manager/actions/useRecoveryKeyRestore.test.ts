@@ -26,10 +26,15 @@ beforeEach(() => {
   restoreSeedPhrase.mockImplementation(() => Promise.resolve());
   login.mockClear();
   const identity = spyOn(Identity, "useIdentity").mockImplementation(() => ({
+    completeDevicePairing: async () => ({
+      reason: "unavailable",
+      status: "unavailable",
+    }),
     createIdentity: async () => false,
     destroyKey: async () => false,
     generateKey: async () => false,
     persistSession: async () => false,
+    rootIdentity: null,
     switchIdentity: async () => false,
     restoreSeedPhrase,
     seedPhrase: null,

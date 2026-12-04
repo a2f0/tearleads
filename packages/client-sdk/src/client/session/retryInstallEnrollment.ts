@@ -31,15 +31,23 @@ export async function retryInstallEnrollment(input: {
 }): Promise<"enrolled" | "removed" | "unavailable" | "superseded"> {
   const execSql = input.database.execSql;
   const identitySnapshot = input.identity.snapshot;
-  const { encapsulationKeyPair, signingKeyPair } = identitySnapshot;
+  const { encapsulationKeyPair, rootIdentity, signingKeyPair } =
+    identitySnapshot;
+  const resolvedRootIdentity =
+    rootIdentity ??
+    (signingKeyPair && encapsulationKeyPair
+      ? {
+          encapsulationPublicKey: encapsulationKeyPair.publicKey,
+          signingPublicKey: signingKeyPair.signingPublicKey,
+        }
+      : null);
   if (
     input.database.status !== "ready" ||
     !execSql ||
     !input.session.isAuthenticated ||
     !input.scope.userId ||
     input.session.userId !== input.scope.userId ||
-    !encapsulationKeyPair ||
-    !signingKeyPair
+    !resolvedRootIdentity
   ) {
     return "superseded";
   }
@@ -56,6 +64,10 @@ export async function retryInstallEnrollment(input: {
     isCurrent,
     onEnrolledKeyEpochSecrets: (secrets) => {
       captured.secrets = secrets;
+    },
+    rootIdentity: {
+      rootRecoveryPublicKey: resolvedRootIdentity.encapsulationPublicKey,
+      rootSigningPublicKey: resolvedRootIdentity.signingPublicKey,
     },
     rootRecoveryKeyPair: encapsulationKeyPair,
     rootSigningKeyPair: signingKeyPair,

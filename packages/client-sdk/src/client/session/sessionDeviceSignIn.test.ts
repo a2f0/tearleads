@@ -127,17 +127,16 @@ test("an install that is not enrolled signs in with the root key", async () => {
   ]);
 });
 
-test("a device key the server no longer knows falls back to the root key", async () => {
-  const { artifactSigner, attempts, identity, session } = await harness({
+test("a device key the server no longer knows fails sign-in without falling back to the root key", async () => {
+  const { artifactSigner, attempts, session } = await harness({
     deviceKey,
     unknown: [deviceKey.fingerprint],
   });
-  await expect(session.login()).resolves.toBe(true);
+  await expect(session.login()).resolves.toBe(false);
   expect(attempts.map((attempt) => attempt.fingerprint)).toEqual([
     deviceKey.fingerprint,
-    identity.signingFingerprint ?? "",
   ]);
-  // A key the server refused signs nothing.
+  expect(session.isAuthenticated).toBe(false);
   expect(artifactSigner()).toBeNull();
 });
 
@@ -165,7 +164,7 @@ test("a sign-in that is refused after the server answered adopts no key", async 
   expect(artifactSigner()).toBeNull();
 });
 
-test("a refused renewal stops signing with the device key", async () => {
+test("a refused renewal clears authentication and stops signing with the device key", async () => {
   const state = { unknown: [] as string[] };
   const { artifactSigner, session } = await harness({
     deviceKey,
@@ -173,9 +172,10 @@ test("a refused renewal stops signing with the device key", async () => {
   });
   await session.login();
   expect(artifactSigner()).toEqual(deviceKey);
-  // The device was removed: the renewal signs in with the root key.
+  // The device was removed: renewal fails without silently falling back to root.
   state.unknown.push(deviceKey.fingerprint);
-  await expect(session.renewExpired()).resolves.toBe(true);
+  await expect(session.renewExpired()).resolves.toBe(false);
+  expect(session.isAuthenticated).toBe(false);
   expect(artifactSigner()).toBeNull();
 });
 
@@ -210,22 +210,8 @@ test("an unreachable server does not fall back to the root key", async () => {
   expect(session.isAuthenticated).toBe(false);
 });
 
-test("a renewal whose device key was refused enrolls again", async () => {
+test("a renewal whose device key is accepted does not re-run enrollment", async () => {
   const enrolled: string[] = [];
-  const refused = await harness({
-    deviceKey,
-    unknown: [deviceKey.fingerprint],
-    enrollDevice: async ({ userId }) => {
-      enrolled.push(userId);
-    },
-  });
-  await refused.session.login();
-  expect(enrolled).toEqual(["user-1"]);
-  // The device key is refused again at renewal, so enrollment runs again
-  // and can find the removal; an accepted key leaves a renewal alone.
-  await expect(refused.session.renewExpired()).resolves.toBe(true);
-  expect(enrolled).toEqual(["user-1", "user-1"]);
-
   const accepted = await harness({
     deviceKey,
     enrollDevice: async ({ userId }) => {
@@ -233,20 +219,20 @@ test("a renewal whose device key was refused enrolls again", async () => {
     },
   });
   await accepted.session.login();
-  await accepted.session.renewExpired();
-  expect(enrolled).toEqual(["user-1", "user-1", "user-1"]);
+  await expect(accepted.session.renewExpired()).resolves.toBe(true);
+  expect(enrolled).toEqual(["user-1"]);
 });
 
-test("a device removed between challenge and verify falls back to the root key", async () => {
-  const { attempts, identity, session } = await harness({
+test("a device removed between challenge and verify fails without falling back to the root key", async () => {
+  const { attempts, session } = await harness({
     deviceKey,
     removedAtVerify: [deviceKey.fingerprint],
   });
-  await expect(session.login()).resolves.toBe(true);
+  await expect(session.login()).resolves.toBe(false);
   expect(attempts.map((attempt) => attempt.fingerprint)).toEqual([
     deviceKey.fingerprint,
-    identity.signingFingerprint ?? "",
   ]);
+  expect(session.isAuthenticated).toBe(false);
 });
 
 test("another sign-in's leftover verify refusal does not excuse an outage", async () => {

@@ -97,7 +97,7 @@ export function useIdentityOnboarding(
     identityTransitionInFlight,
     localIdentityRestoreSettled,
     restoreSeedPhrase,
-    signingKeyPair,
+    signingFingerprint,
   } = useIdentity();
   const available =
     enabled &&
@@ -105,7 +105,7 @@ export function useIdentityOnboarding(
     localIdentityRestoreSettled &&
     !identityDestroyed &&
     !identityTransitionInFlight &&
-    signingKeyPair === null;
+    signingFingerprint === null;
   const { agreeToTerms, confirmBackup, isCurrent, nextPhase, send, state } =
     useOnboardingTransitions();
   const navigate = useCallback(

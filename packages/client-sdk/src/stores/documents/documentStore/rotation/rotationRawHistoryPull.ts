@@ -39,7 +39,7 @@ export function assertRotationRecoveryPrerequisites(state: DocumentStoreState) {
   const documentId = state.record?.documentId;
   if (
     !author ||
-    !encapsulationKeyPair ||
+    unwrapSecretKeysFromRuntimeCrypto(state.runtime.crypto) === null ||
     !documentId ||
     !state.runtime.auth.isAuthenticated ||
     !state.runtime.state.online

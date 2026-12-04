@@ -25,6 +25,7 @@ test("identity generation creates a seed-backed key package", async () => {
 
   expect(result.seedPhrase.split(" ")).toHaveLength(24);
   expect(identity.seedPhrase).toBe(result.seedPhrase);
+  if (keyPackage.version !== 1) throw new Error("Expected v1 key package");
   expect(keyPackage.seedPhrase).toBe(result.seedPhrase);
 });
 
@@ -40,6 +41,7 @@ test("identity seed phrases restore deterministic key pairs", async () => {
   source.destroy();
   await source.importKeyPackage(JSON.parse(JSON.stringify(keyPackage)));
 
+  if (keyPackage.version !== 1) throw new Error("Expected v1 key package");
   expect(keyPackage.seedPhrase).toBe(seedPhrase);
   expect(source.seedPhrase).toBe(seedPhrase);
   expect(source.signingFingerprint).toBe(signingFingerprint);

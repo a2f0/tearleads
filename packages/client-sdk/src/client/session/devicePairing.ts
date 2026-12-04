@@ -25,6 +25,8 @@ import {
   deadlined,
   MAX_ATTEMPTS,
   readOwnChain,
+  resolveChainMutationSigner,
+  resolveRecoveryTarget,
   rootIdentity,
   scopeOf,
   standing,
@@ -185,19 +187,10 @@ async function attemptApprovePairing(
       ? stored
       : null;
 
-  const keyEpochSecrets = await recoverUserKeyEpochSecrets(
-    activeOwnDevice
-      ? {
-          verified: head,
-          deviceId: activeOwnDevice.deviceId,
-          secretKey: activeOwnDevice.encapsulationKeyPair.secretKey,
-        }
-      : {
-          verified: head,
-          deviceId: null,
-          secretKey: input.rootRecoveryKeyPair.secretKey,
-        },
-  );
+  const keyEpochSecrets = await recoverUserKeyEpochSecrets({
+    verified: head,
+    ...resolveRecoveryTarget(input, activeOwnDevice),
+  });
 
   // If the exact device (id + both public keys) is already active from an earlier retry, reuse the head hash.
   const alreadyActive = progress.devices.some(
@@ -228,16 +221,7 @@ async function attemptApprovePairing(
     ],
     removeDeviceIds: [],
     keyEpochSecrets,
-    signer: activeOwnDevice
-      ? {
-          kind: "device",
-          deviceId: activeOwnDevice.deviceId,
-          signingPrivateKey: activeOwnDevice.signingKeyPair.signingPrivateKey,
-        }
-      : {
-          kind: "root",
-          signingPrivateKey: input.rootSigningKeyPair.signingPrivateKey,
-        },
+    signer: resolveChainMutationSigner(input, activeOwnDevice),
     signedAt: new Date().toISOString(),
   });
   if (!input.isCurrent()) throw new Unavailable("the sign-in ended");
@@ -289,7 +273,19 @@ async function ensurePairingRendezvousStillLive(
     record.pairingId !== candidate.pairingId ||
     record.deviceId !== candidate.deviceId ||
     record.signingPublicKey !== candidate.signingPublicKey ||
-    record.encapsulationPublicKey !== candidate.encapsulationPublicKey
+    record.encapsulationPublicKey !== candidate.encapsulationPublicKey ||
+    !verifyDevicePairingRequest({
+      deviceId: record.deviceId,
+      encapsulationPublicKey: record.encapsulationPublicKey,
+      selfSignature: record.selfSignature,
+      signingPublicKey: record.signingPublicKey,
+    }) ||
+    computeDevicePairingCommitment({
+      deviceId: record.deviceId,
+      encapsulationPublicKey: record.encapsulationPublicKey,
+      pairingId: record.pairingId,
+      signingPublicKey: record.signingPublicKey,
+    }) !== candidate.commitmentHex
   ) {
     throw new KeyingVerificationError(
       "hash_mismatch",
@@ -304,12 +300,9 @@ async function completePairingRendezvous(
   candidate: DevicePairingCandidate,
   headStateHash: string,
 ): Promise<ApproveDevicePairingOutcome | null> {
-  const rootSigningPublicKey = bytesToBase64(
-    input.rootSigningKeyPair.signingPublicKey,
-  );
-  const rootRecoveryPublicKey = bytesToBase64(
-    input.rootRecoveryKeyPair.publicKey,
-  );
+  const identity = rootIdentity(input);
+  const rootSigningPublicKey = bytesToBase64(identity.rootSigningPublicKey);
+  const rootRecoveryPublicKey = bytesToBase64(identity.rootRecoveryPublicKey);
   const approvalTag = computeDevicePairingApprovalTag({
     headStateHash,
     pairingId: candidate.pairingId,

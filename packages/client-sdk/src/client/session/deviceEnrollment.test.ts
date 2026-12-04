@@ -198,7 +198,9 @@ test("an install the chain removed erases its secrets and stays removed", async 
       keyEpochSecrets: [...secrets, createUserKeyEpochSecret()],
       signer: {
         kind: "root",
-        signingPrivateKey: laptop.input.rootSigningKeyPair.signingPrivateKey,
+        signingPrivateKey:
+          laptop.input.rootSigningKeyPair?.signingPrivateKey ??
+          new Uint8Array(),
       },
       signedAt: new Date().toISOString(),
     });

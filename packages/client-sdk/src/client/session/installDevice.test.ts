@@ -340,7 +340,8 @@ test("an unenrolled install removing another device still triggers personal-org 
         snapshot: {
           encapsulationKeyPair: unenrolled.input.rootRecoveryKeyPair,
           signingFingerprint: await toFingerprint(
-            unenrolled.input.rootSigningKeyPair.signingPublicKey,
+            unenrolled.input.rootSigningKeyPair?.signingPublicKey ??
+              new Uint8Array(),
           ),
           signingKeyPair: unenrolled.input.rootSigningKeyPair,
         } as Identity["snapshot"],

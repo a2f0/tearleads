@@ -69,7 +69,7 @@ async function deferredFirstUpdateCandidate(
  */
 export async function ensureRemoteDocumentCarryingFirstUpdate(input: {
   readonly currentDoc: DocumentState;
-  readonly encapsulationKeyPair: EncapsulationKeyPair;
+  readonly encapsulationKeyPair: EncapsulationKeyPair | null;
   readonly generation: DocumentStoreSyncGeneration;
   readonly nextRecord: DocumentRecord;
   readonly onCarried: (carried: CarriedFirstUpdate) => void;

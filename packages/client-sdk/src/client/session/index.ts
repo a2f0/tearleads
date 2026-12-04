@@ -5,6 +5,7 @@ import {
   removeNativeSubscriptionRestoreProvisioningAttempt,
 } from "../../workflows/registration";
 import type { ClearRemoteSyncStateResult } from "../../workflows/sync";
+import type { DevicePairingSessionCommitter } from "./devicePairingTypes";
 import {
   emptySessionSnapshot,
   hostSessionUpdate,
@@ -25,7 +26,10 @@ import {
   sessionLifetime,
 } from "./sessionLifetime";
 import { userSessionsFromResponse } from "./sessionListing";
-import { authenticateSession } from "./sessionLogin";
+import {
+  authenticateSession,
+  commitDeviceAuthenticatedSession as commitDeviceSession,
+} from "./sessionLogin";
 import { createSessionOrganization } from "./sessionOrganizationCreation";
 import {
   clearSessionRemoteSyncState,
@@ -57,9 +61,10 @@ import type {
 
 export { sessionLifetime } from "./sessionLifetime";
 
-export function createSession(
-  dependencies: SessionDependencies,
-): Session & { renewExpired(): Promise<boolean> } {
+export function createSession(dependencies: SessionDependencies): Session & {
+  commitDeviceAuthenticatedSession: DevicePairingSessionCommitter;
+  renewExpired(): Promise<boolean>;
+} {
   return new SessionService(dependencies);
 }
 
@@ -77,39 +82,32 @@ class SessionService implements Session {
     return sessionLifetime(this).currentSignIn(purpose);
   }
 
-  get authToken(): string | null {
+  // Accessors delegated to snapshotValue.
+  get authToken() {
     return this.snapshotValue.authToken;
   }
-
-  get containerId(): string | null {
+  get containerId() {
     return this.snapshotValue.containerId;
   }
-
-  get defaultOrganizationId(): string | null {
+  get defaultOrganizationId() {
     return this.snapshotValue.defaultOrganizationId;
   }
-
-  get isAuthenticated(): boolean {
+  get isAuthenticated() {
     return this.snapshotValue.isAuthenticated;
   }
-
-  get isRoot(): boolean {
+  get isRoot() {
     return this.snapshotValue.isRoot;
   }
-
-  get organizationId(): string | null {
+  get organizationId() {
     return this.snapshotValue.organizationId;
   }
-
-  get snapshot(): SessionSnapshot {
+  get snapshot() {
     return this.snapshotValue;
   }
-
-  get syncEnabled(): boolean {
+  get syncEnabled() {
     return this.syncEnabledValue;
   }
-
-  get userId(): string | null {
+  get userId() {
     return this.snapshotValue.userId;
   }
 
@@ -148,21 +146,20 @@ class SessionService implements Session {
     return result;
   }
 
+  /** Returns this identity's sessions. */
   async listSessions(): Promise<UserSession[]> {
     return userSessionsFromResponse(await this.dependencies.api.listSessions());
   }
-
-  async clearRemoteSyncState(
+  clearRemoteSyncState(
     organizationId: string,
   ): Promise<ClearRemoteSyncStateResult> {
     return clearSessionRemoteSyncState(this.dependencies, this, organizationId);
   }
-
   async destroySession(sessionId: string): Promise<boolean> {
-    const response = await this.dependencies.api.destroySession(sessionId);
-    return response?.message === "ok";
+    return (
+      (await this.dependencies.api.destroySession(sessionId))?.message === "ok"
+    );
   }
-
   login(challengeHex?: string, twoFactor?: SessionTwoFactorCode) {
     return authenticateSession(
       this.dependencies,
@@ -172,8 +169,22 @@ class SessionService implements Session {
     );
   }
 
+  commitDeviceAuthenticatedSession(
+    input: Parameters<typeof commitDeviceSession>[3],
+  ): Promise<void> {
+    return commitDeviceSession(
+      this.dependencies,
+      this,
+      this.identityAcknowledgments,
+      input,
+    );
+  }
+
   renewExpired = (): Promise<boolean> => {
-    if (!this.authToken || !this.dependencies.identity.signingKeyPair) {
+    const hasIdentity =
+      this.dependencies.identity.rootIdentity !== null ||
+      this.dependencies.identity.signingKeyPair !== null;
+    if (!this.authToken || !hasIdentity) {
       this.clearAuthentication(true);
       return Promise.resolve(false);
     }
@@ -358,13 +369,10 @@ class SessionService implements Session {
 
   prepareNativeSubscriptionRestoreOrganization(
     options?: CreateOrganizationOptions,
-  ): Promise<SessionCreateOrganizationResult | null> {
+  ) {
     return this.createOrganization(options, undefined, true);
   }
-
-  async completeNativeSubscriptionRestoreOrganization(
-    organizationId: string,
-  ): Promise<boolean> {
+  async completeNativeSubscriptionRestoreOrganization(organizationId: string) {
     const userId = this.userId;
     const dbClient = this.dependencies.database.client;
     const identitySnapshot = this.dependencies.identity.snapshot;
@@ -380,8 +388,7 @@ class SessionService implements Session {
       userId,
     });
   }
-
-  async recoverPurgedOrganization(
+  recoverPurgedOrganization(
     organizationId: string,
     options?: CreateOrganizationOptions,
   ): Promise<SessionRecoverOrganizationResult | null> {
@@ -392,16 +399,13 @@ class SessionService implements Session {
       options,
     );
   }
-
   setAuthToken(authToken: string | null): void {
     if (authToken === null) this.logout();
     else this.setSnapshot({ ...this.snapshotValue, authToken });
   }
-
   setContainerId(containerId: string | null): void {
     this.setSnapshot({ ...this.snapshotValue, containerId });
   }
-
   setContext(context: SessionContext): void {
     this.commitContext(...hostSessionUpdate(context));
   }

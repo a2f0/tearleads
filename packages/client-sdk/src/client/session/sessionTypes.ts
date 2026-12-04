@@ -21,8 +21,12 @@ export type { SessionRegistrationRefusal } from "./sessionIdentityTrust";
 
 export type DeviceEnroller = (input: {
   readonly userId: string;
-  readonly rootSigningKeyPair: SigningKeyPair;
-  readonly rootRecoveryKeyPair: EncapsulationKeyPair;
+  readonly rootIdentity: {
+    readonly rootRecoveryPublicKey: Uint8Array;
+    readonly rootSigningPublicKey: Uint8Array;
+  };
+  readonly rootSigningKeyPair?: SigningKeyPair | null | undefined;
+  readonly rootRecoveryKeyPair?: EncapsulationKeyPair | null | undefined;
   readonly isCurrent: () => boolean;
 }) => Promise<void>;
 

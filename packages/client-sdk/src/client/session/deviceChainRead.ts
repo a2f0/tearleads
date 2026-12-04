@@ -1,0 +1,166 @@
+import type { ApiClient } from "@tearleads/api-client";
+import {
+  type UserDeviceChainProgress,
+  type UserDeviceKeys,
+  type UserDeviceStateLink,
+  type UserRootIdentity,
+  userDeviceStateCheckpoint,
+  verifyUserDeviceChain,
+  verifyUserDeviceHeadArtifacts,
+} from "@tearleads/crypto";
+import {
+  type LocalUserIdentityCandidate,
+  saveUserDeviceEnrollment,
+} from "../../data/trustedUserIdentity";
+import type { Database } from "../runtime/database";
+
+/** A chain is at most 8192 states, served 64 to a page. */
+const MAX_CHAIN_PAGES = 256;
+
+export class Unavailable extends Error {}
+
+export interface DeviceChainReadInput {
+  readonly api: Pick<
+    ApiClient,
+    "getUserDeviceChainResult" | "getUserDeviceKeysResult"
+  >;
+  readonly isCurrent: () => boolean;
+  readonly request: {
+    readonly reportErrors: false;
+    readonly signal: AbortSignal;
+  };
+  readonly userId: string;
+}
+
+/**
+ * Appends one served page and reports whether the chain has reached its
+ * head. A page must continue exactly where the last one stopped.
+ */
+function appendPage(
+  links: UserDeviceStateLink[],
+  page: {
+    readonly head: { readonly version: number } | null;
+    readonly links: readonly UserDeviceStateLink[];
+  },
+): boolean {
+  if (!page.head) {
+    if (links.length > 0 || page.links.length > 0) {
+      throw new Unavailable("the served device chain has links and no head");
+    }
+    return true;
+  }
+  page.links.forEach((link, index) => {
+    if (link.state.version !== links.length + index + 1) {
+      throw new Unavailable("the served device chain page is out of order");
+    }
+  });
+  links.push(...page.links);
+  if (links.length >= page.head.version) return true;
+  if (page.links.length === 0) {
+    throw new Unavailable("the served device chain does not reach its head");
+  }
+  return false;
+}
+
+/**
+ * Reads the whole chain and verifies it. The read is bounded, so a server
+ * cannot keep a sign-in reading.
+ */
+export async function readChain(
+  input: DeviceChainReadInput,
+  identity: UserRootIdentity,
+): Promise<UserDeviceChainProgress | null> {
+  const links: UserDeviceStateLink[] = [];
+  for (let pages = 0; ; pages += 1) {
+    if (pages >= MAX_CHAIN_PAGES) {
+      throw new Unavailable("the served device chain does not reach its head");
+    }
+    const page = await input.api.getUserDeviceChainResult(
+      input.userId,
+      links.length,
+      input.request,
+    );
+    if (!page.ok) throw new Unavailable(page.message);
+    if (!input.isCurrent()) throw new Unavailable("the sign-in ended");
+    if (appendPage(links, page.data)) break;
+  }
+  if (links.length === 0) return null;
+  const verified = await verifyUserDeviceChain({ identity, links });
+  if (!verified.ok) throw verified.error;
+  return verified.value;
+}
+
+/**
+ * The head's envelopes and keyring, checked against the verified chain, or
+ * null when the chain moved between the two reads and must be read again.
+ */
+export async function readVerifiedHead(
+  input: DeviceChainReadInput,
+  progress: UserDeviceChainProgress,
+) {
+  const keys = await input.api.getUserDeviceKeysResult(input.request);
+  if (!keys.ok) throw new Unavailable(keys.message);
+  if (keys.data.head.stateHash !== progress.stateHashes.at(-1)) return null;
+  const verified = await verifyUserDeviceHeadArtifacts({
+    progress,
+    keyEnvelopes: keys.data.keyEnvelopes,
+    sealedUserKeyring: keys.data.sealedUserKeyring,
+  });
+  if (!verified.ok) throw verified.error;
+  return verified.value;
+}
+
+export async function revokeSessionBestEffort(
+  api: Pick<ApiClient, "logout">,
+  token: string,
+): Promise<void> {
+  try {
+    await api.logout(token);
+  } catch {
+    // Best effort: temporary session expires on its own.
+  }
+}
+
+export async function persistEnrolledDeviceIdentity(input: {
+  readonly database: Pick<Database, "execSql">;
+  readonly deviceKeys: UserDeviceKeys;
+  readonly execSql: NonNullable<Database["execSql"]>;
+  readonly identityTrustDomain: string;
+  readonly keyEpochSecrets: readonly Uint8Array[];
+  readonly pinLocalUserIdentity: (
+    userId: string,
+    candidate: LocalUserIdentityCandidate,
+    assertCurrent?: () => void,
+  ) => Promise<void>;
+  readonly progress: UserDeviceChainProgress;
+  readonly rootFingerprint: string;
+  readonly rootRecoveryPublicKey: Uint8Array;
+  readonly rootSigningPublicKey: Uint8Array;
+  readonly userId: string;
+}): Promise<ReturnType<typeof userDeviceStateCheckpoint>> {
+  const checkpoint = userDeviceStateCheckpoint(input.progress);
+  await input.pinLocalUserIdentity(input.userId, {
+    encapsulationPublicKey: input.rootRecoveryPublicKey,
+    signingKeyFingerprint: input.rootFingerprint,
+    signingPublicKey: input.rootSigningPublicKey,
+  });
+  await saveUserDeviceEnrollment(
+    input.execSql,
+    { identityTrustDomain: input.identityTrustDomain, userId: input.userId },
+    {
+      checkpoint,
+      deviceId: input.deviceKeys.deviceId,
+      encapsulationKeyPair: input.deviceKeys.encapsulationKeyPair,
+      keyEpochSecrets: input.keyEpochSecrets,
+      signingKeyPair: input.deviceKeys.signingKeyPair,
+      status: "enrolled",
+    },
+    () => {
+      if (input.database.execSql !== input.execSql) {
+        throw new Unavailable("local database changed during enrollment");
+      }
+    },
+    { allowRecoveryReplacement: true },
+  );
+  return checkpoint;
+}

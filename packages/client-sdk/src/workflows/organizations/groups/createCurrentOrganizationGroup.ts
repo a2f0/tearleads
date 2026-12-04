@@ -46,7 +46,7 @@ async function assertUniqueOrganizationGroupName(input: {
   readonly signerUserId: string;
   readonly signingFingerprint: string;
   readonly signingKeyPair: SigningKeyPair;
-  readonly creatorEncapsulationKeyPair: EncapsulationKeyPair;
+  readonly creatorEncapsulationKeyPair?: EncapsulationKeyPair | undefined;
   readonly currentUserSecretKey?: UnwrapSecretKey | null | undefined;
   readonly identityTrustDomain: string;
   readonly reportSecurityIncident: SecurityIncidentReporter;
@@ -91,7 +91,7 @@ export async function createCurrentOrganizationGroup(input: {
   >;
   readonly context: CurrentOrganizationMutationContext;
   readonly identityTrustDomain: string;
-  readonly creatorEncapsulationKeyPair: EncapsulationKeyPair;
+  readonly creatorEncapsulationKeyPair?: EncapsulationKeyPair | undefined;
   readonly currentUserSecretKey?: UnwrapSecretKey | null | undefined;
   readonly execSql: ExecSql;
   readonly metadataAccess: ReturnType<typeof createGroupMetadataAccess>;
@@ -135,7 +135,8 @@ export async function createCurrentOrganizationGroup(input: {
       // envelope still opens the kept directory key.
       currentUserSecretKey:
         input.currentUserSecretKey ??
-        input.creatorEncapsulationKeyPair.secretKey,
+        input.creatorEncapsulationKeyPair?.secretKey ??
+        null,
       descriptor: context.descriptor,
       groupHeads: replaceOrganizationGroupHead({
         descriptor: context.descriptor,

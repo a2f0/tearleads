@@ -639,18 +639,30 @@ device a host persists with the session. See
 
 ### Devices
 
-`tearleads.devices` lists, renames, pairs, and removes the devices of the
-signed-in user's [device chain](../user-device-state.md): `list()` returns each
-active device as a `UserDeviceSummary` (`deviceId`, `addedAt`, `isThisInstall`,
-`label`), `rename(deviceId, label)` returns a `RenameUserDeviceOutcome`, and
-`remove(deviceId)` returns a `RemoveUserDeviceOutcome` (`removed` with
-`thisInstall` and optional `personalOrgRotated`, `not_active`, or
-`unavailable`). To approve a new device via public-key pairing, an existing
-signed-in install calls `inspectPairing(rawToken)` and
-`approvePairing(candidate, options)` (`DevicePairingCandidate`,
-`InspectDevicePairingOutcome`, `ApproveDevicePairingOutcome`). The root entry
-point exports those types and the facade's type, `UserDevices`. Sessions report
-the device that opened them as `UserSession.deviceId`.
+`tearleads.devices` lists, renames, pairs, recovers, and removes the devices of
+the signed-in user's [device chain](../user-device-state.md): `list()` returns
+each active device as a `UserDeviceSummary` (`deviceId`, `addedAt`,
+`isThisInstall`, `label`), `rename(deviceId, label)` returns a
+`RenameUserDeviceOutcome`, and `remove(deviceId)` returns a
+`RemoveUserDeviceOutcome` (`removed` with `thisInstall` and optional
+`personalOrgRotated`, `not_active`, or `unavailable`). To approve a new device
+via public-key pairing, an existing signed-in install calls
+`inspectPairing(rawToken)` and `approvePairing(candidate, options)`
+(`DevicePairingCandidate`, `InspectDevicePairingOutcome`,
+`ApproveDevicePairingOutcome`). A new device initiates seedless pairing with
+`startPairing()`, `pollPairing(pairingId)`, `finishPairing(pairingId, options)`,
+and `cancelPairing(pairingId)` (`StartedDevicePairing`,
+`StartDevicePairingOutcome`, `PollDevicePairingOutcome`,
+`FinishDevicePairingOptions`, `FinishDevicePairingOutcome`), keeping private
+device keys inside the SDK. Explicit cold recovery runs
+`recoverWithSeedPhrase(seedPhrase, options)` (`RecoverWithSeedPhraseOptions`,
+`RecoverWithSeedPhraseOutcome`), enrolling a new device and discarding the root
+private keys. `tearleads.identity` also supports seedless device-backed
+identities (`RootPublicIdentity`, `RootIdentityKeyPackage`,
+`DeviceBackedIdentityKeyPackage`, `setDeviceBackedIdentity`,
+`discardRootSecrets`). The root entry point exports those types and the facade's
+type, `UserDevices`. Sessions report the device that opened them as
+`UserSession.deviceId`.
 
 ## Package Contract
 

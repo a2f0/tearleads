@@ -249,7 +249,7 @@ export async function ensureRemoteDocument(
   state: DocumentStoreState,
   currentDoc: DocumentState,
   nextRecord: DocumentRecord | null,
-  _encapsulationKeyPair: EncapsulationKeyPair,
+  _encapsulationKeyPair: EncapsulationKeyPair | null,
   policyOperation: PrincipalPolicyOperation,
   generation?: DocumentStoreSyncGeneration,
   seed?: CreateSeed,

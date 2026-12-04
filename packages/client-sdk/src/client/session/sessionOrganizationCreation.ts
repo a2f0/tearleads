@@ -85,6 +85,10 @@ export async function createSessionOrganization(
         ? async () => {
             await dependencies.enrollDevice?.({
               isCurrent: isIdentityCurrent,
+              rootIdentity: {
+                rootRecoveryPublicKey: encapsulationKeyPair.publicKey,
+                rootSigningPublicKey: signingKeyPair.signingPublicKey,
+              },
               rootRecoveryKeyPair: encapsulationKeyPair,
               rootSigningKeyPair: signingKeyPair,
               userId,

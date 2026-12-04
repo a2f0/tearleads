@@ -48,7 +48,6 @@ function canRunScheduledSync(state: DocumentStoreState): boolean {
     state.snapshot.ready &&
     state.runtime.state.online &&
     state.runtime.auth.isAuthenticated &&
-    state.runtime.crypto.encapsulationKeyPair !== null &&
     unwrapSecretKeysFromRuntimeCrypto(state.runtime.crypto) !== null &&
     resolveDocumentCreateAuthor(state.runtime) !== null
   );
@@ -74,7 +73,11 @@ async function runDocumentSyncPass(
   const encapsulationKeyPair = state.runtime.crypto.encapsulationKeyPair;
   const nextRecord = state.record;
 
-  if (!currentDoc || !nextRecord || !encapsulationKeyPair) {
+  if (
+    !currentDoc ||
+    !nextRecord ||
+    unwrapSecretKeysFromRuntimeCrypto(state.runtime.crypto) === null
+  ) {
     return;
   }
 
@@ -114,7 +117,7 @@ async function runDocumentSyncPass(
 async function runCapturedDocumentSyncPass(input: {
   readonly attachmentGeneration: DocumentStoreSyncGeneration;
   readonly currentDoc: DocumentState;
-  readonly encapsulationKeyPair: EncapsulationKeyPair;
+  readonly encapsulationKeyPair: EncapsulationKeyPair | null;
   readonly generation: DocumentStoreSyncGeneration;
   readonly loroWindow: DocumentSyncLoroWindow;
   readonly nextRecord: DocumentRecord;

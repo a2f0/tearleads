@@ -66,10 +66,18 @@ export function IdentityManagerRecoveryKeySection() {
       />
       <MiniAppTabPanel activeTab={activeTab} idPrefix={idPrefix}>
         {activeTab === "backup" ? (
-          <RecoveryKeyBackupControls
-            disclosure={disclosure}
-            seedPhrase={seedPhrase}
-          />
+          seedPhrase === null && signingFingerprint !== null ? (
+            <MiniAppStatus>
+              This device uses per-device keys and does not store your recovery
+              phrase. Keep your recovery phrase backed up off-device, or use the
+              Recovery tab to recover with a phrase.
+            </MiniAppStatus>
+          ) : (
+            <RecoveryKeyBackupControls
+              disclosure={disclosure}
+              seedPhrase={seedPhrase}
+            />
+          )
         ) : (
           <RecoveryKeyRestoreForm
             key={signingFingerprint ?? "no-identity"}

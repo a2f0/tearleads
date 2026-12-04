@@ -8,15 +8,12 @@ import {
   cleanupIdentityManagerTestEnvironment,
   TestWebSocket,
 } from "../../../test/helpers/identityManagerTestRuntime";
-import { ACKNOWLEDGEMENT_LABEL } from "../../../test/helpers/recoveryKeyTestKit";
 import "../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import {
-  openAcknowledgement,
+  openPairDeviceDialog,
   renderPairDeviceInRuntime,
-  revealPairDeviceQr,
 } from "../../../test/helpers/pairDeviceTestKit";
-import { RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE } from "../../components/identity/recovery-key/recoveryKeyDisclosure";
 import { ACCOUNT_NAMING_IDLE } from "../../identity/accountNamingMachine";
 import {
   AUTO_PROVISIONING_IDLE,
@@ -73,15 +70,15 @@ function LockProbe({
   return null;
 }
 
-test("switching identities or losing the seed revokes both revealed QR and pending confirmation", async () => {
+test("switching identities or signing out closes an open pairing dialog", async () => {
   const { tearleads, view } = await renderPairDeviceInRuntime(
     PairDeviceTrayApp,
     0x33,
   );
   const keyPackage = await tearleads.identity.exportKeyPackage();
 
-  revealPairDeviceQr(view);
-  expect(view.getByAltText("Recovery key QR code")).toBeTruthy();
+  openPairDeviceDialog(view);
+  expect(view.getByRole("dialog", { name: "Pair a new device" })).toBeTruthy();
 
   const otherSeed = createIdentitySeedPhraseFromEntropy(
     new Uint8Array(32).fill(0x34),
@@ -89,89 +86,25 @@ test("switching identities or losing the seed revokes both revealed QR and pendi
   await act(async () => {
     await tearleads.identity.importSeedPhrase(otherSeed);
   });
-  expect(view.queryByAltText("Recovery key QR code")).toBeNull();
   expect(view.queryByRole("dialog")).toBeNull();
 
-  // Switching back to the original identity does not silently restore reveal.
+  // Switching back to the original identity does not silently reopen the dialog.
   await act(async () => {
     await tearleads.identity.importKeyPackage(keyPackage);
   });
-  expect(view.queryByAltText("Recovery key QR code")).toBeNull();
+  expect(view.queryByRole("dialog")).toBeNull();
 
-  // Losing the seed while confirming revokes the pending acknowledgement too.
-  openAcknowledgement(view);
-  fireEvent.change(view.getByLabelText(ACKNOWLEDGEMENT_LABEL), {
-    target: { value: RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE },
-  });
+  // Signing out closes the dialog and hides the tray app.
+  openPairDeviceDialog(view);
+  expect(view.getByRole("dialog", { name: "Pair a new device" })).toBeTruthy();
   await act(async () => {
-    await tearleads.identity.importKeyPackage({
-      ...keyPackage,
-      seedPhrase: undefined,
-    });
+    tearleads.session.logout();
   });
   expect(view.queryByRole("dialog")).toBeNull();
   expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
-
-  await act(async () => {
-    await tearleads.identity.importKeyPackage(keyPackage);
-  });
-  openAcknowledgement(view);
-  expect(
-    (view.getByRole("button", { name: "Show QR Code" }) as HTMLButtonElement)
-      .disabled,
-  ).toBe(true);
 });
 
-test.each(["visibilitychange", "pagehide"] as const)(
-  "%s hides a revealed QR and requires a fresh acknowledgement",
-  async (eventName) => {
-    const { view } = await renderPairDeviceInRuntime(PairDeviceTrayApp, 0x35);
-    revealPairDeviceQr(view);
-    expect(view.getByAltText("Recovery key QR code")).toBeTruthy();
-
-    const visibility = Object.getOwnPropertyDescriptor(
-      document,
-      "visibilityState",
-    );
-    try {
-      if (eventName === "visibilitychange") {
-        Object.defineProperty(document, "visibilityState", {
-          configurable: true,
-          value: "hidden",
-        });
-        fireEvent(document, new Event("visibilitychange"));
-        Object.defineProperty(document, "visibilityState", {
-          configurable: true,
-          value: "visible",
-        });
-        fireEvent(document, new Event("visibilitychange"));
-      } else {
-        fireEvent(window, new Event("pagehide"));
-        fireEvent(window, new Event("pageshow"));
-      }
-
-      expect(view.queryByAltText("Recovery key QR code")).toBeNull();
-      expect(view.queryByRole("dialog")).toBeNull();
-
-      openAcknowledgement(view);
-      expect(
-        (
-          view.getByRole("button", {
-            name: "Show QR Code",
-          }) as HTMLButtonElement
-        ).disabled,
-      ).toBe(true);
-    } finally {
-      if (visibility) {
-        Object.defineProperty(document, "visibilityState", visibility);
-      } else {
-        Reflect.deleteProperty(document, "visibilityState");
-      }
-    }
-  },
-);
-
-test("locking the local keyring hides the tray app and revokes a revealed QR", async () => {
+test("locking the local keyring hides the tray app and closes an open dialog", async () => {
   const originalIndexedDB = globalThis.indexedDB;
   const hadIndexedDB = "indexedDB" in globalThis;
   const lockRef: { current: ReturnType<typeof useLocalKeyringLock> | null } = {
@@ -204,14 +137,16 @@ test("locking the local keyring hides the tray app and revokes a revealed QR", a
       await expect(lockRef.current?.setPinCode("824913")).resolves.toBe(true);
     });
 
-    revealPairDeviceQr(view);
-    expect(view.getByAltText("Recovery key QR code")).toBeTruthy();
+    openPairDeviceDialog(view);
+    expect(
+      view.getByRole("dialog", { name: "Pair a new device" }),
+    ).toBeTruthy();
 
     act(() => {
       expect(lockRef.current?.lock()).toBe(true);
     });
     await waitFor(() => expect(lockRef.current?.isLocked).toBe(true));
-    expect(view.queryByAltText("Recovery key QR code")).toBeNull();
+    expect(view.queryByRole("dialog")).toBeNull();
     expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
 
     await act(async () => {
@@ -220,7 +155,7 @@ test("locking the local keyring hides the tray app and revokes a revealed QR", a
     expect(
       await view.findByRole("button", { name: "Pair Device" }),
     ).toBeTruthy();
-    expect(view.queryByAltText("Recovery key QR code")).toBeNull();
+    expect(view.queryByRole("dialog")).toBeNull();
   } finally {
     if (hadIndexedDB) {
       Reflect.set(globalThis, "indexedDB", originalIndexedDB);
@@ -230,7 +165,7 @@ test("locking the local keyring hides the tray app and revokes a revealed QR", a
   }
 });
 
-test("starting the screensaver hides the tray app and revokes a revealed QR", async () => {
+test("starting the screensaver hides the tray app and closes an open dialog", async () => {
   const screensaverRef: {
     current: ReturnType<typeof useScreensaver> | null;
   } = { current: null };
@@ -249,23 +184,23 @@ test("starting the screensaver hides the tray app and revokes a revealed QR", as
   });
 
   await view.findByRole("button", { name: "Pair Device" });
-  revealPairDeviceQr(view);
-  expect(view.getByAltText("Recovery key QR code")).toBeTruthy();
+  openPairDeviceDialog(view);
+  expect(view.getByRole("dialog", { name: "Pair a new device" })).toBeTruthy();
 
   act(() => {
     screensaverRef.current?.start();
   });
-  expect(view.queryByAltText("Recovery key QR code")).toBeNull();
+  expect(view.queryByRole("dialog", { name: "Pair a new device" })).toBeNull();
   expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
 
   act(() => {
     screensaverRef.current?.stop();
   });
   expect(await view.findByRole("button", { name: "Pair Device" })).toBeTruthy();
-  expect(view.queryByAltText("Recovery key QR code")).toBeNull();
+  expect(view.queryByRole("dialog", { name: "Pair a new device" })).toBeNull();
 });
 
-test("hides while an identity transition is in flight and revokes a revealed QR", async () => {
+test("hides while an identity transition is in flight and closes an open dialog", async () => {
   const identityRef: { current: ReturnType<typeof useIdentity> | null } = {
     current: null,
   };
@@ -285,7 +220,6 @@ test("hides while an identity transition is in flight and revokes a revealed QR"
   if (!seedPhrase) {
     throw new Error("Expected a test seed phrase.");
   }
-  const originalFingerprint = tearleads.identity.signingFingerprint;
   const deferredExport = Promise.withResolvers<never>();
   const exportStarted = Promise.withResolvers<void>();
   const originalExport = tearleads.identity.exportKeyPackage.bind(
@@ -297,8 +231,10 @@ test("hides while an identity transition is in flight and revokes a revealed QR"
   };
 
   try {
-    revealPairDeviceQr(view);
-    expect(view.getByAltText("Recovery key QR code")).toBeTruthy();
+    openPairDeviceDialog(view);
+    expect(
+      view.getByRole("dialog", { name: "Pair a new device" }),
+    ).toBeTruthy();
 
     let transitionPromise: Promise<void> | undefined;
     act(() => {
@@ -309,9 +245,7 @@ test("hides while an identity transition is in flight and revokes a revealed QR"
     await waitFor(() =>
       expect(identityRef.current?.identityTransitionInFlight).toBe(true),
     );
-    expect(identityRef.current?.signingFingerprint).toBe(originalFingerprint);
-    expect(identityRef.current?.seedPhrase).toBe(seedPhrase);
-    expect(view.queryByAltText("Recovery key QR code")).toBeNull();
+    expect(view.queryByRole("dialog")).toBeNull();
     expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
 
     deferredExport.reject(new Error("Hold transition for test"));
@@ -324,7 +258,7 @@ test("hides while an identity transition is in flight and revokes a revealed QR"
     expect(
       await view.findByRole("button", { name: "Pair Device" }),
     ).toBeTruthy();
-    expect(view.queryByAltText("Recovery key QR code")).toBeNull();
+    expect(view.queryByRole("dialog")).toBeNull();
   } finally {
     tearleads.identity.exportKeyPackage = originalExport;
   }

@@ -31,7 +31,6 @@ export function resolveDocumentCreateAuthor(
   if (
     !runtime.auth.organizationId ||
     !runtime.crypto.signingFingerprint ||
-    !runtime.crypto.signingKeyPair ||
     !runtime.auth.userId
   ) {
     return null;
@@ -48,6 +47,10 @@ export function resolveDocumentCreateAuthor(
       signerPrivateKey: artifactSigner.privateKey,
       signerUserId: runtime.auth.userId,
     };
+  }
+
+  if (!runtime.crypto.signingKeyPair) {
+    return null;
   }
 
   return {

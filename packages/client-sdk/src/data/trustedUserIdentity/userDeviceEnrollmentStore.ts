@@ -86,8 +86,19 @@ export class UserDeviceEnrollmentConflictError extends Error {
 export function mayReplaceUserDeviceEnrollment(
   stored: EnrollmentPosition | null,
   next: EnrollmentPosition,
+  options?: { readonly allowRecoveryReplacement?: boolean | undefined },
 ): boolean {
   if (!stored) return next.status !== "removed";
+  if (
+    options?.allowRecoveryReplacement &&
+    next.status === "enrolled" &&
+    next.deviceId !== stored.deviceId &&
+    next.chainVersion > stored.chainVersion
+  ) {
+    // Explicit root-authorized cold recovery mints a brand-new deviceId on a
+    // newer chain version and never revives a removed deviceId.
+    return true;
+  }
   if (stored.status === "removed" || stored.deviceId !== next.deviceId) {
     return false;
   }
@@ -207,6 +218,7 @@ export async function saveUserDeviceEnrollment(
   scope: EnrollmentScope,
   enrollment: UserDeviceEnrollment,
   assertCurrent: () => void,
+  options?: { readonly allowRecoveryReplacement?: boolean | undefined },
 ): Promise<void> {
   const values = toRow(scope, enrollment);
   await runSerializedSqlMutation(execSql, async (locked) => {
@@ -225,7 +237,9 @@ export async function saveUserDeviceEnrollment(
           .from(userDeviceEnrollments)
           .where(scopeFilter(scope))
           .limit(1);
-        if (!mayReplaceUserDeviceEnrollment(existing ?? null, values)) {
+        if (
+          !mayReplaceUserDeviceEnrollment(existing ?? null, values, options)
+        ) {
           throw new UserDeviceEnrollmentConflictError();
         }
         await tx

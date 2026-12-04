@@ -49,6 +49,27 @@ export function sameHydrationScope(
   );
 }
 
+function resolveSelfRootIdentity(
+  identity: {
+    readonly encapsulationKeyPair?:
+      | Identity["encapsulationKeyPair"]
+      | undefined;
+    readonly rootIdentity?: Identity["rootIdentity"] | undefined;
+    readonly signingKeyPair?: Identity["signingKeyPair"] | undefined;
+  },
+  userId: string,
+) {
+  const rootSigningPublicKey =
+    identity.rootIdentity?.signingPublicKey ??
+    identity.signingKeyPair?.signingPublicKey;
+  const rootRecoveryPublicKey =
+    identity.rootIdentity?.encapsulationPublicKey ??
+    identity.encapsulationKeyPair?.publicKey;
+  return rootSigningPublicKey && rootRecoveryPublicKey
+    ? { rootRecoveryPublicKey, rootSigningPublicKey, userId }
+    : null;
+}
+
 /**
  * Fetches and verifies the signed-in user's own device chain from the API so
  * an install that survived a removal performed by another device can discover
@@ -56,11 +77,17 @@ export function sameHydrationScope(
  */
 async function fetchVerifiedSelfDeviceChain(input: {
   readonly api: Pick<ApiClient, "getUserDeviceChainResult">;
-  readonly identity: Pick<Identity, "encapsulationKeyPair" | "signingKeyPair">;
+  readonly identity: {
+    readonly encapsulationKeyPair?:
+      | Identity["encapsulationKeyPair"]
+      | undefined;
+    readonly rootIdentity?: Identity["rootIdentity"] | undefined;
+    readonly signingKeyPair?: Identity["signingKeyPair"] | undefined;
+  };
   readonly userId: string;
 }): Promise<UserDeviceChainProgress | null> {
-  const { encapsulationKeyPair, signingKeyPair } = input.identity;
-  if (!encapsulationKeyPair || !signingKeyPair) return null;
+  const identity = resolveSelfRootIdentity(input.identity, input.userId);
+  if (!identity) return null;
   const links: UserDeviceStateLink[] = [];
   let afterVersion = 0;
   for (let page = 0; page < MAX_SELF_CHAIN_PAGES; page += 1) {
@@ -78,14 +105,7 @@ async function fetchVerifiedSelfDeviceChain(input: {
     if (!res.data.head || afterVersion >= res.data.head.version) break;
   }
   if (links.length === 0) return null;
-  const verified = await verifyUserDeviceChain({
-    identity: {
-      rootRecoveryPublicKey: encapsulationKeyPair.publicKey,
-      rootSigningPublicKey: signingKeyPair.signingPublicKey,
-      userId: input.userId,
-    },
-    links,
-  });
+  const verified = await verifyUserDeviceChain({ identity, links });
   if (!verified.ok) throw verified.error;
   return verified.value;
 }
@@ -150,10 +170,13 @@ const SELF_REFRESH_COOLDOWN_MS = 5_000;
 export function createSelfKeyRefresher(input: {
   readonly currentScope: () => DeviceEncryptionKeyScope;
   readonly deviceKeys: InstallDeviceKeyHolder;
-  readonly getIdentity: () => Pick<
-    Identity,
-    "encapsulationKeyPair" | "signingKeyPair"
-  >;
+  readonly getIdentity: () => {
+    readonly encapsulationKeyPair?:
+      | Identity["encapsulationKeyPair"]
+      | undefined;
+    readonly rootIdentity?: Identity["rootIdentity"] | undefined;
+    readonly signingKeyPair?: Identity["signingKeyPair"] | undefined;
+  };
   readonly getUserDeviceChainResult: ApiClient["getUserDeviceChainResult"];
   readonly getGeneration?: (() => number) | undefined;
   readonly reportSecurityIncident?: SecurityIncidentReporter | undefined;
@@ -403,6 +426,9 @@ export function reportSelfDeviceChainOperation<T>(
 
 export function createTearleadsDevicesFacade(input: {
   readonly api: ApiClient;
+  readonly commitAuthenticatedSession: Parameters<
+    typeof createUserDevices
+  >[0]["commitAuthenticatedSession"];
   readonly database: Database;
   readonly deviceKeys: InstallDeviceKeyHolder;
   readonly identity: Identity;
@@ -416,6 +442,7 @@ export function createTearleadsDevicesFacade(input: {
 }): UserDevices {
   return createUserDevices({
     api: input.api,
+    commitAuthenticatedSession: input.commitAuthenticatedSession,
     database: input.database,
     identity: input.identity,
     identityTrustDomain: input.identityTrustDomain,
@@ -433,6 +460,8 @@ export function createTearleadsDevicesFacade(input: {
     onSelfRemoved: (authToken) => input.deviceKeys.forgetSession(authToken),
     onUserEncryptionKeysChanged: (scope, secretKeys) =>
       input.deviceKeys.adoptUserEncryptionKeys(secretKeys, scope),
+    pinLocalUserIdentity: (userId, candidate, assertCurrent) =>
+      input.runtime.pinLocalUserIdentity(userId, candidate, assertCurrent),
     reportSecurityIncident: input.reportSecurityIncident,
     session: input.session,
   });

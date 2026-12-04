@@ -4,10 +4,6 @@ import {
   TwoFactorLoginError,
 } from "@tearleads/api-client";
 import {
-  challengeOperation,
-  verifyOperation,
-} from "@tearleads/validators/operation";
-import {
   requireUserIdentityAvailable,
   type SessionIdentityAcknowledgments,
 } from "./sessionIdentityTrust";
@@ -31,6 +27,57 @@ interface SignIn {
   readonly renewal: boolean;
   /** A typed second factor; renewal never has one. */
   readonly twoFactor?: SessionTwoFactorCode | undefined;
+}
+
+export async function commitDeviceAuthenticatedSession(
+  dependencies: SessionDependencies,
+  session: Parameters<typeof authenticateSession>[1],
+  acknowledgments: SessionIdentityAcknowledgments,
+  input: {
+    readonly authentication: {
+      readonly isRoot: boolean;
+      readonly organizationId: string;
+      readonly rootContainerId: string | null;
+      readonly token: string;
+      readonly twoFactorDeviceToken?: string | undefined;
+      readonly userId: string;
+      readonly wsTicket: string;
+    };
+    readonly deviceKey: InstallDeviceKey;
+    readonly rootFingerprint: string;
+  },
+): Promise<void> {
+  const { authentication, deviceKey, rootFingerprint } = input;
+  acknowledgments.remember(authentication.userId, rootFingerprint);
+  await commitSessionRootAcknowledgment({
+    context: {
+      authToken: authentication.token,
+      defaultOrganizationId: authentication.organizationId,
+      isAuthenticated: true,
+      isRoot: authentication.isRoot,
+      organizationId: authentication.organizationId,
+      ...(authentication.twoFactorDeviceToken
+        ? { twoFactorDeviceToken: authentication.twoFactorDeviceToken }
+        : {}),
+      userId: authentication.userId,
+    },
+    onRefused: () => {
+      session.clearAuthentication(false);
+    },
+    reporter: dependencies.reportSecurityIncident,
+    root: authentication,
+    session: {
+      setContext: (context) =>
+        commitSignedIn(dependencies, session, context, {
+          authentication,
+          deviceKey,
+          renewal: false,
+          rootFingerprint,
+        }),
+      snapshot: session.snapshot,
+    },
+    signingFingerprint: rootFingerprint,
+  });
 }
 
 export async function authenticateSession(
@@ -122,35 +169,21 @@ function requestSignIn(
 }
 
 /**
- * Whether the server answered the sign-in "unknown key": at the challenge,
- * or at the verify when the device was removed between the two.
- */
-function challengeKeyUnknown(api: ApiClient): boolean {
-  const failure = (operation: Parameters<ApiClient["getRequestFailure"]>[0]) =>
-    api.getRequestFailure({ method: operation.method, path: operation.path });
-  // A challenge that succeeded cleared its entry, so one that is present is
-  // this attempt's, and the verify entry is then a leftover from another.
-  const challenge = failure(challengeOperation);
-  return (challenge ?? failure(verifyOperation))?.status === 404;
-}
-
-/**
  * Signs in with this install's device key when it is enrolled, and otherwise
- * with the root key in `root`. A challenge handed to the sign-in was issued
- * to the root key at registration, so it is answered with that key.
+ * with the root key in `root` (when this install still holds one). A challenge
+ * handed to the sign-in was issued to the root key at registration, so it is
+ * answered with that key.
  *
- * The server knows no key it has removed, so a removed install's device key
- * is answered as unknown and the sign-in falls back to the root key, which
- * the install still holds until pairing replaces this path (#3503). Only that
- * answer falls back: an unreachable server or any other refusal is the
- * sign-in's answer, as it would be for the root key. `refused` reports that
- * the server did not know the device key and the root key was used instead,
- * and `deviceKey` the device key that signed in, or null for the root key.
+ * A rejected device key does NOT silently fall back to the root key (#3580):
+ * once a device has been enrolled and removed, it loses sign-in access until
+ * explicitly recovered with the recovery phrase or re-paired.
  */
 async function signInWithInstallKey(
   dependencies: SessionDependencies,
   session: Parameters<typeof authenticateSession>[1],
-  root: Parameters<typeof requestSignIn>[2],
+  root: Omit<Parameters<typeof requestSignIn>[2], "privateKey"> & {
+    readonly privateKey: Uint8Array | null;
+  },
 ) {
   const deviceKey = root.signIn.challengeHex
     ? null
@@ -162,22 +195,28 @@ async function signInWithInstallKey(
         });
   // A newer sign-in replaced this one while the key was read.
   if (!root.isCurrent()) {
-    return { authentication: null, deviceKey: null, refused: false };
+    return { authentication: null, deviceKey: null };
   }
-  const withRoot = async (refused: boolean) => ({
-    authentication: await requestSignIn(dependencies.api, session, root),
-    deviceKey: null,
-    refused,
-  });
-  if (!deviceKey) return withRoot(false);
+  if (!deviceKey) {
+    if (!root.privateKey) {
+      return { authentication: null, deviceKey: null };
+    }
+    return {
+      authentication: await requestSignIn(dependencies.api, session, {
+        ...root,
+        privateKey: root.privateKey,
+      }),
+      deviceKey: null,
+    };
+  }
   const signedIn = await requestSignIn(dependencies.api, session, {
     ...root,
     ...deviceKey,
   });
-  if (signedIn || !root.isCurrent() || !challengeKeyUnknown(dependencies.api)) {
-    return { authentication: signedIn, deviceKey, refused: false };
-  }
-  return withRoot(true);
+  return {
+    authentication: signedIn,
+    deviceKey: signedIn ? deviceKey : null,
+  };
 }
 
 /**
@@ -225,10 +264,19 @@ async function enrollAfterSignIn(
   },
 ): Promise<void> {
   const { identitySnapshot, renewal } = signIn;
-  const { encapsulationKeyPair, signingKeyPair } = identitySnapshot;
+  const { encapsulationKeyPair, rootIdentity, signingKeyPair } =
+    identitySnapshot;
   if (!dependencies.enrollDevice) return;
   if (renewal) return;
-  if (!encapsulationKeyPair || !signingKeyPair) return;
+  const resolvedRootIdentity =
+    rootIdentity ??
+    (signingKeyPair && encapsulationKeyPair
+      ? {
+          encapsulationPublicKey: encapsulationKeyPair.publicKey,
+          signingPublicKey: signingKeyPair.signingPublicKey,
+        }
+      : null);
+  if (!resolvedRootIdentity) return;
   // Committing the context notified listeners; one of them may already have
   // signed out or replaced this sign-in, which enrollment must not outlive.
   if (
@@ -242,6 +290,10 @@ async function enrollAfterSignIn(
   try {
     await dependencies.enrollDevice({
       userId: authentication.userId,
+      rootIdentity: {
+        rootRecoveryPublicKey: resolvedRootIdentity.encapsulationPublicKey,
+        rootSigningPublicKey: resolvedRootIdentity.signingPublicKey,
+      },
       rootRecoveryKeyPair: encapsulationKeyPair,
       rootSigningKeyPair: signingKeyPair,
       isCurrent: () =>
@@ -253,6 +305,38 @@ async function enrollAfterSignIn(
   }
 }
 
+function resolveSnapshotRootIdentity(
+  snapshot: SessionDependencies["identity"]["snapshot"],
+): {
+  readonly encapsulationPublicKey: Uint8Array;
+  readonly signingPublicKey: Uint8Array;
+} | null {
+  if (snapshot.rootIdentity) return snapshot.rootIdentity;
+  if (snapshot.signingKeyPair && snapshot.encapsulationKeyPair) {
+    return {
+      encapsulationPublicKey: snapshot.encapsulationKeyPair.publicKey,
+      signingPublicKey: snapshot.signingKeyPair.signingPublicKey,
+    };
+  }
+  return null;
+}
+
+async function prepareLoginIdentity(
+  dependencies: SessionDependencies,
+  isCurrent: () => boolean,
+) {
+  if (!resolveSnapshotRootIdentity(dependencies.identity.snapshot)) {
+    dependencies.identity.requireSigningKeyPair("login");
+  }
+  const fingerprint =
+    (await dependencies.identity.refreshSigningFingerprint()) ?? null;
+  if (!isCurrent() || !fingerprint) return null;
+  const identitySnapshot = dependencies.identity.snapshot;
+  const rootIdentity = resolveSnapshotRootIdentity(identitySnapshot);
+  if (!rootIdentity) return null;
+  return { fingerprint, identitySnapshot, rootIdentity };
+}
+
 async function runAuthentication(
   dependencies: SessionDependencies,
   session: Parameters<typeof authenticateSession>[1],
@@ -261,24 +345,12 @@ async function runAuthentication(
   isCurrent: () => boolean,
 ): Promise<boolean> {
   const { challengeHex, renewal } = signIn;
-  const signingKeyPair = dependencies.identity.requireSigningKeyPair("login");
-  const fingerprint =
-    (await dependencies.identity.refreshSigningFingerprint()) ?? null;
-
-  if (!isCurrent() || !fingerprint) {
-    return false;
-  }
+  const prepared = await prepareLoginIdentity(dependencies, isCurrent);
+  if (!prepared) return false;
+  const { fingerprint, identitySnapshot, rootIdentity } = prepared;
   // A refusal below clears the session it is evidence against; a session
   // another login committed meanwhile is not that session and stays.
   const snapshotAtStart = session.snapshot;
-  const identitySnapshot = dependencies.identity.snapshot;
-  const encapsulationKeyPair = identitySnapshot.encapsulationKeyPair;
-  if (
-    !encapsulationKeyPair ||
-    identitySnapshot.signingKeyPair !== signingKeyPair
-  ) {
-    return false;
-  }
   const pinLocalUserIdentity = requireUserIdentityAvailable(
     dependencies.onUserIdentityAvailable,
     "Login",
@@ -287,14 +359,17 @@ async function runAuthentication(
   dependencies.log(
     challengeHex ? "Authenticating with challenge..." : "Authenticating...",
   );
-  const signedIn = await signInWithInstallKey(dependencies, session, {
-    fingerprint,
-    isCurrent,
-    privateKey: signingKeyPair.signingPrivateKey,
-    signIn,
-    snapshotAtStart,
-  });
-  const { authentication, deviceKey, refused } = signedIn;
+  const { authentication, deviceKey } = await signInWithInstallKey(
+    dependencies,
+    session,
+    {
+      fingerprint,
+      isCurrent,
+      privateKey: identitySnapshot.signingKeyPair?.signingPrivateKey ?? null,
+      signIn,
+      snapshotAtStart,
+    },
+  );
   const identityCurrent = () =>
     isCurrent() && dependencies.identity.snapshot === identitySnapshot;
   if (!identityCurrent()) return false;
@@ -314,9 +389,9 @@ async function runAuthentication(
     await pinLocalUserIdentity(
       authentication.userId,
       {
-        encapsulationPublicKey: encapsulationKeyPair.publicKey,
+        encapsulationPublicKey: rootIdentity.encapsulationPublicKey,
         signingKeyFingerprint: fingerprint,
-        signingPublicKey: signingKeyPair.signingPublicKey,
+        signingPublicKey: rootIdentity.signingPublicKey,
       },
       () => assertSignInCurrent(identityCurrent),
     );
@@ -332,10 +407,6 @@ async function runAuthentication(
       report: dependencies.reportSecurityIncident,
     });
   }
-  // A changed root for this identity+org is refused before the token is
-  // usable. Decision and commit are one synchronous step against the live
-  // snapshot (no await in between); the refusal clears the prior session in
-  // that same step and then reports its own incident.
   await commitSessionRootAcknowledgment({
     context: authenticatedSessionContext(session, authentication, renewal),
     onRefused: () => {
@@ -358,7 +429,7 @@ async function runAuthentication(
   });
   await enrollAfterSignIn(dependencies, session, authentication, {
     identitySnapshot,
-    renewal: renewal && !refused,
+    renewal,
   });
   dependencies.log("Authentication successful");
   return true;

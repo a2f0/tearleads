@@ -29,9 +29,10 @@ switch. This folder supplies the apps:
   [`navigation-mode/`](navigation-mode/),
   [`keyboard-shortcuts/`](keyboard-shortcuts/), [`pair-device/`](pair-device/),
   [`sync-status/`](sync-status/), and [`network-control/`](network-control/).
-  **Pair Device** reveals the active identity's recovery QR code behind the
-  same typed acknowledgement and privacy-hide guards as Identity Manager, and
-  hides when no unlocked seed-backed identity is ready. Enable
+  **Pair Device** opens the public-key device pairing dialog to scan or paste
+  a new device's pairing code, confirm its verification code, and approve it
+  without moving the recovery phrase. It hides when no unlocked, signed-in
+  identity is ready. Enable
   **Network Control** in Settings to force the current pane online or offline,
   or restore automatic detection.
 

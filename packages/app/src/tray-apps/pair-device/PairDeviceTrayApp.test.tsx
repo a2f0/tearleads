@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import { DisplayProperties, SystemTrayProvider } from "@tearleads/windowing";
 import { act, fireEvent, render, within } from "@testing-library/react";
-import encodeQR from "qr";
 import {
   cleanupIdentityManagerTestEnvironment,
   TestWebSocket,
@@ -10,9 +9,8 @@ import {
 import "../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import {
-  openAcknowledgement,
+  openPairDeviceDialog,
   renderPairDeviceInRuntime,
-  revealPairDeviceQr,
 } from "../../../test/helpers/pairDeviceTestKit";
 import { TRAY_APPS } from "../registry";
 import { PairDeviceTrayApp } from "./PairDeviceTrayApp";
@@ -24,7 +22,7 @@ afterEach(async () => {
   Reflect.set(globalThis, "WebSocket", originalWebSocket);
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
 
-test("hides when no identity or recovery seed phrase is loaded", async () => {
+test("hides when unauthenticated and stays available for seedless device-backed identities", async () => {
   const { tearleads, view } =
     await renderPairDeviceInRuntime(PairDeviceTrayApp);
   expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
@@ -35,66 +33,48 @@ test("hides when no identity or recovery seed phrase is loaded", async () => {
   await act(async () => {
     await tearleads.identity.importSeedPhrase(seedPhrase);
   });
-  expect(view.getByRole("button", { name: "Pair Device" })).toBeTruthy();
+  // Unauthenticated identity does not show Pair Device.
+  expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
 
-  const keyPackage = await tearleads.identity.exportKeyPackage();
   await act(async () => {
-    await tearleads.identity.importKeyPackage({
-      ...keyPackage,
-      seedPhrase: undefined,
+    tearleads.session.setContext({
+      authToken: "test-token",
+      isAuthenticated: true,
+      organizationId: "org-1",
+      userId: "user-1",
     });
   });
-  expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
+  expect(view.getByRole("button", { name: "Pair Device" })).toBeTruthy();
+
+  // Discarding root secrets (seedless paired install) keeps Pair Device available!
+  await act(async () => {
+    await tearleads.identity.discardRootSecrets();
+  });
+  expect(tearleads.identity.seedPhrase).toBeNull();
+  expect(tearleads.identity.signingKeyPair).toBeNull();
+  expect(view.getByRole("button", { name: "Pair Device" })).toBeTruthy();
 });
 
-test("gates the QR code behind acknowledgement, displays the exact SVG, logs disclosure, and restores focus", async () => {
+test("opens the public-key pairing approval dialog in a viewport modal and restores focus", async () => {
   const onParentContextMenu = mock(() => {});
-  const { getLogs, seedPhrase, view } = await renderPairDeviceInRuntime(
-    PairDeviceTrayApp,
-    0x32,
-    {
-      wrapTray: (node) => (
-        <section onContextMenu={onParentContextMenu} role="application">
-          {node}
-        </section>
-      ),
-    },
-  );
+  const { view } = await renderPairDeviceInRuntime(PairDeviceTrayApp, 0x32, {
+    seedless: true,
+    wrapTray: (node) => (
+      <section onContextMenu={onParentContextMenu} role="application">
+        {node}
+      </section>
+    ),
+  });
   const trigger = await view.findByRole("button", { name: "Pair Device" });
   trigger.focus();
 
-  // Cancel without typing the phrase shows no QR and returns focus to trigger.
-  openAcknowledgement(view);
-  const confirmationDialog = view.getByRole("dialog", {
-    name: "Reveal recovery QR code",
-  });
-  expect(
-    confirmationDialog.closest(".mini-app-modal-backdrop--viewport"),
-  ).not.toBeNull();
-  fireEvent.contextMenu(confirmationDialog);
-  expect(onParentContextMenu).not.toHaveBeenCalled();
-  expect(
-    (view.getByRole("button", { name: "Show QR Code" }) as HTMLButtonElement)
-      .disabled,
-  ).toBe(true);
-  expect(view.queryByAltText("Recovery key QR code")).toBeNull();
-  fireEvent.click(view.getByRole("button", { name: "Cancel" }));
-  expect(view.queryByRole("dialog")).toBeNull();
-  expect(document.activeElement).toBe(trigger);
-
-  // Confirming displays the exact recovery key QR code in a viewport modal.
-  revealPairDeviceQr(view);
-  expect(getLogs()).toContain("Recovery QR code revealed");
-  const dialog = view.getByRole("dialog", { name: "Recovery key QR code" });
+  openPairDeviceDialog(view);
+  const dialog = view.getByRole("dialog", { name: "Pair a new device" });
   expect(dialog.closest(".mini-app-modal-backdrop--viewport")).not.toBeNull();
-  const image = within(dialog).getByAltText("Recovery key QR code");
-  const source = image.getAttribute("src") ?? "";
-  expect(decodeURIComponent(source.slice("data:image/svg+xml,".length))).toBe(
-    encodeQR((seedPhrase as string).toUpperCase(), "svg", {
-      border: 4,
-      ecc: "medium",
-    }),
-  );
+  expect(
+    within(dialog).getByRole("button", { name: "Scan Pairing QR Code" }),
+  ).toBeTruthy();
+  expect(within(dialog).getByLabelText("Pairing code")).toBeTruthy();
 
   // Right-clicking inside the portaled dialog opens neither the tray nor pane menu.
   fireEvent.contextMenu(dialog);
@@ -103,16 +83,16 @@ test("gates the QR code behind acknowledgement, displays the exact SVG, logs dis
     view.queryByRole("button", { name: "Disable Pair Device" }),
   ).toBeNull();
 
-  // Close button hides the QR dialog and restores focus.
-  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-  expect(view.queryByAltText("Recovery key QR code")).toBeNull();
+  // Cancel closes the dialog and restores focus.
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(view.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(trigger);
 
-  // Reopening requires a fresh acknowledgement; Escape closes the QR modal too.
-  revealPairDeviceQr(view);
-  expect(view.getByAltText("Recovery key QR code")).toBeTruthy();
+  // Escape closes the dialog too.
+  openPairDeviceDialog(view);
+  expect(view.getByRole("dialog", { name: "Pair a new device" })).toBeTruthy();
   fireEvent.keyDown(document, { key: "Escape" });
-  expect(view.queryByAltText("Recovery key QR code")).toBeNull();
+  expect(view.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(trigger);
 });
 

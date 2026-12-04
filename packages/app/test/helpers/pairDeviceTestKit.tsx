@@ -14,13 +14,11 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { type ComponentType, type ReactNode, useEffect } from "react";
-import { RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE } from "../../src/components/identity/recovery-key/recoveryKeyDisclosure";
 import { useLogEntries } from "../../src/providers/logging/LogProvider";
 import {
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
 } from "./identityManagerTestRuntime";
-import { ACKNOWLEDGEMENT_LABEL } from "./recoveryKeyTestKit";
 
 function LogProbe({
   onChange,
@@ -38,8 +36,10 @@ export async function renderPairDeviceInRuntime(
   PairDeviceTrayApp: ComponentType,
   entropyByte?: number,
   options: {
+    readonly authenticated?: boolean;
     readonly browserManagedKeyring?: boolean;
     readonly extra?: ReactNode;
+    readonly seedless?: boolean;
     readonly wrapTray?: (node: ReactNode) => ReactNode;
   } = {},
 ): Promise<{
@@ -95,28 +95,31 @@ export async function renderPairDeviceInRuntime(
     );
     await act(async () => {
       await tearleads.identity.importSeedPhrase(seedPhrase as string);
+      if (options.seedless) {
+        await tearleads.identity.discardRootSecrets();
+      }
+      if (options.authenticated !== false) {
+        tearleads.session.setContext({
+          authToken: "test-auth-token",
+          isAuthenticated: true,
+          organizationId: "org-test",
+          userId: "user-test",
+        });
+      }
     });
-    if (!options.wrapTray) {
+    if (!options.wrapTray && options.authenticated !== false) {
       await view.findByRole("button", { name: "Pair Device" });
     }
   }
 
   return {
     getLogs: () => logsRef.current,
-    seedPhrase,
+    seedPhrase: options.seedless ? null : seedPhrase,
     tearleads,
     view,
   };
 }
 
-export function openAcknowledgement(view: RenderResult) {
+export function openPairDeviceDialog(view: RenderResult) {
   fireEvent.click(view.getByRole("button", { name: "Pair Device" }));
-}
-
-export function revealPairDeviceQr(view: RenderResult) {
-  openAcknowledgement(view);
-  fireEvent.change(view.getByLabelText(ACKNOWLEDGEMENT_LABEL), {
-    target: { value: RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE },
-  });
-  fireEvent.click(view.getByRole("button", { name: "Show QR Code" }));
 }

@@ -1,19 +1,10 @@
 import { useOptionalScreensaver } from "@tearleads/windowing";
-import { useCallback, useId, useReducer, useRef } from "react";
+import { useCallback, useReducer } from "react";
 import { createPortal } from "react-dom";
 import { QrCodeIcon } from "../../components/icons/themedIcons";
-import { RecoveryKeyDisclosureDialog } from "../../components/identity/recovery-key/RecoveryKeyDisclosureDialog";
-import { RecoveryKeyQrCode } from "../../components/identity/recovery-key/RecoveryKeyQrCode";
-import { RECOVERY_KEY_DISCLOSURES } from "../../components/identity/recovery-key/recoveryKeyDisclosure";
-import {
-  MiniAppActions,
-  MiniAppButton,
-  MiniAppModalBackdrop,
-  MiniAppModalPanel,
-  useModalEscapeAndFocusRestore,
-} from "../../components/mini-app/MiniAppLayout";
+import { ApproveDevicePairingDialog } from "../../components/identity/device-pairing/ApproveDevicePairingDialog";
 import { useAutoProvisioningStatus } from "../../identity/autoProvisioningStatus";
-import { useRecoveryKeyPrivacy } from "../../identity/useRecoveryKeyPrivacy";
+import { useCryptoSession } from "../../providers/crypto/CryptoSessionProvider";
 import { useIdentity } from "../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../providers/local-keyring/LocalKeyringLockProvider";
 import { useLog } from "../../providers/logging/LogProvider";
@@ -22,110 +13,49 @@ import {
   reconcilePairDeviceState,
   transitionPairDeviceState,
 } from "./pairDeviceState";
-import "./PairDeviceTrayApp.css";
 
-function PairDeviceQrDialog({
-  onClose,
-  seedPhrase,
-}: {
-  readonly onClose: () => void;
-  readonly seedPhrase: string;
-}) {
-  const titleId = useId();
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
-  useModalEscapeAndFocusRestore(onClose, closeButtonRef);
-
-  return (
-    <MiniAppModalBackdrop
-      layer="viewport"
-      onContextMenu={(event) => event.stopPropagation()}
-      role="presentation"
-    >
-      <MiniAppModalPanel
-        aria-labelledby={titleId}
-        aria-modal="true"
-        className="pair-device-dialog"
-        role="dialog"
-      >
-        <h2 id={titleId}>Recovery key QR code</h2>
-        <RecoveryKeyQrCode seedPhrase={seedPhrase} />
-        <MiniAppActions>
-          <MiniAppButton onClick={onClose} ref={closeButtonRef} type="button">
-            Close
-          </MiniAppButton>
-        </MiniAppActions>
-      </MiniAppModalPanel>
-    </MiniAppModalBackdrop>
-  );
-}
-
-/**
- * Owns the Pair Device trigger button, disclosure state machine, privacy-hide
- * subscription, and portaled acknowledgement / QR dialogs.
- */
 function PairDeviceTrayControl({
   available,
-  onRevealed,
-  seedPhrase,
+  onApproved,
   signingFingerprint,
 }: {
   readonly available: boolean;
-  readonly onRevealed: () => void;
-  readonly seedPhrase: string | null;
+  readonly onApproved: (deviceId: string) => void;
   readonly signingFingerprint: string | null;
 }) {
   const [state, dispatch] = useReducer(
     transitionPairDeviceState,
     INITIAL_PAIR_DEVICE_STATE,
   );
-  const canDisclose =
-    available && seedPhrase !== null && signingFingerprint !== null;
+  const canPair = available && signingFingerprint !== null;
 
-  // Revoke in the same commit when availability drops or the identity changes,
-  // before a different identity's QR code can reach the screen, and persist the
-  // closure so an A -> B -> A round trip or unlock never silently re-reveals.
+  // Close in the same commit when availability drops or the identity changes,
+  // and persist the closure so an A -> B -> A round trip never silently reopens.
   const effectiveState = reconcilePairDeviceState(state, {
-    available: canDisclose,
+    available: canPair,
     signingFingerprint,
   });
   if (effectiveState !== state) {
     dispatch({
-      available: canDisclose,
+      available: canPair,
       signingFingerprint,
       type: "reconcile",
     });
   }
 
-  useRecoveryKeyPrivacy(() => {
-    dispatch({ type: "privacyHide" });
-  });
-
   const open = useCallback(() => {
     dispatch({
-      available: canDisclose,
+      available: canPair,
       signingFingerprint,
       type: "open",
     });
-  }, [canDisclose, signingFingerprint]);
+  }, [canPair, signingFingerprint]);
 
   const close = useCallback(() => {
     dispatch({ type: "close" });
   }, []);
 
-  const confirm = useCallback(() => {
-    const event = {
-      available: canDisclose,
-      signingFingerprint,
-      type: "confirm",
-    } as const;
-    const next = transitionPairDeviceState(effectiveState, event);
-    dispatch(event);
-    if (next.status === "revealed") {
-      onRevealed();
-    }
-  }, [canDisclose, effectiveState, onRevealed, signingFingerprint]);
-
-  if (!canDisclose) {
+  if (!canPair) {
     return null;
   }
 
@@ -142,20 +72,15 @@ function PairDeviceTrayControl({
       >
         <QrCodeIcon aria-hidden="true" size={18} />
       </button>
-      {effectiveState.status === "confirming" &&
+      {effectiveState.status === "open" &&
         createPortal(
-          <RecoveryKeyDisclosureDialog
+          <ApproveDevicePairingDialog
+            isOpen
             key={effectiveState.authorizedIdentity}
             layer="viewport"
-            onCancel={close}
-            onConfirm={confirm}
-            pendingDisclosure="qr"
+            onApproved={onApproved}
+            onClose={close}
           />,
-          document.body,
-        )}
-      {effectiveState.status === "revealed" &&
-        createPortal(
-          <PairDeviceQrDialog onClose={close} seedPhrase={seedPhrase} />,
           document.body,
         )}
     </>
@@ -163,39 +88,38 @@ function PairDeviceTrayControl({
 }
 
 /**
- * The Pair Device tray app. Shows a QR code for the active identity's recovery
- * key behind the same typed acknowledgement and privacy-hide guards as
- * Identity Manager, and hides whenever no seed-backed identity is unlocked and
- * ready.
+ * The Pair Device tray app. Opens the public-key device pairing approval dialog
+ * (scan or paste a new device's pairing code, verify the SAS code, and approve)
+ * whenever an unlocked, authenticated identity is active — including seedless
+ * paired installs that do not hold the recovery phrase.
  */
 export function PairDeviceTrayApp() {
-  const { identityTransitionInFlight, seedPhrase, signingFingerprint } =
-    useIdentity();
+  const { identityTransitionInFlight, signingFingerprint } = useIdentity();
+  const { isAuthenticated } = useCryptoSession();
   const { isLocked } = useLocalKeyringLock();
   const { onboarding } = useAutoProvisioningStatus();
   const screensaverActive = useOptionalScreensaver()?.isActive ?? false;
   const { log } = useLog();
 
   const available =
-    seedPhrase !== null &&
+    isAuthenticated &&
     signingFingerprint !== null &&
     !isLocked &&
     !identityTransitionInFlight &&
     !screensaverActive &&
     onboarding?.state.status !== "confirming-backup";
 
-  const onRevealed = useCallback(() => {
-    log(
-      RECOVERY_KEY_DISCLOSURES.qr.successLog ??
-        RECOVERY_KEY_DISCLOSURES.qr.successStatus,
-    );
-  }, [log]);
+  const onApproved = useCallback(
+    (deviceId: string) => {
+      log(`Paired device ${deviceId.slice(0, 8)}`);
+    },
+    [log],
+  );
 
   return (
     <PairDeviceTrayControl
       available={available}
-      onRevealed={onRevealed}
-      seedPhrase={seedPhrase}
+      onApproved={onApproved}
       signingFingerprint={signingFingerprint}
     />
   );
