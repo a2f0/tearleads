@@ -12,6 +12,12 @@ export type PairThisDeviceState =
       readonly status: "awaiting-approval";
     }
   | {
+      readonly pairing: StartedDevicePairing;
+      readonly signingFingerprint: string;
+      readonly status: "confirming-approval";
+      readonly userId: string;
+    }
+  | {
       readonly message: string;
       readonly pairing: StartedDevicePairing;
       readonly prompt: TwoFactorLoginErrorCode;
@@ -43,10 +49,11 @@ export type PairThisDeviceEvent =
   | { readonly pairingId: string; readonly type: "copied" }
   | {
       readonly pairingId: string;
-      readonly request: symbol;
       readonly signingFingerprint: string;
       readonly type: "approved";
+      readonly userId: string;
     }
+  | { readonly request: symbol; readonly type: "confirm-approval" }
   | {
       readonly message: string;
       readonly pairingId: string;
@@ -107,6 +114,7 @@ function transitionCompletionEvent(
     PairThisDeviceEvent,
     {
       readonly type:
+        | "confirm-approval"
         | "two-factor-required"
         | "submit-two-factor"
         | "complete-failed";
@@ -114,6 +122,15 @@ function transitionCompletionEvent(
   >,
 ): PairThisDeviceState {
   switch (event.type) {
+    case "confirm-approval":
+      return state.status === "confirming-approval"
+        ? {
+            pairing: state.pairing,
+            request: event.request,
+            signingFingerprint: state.signingFingerprint,
+            status: "completing",
+          }
+        : state;
     case "two-factor-required":
       return state.status === "completing" && state.request === event.request
         ? {
@@ -164,9 +181,9 @@ export function transitionPairThisDevice(
       return isMatchingAwaiting(state, event.pairingId)
         ? {
             pairing: state.pairing,
-            request: event.request,
             signingFingerprint: event.signingFingerprint,
-            status: "completing",
+            status: "confirming-approval",
+            userId: event.userId,
           }
         : state;
     case "poll-failed":
@@ -177,6 +194,7 @@ export function transitionPairThisDevice(
       return isMatchingAwaiting(state, event.pairingId)
         ? { message: event.message, status: "expired" }
         : state;
+    case "confirm-approval":
     case "two-factor-required":
     case "submit-two-factor":
     case "complete-failed":

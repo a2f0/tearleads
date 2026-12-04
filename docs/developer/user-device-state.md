@@ -376,10 +376,15 @@ against the checkpoint the install holds.
 
 After the commit the remover stores the new epoch's secret and the new head,
 or, if it removed itself, forgets its keys. The API ends the removed device's
-sessions and refuses its key, for signing in and for what it signs. The
-removed install fails sign-in without falling back to the root key, erases
-what it held once it observes removal, and cannot sign back in until explicitly
-recovered with the recovery phrase or re-paired.
+sessions and refuses its key, for signing in and for what it signs. When an
+install verifies a chain that removed it (such as during a live chain read or
+enrollment check), it erases its held device keys and epoch secrets and writes
+a `removed` marker. When an install was offline during removal, its next
+sign-in fails without falling back to the root key and sets
+`session.deviceSignInRemoved` (it does not wipe local SQLite on an
+unauthenticated 404, preventing a server-driven wipe); regaining access
+requires explicit recovery with the recovery phrase or re-pairing, or the user
+may manually destroy the local identity.
 
 ## Enrollment
 

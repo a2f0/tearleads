@@ -10,6 +10,10 @@ import * as Identity from "../../../providers/identity/IdentityProvider";
 import * as Lock from "../../../providers/local-keyring/LocalKeyringLockProvider";
 import * as Logging from "../../../providers/logging/LogProvider";
 import * as Sdk from "../../../providers/sdk/TearleadsProvider";
+import {
+  INITIAL_RECOVERY_KEY_RESTORE_STATE,
+  transitionRecoveryKeyRestore,
+} from "./recoveryKeyRestoreMachine";
 import { useRecoveryKeyRestore } from "./useRecoveryKeyRestore";
 
 const restoreSeedPhrase = mock((_phrase: string) => Promise.resolve());
@@ -285,4 +289,77 @@ test("prompts for two-factor code during removed-device cold recovery and retrie
   expect(ok).toBe(true);
   expect(view.result.current.twoFactorPrompt).toBeNull();
   expect(feedback.setStatus).toHaveBeenCalledWith("Recovery key restored.");
+});
+
+test("drops stale two-factor prompts if keyring locks while cold recovery is in flight", async () => {
+  login.mockImplementation(() => Promise.resolve(false));
+  state.deviceSignInRemoved = true;
+  const deferred = Promise.withResolvers<RecoverWithSeedPhraseOutcome>();
+  recoverWithSeedPhrase.mockImplementation(() => deferred.promise);
+
+  const view = renderHook(() => useRecoveryKeyRestore(feedback));
+  act(() => view.result.current.setRestorePassphrase("secret recovery phrase"));
+  let pendingSubmit: Promise<void> | undefined;
+  await act(async () => {
+    pendingSubmit = view.result.current.restoreRecoveryKey(submit);
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  // Lock the keyring while recoverWithSeedPhrase is still in flight.
+  state.locked = true;
+  view.rerender();
+
+  // Stale 2FA error arriving after lock MUST be ignored (never retains phrase).
+  await act(async () => {
+    deferred.reject(new TwoFactorLoginError("two_factor_required"));
+    await pendingSubmit;
+  });
+  expect(view.result.current.twoFactorPrompt).toBeNull();
+  expect(view.result.current.busy).toBeNull();
+});
+
+test("recoveryKeyRestoreMachine ignores stale requests after reset and settles on matching finish", () => {
+  const req1 = Symbol("req1");
+  const restoring = transitionRecoveryKeyRestore(
+    INITIAL_RECOVERY_KEY_RESTORE_STATE,
+    { request: req1, type: "start" },
+  );
+  expect(restoring).toEqual({ request: req1, status: "restoring" });
+
+  const reset = transitionRecoveryKeyRestore(restoring, { type: "reset" });
+  expect(reset).toEqual({ status: "idle" });
+  expect(
+    transitionRecoveryKeyRestore(reset, {
+      pending: { mode: "recover", passphrase: "secret" },
+      prompt: "two_factor_required",
+      request: req1,
+      type: "require-two-factor",
+    }),
+  ).toEqual({ status: "idle" });
+
+  const req2 = Symbol("req2");
+  const awaiting = transitionRecoveryKeyRestore(
+    transitionRecoveryKeyRestore(reset, { request: req2, type: "start" }),
+    {
+      pending: { mode: "recover", passphrase: "secret" },
+      prompt: "two_factor_required",
+      request: req2,
+      type: "require-two-factor",
+    },
+  );
+  expect(awaiting.status).toBe("awaiting-two-factor");
+
+  const req3 = Symbol("req3");
+  const verifying = transitionRecoveryKeyRestore(awaiting, {
+    request: req3,
+    type: "submit-two-factor",
+  });
+  expect(verifying.status).toBe("verifying-two-factor");
+  expect(
+    transitionRecoveryKeyRestore(verifying, { request: req2, type: "finish" }),
+  ).toBe(verifying);
+  expect(
+    transitionRecoveryKeyRestore(verifying, { request: req3, type: "finish" }),
+  ).toEqual({ status: "idle" });
 });

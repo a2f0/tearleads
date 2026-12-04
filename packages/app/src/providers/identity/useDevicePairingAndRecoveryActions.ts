@@ -69,7 +69,7 @@ function useCompleteDevicePairingAction(
           options,
         );
         if (outcome.status === "paired") {
-          await persistLocalIdentity();
+          await persistLocalIdentity().catch(() => undefined);
         }
         return outcome;
       } finally {
@@ -139,7 +139,7 @@ function useRecoverWithSeedPhraseAction(
           options,
         );
         if (outcome.status === "recovered") {
-          await persistLocalIdentity();
+          await persistLocalIdentity().catch(() => undefined);
         }
         return outcome;
       } finally {

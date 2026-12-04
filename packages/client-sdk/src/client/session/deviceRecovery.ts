@@ -189,9 +189,11 @@ function buildRootRecoverySecondFactor(
   options: RecoverWithSeedPhraseOptions | undefined,
   sessionTwoFactorToken: string | undefined,
 ) {
-  // Request a temporary 2FA device token when a typed second factor is given
+  // Request an ephemeral 2FA device token when a typed second factor is given
   // so the immediately-following device-key sign-in never strands a 2FA
-  // account after the chain commits; only persist it if rememberDevice is set.
+  // account after the chain commits. When rememberDevice is false, the token
+  // is discarded locally immediately after deviceAuth and expires via server
+  // KV TTL without ever being stored on the client.
   if (options?.twoFactor) {
     return { twoFactor: { ...options.twoFactor, rememberDevice: true } };
   }

@@ -255,6 +255,15 @@ async function persistAndCommitPairedDevice(input: {
     rootSigningPublicKey: approved.rootSigningPublicKey,
     userId: approved.userId,
   });
+  const liveFingerprint = dependencies.identity.snapshot.signingFingerprint;
+  if (
+    liveFingerprint !== null &&
+    liveFingerprint !== approved.rootSigningFingerprint
+  ) {
+    throw new Unavailable(
+      "Active identity changed while completing device pairing",
+    );
+  }
   await commitDeviceBackedIdentitySession({
     auth,
     checkpoint,
@@ -374,6 +383,7 @@ export function createDevicePairingInitiator(
   dependencies: DevicePairingInitiatorDependencies,
 ) {
   const sessions = new Map<string, InternalPairingSession>();
+  const inFlightFinishes = new Set<string>();
   const report = <T>(
     operation: string,
     objectId: string,
@@ -401,10 +411,25 @@ export function createDevicePairingInitiator(
         })
         .catch(() => undefined);
     },
-    finishPairing: (pairingId: string, options?: FinishDevicePairingOptions) =>
-      report("user.devices.pairing.finish", pairingId, () =>
-        finishPairingSession(dependencies, sessions, pairingId, options),
-      ),
+    finishPairing: async (
+      pairingId: string,
+      options?: FinishDevicePairingOptions,
+    ): Promise<FinishDevicePairingOutcome> => {
+      if (inFlightFinishes.has(pairingId)) {
+        return {
+          reason: "Device pairing completion is already in progress",
+          status: "unavailable",
+        };
+      }
+      inFlightFinishes.add(pairingId);
+      try {
+        return await report("user.devices.pairing.finish", pairingId, () =>
+          finishPairingSession(dependencies, sessions, pairingId, options),
+        );
+      } finally {
+        inFlightFinishes.delete(pairingId);
+      }
+    },
     pollPairing: (pairingId: string) =>
       report("user.devices.pairing.poll", pairingId, () =>
         pollPairingSession(dependencies, sessions, pairingId),

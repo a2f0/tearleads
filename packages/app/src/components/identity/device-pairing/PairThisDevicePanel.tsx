@@ -1,13 +1,8 @@
-import type {
-  SessionTwoFactorCode,
-  StartedDevicePairing,
-} from "@tearleads/client-sdk";
-import encodeQR from "qr";
+import type { SessionTwoFactorCode } from "@tearleads/client-sdk";
 import {
   type Dispatch,
   useCallback,
   useEffect,
-  useMemo,
   useReducer,
   useRef,
 } from "react";
@@ -17,15 +12,8 @@ import {
 } from "../../../identity/useAuthenticateAction";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
-import {
-  MiniAppButton,
-  MiniAppModalHighlight,
-  MiniAppStatePanel,
-  MiniAppStatus,
-  MiniAppToolbar,
-} from "../../mini-app/MiniAppLayout";
 import { useMiniAppDetailBackAction } from "../../mini-app/useMiniAppDetailBackAction";
-import { TwoFactorSignInForm } from "../TwoFactorSignInForm";
+import { PairThisDeviceView } from "./PairThisDeviceView";
 import {
   createInitialPairThisDeviceState,
   type PairThisDeviceEvent,
@@ -109,9 +97,9 @@ function dispatchPollOutcome(
   if (outcome.status === "approved") {
     dispatch({
       pairingId: pollingId,
-      request: Symbol("finish-pairing"),
       signingFingerprint: outcome.signingFingerprint,
       type: "approved",
+      userId: outcome.userId,
     });
   }
 }
@@ -255,150 +243,6 @@ function useCompletePairingEffect(
   ]);
 }
 
-function AwaitingApprovalBody({
-  copied,
-  onBack,
-  onCopy,
-  onRetry,
-  pairing,
-}: {
-  readonly copied: boolean;
-  readonly onBack: () => void;
-  readonly onCopy: () => void;
-  readonly onRetry: () => void;
-  readonly pairing: StartedDevicePairing;
-}) {
-  const qrDataUrl = useMemo(() => {
-    const svg = encodeQR(pairing.token, "svg", { border: 4, ecc: "medium" });
-    return `data:image/svg+xml,${encodeURIComponent(svg)}`;
-  }, [pairing.token]);
-
-  return (
-    <div className="device-pairing-initiator">
-      <img
-        alt="Device pairing QR code"
-        className="device-pairing-qr"
-        src={qrDataUrl}
-      />
-      <MiniAppStatus>
-        Verify this security code matches on your other device:
-      </MiniAppStatus>
-      <MiniAppModalHighlight className="device-pairing-sas">
-        {pairing.sasCode}
-      </MiniAppModalHighlight>
-      <MiniAppToolbar wrap>
-        <MiniAppButton onClick={onBack} type="button" variant="ghost">
-          Back
-        </MiniAppButton>
-        <MiniAppButton onClick={onCopy} type="button">
-          {copied ? "Copied!" : "Copy pairing code"}
-        </MiniAppButton>
-        <MiniAppButton onClick={onRetry} type="button" variant="ghost">
-          New code
-        </MiniAppButton>
-      </MiniAppToolbar>
-    </div>
-  );
-}
-
-function PairThisDeviceView({
-  onBack,
-  onCopy,
-  onRetry,
-  onSubmitTwoFactor,
-  state,
-}: {
-  readonly onBack: () => void;
-  readonly onCopy: () => void;
-  readonly onRetry: () => void;
-  readonly onSubmitTwoFactor: (
-    twoFactor: SessionTwoFactorCode,
-  ) => Promise<boolean>;
-  readonly state: PairThisDeviceState;
-}) {
-  if (state.status === "starting" || state.status === "completing") {
-    const starting = state.status === "starting";
-    return (
-      <MiniAppStatePanel
-        busy
-        description={
-          starting
-            ? "Generating fresh device keys and a one-time pairing code."
-            : "Verifying your account's device chain and signing this device in."
-        }
-        title={starting ? "Preparing device pairing" : "Completing pairing"}
-      >
-        {starting && (
-          <MiniAppToolbar wrap>
-            <MiniAppButton onClick={onBack} type="button" variant="ghost">
-              Back
-            </MiniAppButton>
-          </MiniAppToolbar>
-        )}
-      </MiniAppStatePanel>
-    );
-  }
-
-  if (state.status === "awaiting-two-factor") {
-    return (
-      <MiniAppStatePanel
-        description="Two-factor authentication is required to finish signing this device in."
-        title="Verify two-factor code"
-      >
-        <MiniAppStatus role="alert" tone="error">
-          {state.message}
-        </MiniAppStatus>
-        <TwoFactorSignInForm
-          authenticate={onSubmitTwoFactor}
-          authenticating={false}
-        />
-        <MiniAppToolbar wrap>
-          <MiniAppButton onClick={onBack} type="button" variant="ghost">
-            Back
-          </MiniAppButton>
-        </MiniAppToolbar>
-      </MiniAppStatePanel>
-    );
-  }
-
-  if (state.status === "expired" || state.status === "error") {
-    return (
-      <MiniAppStatePanel
-        description={state.message}
-        title={
-          state.status === "expired"
-            ? "Pairing code expired"
-            : "Could not pair this device"
-        }
-      >
-        <MiniAppToolbar wrap>
-          <MiniAppButton onClick={onBack} type="button" variant="ghost">
-            Back
-          </MiniAppButton>
-          <MiniAppButton onClick={onRetry} type="button">
-            Generate new code
-          </MiniAppButton>
-        </MiniAppToolbar>
-      </MiniAppStatePanel>
-    );
-  }
-
-  return (
-    <MiniAppStatePanel
-      description="Scan this QR code from a signed-in Tearleads device, or paste the pairing code there."
-      title="Pair this device"
-    >
-      <AwaitingApprovalBody
-        copied={state.copied}
-        onBack={onBack}
-        onCopy={onCopy}
-        onRetry={onRetry}
-        pairing={state.pairing}
-      />
-    </MiniAppStatePanel>
-  );
-}
-
 export function PairThisDevicePanel({
   onBack,
   onPaired,
@@ -424,6 +268,7 @@ export function PairThisDevicePanel({
   // Derive the cancellable pairing id directly from the reducer state.
   const cancellablePairingId =
     state.status === "awaiting-approval" ||
+    state.status === "confirming-approval" ||
     state.status === "awaiting-two-factor"
       ? state.pairing.pairingId
       : null;
@@ -470,6 +315,13 @@ export function PairThisDevicePanel({
       .catch(() => undefined);
   }, [state]);
 
+  const handleConfirmApproval = useCallback(() => {
+    dispatch({
+      request: Symbol("finish-pairing"),
+      type: "confirm-approval",
+    });
+  }, []);
+
   const handleSubmitTwoFactor = useCallback(
     async (twoFactor: SessionTwoFactorCode): Promise<boolean> => {
       dispatch({
@@ -485,6 +337,7 @@ export function PairThisDevicePanel({
   return (
     <PairThisDeviceView
       onBack={handleBack}
+      onConfirmApproval={handleConfirmApproval}
       onCopy={handleCopy}
       onRetry={handleRetry}
       onSubmitTwoFactor={handleSubmitTwoFactor}

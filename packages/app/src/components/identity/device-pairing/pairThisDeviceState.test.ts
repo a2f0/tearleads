@@ -53,12 +53,23 @@ test("transitions starting -> awaiting-approval -> completing and ignores stale 
     }),
   ).toBe(copied);
 
-  const finishReq = Symbol("finish");
-  const completing = transitionPairThisDevice(copied, {
+  const confirming = transitionPairThisDevice(copied, {
     pairingId: "pairing-1",
-    request: finishReq,
     signingFingerprint: "a".repeat(64),
     type: "approved",
+    userId: "user-1",
+  });
+  expect(confirming).toEqual({
+    pairing: PAIRING,
+    signingFingerprint: "a".repeat(64),
+    status: "confirming-approval",
+    userId: "user-1",
+  });
+
+  const finishReq = Symbol("finish");
+  const completing = transitionPairThisDevice(confirming, {
+    request: finishReq,
+    type: "confirm-approval",
   });
   expect(completing).toEqual({
     pairing: PAIRING,

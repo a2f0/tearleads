@@ -89,9 +89,20 @@ test("starts pairing, polls until approved, invokes completeDevicePairing once, 
   expect(view.getByText("ABCD-EFGH")).toBeTruthy();
   expect(startPairing).toHaveBeenCalledTimes(1);
 
-  // Trigger poll approval.
+  // Trigger poll approval: panel must ask the user to confirm the approving account
+  // BEFORE calling completeDevicePairing.
   await act(async () => {
     scheduledPoll?.();
+    await Promise.resolve();
+  });
+  expect(completeDevicePairing).not.toHaveBeenCalled();
+  expect(view.getByText("Confirm account to join")).toBeTruthy();
+  expect(view.getByText("Account ID: user-1")).toBeTruthy();
+
+  await act(async () => {
+    fireEvent.click(
+      view.getByRole("button", { name: "Pair with this account" }),
+    );
     await Promise.resolve();
   });
   expect(completeDevicePairing).toHaveBeenCalledTimes(1);
@@ -183,6 +194,12 @@ test("prompts for a two-factor code when finishPairing throws TwoFactorLoginErro
   });
   await act(async () => {
     scheduledPoll?.();
+    await Promise.resolve();
+  });
+  await act(async () => {
+    fireEvent.click(
+      view.getByRole("button", { name: "Pair with this account" }),
+    );
     await Promise.resolve();
     await Promise.resolve();
   });

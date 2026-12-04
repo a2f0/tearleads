@@ -184,6 +184,20 @@ export async function shareRemoteContainerWithGroup(input: {
     throw new ProjectionDependencyUnavailableError(
       "Group sharing requires private paged recovery",
     );
+  const useDeviceSigner =
+    !input.runtime.crypto.signingKeyPair &&
+    Boolean(input.runtime.crypto.artifactSigner?.publicKey);
+  const shareSignerDeviceId =
+    useDeviceSigner && input.runtime.crypto.artifactSigner
+      ? input.runtime.crypto.artifactSigner.deviceName
+      : "root";
+  const shareSigningKeyPair =
+    useDeviceSigner && input.runtime.crypto.artifactSigner?.publicKey
+      ? {
+          signingPrivateKey: input.runtime.crypto.artifactSigner.privateKey,
+          signingPublicKey: input.runtime.crypto.artifactSigner.publicKey,
+        }
+      : input.runtime.crypto.signingKeyPair;
   const shared = await shareWithGroup({
     reportSecurityIncident: collaborators.reportSecurityIncident,
     accessLevel: input.accessLevel,
@@ -203,15 +217,8 @@ export async function shareRemoteContainerWithGroup(input: {
     recipientGroupId: input.recipientGroupId,
     resolveProjectionUserKey: input.resolveProjectionUserKey,
     resolveTrustedUserIdentity: collaborators.resolveTrustedUserIdentity,
-    signerDeviceId: input.runtime.crypto.artifactSigner?.publicKey
-      ? input.runtime.crypto.artifactSigner.deviceName
-      : "root",
-    signingKeyPair: input.runtime.crypto.artifactSigner?.publicKey
-      ? {
-          signingPrivateKey: input.runtime.crypto.artifactSigner.privateKey,
-          signingPublicKey: input.runtime.crypto.artifactSigner.publicKey,
-        }
-      : input.runtime.crypto.signingKeyPair,
+    signerDeviceId: shareSignerDeviceId,
+    signingKeyPair: shareSigningKeyPair,
     stillCurrent: input.stillCurrent,
     targetSecretKey: collaborators.encapsulationSecretKey,
     warmReferencedPrincipalPolicies:
