@@ -28,6 +28,9 @@ import type { InternalRuntime } from "./workflowRuntime";
 
 export function createTearleadsDeviceSupport(input: {
   readonly api: ApiClient;
+  readonly commitAuthenticatedSession: Parameters<
+    typeof createTearleadsDevicesFacade
+  >[0]["commitAuthenticatedSession"];
   readonly currentScope: () => DeviceEncryptionKeyScope;
   readonly database: Database;
   readonly deviceKeys: InstallDeviceKeyHolder;
@@ -78,6 +81,7 @@ export function createTearleadsDeviceSupport(input: {
     ): UserDevices {
       return createTearleadsDevicesFacade({
         ...input,
+        commitAuthenticatedSession: input.commitAuthenticatedSession,
         identity: input.getIdentity(),
         reportSecurityIncident,
         runtime,
@@ -266,10 +270,13 @@ interface CreateUserEncryptionKeyHydratorInput {
   readonly database: Database;
   readonly deferredEnrollmentRetryDelaysMs?: readonly number[] | undefined;
   readonly deviceKeys: InstallDeviceKeyHolder;
-  readonly getIdentity: () => Pick<
-    Identity,
-    "encapsulationKeyPair" | "signingKeyPair"
-  >;
+  readonly getIdentity: () => {
+    readonly encapsulationKeyPair?:
+      | Identity["encapsulationKeyPair"]
+      | undefined;
+    readonly rootIdentity?: Identity["rootIdentity"] | undefined;
+    readonly signingKeyPair?: Identity["signingKeyPair"] | undefined;
+  };
   readonly getRuntime?: (() => InternalRuntime | null) | undefined;
   readonly identityTrustDomain: string | null;
   readonly logError?:

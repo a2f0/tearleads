@@ -14446,6 +14446,10 @@
           "rememberDevice": {
             "type": "boolean",
             "description": "True to receive a device token, so this device's sign-ins need no code for thirty days."
+          },
+          "singleUseDeviceToken": {
+            "type": "boolean",
+            "description": "Optional. When `rememberDevice` is false, true requests a single-use 60-second token for an immediate device-key recovery handoff."
           }
         },
         "required": [

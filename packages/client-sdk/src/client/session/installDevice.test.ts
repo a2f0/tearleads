@@ -82,12 +82,12 @@ async function install(name: string) {
 test("only a confirmed enrollment yields a device sign-in key", async () => {
   const device = await install("states");
   try {
-    expect(await device.key()).toBeNull();
+    expect(await device.key()).toEqual({ status: "not_enrolled" });
 
     // Keys the server may not have heard of yet do not sign in.
     const pending = enrollment("pending");
     await device.save(pending);
-    expect(await device.key()).toBeNull();
+    expect(await device.key()).toEqual({ status: "not_enrolled" });
 
     const enrolled: HeldUserDeviceEnrollment = {
       ...pending,
@@ -96,16 +96,19 @@ test("only a confirmed enrollment yields a device sign-in key", async () => {
     };
     await device.save(enrolled);
     expect(await device.key()).toEqual({
-      deviceName: `device:${enrolled.deviceId}:${"b".repeat(64)}`,
-      fingerprint: await toFingerprint(
-        enrolled.signingKeyPair.signingPublicKey,
-      ),
-      privateKey: enrolled.signingKeyPair.signingPrivateKey,
-      publicKey: enrolled.signingKeyPair.signingPublicKey,
+      key: {
+        deviceName: `device:${enrolled.deviceId}:${"b".repeat(64)}`,
+        fingerprint: await toFingerprint(
+          enrolled.signingKeyPair.signingPublicKey,
+        ),
+        privateKey: enrolled.signingKeyPair.signingPrivateKey,
+        publicKey: enrolled.signingKeyPair.signingPublicKey,
+      },
+      status: "enrolled",
     });
 
     await device.remove(enrolled.deviceId);
-    expect(await device.key()).toBeNull();
+    expect(await device.key()).toEqual({ status: "removed" });
   } finally {
     device.close();
   }
@@ -115,18 +118,18 @@ test("no key without a bound user, a ready database, or a trust domain", async (
   const device = await install("prerequisites");
   try {
     await device.save(enrollment("enrolled"));
-    expect(await device.key()).not.toBeNull();
+    expect((await device.key()).status).toBe("enrolled");
 
     device.state.boundUserId = null;
-    expect(await device.key()).toBeNull();
+    expect(await device.key()).toEqual({ status: "not_enrolled" });
     device.state.boundUserId = userId;
 
     device.state.status = "idle";
-    expect(await device.key()).toBeNull();
+    expect(await device.key()).toEqual({ status: "unavailable" });
     device.state.status = "ready";
 
     device.state.identityTrustDomain = null;
-    expect(await device.key()).toBeNull();
+    expect(await device.key()).toEqual({ status: "unavailable" });
   } finally {
     device.close();
   }
@@ -340,7 +343,8 @@ test("an unenrolled install removing another device still triggers personal-org 
         snapshot: {
           encapsulationKeyPair: unenrolled.input.rootRecoveryKeyPair,
           signingFingerprint: await toFingerprint(
-            unenrolled.input.rootSigningKeyPair.signingPublicKey,
+            unenrolled.input.rootSigningKeyPair?.signingPublicKey ??
+              new Uint8Array(),
           ),
           signingKeyPair: unenrolled.input.rootSigningKeyPair,
         } as Identity["snapshot"],

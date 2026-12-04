@@ -59,6 +59,7 @@ export async function verifyWithSecondFactor(
       readonly code: string;
       readonly method: "recovery_code" | "totp";
       readonly rememberDevice: boolean;
+      readonly singleUseDeviceToken?: boolean | undefined;
     };
     readonly twoFactorDeviceToken?: string;
   } = {},

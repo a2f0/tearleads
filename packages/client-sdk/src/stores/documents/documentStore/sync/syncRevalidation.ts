@@ -34,7 +34,7 @@ export async function revalidateRemoteDocumentBeforeAttachments(
   state: DocumentStoreState,
   currentDoc: DocumentState,
   nextRecord: DocumentRecord,
-  encapsulationKeyPair: EncapsulationKeyPair,
+  encapsulationKeyPair: EncapsulationKeyPair | null,
   generation: DocumentStoreSyncGeneration,
   policyOperation: PrincipalPolicyOperation,
   loroWindow: DocumentSyncLoroWindow,
@@ -63,7 +63,7 @@ export async function pullRemoteDocumentForAttachments(
   state: DocumentStoreState,
   currentDoc: DocumentState,
   nextRecord: DocumentRecord,
-  encapsulationKeyPair: EncapsulationKeyPair,
+  encapsulationKeyPair: EncapsulationKeyPair | null,
   generation: DocumentStoreSyncGeneration,
   policyOperation: PrincipalPolicyOperation,
   /** The pass's read window, which the pull reads in. */

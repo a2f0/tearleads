@@ -187,7 +187,7 @@ test("syncChainProgress marks a removed install as removed and clears its keys",
         identityTrustDomain,
         userId: user.identity.userId,
       }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       deviceId: phoneHeld.deviceId,
       status: "removed",
     });

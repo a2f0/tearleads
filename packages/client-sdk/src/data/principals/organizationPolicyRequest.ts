@@ -13,6 +13,36 @@ import { encodeOrganizationAuthorityDescriptor } from "../principalContracts/org
 import { createPrincipalProjectionMember } from "../principalContracts/principalIdentityCommitments";
 import type { UserEncryptionKeyTarget } from "../trustedUserIdentity";
 
+async function resolveInitialOrganizationSigner(input: {
+  readonly artifactSigner?:
+    | {
+        readonly deviceName: string;
+        readonly fingerprint: string;
+        readonly privateKey: Uint8Array;
+      }
+    | null
+    | undefined;
+  readonly signerDeviceId?: string | undefined;
+  readonly signingKeyPair: Pick<SigningKeyPair, "signingPublicKey"> &
+    Partial<Pick<SigningKeyPair, "signingPrivateKey">>;
+}) {
+  const signingPrivateKey =
+    input.artifactSigner?.privateKey ?? input.signingKeyPair.signingPrivateKey;
+  if (!signingPrivateKey) {
+    throw new Error(
+      "Initial organization policy requires an artifact signer or signing private key",
+    );
+  }
+  return {
+    signerDeviceId:
+      input.artifactSigner?.deviceName ?? input.signerDeviceId ?? "root",
+    signerUserKeyFingerprint:
+      input.artifactSigner?.fingerprint ??
+      (await toFingerprint(input.signingKeyPair.signingPublicKey)),
+    signingPrivateKey,
+  };
+}
+
 export async function buildInitialOrganizationPolicyRequest(input: {
   identityTrustDomain: string;
   adminGroupId: string;
@@ -29,18 +59,14 @@ export async function buildInitialOrganizationPolicyRequest(input: {
   memberGroupId: string;
   organizationId: string;
   signerDeviceId?: string | undefined;
-  signingKeyPair: SigningKeyPair;
+  signingKeyPair: Pick<SigningKeyPair, "signingPublicKey"> &
+    Partial<Pick<SigningKeyPair, "signingPrivateKey">>;
   userEncryptionKey: UserEncryptionKeyTarget;
   userId: string;
 }): Promise<RegistrationRequest["initialOrganizationPolicy"]> {
   const organizationKem = generateKemSeedAndKeyPair();
-  const signerDeviceId =
-    input.artifactSigner?.deviceName ?? input.signerDeviceId ?? "root";
-  const signerUserKeyFingerprint =
-    input.artifactSigner?.fingerprint ??
-    (await toFingerprint(input.signingKeyPair.signingPublicKey));
-  const signingPrivateKey =
-    input.artifactSigner?.privateKey ?? input.signingKeyPair.signingPrivateKey;
+  const { signerDeviceId, signerUserKeyFingerprint, signingPrivateKey } =
+    await resolveInitialOrganizationSigner(input);
   if (input.userEncryptionKey.userId !== input.userId) {
     throw new Error(
       "Initial organization policy user encryption key does not match user",

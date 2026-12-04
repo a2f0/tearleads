@@ -38,6 +38,7 @@ import {
 } from "../../../stores/contacts/useContactsStoreForContainer";
 import { useDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
 import { findExplorerSystemNode } from "../../../stores/explorer/ExplorerSystemContainers";
+import { allUserSystemContainerSlots } from "../../../stores/systemContainers";
 import { type PaneSide, usePaneSide } from "../dual-pane";
 import { PaneProvider } from "../runtime/PaneProvider";
 
@@ -62,7 +63,7 @@ function findSystemNode(state: CapturedBootstrap, kind: "contacts" | "trash") {
   return spec
     ? findExplorerSystemNode(
         state.treeSnapshot.nodes,
-        spec.systemSlot,
+        allUserSystemContainerSlots(spec),
         state.appData.auth.organizationId,
         state.appData.state.containerId,
       )

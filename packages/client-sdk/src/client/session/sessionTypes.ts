@@ -21,18 +21,31 @@ export type { SessionRegistrationRefusal } from "./sessionIdentityTrust";
 
 export type DeviceEnroller = (input: {
   readonly userId: string;
-  readonly rootSigningKeyPair: SigningKeyPair;
-  readonly rootRecoveryKeyPair: EncapsulationKeyPair;
+  readonly rootIdentity: {
+    readonly rootRecoveryPublicKey: Uint8Array;
+    readonly rootSigningPublicKey: Uint8Array;
+  };
+  readonly rootSigningKeyPair?: SigningKeyPair | null | undefined;
+  readonly rootRecoveryKeyPair?: EncapsulationKeyPair | null | undefined;
   readonly isCurrent: () => boolean;
 }) => Promise<void>;
 
+export type DeviceSignInKeyResolution =
+  | { readonly status: "enrolled"; readonly key: InstallDeviceKey }
+  | { readonly status: "not_enrolled" }
+  | { readonly status: "removed" }
+  | { readonly status: "unavailable" };
+
 /**
- * The key an enrolled install signs in with: its own device key (#3503), or
- * null when this install is not enrolled for the identity's user.
+ * The key an enrolled install signs in with: its own device key (#3503),
+ * `not_enrolled` when this install has a ready local store and has not yet
+ * enrolled for the identity's user, `removed` when a prior enrollment was
+ * removed from the chain, or `unavailable` when the local store or trust
+ * domain is not ready (sign-in must fail closed without falling back to root).
  */
 export type DeviceSignInKeyLookup = (
   rootSigningFingerprint: string,
-) => Promise<InstallDeviceKey | null>;
+) => Promise<DeviceSignInKeyResolution>;
 
 /** This install's device signing key, and the name it signs artifacts under. */
 export interface InstallDeviceKey {
@@ -107,6 +120,8 @@ export interface SessionDependencies {
   reportSecurityIncident?: SecurityIncidentReporter | undefined;
 }
 
+export type SessionSignInRefusal = "device_removed" | null;
+
 export interface SessionContext {
   /** Fingerprint-bound host restore only; view selections never acknowledge roots. */
   rootAcknowledgments?: SessionSnapshot["rootAcknowledgments"] | undefined;
@@ -118,6 +133,8 @@ export interface SessionContext {
   /** Platform-operator flag reported by the server at login. */
   isRoot?: boolean | undefined;
   organizationId?: string | null | undefined;
+  /** Reason the latest sign-in attempt was refused, when known. */
+  signInRefusal?: SessionSignInRefusal | undefined;
   /** The token a remembered device signs in with in place of a code. */
   twoFactorDeviceToken?: string | null | undefined;
   userId?: string | null | undefined;
@@ -143,6 +160,8 @@ export interface SessionSnapshot {
   /** Platform-operator flag reported by the server at login. */
   isRoot: boolean;
   organizationId: string | null;
+  /** Reason the latest sign-in attempt was refused, or null when clear. */
+  signInRefusal: SessionSignInRefusal;
   /**
    * Issued when a sign-in with a typed second factor asked to remember this
    * device. Later sign-ins, silent renewal included, send it instead of a
@@ -229,6 +248,11 @@ export interface Session {
   readonly containerId: string | null;
   /** Server-backed personal organization; independent of the active org. */
   readonly defaultOrganizationId: string | null;
+  /**
+   * True when the latest sign-in failed because this install's device was
+   * removed (locally marked `removed` or rejected as unknown by the server).
+   */
+  readonly deviceSignInRemoved: boolean;
   readonly isAuthenticated: boolean;
   /**
    * Platform-operator flag reported by the server at login. It only decides

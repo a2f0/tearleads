@@ -25,6 +25,29 @@ import type { Identity } from "../identity";
 import type { Session } from "../session/sessionTypes";
 import type { Database } from "./database";
 
+function readLocalIdentityCandidate(
+  identity: Pick<
+    Identity,
+    "encapsulationKeyPair" | "signingKeyPair" | "signingFingerprint"
+  > & { readonly rootIdentity?: Identity["rootIdentity"] | undefined },
+) {
+  const resolved =
+    identity.rootIdentity ??
+    (identity.encapsulationKeyPair && identity.signingKeyPair
+      ? {
+          encapsulationPublicKey: identity.encapsulationKeyPair.publicKey,
+          signingPublicKey: identity.signingKeyPair.signingPublicKey,
+        }
+      : null);
+  return resolved
+    ? {
+        encapsulationPublicKey: resolved.encapsulationPublicKey,
+        signingKeyFingerprint: identity.signingFingerprint,
+        signingPublicKey: resolved.signingPublicKey,
+      }
+    : null;
+}
+
 /** Compose both direct resolution and scoped structural pin reads with reporting. */
 export function createRuntimeIdentityResolution(
   dependencies: {
@@ -33,7 +56,9 @@ export function createRuntimeIdentityResolution(
     readonly identity: Pick<
       Identity,
       "encapsulationKeyPair" | "signingKeyPair" | "signingFingerprint"
-    >;
+    > & {
+      readonly rootIdentity?: Identity["rootIdentity"] | undefined;
+    };
     readonly identityTrustDomain: string | null;
     readonly onOwnUserDeviceChainProgress?:
       | ((progress: UserDeviceChainProgress) => Promise<void>)
@@ -47,17 +72,7 @@ export function createRuntimeIdentityResolution(
   const trustedUserIdentityService = createTrustedUserIdentityService({
     getExecSql,
     getScopeGeneration,
-    getLocalIdentity: () => {
-      const { encapsulationKeyPair, signingKeyPair, signingFingerprint } =
-        dependencies.identity;
-      return encapsulationKeyPair && signingKeyPair
-        ? {
-            encapsulationPublicKey: encapsulationKeyPair.publicKey,
-            signingPublicKey: signingKeyPair.signingPublicKey,
-            signingKeyFingerprint: signingFingerprint,
-          }
-        : null;
-    },
+    getLocalIdentity: () => readLocalIdentityCandidate(dependencies.identity),
     getLocalUserId: () => dependencies.session.userId,
     identityTrustDomain: dependencies.identityTrustDomain,
     remoteSource: createApiUserIdentitySource(dependencies.api),

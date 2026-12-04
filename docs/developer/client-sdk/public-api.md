@@ -737,9 +737,9 @@ remembered device a host persists with the session. See
 
 ### Devices
 
-`tearleads.devices` lists, renames, pairs, and removes the devices of the
-signed-in user's [device chain](../user-device-state.md): `list()` returns each
-active device as a
+`tearleads.devices` lists, renames, pairs, recovers, and removes the devices of
+the signed-in user's [device chain](../user-device-state.md): `list()` returns
+each active device as a
 [`UserDeviceSummary`](../../../packages/client-sdk/src/client/session/deviceManagement.ts)
 (`deviceId`, `addedAt`, `isThisInstall`, `label`), `rename(deviceId, label)`
 returns a
@@ -752,9 +752,28 @@ signed-in install calls `inspectPairing(rawToken)` and
 ([`DevicePairingCandidate`](../../../packages/client-sdk/src/client/session/devicePairing.ts),
 [`InspectDevicePairingOutcome`](../../../packages/client-sdk/src/client/session/devicePairing.ts),
 [`ApproveDevicePairingOutcome`](../../../packages/client-sdk/src/client/session/devicePairing.ts)).
-The root entry point exports those types and the facade's type,
+A new device initiates seedless pairing with `startPairing()`,
+`pollPairing(pairingId)`, `finishPairing(pairingId, options)`, and
+`cancelPairing(pairingId)` (`StartedDevicePairing`,
+`StartDevicePairingOutcome`, `PollDevicePairingOutcome`,
+`FinishDevicePairingOptions`, `FinishDevicePairingOutcome`), keeping private
+device keys inside the SDK. Explicit cold recovery runs
+`recoverWithSeedPhrase(seedPhrase, options)` (`RecoverWithSeedPhraseOptions`,
+`RecoverWithSeedPhraseOutcome`), enrolling a new device and discarding the root
+private keys. `tearleads.identity` also supports seedless device-backed
+identities (`RootPublicIdentity`, `Identity.rootIdentity`,
+`IdentitySnapshot.rootIdentity`, the v1/v2 `IdentityKeyPackage` union of
+`RootIdentityKeyPackage | DeviceBackedIdentityKeyPackage`,
+`setDeviceBackedIdentity`, and `discardRootSecrets`). The root entry point
+exports those types and the facade's type,
 [`UserDevices`](../../../packages/client-sdk/src/client/session/installDevice.ts).
-Sessions report the device that opened them as `UserSession.deviceId`.
+Sessions report the device that opened them as `UserSession.deviceId` and expose
+`SessionSnapshot.signInRefusal` (`"device_removed" | null`) and
+`Session.deviceSignInRemoved` when sign-in was refused because this install's
+device was removed from the user's device chain. Sign-in fails closed without
+falling back to the root key whenever the local database is not ready, the
+identity trust domain is unset, or the local enrollment lookup fails or reports
+`removed`.
 
 ## Package Contract
 

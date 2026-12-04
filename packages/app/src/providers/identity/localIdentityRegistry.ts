@@ -62,9 +62,39 @@ function readRequiredString(
 function readIdentityKeyPackage(value: unknown): IdentityKeyPackage {
   if (
     !isPlainObject(value) ||
-    Reflect.get(value, "format") !== IDENTITY_KEY_PACKAGE_FORMAT ||
-    Reflect.get(value, "version") !== 1
+    Reflect.get(value, "format") !== IDENTITY_KEY_PACKAGE_FORMAT
   ) {
+    throw new Error("Local identity registry contains an invalid key package.");
+  }
+
+  const version = Reflect.get(value, "version");
+  if (version === 2) {
+    return {
+      createdAt: readRequiredString(
+        value,
+        "createdAt",
+        "Identity key package createdAt",
+      ),
+      format: IDENTITY_KEY_PACKAGE_FORMAT,
+      rootRecoveryPublicKey: readRequiredString(
+        value,
+        "rootRecoveryPublicKey",
+        "Identity root recovery public key",
+      ),
+      rootSigningPublicKey: readRequiredString(
+        value,
+        "rootSigningPublicKey",
+        "Identity root signing public key",
+      ),
+      signingFingerprint: readRequiredString(
+        value,
+        "signingFingerprint",
+        "Identity key package signingFingerprint",
+      ),
+      version: 2,
+    };
+  }
+  if (version !== 1) {
     throw new Error("Local identity registry contains an invalid key package.");
   }
 

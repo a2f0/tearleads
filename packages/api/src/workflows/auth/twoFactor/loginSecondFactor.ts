@@ -2,6 +2,7 @@ import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import type { TwoFactorLoginCode } from "@tearleads/validators/request";
 import { checkSecondFactorCode } from "./codeCheck";
 import {
+  type DeviceTrustStore,
   issueTwoFactorDeviceToken,
   isTrustedTwoFactorDevice,
 } from "./deviceTrust";
@@ -13,15 +14,6 @@ export type LoginSecondFactor =
   | { readonly status: "required" }
   | { readonly status: "invalid" }
   | { readonly status: "locked" };
-
-interface DeviceTrustStore {
-  readonly get: (key: string) => Promise<string | null>;
-  readonly set: (
-    key: string,
-    value: string,
-    ttlSeconds?: number,
-  ) => Promise<void>;
-}
 
 /**
  * The second factor of a sign-in whose signature already verified. A typed
@@ -51,13 +43,18 @@ export async function resolveLoginSecondFactor(input: {
       serverSecret: input.serverSecret,
     });
     if (outcome.status !== "verified") return outcome;
+    const singleUse =
+      !input.answer.rememberDevice &&
+      Boolean(input.answer.singleUseDeviceToken);
     return {
-      deviceToken: input.answer.rememberDevice
-        ? await issueTwoFactorDeviceToken(input.deviceTrust, {
-            enabledAt,
-            userId: record.userId,
-          })
-        : null,
+      deviceToken:
+        input.answer.rememberDevice || singleUse
+          ? await issueTwoFactorDeviceToken(input.deviceTrust, {
+              enabledAt,
+              singleUse,
+              userId: record.userId,
+            })
+          : null,
       status: "verified",
     };
   }

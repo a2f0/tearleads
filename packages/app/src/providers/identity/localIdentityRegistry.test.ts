@@ -147,3 +147,24 @@ test("removing the active identity selects the first remaining identity", async 
     loaded.identities.map((identity) => identity.signingFingerprint),
   ).toEqual([identityA.signingFingerprint, identityB.signingFingerprint]);
 });
+
+test("local identity registry persists and parses version 2 device-backed packages", async () => {
+  const repository = new LocalIdentityRepository({
+    keyring: createSharedMemoryLocalKeyringFactory()(),
+    scope: localIdentityScope("registry-v2-test"),
+    storage: createMemoryStorage(),
+    storageKey: "identities",
+  });
+  const deviceBacked: IdentityKeyPackage = {
+    createdAt: "2026-12-04T06:00:00.000Z",
+    format: IDENTITY_KEY_PACKAGE_FORMAT,
+    rootRecoveryPublicKey: "encap-pub-b64",
+    rootSigningPublicKey: "sign-pub-b64",
+    signingFingerprint: "d".repeat(64),
+    version: 2,
+  };
+  await repository.upsert(deviceBacked);
+  const loaded = await repository.load();
+  expect(loaded.activeSigningFingerprint).toBe(deviceBacked.signingFingerprint);
+  expect(loaded.activeKeyPackage).toEqual(deviceBacked);
+});

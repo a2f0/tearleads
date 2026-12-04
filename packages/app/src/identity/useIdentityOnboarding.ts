@@ -1,4 +1,11 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useAppHostConfig } from "../providers/host/AppHostConfigProvider";
 import { sealNewAccountName } from "../providers/identity/accountNamingPersistence";
 import { useIdentity } from "../providers/identity/IdentityProvider";
@@ -21,6 +28,8 @@ export interface IdentityOnboarding {
   readonly agreeToTerms: () => void;
   /** Records that the new identity's recovery key is backed up. */
   readonly confirmBackup: () => void;
+  /** Exits device pairing after the new device has signed in. */
+  readonly completePairing: () => void;
   readonly navigate: (phase: OnboardingNavigation) => void;
   readonly submit: (form: OnboardingForm, value: string) => void;
 }
@@ -32,11 +41,16 @@ const FAILURE_MESSAGE = {
 } as const;
 
 /**
- * An operation in flight, or a created identity awaiting its backup, keeps
- * onboarding on screen after the new key has made it unavailable.
+ * An operation in flight, an active device pairing, or a created identity
+ * awaiting its backup keeps onboarding on screen after the new key has made it
+ * unavailable.
  */
 function holdsOnboarding(state: IdentityOnboardingState): boolean {
-  return "request" in state || state.status === "confirming-backup";
+  return (
+    "request" in state ||
+    state.status === "confirming-backup" ||
+    state.status === "pairing-device"
+  );
 }
 
 function useOnboardingTransitions() {
@@ -67,6 +81,7 @@ function useOnboardingTransitions() {
     () => send({ type: "confirm-backup" }),
     [send],
   );
+  const completePairing = useCallback(() => send({ type: "paired" }), [send]);
   const legalTerms = useLegalTermsAgreement();
   const { agree } = legalTerms;
   const agreeToTerms = useCallback(() => {
@@ -80,69 +95,93 @@ function useOnboardingTransitions() {
       phase === "naming-account" && !agreed ? "accepting-terms" : phase,
     [agreed],
   );
-  return { agreeToTerms, confirmBackup, isCurrent, nextPhase, send, state };
+  return {
+    agreeToTerms,
+    completePairing,
+    confirmBackup,
+    isCurrent,
+    nextPhase,
+    send,
+    state,
+  };
 }
 
-export function useIdentityOnboarding(
-  enabled: boolean,
-  onNamed: (fingerprint: string, name: string) => void,
-  onRecovered: (fingerprint: string) => void,
-): IdentityOnboarding | null {
+function runOnboardingOperation(input: {
+  readonly createLocalKeyring: ReturnType<
+    typeof useLocalKeyringLock
+  >["createLocalKeyring"];
+  readonly form: OnboardingForm;
+  readonly generateKey: ReturnType<typeof useIdentity>["generateKey"];
+  readonly isCurrent: (request: symbol) => boolean;
+  readonly localIdentityNamespace: string | null;
+  readonly onNamed: (fingerprint: string, name: string) => void;
+  readonly onRecovered: (fingerprint: string) => void;
+  readonly request: symbol;
+  readonly restoreSeedPhrase: ReturnType<
+    typeof useIdentity
+  >["restoreSeedPhrase"];
+  readonly sdk: ReturnType<typeof useTearleads>;
+  readonly value: string;
+}): Promise<void> {
+  if (input.form === "entering-passphrase") {
+    return input.restoreSeedPhrase(input.value).then(() => {
+      if (!input.isCurrent(input.request)) return;
+      const fingerprint = input.sdk.identity.signingFingerprint;
+      if (fingerprint) input.onRecovered(fingerprint);
+    });
+  }
+  return input
+    .generateKey({
+      beforePersist: async (signingFingerprint) => {
+        await sealNewAccountName({
+          createLocalKeyring: input.createLocalKeyring,
+          name: input.value,
+          namespace: input.localIdentityNamespace,
+          signingFingerprint,
+        });
+        if (input.isCurrent(input.request)) {
+          input.onNamed(signingFingerprint, input.value);
+        }
+      },
+    })
+    .then((created) => {
+      if (!created) throw new Error("Creation failed");
+    });
+}
+
+function useOnboardingSubmit(input: {
+  readonly available: boolean;
+  readonly isCurrent: (request: symbol) => boolean;
+  readonly onNamed: (fingerprint: string, name: string) => void;
+  readonly onRecovered: (fingerprint: string) => void;
+  readonly send: (event: OnboardingEvent) => void;
+}) {
+  const { available, isCurrent, onNamed, onRecovered, send } = input;
   const sdk = useTearleads();
   const { localIdentityNamespace } = useAppHostConfig();
-  const { createLocalKeyring, isLocked } = useLocalKeyringLock();
-  const {
-    generateKey,
-    identityDestroyed,
-    identityTransitionInFlight,
-    localIdentityRestoreSettled,
-    restoreSeedPhrase,
-    signingKeyPair,
-  } = useIdentity();
-  const available =
-    enabled &&
-    !isLocked &&
-    localIdentityRestoreSettled &&
-    !identityDestroyed &&
-    !identityTransitionInFlight &&
-    signingKeyPair === null;
-  const { agreeToTerms, confirmBackup, isCurrent, nextPhase, send, state } =
-    useOnboardingTransitions();
-  const navigate = useCallback(
-    (phase: OnboardingNavigation) => {
-      if (available) send({ type: "navigate", phase: nextPhase(phase) });
-    },
-    [available, nextPhase, send],
-  );
-  const submit = useCallback(
+  const { createLocalKeyring } = useLocalKeyringLock();
+  const { generateKey, restoreSeedPhrase } = useIdentity();
+  return useCallback(
     (form: OnboardingForm, value: string) => {
-      const input =
+      const normalized =
         form === "naming-account" ? normalizeAccountName(value) : value.trim();
-      if (!available || !input) return;
+      if (!available || !normalized) return;
       const request = Symbol();
       send({ type: "submit", form, request });
       if (!isCurrent(request)) return;
-      const operation =
-        form === "entering-passphrase"
-          ? restoreSeedPhrase(input).then(() => {
-              if (!isCurrent(request)) return;
-              const fingerprint = sdk.identity.signingFingerprint;
-              if (fingerprint) onRecovered(fingerprint);
-            })
-          : generateKey({
-              beforePersist: async (signingFingerprint) => {
-                await sealNewAccountName({
-                  createLocalKeyring,
-                  name: input,
-                  namespace: localIdentityNamespace ?? null,
-                  signingFingerprint,
-                });
-                if (isCurrent(request)) onNamed(signingFingerprint, input);
-              },
-            }).then((created) => {
-              if (!created) throw new Error("Creation failed");
-            });
-      void operation.then(
+      void runOnboardingOperation({
+        createLocalKeyring,
+        form,
+        generateKey,
+        isCurrent,
+        localIdentityNamespace: localIdentityNamespace ?? null,
+        onNamed,
+        onRecovered,
+        request,
+        restoreSeedPhrase,
+        sdk,
+        value: normalized,
+      }).then(
         () => send({ type: "finish", request }),
         () => send({ type: "finish", request, error: FAILURE_MESSAGE[form] }),
       );
@@ -160,10 +199,82 @@ export function useIdentityOnboarding(
       send,
     ],
   );
+}
+
+export function useIdentityOnboarding(
+  enabled: boolean,
+  onNamed: (fingerprint: string, name: string) => void,
+  onRecovered: (fingerprint: string) => void,
+): IdentityOnboarding | null {
+  const { isLocked } = useLocalKeyringLock();
+  const {
+    identityDestroyed,
+    identityTransitionInFlight,
+    localIdentityRestoreSettled,
+    signingFingerprint,
+  } = useIdentity();
+  const available =
+    enabled &&
+    !isLocked &&
+    localIdentityRestoreSettled &&
+    !identityDestroyed &&
+    !identityTransitionInFlight &&
+    signingFingerprint === null;
+  const {
+    agreeToTerms,
+    completePairing,
+    confirmBackup,
+    isCurrent,
+    nextPhase,
+    send,
+    state,
+  } = useOnboardingTransitions();
+  // Pairing signs in before its promise settles, which can unmount the pairing
+  // panel ahead of its callback. Leave `pairing-device` as soon as the paired
+  // identity is settled so a later logout never re-enters onboarding.
+  useEffect(() => {
+    if (
+      state.status === "pairing-device" &&
+      signingFingerprint !== null &&
+      !identityTransitionInFlight
+    ) {
+      send({ type: "paired" });
+    }
+  }, [identityTransitionInFlight, send, signingFingerprint, state.status]);
+  const navigate = useCallback(
+    (phase: OnboardingNavigation) => {
+      if (available) send({ type: "navigate", phase: nextPhase(phase) });
+    },
+    [available, nextPhase, send],
+  );
+  const submit = useOnboardingSubmit({
+    available,
+    isCurrent,
+    onNamed,
+    onRecovered,
+    send,
+  });
   const visible = available || (holdsOnboarding(state) && enabled && !isLocked);
   return useMemo(
     () =>
-      visible ? { agreeToTerms, confirmBackup, navigate, state, submit } : null,
-    [agreeToTerms, confirmBackup, navigate, state, submit, visible],
+      visible
+        ? {
+            agreeToTerms,
+            completePairing,
+            confirmBackup,
+            navigate,
+            state,
+            submit,
+          }
+        : null,
+    [
+      agreeToTerms,
+      completePairing,
+      confirmBackup,
+      navigate,
+      state,
+      submit,
+      visible,
+    ],
   );
 }

@@ -200,9 +200,9 @@ async function syncSingleContainerMetadata(input: {
   owedReadBefore?: ContainerMetadataRevalidation | null | undefined;
   state: ContainerContentsStoreSyncState;
   containerState: ContainerState;
-  encapsulationKeyPair: NonNullable<
-    ContainerContentsStoreRuntime["crypto"]["encapsulationKeyPair"]
-  >;
+  encapsulationKeyPair?:
+    | ContainerContentsStoreRuntime["crypto"]["encapsulationKeyPair"]
+    | undefined;
   policyOperation: PrincipalPolicyOperation;
   syncContainerMetadata?: SyncContainerMetadata | undefined;
 }) {
@@ -355,21 +355,14 @@ interface ContainerContentsStoreSyncIterationInput {
 function isSyncIterationReady(
   state: ContainerContentsStoreSyncState,
   runtime: ContainerContentsStoreRuntime,
-): NonNullable<
-  ContainerContentsStoreRuntime["crypto"]["encapsulationKeyPair"]
-> | null {
-  const encapsulationKeyPair = runtime.crypto.encapsulationKeyPair;
-  if (
-    runtime.infra.dbStatus !== "ready" ||
-    !state.snapshot.ready ||
-    !runtime.state.online ||
-    !runtime.auth.isAuthenticated ||
-    !encapsulationKeyPair ||
-    !unwrapSecretKeysFromRuntimeCrypto(runtime.crypto)
-  ) {
-    return null;
-  }
-  return encapsulationKeyPair;
+): boolean {
+  return (
+    runtime.infra.dbStatus === "ready" &&
+    state.snapshot.ready &&
+    runtime.state.online &&
+    runtime.auth.isAuthenticated &&
+    unwrapSecretKeysFromRuntimeCrypto(runtime.crypto) !== null
+  );
 }
 
 export async function runContainerContentsStoreSyncIteration(
@@ -378,8 +371,7 @@ export async function runContainerContentsStoreSyncIteration(
   const { host, reconcileRestoredAccess, requestRemoteReconciliation, state } =
     input;
   const runtime = state.runtime;
-  const encapsulationKeyPair = isSyncIterationReady(state, runtime);
-  if (!encapsulationKeyPair) {
+  if (!isSyncIterationReady(state, runtime)) {
     return;
   }
   const domainScope = runtime.state.domainScope;
@@ -433,7 +425,7 @@ export async function runContainerContentsStoreSyncIteration(
 
   const metadataSynced = await syncEveryContainerMetadata({
     ...input,
-    encapsulationKeyPair,
+    encapsulationKeyPair: runtime.crypto.encapsulationKeyPair,
     isCreatePending,
     isCurrent,
   });

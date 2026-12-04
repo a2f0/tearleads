@@ -91,6 +91,7 @@ describe("session", () => {
       isRoot: false,
       rootAcknowledgments: [],
       organizationId: "identity-b-organization",
+      signInRefusal: null as "device_removed" | null,
       twoFactorDeviceToken: null,
       userId: "identity-b-user",
     };
@@ -291,6 +292,7 @@ describe("session", () => {
       isRoot: false,
       rootAcknowledgments: [],
       organizationId: "identity-b-organization",
+      signInRefusal: null as "device_removed" | null,
       twoFactorDeviceToken: null,
       userId: "identity-b-user",
     };

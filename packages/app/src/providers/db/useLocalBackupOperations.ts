@@ -37,14 +37,11 @@ export function useLocalBackupOperations() {
 
   const resolveRuntime = useCallback(async () => {
     const signingFingerprint = tearleads.identity.signingFingerprint;
-    if (!signingFingerprint || !tearleads.identity.signingKeyPair) {
+    if (!signingFingerprint) {
       throw new Error("Local identity is not ready for backup or restore.");
     }
     await database.ensureIdentityReady(signingFingerprint);
-    if (
-      tearleads.identity.signingFingerprint !== signingFingerprint ||
-      !tearleads.identity.signingKeyPair
-    ) {
+    if (tearleads.identity.signingFingerprint !== signingFingerprint) {
       throw new Error("Local identity changed during backup or restore.");
     }
 

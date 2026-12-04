@@ -104,7 +104,7 @@ function useAutoGenerateIdentity(enabled: boolean): AutoProvisioningStep {
     generateKey,
     identityDestroyed,
     localIdentityRestoreSettled,
-    signingKeyPair,
+    signingFingerprint,
   } = useIdentity();
   const generationInFlight = useRef(false);
   const [generation, setGeneration] = useState<AutoProvisioningStep>(
@@ -116,7 +116,7 @@ function useAutoGenerateIdentity(enabled: boolean): AutoProvisioningStep {
       !enabled ||
       !features.autoGenerateIdentity ||
       isLocked ||
-      signingKeyPair !== null ||
+      signingFingerprint !== null ||
       !localIdentityRestoreSettled ||
       // Respect an explicit "Destroy Key Pair": don't re-provision until reload.
       identityDestroyed
@@ -153,7 +153,7 @@ function useAutoGenerateIdentity(enabled: boolean): AutoProvisioningStep {
     identityDestroyed,
     isLocked,
     localIdentityRestoreSettled,
-    signingKeyPair,
+    signingFingerprint,
   ]);
 
   return generation;

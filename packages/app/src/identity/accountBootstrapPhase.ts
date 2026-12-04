@@ -206,6 +206,12 @@ const ACCOUNT_BOOTSTRAP_COPY: {
     phase: "naming-account",
     title: "What should we call you?",
   },
+  "pairing-device": {
+    description:
+      "Scan this QR code from a signed-in Tearleads device, or paste the pairing code there.",
+    phase: "pairing-device",
+    title: "Pair this device",
+  },
   "restoring-session": {
     description: "Loading your identity and session from this device.",
     phase: "restoring-session",

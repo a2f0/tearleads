@@ -260,9 +260,15 @@ function getAttributionHydrationScope(input: {
   const directory = input.projection?.directory;
   const syncPrerequisitesReady =
     input.appData.state.online &&
-    Boolean(input.appData.crypto.encapsulationKeyPair) &&
+    Boolean(
+      input.appData.crypto.encapsulationKeyPair ||
+        input.appData.crypto.userEncryptionSecretKeys?.length,
+    ) &&
     Boolean(input.appData.crypto.signingFingerprint) &&
-    Boolean(input.appData.crypto.signingKeyPair);
+    Boolean(
+      input.appData.crypto.signingKeyPair ??
+        input.appData.crypto.artifactSigner?.publicKey,
+    );
   return {
     active:
       input.enabled &&

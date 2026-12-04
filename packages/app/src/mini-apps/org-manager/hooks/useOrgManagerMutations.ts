@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useLog } from "../../../providers/logging/LogProvider";
+import { deriveOrgManagerCryptoCapabilities } from "../deriveOrgManagerState";
 import { useImportRosterIdentityLink } from "../directory/useImportRosterIdentityLink";
 import { useOrgManagerDisableRosterUser } from "../directory/useOrgManagerDisableRosterUser";
 import { useOrgManagerRosterTwoFactor } from "../directory/useOrgManagerRosterTwoFactor";
@@ -59,13 +60,14 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
     [operationScope, orgManagerActions],
   );
 
+  const cryptoCapabilities = deriveOrgManagerCryptoCapabilities(appData.crypto);
   const createGroup = useCallback(async () => {
     if (
       !appData.auth.organizationId ||
       !appData.auth.userId ||
-      !appData.crypto.signingFingerprint ||
-      !appData.crypto.signingKeyPair ||
-      !appData.crypto.encapsulationKeyPair ||
+      !cryptoCapabilities.hasSigningFingerprint ||
+      !cryptoCapabilities.hasSigningKeyPair ||
+      !cryptoCapabilities.hasEncapsulationKeyPair ||
       groupNameDraft.trim().length === 0
     ) {
       return;
@@ -98,9 +100,9 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
   }, [
     appData.auth.organizationId,
     appData.auth.userId,
-    appData.crypto.encapsulationKeyPair,
-    appData.crypto.signingFingerprint,
-    appData.crypto.signingKeyPair,
+    cryptoCapabilities.hasEncapsulationKeyPair,
+    cryptoCapabilities.hasSigningFingerprint,
+    cryptoCapabilities.hasSigningKeyPair,
     groupNameDraft,
     isOperationActive,
     logError,

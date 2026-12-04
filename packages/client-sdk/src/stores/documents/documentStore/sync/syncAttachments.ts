@@ -55,7 +55,7 @@ function rearmStaleAttachmentSync(
  */
 export async function syncPendingAttachments(input: {
   readonly attachmentGeneration: DocumentStoreSyncGeneration;
-  readonly encapsulationKeyPair: EncapsulationKeyPair;
+  readonly encapsulationKeyPair: EncapsulationKeyPair | null;
   /** The pass's remote generation; a pull after a refused bind runs under it. */
   readonly generation: DocumentStoreSyncGeneration;
   /** The pass's read window, which that pull reads in. */

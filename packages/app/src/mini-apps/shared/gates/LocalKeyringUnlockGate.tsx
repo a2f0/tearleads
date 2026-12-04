@@ -82,11 +82,11 @@ export function LocalKeyringUnlockGate({
   const lock = useLocalKeyringLock();
   const progress = useAccountBootstrapProgress();
   const { accountNaming, accountNamingSettled } = useAutoProvisioningStatus();
-  const { generateKey, localIdentityRestoreSettled, signingKeyPair } =
+  const { generateKey, localIdentityRestoreSettled, signingFingerprint } =
     useIdentity();
   const gateState = resolveMiniAppAccessGateState({
     accountBootstrapping: progress !== null,
-    hasSigningKeyPair: signingKeyPair !== null,
+    hasSigningKeyPair: signingFingerprint !== null,
     isLocked: lock.isLocked,
     localIdentityRestoreSettled,
     // A restored identity's sealed naming may still turn out to owe a name,
@@ -97,6 +97,7 @@ export function LocalKeyringUnlockGate({
       (accountNaming.status === "named" && !accountNaming.sealed) ||
       progress?.phase === "restoring-identity" ||
       progress?.phase === "creating-identity" ||
+      progress?.phase === "pairing-device" ||
       progress?.phase === "accepting-terms" ||
       progress?.phase === "naming-account" ||
       progress?.phase === "confirming-backup",

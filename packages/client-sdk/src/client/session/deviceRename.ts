@@ -19,6 +19,8 @@ import {
   deadlined,
   MAX_ATTEMPTS,
   readOwnChain,
+  resolveChainMutationSigner,
+  resolveRecoveryTarget,
   rootIdentity,
   scopeOf,
   standing,
@@ -69,19 +71,10 @@ async function attemptRename(
       ? stored
       : null;
 
-  const keyEpochSecrets = await recoverUserKeyEpochSecrets(
-    activeOwnDevice
-      ? {
-          verified: head,
-          deviceId: activeOwnDevice.deviceId,
-          secretKey: activeOwnDevice.encapsulationKeyPair.secretKey,
-        }
-      : {
-          verified: head,
-          deviceId: null,
-          secretKey: input.rootRecoveryKeyPair.secretKey,
-        },
-  );
+  const keyEpochSecrets = await recoverUserKeyEpochSecrets({
+    verified: head,
+    ...resolveRecoveryTarget(input, activeOwnDevice),
+  });
 
   const authored = await authorUserDeviceState({
     identity: rootIdentity(input),
@@ -90,16 +83,7 @@ async function attemptRename(
     removeDeviceIds: [],
     updateDeviceLabels: { [deviceId]: label },
     keyEpochSecrets,
-    signer: activeOwnDevice
-      ? {
-          kind: "device",
-          deviceId: activeOwnDevice.deviceId,
-          signingPrivateKey: activeOwnDevice.signingKeyPair.signingPrivateKey,
-        }
-      : {
-          kind: "root",
-          signingPrivateKey: input.rootSigningKeyPair.signingPrivateKey,
-        },
+    signer: resolveChainMutationSigner(input, activeOwnDevice),
     signedAt: new Date().toISOString(),
   });
   if (!input.isCurrent()) throw new Unavailable("the sign-in ended");

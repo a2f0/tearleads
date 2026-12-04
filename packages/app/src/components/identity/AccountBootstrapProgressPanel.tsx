@@ -14,6 +14,7 @@ import {
 import { useMiniAppDetailBackAction } from "../mini-app/useMiniAppDetailBackAction";
 import "./AccountBootstrapProgressPanel.css";
 import { TelemetryConsentSwitch } from "../shared/TelemetryConsentSwitch";
+import { PairThisDevicePanel } from "./device-pairing/PairThisDevicePanel";
 import { LegalTermsAgreementPanel } from "./legal-terms/LegalTermsAgreementPanel";
 import { RecoveryKeyBackupConfirmation } from "./recovery-key/RecoveryKeyBackupConfirmation";
 import { RecoveryKeyScanControl } from "./recovery-key/RecoveryKeyScanControl";
@@ -141,6 +142,9 @@ export function AccountBootstrapProgressPanel({
           <MiniAppButton onClick={() => onboarding.navigate("naming-account")}>
             Create new identity
           </MiniAppButton>
+          <MiniAppButton onClick={() => onboarding.navigate("pairing-device")}>
+            Pair this device
+          </MiniAppButton>
           <MiniAppButton
             onClick={() => onboarding.navigate("entering-passphrase")}
           >
@@ -150,6 +154,14 @@ export function AccountBootstrapProgressPanel({
         {/* Asked once at the start, so creating and restoring both offer it. */}
         <TelemetryConsentSwitch />
       </MiniAppStatePanel>
+    );
+  }
+  if (progress.phase === "pairing-device" && onboarding) {
+    return (
+      <PairThisDevicePanel
+        onBack={() => onboarding.navigate("choosing-identity")}
+        onPaired={onboarding.completePairing}
+      />
     );
   }
   if (progress.phase === "confirming-backup" && onboarding) {

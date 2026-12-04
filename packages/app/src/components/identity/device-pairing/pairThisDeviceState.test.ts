@@ -1,0 +1,159 @@
+import { expect, test } from "bun:test";
+import {
+  createInitialPairThisDeviceState,
+  transitionPairThisDevice,
+} from "./pairThisDeviceState";
+
+const PAIRING = {
+  expiresAt: "2026-12-04T12:00:00.000Z",
+  pairingId: "pairing-1",
+  sasCode: "ABCD-EFGH",
+  token: "tearleads-pair:v1:token",
+} as const;
+
+test("transitions starting -> awaiting-approval -> completing and ignores stale requests", () => {
+  const req1 = Symbol("req1");
+  const req2 = Symbol("req2");
+  const starting = createInitialPairThisDeviceState(req1);
+
+  expect(
+    transitionPairThisDevice(starting, {
+      pairing: PAIRING,
+      request: req2,
+      type: "started",
+    }),
+  ).toBe(starting);
+
+  const awaiting = transitionPairThisDevice(starting, {
+    pairing: PAIRING,
+    request: req1,
+    type: "started",
+  });
+  expect(awaiting).toEqual({
+    copied: false,
+    pairing: PAIRING,
+    status: "awaiting-approval",
+  });
+
+  const copied = transitionPairThisDevice(awaiting, {
+    pairingId: "pairing-1",
+    type: "copied",
+  });
+  expect(copied).toEqual({
+    copied: true,
+    pairing: PAIRING,
+    status: "awaiting-approval",
+  });
+
+  expect(
+    transitionPairThisDevice(copied, {
+      message: "expired",
+      pairingId: "other-id",
+      type: "expired",
+    }),
+  ).toBe(copied);
+
+  const confirming = transitionPairThisDevice(copied, {
+    pairingId: "pairing-1",
+    signingFingerprint: "a".repeat(64),
+    type: "approved",
+    userId: "user-1",
+  });
+  expect(confirming).toEqual({
+    pairing: PAIRING,
+    signingFingerprint: "a".repeat(64),
+    status: "confirming-approval",
+    userId: "user-1",
+  });
+
+  const finishReq = Symbol("finish");
+  const completing = transitionPairThisDevice(confirming, {
+    request: finishReq,
+    type: "confirm-approval",
+  });
+  expect(completing).toEqual({
+    pairing: PAIRING,
+    request: finishReq,
+    signingFingerprint: "a".repeat(64),
+    status: "completing",
+  });
+
+  expect(
+    transitionPairThisDevice(completing, {
+      message: "stale",
+      request: Symbol("other"),
+      type: "complete-failed",
+    }),
+  ).toBe(completing);
+  expect(
+    transitionPairThisDevice(completing, {
+      message: "network error",
+      request: finishReq,
+      type: "complete-failed",
+    }),
+  ).toEqual({
+    message: "network error",
+    pairingId: "pairing-1",
+    status: "error",
+  });
+});
+
+test("handles poll-failed and expired transitions and supports restarting", () => {
+  const req1 = Symbol("req1");
+  const awaiting = transitionPairThisDevice(
+    createInitialPairThisDeviceState(req1),
+    {
+      pairing: PAIRING,
+      request: req1,
+      type: "started",
+    },
+  );
+  expect(
+    transitionPairThisDevice(awaiting, {
+      message: "Tag mismatch",
+      pairingId: "pairing-1",
+      type: "poll-failed",
+    }),
+  ).toEqual({
+    message: "Tag mismatch",
+    pairingId: "pairing-1",
+    status: "error",
+  });
+
+  const expired = transitionPairThisDevice(awaiting, {
+    message: "Pairing expired",
+    pairingId: "pairing-1",
+    type: "expired",
+  });
+  expect(expired).toEqual({
+    message: "Pairing expired",
+    status: "expired",
+  });
+
+  const req2 = Symbol("req2");
+  const restarted = transitionPairThisDevice(expired, {
+    request: req2,
+    type: "start",
+  });
+  expect(restarted).toEqual({
+    request: req2,
+    status: "starting",
+  });
+  expect(
+    transitionPairThisDevice(restarted, {
+      message: "stale failure",
+      request: req1,
+      type: "start-failed",
+    }),
+  ).toBe(restarted);
+  expect(
+    transitionPairThisDevice(restarted, {
+      message: "Cannot reach rendezvous",
+      request: req2,
+      type: "start-failed",
+    }),
+  ).toEqual({
+    message: "Cannot reach rendezvous",
+    status: "error",
+  });
+});

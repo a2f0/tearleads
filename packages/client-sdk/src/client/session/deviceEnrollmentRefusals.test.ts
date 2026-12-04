@@ -235,7 +235,7 @@ test("a removed enrollment cannot be written over", async () => {
       () => {},
     ).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(UserDeviceEnrollmentConflictError);
-    expect(await laptop.stored()).toEqual({
+    expect(await laptop.stored()).toMatchObject({
       status: "removed",
       deviceId: stored.deviceId,
     });

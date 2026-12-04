@@ -14,8 +14,10 @@ import {
 } from "@tearleads/client-sdk";
 import {
   type ContainerSystemSlot,
+  deriveOrganizationSystemSlot,
   deriveOrganizationTrashSystemSlot,
   ORGANIZATION_TRASH_SLOT_NAMESPACE,
+  organizationRosterProfileContainerSystemSlot,
 } from "@tearleads/validators/containerSystemSlot";
 import type { ThemeIconId } from "../components/icons/storedIcon";
 
@@ -26,12 +28,24 @@ export const CONTACTS_CONTAINER_NAME = "Contacts";
 // uses the same initial icon, including racing creators.
 export const CONTACTS_CONTAINER_ICON =
   "theme:address-book" satisfies ThemeIconId;
-const CONTACTS_CONTAINER_SYSTEM_SLOT_DEFINITION: ContainerSystemSlotDefinition =
+// Version 1 (legacy & offline pre-enrollment) derives from the root signing
+// private key. Version 2 derives from the epoch-1 user encryption secret key
+// (`userEncryptionSecretKeys.at(-1)`): secret from the server and co-admins, yet
+// held by every enrolled install (seed-backed, paired seedless, and recovered)
+// across all subsequent key-epoch rotations.
+const CONTACTS_CONTAINER_SYSTEM_SLOT_V1_DEFINITION: ContainerSystemSlotDefinition =
   {
     namespace: "tearleads.contacts",
     projectorId: "contact",
     slotId: "contacts",
     version: 1,
+  };
+const CONTACTS_CONTAINER_SYSTEM_SLOT_V2_DEFINITION: ContainerSystemSlotDefinition =
+  {
+    namespace: "tearleads.contacts",
+    projectorId: "contact",
+    slotId: "contacts",
+    version: 2,
   };
 
 export const EXPLORER_TRASH_CONTAINER_NAME = "Trash";
@@ -112,6 +126,89 @@ export interface UserSystemContainer {
   // containers.
   readonly provisionedAtOrganizationCreation: boolean;
   readonly systemSlot: ContainerSystemSlot;
+  /** Earlier-version slots accepted when resolving an existing system folder. */
+  readonly legacySystemSlots?: ReadonlyArray<ContainerSystemSlot> | undefined;
+}
+
+export function allUserSystemContainerSlots(
+  systemContainer: Pick<
+    UserSystemContainer,
+    "legacySystemSlots" | "systemSlot"
+  >,
+): ReadonlyArray<ContainerSystemSlot> {
+  // Check legacy slots before the current slot so an existing v1 system folder
+  // is never hidden if a v2 node also exists in the same root.
+  return systemContainer.legacySystemSlots?.length
+    ? [...systemContainer.legacySystemSlots, systemContainer.systemSlot]
+    : [systemContainer.systemSlot];
+}
+
+function isReservedOrganizationSystemSlot(
+  systemSlot: ContainerSystemSlot,
+  organizationId: string | null | undefined,
+): boolean {
+  if (!organizationId) return false;
+  return (
+    systemSlot === deriveOrganizationTrashSystemSlot(organizationId) ||
+    systemSlot ===
+      organizationRosterProfileContainerSystemSlot(organizationId) ||
+    systemSlot ===
+      deriveOrganizationSystemSlot({
+        namespace: "tearleads.organization-metadata",
+        organizationId,
+      })
+  );
+}
+
+function isLegacyPersonalContactsCandidate(
+  node: Pick<ContainerNode, "organizationId" | "systemSlot"> & {
+    readonly name?: string | undefined;
+  },
+  excludeSlot: ContainerSystemSlot,
+  organizationId: string | null | undefined,
+): boolean {
+  const slot = node.systemSlot ?? null;
+  if (!slot || slot === excludeSlot || node.name !== CONTACTS_CONTAINER_NAME) {
+    return false;
+  }
+  return !isReservedOrganizationSystemSlot(
+    slot,
+    node.organizationId || organizationId,
+  );
+}
+
+/**
+ * Finds an existing legacy v1 Contacts folder in the user's personal
+ * organization for seedless installs (which hold only the epoch-1 v2 key and
+ * never the root signing private key). Scoped strictly to personal-org callers,
+ * where only the user's own devices can sign and encrypt children under root.
+ */
+export function findLegacyPersonalContactsNode<
+  T extends Pick<
+    ContainerNode,
+    "id" | "organizationId" | "parentId" | "systemSlot"
+  > & { readonly name?: string | undefined },
+>(
+  nodes: ReadonlyArray<T>,
+  excludeSlot: ContainerSystemSlot,
+  organizationId?: string | null | undefined,
+  rootContainerId?: string | null | undefined,
+): T | null {
+  let fallback: T | null = null;
+  for (const node of nodes) {
+    if (!isLegacyPersonalContactsCandidate(node, excludeSlot, organizationId)) {
+      continue;
+    }
+    if (rootContainerId != null && node.parentId === rootContainerId) {
+      return node;
+    }
+    const matchesOrg =
+      organizationId != null
+        ? node.organizationId === organizationId
+        : rootContainerId == null;
+    if (matchesOrg) fallback ??= node;
+  }
+  return fallback;
 }
 
 export const USER_SYSTEM_CONTAINER_DEFINITIONS: readonly UserSystemContainerDefinition[] =
@@ -274,12 +371,14 @@ export function getUserSystemContainerRulesByKind(
 }
 
 export interface SystemContainerScope {
-  signingPrivateKey: Uint8Array;
+  epoch1UserEncryptionSecretKey?: Uint8Array | null | undefined;
+  signingPrivateKey: Uint8Array | null;
   organizationId: string | null;
   rootContainerId: string | null;
 }
 
 export async function deriveUserSystemContainers({
+  epoch1UserEncryptionSecretKey = null,
   signingPrivateKey,
   organizationId,
   rootContainerId,
@@ -288,19 +387,40 @@ export async function deriveUserSystemContainers({
     organizationId ??
     (rootContainerId &&
       (await deriveRegistrationOrganizationId(rootContainerId)));
-  const contactsSlot = await deriveContainerSystemSlot({
-    definition: CONTACTS_CONTAINER_SYSTEM_SLOT_DEFINITION,
-    secretKey: signingPrivateKey,
-  });
+  const contactsV2Slot = epoch1UserEncryptionSecretKey
+    ? await deriveContainerSystemSlot({
+        definition: CONTACTS_CONTAINER_SYSTEM_SLOT_V2_DEFINITION,
+        secretKey: epoch1UserEncryptionSecretKey,
+      })
+    : null;
+  const contactsV1Slot = signingPrivateKey
+    ? await deriveContainerSystemSlot({
+        definition: CONTACTS_CONTAINER_SYSTEM_SLOT_V1_DEFINITION,
+        secretKey: signingPrivateKey,
+      })
+    : null;
+  const contactsSlot = contactsV2Slot ?? contactsV1Slot;
+  const legacyContactsSlots =
+    contactsV2Slot && contactsV1Slot ? [contactsV1Slot] : undefined;
   const trashSlot = trashOrganizationId
     ? deriveOrganizationTrashSystemSlot(trashOrganizationId)
     : null;
   return USER_SYSTEM_CONTAINER_DEFINITIONS.flatMap(
     ({ icon, kind, name, provisionedAtOrganizationCreation }) => {
       const systemSlot = kind === "contacts" ? contactsSlot : trashSlot;
-      return systemSlot
-        ? [{ icon, kind, name, provisionedAtOrganizationCreation, systemSlot }]
-        : [];
+      if (!systemSlot) return [];
+      const legacySystemSlots =
+        kind === "contacts" ? legacyContactsSlots : undefined;
+      return [
+        {
+          icon,
+          kind,
+          ...(legacySystemSlots ? { legacySystemSlots } : {}),
+          name,
+          provisionedAtOrganizationCreation,
+          systemSlot,
+        },
+      ];
     },
   );
 }

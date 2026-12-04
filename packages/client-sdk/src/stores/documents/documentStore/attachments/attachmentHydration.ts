@@ -3,6 +3,7 @@
 import { getDocumentAttachments } from "../../../../data/documents/documentContent";
 import type { DocumentRecord } from "../../../../workflows/documents";
 import type { PrincipalPolicyOperation } from "../../../../workflows/principals/principalPolicyService";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../../../workflows/shared/runtimeInput";
 import { runDocumentOrphanMaintenance } from "../orphanMaintenance";
 import type { DocumentState, DocumentStoreState } from "../state";
 import {
@@ -40,9 +41,8 @@ export async function hydrateAttachmentBlobs(
   if (!generationIsCurrent()) return;
 
   const runtime = state.runtime;
-  const encapsulationKeyPair = runtime.crypto.encapsulationKeyPair;
   if (
-    !encapsulationKeyPair ||
+    unwrapSecretKeysFromRuntimeCrypto(runtime.crypto) === null ||
     !runtime.auth.isAuthenticated ||
     !runtime.state.online ||
     !currentRecord?.documentId

@@ -58,7 +58,7 @@ export class Device {
     readonly sdk: Tearleads,
     private readonly storage: DeviceStorage,
     private readonly origin: string,
-    private readonly keys: DeviceKeys,
+    private readonly keys: DeviceKeys | null,
   ) {
     this.unsubscribeRuntime = sdk.runtime.subscribe(() => {
       if (this.retired) return;
@@ -101,10 +101,15 @@ export class Device {
     return device;
   }
 
+  /** A blank unauthenticated install with its own empty local database. */
+  static openBlank(origin: string, label: string) {
+    return Device.open(origin, label, null);
+  }
+
   private static async open(
     origin: string,
     label: string,
-    keys: DeviceKeys,
+    keys: DeviceKeys | null,
     existing?: DeviceStorage,
     online = true,
   ) {
@@ -147,7 +152,9 @@ export class Device {
     });
     if (!online) sdk.network.setMode("offline");
     try {
-      await sdk.identity.setKeyPairs(keys);
+      if (keys) {
+        await sdk.identity.setKeyPairs(keys);
+      }
     } catch (error) {
       sdk.dispose();
       if (!existing) {
@@ -181,6 +188,10 @@ export class Device {
     if (this.retired) throw new Error(`${this.label} is already retired`);
     const organizationId = this.organizationId;
     const twoFactorDeviceToken = this.sdk.session.snapshot.twoFactorDeviceToken;
+    const savedKeyPackage =
+      this.keys === null && this.sdk.identity.signingFingerprint !== null
+        ? await this.sdk.identity.exportKeyPackage()
+        : null;
     this.retired = true;
     this.unsubscribeRuntime();
     this.sdk.dispose();
@@ -193,6 +204,9 @@ export class Device {
         this.storage,
         online,
       );
+      if (savedKeyPackage) {
+        await next.sdk.identity.importKeyPackage(savedKeyPackage);
+      }
       if (twoFactorDeviceToken) {
         next.sdk.session.setContext({ twoFactorDeviceToken });
       }
@@ -217,6 +231,10 @@ export class Device {
   async reload(online = true): Promise<Device> {
     if (this.retired) throw new Error(`${this.label} is already retired`);
     const snapshot = this.sdk.session.snapshot;
+    const savedKeyPackage =
+      this.keys === null && this.sdk.identity.signingFingerprint !== null
+        ? await this.sdk.identity.exportKeyPackage()
+        : null;
     const hadEncryptionKeys =
       (this.sdk.runtime.input().crypto.userEncryptionSecretKeys?.length ?? 0) >
       0;
@@ -243,6 +261,9 @@ export class Device {
         this.storage,
         online,
       );
+      if (savedKeyPackage) {
+        await next.sdk.identity.importKeyPackage(savedKeyPackage);
+      }
       next.sdk.session.setContext(restored);
       if (hadEncryptionKeys && restored.userId) {
         const reloaded = next;

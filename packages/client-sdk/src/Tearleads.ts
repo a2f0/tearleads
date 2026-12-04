@@ -103,6 +103,11 @@ export class Tearleads {
 
   private readonly apiClient: ApiClient;
   private readonly deviceKeys = new InstallDeviceKeyHolder();
+  private commitDeviceSession: NonNullable<
+    Parameters<
+      typeof createTearleadsDeviceSupport
+    >[0]["commitAuthenticatedSession"]
+  > = () => Promise.reject(new Error("Session is not initialized"));
   private readonly userEncryptionKeyHydrator: UserEncryptionKeyHydrator;
   private readonly documentProjectors: DocumentProjectorRegistry;
   private readonly disposeSecurityIncidents: () => void;
@@ -118,17 +123,18 @@ export class Tearleads {
   ) => void;
   private readonly logHandler: (message: string) => void;
   // Rebound to the workflow runtime once it exists; the session is created first.
-  private pinLocalUserIdentity: InternalRuntime["pinLocalUserIdentity"] =
-    async () => {
-      throw new Error("Trusted user identity runtime is not initialized");
-    };
+  private pinLocalUserIdentity: InternalRuntime["pinLocalUserIdentity"] = () =>
+    Promise.reject(
+      new Error("Trusted user identity runtime is not initialized"),
+    );
   private primeProvisionedState: InternalRuntime["primeProvisionedState"] =
     async () => undefined;
   private seedUserDeviceChain: InternalRuntime["seedUserDeviceChain"] = () =>
     undefined;
-  private boundUserId: InternalRuntime["boundUserId"] = async () => {
-    throw new Error("Trusted user identity runtime is not initialized");
-  };
+  private boundUserId: InternalRuntime["boundUserId"] = () =>
+    Promise.reject(
+      new Error("Trusted user identity runtime is not initialized"),
+    );
 
   constructor(options: TearleadsOptions = {}) {
     const apiBaseUrl = options.apiBaseUrl ?? "";
@@ -159,19 +165,21 @@ export class Tearleads {
     this.disposeDeviceSupport = deviceSupport.dispose;
     this.network = new Network(options.online);
     this.syncBillingGate = new SyncBillingGate();
-    let session: Session | null = null;
+    const getSession = () => this.session ?? null;
     this.identity = createTearleadsIdentityFacade({
       blobs: this.blobs,
       database: this.database,
-      getSession: () => session,
+      getSession,
       log: this.log,
       options,
     });
-    session = this.createClientSession(
+    const session = this.createClientSession(
       options,
       security.report,
       identityTrustDomain,
     );
+    this.commitDeviceSession = (commitInput) =>
+      session.commitDeviceAuthenticatedSession(commitInput);
     this.session = session;
     const runtime = this.createWorkflowRuntime(
       identityTrustDomain,
@@ -205,16 +213,7 @@ export class Tearleads {
       identityLinks: runtime.identityLinks,
     });
 
-    this.configureApiClientCallbacks();
-
-    if (options.identityProvisioning === "auto") {
-      startAutomaticIdentityProvisioning({
-        database: this.database,
-        generateIdentity: () => this.identity.generate(),
-        hasSigningKeyPair: () => Boolean(this.identity.signingKeyPair),
-        logError: this.logError,
-      });
-    }
+    this.configureRuntimeHooks(options);
   }
 
   private createDeviceSupport(
@@ -223,6 +222,8 @@ export class Tearleads {
   ) {
     return createTearleadsDeviceSupport({
       api: this.apiClient,
+      commitAuthenticatedSession: (commitInput) =>
+        this.commitDeviceSession(commitInput),
       currentScope: () => this.currentEncryptionKeyScope(this.session),
       database: this.database,
       deviceKeys: this.deviceKeys,
@@ -323,7 +324,7 @@ export class Tearleads {
       runtime.boundUserId(signingKeyFingerprint);
   }
 
-  private configureApiClientCallbacks(): void {
+  private configureRuntimeHooks(options: TearleadsOptions): void {
     // Projection reads cite bundles this identity's database already
     // verified, and the organization directories its policy bundles hold.
     this.apiClient.setVerifiedManifestCitations(
@@ -333,9 +334,7 @@ export class Tearleads {
       ),
     );
     this.apiClient.setOnError((message) => this.logError(message));
-    // An authoritative host source owns connectivity. Without one, request
-    // outcomes remain reachability hints. Browser and native app bindings both
-    // install authoritative sources so a backend outage cannot stop retries.
+    // Authoritative host sources own connectivity; callbacks stay reachability hints.
     this.apiClient.setOnNetworkError(() =>
       this.network.reportReachability(false),
     );
@@ -351,6 +350,15 @@ export class Tearleads {
     this.apiClient.setOnPaymentRequired((organizationId) =>
       this.syncBillingGate.notifyPaymentRequired(organizationId),
     );
+    if (options.identityProvisioning === "auto") {
+      startAutomaticIdentityProvisioning({
+        database: this.database,
+        generateIdentity: () => this.identity.generate(),
+        hasSigningKeyPair: () =>
+          Boolean(this.identity.signingKeyPair || this.identity.rootIdentity),
+        logError: this.logError,
+      });
+    }
   }
 
   private createWorkflowRuntime(
@@ -477,13 +485,7 @@ export class Tearleads {
     return this.syncDomainScope();
   }
 
-  /**
-   * Tear down background work for the active domain scope: stop the reconciler
-   * and force-stop the sync coordinator pump, then drop the coordinator from
-   * its registry. Hosts call this from unmount/cleanup so a pump cannot outlive
-   * the React tree that created it. A later access for the same scope rebuilds
-   * fresh state.
-   */
+  /** Tears down background work for the active domain scope. */
   dispose(): void {
     this.deviceKeys.dispose();
     const coordinator = getOrCreateDomainSyncCoordinator(this.domainScope);

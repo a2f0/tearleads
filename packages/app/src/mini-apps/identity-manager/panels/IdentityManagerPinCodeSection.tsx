@@ -254,8 +254,8 @@ function PinManagementForms({ lock }: { readonly lock: LocalKeyringLock }) {
 
 export function IdentityManagerPinCodeSection() {
   const lock = useLocalKeyringLock();
-  const { signingKeyPair } = useIdentity();
-  const hasSigningKeyPair = signingKeyPair !== null;
+  const { signingFingerprint } = useIdentity();
+  const hasSigningKeyPair = signingFingerprint !== null;
 
   return (
     <MiniAppSection>

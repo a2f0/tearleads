@@ -94,3 +94,16 @@ test("agreeing to the legal terms leads to naming, and only agreement leaves for
   });
   expect(move(naming, { type: "terms-agreed" })).toBe(naming);
 });
+
+test("device pairing navigates from choosing-identity and exits on paired", () => {
+  const pairing = move(INITIAL_ONBOARDING, {
+    type: "navigate",
+    phase: "pairing-device",
+  });
+  expect(pairing).toEqual({ status: "pairing-device" });
+  expect(
+    move(pairing, { type: "navigate", phase: "choosing-identity" }),
+  ).toEqual(INITIAL_ONBOARDING);
+  expect(move(pairing, { type: "paired" })).toEqual(INITIAL_ONBOARDING);
+  expect(move(INITIAL_ONBOARDING, { type: "paired" })).toBe(INITIAL_ONBOARDING);
+});

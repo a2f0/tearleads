@@ -52,7 +52,7 @@ function useSyncUnavailableReason(
   const identity = useIdentity();
   return resolveSyncUnavailableReason({
     databaseStatus,
-    hasIdentity: identity.signingKeyPair !== null,
+    hasIdentity: identity.signingFingerprint !== null,
     identityRestoreSettled: identity.localIdentityRestoreSettled,
     identityTransitionInFlight: identity.identityTransitionInFlight,
     isLocked,

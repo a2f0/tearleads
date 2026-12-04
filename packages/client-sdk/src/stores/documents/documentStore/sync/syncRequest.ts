@@ -130,7 +130,7 @@ interface RequestRemoteDocumentSyncInput {
   allowRecoveryBaseline?: boolean | undefined;
   currentDoc: DocumentState;
   currentRecord: DocumentRecord;
-  encapsulationKeyPair: EncapsulationKeyPair;
+  encapsulationKeyPair: EncapsulationKeyPair | null;
   generation: DocumentStoreSyncGeneration;
   onOutgoingUpdatesMaterialized?:
     | ((updateIds: readonly string[]) => void)

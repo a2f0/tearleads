@@ -6,6 +6,7 @@ import {
   settleDocumentSyncLoroWindow,
 } from "../../../../workflows/documents";
 import { createPrincipalPolicyOperation } from "../../../../workflows/principals/principalPolicyService";
+import { unwrapSecretKeysFromRuntimeCrypto } from "../../../../workflows/shared/runtimeInput";
 import { chainIdentityWrite } from "../identityWriteChain";
 import { listPendingUpdates, persistDocument } from "../persistence";
 import type {
@@ -220,7 +221,11 @@ async function settleOrdinaryUpdatePass(input: {
   const currentDoc = state.doc;
   const currentRecord = state.record;
   const encapsulationKeyPair = state.runtime.crypto.encapsulationKeyPair;
-  if (!currentDoc || !currentRecord || !encapsulationKeyPair) {
+  if (
+    !currentDoc ||
+    !currentRecord ||
+    unwrapSecretKeysFromRuntimeCrypto(state.runtime.crypto) === null
+  ) {
     throw new Error(
       "Document changed while local updates were settling for key rotation",
     );

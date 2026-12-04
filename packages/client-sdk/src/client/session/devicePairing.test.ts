@@ -6,6 +6,7 @@ import {
   formatDevicePairingSasCode,
   formatDevicePairingToken,
   generateUserDeviceKeys,
+  KeyingVerificationError,
   signDevicePairingRequest,
   verifyDevicePairingApprovalTag,
 } from "@tearleads/crypto";
@@ -393,6 +394,20 @@ describe("client-sdk device rename and public-key pairing", () => {
         deviceId: inspectedRace.candidate.deviceId,
         status: "committed_not_delivered",
       });
+
+      // 4. Server tampering with selfSignature between inspect and approve is rejected.
+      const tamperSession = openNewDeviceSession();
+      const inspectedTamper = await inspectDevicePairing(
+        laptopInput,
+        tamperSession.token,
+      );
+      if (inspectedTamper.status !== "ready") throw new Error("expected ready");
+      const tamperRecord = records.get(tamperSession.pairingId);
+      if (!tamperRecord) throw new Error("expected tamper record");
+      tamperRecord.selfSignature = bytesToBase64(new Uint8Array(64).fill(0xaa));
+      await expect(
+        approveDevicePairing(laptopInput, inspectedTamper.candidate),
+      ).rejects.toThrow(KeyingVerificationError);
     } finally {
       user.close();
     }

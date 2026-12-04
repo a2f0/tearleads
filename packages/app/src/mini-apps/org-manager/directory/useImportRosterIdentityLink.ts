@@ -2,6 +2,7 @@ import type { UserIdentities } from "@tearleads/client-sdk";
 import { useCallback } from "react";
 import { useIdentityLinks } from "../../../providers/identity-links/useIdentityLinks";
 import type { RosterProfileNames } from "../../../stores/org-manager/profileDocuments";
+import { deriveOrgManagerCryptoCapabilities } from "../deriveOrgManagerState";
 import { prepareRosterImport } from "../groups/orgManagerMutationOperations";
 import type { OrgManagerMutationsParams } from "../hooks/orgManagerMutationsTypes";
 import { runScopedOrgMutation } from "../hooks/runScopedOrgMutation";
@@ -50,15 +51,16 @@ async function importRosterIdentityLink(
     logError,
   } = input;
   const identityLink = importUserIdDraft.trim();
+  const cryptoCapabilities = deriveOrgManagerCryptoCapabilities(appData.crypto);
   if (
     !canImportRosterUser ||
     !directory ||
     !memberGroupId ||
     identityLink.length === 0 ||
     !appData.auth.userId ||
-    !appData.crypto.signingFingerprint ||
-    !appData.crypto.signingKeyPair ||
-    !appData.crypto.encapsulationKeyPair
+    !cryptoCapabilities.hasSigningFingerprint ||
+    !cryptoCapabilities.hasSigningKeyPair ||
+    !cryptoCapabilities.hasEncapsulationKeyPair
   ) {
     return;
   }

@@ -1,4 +1,5 @@
 import type { Tearleads } from "@tearleads/client-sdk";
+import { resolveActiveUserSystemContainerSlot } from "../../stores/explorer/ExplorerSystemContainers";
 import {
   CONTACTS_CONTAINER_NAME,
   deriveUserSystemContainers,
@@ -25,9 +26,18 @@ async function waitForStoreReady(store: {
 }
 
 export async function continuityContactsDefinition(sdk: Tearleads) {
-  const { signingPrivateKey } =
-    sdk.identity.requireSigningKeyPair("create Contacts");
+  // `userEncryptionSecretKeys` is ordered newest-first; `.at(-1)` is epoch 1.
+  const epoch1UserEncryptionSecretKey =
+    sdk.runtime.input().crypto.userEncryptionSecretKeys?.at(-1) ?? null;
+  const signingPrivateKey =
+    sdk.identity.signingKeyPair?.signingPrivateKey ?? null;
+  if (!epoch1UserEncryptionSecretKey && !signingPrivateKey) {
+    throw new Error(
+      "create Contacts requires an enrolled user encryption key or signing key pair.",
+    );
+  }
   const systemContainers = await deriveUserSystemContainers({
+    epoch1UserEncryptionSecretKey,
     signingPrivateKey,
     rootContainerId: sdk.session.containerId,
     organizationId: sdk.session.organizationId,
@@ -66,8 +76,21 @@ export async function ensureContactsContainer(sdk: Tearleads): Promise<string> {
   const contactsSystemContainer = await continuityContactsDefinition(sdk);
   scope.assertCurrent();
   const tree = await openReadyContainerTree(sdk, scope);
+  const auth = scope.runtime.auth;
+  const isPersonalOrganization = auth.isAuthenticated
+    ? auth.organizationId !== null &&
+      auth.organizationId === auth.defaultOrganizationId
+    : true;
+  const contactsSlot =
+    resolveActiveUserSystemContainerSlot(
+      tree.getSnapshot().nodes,
+      contactsSystemContainer,
+      sdk.session.organizationId,
+      sdk.session.containerId,
+      { allowLegacyPersonalContacts: isPersonalOrganization },
+    ) ?? contactsSystemContainer.systemSlot;
   const contactsNode = await tree.ensureSystemContainer(
-    contactsSystemContainer.systemSlot,
+    contactsSlot,
     CONTACTS_CONTAINER_NAME,
     { icon: contactsSystemContainer.icon },
   );
