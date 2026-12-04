@@ -8,125 +8,93 @@ import {
 
 const WORK = Promise.resolve();
 
-test("transitions through idle -> scanning -> rotating -> idle for a normal pass", () => {
+test("transitions through idle -> running -> idle and records lastCompleted", () => {
   const run = Symbol("run-1");
-  const scanning = transitionSharedGroupEpochRotation(
+  const running = transitionSharedGroupEpochRotation(
     INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE,
-    { run, type: "request", work: WORK },
+    { cursor: "cursor-1", run, type: "start", work: WORK },
   );
-  expect(scanning).toEqual({
+  expect(running).toEqual({
+    activeCursor: "cursor-1",
+    lastCompleted: null,
+    pendingCursor: null,
     rescanRequested: false,
     run,
-    status: "scanning",
+    status: "running",
     work: WORK,
   });
 
-  const rotating = transitionSharedGroupEpochRotation(scanning, {
-    groupIds: ["admins", "editors"],
-    run,
-    type: "scan_complete",
-  });
-  expect(rotating).toEqual({
-    remainingGroupIds: ["admins", "editors"],
-    rescanRequested: false,
-    rotatedGroupIds: [],
-    run,
-    status: "rotating",
-    work: WORK,
-  });
-
-  const afterFirst = transitionSharedGroupEpochRotation(rotating, {
-    groupId: "admins",
-    run,
-    type: "group_rotated",
-  });
-  expect(afterFirst).toEqual({
-    remainingGroupIds: ["editors"],
-    rescanRequested: false,
-    rotatedGroupIds: ["admins"],
-    run,
-    status: "rotating",
-    work: WORK,
-  });
-
-  const done = transitionSharedGroupEpochRotation(afterFirst, {
+  const done = transitionSharedGroupEpochRotation(running, {
+    completed: { at: 5_000, cursor: "cursor-2" },
     run,
     type: "finish",
   });
-  expect(done).toEqual(INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE);
+  expect(done).toEqual({
+    lastCompleted: { at: 5_000, cursor: "cursor-2" },
+    status: "idle",
+  });
 });
 
-test("keeps scanning on an empty scan until finish so triggers cannot overlap", () => {
+test("coalesces overlapping triggers and carries the newest pendingCursor into the follow-up run", () => {
   const run1 = Symbol("run-1");
   const run2 = Symbol("run-2");
-  const scanning = transitionSharedGroupEpochRotation(
+  const running = transitionSharedGroupEpochRotation(
     INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE,
-    { run: run1, type: "request", work: WORK },
+    { cursor: "cursor-1", run: run1, type: "start", work: WORK },
   );
-  // Empty scan stays in scanning (not idle) so a trigger arriving before finish
-  // coalesces instead of launching a second overlapping worker.
-  const afterEmptyScan = transitionSharedGroupEpochRotation(scanning, {
-    groupIds: [],
-    run: run1,
-    type: "scan_complete",
-  });
-  expect(afterEmptyScan).toBe(scanning);
-
-  const coalesced = transitionSharedGroupEpochRotation(afterEmptyScan, {
+  const coalesced = transitionSharedGroupEpochRotation(running, {
+    cursor: "cursor-2",
     type: "coalesce",
   });
   expect(coalesced).toEqual({
+    activeCursor: "cursor-1",
+    lastCompleted: null,
+    pendingCursor: "cursor-2",
     rescanRequested: true,
     run: run1,
-    status: "scanning",
+    status: "running",
     work: WORK,
   });
 
   const rescanned = transitionSharedGroupEpochRotation(coalesced, {
+    completed: { at: 2_000, cursor: "cursor-1" },
     nextRun: run2,
     run: run1,
     type: "finish",
   });
   expect(rescanned).toEqual({
+    activeCursor: "cursor-2",
+    lastCompleted: { at: 2_000, cursor: "cursor-1" },
+    pendingCursor: null,
     rescanRequested: false,
     run: run2,
-    status: "scanning",
+    status: "running",
     work: WORK,
   });
 });
 
-test("ignores stale run tags on scan_complete, finish, and reset", () => {
+test("ignores stale run tags on finish and reset while preserving lastCompleted", () => {
   const run1 = Symbol("run-1");
   const stale = Symbol("stale");
-  const scanning = transitionSharedGroupEpochRotation(
-    INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE,
-    { run: run1, type: "request", work: WORK },
-  );
+  const initialWithHistory = {
+    lastCompleted: { at: 1_000, cursor: "c-0" },
+    status: "idle" as const,
+  };
+  const running = transitionSharedGroupEpochRotation(initialWithHistory, {
+    cursor: "c-1",
+    run: run1,
+    type: "start",
+    work: WORK,
+  });
   expect(
-    transitionSharedGroupEpochRotation(scanning, {
-      groupIds: ["g-1"],
-      run: stale,
-      type: "scan_complete",
-    }),
-  ).toBe(scanning);
+    transitionSharedGroupEpochRotation(running, { run: stale, type: "finish" }),
+  ).toBe(running);
   expect(
-    transitionSharedGroupEpochRotation(scanning, {
-      run: stale,
-      type: "finish",
-    }),
-  ).toBe(scanning);
+    transitionSharedGroupEpochRotation(running, { run: stale, type: "reset" }),
+  ).toBe(running);
   expect(
-    transitionSharedGroupEpochRotation(scanning, {
-      run: stale,
-      type: "reset",
-    }),
-  ).toBe(scanning);
-  expect(
-    transitionSharedGroupEpochRotation(scanning, {
-      run: run1,
-      type: "reset",
-    }),
-  ).toEqual(INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE);
+    transitionSharedGroupEpochRotation(running, { run: run1, type: "reset" }),
+  ).toEqual(initialWithHistory);
 });
 
 test("orderStaleGroupIds orders Admins, Members, then sorted unique custom groups", () => {

@@ -40,6 +40,20 @@ export interface SharedRotationHooks {
     | undefined;
 }
 
+export type SharedRotationPrerequisiteFailure =
+  | "missing_organization_id"
+  | "unauthenticated"
+  | "offline"
+  | "missing_user_id"
+  | "missing_default_organization"
+  | "personal_organization"
+  | "missing_signing_context"
+  | "missing_trust_domain"
+  | "database_not_ready"
+  | "missing_device_chain_resolver"
+  | "not_current"
+  | "mutation_runtime_unavailable";
+
 async function resolveSingleMemberEpoch(input: {
   readonly logError: (message: string | Error, cause?: unknown) => void;
   readonly organizationId: string;
@@ -111,6 +125,51 @@ export async function resolveMemberCurrentKeyEpochs(input: {
   return epochs;
 }
 
+async function readSingleGroupSnapshot(input: {
+  readonly authority: Awaited<
+    ReturnType<typeof loadCurrentOrganizationAuthority>
+  >;
+  readonly groupId: string;
+  readonly organizationId: string;
+  readonly runtime: InternalWorkflowRuntimeInput;
+}): Promise<GroupEnvelopeSnapshot | null> {
+  if (input.groupId === input.authority.descriptor.adminGroupId) {
+    return {
+      envelopes:
+        input.authority.admins.current.currentMemberEnvelopes.envelopes,
+      groupId: input.groupId,
+    };
+  }
+  try {
+    const resolved = await input.authority.readGroup(input.groupId);
+    return {
+      envelopes: resolved.current.currentMemberEnvelopes.envelopes,
+      groupId: input.groupId,
+    };
+  } catch (error) {
+    if (error instanceof KeyingVerificationError) {
+      await runWithSecurityIncidentReporting(
+        input.runtime.util.reportSecurityIncident,
+        {
+          objectId: input.groupId,
+          objectKind: "principal",
+          operation: "organization.shared_group_epoch_rotation.read_group",
+          organizationId: input.organizationId,
+        },
+        async () => {
+          throw error;
+        },
+      ).catch(() => undefined);
+    } else {
+      input.runtime.util.logError(
+        `Failed to inspect group ${input.groupId} during shared-group epoch scan`,
+        error,
+      );
+    }
+    return null;
+  }
+}
+
 /**
  * Read-only scan of an organization's active groups using the verified
  * directory and Admins policy, without acquiring a mutation lease or calling
@@ -118,20 +177,30 @@ export async function resolveMemberCurrentKeyEpochs(input: {
  */
 export async function readOrganizationGroupEnvelopesReadOnly(input: {
   readonly groupIds?: readonly string[] | undefined;
+  readonly loadAuthority?:
+    | (() => Promise<
+        Awaited<ReturnType<typeof loadCurrentOrganizationAuthority>>
+      >)
+    | undefined;
   readonly organizationId: string;
   readonly runtime: InternalWorkflowRuntimeInput;
   readonly signerUserId: string;
   readonly stillCurrent: () => boolean;
 }): Promise<OrganizationEnvelopeScan | null> {
-  const resolveCurrentPolicy =
-    input.runtime.principalPolicies.createCurrentPolicyResolver();
-  if (!resolveCurrentPolicy) return null;
-  const authority = await loadCurrentOrganizationAuthority({
-    execSql: input.runtime.infra.execSql,
-    organizationId: input.organizationId,
-    resolveCurrentPolicy,
-    stillCurrent: input.stillCurrent,
-  });
+  const authority = input.loadAuthority
+    ? await input.loadAuthority()
+    : await (() => {
+        const resolveCurrentPolicy =
+          input.runtime.principalPolicies.createCurrentPolicyResolver();
+        if (!resolveCurrentPolicy) return Promise.resolve(null);
+        return loadCurrentOrganizationAuthority({
+          execSql: input.runtime.infra.execSql,
+          organizationId: input.organizationId,
+          resolveCurrentPolicy,
+          stillCurrent: input.stillCurrent,
+        });
+      })();
+  if (!authority) return null;
   if (
     !organizationAdminSignerUserIds(authority.admins.policy).includes(
       input.signerUserId,
@@ -147,21 +216,76 @@ export async function readOrganizationGroupEnvelopesReadOnly(input: {
     : allIds;
   const groups: GroupEnvelopeSnapshot[] = [];
   for (const groupId of targetIds) {
-    if (!authority.stillCurrent()) break;
-    const resolved =
-      groupId === authority.descriptor.adminGroupId
-        ? authority.admins
-        : await authority.readGroup(groupId);
-    groups.push({
-      envelopes: resolved.current.currentMemberEnvelopes.envelopes,
+    if (!authority.stillCurrent()) return null;
+    const snapshot = await readSingleGroupSnapshot({
+      authority,
       groupId,
+      organizationId: input.organizationId,
+      runtime: input.runtime,
     });
+    if (snapshot) groups.push(snapshot);
   }
+  if (!authority.stillCurrent()) return null;
   return {
     adminGroupId: authority.descriptor.adminGroupId,
     groups,
     memberGroupId: authority.descriptor.memberGroupId,
   };
+}
+
+function checkSharedRotationPrerequisites(input: {
+  readonly baseSnapshot: InternalWorkflowRuntimeInput;
+  readonly hooks?: SharedRotationHooks | undefined;
+  readonly identityTrustDomain: string | null;
+  readonly organizationId: string;
+  readonly stillCurrent: () => boolean;
+}): SharedRotationPrerequisiteFailure | null {
+  const { baseSnapshot } = input;
+  if (!input.organizationId) return "missing_organization_id";
+  if (!baseSnapshot.auth.isAuthenticated) return "unauthenticated";
+  if (!baseSnapshot.state.online) return "offline";
+  if (!baseSnapshot.auth.userId) return "missing_user_id";
+  if (!baseSnapshot.auth.defaultOrganizationId) {
+    return "missing_default_organization";
+  }
+  if (input.organizationId === baseSnapshot.auth.defaultOrganizationId) {
+    return "personal_organization";
+  }
+  if (!resolveRotationSigningContext(baseSnapshot.crypto)) {
+    return "missing_signing_context";
+  }
+  if (!input.identityTrustDomain) return "missing_trust_domain";
+  if (baseSnapshot.infra.dbStatus !== "ready") return "database_not_ready";
+  if (
+    !input.hooks?.resolveMemberEpochs &&
+    !baseSnapshot.resolveTrustedUserIdentity?.userDeviceChain
+  ) {
+    return "missing_device_chain_resolver";
+  }
+  if (!input.stillCurrent()) return "not_current";
+  return null;
+}
+
+function createDefaultRotateGroup(input: {
+  readonly organizationId: string;
+  readonly runtime: InternalWorkflowRuntimeInput;
+  readonly signerUserId: string;
+  readonly signingContext: NonNullable<
+    ReturnType<typeof resolveRotationSigningContext>
+  >;
+  readonly stillCurrent: () => boolean;
+}) {
+  const mutateCurrent = createCurrentPrincipalMutation({
+    organizationId: input.organizationId,
+    runtime: input.runtime,
+    signerUserId: input.signerUserId,
+    ...input.signingContext,
+    stillCurrent: input.stillCurrent,
+  });
+  return mutateCurrent
+    ? async (groupId: string) =>
+        (await mutateCurrent(groupId, { kind: "rotate" })).response
+    : null;
 }
 
 export function prepareSharedRotationContext(input: {
@@ -171,23 +295,20 @@ export function prepareSharedRotationContext(input: {
   readonly stillCurrent: () => boolean;
 }) {
   const baseSnapshot = input.runtime.workflowInput();
+  const failure = checkSharedRotationPrerequisites({
+    baseSnapshot,
+    hooks: input.hooks,
+    identityTrustDomain: input.runtime.identityTrustDomain,
+    organizationId: input.organizationId,
+    stillCurrent: input.stillCurrent,
+  });
   const signerUserId = baseSnapshot.auth.userId;
   const signingContext = resolveRotationSigningContext(baseSnapshot.crypto);
-  if (
-    !input.organizationId ||
-    !baseSnapshot.auth.isAuthenticated ||
-    !baseSnapshot.state.online ||
-    !signerUserId ||
-    !baseSnapshot.auth.defaultOrganizationId ||
-    input.organizationId === baseSnapshot.auth.defaultOrganizationId ||
-    !signingContext ||
-    !input.runtime.identityTrustDomain ||
-    baseSnapshot.infra.dbStatus !== "ready" ||
-    (!input.hooks?.resolveMemberEpochs &&
-      !baseSnapshot.resolveTrustedUserIdentity?.userDeviceChain) ||
-    !input.stillCurrent()
-  ) {
-    return null;
+  if (failure || !signerUserId || !signingContext) {
+    return {
+      failure: failure ?? "missing_signing_context",
+      ok: false as const,
+    };
   }
   const runtime: InternalWorkflowRuntimeInput =
     baseSnapshot.auth.organizationId === input.organizationId
@@ -196,42 +317,67 @@ export function prepareSharedRotationContext(input: {
           ...baseSnapshot,
           auth: { ...baseSnapshot.auth, organizationId: input.organizationId },
         };
-  const readGroups =
-    input.hooks?.readGroups ??
-    ((groupIds?: readonly string[]) =>
-      readOrganizationGroupEnvelopesReadOnly({
-        groupIds,
-        organizationId: input.organizationId,
-        runtime,
-        signerUserId,
-        stillCurrent: input.stillCurrent,
-      }));
   const rotateGroup =
     input.hooks?.rotateGroup ??
-    (() => {
-      const mutateCurrent = createCurrentPrincipalMutation({
-        organizationId: input.organizationId,
-        runtime,
-        signerUserId,
-        ...signingContext,
-        stillCurrent: input.stillCurrent,
-      });
-      return mutateCurrent
-        ? async (groupId: string) =>
-            (await mutateCurrent(groupId, { kind: "rotate" })).response
-        : null;
-    })();
-  if (!rotateGroup) return null;
-  const resolveMemberEpochs =
-    input.hooks?.resolveMemberEpochs ??
-    ((userIds: readonly string[]) =>
-      resolveMemberCurrentKeyEpochs({
-        logError: runtime.util.logError,
-        organizationId: input.organizationId,
-        reportSecurityIncident: runtime.util.reportSecurityIncident,
-        resolveTrustedUserIdentity: runtime.resolveTrustedUserIdentity,
-        stillCurrent: input.stillCurrent,
-        userIds,
-      }));
-  return { readGroups, resolveMemberEpochs, rotateGroup, runtime };
+    createDefaultRotateGroup({
+      organizationId: input.organizationId,
+      runtime,
+      signerUserId,
+      signingContext,
+      stillCurrent: input.stillCurrent,
+    });
+  if (!rotateGroup) {
+    return {
+      failure: "mutation_runtime_unavailable" as const,
+      ok: false as const,
+    };
+  }
+  return {
+    ok: true as const,
+    readGroups:
+      input.hooks?.readGroups ??
+      ((groupIds?: readonly string[]) =>
+        readOrganizationGroupEnvelopesReadOnly({
+          groupIds,
+          organizationId: input.organizationId,
+          runtime,
+          signerUserId,
+          stillCurrent: input.stillCurrent,
+        })),
+    resolveMemberEpochs:
+      input.hooks?.resolveMemberEpochs ??
+      ((userIds: readonly string[]) =>
+        resolveMemberCurrentKeyEpochs({
+          logError: runtime.util.logError,
+          organizationId: input.organizationId,
+          reportSecurityIncident: runtime.util.reportSecurityIncident,
+          resolveTrustedUserIdentity: runtime.resolveTrustedUserIdentity,
+          stillCurrent: input.stillCurrent,
+          userIds,
+        })),
+    rotateGroup,
+    runtime,
+  };
+}
+
+export function selectStaleGroupsForScan(
+  scan: OrganizationEnvelopeScan,
+  memberEpochs: ReadonlyMap<string, number>,
+  order: (
+    staleGroupIds: readonly string[],
+    adminGroupId: string,
+    memberGroupId: string,
+  ) => string[],
+  isStale: (
+    group: GroupEnvelopeSnapshot,
+    memberEpochs: ReadonlyMap<string, number>,
+  ) => boolean,
+): string[] {
+  return order(
+    scan.groups
+      .filter((group) => isStale(group, memberEpochs))
+      .map((group) => group.groupId),
+    scan.adminGroupId,
+    scan.memberGroupId,
+  );
 }

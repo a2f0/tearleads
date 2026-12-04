@@ -99,7 +99,16 @@ test("member continues reading/writing after device removal before admin rotatio
   const alice = await activeWorld.register("alice");
   const bob = await activeWorld.register("bob");
   const aliceDevice = await activeWorld.restartDevice(alice);
+  const alicePersonalOrgId =
+    aliceDevice.sdk.runtime.input().auth.defaultOrganizationId;
+  if (!alicePersonalOrgId) {
+    throw new Error("expected alice personal defaultOrganizationId");
+  }
   const bobLaptop = await activeWorld.restartDevice(bob);
+  const bobTablet = await activeWorld.restartDevice(
+    bob,
+    await activeWorld.newDevice(bob),
+  );
   const bobPhone = await activeWorld.restartDevice(
     bob,
     await activeWorld.newDevice(bob),
@@ -212,7 +221,9 @@ test("member continues reading/writing after device removal before admin rotatio
 
   // 3. PROMISED INVARIANT: BEFORE Alice comes online / rotates the shared
   //    group, Bob's surviving laptop MUST still read AND write the shared doc
-  //    using the existing group key / container KEK!
+  //    using the existing group key / container KEK — AND the write reaches the
+  //    server and is read by Bob's other surviving device (bobTablet) BEFORE
+  //    Alice ever comes back online!
   expect(await readText(bobLaptop, docRef)).toBe("initial shared doc");
   const bobDocBeforeRotation = await readDocument(bobLaptop, docRef);
   if (!bobDocBeforeRotation) {
@@ -220,15 +231,19 @@ test("member continues reading/writing after device removal before admin rotatio
   }
   await bobDocBeforeRotation.setText("bob wrote before admin rotation");
   await bobLaptop.idle();
-  expect(await readText(bobLaptop, docRef)).toBe(
-    "bob wrote before admin rotation",
+  await until(
+    async () =>
+      (await readText(bobTablet, docRef)) === "bob wrote before admin rotation",
+    "bobTablet reads bobLaptop's server-accepted pre-rotation edit while Alice is still offline",
   );
 
-  // 4. Alice comes back online and reconciles the shared org — her client
-  //    AUTOMATICALLY detects Bob's stale envelope (epoch 1 < 2) and rotates
-  //    Members and Editors without any user prompt.
+  // 4. Alice switches back to her personal org, comes back online, and simply
+  //    refreshes her memberships (without even opening the shared org's
+  //    directory!). Her client AUTOMATICALLY detects Bob's stale envelope
+  //    (epoch 1 < 2) and rotates Members and Editors without any user prompt.
+  aliceDevice.enterOrganization(alicePersonalOrgId);
   aliceDevice.setOnline(true);
-  await aliceDevice.sdk.organizations.loadDirectoryAndGroups();
+  await aliceDevice.sdk.organizations.memberships.refresh();
 
   await until(async () => {
     const policy = await fetchGroupPolicyOrPending(
@@ -294,6 +309,7 @@ test("member continues reading/writing after device removal before admin rotatio
 
   // 6. Both Alice and Bob's surviving laptop seamlessly read and write after
   //    automatic rotation + container KEK rematerialization.
+  aliceDevice.enterOrganization(sharedOrg.organizationId);
   await until(
     async () =>
       (await readText(aliceDevice, docRef)) ===

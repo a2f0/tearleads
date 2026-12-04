@@ -15,7 +15,10 @@ function createStubRuntime(overrides?: {
   readonly online?: boolean;
   readonly dbStatus?: "ready" | "initializing";
   readonly withDeviceChain?: boolean;
+  readonly withSigningContext?: boolean;
+  readonly identityTrustDomain?: string | null;
   readonly organizationId?: string | null;
+  readonly userId?: string | null;
 }) {
   const signingKeyPair = generateSigningSeedAndKeyPair();
   const domainScope = createDomainScope();
@@ -59,19 +62,31 @@ function createStubRuntime(overrides?: {
         overrides && "organizationId" in overrides
           ? overrides.organizationId
           : "org-shared",
-      userId: "admin-1",
+      userId: overrides && "userId" in overrides ? overrides.userId : "admin-1",
     },
-    crypto: {
-      artifactSigner: null,
-      encapsulationKeyPair: null,
-      signingFingerprint: "fp-admin-1",
-      signingKeyPair,
-      userEncryptionSecretKeys: [],
-    },
+    crypto:
+      overrides?.withSigningContext === false
+        ? {
+            artifactSigner: null,
+            encapsulationKeyPair: null,
+            signingFingerprint: null,
+            signingKeyPair: null,
+            userEncryptionSecretKeys: [],
+          }
+        : {
+            artifactSigner: null,
+            encapsulationKeyPair: null,
+            signingFingerprint: "fp-admin-1",
+            signingKeyPair,
+            userEncryptionSecretKeys: [],
+          },
     infra: {
       dbStatus: overrides?.dbStatus ?? "ready",
       execSql: async () => [],
-      identityTrustDomain: "https://api.example.test",
+      identityTrustDomain:
+        overrides && "identityTrustDomain" in overrides
+          ? overrides.identityTrustDomain
+          : "https://api.example.test",
     },
     principalPolicies,
     resolveTrustedUserIdentity,
@@ -89,60 +104,94 @@ function createStubRuntime(overrides?: {
   return {
     logged,
     runtime: {
-      identityTrustDomain: "https://api.example.test",
+      identityTrustDomain:
+        overrides && "identityTrustDomain" in overrides
+          ? overrides.identityTrustDomain
+          : "https://api.example.test",
       sessionGeneration: 1,
       workflowInput: () => base,
     } as unknown as InternalRuntime,
   };
 }
 
-test("skips personal organization, non-admins, and missing prerequisites", async () => {
-  const { logged, runtime } = createStubRuntime();
-  expect(
-    (
-      await rotateStaleSharedOrganizationGroups({
-        organizationId: "org-personal",
-        runtime,
-        stillCurrent: () => true,
-      })
-    ).status,
-  ).toBe("skipped");
-
-  expect(
-    (
-      await rotateStaleSharedOrganizationGroups({
-        hooks: {
-          readGroups: async () => null,
-          resolveMemberEpochs: async () => new Map(),
-          rotateGroup: async () => ({}),
+test("each prerequisite guard independently skips with a distinct reason against a passing baseline", async () => {
+  const passHooks = {
+    readGroups: async () => ({
+      adminGroupId: "admins",
+      groups: [
+        {
+          envelopes: [{ userId: "admin-1", userKeyEpoch: 1 }],
+          groupId: "admins",
         },
-        organizationId: "org-shared",
-        runtime,
-        stillCurrent: () => true,
-      })
-    ).status,
-  ).toBe("skipped");
+      ],
+      memberGroupId: "members",
+    }),
+    rotateGroup: async () => ({}),
+  };
+  // Positive control: baseline passes all prerequisites (using real deviceChain
+  // check and no resolveMemberEpochs hook) and reaches `up_to_date`.
+  const baseline = createStubRuntime();
+  expect(
+    await rotateStaleSharedOrganizationGroups({
+      hooks: passHooks,
+      organizationId: "org-shared",
+      runtime: baseline.runtime,
+      stillCurrent: () => true,
+    }),
+  ).toEqual({ status: "up_to_date" });
 
-  for (const overrides of [
-    { online: false },
-    { isAuthenticated: false },
-    { dbStatus: "initializing" as const },
-    { defaultOrganizationId: null },
-    { withDeviceChain: false },
-  ]) {
-    const stub = createStubRuntime(overrides);
-    expect(
-      (
-        await rotateStaleSharedOrganizationGroups({
-          organizationId: "org-shared",
-          runtime: stub.runtime,
-          stillCurrent: () => true,
-        })
-      ).status,
-    ).toBe("skipped");
+  // Flipping each individual guard turns the passing baseline into `skipped`
+  // with that exact guard's reason.
+  const cases: ReadonlyArray<{
+    readonly expectedReason: string;
+    readonly organizationId?: string;
+    readonly overrides?: Parameters<typeof createStubRuntime>[0];
+    readonly stillCurrent?: boolean;
+  }> = [
+    { expectedReason: "missing_organization_id", organizationId: "" },
+    {
+      expectedReason: "unauthenticated",
+      overrides: { isAuthenticated: false },
+    },
+    { expectedReason: "offline", overrides: { online: false } },
+    { expectedReason: "missing_user_id", overrides: { userId: null } },
+    {
+      expectedReason: "missing_default_organization",
+      overrides: { defaultOrganizationId: null },
+    },
+    { expectedReason: "personal_organization", organizationId: "org-personal" },
+    {
+      expectedReason: "missing_signing_context",
+      overrides: { withSigningContext: false },
+    },
+    {
+      expectedReason: "missing_trust_domain",
+      overrides: { identityTrustDomain: null },
+    },
+    {
+      expectedReason: "database_not_ready",
+      overrides: { dbStatus: "initializing" },
+    },
+    {
+      expectedReason: "missing_device_chain_resolver",
+      overrides: { withDeviceChain: false },
+    },
+    { expectedReason: "not_current", stillCurrent: false },
+  ];
+  for (const entry of cases) {
+    const stub = createStubRuntime(entry.overrides);
+    const outcome = await rotateStaleSharedOrganizationGroups({
+      hooks: passHooks,
+      organizationId: entry.organizationId ?? "org-shared",
+      runtime: stub.runtime,
+      stillCurrent: () => entry.stillCurrent ?? true,
+    });
+    expect(outcome).toEqual({
+      reason: entry.expectedReason,
+      status: "skipped",
+    });
     expect(stub.logged).toEqual([]);
   }
-  expect(logged).toEqual([]);
 });
 
 test("rotates stale groups in Admins -> Members -> custom order and skips fresh groups", async () => {
@@ -198,13 +247,22 @@ test("rotates stale groups in Admins -> Members -> custom order and skips fresh 
   expect(rotated).toEqual(["admins", "members", "custom-a", "custom-z"]);
 });
 
-test("retries retryable conflict, skips if a co-admin already rotated, and reports failed when all attempts fail", async () => {
+test("retries retryable conflict including transient recheck failure, skips co-admin win, and reports failed or aborted", async () => {
   const { logged, runtime } = createStubRuntime();
   let editorsAttempts = 0;
+  let recheckCalls = 0;
   let coAdminRotated = false;
   const outcome = await rotateStaleSharedOrganizationGroups({
     hooks: {
       readGroups: async (groupIds) => {
+        if (groupIds?.[0] === "editors") {
+          recheckCalls += 1;
+          if (recheckCalls === 1) {
+            throw new ProjectionDependencyUnavailableError(
+              "recheck head moved",
+            );
+          }
+        }
         if (groupIds?.[0] === "co-admin-group" && coAdminRotated) {
           return {
             adminGroupId: "admins",
@@ -241,7 +299,6 @@ test("retries retryable conflict, skips if a co-admin already rotated, and repor
           }
           return {};
         }
-        // First attempt conflicts because a co-admin just rotated it.
         coAdminRotated = true;
         throw new ProjectionDependencyUnavailableError("co-admin won");
       },
@@ -254,6 +311,7 @@ test("retries retryable conflict, skips if a co-admin already rotated, and repor
     rotatedGroupIds: ["editors"],
     status: "rotated",
   });
+  expect(recheckCalls).toBe(2);
   expect(editorsAttempts).toBe(2);
 
   // Distinct `failed` status when stale groups exist but every rotation fails.
@@ -280,9 +338,35 @@ test("retries retryable conflict, skips if a co-admin already rotated, and repor
   });
   expect(failed).toEqual({ failedGroupIds: ["editors"], status: "failed" });
   expect(logged).toHaveLength(1);
+
+  // Mid-pass sign-out reports `aborted`, not `failed`.
+  let current = true;
+  const aborted = await rotateStaleSharedOrganizationGroups({
+    hooks: {
+      readGroups: async () => {
+        current = false;
+        return {
+          adminGroupId: "admins",
+          groups: [
+            {
+              envelopes: [{ userId: "bob", userKeyEpoch: 1 }],
+              groupId: "editors",
+            },
+          ],
+          memberGroupId: "members",
+        };
+      },
+      resolveMemberEpochs: async () => new Map([["bob", 2]]),
+      rotateGroup: async () => ({}),
+    },
+    organizationId: "org-shared",
+    runtime,
+    stillCurrent: () => current,
+  });
+  expect(aborted).toEqual({ status: "aborted" });
 });
 
-test("scheduler serializes passes, runs coalesced rescan without overlap, and honors cursor cooldown", async () => {
+test("scheduler serializes passes, propagates coalesced cursor, backs off after failure, and honors cooldown", async () => {
   const { runtime } = createStubRuntime();
   let activeScans = 0;
   let maxConcurrentScans = 0;
@@ -296,9 +380,7 @@ test("scheduler serializes passes, runs coalesced rescan without overlap, and ho
       totalScans += 1;
       activeScans += 1;
       maxConcurrentScans = Math.max(maxConcurrentScans, activeScans);
-      if (totalScans === 1) {
-        await firstScanGate.promise;
-      }
+      if (totalScans === 1) await firstScanGate.promise;
       activeScans -= 1;
       return {
         adminGroupId: "admins",
@@ -321,34 +403,35 @@ test("scheduler serializes passes, runs coalesced rescan without overlap, and ho
     readModelCursor: "cursor-1",
     runtime,
   });
+  // Coalesce with a newer cursor while scan 1 is in flight.
   const second = scheduleSharedOrganizationEpochRotation({
     hooks,
     organizationId: "org-shared",
-    readModelCursor: "cursor-1",
+    readModelCursor: "cursor-2",
     runtime,
   });
   expect(second).toBe(first);
   firstScanGate.resolve();
   await first;
 
-  // First pass plus one coalesced rescan ran strictly serially (never overlapped).
   expect(totalScans).toBe(2);
   expect(maxConcurrentScans).toBe(1);
 
-  // Same cursor within cooldown skips redundant scan.
-  await scheduleSharedOrganizationEpochRotation({
-    hooks,
-    organizationId: "org-shared",
-    readModelCursor: "cursor-1",
-    runtime,
-  });
-  expect(totalScans).toBe(2);
-
-  // Changed cursor or elapsed cooldown triggers a fresh scan.
+  // Coalesced rescan stamped `cursor-2`, so repeating `cursor-2` within cooldown
+  // skips a redundant third scan!
   await scheduleSharedOrganizationEpochRotation({
     hooks,
     organizationId: "org-shared",
     readModelCursor: "cursor-2",
+    runtime,
+  });
+  expect(totalScans).toBe(2);
+
+  // Advancing cursor or elapsing cooldown triggers a fresh scan.
+  await scheduleSharedOrganizationEpochRotation({
+    hooks,
+    organizationId: "org-shared",
+    readModelCursor: "cursor-3",
     runtime,
   });
   expect(totalScans).toBe(3);
@@ -357,8 +440,59 @@ test("scheduler serializes passes, runs coalesced rescan without overlap, and ho
   await scheduleSharedOrganizationEpochRotation({
     hooks,
     organizationId: "org-shared",
-    readModelCursor: "cursor-2",
+    readModelCursor: "cursor-3",
     runtime,
   });
   expect(totalScans).toBe(4);
+
+  // Cursorless membership refresh runs after a feed scan, then throttles duplicates.
+  await scheduleSharedOrganizationEpochRotation({
+    hooks,
+    organizationId: "org-shared",
+    runtime,
+  });
+  await scheduleSharedOrganizationEpochRotation({
+    hooks,
+    organizationId: "org-shared",
+    runtime,
+  });
+  expect(totalScans).toBe(5);
+
+  // A failed rotation pass also backs off for cooldown instead of hammering.
+  const failing = createStubRuntime();
+  let failScans = 0;
+  const failHooks = {
+    now: () => nowMs,
+    readGroups: async () => {
+      failScans += 1;
+      return {
+        adminGroupId: "admins",
+        groups: [
+          {
+            envelopes: [{ userId: "bob", userKeyEpoch: 1 }],
+            groupId: "admins",
+          },
+        ],
+        memberGroupId: "members",
+      };
+    },
+    resolveMemberEpochs: async () => new Map([["bob", 2]]),
+    rotateGroup: async () => {
+      throw new Error("persistent error");
+    },
+  };
+  await scheduleSharedOrganizationEpochRotation({
+    hooks: failHooks,
+    organizationId: "org-shared",
+    readModelCursor: "cursor-fail",
+    runtime: failing.runtime,
+  });
+  expect(failScans).toBe(1);
+  await scheduleSharedOrganizationEpochRotation({
+    hooks: failHooks,
+    organizationId: "org-shared",
+    readModelCursor: "cursor-fail",
+    runtime: failing.runtime,
+  });
+  expect(failScans).toBe(1);
 });

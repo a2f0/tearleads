@@ -1,38 +1,33 @@
+export interface CompletedRotationRecord {
+  readonly at: number;
+  readonly cursor: string | null;
+}
+
 export type SharedGroupEpochRotationState =
-  | { readonly status: "idle" }
   | {
-      readonly rescanRequested: boolean;
-      readonly run: symbol;
-      readonly status: "scanning";
-      readonly work: Promise<void>;
+      readonly lastCompleted: CompletedRotationRecord | null;
+      readonly status: "idle";
     }
   | {
-      readonly remainingGroupIds: readonly string[];
+      readonly activeCursor: string | null;
+      readonly lastCompleted: CompletedRotationRecord | null;
+      readonly pendingCursor: string | null;
       readonly rescanRequested: boolean;
-      readonly rotatedGroupIds: readonly string[];
       readonly run: symbol;
-      readonly status: "rotating";
+      readonly status: "running";
       readonly work: Promise<void>;
     };
 
 export type SharedGroupEpochRotationEvent =
   | {
+      readonly cursor: string | null;
       readonly run: symbol;
-      readonly type: "request";
+      readonly type: "start";
       readonly work: Promise<void>;
     }
-  | { readonly type: "coalesce" }
+  | { readonly cursor: string | null; readonly type: "coalesce" }
   | {
-      readonly groupIds: readonly string[];
-      readonly run: symbol;
-      readonly type: "scan_complete";
-    }
-  | {
-      readonly groupId: string;
-      readonly run: symbol;
-      readonly type: "group_rotated";
-    }
-  | {
+      readonly completed?: CompletedRotationRecord | undefined;
       readonly nextRun?: symbol | undefined;
       readonly run: symbol;
       readonly type: "finish";
@@ -40,90 +35,69 @@ export type SharedGroupEpochRotationEvent =
   | { readonly run: symbol; readonly type: "reset" };
 
 export const INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE: SharedGroupEpochRotationState =
-  { status: "idle" };
+  { lastCompleted: null, status: "idle" };
 
-function handleScanComplete(
+function handleCoalesce(
   state: SharedGroupEpochRotationState,
-  run: symbol,
-  groupIds: readonly string[],
+  cursor: string | null,
 ): SharedGroupEpochRotationState {
-  if (state.status !== "scanning" || state.run !== run) return state;
-  // Stay in `scanning` on an empty scan until `finish` runs so no trigger can
-  // observe `idle` and launch an overlapping worker while the current run settles.
-  if (groupIds.length === 0) return state;
-  return {
-    remainingGroupIds: [...groupIds],
-    rescanRequested: state.rescanRequested,
-    rotatedGroupIds: [],
-    run,
-    status: "rotating",
-    work: state.work,
-  };
-}
-
-function handleGroupRotated(
-  state: SharedGroupEpochRotationState,
-  run: symbol,
-  groupId: string,
-): SharedGroupEpochRotationState {
-  if (state.status !== "rotating" || state.run !== run) return state;
-  return {
-    ...state,
-    remainingGroupIds: state.remainingGroupIds.filter((id) => id !== groupId),
-    rotatedGroupIds: [...state.rotatedGroupIds, groupId],
-  };
+  if (state.status !== "running") return state;
+  const pendingCursor = cursor ?? state.pendingCursor;
+  if (state.rescanRequested && pendingCursor === state.pendingCursor) {
+    return state;
+  }
+  return { ...state, pendingCursor, rescanRequested: true };
 }
 
 function handleFinish(
   state: SharedGroupEpochRotationState,
-  run: symbol,
-  nextRun: symbol | undefined,
+  event: Extract<SharedGroupEpochRotationEvent, { readonly type: "finish" }>,
 ): SharedGroupEpochRotationState {
-  if (state.status === "idle" || state.run !== run) return state;
-  return state.rescanRequested && nextRun
-    ? {
-        rescanRequested: false,
-        run: nextRun,
-        status: "scanning",
-        work: state.work,
-      }
-    : INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE;
+  if (state.status !== "running" || state.run !== event.run) return state;
+  const lastCompleted = event.completed ?? state.lastCompleted;
+  if (state.rescanRequested && event.nextRun) {
+    return {
+      activeCursor: state.pendingCursor ?? state.activeCursor,
+      lastCompleted,
+      pendingCursor: null,
+      rescanRequested: false,
+      run: event.nextRun,
+      status: "running",
+      work: state.work,
+    };
+  }
+  return { lastCompleted, status: "idle" };
 }
 
 /**
- * Pure transition function for per-organization automatic shared-group epoch
- * rotation. Holds the active worker promise directly in the non-idle states and
- * stays non-idle until `finish` settles, preventing overlapping passes.
+ * Pure state machine for per-organization automatic shared-group epoch
+ * rotation. Owns the active worker promise, coalesced rescan cursor, and
+ * completion cooldown record so no mutable fields exist outside transitions.
  */
 export function transitionSharedGroupEpochRotation(
   state: SharedGroupEpochRotationState,
   event: SharedGroupEpochRotationEvent,
 ): SharedGroupEpochRotationState {
   switch (event.type) {
-    case "request":
+    case "start":
       return state.status === "idle"
         ? {
+            activeCursor: event.cursor,
+            lastCompleted: state.lastCompleted,
+            pendingCursor: null,
             rescanRequested: false,
             run: event.run,
-            status: "scanning",
+            status: "running",
             work: event.work,
           }
-        : state.rescanRequested
-          ? state
-          : { ...state, rescanRequested: true };
+        : handleCoalesce(state, event.cursor);
     case "coalesce":
-      return state.status === "idle" || state.rescanRequested
-        ? state
-        : { ...state, rescanRequested: true };
-    case "scan_complete":
-      return handleScanComplete(state, event.run, event.groupIds);
-    case "group_rotated":
-      return handleGroupRotated(state, event.run, event.groupId);
+      return handleCoalesce(state, event.cursor);
     case "finish":
-      return handleFinish(state, event.run, event.nextRun);
+      return handleFinish(state, event);
     case "reset":
-      return state.status !== "idle" && state.run === event.run
-        ? INITIAL_SHARED_GROUP_EPOCH_ROTATION_STATE
+      return state.status === "running" && state.run === event.run
+        ? { lastCompleted: state.lastCompleted, status: "idle" }
         : state;
   }
 }
