@@ -159,11 +159,10 @@ async function extendChain(
   );
 }
 
-function mergeVerifiedChainProgress(
-  held: UserDeviceChainProgress | null,
+function assertSeedMatchesIdentity(
   candidate: UserDeviceChainProgress,
   identity: ValidatedUserIdentityCandidate,
-): UserDeviceChainProgress {
+): void {
   if (
     candidate.userId !== identity.userId ||
     candidate.rootSigningKeyFingerprint !== identity.signingKeyFingerprint ||
@@ -177,6 +176,13 @@ function mergeVerifiedChainProgress(
       `device chain progress does not match trusted identity for ${identity.userId}`,
     );
   }
+}
+
+function mergeConsistentChainProgress(
+  held: UserDeviceChainProgress | null,
+  candidate: UserDeviceChainProgress,
+  userId: string,
+): UserDeviceChainProgress {
   if (!held) return candidate;
   const shared = Math.min(
     held.stateHashes.length,
@@ -184,10 +190,19 @@ function mergeVerifiedChainProgress(
   );
   for (let i = 0; i < shared; i += 1) {
     if (held.stateHashes[i] !== candidate.stateHashes[i]) {
-      throw equivocation(identity.userId);
+      throw equivocation(userId);
     }
   }
   return candidate.head.version > held.head.version ? candidate : held;
+}
+
+function chainKey(identity: ValidatedUserIdentityCandidate): string {
+  return [
+    identity.identityTrustDomain,
+    identity.userId,
+    identity.signingKeyFingerprint,
+    identity.encapsulationKeyFingerprint,
+  ].join("\n");
 }
 
 /**
@@ -209,13 +224,6 @@ export function createUserDeviceChainResolver(source: UserDeviceChainSource): {
 } {
   const chains = new Map<string, UserDeviceChainProgress>();
   const reads = new Map<string, Promise<unknown>>();
-  const chainKey = (identity: ValidatedUserIdentityCandidate) =>
-    [
-      identity.identityTrustDomain,
-      identity.userId,
-      identity.signingKeyFingerprint,
-      identity.encapsulationKeyFingerprint,
-    ].join("\n");
 
   const readChain = (
     key: string,
@@ -228,16 +236,18 @@ export function createUserDeviceChainResolver(source: UserDeviceChainSource): {
         const held = chains.get(key) ?? null;
         if (satisfiedBy(held)) return held;
         const extended = await extendChain(source, identity, held);
-        if (extended) {
-          const merged = mergeVerifiedChainProgress(
-            chains.get(key) ?? null,
-            extended,
-            identity,
-          );
-          chains.set(key, merged);
-          return merged;
+        const latestHeld = chains.get(key) ?? null;
+        if (!extended) {
+          if (latestHeld) throw equivocation(identity.userId);
+          return null;
         }
-        return extended;
+        const merged = mergeConsistentChainProgress(
+          latestHeld,
+          extended,
+          identity.userId,
+        );
+        chains.set(key, merged);
+        return merged;
       });
     reads.set(key, read);
     const forget = () => {
@@ -284,15 +294,21 @@ export function createUserDeviceChainResolver(source: UserDeviceChainSource): {
     return signer.value.signingPublicKey;
   };
 
+  /**
+   * Seeds the in-memory cache with locally authored and verified progress
+   * (such as genesis from `authorUserDeviceState` during registration).
+   * Callers must only pass progress they authored or verified locally.
+   */
   const seedChain = (
     identity: ValidatedUserIdentityCandidate,
     progress: UserDeviceChainProgress,
   ): void => {
+    assertSeedMatchesIdentity(progress, identity);
     const key = chainKey(identity);
-    const merged = mergeVerifiedChainProgress(
+    const merged = mergeConsistentChainProgress(
       chains.get(key) ?? null,
       progress,
-      identity,
+      identity.userId,
     );
     chains.set(key, merged);
   };

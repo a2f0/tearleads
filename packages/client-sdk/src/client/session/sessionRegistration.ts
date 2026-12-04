@@ -58,13 +58,20 @@ export function adoptEnrolledUserEncryptionKeys(
     },
   );
   if (rootFingerprint) {
-    dependencies.onUserDeviceChainSeeded?.({
-      encapsulationKeyFingerprint: enrolled.encapsulationKeyFingerprint,
-      encapsulationPublicKey: rootKeys.encapsulationPublicKey,
-      progress: enrolled.progress,
-      signingFingerprint: rootFingerprint,
-      signingPublicKey: rootKeys.signingPublicKey,
-      userId: enrolled.userId,
-    });
+    try {
+      dependencies.onUserDeviceChainSeeded?.({
+        encapsulationKeyFingerprint: enrolled.encapsulationKeyFingerprint,
+        encapsulationPublicKey: rootKeys.encapsulationPublicKey,
+        progress: enrolled.progress,
+        signingFingerprint: rootFingerprint,
+        signingPublicKey: rootKeys.signingPublicKey,
+        userId: enrolled.userId,
+      });
+    } catch (error) {
+      dependencies.logError(
+        "Failed to seed local device chain cache after registration",
+        error,
+      );
+    }
   }
 }

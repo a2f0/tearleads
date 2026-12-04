@@ -402,3 +402,35 @@ test("seedChain serves verified state without network reads and rejects mismatch
     }),
   ).toThrow(KeyingVerificationError);
 });
+
+test("a seed arriving during an in-flight read detects server denial and equivocation", async () => {
+  const firstVerified = await verifyUserDeviceChain({
+    identity: root.identity,
+    links: links.slice(0, 1),
+  });
+  if (!firstVerified.ok) throw firstVerified.error;
+  const genesisProgress = firstVerified.value;
+
+  let markStarted!: () => void;
+  const loadStarted = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  let releaseLoad!: () => void;
+  const loadGate = new Promise<void>((resolve) => {
+    releaseLoad = resolve;
+  });
+  const resolver = createUserDeviceChainResolver({
+    async loadPage() {
+      markStarted();
+      await loadGate;
+      return { head: null, links: [] };
+    },
+  });
+  // Start a network read, wait until `loadPage` is actually in flight, then seed.
+  const pendingRead = resolver.resolveUserDeviceChain(identity);
+  await loadStarted;
+  resolver.seedChain(identity, genesisProgress);
+  releaseLoad();
+  // Server denying a chain that was seeded is equivocation.
+  expect(await refusal(pendingRead)).toBe("equivocation");
+});
