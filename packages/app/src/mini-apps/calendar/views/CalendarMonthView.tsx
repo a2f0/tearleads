@@ -4,6 +4,7 @@ import {
   type CalendarDateContextMenuHandler,
   handleDelegatedCalendarDateContextMenu,
 } from "../context-menu/CalendarContextMenu";
+import { useCalendarSwipeNavigation } from "../hooks/useCalendarSwipeNavigation";
 import type { CalendarWeekStart } from "../model/calendarPreferences";
 import {
   buildCalendarMonthGrid,
@@ -119,8 +120,10 @@ export function CalendarMonthView(params: {
   >;
   readonly onCreateAtDate: (dateIso: string) => void;
   readonly onDateContextMenu: CalendarDateContextMenuHandler;
+  readonly onNext: () => void;
   readonly onOpenDay: (dateIso: string) => void;
   readonly onOpenEntry: (entry: CalendarRenderedOccurrence) => void;
+  readonly onPrev: () => void;
   readonly todayIso: string;
   readonly weekStartsOn: CalendarWeekStart;
 }) {
@@ -130,13 +133,16 @@ export function CalendarMonthView(params: {
     entriesByDay,
     onCreateAtDate,
     onDateContextMenu,
+    onNext,
     onOpenDay,
     onOpenEntry,
+    onPrev,
     todayIso,
     weekStartsOn,
   } = params;
 
   const longPress = useLongPress(true, { emulateRightClick: true });
+  const swipeRef = useCalendarSwipeNavigation<HTMLElement>({ onNext, onPrev });
   const weekdays = getWeekdayHeaders(weekStartsOn);
   const cells = useMemo(
     () => buildCalendarMonthGrid(anchorDate, todayIso, weekStartsOn),
@@ -145,6 +151,7 @@ export function CalendarMonthView(params: {
 
   return (
     <section
+      ref={swipeRef}
       aria-label="Month grid"
       className="calendar-month"
       onContextMenu={(event) =>

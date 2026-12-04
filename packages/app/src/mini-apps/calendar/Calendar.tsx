@@ -22,17 +22,12 @@ import {
 } from "./hooks/useCalendarController";
 import { useCalendarKeyDownHandler } from "./hooks/useCalendarKeyDownHandler";
 import { isCalendarModalOpenEvent } from "./model/calendarModalMachine";
-import {
-  type CalendarRenderedOccurrence,
-  listDatesInRange,
-} from "./model/calendarViewModel";
+import type { CalendarRenderedOccurrence } from "./model/calendarViewModel";
 import { CalendarSearchResultsView } from "./search/CalendarSearchResultsView";
 import type { ResolvedCalendarSearchMatch } from "./search/calendarSearchViewModel";
 import { CalendarSidebar } from "./sidebar/CalendarSidebar";
 import { CalendarToolbar } from "./toolbar/CalendarToolbar";
-import { CalendarAgendaView } from "./views/CalendarAgendaView";
-import { CalendarMonthView } from "./views/CalendarMonthView";
-import { CalendarTimeGrid } from "./views/CalendarTimeGrid";
+import { CalendarActiveView } from "./views/CalendarActiveView";
 import "./Calendar.css";
 
 function CalendarStatusBanner({
@@ -77,95 +72,6 @@ function CalendarStatusBanner({
     );
   }
   return null;
-}
-
-function CalendarActiveView(params: {
-  readonly controller: CalendarController;
-  readonly hasWritableCalendar: boolean;
-  readonly onCreateEventAt: (
-    dateIso: string,
-    startTime?: string | null,
-  ) => void;
-  readonly onDateContextMenu: CalendarDateContextMenuHandler;
-  readonly onOpenEntry: (entry: CalendarRenderedOccurrence) => void;
-}) {
-  const {
-    controller,
-    hasWritableCalendar,
-    onCreateEventAt,
-    onDateContextMenu,
-    onOpenEntry,
-  } = params;
-  const { anchorDate, entriesByDay, preferences, todayIso, visibleRange } =
-    controller;
-  const weekDays = useMemo(
-    () => listDatesInRange(visibleRange.rangeStart, visibleRange.rangeEnd),
-    [visibleRange.rangeEnd, visibleRange.rangeStart],
-  );
-  const openDay = useCallback(
-    (dateIso: string) => {
-      controller.selectDate(dateIso);
-      controller.setView("day");
-    },
-    [controller],
-  );
-
-  switch (preferences.view) {
-    case "month":
-      return (
-        <CalendarMonthView
-          anchorDate={anchorDate}
-          canCreateEvent={hasWritableCalendar}
-          entriesByDay={entriesByDay}
-          onCreateAtDate={onCreateEventAt}
-          onDateContextMenu={onDateContextMenu}
-          onOpenDay={openDay}
-          onOpenEntry={onOpenEntry}
-          todayIso={todayIso}
-          weekStartsOn={preferences.weekStartsOn}
-        />
-      );
-    case "week":
-      return (
-        <CalendarTimeGrid
-          canCreateEvent={hasWritableCalendar}
-          days={weekDays}
-          entriesByDay={entriesByDay}
-          label="Week grid"
-          onCreateAtSlot={onCreateEventAt}
-          onDateContextMenu={onDateContextMenu}
-          onOpenDay={openDay}
-          onOpenEntry={onOpenEntry}
-          todayIso={todayIso}
-        />
-      );
-    case "day":
-      return (
-        <CalendarTimeGrid
-          canCreateEvent={hasWritableCalendar}
-          days={[anchorDate]}
-          entriesByDay={entriesByDay}
-          label="Day grid"
-          onCreateAtSlot={onCreateEventAt}
-          onDateContextMenu={onDateContextMenu}
-          onOpenEntry={onOpenEntry}
-          todayIso={todayIso}
-        />
-      );
-    case "agenda":
-      return (
-        <CalendarAgendaView
-          entriesByDay={entriesByDay}
-          infinite={controller.agendaInfinite}
-          onDateContextMenu={onDateContextMenu}
-          onOpenEntry={onOpenEntry}
-          rangeEnd={visibleRange.rangeEnd}
-          rangeStart={visibleRange.rangeStart}
-          sourcesByLocalId={controller.sourcesByLocalId}
-          todayIso={todayIso}
-        />
-      );
-  }
 }
 
 function useCalendarSidebarSync(params: {
