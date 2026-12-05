@@ -12127,11 +12127,23 @@
               }
             ],
             "description": "Opaque cursor for the next page, or null at the end."
+          },
+          "operatorOrganizationId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "events",
-          "nextCursor"
+          "nextCursor",
+          "operatorOrganizationId"
         ],
         "additionalProperties": {},
         "description": "A page of recorded operator actions, newest first."
