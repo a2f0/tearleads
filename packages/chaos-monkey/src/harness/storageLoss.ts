@@ -6,8 +6,8 @@ import {
 
 /**
  * Empties the API's key-value store, as losing the `KeyValueStore` Durable
- * Object would: every session and WebSocket ticket is gone, while the
- * database and blob store keep what they hold.
+ * Object would: every session, WebSocket ticket, and remembered two-factor
+ * device is gone, while the database and blob store keep what they hold.
  */
 export function wipeKeyValueStore(): void {
   resetKeyValueStore();

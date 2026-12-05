@@ -31,7 +31,7 @@ edits that do not sync.
 | Store | Holds | Owned by |
 | --- | --- | --- |
 | PlanetScale Postgres | Users, organizations, containers, documents, signed policy and access state, update history, and the discovery publication counter and cursor key (`drizzle` schema) | [`terraform/stacks/<tier>/postgres`](../../../terraform/stacks/prod/postgres/README.md) |
-| `KeyValueStore` Durable Object | Sessions and WebSocket tickets | API Worker |
+| `KeyValueStore` Durable Object | Sessions, WebSocket tickets, and remembered two-factor devices | API Worker |
 | `RealtimeHub` Durable Object | Open WebSockets and their interest state | API Worker |
 | R2 blob bucket | Encrypted attachment bytes | `terraform/stacks/<tier>/storage` |
 | Worker secrets | Document sync cursor HMAC key and `TWO_FACTOR_SECRET_KEY`, generated once per tier into `.secrets/<tier>/worker.env` | [Deploy](../infrastructure.md#infrastructure-lifecycle) |
@@ -92,7 +92,7 @@ If a restore is unavoidable:
 
 | Lost | Result | Scenario |
 | --- | --- | --- |
-| Key-value store | Every session is gone. Each device's next request is refused with `session_refresh_required`; the device signs in again with its own keys and continues, losing nothing. | [`keyValueStoreLoss`](../../../packages/chaos-monkey/src/scenarios/keyValueStoreLoss.test.ts) |
+| Key-value store | Every session and remembered two-factor device is gone. Each device's next request is refused with `session_refresh_required`, and a device whose user has no second factor signs in again with its own keys and continues, losing nothing. A user with two-factor turned on is signed out on every device (`two_factor_required`) until they enter a code. An edit made while signed out shows in the open document but is never saved or sent, so it is lost. Tell two-factor users to sign in again before editing. | [`keyValueStoreLoss`](../../../packages/chaos-monkey/src/scenarios/keyValueStoreLoss.test.ts) |
 | Blob bytes | Attachment rows and bindings survive. Devices that downloaded an attachment keep it, but none uploads it again: a fresh install is refused with `409 Blob bytes not found` and never shows it. Document text is unaffected. | [`blobLoss`](../../../packages/chaos-monkey/src/scenarios/blobLoss.test.ts) |
 | Realtime hub | Open WebSockets drop; devices still sync by pulling, as every default bob-and-alice scenario does. *Untested:* reconnection. | None |
 | Document sync cursor HMAC key | *Untested:* what devices do with cursors signed under a key the API no longer holds. | None |

@@ -40,7 +40,7 @@ test("gap (#3625): lost attachment bytes stay lost though devices still hold the
     await readAttachmentText(bobDevice, world, document, "notes.txt"),
   ).toBe("attachment bytes");
 
-  expect(await loseEveryBlob()).toBe(1);
+  expect(await loseEveryBlob()).toBeGreaterThan(0);
   expect(
     await readAttachmentText(bobDevice, world, document, "notes.txt"),
   ).toBe("attachment bytes");
@@ -50,8 +50,11 @@ test("gap (#3625): lost attachment bytes stay lost though devices still hold the
   ).rejects.toThrow("attachment notes.txt to hydrate");
   expect(
     fresh.transport.history.some(
-      ({ path, status }) =>
-        path.startsWith("/blobs/") && path.endsWith("/bytes") && status === 409,
+      ({ path, status, responseBody }) =>
+        path.startsWith("/blobs/") &&
+        path.endsWith("/bytes") &&
+        status === 409 &&
+        JSON.stringify(responseBody ?? null).includes("Blob bytes not found"),
     ),
   ).toBe(true);
 

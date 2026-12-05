@@ -56,7 +56,8 @@ process with its own in-memory database, so files run in parallel. Against a
 shared Postgres database, run one file at a time.
 
 [`src/harness/storageLoss.ts`](src/harness/storageLoss.ts) empties the API's
-key-value store, as losing the `KeyValueStore` Durable Object would, and deletes
+key-value store (sessions, tickets, and remembered two-factor devices), as
+losing the `KeyValueStore` Durable Object would, and deletes
 the bytes of every blob from its blob store, as losing the R2 bucket's objects
 would. Each leaves the database as it was.
 
@@ -72,7 +73,7 @@ it) and reads each device's incident and refusal codes.
 | `restoreRevocation` | Gaps: a restore that undoes a revocation leaves the revoking device with `rollback` incidents, unable to write the folder or revoke again; any device that never saw the revocation writes to the restored grant, and the revoked reader reads it. Undoing a group removal leaves the removing device unable to load its organization's groups. A fresh install re-applies the revocation, after which the original device records `equivocation` and stays stranded. |
 | `restoreDiscovery` | Gaps: discovery positions rewind with the database, so an existing reader never lists documents published at positions it already passed, even after a restart; a document created after the backup point is gone, and its creator cannot write it back without a signed purge proof. |
 | `restoreAccount` | Gap: an account registered after the backup point cannot sign in again. |
-| `keyValueStoreLoss` | Every session is gone: each device's next request is refused with `session_refresh_required`, and the device signs in again with its own keys and continues, with no incident. |
+| `keyValueStoreLoss` | Every session is gone: each device's next request is refused with `session_refresh_required`, and the device signs in again with its own keys and continues, with no incident. Gap: remembered two-factor devices are gone too, so a two-factor user is signed out (`two_factor_required`) until they enter a code, and an edit made meanwhile is never saved or sent. |
 | `blobLoss` | Gap: devices that downloaded an attachment keep it, but none uploads it again; a fresh install is refused with `409 Blob bytes not found` and never shows it, while the document's text keeps syncing. |
 
 ## Running
