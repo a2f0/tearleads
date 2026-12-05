@@ -25,7 +25,8 @@ the code detects or works around.
 Every shell keeps local data in its WebView's origin storage: OPFS for the
 SQLite databases, blobs, and desktop state, IndexedDB for the local keyring,
 and localStorage and sessionStorage for preferences
-([resetting this device](../packages/app/README.md#resetting-this-device)).
+([storage layout](./storage-layout.md#on-the-device),
+[resetting this device](../packages/app/README.md#resetting-this-device)).
 Values follow MDN's
 [storage quotas and eviction criteria](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria).
 
@@ -119,7 +120,7 @@ Values follow the
 
 | Limit | Value | How the code lives with it | Past the limit |
 | --- | --- | --- | --- |
-| Multipart parts | S3 and R2: every part but the last at least 5 MiB, at most 10,000 parts. | Blobs are [5 MiB chunks, at most 10,000](./limits-hard.md#blobs), one per part, and part numbers are bounded by the staged size ([API persistence](./developer/api/api-persistence.md)). | Refusal (400) before the store is asked. |
+| Multipart parts | S3 and R2: every part but the last at least 5 MiB, at most 10,000 parts. | Blobs are [5 MiB chunks, at most 10,000](./limits-hard.md#blobs). Every part but the last is the envelope header's length plus one encrypted chunk, so 10,000 chunks fit in 10,000 parts ([object format](./storage-layout.md#object-format)), and part numbers are bounded by the staged size ([API persistence](./developer/api/api-persistence.md)). | Refusal (400) before the store is asked. |
 | Presigned URLs | SigV4 allows up to seven days; R2 sends no CORS headers with an expired-URL response. | The API signs for 300 s, never past the stage's life, and the client refreshes once before streaming through the API. | — |
 | Checksums | R2 rejects the SDK's flexible checksums (`x-amz-checksum-*`). | Uploads sign `Content-MD5` ([R2 module](../terraform/modules/r2-object-storage/README.md)). | — |
 | Incomplete uploads | A lifecycle rule aborts them after seven days ([`main.tf`](../terraform/modules/r2-object-storage/main.tf)). | — | Their parts are deleted. |

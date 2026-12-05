@@ -65,6 +65,13 @@ export const technicalDocs: readonly TechnicalDoc[] = [
     summary: "The cryptographic primitives and where each one is used.",
   },
   {
+    slug: "storage-layout",
+    source: "docs/storage-layout.md",
+    title: "Storage layout",
+    summary:
+      "The files each device keeps in OPFS and the objects the API keeps in its object store: names, layout, and bytes.",
+  },
+  {
     slug: "protocol-models",
     source: "formal/README.md",
     title: "Protocol models (TLA+)",
@@ -324,6 +331,11 @@ export function resolveDocHref(href: string, fromSource: string): string {
   const directory = path.endsWith("/");
   const target = resolveRepositoryPath(fromSource, path);
   if (target === null) return href;
+  // A rendered reference's source opens the reference, not the JSON.
+  const reference = databaseReferenceListings.find(
+    (listing) => listing.source === target,
+  );
+  if (reference !== undefined) return `${reference.path}${fragment}`;
   const doc = docForSource(target);
   // Published pages have no line anchors; keep #L<n> links on GitHub.
   if (doc !== undefined && !/^#L\d/.test(fragment)) {

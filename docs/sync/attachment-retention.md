@@ -3,7 +3,9 @@
 This document defines attachment/blob retention semantics for the
 [access plane](../access-plane.md).
 
-For shared protocol terminology, see [glossary.md](../glossary.md).
+For shared protocol terminology, see [glossary.md](../glossary.md). The
+objects a blob occupies, and when they are deleted, are in
+[storage layout](../storage-layout.md#in-the-object-store).
 
 ## Retention Model
 

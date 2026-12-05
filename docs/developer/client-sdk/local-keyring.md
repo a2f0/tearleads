@@ -38,7 +38,9 @@ stores both the JSON manifest and the wrapping-key handle in IndexedDB (the
 manifest falls back to localStorage where IndexedDB is unavailable); the
 wrapping key is a non-extractable AES-GCM `CryptoKey`. The wrapped account-root
 secret and browser `CryptoKey` survive same-origin app restarts;
-`keyring.deleteSession(scope)` removes both. Hosts that need custom storage can
+`keyring.deleteSession(scope)` removes both
+([storage layout](../../storage-layout.md#outside-opfs) names the databases
+and stores). Hosts that need custom storage can
 compose
 [`createIndexedDbWrappingKeyKeystore(...)`](../../../packages/client-sdk/src/client/localKeyring/indexedDbKeystore.ts)
 with an explicit manifest store.

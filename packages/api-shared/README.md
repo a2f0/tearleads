@@ -54,8 +54,9 @@ If `main` gains a migration while your branch has one, delete yours (its SQL
 file, snapshot, and journal entry), merge, and generate it again, so it sorts
 last. `bun run lint:api-migrations` and the drift test in
 [`src/migrationDrift.test.ts`](src/migrationDrift.test.ts) catch both mistakes.
-Every table carries a doc comment, and its columns either have their own
-comments or are listed under a `Columns:` heading in it. Run
+Every table carries a doc comment. Describe each column under its `Columns:`
+heading or in a comment on the property, and keep any `Indexes:` prose true to
+the indexes the table declares, since the reference publishes it as written. Run
 `bun run generate:database-reference` from the root and commit
 [`docs/database/postgres.json`](../../docs/database/postgres.json), which the
 website renders as the

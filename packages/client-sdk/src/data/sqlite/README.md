@@ -9,9 +9,9 @@ public `@tearleads/client-sdk/sqlite` executor contracts.
 current schema version before the first table ensure on a connection.
 
 Every table under [`schema/`](schema/), and every exported raw `*_DDL`
-table, carries a doc comment: on its columns or under a `Columns:` heading in
-it. After a schema change, run `bun run generate:database-reference` from the
-root and commit
+table, carries a doc comment. Describe each column under its `Columns:`
+heading or in a comment on the property. After a schema change, run
+`bun run generate:database-reference` from the root and commit
 [`docs/database/sqlite.json`](../../../../../docs/database/sqlite.json), which
 the website renders as the
 [SQLite schema reference](https://tearleads.com/docs/database/sqlite/);

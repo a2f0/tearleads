@@ -287,7 +287,9 @@ S3 env vars:
 - `BLOB_OBJECT_STORE_S3_SECRET_ACCESS_KEY`
 - `BLOB_OBJECT_STORE_S3_KEY_PREFIX`
 
-Blob keys are `organizations/<organizationId>/blob-stages/<stageId>`. Promotion
+Blob keys are `organizations/<organizationId>/blob-stages/<stageId>`
+([storage layout](../../storage-layout.md#in-the-object-store) gives the object
+format). Promotion
 retains the [stage](../../glossary/content.md#blob-stage) key; GC aborts uploads
 and deletes objects using that stored key. Expiry cleanup deletes the key even
 after aborting a pending stage's upload, since a bind may have assembled the

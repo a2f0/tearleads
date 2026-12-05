@@ -51,6 +51,16 @@ test("links to published documents stay on the site", () => {
   expect(
     resolveDocHref("../keying-design.md", "docs/keying-design/overview.md"),
   ).toBe("/docs/keying-design/");
+  // A database reference's source opens the rendered reference.
+  expect(
+    resolveDocHref("./database/sqlite.json", "docs/storage-layout.md"),
+  ).toBe("/docs/database/sqlite/");
+  expect(
+    resolveDocHref(
+      "../database/postgres.json",
+      "docs/sync/attachment-retention.md",
+    ),
+  ).toBe("/docs/database/postgres/");
   // Line anchors exist only on GitHub.
   expect(resolveDocHref("./limits-hard.md#L12", "docs/glossary.md")).toBe(
     "https://github.com/a2f0/tearleads/blob/main/docs/limits-hard.md#L12",

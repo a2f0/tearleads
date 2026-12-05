@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="436" viewBox="0 0 600 436" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>One blob in the object store</title>
+  <desc>A blob is one object, keyed organizations, organization id, blob-stages, stage id; the key is set when the stage is created and kept when a bind promotes it. The object is a 23-byte magic, a 4-byte header length, a canonical JSON header of at most 64 KiB, and AES-256-GCM chunks of 5 MiB plus a 16-byte tag. Every multipart part but the last is the size of the header plus one encrypted chunk, so part 1 is exactly the header and chunk 0 and later parts are equal slices of the rest, crossing chunk boundaries. Each chunk is encrypted under a record key derived from the blob's content key, with an IV derived from the header's base IV and the chunk index, and additional data that binds the organization, blob, record, key epoch, chunk index, and sizes.</desc>
+  <defs>
+    <style>
+      .canvas,.box,.kbox { fill: #ffffff; }
+      .box { stroke: #4b5563; stroke-width: 1.25; }
+      .kbox { stroke: #b45309; stroke-width: 1.25; stroke-dasharray: 5 3; }
+      .edge { fill: none; stroke: #4b5563; stroke-width: 1.25; }
+      .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; }
+      .name { font-size: 14px; font-weight: 600; fill: #111827; }
+      .meta { font-size: 12px; fill: #4b5563; }
+      .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .elabel { font-size: 12px; fill: #374151; }
+      @media (prefers-color-scheme: dark) {
+        .canvas,.box,.kbox { fill: #18181b; }
+        .box,.edge { stroke: #d4d4d8; }
+        .kbox { stroke: #fbbf24; }
+        .colhead,.name { fill: #fafafa; }
+        .meta,.elabel { fill: #d4d4d8; }
+        .mono { fill: #e4e4e7; }
+      }
+    </style>
+  </defs>
+  <rect width="600" height="436" class="canvas"/>
+  <text x="16" y="24" class="colhead">ONE BLOB IN THE OBJECT STORE</text>
+
+  <rect x="16" y="36" width="568" height="76" rx="4" class="box"/>
+  <text x="28" y="58" class="name">Object key in tearleads-blobs-&lt;tier&gt;</text>
+  <text x="28" y="78" class="mono">organizations/&lt;organization id&gt;/blob-stages/&lt;stage id&gt;</text>
+  <text x="28" y="98" class="meta">Set when the stage is created; a bind that promotes the stage keeps it.</text>
+
+  <text x="16" y="140" class="colhead">OBJECT BYTES</text>
+  <rect x="16" y="152" width="76" height="44" class="box"/>
+  <text x="24" y="170" class="mono">23 B</text>
+  <text x="24" y="187" class="meta">magic</text>
+  <rect x="92" y="152" width="68" height="44" class="box"/>
+  <text x="100" y="170" class="mono">4 B</text>
+  <text x="100" y="187" class="meta">length</text>
+  <rect x="160" y="152" width="104" height="44" class="box"/>
+  <text x="168" y="170" class="mono">≤ 64 KiB</text>
+  <text x="168" y="187" class="meta">JSON header</text>
+  <rect x="264" y="152" width="112" height="44" class="box"/>
+  <text x="272" y="170" class="mono">5 MiB + 16 B</text>
+  <text x="272" y="187" class="meta">chunk 0</text>
+  <rect x="376" y="152" width="112" height="44" class="box"/>
+  <text x="384" y="170" class="mono">5 MiB + 16 B</text>
+  <text x="384" y="187" class="meta">chunk 1</text>
+  <rect x="488" y="152" width="96" height="44" class="box"/>
+  <text x="496" y="170" class="mono">…</text>
+  <text x="496" y="187" class="meta">last chunk</text>
+
+  <path d="M18 204 V212 H374 V204" class="edge"/>
+  <text x="196" y="230" text-anchor="middle" class="elabel">multipart part 1</text>
+  <path d="M378 204 V212 H582 V204" class="edge"/>
+  <text x="480" y="230" text-anchor="middle" class="elabel">parts 2 on: slices of that size</text>
+
+  <text x="16" y="262" class="meta">The header is canonical JSON: blobId, byteLength (of the plaintext), chunkCount,</text>
+  <text x="16" y="280" class="meta">chunkSize, contentKeyEpoch, contentRecordId, encryptionSuite, format, iv,</text>
+  <text x="16" y="298" class="meta">metadataHash, nonceDomainHash, and version.</text>
+
+  <rect x="16" y="316" width="568" height="104" rx="4" class="kbox"/>
+  <text x="28" y="338" class="name">Each chunk: AES-256-GCM under the blob’s record key</text>
+  <text x="28" y="358" class="meta">The record key is derived from the blob’s content key for this organization,</text>
+  <text x="28" y="374" class="meta">blob, record, and key epoch. The IV is the header’s base IV with the chunk</text>
+  <text x="28" y="390" class="meta">index XORed into its last four bytes. The additional data binds the same names,</text>
+  <text x="28" y="406" class="meta">the chunk index, and the blob’s sizes and metadata hash.</text>
+</svg>

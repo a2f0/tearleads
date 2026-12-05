@@ -80,8 +80,10 @@ an identity's recovery phrase signs it back in.
 
 Every shell keeps local data in its WebView's origin storage: OPFS (the SQLite
 databases, blobs, and desktop state), IndexedDB (the local keyring),
-localStorage, and sessionStorage. Capacitor also stages decrypted share and
-preview copies in its native cache directory, which it clears through the
+localStorage, and sessionStorage
+([storage layout](../../docs/storage-layout.md#on-the-device) maps them).
+Capacitor also stages decrypted share and preview copies in its native cache
+directory, which it clears through the
 `clearNativeCache` host hook. Confirming records a request and restarts the
 page at the home route, so the fresh device sets up its identity on Explorer's
 root rather than wherever the reset was asked for;

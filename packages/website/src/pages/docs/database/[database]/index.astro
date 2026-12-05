@@ -12,6 +12,8 @@ import { databaseReference } from "../../../../databaseReference/sources";
 import Layout from "../../../../layouts/Layout.astro";
 import {
   databaseReferenceListings,
+  docForSlug,
+  docPath,
   sourceUrl,
 } from "../../../../technicalDocs";
 import "../../../../styles/docs.css";
@@ -39,6 +41,7 @@ const contents = groups.map((group) => ({
   label: group.title,
 }));
 const latest = document.migrations.at(-1);
+const storageLayout = docPath(docForSlug("storage-layout"));
 ---
 
 <Layout
@@ -78,8 +81,9 @@ const latest = document.migrations.at(-1);
             <p>
               Document and blob bytes reach the server already encrypted. The
               tables hold that ciphertext, the signed metadata the server
-              verifies, and the access state it enforces; blob bytes live in the
-              object store, which these rows name by storage key.
+              verifies, and the access state it enforces; blob bytes live in the{" "}
+              <a href={`${storageLayout}#in-the-object-store`}>object store</a>,
+              which these rows name by storage key.
             </p>
           </>
         ) : (
@@ -97,7 +101,8 @@ const latest = document.migrations.at(-1);
               The whole database file is encrypted at rest with
               SQLite3MultipleCiphers under a key from the{" "}
               <a href="/docs/glossary/keys/#local-keyring">local keyring</a>, and
-              on the web it lives in the browser's origin private file system.
+              on the web it lives in the browser's{" "}
+              <a href={`${storageLayout}#the-sqlite-pool`}>origin private file system</a>.
               Host apps add their own projection tables beside these: the
               Tearleads app adds{" "}
               <a href={sourceUrl("packages/app/src/document-projectors/contactClientProjection.ts")}><code>contact_projection</code></a>.

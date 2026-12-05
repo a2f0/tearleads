@@ -49,6 +49,7 @@ Related docs:
 
 - [access-plane.md](../access-plane.md#blobs)
 - [protocol-specification.md](../protocol-specification/blobs.md#blob-read-protocol)
+- [storage-layout.md](../storage-layout.md#in-the-object-store)
 
 ## Blob Stage
 
