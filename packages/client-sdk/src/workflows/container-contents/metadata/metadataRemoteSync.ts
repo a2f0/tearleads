@@ -2,6 +2,7 @@ import type { DocumentWriterProjectionResponse } from "@tearleads/validators/res
 import type { ProjectionUserKeyResolver } from "../../../data/keyingProjectionVerification";
 import type { PendingUpdateRecord } from "../../../data/persistence/documents/records";
 import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
+import { classifySyncSubmitRefusal } from "../../../data/sync/syncAttention";
 import {
   claimThenReadDocumentSyncPageLimit,
   createDocumentWriterPublicKeyResolver,
@@ -134,6 +135,7 @@ function metadataTerminalFailureHandler(input: {
   readonly metadataScope: ReturnType<typeof containerMetadataScope>;
 }) {
   return async (failure: {
+    readonly code?: string | undefined;
     readonly message: string;
     readonly status: number | null;
   }) => {
@@ -141,6 +143,7 @@ function metadataTerminalFailureHandler(input: {
       execSql: input.execSql,
       failure: {
         attemptedAt: new Date().toISOString(),
+        code: classifySyncSubmitRefusal(failure),
         message: describeDocumentSyncSubmitFailure(failure),
         status: failure.status,
       },

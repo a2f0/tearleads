@@ -8,6 +8,7 @@ import {
   type ExecSql,
   runSerializedSqlMutation,
 } from "../../../data/sqlite/sqlSchema";
+import type { SyncRefusalCode } from "../../../data/sync/syncAttention";
 import type { DocumentSyncLoroWindow } from "../../documents";
 import { judgeDocumentSyncImports } from "../../documents/sync/processedCursor";
 import { reportDocumentSyncQuarantine } from "../../documents/sync/reportDocumentSyncQuarantine";
@@ -19,6 +20,7 @@ export async function recordCurrentMetadataSyncFailure(input: {
   execSql: ExecSql;
   failure: {
     readonly attemptedAt: string;
+    readonly code?: SyncRefusalCode | null | undefined;
     readonly message: string;
     readonly status: number | null;
   };
@@ -73,6 +75,7 @@ export function metadataIncomingUpdateIsolation(input: {
         ...input,
         failure: {
           attemptedAt: new Date().toISOString(),
+          code: "incoming_update_quarantined",
           message: failure.message,
           status: null,
         },

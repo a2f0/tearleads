@@ -1,8 +1,10 @@
-import type {
-  LocalSchemaMigration,
-  LocalSchemaMigrationContext,
-  LocalSchemaStep,
+import {
+  buildLocalSchemaSteps,
+  type LocalSchemaMigration,
+  type LocalSchemaMigrationContext,
+  type LocalSchemaStep,
 } from "./localSchemaMigrationTypes";
+import { migrateAddSyncRefusalCodes } from "./migrateAddSyncRefusalCodes";
 import { migrateCalendarItemsRowId } from "./migrateCalendarItemRowId";
 
 export type {
@@ -11,18 +13,13 @@ export type {
   LocalSchemaStep,
 };
 
-/**
- * Version 1 is the shape the SDK's table definitions created when local
- * migrations began. It has no steps: a database from before the ledger is
- * recorded at this version, and an older shape still fails its tables'
- * required-column check.
- */
 export const LOCAL_SCHEMA_BASELINE: LocalSchemaStep = {
   name: "baseline",
   version: 1,
 };
 
 const DIRECTORY_USERS_TABLE = "organization_read_model_directory_users";
+const STEP_NAME_PATTERN = /^[a-z0-9_]+$/;
 
 /**
  * Ordered and append-only: version 2 first, each one after the last. Never
@@ -465,11 +462,20 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     },
     version: 22,
   },
+  {
+    name: "add_sync_refusal_codes",
+    up: async (execSql, context) => {
+      await migrateAddSyncRefusalCodes(execSql, context);
+      if (await context.hasTable("local_intents")) {
+        await execSql(
+          `UPDATE "local_intents" SET "failure_code" = 'foreign_container_create' WHERE "lane" = 'container.create' AND "failure_code" IS NULL AND "last_error" LIKE 'Container create adoption was refused%'`,
+        );
+      }
+    },
+    version: 23,
+  },
 ];
 
-const STEP_NAME_PATTERN = /^[a-z0-9_]+$/;
-
-/** Rejects a registry whose versions are not consecutive from 2. */
 export function assertLocalSchemaMigrations(
   migrations: ReadonlyArray<LocalSchemaMigration>,
 ): void {
@@ -488,12 +494,7 @@ export function assertLocalSchemaMigrations(
   }
 }
 
-/** The steps a database at the newest version has recorded, in order. */
-export function localSchemaSteps(
+export const localSchemaSteps = (
   migrations: ReadonlyArray<LocalSchemaMigration>,
-): ReadonlyArray<LocalSchemaStep> {
-  return [
-    LOCAL_SCHEMA_BASELINE,
-    ...migrations.map(({ name, version }) => ({ name, version })),
-  ];
-}
+): ReadonlyArray<LocalSchemaStep> =>
+  buildLocalSchemaSteps(LOCAL_SCHEMA_BASELINE, migrations);

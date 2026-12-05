@@ -56,10 +56,12 @@ for (const kind of ["roster", "organization"] as const) {
       organizationId: PROFILE_ORGANIZATION_ID,
       parentId: null,
       syncState: {
+        category: null,
         lastError: null,
         pendingAttachmentBytes: 0,
         pendingAttachmentCount: 0,
         pendingUpdateCount: 0,
+        refusalCode: null,
         status: "synced",
       },
     };

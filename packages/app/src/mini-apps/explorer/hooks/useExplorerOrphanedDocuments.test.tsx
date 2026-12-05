@@ -87,10 +87,12 @@ test("a local folder with a missing parent makes Recovery reachable", async () =
     name: "Local",
     kind: "container" as const,
     syncState: {
+      category: null,
       pendingUpdateCount: 0,
       pendingAttachmentCount: 0,
       pendingAttachmentBytes: 0,
       lastError: null,
+      refusalCode: null,
       status: "local-only" as const,
     },
   };

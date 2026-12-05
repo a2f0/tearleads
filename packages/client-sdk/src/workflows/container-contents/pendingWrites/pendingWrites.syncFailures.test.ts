@@ -337,12 +337,16 @@ test("retry keeps a failure-only row and clears it with queued work", async () =
 });
 
 test.each([
-  [CREATE_INTENT_HOLD_KINDS.awaitingParentListing, "awaiting-parent-listing"],
-  [CREATE_INTENT_HOLD_KINDS.slotTaken, "slot-taken"],
-  [CREATE_INTENT_HOLD_KINDS.pathTooDeep, "path-too-deep"],
+  [
+    CREATE_INTENT_HOLD_KINDS.awaitingParentListing,
+    "awaiting_parent_listing",
+    "waiting",
+  ],
+  [CREATE_INTENT_HOLD_KINDS.slotTaken, "slot_taken", "waiting"],
+  [CREATE_INTENT_HOLD_KINDS.pathTooDeep, "path_too_deep", "limit-exceeded"],
 ] as const)(
   "a held create intent surfaces as blocked with its typed reason: %s",
-  async (holdKind, blockedReason) => {
+  async (holdKind, refusalCode, category) => {
     const { close, execSql } = await createTestExecSql(
       "pending-writes-held-system-create",
     );
@@ -368,12 +372,17 @@ test.each([
 
       const items = await listPendingWrites(execSql);
       const contacts = items.find((item) => item.localId === "local-contacts");
-      expect(contacts).toMatchObject({ status: "blocked" });
+      expect(contacts).toMatchObject({
+        category,
+        primaryRefusalCode: refusalCode,
+        status: "blocked",
+      });
       expect(contacts?.operations).toEqual([
         expect.objectContaining({
-          blockedReason,
+          category,
           kind: "create",
           lastError: null,
+          refusalCode,
           status: "blocked",
         }),
       ]);
@@ -406,15 +415,20 @@ test("a create intent with real error text and no hold surfaces as error, not bl
 
     const items = await listPendingWrites(execSql);
     const folder = items.find((item) => item.localId === "local-folder");
-    expect(folder).toMatchObject({ status: "error" });
+    expect(folder).toMatchObject({
+      category: "sync-problem",
+      primaryRefusalCode: "server_rejected",
+      status: "error",
+    });
     expect(folder?.operations).toEqual([
       expect.objectContaining({
+        category: "sync-problem",
         kind: "create",
         lastError: "Container create waits for a listing of its parent",
+        refusalCode: "server_rejected",
         status: "pending",
       }),
     ]);
-    expect(folder?.operations[0]?.blockedReason).toBeUndefined();
   } finally {
     close();
   }

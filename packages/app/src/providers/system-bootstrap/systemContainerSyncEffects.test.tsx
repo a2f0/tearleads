@@ -35,10 +35,12 @@ function trashNode(): ContainerNode {
     organizationId: "org-1",
     parentId: "root-1",
     syncState: {
+      category: null,
       lastError: null,
       pendingAttachmentBytes: 0,
       pendingAttachmentCount: 0,
       pendingUpdateCount: 0,
+      refusalCode: null,
       status: "synced",
     },
     systemSlot: TRASH_SLOT,

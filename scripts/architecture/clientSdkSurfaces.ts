@@ -288,6 +288,7 @@ export const syncCoordinationSurface = [
   `${sdk}/data/sync/originatedDocuments.ts`,
   `${sdk}/data/sync/outgoingUpdateSettlement.ts`,
   `${sdk}/data/sync/sequence.ts`,
+  `${sdk}/data/sync/syncAttention.ts`,
   `${sdk}/data/sync/syncCoordinator.ts`,
   `${sdk}/data/sync/syncLaneConfig.ts`,
 ];

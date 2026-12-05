@@ -199,6 +199,7 @@ async function enqueuePlacementIntentRows(
     localId: input.localId,
     intentType: placementIntentType(operation, previous),
     lastAttemptedAt: null,
+    failureCode: null,
     lastError: null,
     syncStatus: "pending",
     updatedAt,

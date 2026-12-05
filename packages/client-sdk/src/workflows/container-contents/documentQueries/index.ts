@@ -59,6 +59,7 @@ import { listContainerDocumentSidebarWindow } from "./sidebarWindow";
 import {
   clampContainerItemWindowValue,
   DOCUMENT_PENDING_STATE_JOINS_SQL,
+  DOCUMENT_SYNC_STATE_COLUMNS_SQL,
   getContainerContentsContainerItemOrderBy,
   getContainerContentsContainerItemsBaseSql,
   getContainerContentsDocumentPendingStateCtes,
@@ -322,16 +323,14 @@ async function loadContainerContentsDocumentSyncState(
   localId: string,
 ): Promise<ContainerDocumentObjectSyncState | null> {
   await sqlDocumentsPersistence.ensureSchema(execSql);
+  await ensureSqlTables(execSql, localIntentTables);
 
   const rows = await execSql(
     `
       WITH ${getContainerContentsDocumentPendingStateCtes()}
       SELECT
         d.document_id AS document_id,
-        COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
-        COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
-        COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
-        NULL AS sync_last_error
+        ${DOCUMENT_SYNC_STATE_COLUMNS_SQL}
       FROM document_projection d
       ${DOCUMENT_PENDING_STATE_JOINS_SQL}
       WHERE d.local_id = ?

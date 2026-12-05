@@ -214,13 +214,14 @@ async function recordAdoptionFailure(input: {
     },
   );
   if (!isCurrent()) return "abandoned";
-  const action =
-    input.error instanceof ForeignContainerCreateError
-      ? CONTAINER_CREATE_ADOPTION_REFUSED
-      : "Container create adoption verification failed";
+  const isForeign = input.error instanceof ForeignContainerCreateError;
+  const action = isForeign
+    ? CONTAINER_CREATE_ADOPTION_REFUSED
+    : "Container create adoption verification failed";
   await state.persistence.recordCreateIntentRevisionError(
     state.runtime.infra.execSql,
     {
+      code: isForeign ? "foreign_container_create" : "server_rejected",
       containerId: intent.containerId,
       expectedIntentId: intent.id,
       expectedUpdatedAt: intent.updatedAt,
@@ -242,7 +243,7 @@ export async function syncListedContainerCreate(input: {
 }): Promise<"abandoned" | "blocked" | "created" | "failed"> {
   const { containerState, parentState, syncInput } = input;
   const { intent, isCurrent, state } = syncInput;
-  if (intent.lastError?.startsWith(CONTAINER_CREATE_ADOPTION_REFUSED)) {
+  if (intent.failureCode === "foreign_container_create") {
     return "blocked";
   }
   let placement: AdoptedContainerPlacement;

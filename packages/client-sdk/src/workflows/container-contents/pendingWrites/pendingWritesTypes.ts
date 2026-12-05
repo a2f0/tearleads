@@ -1,3 +1,8 @@
+import type {
+  SyncAttentionCategory,
+  SyncRefusalCode,
+} from "../../../data/sync/syncAttention";
+
 export type PendingWriteQueueObjectKind = "container" | "document" | "unknown";
 
 export type PendingWriteQueueOperationKind =
@@ -9,23 +14,20 @@ export type PendingWriteQueueOperationKind =
   | "update";
 
 export type PendingWriteQueueOperationStatus = "pending" | "blocked";
-export type PendingWriteQueueOperationBlockedReason =
-  | "awaiting-parent-listing"
-  | "path-too-deep"
-  | "slot-taken";
 export type PendingWriteQueueItemStatus =
   | PendingWriteQueueOperationStatus
   | "error";
 
 /** Safe, payload-free description of one kind of durable outbound work. */
 export interface PendingWriteQueueOperation {
-  readonly blockedReason?: PendingWriteQueueOperationBlockedReason | undefined;
   readonly byteLength: number;
+  readonly category: SyncAttentionCategory | null;
   readonly count: number;
   readonly createdAt: string | null;
   readonly kind: PendingWriteQueueOperationKind;
   readonly lastAttemptedAt: string | null;
   readonly lastError: string | null;
+  readonly refusalCode: SyncRefusalCode | null;
   readonly status: PendingWriteQueueOperationStatus;
   readonly targetContainerId: string | null;
   readonly updatedAt: string | null;
@@ -38,6 +40,7 @@ export interface PendingWriteQueueOperation {
  * exposed.
  */
 export interface PendingWriteQueueItem {
+  readonly category: SyncAttentionCategory | null;
   readonly containerId: string | null;
   readonly createdAt: string | null;
   readonly localId: string;
@@ -47,6 +50,7 @@ export interface PendingWriteQueueItem {
   readonly objectKind: PendingWriteQueueObjectKind;
   readonly operations: ReadonlyArray<PendingWriteQueueOperation>;
   readonly organizationId: string | null;
+  readonly primaryRefusalCode: SyncRefusalCode | null;
   readonly remoteId: string | null;
   readonly status: PendingWriteQueueItemStatus;
   readonly updatedAt: string | null;

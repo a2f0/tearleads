@@ -23,3 +23,14 @@ export interface LocalSchemaMigration extends LocalSchemaStep {
    */
   up(execSql: ExecSql, context: LocalSchemaMigrationContext): Promise<void>;
 }
+
+/** The steps a database at the newest version has recorded, in order. */
+export function buildLocalSchemaSteps(
+  baseline: LocalSchemaStep,
+  migrations: ReadonlyArray<LocalSchemaMigration>,
+): ReadonlyArray<LocalSchemaStep> {
+  return [
+    baseline,
+    ...migrations.map(({ name, version }) => ({ name, version })),
+  ];
+}

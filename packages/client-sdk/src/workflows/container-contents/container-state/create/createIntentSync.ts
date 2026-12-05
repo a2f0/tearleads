@@ -1,5 +1,6 @@
 import { ContainerPathTooDeepError } from "../../../../data/containers/shared/containerPathLimits";
 import { ContainerCreateIntentSupersededError } from "../../../../data/persistence/container-contents/containerIntentPersistence";
+import type { SyncFailureClassificationInput } from "../../../../data/sync/syncAttention";
 import {
   createDetachedContainerMetadataState,
   installDetachedContainerMetadataState,
@@ -178,6 +179,7 @@ async function persistCreatedRemoteContainerStateFromIntent(input: {
 async function settleRemoteContainerCreate(input: {
   containerState: ContainerState;
   created: Awaited<ReturnType<typeof createRemoteContainer>>;
+  failure?: SyncFailureClassificationInput | null | undefined;
   organizationId: string;
   syncInput: ContainerCreateIntentSyncInput;
 }): Promise<CreateIntentSyncResult> {
@@ -198,7 +200,11 @@ async function settleRemoteContainerCreate(input: {
   if (!created) {
     return currentCreateResult(
       syncInput.isCurrent,
-      await settleRefusedContainerCreate(syncInput, input.organizationId),
+      await settleRefusedContainerCreate(
+        syncInput,
+        input.organizationId,
+        input.failure,
+      ),
     );
   }
   if (!state.containersById.has(intent.containerId)) {
@@ -264,6 +270,7 @@ async function createPendingRemoteContainer(input: {
   );
   if (!syncInput.isCurrent()) return "abandoned";
   let created: Awaited<ReturnType<typeof createRemoteContainer>>;
+  let lastFailure: SyncFailureClassificationInput | null = null;
   try {
     created = await withRegisteredMetadataSeed(
       state.locallyAcceptedMetadataUpdateIds,
@@ -273,6 +280,9 @@ async function createPendingRemoteContainer(input: {
           systemSlot: containerState.container.systemSlot,
           containerId: containerState.container.id,
           ...(metadataSeedUpdate ? { metadataSeedUpdate } : {}),
+          onFailure: (failure) => {
+            lastFailure = failure;
+          },
           parentContainerId: parentState.container.id,
           policyOperation: syncInput.policyOperation,
           resolveProjectionUserKey: state.resolveProjectionUserKey,
@@ -299,6 +309,7 @@ async function createPendingRemoteContainer(input: {
     return await settleRemoteContainerCreate({
       containerState,
       created,
+      failure: lastFailure,
       organizationId: parentState.container.organizationId,
       syncInput,
     });
@@ -328,6 +339,7 @@ async function trySyncPendingContainerContentsContainerCreateIntent(
   if (!containerState || !parentState) {
     const execSql = state.runtime.infra.execSql;
     await state.persistence.recordCreateIntentRevisionError(execSql, {
+      code: "missing_local_container",
       containerId: intent.containerId,
       expectedIntentId: intent.id,
       expectedUpdatedAt: intent.updatedAt,
@@ -341,6 +353,7 @@ async function trySyncPendingContainerContentsContainerCreateIntent(
     await state.persistence.recordCreateIntentRevisionError(
       state.runtime.infra.execSql,
       {
+        code: "server_rejected",
         containerId: intent.containerId,
         expectedIntentId: intent.id,
         expectedUpdatedAt: intent.updatedAt,

@@ -12,10 +12,12 @@ function folder(
   return {
     id,
     syncState: {
+      category: null,
       lastError,
       pendingAttachmentBytes: 0,
       pendingAttachmentCount: 0,
       pendingUpdateCount: 0,
+      refusalCode: null,
       status,
     },
   };

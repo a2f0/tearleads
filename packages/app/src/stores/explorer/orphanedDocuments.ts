@@ -1,4 +1,7 @@
-import type { ContainerNode } from "@tearleads/client-sdk";
+import {
+  type ContainerNode,
+  syncedContainerDocumentObjectSyncState,
+} from "@tearleads/client-sdk";
 
 export const EXPLORER_ORPHANED_DOCUMENTS_ID = "explorer:orphaned-documents";
 
@@ -40,13 +43,7 @@ export function createExplorerOrphanedDocumentsNode(
     name,
     organizationId: organizationId ?? "",
     parentId: null,
-    syncState: {
-      lastError: null,
-      pendingAttachmentBytes: 0,
-      pendingAttachmentCount: 0,
-      pendingUpdateCount: 0,
-      status: "synced",
-    },
+    syncState: syncedContainerDocumentObjectSyncState,
   };
 }
 

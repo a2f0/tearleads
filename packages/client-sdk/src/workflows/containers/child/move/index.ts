@@ -301,6 +301,13 @@ export interface MoveRemoteContainerRequest {
   destinationParentContainerId: string;
   eventId?: string | undefined;
   onAccepted?: (() => void) | undefined;
+  onFailure?:
+    | ((failure: {
+        readonly code?: string | undefined;
+        readonly message: string;
+        readonly status: number | null;
+      }) => void)
+    | undefined;
   resolveProjectionUserKey: ProjectionUserKeyResolver;
   signedAt?: string | undefined;
   stillCurrent?: (() => boolean) | undefined;
@@ -348,6 +355,45 @@ export function replayRemoteContainerMove(
   );
 }
 
+function readContainerMoveProjections(
+  input: MoveRemoteContainerInput,
+): Promise<
+  readonly [
+    ContainerWriterProjectionResponse | null,
+    ContainerWriterProjectionResponse | null,
+  ]
+> {
+  const scope = { stillCurrent: input.stillCurrent };
+  const readProjection = (
+    containerId: string,
+  ): Promise<ContainerWriterProjectionResponse | null> => {
+    const getResult = input.apiClient.getContainerWriterProjectionResult;
+    if (getResult && input.onFailure) {
+      const onFailure = input.onFailure;
+      return getResult
+        .call(input.apiClient, containerId, scope)
+        .then((result) => {
+          if (!result.ok) {
+            if (input.stillCurrent?.() !== false) {
+              onFailure({
+                code: result.code,
+                message: result.message,
+                status: result.status,
+              });
+            }
+            return null;
+          }
+          return result.data;
+        });
+    }
+    return input.apiClient.getContainerWriterProjection(containerId, scope);
+  };
+  return Promise.all([
+    readProjection(input.containerId),
+    readProjection(input.destinationParentContainerId),
+  ]);
+}
+
 async function submitRemoteContainerMove(
   input: MoveRemoteContainerInput,
   adoptAppliedMove: boolean,
@@ -356,14 +402,8 @@ async function submitRemoteContainerMove(
     input.resolveProjectionUserKey,
     "Remote container move",
   );
-  const scope = { stillCurrent: input.stillCurrent };
-  const [previousProjection, destinationParentProjection] = await Promise.all([
-    input.apiClient.getContainerWriterProjection(input.containerId, scope),
-    input.apiClient.getContainerWriterProjection(
-      input.destinationParentContainerId,
-      scope,
-    ),
-  ]);
+  const [previousProjection, destinationParentProjection] =
+    await readContainerMoveProjections(input);
   if (!previousProjection || !destinationParentProjection) {
     return null;
   }
@@ -416,6 +456,7 @@ async function submitRemoteContainerMove(
     containerKey: materializedPlan.containerKey,
     execSql: input.execSql,
     onAccepted: input.onAccepted,
+    onFailure: input.onFailure,
     plan: materializedPlan.plan,
     stillCurrent: input.stillCurrent,
     submit: (carried) =>

@@ -118,7 +118,10 @@ const securityIncidentTables: ReadonlyArray<SqlTableSchema> = [
 export const containerTables = containerTableSchemas;
 
 export const localIntentTables: ReadonlyArray<SqlTableSchema> = [
-  defineSqlTableSchema(localIntents),
+  {
+    ...defineSqlTableSchema(localIntents),
+    requiredColumns: ["failure_code"],
+  },
 ];
 
 export const documentPlacementIntentTables: ReadonlyArray<SqlTableSchema> = [

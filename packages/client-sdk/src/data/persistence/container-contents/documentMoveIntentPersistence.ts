@@ -19,6 +19,10 @@ import {
   runSerializedSqlMutation,
 } from "../../sqlite/sqlSchema";
 import {
+  parseSyncRefusalCode,
+  type SyncRefusalCode,
+} from "../../sync/syncAttention";
+import {
   enqueueDocumentPlacementIntent,
   type PlacementIntentInput,
 } from "./documentPlacementIntentEnqueue";
@@ -121,6 +125,7 @@ export interface DocumentMoveIntentRecord {
   intentType:
     | typeof DOCUMENT_MOVE_INTENT_TYPE
     | typeof DOCUMENT_LINK_INTENT_TYPE;
+  failureCode?: SyncRefusalCode | null | undefined;
   lastAttemptedAt: string | null;
   lastError: string | null;
   localId: string;
@@ -136,6 +141,7 @@ interface SelectedDocumentMoveIntentRecord {
   id: string | null;
   documentId: string;
   intentType: string;
+  failureCode: string | null;
   lastAttemptedAt: string | null;
   lastError: string | null;
   localId: string | null;
@@ -177,6 +183,7 @@ function mapDocumentMoveIntentRecord(
         ? DOCUMENT_LINK_INTENT_TYPE
         : DOCUMENT_MOVE_INTENT_TYPE,
     lastAttemptedAt: row.lastAttemptedAt,
+    failureCode: parseSyncRefusalCode(row.failureCode),
     lastError: row.lastError,
     // Placement intents always carry their local document row.
     localId: row.localId ?? "",
@@ -248,6 +255,7 @@ export class DocumentMoveIntentRepository {
               id: localIntents.id,
               documentId: localIntents.subjectId,
               intentType: localIntents.intentType,
+              failureCode: localIntents.failureCode,
               lastAttemptedAt: localIntents.lastAttemptedAt,
               lastError: localIntents.lastError,
               localId: localIntents.localId,
@@ -338,6 +346,7 @@ export class DocumentMoveIntentRepository {
 
   async recordMoveIntentError(input: {
     blocked?: boolean | undefined;
+    code?: SyncRefusalCode | null | undefined;
     /**
      * Parks the intent as `denied` — excluded from routine structural replays —
      * for 403 permission denials (row 7), unavailable rotations (#3194), and
@@ -371,6 +380,7 @@ export class DocumentMoveIntentRepository {
         await db
           .update(localIntents)
           .set({
+            failureCode: input.code ?? null,
             lastAttemptedAt: updatedAt,
             lastError: input.message,
             syncStatus: resolveRecordedSyncStatus(input),
@@ -456,7 +466,10 @@ export class DocumentMoveIntentRepository {
       // resolvable organization are included (device-first shapes).
       await lockedExecSql(
         `UPDATE local_intents
-         SET sync_status = 'pending', updated_at = ?
+         SET sync_status = 'pending',
+             failure_code = NULL,
+             last_error = NULL,
+             updated_at = ?
          WHERE lane = ?
            AND sync_status = 'denied'
            AND intent_type IN (?, ?)

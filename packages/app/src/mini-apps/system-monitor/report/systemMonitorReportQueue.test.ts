@@ -39,11 +39,13 @@ function createOperation(
 ): PendingWriteQueueOperation {
   return {
     byteLength: 0,
+    category: null,
     count: 1,
     createdAt: null,
     kind: "update",
     lastAttemptedAt: null,
     lastError: null,
+    refusalCode: null,
     status: "pending",
     targetContainerId: null,
     updatedAt: null,
@@ -55,6 +57,7 @@ function createWriteItem(
   overrides: Partial<PendingWriteQueueItem> = {},
 ): PendingWriteQueueItem {
   return {
+    category: null,
     containerId: CONTAINER_ID,
     createdAt: "2026-07-17T10:00:00.000Z",
     localId: LOCAL_ID,
@@ -63,6 +66,7 @@ function createWriteItem(
     objectKind: "document",
     operations: [createOperation()],
     organizationId: ORGANIZATION_ID,
+    primaryRefusalCode: null,
     remoteId: REMOTE_ID,
     status: "pending",
     updatedAt: "2026-07-17T11:00:00.000Z",

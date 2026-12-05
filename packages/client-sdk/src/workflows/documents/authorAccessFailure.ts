@@ -10,7 +10,11 @@ export async function recordDocumentAuthorAccessFailure<T>(
     return await build();
   } catch (error) {
     if (!(error instanceof ContainerAuthorAccessError)) throw error;
-    await onFailure?.({ message: error.message, status: error.status });
+    await onFailure?.({
+      code: error.code,
+      message: error.message,
+      status: error.status,
+    });
     return null;
   }
 }

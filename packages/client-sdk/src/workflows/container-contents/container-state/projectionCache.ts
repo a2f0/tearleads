@@ -93,13 +93,26 @@ export async function readContainerWriterProjection(
   >,
   containerId: string,
   stillCurrent: (() => boolean) | undefined,
+  onFailure?: (failure: {
+    readonly code?: string | undefined;
+    readonly message: string;
+    readonly status: number | null;
+  }) => void,
 ): Promise<ContainerWriterProjectionResponse | null> {
-  if (!stillCurrent) return apiClient.getContainerWriterProjection(containerId);
+  if (!stillCurrent && !onFailure) {
+    return apiClient.getContainerWriterProjection(containerId);
+  }
   const result = await apiClient.getContainerWriterProjectionResult(
     containerId,
-    { stillCurrent },
+    stillCurrent ? { stillCurrent } : undefined,
   );
-  return result.ok && stillCurrent() ? result.data : null;
+  if (!result.ok) {
+    if (stillCurrent?.() !== false) {
+      onFailure?.(result);
+    }
+    return null;
+  }
+  return stillCurrent?.() === false ? null : result.data;
 }
 
 export async function loadContainerWriterProjectionForState(input: {

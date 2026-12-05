@@ -280,6 +280,13 @@ async function createContainerWithMetadataWithRepairs(
   input: Parameters<
     typeof createRemoteContainerWithMetadataDocumentAttempt
   >[0] & {
+    readonly onFailure?:
+      | ((failure: {
+          readonly code?: string | undefined;
+          readonly message: string;
+          readonly status: number | null;
+        }) => void)
+      | undefined;
     readonly parentContainerId: string;
   },
 ): Promise<RemoteContainerCreateResult> {
@@ -319,7 +326,15 @@ async function createContainerWithMetadataWithRepairs(
     if (repair.kind === "unavailable") return null;
     const settled = settleTerminalCreateFailure(submitted, input.stillCurrent);
     if (settled === "committed") return CONTAINER_ALREADY_COMMITTED;
-    return settled === "slot-taken" ? CONTAINER_SYSTEM_SLOT_TAKEN : null;
+    if (settled === "slot-taken") return CONTAINER_SYSTEM_SLOT_TAKEN;
+    if (input.stillCurrent?.() !== false) {
+      input.onFailure?.({
+        code: submitted.code,
+        message: submitted.message,
+        status: submitted.status,
+      });
+    }
+    return null;
   }
 }
 
@@ -327,6 +342,13 @@ export async function createRemoteContainerWithMetadataDocument(input: {
   systemSlot?: ContainerSystemSlot | null | undefined;
   containerId: string;
   metadataSeedUpdate?: ContainerWithMetadataPlanInput["metadataSeedUpdate"];
+  onFailure?:
+    | ((failure: {
+        readonly code?: string | undefined;
+        readonly message: string;
+        readonly status: number | null;
+      }) => void)
+    | undefined;
   parentContainerId: string;
   parentProjection?: ContainerWriterProjectionResponse | undefined;
   policyOperation?: ContainerWithMetadataPlanInput["policyOperation"];
@@ -352,6 +374,7 @@ export async function createRemoteContainerWithMetadataDocument(input: {
       apiClient,
       input.parentContainerId,
       input.stillCurrent,
+      input.onFailure,
     ));
   if (!parentProjection) {
     return null;
@@ -373,6 +396,7 @@ export async function createRemoteContainerWithMetadataDocument(input: {
     metadataEventId,
     metadataSeedUpdate: input.metadataSeedUpdate,
     metadataSignedAt,
+    onFailure: input.onFailure,
     parentContainerId: input.parentContainerId,
     parentProjection,
     parentSecretKey,

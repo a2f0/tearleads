@@ -17,6 +17,7 @@ import {
   getClientSQLitePersistenceRuntime,
 } from "../../sqlite/sqlitePersistenceRuntime";
 import type { ExecSql } from "../../sqlite/sqlSchema";
+import { parseSyncRefusalCode } from "../../sync/syncAttention";
 import {
   CONTAINER_MOVE_INTENT_TYPE,
   type ContainerContentsPersistence,
@@ -54,6 +55,7 @@ interface SelectedContainerCreateIntentRecord {
   remoteContainerId: string | null;
   remoteMetadataDocumentId: string | null;
   remoteMetadataAccessStateHash: string | null;
+  failureCode: string | null;
   lastError: string | null;
   lastAttemptedAt: string | null;
   createdAt: string;
@@ -66,6 +68,7 @@ interface SelectedContainerMoveIntentRecord {
   parentContainerId: string;
   previousParentContainerId: string | null;
   syncStatus: string;
+  failureCode: string | null;
   lastError: string | null;
   lastAttemptedAt: string | null;
   createdAt: string;
@@ -89,6 +92,7 @@ function mapContainerCreateIntentRecord(
     remoteContainerId: row.remoteContainerId,
     remoteMetadataDocumentId: row.remoteMetadataDocumentId,
     remoteMetadataAccessStateHash: row.remoteMetadataAccessStateHash,
+    failureCode: parseSyncRefusalCode(row.failureCode),
     lastError: row.lastError,
     lastAttemptedAt: row.lastAttemptedAt,
     createdAt: row.createdAt,
@@ -106,6 +110,7 @@ function mapContainerMoveIntentRecord(
     previousParentContainerId: row.previousParentContainerId,
     intentType: CONTAINER_MOVE_INTENT_TYPE,
     syncStatus: parseMoveIntentSyncStatus(row.syncStatus),
+    failureCode: parseSyncRefusalCode(row.failureCode),
     lastError: row.lastError,
     lastAttemptedAt: row.lastAttemptedAt,
     createdAt: row.createdAt,
@@ -140,6 +145,7 @@ export async function saveContainerCreateIntent(input: {
       remoteContainerId: null,
       remoteMetadataDocumentId: null,
       remoteMetadataAccessStateHash: null,
+      failureCode: null,
       lastError: null,
       lastAttemptedAt: null,
       createdAt: updatedAt,
@@ -159,6 +165,7 @@ export async function saveContainerCreateIntent(input: {
         remoteContainerId: null,
         remoteMetadataDocumentId: null,
         remoteMetadataAccessStateHash: null,
+        failureCode: null,
         lastError: null,
         lastAttemptedAt: null,
         updatedAt,
@@ -199,6 +206,7 @@ async function recordCreateIntentErrorAttempt(
   input: ContainerCreateIntentErrorInput,
 ): Promise<void> {
   const {
+    code,
     containerId,
     expectedIntentId,
     expectedUpdatedAt,
@@ -212,6 +220,7 @@ async function recordCreateIntentErrorAttempt(
     await tx
       .update(localIntents)
       .set({
+        failureCode: code ?? null,
         holdKind: null,
         holdSince: null,
         lastAttemptedAt: updatedAt,
@@ -257,6 +266,7 @@ async function recordCreateIntentHoldAttempt(
     await tx
       .update(localIntents)
       .set({
+        failureCode: null,
         holdKind,
         holdSince,
         lastAttemptedAt: updatedAt,
@@ -340,6 +350,7 @@ export const containerIntentPersistence = {
         remoteMetadataDocumentId: localIntents.remoteMetadataDocumentId,
         remoteMetadataAccessStateHash:
           localIntents.remoteMetadataAccessStateHash,
+        failureCode: localIntents.failureCode,
         lastError: localIntents.lastError,
         lastAttemptedAt: localIntents.lastAttemptedAt,
         createdAt: localIntents.createdAt,
@@ -371,6 +382,7 @@ export const containerIntentPersistence = {
         parentContainerId: localIntents.targetContainerId,
         previousParentContainerId: localIntents.sourceContainerId,
         syncStatus: localIntents.syncStatus,
+        failureCode: localIntents.failureCode,
         lastError: localIntents.lastError,
         lastAttemptedAt: localIntents.lastAttemptedAt,
         createdAt: localIntents.createdAt,
@@ -398,6 +410,7 @@ export const containerIntentPersistence = {
       await tx
         .update(localIntents)
         .set({
+          failureCode: input.code ?? null,
           lastAttemptedAt: updatedAt,
           lastError: input.message,
           syncStatus: input.blocked ? "blocked" : "pending",

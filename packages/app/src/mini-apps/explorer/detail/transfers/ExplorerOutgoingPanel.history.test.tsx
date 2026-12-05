@@ -101,10 +101,12 @@ function createUploadWorld() {
     "loadDocumentSyncState"
   > = {
     loadDocumentSyncState: async (localId) => ({
+      category: null,
       lastError: null,
       pendingAttachmentBytes: synced.has(localId) ? 0 : 1024,
       pendingAttachmentCount: synced.has(localId) ? 0 : 1,
       pendingUpdateCount: 0,
+      refusalCode: null,
       status: synced.has(localId) ? "synced" : "pending",
     }),
   };

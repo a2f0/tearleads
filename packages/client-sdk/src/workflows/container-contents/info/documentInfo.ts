@@ -7,7 +7,7 @@ import type {
   DocumentWriterProjectionResponse,
   ListDocumentAttachmentsResponse,
 } from "@tearleads/validators/response";
-import { and, eq, isNull } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { DEFAULT_DOCUMENT_KIND } from "../../../data/documents/documentConstants";
 import {
   type DocumentBlameRange,
@@ -21,10 +21,6 @@ import {
   reportAndRethrowKeyingVerificationError,
   type SecurityIncidentReporter,
 } from "../../../data/shared/securityIncidents";
-import {
-  documentAttachmentBlobProjection,
-  documentPendingAttachments,
-} from "../../../data/sqlite/schema";
 import { documentProjection } from "../../../data/sqlite/schema/documentProjectionSchema";
 import { getClientSQLitePersistenceRuntime } from "../../../data/sqlite/sqlitePersistenceRuntime";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
@@ -35,6 +31,11 @@ import {
 } from "../attribution/attributionVoids";
 import { computeDocumentBlame } from "../attribution/documentCharacterBlame";
 import { computeFieldBlame } from "../attribution/documentFieldBlame";
+import { loadDocumentInfoAttachments } from "./documentInfoAttachments";
+import {
+  DEFAULT_DOCUMENT_INFO_SYNC_DIAGNOSTICS,
+  loadDocumentInfoSyncDiagnostics,
+} from "./documentInfoSyncDiagnostics";
 import type {
   DocumentInfo,
   DocumentInfoAttachment,
@@ -62,26 +63,6 @@ interface DocumentInfoApi extends DocumentAttributionApi {
   listDocumentAttachments: (
     documentId: string,
   ) => Promise<ListDocumentAttachmentsResponse | null>;
-}
-
-interface PendingAttachmentInfoRow {
-  byteLength: number;
-  createdAt: string;
-  localId: string;
-  mimeType: string | null;
-  name: string;
-  slotId: string;
-  storageKey: string;
-}
-
-interface LocalAttachmentInfoRow {
-  blobId: string | null;
-  byteLength: number;
-  localId: string;
-  mimeType: string | null;
-  slotId: string;
-  storageKey: string;
-  updatedAt: string;
 }
 
 function readRecordString(value: unknown, key: string): string | null {
@@ -130,102 +111,12 @@ function readStoredManifestHash(
   }
 }
 
-function mapPendingAttachmentRow(
-  row: PendingAttachmentInfoRow,
-): DocumentInfoAttachment {
-  return {
-    attachmentKind: "pending",
-    blobId: null,
-    byteLength: row.byteLength,
-    createdAt: row.createdAt,
-    localId: row.localId,
-    mimeType: row.mimeType,
-    name: row.name,
-    slotId: row.slotId,
-    storageKey: row.storageKey,
-    updatedAt: null,
-  };
-}
-
-function mapLocalAttachmentRow(
-  row: LocalAttachmentInfoRow,
-): DocumentInfoAttachment {
-  return {
-    attachmentKind: "local",
-    blobId: row.blobId,
-    byteLength: row.byteLength,
-    createdAt: null,
-    localId: row.localId,
-    mimeType: row.mimeType,
-    name: null,
-    slotId: row.slotId,
-    storageKey: row.storageKey,
-    updatedAt: row.updatedAt,
-  };
-}
-
-async function loadDocumentInfoAttachments(input: {
-  execSql: ExecSql;
-  localId: string;
-}): Promise<DocumentInfoAttachment[]> {
-  const { db } = getClientSQLitePersistenceRuntime(input.execSql);
-  const [pendingRows, localRows] = await Promise.all([
-    db
-      .select({
-        byteLength: documentPendingAttachments.byteLength,
-        createdAt: documentPendingAttachments.createdAt,
-        localId: documentPendingAttachments.localId,
-        mimeType: documentPendingAttachments.mimeType,
-        name: documentPendingAttachments.name,
-        slotId: documentPendingAttachments.slotId,
-        storageKey: documentPendingAttachments.storageKey,
-      })
-      .from(documentPendingAttachments)
-      .where(eq(documentPendingAttachments.localId, input.localId))
-      .orderBy(
-        documentPendingAttachments.createdAt,
-        documentPendingAttachments.slotId,
-      ),
-    db
-      .select({
-        blobId: documentAttachmentBlobProjection.blobId,
-        byteLength: documentAttachmentBlobProjection.byteLength,
-        localId: documentAttachmentBlobProjection.localId,
-        mimeType: documentAttachmentBlobProjection.mimeType,
-        slotId: documentAttachmentBlobProjection.slotId,
-        storageKey: documentAttachmentBlobProjection.storageKey,
-        updatedAt: documentAttachmentBlobProjection.updatedAt,
-      })
-      .from(documentAttachmentBlobProjection)
-      .where(
-        and(
-          eq(documentAttachmentBlobProjection.localId, input.localId),
-          // Unlinked slots keep their row as a pending-detach marker; the
-          // document no longer has the attachment, so do not report it.
-          isNull(documentAttachmentBlobProjection.detachedAt),
-        ),
-      )
-      .orderBy(
-        documentAttachmentBlobProjection.updatedAt,
-        documentAttachmentBlobProjection.slotId,
-      ),
-  ]);
-
-  return [
-    ...pendingRows.map(mapPendingAttachmentRow),
-    ...localRows.map(mapLocalAttachmentRow),
-  ];
-}
-
-async function loadLocalDocumentInfo(input: {
-  execSql: ExecSql | null;
-  localId: string;
-}): Promise<{
+function createFallbackLocalDocumentInfo(localId: string): {
   attachments: DocumentInfoAttachment[];
   contentSnapshot: string | null;
   local: DocumentInfoLocalDetails;
-}> {
-  const fallback = {
+} {
+  return {
     attachments: [],
     contentSnapshot: null,
     local: {
@@ -240,7 +131,8 @@ async function loadLocalDocumentInfo(input: {
       icon: null,
       lastCommitLsn: null,
       localDocumentManifestHash: null,
-      localId: input.localId,
+      localId,
+      ...DEFAULT_DOCUMENT_INFO_SYNC_DIAGNOSTICS,
       pendingAttachmentByteLength: 0,
       pendingAttachmentCount: 0,
       pendingUpdateCount: 0,
@@ -248,6 +140,17 @@ async function loadLocalDocumentInfo(input: {
       updatedAt: null,
     },
   };
+}
+
+async function loadLocalDocumentInfo(input: {
+  execSql: ExecSql | null;
+  localId: string;
+}): Promise<{
+  attachments: DocumentInfoAttachment[];
+  contentSnapshot: string | null;
+  local: DocumentInfoLocalDetails;
+}> {
+  const fallback = createFallbackLocalDocumentInfo(input.localId);
 
   if (!input.execSql) {
     return fallback;
@@ -282,6 +185,18 @@ async function loadLocalDocumentInfo(input: {
   const pendingAttachments = attachments.filter(
     (attachment) => attachment.attachmentKind === "pending",
   );
+  const pendingAttachmentByteLength = pendingAttachments.reduce(
+    (total, attachment) => total + attachment.byteLength,
+    0,
+  );
+  const syncDiagnostics = await loadDocumentInfoSyncDiagnostics({
+    execSql: input.execSql,
+    localId: document.id,
+    localOnly: !document.documentId,
+    pendingAttachmentByteLength,
+    pendingAttachmentCount: pendingAttachments.length,
+    pendingUpdateCount: pendingUpdates.length,
+  });
 
   return {
     attachments,
@@ -306,10 +221,8 @@ async function loadLocalDocumentInfo(input: {
         document.documentManifestBundle,
       ),
       localId: document.id,
-      pendingAttachmentByteLength: pendingAttachments.reduce(
-        (total, attachment) => total + attachment.byteLength,
-        0,
-      ),
+      ...syncDiagnostics,
+      pendingAttachmentByteLength,
       pendingAttachmentCount: pendingAttachments.length,
       pendingUpdateCount: pendingUpdates.length,
       title: document.title ?? null,

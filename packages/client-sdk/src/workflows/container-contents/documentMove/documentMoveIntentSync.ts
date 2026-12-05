@@ -26,6 +26,7 @@ import {
   markDeniedReplayGeneration,
 } from "./documentMoveDeniedReplay";
 import {
+  classifyDocumentMoveFailure,
   type DocumentMoveFailureState,
   describeRejectedDocumentMove,
 } from "./documentMoveFailure";
@@ -185,6 +186,7 @@ async function resolveMoveIntentPreflight(input: {
   if (!existingDocument || existingDocument.documentId !== intent.documentId) {
     await recordPendingDocumentMoveIntentError({
       blocked: true,
+      code: "missing_local_container",
       documentId: intent.documentId,
       expectedIntentId: intent.id,
       expectedUpdatedAt: intent.updatedAt,
@@ -203,6 +205,7 @@ async function resolveMoveIntentPreflight(input: {
     if (!targetState) {
       await recordPendingDocumentMoveIntentError({
         blocked: true,
+        code: "missing_local_container",
         documentId: intent.documentId,
         expectedIntentId: intent.id,
         expectedUpdatedAt: intent.updatedAt,
@@ -221,6 +224,7 @@ async function resolveMoveIntentPreflight(input: {
       input.isCreatePending(targetId)
     ) {
       await recordPendingDocumentMoveIntentError({
+        code: "parent_not_synced",
         documentId: intent.documentId,
         expectedIntentId: intent.id,
         expectedUpdatedAt: intent.updatedAt,
@@ -242,6 +246,9 @@ async function recordRejectedDocumentMove(input: {
   unavailable: boolean;
 }): Promise<void> {
   await recordPendingDocumentMoveIntentError({
+    code: classifyDocumentMoveFailure(input.failure, {
+      unavailable: input.unavailable,
+    }),
     // A permission denial or carried-rekey cap parks the intent out of routine
     // structural replays until access/capacity changes, next launch, or retry.
     denied:
@@ -293,6 +300,7 @@ async function settleMovedDocumentIntent<TRuntime>(input: {
   ) {
     if (!input.isCurrent()) return "abandoned";
     await recordPendingDocumentMoveIntentError({
+      code: "server_rejected",
       documentId: intent.documentId,
       expectedIntentId: intent.id,
       expectedUpdatedAt: intent.updatedAt,
@@ -306,6 +314,10 @@ async function settleMovedDocumentIntent<TRuntime>(input: {
     // An unlink refused by a billing pause keeps its link and no error.
     if (input.isSyncBlocked()) return "partial";
     await recordPendingDocumentMoveIntentError({
+      code: classifyDocumentMoveFailure(input.failure, {
+        partial: true,
+        unavailable: input.unavailable,
+      }),
       // An unlink refused for permissions parks like any other denied move
       // (row 7); unlinks are never cap-refused and must keep retrying so the
       // document does not stay multi-linked holding carry capacity.
@@ -409,6 +421,7 @@ async function trySyncPendingDocumentMoveIntent<TRuntime>(input: {
     if (!input.isCurrent()) return "abandoned";
     const message = errorMessage(error);
     await recordPendingDocumentMoveIntentError({
+      code: "server_rejected",
       documentId: intent.documentId,
       expectedIntentId: intent.id,
       expectedUpdatedAt: intent.updatedAt,

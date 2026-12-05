@@ -1,6 +1,7 @@
 import type { ContainerCreateIntentHold } from "../../containers/shared/createIntentHoldMachine";
 import type { CONTAINER_CREATE_INTENT_TYPE } from "../../sqlite/schema";
 import type { ExecSql } from "../../sqlite/sqlSchema";
+import type { SyncRefusalCode } from "../../sync/syncAttention";
 
 export const CONTAINER_MOVE_INTENT_TYPE = "container.move";
 
@@ -17,6 +18,7 @@ export interface ContainerCreateIntentRecord {
   remoteContainerId: string | null;
   remoteMetadataDocumentId: string | null;
   remoteMetadataAccessStateHash: string | null;
+  failureCode?: SyncRefusalCode | null | undefined;
   lastError: string | null;
   lastAttemptedAt: string | null;
   createdAt: string;
@@ -30,6 +32,7 @@ export interface ContainerMoveIntentRecord {
   previousParentContainerId: string | null;
   intentType: typeof CONTAINER_MOVE_INTENT_TYPE;
   syncStatus: ContainerMoveIntentSyncStatus;
+  failureCode?: SyncRefusalCode | null | undefined;
   lastError: string | null;
   lastAttemptedAt: string | null;
   createdAt: string;
@@ -50,6 +53,7 @@ export interface ContainerMoveIntentInput {
 }
 
 export interface ContainerCreateIntentErrorInput {
+  code?: SyncRefusalCode | null | undefined;
   containerId: string;
   expectedIntentId: string;
   expectedUpdatedAt: string;

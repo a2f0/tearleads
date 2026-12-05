@@ -25,6 +25,7 @@ test("the sync lane skips metadata sync for a folder whose create is pending", a
   const parked: ContainerCreateIntentRecord = {
     containerId: "parked",
     createdAt: "2026-10-01T00:00:00.000Z",
+    failureCode: "foreign_container_create",
     hold: NO_CREATE_INTENT_HOLD,
     id: "create-parked",
     intentType: "container.create",
