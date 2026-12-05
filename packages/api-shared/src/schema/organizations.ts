@@ -12,8 +12,6 @@ import {
 } from "drizzle-orm/pg-core";
 import type {
   OrganizationBillingProvider,
-  OrganizationBillingSeatEventSourceType,
-  OrganizationBillingSeatEventType,
   OrganizationBillingStatus,
   OrganizationRosterStatus,
 } from "./shared";
@@ -76,6 +74,7 @@ export const organizations = pgTable(
  * server.
  *
  * Columns:
+ * - `id`: Roster entry id. An organization has at most one entry per user.
  * - `organizationId`: Organization that owns the roster entry.
  * - `userId`: Global user identity represented by this roster entry.
  * - `status`: Lifecycle state. Disabled users may remain visible in the
@@ -181,6 +180,7 @@ export function organizationSeatPeriodKey(input: {
  * sync at all.
  *
  * Columns:
+ * - `id`: Billing row id. Lookups go through the unique `organizationId`.
  * - `organizationId`: Organization this billing row belongs to (one per org).
  * - `status`: Sync-billing lifecycle. `local` (free, on-device only), `trialing`
  *   and `active` can sync; `disabled`, `deleting`, `purged` cannot.
@@ -295,156 +295,6 @@ export const organizationBilling = pgTable(
     index("organization_billing_provider_customer_idx").on(
       table.provider,
       table.providerCustomerId,
-    ),
-  ],
-);
-
-/**
- * Durable Stripe binding and coalescing seat-sync outbox for one organization.
- *
- * `desiredPaidCapacity` is the current period's licensed high-water mark;
- * `desiredRenewalQuantity` is the active roster quantity Stripe should carry
- * into the next invoice. An in-flight capacity target is sticky across retries
- * so the same Stripe idempotency key is replayed after a crash.
- */
-export const organizationBillingStripeSeats = pgTable(
-  "organization_billing_stripe_seats",
-  {
-    id: uuid("id").defaultRandom().primaryKey(),
-    organizationId: uuid("organization_id").notNull(),
-    customerId: text("customer_id"),
-    subscriptionId: text("subscription_id"),
-    subscriptionItemId: text("subscription_item_id"),
-    priceId: text("price_id"),
-    desiredPaidCapacity: integer("desired_paid_capacity").default(0).notNull(),
-    desiredRenewalQuantity: integer("desired_renewal_quantity")
-      .default(0)
-      .notNull(),
-    appliedPaidCapacity: integer("applied_paid_capacity").default(0).notNull(),
-    observedQuantity: integer("observed_quantity"),
-    desiredSeatPeriodKey: text("desired_seat_period_key"),
-    appliedSeatPeriodKey: text("applied_seat_period_key"),
-    billingPeriodStartsAt: timestamp("billing_period_starts_at"),
-    billingPeriodEndsAt: timestamp("billing_period_ends_at"),
-    desiredRevision: integer("desired_revision").default(0).notNull(),
-    appliedRevision: integer("applied_revision").default(0).notNull(),
-    inFlightOperationId: text("in_flight_operation_id"),
-    inFlightTargetCapacity: integer("in_flight_target_capacity"),
-    nextAttemptAt: timestamp("next_attempt_at"),
-    attemptCount: integer("attempt_count").default(0).notNull(),
-    leaseId: text("lease_id"),
-    leaseExpiresAt: timestamp("lease_expires_at"),
-    lastError: text("last_error"),
-    lastSyncedAt: timestamp("last_synced_at"),
-    lastInvoiceId: text("last_invoice_id"),
-    createdAt: timestamp("created_at").defaultNow().notNull(),
-    updatedAt: timestamp("updated_at").defaultNow().notNull(),
-  },
-  (table) => [
-    uniqueIndex("organization_billing_stripe_seats_org_idx").on(
-      table.organizationId,
-    ),
-    uniqueIndex("organization_billing_stripe_seats_subscription_idx").on(
-      table.subscriptionId,
-    ),
-    uniqueIndex("organization_billing_stripe_seats_item_idx").on(
-      table.subscriptionItemId,
-    ),
-    // Only a bound row can be claimed; an unbound row stays due forever, so
-    // indexing it would make every claim and probe walk unbound rows. The
-    // claim and ops-health reads repeat these three terms literally.
-    index("organization_billing_stripe_seats_due_idx")
-      .on(table.nextAttemptAt, table.leaseExpiresAt, table.organizationId)
-      .where(
-        sql`${table.subscriptionId} is not null and ${table.subscriptionItemId} is not null and ${table.priceId} is not null`,
-      ),
-  ],
-);
-
-/**
- * Current and historical billable-seat assignments for an organization.
- *
- * A row represents one user occupying one licensed seat during one billing
- * period. Releasing a user frees that seat for reuse during the same period;
- * adding more simultaneously-active users than the licensed seat count creates
- * an accounting event that can be pushed to the billing provider.
- */
-export const organizationBillingSeatAssignments = pgTable(
-  "organization_billing_seat_assignments",
-  {
-    id: uuid("id").defaultRandom().primaryKey(),
-    organizationId: uuid("organization_id").notNull(),
-    userId: uuid("user_id").notNull(),
-    billingPeriodStartsAt: timestamp("billing_period_starts_at"),
-    billingPeriodEndsAt: timestamp("billing_period_ends_at"),
-    assignedAt: timestamp("assigned_at").notNull(),
-    releasedAt: timestamp("released_at"),
-    assignmentSourceType: text("assignment_source_type")
-      .$type<OrganizationBillingSeatEventSourceType>()
-      .notNull(),
-    assignmentSourceId: text("assignment_source_id").notNull(),
-    releaseSourceType: text(
-      "release_source_type",
-    ).$type<OrganizationBillingSeatEventSourceType>(),
-    releaseSourceId: text("release_source_id"),
-    createdAt: timestamp("created_at").defaultNow().notNull(),
-    updatedAt: timestamp("updated_at").defaultNow().notNull(),
-  },
-  (table) => [
-    index("organization_billing_seat_assignments_org_open_idx").on(
-      table.organizationId,
-      table.releasedAt,
-    ),
-    index("organization_billing_seat_assignments_org_user_idx").on(
-      table.organizationId,
-      table.userId,
-      table.releasedAt,
-    ),
-    uniqueIndex("organization_billing_seat_assignments_org_user_open_uidx")
-      .on(table.organizationId, table.userId)
-      .where(sql`${table.releasedAt} is null`),
-  ],
-);
-
-/**
- * Audit ledger for billable-seat reconciliation.
- *
- * Events are intentionally provider-neutral. They capture the seat movement and
- * current licensed count that a Stripe or RevenueCat integration can use to
- * update subscription quantity or create a prorated charge for the remaining
- * billing period.
- */
-export const organizationBillingSeatEvents = pgTable(
-  "organization_billing_seat_events",
-  {
-    id: uuid("id").defaultRandom().primaryKey(),
-    organizationId: uuid("organization_id").notNull(),
-    eventType: text("event_type")
-      .$type<OrganizationBillingSeatEventType>()
-      .notNull(),
-    userId: uuid("user_id"),
-    quantityDelta: integer("quantity_delta").notNull(),
-    licensedSeatCount: integer("licensed_seat_count").notNull(),
-    activeSeatCount: integer("active_seat_count").notNull(),
-    billingPeriodStartsAt: timestamp("billing_period_starts_at"),
-    billingPeriodEndsAt: timestamp("billing_period_ends_at"),
-    sourceType: text("source_type")
-      .$type<OrganizationBillingSeatEventSourceType>()
-      .notNull(),
-    sourceId: text("source_id").notNull(),
-    sourcePrincipalType: text("source_principal_type"),
-    sourcePrincipalId: uuid("source_principal_id"),
-    createdAt: timestamp("created_at").defaultNow().notNull(),
-  },
-  (table) => [
-    index("organization_billing_seat_events_org_created_idx").on(
-      table.organizationId,
-      table.createdAt,
-    ),
-    index("organization_billing_seat_events_org_source_idx").on(
-      table.organizationId,
-      table.sourceType,
-      table.sourceId,
     ),
   ],
 );

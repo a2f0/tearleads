@@ -64,9 +64,8 @@ import {
  *
  * Indexes:
  * - `(documentId, contentKeyEpoch)` is unique because a document can have only
- *   one accepted bundle for an epoch.
- * - `documentId` supports latest-bundle lookup by ordering epochs descending.
- * - `targetHash` supports target-hash based validation and diagnostics.
+ *   one accepted bundle for an epoch. It also serves the latest-bundle lookup,
+ *   which orders a document's epochs descending.
  */
 export const documentContentKeyEpochs = pgTable(
   "document_content_key_epochs",
@@ -135,11 +134,9 @@ export const documentContentKeyEpochs = pgTable(
  *   fingerprint, so it opens for no other document, epoch, or target.
  *
  * Indexes:
- * - `documentContentKeyEpochId` supports loading the full target set for an
- *   epoch.
- * - `containerKeyEpochId` supports reverse lookups by container KEK material.
  * - `(documentContentKeyEpochId, containerId)` is unique so an epoch has at
- *   most one target envelope per linked container.
+ *   most one target envelope per linked container. It also serves loading an
+ *   epoch's full target set.
  */
 export const documentContentKeyTargets = pgTable(
   "document_content_key_targets",
@@ -194,8 +191,8 @@ export const documentContentKeyTargets = pgTable(
  * - `createdAt`: Server-side insertion timestamp.
  *
  * Indexes:
- * - `(documentId, contentKeyEpoch)` supports epoch-scoped document sync and
- *   diagnostics.
+ * - `(organizationId, updateId)` lists an organization's write headers, for
+ *   data usage and for scoping and running an organization purge.
  * - `headerHash` is unique because it content-addresses the write header.
  * - `(documentId, contentKeyEpoch, contentRecordId)` prevents duplicate content
  *   record ids for an epoch.

@@ -32,6 +32,10 @@ const accessLevelColumn = "effective_access_level";
  *   the initial epoch.
  * - `accessStateHash`: Current document access/manifest state hash returned by
  *   sync, when known.
+ * - `effectiveAccessLevel`: This user's access to the document as the server
+ *   lists it: `read`, `write`, or `admin`. Defaults to `read`, and readers
+ *   treat an unknown value as `read`; only `write` and `admin` allow local
+ *   edits.
  * - `lastCommitLsn`: Last remote commit cursor applied to this local document.
  * - `documentManifestBundle`: Serialized document manifest bundle used for
  *   encrypted document sync.
@@ -62,6 +66,11 @@ const accessLevelColumn = "effective_access_level";
  *   rebase, or rotation lowers it. A remote reset and a discard clear it.
  *   `null` until the first settlement. A peer refusal is judged against it
  *   and against where the queue starts (`knownCommittedOf`).
+ * - `syncFailureCode`: Closed `SyncRefusalCode` of the recorded failure, or
+ *   null when it has none. `remotely_purged` marks a copy with unsynced edits
+ *   that a verified remote purge moved into Recovery; it is terminal: no
+ *   retry or later failure replaces or clears it until the local copy is
+ *   discarded.
  * - `syncFailureMessage`, `syncFailureAttemptedAt`: The last terminal sync
  *   failure or quarantined incoming update for this scope.
  *   The durable write queue (queued rows of `documentHistoryUpdates`) has no
@@ -132,6 +141,22 @@ export const documents = sqliteTable(
  * export full history from the live doc, replace the checkpoint, clear the
  * tail — all bounded and amortized. Container metadata stores its content (an
  * exported-updates blob) as its checkpoint row, with no tail.
+ *
+ * Columns:
+ * - `appKind`, `localId`: Document scope matching `documents`; one
+ *   checkpoint per scope.
+ * - `snapshot`: Base64 Loro full-history snapshot; for container metadata,
+ *   the base64 updates export.
+ * - `endVersionVector`: Base64-encoded Loro version vector the snapshot
+ *   covers. An unforced replacement of a document checkpoint must cover it
+ *   too.
+ * - `revision`: Token replaced on every write. A document checkpoint
+ *   replacement applies only while the random UUID it read is still stored,
+ *   so a concurrent writer that replaced the row first wins. Container
+ *   metadata, replaced with its record, reuses `updatedAt`.
+ * - `updatedAt`: ISO-8601 time the checkpoint was last written. The orphan
+ *   sweep deletes document checkpoints older than its cutoff that have no
+ *   `documents` row.
  */
 export const documentHistoryCheckpoints = sqliteTable(
   "document_history_checkpoints",

@@ -54,15 +54,22 @@ import {
  * - `projectionRoot`: Canonical hash of the normalized query projection
  *   entries, including member roles. It must match
  *   `principalMembershipProjection` rows for this `stateHash`.
+ * - `grantRoot`: Canonical hash of the state's direct-container grant set,
+ *   signed into the header. It must match `containerGrants`.
  * - `payloadCiphertextHash`: Hash of the encrypted policy payload ciphertext in
  *   `principalStatePayloads`; binds the private payload to the signed header.
  * - `memberCount`: Number of projected members signed into this state. Used as
  *   a cheap consistency check against `principalMembershipProjection`.
+ * - `grantCount`: Number of direct-container grants signed into this state.
  * - `containerGrants`: The state's complete direct-container grant set,
  *   normalized and sorted by container id. Like the membership projection it
  *   is unsigned storage; stored-policy verification recomputes `grantRoot`
  *   from it. It is only ever read with its own state, never by container, so
  *   it lives on the state row rather than in a projection table.
+ * - `externalAuthority`: Signed head of the external group policy whose admin
+ *   signed this state, when the signer is not a direct admin of the
+ *   principal; organization-scoped group policies cite the reserved Admins
+ *   group. `null` when a direct admin signed.
  * - `stateHash`: Hash of the normalized unsigned state header. This excludes
  *   `signature` and is the stable content address used by manifests, payload
  *   rows, projection rows, and epoch-key rows.
@@ -79,10 +86,9 @@ import {
  *   header or `stateHash`.
  *
  * Indexes:
- * - `(principalType, principalId)` supports loading a principal's state
- *   history and current state.
  * - `(principalType, principalId, version)` is unique so a version cannot be
- *   reused for conflicting state.
+ *   reused for conflicting state. It also serves loading a principal's state
+ *   history and current state.
  * - `(principalType, principalId, stateHash)` is unique because state hashes are
  *   the content-addressed references used by the rest of the access system.
  */
@@ -178,8 +184,6 @@ export const principalStates = pgTable(
  *   principal state header or payload hash.
  *
  * Indexes:
- * - `(principalType, principalId)` supports listing or loading payloads for a
- *   principal's state history.
  * - `(principalType, principalId, stateHash)` is unique because a state hash has
  *   exactly one encrypted payload. Replays must provide byte-for-byte matching
  *   payload data.
@@ -235,6 +239,10 @@ export const principalStatePayloads = pgTable(
  *   membership to a specific historical version.
  * - `userId`: Stable id of the direct member, always a user. Principals cannot
  *   contain other principals, so there is no member-kind column.
+ * - `identityBundleFingerprint`: Hex SHA-256 identity-link commitment to the
+ *   member's user id, trust domain, and signing and encapsulation public
+ *   keys, committed by `projectionRoot`. It cannot change for a member who
+ *   stays across successor states.
  * - `role`: Authorization role for that member in this principal state,
  *   currently `member` or `admin`. Admin membership authorizes signing
  *   successor principal states.
@@ -242,12 +250,13 @@ export const principalStatePayloads = pgTable(
  *   projection root.
  *
  * Indexes:
- * - `(principalType, principalId)` supports loading current or historical
- *   projection rows for a principal.
+ * - `(userId, principalType, principalId, stateHash)` supports finding the
+ *   principal states a user is a member of.
  * - `(principalType, principalId, stateHash, userId)` is unique so a state
  *   cannot contain duplicate rows for
  *   the same direct member. The role is intentionally not part of the unique
- *   key; a replay that changes only `role` is a projection conflict.
+ *   key; a replay that changes only `role` is a projection conflict. It also
+ *   serves loading the projection rows of a principal state.
  */
 export const principalMembershipProjection = pgTable(
   "principal_membership_projection",
@@ -306,7 +315,12 @@ export const principalMembershipProjection = pgTable(
  * - `epoch`: Principal key epoch being wrapped. This is the owning principal's
  *   epoch, not the member recipient's epoch.
  * - `userId`: Stable id of the direct member recipient, always a user.
- * - `memberKeyFingerprint`: The user's `encapsulationKeyFingerprint`.
+ * - `userDeviceStateHash`: The member's signed device-chain state
+ *   (`userDeviceStates.stateHash`) whose user encryption key this envelope
+ *   encrypts to.
+ * - `userKeyEpoch`: User key epoch of that key at the cited state.
+ * - `memberKeyFingerprint`: Fingerprint of the member's user encryption key,
+ *   from the current state of their `user_device_states` chain.
  * - `kemCipherText`: KEM ciphertext/capsule produced while encrypting to the
  *   member recipient key.
  * - `wrappedKey`: Encrypted principal key material for the member recipient.
@@ -314,11 +328,10 @@ export const principalMembershipProjection = pgTable(
  *   signed, but every cryptographic envelope field is.
  *
  * Indexes:
- * - `(principalType, principalId)` supports loading current envelopes after the
- *   current state hash is resolved.
  * - `(principalType, principalId, stateHash, userId)` is unique so one state
  *   has at most one envelope per
- *   direct member.
+ *   direct member. It also serves loading current envelopes after the
+ *   current state hash is resolved.
  */
 export const principalMemberEnvelopes = pgTable(
   "principal_member_envelopes",

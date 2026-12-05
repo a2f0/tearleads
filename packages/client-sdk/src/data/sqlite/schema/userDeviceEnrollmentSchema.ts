@@ -21,7 +21,12 @@ import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
 export const userDeviceEnrollments = sqliteTable(
   "user_device_enrollments",
   {
+    /**
+     * API authority of the enrollment: its canonical URL (origin and path,
+     * no trailing slash).
+     */
     identityTrustDomain: text("identity_trust_domain").notNull(),
+    /** Id of the user whose device chain this install enrolls in. */
     userId: text("user_id").notNull(),
     /**
      * `pending` while the state that names this device may not have reached
@@ -30,15 +35,32 @@ export const userDeviceEnrollments = sqliteTable(
      * erased: deleting it would let the next sign-in enroll the install again.
      */
     status: text("status").notNull(),
+    /**
+     * This install's device id in the chain. It never changes, except that a
+     * root-authorized recovery may replace a `removed` row with a new device.
+     */
     deviceId: text("device_id").notNull(),
+    /** The device's signing public key, base64; empty once `removed`. */
     signingPublicKey: text("signing_public_key").notNull(),
+    /** The device's signing private key, base64; empty once `removed`. */
     signingPrivateKey: text("signing_private_key").notNull(),
+    /** The device's encapsulation public key, base64; empty once `removed`. */
     encapsulationPublicKey: text("encapsulation_public_key").notNull(),
+    /** The device's encapsulation secret key, base64; empty once `removed`. */
     encapsulationSecretKey: text("encapsulation_secret_key").notNull(),
     /** JSON array of base64 key epoch secrets, oldest first. */
     keyEpochSecrets: text("key_epoch_secrets").notNull(),
+    /**
+     * Version of the last chain state this install verified, or 0 while a
+     * `pending` device's user has no chain. It never decreases.
+     */
     chainVersion: integer("chain_version").notNull(),
+    /**
+     * Hex SHA-256 state hash of the chain at `chainVersion`, or empty when
+     * `chainVersion` is 0.
+     */
     chainStateHash: text("chain_state_hash").notNull(),
+    /** ISO-8601 time the row was last written. */
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [

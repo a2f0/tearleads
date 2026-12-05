@@ -119,9 +119,26 @@ describe("buildReference", () => {
     expect(() =>
       build(description, [
         declared("blobs", "", {
+          columns: new Map([
+            ["storageKey", "Where."],
+            ["sha256", "Digest."],
+          ]),
           constraints: new Map([["blobs_gone_idx", "Stale."]]),
         }),
-        declared("stages", "Stages.\n\nColumns:\n- `missing`: Gone."),
+        declared(
+          "stages",
+          [
+            "Stages.",
+            "",
+            "Columns:",
+            "- `missing`: Gone.",
+            "- `storageKey`: Where.",
+            "",
+            "Indexes:",
+            "- `storageKey` is unique.",
+            "- `sha256` supports digest lookups.",
+          ].join("\n"),
+        ),
         declared("LEDGER_DDL", "A raw table nothing described."),
       ]),
     ).toThrow(
@@ -130,6 +147,8 @@ describe("buildReference", () => {
         "schema/blobs.ts: blobs needs a doc comment",
         "schema/blobs.ts: blobs comments name no index or constraint: blobs_gone_idx",
         "schema/stages.ts: stages documents unknown columns: missing",
+        "schema/stages.ts: stages leaves columns undocumented: sha256",
+        "schema/stages.ts: stages Indexes: items name no declared key: `sha256`",
         "undeclared is not declared in schema/*.ts",
         "schema/LEDGER_DDL.ts: LEDGER_DDL is not in the schema",
       ].join("\n"),
@@ -139,7 +158,12 @@ describe("buildReference", () => {
   test("matches a raw DDL table by its export name", () => {
     const reference = build(
       { migrations: [], tables: [described("ledger", "LEDGER_DDL")] },
-      [declared("LEDGER_DDL", "The ledger.")],
+      [
+        declared(
+          "LEDGER_DDL",
+          "The ledger.\n\nColumns:\n- `storage_key` / `sha256`: Its keys.",
+        ),
+      ],
     );
     expect(reference.tables[0]).toMatchObject({
       name: "ledger",
