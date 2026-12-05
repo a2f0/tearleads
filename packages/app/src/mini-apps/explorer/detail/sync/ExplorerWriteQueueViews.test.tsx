@@ -93,27 +93,35 @@ test("surfaces a read failure instead of claiming the entry finished", () => {
 
 test.each([
   [
-    "awaiting-parent-listing",
+    "awaiting_parent_listing",
+    "waiting",
     EXPLORER_LABELS.writeQueueEntryReasonAwaitingParentListing,
   ],
-  ["slot-taken", EXPLORER_LABELS.writeQueueEntryReasonSlotTaken],
-  ["path-too-deep", EXPLORER_LABELS.writeQueueEntryReasonPathTooDeep],
+  ["slot_taken", "waiting", EXPLORER_LABELS.writeQueueEntryReasonSlotTaken],
+  [
+    "path_too_deep",
+    "limit-exceeded",
+    EXPLORER_LABELS.writeQueueEntryReasonPathTooDeep,
+  ],
 ] as const)(
   "explains why a blocked create is held (%s)",
-  (blockedReason, expectedText) => {
+  (refusalCode, category, expectedText) => {
     const view = renderEntry({
       items: [
         item({
+          category,
           localId: "contacts-local",
           name: "Contacts",
           objectKind: "container",
           operations: [
             operation({
-              blockedReason,
+              category,
               kind: "create",
+              refusalCode,
               status: "blocked",
             }),
           ],
+          primaryRefusalCode: refusalCode,
           status: "blocked",
         }),
       ],

@@ -282,6 +282,25 @@ test("a container projection denial parks the move as denied", async () => {
   ]);
 });
 
+test("a cold-cache 403 organization_two_factor_required move stays pending with two_factor_required code", async () => {
+  const fixture = await runQueuedDocumentMoveFixture({
+    containerProjectionFailure: {
+      code: "organization_two_factor_required",
+      message: "Organization requires two-factor authentication",
+      status: 403,
+    },
+    testDbName: "queued-move-projection-2fa",
+    unlinkAvailable: true,
+  });
+
+  expect(fixture.syncedCount).toBe(0);
+  expect(fixture.pendingIntents).toHaveLength(1);
+  expect(fixture.pendingIntents[0]).toMatchObject({
+    failureCode: "two_factor_required",
+    syncStatus: "pending",
+  });
+});
+
 // One replay per launch, ahead of the scan: a fresh store state (relaunch)
 // flips parked denied intents back to pending and attempts them in the same
 // pass; within one launch the replay never repeats, so a re-denied intent

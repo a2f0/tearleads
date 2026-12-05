@@ -217,6 +217,7 @@ export function rekeyLimitSubmitFailure(
   exhaustedCount: number,
 ): DocumentSyncSubmitFailure {
   return {
+    code: "document_sync_rekey_exhausted",
     message: `Update conflict recovery gave up after ${MAX_PENDING_UPDATE_REKEYS} re-key attempts (${exhaustedCount} update${exhaustedCount === 1 ? "" : "s"})`,
     ok: false,
     report: () => {},

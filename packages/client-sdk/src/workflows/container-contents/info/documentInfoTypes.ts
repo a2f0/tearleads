@@ -6,6 +6,11 @@ import type {
   DocumentContributor,
   DocumentFieldBlame,
 } from "../../../data/documents/editAttribution";
+import type {
+  SyncAttentionCategory,
+  SyncRefusalCode,
+} from "../../../data/sync/syncAttention";
+import type { ContainerDocumentObjectSyncStatus } from "../syncState";
 
 export type DocumentInfoRemoteMode = "if-synced" | "never";
 
@@ -22,11 +27,18 @@ export interface DocumentInfoLocalDetails {
   lastCommitLsn: string | null;
   localDocumentManifestHash: string | null;
   localId: string;
+  peerPreemptionCount: number;
   pendingAttachmentByteLength: number;
   pendingAttachmentCount: number;
   pendingUpdateCount: number;
+  syncCategory: SyncAttentionCategory | null;
+  syncFailureAttemptedAt: string | null;
+  syncFailureCode: SyncRefusalCode | null;
+  syncFailureMessage: string | null;
+  syncStatus: ContainerDocumentObjectSyncStatus;
   title: string | null;
   updatedAt: string | null;
+  voidUpdateCount: number;
 }
 
 export interface DocumentInfoAttachment {

@@ -42,11 +42,18 @@ function createDocumentInfo(input?: {
     lastCommitLsn: "commit-1",
     localDocumentManifestHash: "local-document-manifest-hash",
     localId: "local-document-1",
+    peerPreemptionCount: 0,
     pendingAttachmentByteLength: 0,
     pendingAttachmentCount: 0,
     pendingUpdateCount: 0,
+    syncCategory: null,
+    syncFailureAttemptedAt: null,
+    syncFailureCode: null,
+    syncFailureMessage: null,
+    syncStatus: "synced" as const,
     title: "Note",
     updatedAt: "2026-06-20T10:00:00.000Z",
+    voidUpdateCount: 0,
   };
   if (input?.localOnly) {
     return { attachments: [], local, remoteInfo: null };

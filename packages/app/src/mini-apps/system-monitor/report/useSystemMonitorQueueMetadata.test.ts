@@ -3,6 +3,7 @@ import type { PendingWriteQueueItem } from "@tearleads/client-sdk";
 import { selectSystemMonitorWriteQueue } from "./useSystemMonitorQueueMetadata";
 
 const QUEUED_ITEM = {
+  category: null,
   containerId: null,
   createdAt: null,
   localId: "PRIVATE cardiology scan.pdf",
@@ -11,6 +12,7 @@ const QUEUED_ITEM = {
   objectKind: "document",
   operations: [],
   organizationId: null,
+  primaryRefusalCode: null,
   remoteId: null,
   status: "pending",
   updatedAt: null,

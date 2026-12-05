@@ -65,8 +65,11 @@ function getWriteQueueEntryBlockedReasons(
 ): string[] {
   const reasons = new Set<string>();
   for (const operation of item.operations) {
-    if (operation.blockedReason !== undefined) {
-      reasons.add(getBlockedReasonLabel(operation.blockedReason));
+    if (operation.refusalCode !== null) {
+      const label = getBlockedReasonLabel(operation.refusalCode);
+      if (label !== null) {
+        reasons.add(label);
+      }
     }
   }
   return Array.from(reasons);
@@ -214,50 +217,56 @@ function ExplorerWriteQueueEntryOperationsSection(params: {
     <MiniAppInfoSection
       heading={EXPLORER_LABELS.writeQueueEntryOperationsHeading}
     >
-      {item.operations.map((operation) => (
-        <MiniAppKeyValueList key={operation.kind}>
-          <MiniAppKeyValueRow
-            label={getOperationLabel(
-              operation,
-              item,
-              params.containerNamesById,
-            )}
-          >
-            {getStatusLabel(operation.status)}
-          </MiniAppKeyValueRow>
-          {operation.blockedReason !== undefined ? (
+      {item.operations.map((operation) => {
+        const blockedReasonLabel =
+          operation.refusalCode !== null
+            ? getBlockedReasonLabel(operation.refusalCode)
+            : null;
+        return (
+          <MiniAppKeyValueList key={operation.kind}>
             <MiniAppKeyValueRow
-              label={EXPLORER_LABELS.writeQueueEntryBlockedReasonRow}
+              label={getOperationLabel(
+                operation,
+                item,
+                params.containerNamesById,
+              )}
             >
-              {getBlockedReasonLabel(operation.blockedReason)}
+              {getStatusLabel(operation.status)}
             </MiniAppKeyValueRow>
-          ) : null}
-          <MiniAppKeyValueRow
-            label={EXPLORER_LABELS.writeQueueEntryLastErrorRow}
-            title={operation.lastError}
-          >
-            {operation.lastError ?? EXPLORER_LABELS.writeQueueEntryNoError}
-          </MiniAppKeyValueRow>
-          <MiniAppKeyValueRow
-            label={EXPLORER_LABELS.writeQueueEntryLastAttemptRow}
-            title={operation.lastAttemptedAt}
-          >
-            {formatEntryDateTime(operation.lastAttemptedAt)}
-          </MiniAppKeyValueRow>
-          <MiniAppKeyValueRow
-            label={EXPLORER_LABELS.writeQueueEntryCreatedRow}
-            title={operation.createdAt}
-          >
-            {formatEntryDateTime(operation.createdAt)}
-          </MiniAppKeyValueRow>
-          <MiniAppKeyValueRow
-            label={EXPLORER_LABELS.writeQueueEntryUpdatedRow}
-            title={operation.updatedAt}
-          >
-            {formatEntryDateTime(operation.updatedAt)}
-          </MiniAppKeyValueRow>
-        </MiniAppKeyValueList>
-      ))}
+            {blockedReasonLabel !== null ? (
+              <MiniAppKeyValueRow
+                label={EXPLORER_LABELS.writeQueueEntryBlockedReasonRow}
+              >
+                {blockedReasonLabel}
+              </MiniAppKeyValueRow>
+            ) : null}
+            <MiniAppKeyValueRow
+              label={EXPLORER_LABELS.writeQueueEntryLastErrorRow}
+              title={operation.lastError}
+            >
+              {operation.lastError ?? EXPLORER_LABELS.writeQueueEntryNoError}
+            </MiniAppKeyValueRow>
+            <MiniAppKeyValueRow
+              label={EXPLORER_LABELS.writeQueueEntryLastAttemptRow}
+              title={operation.lastAttemptedAt}
+            >
+              {formatEntryDateTime(operation.lastAttemptedAt)}
+            </MiniAppKeyValueRow>
+            <MiniAppKeyValueRow
+              label={EXPLORER_LABELS.writeQueueEntryCreatedRow}
+              title={operation.createdAt}
+            >
+              {formatEntryDateTime(operation.createdAt)}
+            </MiniAppKeyValueRow>
+            <MiniAppKeyValueRow
+              label={EXPLORER_LABELS.writeQueueEntryUpdatedRow}
+              title={operation.updatedAt}
+            >
+              {formatEntryDateTime(operation.updatedAt)}
+            </MiniAppKeyValueRow>
+          </MiniAppKeyValueList>
+        );
+      })}
     </MiniAppInfoSection>
   );
 }

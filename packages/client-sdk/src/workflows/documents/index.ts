@@ -53,6 +53,10 @@ export {
 export type { ExecSql } from "../../data/sqlite/sqlSchema";
 export { settleOutgoingPassAndDecideReArm } from "../../data/sync/outgoingUpdateSettlement";
 export {
+  classifySyncSubmitRefusal,
+  type SyncRefusalCode,
+} from "../../data/sync/syncAttention";
+export {
   didRegainSyncPrerequisites,
   isDatabaseUnavailableError,
 } from "../../data/sync/syncCoordinator";

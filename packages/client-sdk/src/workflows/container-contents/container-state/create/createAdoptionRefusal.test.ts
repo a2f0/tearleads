@@ -35,6 +35,7 @@ test("a foreign create parks its intent without stopping its siblings", async ()
     sibling.containerId,
   ]);
   expect(result.incidents).toEqual(["container.create.replay"]);
+  expect(result.recordedErrorCodes).toEqual(["foreign_container_create"]);
   expect(result.recordedErrors).toEqual([
     `${CONTAINER_CREATE_ADOPTION_REFUSED}: Container create conflict belongs to another organization`,
   ]);
@@ -48,6 +49,7 @@ test("a parked intent is neither read nor reported again", async () => {
     intents: [
       {
         containerId: foreign.containerId,
+        failureCode: "foreign_container_create",
         lastError: `${CONTAINER_CREATE_ADOPTION_REFUSED}: Container create conflict was signed by another user`,
       },
     ],
@@ -156,13 +158,10 @@ test("a blocked organization's listed create is not read", async () => {
 
 test.each([
   ["refused in this pass", undefined],
-  [
-    "parked earlier",
-    `${CONTAINER_CREATE_ADOPTION_REFUSED}: Container create conflict was signed by another user`,
-  ],
+  ["parked earlier", "foreign_container_create"],
 ] as const)(
   "no folder is created under a parent whose create was %s",
-  async (_when, parentLastError) => {
+  async (_when, parentFailureCode) => {
     const { listedChild, parent } = await createAdoptionScenario();
     const foreign = await listedChild();
     const child = crypto.randomUUID();
@@ -171,7 +170,12 @@ test.each([
       intents: [
         {
           containerId: foreign.containerId,
-          ...(parentLastError ? { lastError: parentLastError } : {}),
+          ...(parentFailureCode
+            ? {
+                failureCode: parentFailureCode,
+                lastError: `${CONTAINER_CREATE_ADOPTION_REFUSED}: Container create conflict was signed by another user`,
+              }
+            : {}),
         },
         {
           containerId: child,
@@ -186,9 +190,11 @@ test.each([
 
     expect(result.created).toBe(0);
     // Only the parent's own adoption may read; the child sends nothing.
-    expect(result.reads).toEqual(parentLastError ? [] : [foreign.containerId]);
+    expect(result.reads).toEqual(
+      parentFailureCode ? [] : [foreign.containerId],
+    );
     expect(result.recordedErrors).toEqual(
-      parentLastError
+      parentFailureCode
         ? []
         : [
             `${CONTAINER_CREATE_ADOPTION_REFUSED}: Container create conflict was signed by another user`,

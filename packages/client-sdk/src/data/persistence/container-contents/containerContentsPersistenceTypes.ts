@@ -1,6 +1,7 @@
 import type { AccessManifestCheckpoint } from "@tearleads/crypto";
 import type { DocumentSyncPullContinuation } from "../../documents/shared/sync/pullContinuation";
 import type { ExecSql } from "../../sqlite/sqlSchema";
+import type { SyncRefusalCode } from "../../sync/syncAttention";
 import type {
   DocumentPeerRebaseInstall,
   DocumentRecord,
@@ -231,6 +232,7 @@ export interface ContainerContentsPersistence
     execSql: ExecSql,
     input: {
       blocked?: boolean | undefined;
+      code?: SyncRefusalCode | null | undefined;
       containerId: string;
       expectedIntentId?: string | undefined;
       expectedUpdatedAt?: string | undefined;

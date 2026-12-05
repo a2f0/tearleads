@@ -5,12 +5,21 @@ import {
   readRowNumber,
   readRowString,
 } from "../../../data/sqlite/rows/sqlRowReaders";
+import { localIntentTables } from "../../../data/sqlite/schema";
 import { DOCUMENT_SEARCH_CONTENT_TABLE } from "../../../data/sqlite/schema/documentSearchSchema";
-import type { ExecSql, SqlRow } from "../../../data/sqlite/sqlSchema";
+import {
+  type ExecSql,
+  ensureSqlTables,
+  type SqlRow,
+} from "../../../data/sqlite/sqlSchema";
 import { ensureDocumentSearchSchema } from "../../documents";
 import { hydratedProjectionSql } from "../documentQueries/hydrationSql";
 import { mapContainerContentsDocumentSyncStateRow } from "../documentQueries/rows";
-import { getContainerContentsDocumentPendingStateCtes } from "../documentQueries/sql";
+import {
+  DOCUMENT_SYNC_STATE_COLUMNS_SQL,
+  getContainerContentsDocumentPendingStateCtes,
+  getDocumentPendingStateJoinsSql,
+} from "../documentQueries/sql";
 import {
   buildHybridMatchesCte,
   buildOrderBySql,
@@ -134,17 +143,11 @@ function buildMatchedDocumentSelectSql(
     sc.body_text AS body_text,
     m.match_tier AS match_tier,
     m.rank_score AS rank_score${totalCountColumn},
-    COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
-    COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
-    COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
-    NULL AS sync_last_error
+    ${DOCUMENT_SYNC_STATE_COLUMNS_SQL}
   FROM ${sourceCte} m
   INNER JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" sc
     ON sc.search_rowid = m.search_rowid
-  LEFT JOIN document_pending_update_counts document_updates
-    ON document_updates.local_id = m.local_id
-  LEFT JOIN document_pending_attachment_counts document_attachments
-    ON document_attachments.local_id = m.local_id
+  ${getDocumentPendingStateJoinsSql("m.local_id")}
 `;
 }
 
@@ -277,6 +280,7 @@ export async function searchLocalDocuments(
 
   await ensureContainerTables(execSql);
   await sqlDocumentsPersistence.ensureSchema(execSql);
+  await ensureSqlTables(execSql, localIntentTables);
   await ensureDocumentSearchSchema(execSql);
 
   const documentKinds = Array.from(new Set(input.documentKinds ?? []));

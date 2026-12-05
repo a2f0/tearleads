@@ -192,6 +192,7 @@ export type ContainerRotationResult =
   | {
       readonly ok: false;
       readonly code?: string | undefined;
+      readonly message?: string | undefined;
       /** Surface a failure that was submitted with `reportErrors: false`. */
       readonly report?: (() => void) | undefined;
       readonly requiredContainerIds?: readonly string[] | undefined;
@@ -203,6 +204,18 @@ export interface ContainerMoveApi extends ContainerReciteApi {
     containerId: string,
     options?: ContainerWriterProjectionReadOptions,
   ): Promise<ContainerWriterProjectionResponse | null>;
+  getContainerWriterProjectionResult?(
+    containerId: string,
+    options?: ContainerWriterProjectionReadOptions,
+  ): Promise<
+    | { readonly data: ContainerWriterProjectionResponse; readonly ok: true }
+    | {
+        readonly code?: string | undefined;
+        readonly message: string;
+        readonly ok: false;
+        readonly status: number | null;
+      }
+  >;
   moveContainer(
     containerId: string,
     input: ContainerRotationRequest,

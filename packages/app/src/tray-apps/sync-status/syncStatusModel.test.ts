@@ -13,11 +13,13 @@ import {
 function op(count: number): PendingWriteQueueOperation {
   return {
     byteLength: 0,
+    category: null,
     count,
     createdAt: null,
     kind: "update",
     lastAttemptedAt: null,
     lastError: null,
+    refusalCode: null,
     status: "pending",
     targetContainerId: null,
     updatedAt: null,
@@ -28,6 +30,7 @@ function item(
   ...operations: PendingWriteQueueOperation[]
 ): PendingWriteQueueItem {
   return {
+    category: null,
     containerId: null,
     createdAt: null,
     localId: "local",
@@ -36,6 +39,7 @@ function item(
     objectKind: "document",
     operations,
     organizationId: null,
+    primaryRefusalCode: null,
     remoteId: null,
     status: "pending",
     updatedAt: null,

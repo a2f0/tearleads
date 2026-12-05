@@ -58,10 +58,12 @@ function remoteContainerNode(id: string): ContainerNode {
     organizationId: "org-1",
     parentId: null,
     syncState: {
+      category: null,
       lastError: null,
       pendingAttachmentBytes: 0,
       pendingAttachmentCount: 0,
       pendingUpdateCount: 0,
+      refusalCode: null,
       status: "synced",
     },
     systemSlot: null,
@@ -331,10 +333,12 @@ test("remote container growth re-arms backfill after initial hydration only", as
       metadataDocumentId: null,
       parentId: cachedRoot.id,
       syncState: {
+        category: null,
         lastError: null,
         pendingAttachmentBytes: 0,
         pendingAttachmentCount: 0,
         pendingUpdateCount: 1,
+        refusalCode: null,
         status: "pending",
       },
     };

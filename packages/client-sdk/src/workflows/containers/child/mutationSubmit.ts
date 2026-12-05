@@ -139,6 +139,14 @@ export async function submitAcknowledgedContainerMutation<
    * settle from one that never committed.
    */
   onAccepted?: (() => void) | undefined;
+  /** Called when the mutation fails terminally so callers can classify it. */
+  onFailure?:
+    | ((failure: {
+        readonly code?: string | undefined;
+        readonly message: string;
+        readonly status: number | null;
+      }) => void)
+    | undefined;
   /** Session lifetime for best-effort work after durable acknowledgement. */
   recitationStillCurrent?: (() => boolean) | undefined;
   reportSecurityIncident: SecurityIncidentReporter;
@@ -159,6 +167,13 @@ export async function submitAcknowledgedContainerMutation<
       throw new ContainerPathTooDeepError();
     if (isContainerCarriedRekeyLimitFailure(submitted.result))
       throw new ContainerCarriedRekeyLimitError();
+    if (input.stillCurrent?.() !== false) {
+      input.onFailure?.({
+        code: submitted.result.code,
+        message: submitted.result.message ?? "Container mutation was rejected",
+        status: submitted.result.status,
+      });
+    }
     return null;
   }
   input.onAccepted?.();

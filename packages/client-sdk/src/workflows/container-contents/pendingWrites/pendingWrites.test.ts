@@ -265,11 +265,13 @@ test("listPendingWrites groups every durable source without exposing payloads", 
     expect(document?.operations).toEqual([
       {
         byteLength: 0,
+        category: "access-lost",
         count: 1,
         createdAt: T3,
         kind: "move",
         lastAttemptedAt: T4,
         lastError: "document destination is not ready",
+        refusalCode: "missing_local_container",
         status: "blocked",
         targetContainerId: "metadata-container",
         updatedAt: T4,

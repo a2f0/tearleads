@@ -785,6 +785,19 @@ falling back to the root key whenever the local database is not ready, the
 identity trust domain is unset, or the local enrollment lookup fails or reports
 `removed`.
 
+## Sync Refusal Classification
+
+The root entry point exports the closed attention taxonomy from
+[`syncAttention.ts`](../../../packages/client-sdk/src/data/sync/syncAttention.ts):
+`SYNC_ATTENTION_CATEGORIES`, `SYNC_REFUSAL_CODES`, `SyncAttentionCategory`,
+`SyncRefusalCode`, `classifySyncRefusalCode`, `isSyncRefusalCode`, and
+`parseSyncRefusalCode`.
+`PendingWriteQueueOperation` replaces `blockedReason` with typed `refusalCode`
+and `category`, `PendingWriteQueueItem` exposes `primaryRefusalCode` and
+`category`, `ContainerDocumentObjectSyncState` adds `"blocked"`, `refusalCode`,
+and `category`, and `DocumentInfoLocalDetails` exposes local sync failure and
+void/preemption counts.
+
 ## Package Contract
 
 The package is `private: true` and consumed across the monorepo by build output.

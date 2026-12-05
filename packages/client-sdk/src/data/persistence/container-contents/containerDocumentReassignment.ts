@@ -155,6 +155,7 @@ async function reassignDocumentMoveIntentsForContainer(
       .set({
         id,
         lastAttemptedAt: null,
+        failureCode: null,
         lastError: null,
         sourceContainerId: sql`CASE
           WHEN ${localIntents.sourceContainerId} = ${fromContainerId}

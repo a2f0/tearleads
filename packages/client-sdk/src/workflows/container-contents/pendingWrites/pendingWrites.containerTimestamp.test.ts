@@ -29,6 +29,7 @@ test("listPendingWrites exposes an otherwise-uncovered local container timestamp
     });
     expect(await queries.listPendingWrites()).toEqual([
       {
+        category: null,
         containerId: "container-a",
         createdAt: null,
         localId: "container-a",
@@ -38,17 +39,20 @@ test("listPendingWrites exposes an otherwise-uncovered local container timestamp
         operations: [
           {
             byteLength: 0,
+            category: null,
             count: 1,
             createdAt: null,
             kind: "update",
             lastAttemptedAt: null,
             lastError: null,
+            refusalCode: null,
             status: "pending",
             targetContainerId: null,
             updatedAt: localUpdatedAt,
           },
         ],
         organizationId: "organization-a",
+        primaryRefusalCode: null,
         remoteId: "container-a",
         status: "pending",
         updatedAt: localUpdatedAt,

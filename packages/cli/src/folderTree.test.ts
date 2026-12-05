@@ -15,10 +15,12 @@ function folder(
     organizationId: "org-1",
     parentId,
     syncState: {
+      category: null,
       lastError: null,
       pendingAttachmentBytes: 0,
       pendingAttachmentCount: 0,
       pendingUpdateCount: 0,
+      refusalCode: null,
       status: "synced",
     },
     ...extra,

@@ -24,10 +24,12 @@ const local: ContainerNode = {
   metadataDocumentId: null,
   kind: "container",
   syncState: {
+    category: null,
     pendingUpdateCount: 0,
     pendingAttachmentCount: 0,
     pendingAttachmentBytes: 0,
     lastError: null,
+    refusalCode: null,
     status: "local-only" as const,
   },
 };

@@ -1,4 +1,13 @@
 export {
+  classifySyncRefusalCode,
+  isSyncRefusalCode,
+  parseSyncRefusalCode,
+  SYNC_ATTENTION_CATEGORIES,
+  SYNC_REFUSAL_CODES,
+  type SyncAttentionCategory,
+  type SyncRefusalCode,
+} from "../../data/sync/syncAttention";
+export {
   beginDomainSyncUploadLane,
   type CompletedDownloadItem,
   createDomainScope,

@@ -74,6 +74,9 @@ export async function createRemoteContainer(input: {
   metadataSeedUpdate?: Parameters<
     typeof createRemoteContainerWithMetadataDocument
   >[0]["metadataSeedUpdate"];
+  onFailure?: Parameters<
+    typeof createRemoteContainerWithMetadataDocument
+  >[0]["onFailure"];
   parentContainerId: string;
   parentProjection?: ContainerWriterProjectionResponse | undefined;
   policyOperation?: Parameters<
@@ -242,6 +245,13 @@ export async function moveRemoteContainer(input: {
   containerId: string;
   organizationId: string;
   onAccepted?: (() => void) | undefined;
+  onFailure?:
+    | ((failure: {
+        readonly code?: string | undefined;
+        readonly message: string;
+        readonly status: number | null;
+      }) => void)
+    | undefined;
   parentContainerId: string;
   resolveProjectionUserKey: ProjectionUserKeyResolver;
   runtime: ContainerWorkflowRuntime;
@@ -258,6 +268,7 @@ export async function moveRemoteContainer(input: {
     containerId: input.containerId,
     destinationParentContainerId: input.parentContainerId,
     onAccepted: input.onAccepted,
+    onFailure: input.onFailure,
     resolveProjectionUserKey: input.resolveProjectionUserKey,
     stillCurrent: input.stillCurrent,
     warmReferencedPrincipalPolicies:

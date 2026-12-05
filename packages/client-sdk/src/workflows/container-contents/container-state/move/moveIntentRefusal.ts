@@ -1,4 +1,48 @@
-import type { ContainerMoveIntentSyncInput } from "../types";
+import {
+  classifySyncSubmitRefusal,
+  type SyncFailureClassificationInput,
+  type SyncRefusalCode,
+} from "../../../../data/sync/syncAttention";
+import type {
+  ContainerMoveIntentSyncInput,
+  ContainerMoveIntentSyncState,
+} from "../types";
+
+export async function recordPendingMoveIntentError(input: {
+  blocked?: boolean | undefined;
+  code?: SyncRefusalCode | null | undefined;
+  containerId: string;
+  expectedIntentId: string;
+  expectedUpdatedAt: string;
+  isCurrent: () => boolean;
+  message: string;
+  state: ContainerMoveIntentSyncState;
+}): Promise<boolean> {
+  if (!input.isCurrent()) {
+    return false;
+  }
+  const execSql = input.state.runtime.infra.execSql;
+  await input.state.persistence.recordMoveIntentError(execSql, {
+    blocked: input.blocked,
+    code: input.code,
+    containerId: input.containerId,
+    expectedIntentId: input.expectedIntentId,
+    expectedUpdatedAt: input.expectedUpdatedAt,
+    message: input.message,
+    stillCurrent: input.isCurrent,
+  });
+  return input.isCurrent();
+}
+
+function classifyRefusedContainerMove(
+  failure?: SyncFailureClassificationInput | null,
+): SyncRefusalCode {
+  if (!failure) return "server_rejected";
+  const classified = classifySyncSubmitRefusal(failure);
+  return classified === "write_access_denied"
+    ? "move_access_denied"
+    : classified;
+}
 
 /**
  * Settle a queued move whose request the server refused or could not take.
@@ -12,14 +56,20 @@ import type { ContainerMoveIntentSyncInput } from "../types";
 export async function settleRefusedContainerMove(
   input: ContainerMoveIntentSyncInput,
   organizationId: string,
+  failure?: SyncFailureClassificationInput | null,
 ): Promise<"blocked" | "failed"> {
   if (input.isRemoteSyncBlocked(organizationId)) return "blocked";
   const { intent, state } = input;
+  const code = classifyRefusedContainerMove(failure);
   await state.persistence.recordMoveIntentError(state.runtime.infra.execSql, {
+    code,
     containerId: intent.containerId,
     expectedIntentId: intent.id,
     expectedUpdatedAt: intent.updatedAt,
-    message: "Remote container move was rejected or unavailable",
+    message:
+      code === "two_factor_required"
+        ? "The organization requires two-factor sign-in (403)"
+        : "Remote container move was rejected or unavailable",
     stillCurrent: input.isCurrent,
   });
   return "failed";

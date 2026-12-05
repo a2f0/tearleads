@@ -32,10 +32,12 @@ const cachedRoot: ContainerNode = {
   organizationId: "org-1",
   parentId: null,
   syncState: {
+    category: null,
     lastError: null,
     pendingAttachmentBytes: 0,
     pendingAttachmentCount: 0,
     pendingUpdateCount: 0,
+    refusalCode: null,
     status: "synced",
   },
   systemSlot: null,

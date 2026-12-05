@@ -3,6 +3,10 @@ import {
   isOrganizationTwoFactorRefusal,
   isVanishedContainerFailure,
 } from "../../../data/containers/shared/mutationFailures";
+import {
+  classifySyncSubmitRefusal,
+  type SyncRefusalCode,
+} from "../../../data/sync/syncAttention";
 import type { DocumentLinkSetMutationFailure } from "../../documents";
 
 /**
@@ -56,6 +60,24 @@ export function recordDocumentMoveFailure(
     (failure.status === 403 && !isOrganizationTwoFactorRefusal(failure));
   state.sawVanishedContainer =
     state.sawVanishedContainer || isVanishedContainerFailure(failure);
+}
+
+export function classifyDocumentMoveFailure(
+  state: DocumentMoveFailureState,
+  options: {
+    readonly partial?: boolean | undefined;
+    readonly unavailable?: boolean | undefined;
+  } = {},
+): SyncRefusalCode {
+  if (options.unavailable) return "destination_deleted";
+  if (state.sawCarriedRekeyLimit) return "carried_rekey_limit_reached";
+  if (state.sawPermissionDenial) return "move_access_denied";
+  if (state.current && isOrganizationTwoFactorRefusal(state.current)) {
+    return "two_factor_required";
+  }
+  if (options.partial) return "move_partially_applied";
+  if (state.current) return classifySyncSubmitRefusal(state.current);
+  return "server_rejected";
 }
 
 /**

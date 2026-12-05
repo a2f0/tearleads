@@ -191,6 +191,7 @@ function queued(
   status: PendingWriteQueueItem["status"] = "pending",
 ): PendingWriteQueueItem {
   return {
+    category: null,
     containerId: null,
     createdAt: null,
     localId: `note-${organizationId}-${status}`,
@@ -200,17 +201,20 @@ function queued(
     operations: [
       {
         byteLength: 0,
+        category: null,
         count: 1,
         createdAt: null,
         kind: "update",
         lastAttemptedAt: null,
         lastError: null,
+        refusalCode: null,
         status: status === "blocked" ? "blocked" : "pending",
         targetContainerId: null,
         updatedAt: null,
       },
     ],
     organizationId,
+    primaryRefusalCode: null,
     remoteId: null,
     status,
     updatedAt: null,
