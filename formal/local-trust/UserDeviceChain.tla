@@ -1,13 +1,14 @@
 ----------------------- MODULE UserDeviceChain -----------------------
 EXTENDS FiniteSets, Naturals, Sequences
 
-CONSTANTS Devices, Attacker, Root, None, MaxVersion,
+CONSTANTS Devices, Attacker, Root, None, MaxVersion, MaxDeviceVersion,
           CheckSignerActive, RootSignsSuccessors, CheckExpectedVersion,
           CheckKeysNeverReturn, CheckRemovalOpensEpoch, CheckSweepSessions,
           CheckSignInActive, CheckFinishSignInActive, CheckSubmittedActive,
           CheckCitation, CheckCheckpoint, CheckUserWrapTargetsHead,
-          CheckPairingCommitment
+          CheckPairingCommitment, CheckDeviceHeadroom
 ASSUME /\ IsFiniteSet(Devices) /\ MaxVersion \in Nat \ {0}
+       /\ MaxDeviceVersion \in Nat \ {0} /\ MaxDeviceVersion < MaxVersion
        /\ Attacker \notin Devices
        /\ Root \notin Devices \cup {Attacker}
        /\ None \notin Devices \cup {Attacker, Root}
@@ -15,7 +16,7 @@ ASSUME /\ IsFiniteSet(Devices) /\ MaxVersion \in Nat \ {0}
            CheckKeysNeverReturn, CheckRemovalOpensEpoch, CheckSweepSessions,
            CheckSignInActive, CheckFinishSignInActive, CheckSubmittedActive,
            CheckCitation, CheckCheckpoint, CheckUserWrapTargetsHead,
-           CheckPairingCommitment} \subseteq BOOLEAN
+           CheckPairingCommitment, CheckDeviceHeadroom} \subseteq BOOLEAN
 
 Versions == 1..MaxVersion
 AllDevices == Devices \cup {Attacker}
@@ -76,7 +77,9 @@ Genesis(d) ==
 Eligible(base, signer, kind, d) ==
   /\ base \in 1..Len(chain)
   /\ \/ signer = Root /\ RootSignsSuccessors
-     \/ signer \in Devices /\ (CheckSignerActive => signer \in chain[base].active)
+     \/ /\ signer \in Devices
+        /\ (CheckSignerActive => signer \in chain[base].active)
+        /\ (CheckDeviceHeadroom => base < MaxDeviceVersion)
   /\ kind = "add" =>
        /\ d \notin chain[base].active
        /\ CheckKeysNeverReturn => d \notin EverIn(base)
@@ -97,6 +100,7 @@ Successor(base, signer, kind, d) ==
 Store(base, signer, kind, d) ==
   LET next == Successor(base, signer, kind, d) IN
   /\ Len(chain) < MaxVersion
+  /\ (CheckDeviceHeadroom /\ signer # Root) => Len(chain) < MaxDeviceVersion
   /\ chain' = Append(chain, next)
   /\ wrapped' = [wrapped EXCEPT ![next.epoch] =
        IF kind = "add" THEN @ \cup {d}
@@ -300,6 +304,15 @@ RemovedDevicesCannotOpenNewUserWraps == userWrapOk
 (* A rendezvous pairing approval never enrolls an uncommitted attacker.   *)
 PairedDevicesWereCommitted ==
   \A i \in 1..Len(chain) : Attacker \notin chain[i].active
+
+(* Devices cannot spend versions reserved for root recovery: no device-   *)
+(* signed state lands past MaxDeviceVersion, so before root spends        *)
+(* headroom the chain always retains space for root recovery (#3619).     *)
+RootHeadroomPreserved ==
+  /\ \A i \in 1..Len(chain) :
+       chain[i].signer # Root => i <= MaxDeviceVersion
+  /\ (chain # <<>> /\ \A i \in 2..Len(chain) : chain[i].signer # Root) =>
+       Len(chain) < MaxVersion
 
 CheckpointsNeverRegress == [][checkpoint' >= checkpoint]_vars
 ======================================================================

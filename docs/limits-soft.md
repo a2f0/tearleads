@@ -99,7 +99,7 @@ Values follow the
 
 | Limit | Value | How the code lives with it | Past the limit |
 | --- | --- | --- | --- |
-| One object per name | Platform rule: an object runs one event at a time, with a soft limit of about 1,000 requests a second. Both objects are global singletons: `KeyValueStore` (`default`) holds every session, sign-in challenge, and WebSocket ticket, and [`RealtimeHub`](../packages/api/src/worker/realtimeHubObject.ts) (`hub`) owns every socket ([`environment.ts`](../packages/api/src/worker/environment.ts)). | Serial events make each key/value method atomic without locks ([`keyValueStoreObject.ts`](../packages/api/src/worker/keyValueStoreObject.ts)). Nothing shards either object. | Requests queue, then fail as overloaded. |
+| One object per name | Platform rule: an object runs one event at a time, with a soft limit of about 1,000 requests a second. Both objects are global singletons: `KeyValueStore` (`default`) holds every session, sign-in challenge, WebSocket ticket, device-pairing rendezvous record, and auth rate-limit bucket, and [`RealtimeHub`](../packages/api/src/worker/realtimeHubObject.ts) (`hub`) owns every socket ([`environment.ts`](../packages/api/src/worker/environment.ts)). | Serial events make each key/value method atomic without locks ([`keyValueStoreObject.ts`](../packages/api/src/worker/keyValueStoreObject.ts)). Nothing shards either object. | Requests queue, then fail as overloaded. |
 | Storage per object | Plan-set: 10 GB for a SQLite-backed object on Paid, 1 GB on Free; a stored value at most 2 MB, a socket attachment at most 2 KiB. | The hub stores interest sets in rows of 16 Ki characters ([`hubSocketStore.ts`](../packages/api/src/worker/hubSocketStore.ts)); the key/value store sweeps expired keys hourly. | Writes fail with "database or disk is full". |
 | WebSocket message received | 32 MiB. | Client messages are capped at [1,000,000 bytes](./limits-hard.md#realtime), the Bun listener's payload bound. | Not reached. |
 | Hibernation and eviction | Platform-set: an idle object hibernates, an evicted one loses its memory, and `waitUntil` holds one for at most 15 minutes. | Socket routing state is stored, so sockets survive hibernation, and the hub keeps no idle timer or pool resident ([hub hibernation](./developer/api/realtime-hints.md#cloudflare-hub-hibernation)). Moved-container memory and pending Sentry counts are accepted as lost. | What an eviction loses is listed in [realtime hints](./developer/api/realtime-hints.md). |
@@ -137,9 +137,11 @@ Values follow the
 
 ## Open bounds
 
-- **Request rate.** The session API has no per-client rate limit. The re-cite
-  pass's cap and pacing are [advisory SDK limits](./security-guarantees/properties.md#held-descendant-re-citation);
-  only two-factor lockout and [sockets per session](./limits-hard.md#realtime)
+- **Request rate.** Most session API routes have no per-client rate limit. The
+  re-cite pass's cap and pacing are
+  [advisory SDK limits](./security-guarantees/properties.md#held-descendant-re-citation);
+  only two-factor lockout, [sockets per session](./limits-hard.md#realtime), and
+  the [device-state commit and device-pairing creation limits](./limits-hard.md#user-device-chains)
   answer 429.
 - **Retained history.** Principal-history tables
   [have no automatic pruning](./principals/principal-history-pages.md#api-verified-progress),

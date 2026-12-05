@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { MAX_USER_LIFETIME_DEVICES } from "@tearleads/validators/util";
+import {
+  MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION,
+  MAX_DEVICE_SIGNED_USER_KEY_EPOCH,
+  MAX_DEVICE_SIGNED_USER_LIFETIME_DEVICES,
+  MAX_USER_LIFETIME_DEVICES,
+} from "@tearleads/validators/util";
 import type { UserDeviceKeys } from "../../identity/userDeviceKeys";
 import { KeyingVerificationError } from "../index";
 import {
@@ -304,6 +309,14 @@ test("a chain holds a bounded number of devices over its lifetime", async () => 
   const full = { ...previous, devices: [...retired, ...previous.devices] };
 
   expect(mismatch(full, next)).toBe("device_lifetime_limit");
+  expect(
+    mismatch(full, {
+      ...next,
+      signerKind: "root",
+      signerDeviceId: null,
+      signerKeyFingerprint: next.rootSigningKeyFingerprint,
+    }),
+  ).toBe("device_lifetime_limit");
   // Keeping the devices it has is still allowed.
   expect(
     mismatch(full, {
@@ -313,4 +326,117 @@ test("a chain holds a bounded number of devices over its lifetime", async () => 
       ),
     }),
   ).toBeNull();
+});
+
+test("device-signed transitions stop before root-reserved headroom", async () => {
+  const { next, previous } = await scene();
+  const [template] = previous.devices;
+  if (!template) throw new Error("missing device");
+  const rootSigned = (
+    state: UnsignedUserDeviceState,
+  ): UnsignedUserDeviceState => ({
+    ...state,
+    signerKind: "root",
+    signerDeviceId: null,
+    signerKeyFingerprint: state.rootSigningKeyFingerprint,
+  });
+
+  // 1. Lifetime device headroom: devices stop at the soft cap; root proceeds.
+  const retiredToSoftCap = Array.from(
+    {
+      length: MAX_DEVICE_SIGNED_USER_LIFETIME_DEVICES - previous.devices.length,
+    },
+    (_, index) => ({
+      ...template,
+      deviceId: crypto.randomUUID(),
+      signingKeyFingerprint: `2${index.toString(16).padStart(63, "0")}`,
+      encapsulationKeyFingerprint: `3${index.toString(16).padStart(63, "0")}`,
+      removedVersion: 1,
+    }),
+  );
+  const atDeviceCap: UserDeviceChainProgress = {
+    ...previous,
+    devices: [...retiredToSoftCap, ...previous.devices],
+  };
+  expect(mismatch(atDeviceCap, next)).toBe("device_cap_requires_root");
+  expect(mismatch(atDeviceCap, rootSigned(next))).toBeNull();
+
+  // Even after root has spent lifetime-device headroom, an active device may
+  // still keep or remove existing devices while version and epoch stay below
+  // the device-signed caps.
+  const pastDeviceCap: UserDeviceChainProgress = {
+    ...atDeviceCap,
+    devices: [
+      {
+        ...template,
+        deviceId: crypto.randomUUID(),
+        signingKeyFingerprint: "4".repeat(64),
+        encapsulationKeyFingerprint: "5".repeat(64),
+        removedVersion: 1,
+      },
+      ...atDeviceCap.devices,
+    ],
+  };
+  expect(mismatch(pastDeviceCap, next)).toBe("device_cap_requires_root");
+  expect(
+    mismatch(pastDeviceCap, {
+      ...next,
+      devices: next.devices.filter((device) =>
+        previous.head.devices.some((kept) => kept.deviceId === device.deviceId),
+      ),
+    }),
+  ).toBeNull();
+
+  // 2. Version headroom: devices stop at MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION.
+  const atVersionCap: UserDeviceChainProgress = {
+    ...previous,
+    head: {
+      ...previous.head,
+      version: MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION,
+    },
+    stateHashes: Array.from(
+      { length: MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION },
+      (_, index) =>
+        index === MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION - 1
+          ? (previous.stateHashes.at(-1) ?? OTHER_HASH)
+          : `6${index.toString(16).padStart(63, "0")}`,
+    ),
+  };
+  const nextAtVersionHeadroom: UnsignedUserDeviceState = {
+    ...next,
+    version: MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION + 1,
+  };
+  expect(mismatch(atVersionCap, nextAtVersionHeadroom)).toBe(
+    "device_cap_requires_root",
+  );
+  expect(mismatch(atVersionCap, rootSigned(nextAtVersionHeadroom))).toBeNull();
+
+  // 3. Key-epoch headroom: devices stop at MAX_DEVICE_SIGNED_USER_KEY_EPOCH.
+  const atEpochCap: UserDeviceChainProgress = {
+    ...previous,
+    head: {
+      ...previous.head,
+      version: MAX_DEVICE_SIGNED_USER_KEY_EPOCH,
+      keyEpoch: MAX_DEVICE_SIGNED_USER_KEY_EPOCH,
+      sealedUserKeyringHash: OTHER_HASH,
+    },
+    stateHashes: Array.from(
+      { length: MAX_DEVICE_SIGNED_USER_KEY_EPOCH },
+      (_, index) =>
+        index === MAX_DEVICE_SIGNED_USER_KEY_EPOCH - 1
+          ? (previous.stateHashes.at(-1) ?? OTHER_HASH)
+          : `7${index.toString(16).padStart(63, "0")}`,
+    ),
+  };
+  const nextAtEpochHeadroom: UnsignedUserDeviceState = {
+    ...next,
+    version: MAX_DEVICE_SIGNED_USER_KEY_EPOCH + 1,
+    keyEpoch: MAX_DEVICE_SIGNED_USER_KEY_EPOCH + 1,
+    userEncryptionKeyFingerprint: "8".repeat(64),
+    sealedUserKeyringHash: OTHER_HASH,
+  };
+  expect(mismatch(atEpochCap, nextAtEpochHeadroom)).toBe(
+    "device_cap_requires_root",
+  );
+  expect(mismatch(atEpochCap, rootSigned(nextAtEpochHeadroom))).toBeNull();
 });

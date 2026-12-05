@@ -14,6 +14,7 @@ import {
   getUserDeviceKeys,
   type UserDeviceSessionStore,
   UserDeviceStateNotFoundError,
+  UserDeviceStateRateLimitError,
   UserDeviceStateRequestError,
 } from "../../services/auth/userDeviceState";
 import type { ApiServiceRuntime } from "../../services/runtime";
@@ -41,6 +42,9 @@ async function answer(
         error.status,
       );
     }
+    if (error instanceof UserDeviceStateRateLimitError) {
+      return c.json({ error: error.message }, 429);
+    }
     return respondToStatusError(c, error, UserDeviceStateNotFoundError);
   }
 }
@@ -64,6 +68,7 @@ export function createUserDeviceStateRoute({
           runtime,
           sessions,
           {
+            sessionDeviceId: c.get("session").deviceId,
             sessionToken: c.get("sessionToken"),
             userId: c.get("session").userId,
           },

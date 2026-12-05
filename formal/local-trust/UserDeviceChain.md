@@ -21,6 +21,7 @@ never moves back, and that the root identity can always add a device.
 | `Submit` / `CheckSubmittedActive` / `CheckCitation` / `AcceptedArtifactsWereSignedByActiveDevices` | [`loadArtifactSignerPublicKey`](../../packages/api/src/workflows/signerPublicKey.ts) requires a submitted artifact's device to be active and to cite a state it was active in; [`loadStoredAccessEventSigner`](../../packages/api/src/workflows/signerPublicKey.ts) requires only the citation |
 | `Read` / `CheckCheckpoint` / `CheckpointsNeverRegress` | [`assertUserDeviceChainExtendsCheckpoint`](../../packages/crypto/src/keying/userDeviceState/userDeviceChain.ts) refuses a served chain behind the stored checkpoint |
 | `RootCanAlwaysAddADevice` | [`enrollUserDevice`](../../packages/client-sdk/src/client/session/deviceEnrollment.ts) adds an install's device with the root identity's signature |
+| `CheckDeviceHeadroom` / `RootHeadroomPreserved` | [`normalizeUnsignedUserDeviceState`](../../packages/crypto/src/keying/userDeviceState/userDeviceState.ts) and [`getUserDeviceStateTransitionMismatch`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateTransition.ts) stop device-signed states below the lifetime caps so root recovery keeps reserved headroom (#3619) |
 
 ## What it models
 
@@ -66,4 +67,6 @@ behind or dishonest. The client keeps the longest prefix it has verified.
 - `StartSignIn` and `FinishSignIn` model a sign-in challenge that overlaps a
   concurrent device removal; `WrapToUser` models user-targeted key wraps;
   `StartPairing` and `ApprovePairing` model out-of-band public-key pairing
-  commitment checks (#3580).
+  commitment checks (#3580); `MaxDeviceVersion` and `CheckDeviceHeadroom` model
+  root-only reserved headroom below `MaxVersion` so compromised devices cannot
+  exhaust the chain (#3619).

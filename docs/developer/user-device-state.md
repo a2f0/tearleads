@@ -160,6 +160,9 @@ chain:
 - A device's keys and `addedAt` never change. A device a state adds is stamped
   with that state's `signedAt`. A removed device id or key never returns, and
   a chain holds a bounded number of devices over its lifetime.
+- Device-signed states stop below the lifetime version, device, and key-epoch
+  caps so headroom remains exclusively for root-signed recovery
+  ([#3619](https://github.com/a2f0/tearleads/issues/3619)).
 - Removing a device opens a new key epoch, whoever signs. The key epoch
   otherwise stays, or advances by one. A new epoch's key is one the chain has
   never used.
@@ -238,9 +241,12 @@ Three routes, all behind a session
   session says whose chain it is; the state's signature, verified against the
   user's registered keys as the root identity and against the stored chain, is
   what authorizes the change. A state that does not extend the head is 409,
-  one its signer may not make is 403, anything else invalid is 400, and the
-  stored head sent again succeeds without change, so a lost response is
-  retried safely.
+  one its signer may not make (including a device-signed state inside the
+  root-reserved headroom) is 403, rapid commits are rate-limited with 429
+  (with root-session root-signed recovery isolated in its own per-user bucket
+  so a compromised device cannot starve recovery), anything else invalid is
+  400, and the stored head sent again succeeds without change, so a lost
+  response is retried safely.
 - `GET /auth/device-states/{userId}` serves any signed-in user a page of
   links, oldest first, and the head. `afterVersion` resumes after a version the
   reader already verified. A user with no chain has an empty page and a null
@@ -471,5 +477,17 @@ holds the bounds: 32 active devices, 4096 key epochs, a 128-byte device label,
 and 64 states per chain page. A chain holds at most 8192 states and 1024
 devices over its lifetime, which the transition rules enforce, because a
 verifier reads a chain's whole history of hashes and fingerprints to extend
-it. A user who reaches either cap can no longer change their devices; nothing
-resets a chain yet.
+it.
+
+To prevent a compromised active device from exhausting those caps and locking
+out root recovery ([#3619](https://github.com/a2f0/tearleads/issues/3619)),
+device-signed transitions stop at lower soft caps (7168 states, 896 lifetime
+devices, and 3584 key epochs), reserving 1024 states, 128 lifetime devices,
+and 512 key epochs exclusively for root-signed states. Once a chain enters
+root-reserved headroom, active seedless devices continue signing in and
+syncing, while pairing, removal, or recovery beyond those caps requires the
+recovery phrase. Rate limits and all enforced device-chain bounds are
+summarized in [hard limits](../limits-hard.md#user-device-chains).
+History-preserving chain compaction for returning to unbounded device-signed
+management is tracked in
+[#3621](https://github.com/a2f0/tearleads/issues/3621).
