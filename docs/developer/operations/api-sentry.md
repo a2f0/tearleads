@@ -113,7 +113,9 @@ finish reporting after the response. Reporting never changes the operation's
 outcome.
 
 See [private error diagnostics](sentry.md) for project configuration,
-deployment, collection limits, and verification commands.
+deployment, collection limits, and verification commands, and
+[error text privacy and secret redaction](error-privacy.md) for persisted
+database columns, HTTP error responses, and shared secret redaction.
 Per-request timings and statement counts go to Workers Logs instead of Sentry;
 see [API request cost](../api/api-request-cost.md).
 

@@ -198,3 +198,24 @@ test("an envelope no reader could parse is refused", async () => {
     ).rejects.toThrow("Document update envelope is invalid");
   }
 });
+
+test("malformed envelope rejection returns a fixed message without echoing parser details", async () => {
+  const header = await signedHeaderFields();
+  const envelope = JSON.parse(envelopeFor(header)) as Record<string, unknown>;
+  const secretKey = "sk_live_update_secret_01";
+  let caught: unknown;
+  try {
+    await assertOutgoingEnvelopeMatchesHeader({
+      documentId: DOCUMENT_ID,
+      header,
+      update: {
+        encryptedData: JSON.stringify({ ...envelope, [secretKey]: 1 }),
+      },
+    });
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(Error);
+  expect((caught as Error).message).toBe("Document update envelope is invalid");
+  expect((caught as Error).message).not.toContain(secretKey);
+});

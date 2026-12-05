@@ -283,19 +283,22 @@ export async function reparentLocalContainerChildren(input: {
     .run();
   const createLane = inLocalIntentLane(LOCAL_INTENT_LANES.containerCreate);
   const createIntentRows = await tx
-    .select({ containerId: localIntents.subjectId })
+    .select({
+      containerId: localIntents.subjectId,
+      failureCode: localIntents.failureCode,
+    })
     .from(localIntents)
     .where(and(createLane, eq(localIntents.targetContainerId, fromContainerId)))
     .all();
   for (const intent of createIntentRows) {
+    const keepForeignPark = intent.failureCode === "foreign_container_create";
     await tx
       .update(localIntents)
       .set({
-        failureCode: null,
+        ...(keepForeignPark ? {} : { failureCode: null, lastError: null }),
         holdKind: null,
         holdSince: null,
         id: crypto.randomUUID(),
-        lastError: null,
         targetContainerId: toContainerId,
         updatedAt,
       })

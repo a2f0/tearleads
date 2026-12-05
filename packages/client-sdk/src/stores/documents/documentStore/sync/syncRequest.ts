@@ -6,18 +6,22 @@ import {
   DOCUMENTS_APP_KIND,
   type DocumentRecord,
   type DocumentSyncLoroWindow,
-  deletePersistedDocument,
   type ExecSql,
+  hasDocumentPurgeCheckpoint,
   type IncomingDocumentSyncUpdateValidator,
   judgeDocumentSyncImports,
   type PendingUpdateRecord,
   RemoteDocumentService,
   readProcessedCursorForSync,
   resolveDocumentCreateAuthor,
+  settleVerifiedRemotePurgeForPersistedDocument,
 } from "../../../../workflows/documents";
 import type { PrincipalPolicyOperation } from "../../../../workflows/principals/principalPolicyService";
 import { unwrapSecretKeysFromRuntimeCrypto } from "../../../../workflows/shared/runtimeInput";
-import { requestDocumentStoreSync } from "../../registry";
+import {
+  emitPersistedDocument,
+  requestDocumentStoreSync,
+} from "../../registry";
 import { parkForAncestorRepair } from "../ancestorRepairPark";
 import { chainIdentityWrite } from "../identityWriteChain";
 import { runDocumentOrphanMaintenance } from "../orphanMaintenance";
@@ -27,6 +31,7 @@ import {
   type DocumentSyncAttempt,
   type EncapsulationKeyPair,
   markDocumentStoreRemoved,
+  refreshAttachabilitySnapshot,
 } from "../state";
 import { documentStorePeerRebaser } from "./peerRebase";
 import { invalidateDocumentStorePullContinuation } from "./pullContinuationInvalidation";
@@ -42,11 +47,13 @@ import {
 import { documentSyncContextMatches } from "./syncUpdateImport";
 
 /**
- * Destroying queued local edits here is settled policy, not an oversight
- * (docs/sync/edge-cases.md row 1): deletion is a privacy operation, so an
- * authoritative remote delete removes the document and its unsynced edits
- * everywhere with no preservation copy. Quarantine/export were rejected —
- * they retain or re-upload content the user deliberately destroyed.
+ * Settle a cryptographically verified remote purge:
+ * - Clean copies (no queued updates, pending attachments, or deferred tail)
+ *   pin `document_purge_checkpoints` and delete all local rows/blobs immediately.
+ * - Copies with unsynced offline work atomically pin `document_purge_checkpoints`,
+ *   detach from their folder into Recovery (`containerId = null`), and record
+ *   `sync_failure_code = "remotely_purged"` so local work is preserved read-only
+ *   and never re-submitted to the purged remote ID.
  */
 export async function deleteUpstreamDeletedDocument(
   state: DocumentStoreState,
@@ -63,13 +70,14 @@ export async function deleteUpstreamDeletedDocument(
       return;
     }
 
-    const canDeleteCapturedDocument = () =>
+    const canSettleCapturedDocument = () =>
       isDocumentStoreSyncGenerationCurrent(state, generation) &&
       documentSyncContextMatches(state.record, requestRecord, remoteDocumentId);
     let removedInMutation = false;
-    const deletionStarted = await deletePersistedDocument({
-      beforeDeleteInTransaction: commitPurgeProof,
-      canStartDurableMutation: canDeleteCapturedDocument,
+    let preservedInMutation = false;
+    const settled = await settleVerifiedRemotePurgeForPersistedDocument({
+      beforeCommitInTransaction: commitPurgeProof,
+      canStartDurableMutation: canSettleCapturedDocument,
       deleteDocumentPlacements: state.runtime.deleteDocumentPlacements,
       documentProjectors: state.runtime.infra.documentProjectors,
       execSql: generation.execSql,
@@ -79,20 +87,54 @@ export async function deleteUpstreamDeletedDocument(
       // terminal failure handler queued behind it then observes the stale
       // generation and cannot resurrect a failure row the deletes removed.
       onDeletedInMutation: () => {
-        if (canDeleteCapturedDocument()) {
+        if (canSettleCapturedDocument()) {
           markDocumentStoreRemoved(state);
           removedInMutation = true;
         }
       },
+      onPreservedInMutation: () => {
+        if (canSettleCapturedDocument() && state.record) {
+          state.record = {
+            ...state.record,
+            containerId: null,
+            syncFailureCode: "remotely_purged",
+          };
+          state.localWriteGeneration += 1;
+          refreshAttachabilitySnapshot(state);
+          preservedInMutation = true;
+        }
+      },
       persistence: state.persistence,
     });
-    if (!deletionStarted || !removedInMutation) {
+    if (settled.outcome === "deleted" && removedInMutation) {
+      void runDocumentOrphanMaintenance(state);
+      state.runtime.util.log(
+        `Documents: removed local document ${state.localId} after remote deletion.`,
+      );
       return;
     }
-    void runDocumentOrphanMaintenance(state);
-    state.runtime.util.log(
-      `Documents: removed local document ${state.localId} after remote deletion.`,
-    );
+    if (
+      settled.outcome === "preserved" &&
+      preservedInMutation &&
+      state.record
+    ) {
+      emitPersistedDocument(state.runtime.state.domainScope, {
+        accessStateHash: state.record.accessStateHash ?? null,
+        containerId: null,
+        documentId: state.record.documentId,
+        documentKind: state.record.documentKind ?? state.snapshot.documentKind,
+        ...(state.record.effectiveAccessLevel
+          ? { effectiveAccessLevel: state.record.effectiveAccessLevel }
+          : {}),
+        icon: state.snapshot.icon,
+        id: state.localId,
+        title: state.snapshot.title,
+        updatedAt: settled.attemptedAt,
+      });
+      state.runtime.util.log(
+        `Documents: preserved unsynced offline edits for remotely purged document ${state.localId} in Recovery.`,
+      );
+    }
   });
 }
 
@@ -305,6 +347,16 @@ export async function requestRemoteDocumentSync(
 
   const runtime = state.runtime;
   if (!currentRecord.documentId) return null;
+  if (
+    currentRecord.syncFailureCode === "remotely_purged" ||
+    (await hasDocumentPurgeCheckpoint(
+      generation.execSql,
+      currentRecord.documentId,
+    ))
+  ) {
+    return null;
+  }
+  if (!isDocumentStoreSyncGenerationCurrent(state, generation)) return null;
 
   const requestedPullContinuation = state.pullContinuation;
 

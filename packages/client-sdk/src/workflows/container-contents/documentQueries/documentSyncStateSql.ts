@@ -117,6 +117,11 @@ export const DOCUMENT_SYNC_STATE_COLUMNS_SQL = `
       )
       ELSE stored_document.sync_failure_code
     END AS sync_refusal_code,
-    COALESCE(placement_intent.is_blocked, 0) AS sync_blocked,
+    CASE
+      WHEN COALESCE(placement_intent.is_blocked, 0) = 1
+        OR stored_document.sync_failure_code = 'remotely_purged'
+      THEN 1
+      ELSE 0
+    END AS sync_blocked,
     COALESCE(placement_intent.has_intent, 0) AS has_pending_intent
 `;

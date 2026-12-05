@@ -26,6 +26,7 @@ export type ContainerItemRow =
       icon?: string | null;
       itemKind: "container";
       name: string;
+      organizationId?: string | null | undefined;
       syncState: ContainerDocumentObjectSyncState;
       updatedAt: string | null;
     }
@@ -38,6 +39,7 @@ export type ContainerItemRow =
       itemKind: "document";
       localId: string;
       name: string;
+      organizationId?: string | null | undefined;
       syncState: ContainerDocumentObjectSyncState;
       updatedAt: string | null;
     };
@@ -53,6 +55,7 @@ export interface ContainerDocumentSidebarRow {
   documentKind: StoredDocumentKind;
   icon?: string | null;
   localId: string;
+  organizationId?: string | null | undefined;
   syncState: ContainerDocumentObjectSyncState;
   title: string;
   updatedAt: string | null;

@@ -8,6 +8,7 @@ import {
   containerParentSyncLane,
 } from "../../data/persistence/container-contents/containerSyncWatermarkPersistence";
 
+export { discardBlockedLocalContainerCreate } from "../../data/persistence/container-contents/containerBlockedCreateDiscard";
 export type {
   ContainerContentsPersistence,
   ContainerCreateIntentRecord,

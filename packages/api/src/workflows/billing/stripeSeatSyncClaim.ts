@@ -10,6 +10,7 @@ import {
 import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billing";
 import { and, asc, eq, isNotNull, isNull, lte, notLike, or } from "drizzle-orm";
 import { normalizeStripeSeatQuantity } from "../../billing/stripeSeatQuantity";
+import { redactApiSecrets } from "../../diagnostics/secretRedaction";
 import { reconcileOrganizationBillingSeats } from "./organizationSeats";
 import { hasActiveStripeBinding } from "./stripeBindingPolicy";
 import { isSameBillingPeriod } from "./stripePeriodMatch";
@@ -464,7 +465,7 @@ export async function failOrganizationStripeSeatSync(input: {
     .update(organizationBillingStripeSeats)
     .set({
       attemptCount,
-      lastError: input.error.slice(0, 1000),
+      lastError: redactApiSecrets(input.error).slice(0, 1000),
       leaseExpiresAt: null,
       leaseId: null,
       nextAttemptAt: nextRetryAt(input.now, attemptCount),

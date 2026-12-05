@@ -69,6 +69,12 @@ export const workspaceRegistry = [
     role: "test-support",
   },
   {
+    directory: "chaos-monkey",
+    key: "chaosMonkey",
+    packageName: "@tearleads/chaos-monkey",
+    role: "test-support",
+  },
+  {
     directory: "cli",
     key: "cli",
     packageName: "@tearleads/cli",

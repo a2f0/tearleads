@@ -205,7 +205,8 @@ jobs:
         run: >-
           bun scripts/testing/runVerifiedTurbo.ts test
           --filter='!@tearleads/api' --filter='!app' --filter='!@tearleads/client-sdk'
-          --filter='!@tearleads/bob-and-alice' --filter='!@tearleads/cli'
+          --filter='!@tearleads/bob-and-alice' --filter='!@tearleads/chaos-monkey'
+          --filter='!@tearleads/cli'
 
       - name: Build web application
         run: bun run --cwd packages/app-web build
@@ -214,7 +215,9 @@ jobs:
   # 40-55 minute job. The API and app suites split further into Bun shards so
   # no shard holds the critical path.
   # Each API shard keeps the default two workers: four PGlite workers on one
-  # runner pushed a near-limit test past Bun's 5 s timeout.
+  # runner pushed a near-limit test past Bun's 5 s timeout. chaos-monkey runs
+  # whole on its own runner for the same reason: in Build and test its four
+  # scenario workers starved the app-capacitor fastlane tests.
   # Turbo hashes the passed arguments, so each shard whose inputs match an
   # earlier run on this branch or main replays from the cache instead of
   # running.
@@ -241,6 +244,7 @@ jobs:
           - { suite: client-sdk 2/2, filter: "@tearleads/client-sdk", args: --shard=2/2 }
           - { suite: bob-and-alice 1/2, filter: "@tearleads/bob-and-alice", args: --shard=1/2 }
           - { suite: bob-and-alice 2/2, filter: "@tearleads/bob-and-alice", args: --shard=2/2 }
+          - { suite: chaos-monkey, filter: "@tearleads/chaos-monkey" }
           - { suite: cli 1/5, filter: "@tearleads/cli", args: --shard=1/5 }
           - { suite: cli 2/5, filter: "@tearleads/cli", args: --shard=2/5 }
           - { suite: cli 3/5, filter: "@tearleads/cli", args: --shard=3/5 }

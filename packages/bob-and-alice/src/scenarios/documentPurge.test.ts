@@ -35,17 +35,20 @@ async function hasPendingWrite(
   return pending.some((item) => item.remoteId === documentId);
 }
 
-// Remote deletion requires a verified signed purge proof: when Alice purges a
-// shared document, Bob's sync sees coded `404 document_not_found`, fetches and
-// verifies `GET /documents/:id/purge`, and atomically destroys his local copy
-// and queued offline edit. A bare 404 without a purge code never destroys
-// local data or pending edits.
-test("a signed document purge destroys a peer's copy and queued edit, while a bare 404 retains local data", async () => {
+// Remote deletion requires a verified signed purge proof: when Alice purges
+// shared documents, Bob's sync sees coded `404 document_not_found`, fetches
+// and verifies `GET /documents/:id/purge`, and settles each copy according to
+// local unsynced work: clean synced copies tear down completely, while copies
+// with unsynced offline edits detach read-only into Recovery with
+// `remotely_purged` and stop syncing. A bare 404 without a purge code never
+// tears down or detaches local data.
+test("a signed document purge wipes clean copies and detaches dirty offline edits read-only, while a bare 404 retains local data", async () => {
   world = await World.create();
   const alice = await world.register("alice");
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
   const folder = await world.createFolder(alice, world.root(alice), "Shared");
+  const cleanDoomed = await world.createDocument(alice, folder, "clean v1");
   const doomed = await world.createDocument(alice, folder, "doomed v1");
   const kept = await world.createDocument(alice, folder, "kept v1");
   await world.shareWithUser(alice, folder, bob);
@@ -53,27 +56,47 @@ test("a signed document purge destroys a peer's copy and queued edit, while a ba
   const bobDevice = bob.devices[0];
   if (!aliceDevice || !bobDevice) throw new Error("Expected original devices");
 
+  const bobClean = await readDocument(
+    bobDevice,
+    world.documentRef(cleanDoomed),
+  );
   const bobDoomed = await readDocument(bobDevice, world.documentRef(doomed));
   const bobKept = await readDocument(bobDevice, world.documentRef(kept));
-  if (!bobDoomed || !bobKept) throw bobDevice.failure("cannot open documents");
+  if (!bobClean || !bobDoomed || !bobKept) {
+    throw bobDevice.failure("cannot open documents");
+  }
+  expect(bobClean.getSnapshot().text).toBe("clean v1");
   expect(bobDoomed.getSnapshot().text).toBe("doomed v1");
   expect(bobKept.getSnapshot().text).toBe("kept v1");
 
-  // Bob queues offline edits on both documents before Alice purges one.
+  // Bob leaves `cleanDoomed` clean and queues offline edits on `doomed` and `kept`.
   bobDevice.setOnline(false);
+  bobClean.updateRuntime(bobDevice.sdk.documents.workflowRuntime(folder.id));
   bobDoomed.updateRuntime(bobDevice.sdk.documents.workflowRuntime(folder.id));
   bobKept.updateRuntime(bobDevice.sdk.documents.workflowRuntime(folder.id));
   await bobDoomed.setText("bob offline on doomed");
   await bobKept.setText("bob offline on kept");
+  expect(await hasPendingWrite(bobDevice, cleanDoomed.documentId)).toBe(false);
   expect(await hasPendingWrite(bobDevice, doomed.documentId)).toBe(true);
   expect(await hasPendingWrite(bobDevice, kept.documentId)).toBe(true);
 
+  const cleanNote = await heldSummary(aliceDevice, cleanDoomed);
   const doomedNote = await heldSummary(aliceDevice, doomed);
+  expect(
+    await aliceDevice.sdk.containerContents
+      .documentLinks()
+      .purgeDocument({ note: cleanNote }),
+  ).not.toBeNull();
   const purged = await aliceDevice.sdk.containerContents
     .documentLinks()
     .purgeDocument({ note: doomedNote });
   expect(purged).not.toBeNull();
   await aliceDevice.idle();
+  expect(
+    await aliceDevice.sdk.documents.findLocalIdByDocumentId(
+      cleanDoomed.documentId,
+    ),
+  ).toBeNull();
   expect(
     await aliceDevice.sdk.documents.findLocalIdByDocumentId(doomed.documentId),
   ).toBeNull();
@@ -109,8 +132,12 @@ test("a signed document purge destroys a peer's copy and queued edit, while a ba
 
   const beforeReconnect = bobDevice.transport.history.length;
   bobDevice.setOnline(true);
+  bobClean.updateRuntime(bobDevice.sdk.documents.workflowRuntime(folder.id));
   bobDoomed.updateRuntime(bobDevice.sdk.documents.workflowRuntime(folder.id));
   bobKept.updateRuntime(bobDevice.sdk.documents.workflowRuntime(folder.id));
+  await bobClean
+    .requestRemoteSyncAndWait(new AbortController().signal)
+    .catch(() => false);
   await bobDoomed
     .requestRemoteSyncAndWait(new AbortController().signal)
     .catch(() => false);
@@ -119,8 +146,25 @@ test("a signed document purge destroys a peer's copy and queued edit, while a ba
     .catch(() => false);
   await bobDevice.idle();
 
-  // `doomed` verified its signed purge proof and tore down locally.
+  // `cleanDoomed` had no unsynced edits and tore down completely.
   const exchanges = bobDevice.transport.history.slice(beforeReconnect);
+  expect(
+    exchanges.some(
+      ({ method, path, status }) =>
+        method === "GET" &&
+        path === `/documents/${cleanDoomed.documentId}/purge` &&
+        status === 200,
+    ),
+  ).toBe(true);
+  await until(
+    async () =>
+      (await bobDevice.sdk.documents.findLocalIdByDocumentId(
+        cleanDoomed.documentId,
+      )) === null,
+    "Bob's clean purged document to tear down",
+  );
+
+  // `doomed` verified its signed purge proof and detached read-only into Recovery.
   expect(
     exchanges.some(
       ({ method, path, status }) =>
@@ -129,14 +173,32 @@ test("a signed document purge destroys a peer's copy and queued edit, while a ba
         status === 200,
     ),
   ).toBe(true);
+  const doomedLocalId = await bobDevice.sdk.documents.findLocalIdByDocumentId(
+    doomed.documentId,
+  );
+  if (!doomedLocalId) {
+    throw bobDevice.failure(
+      "expected preserved local copy for dirty purged document",
+    );
+  }
+  const bobQueries = bobDevice.sdk.containerContents.documentQueries();
   await until(
     async () =>
-      (await bobDevice.sdk.documents.findLocalIdByDocumentId(
-        doomed.documentId,
-      )) === null,
-    "Bob's purged document to tear down",
+      (await bobQueries.loadDocumentSyncState(doomedLocalId))?.refusalCode ===
+      "remotely_purged",
+    "Bob's dirty purged document to settle as remotely_purged",
   );
-  expect(await hasPendingWrite(bobDevice, doomed.documentId)).toBe(false);
+  expect(await bobQueries.loadDocumentSyncState(doomedLocalId)).toMatchObject({
+    category: "access-lost",
+    refusalCode: "remotely_purged",
+    status: "blocked",
+  });
+  expect(await bobQueries.loadDocumentSummary(doomedLocalId)).toMatchObject({
+    containerId: null,
+    documentId: doomed.documentId,
+  });
+  expect(bobDoomed.getSnapshot().canWrite).toBe(false);
+  expect(bobDoomed.getSnapshot().text).toBe("bob offline on doomed");
 
   // `kept` received bare 404s and preserved both local content and queue.
   expect(

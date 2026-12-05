@@ -50,6 +50,7 @@ export {
   classifyDatabaseFailure,
   retryWhileDatabaseBusy,
 } from "../../data/sqlite/availability/databaseBusyRetry";
+export type { ClientSQLiteTransactionScope } from "../../data/sqlite/sqlitePersistenceRuntime";
 export type { ExecSql } from "../../data/sqlite/sqlSchema";
 export { settleOutgoingPassAndDecideReArm } from "../../data/sync/outgoingUpdateSettlement";
 export {
@@ -78,6 +79,11 @@ export {
   type DocumentCalendarBackfillStatus,
   ensureDocumentCalendarSchema,
 } from "./calendar/documentCalendarBackfill";
+export {
+  type DocumentCopyAttachmentUpload,
+  type PersistedDocumentCopyPayload,
+  readPersistedDocumentCopyPayload,
+} from "./copySource";
 export {
   buildMaterializedDocumentCreatePlan,
   documentWriterProjectionFromCreateResponse,
@@ -158,9 +164,17 @@ export {
 } from "./projectionKeys";
 export { buildDocumentPurgeRequest } from "./purge";
 export {
+  type ActiveDocumentLinksChecker,
+  deleteLocalDocumentCopyIfEligible,
+  type LocalDocumentDiscardMode,
+  type LocalDocumentDiscardTarget,
+} from "./purge/localDocumentDiscard";
+export {
   type DiscardedDocumentShellResult,
   deletePersistedDocument,
   discardPersistedDocumentToShell,
+  hasDocumentPurgeCheckpoint,
+  settleVerifiedRemotePurgeForPersistedDocument,
 } from "./purge/persistedDocumentRemoval";
 export type { RemoteDocumentServiceApi } from "./remote/remoteDocumentCollaborators";
 export { RemoteDocumentService } from "./remote/remoteDocumentService";

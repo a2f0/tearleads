@@ -63,3 +63,21 @@ test("builtin roles are explicit and unavailable to custom groups", () => {
     assertCreatedGroupPolicyName({ ...scope, ciphertext }),
   ).toThrow();
 });
+
+test("malformed JSON group metadata does not leak raw parser error text", () => {
+  const secret = "sk_live_group_policy_secret";
+  let caught: unknown;
+  try {
+    assertCreatedGroupPolicyName({
+      ...scope,
+      ciphertext: Buffer.from(secret).toString("base64"),
+    });
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toMatchObject({
+    message: "Invalid group metadata",
+    status: 400,
+  });
+  expect((caught as Error).message).not.toContain(secret);
+});

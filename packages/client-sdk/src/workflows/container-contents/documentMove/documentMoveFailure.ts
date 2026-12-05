@@ -70,12 +70,12 @@ export function classifyDocumentMoveFailure(
   } = {},
 ): SyncRefusalCode {
   if (options.unavailable) return "destination_deleted";
+  if (options.partial) return "move_partially_applied";
   if (state.sawCarriedRekeyLimit) return "carried_rekey_limit_reached";
   if (state.sawPermissionDenial) return "move_access_denied";
   if (state.current && isOrganizationTwoFactorRefusal(state.current)) {
     return "two_factor_required";
   }
-  if (options.partial) return "move_partially_applied";
   if (state.current) return classifySyncSubmitRefusal(state.current);
   return "server_rejected";
 }

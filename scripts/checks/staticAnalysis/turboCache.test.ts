@@ -87,7 +87,12 @@ test.each([
   ],
   [
     "packages/api/src/route.ts",
-    ["@tearleads/api#test", "app#test", postgres],
+    [
+      "@tearleads/api#test",
+      "app#test",
+      "@tearleads/chaos-monkey#test",
+      postgres,
+    ],
     [windows, models],
   ],
   [
@@ -107,6 +112,19 @@ test.each([
     "packages/matrix-secrets/src/readMatrixSecrets.ts",
     ["@tearleads/matrix-secrets#test", "@tearleads/cli#test"],
     ["app#test", "@tearleads/api#test", models],
+  ],
+  // chaos-monkey runs bob-and-alice's harness from source. bob-and-alice has
+  // no build script either, so its harness reaches chaos-monkey through
+  // ^build, and its own scenarios do not.
+  [
+    "packages/bob-and-alice/src/harness/world.ts",
+    ["@tearleads/bob-and-alice#test", "@tearleads/chaos-monkey#test"],
+    ["@tearleads/api#test", "app#test", models],
+  ],
+  [
+    "packages/bob-and-alice/src/scenarios/groupPaths.test.ts",
+    ["@tearleads/bob-and-alice#test"],
+    ["@tearleads/chaos-monkey#test", "@tearleads/api#test", "app#test"],
   ],
   // Tests are no build or runtime input: dependents keep their passes, while
   // lanes that run the package's own test files still miss.

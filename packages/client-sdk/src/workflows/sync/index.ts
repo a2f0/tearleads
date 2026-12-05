@@ -1,6 +1,8 @@
 export {
   classifySyncRefusalCode,
   isSyncRefusalCode,
+  type LocalSyncNotice,
+  type LocalSyncNoticeKind,
   parseSyncRefusalCode,
   SYNC_ATTENTION_CATEGORIES,
   SYNC_REFUSAL_CODES,

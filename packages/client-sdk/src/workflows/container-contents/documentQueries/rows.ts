@@ -81,12 +81,14 @@ export function mapContainerItemRow(
 ): ContainerItemRow {
   const itemKind = readRowString(row, "item_kind");
   if (itemKind === "container") {
+    const organizationId = readRowNonEmptyString(row, "organization_id");
     return {
       createdAt: readRowNonEmptyString(row, "created_at"),
       id: readRowString(row, "item_id"),
       icon: readRowNonEmptyString(row, "icon"),
       itemKind: "container",
       name: readRowString(row, "name"),
+      ...(organizationId !== null ? { organizationId } : {}),
       syncState: readContainerDocumentObjectSyncState(row, {
         localOnly:
           !readRowNonEmptyString(row, "server_created_at") ||
@@ -101,6 +103,7 @@ export function mapContainerItemRow(
     };
   }
 
+  const organizationId = readRowNonEmptyString(row, "organization_id");
   return {
     containerId,
     createdAt: readRowNonEmptyString(row, "created_at"),
@@ -112,6 +115,7 @@ export function mapContainerItemRow(
     itemKind: "document",
     localId: readRowString(row, "item_id"),
     name: readRowString(row, "name"),
+    ...(organizationId !== null ? { organizationId } : {}),
     syncState: readContainerDocumentObjectSyncState(row, {
       localOnly: !readRowNonEmptyString(row, "document_id"),
     }),
@@ -128,6 +132,7 @@ export function readContainerContentsContainerItemCount(
 export function mapContainerDocumentSidebarRow(
   row: Record<string, unknown>,
 ): ContainerDocumentSidebarRow {
+  const organizationId = readRowNonEmptyString(row, "organization_id");
   return {
     containerId: readRowNonEmptyString(row, "container_id"),
     documentId: readRowNonEmptyString(row, "document_id"),
@@ -136,6 +141,7 @@ export function mapContainerDocumentSidebarRow(
     ),
     icon: readRowNonEmptyString(row, "icon"),
     localId: readRowString(row, "local_id"),
+    ...(organizationId !== null ? { organizationId } : {}),
     syncState: readContainerDocumentObjectSyncState(row, {
       localOnly: !readRowNonEmptyString(row, "document_id"),
     }),

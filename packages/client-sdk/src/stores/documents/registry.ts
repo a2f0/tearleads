@@ -192,6 +192,37 @@ export function requestDocumentStoreSync(state: {
   state.syncLane?.requestSync();
 }
 
+export function findRegisteredDocumentStoreByLocalId(
+  domainScope: DomainScope,
+  localId: string,
+): DocumentStoreFacade | null {
+  const registry = documentStoreRegistriesByScope.get(domainScope);
+  if (!registry) return null;
+  const storeKey = registry.storeKeysByLocalId.get(localId);
+  return storeKey ? (registry.storesByKey.get(storeKey) ?? null) : null;
+}
+
+export function unregisterDocumentStoreByLocalId(
+  domainScope: DomainScope,
+  localId: string,
+): void {
+  const registry = documentStoreRegistriesByScope.get(domainScope);
+  if (!registry) return;
+  const storeKey = registry.storeKeysByLocalId.get(localId);
+  if (!storeKey) return;
+  registry.storeKeysByLocalId.delete(localId);
+  const store = registry.storesByKey.get(storeKey);
+  registry.storesByKey.delete(storeKey);
+  if (store) {
+    registry.supersededStores.delete(store);
+  }
+  for (const [docId, mappedKey] of registry.storeKeysByDocumentId) {
+    if (mappedKey === storeKey) {
+      registry.storeKeysByDocumentId.delete(docId);
+    }
+  }
+}
+
 export function requestRegisteredDocumentRemoteSync(
   domainScope: DomainScope,
   localId: string,

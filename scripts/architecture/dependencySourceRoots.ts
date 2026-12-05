@@ -27,6 +27,10 @@ export const deploymentTargetSourceRoots = workspaceRegistry
   .filter((workspace) => workspace.role === "deployment-target")
   .map((workspace) => packageSourceRoot[workspace.key]);
 
+export const testSupportSourceRoots = workspaceRegistry
+  .filter((workspace) => workspace.role === "test-support")
+  .map((workspace) => packageSourceRoot[workspace.key]);
+
 export const dependencyCruiserEntryPoints = workspaceRegistry.map(
   (workspace) => workspaceSourcePaths[workspace.key],
 );

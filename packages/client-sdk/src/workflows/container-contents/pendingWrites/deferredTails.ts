@@ -183,7 +183,7 @@ function mapDeferredTailCandidate(
       objectKind === "container"
         ? readRowNonEmptyString(row, "container_remote_id")
         : readRowNonEmptyString(row, "stored_remote_id"),
-    status: "pending",
+    status: refusalCode === "remotely_purged" ? "blocked" : "pending",
     targetContainerId: null,
     updatedAt,
   };

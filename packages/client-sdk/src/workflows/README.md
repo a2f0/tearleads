@@ -599,13 +599,17 @@ details and returns an unsubscribe handle; see
 [`syncAttention.ts`](../data/sync/syncAttention.ts) defines the closed
 `SyncAttentionCategory` (`SYNC_ATTENTION_CATEGORIES`) and `SyncRefusalCode`
 (`SYNC_REFUSAL_CODES`) taxonomy plus `classifySyncRefusalCode`,
-`isSyncRefusalCode`, and `parseSyncRefusalCode`. Durable refusal codes persist on
-`documents.sync_failure_code` and `local_intents.failure_code`, and surface
-through `PendingWriteQueueItem` (`category`, `primaryRefusalCode`),
-`PendingWriteQueueOperation` (`category`, `refusalCode`),
-`ContainerDocumentObjectSyncState` (`status: "blocked"`, `category`,
-`refusalCode`), and `DocumentInfoLocalDetails` (`syncStatus`, `syncCategory`,
-`syncFailureCode`, `syncFailureMessage`, `syncFailureAttemptedAt`,
-`voidUpdateCount`, `peerPreemptionCount`).
+`isSyncRefusalCode`, `parseSyncRefusalCode`, and `LocalSyncNotice` /
+`LocalSyncNoticeKind`. Durable refusal codes persist on
+`documents.sync_failure_code` and `local_intents.failure_code`, while
+device-local notices (`local_sync_notices`) record auto-reverted container
+moves. Refusal state surfaces through `PendingWriteQueueItem` (`category`,
+`primaryRefusalCode`), `PendingWriteQueueOperation` (`category`,
+`refusalCode`), `ContainerDocumentObjectSyncState` (`status: "blocked"`,
+`category`, `refusalCode`), `DocumentInfoLocalDetails`, and `RecoverySummary`
+(including detached-organization orphans/folders and store-safe escape hatches
+`discardOrphanedDocument`, `discardLocalOnlyDocument`, `cancelDocumentMove`,
+`cancelContainerMove`, `discardBlockedContainerCreate`, and
+`copyDocumentToContainer`).
 
 [file-1]: ../../../../formal/local-trust/ContainerMoveReplay.tla

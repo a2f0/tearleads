@@ -120,6 +120,14 @@ Pin a reproducible open bug in a scenario file as `test.failing`; convert it
 to an ordinary regression after its fix. See the
 [package README](../../packages/bob-and-alice/README.md).
 
+[`packages/chaos-monkey`](../../packages/chaos-monkey/) reuses that harness to
+restore or tamper with the API's database and check what every device does
+next: refuse with a security incident, or converge once the API is honest
+again. It pins each way the fleet falls short by asserting today's behavior,
+so a fix fails the pin. Run it with
+`bun run check:package @tearleads/chaos-monkey`; see its
+[README](../../packages/chaos-monkey/README.md).
+
 ## Prerequisites
 
 Use a Git checkout with a known base (`origin/main` by default), not a source

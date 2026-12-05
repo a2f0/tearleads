@@ -162,7 +162,8 @@ export async function loadDocumentInfoSyncDiagnostics(input: {
   const syncState = createContainerDocumentObjectSyncState({
     blocked:
       placementIntent?.syncStatus === "blocked" ||
-      placementIntent?.syncStatus === "unavailable",
+      placementIntent?.syncStatus === "unavailable" ||
+      refusalCode === "remotely_purged",
     hasPendingIntent: placementIntent !== undefined,
     lastError,
     localOnly: input.localOnly,

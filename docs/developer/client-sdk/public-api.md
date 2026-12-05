@@ -790,13 +790,17 @@ identity trust domain is unset, or the local enrollment lookup fails or reports
 The root entry point exports the closed attention taxonomy from
 [`syncAttention.ts`](../../../packages/client-sdk/src/data/sync/syncAttention.ts):
 `SYNC_ATTENTION_CATEGORIES`, `SYNC_REFUSAL_CODES`, `SyncAttentionCategory`,
-`SyncRefusalCode`, `classifySyncRefusalCode`, `isSyncRefusalCode`, and
-`parseSyncRefusalCode`.
-`PendingWriteQueueOperation` replaces `blockedReason` with typed `refusalCode`
-and `category`, `PendingWriteQueueItem` exposes `primaryRefusalCode` and
-`category`, `ContainerDocumentObjectSyncState` adds `"blocked"`, `refusalCode`,
-and `category`, and `DocumentInfoLocalDetails` exposes local sync failure and
-void/preemption counts.
+`SyncRefusalCode`, `LocalSyncNotice`, `LocalSyncNoticeKind`,
+`classifySyncRefusalCode`, `isSyncRefusalCode`, and `parseSyncRefusalCode`.
+`ContainerDocumentQueries` exposes `getRecoverySummary`, `listLocalSyncNotices`,
+`dismissLocalSyncNotice`, and `accessibleOrganizationIds`-aware recovery
+queries (`RecoverySummary`, `RecoveryOrganizationQueryInput`).
+`ContainerDocumentLinks` adds store-safe `discardOrphanedDocument`,
+`discardLocalOnlyDocument`, `cancelDocumentMove` (`CancelDocumentMoveInput`,
+`CancelDocumentMoveResult`), and `copyDocumentToContainer`
+(`CopyDocumentToContainerInput`, `CopyDocumentToContainerResult`), and
+`ContainerContentsStore` adds `cancelContainerMove` and
+`discardBlockedContainerCreate`.
 
 ## Package Contract
 

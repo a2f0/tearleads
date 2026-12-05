@@ -133,13 +133,78 @@ test("a container-less local-only create records a terminal failure", async () =
   }
 });
 
-// Row 3 → row 1 under a null container scope: an orphan's authoritative
-// remote deletion must destroy local state exactly as it does for
-// container-scoped stores — the deletion path never consults the container.
-test("a null-scoped orphan destroys on authoritative deletion", async () => {
+// Row 3 → row 1 under a null container scope: authoritative remote deletion
+// settles without consulting the container — clean copies destroy immediately,
+// while copies with unsynced offline edits detach read-only into Recovery.
+test("a null-scoped orphan settles authoritative deletion by wiping clean copies and preserving dirty edits", async () => {
   const { close, execSql } = await createTestExecSql("orphan-remote-delete");
   try {
     await sqlDocumentsPersistence.ensureSchema(execSql);
+    await sqlDocumentsPersistence.saveDocument(
+      execSql,
+      {
+        accessEpoch: 1,
+        accessStateHash: null,
+        containerId: "tombstoned-container",
+        documentId: "remote-clean-orphan",
+        documentKind: "note",
+        id: "clean-orphan-doc",
+        snapshotEndVersion: "",
+        text: "synced note",
+        title: "synced note",
+      },
+      { updatedAt: "2026-07-23T14:19:12.658Z" },
+    );
+    const cleanRecord = await sqlDocumentsPersistence.loadDocument(
+      execSql,
+      "clean-orphan-doc",
+    );
+    if (!cleanRecord) {
+      throw new Error("expected seeded clean document record");
+    }
+    const cleanDoc = {} as unknown as DocumentState;
+    const resolveProjectionUserKey = () => null;
+    const cleanState = {
+      doc: cleanDoc,
+      listeners: new Set(),
+      localId: "clean-orphan-doc",
+      localWriteGeneration: 0,
+      locallyAcceptedUpdateIds: new Set(),
+      persistence: sqlDocumentsPersistence,
+      record: cleanRecord,
+      resolveProjectionUserKey,
+      runtime: {
+        auth: { isAuthenticated: true, organizationId: "org-1", userId: "u-1" },
+        crypto: {
+          encapsulationKeyPair: null,
+          signingKeyPair: null,
+          userEncryptionSecretKeys: [],
+        },
+        deleteDocumentPlacements,
+        infra: { documentProjectors: null, execSql },
+        state: { containerId: null, domainScope: "scope" },
+        util: { log: () => undefined },
+      },
+      snapshot: { attachments: [], attachmentStatusBySlotId: {}, ready: true },
+      startupProbe: { status: "wanted" },
+    } as unknown as DocumentStoreState;
+    const cleanGeneration = captureDocumentStoreSyncGeneration(
+      cleanState,
+      cleanDoc,
+    );
+    if (!cleanGeneration) {
+      throw new Error("expected a live document-store generation");
+    }
+    await deleteUpstreamDeletedDocument(
+      cleanState,
+      cleanGeneration,
+      cleanRecord,
+      "remote-clean-orphan",
+    );
+    expect(
+      await sqlDocumentsPersistence.loadDocument(execSql, "clean-orphan-doc"),
+    ).toBeFalsy();
+
     await sqlDocumentsPersistence.saveDocument(
       execSql,
       {
@@ -175,7 +240,6 @@ test("a null-scoped orphan destroys on authoritative deletion", async () => {
     }
 
     const doc = {} as unknown as DocumentState;
-    const resolveProjectionUserKey = () => null;
     const state = {
       doc,
       listeners: new Set(),
@@ -186,12 +250,18 @@ test("a null-scoped orphan destroys on authoritative deletion", async () => {
       record,
       resolveProjectionUserKey,
       runtime: {
+        auth: { isAuthenticated: true, organizationId: "org-1", userId: "u-1" },
+        crypto: {
+          encapsulationKeyPair: null,
+          signingKeyPair: null,
+          userEncryptionSecretKeys: [],
+        },
         deleteDocumentPlacements,
         infra: { documentProjectors: null, execSql },
         state: { containerId: null, domainScope: "scope" },
         util: { log: () => undefined },
       },
-      snapshot: { attachments: [], attachmentStatusBySlotId: {} },
+      snapshot: { attachments: [], attachmentStatusBySlotId: {}, ready: true },
       startupProbe: { status: "wanted" },
     } as unknown as DocumentStoreState;
     const generation = captureDocumentStoreSyncGeneration(state, doc);
@@ -206,15 +276,21 @@ test("a null-scoped orphan destroys on authoritative deletion", async () => {
       "remote-orphan",
     );
 
-    expect(
-      await sqlDocumentsPersistence.loadDocument(execSql, "orphan-doc"),
-    ).toBeFalsy();
+    const preserved = await sqlDocumentsPersistence.loadDocument(
+      execSql,
+      "orphan-doc",
+    );
+    expect(preserved).toMatchObject({
+      containerId: null,
+      documentId: "remote-orphan",
+      syncFailureCode: "remotely_purged",
+    });
     const pendingRows = await execSql(
       `SELECT COUNT(*) AS n FROM ${QUEUED_UPDATES_SQL}
        WHERE app_kind = 'documents' AND local_id = ?`,
       ["orphan-doc"],
     );
-    expect(Number(Reflect.get(pendingRows[0] ?? {}, "n") ?? -1)).toBe(0);
+    expect(Number(Reflect.get(pendingRows[0] ?? {}, "n") ?? -1)).toBe(1);
   } finally {
     close();
   }

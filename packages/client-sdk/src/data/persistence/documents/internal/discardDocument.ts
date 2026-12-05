@@ -94,7 +94,8 @@ async function loadDiscardCandidate(input: {
   if (
     !existingDocument?.documentId ||
     existingDocument.documentId !== expectedDocumentId ||
-    !existingDocument.containerId
+    !existingDocument.containerId ||
+    existingDocument.syncFailureCode === "remotely_purged"
   ) {
     return null;
   }

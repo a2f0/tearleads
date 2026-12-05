@@ -4,7 +4,7 @@ import {
   computeDocumentContentKeyPredecessorBridgeHash,
   type DocumentContentKeyKeyring,
   type DocumentContentKeyPredecessorBridge,
-  type KeyingVerificationError,
+  KeyingVerificationError,
   normalizeDocumentContentKeyKeyring,
   normalizeDocumentContentKeyPredecessorBridge,
   type SignedDocumentContentKeyBundle,
@@ -155,12 +155,10 @@ async function computeCarriedSignedBundleHash(
   try {
     return await computeDocumentContentKeyBundleHash(signedBundle);
   } catch (error) {
-    throw new DocumentContentKeyBundleError(
-      error instanceof Error
-        ? error.message
-        : "Document content-key signed bundle is invalid",
-      400,
-    );
+    if (error instanceof KeyingVerificationError) {
+      throw new DocumentContentKeyBundleError(error.message, 400);
+    }
+    throw error;
   }
 }
 
