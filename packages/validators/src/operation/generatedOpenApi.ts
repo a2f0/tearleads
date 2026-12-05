@@ -5276,6 +5276,7 @@ export type components = {
             events: components["schemas"]["RootAuditEventResponse"][];
             /** @description Opaque cursor for the next page, or null at the end. */
             nextCursor: string | null;
+            /** @description The designated operator organization, whose roster profiles name its administrators (the operators); null when none is designated. */
             operatorOrganizationId: string | null;
         } & {
             [key: string]: unknown;

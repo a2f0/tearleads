@@ -1,10 +1,13 @@
 import "../../../../test/helpers/msw/server";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import type { RootAuditEvent } from "@tearleads/client-sdk";
-import { fireEvent, within } from "@testing-library/react";
+import { fireEvent, waitFor, within } from "@testing-library/react";
 import { cleanupIdentityManagerTestEnvironment } from "../../../../test/helpers/identityManagerTestRuntime";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
-import { renderRootWithSession } from "../../../../test/helpers/renderRootConsole";
+import {
+  clickRootToolbarButton,
+  renderRootWithSession,
+} from "../../../../test/helpers/renderRootConsole";
 import * as OperatorNames from "./useOperatorNames";
 
 const OPERATOR_ID = "22222222-2222-4222-8222-222222222222";
@@ -65,7 +68,7 @@ test("an action newer than the console shows its operation id", async () => {
   }
 });
 
-test("operators and the identities they acted on show their roster names", async () => {
+test("operators and the identities they acted on show their roster names beside their keys", async () => {
   const names = spyOn(OperatorNames, "useOperatorNames").mockReturnValue({
     names: new Map([
       [OPERATOR_ID, "Ada Lovelace"],
@@ -92,12 +95,26 @@ test("operators and the identities they acted on show their roster names", async
     fireEvent.click(view.getByRole("button", { name: "Audit" }));
     const table = await view.findByRole("table", { name: "Audit events" });
     expect(
-      await within(table).findByRole("button", { name: "Ada Lovelace" }),
+      await within(table).findByRole("button", {
+        name: "Ada Lovelace (abababababab...abababab)",
+      }),
     ).toBeTruthy();
     expect(
-      within(table).getByRole("button", { name: "Grace Hopper" }),
+      within(table).getByRole("button", {
+        name: "Grace Hopper (11111111-111...11111111)",
+      }),
     ).toBeTruthy();
     expect(names).toHaveBeenLastCalledWith(OPERATOR_ORGANIZATION_ID);
+
+    // A refresh clears the rows but not the operator organization, so the
+    // roster's names stay loaded rather than reloading.
+    const before = names.mock.calls.length;
+    await clickRootToolbarButton(view, "Refresh");
+    await waitFor(() => expect(events).toHaveBeenCalledTimes(2));
+    await within(table).findByRole("button", {
+      name: "Ada Lovelace (abababababab...abababab)",
+    });
+    expect(names.mock.calls.slice(before)).not.toContainEqual([null]);
   } finally {
     events.mockRestore();
     names.mockRestore();

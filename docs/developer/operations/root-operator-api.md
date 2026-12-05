@@ -79,8 +79,9 @@ organization's reserved Admins group at the group's current signed state, so:
   cannot name anyone; instead each audit page names the operator
   organization, and while that is the signed-in organization the root
   console's audit view names operators, and any other member an event
-  targets, from the profiles on the device. Signed in elsewhere, it shows key
-  fingerprints and says where the names come from.
+  targets, from the profiles on the device. People choose their own profile
+  names, so each name is shown beside the key or ID it belongs to. Signed in
+  elsewhere, the view shows only keys and says where the names come from.
 - `requireRoot`, which runs after `requireAuth` on every route here, also
   applies the operator organization's per-member two-factor requirement: a
   session the organization requires a second factor of, and that did not pass

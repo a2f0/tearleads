@@ -12137,7 +12137,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The designated operator organization, whose roster profiles name its administrators (the operators); null when none is designated."
           }
         },
         "required": [

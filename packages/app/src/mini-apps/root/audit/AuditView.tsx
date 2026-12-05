@@ -1,6 +1,6 @@
 import type { RootAuditEvent } from "@tearleads/client-sdk";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import {
   MiniAppButton,
   MiniAppInput,
@@ -39,12 +39,6 @@ interface AuditLinks {
   onSelectOrganization: (organizationId: string) => void;
 }
 
-/** An event with the operator organization its listing page named. */
-interface AuditItem {
-  readonly event: RootAuditEvent;
-  readonly operatorOrganizationId: string | null;
-}
-
 const NO_NAMES: ReadonlyMap<string, string> = new Map();
 
 function OperatorNamesStatus({
@@ -73,6 +67,20 @@ function OperatorNamesStatus({
   }
 }
 
+/**
+ * A roster name beside the identifier it belongs to. People choose their own
+ * profile names, so in an audit trail the identifier stays visible.
+ */
+function namedIdentifier(
+  name: string | undefined,
+  identifier: string,
+  unnamed: string,
+): string {
+  return name === undefined
+    ? unnamed
+    : `${name} (${compactRootIdentifier(identifier)})`;
+}
+
 function AuditTarget({
   event,
   names,
@@ -89,8 +97,11 @@ function AuditTarget({
         onClick={() => onSelectIdentity(targetUserId)}
         title={targetUserId}
       >
-        {names.get(targetUserId) ??
-          `Identity ${compactRootIdentifier(targetUserId)}`}
+        {namedIdentifier(
+          names.get(targetUserId),
+          targetUserId,
+          `Identity ${compactRootIdentifier(targetUserId)}`,
+        )}
       </MiniAppTableActionButton>
     );
   }
@@ -135,10 +146,13 @@ function AuditRow({
                 onClick={() => links.onSelectIdentity(actorUserId)}
                 title={actorSigningKeyFingerprint ?? actorUserId}
               >
-                {names.get(actorUserId) ??
+                {namedIdentifier(
+                  names.get(actorUserId),
+                  actorSigningKeyFingerprint ?? actorUserId,
                   compactRootIdentifier(
                     actorSigningKeyFingerprint ?? actorUserId,
-                  )}
+                  ),
+                )}
               </MiniAppTableActionButton>
             ),
           action: (
@@ -176,6 +190,9 @@ export function AuditView({
   onSubjectChange: (subjectId: string | null) => void;
 }) {
   const tearleads = useTearleads();
+  const [operatorOrganizationId, setOperatorOrganizationId] = useState<
+    string | null
+  >(null);
   const { draft, draftIsIncomplete, updateDraft } = useAuditSubjectDraft(
     subjectId,
     onSubjectChange,
@@ -189,14 +206,14 @@ export function AuditView({
       if (!result.ok) {
         return result;
       }
-      const { events, nextCursor, operatorOrganizationId } = result.data;
+      // Kept apart from the page, which a refresh clears, so the roster
+      // names stay loaded across refreshes.
+      setOperatorOrganizationId(result.data.operatorOrganizationId);
       return {
         ok: true as const,
         data: {
-          items: events.map(
-            (event): AuditItem => ({ event, operatorOrganizationId }),
-          ),
-          nextCursor,
+          items: result.data.events,
+          nextCursor: result.data.nextCursor,
         },
       };
     },
@@ -204,9 +221,7 @@ export function AuditView({
   );
   const { items, error, loading, nextCursor, loadMore, refresh } =
     useRootPage(request);
-  const operatorNames = useOperatorNames(
-    items[0]?.operatorOrganizationId ?? null,
-  );
+  const operatorNames = useOperatorNames(operatorOrganizationId);
   const names =
     operatorNames.status === "named" ? operatorNames.names : NO_NAMES;
   const { columns, visibleColumnIds } = useMiniAppColumnSet(ROOT_AUDIT_COLUMNS);
@@ -238,9 +253,7 @@ export function AuditView({
         <MiniAppStatus>Enter a full user or organization ID.</MiniAppStatus>
       )}
       {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
-      {items.length > 0 && (
-        <OperatorNamesStatus operatorNames={operatorNames} />
-      )}
+      <OperatorNamesStatus operatorNames={operatorNames} />
       <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.list}>
         <MiniAppTable aria-label="Audit events" columns={columns}>
           {items.length === 0 ? (
@@ -248,7 +261,7 @@ export function AuditView({
               {loading ? "Loading audit events..." : "No audit events."}
             </MiniAppTableEmptyRow>
           ) : (
-            items.map(({ event }) => (
+            items.map((event) => (
               <AuditRow
                 columnIds={visibleColumnIds}
                 event={event}
