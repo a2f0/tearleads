@@ -19,6 +19,7 @@ import {
   lockUserDeviceChainsShared,
 } from "../../access/read/userDeviceHeads";
 import { sha256Hex } from "../../utils/sha256";
+import { isOperatorOrganization } from "../billing/operatorOrganizationBilling";
 import {
   assertOrganizationCanSync,
   OrganizationSyncDisabledError,
@@ -281,6 +282,20 @@ async function finalizeReplacementDefaultOrganization(
     throw new OrganizationProvisioningError(
       "Replacement finalization requires a replaced organization",
       400,
+    );
+  }
+  // Designation locks this row too, so the two serialize: the operator
+  // organization never becomes a personal one, whose owner cannot be removed
+  // from its Admins and so would hold root nobody could revoke.
+  await tx
+    .select({ organizationId: organizationBilling.organizationId })
+    .from(organizationBilling)
+    .where(eq(organizationBilling.organizationId, response.organizationId))
+    .for("update");
+  if (await isOperatorOrganization(tx, response.organizationId)) {
+    throw new OrganizationProvisioningError(
+      "The operator organization cannot become a personal organization",
+      409,
     );
   }
   try {

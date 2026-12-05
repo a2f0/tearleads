@@ -18,7 +18,7 @@ const rootSuspensionFailureResponses = {
  * Suspends an identity: its devices can no longer sign in, and every live
  * session is revoked. Repeating it is harmless and sweeps sessions again.
  * Refused with 409 for a root identity or the operator's own, since root
- * standing is managed only through the API CLI.
+ * standing is managed only through the operator organization's Admins.
  */
 export const suspendRootIdentityOperation = defineJsonOperation({
   auth: "session",

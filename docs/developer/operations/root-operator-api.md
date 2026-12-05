@@ -27,7 +27,7 @@ the client.
 | Read one run with each step's status, duration, counts, and error, and the console output its steps wrote | `GET /root/jobs/:jobId/runs/:runId` |
 | Page pending blob deletion lifecycle metadata across organizations, ordered by blob ID (optional filters: `cursor`, `limit` default 50 / max 100, and exact `organizationId`) | `GET /root/blobs/pending-deletion` |
 | Page recorded operator actions newest first, optionally only those involving one identity or organization (`subjectId`) | `GET /root/audit-events` |
-| Suspend a non-root identity: refuse its sign-in and revoke every live session (409 for a root identity) | `PUT /root/identities/:userId/suspension` |
+| Suspend a non-root identity: refuse its sign-in and revoke every live session (409 for an administrator of the operator organization) | `PUT /root/identities/:userId/suspension` |
 | Lift a suspension so the identity's devices can sign in again | `DELETE /root/identities/:userId/suspension` |
 
 ## Scheduled jobs
@@ -63,11 +63,48 @@ pages is refused with `400`; reload the history from its first page.
 
 ## Root access
 
-These routes run `requireAuth` then `requireRoot`, which admits only identities
-whose `users.is_root` flag is set. The flag is an operational boolean for
-internal staff and technical support, granted and revoked with the API CLI's
-`make-admin` / `revoke-admin` commands; it carries no
-[access-plane](../../access-plane.md) keys.
+Root is membership of the **operator organization**: the one
+[organization](../../glossary/principals.md#organization) designated in the
+`operator_organization` table, whose boolean primary key admits a single row.
+An identity holds root exactly while it is an administrator in that
+organization's reserved Admins group at the group's current signed state, so:
+
+- Granting and revoking root are ordinary signed Admins commits by the
+  operator organization's administrators; the client admits a new member only
+  on the administrator's direct trust in the newcomer's identity link. Being a
+  member without being an administrator confers nothing, nothing else confers
+  root, and with no designated organization no identity holds it.
+- Every operator is on one roster and, as an administrator, can read its
+  roster profiles, so the root console can label operators from them.
+- `requireRoot`, which runs after `requireAuth` on every route here, also
+  applies the operator organization's per-member two-factor requirement: a
+  session the organization requires a second factor of, and that did not pass
+  one, is refused with 403 and code `organization_two_factor_required`.
+- `GET /root/identities` reports `isRoot` and filters on `rootOnly` by the same
+  administration, `POST /auth/verify` returns it as `isRoot`, and suspension
+  refuses an operator.
+
+The API CLI's `designate-operator-org` command (wrapped by
+[`scripts/admin/designateOperatorOrg.sh`](../../../scripts/admin/designateOperatorOrg.sh))
+makes the designation; replacing a designated organization needs `--replace`.
+It refuses anyone's personal organization or the replacement provisioned for
+one (an owner cannot be removed from their personal organization's Admins), an
+organization being or already purged or past its purge date, one funded by a
+payment provider or with a checkout Stripe could still settle (one started
+within the last day), and one in a trial or holding sync seats, so designate
+an organization before starting its trial. It then gives the
+organization a sync entitlement that never lapses (`active`, with no provider,
+period, or trial; checkout, trials, and native purchases all refuse an active
+organization) and a sync seat for every current member. From then on the
+operator organization licenses one seat per member, however many there are,
+rather than a plan's fixed seats. A replaced organization's entitlement lapses
+as a revoked subscription's does: its seats are released in the seat ledger,
+and it may be purged after the usual grace. Purge never claims the designated
+organization, even if its billing lapsed anyway, since purging it would delete
+the membership every root check reads. RevenueCat and Stripe events for it are
+ignored, so no provider can replace its entitlement with one that lapses. See
+the [API CLI](../../../packages/api-cli/README.md#designate-operator-org).
+
 `users.last_active_at` is written by the session middleware's throttled
 activity path so operators can see when an identity was last seen.
 
@@ -83,9 +120,17 @@ identity or organization as its target, so it appears in that subject's audit
 trail. A request whose row cannot be written fails with a 500 instead of being answered
 unrecorded, and a suspension it carried is not applied; requests refused by
 `requireAuth` or `requireRoot` record nothing, while a suspension the route
-itself refuses is still recorded. The CLI's `make-admin` / `revoke-admin` record
-each change to `users.is_root` in the same table, with no actor, in the
-transaction that changes the flag.
+itself refuses is still recorded.
+
+Changes to who holds root are recorded in the transaction that makes them. A
+signed Admins commit on the operator organization records `root.access.grant`
+for each administrator it adds and `root.access.revoke` for each it removes,
+with the commit's signer as the actor and the organization as target. The
+CLI's designation records `root.operatorOrganization.designate` and the grants
+and revokes it implies (administrators of the new organization who were not
+administrators of the replaced one, and the reverse), with no actor. Group
+commits and designations both lock the organization's read-model head before
+reading its Admins, so neither misses the other's changes.
 
 ## Account suspension
 

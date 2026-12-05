@@ -17,6 +17,7 @@ export type RootAuditAction =
   | "root.jobs.list"
   | "root.jobs.runs.get"
   | "root.jobs.runs.list"
+  | "root.operatorOrganization.designate"
   | "root.organizations.dataUsage.get"
   | "root.organizations.get"
   | "root.organizations.identities.list"
@@ -31,12 +32,16 @@ export type RootAuditAction =
  *
  * The `/root` routes record one row before they read or change anything, and
  * a request whose row cannot be written is refused, so no operator lookup goes
- * unrecorded. The API CLI records each change to `users.is_root` here too.
- * Rows are platform records, not organization data: an organization purge
- * leaves them in place.
+ * unrecorded. Every change to who holds root is recorded in the transaction
+ * that makes it: a signed Admins commit on the operator organization records
+ * `root.access.grant` / `root.access.revoke` for each administrator it adds or
+ * removes, and the API CLI records `root.operatorOrganization.designate` with
+ * the grants and revokes a designation implies. Rows are platform records, not
+ * organization data: an organization purge leaves them in place.
  *
  * Columns:
- * - `actorUserId`: The root identity that made the request, or null when the
+ * - `actorUserId`: The identity that acted: the root identity that made the
+ *   request, or the administrator who signed an Admins commit. Null when the
  *   API CLI acted with database credentials.
  * - `action`: What was done — a root operation id such as
  *   `root.identities.get`, or `root.access.grant` / `root.access.revoke`.

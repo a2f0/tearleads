@@ -2,9 +2,9 @@ import { beforeAll, expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { users } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { registerUser } from "../../../test/helpers/registerUser";
+import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
 import { routeApp } from "../../routeApp";
 
 const root = createTestUser();
@@ -46,7 +46,7 @@ beforeAll(async () => {
   await registerUser(member);
   await authenticate(root);
   await authenticate(member);
-  await db.update(users).set({ isRoot: true }).where(eq(users.id, root.userId));
+  await grantTestRootAccess(root);
 
   // A request from a new address advances the member's session activity,
   // which is what persists users.last_active_at.

@@ -20,19 +20,6 @@ export async function getRootIdentity(
   return row ? toRootIdentitySummary(row) : null;
 }
 
-export async function isRootIdentity(
-  executor: DatabaseSession,
-  userId: string,
-): Promise<boolean> {
-  const [row] = await executor
-    .select({ isRoot: users.isRoot })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-
-  return row?.isRoot === true;
-}
-
 export async function findRootIdentityIdByFingerprint(
   executor: DatabaseSession,
   fingerprint: string,

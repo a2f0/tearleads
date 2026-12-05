@@ -9,6 +9,7 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import { organizationSeatPeriodKey } from "../../billing/organizationBilling";
 import { normalizeStripeSeatQuantity } from "../../billing/stripeSeatQuantity";
+import { isOperatorOrganization } from "./operatorOrganizationBilling";
 import { hasAppliedStripeExpiration } from "./stripeBindingPolicy";
 import { isSameBillingPeriod } from "./stripePeriodMatch";
 import { resolveStripeSeatBindingOrder } from "./stripeSeatBindingOrder";
@@ -347,7 +348,11 @@ async function bindOrganizationStripeSeatsInTransaction(
   if (!billing) {
     throw new Error("Organization billing not found for Stripe subscription");
   }
-  if (billing.status === "deleting" || billing.status === "purged") {
+  if (
+    billing.status === "deleting" ||
+    billing.status === "purged" ||
+    (await isOperatorOrganization(executor, binding.organizationId))
+  ) {
     return { status: "stale" };
   }
 

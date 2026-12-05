@@ -14,9 +14,8 @@ Usage: tearleads-api-cli <command>
 
 Commands:
   blob-store:list-keys [--prefix <prefix>] [--with-size]    List configured S3 blob store keys
-  make-admin <fingerprint|identity-link>      Grant root (global admin) access to the identity with this signing key fingerprint or verified identity link
+  designate-operator-org <organization-id> [--replace]    Make this organization the operator organization, whose administrators hold root
   migrate    Apply pending API database migrations
-  revoke-admin <fingerprint|identity-link>    Revoke root (global admin) access from the identity with this signing key fingerprint or verified identity link
 ```
 
 A missing command prints usage to stderr and exits `1`; an unknown command
@@ -108,60 +107,59 @@ For the deployed R2 buckets, use the repo wrapper — it reads the tier's
 scripts/admin/listBlobBucketKeys.sh <staging|prod> [prefix] [--with-size]
 ```
 
-### `make-admin` / `revoke-admin`
+### `designate-operator-org`
 
-Sets or clears `users.is_root` for the identity registered with the given
-signing key fingerprint (the 64-character lowercase hex value shown as
-`signingKeyFingerprint` in the app and API, copyable from Identity Manager in
-developer mode or from an organization roster entry), or named by an identity
-link (Identity Manager's **Copy identity link**). A link carries a user ID and a
-hash over its deployment's trust domain, that user ID, and both public keys; the
-command recomputes that hash from the keys registered for the user and refuses
-the link if they differ, so it never acts on the user ID alone. Root identities
-may call the API's internal `/root` operator routes, which back the root
-console's identity and organization lookups, reports, audit trail, and account
-suspension (see the [root operator
-API](../../docs/developer/operations/root-operator-api.md)). Root is a plain
-operational boolean for internal staff and technical support; it grants no
-access-plane keys and is never exposed as a user-facing feature.
+Makes an organization the **operator organization**. Root (the API's internal
+`/root` operator routes, which back the root console's identity and
+organization lookups, reports, audit trail, and account suspension; see the
+[root operator API](../../docs/developer/operations/root-operator-api.md#root-access))
+is administration of that organization (its reserved Admins group), so after
+designation its administrators grant and revoke root by adding and removing
+administrators in the app, each change a signed commit recorded in the root
+audit trail. Administrators can read the organization's roster profiles, so
+the root console can name every operator. Root grants
+no access-plane keys and is never exposed as a user-facing feature.
 
 ```bash
-tearleads-api-cli make-admin <fingerprint|identity-link>
-tearleads-api-cli revoke-admin <fingerprint|identity-link>
+tearleads-api-cli designate-operator-org <organization-id> [--replace]
 ```
 
-The command reads the database the same way `migrate` does (`API_DATABASE`
-defaults to `postgres`, connection variables from the environment). It prints
-whether the identity `is now root` or `was already root`, and fails with a
-non-zero exit when the argument is neither a fingerprint nor a complete
-identity link, extra arguments are passed, no identity is registered under that
-fingerprint or link user ID, or a link does not match the registered keys. A
-change is recorded in the root audit trail (`root_audit_events`, action
-`root.access.grant` or `root.access.revoke`, with no actor) in the transaction
-that changes the flag; a run that changes nothing records nothing. Root
-identities cannot be suspended, and granting root does not lift an existing
-suspension; lift it from the root console.
+Create the organization in the app first, as an organization of its own (not
+anyone's personal organization), and copy its ID before starting a trial for
+it. The command reads the
+database the same way `migrate` does (`API_DATABASE` defaults to `postgres`,
+connection variables from the environment). In one transaction it:
 
-To grant root, use the repo wrapper. For `staging` or `prod` it reads the
-tier's migration login from the `postgres` Terraform stack output
-(`api_connection`), as the API deploy does, and runs the command from source;
-`dev` uses the inherited Postgres environment or the development defaults:
+- refuses an unknown organization, anyone's personal organization or the
+  replacement provisioned for one, one being or already purged or past its
+  purge date, one funded by a payment provider or with a checkout Stripe could
+  still settle (one started within the last day), and one in a trial or
+  holding sync seats;
+- refuses to replace a designated organization unless `--replace` is given;
+- locks both organizations as group commits do, so a concurrent Admins or
+  Members commit lands either before the designation reads the groups or after
+  it commits;
+- records the designation, gives the organization a sync entitlement that never
+  lapses and a sync seat for every current member (later members get seats as
+  they join, with no plan limit), and lapses a replaced organization's
+  entitlement, releasing its seats (it may be purged after the usual grace
+  unless its administrators subscribe);
+- records `root.operatorOrganization.designate`, then `root.access.grant` for
+  each administrator who gains root and `root.access.revoke` for each who loses
+  it, all
+  with no actor (`root_audit_events`).
+
+It prints the organization and who gained or lost root. Designating the current
+organization again changes and records nothing. Administrators of the operator
+organization cannot be suspended; remove them from its Admins first.
+
+Use the repo wrapper. For `staging` or `prod` it reads the tier's migration
+login from the `postgres` Terraform stack output (`api_connection`), as the API
+deploy does, and runs the command from source; `dev` uses the inherited
+Postgres environment or the development defaults:
 
 ```bash
-scripts/admin/makeRoot.sh <dev|staging|prod> <fingerprint|identity-link>
-```
-
-To revoke root on a deployed tier, give `revoke-admin` the same connection in a
-private shell: read the tier's `api_connection` output
-(`terraform/scripts/run-postgres-stack.sh <tier> output -json api_connection`),
-unset any inherited `DATABASE_URL`, `POSTGRES_URL`, and `PG*` variables, and
-export `NODE_ENV=production`, `API_DATABASE=postgres`, `POSTGRES_HOST`,
-`POSTGRES_PORT` and `POSTGRES_USER` (the migration port and user),
-`POSTGRES_PASSWORD`, `POSTGRES_DATABASE`, `POSTGRES_SSL=true`, and
-`POSTGRES_SSL_REJECT_UNAUTHORIZED=true`. Then, from `packages/api-cli`:
-
-```bash
-bun src/index.ts revoke-admin <fingerprint>
+scripts/admin/designateOperatorOrg.sh <dev|staging|prod> <organization-id> [--replace]
 ```
 
 ## Local development

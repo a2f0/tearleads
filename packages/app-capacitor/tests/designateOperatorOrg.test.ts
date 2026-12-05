@@ -12,13 +12,14 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 
-// scripts/admin/makeRoot.sh grants root through the API CLI. Against a
-// deployed tier it must reach that tier's database with the migration login
-// over verified TLS, whatever connection the operator's shell inherited.
+// scripts/admin/designateOperatorOrg.sh designates the operator organization,
+// whose administrators hold root, through the API CLI. Against a deployed tier it
+// must reach that tier's database with the migration login over verified TLS,
+// whatever connection the operator's shell inherited.
 
 const pathKey = "PATH";
-const FINGERPRINT = "a".repeat(64);
-const SCRIPT = "scripts/admin/makeRoot.sh";
+const ORGANIZATION_ID = "0b3c5d7e-1f2a-4b3c-8d4e-5f6a7b8c9d0e";
+const SCRIPT = "scripts/admin/designateOperatorOrg.sh";
 // The fake CLI logs one field per connection input, "unset" when absent.
 const LOGGED_ENV = [
   "NODE_ENV",
@@ -41,12 +42,12 @@ async function executable(path: string, source: string) {
   await chmod(path, 0o755);
 }
 
-async function runMakeRoot(
+async function runDesignation(
   args: readonly string[],
   env: Record<string, string> = {},
 ) {
   const root = await realpath(
-    await mkdtemp(resolve(tmpdir(), "tearleads-make-root-")),
+    await mkdtemp(resolve(tmpdir(), "tearleads-designate-operator-")),
   );
   const log = resolve(root, "calls.log");
   const scratch = resolve(root, "tmp");
@@ -60,15 +61,15 @@ async function runMakeRoot(
       resolve(root, "bin/bun"),
       [
         "#!/bin/sh",
-        `printf '%s\\n' "bun|$(pwd -P)|$*${LOGGED_ENV.map((name) => `|\${${name}:-unset}`).join("")}" >> "$MAKE_ROOT_TEST_LOG"`,
-        `exit "\${MAKE_ROOT_TEST_BUN_EXIT:-0}"`,
+        `printf '%s\\n' "bun|$(pwd -P)|$*${LOGGED_ENV.map((name) => `|\${${name}:-unset}`).join("")}" >> "$DESIGNATE_TEST_LOG"`,
+        `exit "\${DESIGNATE_TEST_BUN_EXIT:-0}"`,
       ].join("\n"),
     );
     await executable(
       resolve(root, "terraform/scripts/run-postgres-stack.sh"),
       [
         "#!/bin/sh",
-        'printf \'terraform|%s\\n\' "$*" >> "$MAKE_ROOT_TEST_LOG"',
+        'printf \'terraform|%s\\n\' "$*" >> "$DESIGNATE_TEST_LOG"',
         'printf \'{"postgres_host":"fixture.pg.psdb.cloud","postgres_migration_port":"5432","postgres_db":"fixture-db","postgres_migration_user":"migration.user","postgres_migration_password":"migration-password"}\\n\'',
       ].join("\n"),
     );
@@ -77,7 +78,7 @@ async function runMakeRoot(
       env: {
         PATH: `${resolve(root, "bin")}:${process.env[pathKey] ?? ""}`,
         TMPDIR: scratch,
-        MAKE_ROOT_TEST_LOG: log,
+        DESIGNATE_TEST_LOG: log,
         ...env,
       },
       stdout: "pipe",
@@ -113,16 +114,19 @@ const inheritedConnection = {
 };
 
 test.each(["staging", "prod"])(
-  "%s grants with the migration login over verified TLS, ignoring inherited connections",
+  "%s designates with the migration login over verified TLS, ignoring inherited connections",
   async (tier) => {
-    const run = await runMakeRoot([tier, FINGERPRINT], inheritedConnection);
+    const run = await runDesignation(
+      [tier, ORGANIZATION_ID],
+      inheritedConnection,
+    );
     expect(run.exitCode, run.stderr).toBe(0);
     expect(run.calls).toEqual([
       `terraform|${tier} output -json api_connection`,
       [
         "bun",
         run.apiCliDir,
-        `src/index.ts make-admin ${FINGERPRINT}`,
+        `src/index.ts designate-operator-org ${ORGANIZATION_ID}`,
         "production",
         "postgres",
         "fixture.pg.psdb.cloud",
@@ -141,17 +145,17 @@ test.each(["staging", "prod"])(
   },
 );
 
-test("a failed grant exits non-zero and still removes the connection file", async () => {
-  const run = await runMakeRoot(["prod", FINGERPRINT], {
-    MAKE_ROOT_TEST_BUN_EXIT: "1",
+test("a failed designation exits non-zero and still removes the connection file", async () => {
+  const run = await runDesignation(["prod", ORGANIZATION_ID], {
+    DESIGNATE_TEST_BUN_EXIT: "1",
   });
   expect(run.exitCode).toBe(1);
   expect(run.calls).toHaveLength(2);
   expect(run.leftovers).toEqual([]);
 });
 
-test("dev grants with the inherited connection and never reads Terraform", async () => {
-  const run = await runMakeRoot(["dev", FINGERPRINT], {
+test("dev designates with the inherited connection and never reads Terraform", async () => {
+  const run = await runDesignation(["dev", ORGANIZATION_ID, "--replace"], {
     DATABASE_URL: "postgres://local/db",
   });
   expect(run.exitCode, run.stderr).toBe(0);
@@ -159,7 +163,7 @@ test("dev grants with the inherited connection and never reads Terraform", async
     [
       "bun",
       run.apiCliDir,
-      `src/index.ts make-admin ${FINGERPRINT}`,
+      `src/index.ts designate-operator-org ${ORGANIZATION_ID} --replace`,
       ...Array<string>(9).fill("unset"),
       "postgres://local/db",
       "unset",
@@ -170,20 +174,21 @@ test("dev grants with the inherited connection and never reads Terraform", async
 
 test.each([
   ["no arguments", []],
-  ["a missing fingerprint", ["prod"]],
-  ["an unknown tier", ["local", FINGERPRINT]],
-  ["an extra argument", ["prod", FINGERPRINT, "extra"]],
-  ["a malformed fingerprint", ["prod", FINGERPRINT.toUpperCase()]],
+  ["a missing organization ID", ["prod"]],
+  ["an unknown tier", ["local", ORGANIZATION_ID]],
+  ["an unknown flag", ["prod", ORGANIZATION_ID, "--force"]],
+  ["an extra argument", ["prod", ORGANIZATION_ID, "--replace", "extra"]],
+  ["a malformed organization ID", ["prod", ORGANIZATION_ID.toUpperCase()]],
 ])("%s fails before reading any connection", async (_name, args) => {
-  const run = await runMakeRoot(args);
+  const run = await runDesignation(args);
   expect(run.exitCode).toBe(1);
   expect(run.calls).toEqual([]);
   expect(run.stderr.length).toBeGreaterThan(0);
 });
 
 test("--help prints usage and succeeds", async () => {
-  const run = await runMakeRoot(["--help"]);
+  const run = await runDesignation(["--help"]);
   expect(run.exitCode).toBe(0);
-  expect(run.stdout).toContain("Usage: scripts/admin/makeRoot.sh");
+  expect(run.stdout).toContain("Usage: scripts/admin/designateOperatorOrg.sh");
   expect(run.calls).toEqual([]);
 });

@@ -38,6 +38,7 @@ export {
   jobRuns,
 } from "./jobRuns";
 export { documents, documentUpdateSpans, documentUpdates } from "./loro";
+export { operatorOrganization } from "./operatorOrganization";
 export {
   type OrganizationBillingInvoiceReason,
   organizationBillingInvoiceEvents,
@@ -48,11 +49,13 @@ export {
 } from "./organizationBillingLifecycleEvents";
 export { organizationReadModelHeads } from "./organizationReadModels";
 export {
+  LAPSED_BILLING_PURGE_GRACE_MS,
   organizationBilling,
   organizationBillingSeatAssignments,
   organizationBillingSeatEvents,
   organizationBillingStripeSeats,
   organizationRosterEntries,
+  organizationSeatPeriodKey,
   organizations,
 } from "./organizations";
 export { principalDirectoryBindings } from "./principalDirectoryBindings";

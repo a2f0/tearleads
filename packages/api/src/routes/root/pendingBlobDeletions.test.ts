@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { rootAuditEvents, users } from "@tearleads/api-shared/schema";
+import { rootAuditEvents } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { PendingBlobDeletionsResponseSchema } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import { seedPendingBlobDeletion } from "../../../test/helpers/pendingBlobDeletion";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
+import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
 import { createRouteApp, routeApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 
@@ -14,7 +15,7 @@ const path = "/root/blobs/pending-deletion";
 test("root authentication precedes validation; audited reads respect organization filters", async () => {
   const root = createTestUser();
   await registerAndAuthenticateWithOrganization(root);
-  await db.update(users).set({ isRoot: true }).where(eq(users.id, root.userId));
+  await grantTestRootAccess(root);
   const owner = createTestUser();
   const organizationId = await registerAndAuthenticateWithOrganization(owner);
   const pending = await seedPendingBlobDeletion(db, organizationId);
@@ -76,7 +77,7 @@ test("root authentication precedes validation; audited reads respect organizatio
 test("failed root audit prevents the queue transaction and leaks no pending metadata", async () => {
   const root = createTestUser();
   const organizationId = await registerAndAuthenticateWithOrganization(root);
-  await db.update(users).set({ isRoot: true }).where(eq(users.id, root.userId));
+  await grantTestRootAccess(root);
   const pending = await seedPendingBlobDeletion(db, organizationId);
   const runtime = getDefaultApiServiceRuntime();
   let queueTransactions = 0;

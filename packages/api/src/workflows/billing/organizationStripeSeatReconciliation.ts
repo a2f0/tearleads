@@ -2,10 +2,16 @@ import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billing";
 import { requestOrganizationStripeSeatSync } from "./stripeSeatState";
 
-/** Reconciles the provider-specific seat outbox after local seat accounting. */
+/**
+ * Reconciles the provider-specific seat outbox after local seat accounting.
+ * Neither a native subscription nor the operator organization has a Stripe
+ * plan to size: the operator organization's entitlement has no provider, and
+ * it licenses a seat per member, past the largest Stripe tier.
+ */
 export async function reconcileOrganizationStripeSeatState(input: {
   readonly executor: DatabaseSession;
   readonly hasStripeSubscription: boolean;
+  readonly isOperator: boolean;
   readonly licensedSeatCount: number;
   readonly now: Date;
   readonly organizationId: string;
@@ -13,8 +19,9 @@ export async function reconcileOrganizationStripeSeatState(input: {
   readonly seatPeriodKey: string;
 }): Promise<void> {
   if (
-    !input.hasStripeSubscription &&
-    getSyncBillingTierForNativeProduct(input.providerProductId)
+    input.isOperator ||
+    (!input.hasStripeSubscription &&
+      getSyncBillingTierForNativeProduct(input.providerProductId))
   ) {
     return;
   }

@@ -6,6 +6,7 @@ import {
   rootIdentitySelection,
   toRootIdentitySummary,
 } from "./identitySummary";
+import { holdsRootSql } from "./operatorOrganization";
 
 interface ListRootIdentitiesInput {
   /** Return identities registered strictly before this user, newest first. */
@@ -51,9 +52,7 @@ export async function listRootIdentities(
     conditions.push(eq(users.id, input.userId));
   }
   if (input.rootOnly) {
-    // The bare column repeats the partial index predicate of
-    // `users_root_created_at_id_idx` exactly.
-    conditions.push(sql`${users.isRoot}`);
+    conditions.push(holdsRootSql(users.id));
   }
   if (input.afterUserId !== undefined) {
     conditions.push(afterUserCondition(input.afterUserId));
