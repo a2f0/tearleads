@@ -32,14 +32,11 @@ describe("seedSyncRefusals.sh", () => {
     ["staging", "staging"],
     ["prod", "production"],
   ])(
-    "seeds %s into the caller's working directory unencrypted by default",
+    "seeds %s into the caller's working directory encrypted by default",
     (tier, env) => {
       const { code, stdout } = sandbox.run(tier);
       expect(code).toBe(0);
-      expect(stdout).toEqual([
-        ...setup,
-        seedRefusals(env, sandbox.caller, "[--key-stdin]", "[--no-password]"),
-      ]);
+      expect(stdout).toEqual([...setup, seedRefusals(env, sandbox.caller)]);
     },
   );
 
@@ -51,6 +48,7 @@ describe("seedSyncRefusals.sh", () => {
       "Dev Account",
       "--force",
       "--skip-remote",
+      "--no-password",
     );
     expect(relative).toMatchObject({
       code: 0,
@@ -66,13 +64,13 @@ describe("seedSyncRefusals.sh", () => {
       ],
     });
 
-    const encrypted = sandbox.run(
+    const stagingUnencrypted = sandbox.run(
       "staging",
       "/tmp/custom-refusals.tbu",
       "--identity=abcdef123456",
-      "--encrypt",
+      "--no-password",
     );
-    expect(encrypted).toMatchObject({
+    expect(stagingUnencrypted).toMatchObject({
       code: 0,
       stdout: [
         ...setup,
@@ -80,6 +78,7 @@ describe("seedSyncRefusals.sh", () => {
           "staging",
           "/tmp/custom-refusals.tbu",
           "[--identity=abcdef123456]",
+          "[--no-password]",
         ),
       ],
     });
@@ -104,6 +103,10 @@ describe("seedSyncRefusals.sh", () => {
     [
       ["staging", "--key-stdin"],
       "--key-stdin does not apply: it is the default unless --identity is given.",
+    ],
+    [
+      ["prod", "--no-password"],
+      "--no-password is not allowed on prod; omit it to export an encrypted archive.",
     ],
     [["staging", "--bogus"], "Unknown option --bogus"],
   ])(

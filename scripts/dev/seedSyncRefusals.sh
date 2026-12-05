@@ -13,32 +13,32 @@ http://localhost:3001; staging and prod are the deployed APIs.
 What it creates:
   1. Live remote states on the target API (unless --skip-remote): a "Sync
      Refusals" folder with a guide note, a trashed document and trashed folder,
-     and a read-only shared folder owned by a derived collaborator account.
-  2. A .tbu backup archive holding realistic local SQLite refusal and recovery
-     states (orphaned active-org and detached-org documents, detached retained
-     folders and pending folder moves, remotely_purged with preserved offline
-     edits, write_access_denied, two_factor_required, request_too_large,
-     rekey_attempts_exhausted, incoming_update_quarantined with voided updates
-     and peer preemptions, refused document moves, and blocked folder creates).
+     and a read-only shared folder owned by a persistent derived collaborator
+     account (registered automatically with --accept-terms; no cleanup path).
+  2. A .tbu backup archive holding your synced account state (without blobs)
+     plus 15 local SQLite refusal and recovery fixtures that stay inert when
+     restored and synced online.
 
 Restore the exported .tbu archive in Identity Manager -> Local Data -> Restore
 Backup to inspect every refusal and recovery surface locally.
 
 If [output-file] is omitted or is an existing directory, the CLI writes
-tearleads-sync-refusals-<timestamp>.tbu into your current directory.
+tearleads-sync-refusals-<timestamp>.tbu into your current directory. Archives
+are encrypted by default on every tier so synced account data is never written
+to disk unencrypted unintentionally.
 
 Options:
   --identity <id>     Sign in with a saved identity (fingerprint prefix or
                       label) from the Keychain or desktop keyring instead of
                       prompting for a one-time key with --key-stdin.
-  --encrypt           Prompt for a backup password instead of writing an
-                      unencrypted (--no-password) dev inspection archive.
+  --no-password       Write an unencrypted dev/staging inspection archive
+                      (refused on prod).
   --force             Overwrite an existing output .tbu file.
   --skip-remote       Skip creating remote collaborator and Trash fixtures;
                       only export the local refusal/recovery .tbu archive.
 
-Passes --accept-terms so creating the collaborator account works without an
-interactive prompt.
+Passes --accept-terms (unless --skip-remote) so creating the collaborator
+account works without an interactive prompt.
 EOF
 }
 
@@ -67,7 +67,7 @@ if [ "$#" -gt 0 ]; then
   esac
 fi
 
-encrypt=0
+no_password=0
 skip_remote=0
 remaining=$#
 while [ "$remaining" -gt 0 ]; do
@@ -84,8 +84,9 @@ while [ "$remaining" -gt 0 ]; do
     --identity=*)
       seed_set_identity "${option#--identity=}"
       ;;
-    --encrypt)
-      encrypt=1
+    --no-password)
+      no_password=1
+      set -- "$@" "$option"
       ;;
     --force)
       set -- "$@" "$option"
@@ -98,18 +99,19 @@ while [ "$remaining" -gt 0 ]; do
       seed_reject_managed_flag "$option"
       ;;
     *)
-      echo "Unknown option $option; the script takes --identity, --encrypt, --force, and --skip-remote." >&2
+      echo "Unknown option $option; the script takes --identity, --no-password, --force, and --skip-remote." >&2
       exit 1
       ;;
   esac
 done
 
-if [ -z "$output_file" ]; then
-  output_file="$PWD"
+if [ "$no_password" -eq 1 ] && [ "$SEED_TARGET" = "production" ]; then
+  echo "--no-password is not allowed on prod; omit it to export an encrypted archive." >&2
+  exit 1
 fi
 
-if [ "$encrypt" -eq 0 ]; then
-  set -- "$@" --no-password
+if [ -z "$output_file" ]; then
+  output_file="$PWD"
 fi
 
 if [ "$skip_remote" -eq 0 ]; then

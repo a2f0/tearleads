@@ -33,10 +33,11 @@ async function resolveLocalSeedTarget(
   session: CliSession,
   input: CommandInput,
   remote: SeedSyncRefusalsRemoteResult | null,
-): Promise<SeedSyncRefusalsLocalInput> {
+): Promise<SeedSyncRefusalsLocalInput & { readonly placedInRoot: boolean }> {
   if (remote) {
     return {
       organizationId: remote.organizationId,
+      placedInRoot: false,
       rootId: remote.rootId,
       signingPrivateKey: remote.signingPrivateKey,
       targetFolderId: remote.syncRefusalsFolderId,
@@ -57,6 +58,7 @@ async function resolveLocalSeedTarget(
   );
   return {
     organizationId: resolved.organizationId,
+    placedInRoot: existingFolder === undefined,
     rootId: resolved.rootId,
     signingPrivateKey: resolved.signingPrivateKey,
     targetFolderId: existingFolder?.id ?? resolved.rootId,
@@ -69,6 +71,7 @@ function reportSeedSyncRefusals(
     readonly encrypted: boolean;
     readonly fixtureCount: number;
     readonly outputPath: string;
+    readonly placedInRoot: boolean;
     readonly seededRemote: boolean;
     readonly summary: BackupSummary;
   },
@@ -79,10 +82,13 @@ function reportSeedSyncRefusals(
       "Warning: this sync-refusals archive is not encrypted (--no-password).",
     );
   }
+  const skippedMessage = result.placedInRoot
+    ? "Skipped remote refusal fixtures (--skip-remote); no Sync Refusals folder existed, so local fixtures were placed under your personal root."
+    : "Skipped remote refusal fixtures (--skip-remote); synced existing account state before seeding local refusals.";
   input.context.stdout(
     result.seededRemote
       ? "Seeded remote refusal fixtures: Sync Refusals folder + guide, Trash note + folder, and Read-Only Shared Refusals."
-      : "Skipped remote refusal fixtures (--skip-remote); synced existing account state before seeding local refusals.",
+      : skippedMessage,
   );
   input.context.stdout(
     printable(
@@ -164,7 +170,12 @@ export async function seedSyncRefusals(input: CommandInput): Promise<void> {
           signingFingerprint: session.sdk.identity.signingFingerprint,
         },
       });
-      return { exported, local, remote };
+      return {
+        exported,
+        local,
+        placedInRoot: personalAccount.placedInRoot,
+        remote,
+      };
     },
     {
       automaticSessionRenewal: false,
@@ -177,6 +188,7 @@ export async function seedSyncRefusals(input: CommandInput): Promise<void> {
     encrypted: password !== undefined,
     fixtureCount: result.local.fixtureCount,
     outputPath,
+    placedInRoot: result.placedInRoot,
     seededRemote: result.remote !== null,
     summary: result.exported.summary,
   });

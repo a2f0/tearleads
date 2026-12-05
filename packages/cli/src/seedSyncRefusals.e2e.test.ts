@@ -129,6 +129,7 @@ async function inspectRemoteRefusalFixtures(
           (membership) => membership.organizationId,
         ),
         collaboratorOrgCount: collaboratorMemberships.length,
+        personalFolderNames: personalFolders.map((node) => node.name),
         readOnlySharedDocCount,
         readOnlySharedFolder,
         readOnlySharedFolderCount,
@@ -364,8 +365,19 @@ test("seed-sync-refusals seeds live remote fixtures and exports a .tbu archive w
     name: "Read-Only Shared Refusals",
   });
   expect(remoteState.readOnlySharedDocCount).toBe(1);
+  // Prove the seeding run itself never leaked local-only fixtures to the API.
+  expect(
+    remoteState.personalFolderNames.some(
+      (name) =>
+        name.startsWith("Blocked Folder:") ||
+        name === "Former Team Retained Folder" ||
+        name === "Detached Pending Folder Move",
+    ),
+  ).toBe(false);
 
-  // Restore into a fresh SDK and run a live online sync pass.
+  // Restore into a fresh SDK and run a live online sync pass. This guards the
+  // SDK inertness invariants (unavailable moves, document_id=NULL under held
+  // path_too_deep creates, and listed foreign_container_create adoption).
   const { afterSync, beforeSync, syncRequests } =
     await restoreAndRunLiveOnlineSync(archivePath, {
       accessibleOrganizationIds: remoteState.accessibleOrganizationIds,

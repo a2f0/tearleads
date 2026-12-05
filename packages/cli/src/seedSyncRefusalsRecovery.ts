@@ -4,16 +4,21 @@ import { deriveSeedLocalId, deriveSeedUuid } from "./seedAccount";
 import { SYNC_REFUSALS_NAMESPACE } from "./seedSyncRefusalsRemote";
 import type { CliSession } from "./session";
 
-// Compile-time assertions that every SQL column written by the refusal seeder
-// still exists on the SDK's Drizzle SQLite schema.
+// Compile-time column checks for tables exposed on `clientSQLiteSchema`
+// (`containers`, `dormant_container_metadata`, `documents`,
+// `document_projection`, `document_container_projection`, `local_intents`).
+// Tables outside `clientSQLiteSchema` (`document_history_updates`,
+// `document_history_checkpoints`, `document_void_updates`,
+// `document_peer_preemptions`) are exercised end-to-end by
+// `seedSyncRefusals.e2e.test.ts`.
 const S = clientSQLiteSchema;
 const C = {
-  containerAccessStateHash: S.documents.accessStateHash.name,
   containerId: S.dormantContainerMetadata.containerId.name,
   containerMetadataDocId: S.containers.metadataDocumentId.name,
   containerOrgId: S.containers.organizationId.name,
   containerParentId: S.containers.parentId.name,
   containerUpdatedAt: S.containers.localUpdatedAt.name,
+  docAccessStateHash: S.documents.accessStateHash.name,
   docAppKind: S.documents.appKind.name,
   docId: S.documents.documentId.name,
   docLocalId: S.documents.localId.name,
@@ -25,13 +30,20 @@ const C = {
   docUpdatedAt: S.documents.updatedAt.name,
   dormantOrgId: S.dormantContainerMetadata.organizationId.name,
   dormantRetainedAt: S.dormantContainerMetadata.retainedAt.name,
+  intentCreatedAt: S.localIntents.createdAt.name,
   intentFailureCode: S.localIntents.failureCode.name,
   intentHoldKind: S.localIntents.holdKind.name,
+  intentId: S.localIntents.id.name,
   intentLane: S.localIntents.lane.name,
   intentLastAttemptedAt: S.localIntents.lastAttemptedAt.name,
   intentLastError: S.localIntents.lastError.name,
+  intentLocalId: S.localIntents.localId.name,
+  intentReplaceLinked: S.localIntents.replaceLinkedContainers.name,
+  intentSourceContainerId: S.localIntents.sourceContainerId.name,
   intentSubjectId: S.localIntents.subjectId.name,
   intentSyncStatus: S.localIntents.syncStatus.name,
+  intentTargetContainerId: S.localIntents.targetContainerId.name,
+  intentType: S.localIntents.intentType.name,
   intentUpdatedAt: S.localIntents.updatedAt.name,
   projContainerId: S.documentProjection.containerId.name,
   projDocId: S.documentProjection.documentId.name,
@@ -267,8 +279,10 @@ async function seedDetachedPendingFolderMove(
   );
   await execSql(
     `INSERT OR REPLACE INTO local_intents (
-       id, lane, intent_type, subject_id, target_container_id, source_container_id,
-       sync_status, failure_code, last_error, last_attempted_at, created_at, updated_at
+       ${C.intentId}, ${C.intentLane}, ${C.intentType}, ${C.intentSubjectId},
+       ${C.intentTargetContainerId}, ${C.intentSourceContainerId},
+       ${C.intentSyncStatus}, ${C.intentFailureCode}, ${C.intentLastError},
+       ${C.intentLastAttemptedAt}, ${C.intentCreatedAt}, ${C.intentUpdatedAt}
      ) VALUES (?, 'container.move', 'container.move', ?, ?, ?, 'blocked', 'missing_local_container', ?, ?, ?, ?)`,
     [
       deriveSeedUuid(

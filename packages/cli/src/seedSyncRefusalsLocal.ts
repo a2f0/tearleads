@@ -294,9 +294,11 @@ async function seedRefusedDocumentMoves(
     });
     await execSql(
       `INSERT OR REPLACE INTO local_intents (
-         id, lane, intent_type, subject_id, local_id, target_container_id,
-         source_container_id, replace_linked_containers, sync_status,
-         failure_code, last_error, last_attempted_at, created_at, updated_at
+         ${C.intentId}, ${C.intentLane}, ${C.intentType}, ${C.intentSubjectId},
+         ${C.intentLocalId}, ${C.intentTargetContainerId},
+         ${C.intentSourceContainerId}, ${C.intentReplaceLinked},
+         ${C.intentSyncStatus}, ${C.intentFailureCode}, ${C.intentLastError},
+         ${C.intentLastAttemptedAt}, ${C.intentCreatedAt}, ${C.intentUpdatedAt}
        ) VALUES (?, 'document.placement', 'document.move', ?, ?, ?, ?, 1, 'unavailable', ?, ?, ?, ?, ?)`,
       [
         deriveSeedUuid(
@@ -368,7 +370,7 @@ async function seedBlockedFolderCreates(
   );
   await execSql(
     `UPDATE documents
-     SET ${C.docId} = ?, ${C.containerAccessStateHash} = 'seed-foreign-access-hash'
+     SET ${C.docId} = ?, ${C.docAccessStateHash} = 'seed-foreign-access-hash'
      WHERE ${C.docAppKind} = 'container-metadata' AND ${C.docLocalId} = ?`,
     [foreignMetadataDocId, foreignParentId],
   );
@@ -440,9 +442,7 @@ export async function seedSyncRefusalsLocalState(
     "detached-former-team-org",
   );
 
-  await ensureRefusalTables(
-    session.sdk.database.requireExecSql("seed-sync-refusals"),
-  );
+  await ensureRefusalTables(execSql);
 
   const blockedCreates = await seedBlockedFolderCreates(
     session,

@@ -56,16 +56,16 @@ seed_reject_managed_flag() {
 }
 
 seed_run_tearleads() {
-  script_dir=$1
-  command_name=$2
+  _seed_script_dir=$1
+  _seed_command_name=$2
   shift 2
 
-  cd "$script_dir/../.." || exit 1
+  cd "$_seed_script_dir/../.." || exit 1
   bun install
   bun run build:runtime
   if [ -n "$SEED_IDENTITY_ARG" ]; then
-    bun run tearleads "$command_name" --env "$SEED_TARGET" "$SEED_IDENTITY_ARG" "$@" --trace
+    bun run tearleads "$_seed_command_name" --env "$SEED_TARGET" "$SEED_IDENTITY_ARG" "$@" --trace
   else
-    bun run tearleads "$command_name" --env "$SEED_TARGET" --key-stdin "$@" --trace
+    bun run tearleads "$_seed_command_name" --env "$SEED_TARGET" --key-stdin "$@" --trace
   fi
 }
