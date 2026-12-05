@@ -92,8 +92,8 @@ test("GET /documents/:documentId/dek-log validates ids, enforces read access, sc
   const childAKek = await kekStateFromContainerResponse(sharedChildA);
 
   // Create in root (epoch 1), additively link childA (epoch 1), commit an
-  // update, unlink root without a rotation baseline (epoch 2, now only in
-  // childA), and additively link childB (epoch 2 -> {childA, childB}).
+  // update, unlink root (epoch 2, now only in childA), and additively link
+  // childB (epoch 2 -> {childA, childB}).
   const created = await createDocument({ owner, root });
   const linkAReq = await buildDocumentLinkRequest({
     child: sharedChildA,
@@ -141,7 +141,6 @@ test("GET /documents/:documentId/dek-log validates ids, enforces read access, sc
     unlinkedContainer: root,
     unlinkedContainerPath: [root.bundle],
   });
-  delete unlinkRootReq.rotationBaseline;
   const unlinkRes = await postJson(
     owner.token,
     `/documents/${created.id}/unlink`,
@@ -253,7 +252,7 @@ test("POST /documents rejects unsigned, forged-signature, and mismatched-signer 
   });
   expect(tamperedRes.status).toBe(403);
 
-  // 3. Signed by another user (not the authenticated actor) -> 400/403.
+  // 3. Signed by another user (not the authenticated actor) -> 403 (signer_mismatch).
   const wrongSignerReq = await createDocumentRequest({ owner, root });
   const wrongSignedBundle = wrongSignerReq.contentKeyBundle.signedBundle;
   if (!wrongSignedBundle) throw new Error("Expected signedBundle");
@@ -268,5 +267,5 @@ test("POST /documents rejects unsigned, forged-signature, and mismatched-signer 
       },
     },
   });
-  expect([400, 403]).toContain(wrongSignerRes.status);
+  expect(wrongSignerRes.status).toBe(403);
 });

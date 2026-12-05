@@ -38,7 +38,6 @@ run_fast_checks() {
   step_timings_run openapi-tests bun run test:openapi:compatibility
   step_timings_run protocol-model-tests bun run test:protocol-models
   run_model_check_inline protocol-models
-  step_timings_run protocol-traces bun run check:protocol-traces
   step_timings_run protocol-projection bun run check:protocol-projection
   run_model_check_inline protocol-negative-controls
   step_timings_run no-brick-projection bun run check:no-brick-projection

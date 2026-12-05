@@ -109,7 +109,6 @@ const ignoredPathPatterns = [
   // drift check rather than edited by hand.
   /^docs\/openapi\.json$/,
   /^packages\/validators\/src\/operation\/generatedOpenApi\.ts$/,
-  /^formal\/document-sync\/BaselineDominanceTraces\.json$/,
   /^formal\/lean\/vectors\/[^/]+\.json$/,
   // `bun run generate:test-timings` rewrites these Bun --timings tables.
   /^packages\/[^/]+\/test-timings\.json$/,

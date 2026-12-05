@@ -65,10 +65,6 @@ index](./models.md) and carries no map table.
 
 ## Trace bridges
 
-`BaselineDominance` exports every bounded behavior into a committed fixture that
-the production kernels replay; see its
-[trace bridge](./document-sync/BaselineDominance.md#trace-bridge).
-
 Two checks run in the implementation-to-model direction.
 `bun run check:protocol-projection` (part of `check:fast`) records
 fault-injected runs of the real probe and interest seams and replays them as
@@ -102,9 +98,7 @@ exactly the named violation.
 A control shows that removing one rule produces a failing path. It does not show
 that every other property in the model is meaningful, that every action is
 reachable, or that the intended successful path stays reachable with every
-production rule on. Every registered model has at least one control, apart
-from `BaselineDominanceTraceExport`, which only exports `BaselineDominance`'s
-behaviors.
+production rule on. Every registered model has at least one control.
 
 ## Limits of the suite
 

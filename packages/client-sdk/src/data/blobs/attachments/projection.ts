@@ -8,7 +8,10 @@ import type {
   BlobContentKeyBundleResponse,
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
-import { assertDocumentKekPathsCurrent } from "../../documents/shared/containerKek";
+import {
+  assertContainerKeyPublicKeyMatchesSecret,
+  assertDocumentKekPathsCurrent,
+} from "../../documents/shared/containerKek";
 import {
   deriveDocumentTargetWithPublicKeyFromProjection,
   deriveDocumentTargetWithPublicKeyFromPublicPath,
@@ -72,10 +75,10 @@ export function verifiedBlobWrapTargetsFromDocumentProjection(input: {
   );
 }
 
-// Used by `unwrapBlobContentKey` to unwrap container KEKs for blob reads;
-// keeps the bare "Container writer projection KEK… could not be unwrapped"
-// message distinct from document-sync KEK unwrap context.
-async function collectContainerKeks(
+// Used by `unwrapBlobContentKey` and blob upload materialization to unwrap
+// authorizing container KEKs; keeps the bare "Container writer projection KEK…
+// could not be unwrapped" message distinct from document-sync KEK unwrap context.
+export async function collectBlobContainerKeks(
   input: {
     execSql?: ExecSql | undefined;
     secretKey: UnwrapSecretKey;
@@ -120,6 +123,7 @@ export async function wrapBlobContentKey(input: {
   readonly blobId: string;
   readonly contentKey: Uint8Array;
   readonly contentKeyEpoch: number;
+  readonly knownContainerKeks?: ReadonlyMap<string, Uint8Array> | undefined;
   readonly targets: readonly BlobContentKeyTarget[];
   readonly writerProjection: DocumentWriterProjectionResponse;
 }): Promise<BlobContentKeyTargetEnvelopeRequest[]> {
@@ -155,6 +159,12 @@ export async function wrapBlobContentKey(input: {
           `Blob target ${target.containerId} epoch ${target.containerKeyEpochId} is not a verified current head`,
         );
       }
+
+      await assertContainerKeyPublicKeyMatchesSecret({
+        containerId: target.containerId,
+        containerKeyPublicKey,
+        keyMaterial: input.knownContainerKeks?.get(target.containerKeyEpochId),
+      });
 
       const wrapped = await wrapContentKeyToContainerPublicKey({
         binding: {
@@ -203,7 +213,7 @@ export async function unwrapBlobContentKey(
     writerProjection: DocumentWriterProjectionResponse;
   } & ProjectionVerificationOptions,
 ): Promise<Uint8Array> {
-  const keksByEpochId = await collectContainerKeks({
+  const keksByEpochId = await collectBlobContainerKeks({
     execSql: input.execSql,
     secretKey: input.secretKey,
     writerProjection: input.writerProjection,

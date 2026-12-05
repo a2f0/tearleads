@@ -36,9 +36,8 @@ Run the smallest command that matches the handoff risk:
   processes at a time, longest recorded run first; set
   `PROTOCOL_TLC_PARALLELISM` to change that. CI splits the models across
   three runners with `PROTOCOL_MODEL_SHARD`.
-- `bun run check:protocol-traces` and `bun run check:protocol-projection`:
-  the TLC trace fixture drift check and the implementation-trace projection
-  (both also inside `check:fast`; both need the mise-pinned Java/TLA+ tools).
+- `bun run check:protocol-projection`: the implementation-trace projection
+  (also inside `check:fast`; needs the mise-pinned Java/TLA+ tools).
 - `bun run check:affected`: `check:fast`, TypeScript, and affected Turbo tests.
 - `bun run check`: `check:fast`, TypeScript, and the full Turbo test suite.
 - `bun run check:package <workspace-name> [test arguments...]`: build SQLite and

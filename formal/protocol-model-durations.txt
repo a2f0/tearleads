@@ -31,7 +31,6 @@
 1 formal/blob-attachments/AttachmentBindDocumentVersion.tla|formal/blob-attachments/AttachmentBindDocumentVersion.cfg
 1 formal/blob-attachments/AttachmentReaddReconcile.tla|formal/blob-attachments/AttachmentReaddReconcile.cfg
 1 formal/container-keying/ManifestHistory.tla|formal/container-keying/ManifestHistory.cfg
-1 formal/document-sync/BaselineDominanceTraceExport.tla|formal/document-sync/BaselineDominanceTraceExport.cfg
 1 formal/document-sync/ContentWriteAuthority.tla|formal/document-sync/ContentWriteAuthority.cfg
 1 formal/document-sync/DiscoveryLaneResumption.tla|formal/document-sync/DiscoveryLaneResumption.cfg
 1 formal/local-trust/DocumentMovePlacement.tla|formal/local-trust/DocumentMovePlacement.cfg

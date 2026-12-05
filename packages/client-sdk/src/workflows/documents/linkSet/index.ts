@@ -1,5 +1,4 @@
 import {
-  type AccessEvent,
   computeAccessManifestHash,
   computeDocumentContentKeyTargetHash,
   type DocumentContentKeyTarget,
@@ -279,7 +278,6 @@ type BuildMaterializedDocumentLinkSetMutationPlanInput = {
   execSql?: ExecSql | undefined;
   operation: DocumentLinkSetMutationOperation;
   signedAt?: string | undefined;
-  signedEvent?: AccessEvent | undefined;
   targetContainerProjection: ContainerWriterProjectionResponse;
   targetSecretKey: UnwrapSecretKey;
   writerProjection: DocumentWriterProjectionResponse;
@@ -378,7 +376,6 @@ export async function buildMaterializedDocumentLinkSetMutationPlan(
     operation: input.operation,
     priorEntries,
     signedAt: input.signedAt,
-    signedEvent: input.signedEvent,
     targetContainerProjection: input.targetContainerProjection,
     targetEnvelopes,
     writerProjection: input.writerProjection,

@@ -4,11 +4,7 @@
   "tasks": {
     "test": {
       "env": ["TEARLEADS_TEST_FAST_SIGNATURES"],
-      "inputs": [
-        "$TURBO_EXTENDS$",
-        "$TURBO_ROOT$/docs/openapi.json",
-        "$TURBO_ROOT$/formal/document-sync/BaselineDominanceTraces.json"
-      ]
+      "inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/docs/openapi.json"]
     }
   }
 }

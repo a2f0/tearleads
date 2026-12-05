@@ -387,7 +387,6 @@ export function createDocumentStorePersistence(): DocumentsPersistence & {
 
   return withMemoryOrphanBlobReclaims({
     getState: () => state,
-    supportsAtomicRecoveryHistoryPruning: true,
     ...createDocumentReadPersistence(state),
     ...createMemoryPullContinuationPersistence(
       state,

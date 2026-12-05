@@ -47,7 +47,7 @@
     "src/shell/pane/tests/DualPaneProvider.orgProfile.test.tsx": 8314,
     "src/shell/pane/tests/DualPaneProvider.move.test.tsx": 8305,
     "src/mini-apps/system-monitor/requests/SystemMonitorRequests.restore.test.tsx": 7889,
-    "src/stores/containers/documentMoveBusyRetry.test.ts": 7672,
+    "src/stores/containers/documentMoveDuringAutosave.test.ts": 7672,
     "src/stores/containers/shareRenameRace.test.ts": 7369,
     "src/shell/pane/tests/Pane.documentHistory.test.tsx": 6993,
     "src/shell/pane/tests/DualPaneProvider.discoveryFirstBootstrap.test.tsx": 6639,

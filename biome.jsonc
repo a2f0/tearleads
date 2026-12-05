@@ -216,7 +216,6 @@
     {
       "includes": [
         "docs/openapi.json",
-        "formal/document-sync/BaselineDominanceTraces.json",
         "formal/lean/lake-manifest.json",
         "formal/lean/vectors/transparency.json"
       ],

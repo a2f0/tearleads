@@ -450,7 +450,6 @@
     "src/documents/documentUpdateByteFloors.test.ts": 39,
     "src/workflows/documents/mutations/purgeDocumentRows.test.ts": 39,
     "src/workflows/billing/stripeSeatState.test.ts": 37,
-    "src/documents/documentBaselineDominanceTraceReplay.test.ts": 35,
     "src/workflows/blobs/gc/reclaimDereferencedBlobsFairness.test.ts": 34,
     "src/workflows/documents/mutations/syncResponseUpdates.test.ts": 33,
     "src/access/write/blobBindingScope.test.ts": 31,

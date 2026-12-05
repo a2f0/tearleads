@@ -62,32 +62,17 @@ named invariant:
 - `RedirectKeepsCurrentEpoch = FALSE` drops every covered update rather than
   only older-epoch ones, violating `CurrentOrNewerUpdateIsServed`.
 
-## Trace bridge
+## Parity suite
 
 The invariants are stated with the same `Dominated`/`Older` operators that guard
 the action, so TLC alone verifies the redirect decision relative to those
-definitions, not the dominance definition itself. That same-predicate blind
-spot is closed by the trace bridge:
-[`BaselineDominanceTraceExport.tla`](./BaselineDominanceTraceExport.tla)
-(registered alongside the base model) prints every served behavior of a bounded
-configuration, `bun run generate:protocol-traces` canonicalizes those behaviors
-into the committed fixture
-[`BaselineDominanceTraces.json`](./BaselineDominanceTraces.json), and `bun run
-check:protocol-traces` fails `check:fast` when the fixture drifts from the
-model. The TypeScript replay suite
-[`packages/api/src/documents/documentBaselineDominanceTraceReplay.test.ts`](../../packages/api/src/documents/documentBaselineDominanceTraceReplay.test.ts)
-then drives every exported behavior through the real
-`selectServedSyncUpdates`/`isDocumentUpdateDominatedByBaseline` kernels with
-real Loro version vectors and through an independent componentwise-counter
-oracle. A mutation that weakens `VectorCovers`, deletes the older-epoch conjunct
-from `Dominated`, or bypasses raw-mode completeness changes the exported
-behaviors, so it fails the fixture drift check, and, if the fixture is
-regenerated, the kernel replay. The dominance semantics therefore have two
-independent executable ground truths: the parity suite below and the replayed
-TLC artifact, both run on every push and pull request via
-`test:protocol-conformance`.
+definitions, not the dominance definition itself. The TypeScript parity suite
+([`documentBaselineDominance.test.ts`](../../packages/api/src/documents/documentBaselineDominance.test.ts)),
+run on every push and pull request via `test:protocol-conformance`, checks
+`selectServedSyncUpdates`/`isDocumentUpdateDominatedByBaseline` directly against
+real Loro version vectors and an independent componentwise-counter oracle.
 
-The export prints whether the baseline is readable and what it covers, which
+The export notes below apply to the parity suite's dominance semantics:
 is all the kernels receive. Which segment carries an update and which segments
 are stored decide only whether a group is readable, so the fixture is the same
 2,048 behaviors it was when a baseline was one record.

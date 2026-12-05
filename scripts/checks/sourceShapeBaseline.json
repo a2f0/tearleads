@@ -88,8 +88,8 @@
       "bytes": 21345
     },
     "formal/document-sync/VoidUpdateProgress.tla": {
-      "lines": 732,
-      "bytes": 38101
+      "lines": 621,
+      "bytes": 31883
     },
     "packages/client-sdk/src/index.ts": {
       "lines": 838,

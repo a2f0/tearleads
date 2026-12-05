@@ -54,20 +54,9 @@ runtime never fails nor ends their process while the app is visible, so on
 them `FaultFreeDevicesCountNothing` checks that a hidden death counts nothing.
 Production counts a visible death on any device.
 
-A key rotation rebuilds history the device already accepted (`Rotate`), one
-update a window while the scope isolates. A death there is far likelier the
-rebuild's size or state than the update, so it counts toward the device's
-rotation of the document, never toward an update, and isolates the update
-(`DieRotating`, `rotationDeaths`). After `MaxAttempts` such deaths under one
-decoder the device starts no rotation of the document and leaves it to other
-members; nothing else it does waits on that, and no other device waits on it.
-A rebuild that completes below the limit (`RotateDone`), or a new decoder
-(`Upgrade`), starts over. Raw history also holds updates the device has not
-accepted; production reads a rotation page holding one as a sync pass reads
-it, so the model's pull reads stand for it. A window the process outlives
-clears the attempts of the updates it read (`CleanRead` in `Process` and
-`RotateDone`), so deaths far apart, with a read of the update between them,
-never add up to a void.
+A window the process outlives clears the attempts of the updates it read
+(`CleanRead` in `Process`), so deaths far apart, with a read of the update
+between them, never add up to a void.
 
 The model collapses a pull's pages into one served inbox (`Pull`) and one
 judging step (`Process`). A decoder upgrade may land between the two, which
@@ -103,8 +92,8 @@ The abstraction maps to production at these seams:
 | `RuntimeFailure` / `attempts` | `judgeUpdate` returning `runtime_failure` for [`isLoroRuntimeFailure`](../../packages/loro/src/runtimeFailure.ts), `LoroRuntimeFailureLedger.noteFailure`, and [`recordDocumentSyncRuntimeFailures`](../../packages/client-sdk/src/workflows/documents/sync/processedCursor.ts), which records the `loro_runtime` row and its `attempts` before the page is saved, and in the same transaction stops the lifetime's windows counting ([`markLoroWindowsNotCountingInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/loroWindowPersistence.ts)) |
 | `failedInLife` / `Restart` / `lifeAttempts` | [`processLoroRuntimeFailures`](../../packages/client-sdk/src/data/documents/shared/sync/loroRuntimeFailureLedger.ts), the ledger a process starts with, which counts only its first failure (`LoroRuntimeFailureLedger.hasFailed`); its first failure anywhere also calls `noteFailed`, whose marker makes [`judgeOrphanWindow`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts) isolate a window that lifetime held open (`endedFailed`); a window row [`settleDocumentSyncLoroWindow`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts) cannot delete keeps that marker standing (`noteUnsettledWindow`), and a claim in one database does not drop it (`forget`), since that lifetime's windows may stand in another |
 | `TrapperPending` / `Recycle` | the realm's runtime health ([`transitionLoroRuntimeHealth`](../../packages/client-sdk/src/data/documents/shared/sync/loroRuntimeHealthMachine.ts)), which the process ledger's first failure moves to `restartRequired` ([`createRealmLoroRuntimeFailures`](../../packages/client-sdk/src/data/documents/shared/sync/loroRuntimeFailureLedger.ts)); the app's [`RuntimeRestartNotice`](../../packages/app/src/shell/layout/RuntimeRestartNotice.tsx) offers Reload, and only the user's press calls [`prepareRuntimeRestart`](../../packages/client-sdk/src/workflows/documents/sync/runtimeRestart.ts), which drains the lifetime's read windows (`drainWindows`, through [`transitionLoroWindowDrain`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowDrainMachine.ts): no window admitted until the open ones close, or 10 seconds pass, and then for a hold of 5 seconds) before the page reloads, so a page that reloads at once leaves no window open; a page its user kept admits them again after the hold and asks for its restart again. A window still open at the reload ends with the page hidden, so it counts nothing, as the model's dropped inbox does |
-| `Die` / `Pending` | [`openDocumentSyncLoroWindow`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts), which commits the page's unsettled updates as a `document_loro_windows` row once `validateDocumentSyncUpdateImports` has built the reader's history and before it reads the first update (`beforeUpdateReads`); [`closeDocumentSyncLoroWindowInTransaction`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts) deletes it in the page's save, and `settleDocumentSyncLoroWindow` deletes it when no save commits. Each sync pass holds its own window ([`DocumentSyncLoroWindow`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts)) and deletes only the row that window wrote ([`deleteOwnLoroWindowInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/loroWindowPersistence.ts)), so two passes on one scope never settle each other's. The model's one window is the union of a lifetime's open windows across documents, passes, and databases: a row counts only while it is the lifetime's only open window (`openWindowCount`), and opening a second stops every row of the lifetime counting, in its transaction (`markLoroWindowsNotCountingInTransaction`) and in each other database the lifetime has a window open in ([`stopCountingElsewhere`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts)). Container metadata pulls, each page of a rotation's raw history and its settlement, a founding view, and each page of a history verification read served updates in windows of their own ([`judgeUnrecordedDocumentSyncImports`](../../packages/client-sdk/src/workflows/documents/sync/unrecordedImports.ts) for rotation's raw history, the founding view, and [`verifyDocumentHistory`](../../packages/client-sdk/src/workflows/documents/history/documentHistoryVerification.ts)), so every read of served updates is inside a window; a caller of `validateDocumentSyncUpdateImports` that passes no `beforeUpdateReads` marks the lifetime failed (`noteFailed`), so its death counts toward no update. A claim judges each orphan by the markers it read before deleting any row |
-| `Kill` / `Start` | [`claimDocumentSyncOrphanWindows`](../../packages/client-sdk/src/workflows/documents/sync/loroWindows.ts) in the next lifetime: [`createLoroLifetimes`](../../packages/client-sdk/src/data/documents/shared/sync/loroLifetime.ts) tells an ended lifetime by its released Web Lock, [`claimOrphansInTransaction`](../../packages/client-sdk/src/workflows/documents/sync/loroWindows.ts) settles only an orphan its own delete removed ([`deleteLoroWindowInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/loroWindowPersistence.ts)), so two tabs count one death once even on a host whose database worker does not keep their transactions apart, and `judgeOrphanWindow` counts a window [`loroWindowCounts`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts) opened as counting. A history verification's window never counts (`loroWindowCounts`) and its orphan is discarded (`judgeOrphanWindow`): no attempt, no suspect, and no rotation death, which the model leaves out (below); its row never takes the place of another window's on the scope ([`loroWindowTakesScopeRow`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts)), so a death beside a sync pass's window still isolates that window's updates. A window isolating suspects reads alone through the lifetime's window gate ([`transitionLoroWindowGate`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowGate.ts)), as the model's fairness on deaths assumes an isolated read does: no other window of the lifetime is open, and no read of a served update runs outside one. Loro work on accepted data may run beside it (another lane building its reader's history, the editor), which the residual on other work covers |
+| `Die` / `Pending` | [`openDocumentSyncLoroWindow`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts), which commits the page's unsettled updates as a `document_loro_windows` row once `validateDocumentSyncUpdateImports` has built the reader's history and before it reads the first update (`beforeUpdateReads`); [`closeDocumentSyncLoroWindowInTransaction`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts) deletes it in the page's save, and `settleDocumentSyncLoroWindow` deletes it when no save commits. Each sync pass holds its own window ([`DocumentSyncLoroWindow`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts)) and deletes only the row that window wrote ([`deleteOwnLoroWindowInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/loroWindowPersistence.ts)), so two passes on one scope never settle each other's. The model's one window is the union of a lifetime's open windows across documents, passes, and databases: a row counts only while it is the lifetime's only open window (`openWindowCount`), and opening a second stops every row of the lifetime counting, in its transaction (`markLoroWindowsNotCountingInTransaction`) and in each other database the lifetime has a window open in ([`stopCountingElsewhere`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts)). Container metadata pulls, a founding view, and each page of a history verification read served updates in windows of their own ([`judgeUnrecordedDocumentSyncImports`](../../packages/client-sdk/src/workflows/documents/sync/unrecordedImports.ts) for the founding view and [`verifyDocumentHistory`](../../packages/client-sdk/src/workflows/documents/history/documentHistoryVerification.ts)), so every read of served updates is inside a window; a caller of `validateDocumentSyncUpdateImports` that passes no `beforeUpdateReads` marks the lifetime failed (`noteFailed`), so its death counts toward no update. A claim judges each orphan by the markers it read before deleting any row |
+| `Kill` / `Start` | [`claimDocumentSyncOrphanWindows`](../../packages/client-sdk/src/workflows/documents/sync/loroWindows.ts) in the next lifetime: [`createLoroLifetimes`](../../packages/client-sdk/src/data/documents/shared/sync/loroLifetime.ts) tells an ended lifetime by its released Web Lock, [`claimOrphansInTransaction`](../../packages/client-sdk/src/workflows/documents/sync/loroWindows.ts) settles only an orphan its own delete removed ([`deleteLoroWindowInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/loroWindowPersistence.ts)), so two tabs count one death once even on a host whose database worker does not keep their transactions apart, and `judgeOrphanWindow` counts a window [`loroWindowCounts`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts) opened as counting. A history verification's window never counts (`loroWindowCounts`) and its orphan is discarded (`judgeOrphanWindow`): no attempt and no suspect, which the model leaves out (below); its row never takes the place of another window's on the scope ([`loroWindowTakesScopeRow`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts)), so a death beside a sync pass's window still isolates that window's updates. A window isolating suspects reads alone through the lifetime's window gate ([`transitionLoroWindowGate`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowGate.ts)), as the model's fairness on deaths assumes an isolated read does: no other window of the lifetime is open, and no read of a served update runs outside one. Loro work on accepted data may run beside it (another lane building its reader's history, the editor), which the residual on other work covers |
 | `HiddenKill` | the hidden marker `createLoroLifetimes` keeps in `localStorage` while the app is hidden with a window open; `judgeOrphanWindow` discards a window whose lifetime `endedHidden`. A lifetime that cannot keep markers (`keepsMarkers`) opens only windows that count nothing |
 | `suspects` | `document_loro_isolation`, through [`transitionLoroIsolation`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts); [`readDocumentSyncPageLimit`](../../packages/client-sdk/src/workflows/documents/sync/loroWindows.ts) makes the next pull send `maxPageUpdates`, and [`listMissingDocumentUpdatePage`](../../packages/api/src/documents/documentUpdateStore.ts) caps its page there |
 | `finalVoid` | a `loro_runtime` row with [`MAX_LORO_RUNTIME_ATTEMPTS`](../../packages/client-sdk/src/data/documents/shared/sync/loroRuntimeFailureLedger.ts) attempts, read back as a known void by [`recordedImportJudgements`](../../packages/client-sdk/src/workflows/documents/sync/processedCursor.ts) |
@@ -140,9 +129,7 @@ require that:
   evidence against an update;
 - an update is a final void only after `MaxAttempts` counted lifetimes with no
   read of it the process outlived between them
-  (`VoidOnlyAfterUninterruptedAttempts`);
-- a death rebuilding accepted history for a rotation never spends an update's
-  attempts (`RotationDeathsSpareUpdates`).
+  (`VoidOnlyAfterUninterruptedAttempts`).
 
 Its liveness property `DeviceEventuallyCurrent` requires that, once writes
 stop, every device holds exactly what a fresh reader on its own decoder holds,
@@ -190,10 +177,6 @@ asserts the named violation on every run:
   that held several: `KilledAttemptsAreIsolated` fails.
 - `CountHiddenKills = TRUE` counts a death after the app was hidden as a
   visible one: `FaultFreeDevicesCountNothing` fails.
-- `CountRotationKills = TRUE` counts a death in a rotation's window toward the
-  update it read, the behavior before this rule:
-  `RotationDeathsSpareUpdates` fails, and an honest update the device accepted
-  is voided one crash in a rotation at a time.
 - `KeepAttemptsOnCleanRead = TRUE` leaves the attempts of the updates a window
   the process outlived read. Failures on an update far apart, with a clean
   read of it between them, add up to a void:
@@ -202,37 +185,22 @@ asserts the named violation on every run:
   never asks for a reload, so after one counted failure a trapper holds the
   device for good: `DeviceEventuallyCurrent` fails.
 
-A [rotation baseline](../../docs/glossary/keys.md#rotation-baseline) is an
-ordered group of ordinary updates, its segments, so the model needs no state
-for one: `Judge` reads a segment as it reads any update, with the same
-verdicts, and a segment whose parents no earlier served update carries is
-void like any other. Its abstraction is unchanged from when a baseline was a
-snapshot the judge imported apart. The void rules version changed with that
-rule, which is an `Upgrade` here: a device judges again whatever it voided
-under the older judge.
-
-Outside the model: the rotation-baseline redirect of a pull's first page, which
-skips only updates after the cursor that the baseline covers
-([`BaselineDominance`](./BaselineDominance.md) checks that gate); AEAD failures
-and content keys, which [`ContentKeyCommitment`](./ContentKeyCommitment.md)
-checks, so no verdict or cursor depends on the key a reader holds; duplicate
-update ids, which still fail a page; a pull's pages beyond the collapse above,
-and a cursor withheld between them, which abandons the pull as an upgrade does;
-the per-page rebuild budget, whose deferred updates are served again as a
-shorter page would leave them; the retry delay between a process's attempts and
-its uncounted later failures, which only hold a pull as a stutter would; a
-founding view's window, which reads raw history the device may already have
-accepted and counts a death toward the update as a pull's window does (a final
-void the device already accepted then fails its founding view, while the device
-keeps holding it, outside the model's cursor and sync); a history
-verification's windows, which read raw history for a viewer and are charged
-with nothing (next paragraph); a page cut short by a runtime failure, whose
-earlier updates' attempts production also clears and the model keeps, which
-only makes voids likelier; a death in the live apply after a page's save, when
-the update is already accepted; the model's `Rotate`, `DieRotating`, and
-`RotateDone` actions, which are no longer exercised by the client SDK now that
-content-key rotations are baseline-free via sealed DEK keyrings (without raw
-history rotation rebuilds or per-document rotation-death accounting); a
+Outside the model: AEAD failures and content keys, which
+[`ContentKeyCommitment`](./ContentKeyCommitment.md) checks, so no verdict or
+cursor depends on the key a reader holds; duplicate update ids, which still
+fail a page; a pull's pages beyond the collapse above, and a cursor withheld
+between them, which abandons the pull as an upgrade does; the per-page rebuild
+budget, whose deferred updates are served again as a shorter page would leave
+them; the retry delay between a process's attempts and its uncounted later
+failures, which only hold a pull as a stutter would; a founding view's window,
+which reads raw history the device may already have accepted and counts a death
+toward the update as a pull's window does (a final void the device already
+accepted then fails its founding view, while the device keeps holding it,
+outside the model's cursor and sync); a history verification's windows, which
+read raw history for a viewer and are charged with nothing (next paragraph); a
+page cut short by a runtime failure, whose earlier updates' attempts production
+also clears and the model keeps, which only makes voids likelier; a death in
+the live apply after a page's save, when the update is already accepted; a
 document isolating suspects that waits longer than the window gate allows (30
 seconds) for other documents' windows to close, which then reads beside them
 and counts nothing, so it only delays progress as a stutter would; the record
@@ -250,14 +218,13 @@ History verification (`verifyDocumentHistory`, #2970) has no action in the
 model, and prose is enough for it. Each of its pages reads raw history in a
 `history` window. The process outliving that window clears no attempt, and
 the process dying in it leaves a row the next claim deletes without recording
-an attempt, a suspect, or a rotation death. So neither step changes
-`attempts`, `strikes`, `finalVoid`, `suspects`, or `rotationDeaths`: a
-`DieVerifying` action would change only the phase, as the restart of a
-process that counted nothing does, which the model already leaves out
-(`Restart`). An action that cannot change those variables cannot break an
-invariant stated over them, so checking it would check its own `UNCHANGED`
-clause. The risk is in the implementation, a history orphan judged as another
-kind's, and tests cover it: the table tests of `judgeOrphanWindow`,
+an attempt or a suspect. So neither step changes `attempts`, `strikes`,
+`finalVoid`, or `suspects`: a `DieVerifying` action would change only the
+phase, as the restart of a process that counted nothing does, which the model
+already leaves out (`Restart`). An action that cannot change those variables
+cannot break an invariant stated over them, so checking it would check its own
+`UNCHANGED` clause. The risk is in the implementation, a history orphan judged
+as another kind's, and tests cover it: the table tests of `judgeOrphanWindow`,
 `loroWindowCounts`, and `loroWindowClearsAttempts`, and the window tests in
 `loroWindowsHistory.test.ts`.
 
@@ -275,23 +242,20 @@ verdict, so no device's voids, cursor, or held operations depend on it.
 The configuration bounds two devices, two updates, two decoder versions, one
 state replacement, and two attempts over two process lifetimes on one device
 whose runtime can fail (`FaultyDevices`); the other device stands for readers
-whose runtime never fails, and no rotation. TLC explores 2,579,790 generated
-and 741,916 distinct states at depth 30 in about 3 minutes with one worker,
-reloads after a failure included (360,786 distinct without them); clearing the
-attempts of a read update merges states the count kept apart before. Before
-runtime failures the same bounds explored 51,547 distinct states, and three
-updates also passed (1,398,292 distinct states in about 5 minutes with one
-worker). The clean-read control runs
-against it, since only a replaced state serves an accepted update to a pull
-again. [`VoidUpdateProgressKills.cfg`](./VoidUpdateProgressKills.cfg) checks
-deaths with one decoder and no replacement: a killer at the second update, two
-other deaths, hidden or not, and two rotations, enough for two rotation deaths
-to make the rotation unavailable. TLC explores 579,394 generated and 202,145
-distinct states at depth 29 in about 30 seconds; the four death controls and
-the rotation control run against it.
-[`VoidUpdateProgressTraps.cfg`](./VoidUpdateProgressTraps.cfg) checks a
-trapper at the first update with one decoder, no replacement, and no restart
-but reloads: 7,689 generated and 2,940 distinct states at depth 19, in about
-a second; the reload control runs against it. The main configuration has no
-killer, trapper, or other death, so its state space is the one above. This is
-exhaustive bounded model checking, not an unbounded proof.
+whose runtime never fails. TLC explores 2,579,790 generated and 741,916
+distinct states at depth 30 in about 2.5 minutes with one worker, reloads after
+a failure included (360,786 distinct without them); clearing the attempts of a
+read update merges states the count kept apart before. Before runtime failures
+the same bounds explored 51,547 distinct states, and three updates also passed
+(1,398,292 distinct states in about 5 minutes with one worker). The clean-read
+control runs against it, since only a replaced state serves an accepted update
+to a pull again. [`VoidUpdateProgressKills.cfg`](./VoidUpdateProgressKills.cfg)
+checks deaths with one decoder and no replacement: a killer at the second
+update and two other deaths, hidden or not. TLC explores 233,306 generated and
+81,689 distinct states at depth 24 in about 12 seconds; the four death controls
+run against it. [`VoidUpdateProgressTraps.cfg`](./VoidUpdateProgressTraps.cfg)
+checks a trapper at the first update with one decoder, no replacement, and no
+restart but reloads: 7,689 generated and 2,940 distinct states at depth 19, in
+about a second; the reload control runs against it. The main configuration has
+no killer, trapper, or other death, so its state space is the one above. This
+is exhaustive bounded model checking, not an unbounded proof.

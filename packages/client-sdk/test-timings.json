@@ -920,7 +920,7 @@
     "src/workflows/containers/rematerialization/authoredPrincipalPolicyWarmer.test.ts": 79,
     "src/data/persistence/container-contents/containerHydrationGenerationReuse.test.ts": 78,
     "src/data/sqlite/migrations/localSchemaMigrations.updateCount.test.ts": 78,
-    "src/workflows/documents/syncPlan/postRotationReaderConvergence.test.ts": 78,
+    "src/workflows/documents/syncPlan/mixedEpochReaderConvergence.test.ts": 78,
     "src/stores/container-contents/documentWork/documentRecovery.test.ts": 77,
     "src/workflows/container-contents/tombstones/tombstoneMetadataBatchRetention.test.ts": 77,
     "src/Tearleads.dispose.test.ts": 76,

@@ -88,7 +88,6 @@ export function createDocumentsPersistence(): DocumentsPersistence & {
   });
   return withMemoryOrphanBlobReclaims({
     ...creationPersistence,
-    supportsAtomicRecoveryHistoryPruning: true,
     async commitDocumentMutation(execSql, input, saveClientProjection) {
       return commitMemoryDocumentMutation({
         execSql,

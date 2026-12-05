@@ -81,18 +81,11 @@ they must never reclaim bytes using only the current document's attachments.
 Store startup and local removal schedule this maintenance without waiting for
 byte storage. An awaited maintenance run includes all requested batches.
 
-An atomic raw-history recovery increments the canonical record's
+An atomic history recovery increments the canonical record's
 `recoveryGeneration`. Every enqueue, queued-update merge, and save compares the
 generation captured before it waited for the mutation queue; a stale writer
 returns a compare-and-set loss and reloads the recovered record rather than
-publishing old history.
-`supportsAtomicRecoveryHistoryPruning: true` declares that recovery checkpoint
-replacement, covered-history selection, and rejection of pending rows share
-the guarded `commitDocumentMutation(...)` transaction that advances
-`recoveryGeneration`; rotation raw-history recovery refuses an adapter without
-it. Every queued row is an ordinary update: the SDK builds a
-[rotation baseline](../../glossary/keys.md#rotation-baseline) for the request
-that rotates and never queues one.
+publishing old history. Every queued row is an ordinary update.
 
 `commitDocumentMutation(...)` conditionally writes an already-prepared mutation
 only when the complete expected durable record still matches. Its history

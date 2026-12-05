@@ -34,19 +34,10 @@ complete retained missing frontier. A baseline is a group of segments, and
 only a whole group is readable. `NoDataLoss` is stated against what the
 stored segments actually carry, and five controls show that the vector
 coverage check, the whole-group rule, coverage read from spans, raw-mode
-completeness, and keeping current-epoch updates each carry an invariant.
-Because the other invariants
-share the `Dominated`/`Older` operators with the serve action, TLC alone cannot
-check the dominance definition itself; the registered
-[`BaselineDominanceTraceExport.tla`](./BaselineDominanceTraceExport.tla)
-closes that blind spot by exporting every served behavior into the committed
-fixture
-[`BaselineDominanceTraces.json`](./BaselineDominanceTraces.json)
-(`bun run generate:protocol-traces`, drift-checked by
-`bun run check:protocol-traces`), which the TypeScript replay suite drives
-through the real dominance/redirect kernels and an independent
-componentwise-counter oracle on every push. See the
-[production mapping, trace bridge, bounds, and assumptions](./BaselineDominance.md).
+completeness, and keeping current-epoch updates each carry an invariant. The
+TypeScript parity suite checks the real dominance/redirect kernels against an
+independent componentwise-counter oracle on every push. See the
+[production mapping, bounds, and assumptions](./BaselineDominance.md).
 
 ## Deferred Document-Tail Settlement
 

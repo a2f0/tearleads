@@ -43,18 +43,12 @@ EXTENDS FiniteSets, Naturals, Sequences
 (* (HiddenKill): the user ended that lifetime, not the update. The command *)
 (* line's database is memory-only, so its windows end with it.            *)
 (*                                                                         *)
-(* A key rotation rebuilds history the device already accepted (Rotate),   *)
-(* reading it one update a window. A death there is far likelier the       *)
-(* rebuild's size or state than the update: it counts toward the device's  *)
-(* rotation, never an update, and isolates the update. After MaxAttempts  *)
-(* such deaths under one decoder the device starts no rotation and leaves *)
-(* it to other members; a completed rebuild below that, or a new decoder,  *)
-(* starts over. A window the process outlives (Process, RotateDone) clears *)
-(* the attempts of the updates it read, so deaths far apart cannot add up  *)
-(* to a void. A page a runtime failure cut short is not modelled as such a *)
-(* read: clearing fewer attempts only makes voids likelier. A founding     *)
-(* view reads accepted history in a window that counts as a pull's does;  *)
-(* it is left out (VoidUpdateProgress.md).                                *)
+(* A window the process outlives (Process) clears the attempts of the      *)
+(* updates it read, so deaths far apart cannot add up to a void. A page a  *)
+(* runtime failure cut short is not modelled as such a read: clearing      *)
+(* fewer attempts only makes voids likelier. A founding view reads         *)
+(* accepted history in a window that counts as a pull's does; it is left   *)
+(* out (VoidUpdateProgress.md).                                            *)
 (*                                                                         *)
 (* An update whose import always fails the runtime without ending the     *)
 (* process (Trappers) holds the device once its lifetime has failed: only *)
@@ -72,10 +66,9 @@ EXTENDS FiniteSets, Naturals, Sequences
 (* user starts.                                                           *)
 (* Other deaths, hidden or not, are bounded (MaxDeaths): a device whose   *)
 (* user hides the app at every death never counts a killer, the accepted  *)
-(* residual. Restarts and rotations are bounded too (MaxRestarts,         *)
-(* MaxRotations); a rotation closing its window is the device's own step. *)
+(* residual. Restarts are bounded too (MaxRestarts).                       *)
 (*                                                                         *)
-(* Sixteen switches each relax one rule, set safe in the registered       *)
+(* Fifteen switches each relax one rule, set safe in the registered        *)
 (* config:                                                                 *)
 (*   RefuseVoid           a void fails the whole pass (the old behavior)   *)
 (*   ImportCarriedOps     a span mismatch imports what the payload carries *)
@@ -98,8 +91,6 @@ EXTENDS FiniteSets, Naturals, Sequences
 (*                        toward its first                                 *)
 (*   CountHiddenKills     a death after the app was hidden counts as one   *)
 (*                        while visible                                    *)
-(*   CountRotationKills   a death in a rotation's window counts toward the *)
-(*                        update it read, not the rotation                 *)
 (*   KeepAttemptsOnCleanRead  a window the process outlived leaves the     *)
 (*                        attempts of the updates it read                  *)
 (*   RecycleRuntime       FALSE: the app asks for no reload, so a trapper  *)
@@ -108,12 +99,12 @@ EXTENDS FiniteSets, Naturals, Sequences
 
 CONSTANTS Devices, MaxUpdates, MaxDecoder, MaxReplacements,
           MaxAttempts, MaxRestarts, FaultyDevices, Killers, Trappers,
-          MaxDeaths, MaxRotations,
+          MaxDeaths,
           RefuseVoid, ImportCarriedOps, PullUsesCursor,
           KeepCursorOnUpgrade, IgnoreCursorVersion, IgnorePullPremise,
           MemoizeRuntimeFailure, CountEveryFailure, CursorPastUnsettled,
           RecordBeforeImport, IsolateKills, CountPageKills, CountHiddenKills,
-          CountRotationKills, KeepAttemptsOnCleanRead, RecycleRuntime
+          KeepAttemptsOnCleanRead, RecycleRuntime
 
 ASSUME /\ Devices # {}
        /\ IsFiniteSet(Devices)
@@ -127,7 +118,6 @@ ASSUME /\ Devices # {}
        /\ Trappers \subseteq 1..MaxUpdates
        /\ Killers \cap Trappers = {}
        /\ MaxDeaths \in Nat
-       /\ MaxRotations \in Nat
        /\ RefuseVoid \in BOOLEAN
        /\ ImportCarriedOps \in BOOLEAN
        /\ PullUsesCursor \in BOOLEAN
@@ -141,7 +131,6 @@ ASSUME /\ Devices # {}
        /\ IsolateKills \in BOOLEAN
        /\ CountPageKills \in BOOLEAN
        /\ CountHiddenKills \in BOOLEAN
-       /\ CountRotationKills \in BOOLEAN
        /\ KeepAttemptsOnCleanRead \in BOOLEAN
        /\ RecycleRuntime \in BOOLEAN
 
@@ -151,8 +140,7 @@ Decoders == 1..MaxDecoder
 Updates == [declared : SUBSET Ops, carried : SUBSET Ops, deps : SUBSET Ops,
             format : Decoders]
 (* "dead": the process died in a pull; its next lifetime has not begun.   *)
-(* "rotating": a rotation reads an accepted update to rebuild history.     *)
-Phases == {"idle", "pulled", "dead", "rotating"}
+Phases == {"idle", "pulled", "dead"}
 
 (* `log` is the server's committed history in server (commit) order. Per    *)
 (* device: `decoder` is the running judge, `held` the operations its       *)
@@ -167,33 +155,21 @@ Phases == {"idle", "pulled", "dead", "rotating"}
 (* `restarts` the restarts so far. `suspects` are the updates of a window  *)
 (* a death isolated, `deaths` counts deaths other than a killer's, and     *)
 (* `misattributed` is a history variable: a death counted toward an update *)
-(* that was not alone in its window. `rebuilding` is the accepted update a *)
-(* rotation's window holds open (0 when none), `rotations` the rotations  *)
-(* so far, and `rotationDeaths` the rotation deaths counted under the      *)
-(* decoder since the last completed rebuild. History variables: `strikes`  *)
-(* counts, per update, the attempts since a read of it the process        *)
-(* outlived, and                                                           *)
-(* `rotationMisattributed` records a rotation death counted toward an      *)
-(* update.                                                                 *)
+(* that was not alone in its window. History variable `strikes` counts,    *)
+(* per update, the attempts since a read of it the process outlived.       *)
 VARIABLES log, nextOp, decoder, held, cursor, cursorJudge, cursorVersion,
           phase, inbox, bound, pullJudge, replacements,
           attempts, finalVoid, failedInLife, lifeAttempts, restarts,
-          suspects, deaths, misattributed,
-          rebuilding, rotations, rotationDeaths, strikes,
-          rotationMisattributed
+          suspects, deaths, misattributed, strikes
 
 vars == << log, nextOp, decoder, held, cursor, cursorJudge, cursorVersion,
            phase, inbox, bound, pullJudge, replacements,
            attempts, finalVoid, failedInLife, lifeAttempts, restarts,
-           suspects, deaths, misattributed,
-           rebuilding, rotations, rotationDeaths, strikes,
-           rotationMisattributed >>
+           suspects, deaths, misattributed, strikes >>
 
 KillVars == << suspects, deaths, misattributed >>
 RuntimeVars == << attempts, finalVoid, failedInLife, lifeAttempts, restarts,
                  strikes >>
-ReadVars == << rebuilding, rotations, rotationDeaths,
-              rotationMisattributed >>
 
 Truthful(u) == u.declared = u.carried
 TruthfulOps ==
@@ -261,11 +237,7 @@ TypeOK ==
   /\ suspects \in [Devices -> SUBSET (1..MaxUpdates)]
   /\ deaths \in 0..MaxDeaths
   /\ misattributed \in BOOLEAN
-  /\ rebuilding \in [Devices -> 0..MaxUpdates]
-  /\ rotations \in 0..MaxRotations
-  /\ rotationDeaths \in [Devices -> 0..MaxAttempts]
   /\ strikes \in [Devices -> [1..MaxUpdates -> 0..MaxAttempts]]
-  /\ rotationMisattributed \in BOOLEAN
 
 Init ==
   /\ log = << >>
@@ -288,15 +260,10 @@ Init ==
   /\ suspects = [d \in Devices |-> {}]
   /\ deaths = 0
   /\ misattributed = FALSE
-  /\ rebuilding = [d \in Devices |-> 0]
-  /\ rotations = 0
-  /\ rotationDeaths = [d \in Devices |-> 0]
   /\ strikes = [d \in Devices |-> [i \in 1..MaxUpdates |-> 0]]
-  /\ rotationMisattributed = FALSE
 
 DeviceVars == << decoder, held, cursor, cursorJudge, cursorVersion, phase,
-                 inbox, bound, pullJudge, replacements, RuntimeVars, KillVars,
-                 ReadVars >>
+                 inbox, bound, pullJudge, replacements, RuntimeVars, KillVars >>
 
 (* An honest writer, on any decoder, depends only on operations committed  *)
 (* before its update, which it holds; it never holds a voided payload.     *)
@@ -341,7 +308,7 @@ Pull(d) ==
   /\ phase' = [phase EXCEPT ![d] = "pulled"]
   /\ UNCHANGED << log, nextOp, decoder, held, cursor, cursorJudge,
                   cursorVersion, replacements >>
-  /\ UNCHANGED << RuntimeVars, KillVars, ReadVars >>
+  /\ UNCHANGED << RuntimeVars, KillVars >>
 
 (* Judges the pull in one transaction. A completed pull records the cursor *)
 (* with the running judge and the frontier it reached, unless the judge is *)
@@ -397,7 +364,7 @@ Process(d) ==
   /\ suspects' = [suspects EXCEPT ![d] = {i \in @ : i > bound[d]}]
   /\ UNCHANGED << log, nextOp, decoder, bound, pullJudge, replacements >>
   /\ UNCHANGED << finalVoid, failedInLife, lifeAttempts, restarts, deaths,
-                  misattributed, ReadVars >>
+                  misattributed >>
 
 (* The runtime fails on the served update at inbox position `k`, one not   *)
 (* already a final void, on a device in FaultyDevices (one is enough: the  *)
@@ -439,7 +406,7 @@ RuntimeFailure(d) ==
   /\ phase' = [phase EXCEPT ![d] = "idle"]
   /\ inbox' = [inbox EXCEPT ![d] = << >>]
   /\ UNCHANGED << log, nextOp, decoder, bound, pullJudge, replacements >>
-  /\ UNCHANGED << KillVars, ReadVars >>
+  /\ UNCHANGED KillVars
 
 (* A new process: its first runtime failure counts again. A restart of a   *)
 (* process that met none changes nothing the model tracks, so it is left   *)
@@ -454,7 +421,7 @@ Restart(d) ==
   /\ UNCHANGED << log, nextOp, decoder, held, cursor, cursorJudge,
                   cursorVersion, phase, inbox, bound, pullJudge,
                   replacements, attempts, finalVoid, strikes >>
-  /\ UNCHANGED << KillVars, ReadVars >>
+  /\ UNCHANGED KillVars
 
 (* The user reloads the app after a runtime failure, which the app asks    *)
 (* for (`prepareRuntimeRestart`): it drains the read windows first, so a   *)
@@ -472,7 +439,7 @@ Recycle(d) ==
   /\ UNCHANGED << log, nextOp, decoder, held, cursor, cursorJudge,
                   cursorVersion, bound, pullJudge, replacements, attempts,
                   finalVoid, restarts, strikes >>
-  /\ UNCHANGED << KillVars, ReadVars >>
+  /\ UNCHANGED KillVars
 
 (* The process dies while reading its pull; nothing the window held is     *)
 (* applied. The next lifetime finds the window. If it held one update and  *)
@@ -507,39 +474,7 @@ Die(d, counting) ==
   /\ inbox' = [inbox EXCEPT ![d] = << >>]
   /\ UNCHANGED << log, nextOp, decoder, held, cursor, cursorJudge,
                   cursorVersion, bound, pullJudge, replacements, failedInLife,
-                  restarts, ReadVars >>
-
-(* A death in a rotation's window, which holds one accepted update open.  *)
-(* It counts toward the rotation, never the update, and isolates it;      *)
-(* CountRotationKills counts it toward the update as a pull's death would. *)
-DieRotating(d, counting) ==
-  /\ phase[d] = "rotating"
-  /\ LET i == rebuilding[d]
-         charged == counting /\ RecordBeforeImport /\ ~failedInLife[d]
-         counts == charged /\ CountRotationKills
-         isolates == counting /\ RecordBeforeImport /\ IsolateKills /\ ~counts
-     IN /\ IF counts
-             THEN /\ attempts' = [attempts EXCEPT ![d][i] = @ + 1]
-                  /\ strikes' = [strikes EXCEPT ![d][i] = @ + 1]
-                  /\ finalVoid' =
-                       IF attempts[d][i] + 1 >= MaxAttempts
-                         THEN [finalVoid EXCEPT ![d] = @ \cup {i}]
-                         ELSE finalVoid
-                  /\ lifeAttempts' = [lifeAttempts EXCEPT ![d] = @ + 1]
-             ELSE UNCHANGED << attempts, strikes, finalVoid, lifeAttempts >>
-        /\ rotationMisattributed' = (rotationMisattributed \/ counts)
-        /\ rotationDeaths' =
-             IF charged /\ ~counts
-               THEN [rotationDeaths EXCEPT ![d] = @ + 1]
-               ELSE rotationDeaths
-        /\ suspects' = IF isolates
-                          THEN [suspects EXCEPT ![d] = @ \cup {i}]
-                          ELSE suspects
-  /\ phase' = [phase EXCEPT ![d] = "dead"]
-  /\ rebuilding' = [rebuilding EXCEPT ![d] = 0]
-  /\ UNCHANGED << log, nextOp, decoder, held, cursor, cursorJudge,
-                  cursorVersion, inbox, bound, pullJudge, replacements,
-                  failedInLife, restarts, rotations, misattributed >>
+                  restarts >>
 
 (* A death on a device whose runtime can fail, while the app is visible:   *)
 (* a killer's import, exhausted memory, or a crash.                        *)
@@ -547,7 +482,7 @@ Kill(d) ==
   /\ d \in FaultyDevices
   /\ KillerPending(d) \/ deaths < MaxDeaths
   /\ deaths' = IF KillerPending(d) THEN deaths ELSE deaths + 1
-  /\ Die(d, TRUE) \/ DieRotating(d, TRUE)
+  /\ Die(d, TRUE)
 
 (* A death on any device after the app was hidden, or after the command   *)
 (* line exited cleanly: the OS reclaiming a background app, or the user    *)
@@ -555,7 +490,7 @@ Kill(d) ==
 HiddenKill(d) ==
   /\ deaths < MaxDeaths
   /\ deaths' = deaths + 1
-  /\ Die(d, CountHiddenKills) \/ DieRotating(d, CountHiddenKills)
+  /\ Die(d, CountHiddenKills)
 
 (* The next lifetime starts: it has met no failure and counted nothing. *)
 Start(d) ==
@@ -566,59 +501,21 @@ Start(d) ==
   /\ UNCHANGED << log, nextOp, decoder, held, cursor, cursorJudge,
                   cursorVersion, inbox, bound, pullJudge, replacements,
                   attempts, finalVoid, restarts, strikes >>
-  /\ UNCHANGED << KillVars, ReadVars >>
-
-(* A key rotation, on a device whose runtime can fail, reads an update the *)
-(* device accepted to rebuild its history, alone in its window. A device  *)
-(* whose rotations died MaxAttempts times under its decoder starts none,  *)
-(* and nothing else it does waits on that. (On a device whose runtime     *)
-(* never fails a rotation closes again and changes nothing the model      *)
-(* tracks, so it is left out.)                                            *)
-Rotate(d) ==
-  /\ d \in FaultyDevices
-  /\ phase[d] = "idle"
-  /\ rotations < MaxRotations
-  /\ rotationDeaths[d] < MaxAttempts
-  /\ \E i \in DOMAIN log :
-       /\ log[i].carried \subseteq held[d]
-       /\ i \notin finalVoid[d]
-       /\ rebuilding' = [rebuilding EXCEPT ![d] = i]
-  /\ rotations' = rotations + 1
-  /\ phase' = [phase EXCEPT ![d] = "rotating"]
-  /\ UNCHANGED << log, nextOp, decoder, held, cursor, cursorJudge,
-                  cursorVersion, inbox, bound, pullJudge, replacements >>
-  /\ UNCHANGED << RuntimeVars, KillVars, rotationDeaths,
-                  rotationMisattributed >>
-
-(* The rotation closes its window with the process alive: the update's    *)
-(* attempts clear, and the rebuild completed, which clears the rotation's *)
-(* deaths below the limit.                                                *)
-RotateDone(d) ==
-  /\ phase[d] = "rotating"
-  /\ CleanRead(d, {rebuilding[d]})
-  /\ rotationDeaths' = [rotationDeaths EXCEPT ![d] = 0]
-  /\ phase' = [phase EXCEPT ![d] = "idle"]
-  /\ rebuilding' = [rebuilding EXCEPT ![d] = 0]
-  /\ UNCHANGED << log, nextOp, decoder, held, cursor, cursorJudge,
-                  cursorVersion, inbox, bound, pullJudge, replacements >>
-  /\ UNCHANGED << finalVoid, failedInLife, lifeAttempts, restarts, KillVars,
-                  rotations, rotationMisattributed >>
+  /\ UNCHANGED KillVars
 
 (* A newer SDK, whose decoder reads formats the older one voided. It may    *)
 (* land between a pull's pages, while its continuation is persisted. Every *)
-(* runtime verdict belonged to the old decoder, so attempts start over,    *)
-(* and so do its rotation deaths.                                         *)
+(* runtime verdict belonged to the old decoder, so attempts start over.    *)
 Upgrade(d) ==
   /\ decoder[d] < MaxDecoder
   /\ decoder' = [decoder EXCEPT ![d] = @ + 1]
   /\ attempts' = [attempts EXCEPT ![d] = [i \in 1..MaxUpdates |-> 0]]
   /\ strikes' = [strikes EXCEPT ![d] = [i \in 1..MaxUpdates |-> 0]]
   /\ finalVoid' = [finalVoid EXCEPT ![d] = {}]
-  /\ rotationDeaths' = [rotationDeaths EXCEPT ![d] = 0]
   /\ UNCHANGED << log, nextOp, held, cursor, cursorJudge, cursorVersion,
                   phase, inbox, bound, pullJudge, replacements,
                   failedInLife, lifeAttempts, restarts >>
-  /\ UNCHANGED << KillVars, rebuilding, rotations, rotationMisattributed >>
+  /\ UNCHANGED KillVars
 
 (* The document's local state is replaced by an older copy; the cursor row *)
 (* is left as it was.                                                      *)
@@ -630,7 +527,7 @@ Replace(d) ==
   /\ replacements' = replacements + 1
   /\ UNCHANGED << log, nextOp, decoder, cursor, cursorJudge, cursorVersion,
                   phase, inbox, bound, pullJudge >>
-  /\ UNCHANGED << RuntimeVars, KillVars, ReadVars >>
+  /\ UNCHANGED << RuntimeVars, KillVars >>
 
 Next ==
   \/ HonestCommit
@@ -647,18 +544,15 @@ Next ==
        \/ Start(d)
        \/ Upgrade(d)
        \/ Replace(d)
-       \/ Rotate(d)
-       \/ RotateDone(d)
 
 (* Dying on a killer is the device's own processing outcome, so it is fair; *)
-(* every other death is not. A rotation closing its window is its own, and *)
-(* so is failing on a trapper. A reload after a failure is the device's   *)
-(* user answering the app's notice: their own step, never another         *)
-(* device's.                                                              *)
+(* every other death is not. Failing on a trapper is its own step too. A   *)
+(* reload after a failure is the device's user answering the app's notice: *)
+(* their own step, never another device's.                                 *)
 Fairness ==
   \A d \in Devices :
     /\ WF_vars(Pull(d)) /\ WF_vars(Process(d)) /\ WF_vars(Start(d))
-    /\ WF_vars(Kill(d) /\ KillerPending(d)) /\ WF_vars(RotateDone(d))
+    /\ WF_vars(Kill(d) /\ KillerPending(d))
     /\ WF_vars(RuntimeFailure(d) /\ TrapperPending(d))
     /\ WF_vars(Recycle(d))
 
@@ -716,11 +610,6 @@ FaultFreeDevicesCountNothing ==
 (* accepted read between them, never add up to a void.                    *)
 VoidOnlyAfterUninterruptedAttempts ==
   \A d \in Devices : \A i \in finalVoid[d] : strikes[d][i] >= MaxAttempts
-
-(* A death rebuilding accepted history for a rotation never spends an      *)
-(* update's attempts: it counts toward the rotation, which the device then *)
-(* leaves to other members, and no device waits on it.                    *)
-RotationDeathsSpareUpdates == ~rotationMisattributed
 
 (* Once writes stop, every device holds exactly what a fresh reader on its *)
 (* decoder holds that voids its final runtime voids too, so an honest      *)

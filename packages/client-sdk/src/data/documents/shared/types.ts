@@ -166,11 +166,6 @@ export interface BuildDocumentLinkSetMutationPlanInput {
   eventId?: string | undefined;
   operation: DocumentLinkSetMutationOperation;
   signedAt?: string | undefined;
-  /**
-   * The event an earlier attempt of this mutation signed. It is kept when
-   * this plan would sign exactly the same event, so both write one manifest.
-   */
-  signedEvent?: AccessEvent | undefined;
   targetContainerProjection: ContainerWriterProjectionResponse;
   targetEnvelopes: readonly DocumentContentKeyTargetEnvelope[];
   writerProjection: DocumentWriterProjectionResponse;
