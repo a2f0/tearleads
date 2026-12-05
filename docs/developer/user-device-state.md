@@ -443,11 +443,12 @@ same keys again.
 A sign-in waits for enrollment, which costs an enrolled install two reads and
 is cut off after 15 seconds. Enrollment never decides the sign-in, though. It
 is skipped without a local database or a stable trust domain, an unreachable
-server only defers it to the
-next sign-in, and a commit lost to another install enrolling at the same
-moment is read again and retried. The chain read is bounded: each page must
-continue where the last stopped. A chain that fails verification, or is older
-than the install's checkpoint, is logged as an error and stores nothing.
+server or a transient local database lock only defers it to the next sign-in,
+and a commit lost to another install enrolling at the same moment is read again
+and retried. The chain read is bounded: each page must continue where the last
+stopped. A chain that fails verification, or is older than the install's
+checkpoint, is recorded as a security incident, logged as an error, and stores
+nothing.
 
 The stored enrollment is one closed state with a single transition rule,
 [`mayReplaceUserDeviceEnrollment`](../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceEnrollmentStore.ts),

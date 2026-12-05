@@ -178,6 +178,70 @@ test("a commit whose response is lost is confirmed, not repeated", async () => {
   }
 });
 
+test("a pending enrollment whose commit landed and was revoked moves to removed", async () => {
+  const user = await createUser();
+  try {
+    const laptop = await user.install("pending-revoked-a");
+    const phone = await user.install("pending-revoked-b");
+    await laptop.enroll();
+
+    // The phone's commit lands on the server, but the response is lost so the
+    // local database keeps the enrollment as `pending`.
+    const first = await enrollUserDevice({
+      ...phone.input,
+      api: {
+        ...user.server.api,
+        commitUserDeviceStateResult: async (bundle) => {
+          await user.server.api.commitUserDeviceStateResult(bundle);
+          return failure(503);
+        },
+      },
+    });
+    expect(first).toMatchObject({ status: "unavailable" });
+    const pending = await phone.held();
+    expect(pending?.status).toBe("pending");
+    const progress = user.server.progress;
+    if (!pending || !progress) throw new Error("missing pending enrollment");
+
+    // Another device (or root) revokes the phone before its next sign-in.
+    const secrets = (await laptop.held())?.keyEpochSecrets ?? [];
+    const revocation = await authorUserDeviceState({
+      identity: user.identity,
+      progress,
+      addDevices: [],
+      removeDeviceIds: [pending.deviceId],
+      keyEpochSecrets: [...secrets, createUserKeyEpochSecret()],
+      signer: {
+        kind: "root",
+        signingPrivateKey:
+          laptop.input.rootSigningKeyPair?.signingPrivateKey ??
+          new Uint8Array(),
+      },
+      signedAt: new Date().toISOString(),
+    });
+    await user.server.api.commitUserDeviceStateResult(revocation.bundle);
+
+    const commitsBefore = user.server.commits;
+    const outcome = { status: "removed", deviceId: pending.deviceId } as const;
+    expect(await phone.enroll()).toEqual(outcome);
+    expect(await phone.stored()).toMatchObject(outcome);
+    const [row] = await phone.input.execSql(
+      "SELECT status, signing_private_key, encapsulation_secret_key, key_epoch_secrets FROM user_device_enrollments",
+    );
+    expect(row).toEqual({
+      status: "removed",
+      signing_private_key: "",
+      encapsulation_secret_key: "",
+      key_epoch_secrets: "[]",
+    });
+    // Subsequent sign-ins stay removed and do not re-enroll the device.
+    expect(await phone.enroll()).toEqual(outcome);
+    expect(user.server.commits).toBe(commitsBefore);
+  } finally {
+    user.close();
+  }
+});
+
 test("an install the chain removed erases its secrets and stays removed", async () => {
   const user = await createUser();
   try {

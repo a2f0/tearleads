@@ -1,8 +1,10 @@
+import type { ApiClient } from "@tearleads/api-client";
 import {
   runWithSecurityIncidentReporting,
   type SecurityIncidentReporter,
 } from "../../data/shared/securityIncidents";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
+import { isSameReadyDatabase } from "../../data/sqlite/availability/databaseUnavailable";
 import type { LocalUserIdentityCandidate } from "../../data/trustedUserIdentity";
 import type { Identity } from "../identity";
 import type { Database } from "../runtime/database";
@@ -113,8 +115,9 @@ export interface UserDevices {
 
 type CreateUserDevicesDependencies = Pick<
   InstallDeviceDependencies,
-  "api" | "database" | "identityTrustDomain" | "session"
+  "database" | "identityTrustDomain" | "session"
 > & {
+  readonly api: ApiClient;
   readonly commitAuthenticatedSession?:
     | DevicePairingSessionCommitter
     | undefined;
@@ -230,7 +233,7 @@ function buildDeviceApproverInput(
     identityTrustDomain,
     isCurrent: () =>
       signedIn() &&
-      database.execSql === execSql &&
+      isSameReadyDatabase(database, execSql) &&
       identity.snapshot === identitySnapshot,
     rootIdentity: {
       rootRecoveryPublicKey: resolvedRootIdentity.encapsulationPublicKey,

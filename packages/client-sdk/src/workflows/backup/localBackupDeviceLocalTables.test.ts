@@ -195,3 +195,109 @@ test("a restore keeps this install's device keys and takes none from a backup", 
     target.close();
   }
 });
+
+test("a restore into a fresh database ignores device-local tables and their indexes", async () => {
+  const source = await createTestExecSql("device-local-fresh-source");
+  const other = await createTestExecSql("device-local-fresh-other");
+  const freshTarget = await createTestExecSql("device-local-fresh-target");
+  try {
+    await source.execSql("CREATE TABLE notes (id TEXT PRIMARY KEY)");
+    await source.execSql("INSERT INTO notes (id) VALUES ('fresh-note')");
+    const backup = await readBackupDatabase({ execSql: source.execSql });
+
+    await enroll(other.execSql, crypto.randomUUID());
+    const otherCheckpoints = createSqliteUserDeviceChainCheckpointStore(
+      () => other.execSql,
+    );
+    const peerUserId = crypto.randomUUID();
+    const peerScope = {
+      identityTrustDomain: scope.identityTrustDomain,
+      rootRecoveryKeyFingerprint: "r".repeat(64),
+      rootSigningKeyFingerprint: "s".repeat(64),
+      userId: peerUserId,
+    };
+    await otherCheckpoints.save({
+      ...peerScope,
+      stateHash: "d".repeat(64),
+      version: 2,
+    });
+
+    const readTablePayload = async (tableName: string) => {
+      const [definition] = await other.execSql(
+        "SELECT sql AS ddl FROM sqlite_master WHERE type = 'table' AND name = ?",
+        [tableName],
+      );
+      const { ddl } = definition ?? {};
+      const [stored] = await other.execSql(`SELECT * FROM "${tableName}"`);
+      if (!stored) throw new Error(`missing row in ${tableName}`);
+      const row = Object.fromEntries(
+        Object.entries(stored).map(([column, value]) => [
+          column,
+          typeof value === "string" || typeof value === "number" ? value : null,
+        ]),
+      );
+      return {
+        columns: Object.keys(row),
+        name: tableName,
+        rows: [row],
+        sql: String(ddl ?? ""),
+      };
+    };
+
+    // Confirm the destination starts fresh without either device-local table.
+    expect(
+      await freshTarget.execSql(
+        "SELECT name FROM sqlite_master WHERE name IN ('user_device_enrollments', 'user_device_chain_checkpoints')",
+      ),
+    ).toEqual([]);
+
+    await restoreBackupDatabase({
+      execSql: freshTarget.execSql,
+      indexes: [
+        ...backup.indexes,
+        {
+          name: "idx_backup_user_device_enrollments_status",
+          sql: "CREATE INDEX idx_backup_user_device_enrollments_status ON user_device_enrollments (status)",
+          tableName: "user_device_enrollments",
+        },
+        {
+          name: "idx_backup_user_device_chain_checkpoints_version",
+          sql: "CREATE INDEX idx_backup_user_device_chain_checkpoints_version ON user_device_chain_checkpoints (version)",
+          tableName: "user_device_chain_checkpoints",
+        },
+      ],
+      tables: [
+        ...backup.tables,
+        await readTablePayload("user_device_enrollments"),
+        await readTablePayload("user_device_chain_checkpoints"),
+      ],
+    });
+
+    expect(await freshTarget.execSql("SELECT id FROM notes")).toEqual([
+      { id: "fresh-note" },
+    ]);
+    // Neither device-local table nor its backup indexes should have been created.
+    expect(
+      await freshTarget.execSql(
+        `SELECT type, name FROM sqlite_master
+         WHERE name IN (
+           'user_device_enrollments',
+           'user_device_chain_checkpoints',
+           'idx_backup_user_device_enrollments_status',
+           'idx_backup_user_device_chain_checkpoints_version'
+         )`,
+      ),
+    ).toEqual([]);
+    expect(
+      await loadUserDeviceEnrollment(freshTarget.execSql, scope),
+    ).toBeNull();
+    const freshCheckpoints = createSqliteUserDeviceChainCheckpointStore(
+      () => freshTarget.execSql,
+    );
+    expect(await freshCheckpoints.load(peerScope)).toBeNull();
+  } finally {
+    source.close();
+    other.close();
+    freshTarget.close();
+  }
+});

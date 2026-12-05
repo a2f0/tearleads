@@ -1,4 +1,5 @@
 import type { ApiClient } from "@tearleads/api-client";
+import { reportKeyingVerificationErrorInCauseChain } from "../../data/shared/securityIncidents";
 import {
   commitDeviceAuthenticatedSession,
   commitSignedIn,
@@ -82,6 +83,7 @@ async function enrollAfterSignIn(
   ) {
     return;
   }
+  const organizationId = session.organizationId;
   const signedIn = session.captureSignIn();
   try {
     await dependencies.enrollDevice({
@@ -97,6 +99,16 @@ async function enrollAfterSignIn(
     });
   } catch (error) {
     // Enrollment never decides a sign-in, whatever an enroller does.
+    await reportKeyingVerificationErrorInCauseChain(
+      error,
+      dependencies.reportSecurityIncident,
+      {
+        objectId: authentication.userId,
+        objectKind: "user",
+        operation: "user.devices.enroll",
+        organizationId,
+      },
+    );
     dependencies.logError("Device enrollment failed", error);
   }
 }

@@ -68,7 +68,7 @@ export function isKeyingVerificationError(
   );
 }
 
-function keyingVerificationErrorInCauseChain(
+export function keyingVerificationErrorInCauseChain(
   error: unknown,
 ): (Error & { readonly code?: unknown }) | null {
   let current = error;

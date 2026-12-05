@@ -7,6 +7,7 @@ import {
   verifyUserDeviceHeadArtifacts,
 } from "@tearleads/crypto";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
+import { isSameReadyDatabase } from "../../data/sqlite/availability/databaseUnavailable";
 import {
   loadUserDeviceEnrollment,
   saveUserDeviceEnrollment,
@@ -62,7 +63,7 @@ export async function recoverAdvancedEpochKeys(input: {
   assertUserDeviceChainExtendsCheckpoint(input.progress, enrollment.checkpoint);
   const scopeCurrent = () =>
     !input.isDisposed?.() &&
-    input.database.execSql === execSql &&
+    isSameReadyDatabase(input.database, execSql) &&
     sameHydrationScope(input.currentScope(), input.scope);
   const assertScopeCurrent = () => {
     if (!scopeCurrent()) {

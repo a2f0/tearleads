@@ -13,6 +13,7 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
+import { isSameReadyDatabase } from "../../data/sqlite/availability/databaseUnavailable";
 import {
   type LocalUserIdentityCandidate,
   loadUserDeviceEnrollment,
@@ -157,7 +158,7 @@ async function restoreIdentitySnapshot(
 
 export async function persistEnrolledDeviceIdentity(input: {
   readonly allowRecoveryReplacement?: boolean | undefined;
-  readonly database: Pick<Database, "execSql">;
+  readonly database: Pick<Database, "execSql" | "status">;
   readonly deviceKeys: UserDeviceKeys;
   readonly execSql: NonNullable<Database["execSql"]>;
   readonly identityTrustDomain: string;
@@ -180,7 +181,7 @@ export async function persistEnrolledDeviceIdentity(input: {
     signingPublicKey: input.rootSigningPublicKey,
   });
   const assertDbCurrent = () => {
-    if (input.database.execSql !== input.execSql) {
+    if (!isSameReadyDatabase(input.database, input.execSql)) {
       throw new Unavailable("local database changed during enrollment");
     }
   };

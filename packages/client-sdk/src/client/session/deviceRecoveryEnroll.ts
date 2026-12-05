@@ -1,4 +1,3 @@
-import type { ApiClient } from "@tearleads/api-client";
 import {
   authorUserDeviceState,
   createUserKeyEpochSecret,
@@ -7,6 +6,7 @@ import {
   type UserDeviceKeys,
   userDeviceStateCheckpoint,
 } from "@tearleads/crypto";
+import { isSameReadyDatabase } from "../../data/sqlite/availability/databaseUnavailable";
 import {
   type loadUserDeviceEnrollment,
   markPendingPersonalOrgRotation,
@@ -14,14 +14,14 @@ import {
 } from "../../data/trustedUserIdentity";
 import type { Database } from "../runtime/database";
 import { readVerifiedHead, Unavailable } from "./deviceChainRead";
-import type { Deadlined } from "./deviceEnrollment";
+import type { Deadlined, DeviceEnrollmentInput } from "./deviceEnrollment";
 import { MAX_ATTEMPTS, readOwnChain } from "./deviceManagement";
 
 const RECOVERY_TIMEOUT_MS = 30_000;
 
 export interface EnrollRecoveredDeviceInput {
-  readonly api: ApiClient;
-  readonly database: Pick<Database, "execSql">;
+  readonly api: DeviceEnrollmentInput["api"];
+  readonly database: Pick<Database, "execSql" | "status">;
   readonly execSql: NonNullable<Database["execSql"]>;
   readonly identityTrustDomain: string;
   readonly label: string | null;
@@ -76,6 +76,14 @@ function assertLocalEnrollmentReplaceable(
   }
 }
 
+function assertRecoveryDatabaseCurrent(
+  input: Pick<EnrollRecoveredDeviceInput, "database" | "execSql">,
+): void {
+  if (!isSameReadyDatabase(input.database, input.execSql)) {
+    throw new Unavailable("local database changed during recovery");
+  }
+}
+
 async function persistPendingRecoveredDevice(input: {
   readonly deviceKeys: UserDeviceKeys;
   readonly enrollmentInput: EnrollRecoveredDeviceInput;
@@ -96,11 +104,7 @@ async function persistPendingRecoveredDevice(input: {
     identityTrustDomain: enrollmentInput.identityTrustDomain,
     userId: enrollmentInput.userId,
   };
-  const assertDbCurrent = () => {
-    if (enrollmentInput.database.execSql !== enrollmentInput.execSql) {
-      throw new Unavailable("local database changed during recovery");
-    }
-  };
+  const assertDbCurrent = () => assertRecoveryDatabaseCurrent(enrollmentInput);
   if (stored?.status === "enrolled" || stored?.status === "pending") {
     const existingOnChain = progress?.devices.find(
       (device) => device.deviceId === stored.deviceId,
@@ -225,6 +229,7 @@ async function authorAndCommitRecoveryDevice(input: {
     },
   });
   if (removeDeviceIds.length > 0) {
+    assertRecoveryDatabaseCurrent(enrollmentInput);
     await markPendingPersonalOrgRotation(
       enrollmentInput.execSql,
       {
@@ -234,6 +239,7 @@ async function authorAndCommitRecoveryDevice(input: {
       authored.bundle.link.state.keyEpoch,
     );
   }
+  assertRecoveryDatabaseCurrent(enrollmentInput);
   const result = await enrollmentInput.api.commitUserDeviceStateResult(
     authored.bundle,
     deadlinedInput.request,
@@ -269,10 +275,13 @@ async function attemptEnrollRecoveredDevice(
 ): Promise<EnrolledRecoveredDevice | null> {
   // Enforce the same checkpoint-extension and removal-rollback invariants as
   // normal chain reads before authoring a recovery state on top of the chain.
+  assertRecoveryDatabaseCurrent(input);
   const { progress, stored } = await readOwnChain(deadlinedInput);
+  assertRecoveryDatabaseCurrent(input);
   const head = progress
     ? await readVerifiedHead(deadlinedInput, progress)
     : null;
+  assertRecoveryDatabaseCurrent(input);
   if (progress && !head) return null;
   const priorSecrets = head
     ? await recoverUserKeyEpochSecrets({
