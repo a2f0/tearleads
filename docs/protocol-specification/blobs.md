@@ -1,6 +1,8 @@
 # Protocol Specification: Blobs And Attachments
 
-Part of the [protocol specification](../protocol-specification.md).
+Part of the [protocol specification](../protocol-specification.md). A blob's
+object key and byte layout are in
+[storage layout](../storage-layout.md#in-the-object-store).
 
 ## Blob Stage Protocol
 

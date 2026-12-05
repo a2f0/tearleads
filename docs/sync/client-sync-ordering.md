@@ -399,7 +399,9 @@ Identity and stage changes become visible in memory only after their local
 persistence succeeds.
 
 Remote blob encryption uses independently authenticated [5 MiB plaintext
-chunks](../limits-hard.md#blobs), with one encrypted chunk per multipart part. Browser
+chunks](../limits-hard.md#blobs), uploaded in multipart parts the length of the
+envelope header plus one encrypted chunk
+([object format](../storage-layout.md#object-format)). Browser
 `File` input and encrypted OPFS storage remain range-readable, so attachment
 sync never needs a whole plaintext or ciphertext buffer. Before encryption, the
 client fingerprints the source and persists that fingerprint with a versioned

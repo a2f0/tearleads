@@ -323,8 +323,11 @@ its own schema (`schema:describe` in
 and
 [`scripts/docs/generateDatabaseReference.ts`](../../scripts/docs/generateDatabaseReference.ts)
 joins that with the doc comments beside each table. The check also fails when a
-table has no doc comment, when a comment names a column or constraint the table
-lacks, or when a schema module declares a table the generator does not see.
+table has no doc comment, when a `Columns:` item names a column the table lacks,
+when a comment above an index or constraint names none the table declares, or
+when a schema module declares a table the generator does not see. Other prose,
+such as a comment's `Indexes:` list, is published as written, and a column with
+no note is published without one.
 `bun run test:database-reference` covers the comment parsing.
 
 ## Shell scripts

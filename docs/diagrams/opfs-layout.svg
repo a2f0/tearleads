@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="560" viewBox="0 0 600 560" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>What one identity keeps in a device's origin storage</title>
+  <desc>The origin private file system holds two trees for each identity. Under tearleads-sqlite, one SAHPool directory per database keeps SQLite's files in pooled slot files with random names: each slot starts with a 4096-byte header (the file name in bytes 0 to 511, open flags in 512 to 515, a digest in 516 to 523) followed by the file's bytes. Under tearleads, one namespace directory per identity holds one encrypted .blob file per storage key: attachments added on the device, attachments downloaded from the server, and the window layout. Each blob file is a 39-byte magic, a 4-byte header length, a JSON header, and AES-256-GCM chunks of 5 MiB. The local keyring in IndexedDB holds the wrapping keys and manifests from which the database key and each namespace's blob key are derived.</desc>
+  <defs>
+    <style>
+      .canvas,.box,.kbox { fill: #ffffff; }
+      .box { stroke: #4b5563; stroke-width: 1.25; }
+      .kbox { stroke: #b45309; stroke-width: 1.25; stroke-dasharray: 5 3; }
+      .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; }
+      .name { font-size: 14px; font-weight: 600; fill: #111827; }
+      .meta { font-size: 12px; fill: #4b5563; }
+      .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .klabel { font-size: 12px; fill: #4b5563; font-style: italic; }
+      @media (prefers-color-scheme: dark) {
+        .canvas,.box,.kbox { fill: #18181b; }
+        .box { stroke: #d4d4d8; }
+        .kbox { stroke: #fbbf24; }
+        .colhead,.name { fill: #fafafa; }
+        .meta,.klabel { fill: #d4d4d8; }
+        .mono { fill: #e4e4e7; }
+      }
+    </style>
+  </defs>
+  <rect width="600" height="560" class="canvas"/>
+  <text x="16" y="24" class="colhead">ORIGIN PRIVATE FILE SYSTEM (OPFS)</text>
+
+  <rect x="16" y="36" width="568" height="176" rx="4" class="box"/>
+  <text x="28" y="58" class="name">SQLite database pool</text>
+  <text x="28" y="78" class="mono">/tearleads-sqlite/app-identity-&lt;fingerprint&gt;.db/.opaque/</text>
+  <text x="28" y="98" class="meta">SQLite’s SAHPool VFS keeps each file it opens (the database and its journal)</text>
+  <text x="28" y="114" class="meta">in a pre-allocated slot file with a random name. A pool holds at least 12.</text>
+  <rect x="32" y="126" width="136" height="44" class="box"/>
+  <text x="40" y="144" class="mono">0–511</text>
+  <text x="40" y="161" class="meta">SQLite file name</text>
+  <rect x="168" y="126" width="84" height="44" class="box"/>
+  <text x="176" y="144" class="mono">512–515</text>
+  <text x="176" y="161" class="meta">open flags</text>
+  <rect x="252" y="126" width="92" height="44" class="box"/>
+  <text x="260" y="144" class="mono">516–523</text>
+  <text x="260" y="161" class="meta">digest</text>
+  <rect x="344" y="126" width="64" height="44" class="box"/>
+  <text x="352" y="144" class="mono">…4095</text>
+  <text x="352" y="161" class="meta">unused</text>
+  <rect x="408" y="126" width="160" height="44" class="box"/>
+  <text x="416" y="144" class="mono">4096 onward</text>
+  <text x="416" y="161" class="meta">the file’s bytes</text>
+  <text x="28" y="194" class="meta">The database’s pages are encrypted by SQLite3MultipleCiphers (ChaCha20).</text>
+
+  <rect x="16" y="228" width="568" height="224" rx="4" class="box"/>
+  <text x="28" y="250" class="name">Blob namespace</text>
+  <text x="28" y="270" class="mono">/tearleads/&lt;signing fingerprint&gt;/</text>
+  <text x="28" y="290" class="meta">One file per storage key, named by the key, URI-encoded, plus .blob:</text>
+  <text x="28" y="310" class="mono">&lt;localId&gt;-&lt;slotId&gt;-&lt;uuid&gt;.blob</text>
+  <text x="330" y="310" class="meta">an attachment added here</text>
+  <text x="28" y="328" class="mono">blob-&lt;blobId&gt;.blob</text>
+  <text x="330" y="328" class="meta">an attachment downloaded</text>
+  <text x="28" y="346" class="mono">shell%2Fdesktop-state.json.blob</text>
+  <text x="330" y="346" class="meta">the window layout</text>
+  <rect x="32" y="360" width="96" height="44" class="box"/>
+  <text x="40" y="378" class="mono">39 B</text>
+  <text x="40" y="395" class="meta">magic</text>
+  <rect x="128" y="360" width="96" height="44" class="box"/>
+  <text x="136" y="378" class="mono">4 B</text>
+  <text x="136" y="395" class="meta">header length</text>
+  <rect x="224" y="360" width="104" height="44" class="box"/>
+  <text x="232" y="378" class="mono">≤ 64 KiB</text>
+  <text x="232" y="395" class="meta">JSON header</text>
+  <rect x="328" y="360" width="120" height="44" class="box"/>
+  <text x="336" y="378" class="mono">5 MiB + 16 B</text>
+  <text x="336" y="395" class="meta">chunk 0</text>
+  <rect x="448" y="360" width="120" height="44" class="box"/>
+  <text x="456" y="378" class="mono">…</text>
+  <text x="456" y="395" class="meta">to the last chunk</text>
+  <text x="28" y="426" class="meta">Each chunk is AES-256-GCM; its additional data binds the namespace, storage</text>
+  <text x="28" y="442" class="meta">key, chunk index, and header, so a file renamed or spliced fails to decrypt.</text>
+
+  <rect x="16" y="468" width="568" height="76" rx="4" class="kbox"/>
+  <text x="28" y="490" class="name">Local keyring (IndexedDB, beside OPFS)</text>
+  <text x="28" y="510" class="mono">tearleads-local-keyring · wrappingKeys</text>
+  <text x="28" y="528" class="mono">tearleads-local-keyring-manifests · manifests</text>
+  <text x="572" y="510" text-anchor="end" class="klabel">derives the database key</text>
+  <text x="572" y="528" text-anchor="end" class="klabel">and each namespace’s blob key</text>
+</svg>

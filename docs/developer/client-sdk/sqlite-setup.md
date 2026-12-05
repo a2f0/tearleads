@@ -45,6 +45,8 @@ page reload. This example explicitly uses
 initialization fails; it does not silently fall back to memory. The host must
 retain the [keyring](../../glossary/keys.md#local-keyring) to reopen the
 [encrypted database](../../cipher-suites.md#at-rest-database).
+[Storage layout](../../storage-layout.md#the-sqlite-pool) shows where the
+database's files land in OPFS.
 
 Serve the worker and WASM assets as described in the
 [SDK README](../../../packages/client-sdk/README.md#quick-start). To initialize
