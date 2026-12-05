@@ -178,6 +178,32 @@
   gap: var(--space-xs);
 }
 
+.explorer-recovery-icon {
+  color: #9a6700;
+}
+
+:root[data-theme-scheme="dark"] .explorer-recovery-icon {
+  color: #e3b341;
+}
+
+.explorer-sidebar-badge {
+  margin-left: auto;
+  padding: 0 var(--space-2xs);
+  min-width: 1.25rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, #9a6700 18%, transparent);
+  color: #9a6700;
+  font-size: var(--font-size-2xs);
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
+}
+
+:root[data-theme-scheme="dark"] .explorer-sidebar-badge {
+  background: color-mix(in srgb, #e3b341 22%, transparent);
+  color: #e3b341;
+}
+
 .explorer-sidebar-row--section {
   padding-right: var(--space-sm);
 }

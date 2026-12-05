@@ -1,6 +1,9 @@
 import type { DocumentSummary } from "@tearleads/client-sdk";
 import { useExplorerModalController } from "../modal/controller";
-import type { ExplorerModalController } from "../modal/types";
+import type {
+  ExplorerModalController,
+  ExplorerModalMutationParams,
+} from "../modal/types";
 import type { ExplorerContainerRulesContext } from "../model/containerRules";
 import type {
   ExplorerDocumentMutationAction,
@@ -10,6 +13,8 @@ import type {
 export type ExplorerDocumentModalState = ExplorerModalController;
 
 export function useExplorerDocumentModalState(params: {
+  copyDocument?: ExplorerModalMutationParams["copyDocument"];
+  discardLocalDocument?: ExplorerModalMutationParams["discardLocalDocument"];
   explorer: ExplorerModelExplorer;
   linkDocument: ExplorerDocumentMutationAction;
   logError: (message: string | Error, cause?: unknown) => void;
@@ -27,6 +32,8 @@ export function useExplorerDocumentModalState(params: {
   startEmptyTrash: (trashContainerId: string) => void;
 }): ExplorerDocumentModalState {
   const {
+    copyDocument,
+    discardLocalDocument,
     explorer,
     linkDocument,
     logError,
@@ -45,7 +52,9 @@ export function useExplorerDocumentModalState(params: {
   } = params;
 
   return useExplorerModalController({
+    copyDocument,
     createChild: explorer.createChild,
+    discardLocalDocument,
     expandNode: selectionExpandNode,
     linkDocument,
     logError,

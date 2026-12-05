@@ -33,18 +33,37 @@ import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
 export const trustedUserIdentityPins = sqliteTable(
   "trusted_user_identity_pins",
   {
+    /**
+     * API authority the pin belongs to: its canonical URL (origin and path,
+     * no trailing slash).
+     */
     identityTrustDomain: text("identity_trust_domain").notNull(),
+    /** Id of the pinned user. */
     userId: text("user_id").notNull(),
+    /** Pin format version, always `1`; any other value reads as corrupt. */
     formatVersion: integer("format_version").notNull(),
+    /** Signing algorithm of the identity, always `ML-DSA-87`. */
     signingSuite: text("signing_suite").notNull(),
+    /** The user's signing public key, base64. */
     signingPublicKey: text("signing_public_key").notNull(),
+    /** Hex SHA-256 of the signing public key's bytes. */
     signingKeyFingerprint: text("signing_key_fingerprint").notNull(),
+    /** Key encapsulation algorithm of the identity, always `ML-KEM-1024`. */
     encapsulationSuite: text("encapsulation_suite").notNull(),
+    /** The user's encapsulation public key, base64. */
     encapsulationPublicKey: text("encapsulation_public_key").notNull(),
+    /** Hex SHA-256 of the encapsulation public key's bytes. */
     encapsulationKeyFingerprint: text(
       "encapsulation_key_fingerprint",
     ).notNull(),
+    /** ISO-8601 time the identity was first accepted. It never changes. */
     firstSeenAt: text("first_seen_at").notNull(),
+    /**
+     * How the pin was established: `self` (the user's own local keys),
+     * `link` (an independently exchanged identity link), or `observed` (the
+     * first server answer for a user already named by signed state). It only
+     * rises, from `observed` to `link` to `self`.
+     */
     provenance: text("provenance", {
       enum: ["self", "link", "observed"],
     }).notNull(),
@@ -72,12 +91,34 @@ export const trustedUserIdentityPins = sqliteTable(
 export const userDeviceChainCheckpoints = sqliteTable(
   "user_device_chain_checkpoints",
   {
+    /**
+     * API authority of the chain's user: its canonical URL (origin and path,
+     * no trailing slash).
+     */
     identityTrustDomain: text("identity_trust_domain").notNull(),
+    /** Id of the user whose device chain was verified. */
     userId: text("user_id").notNull(),
+    /**
+     * Root signing key of the chain: the trusted identity's
+     * `signingKeyFingerprint`, hex SHA-256.
+     */
     rootSigningKeyFingerprint: text("root_signing_key_fingerprint").notNull(),
+    /**
+     * Root recovery key of the chain: the trusted identity's
+     * `encapsulationKeyFingerprint`, hex SHA-256.
+     */
     rootRecoveryKeyFingerprint: text("root_recovery_key_fingerprint").notNull(),
+    /**
+     * Highest chain version verified. It never decreases, and a chain served
+     * below it is refused as a rollback.
+     */
     version: integer("version").notNull(),
+    /**
+     * Hex SHA-256 state hash of the chain at `version`. A different state at
+     * that version is refused as equivocation.
+     */
     stateHash: text("state_hash").notNull(),
+    /** ISO-8601 time the checkpoint was last written. */
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [

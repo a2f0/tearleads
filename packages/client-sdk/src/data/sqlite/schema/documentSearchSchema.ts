@@ -22,13 +22,40 @@ import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
 export const documentSearchContent = sqliteTable(
   "document_search_content",
   {
+    /**
+     * Integer primary key (an alias of the SQLite rowid) assigned on insert.
+     * Both FTS5 indexes use it as their rowid.
+     */
     searchRowId: integer("search_rowid"),
+    /** `local_id` of the indexed document's `documents` row. */
     localId: text("local_id").notNull().unique(),
+    /** The document's title, at most 1,024 characters. */
     title: text("title").notNull().default(""),
+    /**
+     * Text of the document's structured fields and rows, at most 32,768
+     * characters. The default extraction skips secret fields such as card
+     * numbers, CVV codes, and passwords.
+     */
     structuredText: text("structured_text").notNull().default(""),
+    /**
+     * Attachment text, at most 8,192 characters: by default the attachments'
+     * names.
+     */
     attachmentText: text("attachment_text").notNull().default(""),
+    /**
+     * The document's body text, at most 65,536 characters. The default
+     * extraction leaves it empty for `env_file` documents.
+     */
     bodyText: text("body_text").notNull().default(""),
+    /**
+     * Version of the extraction rules (`DOCUMENT_SEARCH_INDEX_VERSION`) that
+     * wrote the row. The backfill reindexes a row at any other version.
+     */
     indexVersion: integer("index_version").notNull().default(1),
+    /**
+     * The document's `snapshot_end_version` when the row was indexed. The
+     * backfill reindexes the row once the document's value differs.
+     */
     snapshotEndVersion: text("snapshot_end_version").notNull().default(""),
   },
   (table) => [
@@ -52,6 +79,11 @@ export const DOCUMENT_SEARCH_FTS_TABLES = [
  * keeps no copy of the text. Search persistence writes it with each content
  * row and rebuilds it when it is created over existing rows, such as after a
  * local backup restore.
+ *
+ * Columns:
+ * - `title` / `structured_text` / `attachment_text` / `body_text`: Word index
+ *   of the same-named `document_search_content` column. A match reads the
+ *   text back from that table's row.
  */
 export const DOCUMENT_SEARCH_FTS_WORD_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "${DOCUMENT_SEARCH_FTS_WORD_TABLE}" USING fts5(
   title,
@@ -66,6 +98,11 @@ export const DOCUMENT_SEARCH_FTS_WORD_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS 
 /**
  * Substring index over `document_search_content`: the word index's shape with
  * the `trigram` tokenizer, so a query can match inside words.
+ *
+ * Columns:
+ * - `title` / `structured_text` / `attachment_text` / `body_text`: Trigram
+ *   index of the same-named `document_search_content` column. A match reads
+ *   the text back from that table's row.
  */
 export const DOCUMENT_SEARCH_FTS_TRIGRAM_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "${DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE}" USING fts5(
   title,

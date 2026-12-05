@@ -50,6 +50,7 @@
 }
 
 .mini-app-item-tile {
+  position: relative;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -64,6 +65,13 @@
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+
+.mini-app-item-tile-badge {
+  position: absolute;
+  top: var(--space-xs);
+  right: var(--space-xs);
+  pointer-events: none;
 }
 
 /* The same emphasis a selected or hovered table row takes. */

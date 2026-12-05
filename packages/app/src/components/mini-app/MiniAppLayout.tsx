@@ -12,6 +12,10 @@ export {
   MiniAppSelect,
   MiniAppTextarea,
 } from "./controls/MiniAppFormControls";
+export {
+  MiniAppNoticeBanner,
+  type MiniAppNoticeBannerTone,
+} from "./controls/MiniAppNoticeBanner";
 export { MiniAppProgressBar } from "./controls/MiniAppProgressBar";
 export { MiniAppRange } from "./controls/MiniAppRange";
 export { MiniAppStatus } from "./controls/MiniAppStatus";

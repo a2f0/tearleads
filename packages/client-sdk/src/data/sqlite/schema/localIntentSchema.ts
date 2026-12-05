@@ -66,7 +66,8 @@ export const CONTAINER_CREATE_INTENT_TYPE = "container.create";
  *   `path_too_deep`), keeping `lastError` strictly for real replay failures.
  * - `failureCode`: Closed `SyncRefusalCode` persisted alongside `lastError`.
  * - `lastError`, `lastAttemptedAt`: Replay diagnostics.
- * - `createdAt`: FIFO replay order; `updatedAt`: last target/status change.
+ * - `createdAt`: FIFO replay order.
+ * - `updatedAt`: ISO-8601 time of the last target or status change.
  *
  * Indexes:
  * - `(lane, subjectId)` is unique so repeated enqueues coalesce per lane.

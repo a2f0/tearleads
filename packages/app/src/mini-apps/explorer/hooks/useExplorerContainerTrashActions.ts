@@ -1,7 +1,14 @@
+import type {
+  DocumentSummary,
+  PurgeDocumentResult,
+} from "@tearleads/client-sdk";
 import { ContainerPathTooDeepError } from "@tearleads/client-sdk";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
-import { isExplorerContainerUnderTrash } from "../../../stores/explorer/ExplorerSystemContainers";
+import {
+  isExplorerContainerUnderTrash,
+  resolveExplorerDeleteTrashTarget,
+} from "../../../stores/explorer/ExplorerSystemContainers";
 import {
   resolveDeleteToTrashTarget,
   TrashUnavailableError,
@@ -214,4 +221,161 @@ export function useExplorerContainerTrashActions(
   );
 
   return { moveContainerToTrash, purgeRun, startContainerPurge };
+}
+
+interface ExplorerDocumentTrashActionsParams {
+  appData: RuntimeSnapshot;
+  beginSelectionFollowUp: () => ExplorerSelectionFollowUp;
+  bumpDocumentListRevision: () => void;
+  explorer: ExplorerModelExplorer;
+  moveDocument: (
+    documentId: string,
+    targetContainerId: string,
+    options?: {
+      replaceLinkedContainers?: boolean;
+      sourceContainerId?: string;
+    },
+  ) => Promise<DocumentSummary | null>;
+  onDocumentLinksChanged: (changedContainerIds: Iterable<string>) => void;
+  purgeDocument: (
+    documentId: string,
+    sourceContainerId: string,
+  ) => Promise<PurgeDocumentResult | null>;
+}
+
+function useExplorerDeleteDocument(
+  params: Pick<
+    ExplorerDocumentTrashActionsParams,
+    "appData" | "beginSelectionFollowUp" | "explorer" | "moveDocument"
+  >,
+) {
+  const { appData, beginSelectionFollowUp, explorer, moveDocument } = params;
+  return useCallback(
+    async (documentId: string, currentContainerId: string) => {
+      const selectSource = beginSelectionFollowUp();
+      try {
+        // Resolve the Trash for the document's OWN organization, not a single
+        // global one. A document under another org's shared root must land in
+        // that org's Trash — never the viewer's personal Trash.
+        const trashContainerId = await resolveExplorerTrashDestination({
+          containerId: currentContainerId,
+          currentOrganizationId: appData.auth.organizationId,
+          explorer,
+        });
+        // No-op when the document already lives anywhere under trash (the root
+        // or a user-created subfolder of it).
+        if (
+          !trashContainerId ||
+          isExplorerContainerUnderTrash(
+            explorer.nodes,
+            currentContainerId,
+            trashContainerId,
+          )
+        ) {
+          return null;
+        }
+
+        const deletedDocument = await moveDocument(
+          documentId,
+          trashContainerId,
+          {
+            replaceLinkedContainers: true,
+            sourceContainerId: currentContainerId,
+          },
+        );
+        if (deletedDocument) {
+          selectSource(currentContainerId);
+        }
+
+        return deletedDocument;
+      } catch (error) {
+        appData.util.logError("Failed to delete explorer document", error);
+        return null;
+      }
+    },
+    [
+      appData.auth.organizationId,
+      appData.util.logError,
+      beginSelectionFollowUp,
+      explorer,
+      moveDocument,
+    ],
+  );
+}
+
+function useExplorerPurgeDocument(
+  params: Pick<
+    ExplorerDocumentTrashActionsParams,
+    | "appData"
+    | "beginSelectionFollowUp"
+    | "bumpDocumentListRevision"
+    | "explorer"
+    | "onDocumentLinksChanged"
+    | "purgeDocument"
+  >,
+) {
+  const {
+    appData,
+    beginSelectionFollowUp,
+    bumpDocumentListRevision,
+    explorer,
+    onDocumentLinksChanged,
+    purgeDocument: purgeDocumentMutation,
+  } = params;
+  return useCallback(
+    async (documentId: string, currentContainerId: string) => {
+      const selectSource = beginSelectionFollowUp();
+      try {
+        const { trashContainerId } = resolveExplorerDeleteTrashTarget({
+          containerId: currentContainerId,
+          currentOrganizationId: appData.auth.organizationId,
+          nodes: explorer.nodes,
+          trashSystemSlot: explorer.trashSystemSlot,
+        });
+        if (
+          !isExplorerContainerUnderTrash(
+            explorer.nodes,
+            currentContainerId,
+            trashContainerId,
+          )
+        ) {
+          return null;
+        }
+
+        const purgedDocument = await purgeDocumentMutation(
+          documentId,
+          currentContainerId,
+        );
+        if (purgedDocument) {
+          bumpDocumentListRevision();
+          onDocumentLinksChanged([currentContainerId]);
+          selectSource(currentContainerId);
+        }
+
+        return purgedDocument;
+      } catch (error) {
+        appData.util.logError("Failed to purge explorer document", error);
+        return null;
+      }
+    },
+    [
+      appData.auth.organizationId,
+      appData.util.logError,
+      beginSelectionFollowUp,
+      bumpDocumentListRevision,
+      explorer.nodes,
+      explorer.trashSystemSlot,
+      onDocumentLinksChanged,
+      purgeDocumentMutation,
+    ],
+  );
+}
+
+export function useExplorerDocumentTrashActions(
+  params: ExplorerDocumentTrashActionsParams,
+) {
+  return {
+    deleteDocument: useExplorerDeleteDocument(params),
+    purgeDocument: useExplorerPurgeDocument(params),
+  };
 }

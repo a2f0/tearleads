@@ -57,6 +57,16 @@ function ExplorerModalBody(params: {
     );
   }
 
+  if (modalState.mode === "discard-local-document") {
+    return (
+      <MiniAppStatus>
+        {modalState.discardKind === "local-edits"
+          ? EXPLORER_LABELS.writeQueueDiscardConfirmBody
+          : EXPLORER_LABELS.writeQueueDiscardLocalCopyConfirmBody}
+      </MiniAppStatus>
+    );
+  }
+
   if (modalState.mode === "empty-trash") {
     return (
       <MiniAppStatus>{EXPLORER_LABELS.emptyTrashConfirmBody}</MiniAppStatus>
@@ -79,6 +89,7 @@ function ExplorerModalBody(params: {
   }
 
   if (
+    modalState.mode === "copy-document" ||
     modalState.mode === "link-document" ||
     modalState.mode === "move" ||
     modalState.mode === "move-document"
@@ -142,6 +153,9 @@ function ExplorerModalActions(params: {
       </MiniAppButton>
       <MiniAppButton
         type="submit"
+        variant={
+          modalState.mode === "discard-local-document" ? "danger" : undefined
+        }
         disabled={isExplorerModalSubmitDisabled({
           draftName,
           draftTargetContainerId,

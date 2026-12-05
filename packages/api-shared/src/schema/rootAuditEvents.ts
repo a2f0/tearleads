@@ -40,6 +40,8 @@ export type RootAuditAction =
  * organization data: an organization purge leaves them in place.
  *
  * Columns:
+ * - `id`: Event id. The listing pages newest first by `(occurredAt, id)` and
+ *   hands back the last returned event's id as its cursor.
  * - `actorUserId`: The identity that acted: the root identity that made the
  *   request, or the administrator who signed an Admins commit. Null when the
  *   API CLI acted with database credentials.
@@ -54,8 +56,11 @@ export type RootAuditAction =
  *
  * Indexes:
  * - `root_audit_events_occurred_at_id_idx` backs the newest-first listing.
- * - The actor, target-user, and target-organization indexes back the listing
- *   filtered to one identity or organization.
+ * - `(actorUserId, occurredAt, id)` backs the listing filtered to one subject
+ *   id, which matches the actor, the target user, or the target organization.
+ * - `(targetUserId, occurredAt, id)` backs that filter's target-user match.
+ * - `(targetOrganizationId, occurredAt, id)` backs its target-organization
+ *   match.
  */
 export const rootAuditEvents = pgTable(
   "root_audit_events",

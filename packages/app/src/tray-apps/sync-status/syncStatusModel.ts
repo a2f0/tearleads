@@ -98,8 +98,17 @@ export interface PendingWriteQueueSummary {
    * sync does not send.
    */
   readonly blockedCount: number;
+  /** Queue items blocked waiting for two-factor authentication. */
+  readonly twoFactorRequiredCount: number;
   /** The organizations the queued items belong to, each once. */
   readonly organizationIds: ReadonlyArray<string>;
+}
+
+function itemRequiresTwoFactor(item: PendingWriteQueueItem): boolean {
+  return (
+    item.primaryRefusalCode === "two_factor_required" ||
+    item.operations.some((op) => op.refusalCode === "two_factor_required")
+  );
 }
 
 export function summarizePendingWrites(
@@ -124,6 +133,7 @@ export function summarizePendingWrites(
     failedCount: failedItems.length,
     firstError,
     organizationIds: [...organizationIds],
+    twoFactorRequiredCount: items.filter(itemRequiresTwoFactor).length,
   };
 }
 

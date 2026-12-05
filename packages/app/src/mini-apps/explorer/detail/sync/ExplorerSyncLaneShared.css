@@ -37,8 +37,24 @@
 
 .explorer-sync-lane-status--queued,
 .explorer-sync-lane-status--running,
+.explorer-sync-lane-status--blocked,
 .explorer-sync-lane-status--error {
   opacity: 1;
+}
+
+.explorer-sync-lane-status--blocked {
+  --explorer-sync-warning-color: #9a6700;
+  color: var(--explorer-sync-warning-color);
+  border-color: color-mix(
+    in srgb,
+    var(--explorer-sync-warning-color) 55%,
+    transparent
+  );
+  font-weight: 700;
+}
+
+:root[data-theme-scheme="dark"] .explorer-sync-lane-status--blocked {
+  --explorer-sync-warning-color: #e3b341;
 }
 
 .explorer-sync-lane-status--error {
@@ -78,6 +94,15 @@
 
 .explorer-sync-lane-progress--complete > span {
   opacity: var(--opacity-subtle);
+}
+
+.explorer-sync-lane-progress--blocked > span {
+  background: #9a6700;
+  opacity: 1;
+}
+
+:root[data-theme-scheme="dark"] .explorer-sync-lane-progress--blocked > span {
+  background: #e3b341;
 }
 
 .explorer-sync-lane-progress--error > span {

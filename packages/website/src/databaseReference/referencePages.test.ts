@@ -181,4 +181,18 @@ describe("helpers", () => {
     ]);
     expect(docText(render, null)).toEqual([]);
   });
+
+  test("doc text ends a list at an unindented line", () => {
+    const render = createTextRenderer([]);
+    expect(docText(render, "- a\n  wrapped\n- b\nAfter.")).toEqual([
+      {
+        kind: "list",
+        items: [
+          [{ kind: "text", text: "a wrapped" }],
+          [{ kind: "text", text: "b" }],
+        ],
+      },
+      { kind: "paragraph", text: [{ kind: "text", text: "After." }] },
+    ]);
+  });
 });

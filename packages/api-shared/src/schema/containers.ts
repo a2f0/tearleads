@@ -31,6 +31,10 @@ import type { ContainerSyncTombstoneReason } from "./shared";
  *   public container delete API.
  * - `depth`: Materialized distance from the root container. Roots are `0`.
  * - `createdAt`: Server-side insertion timestamp.
+ * - `discoveryOrder`: Publication position stamped as a change to the
+ *   container commits, from a counter shared with `documents` and both sync
+ *   tombstone tables. Parent lanes page containers in `(discoveryOrder, id)`
+ *   order.
  * - `updatedAt`: Server-side sync timestamp bumped when the container,
  *   metadata document, or visible contents change.
  *
@@ -85,6 +89,26 @@ export const containers = pgTable(
  * separate root-discovery marker covers directly granted non-root containers,
  * which are discoverable from root even though their stored `parentId` is the
  * real parent lane.
+ *
+ * Columns:
+ * - `id`: Surrogate database primary key.
+ * - `userId`: User whose sync view drops the container.
+ * - `organizationId`: Organization of the container. Organization purge and
+ *   regained-access pruning filter on it.
+ * - `containerId`: Container removed from the user's view.
+ * - `parentId`: Parent lane that lists the removal: the container's parent
+ *   when the removal was recorded (its old parent for a move), or `null` for
+ *   a root.
+ * - `depth`: The container's depth in that position, as in `containers.depth`.
+ * - `reason`: Why the container left the view: `deleted` or `access_revoked`.
+ * - `rootDiscoveryVisible`: Whether the user's root discovery lane also lists
+ *   the removal, for a container the user could discover from root through a
+ *   grant on it. A later removal of the same container never clears it.
+ * - `discoveryOrder`: Publication position stamped as the removal commits,
+ *   from the counter `containers` uses. Lanes page tombstones in
+ *   `(discoveryOrder, containerId)` order.
+ * - `updatedAt`: Server-side timestamp of the latest removal for this user and
+ *   container. Rewriting it publishes the row again.
  */
 export const containerSyncTombstones = pgTable(
   "container_sync_tombstones",

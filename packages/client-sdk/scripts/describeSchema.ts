@@ -110,8 +110,11 @@ function describeRawTable(exportName: string, ddl: string) {
   if (name === undefined) throw new Error(`${exportName} is not table DDL`);
   const database = new Database(":memory:");
   try {
-    // External-content FTS5 tables only name their content table here.
-    database.run(ddl);
+    // External-content FTS5 tables only name their content table here. The
+    // tokenizer does not change the columns, and on macOS Bun uses the system
+    // SQLite, which may predate options such as `remove_diacritics` for
+    // `trigram` (SQLite 3.45), so it is left out of this introspection.
+    database.run(ddl.replace(/,\s*tokenize\s*=\s*'[^']*'/i, ""));
     const columns = database
       .query<TableInfoRow, [string]>(
         'SELECT name, type, "notnull", dflt_value, pk, hidden FROM pragma_table_xinfo(?) ORDER BY cid',

@@ -13,6 +13,7 @@ export type SyncGlyphTone =
   | "synced"
   | "syncing"
   | "pending"
+  | "blocked"
   | "error"
   | "billing";
 
@@ -36,7 +37,7 @@ export function SyncGlyph({
     className,
   );
 
-  if (tone === "billing" || tone === "error") {
+  if (tone === "billing" || tone === "blocked" || tone === "error") {
     return (
       <WarningIcon
         aria-hidden

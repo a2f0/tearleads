@@ -1,6 +1,7 @@
 import type {
   ContainerDocumentQueries,
   ContainerNode,
+  RecoverySummary,
 } from "@tearleads/client-sdk";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isIgnorableDatabaseWorkerError } from "../../../stores/explorer/documentRuntime";
@@ -10,11 +11,18 @@ import {
   EXPLORER_ORPHANED_DOCUMENTS_ID,
   listLocalOrphanFolders,
 } from "../../../stores/explorer/orphanedDocuments";
+import {
+  areRecoverySummariesEqual,
+  EMPTY_RECOVERY_SUMMARY,
+  useStableOrganizationIds,
+} from "../../../stores/sync-queues/useRecoverySummary";
 import { EXPLORER_LABELS } from "../labels";
 
 interface OrphanedDocumentsVisibility {
+  accessibleOrganizationIds: ReadonlyArray<string> | undefined;
   documentQueries: ContainerDocumentQueries;
   organizationId: string | null;
+  summary: RecoverySummary;
   visible: boolean;
 }
 
@@ -24,83 +32,108 @@ function retainEqualVisibility(
 ): OrphanedDocumentsVisibility {
   return current?.documentQueries === next.documentQueries &&
     current.organizationId === next.organizationId &&
-    current.visible === next.visible
+    current.accessibleOrganizationIds === next.accessibleOrganizationIds &&
+    current.visible === next.visible &&
+    areRecoverySummariesEqual(current.summary, next.summary)
     ? current
     : next;
 }
 
-export function useExplorerNodesWithOrphanedDocuments(params: {
+export interface ExplorerOrphanedDocumentsState {
+  readonly nodes: ReadonlyArray<ContainerNode>;
+  readonly recoveryCount: number;
+  readonly recoverySummary: RecoverySummary;
+}
+
+async function queryRecoveryVisibility(params: {
+  accessibleOrganizationIds: ReadonlyArray<string> | undefined;
+  documentQueries: ContainerDocumentQueries;
+  organizationId: string | null;
+}): Promise<{ summary: RecoverySummary; visible: boolean }> {
+  const scopeInput = {
+    currentOrganizationId: params.organizationId,
+    ...(params.accessibleOrganizationIds
+      ? { accessibleOrganizationIds: params.accessibleOrganizationIds }
+      : {}),
+  };
+  if (typeof params.documentQueries.getRecoverySummary === "function") {
+    const summary = await params.documentQueries.getRecoverySummary(scopeInput);
+    return { summary, visible: summary.totalCount > 0 };
+  }
+  const visible = await params.documentQueries.hasOrphanedDocuments(scopeInput);
+  return { summary: EMPTY_RECOVERY_SUMMARY, visible };
+}
+
+function useRecoveryVisibilityState(params: {
+  accessibleOrganizationIds: ReadonlyArray<string> | undefined;
   dbReady: boolean;
   documentLinkProjectionVersion: number;
   documentListRevision: number;
   documentQueries: ContainerDocumentQueries;
-  nodes: ReadonlyArray<ContainerNode>;
-  organizationId: string | null;
   logError: (message: string, cause?: unknown) => void;
+  nodeIdsKey: string;
+  organizationId: string | null;
   ready: boolean;
-}): ReadonlyArray<ContainerNode> {
+}): OrphanedDocumentsVisibility | null {
   const [visibility, setVisibility] =
     useState<OrphanedDocumentsVisibility | null>(null);
   const {
+    accessibleOrganizationIds,
     dbReady,
     documentLinkProjectionVersion,
     documentListRevision,
     documentQueries,
-    nodes,
-    organizationId,
     logError,
+    nodeIdsKey,
+    organizationId,
     ready,
   } = params;
   const logErrorRef = useRef(logError);
   logErrorRef.current = logError;
-  // A container removal can create row-3 orphans, so topology changes must
-  // re-probe even when the document revision counters have not changed.
-  const nodeIdsKey = containerTopologyKey(nodes);
 
   useEffect(() => {
-    if (!dbReady || !ready) {
-      return;
-    }
+    if (!dbReady || !ready) return;
 
     let current = true;
-    const loadVisibility = async () => {
-      try {
-        const visible = await documentQueries.hasOrphanedDocuments({
-          currentOrganizationId: organizationId,
-        });
-        if (current) {
-          setVisibility((previous) =>
-            retainEqualVisibility(previous, {
-              documentQueries,
-              organizationId,
-              visible,
-            }),
-          );
+    void queryRecoveryVisibility({
+      accessibleOrganizationIds,
+      documentQueries,
+      organizationId,
+    }).then(
+      ({ summary, visible }) => {
+        if (!current) return;
+        setVisibility((previous) =>
+          retainEqualVisibility(previous, {
+            accessibleOrganizationIds,
+            documentQueries,
+            organizationId,
+            summary,
+            visible,
+          }),
+        );
+      },
+      (error: unknown) => {
+        if (!current) return;
+        if (!isIgnorableDatabaseWorkerError(error)) {
+          logErrorRef.current("Failed to check for orphaned documents", error);
         }
-      } catch (error) {
-        if (current) {
-          if (!isIgnorableDatabaseWorkerError(error)) {
-            logErrorRef.current(
-              "Failed to check for orphaned documents",
-              error,
-            );
-          }
-          setVisibility((previous) =>
-            retainEqualVisibility(previous, {
-              documentQueries,
-              organizationId,
-              visible: false,
-            }),
-          );
-        }
-      }
-    };
-    void loadVisibility();
+        setVisibility((previous) =>
+          retainEqualVisibility(previous, {
+            accessibleOrganizationIds,
+            documentQueries,
+            organizationId,
+            summary: EMPTY_RECOVERY_SUMMARY,
+            visible: false,
+          }),
+        );
+      },
+    );
 
     return () => {
       current = false;
     };
   }, [
+    accessibleOrganizationIds,
     dbReady,
     documentLinkProjectionVersion,
     documentListRevision,
@@ -110,17 +143,58 @@ export function useExplorerNodesWithOrphanedDocuments(params: {
     ready,
   ]);
 
-  const hasLocalOrphans =
-    listLocalOrphanFolders(nodes, organizationId, new Set()).length > 0;
+  return visibility;
+}
+
+export function useExplorerRecoveryNodes(params: {
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
+  dbReady: boolean;
+  documentLinkProjectionVersion: number;
+  documentListRevision: number;
+  documentQueries: ContainerDocumentQueries;
+  nodes: ReadonlyArray<ContainerNode>;
+  organizationId: string | null;
+  logError: (message: string, cause?: unknown) => void;
+  ready: boolean;
+}): ExplorerOrphanedDocumentsState {
+  const {
+    accessibleOrganizationIds,
+    dbReady,
+    documentQueries,
+    nodes,
+    organizationId,
+    ready,
+  } = params;
+  const nodeIdsKey = containerTopologyKey(nodes);
+  const stableAccessibleIds = useStableOrganizationIds(
+    accessibleOrganizationIds,
+  );
+  const visibility = useRecoveryVisibilityState({
+    ...params,
+    accessibleOrganizationIds: stableAccessibleIds,
+    nodeIdsKey,
+  });
+
+  const localOrphanCount = listLocalOrphanFolders(
+    nodes,
+    organizationId,
+    new Set(),
+    stableAccessibleIds,
+  ).length;
+  const matchesCurrentScope =
+    visibility?.documentQueries === documentQueries &&
+    visibility.organizationId === organizationId &&
+    visibility.accessibleOrganizationIds === stableAccessibleIds;
+  const summary = matchesCurrentScope
+    ? visibility.summary
+    : EMPTY_RECOVERY_SUMMARY;
+  const recoveryCount = Math.max(summary.totalCount, localOrphanCount);
   const visible =
     dbReady &&
     ready &&
-    (hasLocalOrphans ||
-      (visibility?.documentQueries === documentQueries &&
-        visibility.organizationId === organizationId &&
-        visibility.visible));
+    (localOrphanCount > 0 || (matchesCurrentScope && visibility.visible));
 
-  return useMemo(
+  const nextNodes = useMemo(
     () =>
       visible &&
       !nodes.some((node) => node.id === EXPLORER_ORPHANED_DOCUMENTS_ID)
@@ -134,4 +208,20 @@ export function useExplorerNodesWithOrphanedDocuments(params: {
         : nodes,
     [nodes, organizationId, visible],
   );
+
+  return { nodes: nextNodes, recoveryCount, recoverySummary: summary };
+}
+
+export function useExplorerNodesWithOrphanedDocuments(params: {
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
+  dbReady: boolean;
+  documentLinkProjectionVersion: number;
+  documentListRevision: number;
+  documentQueries: ContainerDocumentQueries;
+  nodes: ReadonlyArray<ContainerNode>;
+  organizationId: string | null;
+  logError: (message: string, cause?: unknown) => void;
+  ready: boolean;
+}): ReadonlyArray<ContainerNode> {
+  return useExplorerRecoveryNodes(params).nodes;
 }

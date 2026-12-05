@@ -154,13 +154,12 @@ On supported platforms, [SQLite](./developer/client-sdk/sqlite-setup.md) uses
 the OPFS SyncAccessHandle Pool VFS and blob files go under an
 identity-namespaced `tearleads` OPFS directory
 ([storage layout](./storage-layout.md#on-the-device) maps both). The app
-requests durable browser
-storage before the first persistent database write; a browser can still deny it
-([soft limits](./limits-soft.md#browser-storage) gives quotas and eviction).
-Without OPFS the automatic storage policy selects in-memory SQLite; an
-explicitly requested persistent SQLite backend hard-fails instead. Encrypted
-OPFS blob-store factories likewise [fail
-closed](./glossary/access.md#fail-closed) rather than silently writing
+requests durable browser storage before the first persistent database write; a
+browser can still deny it ([soft limits](./limits-soft.md#browser-storage) gives
+quotas and eviction). Without OPFS the automatic storage policy selects
+in-memory SQLite; an explicitly requested persistent SQLite backend hard-fails
+instead. Encrypted OPFS blob-store factories likewise
+[fail closed](./glossary/access.md#fail-closed) rather than silently writing
 unencrypted files elsewhere.
 
 ## Libraries

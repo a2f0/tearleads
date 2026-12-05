@@ -1,4 +1,5 @@
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
+import { isContainerUnderTrash } from "../../../stores/explorer/ExplorerSystemContainers";
 import { isExplorerOrphanedDocumentsId } from "../../../stores/explorer/orphanedDocuments";
 import {
   canCreateChildContainerByRules,
@@ -139,6 +140,7 @@ export function getDocumentMoveTargetOptions(
   lookups: ExplorerTargetLookups,
   rulesContext: ExplorerContainerRulesContext,
   linkedContainerIdsByDocumentId: ReadonlyMap<string, ReadonlyArray<string>>,
+  options?: { readonly excludeTrash?: boolean | undefined },
 ): ReadonlyArray<MoveTargetOption> {
   const { documentSummariesById, nodesById } = lookups;
   const movingDocument = documentSummariesById.get(documentLocalId);
@@ -181,6 +183,11 @@ export function getDocumentMoveTargetOptions(
         candidateNode.id !== currentContainer?.id &&
         !isExplorerOrphanedDocumentsId(candidateNode.id) &&
         candidateNode.organizationId === sourceOrganizationId &&
+        (!options?.excludeTrash ||
+          !isContainerUnderTrash(nodes, candidateNode.id, {
+            currentOrganizationId: rulesContext.currentOrganizationId,
+            trashSystemSlot: rulesContext.trashSystemSlot,
+          })) &&
         canMoveDocumentToContainerByRules(
           rulesContext,
           currentContainer,
@@ -189,6 +196,48 @@ export function getDocumentMoveTargetOptions(
         ),
     ),
   );
+}
+
+/**
+ * Writable destination folders for "Save a copy to…". Placed documents stay
+ * within their own organization whenever a writable non-Trash folder exists
+ * there; cross-organization salvage targets are offered only for orphaned,
+ * detached, or foreign read-only documents that have no writable folder in
+ * their source organization.
+ */
+export function getDocumentCopyTargetOptions(
+  nodes: ReadonlyArray<ContainerNode>,
+  documentLocalId: string,
+  lookups: ExplorerTargetLookups,
+  rulesContext: ExplorerContainerRulesContext,
+): ReadonlyArray<MoveTargetOption> {
+  const sourceDocument = lookups.documentSummariesById.get(documentLocalId);
+  const allTargets = nodes.filter(
+    (candidateNode) =>
+      !isExplorerOrphanedDocumentsId(candidateNode.id) &&
+      !isContainerUnderTrash(nodes, candidateNode.id, {
+        currentOrganizationId: rulesContext.currentOrganizationId,
+        trashSystemSlot: rulesContext.trashSystemSlot,
+      }) &&
+      canLinkDocumentIntoContainerByRules(
+        rulesContext,
+        candidateNode,
+        sourceDocument,
+      ),
+  );
+  const sourceContainer = sourceDocument?.containerId
+    ? lookups.nodesById.get(sourceDocument.containerId)
+    : undefined;
+  if (sourceContainer) {
+    const sameOrgTargets = allTargets.filter(
+      (candidateNode) =>
+        candidateNode.organizationId === sourceContainer.organizationId,
+    );
+    if (sameOrgTargets.length > 0) {
+      return getSortedTargetOptions(sameOrgTargets);
+    }
+  }
+  return getSortedTargetOptions(allTargets);
 }
 
 export function getDocumentLinkTargetOptions(

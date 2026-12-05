@@ -346,6 +346,7 @@ test("summarizePendingWrites counts failed items and captures the first error", 
     failedCount: 2,
     firstError: "Write access denied by the server (403)",
     organizationIds: [],
+    twoFactorRequiredCount: 0,
   });
 });
 

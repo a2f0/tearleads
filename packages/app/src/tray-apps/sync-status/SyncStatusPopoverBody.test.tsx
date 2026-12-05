@@ -53,26 +53,41 @@ test("each view link opens the path its destination writes", () => {
     downloads: { failed: 1, firstError: "x", pending: 2, status: "read" },
     sync: {
       ...SYNCED,
+      blockedWriteCount: 1,
+      failedWriteCount: 1,
       lanes: { failed: 1, firstError: "x", running: 0 },
       pendingWriteCount: 1,
+      recoveryItemCount: 2,
+      recoveryNoticeCount: 1,
       status: "error",
+      twoFactorRequiredCount: 1,
     },
     uploadingFileCount: 1,
   });
   for (const name of [
-    "View write queue",
+    "Enable 2FA",
+    "Open Recovery",
+    "Open Outgoing",
     "View downloads",
-    "View uploads",
     "View sync lanes",
   ])
     fireEvent.click(view.getByRole("button", { name }));
   expect(onOpenView.mock.calls).toEqual([
+    [{ appId: "identity-manager", pathSegments: ["two-factor"] }],
+    [
+      {
+        appId: "explorer",
+        pathSegments: ["containers", "explorer:orphaned-documents"],
+      },
+    ],
     [{ appId: "explorer", pathSegments: ["outgoing"] }],
     [{ appId: "explorer", pathSegments: ["incoming"] }],
-    [{ appId: "explorer", pathSegments: ["outgoing"] }],
     [{ appId: "explorer", pathSegments: ["sync"] }],
   ]);
-  expect(onClose).toHaveBeenCalledTimes(4);
+  expect(onClose).toHaveBeenCalledTimes(5);
+  expect(view.getByText("1 change failed · 1 change blocked")).toBeTruthy();
+  expect(view.getByText("2 items in Recovery")).toBeTruthy();
+  expect(view.getByText("1 sync notice")).toBeTruthy();
 });
 
 test("Sync now is not offered when sync cannot run, and billing links instead", () => {

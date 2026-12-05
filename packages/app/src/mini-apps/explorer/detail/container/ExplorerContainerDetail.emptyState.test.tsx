@@ -436,7 +436,8 @@ test("the header kebab is the trailing control, after the search box and sync in
   expect(header.children).toHaveLength(2);
 });
 
-test("an orphaned document renders an empty actions cell", () => {
+test("an orphaned document renders an actions button that opens its context menu", () => {
+  const openedRows: Array<string> = [];
   const view = render(
     <table>
       <tbody>
@@ -447,7 +448,11 @@ test("an orphaned document renders an empty actions cell", () => {
             currentSigningFingerprint: null,
             currentUserId: null,
             largeRows: false,
-            onItemContextMenu: () => undefined,
+            onItemContextMenu: (_event, row) => {
+              openedRows.push(
+                row.itemKind === "document" ? row.localId : row.id,
+              );
+            },
             online: true,
             row: { ...alphaNoteRow, containerId: null },
             selectDocumentProjection: () => undefined,
@@ -461,5 +466,7 @@ test("an orphaned document renders an empty actions cell", () => {
   expect(
     view.container.querySelector(".mini-app-row-actions-cell"),
   ).toBeTruthy();
-  expect(view.queryByRole("button")).toBeNull();
+  const button = view.getByRole("button");
+  fireEvent.click(button);
+  expect(openedRows).toEqual([alphaNoteRow.localId]);
 });

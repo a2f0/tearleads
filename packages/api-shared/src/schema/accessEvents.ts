@@ -64,8 +64,8 @@ import {
  * - `eventHash` is unique because it is the content address for verified
  *   events.
  * - `(objectKind, objectId)` supports object-history and projection queries.
- * - `(signerUserId, signerKeyFingerprint)` supports signer-oriented audits or
- *   lookups.
+ * - `organizationId` supports deleting an organization's events when it is
+ *   purged.
  */
 export const accessEvents = pgTable(
   "access_events",

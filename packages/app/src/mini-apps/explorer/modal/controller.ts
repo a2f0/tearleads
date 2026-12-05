@@ -5,6 +5,7 @@ import { isIgnorableDatabaseWorkerError } from "../../../stores/explorer/documen
 import type { ExplorerContainerRulesContext } from "../model/containerRules";
 import {
   createExplorerTargetLookups,
+  getDocumentCopyTargetOptions,
   getDocumentLinkedContainerIds,
   getDocumentLinkTargetOptions,
   getDocumentMoveTargetOptions,
@@ -49,6 +50,7 @@ function useExplorerModalEffects(params: {
     }
 
     if (
+      modalState.mode === "copy-document" ||
       modalState.mode === "link-document" ||
       modalState.mode === "move" ||
       modalState.mode === "move-document"
@@ -235,6 +237,15 @@ export function useExplorerModalController(
       );
     }
 
+    if (modalState.modalState?.mode === "copy-document") {
+      return getDocumentCopyTargetOptions(
+        params.nodes,
+        modalState.modalState.documentLocalId,
+        modalState.targetLookups,
+        params.rulesContext,
+      );
+    }
+
     if (modalState.modalState?.mode === "move-document") {
       return getDocumentMoveTargetOptions(
         params.nodes,
@@ -242,6 +253,7 @@ export function useExplorerModalController(
         modalState.targetLookups,
         params.rulesContext,
         params.linkedContainerIdsByDocumentId,
+        { excludeTrash: modalState.modalState.excludeTrash },
       );
     }
 

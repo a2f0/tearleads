@@ -20,9 +20,16 @@ import {
 export const documentPeerOwners = pgTable(
   "document_peer_owners",
   {
+    /** Document whose Loro peer this row assigns. */
     documentId: uuid("document_id").notNull(),
+    /** The Loro peer id, as in `document_update_spans.peer_id`. */
     peerId: text("peer_id").notNull(),
+    /**
+     * User whose accepted write claimed the peer while it had no owner; only
+     * this user may extend the peer's committed frontier.
+     */
     ownerUserId: uuid("owner_user_id").notNull(),
+    /** Server-side timestamp of the claim. */
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [

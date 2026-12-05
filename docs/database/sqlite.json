@@ -226,7 +226,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Removed container; one row per container."
         },
         {
           "name": "generation",
@@ -236,7 +236,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Removal count for the container: 1 at first, raised by each removal."
         },
         {
           "name": "cleared",
@@ -246,7 +246,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Whether a verified hydration that observed this removal has restored\nthe container. Only uncleared rows fence hydration; the next removal\nresets it to false."
         },
         {
           "name": "reason",
@@ -256,7 +256,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "`deleted` or `access_revoked`. Once `deleted`, a later\n`access_revoked` removal keeps `deleted`."
         },
         {
           "name": "updated_at",
@@ -266,7 +266,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time of the latest recorded removal; a new removal keeps the\nlater of the stored and new times."
         }
       ],
       "primaryKeys": [
@@ -300,7 +300,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Server id of the container metadata document owed a read."
         },
         {
           "name": "advertised_update_count",
@@ -330,7 +330,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time of the latest request."
         }
       ],
       "primaryKeys": [
@@ -449,7 +449,7 @@
       "name": "containers",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/containerSchema.ts",
-      "description": "Materialized local container tree.\n\nContainer rows describe the tree and its encrypted metadata document;\nmetadata rows live in `documents`. `id` is the primary key for structural\nlookups. `metadataDocumentId` is the server metadata-document id when known;\n`systemSlot` is an optional opaque app-owned slot. `displayName` and `icon`\nare the decrypted metadata projection lists read: `displayName` stays\nnullable so presentation falls back to `/` for a root and `Untitled`\notherwise. Local timestamps track client storage/structural changes, while\nserver timestamps are populated once the container has synced.\n`(parentId) where parentId is not null` serves child-folder listings.",
+      "description": "Materialized local container tree.\n\nContainer rows describe the tree and its encrypted metadata document;\nmetadata rows live in `documents`. Lists show a container's server\ntimestamps once it has synced, and its local timestamps before.\n`(parentId) where parentId is not null` serves child-folder listings.",
       "columns": [
         {
           "name": "id",
@@ -459,7 +459,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Container id; the primary key for structural lookups."
         },
         {
           "name": "organization_id",
@@ -469,7 +469,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization that owns the container."
         },
         {
           "name": "parent_id",
@@ -479,7 +479,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Parent container id; null for a top-level root."
         },
         {
           "name": "metadata_document_id",
@@ -489,7 +489,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Server id of the container's encrypted metadata document, whose record\nis the `documents` row with `appKind` `container-metadata` and the\ncontainer id as `localId`. Null until known, such as for a create still\nwaiting to sync, and cleared by a remote reset."
         },
         {
           "name": "system_slot",
@@ -499,7 +499,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Opaque app-owned slot naming a system folder, such as an organization's\nTrash: `sys_v1_` and a base64url SHA-256 digest. Null for ordinary\nfolders."
         },
         {
           "name": "display_name",
@@ -509,7 +509,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Name decrypted from the metadata document. Null falls back to `/` for a\nroot and `Untitled` otherwise when the row is read."
         },
         {
           "name": "icon",
@@ -519,7 +519,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Icon decrypted from the metadata document; null when none is set."
         },
         {
           "name": "effective_access_level",
@@ -529,7 +529,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "This user's access to the container as the server lists it: `read`,\n`write`, or `admin`. Defaults to `read`, and readers treat an unknown\nvalue as `read`; a container created on this device is `admin`."
         },
         {
           "name": "root_lane_member",
@@ -539,7 +539,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Whether the container is listed by the root lane: always true for a\ntop-level root, and true for a nested container granted to the user\ndirectly. A completed root-lane membership sweep sets and clears it."
         },
         {
           "name": "local_created_at",
@@ -549,7 +549,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 creation time recorded when the row is first inserted; later\nsaves keep it."
         },
         {
           "name": "local_updated_at",
@@ -559,7 +559,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time of the last local change. Hydration moves it to the\nserver's `updatedAt` unless a pending local metadata or structural\nchange is newer."
         },
         {
           "name": "server_created_at",
@@ -569,7 +569,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 server creation time; null until the container has synced,\nand cleared by a remote reset."
         },
         {
           "name": "server_updated_at",
@@ -579,7 +579,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 server update time; null until the container has synced, and\ncleared by a remote reset or when the container is re-homed to another\norganization or metadata document."
         }
       ],
       "primaryKeys": [
@@ -763,7 +763,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Local document id, matching `documents.localId` for rows\nwhose `appKind` is `documents`."
         },
         {
           "name": "index_version",
@@ -773,7 +773,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Projection format version the row was built with.\nBackfill re-indexes a document whose version differs from the current\none."
         },
         {
           "name": "snapshot_end_version",
@@ -783,7 +783,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The document's `snapshotEndVersion` when it was\nindexed. Backfill re-indexes a document whose current value differs."
         },
         {
           "name": "is_calendar_source",
@@ -793,7 +793,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "1 when the document is a calendar (its projection\nsupplies calendar metadata), otherwise 0. The calendar list reads only\nrows with 1."
         },
         {
           "name": "calendar_color",
@@ -803,7 +803,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Calendar color as the document's projector supplies it,\nsuch as `blue`; null for documents that are not calendars."
         },
         {
           "name": "calendar_description",
@@ -813,7 +813,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Calendar description on one line, at most 1,024\ncharacters; null when empty or not a calendar."
         },
         {
           "name": "calendar_time_zone",
@@ -823,7 +823,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The calendar's default time zone name; null when\nunset or not a calendar."
         }
       ],
       "primaryKeys": [],
@@ -862,7 +862,7 @@
       "name": "document_calendar_items",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/documentCalendarSchema.ts",
-      "description": "Normalized calendar items projected from hydrated Loro documents (both\ncalendar events and virtual dates such as expirations, birthdays, and to-do\ndue dates).\n\nAn explicit `INTEGER PRIMARY KEY` column (`calendar_item_rowid`) anchors both\nexternal-content FTS5 virtual tables (`document_calendar_items_fts_word` with\n`unicode61` and `document_calendar_items_fts_trigram` with `trigram`) so\nSQLite `VACUUM` never renumbers rowids under FTS5.",
+      "description": "Normalized calendar items projected from hydrated Loro documents (both\ncalendar events and virtual dates such as expirations, birthdays, and to-do\ndue dates).\n\nAn explicit `INTEGER PRIMARY KEY` column (`calendar_item_rowid`) anchors both\nexternal-content FTS5 virtual tables (`document_calendar_items_fts_word` with\n`unicode61` and `document_calendar_items_fts_trigram` with `trigram`) so\nSQLite `VACUUM` never renumbers rowids under FTS5.\n\nRe-indexing a document deletes its items and inserts the new projection.\nText fields are trimmed, dates are `YYYY-MM-DD`, and clock times are 24-hour\n`HH:MM`.",
       "columns": [
         {
           "name": "calendar_item_rowid",
@@ -872,7 +872,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Rowid assigned by SQLite on insert; the FTS5 tables\nkey their entries by it."
         },
         {
           "name": "local_id",
@@ -882,7 +882,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Local document id the item was projected from."
         },
         {
           "name": "item_key",
@@ -892,7 +892,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Item key, unique within the document, that the document's\nprojector supplies, such as `event:<row id>` or `field:<field key>`."
         },
         {
           "name": "category",
@@ -902,7 +902,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "`event`, `expiration`, `birthday`, or `todo_due`."
         },
         {
           "name": "title",
@@ -912,7 +912,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Title on one line, at most 512 characters."
         },
         {
           "name": "all_day",
@@ -922,7 +922,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "1 for an all-day item, 0 for a timed one. An item without a\nvalid start time is all-day."
         },
         {
           "name": "start_date",
@@ -932,7 +932,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "First date of the item."
         },
         {
           "name": "start_time",
@@ -942,7 +942,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Start time; null for an all-day item."
         },
         {
           "name": "end_date",
@@ -952,7 +952,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Last date of the item; never before `startDate`, and equal to\nit when the source gives none."
         },
         {
           "name": "end_time",
@@ -962,7 +962,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "End time; null for an all-day item, when unset, or when it\nfalls before the start time on a single-day item."
         },
         {
           "name": "time_zone",
@@ -972,7 +972,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Time zone name for the item's times; null when none is set."
         },
         {
           "name": "location",
@@ -982,7 +982,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Location on one line, at most 512 characters; empty when\nnone."
         },
         {
           "name": "notes",
@@ -992,7 +992,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Notes, which keep line breaks, at most 4,096 characters; empty\nwhen none."
         },
         {
           "name": "repeat",
@@ -1002,7 +1002,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Recurrence: empty for none, or `daily`, `weekdays`, `weekly`,\n`monthly`, or `yearly`."
         },
         {
           "name": "repeat_interval",
@@ -1012,7 +1012,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Repeat every this many periods, 1 to 999; 1 when the\nitem does not repeat."
         },
         {
           "name": "repeat_until",
@@ -1022,7 +1022,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Last date an occurrence may start on, never before\n`startDate`; null when the recurrence has no end or the item does not\nrepeat."
         },
         {
           "name": "exdates",
@@ -1032,7 +1032,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Comma-separated, sorted, distinct dates the recurrence skips;\nempty when none."
         },
         {
           "name": "row_id",
@@ -1042,7 +1042,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Id of the document row the item came from, such as an event or\nto-do row; null for items taken from a document field."
         }
       ],
       "primaryKeys": [
@@ -1111,7 +1111,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The item's title, location, and notes,\nindexed by three-character sequences; the text is read from\n`document_calendar_items`."
         },
         {
           "name": "location",
@@ -1121,7 +1121,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The item's title, location, and notes,\nindexed by three-character sequences; the text is read from\n`document_calendar_items`."
         },
         {
           "name": "notes",
@@ -1131,7 +1131,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The item's title, location, and notes,\nindexed by three-character sequences; the text is read from\n`document_calendar_items`."
         }
       ],
       "primaryKeys": [],
@@ -1157,7 +1157,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The item's title, location, and notes,\nindexed by word; the text is read from `document_calendar_items`."
         },
         {
           "name": "location",
@@ -1167,7 +1167,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The item's title, location, and notes,\nindexed by word; the text is read from `document_calendar_items`."
         },
         {
           "name": "notes",
@@ -1177,7 +1177,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The item's title, location, and notes,\nindexed by word; the text is read from `document_calendar_items`."
         }
       ],
       "primaryKeys": [],
@@ -1271,7 +1271,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Document whose verified signed head is cached."
         },
         {
           "name": "organization_id",
@@ -1281,7 +1281,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization the verified head names for the document."
         },
         {
           "name": "manifest_hash",
@@ -1291,7 +1291,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Access-manifest hash of the verified head. The row is reused only while\nit and `accessEpoch` match the document's pinned access-manifest\ncheckpoint."
         },
         {
           "name": "access_epoch",
@@ -1301,7 +1301,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Access epoch of the verified head. A later write never lowers it."
         },
         {
           "name": "links_json",
@@ -1311,7 +1311,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "JSON array of the container ids the verified head links to."
         }
       ],
       "primaryKeys": [
@@ -1346,7 +1346,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Always `requests`: the table holds one row."
         },
         {
           "name": "generation",
@@ -1356,7 +1356,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Last generation handed out. Each discovery request, and each cache\neviction on a remote reset, takes the next one."
         },
         {
           "name": "invalidated_through",
@@ -1366,7 +1366,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Highest generation an eviction invalidated, or 0 before any eviction.\nA request at or below it is no longer current and writes no evidence."
         }
       ],
       "primaryKeys": [],
@@ -1392,7 +1392,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Document scope matching `documents`; one\ncheckpoint per scope."
         },
         {
           "name": "local_id",
@@ -1402,7 +1402,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Document scope matching `documents`; one\ncheckpoint per scope."
         },
         {
           "name": "snapshot",
@@ -1412,7 +1412,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Base64 Loro full-history snapshot; for container metadata,\nthe base64 updates export."
         },
         {
           "name": "end_version_vector",
@@ -1422,7 +1422,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Base64-encoded Loro version vector the snapshot\ncovers. An unforced replacement of a document checkpoint must cover it\ntoo."
         },
         {
           "name": "revision",
@@ -1432,7 +1432,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Token replaced on every write. A document checkpoint\nreplacement applies only while the random UUID it read is still stored,\nso a concurrent writer that replaced the row first wins. Container\nmetadata, replaced with its record, reuses `updatedAt`."
         },
         {
           "name": "updated_at",
@@ -1442,7 +1442,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time the checkpoint was last written. The orphan\nsweep deletes document checkpoints older than its cutoff that have no\n`documents` row."
         }
       ],
       "primaryKeys": [
@@ -1639,7 +1639,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "`localIntents.id` of the intent's current revision. Each\nenqueue rewrites the intent's targets under its new id."
         },
         {
           "name": "operation",
@@ -1652,7 +1652,7 @@
             "link",
             "unlink"
           ],
-          "description": null
+          "description": "`link` adds the document to the container; `unlink`\nremoves it from the container."
         },
         {
           "name": "container_id",
@@ -1662,7 +1662,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Container the document is linked to or unlinked from,\nbesides the intent's target container."
         }
       ],
       "primaryKeys": [
@@ -2026,7 +2026,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Local blob storage key whose bytes may be deleted. The\nreclaimer deletes the bytes unless a pending or projected attachment row\nstill names the key, then removes the row; a failed delete leaves it for\na later pass."
         }
       ],
       "primaryKeys": [],
@@ -2218,7 +2218,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 of the plaintext bytes at `storageKey`. An\nupload whose source no longer hashes to it is skipped."
         },
         {
           "name": "created_at",
@@ -2248,7 +2248,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Upload-resume identity, set on the first upload attempt. Reusing the blob\nid, content key and IV seed makes every encrypted chunk byte-identical, so\nthe persisted multipart stage can resume instead of being orphaned. All\nnullable: only in-flight uploads have them, and they are dropped with the\nrow once the upload completes."
+          "description": "Random blob id this device chooses for the upload. It is\nsaved with the content key, IV seed, key epoch, and plaintext digest\nbefore the first upload attempt; the five are null until then."
         },
         {
           "name": "upload_content_key",
@@ -2258,7 +2258,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Base64 of the random 32-byte key that encrypts the\nblob. Reusing it with the same IV seed makes every retried chunk\nbyte-identical."
         },
         {
           "name": "upload_iv",
@@ -2268,7 +2268,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Base64 IV seed from which the envelope and chunk IVs are\nderived."
         },
         {
           "name": "upload_content_key_epoch",
@@ -2278,7 +2278,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Epoch of the upload's content key; 1 for a new\nupload identity."
         },
         {
           "name": "upload_part_size",
@@ -2288,7 +2288,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Part size in bytes (the encryption\nchunk size) and server id of the multipart stage, saved before any part\nis sent so an interrupted upload resumes the same stage. Null, together,\nuntil a stage is resolved."
         },
         {
           "name": "upload_plaintext_sha256",
@@ -2298,7 +2298,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 of the plaintext the upload\nidentity was made for. Bytes with another digest get a fresh identity."
         },
         {
           "name": "upload_stage_id",
@@ -2308,7 +2308,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Part size in bytes (the encryption\nchunk size) and server id of the multipart stage, saved before any part\nis sent so an interrupted upload resumes the same stage. Null, together,\nuntil a stage is resolved."
         }
       ],
       "primaryKeys": [
@@ -2345,7 +2345,7 @@
       "name": "document_projection",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/documentProjectionSchema.ts",
-      "description": "Queryable document summary and detail projection.\n\nThe durable Loro state lives in `documents`. This table stores the fields the\napp needs for document lists, summaries, and fast detail hydration without\nopening the full Loro snapshot on every read.\n\nThe projected full text lives in `documentProjectionText`, keyed by the same\n`localId`. Keeping it out of this row keeps list/window scans narrow: the\nsidebar and summary queries read titles and placement from rows whose size\ndoes not grow with document content.\n\nIndexes:\n- `localId` is the primary key for document projection lookups.\n- `(containerId) where containerId is not null` serves container-scoped\n  window/count scans without walking the whole table.\n- `(organizationId) where containerId is null` serves the orphan-recovery\n  existence and window scans.\n- `(documentId) where documentId is not null` serves the linked-placement\n  join from `documentContainerProjection` and server-id lookups.",
+      "description": "Queryable document summary and detail projection.\n\nThe durable Loro state lives in `documents`. This table stores the fields the\napp needs for document lists, summaries, and fast detail hydration without\nopening the full Loro snapshot on every read.\n\nThe projected full text lives in `documentProjectionText`, keyed by the same\n`localId`. Keeping it out of this row keeps list/window scans narrow: the\nsidebar and summary queries read titles and placement from rows whose size\ndoes not grow with document content.\n\nIndexes:\n- `localId` is the primary key for document projection lookups.\n- `(containerId, updatedAt, localId) where containerId is not null` serves\n  container-scoped window/count scans without walking the whole table.\n- `(organizationId) where containerId is null` serves the orphan-recovery\n  existence and window scans.\n- `(documentId) where documentId is not null` serves the linked-placement\n  join from `documentContainerProjection` and server-id lookups.",
       "columns": [
         {
           "name": "local_id",
@@ -2515,7 +2515,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "JSON object with one entry per attachment the document\ncontent records, keyed `<contentSha256>:<slotId>`, whose value holds the\nfile `name` and its lower-cased `search` form. Null until the names are\nfirst projected; a backfill fills null rows."
         }
       ],
       "primaryKeys": [
@@ -2561,7 +2561,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Purged document id. A later pin for it with a different\norganization or hash is rejected as equivocation."
         },
         {
           "name": "organization_id",
@@ -2571,7 +2571,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization of the purged document's manifest."
         },
         {
           "name": "document_manifest_hash",
@@ -2581,7 +2581,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 hash of the document manifest head\nthe signed purge event binds."
         },
         {
           "name": "purge_event_hash",
@@ -2591,7 +2591,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 hash of the verified purge event."
         },
         {
           "name": "updated_at",
@@ -2601,7 +2601,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time the pin was first stored; repeating the same\npin leaves it unchanged."
         }
       ],
       "primaryKeys": [],
@@ -2703,7 +2703,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Integer primary key (an alias of the SQLite rowid) assigned on insert.\nBoth FTS5 indexes use it as their rowid."
         },
         {
           "name": "local_id",
@@ -2713,7 +2713,7 @@
           "primaryKey": false,
           "unique": true,
           "enumValues": null,
-          "description": null
+          "description": "`local_id` of the indexed document's `documents` row."
         },
         {
           "name": "title",
@@ -2723,7 +2723,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The document's title, at most 1,024 characters."
         },
         {
           "name": "structured_text",
@@ -2733,7 +2733,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Text of the document's structured fields and rows, at most 32,768\ncharacters. The default extraction skips secret fields such as card\nnumbers, CVV codes, and passwords."
         },
         {
           "name": "attachment_text",
@@ -2743,7 +2743,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Attachment text, at most 8,192 characters: by default the attachments'\nnames."
         },
         {
           "name": "body_text",
@@ -2753,7 +2753,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The document's body text, at most 65,536 characters. The default\nextraction leaves it empty for `env_file` documents."
         },
         {
           "name": "index_version",
@@ -2763,7 +2763,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Version of the extraction rules (`DOCUMENT_SEARCH_INDEX_VERSION`) that\nwrote the row. The backfill reindexes a row at any other version."
         },
         {
           "name": "snapshot_end_version",
@@ -2773,7 +2773,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The document's `snapshot_end_version` when the row was indexed. The\nbackfill reindexes the row once the document's value differs."
         }
       ],
       "primaryKeys": [
@@ -2819,7 +2819,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Trigram\nindex of the same-named `document_search_content` column. A match reads\nthe text back from that table's row."
         },
         {
           "name": "structured_text",
@@ -2829,7 +2829,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Trigram\nindex of the same-named `document_search_content` column. A match reads\nthe text back from that table's row."
         },
         {
           "name": "attachment_text",
@@ -2839,7 +2839,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Trigram\nindex of the same-named `document_search_content` column. A match reads\nthe text back from that table's row."
         },
         {
           "name": "body_text",
@@ -2849,7 +2849,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Trigram\nindex of the same-named `document_search_content` column. A match reads\nthe text back from that table's row."
         }
       ],
       "primaryKeys": [],
@@ -2875,7 +2875,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Word index\nof the same-named `document_search_content` column. A match reads the\ntext back from that table's row."
         },
         {
           "name": "structured_text",
@@ -2885,7 +2885,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Word index\nof the same-named `document_search_content` column. A match reads the\ntext back from that table's row."
         },
         {
           "name": "attachment_text",
@@ -2895,7 +2895,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Word index\nof the same-named `document_search_content` column. A match reads the\ntext back from that table's row."
         },
         {
           "name": "body_text",
@@ -2905,7 +2905,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Word index\nof the same-named `document_search_content` column. A match reads the\ntext back from that table's row."
         }
       ],
       "primaryKeys": [],
@@ -3212,7 +3212,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "This user's access to the document as the server\nlists it: `read`, `write`, or `admin`. Defaults to `read`, and readers\ntreat an unknown value as `read`; only `write` and `admin` allow local\nedits."
         },
         {
           "name": "last_commit_lsn",
@@ -3332,7 +3332,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Closed `SyncRefusalCode` of the recorded failure, or\nnull when it has none. `remotely_purged` marks a copy with unsynced edits\nthat a verified remote purge moved into Recovery; it is terminal: no\nretry or later failure replaces or clears it until the local copy is\ndiscarded."
         },
         {
           "name": "sync_failure_message",
@@ -3434,7 +3434,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Removed container whose metadata document rows are retained."
         },
         {
           "name": "organization_id",
@@ -3444,7 +3444,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization the retained metadata is attributed to; the restoration\nsweep runs per organization."
         },
         {
           "name": "retained_at",
@@ -3454,7 +3454,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time the container was removed and its metadata retained."
         }
       ],
       "primaryKeys": [
@@ -3501,7 +3501,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization to sweep: one that still has `dormantContainerMetadata`\nrows when the request is made."
         },
         {
           "name": "requester_user_id",
@@ -3511,7 +3511,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Signed-in user who requested the sweep; each user runs their own."
         },
         {
           "name": "generation",
@@ -3521,7 +3521,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Request counter: 1 at first, raised by each new request, which also\nresets the attempts. Claims and completion match it, so a stale run\ncannot settle a newer request."
         },
         {
           "name": "attempt_count",
@@ -3531,7 +3531,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Attempts claimed for this generation. Retries back off exponentially\nfrom one minute up to 15 minutes; at 5 the request is retired and the\nmetadata stays dormant."
         },
         {
           "name": "last_attempted_at",
@@ -3541,7 +3541,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time of the latest claimed attempt; null before the first."
         },
         {
           "name": "requested_at",
@@ -3551,7 +3551,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time of the latest request."
         }
       ],
       "primaryKeys": [
@@ -3756,7 +3756,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "FIFO replay order; `updatedAt`: last target/status change."
+          "description": "FIFO replay order."
         },
         {
           "name": "updated_at",
@@ -3766,7 +3766,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time of the last target or status change."
         }
       ],
       "primaryKeys": [
@@ -3813,7 +3813,7 @@
       "name": "local_schema_migrations",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts",
-      "description": "The local schema migration ledger: one row per recorded step of\n`localSchemaMigrations`, the baseline included. `version` numbers the steps\nfrom 1 without gaps, `name` is the step's name, and `applied_at` is when it\nwas recorded, in milliseconds since the epoch. A database whose ledger runs\npast this build's newest step is refused as ahead, and one that names a\ndifferent step at some version is refused as diverged (`localSchemaState`).",
+      "description": "The local schema migration ledger: one row per recorded step of\n`localSchemaMigrations`, the baseline included. A database whose ledger runs\npast this build's newest step is refused as ahead, and one that names a\ndifferent step at some version is refused as diverged (`localSchemaState`).",
       "columns": [
         {
           "name": "version",
@@ -3823,7 +3823,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The step's number. Steps are numbered from 1 (the baseline)\nwithout gaps."
         },
         {
           "name": "name",
@@ -3833,7 +3833,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The step's name, in lowercase snake_case."
         },
         {
           "name": "applied_at",
@@ -3843,7 +3843,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "When the step was recorded, in milliseconds since the\nepoch. A fresh database records every step at creation without running\nit."
         }
       ],
       "primaryKeys": [],
@@ -3869,7 +3869,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Notice id: a random UUID unless the writer supplies one."
         },
         {
           "name": "kind",
@@ -3879,7 +3879,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "What the automatic action was. `container_move_reverted` is the only\nkind, and a row of any other kind is skipped when notices are listed."
         },
         {
           "name": "organization_id",
@@ -3889,7 +3889,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization of the affected object, or null when it has none. A\nlisting shows the current organization's notices and those with none,\nplus, when given the accessible organizations, those whose organization\nis not among them."
         },
         {
           "name": "object_id",
@@ -3899,7 +3899,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Id of the affected object, such as the folder whose move reverted."
         },
         {
           "name": "refusal_code",
@@ -3909,7 +3909,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Sync refusal code (`SyncRefusalCode`) that explains the action. An\nunknown code reads as `server_rejected`."
         },
         {
           "name": "message",
@@ -3919,7 +3919,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "User-facing explanation, such as why a folder move was reverted."
         },
         {
           "name": "created_at",
@@ -3929,7 +3929,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "When the notice was recorded, as ISO-8601 text. Only the newest 200\nnotices are kept."
         }
       ],
       "primaryKeys": [],
@@ -3967,7 +3967,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization the usage figures describe."
         },
         {
           "name": "requester_user_id",
@@ -3977,7 +3977,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Local user whose usage request returned this snapshot."
         },
         {
           "name": "projection_version",
@@ -3987,7 +3987,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Snapshot layout version, `ORGANIZATION_DATA_USAGE_PROJECTION_VERSION`\nwhen written. A row with any other value is purged on read."
         },
         {
           "name": "blob_count",
@@ -3997,7 +3997,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Number of distinct blobs stored for the organization."
         },
         {
           "name": "blob_byte_length",
@@ -4007,7 +4007,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Total byte length of those blobs' encrypted objects."
         },
         {
           "name": "document_byte_length",
@@ -4017,7 +4017,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Total byte length of the organization's stored document updates."
         },
         {
           "name": "document_count",
@@ -4027,7 +4027,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Number of distinct documents with stored updates."
         },
         {
           "name": "document_update_count",
@@ -4037,7 +4037,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Number of stored document updates across those documents."
         },
         {
           "name": "total_byte_length",
@@ -4047,7 +4047,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "`documentByteLength` plus `blobByteLength`."
         },
         {
           "name": "category_breakdown_json",
@@ -4057,7 +4057,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "JSON array with one `{ byteLength, category, documentCount,\nupdateCount }` entry per document category (`containerMetadata`,\n`rosterProfiles`, `organizationMetadata`, `user`), in that order. The\nentries sum to the document totals."
         },
         {
           "name": "refreshed_at",
@@ -4067,7 +4067,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time this device stored the snapshot."
         }
       ],
       "primaryKeys": [
@@ -4102,7 +4102,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The personal organization, as named by its genesis policy state."
         },
         {
           "name": "user_id",
@@ -4112,7 +4112,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "User who signed the organization's genesis state: its founder."
         },
         {
           "name": "signing_key_fingerprint",
@@ -4122,7 +4122,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 fingerprint of the founder's root signing key. For a\ndevice-signed genesis it comes from the founder's root identity, not the\nsigning device's key."
         },
         {
           "name": "genesis_state_hash",
@@ -4132,7 +4132,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 state hash of the organization's version 1 policy state."
         }
       ],
       "primaryKeys": [],
@@ -4158,7 +4158,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization whose projection was denied."
         },
         {
           "name": "requester_user_id",
@@ -4168,7 +4168,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Local user the server denied."
         },
         {
           "name": "projection",
@@ -4178,7 +4178,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Denied projection: `readModel` (the organization read model) or\n`usage` (the data usage snapshot)."
         },
         {
           "name": "denied_at",
@@ -4188,7 +4188,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time of the latest denial for this scope."
         }
       ],
       "primaryKeys": [
@@ -4214,7 +4214,7 @@
       "name": "organization_provisioning_attempts",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/organizationProvisioningAttemptSchema.ts",
-      "description": "Durable client-side provisioning handoff, keyed by the replacement source,\nnative-restore scope, or (for ordinary creates) the generated organization id.\n\nThe replacement request is intentionally retained until both remote\nprovisioning and the organization-scoped local reset commit. A lost HTTP\nresponse or a failed local reset can therefore replay the exact signed\nartifacts instead of minting an incompatible second organization. Ordinary\ncreates retain a user-and-input-scoped intent only until the local bootstrap\ncommits, allowing a subsequent deliberate create with identical inputs.\nGreenfield storage: prechange attempts are not migrated.",
+      "description": "Durable client-side provisioning handoff, keyed by the replacement source,\nnative-restore scope, or (for ordinary creates) the generated organization\nid.\n\nThe replacement request is intentionally retained until both remote\nprovisioning and the organization-scoped local reset commit. A lost HTTP\nresponse or a failed local reset can therefore replay the exact signed\nartifacts instead of minting an incompatible second organization. Ordinary\ncreates retain a user-and-input-scoped intent only until the local bootstrap\ncommits, allowing a subsequent deliberate create with identical inputs.\nGreenfield storage: prechange attempts are not migrated.",
       "columns": [
         {
           "name": "replaced_organization_id",
@@ -4224,7 +4224,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Attempt key: the id of the organization being replaced,\n`native-subscription-restore:<userId>` for a native subscription\nrestore, or the new organization's own id for an ordinary create."
         },
         {
           "name": "user_id",
@@ -4234,7 +4234,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "User who started the attempt; another user's attempt is refused."
         },
         {
           "name": "organization_id",
@@ -4244,7 +4244,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Id of the organization the attempt provisions."
         },
         {
           "name": "root_container_id",
@@ -4254,7 +4254,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Id of the new organization's root container."
         },
         {
           "name": "identity_bundle_format",
@@ -4264,7 +4264,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Principal identity format of the stored artifacts. Rows keep the\ndefault `1`; a backup restore refuses any other value as obsolete."
         },
         {
           "name": "serialized_artifacts",
@@ -4274,7 +4274,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "JSON of the provisioning artifacts: the signed initial groups,\norganization policy, and root container, the replacement\nauthorization or null, and the container and document bootstraps\nwith their keys. Byte fields are encoded as\n`{ \"__tearleadsProvisioningBytes\": \"<base64>\" }`."
         },
         {
           "name": "creation_intent",
@@ -4284,7 +4284,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Canonical JSON of an ordinary create's inputs: the user id, base64\nsigning and encapsulation public keys, organization profile name,\nroster nickname, and provisioned system containers. Unique per user,\nso a retried identical create reuses this attempt. Null for\nreplacements and native subscription restores."
         },
         {
           "name": "created_at",
@@ -4294,7 +4294,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time the attempt was first stored."
         }
       ],
       "primaryKeys": [],
@@ -4333,7 +4333,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization that owns the container."
         },
         {
           "name": "container_id",
@@ -4343,7 +4343,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Container the grant applies to."
         },
         {
           "name": "subject_type",
@@ -4353,7 +4353,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Grant subject kind: `user` or `group`."
         },
         {
           "name": "subject_id",
@@ -4363,7 +4363,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Id of the granted user or group."
         },
         {
           "name": "sort_order",
@@ -4373,7 +4373,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Zero-based position in the served grants list; reads sort by it."
         },
         {
           "name": "access_level",
@@ -4383,7 +4383,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Granted access: `read`, `write`, or `admin`."
         },
         {
           "name": "created_at",
@@ -4393,7 +4393,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 creation time of the container."
         },
         {
           "name": "depth",
@@ -4403,7 +4403,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The container's distance from its root container; roots are `0`."
         },
         {
           "name": "is_builtin",
@@ -4413,7 +4413,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "True for a built-in grant: Admins on the organization's root\ncontainer, or Admins or Members on its metadata container."
         },
         {
           "name": "metadata_access_epoch",
@@ -4423,7 +4423,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Epoch of the container's current access manifest."
         },
         {
           "name": "metadata_access_state_hash",
@@ -4433,7 +4433,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Content hash of the container's current access manifest."
         },
         {
           "name": "metadata_document_id",
@@ -4443,7 +4443,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Id of the container's metadata document named by that manifest; null\nwhen it names none."
         },
         {
           "name": "parent_id",
@@ -4453,7 +4453,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Parent container id; null for a root container."
         },
         {
           "name": "updated_at",
@@ -4463,7 +4463,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time the container's access manifest head last changed."
         },
         {
           "name": "user_id",
@@ -4473,7 +4473,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The granted user's id for a `user` subject; null for a group."
         },
         {
           "name": "signing_key_fingerprint",
@@ -4483,7 +4483,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 fingerprint of the granted user's root signing public key;\nnull for a group, or when the server knows no such user."
         },
         {
           "name": "group_id",
@@ -4493,7 +4493,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The granted group's id for a `group` subject; null for a user."
         }
       ],
       "primaryKeys": [
@@ -4530,7 +4530,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization whose directory lists the user."
         },
         {
           "name": "user_id",
@@ -4540,7 +4540,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Listed user."
         },
         {
           "name": "sort_order",
@@ -4550,7 +4550,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Zero-based position in the served directory; reads sort by it."
         },
         {
           "name": "signing_key_fingerprint",
@@ -4560,7 +4560,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 fingerprint of the user's root signing public key."
         },
         {
           "name": "encapsulation_key_fingerprint",
@@ -4570,7 +4570,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 fingerprint of the user's encapsulation public key."
         },
         {
           "name": "is_personal_organization_owner",
@@ -4580,7 +4580,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "True when this organization is the user's personal organization."
         },
         {
           "name": "created_at",
@@ -4590,7 +4590,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 creation time of the user's account."
         },
         {
           "name": "status",
@@ -4600,7 +4600,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Roster status: `active` or `disabled`."
         },
         {
           "name": "profile_document_id",
@@ -4610,7 +4610,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Id of the member's encrypted roster profile document, or null."
         },
         {
           "name": "joined_at",
@@ -4620,7 +4620,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time the user first appeared in the organization's roster."
         },
         {
           "name": "updated_at",
@@ -4630,7 +4630,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time the server last changed the roster entry."
         },
         {
           "name": "disabled_at",
@@ -4640,7 +4640,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time the member was disabled; null while active."
         },
         {
           "name": "disabled_by_user_id",
@@ -4650,7 +4650,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "User who disabled the member; null while active or when the server\nrecorded none."
         },
         {
           "name": "leave_request",
@@ -4660,7 +4660,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "A pending leave request, as JSON, kept only once its signature verified."
+          "description": "A pending leave request, as JSON, kept only once its signature\nverified."
         },
         {
           "name": "two_factor_required",
@@ -4705,7 +4705,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization that owns the group."
         },
         {
           "name": "group_id",
@@ -4715,7 +4715,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Group the user directly belongs to."
         },
         {
           "name": "user_id",
@@ -4725,7 +4725,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Member user."
         },
         {
           "name": "sort_order",
@@ -4735,7 +4735,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Zero-based position in the group's served member list."
         },
         {
           "name": "state_hash",
@@ -4745,7 +4745,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "State hash of the membership head the row was delivered with; it must\nmatch the head bound for the group."
         },
         {
           "name": "role",
@@ -4755,7 +4755,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Member's role in the group: `member` or `admin`."
         }
       ],
       "primaryKeys": [
@@ -4791,7 +4791,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization that owns the group."
         },
         {
           "name": "group_id",
@@ -4801,7 +4801,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Group id."
         },
         {
           "name": "sort_order",
@@ -4811,7 +4811,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Zero-based position in the served group catalog; reads sort by it."
         },
         {
           "name": "name",
@@ -4821,7 +4821,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Display name read from the group's verified current policy, or an\nempty string until read. A local display cache, never sent to the\nserver."
         },
         {
           "name": "created_at",
@@ -4831,7 +4831,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time the server created the group."
         },
         {
           "name": "is_builtin",
@@ -4841,7 +4841,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "True for the reserved Admins group."
         },
         {
           "name": "state_hash",
@@ -4851,7 +4851,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "State hash of the group's current policy state."
         },
         {
           "name": "state_version",
@@ -4861,7 +4861,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Version number of that policy state."
         },
         {
           "name": "key_epoch",
@@ -4871,7 +4871,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Key epoch of that policy state."
         },
         {
           "name": "key_fingerprint",
@@ -4881,7 +4881,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 fingerprint of the group's encapsulation public key at\nthat epoch."
         },
         {
           "name": "member_count",
@@ -4891,7 +4891,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Member count that policy state commits to; the stored member rows\nmust match it."
         },
         {
           "name": "members_state_hash",
@@ -4901,7 +4901,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "State hash of the membership head the groupMemberships lane bound."
         }
       ],
       "primaryKeys": [
@@ -4936,7 +4936,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization the requester read."
         },
         {
           "name": "user_id",
@@ -4946,7 +4946,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Local user whose responses this row tracks. Applying a directory lane\nprunes the rows of other users it no longer lists as active."
         },
         {
           "name": "is_org_admin",
@@ -4956,7 +4956,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Whether the last applied response reported the user as an\norganization admin."
         },
         {
           "name": "applied_cursor",
@@ -4976,7 +4976,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time this device last applied a response for the user."
         }
       ],
       "primaryKeys": [
@@ -5011,7 +5011,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization this projection describes."
         },
         {
           "name": "cursor",
@@ -5021,7 +5021,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "`nextCursor` of the last read-model page applied, shared by every\nrequester on this device. The next reconcile requests from it."
         },
         {
           "name": "profile_document_id",
@@ -5031,7 +5031,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Id of the organization's encrypted profile document, from the\ndirectory lane; null when the organization has none."
         },
         {
           "name": "member_group_id",
@@ -5041,7 +5041,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Id of the reserved Members group."
         },
         {
           "name": "member_group_state_hash",
@@ -5051,7 +5051,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "State hash of the Members group's delivered membership head."
         },
         {
           "name": "organization_state_hash",
@@ -5061,7 +5061,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "State hash of the organization's current policy state."
         },
         {
           "name": "organization_state_version",
@@ -5071,7 +5071,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Version number of that policy state; genesis is `1`."
         },
         {
           "name": "organization_key_epoch",
@@ -5081,7 +5081,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Key epoch of that policy state."
         },
         {
           "name": "organization_key_fingerprint",
@@ -5091,7 +5091,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 fingerprint of the organization's encapsulation public key\nat that epoch."
         },
         {
           "name": "organization_member_count",
@@ -5101,7 +5101,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Member count that policy state commits to."
         },
         {
           "name": "updated_at",
@@ -5111,7 +5111,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time this device last applied a page that changed the row."
         }
       ],
       "primaryKeys": [
@@ -5145,7 +5145,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization whose content sync is paused; resuming deletes the row."
         }
       ],
       "primaryKeys": [],
@@ -5171,7 +5171,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Resumed organization that still owes the full-tree crawl."
         },
         {
           "name": "resume_nonce",
@@ -5181,7 +5181,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Random UUID minted when sync resumed. A finished crawl deletes the\nrow only while this still matches the nonce it started under."
         }
       ],
       "primaryKeys": [],
@@ -5207,7 +5207,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Container the listing placed the document in: one row per container."
         },
         {
           "name": "document_id",
@@ -5217,7 +5217,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Id of the listed document."
         },
         {
           "name": "access_epoch",
@@ -5227,7 +5227,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Access epoch the listing claimed for the document, not yet verified."
         },
         {
           "name": "generation",
@@ -5237,7 +5237,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Discovery request generation (`document_discovery_sequence`) that last\nstaged the row. A listing from an older generation does not overwrite\nit."
         },
         {
           "name": "input_json",
@@ -5247,7 +5247,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The listing candidate as JSON, narrowed to this container. Settling or\ndeferring a candidate matches this text exactly, and a\n`requiresCurrentHead` flag in it forces a read of the current signed\nhead instead of the cached one."
         },
         {
           "name": "retry_at",
@@ -5257,7 +5257,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Epoch milliseconds before which the candidate is not checked again; 0\nmeans due now. Reset to 0 when a listing changes the candidate."
         },
         {
           "name": "attempts",
@@ -5267,7 +5267,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Checks that found no usable signed head, capped at 8. The delay before\n`retryAt` starts at 15 minutes and doubles with each. Reset to 0 when a\nlisting changes the candidate."
         }
       ],
       "primaryKeys": [
@@ -5380,7 +5380,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization the retired container belongs to."
         },
         {
           "name": "container_id",
@@ -5390,7 +5390,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Container whose grant the rotation retired. A later access-manifest pin\nfor this container is refused as equivocation."
         },
         {
           "name": "principal_id",
@@ -5400,7 +5400,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Id of the managed principal whose policy rotation retired the grant."
         },
         {
           "name": "policy_state_hash",
@@ -5410,7 +5410,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 state hash of the acknowledged policy that retired the\ngrant."
         }
       ],
       "primaryKeys": [
@@ -5445,7 +5445,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Evidence scope the entry belongs to, as in\n`principal_history_prefixes`."
         },
         {
           "name": "organization_id",
@@ -5455,7 +5455,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization of the evidence scope."
         },
         {
           "name": "leaf_hash",
@@ -5465,7 +5465,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 history-index leaf of the entry's signed state, covering\nits principal, version, key epoch and fingerprint, state hash, and\nsignature."
         },
         {
           "name": "identity_bundle_format",
@@ -5475,7 +5475,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Format of the principal identity data in this row. Always `1`;\nrestoring a backup row with any other value is refused."
         },
         {
           "name": "entry_json",
@@ -5485,7 +5485,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "JSON of the signed state chain entry as served: `state`, `projection`,\nand `grants`. The state-hash index reads `$.state.stateHash`."
         }
       ],
       "primaryKeys": [
@@ -5543,7 +5543,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Evidence scope the node belongs to, as in `principal_history_prefixes`."
         },
         {
           "name": "organization_id",
@@ -5553,7 +5553,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization of the evidence scope. Reference decrements and\nreclamation change only rows in the scope's organization."
         },
         {
           "name": "hash",
@@ -5563,7 +5563,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 hash the row tracks: a stored index node, or a leaf or root\nreferenced before it is stored."
         },
         {
           "name": "reference_count",
@@ -5573,7 +5573,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Live incoming edges: stored parent nodes, plus prefix and stage rows\nwhose `rootHash` names this hash. Decrements stop at zero."
         },
         {
           "name": "managed",
@@ -5583,7 +5583,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Set when this client stores the node's children. Reclamation deletes\nonly managed rows whose count is zero; placeholders start unmanaged."
         },
         {
           "name": "left_hash",
@@ -5593,7 +5593,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Left child hash of a stored node; null for a placeholder."
         },
         {
           "name": "right_hash",
@@ -5603,7 +5603,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Right child hash of a stored node; null for a placeholder."
         }
       ],
       "primaryKeys": [
@@ -5655,7 +5655,7 @@
       "name": "principal_history_prefixes",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/principalHistoryEvidenceSchema.ts",
-      "description": "A completed, locally authenticated prefix; never an application trust pin.\n`rootHash` is the proof root it keeps live: a disposable liveness hint.",
+      "description": "A completed, locally authenticated prefix; never an application trust pin.",
       "columns": [
         {
           "name": "scope_id",
@@ -5665,7 +5665,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Evidence scope: hex SHA-256 of the organization, the principal's type\nand id, and the history context. One prefix per scope."
         },
         {
           "name": "organization_id",
@@ -5675,7 +5675,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization the principal history belongs to."
         },
         {
           "name": "version",
@@ -5685,7 +5685,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Policy version of the verified head the prefix reaches."
         },
         {
           "name": "identity_bundle_format",
@@ -5695,7 +5695,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Format of the principal identity data in this row. Always `1`;\nrestoring a backup row with any other value is refused."
         },
         {
           "name": "head_json",
@@ -5705,7 +5705,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Canonical JSON of the verified head: `principalType`, `principalId`,\n`version`, `keyEpoch`, `stateHash`, and `keyFingerprint`."
         },
         {
           "name": "current_json",
@@ -5715,7 +5715,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "JSON of the head's current artifacts: `currentState`, `currentPayload`,\n`currentProjection`, `currentGrants`, and `currentMemberEnvelopes`. A\npublic history, which carries no private artifacts, stores the\ncanonical JSON of the newest cited authority group head, or `null`."
         },
         {
           "name": "progress",
@@ -5725,7 +5725,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Sealed verifier progress, `v3.<iv>.<ciphertext>` with base64 parts:\nAES-GCM under a key derived from the local key, bound to the row's\nscope, organization, version, `headJson`, and `currentJson`. Writers\ncompare it to detect a concurrent replacement."
         },
         {
           "name": "root_hash",
@@ -5735,7 +5735,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex root hash of the history index the prefix proves; the prefix keeps\nthat `principal_history_nodes` row live. A disposable liveness hint;\nnull holds no reference."
         }
       ],
       "primaryKeys": [],
@@ -5775,7 +5775,7 @@
       "name": "principal_history_stages",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/principalHistoryStageSchema.ts",
-      "description": "Provisional, locally authenticated verification work; never an app\ncheckpoint. `scopeId` and `touchedAt` are eviction hints for bounded\nretention (which principal history the stage belongs to, and when a writer\nlast used it), never authenticated recovery state. `rootHash` is the proof\nroot a saved stage keeps live: a disposable liveness hint.",
+      "description": "Provisional, locally authenticated verification work; never an app\ncheckpoint. `scopeId`, `touchedAt`, and `rootHash` are retention hints,\nnever authenticated recovery state.",
       "columns": [
         {
           "name": "id",
@@ -5785,7 +5785,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 of the organization, the expected head (principal, version,\nkey epoch, state hash, key fingerprint), and the history context. One\nstage per head being verified."
         },
         {
           "name": "organization_id",
@@ -5795,7 +5795,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization the principal history belongs to."
         },
         {
           "name": "scope_id",
@@ -5805,7 +5805,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Evidence scope of the principal history the stage belongs to, as in\n`principal_history_prefixes`; an eviction hint."
         },
         {
           "name": "identity_bundle_format",
@@ -5815,7 +5815,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Format of the principal identity data in this row. Always `1`;\nrestoring a backup row with any other value is refused."
         },
         {
           "name": "current_json",
@@ -5825,7 +5825,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "JSON of the head's current artifacts: `currentState`, `currentPayload`,\n`currentProjection`, `currentGrants`, and `currentMemberEnvelopes`. A\npublic history stores the canonical JSON of the newest cited authority\ngroup head, or `null`."
         },
         {
           "name": "after_version",
@@ -5835,7 +5835,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Policy version verified through; the next history page is requested\nafter it. A complete stage holds the head's version minus one."
         },
         {
           "name": "complete",
@@ -5845,7 +5845,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Whether the history is verified through the head."
         },
         {
           "name": "touched_at",
@@ -5855,7 +5855,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Epoch milliseconds when a writer last saved or used the stage; an\neviction hint."
         },
         {
           "name": "progress",
@@ -5865,7 +5865,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Sealed verifier progress, `v3.<iv>.<ciphertext>` with base64 parts:\nAES-GCM under a key derived from the local key, bound to the row's id,\norganization, head, `afterVersion`, `complete`, and `currentJson`. A\nsave fails when another writer replaced it after the load."
         },
         {
           "name": "root_hash",
@@ -5875,7 +5875,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex root hash of the history index the stage has verified; the stage\nkeeps that `principal_history_nodes` row live. A disposable liveness\nhint; null holds no reference."
         }
       ],
       "primaryKeys": [],
@@ -5957,7 +5957,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization of the principal history the envelopes came from."
         },
         {
           "name": "principal_type",
@@ -5967,7 +5967,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Managed principal kind: `group` or `organization`."
         },
         {
           "name": "principal_id",
@@ -5977,7 +5977,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Managed principal id."
         },
         {
           "name": "key_fingerprint",
@@ -5987,7 +5987,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 fingerprint of the principal key the envelopes wrap;\ncandidate lookups match on it."
         },
         {
           "name": "version",
@@ -5997,7 +5997,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Policy version of the head that supplied the envelopes. A candidate\nfrom an older version never replaces a newer one."
         },
         {
           "name": "envelopes_json",
@@ -6007,7 +6007,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "JSON of that head's `currentMemberEnvelopes`: `principalType`,\n`principalId`, `epoch`, `stateHash`, and `envelopes`, the principal\nsecret key wrapped to each member key. Read as a candidate when\nunwrapping the principal key with this fingerprint."
         }
       ],
       "primaryKeys": [
@@ -6057,7 +6057,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Base64 SHA-256 of the domain-tagged journal scope: identity trust\ndomain, organization, user, signing key fingerprint, and the device\nsigner when present. At most one unresolved mutation per scope."
         },
         {
           "name": "organization_id",
@@ -6067,7 +6067,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization the mutation targets; must match the opening scope."
         },
         {
           "name": "identity_bundle_format",
@@ -6077,7 +6077,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Format of the principal identity data in this row. Always `1`;\nrestoring a backup row with any other value is refused."
         },
         {
           "name": "serialized_request",
@@ -6087,7 +6087,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Canonical JSON of the authored mutation: its complete wire body."
         },
         {
           "name": "signature",
@@ -6097,7 +6097,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Base64 ML-DSA-87 signature by the user's identity signing key over the\nscope and `serializedRequest`, checked before the request is parsed."
         }
       ],
       "primaryKeys": [],
@@ -6113,7 +6113,7 @@
       "name": "principal_policy_bundle_references",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/principalPolicySchema.ts",
-      "description": "Exact policy states mapped to every retained bundle chain that contains them.",
+      "description": "Exact policy states mapped to every retained bundle chain that contains\nthem.",
       "columns": [
         {
           "name": "principal_type",
@@ -6123,7 +6123,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Managed principal kind: `group` or `organization`."
         },
         {
           "name": "principal_id",
@@ -6133,7 +6133,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Managed principal id."
         },
         {
           "name": "version",
@@ -6143,7 +6143,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Policy version of the referenced state."
         },
         {
           "name": "state_hash",
@@ -6153,7 +6153,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 state hash of the referenced state."
         },
         {
           "name": "key_epoch",
@@ -6163,7 +6163,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Principal key epoch of the referenced state."
         },
         {
           "name": "key_fingerprint",
@@ -6173,7 +6173,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 fingerprint of the principal key at that state."
         },
         {
           "name": "bundle_version",
@@ -6183,7 +6183,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Version of the head of the retained bundle that contains the state."
         },
         {
           "name": "bundle_state_hash",
@@ -6193,7 +6193,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "State hash of that bundle head. A state indexed under two different\nheads at one bundle version is rejected as equivocation."
         }
       ],
       "primaryKeys": [
@@ -6233,7 +6233,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Managed principal kind: `group` or `organization`."
         },
         {
           "name": "principal_id",
@@ -6243,7 +6243,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Managed principal id."
         },
         {
           "name": "state_hash",
@@ -6253,7 +6253,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 state hash of the bundle's head state."
         },
         {
           "name": "is_current",
@@ -6263,7 +6263,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Whether the bundle is the principal's current head; at most one row\nper principal is current, and older bundles stay as retained rows."
         },
         {
           "name": "identity_bundle_format",
@@ -6273,7 +6273,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Format of the principal identity data in this row. Always `1`;\nrestoring a backup row with any other value is refused."
         },
         {
           "name": "current_state_json",
@@ -6283,7 +6283,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "JSON of the head's signed policy state, including `version`,\n`keyEpoch`, `keyFingerprint`, `stateHash`, and `signature`. The\nkey-fingerprint index reads `$.keyFingerprint`."
         },
         {
           "name": "current_payload_json",
@@ -6293,7 +6293,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "JSON of the head's encrypted payload, `{ ciphertext }`, which readers\ncheck against the state's signed `payloadCiphertextHash`."
         },
         {
           "name": "current_projection_json",
@@ -6303,7 +6303,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "JSON array of the head's members: `userId`, `role` (`member` or\n`admin`), and `identityBundleFingerprint`."
         },
         {
           "name": "current_grants_json",
@@ -6313,7 +6313,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "JSON array of the head's container grants: `containerId` and\n`accessLevel` (`read`, `write`, or `admin`)."
         },
         {
           "name": "current_member_envelopes_json",
@@ -6323,7 +6323,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "JSON of the head's member envelopes: the principal secret key wrapped\nto each member key for the head's key epoch."
         },
         {
           "name": "previous_states_json",
@@ -6333,7 +6333,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "JSON array of earlier state chain entries stored with the bundle, each\nwith `state`, `projection`, and `grants`; may be empty."
         },
         {
           "name": "updated_at",
@@ -6343,7 +6343,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time the bundle was stored or last made current. Key\ncandidate lookups take the newest by it."
         }
       ],
       "primaryKeys": [
@@ -6405,7 +6405,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Managed principal kind: `group` or `organization`."
         },
         {
           "name": "principal_id",
@@ -6415,7 +6415,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Managed principal id."
         },
         {
           "name": "organization_id",
@@ -6425,7 +6425,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization that owns the principal's cache; an organization principal\nowns itself. Writes from another organization are refused."
         },
         {
           "name": "version",
@@ -6435,7 +6435,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Pinned head version. It only advances; null when not pinned."
         },
         {
           "name": "state_hash",
@@ -6445,7 +6445,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 state hash pinned at `version`; a different hash at the\nsame version is refused. Null when not pinned."
         },
         {
           "name": "updated_at",
@@ -6455,7 +6455,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time the pin was last written; null when not pinned."
         }
       ],
       "primaryKeys": [
@@ -6490,7 +6490,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "`incident_v1_` and the hex SHA-256 of the incident's identity: every\ncolumn from `trustDomain` through `evidenceHashes`. A repeat detection\ntherefore lands on the same row."
         },
         {
           "name": "trust_domain",
@@ -6500,7 +6500,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Identity trust domain of the SDK instance that recorded the incident:\nthe API's canonical URL (origin and path, no trailing slash), or null\nwhen none resolved. Incidents are listed and retained per trust domain."
         },
         {
           "name": "code",
@@ -6510,7 +6510,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The keying verification code that failed, or\n`unrecognized_verification_code` when the error carried no known code."
         },
         {
           "name": "operation",
@@ -6520,7 +6520,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Name of the SDK operation that detected the failure, such as\n`session.login`, at most 128 characters."
         },
         {
           "name": "object_kind",
@@ -6530,7 +6530,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Kind of object being verified: `blob`, `container`, `document`,\n`principal`, `user`, or `unknown`."
         },
         {
           "name": "object_id",
@@ -6540,7 +6540,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Id of that object, at most 256 characters, or null when none applies."
         },
         {
           "name": "organization_id",
@@ -6550,7 +6550,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization of the object, at most 256 characters, or null."
         },
         {
           "name": "evidence_hashes",
@@ -6560,7 +6560,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Canonical JSON object (keys in code-unit order) mapping a label to a\nhash taken from the verified protocol object, such as `stateHash`; at\nmost 32 entries, and `{}` when there are none."
         },
         {
           "name": "detected_at",
@@ -6570,7 +6570,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time of the first equivalent detection."
         },
         {
           "name": "last_detected_at",
@@ -6580,7 +6580,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time of the most recent equivalent detection. Past 1,000 rows\nin a trust domain, the row detected least recently is deleted."
         },
         {
           "name": "occurrence_count",
@@ -6590,7 +6590,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Number of equivalent detections the row records, starting at 1."
         }
       ],
       "primaryKeys": [],
@@ -6629,7 +6629,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Held folder that was re-homed."
         },
         {
           "name": "organization_id",
@@ -6639,7 +6639,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization the folder left; binding back to it is refused."
         },
         {
           "name": "superseded_at",
@@ -6649,7 +6649,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time this device recorded the re-home."
         }
       ],
       "primaryKeys": [
@@ -6684,7 +6684,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "API authority the pin belongs to: its canonical URL (origin and path,\nno trailing slash)."
         },
         {
           "name": "user_id",
@@ -6694,7 +6694,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Id of the pinned user."
         },
         {
           "name": "format_version",
@@ -6704,7 +6704,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Pin format version, always `1`; any other value reads as corrupt."
         },
         {
           "name": "signing_suite",
@@ -6714,7 +6714,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Signing algorithm of the identity, always `ML-DSA-87`."
         },
         {
           "name": "signing_public_key",
@@ -6724,7 +6724,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The user's signing public key, base64."
         },
         {
           "name": "signing_key_fingerprint",
@@ -6734,7 +6734,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 of the signing public key's bytes."
         },
         {
           "name": "encapsulation_suite",
@@ -6744,7 +6744,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Key encapsulation algorithm of the identity, always `ML-KEM-1024`."
         },
         {
           "name": "encapsulation_public_key",
@@ -6754,7 +6754,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The user's encapsulation public key, base64."
         },
         {
           "name": "encapsulation_key_fingerprint",
@@ -6764,7 +6764,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 of the encapsulation public key's bytes."
         },
         {
           "name": "first_seen_at",
@@ -6774,7 +6774,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time the identity was first accepted. It never changes."
         },
         {
           "name": "provenance",
@@ -6788,7 +6788,7 @@
             "link",
             "observed"
           ],
-          "description": null
+          "description": "How the pin was established: `self` (the user's own local keys),\n`link` (an independently exchanged identity link), or `observed` (the\nfirst server answer for a user already named by signed state). It only\nrises, from `observed` to `link` to `self`."
         }
       ],
       "primaryKeys": [
@@ -6836,7 +6836,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "API authority of the chain's user: its canonical URL (origin and path,\nno trailing slash)."
         },
         {
           "name": "user_id",
@@ -6846,7 +6846,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Id of the user whose device chain was verified."
         },
         {
           "name": "root_signing_key_fingerprint",
@@ -6856,7 +6856,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Root signing key of the chain: the trusted identity's\n`signingKeyFingerprint`, hex SHA-256."
         },
         {
           "name": "root_recovery_key_fingerprint",
@@ -6866,7 +6866,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Root recovery key of the chain: the trusted identity's\n`encapsulationKeyFingerprint`, hex SHA-256."
         },
         {
           "name": "version",
@@ -6876,7 +6876,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Highest chain version verified. It never decreases, and a chain served\nbelow it is refused as a rollback."
         },
         {
           "name": "state_hash",
@@ -6886,7 +6886,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 state hash of the chain at `version`. A different state at\nthat version is refused as equivocation."
         },
         {
           "name": "updated_at",
@@ -6896,7 +6896,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time the checkpoint was last written."
         }
       ],
       "primaryKeys": [
@@ -6933,7 +6933,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "API authority of the enrollment: its canonical URL (origin and path,\nno trailing slash)."
         },
         {
           "name": "user_id",
@@ -6943,7 +6943,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Id of the user whose device chain this install enrolls in."
         },
         {
           "name": "status",
@@ -6963,7 +6963,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "This install's device id in the chain. It never changes, except that a\nroot-authorized recovery may replace a `removed` row with a new device."
         },
         {
           "name": "signing_public_key",
@@ -6973,7 +6973,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The device's signing public key, base64; empty once `removed`."
         },
         {
           "name": "signing_private_key",
@@ -6983,7 +6983,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The device's signing private key, base64; empty once `removed`."
         },
         {
           "name": "encapsulation_public_key",
@@ -6993,7 +6993,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The device's encapsulation public key, base64; empty once `removed`."
         },
         {
           "name": "encapsulation_secret_key",
@@ -7003,7 +7003,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The device's encapsulation secret key, base64; empty once `removed`."
         },
         {
           "name": "key_epoch_secrets",
@@ -7023,7 +7023,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Version of the last chain state this install verified, or 0 while a\n`pending` device's user has no chain. It never decreases."
         },
         {
           "name": "chain_state_hash",
@@ -7033,7 +7033,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 state hash of the chain at `chainVersion`, or empty when\n`chainVersion` is 0."
         },
         {
           "name": "updated_at",
@@ -7043,7 +7043,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "ISO-8601 time the row was last written."
         }
       ],
       "primaryKeys": [
@@ -7213,7 +7213,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization of the verified container."
         },
         {
           "name": "container_id",
@@ -7223,7 +7223,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Verified container: a root (no parent, no system slot) or a system\nfolder directly under its root."
         },
         {
           "name": "create_signer_user_id",
@@ -7233,7 +7233,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "User who signed the container's epoch-1 `container.create`."
         },
         {
           "name": "root_container_id",
@@ -7243,7 +7243,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Root of the container's path; the container itself for a root."
         },
         {
           "name": "root_create_signer_user_id",
@@ -7253,7 +7253,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "User who signed the root's epoch-1 `container.create`."
         },
         {
           "name": "parent_id",
@@ -7263,7 +7263,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Null for a root; the root container id for a system folder."
         },
         {
           "name": "system_slot",
@@ -7273,7 +7273,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "System slot of a system folder; null for a root."
         }
       ],
       "primaryKeys": [

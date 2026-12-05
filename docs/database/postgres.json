@@ -37,7 +37,7 @@
       "name": "access_events",
       "kind": "table",
       "source": "packages/api-shared/src/schema/accessEvents.ts",
-      "description": "Signed access events that drive access manifest history.\n\nAn access event is the signed action record for a container/document access\nmutation: create, grant/share, revoke, rekey, move, document link, document\nunlink, and related access changes. The event header is signed by a user key,\nthe event body is stored alongside it, and `bodyHash` binds that body to the\nsigned header. Verified events are content-addressed by `eventHash`; access\nmanifests reference that hash in their own signed state.\n\nThis table is append-only in practice. Inserts are idempotent by `eventHash`:\nreplaying the same verified event is accepted, while conflicting data for an\nexisting hash is rejected by the store.\n\nIndexes:\n- `eventId` is unique to reject accidental reuse of a client event id.\n- `eventHash` is unique because it is the content address for verified\n  events.\n- `(objectKind, objectId)` supports object-history and projection queries.\n- `(signerUserId, signerKeyFingerprint)` supports signer-oriented audits or\n  lookups.",
+      "description": "Signed access events that drive access manifest history.\n\nAn access event is the signed action record for a container/document access\nmutation: create, grant/share, revoke, rekey, move, document link, document\nunlink, and related access changes. The event header is signed by a user key,\nthe event body is stored alongside it, and `bodyHash` binds that body to the\nsigned header. Verified events are content-addressed by `eventHash`; access\nmanifests reference that hash in their own signed state.\n\nThis table is append-only in practice. Inserts are idempotent by `eventHash`:\nreplaying the same verified event is accepted, while conflicting data for an\nexisting hash is rejected by the store.\n\nIndexes:\n- `eventId` is unique to reject accidental reuse of a client event id.\n- `eventHash` is unique because it is the content address for verified\n  events.\n- `(objectKind, objectId)` supports object-history and projection queries.\n- `organizationId` supports deleting an organization's events when it is\n  purged.",
       "columns": [
         {
           "name": "id",
@@ -282,7 +282,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Surrogate database primary key."
         },
         {
           "name": "manifest_hash",
@@ -292,7 +292,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Container access manifest whose direct grant set this row\nexpands. Joined to `accessManifestHeads` it gives the current grants."
         },
         {
           "name": "container_id",
@@ -302,7 +302,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Container the manifest describes."
         },
         {
           "name": "access_level",
@@ -312,7 +312,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Granted access level: `read`, `write`, or `admin`."
         },
         {
           "name": "subject_type",
@@ -322,7 +322,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Kind of grantee: `user` or `group`."
         },
         {
           "name": "subject_id",
@@ -332,7 +332,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Id of the granted user or group."
         }
       ],
       "primaryKeys": [],
@@ -383,7 +383,7 @@
       "name": "access_manifest_document_link_projection",
       "kind": "table",
       "source": "packages/api-shared/src/schema/accessManifests.ts",
-      "description": "Indexed document-to-container links committed by a document manifest.\n\nThis is a derived cache. The signed document link-set manifest is the source\nof authority for document links; this projection lets services list documents\nin a container and resolve current blob/document KEK targets efficiently.\nJoined to `accessManifestHeads` on `manifestHash`, it is also the current\ndocument-to-container link set: there is no separate materialized copy, so\nstructural guards (container deletion, sole-container purge, organization\npurge scope) read the same rows authorization does.\n\nIndexes:\n- `manifestHash` supports loading the full link set for a manifest.\n- `documentId` supports document-oriented link queries.\n- `containerId` supports listing manifest-linked documents in a container.\n- `(manifestHash, containerId)` is unique because one manifest links a\n  container at most once.",
+      "description": "Indexed document-to-container links committed by a document manifest.\n\nThis is a derived cache. The signed document link-set manifest is the source\nof authority for document links; this projection lets services list documents\nin a container and resolve current blob/document KEK targets efficiently.\nJoined to `accessManifestHeads` on `manifestHash`, it is also the current\ndocument-to-container link set: there is no separate materialized copy, so\nstructural guards (container deletion, sole-container purge, organization\npurge scope) read the same rows authorization does.\n\nIndexes:\n- `documentId` supports document-oriented link queries.\n- `(containerId, manifestHash, documentId)` supports listing\n  manifest-linked documents in a container.\n- `(manifestHash, containerId)` is unique because one manifest links a\n  container at most once. It also serves loading the full link set for a\n  manifest.",
       "columns": [
         {
           "name": "id",
@@ -575,7 +575,7 @@
       "name": "access_manifest_principal_head_projection",
       "kind": "table",
       "source": "packages/api-shared/src/schema/accessManifests.ts",
-      "description": "Indexed referenced-principal heads for an access manifest.\n\nThis is a derived cache over `accessManifests.referencedPrincipalHeads`.\nContainer/document access verification still checks the signed source\nmanifest and the referenced principal policy heads. The projection exists so\nreads can find manifests involving a principal without scanning JSON.\n\nIndexes:\n- `manifestHash` supports loading all principal heads for a manifest.\n- `(principalType, principalId)` supports principal-oriented lookup.\n- `(manifestHash, principalType, principalId)` is unique because a manifest\n  references one current head per principal.",
+      "description": "Indexed referenced-principal heads for an access manifest.\n\nThis is a derived cache over `accessManifests.referencedPrincipalHeads`.\nContainer/document access verification still checks the signed source\nmanifest and the referenced principal policy heads. The projection exists so\nreads can find manifests involving a principal without scanning JSON.\n\nIndexes:\n- `(principalType, principalId)` supports principal-oriented lookup.\n- `(manifestHash, principalType, principalId)` is unique because a manifest\n  references one current head per principal. It also serves loading all\n  principal heads for a manifest.",
       "columns": [
         {
           "name": "id",
@@ -723,7 +723,7 @@
       "name": "access_manifests",
       "kind": "table",
       "source": "packages/api-shared/src/schema/accessManifests.ts",
-      "description": "Content-addressed access manifests for containers and document link sets.\n\nAn access manifest is the verified access state produced from an\n`accessEvents` row. It is the durable history for an access-controlled\nobject: each epoch commits the object identity, previous manifest link,\noriginating event, structural state, direct grant state, referenced principal\npolicy heads, and access-key target state. The crypto layer derives\n`manifestHash` from the normalized manifest fields; the store persists the\nobject-specific verifier `state` alongside those fields so APIs can return\ncomplete manifest bundles without re-deriving state from event bodies.\n\nThe signed columns are append-only. Inserts are idempotent by\n`manifestHash`: replaying the same verified manifest is accepted, while\nconflicting data for an existing hash is rejected. Only `verificationMac` is\never updated. Separate projection tables expand dependencies such as\nreferenced principal heads and document link-set container membership for\nindexed reads.\n\nIndexes:\n- `manifestHash` is unique because it is the content address.\n- `eventHash` is unique because one verified access event produces one\n  accepted manifest.\n- `(objectKind, objectId, epoch)` is unique so an object cannot fork at the\n  same epoch.\n- `(objectKind, objectId)` supports object-history and current-head\n  validation queries.",
+      "description": "Content-addressed access manifests for containers and document link sets.\n\nAn access manifest is the verified access state produced from an\n`accessEvents` row. It is the durable history for an access-controlled\nobject: each epoch commits the object identity, previous manifest link,\noriginating event, structural state, direct grant state, referenced principal\npolicy heads, and access-key target state. The crypto layer derives\n`manifestHash` from the normalized manifest fields; the store persists the\nobject-specific verifier `state` alongside those fields so APIs can return\ncomplete manifest bundles without re-deriving state from event bodies.\n\nThe signed columns are append-only. Inserts are idempotent by\n`manifestHash`: replaying the same verified manifest is accepted, while\nconflicting data for an existing hash is rejected. Only `verificationMac` is\never updated. Separate projection tables expand dependencies such as\nreferenced principal heads and document link-set container membership for\nindexed reads.\n\nIndexes:\n- `manifestHash` is unique because it is the content address.\n- `eventHash` is unique because one verified access event produces one\n  accepted manifest.\n- `(objectKind, objectId, epoch)` is unique so an object cannot fork at the\n  same epoch. It also serves object-history and current-head validation\n  queries.\n- `organizationId` supports organization purge.",
       "columns": [
         {
           "name": "id",
@@ -843,7 +843,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "User device-chain states the manifest's\ndirect user grants and user KEK wraps cite, one per user: the user id,\nthe cited `userDeviceStates.stateHash`, its user key epoch, and its user\nencryption key fingerprint. Document link-set manifests commit an empty\nlist."
         },
         {
           "name": "key_target_hash",
@@ -949,7 +949,7 @@
       "name": "attachment_bindings",
       "kind": "table",
       "source": "packages/api-shared/src/schema/blobs.ts",
-      "description": "Materialized attachment bindings between documents, slots, and blobs.\n\nAttachment bindings are written from verified attachment access events. A\nbinding attaches a blob to one logical document slot; replacing a slot points\nat the previous binding, and detaching marks the active binding with\n`detachedAt`. The partial unique index enforces one active binding per\ndocument slot.\n\nIndexes:\n- `documentId` supports document attachment listing.\n- `blobId` supports resolving documents that currently expose a blob.\n- `previousBindingId` supports slot-chain diagnostics.\n- `attachmentEventHash` supports access-event correlation.\n- `(documentId, slotId) where detachedAt is null` is unique so one document\n  slot has at most one active binding.",
+      "description": "Materialized attachment bindings between documents, slots, and blobs.\n\nAttachment bindings are written from verified attachment access events. A\nbinding attaches a blob to one logical document slot; replacing a slot points\nat the previous binding, and detaching marks the active binding with\n`detachedAt`. The partial unique index enforces one active binding per\ndocument slot.\n\nIndexes:\n- `documentId` supports document attachment listing.\n- `blobId` supports resolving documents that currently expose a blob.\n- `(documentId, slotId) where detachedAt is null` is unique so one document\n  slot has at most one active binding.",
       "columns": [
         {
           "name": "id",
@@ -1240,7 +1240,7 @@
       "name": "blob_content_key_epochs",
       "kind": "table",
       "source": "packages/api-shared/src/schema/blobContentKeys.ts",
-      "description": "Content-key epochs for encrypted blob payloads.\n\nA blob content-key bundle says which symmetric content key protects a blob\nand which current attachment/container KEK targets can unwrap it. Blobs are\nimmutable in this model. Permission and KEK changes refresh the key-package\ntargets for the existing payload epoch; callers only replace the blob when the\nencrypted bytes themselves change.\n\nIndexes:\n- `(blobId, contentKeyEpoch)` is unique because a blob can have one accepted\n  bundle per epoch.\n- `blobId` supports latest-bundle lookup by ordering epochs descending.\n- `targetHash` supports target-hash based validation and diagnostics.",
+      "description": "Content-key epochs for encrypted blob payloads.\n\nA blob content-key bundle says which symmetric content key protects a blob\nand which current attachment/container KEK targets can unwrap it. Blobs are\nimmutable in this model. Permission and KEK changes refresh the key-package\ntargets for the existing payload epoch; callers only replace the blob when the\nencrypted bytes themselves change.\n\nIndexes:\n- `(blobId, contentKeyEpoch)` is unique because a blob can have one accepted\n  bundle per epoch. It also serves the latest-bundle lookup, which orders a\n  blob's epochs descending.",
       "columns": [
         {
           "name": "id",
@@ -1305,7 +1305,7 @@
       "name": "blob_content_key_targets",
       "kind": "table",
       "source": "packages/api-shared/src/schema/blobContentKeys.ts",
-      "description": "Recipient target envelopes for one blob content-key epoch.\n\nEach row stores the blob content key wrapped for one active attachment target:\na binding, the document that owns that binding, and one linked container KEK\nreached through that document's current link-set manifest. The target fields\nhash to the parent epoch row's `targetHash`; `wrappedKey` and\n`wrappingMetadata` are encrypted material needed by clients.\n\nIndexes:\n- `blobContentKeyEpochId` supports loading the full target set for an epoch.\n- `bindingId` supports attachment-binding oriented fanout and diagnostics.\n- `containerKeyEpochId` supports reverse lookups by container KEK material.\n- `(blobContentKeyEpochId, bundleTargetHash, bindingId, documentId, containerId)`\n  is unique so\n  an epoch has at most one envelope for each binding/document/container\n  target.",
+      "description": "Recipient target envelopes for one blob content-key epoch.\n\nEach row stores the blob content key wrapped for one active attachment target:\na binding, the document that owns that binding, and one linked container KEK\nreached through that document's current link-set manifest. The target fields\nhash to the parent epoch row's `targetHash`; `wrappedKey` and\n`wrappingMetadata` are encrypted material needed by clients.\n\nIndexes:\n- `(blobContentKeyEpochId, bundleTargetHash, bindingId, documentId, containerId)`\n  is unique so an epoch has at most one envelope for each\n  binding/document/container target.",
       "columns": [
         {
           "name": "id",
@@ -1457,7 +1457,7 @@
       "name": "blob_content_write_headers",
       "kind": "table",
       "source": "packages/api-shared/src/schema/blobContentKeys.ts",
-      "description": "Verified write headers for encrypted blob payload records.\n\nCommitted encrypted blob bytes live in `blobs`; this table stores the keying\nwrite header that authorizes and describes those bytes. Blob writes currently\nuse content-key epoch `1` and store one header per blob record. Replays for\nthe same `recordId` are accepted only when `headerHash` matches, and every\nwrite fails unless the stored `header` equals the signed header verbatim.\n\nIndexes:\n- `(blobId, contentKeyEpoch)` supports epoch-scoped blob lookup and\n  diagnostics.\n- `headerHash` is unique because it content-addresses the write header.\n- `(blobId, contentKeyEpoch, contentRecordId)` prevents duplicate content\n  record ids for an epoch.\n- `(blobId, contentKeyEpoch, nonceDomainHash)` prevents nonce-domain reuse\n  for an epoch.",
+      "description": "Verified write headers for encrypted blob payload records.\n\nCommitted encrypted blob bytes live in `blobs`; this table stores the keying\nwrite header that authorizes and describes those bytes. Blob writes currently\nuse content-key epoch `1` and store one header per blob record. Replays for\nthe same `recordId` are accepted only when `headerHash` matches, and every\nwrite fails unless the stored `header` equals the signed header verbatim.\n\nIndexes:\n- `(organizationId, blobId)` lists an organization's blobs, for data usage\n  and for scoping an organization purge.\n- `headerHash` is unique because it content-addresses the write header.\n- `(blobId, contentKeyEpoch, contentRecordId)` prevents duplicate content\n  record ids for an epoch.\n- `(blobId, contentKeyEpoch, nonceDomainHash)` prevents nonce-domain reuse\n  for an epoch.",
       "columns": [
         {
           "name": "record_id",
@@ -1890,7 +1890,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Surrogate database primary key."
         },
         {
           "name": "container_id",
@@ -1900,7 +1900,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Container whose document lane lists the removal."
         },
         {
           "name": "document_id",
@@ -1910,7 +1910,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Document unlinked from the container or purged."
         },
         {
           "name": "discovery_order",
@@ -1920,7 +1920,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Publication position stamped as the removal commits,\nfrom the counter `documents` and `containers` share. The container's\ndocument lane pages tombstones in `(discoveryOrder, documentId)` order."
         },
         {
           "name": "updated_at",
@@ -1930,7 +1930,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Server-side timestamp of the latest unlink or purge for this\ncontainer and document. Rewriting it publishes the row again."
         }
       ],
       "primaryKeys": [],
@@ -1967,7 +1967,7 @@
       "name": "container_key_epochs",
       "kind": "table",
       "source": "packages/api-shared/src/schema/containerKeying.ts",
-      "description": "Container key-encryption-key epochs.\n\nA container KEK epoch represents the key material used to wrap document/blob\ncontent keys for a container at a particular access-manifest state. The row\nstores the verified container key-epoch header; the encrypted recipient\nenvelopes for that epoch live in `containerKeyWraps`.\n\nKey epochs are monotonic per container. Additive access changes may keep the\nsame epoch and refresh wraps, while revokes, rekeys, parent-key changes, or\nother changes that require new key material advance the epoch.\n\nIndexes:\n- `(containerId, keyEpoch)` is unique because a container can have one\n  accepted KEK row per epoch.\n- `containerId` supports current epoch lookup by ordering `keyEpoch`\n  descending.\n- `accessManifestHash` supports loading the KEK state for a manifest.\n- `parentContainerKeyEpochId` supports inherited-key edge validation.",
+      "description": "Container key-encryption-key epochs.\n\nA container KEK epoch represents the key material used to wrap document/blob\ncontent keys for a container at a particular access-manifest state. The row\nstores the verified container key-epoch header; the encrypted recipient\nenvelopes for that epoch live in `containerKeyWraps`.\n\nKey epochs are monotonic per container. Additive access changes may keep the\nsame epoch and refresh wraps, while revokes, rekeys, parent-key changes, or\nother changes that require new key material advance the epoch.\n\nIndexes:\n- `(containerId, keyEpoch)` is unique because a container can have one\n  accepted KEK row per epoch. It also serves current epoch lookup by\n  ordering `keyEpoch` descending.\n- `predecessorContainerKeyEpochId` is unique so an epoch has at most one\n  successor.",
       "columns": [
         {
           "name": "id",
@@ -2027,7 +2027,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "The append-only bridge log: a successor epoch authenticates and\nencrypts its immediate predecessor, written once at rotation and never\nrewritten. This is the ground truth the sealed keyring snapshot is\nrebuilt from; hot reads never walk it. Suite and version are persisted\nper row so a future suite rotation is representable."
+          "description": "Epoch this rotation replaced. With the\nfour bridge columns below it forms the predecessor bridge, the\nappend-only link from a successor epoch to its immediate predecessor that\nthe sealed keyring is rebuilt from. All seven rotation columns are `null`\non a container's first epoch and set on every later one."
         },
         {
           "name": "predecessor_bridge_version",
@@ -2037,7 +2037,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Bridge format\nversion and wrapping suite, currently `1` and\n`tearleads.container-kek-wrap.aes-256-gcm-predecessor-kek`."
         },
         {
           "name": "predecessor_bridge_suite",
@@ -2047,7 +2047,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Bridge format\nversion and wrapping suite, currently `1` and\n`tearleads.container-kek-wrap.aes-256-gcm-predecessor-kek`."
         },
         {
           "name": "predecessor_bridge_iv",
@@ -2057,7 +2057,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Base64 AES-GCM IV and\nciphertext of the predecessor's KEK encrypted under this epoch's KEK,\nauthenticated with the container id and both epoch ids."
         },
         {
           "name": "wrapped_predecessor_key",
@@ -2067,7 +2067,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Base64 AES-GCM IV and\nciphertext of the predecessor's KEK encrypted under this epoch's KEK,\nauthenticated with the container id and both epoch ids."
         },
         {
           "name": "keyring_iv",
@@ -2077,7 +2077,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "The snapshot: the container's complete predecessor key history sealed\nunder this epoch's KEK. Immutable per epoch; historical rows retain\ntheir keyrings as the fallback ladder during rebuild."
+          "description": "Base64 AES-GCM IV and ciphertext of the\ncontainer's complete predecessor key history, one entry per earlier\nepoch, sealed under this epoch's KEK. Written once per epoch; epoch\nlookups leave `sealedKeyring` unread unless they need the keyring."
         },
         {
           "name": "sealed_keyring",
@@ -2087,7 +2087,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Base64 AES-GCM IV and ciphertext of the\ncontainer's complete predecessor key history, one entry per earlier\nepoch, sealed under this epoch's KEK. Written once per epoch; epoch\nlookups leave `sealedKeyring` unread unless they need the keyring."
         },
         {
           "name": "created_by_event_hash",
@@ -2158,7 +2158,7 @@
       "name": "container_key_wraps",
       "kind": "table",
       "source": "packages/api-shared/src/schema/containerKeying.ts",
-      "description": "Recipient envelopes for a container KEK epoch.\n\nEach row stores one encrypted wrap of a container KEK to a recipient\nprincipal. User recipients are backed by `users`; managed recipients such as\norganizations and groups are backed by their current `principalStates` key. The verifier\ntreats the wrap set for a current KEK state as exact, so stale rows are\nremoved when a same-epoch recipient target is replaced.\n\nIndexes:\n- `(containerKeyEpochId, recipientKind, recipientId,\n  recipientKeyEpochId)` is unique so one recipient key has one wrap for an\n  epoch.\n- `containerKeyEpochId` supports loading the full wrap set for an epoch.\n- `(recipientKind, recipientId)` supports recipient-oriented lookup.\n- `wrapManifestHash` supports diagnostics and manifest-based queries.",
+      "description": "Recipient envelopes for a container KEK epoch.\n\nEach row stores one encrypted wrap of a container KEK to a recipient\nprincipal. User recipients are backed by `users`; managed recipients such as\norganizations and groups are backed by their current `principalStates` key. The verifier\ntreats the wrap set for a current KEK state as exact, so stale rows are\nremoved when a same-epoch recipient target is replaced.\n\nIndexes:\n- `(containerKeyEpochId, recipientKind, recipientId,\n  recipientKeyEpochId)` is unique so one recipient key has one wrap for an\n  epoch. It also serves loading the full wrap set for an epoch.\n- `(recipientKind, recipientId)` supports recipient-oriented lookup.",
       "columns": [
         {
           "name": "id",
@@ -2339,7 +2339,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Surrogate database primary key."
         },
         {
           "name": "user_id",
@@ -2349,7 +2349,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "User whose sync view drops the container."
         },
         {
           "name": "organization_id",
@@ -2359,7 +2359,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization of the container. Organization purge and\nregained-access pruning filter on it."
         },
         {
           "name": "container_id",
@@ -2369,7 +2369,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Container removed from the user's view."
         },
         {
           "name": "parent_id",
@@ -2379,7 +2379,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Parent lane that lists the removal: the container's parent\nwhen the removal was recorded (its old parent for a move), or `null` for\na root."
         },
         {
           "name": "depth",
@@ -2389,7 +2389,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The container's depth in that position, as in `containers.depth`."
         },
         {
           "name": "reason",
@@ -2399,7 +2399,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Why the container left the view: `deleted` or `access_revoked`."
         },
         {
           "name": "root_discovery_visible",
@@ -2409,7 +2409,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Whether the user's root discovery lane also lists\nthe removal, for a container the user could discover from root through a\ngrant on it. A later removal of the same container never clears it."
         },
         {
           "name": "discovery_order",
@@ -2419,7 +2419,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Publication position stamped as the removal commits,\nfrom the counter `containers` uses. Lanes page tombstones in\n`(discoveryOrder, containerId)` order."
         },
         {
           "name": "updated_at",
@@ -2429,7 +2429,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Server-side timestamp of the latest removal for this user and\ncontainer. Rewriting it publishes the row again."
         }
       ],
       "primaryKeys": [],
@@ -2560,7 +2560,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Publication position stamped as a change to the\ncontainer commits, from a counter shared with `documents` and both sync\ntombstone tables. Parent lanes page containers in `(discoveryOrder, id)`\norder."
         },
         {
           "name": "updated_at",
@@ -2628,7 +2628,7 @@
       "name": "document_content_key_epochs",
       "kind": "table",
       "source": "packages/api-shared/src/schema/documentContentKeys.ts",
-      "description": "Content-key epochs for encrypted document update payloads.\n\nA document content-key bundle says which symmetric content key epoch writers\nshould use for document updates, and which current container KEK targets can\nunwrap that content key. The epoch row stores the bundle-level metadata:\ndocument id, content-key epoch, the document link-set manifest that authorized\nthe target set, and the hash of the target set.\n\nContent-key epochs are monotonic per document. The latest epoch can be\nrefreshed when the same key material is still current, including additive\ntarget growth or same-epoch manifest refreshes. If the current target set\nshrinks, callers must rotate to a new content-key epoch so removed recipients\ncannot keep using the old document content key.\n\nIndexes:\n- `(documentId, contentKeyEpoch)` is unique because a document can have only\n  one accepted bundle for an epoch.\n- `documentId` supports latest-bundle lookup by ordering epochs descending.\n- `targetHash` supports target-hash based validation and diagnostics.",
+      "description": "Content-key epochs for encrypted document update payloads.\n\nA document content-key bundle says which symmetric content key epoch writers\nshould use for document updates, and which current container KEK targets can\nunwrap that content key. The epoch row stores the bundle-level metadata:\ndocument id, content-key epoch, the document link-set manifest that authorized\nthe target set, and the hash of the target set.\n\nContent-key epochs are monotonic per document. The latest epoch can be\nrefreshed when the same key material is still current, including additive\ntarget growth or same-epoch manifest refreshes. If the current target set\nshrinks, callers must rotate to a new content-key epoch so removed recipients\ncannot keep using the old document content key.\n\nIndexes:\n- `(documentId, contentKeyEpoch)` is unique because a document can have only\n  one accepted bundle for an epoch. It also serves the latest-bundle lookup,\n  which orders a document's epochs descending.",
       "columns": [
         {
           "name": "id",
@@ -2759,7 +2759,7 @@
       "name": "document_content_key_targets",
       "kind": "table",
       "source": "packages/api-shared/src/schema/documentContentKeys.ts",
-      "description": "Recipient target envelopes for one document content-key epoch.\n\nEach row stores the document content key wrapped for one linked container's\ncurrent container KEK. The target fields are validated against the current\ndocument KEK targets derived from the signed document link-set manifest and\ncurrent linked container manifests. The set of target fields hashes to the\nparent epoch row's `targetHash`; `wrappedKey` and `wrappingMetadata` are the\nencrypted material needed by clients to open the document content key.\n\nThe table stores one target per linked container for each content-key epoch.\nSame-epoch refreshes may update an existing container target when the\ncontainer manifest advances without changing the underlying key material, or\ninsert newly added containers when target growth is additive.\n\nIndexes:\n- `documentContentKeyEpochId` supports loading the full target set for an\n  epoch.\n- `containerKeyEpochId` supports reverse lookups by container KEK material.\n- `(documentContentKeyEpochId, containerId)` is unique so an epoch has at\n  most one target envelope per linked container.",
+      "description": "Recipient target envelopes for one document content-key epoch.\n\nEach row stores the document content key wrapped for one linked container's\ncurrent container KEK. The target fields are validated against the current\ndocument KEK targets derived from the signed document link-set manifest and\ncurrent linked container manifests. The set of target fields hashes to the\nparent epoch row's `targetHash`; `wrappedKey` and `wrappingMetadata` are the\nencrypted material needed by clients to open the document content key.\n\nThe table stores one target per linked container for each content-key epoch.\nSame-epoch refreshes may update an existing container target when the\ncontainer manifest advances without changing the underlying key material, or\ninsert newly added containers when target growth is additive.\n\nIndexes:\n- `(documentContentKeyEpochId, containerId)` is unique so an epoch has at\n  most one target envelope per linked container. It also serves loading an\n  epoch's full target set.",
       "columns": [
         {
           "name": "id",
@@ -2878,7 +2878,7 @@
       "name": "document_content_write_headers",
       "kind": "table",
       "source": "packages/api-shared/src/schema/documentContentKeys.ts",
-      "description": "Verified write headers for encrypted document updates.\n\nLoro update bytes are stored in the imported `documentUpdates` table, while\nthis table stores the keying write header that authorizes and describes the\nciphertext. The header binds an update to a document, content-key epoch,\naccess manifest, target set, encryption suite, content record id, nonce\ndomain, writer, ciphertext hash, and a metadata hash that commits the\nupdate's domain-separated, record-key-derived plaintext HMAC. Replays for\nthe same `updateId` are accepted only when the computed `headerHash` matches\nthe stored value, and every write fails unless the stored `header` equals\nthe signed header verbatim.\n\nIndexes:\n- `(documentId, contentKeyEpoch)` supports epoch-scoped document sync and\n  diagnostics.\n- `headerHash` is unique because it content-addresses the write header.\n- `(documentId, contentKeyEpoch, contentRecordId)` prevents duplicate content\n  record ids for an epoch.\n- `(documentId, contentKeyEpoch, nonceDomainHash)` prevents nonce-domain\n  reuse for an epoch.",
+      "description": "Verified write headers for encrypted document updates.\n\nLoro update bytes are stored in the imported `documentUpdates` table, while\nthis table stores the keying write header that authorizes and describes the\nciphertext. The header binds an update to a document, content-key epoch,\naccess manifest, target set, encryption suite, content record id, nonce\ndomain, writer, ciphertext hash, and a metadata hash that commits the\nupdate's domain-separated, record-key-derived plaintext HMAC. Replays for\nthe same `updateId` are accepted only when the computed `headerHash` matches\nthe stored value, and every write fails unless the stored `header` equals\nthe signed header verbatim.\n\nIndexes:\n- `(organizationId, updateId)` lists an organization's write headers, for\n  data usage and for scoping and running an organization purge.\n- `headerHash` is unique because it content-addresses the write header.\n- `(documentId, contentKeyEpoch, contentRecordId)` prevents duplicate content\n  record ids for an epoch.\n- `(documentId, contentKeyEpoch, nonceDomainHash)` prevents nonce-domain\n  reuse for an epoch.",
       "columns": [
         {
           "name": "update_id",
@@ -3047,7 +3047,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Surrogate database primary key."
         },
         {
           "name": "commit_id",
@@ -3057,7 +3057,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Client-computed hex SHA-256 identifying a sync that carries container\nrekeys, over the document id, the id of the first pending update it\nsends, and the document key target hash the rekeys replace. The sync\nreserves it before applying the rekeys, so a replay is refused as an\nupdate id conflict instead of rekeying twice."
         },
         {
           "name": "document_id",
@@ -3067,7 +3067,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Document the sync wrote; unique with `commitId`."
         },
         {
           "name": "created_at",
@@ -3077,7 +3077,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Server-side insertion timestamp."
         }
       ],
       "primaryKeys": [],
@@ -3112,7 +3112,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Surrogate database primary key."
         },
         {
           "name": "user_id",
@@ -3122,7 +3122,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "User who was served the manifest, or whose write produced it."
         },
         {
           "name": "document_id",
@@ -3132,7 +3132,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Document the manifest describes."
         },
         {
           "name": "manifest_hash",
@@ -3142,7 +3142,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Document link-set manifest the user observed. Joins to\n`accessManifests.manifestHash`."
         }
       ],
       "primaryKeys": [],
@@ -3188,7 +3188,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Document whose Loro peer this row assigns."
         },
         {
           "name": "peer_id",
@@ -3198,7 +3198,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The Loro peer id, as in `document_update_spans.peer_id`."
         },
         {
           "name": "owner_user_id",
@@ -3208,7 +3208,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "User whose accepted write claimed the peer while it had no owner; only\nthis user may extend the peer's committed frontier."
         },
         {
           "name": "created_at",
@@ -3218,7 +3218,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Server-side timestamp of the claim."
         }
       ],
       "primaryKeys": [
@@ -3663,7 +3663,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Run id. The root console reads one run by it and pages a job's\nhistory newest first by `(startedAt, id)`."
         },
         {
           "name": "job_id",
@@ -3864,7 +3864,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Billing row id. Lookups go through the unique `organizationId`."
         },
         {
           "name": "organization_id",
@@ -4295,7 +4295,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Row id."
         },
         {
           "name": "organization_id",
@@ -4305,7 +4305,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization the subscription bills."
         },
         {
           "name": "provider_event_id",
@@ -4315,7 +4315,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Stripe event id of the webhook delivery that recorded the snapshot;\nnull when the event carried none."
         },
         {
           "name": "invoice_id",
@@ -4325,7 +4325,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Stripe invoice id; unique, so a redelivery keeps the first snapshot."
         },
         {
           "name": "subscription_id",
@@ -4335,7 +4335,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Stripe subscription the invoice bills."
         },
         {
           "name": "billing_reason",
@@ -4345,7 +4345,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Stripe's `billing_reason` for the invoice, one of\n`OrganizationBillingInvoiceReason`, such as `subscription_create` or\n`subscription_cycle`."
         },
         {
           "name": "seat_count",
@@ -4355,7 +4355,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Seat limit of the sync tier the invoice's seat line buys; null unless\nthat line is one quantity-one Price that resolves to a known tier."
         },
         {
           "name": "price_id",
@@ -4365,7 +4365,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Stripe Price of the invoice's seat line: the one non-proration line\nbilling the subscription's seat item. Null when no single such line is\nfound, and then so are the other seat-line fields."
         },
         {
           "name": "unit_amount",
@@ -4375,7 +4375,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The seat line's unit amount in currency minor units, or null."
         },
         {
           "name": "currency",
@@ -4385,7 +4385,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Invoice currency as Stripe reports it: a lowercase ISO code (`usd`)."
         },
         {
           "name": "interval",
@@ -4395,7 +4395,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The seat line's recurring interval, such as `month`, or null."
         },
         {
           "name": "interval_count",
@@ -4405,7 +4405,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "How many `interval`s one billing period spans, or null."
         },
         {
           "name": "total_amount",
@@ -4415,7 +4415,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Amount paid on the invoice (`amount_paid`), in currency minor units."
         },
         {
           "name": "period_starts_at",
@@ -4425,7 +4425,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Start of the seat line's service period, or null."
         },
         {
           "name": "period_ends_at",
@@ -4435,7 +4435,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "End of the seat line's service period, or null."
         },
         {
           "name": "occurred_at",
@@ -4445,7 +4445,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "When the invoice was paid (Stripe's `paid_at`), else when the event was\ncreated, else when the server processed it."
         },
         {
           "name": "created_at",
@@ -4455,7 +4455,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Server-side insertion timestamp."
         }
       ],
       "primaryKeys": [],
@@ -4500,7 +4500,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Row id."
         },
         {
           "name": "organization_id",
@@ -4510,7 +4510,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization whose free trial changed."
         },
         {
           "name": "event_type",
@@ -4520,7 +4520,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "`free_trial_initialized` or `free_trial_expired`."
         },
         {
           "name": "source_id",
@@ -4530,7 +4530,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The trial's identity, `trial:<organizationId>:<end>` with an ISO-8601\nend, shared by its two events and the seat events they caused. Unique\nper organization and event type, so a retried transition records once."
         },
         {
           "name": "licensed_seat_count",
@@ -4540,7 +4540,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Licensed seats after the transition: the trial's capacity when it\nstarts, 0 when it expires."
         },
         {
           "name": "quantity_delta",
@@ -4550,7 +4550,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Change in licensed seats the transition made."
         },
         {
           "name": "active_seat_count",
@@ -4560,7 +4560,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Members reachable from the Members group when the trial started, as\nits seat initialization counted them; 0 when it expires."
         },
         {
           "name": "period_starts_at",
@@ -4570,7 +4570,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "When the trial started."
         },
         {
           "name": "period_ends_at",
@@ -4580,7 +4580,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "When the trial was scheduled to end."
         },
         {
           "name": "occurred_at",
@@ -4590,7 +4590,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "When the transition took effect: the trial's start, or for an expiry\nits scheduled end, however late the expiry sweep ran."
         },
         {
           "name": "created_at",
@@ -4600,7 +4600,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "When the row was written: the trial's start, or the time the expiry\nsweep ran."
         }
       ],
       "primaryKeys": [],
@@ -4636,7 +4636,7 @@
     {
       "name": "organization_billing_seat_assignments",
       "kind": "table",
-      "source": "packages/api-shared/src/schema/organizations.ts",
+      "source": "packages/api-shared/src/schema/organizationBillingSeats.ts",
       "description": "Current and historical billable-seat assignments for an organization.\n\nA row represents one user occupying one licensed seat during one billing\nperiod. Releasing a user frees that seat for reuse during the same period;\nadding more simultaneously-active users than the licensed seat count creates\nan accounting event that can be pushed to the billing provider.",
       "columns": [
         {
@@ -4647,7 +4647,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Assignment id."
         },
         {
           "name": "organization_id",
@@ -4657,7 +4657,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization whose seat this is."
         },
         {
           "name": "user_id",
@@ -4667,7 +4667,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Member occupying the seat. A user holds at most one open\nassignment per organization."
         },
         {
           "name": "billing_period_starts_at",
@@ -4677,7 +4677,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The organization's paid\nperiod when the seat was assigned; null when it had none, as in a trial."
         },
         {
           "name": "billing_period_ends_at",
@@ -4687,7 +4687,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The organization's paid\nperiod when the seat was assigned; null when it had none, as in a trial."
         },
         {
           "name": "assigned_at",
@@ -4697,7 +4697,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "When the seat was assigned."
         },
         {
           "name": "released_at",
@@ -4707,7 +4707,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "When the seat was released; null while the user holds it."
         },
         {
           "name": "assignment_source_type",
@@ -4717,7 +4717,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "What assigned the seat:\n`principal_state` with the signed policy state hash that changed the\nroster, `provider_event` with a RevenueCat event id, or\n`billing_transition` with an internal id such as a trial's\n`trial:<organizationId>:<end>`."
         },
         {
           "name": "assignment_source_id",
@@ -4727,7 +4727,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "What assigned the seat:\n`principal_state` with the signed policy state hash that changed the\nroster, `provider_event` with a RevenueCat event id, or\n`billing_transition` with an internal id such as a trial's\n`trial:<organizationId>:<end>`."
         },
         {
           "name": "release_source_type",
@@ -4737,7 +4737,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "What released the seat, in the\nsame form; null while it is open."
         },
         {
           "name": "release_source_id",
@@ -4747,7 +4747,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "What released the seat, in the\nsame form; null while it is open."
         },
         {
           "name": "created_at",
@@ -4757,7 +4757,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Server-side row timestamps."
         },
         {
           "name": "updated_at",
@@ -4767,7 +4767,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Server-side row timestamps."
         }
       ],
       "primaryKeys": [],
@@ -4814,7 +4814,7 @@
     {
       "name": "organization_billing_seat_events",
       "kind": "table",
-      "source": "packages/api-shared/src/schema/organizations.ts",
+      "source": "packages/api-shared/src/schema/organizationBillingSeats.ts",
       "description": "Audit ledger for billable-seat reconciliation.\n\nEvents are intentionally provider-neutral. They capture the seat movement and\ncurrent licensed count that a Stripe or RevenueCat integration can use to\nupdate subscription quantity or create a prorated charge for the remaining\nbilling period.",
       "columns": [
         {
@@ -4825,7 +4825,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Event id."
         },
         {
           "name": "organization_id",
@@ -4835,7 +4835,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization whose seats changed."
         },
         {
           "name": "event_type",
@@ -4845,7 +4845,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "`seat_assigned` or `seat_released` for one member's seat;\n`licensed_seat_count_initialized` (from zero),\n`licensed_seat_count_increased`, or `licensed_seat_count_decreased` for\na change in licensed capacity; `licensed_seat_count_reset` when a trial\nexpiry or revoked subscription drops it to zero."
         },
         {
           "name": "user_id",
@@ -4855,7 +4855,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Member whose seat was assigned or released; null for licensed\ncapacity events."
         },
         {
           "name": "quantity_delta",
@@ -4865,7 +4865,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Change in licensed seats the event made; 0 for seat\nassignments and releases."
         },
         {
           "name": "licensed_seat_count",
@@ -4875,7 +4875,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Licensed seats after the event."
         },
         {
           "name": "active_seat_count",
@@ -4885,7 +4885,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Members reachable from the Members group when the\nevent was recorded; 0 when a trial expiry, revocation, or subscription\nmove released every seat."
         },
         {
           "name": "billing_period_starts_at",
@@ -4895,7 +4895,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The paid period the\nevent falls in (a trial expiry records the trial's span); null when\nthere is none."
         },
         {
           "name": "billing_period_ends_at",
@@ -4905,7 +4905,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The paid period the\nevent falls in (a trial expiry records the trial's span); null when\nthere is none."
         },
         {
           "name": "source_type",
@@ -4915,7 +4915,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "What caused the event, in the same form as a\nseat assignment's source."
         },
         {
           "name": "source_id",
@@ -4925,7 +4925,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "What caused the event, in the same form as a\nseat assignment's source."
         },
         {
           "name": "source_principal_type",
@@ -4935,7 +4935,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The principal (`group` or\n`organization`) whose signed policy change or provisioning caused the\nevent; null for other sources."
         },
         {
           "name": "source_principal_id",
@@ -4945,7 +4945,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The principal (`group` or\n`organization`) whose signed policy change or provisioning caused the\nevent; null for other sources."
         },
         {
           "name": "created_at",
@@ -4955,7 +4955,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "When the event was recorded."
         }
       ],
       "primaryKeys": [],
@@ -4991,8 +4991,8 @@
     {
       "name": "organization_billing_stripe_seats",
       "kind": "table",
-      "source": "packages/api-shared/src/schema/organizations.ts",
-      "description": "Durable Stripe binding and coalescing seat-sync outbox for one organization.\n\n`desiredPaidCapacity` is the current period's licensed high-water mark;\n`desiredRenewalQuantity` is the active roster quantity Stripe should carry\ninto the next invoice. An in-flight capacity target is sticky across retries\nso the same Stripe idempotency key is replayed after a crash.",
+      "source": "packages/api-shared/src/schema/organizationBillingSeats.ts",
+      "description": "Durable Stripe binding and coalescing seat-sync outbox for one organization.\n\nRoster, binding, and plan changes write one absolute desired state here,\nand the seat-sync worker claims the row to bring Stripe to it. Seat\nquantities are tier seat limits: each Stripe Price is one fixed tier, sold\nat quantity one. An in-flight capacity target is sticky across retries so\nthe same Stripe idempotency key is replayed after a crash.",
       "columns": [
         {
           "name": "id",
@@ -5002,7 +5002,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Row id."
         },
         {
           "name": "organization_id",
@@ -5012,7 +5012,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization the row syncs; one row each."
         },
         {
           "name": "customer_id",
@@ -5022,7 +5022,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Stripe customer of the bound subscription."
         },
         {
           "name": "subscription_id",
@@ -5032,7 +5032,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The bound Stripe subscription\nand the item whose Price is the plan; null until a subscription binds.\nEach binds at most one organization."
         },
         {
           "name": "subscription_item_id",
@@ -5042,7 +5042,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The bound Stripe subscription\nand the item whose Price is the plan; null until a subscription binds.\nEach binds at most one organization."
         },
         {
           "name": "price_id",
@@ -5052,7 +5052,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Stripe Price the bound item holds. The worker claims a row\nonly while it and both binding ids are set; a native store subscription\nthat takes over while the binding is kept sets it to null."
         },
         {
           "name": "desired_paid_capacity",
@@ -5062,7 +5062,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The current period's licensed high-water mark:\nthe seats Stripe should be paid for, which the worker prorates up to."
         },
         {
           "name": "desired_renewal_quantity",
@@ -5072,7 +5072,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Seats of the plan the subscription renews at,\nas an administrator chose it or seeded from the licensed seat count.\nThe worker writes it to Stripe without proration, never above the\ncapacity paid for."
         },
         {
           "name": "applied_paid_capacity",
@@ -5082,7 +5082,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Seats Stripe has been paid for in the bound\nperiod; it only rises within a period."
         },
         {
           "name": "observed_quantity",
@@ -5092,7 +5092,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Seats of the tier Stripe's item held when the row\nwas last bound, synced, or changed; null until a subscription binds."
         },
         {
           "name": "desired_seat_period_key",
@@ -5102,7 +5102,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The period the desired\nstate targets and the period last applied to Stripe, as `trial:<end>` or\n`paid:<start>:<end>` with ISO-8601 times. While they differ, a claim\nstarts a capacity operation."
         },
         {
           "name": "applied_seat_period_key",
@@ -5112,7 +5112,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The period the desired\nstate targets and the period last applied to Stripe, as `trial:<end>` or\n`paid:<start>:<end>` with ISO-8601 times. While they differ, a claim\nstarts a capacity operation."
         },
         {
           "name": "billing_period_starts_at",
@@ -5122,7 +5122,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The bound\nsubscription's paid period as Stripe last reported it."
         },
         {
           "name": "billing_period_ends_at",
@@ -5132,7 +5132,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The bound\nsubscription's paid period as Stripe last reported it."
         },
         {
           "name": "desired_revision",
@@ -5142,7 +5142,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "A counter every change to the\ndesired state increments, and the revision a sync last applied in full.\nThey differ while work is pending."
         },
         {
           "name": "applied_revision",
@@ -5152,7 +5152,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "A counter every change to the\ndesired state increments, and the revision a sync last applied in full.\nThey differ while work is pending."
         },
         {
           "name": "in_flight_operation_id",
@@ -5162,7 +5162,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "A capacity increase\nthe worker started: the id its Stripe idempotency key is built from, and\nthe capacity it targets. Null when none is in flight."
         },
         {
           "name": "in_flight_target_capacity",
@@ -5172,7 +5172,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "A capacity increase\nthe worker started: the id its Stripe idempotency key is built from, and\nthe capacity it targets. Null when none is in flight."
         },
         {
           "name": "next_attempt_at",
@@ -5182,7 +5182,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "When the row is next due for the worker. A change to the\ndesired state makes it due at once, a clean sync a day later, a failed\nsync after a backoff of at most an hour, and a plan change's lease only\nonce it has settled. Null while seat sync is paused."
         },
         {
           "name": "attempt_count",
@@ -5192,7 +5192,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Consecutive failed syncs, which set the backoff; a\nsuccessful sync resets it."
         },
         {
           "name": "lease_id",
@@ -5202,7 +5202,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The claim holding the row and when it\nlapses: a worker claim's UUID, or a `plan:` id for an administrator's\nplan change, which the worker takes over only a settling time after it\nlapses."
         },
         {
           "name": "lease_expires_at",
@@ -5212,7 +5212,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The claim holding the row and when it\nlapses: a worker claim's UUID, or a `plan:` id for an administrator's\nplan change, which the worker takes over only a settling time after it\nlapses."
         },
         {
           "name": "last_error",
@@ -5222,7 +5222,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The last failed sync's redacted error, at most 1000\ncharacters; a successful sync clears it."
         },
         {
           "name": "last_synced_at",
@@ -5232,7 +5232,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "When a sync last completed."
         },
         {
           "name": "last_invoice_id",
@@ -5242,7 +5242,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Stripe invoice of the last renewal recorded for the\nbound subscription; cleared when a different subscription binds."
         },
         {
           "name": "created_at",
@@ -5252,7 +5252,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Server-side row timestamps."
         },
         {
           "name": "updated_at",
@@ -5262,7 +5262,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Server-side row timestamps."
         }
       ],
       "primaryKeys": [],
@@ -5318,7 +5318,7 @@
       "name": "organization_group_tombstones",
       "kind": "table",
       "source": "packages/api-shared/src/schema/groups.ts",
-      "description": "Durable authority tombstone preventing a deleted organization group from\nbeing recreated as either an organization-scoped or standalone principal.\n`deletedCursor` is the organization read-model cursor that deleted the\ngroup's membership; organization purge leaves it at 0 because the purged\norganization has no read model left to replay.",
+      "description": "Durable authority tombstone preventing a deleted organization group from\nbeing recreated as either an organization-scoped or standalone principal.",
       "columns": [
         {
           "name": "group_id",
@@ -5328,7 +5328,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The deleted group's id. Group creation, organization\nprovisioning, and group policy commits refuse it, as do container\nmanifests that grant to it."
         },
         {
           "name": "organization_id",
@@ -5338,7 +5338,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization the group belonged to. Organization purge\nreads it to clear the principal history of every group it deleted."
         },
         {
           "name": "deleted_cursor",
@@ -5348,7 +5348,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The organization read-model cursor that deleted the\ngroup's membership; a membership delta after an older cursor reports the\ngroup as deleted. Organization purge leaves it at 0 because the purged\norganization has no read model left to replay."
         }
       ],
       "primaryKeys": [],
@@ -5383,7 +5383,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization the head belongs to, one row each. Provisioning creates\nit and organization purge deletes it last."
         },
         {
           "name": "cursor",
@@ -5393,7 +5393,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The last cursor a source mutation allocated, starting at 0. A client\npasses the cursor it holds back to read only the lanes changed since."
         },
         {
           "name": "directory_cursor",
@@ -5403,7 +5403,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Cursor of the last change to the `directory` lane: roster entries,\nmember profiles, two-factor requirements, and leave requests."
         },
         {
           "name": "grants_cursor",
@@ -5413,7 +5413,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Cursor of the last change to the organization's container grants."
         },
         {
           "name": "group_memberships_cursor",
@@ -5423,7 +5423,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Cursor of the last group membership change or group deletion. Each\nchanged group carries its own stamp, so a delta returns only those."
         },
         {
           "name": "groups_cursor",
@@ -5433,7 +5433,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Cursor of the last change to the group catalog: a group created,\ndeleted, or given a new signed policy (other than Members)."
         },
         {
           "name": "organization_policy_cursor",
@@ -5443,7 +5443,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Cursor of the last commit to the organization's own signed policy."
         },
         {
           "name": "updated_at",
@@ -5453,7 +5453,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "When a source mutation last advanced `cursor`, or the row's creation."
         }
       ],
       "primaryKeys": [],
@@ -5476,7 +5476,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Roster entry id. An organization has at most one entry per user."
         },
         {
           "name": "organization_id",
@@ -5786,7 +5786,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Surrogate database primary key."
         },
         {
           "name": "organization_id",
@@ -5796,7 +5796,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization whose signed directory cites the group head."
         },
         {
           "name": "organization_version",
@@ -5806,7 +5806,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Version of the organization principal state whose directory first cited\nthis group head."
         },
         {
           "name": "organization_state_hash",
@@ -5816,7 +5816,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "State hash of that organization state. Joins to\n`principalStates.stateHash`."
         },
         {
           "name": "group_id",
@@ -5826,7 +5826,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Group the directory cites."
         },
         {
           "name": "group_version",
@@ -5836,7 +5836,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Version of the cited group principal state."
         },
         {
           "name": "group_state_hash",
@@ -5846,7 +5846,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "State hash of the cited group principal state. Unique per organization\nand group, so a later citation of the same head keeps the first row."
         }
       ],
       "primaryKeys": [],
@@ -5894,7 +5894,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 of this interior node of a principal-history hash tree,\ncomputed from `leftHash` and `rightHash`. The node's content address."
         },
         {
           "name": "left_hash",
@@ -5904,7 +5904,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Left child: a principal-state leaf hash or another node's `hash`."
         },
         {
           "name": "right_hash",
@@ -5914,7 +5914,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Right child: a principal-state leaf hash or another node's `hash`."
         }
       ],
       "primaryKeys": [],
@@ -5937,7 +5937,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Surrogate database primary key."
         },
         {
           "name": "principal_type",
@@ -5947,7 +5947,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Managed principal kind: `organization` or `group`."
         },
         {
           "name": "principal_id",
@@ -5957,7 +5957,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Principal whose signed state history was verified."
         },
         {
           "name": "verification_kind",
@@ -5967,7 +5967,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "`policy` when the principal's own policy chain was verified, or\n`authority` when a group's history was verified as the external admin\nauthority for another principal's states."
         },
         {
           "name": "protection_id",
@@ -5977,7 +5977,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 naming the server key, rule revisions, and verification\nkind that sealed `progress`. Lookups use the current value, so rows\nsealed under another key or revision are never read."
         },
         {
           "name": "input_hash",
@@ -5987,7 +5987,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 of the principal and the earlier heads the verification was\nasked to retain. Progress is reused only for the same input."
         },
         {
           "name": "version",
@@ -5997,7 +5997,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Principal state version the saved progress verified through. A lookup\ntakes the highest version at or below the head it verifies."
         },
         {
           "name": "state_hash",
@@ -6007,7 +6007,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "State hash of the verified head at `version`."
         },
         {
           "name": "key_epoch",
@@ -6017,7 +6017,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Key epoch of the verified head at `version`."
         },
         {
           "name": "key_fingerprint",
@@ -6027,7 +6027,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Key fingerprint of the verified head at `version`."
         },
         {
           "name": "progress",
@@ -6037,7 +6037,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Sealed verifier snapshot, `v3.<iv>.<ciphertext>` with base64 parts:\nAES-GCM under a key derived from a server secret. A restored snapshot\nmust match this row's head columns before it is used."
         },
         {
           "name": "updated_at",
@@ -6047,7 +6047,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Server-side timestamp of the latest write of this row."
         }
       ],
       "primaryKeys": [],
@@ -6092,7 +6092,7 @@
       "name": "principal_member_envelopes",
       "kind": "table",
       "source": "packages/api-shared/src/schema/principalStates.ts",
-      "description": "Wrapped principal key material for the current direct members of a principal.\n\nPrincipal state defines who the direct members are, and\n`principalMembershipProjection` makes that membership queryable. This table\nstores the encrypted key envelopes that let each direct member open the\nmanaged principal's current key material. User members use their row in\n`users` as the recipient key source; group members use the key of their\ncurrent `principalStates` row.\n\nEnvelopes are immutable and scoped to an exact `stateHash`. Their canonical\nexact root is signed into that state. Initial insertion verifies that every\ndirect member is covered exactly once and that each submitted fingerprint\nmatches the expected recipient key; exact retries are idempotent.\n\nIndexes:\n- `(principalType, principalId)` supports loading current envelopes after the\n  current state hash is resolved.\n- `(principalType, principalId, stateHash, userId)` is unique so one state\n  has at most one envelope per\n  direct member.",
+      "description": "Wrapped principal key material for the current direct members of a principal.\n\nPrincipal state defines who the direct members are, and\n`principalMembershipProjection` makes that membership queryable. This table\nstores the encrypted key envelopes that let each direct member open the\nmanaged principal's current key material. User members use their row in\n`users` as the recipient key source; group members use the key of their\ncurrent `principalStates` row.\n\nEnvelopes are immutable and scoped to an exact `stateHash`. Their canonical\nexact root is signed into that state. Initial insertion verifies that every\ndirect member is covered exactly once and that each submitted fingerprint\nmatches the expected recipient key; exact retries are idempotent.\n\nIndexes:\n- `(principalType, principalId, stateHash, userId)` is unique so one state\n  has at most one envelope per\n  direct member. It also serves loading current envelopes after the\n  current state hash is resolved.",
       "columns": [
         {
           "name": "id",
@@ -6162,7 +6162,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The member's signed device-chain state\n(`userDeviceStates.stateHash`) whose user encryption key this envelope\nencrypts to."
         },
         {
           "name": "user_key_epoch",
@@ -6172,7 +6172,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "User key epoch of that key at the cited state."
         },
         {
           "name": "member_key_fingerprint",
@@ -6182,7 +6182,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "The user's `encapsulationKeyFingerprint`."
+          "description": "Fingerprint of the member's user encryption key,\nfrom the current state of their `user_device_states` chain."
         },
         {
           "name": "kem_cipher_text",
@@ -6250,7 +6250,7 @@
       "name": "principal_membership_projection",
       "kind": "table",
       "source": "packages/api-shared/src/schema/principalStates.ts",
-      "description": "Queryable membership and role projection for signed principal states.\n\nThe signed principal state header stores a `projectionRoot`: a canonical hash\nof the normalized projection members. This table stores the rows behind that\nroot so the server can answer authorization questions without decrypting the\nprivate policy payload. On write, the submitted projection is hashed and must\nmatch `principalStates.projectionRoot`; after insertion, the stored rows are\ncompared back to the submitted projection to make retries idempotent and\ndetect conflicts.\n\nA projection row says that, for one exact principal state hash, a direct\nmember principal has a role. It is historical rather than mutable: successor\nprincipal states write new rows under a new `stateHash`, and callers use the\ncurrent state's hash when they need current membership.\n\nIndexes:\n- `(principalType, principalId)` supports loading current or historical\n  projection rows for a principal.\n- `(principalType, principalId, stateHash, userId)` is unique so a state\n  cannot contain duplicate rows for\n  the same direct member. The role is intentionally not part of the unique\n  key; a replay that changes only `role` is a projection conflict.",
+      "description": "Queryable membership and role projection for signed principal states.\n\nThe signed principal state header stores a `projectionRoot`: a canonical hash\nof the normalized projection members. This table stores the rows behind that\nroot so the server can answer authorization questions without decrypting the\nprivate policy payload. On write, the submitted projection is hashed and must\nmatch `principalStates.projectionRoot`; after insertion, the stored rows are\ncompared back to the submitted projection to make retries idempotent and\ndetect conflicts.\n\nA projection row says that, for one exact principal state hash, a direct\nmember principal has a role. It is historical rather than mutable: successor\nprincipal states write new rows under a new `stateHash`, and callers use the\ncurrent state's hash when they need current membership.\n\nIndexes:\n- `(userId, principalType, principalId, stateHash)` supports finding the\n  principal states a user is a member of.\n- `(principalType, principalId, stateHash, userId)` is unique so a state\n  cannot contain duplicate rows for\n  the same direct member. The role is intentionally not part of the unique\n  key; a replay that changes only `role` is a projection conflict. It also\n  serves loading the projection rows of a principal state.",
       "columns": [
         {
           "name": "id",
@@ -6310,7 +6310,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 identity-link commitment to the\nmember's user id, trust domain, and signing and encapsulation public\nkeys, committed by `projectionRoot`. It cannot change for a member who\nstays across successor states."
         },
         {
           "name": "role",
@@ -6380,7 +6380,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256 of the canonical JSON of the operation kind (policy commit,\ngroup create, or group delete), organization id, group id, requester,\nand request body. A retry of the same request finds its receipt by it."
         },
         {
           "name": "organization_id",
@@ -6390,7 +6390,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Organization the operation ran in; organization purge deletes by it."
         },
         {
           "name": "group_id",
@@ -6410,7 +6410,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "User who sent the request. Only that user, still an organization admin,\ncan replay it."
         },
         {
           "name": "response_json",
@@ -6420,7 +6420,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "JSON receipt naming the principal policy heads the operation produced.\nA replay rebuilds its response from them."
         },
         {
           "name": "created_at",
@@ -6430,7 +6430,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Server-side insertion timestamp."
         }
       ],
       "primaryKeys": [],
@@ -6474,7 +6474,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Surrogate database primary key."
         },
         {
           "name": "principal_type",
@@ -6484,7 +6484,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Managed principal kind: `organization` or `group`."
         },
         {
           "name": "principal_id",
@@ -6494,7 +6494,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Principal whose policy commit carried the container mutations."
         },
         {
           "name": "state_hash",
@@ -6504,7 +6504,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Principal state hash the commit produced. A replay reads the\nacknowledgements back for this exact head."
         },
         {
           "name": "batch_index",
@@ -6514,7 +6514,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Zero-based position of the mutation in the commit's batch."
         },
         {
           "name": "container_id",
@@ -6524,7 +6524,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Container the mutation's access event targets."
         },
         {
           "name": "manifest_hash",
@@ -6534,7 +6534,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Container access manifest hash the mutation produced."
         },
         {
           "name": "request_sha256",
@@ -6554,7 +6554,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The container mutation response as JSON, returned to an exact replay."
         },
         {
           "name": "created_at",
@@ -6564,7 +6564,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Server-side insertion timestamp."
         }
       ],
       "primaryKeys": [],
@@ -6604,7 +6604,7 @@
       "name": "principal_state_payloads",
       "kind": "table",
       "source": "packages/api-shared/src/schema/principalStates.ts",
-      "description": "Encrypted payloads for signed principal state versions.\n\n`principalStates` stores only the signed public header: hashes, signer\nidentity, key epoch, and projection commitments. This table stores the\nencrypted private payload for that same state. The server does not interpret\nthe plaintext; it only verifies that the ciphertext hash matches both this\nrow and the `payloadCiphertextHash` signed into the corresponding\n`principalStates` row.\n\nThere is one payload row per principal state hash. Storing it separately keeps\nprincipal-state history queryable by public header fields while allowing\nclients to retrieve the encrypted policy payload when reconstructing a\nprincipal policy bundle.\n\nIndexes:\n- `(principalType, principalId)` supports listing or loading payloads for a\n  principal's state history.\n- `(principalType, principalId, stateHash)` is unique because a state hash has\n  exactly one encrypted payload. Replays must provide byte-for-byte matching\n  payload data.",
+      "description": "Encrypted payloads for signed principal state versions.\n\n`principalStates` stores only the signed public header: hashes, signer\nidentity, key epoch, and projection commitments. This table stores the\nencrypted private payload for that same state. The server does not interpret\nthe plaintext; it only verifies that the ciphertext hash matches both this\nrow and the `payloadCiphertextHash` signed into the corresponding\n`principalStates` row.\n\nThere is one payload row per principal state hash. Storing it separately keeps\nprincipal-state history queryable by public header fields while allowing\nclients to retrieve the encrypted policy payload when reconstructing a\nprincipal policy bundle.\n\nIndexes:\n- `(principalType, principalId, stateHash)` is unique because a state hash has\n  exactly one encrypted payload. Replays must provide byte-for-byte matching\n  payload data.",
       "columns": [
         {
           "name": "id",
@@ -6690,7 +6690,7 @@
       "name": "principal_states",
       "kind": "table",
       "source": "packages/api-shared/src/schema/principalStates.ts",
-      "description": "Signed state history for managed recipient principals.\n\nPublic headers are joined to payloads, membership, and epoch-key rows by\n`(principalType, principalId, stateHash)`. User keys live in `users`.\n\nIndexes:\n- `(principalType, principalId)` supports loading a principal's state\n  history and current state.\n- `(principalType, principalId, version)` is unique so a version cannot be\n  reused for conflicting state.\n- `(principalType, principalId, stateHash)` is unique because state hashes are\n  the content-addressed references used by the rest of the access system.",
+      "description": "Signed state history for managed recipient principals.\n\nPublic headers are joined to payloads, membership, and epoch-key rows by\n`(principalType, principalId, stateHash)`. User keys live in `users`.\n\nIndexes:\n- `(principalType, principalId, version)` is unique so a version cannot be\n  reused for conflicting state. It also serves loading a principal's state\n  history and current state.\n- `(principalType, principalId, stateHash)` is unique because state hashes are\n  the content-addressed references used by the rest of the access system.",
       "columns": [
         {
           "name": "id",
@@ -6820,7 +6820,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Canonical hash of the state's direct-container grant set,\nsigned into the header. It must match `containerGrants`."
         },
         {
           "name": "payload_ciphertext_hash",
@@ -6850,7 +6850,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Number of direct-container grants signed into this state."
         },
         {
           "name": "container_grants",
@@ -6870,7 +6870,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Signed head of the external group policy whose admin\nsigned this state, when the signer is not a direct admin of the\nprincipal; organization-scoped group policies cite the reserved Admins\ngroup. `null` when a direct admin signed."
         },
         {
           "name": "state_hash",
@@ -6999,7 +6999,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "`container` or `document`: the id space `objectId` belongs to."
         },
         {
           "name": "object_id",
@@ -7009,7 +7009,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The freed container or document id. With `objectKind` it is the\nprimary key, so an id is reserved at most once."
         },
         {
           "name": "owner_user_id",
@@ -7019,7 +7019,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The user whose personal organization was purged: the only user whose\ncreate may consume the reservation. Deleting the user deletes the row."
         },
         {
           "name": "purged_organization_id",
@@ -7029,7 +7029,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The purged personal organization the id belonged to."
         },
         {
           "name": "created_at",
@@ -7039,7 +7039,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "When the purge reserved the id."
         }
       ],
       "primaryKeys": [
@@ -7096,7 +7096,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Row id, distinct from RevenueCat's `eventId`. Event listings page\nnewest first by `(eventTimestamp, id)`."
         },
         {
           "name": "event_id",
@@ -7370,7 +7370,7 @@
       "name": "root_audit_events",
       "kind": "table",
       "source": "packages/api-shared/src/schema/rootAuditEvents.ts",
-      "description": "Every platform-operator action, in the order it happened.\n\nThe `/root` routes record one row before they read or change anything, and\na request whose row cannot be written is refused, so no operator lookup goes\nunrecorded. Every change to who holds root is recorded in the transaction\nthat makes it: a signed Admins commit on the operator organization records\n`root.access.grant` / `root.access.revoke` for each administrator it adds or\nremoves, and the API CLI records `root.operatorOrganization.designate` with\nthe grants and revokes a designation implies. Rows are platform records, not\norganization data: an organization purge leaves them in place.\n\nIndexes:\n- `root_audit_events_occurred_at_id_idx` backs the newest-first listing.\n- The actor, target-user, and target-organization indexes back the listing\n  filtered to one identity or organization.",
+      "description": "Every platform-operator action, in the order it happened.\n\nThe `/root` routes record one row before they read or change anything, and\na request whose row cannot be written is refused, so no operator lookup goes\nunrecorded. Every change to who holds root is recorded in the transaction\nthat makes it: a signed Admins commit on the operator organization records\n`root.access.grant` / `root.access.revoke` for each administrator it adds or\nremoves, and the API CLI records `root.operatorOrganization.designate` with\nthe grants and revokes a designation implies. Rows are platform records, not\norganization data: an organization purge leaves them in place.\n\nIndexes:\n- `root_audit_events_occurred_at_id_idx` backs the newest-first listing.\n- `(actorUserId, occurredAt, id)` backs the listing filtered to one subject\n  id, which matches the actor, the target user, or the target organization.\n- `(targetUserId, occurredAt, id)` backs that filter's target-user match.\n- `(targetOrganizationId, occurredAt, id)` backs its target-organization\n  match.",
       "columns": [
         {
           "name": "id",
@@ -7380,7 +7380,7 @@
           "primaryKey": true,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Event id. The listing pages newest first by `(occurredAt, id)` and\nhands back the last returned event's id as its cursor."
         },
         {
           "name": "actor_user_id",
@@ -7561,7 +7561,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "The state's key epoch."
+          "description": "The state's key epoch, and\nthe fingerprint of that epoch's user encryption public key, set on every\nstate of the epoch."
         },
         {
           "name": "user_encryption_key_fingerprint",
@@ -7571,7 +7571,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "The state's key epoch."
+          "description": "The state's key epoch, and\nthe fingerprint of that epoch's user encryption public key, set on every\nstate of the epoch."
         },
         {
           "name": "user_encryption_public_key",
@@ -7621,7 +7621,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Server-side insertion timestamp; not part of the signed\nstate."
         }
       ],
       "primaryKeys": [
@@ -7680,7 +7680,7 @@
       "name": "user_devices",
       "kind": "table",
       "source": "packages/api-shared/src/schema/userDeviceStates.ts",
-      "description": "Every device a user's chain has held, projected from its states.\n\nA signing key belongs to one device of one user: sign-in will look a device\nup by it.",
+      "description": "Every device a user's chain has held, projected from its states.\n\nA signing key belongs to one device of one user, so the key alone names its\ndevice.",
       "columns": [
         {
           "name": "user_id",
@@ -7690,7 +7690,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The user whose chain holds the device, and the\ndevice id its states sign. Together the primary key."
         },
         {
           "name": "device_id",
@@ -7700,7 +7700,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "The user whose chain holds the device, and the\ndevice id its states sign. Together the primary key."
         },
         {
           "name": "signing_public_key",
@@ -7720,7 +7720,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256\nfingerprints of those keys, as the adding state signs them. The signing\nkey fingerprint is unique across all users."
         },
         {
           "name": "encapsulation_public_key",
@@ -7740,7 +7740,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": null
+          "description": "Hex SHA-256\nfingerprints of those keys, as the adding state signs them. The signing\nkey fingerprint is unique across all users."
         },
         {
           "name": "added_at",

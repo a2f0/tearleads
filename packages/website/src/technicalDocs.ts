@@ -331,16 +331,17 @@ export function resolveDocHref(href: string, fromSource: string): string {
   const directory = path.endsWith("/");
   const target = resolveRepositoryPath(fromSource, path);
   if (target === null) return href;
+  // Published pages have no line anchors; keep #L<n> links on GitHub.
+  if (/^#L\d/.test(fragment)) {
+    return `${sourceUrl(target, directory)}${fragment}`;
+  }
   // A rendered reference's source opens the reference, not the JSON.
   const reference = databaseReferenceListings.find(
     (listing) => listing.source === target,
   );
   if (reference !== undefined) return `${reference.path}${fragment}`;
   const doc = docForSource(target);
-  // Published pages have no line anchors; keep #L<n> links on GitHub.
-  if (doc !== undefined && !/^#L\d/.test(fragment)) {
-    return `${docPath(doc)}${fragment}`;
-  }
+  if (doc !== undefined) return `${docPath(doc)}${fragment}`;
   return `${sourceUrl(target, directory)}${fragment}`;
 }
 

@@ -38,7 +38,10 @@ import type { MiniAppWindowPosition } from "../types";
 import type { ExplorerAttributionUserLabelResolver } from "./attributionDisplay";
 import { ExplorerContainerDetail } from "./container/ExplorerContainerDetail";
 import { ExplorerContainerInfoPanel } from "./container/ExplorerContainerInfoPanel";
-import { ExplorerDocumentDetail } from "./document/ExplorerDocumentDetail";
+import {
+  type ExplorerDocumentBannerControls,
+  ExplorerDocumentDetail,
+} from "./document/ExplorerDocumentDetail";
 import { ExplorerNewStructuredDocumentPanel } from "./document/ExplorerNewStructuredDocumentPanel";
 import {
   ExplorerDocumentRouteDetail,
@@ -46,6 +49,7 @@ import {
 } from "./ExplorerDocumentRouteDetail";
 import { ExplorerSectionsPanel } from "./ExplorerSectionsPanel";
 import type { ExplorerDocumentVersionCopy } from "./history/useExplorerDocumentVersionCopy";
+import type { ExplorerRecoveryActions } from "./recovery/useExplorerRecoveryDocumentActions";
 import { useExplorerDetailAutoFocus } from "./useExplorerDetailAutoFocus";
 
 type ExplorerNewStructuredDocumentRouteState = Extract<
@@ -80,6 +84,7 @@ function ExplorerNewStructuredDocumentRoutePanel(params: {
 }
 
 interface ExplorerDetailPanelProps {
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
   activateLinkedContainer: (
     documentId: string,
     targetContainerId: string,
@@ -87,8 +92,10 @@ interface ExplorerDetailPanelProps {
   attributionUserLabelResolver?:
     | ExplorerAttributionUserLabelResolver
     | undefined;
+  bannerControls?: ExplorerDocumentBannerControls | undefined;
   blobStore: BlobStore;
   billingBlockedOrganizationId: string | null;
+  billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
   canActivateLinkedContainer: boolean;
   canMutateDocumentLinks: boolean;
   canShareWithPeer: boolean;
@@ -162,6 +169,9 @@ interface ExplorerDetailPanelProps {
   openWriteQueueEntryRoute: (entryKey: string) => void;
   peerUserId: string | null;
   folderState: ExplorerFolderState;
+  hasDetachedRecoveryItems?: boolean | undefined;
+  recoveryActions?: ExplorerRecoveryActions | undefined;
+  recoveryCount?: number | undefined;
   refreshError: string | null;
   route: ExplorerRoute;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
@@ -180,17 +190,10 @@ interface ExplorerDetailPanelProps {
   // Edit ranges are raw attribution trace data, so the Get Info section stays
   // behind the developer feature flag rather than shipping to every viewer.
   showDocumentEditRanges: boolean;
-  // The per-object sync dot beside the detail header's title. The footer tray
-  // already reports sync for the whole write queue, so this one — which speaks
-  // only for the selected object — stays behind a flag rather than sitting in
-  // every viewer's header.
+  // Per-object header sync indicator behind a developer flag.
   showHeaderSyncIndicator: boolean;
   showLinkedDocumentActivationControls: boolean;
-  // The viewer's derived Trash system slot, used with currentOrganizationId to
-  // detect whether the selected object is trashed and should render read-only (no
-  // edit button, no editing, no blob attach/detach). Rules-based detection also
-  // catches a peer's shared Trash under a foreign org's root. UI-only; the API
-  // does not enforce this.
+  // Derived Trash slot for UI read-only gating (including shared foreign Trash).
   trashSystemSlot: ContainerSystemSlot | null;
   shareWithGroup: (
     containerId: string,
@@ -257,6 +260,7 @@ function renderExplorerRouteDetail(
         blobPickTarget={params.blobPickTarget}
         blobStore={params.blobStore}
         billingBlockedOrganizationId={params.billingBlockedOrganizationId}
+        billingBlockedOrganizationIds={params.billingBlockedOrganizationIds}
         dbReady={params.dbReady}
         domainScope={params.domainScope}
         documentQueries={params.documentQueries}
@@ -270,11 +274,14 @@ function renderExplorerRouteDetail(
         organizationNamesById={params.organizationNamesById}
         openBlobBrowserRoute={params.openBlobBrowserRoute}
         openContainerInfoRoute={params.openContainerInfoRoute}
+        openCopyDocumentModal={params.bannerControls?.openCopyDocumentModal}
         openDocumentInfoRoute={params.openDocumentInfoRoute}
         openSyncLanesRoute={params.openSyncLanesRoute}
         openIncomingRoute={params.openIncomingRoute}
         openOutgoingRoute={params.openOutgoingRoute}
         openWriteQueueEntryRoute={params.openWriteQueueEntryRoute}
+        recoveryActions={params.recoveryActions}
+        recoveryCount={params.recoveryCount}
         route={route}
         selectDocumentProjection={params.selectDocumentProjection}
         uploadManager={params.uploadManager}
@@ -350,6 +357,7 @@ function renderExplorerRouteDetail(
         logError={params.logError}
         nodes={params.nodes}
         openBlobBrowserRoute={params.openBlobBrowserRoute}
+        openWriteQueueEntryRoute={params.openWriteQueueEntryRoute}
         isContainerReadOnly={(containerId) =>
           isContainerReadOnly(params, containerId)
         }
@@ -384,13 +392,21 @@ function renderExplorerRouteDetail(
   if (selectedDocument) {
     // A document living anywhere under Trash renders read-only: no edit button,
     // no note edit mode, no blob attach/detach. Enforced in the UI only.
+    const selectedDocumentInTrash = isContainerReadOnly(
+      params,
+      selectedDocument.containerId,
+    );
     return (
       <ExplorerDocumentDetail
+        accessibleOrganizationIds={params.accessibleOrganizationIds}
+        bannerControls={params.bannerControls}
+        currentOrganizationId={params.currentOrganizationId}
         currentSigningFingerprint={params.currentSigningFingerprint}
         currentSelfContactLocalId={params.currentSelfContactLocalId}
         currentUserId={params.currentUserId}
         documentListRevision={params.documentListRevision}
         documentQueries={params.documentQueries}
+        inTrash={selectedDocumentInTrash}
         logError={params.logError}
         nodes={params.nodes}
         online={params.online}
@@ -398,7 +414,7 @@ function renderExplorerRouteDetail(
         onInitialEditingConsumed={
           params.onInitialEditingSelectedDocumentConsumed
         }
-        readOnly={isContainerReadOnly(params, selectedDocument.containerId)}
+        readOnly={selectedDocumentInTrash}
         refreshError={params.refreshError}
         selectedDocument={selectedDocument}
         showHeaderSyncIndicator={params.showHeaderSyncIndicator}
@@ -417,6 +433,7 @@ function renderExplorerRouteDetail(
         readOnly={isContainerReadOnly(params, selectedNode.id)}
       >
         <ExplorerContainerDetail
+          accessibleOrganizationIds={params.accessibleOrganizationIds}
           onRecoveryChanged={params.onRecoveryChanged}
           containerNodes={params.nodes}
           documentAvatarSource={params.documentAvatarSource}
@@ -427,6 +444,8 @@ function renderExplorerRouteDetail(
           currentUserId={params.currentUserId}
           documentListRevision={params.documentListRevision}
           documentQueries={params.documentQueries}
+          hasDetachedRecoveryItems={params.hasDetachedRecoveryItems}
+          organizationNamesById={params.organizationNamesById}
           uploadManager={params.uploadManager}
           online={params.online}
           onAutoFocusListConsumed={params.onAutoFocusListConsumed}

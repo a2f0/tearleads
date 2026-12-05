@@ -54,7 +54,8 @@ Write the rest of the body in this order:
      dialect;
    - how behavior is preserved: results, atomicity, isolation, lock order,
      verification reads, and commit guards it touches;
-   - the statement-budget, plan, and concurrency tests, docs, and formal
+   - the statement-budget, plan, and concurrency tests, docs, schema
+     reference entries (column notes and `Indexes:` items), and formal
      models that change with it, and the security findings it touches;
    - its implementation path: Drizzle query builder, builder plus a short
      `sql` fragment (`excluded.<column>`, a `postgresSql.ts` helper), or an

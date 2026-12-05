@@ -23,7 +23,17 @@ import { BILLING_PURCHASE_TRACE_FRAGMENT } from "../../../utils/billingPurchaseT
 import { formatDurationMs } from "../../../utils/formatDurationMs";
 import type { EnvironmentRow } from "../environment/useSystemEnvironment";
 import { formatApiRequestReport } from "../requests/apiRequestReport";
-import { formatTable } from "./reportTables";
+import {
+  formatHeadingText,
+  formatMetadataValue,
+  formatOpaqueIdentifier,
+  formatRecoverySection,
+  formatRedactedPresence,
+  formatTable,
+  type SystemMonitorRecoveryReport,
+} from "./reportTables";
+
+export type { SystemMonitorRecoveryReport } from "./reportTables";
 
 /**
  * Serializes the System Monitor into a Markdown support report.
@@ -67,6 +77,7 @@ interface SystemMonitorReportInput {
   /** Developer-mode only; omitted entirely when the tab is not available. */
   readonly featureFlags?: ReadonlyArray<SystemMonitorReportFlag> | undefined;
   readonly logEntries: ReadonlyArray<PaneLogEntry>;
+  readonly recovery?: SystemMonitorRecoveryReport | undefined;
   readonly status: SystemStatusSnapshot;
   /**
    * Identity-wide durable write queue. Omitted entirely (`undefined`) when the
@@ -222,34 +233,6 @@ function formatLogSection(
  */
 export const MAX_REPORT_WRITE_QUEUE_ITEMS = 100;
 
-function hasText(value: string | null): value is string {
-  return value !== null && value.trim().length > 0;
-}
-
-/** A missing timestamp or free-text value renders as a dash, never a blank cell. */
-function formatMetadataValue(value: string | null): string {
-  return hasText(value) ? value : "-";
-}
-
-function formatRedactedPresence(value: string | null): string {
-  return hasText(value) ? "[redacted]" : "-";
-}
-
-const OPAQUE_UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
-
-function formatOpaqueIdentifier(value: string | null): string {
-  if (!hasText(value)) {
-    return "-";
-  }
-  return OPAQUE_UUID_PATTERN.test(value.trim()) ? value.trim() : "[redacted]";
-}
-
-/** Collapses newlines so a multiline value cannot break a Markdown heading. */
-function formatHeadingText(value: string): string {
-  return value.replace(/[\r\n]+/gu, " ").trim();
-}
-
 function formatWriteQueueItemHeading(item: PendingWriteQueueItem): string {
   return `${item.objectKind} ${formatOpaqueIdentifier(item.localId)}`;
 }
@@ -275,6 +258,8 @@ function formatWriteQueueItem(
     ["Field", "Value"],
     [
       ["Status", item.status],
+      ["Category", formatMetadataValue(item.category)],
+      ["Primary Refusal", formatMetadataValue(item.primaryRefusalCode)],
       ["Object Kind", item.objectKind],
       ["Namespace", formatRedactedPresence(item.namespace)],
       ["Local ID", formatOpaqueIdentifier(item.localId)],
@@ -296,6 +281,8 @@ function formatWriteQueueItem(
     [
       "Operation",
       "Status",
+      "Category",
+      "Refusal",
       "Count",
       "Bytes",
       "Created",
@@ -307,6 +294,8 @@ function formatWriteQueueItem(
     item.operations.map((operation) => [
       operation.kind,
       operation.status,
+      formatMetadataValue(operation.category),
+      formatMetadataValue(operation.refusalCode),
       String(operation.count),
       String(operation.byteLength),
       formatMetadataValue(operation.createdAt),
@@ -475,6 +464,10 @@ export function formatSystemMonitorReport(
 
   if (input.writeQueue !== undefined) {
     sections.push(...formatWriteQueueSection(input.writeQueue), "");
+  }
+
+  if (input.recovery !== undefined) {
+    sections.push(...formatRecoverySection(input.recovery), "");
   }
 
   if (input.apiRequests !== undefined) {

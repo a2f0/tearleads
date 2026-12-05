@@ -10,6 +10,7 @@ import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback, useMemo, useState } from "react";
 import {
   MiniAppButton,
+  MiniAppNoticeBanner,
   MiniAppPanel,
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
@@ -24,10 +25,12 @@ import {
   getExplorerUploadsSummaryLabel,
   getExplorerWriteQueueSummaryLabel,
 } from "../../labels";
+import type { ExplorerRecoveryActions } from "../recovery/useExplorerRecoveryDocumentActions";
 import {
   ExplorerWriteQueueEntryView,
   WriteQueueBlockers,
   WriteQueueDiscardConfirmDialog,
+  type WriteQueueDiscardMode,
   WriteQueueLoadError,
 } from "../sync/ExplorerWriteQueueViews";
 import {
@@ -43,13 +46,17 @@ const NO_ITEMS: ReadonlyArray<PendingWriteQueueItem> = [];
 
 interface ExplorerOutgoingSharedProps {
   billingBlockedOrganizationId: string | null;
+  billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
   isAuthenticated: boolean;
   nodes: ReadonlyArray<ContainerNode>;
   online: boolean;
   openContainerInfoRoute: (containerId: string) => void;
+  openCopyDocumentModal?: ((localId: string) => void) | undefined;
   openDocument: (localId: string, containerId: string) => void;
   openWriteQueueEntryRoute: (entryKey: string) => void;
   organizationNamesById: ReadonlyMap<string, string>;
+  recoveryActions?: ExplorerRecoveryActions | undefined;
+  recoveryCount?: number | undefined;
   /**
    * The full (objectKind, namespace, localId) key of the write-queue entry
    * whose detail replaces the list, or null for the list.
@@ -109,20 +116,74 @@ function OutgoingEmptyMessage(params: {
   );
 }
 
-function ExplorerOutgoingList(params: ExplorerOutgoingViewProps) {
+interface DiscardRequest {
+  readonly item: PendingWriteQueueItem;
+  readonly mode: WriteQueueDiscardMode;
+}
+
+function useOutgoingDiscardExecution(params: ExplorerOutgoingViewProps) {
+  const { discardPendingWrites, recoveryActions } = params;
+  return useCallback(
+    (request: DiscardRequest) => {
+      if (request.mode === "local-copy") {
+        if (!recoveryActions) return;
+        void recoveryActions.discardLocalDocument(
+          request.item.localId,
+          "local-copy",
+        );
+        return;
+      }
+      if (request.mode === "blocked-folder") {
+        if (!recoveryActions) return;
+        void recoveryActions.discardBlockedContainerCreate(
+          request.item.localId,
+        );
+        return;
+      }
+      discardPendingWrites(request.item);
+    },
+    [discardPendingWrites, recoveryActions],
+  );
+}
+
+function useOutgoingCancelMove(
+  recoveryActions: ExplorerRecoveryActions | undefined,
+) {
+  return useCallback(
+    (item: PendingWriteQueueItem) => {
+      if (!recoveryActions) return;
+      if (item.objectKind === "container") {
+        void recoveryActions.cancelContainerMove(item.localId);
+      } else if (item.objectKind === "document") {
+        void recoveryActions.cancelDocumentMove(item.localId);
+      }
+    },
+    [recoveryActions],
+  );
+}
+
+function ExplorerOutgoingList(
+  params: ExplorerOutgoingViewProps & {
+    onCancelMove: ((item: PendingWriteQueueItem) => void) | undefined;
+    onRequestDiscard: (
+      item: PendingWriteQueueItem,
+      mode?: WriteQueueDiscardMode,
+    ) => void;
+  },
+) {
   const { uploadManager } = params;
-  const [discardCandidate, setDiscardCandidate] =
-    useState<PendingWriteQueueItem | null>(null);
   const rows = useMemo(
     () =>
       deriveOutgoingRows({
         billingBlockedOrganizationId: params.billingBlockedOrganizationId,
+        billingBlockedOrganizationIds: params.billingBlockedOrganizationIds,
         lanes: params.snapshot.lanes,
         uploads: uploadManager.items,
         writes: params.writes,
       }),
     [
       params.billingBlockedOrganizationId,
+      params.billingBlockedOrganizationIds,
       params.snapshot.lanes,
       params.writes,
       uploadManager.items,
@@ -136,12 +197,26 @@ function ExplorerOutgoingList(params: ExplorerOutgoingViewProps) {
     uploadManager.run,
     uploadManager.queuedFileCount,
   );
+  const recoveryCount = params.recoveryCount ?? 0;
 
   return (
     <>
       <MiniAppStatus>{getOutgoingSummary(params, rows)}</MiniAppStatus>
+      {recoveryCount > 0 && params.recoveryActions ? (
+        <MiniAppNoticeBanner
+          actions={
+            <MiniAppButton onClick={params.recoveryActions.openRecovery}>
+              {EXPLORER_LABELS.writeQueueOpenRecoveryAction}
+            </MiniAppButton>
+          }
+          description={EXPLORER_LABELS.writeQueueRecoveryBannerDescription}
+          title={`${EXPLORER_LABELS.writeQueueRecoveryBannerTitle} (${recoveryCount})`}
+          tone="warning"
+        />
+      ) : null}
       <WriteQueueBlockers
         billingBlockedOrganizationId={params.billingBlockedOrganizationId}
+        billingBlockedOrganizationIds={params.billingBlockedOrganizationIds}
         isAuthenticated={params.isAuthenticated}
         online={params.online}
         organizationNamesById={params.organizationNamesById}
@@ -167,12 +242,16 @@ function ExplorerOutgoingList(params: ExplorerOutgoingViewProps) {
       <ExplorerOutgoingTable
         actions={{
           billingBlockedOrganizationId: params.billingBlockedOrganizationId,
+          billingBlockedOrganizationIds: params.billingBlockedOrganizationIds,
+          cancelMove: params.onCancelMove,
+          canDiscardRecoveryObjects: Boolean(params.recoveryActions),
           containerNamesById,
           openContainerInfoRoute: params.openContainerInfoRoute,
           openDocument: params.openDocument,
+          openRecovery: params.recoveryActions?.openRecovery,
           openWriteQueueEntryRoute: params.openWriteQueueEntryRoute,
           organizationNamesById: params.organizationNamesById,
-          requestDiscardPendingWrites: setDiscardCandidate,
+          requestDiscardPendingWrites: params.onRequestDiscard,
           retryPendingWrites: params.retryPendingWrites,
         }}
         emptyMessage={
@@ -180,38 +259,73 @@ function ExplorerOutgoingList(params: ExplorerOutgoingViewProps) {
         }
         rows={rows}
       />
-      {discardCandidate ? (
-        <WriteQueueDiscardConfirmDialog
-          item={discardCandidate}
-          onCancel={() => setDiscardCandidate(null)}
-          onConfirm={() => {
-            setDiscardCandidate(null);
-            params.discardPendingWrites(discardCandidate);
-          }}
-        />
-      ) : null}
     </>
   );
 }
 
 /** The Outgoing tab's content, from what its panel read. */
 export function ExplorerOutgoingView(params: ExplorerOutgoingViewProps) {
-  if (params.selectedEntryKey === null) {
-    return <ExplorerOutgoingList {...params} />;
-  }
+  const [discardRequest, setDiscardRequest] = useState<DiscardRequest | null>(
+    null,
+  );
+  const executeDiscard = useOutgoingDiscardExecution(params);
+  const cancelMove = useOutgoingCancelMove(params.recoveryActions);
+  const requestDiscard = useCallback(
+    (
+      item: PendingWriteQueueItem,
+      mode: WriteQueueDiscardMode = "local-edits",
+    ) => setDiscardRequest({ item, mode }),
+    [],
+  );
+
   return (
-    <ExplorerWriteQueueEntryView
-      billingBlockedOrganizationId={params.billingBlockedOrganizationId}
-      error={params.error}
-      isAuthenticated={params.isAuthenticated}
-      items={params.writes}
-      loading={params.loading}
-      nodes={params.nodes}
-      online={params.online}
-      organizationNamesById={params.organizationNamesById}
-      selectedEntryKey={params.selectedEntryKey}
-      snapshot={params.snapshot}
-    />
+    <>
+      {params.selectedEntryKey === null ? (
+        <ExplorerOutgoingList
+          {...params}
+          onCancelMove={params.recoveryActions ? cancelMove : undefined}
+          onRequestDiscard={requestDiscard}
+        />
+      ) : (
+        <ExplorerWriteQueueEntryView
+          actions={{
+            cancelMove: params.recoveryActions ? cancelMove : undefined,
+            canDiscardRecoveryObjects: Boolean(params.recoveryActions),
+            openBilling: params.recoveryActions?.openBillingSettings,
+            openContainerInfoRoute: params.openContainerInfoRoute,
+            openCopyDocumentModal: params.openCopyDocumentModal,
+            openDocument: params.openDocument,
+            openRecovery: params.recoveryActions?.openRecovery,
+            openTwoFactor: params.recoveryActions?.openTwoFactorSettings,
+            requestDiscard,
+            retryPendingWrites: params.retryPendingWrites,
+          }}
+          billingBlockedOrganizationId={params.billingBlockedOrganizationId}
+          billingBlockedOrganizationIds={params.billingBlockedOrganizationIds}
+          error={params.error}
+          isAuthenticated={params.isAuthenticated}
+          items={params.writes}
+          loading={params.loading}
+          nodes={params.nodes}
+          online={params.online}
+          organizationNamesById={params.organizationNamesById}
+          selectedEntryKey={params.selectedEntryKey}
+          snapshot={params.snapshot}
+        />
+      )}
+      {discardRequest ? (
+        <WriteQueueDiscardConfirmDialog
+          item={discardRequest.item}
+          mode={discardRequest.mode}
+          onCancel={() => setDiscardRequest(null)}
+          onConfirm={() => {
+            const current = discardRequest;
+            setDiscardRequest(null);
+            executeDiscard(current);
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 

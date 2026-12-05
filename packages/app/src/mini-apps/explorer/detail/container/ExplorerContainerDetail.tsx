@@ -6,6 +6,7 @@ import type {
 } from "@tearleads/client-sdk";
 import { useLongPress } from "@tearleads/windowing";
 import { type MouseEvent, useCallback, useEffect, useState } from "react";
+import { WarningCircleIcon } from "../../../../components/icons/themedIcons";
 import {
   getMiniAppItemGridColumns,
   getMiniAppItemGridItemWindow,
@@ -26,6 +27,7 @@ import {
 import { useMiniAppVirtualWindow } from "../../../../components/mini-app/virtual/MiniAppVirtual";
 import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
 import { isExplorerOrphanedDocumentsId } from "../../../../stores/explorer/orphanedDocuments";
+import { isAttentionSyncStatus } from "../../../shared/explorer-items/ObjectSyncStateBadge";
 import { SearchQueryInput } from "../../../shared/search/SearchQueryInput";
 import type { ExplorerContextMenuTarget } from "../../context-menu/ExplorerContextMenu";
 import { useExplorerContainerFileDropTarget } from "../../hooks/useExplorerContainerFileDropTarget";
@@ -92,13 +94,21 @@ function ExplorerContainerDetailHeader(params: {
         data-context-menu={!recoveryCollection}
         onContextMenu={openContextMenu}
       >
-        {/* The same glyph the sidebar row and item table already show for this
-            container, so the header names where you are the way the tree did. */}
-        <ExplorerContainerIcon
-          className="explorer-detail-header-icon"
-          icon={selectedNode.icon}
-          isOpen
-        />
+        {recoveryCollection ? (
+          <WarningCircleIcon
+            aria-hidden="true"
+            className="explorer-detail-header-icon explorer-recovery-icon"
+            focusable="false"
+            size={20}
+            weight="fill"
+          />
+        ) : (
+          <ExplorerContainerIcon
+            className="explorer-detail-header-icon"
+            icon={selectedNode.icon}
+            isOpen
+          />
+        )}
         <MiniAppHeaderCopy>
           <strong>{selectedNode.name}</strong>
           <span>
@@ -113,7 +123,8 @@ function ExplorerContainerDetailHeader(params: {
           search box sits beside the folder menu it shares this row with. */}
       {recoveryCollection ? null : (
         <MiniAppActions className="explorer-detail-header-actions">
-          {showHeaderSyncIndicator ? (
+          {showHeaderSyncIndicator ||
+          isAttentionSyncStatus(selectedNode.syncState.status) ? (
             <ExplorerSyncStateBadge
               online={online}
               syncState={selectedNode.syncState}
@@ -140,6 +151,7 @@ function ExplorerContainerDetailHeader(params: {
 }
 
 interface ExplorerContainerDetailProps {
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
   containerNodes: ReadonlyArray<ContainerNode>;
   contextTarget: ExplorerContextMenuTarget | null;
   currentOrganizationId: string | null | undefined;
@@ -152,6 +164,8 @@ interface ExplorerContainerDetailProps {
   documentListRevision: number;
   onRecoveryChanged: () => void;
   documentQueries: ContainerDocumentQueries;
+  hasDetachedRecoveryItems?: boolean | undefined;
+  organizationNamesById?: ReadonlyMap<string, string> | undefined;
   uploadManager: ExplorerUploadManager;
   online: boolean;
   onAutoFocusListConsumed?: (() => void) | undefined;
@@ -182,6 +196,7 @@ interface ExplorerContainerDetailProps {
 function useExplorerContainerItems(
   params: Pick<
     ExplorerContainerDetailProps,
+    | "accessibleOrganizationIds"
     | "containerNodes"
     | "currentOrganizationId"
     | "documentListRevision"
@@ -426,6 +441,7 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
         <ExplorerRecoveryFolders
           {...params}
           currentOrganizationId={params.currentOrganizationId ?? null}
+          hasDetachedRecoveryItems={params.hasDetachedRecoveryItems}
         />
       ) : null}
       <ExplorerContainerImportStatus fileDropTarget={fileDropTarget} />

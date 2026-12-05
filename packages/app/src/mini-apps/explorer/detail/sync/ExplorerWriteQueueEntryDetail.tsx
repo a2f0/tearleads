@@ -10,12 +10,18 @@ import {
 import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import { EXPLORER_LABELS } from "../../labels";
 import {
+  ExplorerWriteQueueEntryActionsSection,
+  type WriteQueueEntryDetailActions,
+} from "./ExplorerWriteQueueRowActions";
+import {
   getBlockedReasonLabel,
   getObjectTypeLabel,
   getOperationLabel,
   getStatusLabel,
   getWriteQueueItemName,
 } from "./writeQueueItems";
+
+export type { WriteQueueEntryDetailActions } from "./ExplorerWriteQueueRowActions";
 
 function formatEntryDateTime(value: string | null): string {
   return formatMiniAppDateTime(value, { emptyFallback: "-" });
@@ -27,10 +33,23 @@ function getEntryTypeLabel(item: PendingWriteQueueItem): string {
     : getObjectTypeLabel(item.objectKind);
 }
 
+function isOrganizationBillingBlocked(
+  organizationId: string | null,
+  billingBlockedOrganizationId: string | null,
+  billingBlockedOrganizationIds?: ReadonlySet<string> | undefined,
+): boolean {
+  if (organizationId === null) return false;
+  return (
+    organizationId === billingBlockedOrganizationId ||
+    Boolean(billingBlockedOrganizationIds?.has(organizationId))
+  );
+}
+
 // Global blockers stall every write, so they lead the "why is this stuck?"
 // summary regardless of this entry's own state.
 function getWriteQueueEntryBlockerReasons(params: {
   billingBlockedOrganizationId: string | null;
+  billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
   isAuthenticated: boolean;
   item: PendingWriteQueueItem;
   online: boolean;
@@ -47,7 +66,11 @@ function getWriteQueueEntryBlockerReasons(params: {
   }
   if (
     item.organizationId !== null &&
-    item.organizationId === params.billingBlockedOrganizationId
+    isOrganizationBillingBlocked(
+      item.organizationId,
+      params.billingBlockedOrganizationId,
+      params.billingBlockedOrganizationIds,
+    )
   ) {
     const organization =
       params.organizationNamesById.get(item.organizationId) ??
@@ -105,6 +128,7 @@ function getWriteQueueEntryWaitingReason(
 
 function getWriteQueueEntryReasons(params: {
   billingBlockedOrganizationId: string | null;
+  billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
   isAuthenticated: boolean;
   item: PendingWriteQueueItem;
   online: boolean;
@@ -272,7 +296,9 @@ function ExplorerWriteQueueEntryOperationsSection(params: {
 }
 
 export function ExplorerWriteQueueEntryDetail(params: {
+  actions?: WriteQueueEntryDetailActions | undefined;
   billingBlockedOrganizationId: string | null;
+  billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
   containerNamesById: ReadonlyMap<string, string>;
   isAuthenticated: boolean;
   item: PendingWriteQueueItem;
@@ -280,8 +306,14 @@ export function ExplorerWriteQueueEntryDetail(params: {
   organizationNamesById: ReadonlyMap<string, string>;
   snapshot: DomainSyncSnapshot;
 }) {
+  const billingBlocked = isOrganizationBillingBlocked(
+    params.item.organizationId,
+    params.billingBlockedOrganizationId,
+    params.billingBlockedOrganizationIds,
+  );
   const reasons = getWriteQueueEntryReasons({
     billingBlockedOrganizationId: params.billingBlockedOrganizationId,
+    billingBlockedOrganizationIds: params.billingBlockedOrganizationIds,
     isAuthenticated: params.isAuthenticated,
     item: params.item,
     online: params.online,
@@ -292,6 +324,12 @@ export function ExplorerWriteQueueEntryDetail(params: {
   return (
     <div className="explorer-info explorer-write-queue-entry-detail">
       <ExplorerWriteQueueEntryReasonSection reasons={reasons} />
+      <ExplorerWriteQueueEntryActionsSection
+        actions={params.actions}
+        billingBlocked={billingBlocked}
+        containerNamesById={params.containerNamesById}
+        item={params.item}
+      />
       <ExplorerWriteQueueEntryGeneralSection
         containerNamesById={params.containerNamesById}
         item={params.item}

@@ -33,12 +33,23 @@ export type PurgedObjectKind = "container" | "document";
 export const purgedObjectReservations = pgTable(
   "purged_object_reservations",
   {
+    /** `container` or `document`: the id space `objectId` belongs to. */
     objectKind: text("object_kind").$type<PurgedObjectKind>().notNull(),
+    /**
+     * The freed container or document id. With `objectKind` it is the
+     * primary key, so an id is reserved at most once.
+     */
     objectId: uuid("object_id").notNull(),
+    /**
+     * The user whose personal organization was purged: the only user whose
+     * create may consume the reservation. Deleting the user deletes the row.
+     */
     ownerUserId: uuid("owner_user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    /** The purged personal organization the id belonged to. */
     purgedOrganizationId: uuid("purged_organization_id").notNull(),
+    /** When the purge reserved the id. */
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [

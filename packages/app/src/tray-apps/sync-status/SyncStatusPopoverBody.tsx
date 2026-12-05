@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../stores/explorer/orphanedDocuments";
 import {
   SyncStatusPopover,
   type SyncStatusPopoverAction,
@@ -18,30 +19,35 @@ const SYNC_STATUS_ACTION_LABELS: Record<SyncStatusActionId, string> = {
   // done. That view bills the *active* org; when the block is another
   // organization's, its org switcher is how the lapsed org is reached.
   billing: "Update billing",
-  "write-queue": "View write queue",
+  "two-factor": "Enable 2FA",
+  recovery: "Open Recovery",
+  outgoing: "Open Outgoing",
   downloads: "View downloads",
-  uploads: "View uploads",
   "sync-lanes": "View sync lanes",
 };
 
 /** A view the popover opens, by app id, since a tray app imports no mini-app. */
 export interface SyncStatusViewRequest {
-  readonly appId: "explorer" | "org-manager";
+  readonly appId: "explorer" | "identity-manager" | "org-manager";
   readonly pathSegments: ReadonlyArray<string>;
 }
 
 type SyncStatusViewActionId = Exclude<SyncStatusActionId, "sync-now">;
 
 // Each path is the one the destination itself writes for that view. Uploads
-// and the write queue share Explorer's Outgoing table; downloads are its
-// Incoming tab.
+// and the write queue share Explorer's Outgoing table; Recovery routes to the
+// virtual orphaned-documents collection; 2FA routes to Identity Manager.
 const VIEW_DESTINATIONS: Record<SyncStatusViewActionId, SyncStatusViewRequest> =
   {
     billing: { appId: "org-manager", pathSegments: ["billing"] },
     downloads: { appId: "explorer", pathSegments: ["incoming"] },
+    outgoing: { appId: "explorer", pathSegments: ["outgoing"] },
+    recovery: {
+      appId: "explorer",
+      pathSegments: ["containers", EXPLORER_ORPHANED_DOCUMENTS_ID],
+    },
     "sync-lanes": { appId: "explorer", pathSegments: ["sync"] },
-    uploads: { appId: "explorer", pathSegments: ["outgoing"] },
-    "write-queue": { appId: "explorer", pathSegments: ["outgoing"] },
+    "two-factor": { appId: "identity-manager", pathSegments: ["two-factor"] },
   };
 
 /**
@@ -67,6 +73,8 @@ export function SyncStatusPopoverBody({
   sync: SyncStatusResult;
   uploadingFileCount: number;
 }) {
+  const recoveryTotalCount =
+    (sync.recoveryItemCount ?? 0) + (sync.recoveryNoticeCount ?? 0);
   const actions = useMemo(
     () =>
       listSyncStatusActions({
@@ -76,6 +84,8 @@ export function SyncStatusPopoverBody({
         lanes: sync.lanes,
         pendingWriteCount: sync.pendingWriteCount,
         queueReadFailed: sync.queueReadFailed,
+        recoveryTotalCount,
+        twoFactorRequiredCount: sync.twoFactorRequiredCount,
         unavailableReason: sync.unavailableReason,
         uploadingFileCount,
       }).map(
@@ -95,15 +105,21 @@ export function SyncStatusPopoverBody({
       onClose,
       onOpenView,
       onSyncNow,
+      recoveryTotalCount,
       sync,
       uploadingFileCount,
     ],
   );
   const details = describeSyncStatusDetails({
+    blockedWriteCount: sync.blockedWriteCount,
     downloads,
+    failedWriteCount: sync.failedWriteCount,
     lanes: sync.lanes,
     pausedOrganizationCount: sync.pausedOrganizationCount,
     pendingWriteCount: sync.pendingWriteCount,
+    recoveryItemCount: sync.recoveryItemCount,
+    recoveryNoticeCount: sync.recoveryNoticeCount,
+    twoFactorRequiredCount: sync.twoFactorRequiredCount,
     unavailableReason: sync.unavailableReason,
     uploadingFileCount,
   });

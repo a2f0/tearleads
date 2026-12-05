@@ -11,6 +11,7 @@ import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
  * stops sending and fetching its content until the user resumes.
  */
 export const organizationSyncPauses = sqliteTable("organization_sync_pauses", {
+  /** Organization whose content sync is paused; resuming deletes the row. */
   organizationId: text("organization_id").primaryKey(),
 });
 
@@ -24,7 +25,12 @@ export const organizationSyncPauses = sqliteTable("organization_sync_pauses", {
 export const organizationSyncResumeResets = sqliteTable(
   "organization_sync_resume_resets",
   {
+    /** Resumed organization that still owes the full-tree crawl. */
     organizationId: text("organization_id").primaryKey(),
+    /**
+     * Random UUID minted when sync resumed. A finished crawl deletes the
+     * row only while this still matches the nonce it started under.
+     */
     resumeNonce: text("resume_nonce").notNull(),
   },
 );
