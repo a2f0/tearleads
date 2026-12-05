@@ -2,6 +2,7 @@ import type { ApiClient } from "@tearleads/api-client";
 import type { UserDeviceChainProgress } from "@tearleads/crypto";
 import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
+import { isSameReadyDatabase } from "../../data/sqlite/availability/databaseUnavailable";
 import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import type { Identity } from "../identity";
 import {
@@ -150,8 +151,7 @@ async function hydrateEnrollmentKeys(input: {
   });
   if (
     input.isDisposed?.() ||
-    input.database.status !== "ready" ||
-    input.database.execSql !== input.execSql ||
+    !isSameReadyDatabase(input.database, input.execSql) ||
     !sameHydrationScope(input.currentScope(), input.scope)
   ) {
     return "superseded";

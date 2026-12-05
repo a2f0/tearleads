@@ -1,9 +1,12 @@
-import type { ApiClient } from "@tearleads/api-client";
 import { deviceSignerName, toFingerprint } from "@tearleads/crypto";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
+import { isSameReadyDatabase } from "../../data/sqlite/availability/databaseUnavailable";
 import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import type { Database } from "../runtime/database";
-import { enrollUserDevice } from "./deviceEnrollment";
+import {
+  type DeviceEnrollmentInput,
+  enrollUserDevice,
+} from "./deviceEnrollment";
 import type { DeviceEncryptionKeyScope } from "./installDeviceState";
 import { sessionLifetime } from "./sessionLifetime";
 import type {
@@ -13,7 +16,7 @@ import type {
 } from "./sessionTypes";
 
 export interface InstallDeviceDependencies {
-  readonly api: ApiClient;
+  readonly api: DeviceEnrollmentInput["api"];
   /** The user this install's trust store binds a root signing key to. */
   readonly boundUserId: (rootFingerprint: string) => Promise<string | null>;
   readonly database: Pick<Database, "execSql" | "id" | "status">;
@@ -101,8 +104,7 @@ export function createInstallDeviceHooks(
       const ready = store();
       if (!ready) return;
       const { execSql } = ready;
-      const isDatabaseReady = () =>
-        database.status === "ready" && database.execSql === execSql;
+      const isDatabaseReady = () => isSameReadyDatabase(database, execSql);
       let enrolledKeyEpochSecrets: readonly Uint8Array[] | null = null;
       const outcome = await enrollUserDevice({
         ...input,

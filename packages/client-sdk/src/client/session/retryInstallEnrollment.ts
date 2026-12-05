@@ -1,8 +1,11 @@
-import type { ApiClient } from "@tearleads/api-client";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
+import { isSameReadyDatabase } from "../../data/sqlite/availability/databaseUnavailable";
 import type { Identity } from "../identity";
 import type { Database } from "../runtime/database";
-import { enrollUserDevice } from "./deviceEnrollment";
+import {
+  type DeviceEnrollmentInput,
+  enrollUserDevice,
+} from "./deviceEnrollment";
 import type { DeviceEncryptionKeyScope } from "./installDeviceState";
 import { sessionLifetime } from "./sessionLifetime";
 import type { Session } from "./sessionTypes";
@@ -12,8 +15,8 @@ import type { Session } from "./sessionTypes";
  * post-login enrollment failed transiently (e.g. offline or timed out).
  */
 export async function retryInstallEnrollment(input: {
-  readonly api: ApiClient;
-  readonly database: Database;
+  readonly api: DeviceEnrollmentInput["api"];
+  readonly database: Pick<Database, "execSql" | "id" | "status">;
   readonly deviceKeys: {
     adoptUserEncryptionKeys(
       keys: readonly Uint8Array[],
@@ -54,8 +57,7 @@ export async function retryInstallEnrollment(input: {
   const signedIn = input.session.captureSignIn();
   const isCurrent = () =>
     signedIn() &&
-    input.database.status === "ready" &&
-    input.database.execSql === execSql &&
+    isSameReadyDatabase(input.database, execSql) &&
     input.identity.snapshot === identitySnapshot;
   const captured: { secrets: readonly Uint8Array[] | null } = { secrets: null };
   const outcome = await enrollUserDevice({

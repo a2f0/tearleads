@@ -417,6 +417,9 @@ function isTransientLocalDatabaseError(error: unknown): boolean {
   );
 }
 
+const LOCAL_DATABASE_UNAVAILABLE_REASON =
+  "local database is temporarily unavailable";
+
 function classifyEnrollmentError(
   error: unknown,
   caller: DeviceEnrollmentInput,
@@ -424,14 +427,11 @@ function classifyEnrollmentError(
   // A chain that failed verification is evidence, whenever it surfaces.
   if (isKeyingVerificationError(error)) throw error;
   if (!caller.isCurrent()) return SUPERSEDED;
-  if (error instanceof Unavailable || isTransientLocalDatabaseError(error)) {
-    return {
-      status: "unavailable",
-      reason:
-        error instanceof Error && error.message.length > 0
-          ? error.message
-          : "local database is temporarily unavailable",
-    };
+  if (error instanceof Unavailable) {
+    return { status: "unavailable", reason: error.message };
+  }
+  if (isTransientLocalDatabaseError(error)) {
+    return { status: "unavailable", reason: LOCAL_DATABASE_UNAVAILABLE_REASON };
   }
   throw error;
 }

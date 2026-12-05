@@ -1,4 +1,5 @@
 import type { DomainScope } from "../../data/shared/domainScope";
+import { isSameReadyDatabase } from "../../data/sqlite/availability/databaseUnavailable";
 import {
   clearPendingPersonalOrgRotation,
   loadPendingPersonalOrgRotation,
@@ -275,8 +276,7 @@ export async function recordAndRotatePersonalOrganizationAfterDeviceRemoval(inpu
   const execSql = input.execSql ?? input.database.execSql;
   const scope =
     execSql &&
-    input.database.status === "ready" &&
-    input.database.execSql === execSql &&
+    isSameReadyDatabase(input.database, execSql) &&
     input.identityTrustDomain &&
     input.userId
       ? {

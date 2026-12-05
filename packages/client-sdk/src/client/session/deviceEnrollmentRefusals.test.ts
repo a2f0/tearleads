@@ -388,7 +388,7 @@ test("transient local SQLite errors defer enrollment without throwing", async ()
         }),
       ).toEqual({
         status: "unavailable",
-        reason: transientError.message,
+        reason: "local database is temporarily unavailable",
       });
     }
 

@@ -13,6 +13,7 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
+import { isSameReadyDatabase } from "../../data/sqlite/availability/databaseUnavailable";
 import {
   type LocalUserIdentityCandidate,
   loadUserDeviceEnrollment,
@@ -180,10 +181,7 @@ export async function persistEnrolledDeviceIdentity(input: {
     signingPublicKey: input.rootSigningPublicKey,
   });
   const assertDbCurrent = () => {
-    if (
-      input.database.status !== "ready" ||
-      input.database.execSql !== input.execSql
-    ) {
+    if (!isSameReadyDatabase(input.database, input.execSql)) {
       throw new Unavailable("local database changed during enrollment");
     }
   };

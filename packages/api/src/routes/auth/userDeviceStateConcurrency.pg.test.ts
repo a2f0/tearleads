@@ -324,6 +324,19 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     expect([deviceStateRes.status, registerRes.status].sort()).toEqual([
       200, 400,
     ]);
+    if (deviceStateRes.status === 200) {
+      expect(registerRes.status).toBe(400);
+      expect(await registerRes.json()).toEqual({
+        error:
+          "A device signing key in initialUserDeviceState is already registered",
+      });
+    } else {
+      expect(registerRes.status).toBe(200);
+      expect(deviceStateRes.status).toBe(400);
+      expect(await deviceStateRes.json()).toMatchObject({
+        code: "user_device_state_invalid",
+      });
+    }
     const deviceClaims = await db
       .select({ deviceId: userDevices.deviceId, userId: userDevices.userId })
       .from(userDevices)
