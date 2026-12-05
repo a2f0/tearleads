@@ -56,11 +56,28 @@ export function docText(
     .flatMap((lines) => chunkBlocks(render, lines));
 }
 
+const abbreviation = /(?:^|[\s(])(?:e\.g|i\.e|etc|vs|cf)\.$/i;
+
 /** The first sentence of a description, for index rows. */
 export function summarySentence(text: string): string {
   const firstParagraph = (text.split(/\n\s*\n/)[0] ?? "")
     .replace(/\s*\n\s*/g, " ")
     .trim();
-  const end = /[.!?](?=\s+[A-Z(`]|$)/.exec(firstParagraph);
-  return end === null ? firstParagraph : firstParagraph.slice(0, end.index + 1);
+  // A sentence ends outside code spans, before a capital, parenthesis, code
+  // span, or the end, and not on an abbreviation such as "e.g.".
+  let inCode = false;
+  for (let index = 0; index < firstParagraph.length; index += 1) {
+    const char = firstParagraph[index] ?? "";
+    if (char === "`") inCode = !inCode;
+    const sentence = firstParagraph.slice(0, index + 1);
+    if (
+      !inCode &&
+      ".!?".includes(char) &&
+      /^(?:\s+[A-Z(`]|$)/.test(firstParagraph.slice(index + 1)) &&
+      !abbreviation.test(sentence)
+    ) {
+      return sentence;
+    }
+  }
+  return firstParagraph;
 }

@@ -58,7 +58,7 @@ interface DescribedTable {
   readonly ddl?: readonly string[];
 }
 
-interface Description {
+export interface Description {
   readonly migrations: readonly string[];
   readonly tables: readonly DescribedTable[];
 }
@@ -97,6 +97,46 @@ export const databaseSources: readonly DatabaseSource[] = [
   },
 ];
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const tableArrays = [
+  "columns",
+  "primaryKeys",
+  "uniqueConstraints",
+  "indexes",
+  "foreignKeys",
+  "checks",
+] as const;
+
+function isDescribedTable(value: unknown): value is DescribedTable {
+  if (!isRecord(value)) return false;
+  const { name, exportName } = value;
+  return (
+    typeof name === "string" &&
+    typeof exportName === "string" &&
+    tableArrays.every((key) => Array.isArray(value[key]))
+  );
+}
+
+/** A package's `schema:describe` output, refused unless it has the expected shape. */
+export function parseDescription(text: string, origin: string): Description {
+  const value: unknown = JSON.parse(text);
+  if (isRecord(value)) {
+    const { migrations, tables } = value;
+    if (
+      Array.isArray(migrations) &&
+      migrations.every((name) => typeof name === "string") &&
+      Array.isArray(tables) &&
+      tables.every(isDescribedTable)
+    ) {
+      return { migrations, tables };
+    }
+  }
+  throw new Error(`${origin} schema:describe printed an unexpected shape`);
+}
+
 function describe(source: DatabaseSource): Description {
   const result = Bun.spawnSync({
     cmd: [process.execPath, "run", "--silent", "schema:describe"],
@@ -107,10 +147,10 @@ function describe(source: DatabaseSource): Description {
   if (result.exitCode !== 0) {
     throw new Error(`${source.packageDirectory} schema:describe failed`);
   }
-  return JSON.parse(result.stdout.toString());
+  return parseDescription(result.stdout.toString(), source.packageDirectory);
 }
 
-interface DeclaredTable extends TableComments {
+export interface DeclaredTable extends TableComments {
   readonly file: string;
 }
 
@@ -158,12 +198,13 @@ function referenceTable(
       `${where} documents unknown columns: ${docs.unknownNames.join(", ")}`,
     );
   }
-  const columns = table.columns.map(({ key, ...column }) => {
-    const notes = [docs.columns.get(column.name), declared.columns.get(key)]
-      .filter((note) => note !== undefined)
-      .join("\n\n");
-    return { ...column, description: notes === "" ? null : notes };
-  });
+  // A column the table's `Columns:` list documents keeps that note; a comment
+  // on its property is then a maintainer's aside, not more documentation.
+  const columns = table.columns.map(({ key, ...column }) => ({
+    ...column,
+    description:
+      docs.columns.get(column.name) ?? declared.columns.get(key) ?? null,
+  }));
   const used = new Set<string>();
   const constraints = declared.constraints;
   const reference = {
@@ -194,10 +235,17 @@ function referenceTable(
   return reference;
 }
 
-/** The reference document for one database, as committed. */
-export function renderReference(source: DatabaseSource): string {
-  const description = describe(source);
-  const declared = declaredTables(source);
+/**
+ * The reference document for one database, from its described tables and the
+ * tables its schema modules declare. Every problem is collected and reported
+ * together: a table without a doc comment, a comment naming a column or
+ * constraint the table lacks, and a table on only one side.
+ */
+export function buildReference(
+  source: Pick<DatabaseSource, "id" | "title" | "sources" | "output">,
+  description: Description,
+  declared: ReadonlyMap<string, DeclaredTable>,
+): string {
   const matched = new Set<string>();
   const problems: string[] = [];
   const tables = description.tables.flatMap((table) => {
@@ -214,11 +262,10 @@ export function renderReference(source: DatabaseSource): string {
     matched.add(key);
     return [referenceTable(table, declaration, problems)];
   });
-  const missing = [...declared.values()].filter(
-    (table) => !table.key.endsWith("_DDL") && !matched.has(table.key),
-  );
-  for (const table of missing) {
-    problems.push(`${table.file}: ${table.exportName} is not in the schema`);
+  for (const table of declared.values()) {
+    if (!matched.has(table.key)) {
+      problems.push(`${table.file}: ${table.exportName} is not in the schema`);
+    }
   }
   if (problems.length > 0) {
     throw new Error(
@@ -234,6 +281,10 @@ export function renderReference(source: DatabaseSource): string {
     ),
   };
   return `${JSON.stringify(reference, null, 2)}\n`;
+}
+
+function renderReference(source: DatabaseSource): string {
+  return buildReference(source, describe(source), declaredTables(source));
 }
 
 async function main(argumentsList: readonly string[]): Promise<void> {

@@ -25,6 +25,11 @@ export function tablePath(database: DatabaseId, table: string): string {
   return `${databasePath(database)}${table}/`;
 }
 
+/** What a database's newest schema version is called: "as of <this> <name>". */
+export function schemaVersionLabel(database: DatabaseId): string {
+  return database === "postgres" ? "migration" : "local schema step";
+}
+
 /** A group's anchor on the database index: the module the tables share. */
 export function groupAnchor(source: string): string {
   return (source.split("/").at(-1) ?? source)
@@ -156,6 +161,12 @@ function groupTables(
 
 type Describe = (text: string | null) => DocText;
 
+function actionDetail(event: string, action: string | null): string | null {
+  return action === null || action === "no action"
+    ? null
+    : `on ${event} ${action}`;
+}
+
 function columnRows(table: DatabaseTable, describe: Describe): ColumnRow[] {
   return table.columns.map((column) => ({
     column,
@@ -191,9 +202,10 @@ function constraintRows(
     ...table.foreignKeys.map((key) => ({
       label: "Foreign key",
       columns: key.columns,
+      // `no action` is the default, so only other actions are worth a word.
       detail: [
-        key.onDelete === null ? null : `on delete ${key.onDelete}`,
-        key.onUpdate === null ? null : `on update ${key.onUpdate}`,
+        actionDetail("delete", key.onDelete),
+        actionDetail("update", key.onUpdate),
       ]
         .filter((part) => part !== null)
         .join(", "),

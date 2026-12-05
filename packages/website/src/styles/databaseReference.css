@@ -47,10 +47,6 @@
   overflow-wrap: anywhere;
 }
 
-.db-index-row .api-index-summary p {
-  max-width: none;
-}
-
 @media (hover: hover) {
   .db-index-row:hover .db-table-name {
     text-decoration: underline;

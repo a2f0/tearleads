@@ -3719,7 +3719,7 @@
           "name": "steps",
           "type": "jsonb",
           "notNull": true,
-          "default": "[]",
+          "default": "'[]'::jsonb",
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
@@ -6654,7 +6654,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "The encrypted principal policy payload (AES-256-GCM, the only\nsuite). The server stores and returns it opaquely; clients with the\nappropriate principal/member key material decrypt it. Its hash is the\nsigned `principalStates.payloadCiphertextHash`, recomputed on write and by\nevery reader, so the record keeps no copy of it (#2903 P23).\n\nOnly the ciphertext: its hash is the signed state's\npayloadCiphertextHash, and the cipher suite is fixed (#2903 P23)."
+          "description": "The encrypted principal policy payload (AES-256-GCM, the only\nsuite). The server stores and returns it opaquely; clients with the\nappropriate principal/member key material decrypt it. Its hash is the\nsigned `principalStates.payloadCiphertextHash`, recomputed on write and by\nevery reader, so the record keeps no copy of it (#2903 P23)."
         },
         {
           "name": "created_at",

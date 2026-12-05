@@ -1,0 +1,20 @@
+---
+/** One paragraph's text, code, and terms, inline (no wrapping element). */
+import type { Paragraph } from "../../apiReference/richText";
+
+interface Props {
+  readonly text: Paragraph;
+}
+
+const { text } = Astro.props;
+---
+
+{text.map((part) =>
+  part.kind === "text" ? (
+    part.text
+  ) : part.kind === "code" ? (
+    <code>{part.text}</code>
+  ) : (
+    <a class="api-term" href={part.href}>{part.text}</a>
+  ),
+)}

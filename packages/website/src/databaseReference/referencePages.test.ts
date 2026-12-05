@@ -55,7 +55,7 @@ const document = JSON.stringify({
           foreignTable: "users",
           foreignColumns: ["id"],
           onDelete: "cascade",
-          onUpdate: null,
+          onUpdate: "no action",
           description: null,
         },
       ],
@@ -162,6 +162,12 @@ describe("helpers", () => {
       "Stores `a.b` rows.",
     );
     expect(summarySentence("No full stop")).toBe("No full stop");
+    expect(summarySentence("Holds `a. B` rows. Then more.")).toBe(
+      "Holds `a. B` rows.",
+    );
+    expect(summarySentence("Keys, e.g. Foo, stay here. More.")).toBe(
+      "Keys, e.g. Foo, stay here.",
+    );
   });
 
   test("doc text splits prose from a list that follows it", () => {

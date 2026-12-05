@@ -2,6 +2,7 @@
 /** Schema comment text: paragraphs and lists of text, code, and terms. */
 import type { DocText } from "../../databaseReference/docText";
 import ApiText from "../api/ApiText.astro";
+import DbInline from "./DbInline.astro";
 
 interface Props {
   readonly text: DocText;
@@ -16,17 +17,7 @@ const { text } = Astro.props;
   ) : (
     <ul>
       {block.items.map((item) => (
-        <li>
-          {item.map((part) =>
-            part.kind === "text" ? (
-              part.text
-            ) : part.kind === "code" ? (
-              <code>{part.text}</code>
-            ) : (
-              <a class="api-term" href={part.href}>{part.text}</a>
-            ),
-          )}
-        </li>
+        <li><DbInline text={item} /></li>
       ))}
     </ul>
   ),

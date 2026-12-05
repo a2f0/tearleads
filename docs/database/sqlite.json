@@ -1990,7 +1990,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "What a death inside it is charged to (`LoroWindowKind`): `read`\ncounts toward the update it held alone; `history`, a history-verification\npass, never counts toward sync update voids.\n\nLast, where migration step 10 added it to existing tables, with the\nsame default."
+          "description": "What a death inside it is charged to (`LoroWindowKind`): `read`\ncounts toward the update it held alone; `history`, a history-verification\npass, never counts toward sync update voids."
         }
       ],
       "primaryKeys": [

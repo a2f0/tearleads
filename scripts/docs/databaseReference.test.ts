@@ -37,6 +37,9 @@ export const blobs = pgTable(
 // Ledger table.
 export const LEDGER_DDL = \`CREATE TABLE ledger (version INTEGER)\`;
 
+// An index, not a table.
+export const LEDGER_INDEX_DDL = \`CREATE INDEX ledger_version ON ledger (version)\`;
+
 export const notATable = 1;
 const privateTable = pgTable("private", {});
 `;

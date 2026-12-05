@@ -28,7 +28,12 @@ function renderDefault(column: PgColumn): string | null {
   const value: unknown = column.default;
   if (is(value, SQL)) return renderSql(value);
   if (typeof value === "string") return `'${value.replaceAll("'", "''")}'`;
-  return JSON.stringify(value);
+  const literal = JSON.stringify(value);
+  // Drizzle writes a JSON column's default as a cast string literal.
+  const type = column.getSQLType();
+  return type === "json" || type === "jsonb"
+    ? `'${literal.replaceAll("'", "''")}'::${type}`
+    : literal;
 }
 
 function indexColumn(column: Partial<IndexedColumn | SQL>): string {

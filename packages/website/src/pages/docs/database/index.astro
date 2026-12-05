@@ -1,5 +1,6 @@
 ---
 import PageHeader from "../../../components/PageHeader.astro";
+import { schemaVersionLabel } from "../../../databaseReference/referencePages";
 import { databaseReference } from "../../../databaseReference/sources";
 import Layout from "../../../layouts/Layout.astro";
 import {
@@ -40,7 +41,8 @@ const databases = databaseReferenceListings.map((listing) => ({
         <div>
           <dt><a class="site-link" href={listing.path}>{listing.title}</a></dt>
           <dd>
-            {listing.summary} {document.tables.length} tables, as of migration{" "}
+            {listing.summary} {document.tables.length} tables, as of{" "}
+            {schemaVersionLabel(listing.database)}{" "}
             <code>{document.migrations.at(-1)}</code>.
             <span class="docs-index-path">{listing.source}</span>
           </dd>

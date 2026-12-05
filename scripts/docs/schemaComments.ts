@@ -195,6 +195,18 @@ function constraintComments(
   return comments;
 }
 
+/** A string or template literal whose SQL starts by creating a table. */
+function createsTable(expression: ts.Expression): boolean {
+  const head = ts.isTemplateExpression(expression)
+    ? expression.head.text
+    : ts.isStringLiteralLike(expression)
+      ? expression.text
+      : undefined;
+  return (
+    head !== undefined && /^\s*CREATE\s+(?:VIRTUAL\s+)?TABLE\b/i.test(head)
+  );
+}
+
 /** The table one exported declaration makes, if it makes one. */
 function declaredTable(
   declaration: ts.VariableDeclaration,
@@ -225,7 +237,13 @@ function declaredTable(
       constraints: constraintComments(config, text),
     };
   }
-  if (!exportName.endsWith("_DDL")) return undefined;
+  if (
+    !exportName.endsWith("_DDL") ||
+    initializer === undefined ||
+    !createsTable(initializer)
+  ) {
+    return undefined;
+  }
   return {
     key: exportName,
     exportName,

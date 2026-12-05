@@ -1,0 +1,171 @@
+import { describe, expect, test } from "bun:test";
+import {
+  buildReference,
+  type DeclaredTable,
+  type Description,
+  parseDescription,
+} from "./generateDatabaseReference";
+
+const source = {
+  id: "postgres",
+  title: "API Postgres",
+  sources: ["schema/*.ts"],
+  output: "docs/database/postgres.json",
+} as const;
+
+function column(key: string, name: string) {
+  return {
+    key,
+    name,
+    type: "text",
+    notNull: true,
+    default: null,
+    primaryKey: false,
+    unique: false,
+    enumValues: null,
+  };
+}
+
+function described(name: string, exportName = name) {
+  return {
+    exportName,
+    name,
+    columns: [column("storageKey", "storage_key"), column("sha256", "sha256")],
+    primaryKeys: [],
+    uniqueConstraints: [],
+    indexes: [
+      {
+        name: `${name}_storage_key_idx`,
+        unique: true,
+        columns: ["storage_key"],
+        where: null,
+        method: "btree",
+      },
+    ],
+    foreignKeys: [],
+    checks: [],
+  };
+}
+
+function declared(
+  key: string,
+  comment: string,
+  overrides: Partial<DeclaredTable> = {},
+): DeclaredTable {
+  return {
+    key,
+    exportName: key,
+    comment,
+    columns: new Map(),
+    constraints: new Map(),
+    file: `schema/${key}.ts`,
+    ...overrides,
+  };
+}
+
+function build(description: Description, tables: readonly DeclaredTable[]) {
+  return JSON.parse(
+    buildReference(
+      source,
+      description,
+      new Map(tables.map((table) => [table.key, table])),
+    ),
+  );
+}
+
+describe("buildReference", () => {
+  test("joins described tables with their comments, sorted by name", () => {
+    const reference = build(
+      { migrations: ["0000_baseline"], tables: [described("blobs")] },
+      [
+        declared("blobs", "Stored blobs.\n\nColumns:\n- `storageKey`: Where.", {
+          // The Columns list wins over a property comment's aside.
+          columns: new Map([
+            ["sha256", "Digest."],
+            ["storageKey", "Aside."],
+          ]),
+          constraints: new Map([["blobs_storage_key_idx", "One per key."]]),
+        }),
+      ],
+    );
+    expect(reference).toMatchObject({
+      database: "postgres",
+      migrations: ["0000_baseline"],
+      tables: [
+        {
+          name: "blobs",
+          source: "schema/blobs.ts",
+          description: "Stored blobs.",
+          columns: [
+            { name: "storage_key", description: "Where." },
+            { name: "sha256", description: "Digest." },
+          ],
+          indexes: [{ description: "One per key." }],
+        },
+      ],
+    });
+    expect(reference.tables[0].columns[0]).not.toHaveProperty("key");
+  });
+
+  test("reports every problem at once", () => {
+    const description = {
+      migrations: [],
+      tables: [
+        described("blobs"),
+        described("stages"),
+        described("undeclared"),
+      ],
+    };
+    expect(() =>
+      build(description, [
+        declared("blobs", "", {
+          constraints: new Map([["blobs_gone_idx", "Stale."]]),
+        }),
+        declared("stages", "Stages.\n\nColumns:\n- `missing`: Gone."),
+        declared("LEDGER_DDL", "A raw table nothing described."),
+      ]),
+    ).toThrow(
+      [
+        "docs/database/postgres.json cannot be generated:",
+        "schema/blobs.ts: blobs needs a doc comment",
+        "schema/blobs.ts: blobs comments name no index or constraint: blobs_gone_idx",
+        "schema/stages.ts: stages documents unknown columns: missing",
+        "undeclared is not declared in schema/*.ts",
+        "schema/LEDGER_DDL.ts: LEDGER_DDL is not in the schema",
+      ].join("\n"),
+    );
+  });
+
+  test("matches a raw DDL table by its export name", () => {
+    const reference = build(
+      { migrations: [], tables: [described("ledger", "LEDGER_DDL")] },
+      [declared("LEDGER_DDL", "The ledger.")],
+    );
+    expect(reference.tables[0]).toMatchObject({
+      name: "ledger",
+      description: "The ledger.",
+    });
+  });
+});
+
+describe("parseDescription", () => {
+  test("accepts the describe output's shape", () => {
+    const text = JSON.stringify({
+      migrations: ["a"],
+      tables: [described("t")],
+    });
+    expect(parseDescription(text, "pkg").tables[0]?.name).toBe("t");
+  });
+
+  test("refuses any other shape", () => {
+    for (const value of [
+      [],
+      { migrations: [1], tables: [] },
+      { migrations: [], tables: [{ name: "t", exportName: "t" }] },
+    ]) {
+      expect(() => parseDescription(JSON.stringify(value), "pkg")).toThrow(
+        "pkg schema:describe printed an unexpected shape",
+      );
+    }
+  });
+});

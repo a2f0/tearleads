@@ -25,6 +25,8 @@ import { defineSqlTableSchema } from "../src/data/sqlite/sqlTableSchema";
 const dialect = new SQLiteSyncDialect();
 const schemaDirectory = new URL("../src/data/sqlite/schema/", import.meta.url);
 const rawDdlPattern = /^CREATE (?:VIRTUAL )?TABLE IF NOT EXISTS "([^"]+)"/;
+/** Any statement that creates a table, whether or not its name is readable. */
+const tableDdlPattern = /^\s*CREATE\s+(?:VIRTUAL\s+)?TABLE\b/i;
 
 function renderSql(value: SQL): string {
   return dialect.sqlToQuery(value, "indexes").sql;
@@ -157,8 +159,10 @@ for (const file of moduleFiles) {
     } else if (
       exportName.endsWith("_DDL") &&
       typeof value === "string" &&
-      rawDdlPattern.test(value)
+      tableDdlPattern.test(value)
     ) {
+      // describeRawTable refuses DDL whose table name it cannot read, so a
+      // table-creating constant never drops out of the reference unnoticed.
       tables.set(value, describeRawTable(exportName, value));
     }
   }
