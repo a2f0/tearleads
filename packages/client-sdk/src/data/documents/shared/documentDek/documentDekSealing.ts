@@ -142,6 +142,7 @@ export async function recoverDocumentContentKeysForRotation(input: {
   readonly currentContentKey: Uint8Array;
   readonly documentId: string;
   readonly resolveUserKey?: ProjectionUserKeyResolver | undefined;
+  readonly trustedLocalProjection?: boolean | undefined;
   readonly writerAuthorization?:
     | DocumentWriterProjectionAuthorization
     | undefined;
@@ -180,6 +181,7 @@ export async function recoverDocumentContentKeysForRotation(input: {
     currentContentKey: input.currentContentKey,
     documentId: input.documentId,
     resolveUserKey: input.resolveUserKey,
+    trustedLocalProjection: input.trustedLocalProjection,
     writerAuthorization: input.writerAuthorization,
   });
   if (recovered.missingEpochs.length > 0) {

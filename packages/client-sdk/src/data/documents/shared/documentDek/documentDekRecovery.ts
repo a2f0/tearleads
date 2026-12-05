@@ -185,6 +185,7 @@ async function verifyDekLogEpochs(input: {
   readonly documentId: string;
   readonly log: AggregatedDocumentDekLog;
   readonly resolveUserKey?: ProjectionUserKeyResolver | undefined;
+  readonly trustedLocalProjection?: boolean | undefined;
   readonly writerAuthorization?:
     | DocumentWriterProjectionAuthorization
     | undefined;
@@ -204,7 +205,12 @@ async function verifyDekLogEpochs(input: {
       throw new Error("Document DEK log epochs are not contiguous");
     }
   }
-  if (input.writerAuthorization && input.resolveUserKey) {
+  if (input.trustedLocalProjection !== true) {
+    if (!input.writerAuthorization || !input.resolveUserKey) {
+      throw new Error(
+        "Document DEK log verification requires verified writer authorization",
+      );
+    }
     await verifyDekLogEpochAuthorizations({
       bounded,
       resolveUserKey: input.resolveUserKey,
@@ -371,6 +377,7 @@ export async function recoverDocumentDekHistoryFromLog(input: {
   readonly currentContentKey: Uint8Array | null;
   readonly documentId: string;
   readonly resolveUserKey?: ProjectionUserKeyResolver | undefined;
+  readonly trustedLocalProjection?: boolean | undefined;
   readonly writerAuthorization?:
     | DocumentWriterProjectionAuthorization
     | undefined;
@@ -385,6 +392,7 @@ export async function recoverDocumentDekHistoryFromLog(input: {
     documentId: input.documentId,
     log: initialLog,
     resolveUserKey: input.resolveUserKey,
+    trustedLocalProjection: input.trustedLocalProjection,
     writerAuthorization: input.writerAuthorization,
   });
   const epochByNumber = new Map(

@@ -110,8 +110,8 @@ test("decryptable poison outranks an unavailable raw-history sibling", async () 
           updates,
         }),
       response,
-      resolveProjectionUserKey: fixture.resolveProjectionUserKey,
       targetSecretKey: fixture.secretKey,
+      trustedLocalProjection: true,
       writerProjection: currentWriterProjection,
     }).then(
       () => null,
@@ -220,8 +220,8 @@ test("an unresolved update does not outrank raw-history availability", async () 
           updates,
         }),
       response,
-      resolveProjectionUserKey: fixture.resolveProjectionUserKey,
       targetSecretKey: fixture.secretKey,
+      trustedLocalProjection: true,
       writerProjection: currentWriterProjection,
     }).then(
       () => null,

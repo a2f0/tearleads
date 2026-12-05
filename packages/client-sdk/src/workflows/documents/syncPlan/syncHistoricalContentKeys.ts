@@ -79,12 +79,18 @@ export function syncResponseUpdatesByContentKeyEpoch(
 export async function verifyHistoricalSyncContentKeyBundle(input: {
   readonly bundle: DocumentContentKeyBundleResponse;
   readonly resolveProjectionUserKey?: ProjectionUserKeyResolver | undefined;
+  readonly trustedLocalProjection?: boolean | undefined;
   readonly writerAuthorization?:
     | DocumentWriterProjectionAuthorization
     | undefined;
 }): Promise<void> {
-  if (!input.writerAuthorization || !input.resolveProjectionUserKey) {
+  if (input.trustedLocalProjection === true) {
     return;
+  }
+  if (!input.writerAuthorization || !input.resolveProjectionUserKey) {
+    throw new Error(
+      "Historical document content-key bundle verification requires verified writer authorization",
+    );
   }
   const headManifest =
     input.writerAuthorization.headManifest ??
@@ -178,6 +184,7 @@ async function recoverRemainingSyncEpochsFromDekLog(input: {
   readonly currentContentKeyBundle: DocumentContentKeyBundleResponse;
   readonly missingEpochs: readonly number[];
   readonly resolveProjectionUserKey?: ProjectionUserKeyResolver | undefined;
+  readonly trustedLocalProjection?: boolean | undefined;
   readonly writerAuthorization?:
     | DocumentWriterProjectionAuthorization
     | undefined;
@@ -192,6 +199,7 @@ async function recoverRemainingSyncEpochsFromDekLog(input: {
       input.currentContentKey.byteLength > 0 ? input.currentContentKey : null,
     documentId: input.writerProjection.documentId,
     resolveUserKey: input.resolveProjectionUserKey,
+    trustedLocalProjection: input.trustedLocalProjection,
     writerAuthorization: input.writerAuthorization,
   });
   for (const epoch of input.missingEpochs) {
@@ -221,6 +229,7 @@ export async function applyDekLogFallbackToFailedEpochs(input: {
   readonly dekLogApi?: DocumentDekLogApi | undefined;
   readonly failedEpochs: HistoricalEpochUnwrapFailure[];
   readonly resolveProjectionUserKey?: ProjectionUserKeyResolver | undefined;
+  readonly trustedLocalProjection?: boolean | undefined;
   readonly writerAuthorization?:
     | DocumentWriterProjectionAuthorization
     | undefined;
@@ -237,6 +246,7 @@ export async function applyDekLogFallbackToFailedEpochs(input: {
       currentContentKeyBundle: input.currentContentKeyBundle,
       missingEpochs: input.failedEpochs.map((entry) => entry.contentKeyEpoch),
       resolveProjectionUserKey: input.resolveProjectionUserKey,
+      trustedLocalProjection: input.trustedLocalProjection,
       writerAuthorization: input.writerAuthorization,
       writerProjection: input.writerProjection,
     });

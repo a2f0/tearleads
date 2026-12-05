@@ -16,6 +16,7 @@ import {
   decodeServedDocumentProjection,
   queryDocumentWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
+import { buildSignedDocumentContentKeyBundleArtifacts } from "../../../test/helpers/signedDocumentContentKeyBundleFixture";
 import { listDocumentContentWriteDependencyHashes } from "../../access/read/contentWriteDependencies";
 import { routeApp } from "../../routeApp";
 
@@ -36,14 +37,28 @@ test("a write retains its advanced linked head independently of the original lin
     containerKeyEpoch: rekey.kekState.containerKeyEpoch,
   };
   expect(target.containerManifestHash).not.toBe(root.bundle.manifestHash);
+  const organizationId = String(
+    Reflect.get(created.accessManifest.state, "organizationId"),
+  );
+  const rotatedArtifacts = await buildSignedDocumentContentKeyBundleArtifacts({
+    authorizingManifestHashes: [rekey.bundle.manifestHash],
+    contentKeyEpoch: 2,
+    documentId: created.id,
+    linkSetManifestHash: created.contentKeyBundle.linkSetManifestHash,
+    openingContainerManifestHashes: [rekey.bundle.manifestHash],
+    organizationId,
+    signer: owner,
+  });
   const { request } = await createSignedDocumentSyncRequest({
     checkpoint: true,
+    contentKeyCommitment: rotatedArtifacts.contentKeyCommitment,
     created,
     owner,
     root: rekey,
     includeContentKeyBundle: true,
     contentKeyBundle: {
       ...created.contentKeyBundle,
+      ...rotatedArtifacts,
       contentKeyEpoch: 2,
       targetHash: await computeDocumentContentKeyTargetHash([target]),
       targets: [

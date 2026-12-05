@@ -174,11 +174,10 @@ class ContentKeyStore<
   /**
    * The first bundle of an identifier this transaction inserted (see
    * `ContentKeyStoreCarriedState`, `identifierInserted`): planned against
-   * nothing stored, without the latest-epoch read. `insertFirstEpochRow`
-   * inserts only while the identifier has no epoch at any epoch, so null
-   * means one exists after all (or the store has no such insert), and the
-   * caller takes the ordinary path, which reads it and plans, reconciles, or
-   * refuses exactly as it would have without the carried state.
+   * nothing stored, without the latest-epoch read. Non-1 epochs fall through
+   * to `loadStoreBundles` so stray epochs reconcile identically while empty
+   * documents still fail with 400 in `prepareStore`. `insertFirstEpochRow`
+   * inserts only while no epoch exists; otherwise the ordinary path runs.
    */
   private async createFirstBundle(
     input: TInput,

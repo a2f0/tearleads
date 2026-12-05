@@ -59,7 +59,6 @@
 0 formal/document-sync/BlobEnvelopeAuthority.tla|formal/document-sync/BlobEnvelopeAuthority.cfg
 0 formal/document-sync/CatchUpCoordination.tla|formal/document-sync/CatchUpCoordination.cfg
 0 formal/document-sync/DiscoveryPublication.tla|formal/document-sync/DiscoveryPublication.cfg
-0 formal/document-sync/EmptyFrontierUnlink.tla|formal/document-sync/EmptyFrontierUnlink.cfg
 0 formal/document-sync/SharedCopyReclaim.tla|formal/document-sync/SharedCopyReclaim.cfg
 0 formal/local-trust/CanonicalMeSelection.tla|formal/local-trust/CanonicalMeSelection.cfg
 0 formal/local-trust/ContactAddressRecovery.tla|formal/local-trust/ContactAddressRecovery.cfg

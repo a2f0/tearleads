@@ -405,6 +405,7 @@ export async function buildRotatedDocumentContentKeyBundle(input: {
   priorContentKey: Uint8Array;
   resolveUserKey?: ProjectionUserKeyResolver | undefined;
   signedAt: string;
+  trustedLocalProjection?: boolean | undefined;
   writerAuthorization?: DocumentWriterProjectionAuthorization | undefined;
   writerProjection: DocumentWriterProjectionResponse;
 }): Promise<DocumentContentKeyBundleResponse> {
@@ -455,6 +456,7 @@ export async function buildRotatedDocumentContentKeyBundle(input: {
     currentContentKey: input.priorContentKey,
     documentId: contentKeyBundle.documentId,
     resolveUserKey: input.resolveUserKey,
+    trustedLocalProjection: input.trustedLocalProjection,
     writerAuthorization: input.writerAuthorization,
   });
   const sealed = await sealRotatedDocumentContentKeyBundleArtifacts({

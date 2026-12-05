@@ -15,7 +15,6 @@ import { DISCOVERY_LANE_NEGATIVE_CONTROLS } from "./protocolDiscoveryLaneNegativ
 import { DOCUMENT_KEYRING_NEGATIVE_CONTROLS } from "./protocolDocumentKeyringNegativeControls";
 import { DOCUMENT_LISTING_NEGATIVE_CONTROLS } from "./protocolDocumentListingNegativeControls";
 import { DOCUMENT_MOVE_NEGATIVE_CONTROLS } from "./protocolDocumentMoveNegativeControls";
-import { EMPTY_FRONTIER_NEGATIVE_CONTROLS } from "./protocolEmptyFrontierNegativeControls";
 import { GROUP_GRANT_REVOCATION_NEGATIVE_CONTROLS } from "./protocolGroupGrantRevocationNegativeControls";
 import { HISTORICAL_POLICY_NEGATIVE_CONTROLS } from "./protocolHistoricalPolicyNegativeControls";
 import { HISTORY_NEGATIVE_CONTROLS } from "./protocolHistoryNegativeControls";
@@ -321,7 +320,6 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     expect: { kind: "action", name: "HeldReferencesNeverRegress" },
     why: "A dishonest server can serve a signed successor that reintroduces an older group reference (#2266).",
   },
-  ...EMPTY_FRONTIER_NEGATIVE_CONTROLS,
   ...STAGED_BASELINE_NEGATIVE_CONTROLS,
   ...USER_DEVICE_CHAIN_NEGATIVE_CONTROLS,
 ];

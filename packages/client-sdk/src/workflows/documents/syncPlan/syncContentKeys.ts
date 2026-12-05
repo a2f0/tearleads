@@ -251,6 +251,7 @@ async function verifyMissingSyncContentKeyBundles(input: {
   readonly resolveProjectionUserKey?:
     | ProjectionVerificationOptions["resolveProjectionUserKey"]
     | undefined;
+  readonly trustedLocalProjection?: boolean | undefined;
   readonly updatesByContentKeyEpoch: ReadonlyMap<
     number,
     readonly SyncResponseUpdate[]
@@ -277,6 +278,7 @@ async function verifyMissingSyncContentKeyBundles(input: {
       await verifyHistoricalSyncContentKeyBundle({
         bundle,
         resolveProjectionUserKey: input.resolveProjectionUserKey,
+        trustedLocalProjection: input.trustedLocalProjection,
         writerAuthorization: input.writerAuthorization,
       });
     } catch (error) {
@@ -416,6 +418,7 @@ export async function unwrapDocumentSyncResponseContentKeys(
     missingContentKeyEpochs,
     missingUpdates,
     resolveProjectionUserKey: input.resolveProjectionUserKey,
+    trustedLocalProjection: input.trustedLocalProjection,
     updatesByContentKeyEpoch,
     writerAuthorization: input.writerAuthorization,
   });
@@ -456,6 +459,7 @@ export async function unwrapDocumentSyncResponseContentKeys(
     dekLogApi: input.dekLogApi,
     failedEpochs,
     resolveProjectionUserKey: input.resolveProjectionUserKey,
+    trustedLocalProjection: input.trustedLocalProjection,
     writerAuthorization: input.writerAuthorization,
     writerProjection: input.writerProjection,
   });

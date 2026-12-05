@@ -99,7 +99,7 @@ export async function createRootMetadataDocumentRequest(input: {
       organizationId: input.organizationId,
       linkSetManifestHash: manifestHash,
       openingContainerManifestHashes: [target.containerManifestHash],
-      authorizingManifestHashes: [target.containerManifestHash],
+      authorizingManifestHashes: [...event.dependencyManifestHashes],
       contentKeyEpoch: 1,
       contentKeyCommitment,
       predecessorBridgeHash: null,

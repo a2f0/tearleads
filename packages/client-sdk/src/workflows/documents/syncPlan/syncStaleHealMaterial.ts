@@ -76,6 +76,7 @@ export interface StaleHealPlanInput {
   readonly resolveProjectionUserKey?: ProjectionUserKeyResolver | undefined;
   readonly rotationBaselineSegmentSizes?: HistorySegmentSizes | undefined;
   readonly stillCurrent?: (() => boolean) | undefined;
+  readonly trustedLocalProjection?: boolean | undefined;
   readonly writerProjection: DocumentWriterProjectionResponse;
 }
 
@@ -102,6 +103,7 @@ async function resolvePriorContentKeyForHeal(
       currentContentKey: null,
       documentId: input.writerProjection.documentId,
       resolveUserKey: input.resolveProjectionUserKey,
+      trustedLocalProjection: input.trustedLocalProjection,
       writerAuthorization: context.writerAuthorization,
     });
     const currentEntry = recovered.entriesByEpoch.get(
@@ -218,6 +220,7 @@ export async function resolveStaleHealMaterial(
       priorContentKey,
       resolveUserKey: input.resolveProjectionUserKey,
       signedAt: signing.signedAt,
+      trustedLocalProjection: input.trustedLocalProjection,
       writerAuthorization: context.writerAuthorization,
       writerProjection: input.writerProjection,
     });

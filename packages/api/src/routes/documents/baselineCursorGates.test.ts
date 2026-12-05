@@ -266,16 +266,6 @@ test("POST /documents/:documentId/unlink takes an empty baseline that signs its 
   const unlink = await linkedForUnlink({ created, owner, root });
   const empty = emptyVersionVector();
 
-  // Without the cursor, the empty baseline does not cover the overclaim.
-  const uncovered = await postJson(
-    owner.token,
-    `/documents/${created.id}/unlink`,
-    await unlink({ source: empty }),
-  );
-  expect(uncovered.status).toBe(409);
-  expect((await uncovered.json()).code).toBe(
-    DOCUMENT_MUTATION_ERROR_CODES.unlinkRotationBaselineStale,
-  );
   const unlinkRequest = await unlink({ cursor: overclaimId, source: empty });
   const unlinkResponse = await postJson(
     owner.token,

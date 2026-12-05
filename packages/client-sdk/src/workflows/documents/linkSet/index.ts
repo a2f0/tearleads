@@ -204,6 +204,7 @@ async function resolveLinkSetContentKeyState(input: {
   readonly dekLogApi?: DocumentDekLogApi | undefined;
   readonly operation: DocumentLinkSetMutationOperation;
   readonly resolveProjectionUserKey?: ProjectionUserKeyResolver | undefined;
+  readonly trustedLocalProjection?: boolean | undefined;
   readonly writerAuthorization?:
     | DocumentWriterProjectionAuthorization
     | undefined;
@@ -231,6 +232,7 @@ async function resolveLinkSetContentKeyState(input: {
         currentContentKey,
         documentId: input.writerProjection.documentId,
         resolveUserKey: input.resolveProjectionUserKey,
+        trustedLocalProjection: input.trustedLocalProjection,
         writerAuthorization: input.writerAuthorization,
       })
     : undefined;
@@ -308,6 +310,7 @@ export async function buildMaterializedDocumentLinkSetMutationPlan(
       dekLogApi: input.dekLogApi,
       operation: input.operation,
       resolveProjectionUserKey: input.resolveProjectionUserKey,
+      trustedLocalProjection: input.trustedLocalProjection,
       writerAuthorization,
       writerProjection: input.writerProjection,
     });

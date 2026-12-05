@@ -57,9 +57,10 @@ The registered configuration allows three writes, each truthful or an
 overclaim, and three rotation attempts. A rotation's author has judged a
 prefix of the log for its cursor and built its baseline from a prefix no
 longer than that, as a device whose history predates its latest pull does.
-An empty baseline is sent only with a cursor; the unlink that carries no
-baseline is [EmptyFrontierUnlink](./EmptyFrontierUnlink.md). The run explores
-531 distinct states.
+An empty baseline is sent only with a cursor; baseline-free content-key
+rotations are modeled by
+[DocumentKeyringReachability](./DocumentKeyringReachability.md). The run
+explores 531 distinct states.
 
 - `RotationKeepsTruthfulOps`: no accepted baseline lacks a truthful operation
   committed before it.

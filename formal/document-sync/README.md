@@ -243,18 +243,6 @@ a connected runtime's stale copy always has something of its own left to oblige
 a read, and that every runtime's copy converges. See the
 [production mapping and negative controls](./SharedDatabaseListing.md).
 
-## Epoch Advances Without a Covering Baseline
-
-[`EmptyFrontierUnlink.tla`](./EmptyFrontierUnlink.tla)
-models the acceptance gates for the two
-[content-key](../../docs/glossary/keys.md#content-key) epoch advances that carry
-no [rotation baseline](../../docs/glossary/keys.md#rotation-baseline): a
-document unlink submitted without one, and a link that advances the epoch. Both
-require a committed frontier proved empty under the document manifest-head
-write lock, and a covering unlink's baseline is refused when it falls short of
-the committed frontier and commits whole or not at all. See the
-[mapping, negative controls, and bounds](./EmptyFrontierUnlink.md).
-
 ## Staged Baseline Commit
 
 [`StagedBaselineCommit.tla`](./StagedBaselineCommit.tla)
