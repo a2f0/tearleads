@@ -4,6 +4,9 @@
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
+  "exports": {
+    "./harness/*": "./src/harness/*.ts"
+  },
   "scripts": {
     "test": "bun test src --parallel=4 --timings=test-timings.json"
   },

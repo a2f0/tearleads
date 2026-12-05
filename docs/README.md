@@ -134,5 +134,7 @@ terms.
   and [audit usage receipts](developer/audits/audit-usage-receipts.md).
 - [Multi-party keying scenarios](../packages/bob-and-alice/README.md): real
   SDK clients against the real API, checked against a reference access model.
+- [Fault and restore scenarios](../packages/chaos-monkey/README.md): the same
+  clients after the API's database is restored or tampered with.
 - [Formal models](../formal/README.md) and the
   [script index](../scripts/README.md).

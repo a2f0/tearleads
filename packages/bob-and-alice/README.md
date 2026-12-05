@@ -153,7 +153,8 @@ for irreversible purge refusal, preserved newer local state and storage limits.
   records those as the device's own refused edits and accepts them on that
   device and document alone while it lacks write access.
 - Every device trusts identities on first use through the SDK's own pins; no
-  scenario models a malicious API.
+  scenario models a malicious API. Database restores and tampering below the
+  API live in [chaos-monkey](../chaos-monkey/README.md).
 
 ## Running
 
