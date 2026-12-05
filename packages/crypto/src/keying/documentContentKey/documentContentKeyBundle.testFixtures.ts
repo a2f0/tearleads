@@ -1,12 +1,6 @@
-import { wrapContentKeyToContainerPublicKey } from "../../envelopes/mlKemContentKeyEnvelope";
 import { toFingerprint } from "../../primitives/fingerprint";
 import { generateSigningKeyPair } from "../../signing/generateKeyPair";
-import { deriveContainerKekWrappingPublicKey } from "../containerKek/containerKekWrapping";
-import { computeDocumentContentKeyTargetHash } from "../containerKek/documentKeyTargets";
-import {
-  computeDocumentContentKeyBundleTargetEnvelopesHash,
-  signDocumentContentKeyBundle,
-} from "./documentContentKeyBundle";
+import { signDocumentContentKeyBundle } from "./documentContentKeyBundle";
 import { deriveDocumentContentKeyCommitment } from "./documentContentKeyCommitment";
 import {
   computeDocumentContentKeyKeyringHash,
@@ -17,48 +11,12 @@ import {
   computeDocumentContentKeyPredecessorBridgeHash,
   createDocumentContentKeyPredecessorBridge,
 } from "./documentContentKeyPredecessor";
-import type { DocumentContentKeyBundleTarget } from "./documentContentKeyTypes";
 
 export function makeBundleTestKey(seed: number): Uint8Array {
   return Uint8Array.from(
     { length: 32 },
     (_unused, index) => (seed + index * 17) % 256,
   );
-}
-
-export async function makeSignedBundleTarget(input: {
-  readonly containerId: string;
-  readonly containerKeyEpoch: number;
-  readonly containerKeyEpochId: string;
-  readonly containerKek: Uint8Array;
-  readonly containerManifestHash: string;
-  readonly contentKey: Uint8Array;
-  readonly contentKeyEpoch: number;
-  readonly documentId: string;
-}): Promise<DocumentContentKeyBundleTarget> {
-  const containerKeyPublicKey = await deriveContainerKekWrappingPublicKey({
-    containerId: input.containerId,
-    keyMaterial: input.containerKek,
-  });
-  const wrapped = await wrapContentKeyToContainerPublicKey({
-    binding: {
-      kind: "Document",
-      objectId: input.documentId,
-      contentKeyEpoch: input.contentKeyEpoch,
-      containerId: input.containerId,
-      containerKeyEpochId: input.containerKeyEpochId,
-    },
-    containerKeyPublicKey,
-    contentKey: input.contentKey,
-  });
-  return {
-    containerId: input.containerId,
-    containerManifestHash: input.containerManifestHash,
-    containerKeyEpochId: input.containerKeyEpochId,
-    containerKeyEpoch: input.containerKeyEpoch,
-    wrappedKey: wrapped.wrappedKey,
-    wrappingMetadata: wrapped.wrappingMetadata,
-  };
 }
 
 async function makeEpochKeys(documentId: string) {
@@ -91,6 +49,8 @@ export async function makeEpoch2BundleFixture(documentId = "doc-bundle-2") {
   const signerKeyFingerprint = await toFingerprint(signer.signingPublicKey);
   const organizationId = "org-1";
   const linkSetManifestHash = "3".repeat(64);
+  const openingContainerManifestHashes = ["c".repeat(64)];
+  const authorizingManifestHashes = ["c".repeat(64), "d".repeat(64)];
   const keys = await makeEpochKeys(documentId);
 
   const bridge = await createDocumentContentKeyPredecessorBridge({
@@ -118,26 +78,6 @@ export async function makeEpoch2BundleFixture(documentId = "doc-bundle-2") {
     successorContentKey: keys.key2,
     successorContentKeyCommitment: keys.commitment2,
   });
-  const targetA = await makeSignedBundleTarget({
-    containerId: "container-a",
-    containerKeyEpoch: 2,
-    containerKeyEpochId: "kek-a-2",
-    containerKek: makeBundleTestKey(40),
-    containerManifestHash: "c".repeat(64),
-    contentKey: keys.key2,
-    contentKeyEpoch: 2,
-    documentId,
-  });
-  const targetHash = await computeDocumentContentKeyTargetHash([
-    {
-      containerId: targetA.containerId,
-      containerManifestHash: targetA.containerManifestHash,
-      containerKeyEpochId: targetA.containerKeyEpochId,
-      containerKeyEpoch: targetA.containerKeyEpoch,
-    },
-  ]);
-  const targetEnvelopesHash =
-    await computeDocumentContentKeyBundleTargetEnvelopesHash([targetA]);
 
   const signed = signDocumentContentKeyBundle(
     {
@@ -145,13 +85,13 @@ export async function makeEpoch2BundleFixture(documentId = "doc-bundle-2") {
       documentId,
       organizationId,
       linkSetManifestHash,
-      targetHash,
+      openingContainerManifestHashes,
+      authorizingManifestHashes,
       contentKeyEpoch: 2,
       contentKeyCommitment: keys.commitment2,
       predecessorBridgeHash:
         await computeDocumentContentKeyPredecessorBridgeHash(bridge),
       sealedKeyringHash: await computeDocumentContentKeyKeyringHash(keyring),
-      targetEnvelopesHash,
       signerUserId: "user-alice",
       signerDeviceId: "device-alice-1",
       signerKeyFingerprint,
@@ -166,11 +106,11 @@ export async function makeEpoch2BundleFixture(documentId = "doc-bundle-2") {
     documentId,
     organizationId,
     linkSetManifestHash,
-    targetHash,
+    openingContainerManifestHashes,
+    authorizingManifestHashes,
     ...keys,
     bridge,
     keyring,
-    targetA,
     signed,
   };
 }

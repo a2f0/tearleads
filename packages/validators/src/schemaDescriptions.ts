@@ -6,6 +6,7 @@ import "./schemaDescriptions/containers";
 import "./schemaDescriptions/devicePairing";
 import "./schemaDescriptions/documentBaselineStages";
 import "./schemaDescriptions/documentPullQueries";
+import "./schemaDescriptions/documentContentKeys";
 import "./schemaDescriptions/documents";
 import "./schemaDescriptions/organizations";
 import "./schemaDescriptions/root";

@@ -5,17 +5,15 @@ import type {
 import type { HistorySegmentSizes } from "@tearleads/loro";
 import type {
   AccessManifestBundleWireResponse,
-  DocumentContentKeyBundleResponse,
-  DocumentKekTargetsResponse,
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
 import { documentKekTargetsFromContentKeyBundle } from "@tearleads/validators/response";
 import { MAX_DOCUMENT_SYNC_REQUEST_BYTES } from "@tearleads/validators/util";
 import { assertDocumentKekPathsCurrent } from "../../../data/documents/shared/containerKek/containerKekCurrency";
+import type { DocumentDekLogApi } from "../../../data/documents/shared/documentDek";
 import {
   assertDocumentWriterProjectionConsistent,
   authorizingContainerPathRefs,
-  buildRotatedDocumentContentKeyBundle,
   ContainerKekHistoryUnavailableError,
   collectContainerKeksForDocumentSync,
   DocumentHistoryUnavailableError,
@@ -38,25 +36,21 @@ import type { DocumentWriterProjectionAuthorization } from "../../../data/keying
 import type { PendingUpdateRecord } from "../../../data/persistence/documents/records";
 import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
-import { rotationBaselineSigner } from "../baselineStage/rotationBaselineSigner";
-import {
-  releaseStagedBaselineCommit,
-  reusableStagedBaselinePlan,
-} from "../baselineStage/rotationBaselineWriter";
+import { releaseStagedBaselineCommit } from "../baselineStage/rotationBaselineWriter";
 import {
   type DocumentSyncTraceEmitter,
   traceHealBlocked,
-  traceHealPlanned,
   traceStaleBundle,
   traceStaleRead,
 } from "../sync/syncTrace";
-import {
-  type StaleRecoveryBaseline,
-  writeStaleRecoveryBaseline,
-} from "./staleRecoveryBaseline";
 import { prepareDocumentOutgoingUpdates } from "./syncContentKeys";
 import { buildDocumentSyncPlan } from "./syncPlanIdentity";
 import { finalizeMaterializedDocumentSyncPlan } from "./syncPlanProjection";
+import {
+  type ResolvedSyncPlanContentMaterial,
+  resolveStaleHealMaterial,
+  type SyncPlanContext,
+} from "./syncStaleHealMaterial";
 
 /**
  * Resolves the content material a sync plan encrypts and carries. A stale
@@ -93,132 +87,11 @@ function staleBundleDocumentManifest(
   return historicalManifest;
 }
 
-interface ResolvedSyncPlanContentMaterial {
-  contentKey: Uint8Array;
-  contentKeyBundle: DocumentContentKeyBundleResponse;
-  documentKekTargets: DocumentKekTargetsResponse;
-  documentManifest: AccessManifestBundleWireResponse;
-  healedStaleContentKeyBundle: boolean;
-  pendingUpdates: readonly PendingUpdateRecord[];
-  /** The baseline a heal sends ahead of its pending updates. */
-  rotationBaseline?: StaleRecoveryBaseline;
-}
-
-/** What a plan fixes before it resolves the content it carries. */
-interface SyncPlanSigning {
-  /** The payload characters a heal's baseline may total to travel whole. */
-  readonly inlineBaselineCharacters: number;
-  readonly organizationId: string;
-  readonly signedAt: string;
-}
-
-async function resolveStaleHealMaterial(
-  input: Parameters<typeof buildMaterializedDocumentSyncPlan>[0],
-  containerKeksByEpochId: ReadonlyMap<string, Uint8Array>,
-  pendingUpdates: readonly PendingUpdateRecord[],
-  signing: SyncPlanSigning,
-): Promise<ResolvedSyncPlanContentMaterial> {
-  const staleEpoch = input.writerProjection.contentKeyBundle.contentKeyEpoch;
-  const wrap = (key: Uint8Array) =>
-    buildRotatedDocumentContentKeyBundle({
-      containerKeksByEpochId,
-      contentKey: key,
-      writerProjection: input.writerProjection,
-    });
-  let contentKey: Uint8Array = crypto.getRandomValues(new Uint8Array(32));
-  let contentKeyBundle = await wrap(contentKey);
-  // A baseline part way through a stage was encrypted under a key: the heal
-  // that goes on with it wraps that key, not a new one. It may only for the
-  // exact target set the key was wrapped for (`reusableStagedBaselinePlan`),
-  // which the bundle just built says.
-  const held = await reusableStagedBaselinePlan(
-    input.execSql,
-    input.writerProjection.documentId,
-    contentKeyBundle.contentKeyEpoch,
-    contentKeyBundle.targets,
-  );
-  if (held) {
-    contentKey = held.contentKey;
-    contentKeyBundle = await wrap(contentKey);
-  }
-  // The heal's baseline is the local document's whole history, cut into
-  // segments and sent ahead of the pending updates in the same request, or
-  // staged ahead of it when the history does not fit.
-  //
-  // A heal whose baseline does not cover the committed frontier is rejected
-  // by the server's covering-baseline gate and surfaces as a terminal queue
-  // failure. This write-bearing pass does not pull first. A device missing
-  // committed history can independently rematerialize it through predecessor
-  // KEKs on a read-only pass, then retry with a covering baseline. The
-  // coverage proof prevents a partial local view from becoming the redirect
-  // baseline.
-  const rotationBaseline = await writeStaleRecoveryBaseline({
-    api: input.baselineStageApi ?? {},
-    buildRotationSnapshot: input.buildRotationSnapshot,
-    contentKey,
-    contentKeyBundle,
-    execSql: input.execSql,
-    inlineCharacters: signing.inlineBaselineCharacters,
-    onSyncTrace: input.onSyncTrace,
-    organizationId: signing.organizationId,
-    segmentSizes: input.rotationBaselineSegmentSizes,
-    signedAt: signing.signedAt,
-    signer: rotationBaselineSigner({
-      author: { ...input.author, organizationId: signing.organizationId },
-      authorizingContainerPathRefs: authorizingContainerPathRefs(
-        input.writerProjection,
-      ),
-      contentKeyEpoch: contentKeyBundle.contentKeyEpoch,
-      documentId: contentKeyBundle.documentId,
-      expectedLinkSetManifestHash: contentKeyBundle.linkSetManifestHash,
-      expectedTargetHash: contentKeyBundle.targetHash,
-      organizationId: signing.organizationId,
-      signedAt: signing.signedAt,
-    }),
-    stillCurrent: input.stillCurrent,
-  });
-  // What the request carries of the baseline goes whole or the heal does
-  // not go: the pending updates take what room the request has left.
-  const selectedPendingUpdates = selectDocumentSyncOutgoingBatch(
-    pendingUpdates,
-    {
-      // A group measured to fit before it was encrypted may be a little
-      // over once it is; the request's exact byte check decides that.
-      reservedDataCharacters: Math.min(
-        MAX_DOCUMENT_SYNC_REQUEST_BYTES,
-        rotationBaseline.segments.reduce(
-          (sum, segment) => sum + segment.encryptedData.length,
-          0,
-        ),
-      ),
-      reservedUpdateCount: rotationBaseline.segments.length,
-    },
-  );
-  traceHealPlanned(input.onSyncTrace, {
-    documentId: input.writerProjection.documentId,
-    fromEpoch: staleEpoch,
-    segments: rotationBaseline.segments.length,
-    toEpoch: contentKeyBundle.contentKeyEpoch,
-    updates: selectedPendingUpdates.length,
-  });
-  return {
-    contentKey,
-    contentKeyBundle,
-    documentKekTargets: input.writerProjection.documentKekTargets,
-    documentManifest: input.writerProjection.documentManifest,
-    healedStaleContentKeyBundle: true,
-    pendingUpdates: selectedPendingUpdates,
-    rotationBaseline,
-  };
-}
-
 async function resolveSyncPlanContentMaterial(
   input: Parameters<typeof buildMaterializedDocumentSyncPlan>[0],
-  collectedKeks: Awaited<
-    ReturnType<typeof collectContainerKeksForDocumentSync>
-  >,
-  signing: SyncPlanSigning,
+  context: SyncPlanContext,
 ): Promise<ResolvedSyncPlanContentMaterial> {
+  const { collectedKeks } = context;
   const allPendingUpdates = input.pendingUpdates ?? [];
   if (allPendingUpdates.length > 0) {
     assertDocumentKekPathsCurrent(input.writerProjection);
@@ -232,12 +105,7 @@ async function resolveSyncPlanContentMaterial(
       epoch: input.writerProjection.contentKeyBundle.contentKeyEpoch,
       pending: allPendingUpdates.length,
     });
-    return resolveStaleHealMaterial(
-      input,
-      collectedKeks.keksByEpochId,
-      allPendingUpdates,
-      signing,
-    );
+    return resolveStaleHealMaterial(input, allPendingUpdates, context);
   }
 
   const pendingUpdates = selectDocumentSyncOutgoingBatch(allPendingUpdates);
@@ -315,6 +183,8 @@ export async function buildMaterializedDocumentSyncPlan(
      */
     buildRotationSnapshot?: (() => Promise<Uint8Array | null>) | undefined;
     containerRekeys?: BuildDocumentSyncPlanInput["containerRekeys"];
+    /** Optional DEK-log port for wrap-backstop recovery when a keyring is damaged. */
+    dekLogApi?: DocumentDekLogApi | undefined;
     execSql?: ExecSql | undefined;
     historyMode?: "raw" | undefined;
     inlineRekeyCommitId?: string | undefined;
@@ -385,17 +255,6 @@ export async function buildMaterializedDocumentSyncPlan(
   throw staged.error;
 }
 
-/** What `buildMaterializedDocumentSyncPlan` verified before it plans. */
-interface SyncPlanContext {
-  readonly collectedKeks: Awaited<
-    ReturnType<typeof collectContainerKeksForDocumentSync>
-  >;
-  readonly signing: SyncPlanSigning;
-  readonly writerAuthorization:
-    | DocumentWriterProjectionAuthorization
-    | undefined;
-}
-
 /**
  * Resolve what the plan carries, encrypt and sign it, and hold the request
  * to its byte ceiling. `oversized` is the one failure the caller answers: a
@@ -409,15 +268,11 @@ async function planResolvedSyncContent(
   | { readonly kind: "planned"; readonly plan: MaterializedDocumentSyncPlan }
   | { readonly error: unknown; readonly kind: "oversized" }
 > {
-  const { collectedKeks, signing } = context;
+  const { signing } = context;
   const documentId = input.writerProjection.documentId;
   let material: ResolvedSyncPlanContentMaterial;
   try {
-    material = await resolveSyncPlanContentMaterial(
-      input,
-      collectedKeks,
-      signing,
-    );
+    material = await resolveSyncPlanContentMaterial(input, context);
   } catch (error) {
     // Only a stale-bundle HEAL (write-bearing) counts as a blocked recovery;
     // an ordinary pass or a stale READ failing here must not read as one in
@@ -463,6 +318,7 @@ async function planResolvedSyncContent(
       documentKekTargets,
       documentManifest,
       historyMode: input.historyMode,
+      includeEpochOpeningArtifacts: material.healedStaleContentKeyBundle,
       inlineRekeyCommitId: input.inlineRekeyCommitId,
       localVersionVector: input.localVersionVector,
       maxPageUpdates: input.maxPageUpdates,

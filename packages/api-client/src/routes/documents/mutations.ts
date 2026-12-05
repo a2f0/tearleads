@@ -1,10 +1,12 @@
 import {
   createDocumentOperation,
+  getDocumentDekLogOperation,
   getDocumentPurgeProofOperation,
   isCreateDocumentOperationRequest,
   isCreateDocumentOperationResponse,
   isDocumentLinkSetMutationOperationRequest,
   isDocumentLinkSetMutationOperationResponse,
+  isGetDocumentDekLogOperationResponse,
   isGetDocumentPurgeProofOperationResponse,
   isPurgeDocumentOperationRequest,
   isPurgeDocumentOperationResponse,
@@ -15,9 +17,28 @@ import {
   unlinkDocumentOperation,
 } from "@tearleads/validators/operation";
 
+export interface DocumentDekLogOptions {
+  readonly afterKeyEpoch?: number;
+  readonly keyringForEpoch?: number;
+}
+
 export interface DocumentPurgeProofOptions {
   readonly documentCheckpointManifestHash?: string;
 }
+
+export const documentDekLog = {
+  isResponse: isGetDocumentDekLogOperationResponse,
+  method: getDocumentDekLogOperation.method,
+  path: (documentId: string, options: DocumentDekLogOptions = {}) =>
+    operationRequestPathWithQuery(
+      getDocumentDekLogOperation,
+      { documentId },
+      {
+        afterKeyEpoch: options.afterKeyEpoch,
+        keyringForEpoch: options.keyringForEpoch,
+      },
+    ),
+} as const;
 
 export const documentCreate = {
   isRequest: isCreateDocumentOperationRequest,

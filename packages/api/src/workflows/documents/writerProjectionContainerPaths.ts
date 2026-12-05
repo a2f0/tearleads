@@ -1,13 +1,15 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { gatherWithExecutor } from "@tearleads/api-shared/postgres";
+import type { ContainerAccessLevel } from "@tearleads/crypto";
 import type { ContainerKeyingPathResponse } from "@tearleads/validators/response";
 import {
   type ContainerWriterProjectionContext,
   ContainerWriterProjectionError,
-  resolveContainerReaderKeyingPath,
+  resolveContainerReaderKeyingPathWithAccess,
 } from "../containers/writerProjection";
 
 interface AuthorizingContainerPathCandidates {
+  readonly hasWriteAccess: boolean;
   readonly paths: ContainerKeyingPathResponse[];
 }
 
@@ -20,11 +22,16 @@ export async function resolveAuthorizingContainerPathCandidates(input: {
   const results = await gatherWithExecutor(
     input.executor,
     input.containerIds,
-    async (containerId): Promise<ContainerKeyingPathResponse | null> => {
+    async (
+      containerId,
+    ): Promise<{
+      readonly accessLevel: ContainerAccessLevel;
+      readonly path: ContainerKeyingPathResponse;
+    } | null> => {
       try {
         // Document sync also uses this projection for read-only pulls. Mutations
         // still verify write access before accepting document updates.
-        return await resolveContainerReaderKeyingPath({
+        return await resolveContainerReaderKeyingPathWithAccess({
           containerId,
           context: input.context,
           executor: input.executor,
@@ -42,9 +49,13 @@ export async function resolveAuthorizingContainerPathCandidates(input: {
     },
   );
 
+  const authorized = results.filter(
+    (entry): entry is NonNullable<typeof entry> => entry !== null,
+  );
   return {
-    paths: results.flatMap((projection) =>
-      projection === null ? [] : [projection],
+    hasWriteAccess: authorized.some(
+      (entry) => entry.accessLevel === "write" || entry.accessLevel === "admin",
     ),
+    paths: authorized.map((entry) => entry.path),
   };
 }

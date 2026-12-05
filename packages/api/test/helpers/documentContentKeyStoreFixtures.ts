@@ -31,9 +31,11 @@ import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-w
 import { eq } from "drizzle-orm";
 import type { DocumentContentKeyTargetEnvelope } from "../../src/access/read/documentContentKeyStore";
 import type { resolveCurrentDocumentKekTargets } from "../../src/access/read/documentKekTargets";
+import type { StoreDocumentContentKeyBundleInput } from "../../src/access/shared/internal/documentContentKeyBundleWrites";
 import { storeVerifiedAccessManifest } from "../../src/access/write/accessManifestStore";
 import { contentKeyEnvelopeFixture } from "./contentKeyEnvelope";
 import { hashOf } from "./keyingLabelHash";
+import { buildSignedDocumentContentKeyBundleArtifacts } from "./signedDocumentContentKeyBundleFixture";
 
 type ContainerManifestEventBody =
   | ContainerGrantAccessEventBody
@@ -306,6 +308,71 @@ export async function insertContainerKeyEpoch(input: {
     createdByEventHash: manifest.eventHash,
     createdByManifestHash: input.manifestHash,
   });
+}
+
+const STORE_FIXTURE_SIGNER_USER_ID = "00000000-0000-4000-8000-000000000101";
+const storeFixtureSigning = generateSigningSeedAndKeyPair();
+let storeFixtureSignerFingerprintPromise: Promise<string> | null = null;
+
+function storeFixtureSignerFingerprint(): Promise<string> {
+  storeFixtureSignerFingerprintPromise ??= toFingerprint(
+    storeFixtureSigning.signingPublicKey,
+  );
+  return storeFixtureSignerFingerprintPromise;
+}
+
+export async function signedDocumentContentKeyBundleInput(input: {
+  readonly carried?: StoreDocumentContentKeyBundleInput["carried"];
+  readonly contentKeyCommitment?: string | undefined;
+  readonly contentKeyEpoch: number;
+  readonly documentId: string;
+  readonly includeSignedBundle?: boolean | undefined;
+  readonly linkSetManifestHash?: string | undefined;
+  readonly openingContainerManifestHashes?: readonly string[] | undefined;
+  readonly targetHash?: string | undefined;
+  readonly targets: readonly DocumentContentKeyTargetEnvelope[];
+  readonly resolvedTargets: Awaited<
+    ReturnType<typeof resolveCurrentDocumentKekTargets>
+  >;
+}): Promise<StoreDocumentContentKeyBundleInput> {
+  const fingerprint = await storeFixtureSignerFingerprint();
+  const linkSetManifestHash =
+    input.linkSetManifestHash ?? input.resolvedTargets.linkSetManifestHash;
+  const targetHash =
+    input.targetHash ?? input.resolvedTargets.documentKeyTargetHash;
+  const artifacts = await buildSignedDocumentContentKeyBundleArtifacts({
+    contentKeyCommitment: input.contentKeyCommitment,
+    contentKeyEpoch: input.contentKeyEpoch,
+    documentId: input.documentId,
+    linkSetManifestHash,
+    openingContainerManifestHashes:
+      input.openingContainerManifestHashes ??
+      input.resolvedTargets.linkedContainerManifestHashes,
+    organizationId: input.resolvedTargets.organizationId,
+    signer: {
+      fingerprint,
+      signing: storeFixtureSigning,
+      userId: STORE_FIXTURE_SIGNER_USER_ID,
+    },
+  });
+  return {
+    actorUserId: STORE_FIXTURE_SIGNER_USER_ID,
+    ...(input.carried ? { carried: input.carried } : {}),
+    contentKeyCommitment: artifacts.contentKeyCommitment,
+    contentKeyEpoch: input.contentKeyEpoch,
+    documentId: input.documentId,
+    linkSetManifestHash,
+    ...(input.includeSignedBundle === false
+      ? {}
+      : {
+          predecessorBridge: artifacts.predecessorBridge,
+          sealedKeyring: artifacts.sealedKeyring,
+          signedBundle: artifacts.signedBundle,
+        }),
+    resolveSignerPublicKey: async () => storeFixtureSigning.signingPublicKey,
+    targetHash,
+    targets: input.targets,
+  };
 }
 
 export function targetEnvelopes(

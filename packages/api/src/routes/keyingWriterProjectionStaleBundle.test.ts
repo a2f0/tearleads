@@ -132,6 +132,7 @@ test("a write-bearing sync heals the stale bundle at the next content-key epoch"
   // so a plain update may anchor the advance.
   const healedBundle = await buildHealedContentKeyBundle({
     created,
+    owner,
     revokedKek,
     revokedManifestHash: revokedManifest.manifestHash,
   });

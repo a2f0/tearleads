@@ -91,10 +91,13 @@ export const blobContentKeyEpochs = pgTable(
  * - `wrappedKey`: Blob content key encrypted/wrapped for the container KEK.
  * - `wrappingMetadata`: Canonical metadata needed by the client to unwrap
  *   `wrappedKey`; current clients use suite
- *   `tearleads.blob.content-key-wrap.aes-256-gcm-container-kek` with an
- *   AES-GCM IV. The wrap's authenticated data binds the suite, blob id,
- *   content-key epoch and target container epoch, so it opens for no other
- *   blob, epoch or target; bindings of the same blob share the key.
+ *   `tearleads.blob.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
+ *   with a canonical 1,568-byte ML-KEM-1024 `kemCipherText` encapsulated to
+ *   the target container's signed `containerKeyPublicKey`. The wrap's HKDF
+ *   info and AES-GCM authenticated data bind the suite, blob id, content-key
+ *   epoch, target container epoch, and container public-key fingerprint, so it
+ *   opens for no other blob, epoch, or target; bindings of the same blob share
+ *   the key.
  *
  * Indexes:
  * - `blobContentKeyEpochId` supports loading the full target set for an epoch.

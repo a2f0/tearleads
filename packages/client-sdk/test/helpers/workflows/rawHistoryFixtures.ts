@@ -1,12 +1,16 @@
 import { expect } from "bun:test";
-import { computeDocumentContentKeyTargetHash } from "@tearleads/crypto";
+import {
+  computeDocumentContentKeyTargetHash,
+  verifyDocumentContentKeyKeyringEntry,
+} from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createDocument, encodeVersionVector } from "@tearleads/loro";
 import { asContainerMutationFixture } from "@tearleads/test-utils";
-import {
-  buildRotatedDocumentContentKeyBundle,
-  collectContainerKeksForDocumentSync,
-} from "../../../src/data/documents/shared/projection";
+import type { DocumentContentKeyBundleResponse } from "@tearleads/validators/response";
+import { sealRotatedDocumentContentKeyBundleArtifacts } from "../../../src/data/documents/shared/documentDek";
+import { buildRotatedDocumentContentKeyBundle } from "../../../src/data/documents/shared/projection";
+import { deriveDocumentContentKeyCommitment } from "../../../src/data/documents/shared/sync/contentKeyCommitment";
+import type { DocumentCreateAuthor } from "../../../src/data/documents/shared/types";
 import { sqlDocumentsPersistence } from "../../../src/data/persistence/documents/documentsPersistence";
 import type { ExecSql } from "../../../src/data/sqlite/sqlSchema";
 import type { createRemoteHistoryFixture } from "../../../src/stores/documents/documentStore/documentStore.testFixtures";
@@ -78,22 +82,83 @@ export async function createForgedRotationBaseline(
 }
 
 /**
+ * Replaces a rotated bundle's sealed keyring and signed bundle with a valid
+ * writer-signed keyring carrying a synthetic non-matching epoch-1 entry so
+ * raw-history fallback tests exercise `response.contentKeyBundles` rather than
+ * short-circuiting through the current epoch's O(1) DEK keyring.
+ */
+async function withNonMatchingKeyringForRawHistoryFallback(input: {
+  readonly author: DocumentCreateAuthor;
+  readonly bundle: DocumentContentKeyBundleResponse;
+  readonly contentKey: Uint8Array;
+}): Promise<DocumentContentKeyBundleResponse> {
+  const syntheticPriorKey = crypto.getRandomValues(new Uint8Array(32));
+  const syntheticCommitment = await deriveDocumentContentKeyCommitment({
+    contentKey: syntheticPriorKey,
+    contentKeyEpoch: 1,
+    documentId: input.bundle.documentId,
+  });
+  const syntheticEntry = await verifyDocumentContentKeyKeyringEntry({
+    documentId: input.bundle.documentId,
+    entry: {
+      contentKeyCommitment: syntheticCommitment,
+      contentKeyEpoch: 1,
+      keyMaterial: syntheticPriorKey,
+    },
+    expectedCommitment: syntheticCommitment,
+  });
+  const artifacts = await sealRotatedDocumentContentKeyBundleArtifacts({
+    author: input.author,
+    authorizingManifestHashes:
+      input.bundle.signedBundle.authorizingManifestHashes,
+    documentId: input.bundle.documentId,
+    linkSetManifestHash: input.bundle.signedBundle.linkSetManifestHash,
+    openingContainerManifestHashes:
+      input.bundle.signedBundle.openingContainerManifestHashes,
+    organizationId: input.author.organizationId,
+    priorEntries: [syntheticEntry],
+    signedAt: input.bundle.signedBundle.signedAt,
+    successorContentKey: input.contentKey,
+    successorEpoch: input.bundle.contentKeyEpoch,
+  });
+  return {
+    ...input.bundle,
+    contentKeyCommitment: artifacts.contentKeyCommitment,
+    predecessorBridge: artifacts.predecessorBridge,
+    sealedKeyring: artifacts.sealedKeyring,
+    signedBundle: {
+      ...artifacts.signedBundle,
+      authorizingManifestHashes: [
+        ...artifacts.signedBundle.authorizingManifestHashes,
+      ],
+      openingContainerManifestHashes: [
+        ...artifacts.signedBundle.openingContainerManifestHashes,
+      ],
+    },
+  };
+}
+
+/**
  * The fixture after a content-key rotation whose retained predecessor bundle
  * the server serves malformed: one target's wrapped key is not a key.
  */
 export async function createMalformedHistoricalBundleFixture(
   fixture: RemoteHistoryFixture,
 ) {
-  const collectedKeks = await collectContainerKeksForDocumentSync({
-    secretKey: fixture.secretKey,
-    trustedLocalProjection: true,
-    writerProjection: fixture.writerProjection,
-  });
-  const currentContentKeyBundle = await buildRotatedDocumentContentKeyBundle({
-    containerKeksByEpochId: collectedKeks.keksByEpochId,
-    contentKey: crypto.getRandomValues(new Uint8Array(32)),
-    writerProjection: fixture.writerProjection,
-  });
+  const rotatedKey = crypto.getRandomValues(new Uint8Array(32));
+  const currentContentKeyBundle =
+    await withNonMatchingKeyringForRawHistoryFallback({
+      author: fixture.author,
+      bundle: await buildRotatedDocumentContentKeyBundle({
+        author: fixture.author,
+        contentKey: rotatedKey,
+        organizationId: fixture.author.organizationId,
+        priorContentKey: fixture.contentKey,
+        signedAt: "2026-12-04T00:00:00.000Z",
+        writerProjection: fixture.writerProjection,
+      }),
+      contentKey: rotatedKey,
+    });
   const [historicalTarget, ...otherHistoricalTargets] =
     fixture.writerProjection.contentKeyBundle.targets;
   if (!historicalTarget) {
@@ -203,13 +268,20 @@ export async function createUnreachableEpochFixture(input: {
     ],
     documentKekTargets,
   };
-  const currentContentKeyBundle = await buildRotatedDocumentContentKeyBundle({
-    containerKeksByEpochId: new Map([
-      [currentTarget.containerKeyEpochId, rekeyed.containerKey],
-    ]),
-    contentKey: crypto.getRandomValues(new Uint8Array(32)),
-    writerProjection: rotatedProjection,
-  });
+  const rotatedKey = crypto.getRandomValues(new Uint8Array(32));
+  const currentContentKeyBundle =
+    await withNonMatchingKeyringForRawHistoryFallback({
+      author: fixture.author,
+      bundle: await buildRotatedDocumentContentKeyBundle({
+        author: fixture.author,
+        contentKey: rotatedKey,
+        organizationId: fixture.author.organizationId,
+        priorContentKey: fixture.contentKey,
+        signedAt: "2026-12-04T00:00:00.000Z",
+        writerProjection: rotatedProjection,
+      }),
+      contentKey: rotatedKey,
+    });
   return {
     ...fixture,
     response: {

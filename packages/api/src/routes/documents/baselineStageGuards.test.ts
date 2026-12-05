@@ -36,7 +36,6 @@ import {
   baselineSegmentRanges,
   createSignedBaselineGroup,
 } from "../../../test/helpers/documentBaselineGroups";
-import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../../test/helpers/documentEnvelopeFixture";
 import { sharedWriterDocument } from "../../../test/helpers/documentPeerOwnership";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { buildRootRevokeRequest } from "../../../test/helpers/keyingWriterProjectionRevoke";
@@ -108,7 +107,7 @@ test("a stage route takes only canonical ids, and a stage is rooted in the store
     documentId: upper,
     request: {
       ...stage,
-      contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+      contentKeyCommitment: created.contentKeyBundle.contentKeyCommitment,
     },
     userId: owner.userId,
   });

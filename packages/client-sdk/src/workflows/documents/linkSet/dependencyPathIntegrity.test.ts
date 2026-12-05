@@ -91,6 +91,7 @@ async function linkedHeadProjection(
   const linkResponse = await createLinkSetResponseFromRequest(
     initialProjection.documentId,
     linked.plan.request,
+    initialProjection.contentKeyBundle,
   );
   return {
     ...initialProjection,
@@ -336,6 +337,7 @@ test("a stale dependency path never replaces the authorizing path for its leaf",
     const malloryResponse = await createLinkSetResponseFromRequest(
       initialProjection.documentId,
       malloryLink.plan.request,
+      initialProjection.contentKeyBundle,
     );
     const served = (
       childPath: ContainerWriterProjectionResponse,

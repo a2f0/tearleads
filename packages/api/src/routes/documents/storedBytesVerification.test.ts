@@ -6,10 +6,9 @@ import {
   unwrapContainerKekPath,
 } from "@tearleads/client-sdk";
 import {
-  DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-  wrapContentKey,
+  deriveContainerKekWrappingPublicKey,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
 import { writerResolver } from "../../../test/helpers/coldSdkRematerialization";
@@ -117,20 +116,23 @@ test("a cold device verifies every hash-acknowledged write from its stored bytes
         if (target.containerId !== child.containerId) return target;
         const childKey = childKeys.get(target.containerKeyEpochId);
         if (!childKey) throw new Error("Expected the rekeyed child KEK");
-        const wrapped = await wrapContentKey(created.contentKey, childKey, {
-          kind: "Document",
-          objectId: created.documentId,
-          contentKeyEpoch: request.contentKeyBundle.contentKeyEpoch,
-          containerId: target.containerId,
-          containerKeyEpochId: target.containerKeyEpochId,
+        const wrapped = await wrapContentKeyToContainerPublicKey({
+          binding: {
+            kind: "Document",
+            objectId: created.documentId,
+            contentKeyEpoch: request.contentKeyBundle.contentKeyEpoch,
+            containerId: target.containerId,
+            containerKeyEpochId: target.containerKeyEpochId,
+          },
+          containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
+            containerId: target.containerId,
+            keyMaterial: childKey,
+          }),
+          contentKey: created.contentKey,
         });
         return {
           ...target,
-          wrappedKey: bytesToBase64(wrapped.ciphertext),
-          wrappingMetadata: {
-            suite: DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-            iv: bytesToBase64(wrapped.iv),
-          },
+          ...wrapped,
         };
       }),
     );

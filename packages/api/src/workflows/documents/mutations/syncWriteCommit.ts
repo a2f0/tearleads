@@ -453,6 +453,7 @@ export async function commitSyncDocumentWrites(
       executor: input.tx,
       lockedTargets,
       request: input.request,
+      userId: input.userId,
     });
   const appendResult = await appendDocumentUpdates({
     accessEpoch: resolveSyncAccessEpoch({ currentTargets, writeAuthorization }),

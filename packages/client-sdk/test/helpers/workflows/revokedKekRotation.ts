@@ -253,6 +253,20 @@ export async function createDocumentAfterRevoke(
         createdDocument.plan.request.contentKeyBundle.contentKeyEpoch,
       linkSetManifestHash:
         createdDocument.plan.request.contentKeyBundle.linkSetManifestHash,
+      predecessorBridge:
+        createdDocument.plan.contentKeyArtifacts.predecessorBridge,
+      sealedKeyring: createdDocument.plan.contentKeyArtifacts.sealedKeyring,
+      signedBundle: {
+        ...createdDocument.plan.contentKeyArtifacts.signedBundle,
+        authorizingManifestHashes: [
+          ...createdDocument.plan.contentKeyArtifacts.signedBundle
+            .authorizingManifestHashes,
+        ],
+        openingContainerManifestHashes: [
+          ...createdDocument.plan.contentKeyArtifacts.signedBundle
+            .openingContainerManifestHashes,
+        ],
+      },
       targetHash: createdDocument.plan.request.contentKeyBundle.targetHash,
       targets: [...createdDocument.plan.request.contentKeyBundle.targets],
     },

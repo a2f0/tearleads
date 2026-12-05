@@ -23,6 +23,7 @@ export {
 
 type DocumentMutationPlan = Pick<
   DocumentCreatePlan,
+  | "contentKeyArtifacts"
   | "documentId"
   | "event"
   | "eventHash"
@@ -102,6 +103,22 @@ function acknowledgedDocumentMutationFromPlan(input: {
       contentKeyCommitment: input.contentKeyCommitment,
       contentKeyEpoch: input.contentKeyEpoch,
       linkSetManifestHash: plan.manifestHash,
+      predecessorBridge: plan.contentKeyArtifacts.predecessorBridge
+        ? { ...plan.contentKeyArtifacts.predecessorBridge }
+        : null,
+      sealedKeyring: plan.contentKeyArtifacts.sealedKeyring
+        ? { ...plan.contentKeyArtifacts.sealedKeyring }
+        : null,
+      signedBundle: {
+        ...plan.contentKeyArtifacts.signedBundle,
+        authorizingManifestHashes: [
+          ...plan.contentKeyArtifacts.signedBundle.authorizingManifestHashes,
+        ],
+        openingContainerManifestHashes: [
+          ...plan.contentKeyArtifacts.signedBundle
+            .openingContainerManifestHashes,
+        ],
+      },
       targetHash: plan.targetHash,
       targets: input.contentKeyTargets.map((target) => ({ ...target })),
     },

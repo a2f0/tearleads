@@ -19,7 +19,6 @@ import type {
   CreatedDocumentFixture,
   LinkedDocumentFixture,
 } from "./documentAcknowledgementFixture";
-import { CONTENT_KEY_COMMITMENT_FIXTURE } from "./documentEnvelopeFixture";
 import { createSignedAtomicRotationBaseline } from "./documentUpdateRequests";
 import {
   accessManifestFromContainerResponse,
@@ -29,6 +28,7 @@ import {
   type StoredRootFixture,
 } from "./keyingWriterProjectionKit";
 import { rememberRequestManifest } from "./requestManifests";
+import { buildSignedDocumentContentKeyBundleArtifacts } from "./signedDocumentContentKeyBundleFixture";
 import type { StoredContainerMutation } from "./storedContainerMutation";
 
 export async function buildDocumentLinkRequest(input: {
@@ -254,8 +254,19 @@ export async function buildDocumentUnlinkRequest(input: {
     remainingTarget,
   ]);
   const contentKeyEpoch = input.linkedDocument.contentKeyEpoch + 1;
-  const contentKeyCommitment =
-    input.contentKeyCommitment ?? CONTENT_KEY_COMMITMENT_FIXTURE;
+  const bundleArtifacts = await buildSignedDocumentContentKeyBundleArtifacts({
+    authorizingManifestHashes: remainingContainerPath.map(
+      (bundle) => bundle.manifestHash,
+    ),
+    contentKeyCommitment: input.contentKeyCommitment,
+    contentKeyEpoch,
+    documentId,
+    linkSetManifestHash: manifestHash,
+    openingContainerManifestHashes: [remainingTarget.containerManifestHash],
+    organizationId: state.organizationId,
+    signer: input.owner,
+  });
+  const contentKeyCommitment = bundleArtifacts.contentKeyCommitment;
   const rotationBaseline = await createSignedAtomicRotationBaseline({
     dependencyManifestHashes: remainingContainerPath.map(
       (bundle) => bundle.manifestHash,
@@ -291,7 +302,7 @@ export async function buildDocumentUnlinkRequest(input: {
         })),
       ],
       contentKeyBundle: {
-        contentKeyCommitment,
+        ...bundleArtifacts,
         contentKeyEpoch,
         linkSetManifestHash: manifestHash,
         targetHash,

@@ -7,16 +7,15 @@ import {
   unwrapContainerKekPath,
 } from "@tearleads/client-sdk";
 import {
-  BLOB_CONTENT_KEY_WRAP_SUITE,
   computeAccessManifestHash,
   computeBlobContentKeyTargetHash,
   computeDocumentContentKeyTargetHash,
+  deriveContainerKekWrappingPublicKey,
   deriveDocumentLinkSetManifest,
   readKeyingCanonicalJson,
   type VerifiedDocumentLinkSetManifest,
-  wrapContentKey,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestExecSql, createTestUser } from "@tearleads/test-utils";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { trustedResolver } from "../../../test/helpers/coldSdkRematerialization";
@@ -269,12 +268,19 @@ test("SDK decrypts multi-container attachment after inaccessible sibling recite 
     });
     const c3Key = c3Keys.get(c3Kek.containerKeyEpochId);
     if (!c3Key) throw new Error("Expected C3 KEK");
-    const wrappedForC3 = await wrapContentKey(blobContentKey, c3Key, {
-      containerId: c3Id,
-      containerKeyEpochId: c3Kek.containerKeyEpochId,
-      contentKeyEpoch: 1,
-      kind: "Blob",
-      objectId: uploaded.blobId,
+    const wrappedForC3 = await wrapContentKeyToContainerPublicKey({
+      binding: {
+        containerId: c3Id,
+        containerKeyEpochId: c3Kek.containerKeyEpochId,
+        contentKeyEpoch: 1,
+        kind: "Blob",
+        objectId: uploaded.blobId,
+      },
+      containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
+        containerId: c3Id,
+        keyMaterial: c3Key,
+      }),
+      contentKey: blobContentKey,
     });
     const prevC1Wrap = bindingBefore.contentKeyBundle.targets.find(
       (t) => t.containerId === c1.containerId,
@@ -310,11 +316,7 @@ test("SDK decrypts multi-container attachment after inaccessible sibling recite 
               containerKeyEpoch: c3Kek.containerKeyEpoch,
               containerKeyEpochId: c3Kek.containerKeyEpochId,
               containerManifestHash: c3Bundle.manifestHash,
-              wrappedKey: bytesToBase64(wrappedForC3.ciphertext),
-              wrappingMetadata: {
-                iv: bytesToBase64(wrappedForC3.iv),
-                suite: BLOB_CONTENT_KEY_WRAP_SUITE,
-              },
+              ...wrappedForC3,
             },
           ],
         },
@@ -423,8 +425,9 @@ test("SDK decrypts multi-container attachment after inaccessible sibling recite 
     );
     expect(linkRes.status).toBe(200);
 
-    // 5. Bob fetches fresh projection + attachments; C1_M2 is absent from Bob's
-    //    accessible container history, yet decryption SUCCEEDS via signed blobRewraps!
+    // 5. Bob fetches fresh projection + attachments; C1 stays outside Bob's
+    //    authorizing paths (public manifest path only via Option 2B), yet
+    //    decryption SUCCEEDS!
     bobApi.clearWriterProjectionCaches();
     const bobProjAfter = await bobApi.getDocumentWriterProjection(
       doc.documentId,
@@ -437,8 +440,13 @@ test("SDK decrypts multi-container attachment after inaccessible sibling recite 
       throw new Error("Expected Bob projection and attachment after link");
     }
     expect(
-      bobProjAfter.documentContainerManifestHistory.map((b) => b.manifestHash),
-    ).not.toContain(c1ManifestHash2);
+      bobProjAfter.authorizingContainerPaths.map((p) => p.containerId),
+    ).not.toContain(c1.containerId);
+    expect(
+      bobProjAfter.linkedContainerPublicPaths?.map(
+        (p) => p.path.at(-1)?.manifestHash,
+      ),
+    ).toContain(c1ManifestHash2);
     expect(
       await bobBlobs.decryptDocumentAttachmentBlob({
         binding: bindingAfter,

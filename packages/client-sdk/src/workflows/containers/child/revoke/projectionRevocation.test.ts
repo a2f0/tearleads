@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import {
   type AccessEvent,
-  BLOB_CONTENT_KEY_WRAP_SUITE,
+  BLOB_CONTENT_KEY_KEM_WRAP_SUITE,
   computeAccessEventHash,
   computeBlobAccessManifestHash,
   computeWriteHeaderHash,
-  unwrapContentKey,
+  unwrapContentKeyFromContainerKek,
   type WriteHeader,
 } from "@tearleads/crypto";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
@@ -265,10 +265,16 @@ test("blobs uploaded after a revoking KEK rotation wrap only the rotated KEK", a
       throw new Error("Expected blob wrapping metadata");
     }
     const blobWrapSuite = Reflect.get(blobWrappingMetadata, "suite");
-    const blobWrapIv = Reflect.get(blobWrappingMetadata, "iv");
-    expect(blobWrapSuite).toBe(BLOB_CONTENT_KEY_WRAP_SUITE);
-    if (typeof blobWrapIv !== "string" || blobWrapIv.length === 0) {
-      throw new Error("Expected blob wrapping IV");
+    const blobWrapKemCipherText = Reflect.get(
+      blobWrappingMetadata,
+      "kemCipherText",
+    );
+    expect(blobWrapSuite).toBe(BLOB_CONTENT_KEY_KEM_WRAP_SUITE);
+    if (
+      typeof blobWrapKemCipherText !== "string" ||
+      blobWrapKemCipherText.length === 0
+    ) {
+      throw new Error("Expected blob wrapping KEM ciphertext");
     }
     expect(blobTargetEnvelope).toEqual(
       expect.objectContaining({
@@ -277,24 +283,24 @@ test("blobs uploaded after a revoking KEK rotation wrap only the rotated KEK", a
         containerKeyEpochId: rotatedContainerKeyEpochId,
       }),
     );
-    const blobWrap = {
-      iv: base64ToBytes(blobWrapIv),
-      ciphertext: base64ToBytes(blobTargetEnvelope.wrappedKey),
-    };
     const blobSealedFor = {
       ...blobTargetEnvelope,
       kind: "Blob",
       objectId: blobId,
       contentKeyEpoch: uploadedBlob.request.contentKeyBundle.contentKeyEpoch,
     } as const;
-    const ownerBlobContentKey = await unwrapContentKey(
-      blobWrap,
-      rotatedContainerKek,
-      blobSealedFor,
-    );
+    const ownerBlobContentKey = await unwrapContentKeyFromContainerKek({
+      binding: blobSealedFor,
+      containerKek: rotatedContainerKek,
+      envelope: blobTargetEnvelope,
+    });
     expect(Array.from(ownerBlobContentKey)).toEqual(Array.from(blobContentKey));
     await expect(
-      unwrapContentKey(blobWrap, previousContainerKek, blobSealedFor),
+      unwrapContentKeyFromContainerKek({
+        binding: blobSealedFor,
+        containerKek: previousContainerKek,
+        envelope: blobTargetEnvelope,
+      }),
     ).rejects.toThrow();
   } finally {
     closeProjectionDb();

@@ -8,15 +8,20 @@ import {
   documentContentKeyEpochs,
   documents,
 } from "@tearleads/api-shared/schema";
+import { computeDocumentContentKeyBundleHash } from "@tearleads/crypto";
 import { asc, eq } from "drizzle-orm";
 import {
   createVerifiedContainerManifest,
   createVerifiedDocumentLinkSetManifest,
   insertContainerKeyEpoch,
+  signedDocumentContentKeyBundleInput,
   targetEnvelopes,
 } from "../../../test/helpers/documentContentKeyStoreFixtures";
 import { traceDocumentCreate } from "../../../test/helpers/documentCreateTouchFixture";
-import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../../test/helpers/documentEnvelopeFixture";
+import {
+  fixtureDocumentContentKeyCommitment,
+  strayDocumentContentKeyEpochRow as strayEpoch,
+} from "../../../test/helpers/signedDocumentContentKeyBundleFixture";
 import {
   lockAccessManifestHeadsForShare,
   lockAccessManifestHeadsForUpdate,
@@ -85,6 +90,9 @@ async function storeFirstBundle(
     readonly contentKeyEpoch?: number;
     readonly beforeBundle?: (
       targets: Awaited<ReturnType<typeof resolveCurrentDocumentKekTargets>>,
+      storeInput: Awaited<
+        ReturnType<typeof signedDocumentContentKeyBundleInput>
+      >,
     ) => Promise<void>;
   },
 ) {
@@ -114,21 +122,17 @@ async function storeFirstBundle(
       tx,
     ),
   );
-  await input.beforeBundle?.(targets);
+  const storeInput = await signedDocumentContentKeyBundleInput({
+    ...(input.asCreate ? { carried: { kind: "identifierInserted" } } : {}),
+    contentKeyCommitment: input.contentKeyCommitment,
+    contentKeyEpoch: input.contentKeyEpoch ?? 1,
+    documentId,
+    resolvedTargets: targets,
+    targets: targetEnvelopes(targets),
+  });
+  await input.beforeBundle?.(targets, storeInput);
   const stored = await counted(() =>
-    storeDocumentContentKeyBundleInTransaction(
-      {
-        documentId,
-        contentKeyCommitment:
-          input.contentKeyCommitment ?? CONTENT_KEY_COMMITMENT_FIXTURE,
-        contentKeyEpoch: input.contentKeyEpoch ?? 1,
-        linkSetManifestHash: targets.linkSetManifestHash,
-        targetHash: targets.documentKeyTargetHash,
-        targets: targetEnvelopes(targets),
-        ...(input.asCreate ? { carried: { kind: "identifierInserted" } } : {}),
-      },
-      tx,
-    ),
+    storeDocumentContentKeyBundleInTransaction(storeInput, tx),
   );
   return { ...stored, storedLinkSetHead, targetStatements, targets };
 }
@@ -245,18 +249,6 @@ test("a create stores its first bundle without re-reading what it wrote", async 
   }
 });
 
-const strayEpoch = (
-  documentId: string,
-  contentKeyCommitment: string,
-  contentKeyEpoch = 1,
-) => ({
-  contentKeyCommitment,
-  contentKeyEpoch,
-  documentId,
-  linkSetManifestHash: "0".repeat(64),
-  targetHash: "1".repeat(64),
-});
-
 /**
  * Plant an epoch row the way every epoch writer writes one, dropping the
  * transaction's kept latest row first, so these tests never depend on
@@ -278,10 +270,31 @@ function storedEpochs(documentId: string) {
     .orderBy(asc(documentContentKeyEpochs.contentKeyEpoch));
 }
 
-// No flow leaves an epoch row for a document that has no row: purge deletes
-// a document's epochs before its row, and a bundle write needs the document's
-// head. These tests plant one anyway, and require a create's store to treat
-// it exactly as the ordinary store does.
+async function plantMatchingStrayEpoch(
+  tx: DatabaseTransaction,
+  documentId: string,
+  contentKeyCommitment: string,
+  matching: Awaited<ReturnType<typeof signedDocumentContentKeyBundleInput>>,
+) {
+  if (!matching.signedBundle) throw new Error("Expected signed bundle");
+  await plantStrayEpoch(tx, {
+    ...strayEpoch(documentId, contentKeyCommitment),
+    bundleHash: await computeDocumentContentKeyBundleHash(
+      matching.signedBundle,
+    ),
+    signedBundle: {
+      ...matching.signedBundle,
+      authorizingManifestHashes: [
+        ...matching.signedBundle.authorizingManifestHashes,
+      ],
+      openingContainerManifestHashes: [
+        ...matching.signedBundle.openingContainerManifestHashes,
+      ],
+    },
+  });
+}
+
+// Plant a stray epoch row anyway and verify create reconciles identically.
 for (const asCreate of [false, true]) {
   test(`a stray epoch row at the same epoch is reconciled the same way (create=${asCreate})`, async () => {
     // Same commitment: the row is carried, its metadata refreshed in place.
@@ -290,12 +303,13 @@ for (const asCreate of [false, true]) {
       db.transaction((tx) =>
         storeFirstBundle(tx, fixture, {
           asCreate,
-          beforeBundle: async () => {
-            await plantStrayEpoch(
+          beforeBundle: async (_targets, matching) =>
+            plantMatchingStrayEpoch(
               tx,
-              strayEpoch(fixture.documentId, CONTENT_KEY_COMMITMENT_FIXTURE),
-            );
-          },
+              fixture.documentId,
+              matching.contentKeyCommitment,
+              matching,
+            ),
         }),
       ),
     );
@@ -330,12 +344,13 @@ for (const asCreate of [false, true]) {
       db.transaction((tx) =>
         storeFirstBundle(tx, refused, {
           asCreate,
-          beforeBundle: async () => {
-            await plantStrayEpoch(
+          beforeBundle: async (_targets, matching) =>
+            plantMatchingStrayEpoch(
               tx,
-              strayEpoch(refused.documentId, "d".repeat(64)),
-            );
-          },
+              refused.documentId,
+              "d".repeat(64),
+              matching,
+            ),
         }),
       ),
     ).rejects.toThrow(
@@ -349,6 +364,10 @@ for (const asCreate of [false, true]) {
   test(`a stray epoch row at another epoch is planned against the same way (create=${asCreate})`, async () => {
     // A higher epoch makes the submitted one stale, and nothing commits.
     const stale = await newDocumentFixture();
+    const staleCommitment = await fixtureDocumentContentKeyCommitment(
+      stale.documentId,
+      2,
+    );
     await expect(
       db.transaction((tx) =>
         storeFirstBundle(tx, stale, {
@@ -356,7 +375,7 @@ for (const asCreate of [false, true]) {
           beforeBundle: async () => {
             await plantStrayEpoch(
               tx,
-              strayEpoch(stale.documentId, CONTENT_KEY_COMMITMENT_FIXTURE, 2),
+              strayEpoch(stale.documentId, staleCommitment, 2),
             );
           },
         }),
@@ -366,6 +385,10 @@ for (const asCreate of [false, true]) {
 
     // A lower epoch makes the submitted one a rotation past it.
     const rotated = await newDocumentFixture();
+    const rotatedCommitment1 = await fixtureDocumentContentKeyCommitment(
+      rotated.documentId,
+      1,
+    );
     const stored = await db.transaction((tx) =>
       storeFirstBundle(tx, rotated, {
         asCreate,
@@ -373,7 +396,7 @@ for (const asCreate of [false, true]) {
         beforeBundle: async () => {
           await plantStrayEpoch(
             tx,
-            strayEpoch(rotated.documentId, CONTENT_KEY_COMMITMENT_FIXTURE),
+            strayEpoch(rotated.documentId, rotatedCommitment1),
           );
         },
       }),
@@ -417,17 +440,13 @@ test("the latest epoch row is kept under the exclusive head until an epoch write
     expect(kept).toEqual({ result: [1, 1], statements: 1 });
 
     // An epoch this transaction writes is what its next read returns.
-    await storeDocumentContentKeyBundleInTransaction(
-      {
-        documentId,
-        contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
-        contentKeyEpoch: 2,
-        linkSetManifestHash: targets.linkSetManifestHash,
-        targetHash: targets.documentKeyTargetHash,
-        targets: targetEnvelopes(targets, "rotated"),
-      },
-      tx,
-    );
+    const epoch2Input = await signedDocumentContentKeyBundleInput({
+      contentKeyEpoch: 2,
+      documentId,
+      resolvedTargets: targets,
+      targets: targetEnvelopes(targets, "rotated"),
+    });
+    await storeDocumentContentKeyBundleInTransaction(epoch2Input, tx);
     expect(await readTwice(tx)).toEqual({ result: [2, 2], statements: 1 });
   });
   expect(await getLatestDocumentContentKeyEpoch(documentId, db)).toBe(2);

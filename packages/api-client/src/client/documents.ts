@@ -1,6 +1,7 @@
 import {
   createDocumentOperation,
   documentSyncOperation,
+  getDocumentDekLogOperation,
   linkDocumentOperation,
   unlinkDocumentOperation,
 } from "@tearleads/validators/operation";
@@ -25,8 +26,10 @@ import {
 } from "../requestInternals";
 import { withResourceRequestActivity } from "../resourceRequestActivity";
 import {
+  type DocumentDekLogOptions,
   type DocumentPurgeProofOptions,
   documentCreate,
+  documentDekLog,
   documentLink,
   documentUnlink,
 } from "../routes/documents/mutations";
@@ -111,6 +114,14 @@ export class DocumentArea {
       this.projections.delete(documentId);
       this.projectionResults.delete(documentId);
     }
+  }
+
+  getDocumentDekLog(documentId: string, options: DocumentDekLogOptions = {}) {
+    return this.context.send(
+      documentDekLog,
+      documentDekLog.path(documentId, options),
+      getDocumentDekLogOperation,
+    );
   }
 
   createDocument(

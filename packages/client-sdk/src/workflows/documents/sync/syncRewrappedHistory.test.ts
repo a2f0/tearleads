@@ -33,6 +33,7 @@ for (const historyMode of [undefined, "raw"] as const) {
           historicalPlan.plan,
         );
         const currentBundle = await sealContentKeyBundle({
+          author: fixture.author,
           bundle: fixture.writerProjection.contentKeyBundle,
           contentKey: fixture.contentKey,
           contentKeyEpoch: 2,

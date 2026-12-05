@@ -36,6 +36,7 @@ export function createMockApiClient(
     getBlobBytes: async () => null,
     getContainerWriterProjection: async () => null,
     getCurrentPrincipalPolicy: async () => null,
+    getDocumentDekLog: async () => null,
     getDocumentWriterProjection: async () => null,
     getUserIdentity: async () => null,
     getHealth: async () => null,

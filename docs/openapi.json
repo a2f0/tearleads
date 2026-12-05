@@ -545,21 +545,21 @@
             "properties": {
               "suite": {
                 "type": "string",
-                "const": "tearleads.blob.content-key-wrap.aes-256-gcm-container-kek"
+                "const": "tearleads.blob.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek"
               },
-              "iv": {
-                "type": "string",
-                "minLength": 16,
-                "maxLength": 16,
-                "pattern": "^[A-Za-z0-9+/]{16}$"
+              "kemCipherText": {
+                "maxLength": 2092,
+                "minLength": 2092,
+                "pattern": "^(?:[A-Za-z0-9+/]{4}){522}[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=$",
+                "type": "string"
               }
             },
             "required": [
               "suite",
-              "iv"
+              "kemCipherText"
             ],
             "additionalProperties": false,
-            "description": "Wrapping suite and IV needed to unwrap `wrappedKey`."
+            "description": "Wrapping suite and ML-KEM-1024 ciphertext needed to unwrap `wrappedKey`."
           }
         },
         "required": [
@@ -608,7 +608,7 @@
             "type": "object",
             "properties": {},
             "additionalProperties": {},
-            "description": "Wrapping suite and IV needed to unwrap `wrappedKey`."
+            "description": "Wrapping suite and ML-KEM-1024 ciphertext needed to unwrap `wrappedKey`."
           }
         },
         "required": [
@@ -3686,6 +3686,32 @@
             "minLength": 1,
             "description": "Document link-set manifest the targets were derived from."
           },
+          "predecessorBridge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentContentKeyPredecessorBridgeWireRecord"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required non-null when opening epoch >= 2; omitted or null at epoch 1 and on same-epoch additive links."
+          },
+          "sealedKeyring": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentContentKeyKeyringWireRecord"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required non-null when opening epoch >= 2; omitted or null at epoch 1 and on same-epoch additive links."
+          },
+          "signedBundle": {
+            "$ref": "#/components/schemas/SignedDocumentContentKeyBundleWireRecord",
+            "description": "Writer-signed content-key bundle required when opening any new epoch; optional on same-epoch additive links."
+          },
           "targetHash": {
             "type": "string",
             "minLength": 1,
@@ -3732,6 +3758,32 @@
             "minLength": 1,
             "description": "Document link-set manifest the targets were derived from."
           },
+          "predecessorBridge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentContentKeyPredecessorBridgeWireRecord"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Write-once predecessor DEK bridge for epoch >= 2, or null at epoch 1."
+          },
+          "sealedKeyring": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentContentKeyKeyringWireRecord"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sealed predecessor DEK keyring for epoch >= 2 on writer projections, or null at epoch 1 and on historical sync-page bundles."
+          },
+          "signedBundle": {
+            "$ref": "#/components/schemas/SignedDocumentContentKeyBundleWireRecord",
+            "description": "Write-once ML-DSA-87 writer-signed commitment that opened this content-key epoch."
+          },
           "targetHash": {
             "type": "string",
             "minLength": 1,
@@ -3750,11 +3802,123 @@
           "contentKeyEpoch",
           "documentId",
           "linkSetManifestHash",
+          "predecessorBridge",
+          "sealedKeyring",
+          "signedBundle",
           "targetHash",
           "targets"
         ],
         "additionalProperties": {},
         "description": "A stored content-key bundle for one document content-key epoch."
+      },
+      "DocumentContentKeyKeyringWireRecord": {
+        "type": "object",
+        "properties": {
+          "contentKeyCommitment": {
+            "maxLength": 64,
+            "type": "string",
+            "description": "Content-key commitment of the epoch that seals this keyring."
+          },
+          "contentKeyEpoch": {
+            "maximum": 65536,
+            "minimum": 2,
+            "type": "integer",
+            "description": "Content-key epoch (>= 2) whose DEK seals this keyring."
+          },
+          "documentId": {
+            "type": "string"
+          },
+          "iv": {
+            "maxLength": 16,
+            "type": "string",
+            "description": "12-byte AES-GCM IV, base64-encoded."
+          },
+          "sealed": {
+            "maxLength": 5592352,
+            "type": "string",
+            "description": "Exact-length AES-GCM ciphertext + tag (`8 + (contentKeyEpoch - 1) * 64 + 16` bytes), base64-encoded."
+          },
+          "sealingSuite": {
+            "type": "string",
+            "description": "Keyring sealing suite (`tearleads.document.content-key-keyring.aes-256-gcm-current-dek`)."
+          },
+          "version": {
+            "const": 1,
+            "type": "number"
+          }
+        },
+        "required": [
+          "contentKeyCommitment",
+          "contentKeyEpoch",
+          "documentId",
+          "iv",
+          "sealed",
+          "sealingSuite",
+          "version"
+        ],
+        "additionalProperties": {},
+        "description": "AES-256-GCM sealed keyring containing all predecessor DEKs `1..(contentKeyEpoch - 1)` under the current DEK."
+      },
+      "DocumentContentKeyPredecessorBridgeWireRecord": {
+        "type": "object",
+        "properties": {
+          "documentId": {
+            "type": "string"
+          },
+          "iv": {
+            "maxLength": 16,
+            "type": "string",
+            "description": "12-byte AES-GCM IV, base64-encoded."
+          },
+          "predecessorCommitment": {
+            "maxLength": 64,
+            "type": "string",
+            "description": "Authoritative content-key commitment of the wrapped predecessor epoch."
+          },
+          "predecessorEpoch": {
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer",
+            "description": "Predecessor content-key epoch (successorEpoch - 1)."
+          },
+          "successorCommitment": {
+            "maxLength": 64,
+            "type": "string",
+            "description": "Content-key commitment of the successor epoch that wraps the predecessor."
+          },
+          "successorEpoch": {
+            "maximum": 65536,
+            "minimum": 2,
+            "type": "integer",
+            "description": "Successor content-key epoch (>= 2)."
+          },
+          "version": {
+            "const": 1,
+            "type": "number"
+          },
+          "wrappedKey": {
+            "maxLength": 64,
+            "type": "string",
+            "description": "48-byte AES-GCM ciphertext + tag, base64-encoded."
+          },
+          "wrappingSuite": {
+            "type": "string",
+            "description": "Bridge wrapping suite (`tearleads.document.content-key-wrap.aes-256-gcm-predecessor-dek`)."
+          }
+        },
+        "required": [
+          "documentId",
+          "iv",
+          "predecessorCommitment",
+          "predecessorEpoch",
+          "successorCommitment",
+          "successorEpoch",
+          "version",
+          "wrappedKey",
+          "wrappingSuite"
+        ],
+        "additionalProperties": {},
+        "description": "AES-256-GCM wrap sealing a document's predecessor DEK (epoch - 1) under its successor DEK (epoch)."
       },
       "DocumentContentKeyTargetEnvelope": {
         "type": "object",
@@ -3790,21 +3954,21 @@
             "properties": {
               "suite": {
                 "type": "string",
-                "const": "tearleads.document.content-key-wrap.aes-256-gcm-container-kek"
+                "const": "tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek"
               },
-              "iv": {
-                "type": "string",
-                "minLength": 16,
-                "maxLength": 16,
-                "pattern": "^[A-Za-z0-9+/]{16}$"
+              "kemCipherText": {
+                "maxLength": 2092,
+                "minLength": 2092,
+                "pattern": "^(?:[A-Za-z0-9+/]{4}){522}[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=$",
+                "type": "string"
               }
             },
             "required": [
               "suite",
-              "iv"
+              "kemCipherText"
             ],
             "additionalProperties": false,
-            "description": "Wrapping suite and IV needed to unwrap `wrappedKey`."
+            "description": "Wrapping suite and ML-KEM-1024 ciphertext needed to unwrap `wrappedKey`."
           }
         },
         "required": [
@@ -3849,7 +4013,7 @@
             "type": "object",
             "properties": {},
             "additionalProperties": {},
-            "description": "Wrapping suite and IV needed to unwrap `wrappedKey`."
+            "description": "Wrapping suite and ML-KEM-1024 ciphertext needed to unwrap `wrappedKey`."
           }
         },
         "required": [
@@ -4019,6 +4183,104 @@
         ],
         "additionalProperties": {},
         "description": "A create's seed: the one encrypted update a document is born with. The API checks and commits it as the document sync it stands for, made from the create's content-key bundle, expected hashes and target path."
+      },
+      "DocumentDekLogEpochResponse": {
+        "type": "object",
+        "properties": {
+          "contentKeyCommitment": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string"
+          },
+          "contentKeyEpoch": {
+            "maximum": 65536,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "linkSetManifestHash": {
+            "type": "string",
+            "minLength": 1
+          },
+          "predecessorBridge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentContentKeyPredecessorBridgeWireRecord"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Write-once predecessor bridge for epoch >= 2, or null at epoch 1."
+          },
+          "sealedKeyring": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentContentKeyKeyringWireRecord"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sealed DEK keyring only when this epoch matches `keyringForEpoch`; null otherwise."
+          },
+          "signedBundle": {
+            "$ref": "#/components/schemas/SignedDocumentContentKeyBundleWireRecord",
+            "description": "Write-once ML-DSA-87 writer-signed commitment that opened this epoch."
+          },
+          "targetHash": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentContentKeyTargetEnvelopeResponse"
+            },
+            "maxItems": 64,
+            "description": "Retained container wraps filtered to containers on the requester's authorizing paths."
+          }
+        },
+        "required": [
+          "contentKeyCommitment",
+          "contentKeyEpoch",
+          "linkSetManifestHash",
+          "predecessorBridge",
+          "sealedKeyring",
+          "signedBundle",
+          "targetHash",
+          "targets"
+        ],
+        "additionalProperties": {},
+        "description": "One epoch entry in a document's append-only DEK rotation log."
+      },
+      "DocumentDekLogResponse": {
+        "type": "object",
+        "properties": {
+          "documentId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "epochs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentDekLogEpochResponse"
+            },
+            "maxItems": 256,
+            "description": "Ordered historical epochs after `afterKeyEpoch`."
+          },
+          "hasMore": {
+            "type": "boolean",
+            "description": "True when epochs above this page's last remain unserved."
+          }
+        },
+        "required": [
+          "documentId",
+          "epochs",
+          "hasMore"
+        ],
+        "additionalProperties": {},
+        "description": "One bounded page of a document's append-only DEK rotation log for wrap-backstop recovery and keyring repair."
       },
       "DocumentEditAttributionRangeResponse": {
         "type": "object",
@@ -5695,6 +5957,13 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          "linkedContainerPublicPaths": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicContainerManifestPathWireResponse"
+            },
+            "description": "Public current manifest paths for co-linked containers outside `authorizingContainerPaths`, used for ML-KEM-1024 content-key wrapping across access boundaries."
           },
           "organizationId": {
             "type": "string"
@@ -10717,6 +10986,37 @@
         "additionalProperties": {},
         "description": "A system container created during provisioning, with its metadata document."
       },
+      "PublicContainerManifestPathWireResponse": {
+        "type": "object",
+        "properties": {
+          "containerId": {
+            "type": "string",
+            "description": "Co-linked container id at the leaf of `path`."
+          },
+          "containerKeyEpoch": {
+            "exclusiveMinimum": 0,
+            "maximum": 1.7976931348623157e+308,
+            "type": "integer",
+            "description": "Current numeric KEK epoch of `containerId`."
+          },
+          "path": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Root-to-leaf manifest hashes resolved from the batch's `bundles` dictionary."
+          }
+        },
+        "required": [
+          "containerId",
+          "containerKeyEpoch",
+          "path"
+        ],
+        "additionalProperties": {},
+        "description": "Public current root-to-leaf signed manifest path for a co-linked container outside the caller's authorizing paths, carrying no secret KEKs, wraps, keyrings, or cleartext metadata."
+      },
       "PutPrincipalPolicyRequest": {
         "type": "object",
         "properties": {
@@ -14504,6 +14804,123 @@
         ],
         "additionalProperties": {},
         "description": "A 401 from a route that needs a session."
+      },
+      "SignedDocumentContentKeyBundleWireRecord": {
+        "type": "object",
+        "properties": {
+          "authorizingManifestHashes": {
+            "type": "array",
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 6400,
+            "description": "Canonically sorted container manifest hashes covering the signer's authorizing root-to-leaf container path(s) when the epoch opened."
+          },
+          "contentKeyCommitment": {
+            "maxLength": 64,
+            "type": "string",
+            "description": "Authoritative HKDF commitment to the epoch's document DEK."
+          },
+          "contentKeyEpoch": {
+            "maximum": 65536,
+            "minimum": 1,
+            "type": "integer",
+            "description": "Document content-key epoch opened by this signed bundle."
+          },
+          "documentId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "linkSetManifestHash": {
+            "maxLength": 64,
+            "type": "string",
+            "description": "Verified document link-set manifest head when this epoch was opened."
+          },
+          "openingContainerManifestHashes": {
+            "type": "array",
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 64,
+            "description": "Canonically sorted container manifest hashes covering every linked container in `linkSetManifestHash` when the epoch opened."
+          },
+          "organizationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "predecessorBridgeHash": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Domain hash of the epoch's predecessor bridge, or null at epoch 1."
+          },
+          "sealedKeyringHash": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Domain hash of the epoch's sealed DEK keyring, or null at epoch 1."
+          },
+          "signature": {
+            "maxLength": 6172,
+            "type": "string",
+            "description": "Base64-encoded ML-DSA-87 signature by the opening writer."
+          },
+          "signedAt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "signerDeviceId": {
+            "maxLength": 128,
+            "type": "string",
+            "description": "Device identity (`device:<deviceId>:<stateHash>` or root signer name) that produced the signature."
+          },
+          "signerKeyFingerprint": {
+            "maxLength": 64,
+            "type": "string",
+            "description": "SHA-256 fingerprint of the signer's ML-DSA-87 key."
+          },
+          "signerUserId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "const": 1,
+            "type": "number"
+          }
+        },
+        "required": [
+          "authorizingManifestHashes",
+          "contentKeyCommitment",
+          "contentKeyEpoch",
+          "documentId",
+          "linkSetManifestHash",
+          "openingContainerManifestHashes",
+          "organizationId",
+          "predecessorBridgeHash",
+          "sealedKeyringHash",
+          "signature",
+          "signedAt",
+          "signerDeviceId",
+          "signerKeyFingerprint",
+          "signerUserId",
+          "version"
+        ],
+        "additionalProperties": {},
+        "description": "ML-DSA-87 writer-signed commitment opening a document content-key epoch, preventing server-planted content keys."
       },
       "StripeCancelResponse": {
         "type": "object",
@@ -21890,6 +22307,145 @@
         "security": [
           {
             "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/documents/{documentId}/dek-log": {
+      "get": {
+        "operationId": "documents.dekLog.get",
+        "summary": "Page a document's DEK rotation log",
+        "description": "Pages a document's append-only content-key (DEK) rotation log: every epoch with its signed content-key bundle, write-once predecessor bridge, and retained container wraps filtered to the caller's authorizing containers, plus the sealed DEK keyring of one epoch named by `keyringForEpoch`. Clients use it as the wrap-backstop recovery path when a sealed DEK keyring or predecessor bridge is damaged.",
+        "tags": [
+          "Documents"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "documentId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "afterKeyEpoch",
+            "required": false,
+            "schema": {
+              "maximum": 65536,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "keyringForEpoch",
+            "required": false,
+            "schema": {
+              "maximum": 65536,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentDekLogResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentNotFoundErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-tearleads-runtime-refinements": [
+          {
+            "description": "a document DEK log page contains at most one sealed keyring",
+            "id": "response.document-dek-log-single-keyring"
           }
         ]
       }

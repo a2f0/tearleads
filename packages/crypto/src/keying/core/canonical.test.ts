@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ContainerKekTarget } from "../index";
 import {
-  BLOB_CONTENT_KEY_WRAP_SUITE,
+  BLOB_CONTENT_KEY_KEM_WRAP_SUITE,
   CONTAINER_KEK_MATERIAL_ID_PREFIX,
   CONTAINER_KEK_PARENT_WRAP_SUITE,
   CONTAINER_KEK_USER_WRAP_SUITE,
@@ -10,7 +10,7 @@ import {
   computeDocumentContentKeyTargetHash,
   computeDocumentContentRecordMetadataHash,
   computeDocumentContentRecordPlaintextHash,
-  DOCUMENT_CONTENT_KEY_WRAP_SUITE,
+  DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
   isContainerKekMaterialId,
   serializeKeyingCanonicalJson,
 } from "../index";
@@ -20,11 +20,11 @@ test("suite identifiers distinguish content records from key wrapping", () => {
   expect(CONTENT_RECORD_ENCRYPTION_SUITE).toBe(
     "aes-256-gcm-hkdf-sha256-record-key",
   );
-  expect(DOCUMENT_CONTENT_KEY_WRAP_SUITE).toBe(
-    "tearleads.document.content-key-wrap.aes-256-gcm-container-kek",
+  expect(DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE).toBe(
+    "tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek",
   );
-  expect(BLOB_CONTENT_KEY_WRAP_SUITE).toBe(
-    "tearleads.blob.content-key-wrap.aes-256-gcm-container-kek",
+  expect(BLOB_CONTENT_KEY_KEM_WRAP_SUITE).toBe(
+    "tearleads.blob.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek",
   );
   expect(CONTAINER_KEK_USER_WRAP_SUITE).toBe(
     "tearleads.container-kek-wrap.ml-kem-1024-aes-256-gcm",

@@ -2,10 +2,13 @@ import type { BlobBytesResponse } from "@tearleads/api-client";
 import type {
   AccessEvent,
   AccessManifest,
+  DocumentContentKeyKeyring,
+  DocumentContentKeyPredecessorBridge,
   DocumentContentKeyTarget,
   DocumentLinkAccessEventBody,
   DocumentLinkSetManifestState,
   DocumentUnlinkAccessEventBody,
+  SignedDocumentContentKeyBundle,
 } from "@tearleads/crypto";
 import type {
   ContainerManifestRef,
@@ -23,6 +26,7 @@ import type {
 } from "@tearleads/validators/response";
 import type { ContainerMutationAuthor } from "../../containers/shared/types";
 import type { DocumentRecord } from "../../persistence/documents/records";
+import type { DocumentDekLogApi } from "./documentDek/documentDekLogFetch";
 import type { DocumentBaselineStageApi } from "./sync/baselineStageApi";
 import type { DocumentSyncSubmitFailure } from "./sync/syncSubmitFailure";
 
@@ -52,8 +56,15 @@ export interface BuildDocumentCreatePlanInput {
   targetEnvelopes: readonly DocumentContentKeyTargetEnvelope[];
 }
 
+export interface DocumentContentKeyBundleArtifacts {
+  readonly predecessorBridge: DocumentContentKeyPredecessorBridge | null;
+  readonly sealedKeyring: DocumentContentKeyKeyring | null;
+  readonly signedBundle: SignedDocumentContentKeyBundle;
+}
+
 export interface DocumentCreatePlan {
   body: DocumentLinkAccessEventBody;
+  contentKeyArtifacts: DocumentContentKeyBundleArtifacts;
   documentId: string;
   event: AccessEvent;
   eventHash: string;
@@ -144,6 +155,12 @@ export interface DocumentLinkSetTargetState {
 export interface BuildDocumentLinkSetMutationPlanInput {
   blobRewraps: DocumentLinkAccessEventBody["blobRewraps"];
   author: DocumentCreateAuthor;
+  /**
+   * Epoch-opening bundle artifacts. Required on `unlink` (which opens a new
+   * epoch); carried from `writerProjection.contentKeyBundle` on `link` without
+   * being re-sent on the link request.
+   */
+  contentKeyArtifacts?: DocumentContentKeyBundleArtifacts | undefined;
   /** Commits to the key `targetEnvelopes` wrap, at `contentKeyEpoch`. */
   contentKeyCommitment: string;
   contentKeyEpoch: number;
@@ -162,6 +179,7 @@ export interface BuildDocumentLinkSetMutationPlanInput {
 
 export interface DocumentLinkSetMutationPlan {
   body: DocumentLinkSetMutationBody;
+  contentKeyArtifacts: DocumentContentKeyBundleArtifacts;
   contentKeyEpoch: number;
   documentId: string;
   event: AccessEvent;
@@ -222,7 +240,8 @@ type DocumentLinkSetMutationResult =
     });
 
 export interface DocumentLinkSetMutationApi
-  extends Partial<DocumentBaselineStageApi> {
+  extends Partial<DocumentBaselineStageApi>,
+    Partial<DocumentDekLogApi> {
   getBlobBytes(
     blobId: string,
     options?: { readonly stillCurrent?: (() => boolean) | undefined },

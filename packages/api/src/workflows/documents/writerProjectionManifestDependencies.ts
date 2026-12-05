@@ -245,9 +245,14 @@ async function collectContainerDependencyPredecessors(input: {
 
 export async function loadContainerDependencyPath(input: {
   readonly leafManifestHash: string;
+  readonly recordPath?: boolean | undefined;
   readonly state: ContainerDependencyLoadState;
 }): Promise<void> {
-  if (input.state.containerPathsByLeafHash.has(input.leafManifestHash)) {
+  const recordPath = input.recordPath ?? true;
+  if (
+    recordPath &&
+    input.state.containerPathsByLeafHash.has(input.leafManifestHash)
+  ) {
     return;
   }
 
@@ -292,13 +297,18 @@ export async function loadContainerDependencyPath(input: {
     );
   }
 
-  input.state.containerPathsByLeafHash.set(
-    input.leafManifestHash,
-    path.reverse(),
-  );
+  if (recordPath) {
+    input.state.containerPathsByLeafHash.set(
+      input.leafManifestHash,
+      path.reverse(),
+    );
+  }
 }
 
 export async function loadDocumentContainerDependencyMaterial(input: {
+  readonly additionalContainerHistoryManifestHashes?:
+    | readonly string[]
+    | undefined;
   readonly additionalDependencyManifestHashes?: readonly string[];
   readonly documentManifest: AccessManifestBundleWireResponse;
   readonly documentManifestHistory: readonly AccessManifestBundleWireResponse[];
@@ -335,6 +345,26 @@ export async function loadDocumentContainerDependencyMaterial(input: {
         leafManifestHash: dependency.bundle.manifestHash,
         state,
       });
+    }
+  }
+
+  const historyOnlyHashes = uniqueSortedStrings(
+    input.additionalContainerHistoryManifestHashes ?? [],
+  );
+  if (historyOnlyHashes.length > 0) {
+    const historyDeps = await loadProjectionManifestBundlesByHash({
+      cache: input.manifestCache,
+      executor: input.executor,
+      manifestHashes: historyOnlyHashes,
+    });
+    for (const dependency of historyDeps) {
+      if (dependency.objectKind === "container") {
+        await loadContainerDependencyPath({
+          leafManifestHash: dependency.bundle.manifestHash,
+          recordPath: false,
+          state,
+        });
+      }
     }
   }
 

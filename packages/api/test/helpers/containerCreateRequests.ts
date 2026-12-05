@@ -40,9 +40,9 @@ import {
   loadPrincipalPoliciesForContainerPaths,
 } from "./containerMutationRotations";
 import { contentKeyEnvelopeFixture } from "./contentKeyEnvelope";
-import { CONTENT_KEY_COMMITMENT_FIXTURE } from "./documentEnvelopeFixture";
 import { principalPolicyRefs } from "./principalPolicyRefs";
 import { rememberRequestManifest } from "./requestManifests";
+import { buildSignedDocumentContentKeyBundleArtifacts } from "./signedDocumentContentKeyBundleFixture";
 
 export async function signAndCheckContainerEvent(input: {
   readonly body: ContainerAccessEventBody;
@@ -326,6 +326,18 @@ export async function buildMetadataDocumentCreateRequest(input: {
   const manifest = await deriveDocumentLinkSetManifest(state);
   const manifestHash = await computeAccessManifestHash(manifest);
   const targetHash = await computeDocumentContentKeyTargetHash([target]);
+  const bundleArtifacts = await buildSignedDocumentContentKeyBundleArtifacts({
+    authorizingManifestHashes: [
+      ...parentPath.map((manifest) => manifest.manifestHash),
+      childBundle.manifestHash,
+    ],
+    contentKeyEpoch: 1,
+    documentId: containerBody.metadataDocumentId,
+    linkSetManifestHash: manifestHash,
+    openingContainerManifestHashes: [target.containerManifestHash],
+    organizationId: parentState.organizationId,
+    signer: input.signer,
+  });
 
   return rememberRequestManifest(
     {
@@ -346,7 +358,7 @@ export async function buildMetadataDocumentCreateRequest(input: {
         ? { principalPolicyRefs: input.containerRequest.principalPolicyRefs }
         : {}),
       contentKeyBundle: {
-        contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+        ...bundleArtifacts,
         contentKeyEpoch: 1,
         linkSetManifestHash: manifestHash,
         targetHash,

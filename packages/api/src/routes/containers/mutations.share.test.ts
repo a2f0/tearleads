@@ -115,10 +115,28 @@ async function seedDownstreamContentKeyRows(input: {
   const [documentContentKeyEpoch] = await db
     .insert(documentContentKeyEpochs)
     .values({
+      bundleHash: "b".repeat(64),
       documentId,
       contentKeyCommitment: "c".repeat(64),
       contentKeyEpoch: 1,
       linkSetManifestHash: documentLinkSetManifestHash,
+      signedBundle: {
+        authorizingManifestHashes: [input.containerManifestHash],
+        contentKeyCommitment: "c".repeat(64),
+        contentKeyEpoch: 1,
+        documentId,
+        linkSetManifestHash: "a".repeat(64),
+        openingContainerManifestHashes: [input.containerManifestHash],
+        organizationId: "organization-1",
+        predecessorBridgeHash: null,
+        sealedKeyringHash: null,
+        signature: "A".repeat(16),
+        signedAt: "2026-12-04T00:00:00.000Z",
+        signerDeviceId: "test-device",
+        signerKeyFingerprint: input.owner.fingerprint,
+        signerUserId: input.owner.userId,
+        version: 1,
+      },
       targetHash: `document-targets:${documentId}`,
     })
     .returning({ id: documentContentKeyEpochs.id });

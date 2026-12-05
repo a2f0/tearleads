@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
 import {
   type AccessEvent,
+  BLOB_CHUNK_SIZE_BYTES,
   computeBlobAccessManifestHash,
   computeBlobContentKeyTargetHash,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
+  KeyingVerificationError,
   signWriteHeader,
   toFingerprint,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
 import {
   checkedDocumentVersion,
@@ -20,6 +23,11 @@ import {
   createUploadedAttachmentFixture,
   stagedBindingSummary,
 } from "../../../../test/helpers/workflows/blobHydration";
+import { prepareBlobEncryption } from "../../../data/blobs/attachments/crypto";
+import {
+  type BlobBytes,
+  createBlobByteSource,
+} from "../../../data/blobs/blobContracts";
 import { readWriteHeader } from "../../../data/documents/shared/readers";
 
 test("decryptDocumentAttachmentBlob accepts the signed write-time authorization after blob targets advance", async () => {
@@ -245,4 +253,105 @@ test("decryptDocumentAttachmentBlob rejects an unauthorized blob writer", async 
       writerProjection: fixture.writerProjection,
     }),
   ).rejects.toThrow("lacks write access through a committed blob target");
+});
+
+test("decryptDocumentAttachmentBlob rejects a server-forged ML-KEM blob wrap with authentic or re-encrypted ciphertext", async () => {
+  const fixture = await createUploadedAttachmentFixture();
+  const binding = createFixtureBinding(fixture);
+  const target = binding.contentKeyBundle.targets[0];
+  const leafManifest =
+    fixture.writerProjection.authorizingContainerPaths[0]?.path.at(-1);
+  const containerKeyPublicKey = leafManifest
+    ? Reflect.get(leafManifest.state, "containerKeyPublicKey")
+    : undefined;
+  if (!target || typeof containerKeyPublicKey !== "string") {
+    throw new Error("Expected blob target and signed containerKeyPublicKey");
+  }
+
+  // Anyone holding the public manifest (including a dishonest server) can
+  // encapsulate a syntactically valid ML-KEM wrap for a forged blob key.
+  const forgedDek = crypto.getRandomValues(new Uint8Array(32));
+  const forgedWrap = await wrapContentKeyToContainerPublicKey({
+    binding: {
+      containerId: target.containerId,
+      containerKeyEpochId: target.containerKeyEpochId,
+      contentKeyEpoch: binding.contentKeyBundle.contentKeyEpoch,
+      kind: "Blob",
+      objectId: binding.blobId,
+    },
+    containerKeyPublicKey,
+    contentKey: forgedDek,
+  });
+  const forgedBinding = {
+    ...binding,
+    contentKeyBundle: {
+      ...binding.contentKeyBundle,
+      targets: [{ ...target, ...forgedWrap }],
+    },
+  };
+  const blobs = createBlobAttachmentServiceFixture({
+    api: {},
+    encapsulationSecretKey: fixture.secretKey,
+    execSql: fixture.execSql,
+  });
+
+  // 1. Forged wrap paired with authentic ciphertext fails AEAD chunk decryption
+  //    (availability fault only; cannot forge plaintext).
+  await expect(
+    blobs.decryptDocumentAttachmentBlob({
+      binding: forgedBinding,
+      encryptedBytes: fixture.stagedBlob.encryptedBytes,
+      expectedDocumentId: fixture.writerProjection.documentId,
+      expectedSlotId: fixture.attachment.slotId,
+      resolveProjectionUserKey: fixture.resolveProjectionUserKey,
+      writerProjection: fixture.writerProjection,
+    }),
+  ).rejects.toThrow();
+
+  // 2. Forged wrap paired with server-re-encrypted same-length forged
+  //    ciphertext (matching byteLength, contentRecordId, nonceDomainHash, and
+  //    metadataHash!) fails strictly on the writer-signed ciphertextHash check
+  //    before chunk decryption can return forged plaintext.
+  const authenticHeader = readWriteHeader(
+    binding.writeHeader,
+    "Authentic blob write header",
+  );
+  const forgedPlaintext = Uint8Array.from(
+    fixture.bytes,
+    (byte) => byte ^ 0xff,
+  ) as BlobBytes;
+  const forgedEncrypted = await prepareBlobEncryption({
+    blobId: binding.blobId,
+    chunkSize: BLOB_CHUNK_SIZE_BYTES,
+    contentKey: forgedDek,
+    contentKeyBundle: {
+      contentKeyEpoch: binding.contentKeyBundle.contentKeyEpoch,
+      targetHash: binding.contentKeyBundle.targetHash,
+      targets: forgedBinding.contentKeyBundle.targets,
+    },
+    organizationId: authenticHeader.organizationId,
+    source: createBlobByteSource(forgedPlaintext),
+  });
+  const forgedCiphertext = new Uint8Array(forgedEncrypted.byteLength);
+  let offset = 0;
+  for (let i = 0; i < forgedEncrypted.partCount; i += 1) {
+    const part = await forgedEncrypted.encryptPart(i);
+    forgedCiphertext.set(part, offset);
+    offset += part.byteLength;
+  }
+
+  await expect(
+    blobs.decryptDocumentAttachmentBlob({
+      binding: forgedBinding,
+      encryptedBytes: forgedCiphertext,
+      expectedDocumentId: fixture.writerProjection.documentId,
+      expectedSlotId: fixture.attachment.slotId,
+      resolveProjectionUserKey: fixture.resolveProjectionUserKey,
+      writerProjection: fixture.writerProjection,
+    }),
+  ).rejects.toMatchObject({
+    code: "hash_mismatch",
+    message: "Attachment blob write header does not match ciphertext",
+    name: KeyingVerificationError.name,
+  });
 });

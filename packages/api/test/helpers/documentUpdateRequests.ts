@@ -32,10 +32,7 @@ import {
   baselineSegmentRanges,
   createSignedBaselineGroup,
 } from "./documentBaselineGroups";
-import {
-  CONTENT_KEY_COMMITMENT_FIXTURE,
-  signWithDocumentEnvelope,
-} from "./documentEnvelopeFixture";
+import { signWithDocumentEnvelope } from "./documentEnvelopeFixture";
 import type { StoredRootFixture } from "./keyingWriterProjectionKit";
 
 type ContainerPathRefs = NonNullable<
@@ -158,7 +155,7 @@ async function createSignedOrdinaryUpdate(input: {
       signedAt: "2026-04-27T12:00:00.000Z",
     },
     input.owner.signing.signingPrivateKey,
-    input.contentKeyCommitment,
+    input.contentKeyCommitment ?? contentKeyBundle.contentKeyCommitment,
   );
   return {
     baselineFields,
@@ -222,9 +219,13 @@ export async function createSignedDocumentSyncRequest(input: {
         ? {
             contentKeyBundle: {
               contentKeyCommitment:
-                input.contentKeyCommitment ?? CONTENT_KEY_COMMITMENT_FIXTURE,
+                input.contentKeyCommitment ??
+                contentKeyBundle.contentKeyCommitment,
               contentKeyEpoch: contentKeyBundle.contentKeyEpoch,
               linkSetManifestHash: contentKeyBundle.linkSetManifestHash,
+              predecessorBridge: contentKeyBundle.predecessorBridge,
+              sealedKeyring: contentKeyBundle.sealedKeyring,
+              signedBundle: contentKeyBundle.signedBundle,
               targetHash: contentKeyBundle.targetHash,
               targets: contentKeyBundle.targets,
             },

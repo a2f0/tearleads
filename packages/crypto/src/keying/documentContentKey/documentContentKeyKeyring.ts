@@ -154,7 +154,7 @@ export function assertSealedDocumentContentKeyKeyringLength(
   keyring: DocumentContentKeyKeyring,
   contentKeyEpoch: number,
 ): void {
-  const sealed = base64ToBytes(keyring.sealed);
+  const sealed = canonicalBase64(keyring.sealed, `${LABEL}.sealed`);
   if (
     keyring.contentKeyEpoch !== contentKeyEpoch ||
     sealed.byteLength !==

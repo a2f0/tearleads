@@ -77,6 +77,7 @@ export function createQueuedDocumentMoveRemote(input: {
       const response = await createLinkSetResponseFromRequest(
         documentId,
         request,
+        remote.writerProjection.contentKeyBundle,
       );
       const previous = remote.writerProjection;
       const authorizingContainerPaths = linkedProjections(request);
@@ -126,6 +127,7 @@ export function createQueuedDocumentMoveRemote(input: {
       const response = await createLinkSetResponseFromRequest(
         documentId,
         request,
+        remote.writerProjection.contentKeyBundle,
       );
       const previous = remote.writerProjection;
       remote.writerProjection = {

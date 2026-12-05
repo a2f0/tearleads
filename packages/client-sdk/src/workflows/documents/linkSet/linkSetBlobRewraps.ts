@@ -1,26 +1,20 @@
 import {
-  BLOB_CONTENT_KEY_WRAP_SUITE,
   type DocumentContentKeyTarget,
   type DocumentLinkAccessEventBody,
   readKeyingCanonicalJson,
-  wrapContentKey,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import type {
   BlobAttachmentSummary,
   ContainerWriterProjectionResponse,
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
 import {
-  deriveDocumentTargetFromProjection,
-  unwrapContainerKekPath,
+  deriveDocumentTargetWithPublicKeyFromProjection,
+  deriveDocumentTargetWithPublicKeyFromPublicPath,
 } from "../../../data/documents/shared/projection";
 import type { ProjectionVerificationOptions } from "../../../data/documents/shared/projection/projectionVerificationOptions";
-import { projectionVerificationOptions } from "../../../data/documents/shared/projection/projectionVerificationOptions";
-import {
-  assertEqualBytes,
-  targetKey,
-} from "../../../data/documents/shared/readers";
+import { targetKey } from "../../../data/documents/shared/readers";
 import type { DocumentLinkSetMutationApi } from "../../../data/documents/shared/types";
 import { requireProjectionUserKeyResolver } from "../../../data/keyingProjectionVerification";
 import { documentContainerProjections } from "../../../data/keyingProjectionVerification/document/documentContainerProjections";
@@ -123,7 +117,7 @@ export async function prepareDocumentLinkBlobRewraps(
   const documentId = input.writerProjection.documentId;
   const bindings = await listRelinkBindings(input, documentId);
   if (bindings.length === 0) return [];
-  const keks = await collectRelinkKeks(input);
+  const publicKeys = collectRelinkTargetPublicKeys(input);
   const authenticateKey = createAttachmentKeyAuthenticator(
     input.apiClient,
     documentId,
@@ -166,8 +160,8 @@ export async function prepareDocumentLinkBlobRewraps(
               "Attachment wrap metadata",
             ),
           };
-        const kek = keks.get(targetKey(target));
-        if (!kek)
+        const containerKeyPublicKey = publicKeys.get(targetKey(target));
+        if (!containerKeyPublicKey)
           throw new Error(
             "Attachment destination is not a verified current container head",
           );
@@ -175,9 +169,9 @@ export async function prepareDocumentLinkBlobRewraps(
           throw new Error("Attachment content key is unavailable");
         return wrapBlobKeyForTarget({
           binding,
+          containerKeyPublicKey,
           contentKey,
           documentId,
-          kek,
           target,
         });
       }),
@@ -223,28 +217,28 @@ async function listRelinkBindings(
 
 async function wrapBlobKeyForTarget(input: {
   binding: BlobAttachmentSummary;
+  containerKeyPublicKey: string;
   contentKey: Uint8Array;
   documentId: string;
-  kek: Uint8Array;
   target: DocumentContentKeyTarget;
 }) {
   const { binding, target } = input;
-  const wrapped = await wrapContentKey(input.contentKey, input.kek, {
-    kind: "Blob",
-    objectId: binding.blobId,
-    contentKeyEpoch: binding.contentKeyBundle.contentKeyEpoch,
-    containerId: target.containerId,
-    containerKeyEpochId: target.containerKeyEpochId,
+  const wrapped = await wrapContentKeyToContainerPublicKey({
+    binding: {
+      kind: "Blob",
+      objectId: binding.blobId,
+      contentKeyEpoch: binding.contentKeyBundle.contentKeyEpoch,
+      containerId: target.containerId,
+      containerKeyEpochId: target.containerKeyEpochId,
+    },
+    containerKeyPublicKey: input.containerKeyPublicKey,
+    contentKey: input.contentKey,
   });
   return {
     ...target,
     bindingId: binding.bindingId,
     documentId: input.documentId,
-    wrappedKey: bytesToBase64(wrapped.ciphertext),
-    wrappingMetadata: {
-      suite: BLOB_CONTENT_KEY_WRAP_SUITE,
-      iv: bytesToBase64(wrapped.iv),
-    },
+    ...wrapped,
   };
 }
 
@@ -262,44 +256,44 @@ function retainedTarget(
   );
 }
 
-async function collectRelinkKeks(
-  input: Parameters<typeof prepareDocumentLinkBlobRewraps>[0],
-): Promise<Map<string, Uint8Array>> {
-  const keks = new Map<string, Uint8Array>();
+function collectRelinkTargetPublicKeys(
+  input: Pick<
+    Parameters<typeof prepareDocumentLinkBlobRewraps>[0],
+    "targetContainerProjection" | "writerProjection"
+  >,
+): Map<string, string> {
+  const publicKeys = new Map<string, string>();
+  const record = (id: string, key: string): void => {
+    const previous = publicKeys.get(id);
+    if (previous !== undefined && previous !== key) {
+      throw new Error(
+        "Attachment link projections contain conflicting container public keys",
+      );
+    }
+    publicKeys.set(id, key);
+  };
   for (const projection of [
     ...documentContainerProjections(input.writerProjection),
     input.targetContainerProjection,
   ]) {
-    const keys = await unwrapContainerKekPath({
-      projection,
-      secretKey: input.targetSecretKey,
-      execSql: input.execSql,
-      ...projectionVerificationOptions(input),
-    });
-    // Every node of this verified path has a current signed head. Historical
-    // keyring entries may open source bytes, but never enter the destination map.
+    // Every node of this verified path has a current signed head with its
+    // container wrapping public key.
     for (const [index, head] of projection.containerKeks.entries()) {
-      const target = deriveDocumentTargetFromProjection({
+      const target = deriveDocumentTargetWithPublicKeyFromProjection({
         ...projection,
         containerId: head.containerId,
         path: projection.path.slice(0, index + 1),
         containerKeks: projection.containerKeks.slice(0, index + 1),
       });
-      const key = keys.get(target.containerKeyEpochId);
-      // A direct child grantee need not possess any ancestor secret.
-      if (!key) continue;
-      const id = targetKey(target);
-      const previous = keks.get(id);
-      if (previous)
-        assertEqualBytes(
-          previous,
-          key,
-          "Attachment link projections contain conflicting KEKs",
-        );
-      keks.set(id, key);
+      record(targetKey(target), target.containerKeyPublicKey);
     }
   }
-  return keks;
+  for (const publicPath of input.writerProjection.linkedContainerPublicPaths ??
+    []) {
+    const target = deriveDocumentTargetWithPublicKeyFromPublicPath(publicPath);
+    record(targetKey(target), target.containerKeyPublicKey);
+  }
+  return publicKeys;
 }
 
 function compareBlobIds(a: { blobId: string }, b: { blobId: string }): number {

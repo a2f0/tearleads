@@ -71,8 +71,9 @@ const ADMIN_GROUP_MUTATION_REQUEST_BUDGET = {
   // GET /auth/device-states/:userId responses (#3580). Keep six calls of
   // dual-pane scheduling headroom and response headroom for a real 409
   // stale-target refresh, spaced recitation, or uncoalesced projection.
+  // Includes ML-KEM-1024 wraps and ML-DSA-87 signed content-key bundles (#3588).
   total: 32,
-  bodyBytes: { request: 136_000, response: 475_000 },
+  bodyBytes: { request: 145_000, response: 585_000 },
   byRequest: {
     "GET /principals/history": 0,
     "GET /containers": 0,

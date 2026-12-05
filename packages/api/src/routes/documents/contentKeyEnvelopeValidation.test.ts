@@ -4,7 +4,7 @@ import {
   documentContentKeyEpochs,
   documentContentKeyTargets,
 } from "@tearleads/api-shared/schema";
-import { DOCUMENT_CONTENT_KEY_WRAP_SUITE } from "@tearleads/crypto";
+import { DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import { eq } from "drizzle-orm";
@@ -56,9 +56,10 @@ test("document creation rejects malformed key envelopes without consuming the si
     {
       envelope: {
         ...target,
-        wrappingMetadata: { ...target.wrappingMetadata, iv: "AA==" },
+        wrappingMetadata: { ...target.wrappingMetadata, kemCipherText: "AA==" },
       },
-      expected: "Document content-key target IV has an invalid encoded length",
+      expected:
+        "Document content-key target KEM ciphertext has an invalid encoded length",
     },
     {
       envelope: { ...target, wrappedKey: "AA==" },
@@ -144,9 +145,10 @@ test("blob binding rejects malformed key envelopes without promoting or consumin
     {
       envelope: {
         ...target,
-        wrappingMetadata: { ...target.wrappingMetadata, iv: "AA==" },
+        wrappingMetadata: { ...target.wrappingMetadata, kemCipherText: "AA==" },
       },
-      expected: "Blob content-key target IV has an invalid encoded length",
+      expected:
+        "Blob content-key target KEM ciphertext has an invalid encoded length",
     },
     {
       envelope: { ...target, wrappedKey: "AA==" },
@@ -207,17 +209,18 @@ test("a stored envelope with an unrecognized metadata key still projects", async
     .from(documentContentKeyTargets)
     .where(eq(documentContentKeyTargets.documentContentKeyEpochId, epoch.id));
   if (!stored) throw new Error("Expected a stored content-key target");
-  const iv = isPlainObject(stored.wrappingMetadata)
-    ? Reflect.get(stored.wrappingMetadata, "iv")
+  const kemCipherText = isPlainObject(stored.wrappingMetadata)
+    ? Reflect.get(stored.wrappingMetadata, "kemCipherText")
     : undefined;
-  if (typeof iv !== "string") throw new Error("Expected a stored wrap IV");
+  if (typeof kemCipherText !== "string")
+    throw new Error("Expected a stored wrap KEM ciphertext");
   // The envelope stays decryptable; only an unrecognized key is added.
   await db
     .update(documentContentKeyTargets)
     .set({
       wrappingMetadata: {
-        iv,
-        suite: DOCUMENT_CONTENT_KEY_WRAP_SUITE,
+        kemCipherText,
+        suite: DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
         unrecognized: "carried",
       },
     })

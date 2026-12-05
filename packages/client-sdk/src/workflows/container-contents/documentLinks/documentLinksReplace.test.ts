@@ -114,6 +114,7 @@ test("moveRemoteContainerDocument can replace every existing link with the targe
     const extraLinkResponse = await createLinkSetResponseFromRequest(
       initialWriterProjection.documentId,
       extraLink.plan.request,
+      initialWriterProjection.contentKeyBundle,
     );
     let writerProjection: DocumentWriterProjectionResponse = {
       policyEvidence: {
@@ -184,7 +185,11 @@ test("moveRemoteContainerDocument can replace every existing link with the targe
               operation: "link",
               targetContainerId,
             });
-            return createLinkSetResponseFromRequest(documentId, request);
+            return createLinkSetResponseFromRequest(
+              documentId,
+              request,
+              writerProjection.contentKeyBundle,
+            );
           },
           unlinkDocument: async (documentId, request) => {
             const targetContainerId = String(
@@ -197,7 +202,11 @@ test("moveRemoteContainerDocument can replace every existing link with the targe
               operation: "unlink",
               targetContainerId,
             });
-            return createLinkSetResponseFromRequest(documentId, request);
+            return createLinkSetResponseFromRequest(
+              documentId,
+              request,
+              writerProjection.contentKeyBundle,
+            );
           },
         }),
         auth: {

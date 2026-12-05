@@ -91,6 +91,9 @@ async function resolveSingleDocumentBatchItem(input: {
         ...path.path,
         ...path.containerKeks.flatMap((kek) => kek.containerManifestHistory),
       ]),
+      ...(projection.linkedContainerPublicPaths?.flatMap(
+        (entry) => entry.path,
+      ) ?? []),
     ]);
     return { documentId, organizationId, projection };
   } catch (error) {

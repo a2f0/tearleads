@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test";
 import {
-  BLOB_CONTENT_KEY_WRAP_SUITE,
   type ContentKeyEnvelopeKind,
   computeDocumentContentKeyTargetHash,
-  DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-  wrapContentKey,
+  deriveContainerKekWrappingPublicKey,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
+import { placeholderSignedDocumentContentKeyBundle } from "../../../../../test/helpers/data/signedContentKeyBundleFixture";
 import { targetEnvelopeReference } from "../readers";
 import {
   DocumentContentKeyCommitmentError,
@@ -27,22 +26,24 @@ const SEALED = {
 async function wrapFor(kind: ContentKeyEnvelopeKind) {
   const containerKek = crypto.getRandomValues(new Uint8Array(32));
   const contentKey = crypto.getRandomValues(new Uint8Array(32));
-  const wrapped = await wrapContentKey(contentKey, containerKek, {
-    kind,
-    ...SEALED,
+  const wrapped = await wrapContentKeyToContainerPublicKey({
+    binding: {
+      kind,
+      ...SEALED,
+    },
+    containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
+      containerId: SEALED.containerId,
+      keyMaterial: containerKek,
+    }),
+    contentKey,
   });
-  const suite =
-    kind === "Blob"
-      ? BLOB_CONTENT_KEY_WRAP_SUITE
-      : DOCUMENT_CONTENT_KEY_WRAP_SUITE;
   return {
     containerKek,
     contentKey,
     envelope: {
       containerId: SEALED.containerId,
       containerKeyEpochId: SEALED.containerKeyEpochId,
-      wrappedKey: bytesToBase64(wrapped.ciphertext),
-      wrappingMetadata: { suite, iv: bytesToBase64(wrapped.iv) },
+      ...wrapped,
     },
   };
 }
@@ -114,6 +115,15 @@ test("a bundle naming another document is refused before any unwrap", async () =
         contentKeyEpoch: SEALED.contentKeyEpoch,
         documentId: "document-b",
         linkSetManifestHash: "link-set",
+        predecessorBridge: null,
+        sealedKeyring: null,
+        signedBundle: placeholderSignedDocumentContentKeyBundle({
+          contentKeyCommitment: "c".repeat(64),
+          contentKeyEpoch: SEALED.contentKeyEpoch,
+          documentId: "document-b",
+          linkSetManifestHash: "a".repeat(64),
+          openingContainerManifestHashes: ["b".repeat(64)],
+        }),
         targetHash: await computeDocumentContentKeyTargetHash([]),
         targets: [],
       },
@@ -130,15 +140,25 @@ test("an unwrapped key the epoch did not commit to is refused", async () => {
     containerKeyEpoch: 1,
     containerManifestHash: "a".repeat(64),
   };
+  const contentKeyCommitment = await deriveDocumentContentKeyCommitment({
+    contentKey,
+    contentKeyEpoch: SEALED.contentKeyEpoch,
+    documentId: SEALED.objectId,
+  });
   const bundle = {
-    contentKeyCommitment: await deriveDocumentContentKeyCommitment({
-      contentKey,
-      contentKeyEpoch: SEALED.contentKeyEpoch,
-      documentId: SEALED.objectId,
-    }),
+    contentKeyCommitment,
     contentKeyEpoch: SEALED.contentKeyEpoch,
     documentId: SEALED.objectId,
     linkSetManifestHash: "link-set",
+    predecessorBridge: null,
+    sealedKeyring: null,
+    signedBundle: placeholderSignedDocumentContentKeyBundle({
+      contentKeyCommitment,
+      contentKeyEpoch: SEALED.contentKeyEpoch,
+      documentId: SEALED.objectId,
+      linkSetManifestHash: "a".repeat(64),
+      openingContainerManifestHashes: [target.containerManifestHash],
+    }),
     targetHash: await computeDocumentContentKeyTargetHash([
       targetEnvelopeReference(target),
     ]),

@@ -7,9 +7,9 @@ import {
   createVerifiedContainerManifest,
   createVerifiedDocumentLinkSetManifest,
   setupDocumentTargets,
+  signedDocumentContentKeyBundleInput,
   targetEnvelopes,
 } from "../../../test/helpers/documentContentKeyStoreFixtures";
-import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../../test/helpers/documentEnvelopeFixture";
 import { getLatestCurrentDocumentContentKeyBundle } from "../read/documentContentKeyStore";
 import { resolveCurrentDocumentKekTargets } from "../read/documentKekTargets";
 import { storeVerifiedAccessManifest } from "./accessManifestStore";
@@ -24,14 +24,12 @@ test("storeDocumentContentKeyBundle stores one canonical bundle for current targ
   const currentTargets = await resolveCurrentDocumentKekTargets(documentId, db);
   const envelopes = targetEnvelopes(currentTargets);
   const stored = await storeDocumentContentKeyBundle(
-    {
-      documentId,
-      contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+    await signedDocumentContentKeyBundleInput({
       contentKeyEpoch: 1,
-      linkSetManifestHash: currentTargets.linkSetManifestHash,
-      targetHash: currentTargets.documentKeyTargetHash,
+      documentId,
+      resolvedTargets: currentTargets,
       targets: envelopes,
-    },
+    }),
     db,
   );
 
@@ -45,14 +43,13 @@ test("storeDocumentContentKeyBundle stores one canonical bundle for current targ
 
   await expect(
     storeDocumentContentKeyBundle(
-      {
-        documentId,
-        contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+      await signedDocumentContentKeyBundleInput({
         contentKeyEpoch: 1,
-        linkSetManifestHash: currentTargets.linkSetManifestHash,
-        targetHash: currentTargets.documentKeyTargetHash,
+        documentId,
+        includeSignedBundle: false,
+        resolvedTargets: currentTargets,
         targets: targetEnvelopes(currentTargets, "different-material"),
-      },
+      }),
       db,
     ),
   ).rejects.toMatchObject(
@@ -95,14 +92,12 @@ test("storeDocumentContentKeyBundle rejects missing extra duplicate and stale ta
   for (const targets of [missingTarget, extraTarget, duplicateTarget]) {
     await expect(
       storeDocumentContentKeyBundle(
-        {
-          documentId,
-          contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+        await signedDocumentContentKeyBundleInput({
           contentKeyEpoch: 1,
-          linkSetManifestHash: currentTargets.linkSetManifestHash,
-          targetHash: currentTargets.documentKeyTargetHash,
+          documentId,
+          resolvedTargets: currentTargets,
           targets,
-        },
+        }),
         db,
       ),
     ).rejects.toBeInstanceOf(DocumentContentKeyBundleError);
@@ -110,14 +105,13 @@ test("storeDocumentContentKeyBundle rejects missing extra duplicate and stale ta
 
   await expect(
     storeDocumentContentKeyBundle(
-      {
-        documentId,
-        contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+      await signedDocumentContentKeyBundleInput({
         contentKeyEpoch: 1,
-        linkSetManifestHash: currentTargets.linkSetManifestHash,
+        documentId,
+        resolvedTargets: currentTargets,
         targetHash: staleTargetHash,
         targets: missingTarget,
-      },
+      }),
       db,
     ),
   ).rejects.toMatchObject(
@@ -137,14 +131,12 @@ test("storeDocumentContentKeyBundle allows additive target growth on the same co
   );
   const initialEnvelopes = targetEnvelopes(initialTargets);
   await storeDocumentContentKeyBundle(
-    {
-      documentId: setup.documentId,
-      contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+    await signedDocumentContentKeyBundleInput({
       contentKeyEpoch: 1,
-      linkSetManifestHash: initialTargets.linkSetManifestHash,
-      targetHash: initialTargets.documentKeyTargetHash,
+      documentId: setup.documentId,
+      resolvedTargets: initialTargets,
       targets: initialEnvelopes,
-    },
+    }),
     db,
   );
   const expandedManifest = await createVerifiedDocumentLinkSetManifest({
@@ -179,14 +171,13 @@ test("storeDocumentContentKeyBundle allows additive target growth on the same co
   });
 
   const stored = await storeDocumentContentKeyBundle(
-    {
-      documentId: setup.documentId,
-      contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+    await signedDocumentContentKeyBundleInput({
       contentKeyEpoch: 1,
-      linkSetManifestHash: expandedTargets.linkSetManifestHash,
-      targetHash: expandedTargets.documentKeyTargetHash,
+      documentId: setup.documentId,
+      includeSignedBundle: false,
+      resolvedTargets: expandedTargets,
       targets: expandedEnvelopes,
-    },
+    }),
     db,
   );
 
@@ -202,14 +193,12 @@ test("storeDocumentContentKeyBundle refreshes same-epoch container manifest targ
   );
   const initialEnvelopes = targetEnvelopes(initialTargets);
   await storeDocumentContentKeyBundle(
-    {
-      documentId: setup.documentId,
-      contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+    await signedDocumentContentKeyBundleInput({
       contentKeyEpoch: 1,
-      linkSetManifestHash: initialTargets.linkSetManifestHash,
-      targetHash: initialTargets.documentKeyTargetHash,
+      documentId: setup.documentId,
+      resolvedTargets: initialTargets,
       targets: initialEnvelopes,
-    },
+    }),
     db,
   );
   const advancedContainer = await createVerifiedContainerManifest({
@@ -272,14 +261,13 @@ test("storeDocumentContentKeyBundle refreshes same-epoch container manifest targ
   expect(refreshedBundle.targets).toEqual(refreshedEnvelopes);
 
   const stored = await storeDocumentContentKeyBundle(
-    {
-      documentId: setup.documentId,
-      contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+    await signedDocumentContentKeyBundleInput({
       contentKeyEpoch: 1,
-      linkSetManifestHash: refreshedTargets.linkSetManifestHash,
-      targetHash: refreshedTargets.documentKeyTargetHash,
+      documentId: setup.documentId,
+      includeSignedBundle: false,
+      resolvedTargets: refreshedTargets,
       targets: refreshedEnvelopes,
-    },
+    }),
     db,
   );
 

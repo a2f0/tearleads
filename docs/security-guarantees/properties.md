@@ -383,39 +383,46 @@ to decrypt.
 The content-record [suite](../cipher-suites.md#aes-256-gcm-symmetric)
 `aes-256-gcm-hkdf-sha256-record-key` applies only to document and blob payload
 records. Document and blob [content-key](../glossary/keys.md#content-key) wraps
-use explicit `tearleads.*.content-key-wrap.aes-256-gcm-container-kek` suites whose
-AES-GCM AAD binds the suite, document or blob id, content-key epoch and target,
-so a server cannot serve one document's or blob's wrap as another's, while
-container KEK wraps use ML-KEM-1024 plus AES-GCM, sealed to a principal's key or
-to the ML-KEM public key derived from the parent KEK; predecessor KEKs are
-sealed under AES-GCM by their successor. Rotations write two artifacts: a
-write-once [predecessor bridge](../glossary/keys.md#container-kek-predecessor-bridge)
-under the `tearleads.container-kek-wrap.aes-256-gcm-predecessor-kek` suite (the
-append-only log) and the complete predecessor key history sealed under the
-`tearleads.container-kek-keyring.aes-256-gcm-current-kek` suite (the snapshot
-current clients open for history). Each rotation event signs both canonical
-hashes; AES-GCM additionally binds the container and epoch ids during
-decryption, and the sealed keyring's ciphertext length is an equality in the
-epoch number, enforced server-side at write time. A keyring for epoch `n` must
-open to exactly `n - 1` entries, each verified against its material-committing
-epoch id, so omission, reordering, and padding all fail closed. Failure to
-verify a keyring makes that history unavailable but does not invalidate an
-independently verified current KEK; current-epoch reads continue while
-operations that require the damaged epochs fail explicitly, and the bridge log
-(`GET /containers/:id/kek-log`) remains the deterministic rebuild path — any
-current member walks the write-once bridges from the current KEK, verifies every
-recovered key by its epoch-id commitment, and repairs the snapshot with an
-ordinary `container.rekey`. This deliberately widens what a key compromise
-exposes: possession of the current container KEK also reveals every retained
-predecessor KEK through the sealed keyring. That is the cost of
-history-inclusive current access. It does not weaken forward revocation—a user
-who lacks a post-revocation KEK still cannot derive that KEK or later epochs—but
-current-key compromise exposes retained historical content for that container.
-Current members also learn retained-history metadata—including rotation count
-(from the keyring length), epoch ids and numbers, access-manifest hashes, and
-parent epoch references—even though the sealing still protects the old plaintext
-keys. A descendant path may carry this ciphertext metadata for ancestor epochs
-even when that descendant-only member cannot unwrap the ancestor KEKs.
+use `tearleads.*.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek` sealed
+to the target container's signed `containerKeyPublicKey` (HKDF-SHA-256 +
+AES-GCM; canonical AAD binds suite, object, epoch, target, and public-key
+fingerprint so a server cannot serve one object's or epoch's wrap as another's).
+Because ML-KEM wrapping does not authenticate the wrapper, every document epoch
+carries a writer-signed `SignedDocumentContentKeyBundle` (ML-DSA-87 over epoch,
+`contentKeyCommitment`, opening `linkSetManifestHash`,
+`openingContainerManifestHashes`, `authorizingManifestHashes`, bridge hash, and
+keyring hash); clients verify signer write/admin authority and opening KEK-epoch
+bindings before checking unwrapped DEKs against `contentKeyCommitment`, blocking
+server-planted DEKs. Blobs rely on the signed `WriteHeader` `ciphertextHash` and
+AEAD decryption, keeping forged wraps an availability fault. Rotated epochs
+(`>= 2`) persist a write-once `predecessorBridge` and fixed-width
+`sealedKeyring` for O(1) cold-device history without mandatory baselines; on a
+poisoned keyring or bridge, retained wraps and
+`GET /documents/{documentId}/dek-log` (`WrapBackstop`,
+[`DocumentKeyringReachability.tla`](../../formal/document-sync/DocumentKeyringReachability.tla))
+preserve recovery for retained members and repair the keyring on the next honest
+rotation. For cross-boundary multi-linked documents, `linkedContainerPublicPaths`
+(served only to authorized writers) and its supporting history disclose co-linked
+structural manifests (`directGrants`, principal/device heads,
+`metadataDocumentId`, parent pins, `containerKeyPublicKey`) and public policy
+evidence for genesis verification, never cleartext names, KEKs, wraps, sealed
+keyrings, or mutation authority.
+Container KEK wraps use ML-KEM-1024 plus AES-GCM sealed to a principal key or
+derived parent KEK public key; predecessor KEKs are sealed under AES-GCM by
+their successor. Rotations write a write-once
+[predecessor bridge](../glossary/keys.md#container-kek-predecessor-bridge)
+(`tearleads.container-kek-wrap.aes-256-gcm-predecessor-kek`) and the complete
+sealed keyring (`tearleads.container-kek-keyring.aes-256-gcm-current-kek`).
+Each rotation signs both hashes; AES-GCM binds container and epoch ids, and
+sealed-keyring length equals the epoch formula server-side. An epoch `n`
+keyring must open to `n - 1` commitment-verified entries, so omission,
+reordering, and padding fail closed. Keyring failure blocks only damaged
+history while current reads continue and `GET /containers/:id/kek-log` remains
+the rebuild path via write-once bridges and ordinary `container.rekey`. This
+widens key-compromise scope to retained historical content (the cost of
+history-inclusive current access) without weakening forward revocation. Current
+members also see retained-history metadata (rotation count, epoch ids/numbers,
+manifest hashes, parent pins) even when unable to unwrap ancestor KEKs.
 
 The server validates the signed artifacts' shape, length equality, and hash
 commitments but cannot validate their plaintext without a KEK. A malicious
@@ -475,26 +482,17 @@ principal-addressed object envelope.
 
 ### Local At-Rest Key Wrapping
 
-The SDK [local keyring](../glossary/keys.md#local-keyring) is a host-facing at-rest
-key management layer. It stores a manifest containing a wrapped account-root
-secret and derives local SQLite, blob-store, identity-persistence, and
-custom-purpose keys from that root. The manifest is not itself a keychain;
-confidentiality depends on the host `WrappingKeyKeystore` implementation, such
-as a browser, desktop, iOS, or Android secure-storage primitive.
-
-The wrapped account-root envelope binds its purpose and normalized scope as
-authenticated context. A manifest for one namespace, account id, or signing
-fingerprint should not unwrap under another scope. The memory keystore and
-manifest store exported by the SDK are test/development helpers only and do
-not provide durable platform protection.
-
-PIN-code local keyring support is an optional wrapper over a host keystore. In
-that mode, the account-root secret is wrapped by the inner keystore and then
-the inner envelope is encrypted with a PBKDF2-SHA256/AES-GCM key derived from
-the supplied PIN. Reopening the local session requires both the host wrapping
-key and the PIN; the default browser local keyring does not require a PIN.
-
-This keyring protects local database and blob-store keys at rest on the
-client device. It does not change server-side access authorization, signed
-manifest verification, [content-key bundle](../glossary/keys.md#content-key-bundle)
-validation, or remote ciphertext confidentiality.
+The SDK [local keyring](../glossary/keys.md#local-keyring) wraps the
+account-root secret in a host-facing manifest and derives SQLite, blob-store,
+identity-persistence, and custom-purpose keys from it. Confidentiality depends
+on the host `WrappingKeyKeystore` (browser, desktop, iOS, or Android secure
+storage); the exported memory keystore/manifest store are test/development
+helpers only. The wrapped envelope binds purpose and normalized scope as
+authenticated context, so one namespace, account id, or signing fingerprint
+cannot unwrap under another. Optional PIN-code mode wraps the inner envelope
+under a PBKDF2-SHA256/AES-GCM key derived from the PIN, requiring both the host
+wrapping key and PIN on reopen (the default browser keyring uses no PIN). This
+protects local database and blob keys at rest without changing server-side
+authorization, signed manifest verification,
+[content-key bundle](../glossary/keys.md#content-key-bundle) validation, or
+remote ciphertext confidentiality.

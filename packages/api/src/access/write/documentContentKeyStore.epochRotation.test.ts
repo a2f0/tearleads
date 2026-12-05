@@ -6,9 +6,9 @@ import {
   createVerifiedDocumentLinkSetManifest,
   insertContainerKeyEpoch,
   setupDocumentTargets,
+  signedDocumentContentKeyBundleInput,
   targetEnvelopes,
 } from "../../../test/helpers/documentContentKeyStoreFixtures";
-import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../../test/helpers/documentEnvelopeFixture";
 import { getLatestCurrentDocumentContentKeyBundle } from "../read/documentContentKeyStore";
 import { resolveCurrentDocumentKekTargets } from "../read/documentKekTargets";
 import { storeVerifiedAccessManifest } from "./accessManifestStore";
@@ -26,14 +26,12 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after conta
   );
   const initialEnvelopes = targetEnvelopes(initialTargets);
   await storeDocumentContentKeyBundle(
-    {
-      documentId: setup.documentId,
-      contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+    await signedDocumentContentKeyBundleInput({
       contentKeyEpoch: 1,
-      linkSetManifestHash: initialTargets.linkSetManifestHash,
-      targetHash: initialTargets.documentKeyTargetHash,
+      documentId: setup.documentId,
+      resolvedTargets: initialTargets,
       targets: initialEnvelopes,
-    },
+    }),
     db,
   );
 
@@ -80,14 +78,13 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after conta
 
   await expect(
     storeDocumentContentKeyBundle(
-      {
-        documentId: setup.documentId,
-        contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+      await signedDocumentContentKeyBundleInput({
         contentKeyEpoch: 1,
-        linkSetManifestHash: movedTargets.linkSetManifestHash,
-        targetHash: movedTargets.documentKeyTargetHash,
+        documentId: setup.documentId,
+        includeSignedBundle: false,
+        resolvedTargets: movedTargets,
         targets: targetEnvelopes(movedTargets, "moved"),
-      },
+      }),
       db,
     ),
   ).rejects.toMatchObject(
@@ -100,14 +97,12 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after conta
   const rotatedEnvelopes = targetEnvelopes(movedTargets, "rotated");
   await expect(
     storeDocumentContentKeyBundle(
-      {
-        documentId: setup.documentId,
-        contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+      await signedDocumentContentKeyBundleInput({
         contentKeyEpoch: 2,
-        linkSetManifestHash: movedTargets.linkSetManifestHash,
-        targetHash: movedTargets.documentKeyTargetHash,
+        documentId: setup.documentId,
+        resolvedTargets: movedTargets,
         targets: rotatedEnvelopes,
-      },
+      }),
       db,
     ),
   ).resolves.toMatchObject({
@@ -123,14 +118,12 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after conta
     db,
   );
   const createdBundle = await storeDocumentContentKeyBundle(
-    {
-      documentId: setup.documentId,
-      contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+    await signedDocumentContentKeyBundleInput({
       contentKeyEpoch: 1,
-      linkSetManifestHash: initialTargets.linkSetManifestHash,
-      targetHash: initialTargets.documentKeyTargetHash,
+      documentId: setup.documentId,
+      resolvedTargets: initialTargets,
       targets: targetEnvelopes(initialTargets),
-    },
+    }),
     db,
   );
 
@@ -174,14 +167,13 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after conta
 
   await expect(
     storeDocumentContentKeyBundle(
-      {
-        documentId: setup.documentId,
-        contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+      await signedDocumentContentKeyBundleInput({
         contentKeyEpoch: 1,
-        linkSetManifestHash: rekeyedTargets.linkSetManifestHash,
-        targetHash: rekeyedTargets.documentKeyTargetHash,
+        documentId: setup.documentId,
+        includeSignedBundle: false,
+        resolvedTargets: rekeyedTargets,
         targets: targetEnvelopes(rekeyedTargets, "rekeyed"),
-      },
+      }),
       db,
     ),
   ).rejects.toMatchObject(
@@ -192,21 +184,17 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after conta
   );
 
   const rotatedEnvelopes = targetEnvelopes(rekeyedTargets, "rotated");
+  const rotatedInput = await signedDocumentContentKeyBundleInput({
+    // A real older bundle is not the requested new epoch: read afresh.
+    carried: { bundle: createdBundle, kind: "created" },
+    contentKeyEpoch: 2,
+    documentId: setup.documentId,
+    resolvedTargets: rekeyedTargets,
+    targets: rotatedEnvelopes,
+  });
   await expect(
     db.transaction((executor) =>
-      storeDocumentContentKeyBundleInTransaction(
-        {
-          documentId: setup.documentId,
-          contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
-          contentKeyEpoch: 2,
-          linkSetManifestHash: rekeyedTargets.linkSetManifestHash,
-          targetHash: rekeyedTargets.documentKeyTargetHash,
-          targets: rotatedEnvelopes,
-          // A real older bundle is not the requested new epoch: read afresh.
-          carried: { bundle: createdBundle, kind: "created" },
-        },
-        executor,
-      ),
+      storeDocumentContentKeyBundleInTransaction(rotatedInput, executor),
     ),
   ).resolves.toMatchObject({
     contentKeyEpoch: 2,
@@ -221,14 +209,12 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after targe
     db,
   );
   await storeDocumentContentKeyBundle(
-    {
-      documentId: setup.documentId,
-      contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+    await signedDocumentContentKeyBundleInput({
       contentKeyEpoch: 1,
-      linkSetManifestHash: initialTargets.linkSetManifestHash,
-      targetHash: initialTargets.documentKeyTargetHash,
+      documentId: setup.documentId,
+      resolvedTargets: initialTargets,
       targets: targetEnvelopes(initialTargets),
-    },
+    }),
     db,
   );
   const shrunkManifest = await createVerifiedDocumentLinkSetManifest({
@@ -248,14 +234,13 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after targe
 
   await expect(
     storeDocumentContentKeyBundle(
-      {
-        documentId: setup.documentId,
-        contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+      await signedDocumentContentKeyBundleInput({
         contentKeyEpoch: 1,
-        linkSetManifestHash: shrunkTargets.linkSetManifestHash,
-        targetHash: shrunkTargets.documentKeyTargetHash,
+        documentId: setup.documentId,
+        includeSignedBundle: false,
+        resolvedTargets: shrunkTargets,
         targets: shrunkEnvelopes,
-      },
+      }),
       db,
     ),
   ).rejects.toMatchObject(
@@ -267,14 +252,12 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after targe
 
   await expect(
     storeDocumentContentKeyBundle(
-      {
-        documentId: setup.documentId,
-        contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+      await signedDocumentContentKeyBundleInput({
         contentKeyEpoch: 2,
-        linkSetManifestHash: shrunkTargets.linkSetManifestHash,
-        targetHash: shrunkTargets.documentKeyTargetHash,
+        documentId: setup.documentId,
+        resolvedTargets: shrunkTargets,
         targets: shrunkEnvelopes,
-      },
+      }),
       db,
     ),
   ).resolves.toMatchObject({

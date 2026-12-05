@@ -7,10 +7,30 @@ const DOCUMENT_ID = "document-1";
 
 function bundle(contentKeyEpoch: number): StoredDocumentContentKeyBundle {
   return {
+    bundleHash: "b".repeat(64),
     contentKeyCommitment: "c".repeat(64),
     contentKeyEpoch,
     documentId: DOCUMENT_ID,
     linkSetManifestHash: `manifest-${contentKeyEpoch}`,
+    predecessorBridge: null,
+    sealedKeyring: null,
+    signedBundle: {
+      contentKeyCommitment: "c".repeat(64),
+      contentKeyEpoch,
+      documentId: DOCUMENT_ID,
+      linkSetManifestHash: "a".repeat(64),
+      authorizingManifestHashes: ["b".repeat(64)],
+      openingContainerManifestHashes: ["b".repeat(64)],
+      organizationId: "organization-1",
+      predecessorBridgeHash: null,
+      sealedKeyringHash: null,
+      signature: "A".repeat(16),
+      signedAt: "2026-12-04T00:00:00.000Z",
+      signerDeviceId: "device-1",
+      signerKeyFingerprint: "d".repeat(64),
+      signerUserId: "user-1",
+      version: 1,
+    },
     targetHash: `targets-${contentKeyEpoch}`,
     targets: [
       {

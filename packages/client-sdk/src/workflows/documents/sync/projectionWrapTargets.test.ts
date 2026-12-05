@@ -15,6 +15,7 @@ import {
   targetEnvelopeReference,
   uniqueSortedStrings,
 } from "../../../data/documents/shared/readers";
+import { ProjectionDependencyUnavailableError } from "../../../data/shared/dependencyUnavailable";
 
 // A compromised API controls `documentKekTargets`. Listing a linked container
 // a second time at a superseded epoch — one a revoked member still holds, and
@@ -66,12 +67,15 @@ async function poisonedStaleProjection() {
 }
 
 test("the stale-bundle heal refuses a linked container listed at two epochs", async () => {
-  const { fixture, keksByEpochId, poisoned } = await poisonedStaleProjection();
+  const { fixture, poisoned } = await poisonedStaleProjection();
 
   await expect(
     buildRotatedDocumentContentKeyBundle({
-      containerKeksByEpochId: keksByEpochId,
+      author: fixture.author,
       contentKey: crypto.getRandomValues(new Uint8Array(32)),
+      organizationId: fixture.author.organizationId,
+      priorContentKey: fixture.contentKey,
+      signedAt: "2026-12-04T00:00:00.000Z",
       writerProjection: poisoned,
     }),
   ).rejects.toMatchObject({ code: "duplicate_entry" });
@@ -84,8 +88,11 @@ test("the stale-bundle heal refuses a linked container listed at two epochs", as
   ).rejects.toThrow("more than once");
 
   const healed = await buildRotatedDocumentContentKeyBundle({
-    containerKeksByEpochId: keksByEpochId,
+    author: fixture.author,
     contentKey: crypto.getRandomValues(new Uint8Array(32)),
+    organizationId: fixture.author.organizationId,
+    priorContentKey: fixture.contentKey,
+    signedAt: "2026-12-04T00:00:00.000Z",
     writerProjection: fixture.staleWriterProjection,
   });
   expect(healed.targets.map((target) => target.containerKeyEpochId)).toEqual([
@@ -94,7 +101,7 @@ test("the stale-bundle heal refuses a linked container listed at two epochs", as
 });
 
 test("the stale-bundle heal refuses a target that is not the verified head", async () => {
-  const { keksByEpochId, poisoned, predecessorTarget, stale } =
+  const { fixture, poisoned, predecessorTarget, stale } =
     await poisonedStaleProjection();
   const predecessorOnly: DocumentWriterProjectionResponse = {
     ...poisoned,
@@ -111,8 +118,11 @@ test("the stale-bundle heal refuses a target that is not the verified head", asy
 
   await expect(
     buildRotatedDocumentContentKeyBundle({
-      containerKeksByEpochId: keksByEpochId,
+      author: fixture.author,
       contentKey: crypto.getRandomValues(new Uint8Array(32)),
+      organizationId: fixture.author.organizationId,
+      priorContentKey: fixture.contentKey,
+      signedAt: "2026-12-04T00:00:00.000Z",
       writerProjection: predecessorOnly,
     }),
   ).rejects.toBeInstanceOf(KeyingVerificationError);
@@ -139,10 +149,9 @@ test("blob upload targets come from verified leaves, not the server list", async
   ]);
 });
 
-// A writer who can open only one of several linked containers can still
-// detach (the event only references the listed targets) but cannot wrap a
-// blob key: the missing container is reported as unavailable, not as tamper.
-test("partial access cannot wrap to a listed target without verified key access", async () => {
+// A projection that omits a linked container from both authorizingContainerPaths
+// and linkedContainerPublicPaths fails closed before wrapping any key.
+test("partial projection omitting verified path for a linked container fails closed", async () => {
   const { fixture, stale } = await poisonedStaleProjection();
   const otherTarget = {
     containerId: "other-linked-container",
@@ -182,5 +191,5 @@ test("partial access cannot wrap to a listed target without verified key access"
       documentId: partialAccess.documentId,
       writerProjection: partialAccess,
     }),
-  ).toThrow("Document content-key re-wrap KEK is unavailable");
+  ).toThrow(ProjectionDependencyUnavailableError);
 });

@@ -6,7 +6,6 @@ import { routeApp } from "../../src/routeApp";
 import { authenticate } from "./authenticate";
 import { contentKeyEnvelopeFixture } from "./contentKeyEnvelope";
 import type { CreatedDocumentFixture } from "./documentAcknowledgementFixture";
-import { CONTENT_KEY_COMMITMENT_FIXTURE } from "./documentEnvelopeFixture";
 import {
   accessManifestFromContainerResponse,
   buildRootGrantRequest,
@@ -19,6 +18,7 @@ import {
   decodeServedDocumentProjectionItem,
   queryDocumentWriterProjectionRequest,
 } from "./servedWriterProjection";
+import { buildSignedDocumentContentKeyBundleArtifacts } from "./signedDocumentContentKeyBundleFixture";
 import { withStoredContainerMutation } from "./storedContainerMutation";
 
 /**
@@ -129,6 +129,7 @@ export async function postDocumentSync(
  */
 export async function buildHealedContentKeyBundle(input: {
   readonly created: CreatedDocumentFixture;
+  readonly owner: TestUser;
   readonly revokedKek: Awaited<
     ReturnType<typeof kekStateFromContainerResponse>
   >;
@@ -142,10 +143,22 @@ export async function buildHealedContentKeyBundle(input: {
       containerKeyEpoch: input.revokedKek.containerKeyEpoch,
     },
   ];
+  const contentKeyEpoch = input.created.contentKeyEpoch + 1;
+  const organizationId = String(
+    Reflect.get(input.created.accessManifest.state, "organizationId"),
+  );
+  const bundleArtifacts = await buildSignedDocumentContentKeyBundleArtifacts({
+    contentKeyEpoch,
+    documentId: input.created.id,
+    linkSetManifestHash: input.created.manifestHash,
+    openingContainerManifestHashes: [input.revokedManifestHash],
+    organizationId,
+    signer: input.owner,
+  });
 
   return {
-    contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
-    contentKeyEpoch: input.created.contentKeyEpoch + 1,
+    ...bundleArtifacts,
+    contentKeyEpoch,
     documentId: input.created.id,
     linkSetManifestHash: input.created.manifestHash,
     targetHash: await computeDocumentContentKeyTargetHash(targets),

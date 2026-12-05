@@ -108,9 +108,14 @@ class ContentKeyStore<
   private async createBundle(
     input: TInput,
     executor: DatabaseSession,
+    preparation: TPreparation,
   ): Promise<TBundle> {
     const identifier = this.options.getIdentifier(input);
-    const insertedEpochRow = await this.options.insertEpochRow(input, executor);
+    const insertedEpochRow = await this.options.insertEpochRow(
+      input,
+      executor,
+      preparation,
+    );
     const epochRow =
       insertedEpochRow ??
       (await this.options.loadEpochRow(
@@ -169,11 +174,10 @@ class ContentKeyStore<
   /**
    * The first bundle of an identifier this transaction inserted (see
    * `ContentKeyStoreCarriedState`, `identifierInserted`): planned against
-   * nothing stored, without the latest-epoch read. `insertFirstEpochRow`
-   * inserts only while the identifier has no epoch at any epoch, so null
-   * means one exists after all (or the store has no such insert), and the
-   * caller takes the ordinary path, which reads it and plans, reconciles, or
-   * refuses exactly as it would have without the carried state.
+   * nothing stored, without the latest-epoch read. Non-1 epochs fall through
+   * to `loadStoreBundles` so stray epochs reconcile identically while empty
+   * documents still fail with 400 in `prepareStore`. `insertFirstEpochRow`
+   * inserts only while no epoch exists; otherwise the ordinary path runs.
    */
   private async createFirstBundle(
     input: TInput,
@@ -182,8 +186,12 @@ class ContentKeyStore<
   ): Promise<TBundle | null> {
     const { insertFirstEpochRow } = this.options;
     if (!insertFirstEpochRow) return null;
-    this.options.prepareStore({ currentTargets, input, latestBundle: null });
-    const epochRow = await insertFirstEpochRow(input, executor);
+    const preparation = await this.options.prepareStore({
+      currentTargets,
+      input,
+      latestBundle: null,
+    });
+    const epochRow = await insertFirstEpochRow(input, executor, preparation);
     return epochRow
       ? this.storeBundleTargets(input, executor, epochRow, true)
       : null;
@@ -199,7 +207,7 @@ class ContentKeyStore<
       input,
       executor,
     );
-    if (carried.kind === "identifierInserted") {
+    if (carried.kind === "identifierInserted" && input.contentKeyEpoch === 1) {
       const firstBundle = await this.createFirstBundle(
         input,
         executor,
@@ -213,7 +221,7 @@ class ContentKeyStore<
       executor,
       carried,
     );
-    const preparation = this.options.prepareStore({
+    const preparation = await this.options.prepareStore({
       currentTargets,
       input,
       latestBundle,
@@ -221,7 +229,7 @@ class ContentKeyStore<
 
     let bundle: TBundle;
     if (!existingBundle) {
-      bundle = await this.createBundle(input, executor);
+      bundle = await this.createBundle(input, executor, preparation);
     } else if (
       targetEnvelopeBundlesEqual(
         existingBundle.targets,

@@ -150,10 +150,6 @@ test("every fixed heal failure emits its enumerated reason line", () => {
     ],
     ["Document stale-bundle recovery snapshot is empty", "snapshot-empty"],
     [
-      "Document content-key re-wrap KEK is unavailable for container x epoch y",
-      "rewrap-kek-unavailable",
-    ],
-    [
       "Document stale bundle manifest is missing from the projection history",
       "stale-manifest-missing",
     ],

@@ -123,7 +123,6 @@ export {
 } from "./documentAccess/documentPurge";
 export {
   computeDocumentContentKeyBundleHash,
-  computeDocumentContentKeyBundleTargetEnvelopesHash,
   normalizeSignedDocumentContentKeyBundle,
   normalizeUnsignedDocumentContentKeyBundle,
   signDocumentContentKeyBundle,
@@ -156,7 +155,6 @@ export {
 export {
   DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE,
   DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
-  type DocumentContentKeyBundleTarget,
   type DocumentContentKeyKeyring,
   type DocumentContentKeyKeyringEntry,
   type DocumentContentKeyPredecessorBridge,

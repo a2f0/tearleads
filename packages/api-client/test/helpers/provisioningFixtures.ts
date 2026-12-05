@@ -154,8 +154,8 @@ function createRootContentKeyBundleFixture() {
         wrappedKey: "A".repeat(64),
         wrappingMetadata: {
           suite:
-            "tearleads.document.content-key-wrap.aes-256-gcm-container-kek",
-          iv: "A".repeat(16),
+            "tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek",
+          kemCipherText: `${"A".repeat(2091)}=`,
         },
       },
     ],

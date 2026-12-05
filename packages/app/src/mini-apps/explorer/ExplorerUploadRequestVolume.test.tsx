@@ -36,10 +36,9 @@ afterEach(async () => {
 // this only covers the upload itself (local import -> document sync -> blob
 // bytes upload -> attachment binding). Run with DUAL_PANE_REQUEST_PROFILE=1 to
 // print the observed volume when re-baselining. The document create sends its
-// manifest hash alone: 34,525 request bytes, with each content-key bundle and
-// envelope naming its epoch's content-key commitment (about 35,073 with the
-// manifest, which exceeds this ceiling).
-const EXPLORER_UPLOAD_BODY_BYTES = { request: 34_800, response: 2_300 };
+// manifest hash alone: ~54,449 request bytes including ML-KEM-1024 content-key
+// wraps and the ML-DSA-87 writer-signed content-key bundle (#3588 Options 2B/C1).
+const EXPLORER_UPLOAD_BODY_BYTES = { request: 55_500, response: 2_300 };
 
 const EXPLORER_SINGLE_FILE_UPLOAD_REQUEST_BUDGET: ProxiedApiRequestBudget = {
   // Seven mutation/blob requests and three directory discovery reads (one per

@@ -20,10 +20,7 @@ import {
   type BaselineSegmentRange,
   baselineSegmentRanges,
 } from "../../../../test/helpers/documentBaselineGroups";
-import {
-  assertAtomicRotationBaselineCoversCommittedFrontier,
-  assertBaselinelessUnlinkHasEmptyCommittedFrontier,
-} from "./atomicRotationBaseline";
+import { assertAtomicRotationBaselineCoversCommittedFrontier } from "./atomicRotationBaseline";
 
 function header(input: {
   documentId: string;
@@ -159,43 +156,6 @@ test("atomic rotation baseline must cover the complete committed frontier", asyn
       }),
     ).resolves.toBeNull();
   }
-});
-
-test("baseline-less unlink is allowed only for an empty committed frontier", async () => {
-  const documentId = crypto.randomUUID();
-  await db.insert(documents).values({
-    id: documentId,
-    createdByFingerprint: "baselineless-unlink-test",
-  });
-
-  await expect(
-    assertBaselinelessUnlinkHasEmptyCommittedFrontier(db, { documentId }),
-  ).resolves.toBeUndefined();
-
-  const document = await createDocument("baselineless-unlink-peer");
-  document.getText("text").update("committed content");
-  document.commit();
-  await db.insert(documentUpdates).values({
-    id: crypto.randomUUID(),
-    documentId,
-    accessEpoch: 1,
-    authorFingerprint: "baselineless-unlink-writer",
-    encryptedData: "encrypted-committed-update",
-    byteLength: 17,
-    dependencyVersionVector: emptyVersionVector(),
-    partialStartVersionVector: emptyVersionVector(),
-    partialEndVersionVector: encodeVersionVector(document),
-    plaintextHash: "committed-plaintext-hash",
-  });
-
-  await expect(
-    assertBaselinelessUnlinkHasEmptyCommittedFrontier(db, { documentId }),
-  ).rejects.toMatchObject({
-    code: DOCUMENT_MUTATION_ERROR_CODES.unlinkRotationBaselineStale,
-    message:
-      "Document unlink requires a rotation baseline covering committed updates",
-    status: 409,
-  });
 });
 
 test("atomic rotation baseline must be one whole group", async () => {

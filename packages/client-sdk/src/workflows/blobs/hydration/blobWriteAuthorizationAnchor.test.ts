@@ -1,17 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
 import {
-  BLOB_CONTENT_KEY_WRAP_SUITE,
   CONTENT_RECORD_ENCRYPTION_SUITE,
   computeBlobAccessManifestHash,
   computeBlobContentKeyTargetHash,
   computeContentRecordNonceDomainHash,
+  deriveContainerKekWrappingPublicKey,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   signWriteHeader,
   toFingerprint,
-  wrapContentKey,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createContainerWriterProjectionFixture,
   createTestExecSql,
@@ -241,12 +240,19 @@ test("rejects blob write authorization citing an unrelated same-org container", 
     containerManifestHash: leafA.manifestHash,
     documentId,
   };
-  const wrappedA = await wrapContentKey(evilKey, kekMaterialA, {
-    containerId: targetA.containerId,
-    containerKeyEpochId: targetA.containerKeyEpochId,
-    contentKeyEpoch: 1,
-    kind: "Blob",
-    objectId: blobId,
+  const wrappedA = await wrapContentKeyToContainerPublicKey({
+    binding: {
+      containerId: targetA.containerId,
+      containerKeyEpochId: targetA.containerKeyEpochId,
+      contentKeyEpoch: 1,
+      kind: "Blob",
+      objectId: blobId,
+    },
+    containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
+      containerId: targetA.containerId,
+      keyMaterial: kekMaterialA,
+    }),
+    contentKey: evilKey,
   });
   const forgedBundle = {
     blobId,
@@ -255,11 +261,7 @@ test("rejects blob write authorization citing an unrelated same-org container", 
     targets: [
       {
         ...targetA,
-        wrappedKey: bytesToBase64(wrappedA.ciphertext),
-        wrappingMetadata: {
-          iv: bytesToBase64(wrappedA.iv),
-          suite: BLOB_CONTENT_KEY_WRAP_SUITE,
-        },
+        ...wrappedA,
       },
     ],
   };

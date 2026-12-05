@@ -68,6 +68,7 @@ export const principalPolicyContractsSurface = [
 // segment fields and served-group rules.
 export const documentProjectionContractsSurface = [
   `${sdk}/data/documents/shared/containerKek/index.ts`,
+  `${sdk}/data/documents/shared/documentDek/index.ts`,
   `${sdk}/data/documents/shared/projection/index.ts`,
   `${sdk}/data/documents/shared/containerKek/containerKekCurrency.ts`,
   `${sdk}/data/documents/shared/containerKek/containerKekPath.ts`,

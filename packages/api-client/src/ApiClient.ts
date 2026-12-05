@@ -155,9 +155,10 @@ export class ApiClient extends ApiClientAreas {
   listContainerParentLanes = this.containerReads.listContainerParentLanes;
   listContainerDocumentLanes = this.containerReads.listContainerDocumentLanes;
 
-  // Documents: create, link set, purge, sync, and edit attribution.
+  // Documents: create, link set, purge, sync, DEK log, and edit attribution.
   createDocument = this.documents.createDocument;
   createDocumentResult = this.documents.createDocumentResult;
+  getDocumentDekLog = this.documents.getDocumentDekLog;
   getDocumentEditAttribution = this.documents.getDocumentEditAttribution;
   listDocumentEditAttributionRanges =
     this.documents.listDocumentEditAttributionRanges;

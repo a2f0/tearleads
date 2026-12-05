@@ -34,7 +34,7 @@ SSH host keys (Ed25519, and RSA/ECDSA in the Terraform stacks).
 | --- | --- |
 | KEM envelope primitive: encapsulate, then AES-GCM-wrap a DEK to a recipient key | [`packages/crypto/src/encapsulation/wrapDek.ts`](../packages/crypto/src/encapsulation/wrapDek.ts), [`packages/crypto/src/encapsulation/unwrapDek.ts`](../packages/crypto/src/encapsulation/unwrapDek.ts), [`packages/crypto/src/encapsulation/decryptAsRecipient.ts`](../packages/crypto/src/encapsulation/decryptAsRecipient.ts) |
 | Wrap container KEK to a parent derived public key | `tearleads.container-kek-wrap.ml-kem-1024-aes-256-gcm-parent-kek` — [`packages/crypto/src/keying/containerKek/containerKekWrapping.ts`](../packages/crypto/src/keying/containerKek/containerKekWrapping.ts), [`packages/client-sdk/src/data/containers/shared/projection.ts`](../packages/client-sdk/src/data/containers/shared/projection.ts) |
-| Wrap document/blob content key to a container derived public key (`#3588` crypto foundation) | `tearleads.{document,blob}.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek` — [`packages/crypto/src/envelopes/mlKemContentKeyEnvelope.ts`](../packages/crypto/src/envelopes/mlKemContentKeyEnvelope.ts) (HKDF-SHA-256 over the KEM shared secret with canonical AAD) |
+| Wrap document/blob content key to a container derived public key | `tearleads.{document,blob}.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek` — [`packages/crypto/src/envelopes/mlKemContentKeyEnvelope.ts`](../packages/crypto/src/envelopes/mlKemContentKeyEnvelope.ts) (HKDF-SHA-256 over the KEM shared secret with canonical AAD binding suite, object id, content-key epoch, container id, container key epoch id, and container public key fingerprint) |
 | Wrap container KEK to a user or managed principal | [`packages/client-sdk/src/data/containers/shared/projection.ts`](../packages/client-sdk/src/data/containers/shared/projection.ts) |
 | Wrap principal (group/org) secret keys to members | [`packages/client-sdk/src/workflows/organizations/principalPolicy/`](../packages/client-sdk/src/workflows/organizations/principalPolicy/), [`packages/client-sdk/src/workflows/organizations/groupPolicy/`](../packages/client-sdk/src/workflows/organizations/groupPolicy/) |
 | Wrap a user key epoch secret to each device and the recovery key | [`packages/crypto/src/keying/userDeviceState/userKeyEnvelopes.ts`](../packages/crypto/src/keying/userDeviceState/userKeyEnvelopes.ts) |
@@ -43,13 +43,12 @@ SSH host keys (Ed25519, and RSA/ECDSA in the Terraform stacks).
 
 Container-KEK-to-principal wrap suite: `tearleads.container-kek-wrap.ml-kem-1024-aes-256-gcm`.
 Document and blob [content keys](./glossary/keys.md#content-key) are never
-ML-KEM-wrapped to recipients: they wrap to
-[container KEKs](./glossary/keys.md#container-kek) with AES-GCM (see below), and
-only the KEK is ML-KEM-wrapped to users,
-[principals](./glossary/principals.md#principal), and parent containers. Parent
-key pairs derive from their KEKs via a domain-separated HKDF-SHA-256 seed;
-signed container events and [manifests](./glossary/access.md#access-manifest)
-commit their public keys.
+ML-KEM-wrapped directly to users: they ML-KEM-wrap to each linked container's
+derived ML-KEM-1024 public key (`containerKeyPublicKey`), while container KEKs
+are ML-KEM-wrapped to users, [principals](./glossary/principals.md#principal),
+and parent containers. Container wrapping key pairs derive from their KEKs via
+a domain-separated HKDF-SHA-256 seed; signed container events and
+[manifests](./glossary/access.md#access-manifest) commit their public keys.
 
 ### ML-DSA-87 (signatures)
 
@@ -69,7 +68,6 @@ commit their public keys.
 | Use | Suite / location |
 | --- | --- |
 | Document & blob content records (per-record HKDF key) | `aes-256-gcm-hkdf-sha256-record-key` — [`packages/client-sdk/src/data/documents/shared/crypto.ts`](../packages/client-sdk/src/data/documents/shared/crypto.ts), [`packages/client-sdk/src/data/blobs/attachments/chunkedBlobCrypto.ts`](../packages/client-sdk/src/data/blobs/attachments/chunkedBlobCrypto.ts) |
-| Wrap content key to container KEK | `tearleads.{document,blob}.content-key-wrap.aes-256-gcm-container-kek` — [`packages/crypto/src/envelopes/contentKeyEnvelope.ts`](../packages/crypto/src/envelopes/contentKeyEnvelope.ts); AAD binds the suite, document or blob id, content-key epoch, container id and container key epoch id |
 | Wrap predecessor container KEK to successor KEK | `tearleads.container-kek-wrap.aes-256-gcm-predecessor-kek` — [`packages/crypto/src/keying/containerKek/containerKekPredecessor.ts`](../packages/crypto/src/keying/containerKek/containerKekPredecessor.ts); suite and version are persisted per bridge row |
 | Seal container KEK history keyring under current KEK | `tearleads.container-kek-keyring.aes-256-gcm-current-kek` — [`packages/crypto/src/keying/containerKek/containerKekKeyring.ts`](../packages/crypto/src/keying/containerKek/containerKekKeyring.ts); fixed-width plaintext (8-byte header + 64 bytes per predecessor epoch) makes the sealed length an equality in the epoch number |
 | Wrap predecessor document DEK to successor DEK (`#3588` crypto foundation) | `tearleads.document.content-key-wrap.aes-256-gcm-predecessor-dek` — [`packages/crypto/src/keying/documentContentKey/documentContentKeyPredecessor.ts`](../packages/crypto/src/keying/documentContentKey/documentContentKeyPredecessor.ts); uses a domain-separated HKDF-SHA-256 seal key derived from the successor DEK |

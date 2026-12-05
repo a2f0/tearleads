@@ -17,6 +17,7 @@ import { openPrincipalPolicyBundleReader } from "../../../data/persistence/princ
 import { isKeyingVerificationError } from "../../../data/shared/securityIncidents";
 import { refreshSyncAttemptWriterProjection } from "../syncFailures";
 import { DocumentRawHistoryUnavailableError } from "../syncPlan/syncContentKeys";
+import { extractDocumentDekLogApi } from "../syncPlan/syncHistoricalContentKeys";
 import {
   hasDeferredPendingUpdatesAfterSubmit,
   responseAcceptedRecoveryBaseline,
@@ -48,9 +49,13 @@ export function applyAcceptedHealSideEffects(input: {
   response: DocumentSyncResponse;
   stillCurrent: RemoteDocumentSyncPass["stillCurrent"];
 }): void {
+  const acceptedHeal =
+    (input.materializedPlan.rotationBaselineUpdateIds?.length ?? 0) > 0
+      ? responseAcceptedRecoveryBaseline(input.materializedPlan, input.response)
+      : true;
   if (
     !input.materializedPlan.healedStaleContentKeyBundle ||
-    !responseAcceptedRecoveryBaseline(input.materializedPlan, input.response) ||
+    !acceptedHeal ||
     input.stillCurrent?.() === false
   ) {
     return;
@@ -72,6 +77,7 @@ async function submittedDocumentSyncResult(
   const result = await syncRemoteDocumentResultFromResponse({
     ...projectionVerificationOptions(input.sync),
     baselineGroupRun: input.baselineGroupRun,
+    dekLogApi: extractDocumentDekLogApi(input.sync.apiClient),
     execSql: input.sync.execSql,
     materializedPlan: input.materializedPlan,
     onTerminalSubmitFailure: input.sync.onTerminalSubmitFailure,

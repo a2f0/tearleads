@@ -43,6 +43,7 @@ export type {
 export {
   ContainerWriterProjectionError,
   createContainerWriterProjectionContext,
+  loadContainerAccessPath,
 };
 
 export async function buildContainerKeyingPathFromAccess(input: {
@@ -127,6 +128,32 @@ export async function resolveContainerReaderKeyingPath(input: {
     ...input,
     minimumAccessLevel: "read",
   });
+}
+
+export async function resolveContainerReaderKeyingPathWithAccess(input: {
+  readonly context?: ContainerWriterProjectionContext;
+  readonly containerId: string;
+  readonly executor: DatabaseSession;
+  readonly userId: string;
+}): Promise<{
+  readonly accessLevel: ContainerAccessLevel;
+  readonly path: ContainerKeyingPathResponse;
+}> {
+  const context =
+    input.context ?? createContainerWriterProjectionContext(input.executor);
+  const access = await resolveContainerAccessProjection({
+    ...input,
+    context,
+    minimumAccessLevel: "read",
+  });
+  return {
+    accessLevel: access.accessLevel,
+    path: await buildContainerKeyingPathFromAccess({
+      access,
+      containerId: input.containerId,
+      context,
+    }),
+  };
 }
 
 export async function resolveContainerAccessProjection(input: {

@@ -184,11 +184,15 @@ export {
   unlinkDocumentOperation,
 } from "./documentMutations";
 export {
+  type DocumentDekLogQuery,
+  DocumentDekLogQuerySchema,
   type DocumentSyncPathParams,
   DocumentSyncPathParamsSchema,
   documentSyncOperation,
+  getDocumentDekLogOperation,
   isDocumentSyncOperationRequest,
   isDocumentSyncOperationResponse,
+  isGetDocumentDekLogOperationResponse,
   isQueryDocumentPullsOperationRequest,
   isQueryDocumentPullsOperationResponse,
   queryDocumentPullsOperation,

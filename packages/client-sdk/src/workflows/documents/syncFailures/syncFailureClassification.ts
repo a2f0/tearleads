@@ -3,7 +3,6 @@ import {
   DOCUMENT_SYNC_ERROR_CODES,
 } from "@tearleads/validators/response";
 import { isOrganizationTwoFactorRefusal } from "../../../data/containers/shared/mutationFailures";
-import { DocumentRewrapKekUnavailableError } from "../../../data/documents/shared/projection";
 import { shouldRetryWithFreshProjection } from "../../../data/documents/shared/projection/freshProjectionRetry";
 import {
   isRetryableDocumentSyncConflict,
@@ -66,9 +65,6 @@ export function describeDocumentSyncSubmitFailure(
 export function shouldRetrySyncWithFreshWriterProjection(
   error: unknown,
 ): boolean {
-  if (error instanceof DocumentRewrapKekUnavailableError) {
-    return true;
-  }
   return shouldRetryWithFreshProjection(
     error,
     (message) =>

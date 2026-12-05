@@ -7,6 +7,7 @@ import {
   type WriteHeader,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
+import { fixtureDocumentContentKeyCommitment } from "./signedDocumentContentKeyBundleFixture";
 
 /**
  * Stands for the commitment of a route test's content key. The API compares
@@ -53,8 +54,14 @@ export async function signWithDocumentEnvelope(
   signingPrivateKey: Uint8Array,
   contentKeyCommitment?: string | undefined,
 ): Promise<{ encryptedData: string; writeHeader: WriteHeader }> {
+  const resolvedCommitment =
+    contentKeyCommitment ??
+    (await fixtureDocumentContentKeyCommitment(
+      header.objectId,
+      header.contentKeyEpoch,
+    ));
   const encryptedData = documentEnvelopeFixture({
-    contentKeyCommitment,
+    contentKeyCommitment: resolvedCommitment,
     contentKeyEpoch: header.contentKeyEpoch,
     contentRecordId: header.contentRecordId,
     label,

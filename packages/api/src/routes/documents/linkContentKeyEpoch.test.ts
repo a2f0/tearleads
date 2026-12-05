@@ -10,6 +10,7 @@ import {
   createDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
+import { buildSignedDocumentContentKeyBundleArtifacts } from "../../../test/helpers/signedDocumentContentKeyBundleFixture";
 import { postDocumentSync } from "../../../test/helpers/staleBundleHealKit";
 import { routeApp } from "../../routeApp";
 
@@ -37,11 +38,29 @@ async function linkedDocumentFixture(input: { readonly committed: boolean }) {
     root,
   });
   // A link that advances the epoch carries no rotation baseline.
+  const nextEpoch = linkRequest.contentKeyBundle.contentKeyEpoch + 1;
+  const organizationId = String(
+    Reflect.get(createdDocument.accessManifest.state, "organizationId"),
+  );
+  const rotatedArtifacts = await buildSignedDocumentContentKeyBundleArtifacts({
+    authorizingManifestHashes: linkRequest.authorizingContainerPathRefs.flatMap(
+      (path) => path.map((ref) => ref.manifestHash),
+    ),
+    contentKeyEpoch: nextEpoch,
+    documentId: createdDocument.id,
+    linkSetManifestHash: linkRequest.contentKeyBundle.linkSetManifestHash,
+    openingContainerManifestHashes: linkRequest.contentKeyBundle.targets.map(
+      (target) => target.containerManifestHash,
+    ),
+    organizationId,
+    signer: owner,
+  });
   const advancedLink = {
     ...linkRequest,
     contentKeyBundle: {
       ...linkRequest.contentKeyBundle,
-      contentKeyEpoch: linkRequest.contentKeyBundle.contentKeyEpoch + 1,
+      ...rotatedArtifacts,
+      contentKeyEpoch: nextEpoch,
     },
   };
   const response = await routeApp.request(

@@ -52,6 +52,7 @@ async function createLinkedFixture() {
   const response = await createLinkSetResponseFromRequest(
     source.writerProjection.documentId,
     linked.plan.request,
+    source.writerProjection.contentKeyBundle,
   );
   return {
     ...source,
@@ -175,7 +176,11 @@ for (const restoreDuringPreparation of [false, true]) {
             primeDocumentWriterProjection: () => {},
             unlinkDocument: async (documentId, request) => {
               unlinks += 1;
-              return createLinkSetResponseFromRequest(documentId, request);
+              return createLinkSetResponseFromRequest(
+                documentId,
+                request,
+                writerProjection.contentKeyBundle,
+              );
             },
             // Only the unlink dispatch is under test; once it is sent, the purge
             // step stops at its projection read instead of verifying the
@@ -352,7 +357,11 @@ for (const mode of [
             primeDocumentWriterProjection: () => {},
             unlinkDocument: async (documentId, request) => {
               unlinks += 1;
-              return createLinkSetResponseFromRequest(documentId, request);
+              return createLinkSetResponseFromRequest(
+                documentId,
+                request,
+                writerProjection.contentKeyBundle,
+              );
             },
             purgeDocument: async () => {
               purges += 1;

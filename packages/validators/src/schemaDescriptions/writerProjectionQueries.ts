@@ -9,6 +9,7 @@ import {
   ContainerWriterProjectionBatchFailureSchema,
   DocumentWriterProjectionBatchFailureSchema,
   DocumentWriterProjectionBatchItemWireSchema,
+  PublicContainerManifestPathWireResponseSchema,
   QueryContainerWriterProjectionsWireResponseSchema,
   QueryDocumentWriterProjectionsWireResponseSchema,
 } from "../response";
@@ -74,8 +75,22 @@ describeSchema(
 );
 
 describeSchema(
+  PublicContainerManifestPathWireResponseSchema,
+  "Public current root-to-leaf signed manifest path for a co-linked container outside the caller's authorizing paths, carrying no secret KEKs, wraps, keyrings, or cleartext metadata.",
+  {
+    containerId: "Co-linked container id at the leaf of `path`.",
+    containerKeyEpoch: "Current numeric KEK epoch of `containerId`.",
+    path: "Root-to-leaf manifest hashes resolved from the batch's `bundles` dictionary.",
+  },
+);
+
+describeSchema(
   DocumentWriterProjectionBatchItemWireSchema,
   "One document writer projection inside a batch, sharing the batch's `bundles` dictionary and per-organization policy evidence.",
+  {
+    linkedContainerPublicPaths:
+      "Public current manifest paths for co-linked containers outside `authorizingContainerPaths`, used for ML-KEM-1024 content-key wrapping across access boundaries.",
+  },
 );
 
 describeSchema(

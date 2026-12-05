@@ -401,5 +401,9 @@ export async function verifyDocumentProjectionManifests(
     verifiedByHash,
     warmReferencedPrincipalPolicies: input.warmReferencedPrincipalPolicies,
   });
-  return { headManifest, verifiedByHash };
+  return {
+    headFloors: floorsByDocumentHash.get(headManifest.manifestHash),
+    headManifest,
+    verifiedByHash,
+  };
 }

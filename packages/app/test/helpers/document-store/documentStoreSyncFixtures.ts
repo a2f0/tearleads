@@ -273,6 +273,14 @@ export async function createDocumentCreateResponse(
       contentKeyCommitment: request.contentKeyBundle.contentKeyCommitment,
       contentKeyEpoch: request.contentKeyBundle.contentKeyEpoch,
       linkSetManifestHash: request.contentKeyBundle.linkSetManifestHash,
+      predecessorBridge: request.contentKeyBundle.predecessorBridge ?? null,
+      sealedKeyring: request.contentKeyBundle.sealedKeyring ?? null,
+      signedBundle: (() => {
+        if (!request.contentKeyBundle.signedBundle) {
+          throw new Error("Expected signedBundle on DocumentCreateRequest");
+        }
+        return request.contentKeyBundle.signedBundle;
+      })(),
       targetHash: request.contentKeyBundle.targetHash,
       targets: request.contentKeyBundle.targets,
     },

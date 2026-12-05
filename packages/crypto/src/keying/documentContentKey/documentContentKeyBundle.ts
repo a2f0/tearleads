@@ -1,5 +1,10 @@
 import { bytesToBase64 } from "@tearleads/encoding";
-import { MAX_DOCUMENT_CONTENT_KEY_EPOCH } from "@tearleads/validators/util";
+import {
+  MAX_DOCUMENT_CONTENT_KEY_EPOCH,
+  MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS,
+  MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS,
+} from "@tearleads/validators/util";
+import { compareCanonicalStrings } from "../../primitives/canonicalOrdering";
 import { toFingerprint } from "../../primitives/fingerprint";
 import { sign } from "../../signing/sign";
 import { decodeCanonicalSignature, verify } from "../../signing/verify";
@@ -10,6 +15,7 @@ import {
 import type { KeyingCanonicalPayload } from "../core/canonicalJsonTypes";
 import {
   assertExactKeys,
+  readHashArray,
   readHashString,
   readNullableHashString,
   readPositiveInteger,
@@ -23,7 +29,6 @@ import { readBundleSignerDeviceId } from "../core/signedName";
 import type { KeyingVerificationResult } from "../core/verificationError";
 import { assertDocumentContentKeyBundleArtifacts } from "./documentContentKeyBundleArtifacts";
 import {
-  type DocumentContentKeyBundleTarget,
   type DocumentContentKeyKeyring,
   type DocumentContentKeyPredecessorBridge,
   makeVerifiedDocumentContentKeyBundle,
@@ -34,7 +39,61 @@ import {
 
 const LABEL = "document content-key bundle";
 
-export { computeDocumentContentKeyBundleTargetEnvelopesHash } from "./documentContentKeyBundleArtifacts";
+function readCanonicalManifestHashList(
+  value: unknown,
+  field: string,
+  maxLength: number,
+  maxLengthName: string,
+): string[] {
+  if (!Array.isArray(value)) {
+    throwVerification("invalid_shape", `${LABEL}.${field} must be an array`);
+  }
+  if (value.length === 0) {
+    throwVerification(
+      "missing_dependency",
+      `${LABEL}.${field} must include at least one manifest hash`,
+    );
+  }
+  if (value.length > maxLength) {
+    throwVerification(
+      "invalid_shape",
+      `${LABEL}.${field} exceeds ${maxLengthName}`,
+    );
+  }
+  const hashes = readHashArray(value, `${LABEL}.${field}`);
+  const canonical = [...new Set(hashes)].sort(compareCanonicalStrings);
+  if (hashes.length !== canonical.length) {
+    throwVerification(
+      "duplicate_entry",
+      `${LABEL}.${field} contains a duplicate manifest hash`,
+    );
+  }
+  if (hashes.some((hash, index) => hash !== canonical[index])) {
+    throwVerification(
+      "invalid_shape",
+      `${LABEL}.${field} must be canonically sorted`,
+    );
+  }
+  return hashes;
+}
+
+function readOpeningContainerManifestHashes(value: unknown): string[] {
+  return readCanonicalManifestHashList(
+    value,
+    "openingContainerManifestHashes",
+    MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS,
+    "MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS",
+  );
+}
+
+function readAuthorizingManifestHashes(value: unknown): string[] {
+  return readCanonicalManifestHashList(
+    value,
+    "authorizingManifestHashes",
+    MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS,
+    "MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS",
+  );
+}
 
 function assertEpochArtifactBindings(
   bundle: Pick<
@@ -77,10 +136,12 @@ export function normalizeUnsignedDocumentContentKeyBundle(
   const record = assertExactKeys(
     value,
     [
+      "authorizingManifestHashes",
       "contentKeyCommitment",
       "contentKeyEpoch",
       "documentId",
       "linkSetManifestHash",
+      "openingContainerManifestHashes",
       "organizationId",
       "predecessorBridgeHash",
       "sealedKeyringHash",
@@ -88,8 +149,6 @@ export function normalizeUnsignedDocumentContentKeyBundle(
       "signerDeviceId",
       "signerKeyFingerprint",
       "signerUserId",
-      "targetEnvelopesHash",
-      "targetHash",
       "version",
     ],
     LABEL,
@@ -99,7 +158,12 @@ export function normalizeUnsignedDocumentContentKeyBundle(
     documentId: readString(record, "documentId", LABEL),
     organizationId: readString(record, "organizationId", LABEL),
     linkSetManifestHash: readHashString(record, "linkSetManifestHash", LABEL),
-    targetHash: readHashString(record, "targetHash", LABEL),
+    openingContainerManifestHashes: readOpeningContainerManifestHashes(
+      record.openingContainerManifestHashes,
+    ),
+    authorizingManifestHashes: readAuthorizingManifestHashes(
+      record.authorizingManifestHashes,
+    ),
     contentKeyEpoch: readPositiveInteger(record, "contentKeyEpoch", LABEL),
     contentKeyCommitment: readHashString(record, "contentKeyCommitment", LABEL),
     predecessorBridgeHash: readNullableHashString(
@@ -112,7 +176,6 @@ export function normalizeUnsignedDocumentContentKeyBundle(
       "sealedKeyringHash",
       LABEL,
     ),
-    targetEnvelopesHash: readHashString(record, "targetEnvelopesHash", LABEL),
     signerUserId: readString(record, "signerUserId", LABEL),
     signerDeviceId: readBundleSignerDeviceId(record),
     signerKeyFingerprint: readHashString(record, "signerKeyFingerprint", LABEL),
@@ -128,10 +191,12 @@ export function normalizeSignedDocumentContentKeyBundle(
   const record = assertExactKeys(
     value,
     [
+      "authorizingManifestHashes",
       "contentKeyCommitment",
       "contentKeyEpoch",
       "documentId",
       "linkSetManifestHash",
+      "openingContainerManifestHashes",
       "organizationId",
       "predecessorBridgeHash",
       "sealedKeyringHash",
@@ -140,8 +205,6 @@ export function normalizeSignedDocumentContentKeyBundle(
       "signerDeviceId",
       "signerKeyFingerprint",
       "signerUserId",
-      "targetEnvelopesHash",
-      "targetHash",
       "version",
     ],
     LABEL,
@@ -151,12 +214,12 @@ export function normalizeSignedDocumentContentKeyBundle(
     documentId: record.documentId,
     organizationId: record.organizationId,
     linkSetManifestHash: record.linkSetManifestHash,
-    targetHash: record.targetHash,
+    openingContainerManifestHashes: record.openingContainerManifestHashes,
+    authorizingManifestHashes: record.authorizingManifestHashes,
     contentKeyEpoch: record.contentKeyEpoch,
     contentKeyCommitment: record.contentKeyCommitment,
     predecessorBridgeHash: record.predecessorBridgeHash,
     sealedKeyringHash: record.sealedKeyringHash,
-    targetEnvelopesHash: record.targetEnvelopesHash,
     signerUserId: record.signerUserId,
     signerDeviceId: record.signerDeviceId,
     signerKeyFingerprint: record.signerKeyFingerprint,
@@ -176,12 +239,12 @@ function toUnsignedBundle(
     documentId: bundle.documentId,
     organizationId: bundle.organizationId,
     linkSetManifestHash: bundle.linkSetManifestHash,
-    targetHash: bundle.targetHash,
+    openingContainerManifestHashes: bundle.openingContainerManifestHashes,
+    authorizingManifestHashes: bundle.authorizingManifestHashes,
     contentKeyEpoch: bundle.contentKeyEpoch,
     contentKeyCommitment: bundle.contentKeyCommitment,
     predecessorBridgeHash: bundle.predecessorBridgeHash,
     sealedKeyringHash: bundle.sealedKeyringHash,
-    targetEnvelopesHash: bundle.targetEnvelopesHash,
     signerUserId: bundle.signerUserId,
     signerDeviceId: bundle.signerDeviceId,
     signerKeyFingerprint: bundle.signerKeyFingerprint,
@@ -230,13 +293,56 @@ export interface VerifyDocumentContentKeyBundleInput {
   readonly expectedOrganizationId: string;
   readonly expectedContentKeyEpoch: number;
   readonly expectedContentKeyCommitment: string;
-  readonly expectedLinkSetManifestHash: string;
-  readonly expectedTargetHash: string;
-  readonly expectedSignerUserId: string;
-  readonly expectedSignerDeviceId: string;
-  readonly targets: readonly DocumentContentKeyBundleTarget[];
+  readonly expectedLinkSetManifestHash?: string | undefined;
+  readonly expectedOpeningContainerManifestHashes?:
+    | readonly string[]
+    | undefined;
+  readonly expectedAuthorizingManifestHashes?: readonly string[] | undefined;
+  readonly expectedPredecessorCommitment?: string | null | undefined;
+  readonly expectedSignerUserId?: string | undefined;
+  readonly expectedSignerDeviceId?: string | undefined;
   readonly predecessorBridge: DocumentContentKeyPredecessorBridge | null;
+  readonly requireSealedKeyring?: boolean | undefined;
   readonly sealedKeyring: DocumentContentKeyKeyring | null;
+}
+
+function assertExpectedHashListMatches(input: {
+  readonly actual: readonly string[];
+  readonly expected: readonly string[] | undefined;
+  readonly message: string;
+}): void {
+  if (input.expected === undefined) return;
+  const normalized = [...new Set(input.expected)].sort(compareCanonicalStrings);
+  if (
+    normalized.length !== input.actual.length ||
+    normalized.some((hash, index) => hash !== input.actual[index])
+  ) {
+    throwVerification("hash_mismatch", input.message);
+  }
+}
+
+function assertExpectedSignerBindings(
+  bundle: SignedDocumentContentKeyBundle,
+  input: VerifyDocumentContentKeyBundleInput,
+): void {
+  if (
+    input.expectedSignerUserId !== undefined &&
+    bundle.signerUserId !== input.expectedSignerUserId
+  ) {
+    throwVerification(
+      "signer_mismatch",
+      `${LABEL} signerUserId does not match expected user`,
+    );
+  }
+  if (
+    input.expectedSignerDeviceId !== undefined &&
+    bundle.signerDeviceId !== input.expectedSignerDeviceId
+  ) {
+    throwVerification(
+      "signer_mismatch",
+      `${LABEL} signerDeviceId does not match expected device`,
+    );
+  }
 }
 
 function assertExpectedBundleBindings(
@@ -273,30 +379,26 @@ function assertExpectedBundleBindings(
       `${LABEL} contentKeyCommitment does not match expected epoch commitment`,
     );
   }
-  if (bundle.linkSetManifestHash !== input.expectedLinkSetManifestHash) {
+  if (
+    input.expectedLinkSetManifestHash !== undefined &&
+    bundle.linkSetManifestHash !== input.expectedLinkSetManifestHash
+  ) {
     throwVerification(
       "hash_mismatch",
       `${LABEL} linkSetManifestHash does not match expected manifest`,
     );
   }
-  if (bundle.targetHash !== input.expectedTargetHash) {
-    throwVerification(
-      "hash_mismatch",
-      `${LABEL} targetHash does not match expected target set`,
-    );
-  }
-  if (bundle.signerUserId !== input.expectedSignerUserId) {
-    throwVerification(
-      "signer_mismatch",
-      `${LABEL} signerUserId does not match expected user`,
-    );
-  }
-  if (bundle.signerDeviceId !== input.expectedSignerDeviceId) {
-    throwVerification(
-      "signer_mismatch",
-      `${LABEL} signerDeviceId does not match expected device`,
-    );
-  }
+  assertExpectedHashListMatches({
+    actual: bundle.openingContainerManifestHashes,
+    expected: input.expectedOpeningContainerManifestHashes,
+    message: `${LABEL} openingContainerManifestHashes do not match expected container manifests`,
+  });
+  assertExpectedHashListMatches({
+    actual: bundle.authorizingManifestHashes,
+    expected: input.expectedAuthorizingManifestHashes,
+    message: `${LABEL} authorizingManifestHashes do not match expected authorizing container manifests`,
+  });
+  assertExpectedSignerBindings(bundle, input);
 }
 
 export async function verifyDocumentContentKeyBundle(

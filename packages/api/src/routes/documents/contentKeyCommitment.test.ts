@@ -12,7 +12,6 @@ import {
   type CreatedDocumentFixture,
   withDocumentMutationArtifacts,
 } from "../../../test/helpers/documentAcknowledgementFixture";
-import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../../test/helpers/documentEnvelopeFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
@@ -25,11 +24,11 @@ import {
   createDocumentRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
+import { fixtureDocumentContentKeyCommitment } from "../../../test/helpers/signedDocumentContentKeyBundleFixture";
 import { postDocumentSync } from "../../../test/helpers/staleBundleHealKit";
 import { routeApp } from "../../routeApp";
 
 const OTHER_COMMITMENT = "d".repeat(64);
-const ROTATED_COMMITMENT = "e".repeat(64);
 const ENVELOPE_MISMATCH =
   "Document update envelope does not commit to its epoch's content key";
 const BUNDLE_MISMATCH =
@@ -78,7 +77,7 @@ test("a document's first epoch stores the commitment its create declared", async
   const { created } = await ownedDocument();
   expect(await storedCommitments(created.id)).toEqual([
     {
-      contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+      contentKeyCommitment: created.contentKeyBundle.contentKeyCommitment,
       contentKeyEpoch: 1,
     },
   ]);
@@ -127,7 +126,7 @@ test("a sync carrying its epoch's bundle must repeat its commitment", async () =
   expect(await storedUpdateIds(created.id)).not.toContain(carried.updateId);
   expect(await storedCommitments(created.id)).toEqual([
     {
-      contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+      contentKeyCommitment: created.contentKeyBundle.contentKeyCommitment,
       contentKeyEpoch: 1,
     },
   ]);
@@ -200,7 +199,7 @@ test("a link must repeat the commitment of the epoch it carries", async () => {
   expect((await refused.json()).error).toBe(BUNDLE_MISMATCH);
   expect(await storedCommitments(created.id)).toEqual([
     {
-      contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+      contentKeyCommitment: created.contentKeyBundle.contentKeyCommitment,
       contentKeyEpoch: 1,
     },
   ]);
@@ -240,10 +239,13 @@ test("an unlink opens its epoch under a new commitment its baseline must carry",
     linkRequest,
     await linkResponse.json(),
   );
+  const rotatedCommitment = await fixtureDocumentContentKeyCommitment(
+    created.id,
+    2,
+  );
   const unlink = (rotationBaselineContentKeyCommitment?: string) =>
     buildDocumentUnlinkRequest({
       child,
-      contentKeyCommitment: ROTATED_COMMITMENT,
       linkedDocument,
       owner,
       root,
@@ -255,7 +257,7 @@ test("an unlink opens its epoch under a new commitment its baseline must carry",
   const refused = await postJson(
     owner.token,
     `/documents/${created.id}/unlink`,
-    await unlink(CONTENT_KEY_COMMITMENT_FIXTURE),
+    await unlink(created.contentKeyBundle.contentKeyCommitment),
   );
   expect(refused.status).toBe(400);
   expect((await refused.json()).error).toBe(ENVELOPE_MISMATCH);
@@ -268,9 +270,9 @@ test("an unlink opens its epoch under a new commitment its baseline must carry",
   expect(unlinked.status).toBe(200);
   expect(await storedCommitments(created.id)).toEqual([
     {
-      contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+      contentKeyCommitment: created.contentKeyBundle.contentKeyCommitment,
       contentKeyEpoch: 1,
     },
-    { contentKeyCommitment: ROTATED_COMMITMENT, contentKeyEpoch: 2 },
+    { contentKeyCommitment: rotatedCommitment, contentKeyEpoch: 2 },
   ]);
 });

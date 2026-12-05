@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import {
-  BLOB_CONTENT_KEY_WRAP_SUITE,
+  BLOB_CONTENT_KEY_KEM_WRAP_SUITE,
   type ContainerGrantPrincipalHead,
+  deriveContainerKekWrappingPublicKey,
   type ReferencedPrincipalHead,
   toFingerprint,
 } from "@tearleads/crypto";
@@ -16,7 +17,6 @@ import {
   createContainerManifestFixture,
   createParentProjection,
   createParentProjectionUserKeyResolver,
-  substituteFirstProjectionUserWrapMaterial,
 } from "../../../../test/helpers/data/containerFixtures";
 import { createResponse } from "../../../../test/helpers/data/documentFixtures";
 import { createBlobAttachmentServiceFixture } from "../../../../test/helpers/workflows/blobAttachmentServiceFixture";
@@ -94,7 +94,7 @@ test("uploadDocumentAttachment wraps blob keys with the blob content-key suite",
   expect(submittedResponses[0]?.contentKeyBundle.targets).toEqual([
     expect.objectContaining({
       wrappingMetadata: expect.objectContaining({
-        suite: BLOB_CONTENT_KEY_WRAP_SUITE,
+        suite: BLOB_CONTENT_KEY_KEM_WRAP_SUITE,
       }),
     }),
   ]);
@@ -284,7 +284,7 @@ test("uploadDocumentAttachment refuses missing managed-policy evidence before st
   }
 });
 
-test("uploadDocumentAttachment rejects substituted KEK material before staging", async () => {
+test("uploadDocumentAttachment rejects substituted containerKeyPublicKey before staging", async () => {
   const parent = await createParentProjection();
   const resolveProjectionUserKey =
     createParentProjectionUserKeyResolver(parent);
@@ -299,11 +299,23 @@ test("uploadDocumentAttachment rejects substituted KEK material before staging",
     trustedLocalProjection: true,
   });
   const response = createResponse(materializedCreate.plan);
-  const tamperedProjection = await substituteFirstProjectionUserWrapMaterial({
-    projection: parent.projection,
-    publicKey: parent.userEncryptionPublicKey,
-    userId: parent.userId,
+  const leaf = parent.projection.path[0];
+  if (!leaf) throw new Error("Expected root manifest");
+  const attackerPublicKey = await deriveContainerKekWrappingPublicKey({
+    containerId: parent.projection.containerId,
+    keyMaterial: crypto.getRandomValues(new Uint8Array(32)),
   });
+  const tamperedLeaf = {
+    ...leaf,
+    state: {
+      ...leaf.state,
+      containerKeyPublicKey: attackerPublicKey,
+    },
+  };
+  const tamperedProjection = {
+    ...parent.projection,
+    path: [tamperedLeaf],
+  };
   const writerProjection: DocumentWriterProjectionResponse = {
     policyEvidence: {
       organization: null,
@@ -356,7 +368,7 @@ test("uploadDocumentAttachment rejects substituted KEK material before staging",
       signedAt: "2026-04-27T00:00:00.000Z",
       slotId: "preview",
     }),
-  ).rejects.toThrow("KEK material does not match committed epoch id");
+  ).rejects.toThrow("state mismatch");
   close();
   expect(stageCalled).toBe(false);
   expect(bindCalled).toBe(false);

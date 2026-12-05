@@ -2,20 +2,21 @@ import {
   ContentKeyEnvelopeError,
   type ContentKeyEnvelopeKind,
   computeDocumentContentKeyTargetHash,
-  DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-  decodeContentKeyEnvelope,
-  unwrapContentKey,
+  unwrapContentKeyFromContainerKek,
   type VerifiedContainerAccessManifest,
-  wrapContentKey,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import type { DocumentContentKeyTargetEnvelope } from "@tearleads/validators/request";
 import type {
   ContainerWriterProjectionResponse,
   DocumentContentKeyBundleResponse,
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
-import type { PrincipalPolicyCache } from "../../../keyingProjectionVerification";
+import type {
+  DocumentWriterProjectionAuthorization,
+  PrincipalPolicyCache,
+  ProjectionUserKeyResolver,
+} from "../../../keyingProjectionVerification";
 import { documentContainerProjections } from "../../../keyingProjectionVerification/document/documentContainerProjections";
 import { throwKeyingVerificationErrorWithContext } from "../../../keyingProjectionVerification/error";
 import type { UnwrapSecretKey } from "../../../shared/unwrapSecretKeys";
@@ -29,36 +30,29 @@ import {
   unwrapContainerKekPathWithHistoryFailures,
 } from "../containerKek/containerKekPath";
 import { ContainerKekHistoryUnavailableError } from "../containerKek/containerKekPathHistory";
+import { assertContainerKeyPublicKeyMatchesSecret } from "../containerKek/containerKekWrapping";
+import {
+  type DocumentDekLogApi,
+  recoverDocumentContentKeysForRotation,
+  sealRotatedDocumentContentKeyBundleArtifacts,
+} from "../documentDek";
 import {
   assertEqualBytes,
-  describeDocumentTargetKek,
   normalizeDocumentKekTargetResponse,
   sortDocumentTargets,
   targetEnvelopeReference,
 } from "../readers";
+import { assertDocumentContentKeyCommitment } from "../sync/contentKeyCommitment";
+import type { DocumentCreateAuthor } from "../types";
 import {
-  assertDocumentContentKeyCommitment,
-  deriveDocumentContentKeyCommitment,
-} from "../sync/contentKeyCommitment";
-import {
-  DocumentRewrapKekUnavailableError,
-  deriveDocumentCreateTargets,
+  authorizingContainerPathRefs,
+  deriveDocumentTargetWithPublicKeyFromProjection,
   describeProjectionTargetKek,
   readLinkedContainerIdsFromDocumentManifest,
   verifiedDocumentWrapTargets,
 } from "./projectionTargets";
 import type { ProjectionVerificationOptions } from "./projectionVerificationOptions";
 import { projectionVerificationOptions } from "./projectionVerificationOptions";
-
-function getOnlyDocumentCreateTarget(
-  projection: ContainerWriterProjectionResponse,
-) {
-  const target = deriveDocumentCreateTargets(projection)[0];
-  if (!target) {
-    throw new Error("Document create target is unavailable");
-  }
-  return target;
-}
 
 export async function wrapDocumentContentKeyForCreate(
   input: {
@@ -73,7 +67,7 @@ export async function wrapDocumentContentKeyForCreate(
   } & ProjectionVerificationOptions,
 ): Promise<DocumentContentKeyTargetEnvelope[]> {
   assertContainerKekPathCurrent(input.projection.containerKeks);
-  const keksByEpochId = await unwrapContainerKekPath({
+  const unwrappedKeks = await unwrapContainerKekPath({
     execSql: input.execSql,
     knownContainerKeks: input.knownContainerKeks,
     persistVerificationCheckpoints: input.persistVerificationCheckpoints,
@@ -81,28 +75,33 @@ export async function wrapDocumentContentKeyForCreate(
     secretKey: input.secretKey,
     ...projectionVerificationOptions(input),
   });
-  const target = getOnlyDocumentCreateTarget(input.projection);
-  const targetKek = keksByEpochId.get(target.containerKeyEpochId);
-  if (!targetKek) {
-    throw new Error("Document create target KEK could not be unwrapped");
-  }
-
-  const wrapped = await wrapContentKey(input.contentKey, targetKek, {
-    kind: "Document",
-    objectId: input.documentId,
-    contentKeyEpoch: input.contentKeyEpoch,
+  const target = deriveDocumentTargetWithPublicKeyFromProjection(
+    input.projection,
+  );
+  await assertContainerKeyPublicKeyMatchesSecret({
     containerId: target.containerId,
-    containerKeyEpochId: target.containerKeyEpochId,
+    containerKeyPublicKey: target.containerKeyPublicKey,
+    keyMaterial: unwrappedKeks.get(target.containerKeyEpochId),
+  });
+  const wrapped = await wrapContentKeyToContainerPublicKey({
+    binding: {
+      kind: "Document",
+      objectId: input.documentId,
+      contentKeyEpoch: input.contentKeyEpoch,
+      containerId: target.containerId,
+      containerKeyEpochId: target.containerKeyEpochId,
+    },
+    containerKeyPublicKey: target.containerKeyPublicKey,
+    contentKey: input.contentKey,
   });
 
   return [
     {
-      ...target,
-      wrappedKey: bytesToBase64(wrapped.ciphertext),
-      wrappingMetadata: {
-        suite: DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-        iv: bytesToBase64(wrapped.iv),
-      },
+      containerId: target.containerId,
+      containerManifestHash: target.containerManifestHash,
+      containerKeyEpochId: target.containerKeyEpochId,
+      containerKeyEpoch: target.containerKeyEpoch,
+      ...wrapped,
     },
   ];
 }
@@ -125,25 +124,22 @@ export async function unwrapContentKeyTargetForKind(input: {
 }): Promise<Uint8Array> {
   // Reading, not submitting: the suite still binds the envelope to its object
   // kind, but an unrecognized extra metadata key is ignored rather than making
-  // an otherwise decryptable envelope permanently unreadable. The AEAD tag is
-  // what authenticates the recovered key, bound to the object, content-key
-  // epoch and target it was sealed for. The KEK stays out of the decoder.
+  // an otherwise decryptable envelope permanently unreadable. The KEM shared
+  // secret + HKDF + AEAD tag authenticates the recovered key against the exact
+  // object, content-key epoch, target, and container public key fingerprint.
   try {
-    return await unwrapContentKey(
-      decodeContentKeyEnvelope({
-        envelope: input.envelope,
-        kind: input.kind,
-        origin: "stored",
-      }),
-      input.containerKek,
-      {
+    return await unwrapContentKeyFromContainerKek({
+      binding: {
         kind: input.kind,
         objectId: input.objectId,
         contentKeyEpoch: input.contentKeyEpoch,
         containerId: input.envelope.containerId,
         containerKeyEpochId: input.envelope.containerKeyEpochId,
       },
-    );
+      containerKek: input.containerKek,
+      envelope: input.envelope,
+      origin: "stored",
+    });
   } catch (error) {
     if (!input.decryptErrorMessage) throw error;
     // Keep the structural diagnostic; the wrapper only adds which target it
@@ -397,27 +393,28 @@ export async function unwrapDocumentContentKeyFromWriterProjection(
 /**
  * Builds the healing bundle for a stale content-key bundle: wraps a FRESH
  * content key to the projection's CURRENT KEK targets at the next
- * content-key epoch. A current reader can recover the stale bundle through
- * the container predecessor chain; the fresh key is still required so a
- * holder revoked by the container rotation cannot decrypt future updates.
- * Recovery re-encrypts the whole history under that fresh key.
- *
- * Like every content-key rotation (unlink included), this requires the KEK
- * of EVERY linked-container target: all envelopes in a bundle must wrap the
- * same key, so an inaccessible target's envelope can neither be carried
- * forward (it wraps the old key) nor fabricated. A writer authorized through
- * only a subset of a multi-container link set fails here with a named target
- * and leaves the heal to a member who spans all of them.
+ * content-key epoch using each linked container's verified ML-KEM-1024 public
+ * key (`containerKeyPublicKey`) from `authorizingContainerPaths` or
+ * `linkedContainerPublicPaths` (#3588 Option 2B), and seals its predecessor
+ * bridge, DEK keyring, and ML-DSA-87 writer-signed bundle (#3588 Option C1).
  */
 export async function buildRotatedDocumentContentKeyBundle(input: {
-  containerKeksByEpochId: ReadonlyMap<string, Uint8Array>;
+  author: DocumentCreateAuthor;
   contentKey: Uint8Array;
+  dekLogApi?: DocumentDekLogApi | undefined;
+  knownContainerKeks?: ReadonlyMap<string, Uint8Array> | undefined;
+  organizationId: string;
+  priorContentKey: Uint8Array;
+  resolveUserKey?: ProjectionUserKeyResolver | undefined;
+  signedAt: string;
+  trustedLocalProjection?: boolean | undefined;
+  writerAuthorization?: DocumentWriterProjectionAuthorization | undefined;
   writerProjection: DocumentWriterProjectionResponse;
 }): Promise<DocumentContentKeyBundleResponse> {
   assertDocumentKekPathsCurrent(input.writerProjection);
   const { contentKeyBundle, documentKekTargets } = input.writerProjection;
-  // The server list names the linked containers; each envelope's epoch comes
-  // from the verified authorizing-path leaf for that container.
+  // The server list names the linked containers; each envelope's epoch and
+  // wrapping public key come from the verified current head for that container.
   const targets = verifiedDocumentWrapTargets({
     linkedContainerIds: readLinkedContainerIdsFromDocumentManifest(
       input.writerProjection,
@@ -429,42 +426,74 @@ export async function buildRotatedDocumentContentKeyBundle(input: {
   const contentKeyEpoch = contentKeyBundle.contentKeyEpoch + 1;
 
   for (const target of targets) {
-    const containerKek = input.containerKeksByEpochId.get(
-      target.containerKeyEpochId,
-    );
-    if (!containerKek) {
-      throw new DocumentRewrapKekUnavailableError(
-        target.containerId,
-        target.containerKeyEpochId,
-        `Document content-key re-wrap KEK is unavailable for ${describeDocumentTargetKek(target)}`,
-      );
-    }
-    const wrapped = await wrapContentKey(input.contentKey, containerKek, {
-      kind: "Document",
-      objectId: contentKeyBundle.documentId,
-      contentKeyEpoch,
+    await assertContainerKeyPublicKeyMatchesSecret({
       containerId: target.containerId,
-      containerKeyEpochId: target.containerKeyEpochId,
+      containerKeyPublicKey: target.containerKeyPublicKey,
+      keyMaterial: input.knownContainerKeks?.get(target.containerKeyEpochId),
+    });
+    const wrapped = await wrapContentKeyToContainerPublicKey({
+      binding: {
+        kind: "Document",
+        objectId: contentKeyBundle.documentId,
+        contentKeyEpoch,
+        containerId: target.containerId,
+        containerKeyEpochId: target.containerKeyEpochId,
+      },
+      containerKeyPublicKey: target.containerKeyPublicKey,
+      contentKey: input.contentKey,
     });
     envelopes.push({
-      ...target,
-      wrappedKey: bytesToBase64(wrapped.ciphertext),
-      wrappingMetadata: {
-        suite: DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-        iv: bytesToBase64(wrapped.iv),
-      },
+      containerId: target.containerId,
+      containerManifestHash: target.containerManifestHash,
+      containerKeyEpochId: target.containerKeyEpochId,
+      containerKeyEpoch: target.containerKeyEpoch,
+      ...wrapped,
     });
   }
 
+  const priorEntries = await recoverDocumentContentKeysForRotation({
+    apiClient: input.dekLogApi,
+    containerKeksByEpochId: input.knownContainerKeks ?? new Map(),
+    currentBundle: contentKeyBundle,
+    currentContentKey: input.priorContentKey,
+    documentId: contentKeyBundle.documentId,
+    resolveUserKey: input.resolveUserKey,
+    trustedLocalProjection: input.trustedLocalProjection,
+    writerAuthorization: input.writerAuthorization,
+  });
+  const sealed = await sealRotatedDocumentContentKeyBundleArtifacts({
+    author: input.author,
+    authorizingManifestHashes: authorizingContainerPathRefs(
+      input.writerProjection,
+    ).flatMap((path) => path.map((ref) => ref.manifestHash)),
+    documentId: contentKeyBundle.documentId,
+    linkSetManifestHash: documentKekTargets.linkSetManifestHash,
+    openingContainerManifestHashes: targets.map(
+      (target) => target.containerManifestHash,
+    ),
+    organizationId: input.organizationId,
+    priorEntries,
+    signedAt: input.signedAt,
+    successorContentKey: input.contentKey,
+    successorEpoch: contentKeyEpoch,
+  });
+
   return {
-    contentKeyCommitment: await deriveDocumentContentKeyCommitment({
-      contentKey: input.contentKey,
-      contentKeyEpoch,
-      documentId: contentKeyBundle.documentId,
-    }),
+    contentKeyCommitment: sealed.contentKeyCommitment,
     contentKeyEpoch,
     documentId: contentKeyBundle.documentId,
     linkSetManifestHash: documentKekTargets.linkSetManifestHash,
+    predecessorBridge: sealed.predecessorBridge,
+    sealedKeyring: sealed.sealedKeyring,
+    signedBundle: {
+      ...sealed.signedBundle,
+      authorizingManifestHashes: [
+        ...sealed.signedBundle.authorizingManifestHashes,
+      ],
+      openingContainerManifestHashes: [
+        ...sealed.signedBundle.openingContainerManifestHashes,
+      ],
+    },
     targetHash: documentKekTargets.documentKeyTargetHash,
     targets: envelopes,
   };

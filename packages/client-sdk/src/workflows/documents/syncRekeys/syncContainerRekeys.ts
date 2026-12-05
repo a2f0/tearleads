@@ -4,6 +4,7 @@ import { projectionVerificationOptions } from "../../../data/documents/shared/pr
 import type { PendingUpdateRecord } from "../../../data/persistence/documents/records";
 import type { RemoteDocumentSyncPass } from "../sync/remoteDocumentSyncPass";
 import { DocumentSyncPreparationRequiredError } from "../syncFailures/syncRepairAbandon";
+import { extractDocumentDekLogApi } from "../syncPlan/syncHistoricalContentKeys";
 import { buildMaterializedDocumentSyncPlan } from "../syncPlan/syncPlanMaterial";
 import { buildAutomaticContainerRekeys } from "./syncAutomaticContainerRekeys";
 import { requiresStandaloneAncestorRepairs } from "./syncContainerRekeyPreparation";
@@ -77,6 +78,7 @@ export async function buildRemoteDocumentSyncPlan(input: {
     baselineStageApi: input.sync.apiClient,
     buildRotationSnapshot: input.sync.buildRotationSnapshot,
     containerRekeys: rekeyPlans?.map(({ plan }) => plan.request),
+    dekLogApi: extractDocumentDekLogApi(input.sync.apiClient),
     execSql: input.sync.execSql,
     historyMode: input.sync.historyMode,
     inlineRekeyCommitId,

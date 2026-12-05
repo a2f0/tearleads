@@ -300,14 +300,19 @@ export async function unwrapDocumentContentKeyPredecessorBridge(input: {
   } finally {
     sealKey.fill(0);
   }
-  if (predecessorKey.byteLength !== AES_256_KEY_BYTES) {
-    throwVerification("invalid_shape", `${LABEL} plaintext must be 32 bytes`);
+  try {
+    if (predecessorKey.byteLength !== AES_256_KEY_BYTES) {
+      throwVerification("invalid_shape", `${LABEL} plaintext must be 32 bytes`);
+    }
+    await assertDocumentContentKeyMatchesCommitment({
+      contentKey: predecessorKey,
+      contentKeyCommitment: bridge.predecessorCommitment,
+      contentKeyEpoch: bridge.predecessorEpoch,
+      documentId: bridge.documentId,
+    });
+    return predecessorKey;
+  } catch (error) {
+    predecessorKey.fill(0);
+    throw error;
   }
-  await assertDocumentContentKeyMatchesCommitment({
-    contentKey: predecessorKey,
-    contentKeyCommitment: bridge.predecessorCommitment,
-    contentKeyEpoch: bridge.predecessorEpoch,
-    documentId: bridge.documentId,
-  });
-  return predecessorKey;
 }

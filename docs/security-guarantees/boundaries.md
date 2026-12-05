@@ -194,14 +194,20 @@ segment signing the reader's processed cursor. A rotation judges raw history
 with no rebuild budget, so a writer who commits many voids behind a large update
 makes each rotation, and so each unlink, of that document rebuild once per void.
 
-The API cannot read a document content-key wrap, so a member that opens an epoch
-or carries its key to a new target (by creating, linking, unlinking, or healing
-the document) can wrap a key other than the committed one to some target. A
-reader of that target fails the epoch's [content-key
-commitment](../glossary/keys.md#content-key-commitment), records no verdict, and
-cannot read the epoch until a member holding the committed key opens a new epoch
-for the document, as an unlink or a stale-bundle heal does. Bundles are not
-signed, so the reader cannot tell which member wrapped the wrong key.
+The API cannot read a document content-key wrap, predecessor bridge, or sealed
+DEK keyring. Every document content-key epoch is signed by the opening device
+(`SignedDocumentContentKeyBundle`), preventing a dishonest server from planting
+a server-chosen DEK with a matching commitment and attributing each epoch's
+commitment, bridge hash, and keyring hash to its signer. A compromised
+authorized writer that opens an epoch or carries its key to a new target can
+still wrap a non-matching key to some target or sign an undecryptable
+bridge/keyring: a reader checks every unwrapped DEK and keyring entry against
+the epoch's [content-key commitment](../glossary/keys.md#content-key-commitment),
+records no void verdict on mismatch, falls back to retained wraps and
+`GET /documents/{documentId}/dek-log` (`WrapBackstop`), and repairs a poisoned
+keyring on the next honest rotation. If no retained member can recover an epoch
+below a poisoned bridge, those historical epochs remain unavailable to fresh
+readers until an authorized holder rotates again.
 
 ## Information-Disclosure Scenarios
 
@@ -278,6 +284,34 @@ a compromised server can return a fake signing key and a fake policy chain that
 is internally consistent with that fake key.
 
 Result: not reliably detected without prior trust in the identity key binding.
+
+### Co-Linked Container Public Manifests
+
+For a document linked into multiple containers across access boundaries, an
+authorized writer (`write` or `admin` on at least one linked container) receives
+current root-to-leaf signed public access manifests
+(`linkedContainerPublicPaths`) together with their signed predecessor history,
+cited ancestor heads (in `documentContainerManifestHistory`), and public
+principal-policy evidence for co-linked containers outside its own access
+paths. Read-only readers do not receive `linkedContainerPublicPaths`, though
+`documentContainerManifestHistory` still supplies signed structural container
+manifests cited by historical `signedBundle`s so readers can verify
+writer-signed content-key bundles (public structural metadata only, never keys
+or ciphertext).
+
+This is an intentional structural-metadata trade-off to eliminate cross-boundary
+write deadlocks (`#3588` Option 2B): those signed manifests and their
+predecessor chains expose both current and historical structural fields
+(`containerId`, `parentContainerId`, `parentManifestHash`,
+`containerKeyEpochId`, `containerKeyPublicKey`, `metadataDocumentId`,
+`directGrants` including past grant/revocation transitions,
+`referencedPrincipalHeads`, `referencedUserDeviceHeads`) so the writer can
+cryptographically verify signatures, chain lineage from genesis, checkpoints,
+lineage floors, and whole-path KEK currency before wrapping content keys under
+ML-KEM-1024. No folder cleartext names or content, container KEKs, wrapped
+KEKs, sealed keyrings, predecessor bridges, or other documents are disclosed,
+and the read-only manifests grant no decryption or manifest/grant mutation
+authority over the co-linked container.
 
 ## Invariant Summary
 

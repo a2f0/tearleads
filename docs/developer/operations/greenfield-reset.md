@@ -232,6 +232,13 @@ described under [existing client devices](#external-and-operational-state-to-add
 
 Merging the format change does not perform or authorize a deployed-data reset.
 
+### ML-KEM-1024 wraps and signed DEK keyrings
+
+ML-KEM-1024 content-key wraps (`#3588` Option 2B) and writer-signed
+`SignedDocumentContentKeyBundle` rows with `predecessor_bridge` and
+`sealed_keyring` (`0026`, Option C1) are reset-only format breaks with no legacy
+reader or backfill; deploy only after an authorized reset with fresh clients.
+
 ## Preflight before downtime
 
 `bun run soft-reset` automates the application preflight, mode-0700 run record,

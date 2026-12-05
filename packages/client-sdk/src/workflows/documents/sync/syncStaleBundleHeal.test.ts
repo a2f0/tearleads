@@ -13,6 +13,7 @@ import { createMaterializedSyncFixture } from "../../../../test/helpers/workflow
 import {
   createFullHistoryRotationSnapshot,
   createStaleBundleSyncFixture,
+  createUnbridgedStaleBundleSyncFixture,
 } from "../../../../test/helpers/workflows/staleBundleSyncFixture";
 import { assertDocumentWriterProjectionConsistent } from "../../../data/documents/shared/projection";
 import type { DocumentSyncSubmitFailure } from "../../../data/documents/shared/sync/syncSubmitFailure";
@@ -76,7 +77,7 @@ test("buildMaterializedDocumentSyncPlan heals a stale bundle with a fresh key an
 });
 
 test("a read-only stale bundle degrades when its target predates the current path", async () => {
-  const fixture = await createStaleBundleSyncFixture();
+  const fixture = await createUnbridgedStaleBundleSyncFixture();
 
   const materialized = await buildMaterializedDocumentSyncPlan({
     author: fixture.author,
@@ -101,22 +102,38 @@ test("a read-only stale bundle degrades when its target predates the current pat
   );
 });
 
-test("buildMaterializedDocumentSyncPlan refuses to heal without a rotation snapshot", async () => {
+test("buildMaterializedDocumentSyncPlan heals baseline-free with signed DEK bridge and keyring when no rotation snapshot is provided", async () => {
   const fixture = await createStaleBundleSyncFixture();
+  const pendingUpdate = await createLoroPendingUpdate("baseline-free heal");
 
-  await expect(
-    buildMaterializedDocumentSyncPlan({
-      author: fixture.author,
-      localVersionVector: null,
-      pendingUpdates: [await createLoroPendingUpdate("stuck edit")],
-      signedAt: "2026-07-26T00:00:00.000Z",
-      targetSecretKey: fixture.secretKey,
-      trustedLocalProjection: true,
-      writerProjection: fixture.staleWriterProjection,
-    }),
-  ).rejects.toThrow(
-    "Document content-key bundle is stale and no rotation snapshot is available to heal it",
+  const materialized = await buildMaterializedDocumentSyncPlan({
+    author: fixture.author,
+    localVersionVector: null,
+    pendingUpdates: [pendingUpdate],
+    signedAt: "2026-07-26T00:00:00.000Z",
+    targetSecretKey: fixture.secretKey,
+    trustedLocalProjection: true,
+    writerProjection: fixture.staleWriterProjection,
+  });
+
+  expect(materialized.healedStaleContentKeyBundle).toBe(true);
+  expect(materialized.rotationBaselineUpdateIds).toBeUndefined();
+  expect(materialized.plan.request.outgoingUpdates).toHaveLength(1);
+  expect(materialized.plan.request.outgoingUpdates[0]?.id).toBe(
+    pendingUpdate.id,
   );
+  expect(materialized.plan.request.contentKeyBundle?.contentKeyEpoch).toBe(
+    fixture.staleBundle.contentKeyEpoch + 1,
+  );
+  expect(
+    materialized.plan.request.contentKeyBundle?.signedBundle,
+  ).toBeDefined();
+  expect(
+    materialized.plan.request.contentKeyBundle?.predecessorBridge,
+  ).toBeDefined();
+  expect(
+    materialized.plan.request.contentKeyBundle?.sealedKeyring,
+  ).toBeDefined();
 });
 
 test("consumers that cannot heal reject a stale content-key bundle outright", async () => {

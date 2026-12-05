@@ -1,9 +1,14 @@
 import type {
+  DocumentContentKeyKeyring,
+  DocumentContentKeyPredecessorBridge,
   DocumentContentKeyTarget,
   KeyingCanonicalJson,
+  SignedDocumentContentKeyBundle,
   WriteHeader,
 } from "@tearleads/crypto";
+import { sql } from "drizzle-orm";
 import {
+  check,
   index,
   integer,
   jsonb,
@@ -46,6 +51,16 @@ import {
  *   of the content key that the bundle opening the epoch declared. It never
  *   changes: a link that adds targets must repeat it, and every update of the
  *   epoch must carry it in its signed encrypted envelope.
+ * - `predecessorBridge`: Write-once AES-256-GCM wrap of epoch `e - 1`'s DEK
+ *   under epoch `e`'s DEK (`null` at epoch 1, non-null for `e >= 2`).
+ * - `sealedKeyring`: Write-once AES-256-GCM sealed keyring carrying all
+ *   predecessor DEKs `1..(e - 1)` (`null` at epoch 1, non-null for `e >= 2`).
+ * - `signedBundle`: Write-once ML-DSA-87 writer-signed content-key bundle that
+ *   opened this epoch, committing to `contentKeyCommitment`,
+ *   `linkSetManifestHash`, `openingContainerManifestHashes`, and the hashes of
+ *   `predecessorBridge` and `sealedKeyring`.
+ * - `bundleHash`: Domain hash of `signedBundle` for fast equality and retry
+ *   checks.
  *
  * Indexes:
  * - `(documentId, contentKeyEpoch)` is unique because a document can have only
@@ -62,11 +77,22 @@ export const documentContentKeyEpochs = pgTable(
     linkSetManifestHash: text("link_set_manifest_hash").notNull(),
     targetHash: text("target_hash").notNull(),
     contentKeyCommitment: text("content_key_commitment").notNull(),
+    predecessorBridge:
+      jsonb("predecessor_bridge").$type<DocumentContentKeyPredecessorBridge>(),
+    sealedKeyring: jsonb("sealed_keyring").$type<DocumentContentKeyKeyring>(),
+    signedBundle: jsonb("signed_bundle")
+      .$type<SignedDocumentContentKeyBundle>()
+      .notNull(),
+    bundleHash: text("bundle_hash").notNull(),
   },
   (table) => [
     uniqueIndex("document_content_key_epochs_document_epoch_idx").on(
       table.documentId,
       table.contentKeyEpoch,
+    ),
+    check(
+      "document_content_key_epochs_rotation_artifacts_complete",
+      sql`((${table.contentKeyEpoch} = 1 and ${table.predecessorBridge} is null and ${table.sealedKeyring} is null) or (${table.contentKeyEpoch} > 1 and ${table.predecessorBridge} is not null and ${table.sealedKeyring} is not null))`,
     ),
   ],
 );
@@ -101,10 +127,12 @@ export const documentContentKeyEpochs = pgTable(
  * - `wrappedKey`: Document content key encrypted/wrapped for the container KEK.
  * - `wrappingMetadata`: Canonical metadata needed by the client to unwrap
  *   `wrappedKey`; current clients use suite
- *   `tearleads.document.content-key-wrap.aes-256-gcm-container-kek` with an
- *   AES-GCM IV. The wrap's authenticated data binds the suite, document id,
- *   content-key epoch and target container epoch, so it opens for no other
- *   document, epoch or target.
+ *   `tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
+ *   with a canonical 1,568-byte ML-KEM-1024 `kemCipherText` encapsulated to
+ *   the target container's signed `containerKeyPublicKey`. The wrap's HKDF
+ *   info and AES-GCM authenticated data bind the suite, document id,
+ *   content-key epoch, target container epoch, and container public-key
+ *   fingerprint, so it opens for no other document, epoch, or target.
  *
  * Indexes:
  * - `documentContentKeyEpochId` supports loading the full target set for an

@@ -1,9 +1,15 @@
+import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import type {
   VerifiedDocumentKekTargets,
   VerifiedDocumentLinkSetManifest,
   WriteHeader,
 } from "@tearleads/crypto";
-import { makeVerifiedDocumentKekTargets } from "@tearleads/crypto";
+import {
+  makeVerifiedDocumentKekTargets,
+  normalizeDocumentContentKeyKeyring,
+  normalizeDocumentContentKeyPredecessorBridge,
+  normalizeSignedDocumentContentKeyBundle,
+} from "@tearleads/crypto";
 import type {
   DocumentContentKeyBundleRequest,
   DocumentContentKeyTargetEnvelope,
@@ -15,9 +21,10 @@ import type {
   DocumentLinkSetMutationResponse,
 } from "@tearleads/validators/response";
 import { servedAccessManifestBundleDigest } from "../../../../access/read/accessManifestBundleDigest";
-import type {
-  StoredDocumentContentKeyBundle,
-  DocumentContentKeyTargetEnvelope as StoredDocumentContentKeyTargetEnvelope,
+import {
+  DocumentContentKeyBundleError,
+  type StoredDocumentContentKeyBundle,
+  type DocumentContentKeyTargetEnvelope as StoredDocumentContentKeyTargetEnvelope,
 } from "../../../../access/read/documentContentKeyStore";
 import type { resolveCurrentDocumentKekTargets } from "../../../../access/read/documentKekTargets";
 import { readProjectionWriteHeader } from "../../../../keyingProjectionRecords";
@@ -26,6 +33,7 @@ import {
   parseProjection,
   projectionCanonicalJson,
 } from "../../../../keyingProjectionSchemas";
+import { loadArtifactSignerPublicKey } from "../../../signerPublicKey";
 import { DocumentMutationError, documentShapeError } from "../errors";
 
 /**
@@ -113,12 +121,65 @@ function toStoredTargetEnvelope(
 export function toStoredContentKeyBundleInput(
   documentId: string,
   bundle: DocumentContentKeyBundleRequest,
+  context?: {
+    readonly actorUserId: string;
+    readonly executor: DatabaseSession;
+    readonly expectedAuthorizingManifestHashes?: readonly string[] | undefined;
+  },
 ) {
   return {
+    ...(context
+      ? {
+          actorUserId: context.actorUserId,
+          ...(context.expectedAuthorizingManifestHashes !== undefined
+            ? {
+                expectedAuthorizingManifestHashes:
+                  context.expectedAuthorizingManifestHashes,
+              }
+            : {}),
+          resolveSignerPublicKey: (signer: {
+            readonly deviceName: string;
+            readonly fingerprint: string;
+            readonly userId: string;
+          }) =>
+            loadArtifactSignerPublicKey(context.executor, {
+              artifact: { deviceName: signer.deviceName },
+              error: (message, status) =>
+                new DocumentContentKeyBundleError(message, status),
+              fingerprint: signer.fingerprint,
+              userId: signer.userId,
+            }),
+        }
+      : {}),
     documentId,
     contentKeyCommitment: bundle.contentKeyCommitment,
     contentKeyEpoch: bundle.contentKeyEpoch,
     linkSetManifestHash: bundle.linkSetManifestHash,
+    ...(bundle.predecessorBridge !== undefined
+      ? {
+          predecessorBridge:
+            bundle.predecessorBridge === null
+              ? null
+              : normalizeDocumentContentKeyPredecessorBridge(
+                  bundle.predecessorBridge,
+                ),
+        }
+      : {}),
+    ...(bundle.sealedKeyring !== undefined
+      ? {
+          sealedKeyring:
+            bundle.sealedKeyring === null
+              ? null
+              : normalizeDocumentContentKeyKeyring(bundle.sealedKeyring),
+        }
+      : {}),
+    ...(bundle.signedBundle !== undefined
+      ? {
+          signedBundle: normalizeSignedDocumentContentKeyBundle(
+            bundle.signedBundle,
+          ),
+        }
+      : {}),
     targetHash: bundle.targetHash,
     targets: bundle.targets.map(toStoredTargetEnvelope),
   };
@@ -165,12 +226,30 @@ export function assertSyncContentKeyBundleMatchesRequest(
 export function toContentKeyBundleResponse(
   bundle: StoredDocumentContentKeyBundle,
   recordErrorFactory: (message: string) => Error = documentShapeError,
+  options?: { readonly includeSealedKeyring?: boolean | undefined },
 ): DocumentContentKeyBundleResponse {
+  const includeKeyring = options?.includeSealedKeyring ?? true;
   return {
     documentId: bundle.documentId,
     contentKeyCommitment: bundle.contentKeyCommitment,
     contentKeyEpoch: bundle.contentKeyEpoch,
     linkSetManifestHash: bundle.linkSetManifestHash,
+    predecessorBridge: bundle.predecessorBridge
+      ? { ...bundle.predecessorBridge }
+      : null,
+    sealedKeyring:
+      includeKeyring && bundle.sealedKeyring
+        ? { ...bundle.sealedKeyring }
+        : null,
+    signedBundle: {
+      ...bundle.signedBundle,
+      authorizingManifestHashes: [
+        ...bundle.signedBundle.authorizingManifestHashes,
+      ],
+      openingContainerManifestHashes: [
+        ...bundle.signedBundle.openingContainerManifestHashes,
+      ],
+    },
     targetHash: bundle.targetHash,
     targets: bundle.targets.map((target) => ({
       containerId: target.containerId,

@@ -55,7 +55,7 @@ export class NetworkGate {
 
 interface BodyRewrite {
   readonly matches: (request: ObservedRequest) => boolean;
-  readonly rewrite: (body: unknown) => unknown;
+  readonly rewrite: (body: unknown) => unknown | Promise<unknown>;
 }
 
 interface ResponseOverride {
@@ -133,7 +133,10 @@ export class DeviceTransport {
   }
 
   /** The request the API is sent: the SDK's, or its rewritten JSON body. */
-  private upstreamRequest(exchange: Exchange, request: Request): Request {
+  private async upstreamRequest(
+    exchange: Exchange,
+    request: Request,
+  ): Promise<Request> {
     const { pathname, search } = new URL(request.url);
     const url = new URL(pathname + search, this.upstream);
     const rewrites = this.requestRewrites.filter((entry) =>
@@ -143,7 +146,7 @@ export class DeviceTransport {
       return new Request(url, request);
     }
     let body: unknown = exchange.body;
-    for (const entry of rewrites) body = entry.rewrite(body);
+    for (const entry of rewrites) body = await entry.rewrite(body);
     const headers = new Headers(request.headers);
     headers.delete("content-length");
     // Everything of the SDK's request but its body: a rewritten request is
@@ -164,7 +167,7 @@ export class DeviceTransport {
     const rewrites = this.rewrites.filter((entry) => entry.matches(exchange));
     if (rewrites.length === 0 || !response.ok) return response;
     let body: unknown = await response.json();
-    for (const entry of rewrites) body = entry.rewrite(body);
+    for (const entry of rewrites) body = await entry.rewrite(body);
     return Response.json(body, { status: response.status });
   }
 
@@ -196,7 +199,7 @@ export class DeviceTransport {
       return synthetic;
     }
     const response = await fetch(
-      this.upstreamRequest(exchange, request),
+      await this.upstreamRequest(exchange, request),
       // Preserve wire bytes alongside content-encoding; the SDK decodes them.
       { decompress: false },
     );

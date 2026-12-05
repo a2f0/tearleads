@@ -11,10 +11,7 @@ import { computeAccessEventHash } from "@tearleads/crypto";
 import { encodeVersionVectorCounters } from "@tearleads/loro";
 import { createTestUser } from "@tearleads/test-utils";
 import type { DocumentLinkSetMutationRequest } from "@tearleads/validators/request";
-import {
-  DOCUMENT_MUTATION_ERROR_CODES,
-  isDocumentLinkSetMutationResponse,
-} from "@tearleads/validators/response";
+import { isDocumentLinkSetMutationResponse } from "@tearleads/validators/response";
 import { and, eq, inArray } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "../../test/helpers/authenticate";
@@ -189,7 +186,7 @@ async function linkDocumentWithCommittedUpdate() {
   return { child, createdDocument, linkedDocument, owner, root };
 }
 
-test("POST /documents/:documentId/unlink requires a rotation baseline covering committed updates", async () => {
+test("POST /documents/:documentId/unlink rotates without a baseline when carrying a signed bundle and DEK keyring", async () => {
   const { child, createdDocument, linkedDocument, owner, root } =
     await linkDocumentWithCommittedUpdate();
 
@@ -200,7 +197,28 @@ test("POST /documents/:documentId/unlink requires a rotation baseline covering c
     root,
   });
   delete missingBaselineRequest.rotationBaseline;
-  const missingBaselineResponse = await routeApp.request(
+  // Unsigned rotation is refused even when targets are current.
+  const unsignedResponse = await routeApp.request(
+    `/documents/${createdDocument.id}/unlink`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${owner.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        ...missingBaselineRequest,
+        contentKeyBundle: {
+          ...missingBaselineRequest.contentKeyBundle,
+          signedBundle: undefined,
+        },
+      }),
+    },
+  );
+  expect(unsignedResponse.status).toBe(400);
+
+  // Baseline-free unlink succeeds with verified signedBundle + bridge + keyring.
+  const baselinelessResponse = await routeApp.request(
     `/documents/${createdDocument.id}/unlink`,
     {
       method: "POST",
@@ -211,12 +229,10 @@ test("POST /documents/:documentId/unlink requires a rotation baseline covering c
       body: JSON.stringify(missingBaselineRequest),
     },
   );
-  expect(missingBaselineResponse.status).toBe(409);
-  expect(await missingBaselineResponse.json()).toEqual({
-    code: DOCUMENT_MUTATION_ERROR_CODES.unlinkRotationBaselineStale,
-    error:
-      "Document unlink requires a rotation baseline covering committed updates",
-  });
+  expect(baselinelessResponse.status).toBe(200);
+  const unlinked = await baselinelessResponse.json();
+  expect(isDocumentLinkSetMutationResponse(unlinked)).toBe(true);
+  expect(unlinked.contentKeyEpoch).toBe(linkedDocument.contentKeyEpoch + 1);
 });
 
 test("POST /documents/:documentId/unlink rolls back a stale atomic rotation baseline", async () => {

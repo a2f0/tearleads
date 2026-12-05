@@ -1,7 +1,10 @@
 import {
   computeContainerKekMaterialId,
+  computeDocumentContentKeyTargetHash,
+  DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
   deriveContainerKekRecipientTargets,
   deriveContainerKekWrappingPublicKey,
+  deriveDocumentContentKeyCommitment,
   deriveUserRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
@@ -36,6 +39,7 @@ import {
   successor,
 } from "./ancestorCitationScenario";
 import { historicalGroupPolicy } from "./historicalGroupPolicy";
+import { signEpoch1BundleWithSigner } from "./signedContentKeyBundleFixture";
 import { createTestTrustedUserIdentity } from "./trustedUserIdentity";
 import {
   createTestUserDeviceState,
@@ -395,11 +399,57 @@ export async function documentWriterProjection(
   manifests: readonly VerifiedDocumentLinkSetManifest[],
 ): Promise<DocumentWriterProjectionResponse> {
   const [head, ...history] = [...manifests].reverse();
-  if (!head) throw new Error("A document projection needs a head");
+  const founding = manifests[0];
+  if (!head || !founding) throw new Error("A document projection needs a head");
   const authorizing = await childWriterProjection(scenario);
+  const openingSigner =
+    scenario.participants.find(
+      (participant) => participant.userId === founding.event.event.signerUserId,
+    ) ?? scenario.alice;
+  const contentKeyCommitment = await deriveDocumentContentKeyCommitment({
+    contentKey: new Uint8Array(32).fill(0x21),
+    contentKeyEpoch: 1,
+    documentId: GROUP_DOCUMENT_ID,
+  });
+  const openingTarget = {
+    containerId: scenario.root1.state.containerId,
+    containerKeyEpoch: 1,
+    containerKeyEpochId: scenario.root1.state.containerKeyEpochId ?? "missing",
+    containerManifestHash: scenario.root1.manifestHash,
+  };
+  const targetHash = await computeDocumentContentKeyTargetHash([openingTarget]);
+  const signedBundle = await signEpoch1BundleWithSigner({
+    authorizingManifestHashes: [scenario.root1.manifestHash],
+    contentKeyCommitment,
+    documentId: GROUP_DOCUMENT_ID,
+    linkSetManifestHash: founding.manifestHash,
+    openingContainerManifestHashes: [scenario.root1.manifestHash],
+    organizationId: ORGANIZATION_ID,
+    signer: openingSigner,
+  });
   return {
     policyEvidence: scenario.policyEvidence,
     authorizingContainerPaths: [authorizing],
+    contentKeyBundle: {
+      contentKeyCommitment,
+      contentKeyEpoch: 1,
+      documentId: GROUP_DOCUMENT_ID,
+      linkSetManifestHash: founding.manifestHash,
+      predecessorBridge: null,
+      sealedKeyring: null,
+      signedBundle,
+      targetHash,
+      targets: [
+        {
+          ...openingTarget,
+          wrappedKey: "A".repeat(64),
+          wrappingMetadata: {
+            kemCipherText: `${"A".repeat(2091)}=`,
+            suite: DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
+          },
+        },
+      ],
+    },
     documentContainerManifestHistory: [
       scenario.root1,
       scenario.root2,

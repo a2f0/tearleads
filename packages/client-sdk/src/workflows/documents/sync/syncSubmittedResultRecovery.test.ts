@@ -123,14 +123,9 @@ test("raw submitted-result refresh keeps the frozen response plan", async () => 
       trustedLocalProjection: true,
       writerProjection: staleProjection,
     });
-    const healedBundle = heal.plan.request.contentKeyBundle;
-    if (!healedBundle) throw new Error("Expected a healed content-key bundle");
     const healedProjection = {
       ...fixture.writerProjection,
-      contentKeyBundle: {
-        ...healedBundle,
-        documentId: fixture.writerProjection.documentId,
-      },
+      contentKeyBundle: heal.plan.sourceContentKeyBundle,
     };
     let projectionFetches = 0;
     let submissions = 0;

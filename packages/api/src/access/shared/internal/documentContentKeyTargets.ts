@@ -1,9 +1,13 @@
 import {
   computeDocumentContentKeyTargetHash,
+  type DocumentContentKeyKeyring,
+  type DocumentContentKeyPredecessorBridge,
   type DocumentContentKeyTarget,
   type KeyingCanonicalJson,
+  type SignedDocumentContentKeyBundle,
 } from "@tearleads/crypto";
 import type { DocumentSyncErrorCode } from "@tearleads/validators/response";
+import { MAX_DOCUMENT_CONTENT_KEY_EPOCH } from "@tearleads/validators/util";
 import { createContentKeyTargetPolicy } from "./contentKeyTargetPolicy";
 import type { resolveCurrentDocumentKekTargets } from "./documentKekTargets";
 
@@ -18,6 +22,7 @@ export interface DocumentContentKeyTargetEnvelope
 }
 
 export interface StoredDocumentContentKeyBundle {
+  readonly bundleHash: string;
   readonly documentId: string;
   /**
    * The epoch's content-key commitment, fixed by the bundle that opened it:
@@ -26,6 +31,9 @@ export interface StoredDocumentContentKeyBundle {
   readonly contentKeyCommitment: string;
   readonly contentKeyEpoch: number;
   readonly linkSetManifestHash: string;
+  readonly predecessorBridge: DocumentContentKeyPredecessorBridge | null;
+  readonly sealedKeyring: DocumentContentKeyKeyring | null;
+  readonly signedBundle: SignedDocumentContentKeyBundle;
   readonly targetHash: string;
   readonly targets: readonly DocumentContentKeyTargetEnvelope[];
 }
@@ -38,7 +46,7 @@ export interface StoredDocumentContentKeyBundleWithTargets
 export class DocumentContentKeyBundleError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 404 | 409,
+    readonly status: 400 | 403 | 404 | 409,
     readonly code?: DocumentSyncErrorCode | undefined,
   ) {
     super(message);
@@ -83,12 +91,21 @@ const contentKeyTargetPolicy = createContentKeyTargetPolicy<
 
 export const {
   assertTargetHashMatches,
-  ensurePositiveContentKeyEpoch,
   sortTargetEnvelopes,
   targetEnvelopeEqual,
   targetEnvelopeMaterialEqual,
   targetKeyMaterialEqual,
 } = contentKeyTargetPolicy;
+
+export function ensurePositiveContentKeyEpoch(contentKeyEpoch: number): void {
+  contentKeyTargetPolicy.ensurePositiveContentKeyEpoch(contentKeyEpoch);
+  if (contentKeyEpoch > MAX_DOCUMENT_CONTENT_KEY_EPOCH) {
+    throw new DocumentContentKeyBundleError(
+      `Document content key epoch exceeds MAX_DOCUMENT_CONTENT_KEY_EPOCH (${MAX_DOCUMENT_CONTENT_KEY_EPOCH})`,
+      400,
+    );
+  }
+}
 
 export function assertStoredTargetsMatchCurrent(input: {
   readonly currentTargets: CurrentDocumentKekTargets;

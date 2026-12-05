@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { generateKemSeedAndKeyPair } from "@tearleads/crypto";
+import {
+  deriveContainerKekWrappingPublicKey,
+  generateKemSeedAndKeyPair,
+  KeyingVerificationError,
+} from "@tearleads/crypto";
 import {
   createContainerWriterProjectionFixture,
   createMockApiClient,
@@ -14,7 +18,6 @@ import {
 import {
   createParentProjection,
   createParentProjectionUserKeyResolver,
-  substituteFirstProjectionUserWrapMaterial,
   tamperFirstProjectionEventSignature,
 } from "../../../../test/helpers/data/containerFixtures";
 import {
@@ -401,13 +404,27 @@ test("createRemoteDocument does not report a conflict when adoption fails transi
   close();
 });
 
-test("createRemoteDocument rejects substituted KEK material before submitting", async () => {
+test("createRemoteDocument rejects substituted container wrapping public key before submitting", async () => {
   const parent = await createParentProjection();
-  const tamperedProjection = await substituteFirstProjectionUserWrapMaterial({
-    projection: parent.projection,
-    publicKey: parent.userEncryptionPublicKey,
-    userId: parent.userId,
+  const leaf = parent.projection.path.at(-1);
+  if (!leaf) throw new Error("Expected leaf manifest in parent projection");
+  const substitutedPublicKey = await deriveContainerKekWrappingPublicKey({
+    containerId: parent.projection.containerId,
+    keyMaterial: crypto.getRandomValues(new Uint8Array(32)),
   });
+  const tamperedProjection = {
+    ...parent.projection,
+    path: [
+      ...parent.projection.path.slice(0, -1),
+      {
+        ...leaf,
+        state: {
+          ...leaf.state,
+          containerKeyPublicKey: substitutedPublicKey,
+        },
+      },
+    ],
+  };
   let createCalled = false;
   const { close, execSql } = await createTestExecSql(
     "document-substituted-kek",
@@ -433,7 +450,7 @@ test("createRemoteDocument rejects substituted KEK material before submitting", 
       resolveProjectionUserKey: createParentProjectionUserKeyResolver(parent),
       targetSecretKey: parent.secretKey,
     }),
-  ).rejects.toThrow("KEK material does not match committed epoch id");
+  ).rejects.toBeInstanceOf(KeyingVerificationError);
   expect(createCalled).toBe(false);
   close();
 });

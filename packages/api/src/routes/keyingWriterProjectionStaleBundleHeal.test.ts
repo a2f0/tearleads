@@ -2,7 +2,10 @@ import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import {
   DOCUMENT_SYNC_ERROR_CODES,
+  type DocumentDekLogResponse,
+  type DocumentSyncResponse,
   type DocumentWriterProjectionResponse,
+  isDocumentDekLogResponse,
   isDocumentSyncResponse,
   isDocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
@@ -24,9 +27,9 @@ import {
   postDocumentSync,
   shareAndRevokeRoot,
 } from "../../test/helpers/staleBundleHealKit";
+import { routeApp } from "../routeApp";
 
-/** The healed epoch's key differs from the first epoch's, and so does a loser's. */
-const HEALED_COMMITMENT = "e".repeat(64);
+/** A losing concurrent healer's commitment differs from the winning epoch's. */
 const LOSING_COMMITMENT = "f".repeat(64);
 
 // The epoch-advance invariants of the stale-bundle heal: a sync that installs a
@@ -93,9 +96,11 @@ test("a heal that advances the content-key epoch must carry a newly written base
   });
   const healedBundle = await buildHealedContentKeyBundle({
     created,
+    owner,
     revokedKek,
     revokedManifestHash: revokedManifest.manifestHash,
   });
+  const healedCommitment = healedBundle.contentKeyCommitment;
   const revokedRoot = { bundle: revokedManifest, kekState: revokedKek };
   const revokedPathRefs = [
     [
@@ -110,9 +115,12 @@ test("a heal that advances the content-key epoch must carry a newly written base
     expectedLinkSetManifestHash: healedBundle.linkSetManifestHash,
     expectedTargetHash: healedBundle.targetHash,
     contentKeyBundle: {
-      contentKeyCommitment: HEALED_COMMITMENT,
+      contentKeyCommitment: healedCommitment,
       contentKeyEpoch: healedBundle.contentKeyEpoch,
       linkSetManifestHash: healedBundle.linkSetManifestHash,
+      predecessorBridge: healedBundle.predecessorBridge,
+      sealedKeyring: healedBundle.sealedKeyring,
+      signedBundle: healedBundle.signedBundle,
       targetHash: healedBundle.targetHash,
       targets: healedBundle.targets,
     },
@@ -121,30 +129,31 @@ test("a heal that advances the content-key epoch must carry a newly written base
     supportsPullPagination: true,
   };
 
-  // An epoch advance with no baseline would orphan the committed pre-rotation
-  // update for every reader; the server refuses it.
-  const baselinelessHeal = await createSignedDocumentSyncRequest({
-    contentKeyCommitment: HEALED_COMMITMENT,
+  // Opening a new epoch without its signed bundle or DEK bridge/keyring is
+  // refused even when the targets match the current container KEKs.
+  const unsignedHeal = await createSignedDocumentSyncRequest({
+    contentKeyCommitment: healedCommitment,
     contentKeyBundle: healedBundle,
     created,
     includeContentKeyBundle: true,
     owner,
     root: revokedRoot,
   });
-  const baselinelessResponse = await postDocumentSync(
-    owner,
-    created.id,
-    baselinelessHeal.request,
-  );
-  expect(baselinelessResponse.status).toBe(409);
-  expect((await baselinelessResponse.json()).error).toBe(
-    "Document content-key rotation requires a rotation baseline covering committed updates",
-  );
+  const unsignedHealBundle = unsignedHeal.request.contentKeyBundle;
+  if (!unsignedHealBundle) throw new Error("Expected heal contentKeyBundle");
+  const unsignedHealResponse = await postDocumentSync(owner, created.id, {
+    ...unsignedHeal.request,
+    contentKeyBundle: {
+      ...unsignedHealBundle,
+      signedBundle: undefined,
+    },
+  });
+  expect(unsignedHealResponse.status).toBe(400);
 
   // A baseline built by a device that never saw the committed update does not
   // dominate the frontier; the server refuses that too.
   const underCoveringHeal = await createSignedDocumentSyncRequest({
-    contentKeyCommitment: HEALED_COMMITMENT,
+    contentKeyCommitment: healedCommitment,
     checkpoint: true,
     contentKeyBundle: healedBundle,
     created,
@@ -167,7 +176,7 @@ test("a heal that advances the content-key epoch must carry a newly written base
   // A baseline whose source vector does not decode is a client error, never
   // a 500 out of the vector decoder.
   const malformedVectorHeal = await createSignedDocumentSyncRequest({
-    contentKeyCommitment: HEALED_COMMITMENT,
+    contentKeyCommitment: healedCommitment,
     checkpoint: true,
     contentKeyBundle: healedBundle,
     created,
@@ -225,7 +234,7 @@ test("a heal that advances the content-key epoch must carry a newly written base
   const coveringBaseline = await createSignedAtomicRotationBaseline({
     dependencyManifestHashes: [revokedRoot.bundle.manifestHash],
     accessManifestHash: created.manifestHash,
-    contentKeyCommitment: HEALED_COMMITMENT,
+    contentKeyCommitment: healedCommitment,
     contentKeyEpoch: healedBundle.contentKeyEpoch,
     documentId: created.id,
     organizationId,
@@ -252,7 +261,7 @@ test("a heal that advances the content-key epoch must carry a newly written base
     healedBundle.contentKeyEpoch,
   );
   expect(healedProjection.contentKeyBundle.contentKeyCommitment).toBe(
-    HEALED_COMMITMENT,
+    healedCommitment,
   );
 
   // Once healed, the stale read tolerance must not pin pre-heal readers to
@@ -284,7 +293,7 @@ test("a heal that advances the content-key epoch must carry a newly written base
   // after a lost heal ack — must not shadow the covering baseline as the
   // newest one the redirect reads.
   const regressingCheckpoint = await createSignedDocumentSyncRequest({
-    contentKeyCommitment: HEALED_COMMITMENT,
+    contentKeyCommitment: healedCommitment,
     checkpoint: true,
     contentKeyBundle: healedBundle,
     created,
@@ -337,4 +346,122 @@ test("a heal that advances the content-key epoch must carry a newly written base
     code: "document_sync_state_stale",
     error: "Document content-key bundle conflict",
   });
+}, 20_000);
+
+test("a baseline-free heal advances the content-key epoch over committed history and preserves cold-pull and dek-log readback", async () => {
+  const owner = createTestUser();
+  await registerUser(owner);
+  await authenticate(owner);
+  const root = await bootstrapRoot(owner);
+  const created = await createDocument({ owner, root });
+
+  // Commit an epoch-1 update so committed history is non-empty before rotation.
+  const preRevokeSync = await createSignedDocumentSyncRequest({
+    created,
+    owner,
+    root,
+  });
+  const preRevokeResponse = await postDocumentSync(
+    owner,
+    created.id,
+    preRevokeSync.request,
+  );
+  expect(preRevokeResponse.status).toBe(200);
+  const preRevokeUpdateIds = preRevokeSync.request.outgoingUpdates.map(
+    (update) => update.id,
+  );
+  expect(preRevokeUpdateIds).toHaveLength(1);
+
+  const { revokedKek, revokedManifest } = await shareAndRevokeRoot({
+    owner,
+    root,
+  });
+  const healedBundle = await buildHealedContentKeyBundle({
+    created,
+    owner,
+    revokedKek,
+    revokedManifestHash: revokedManifest.manifestHash,
+  });
+  const revokedRoot = { bundle: revokedManifest, kekState: revokedKek };
+
+  // Submit a baseline-free heal: epoch 2 signedBundle + predecessorBridge +
+  // sealedKeyring + an ordinary epoch-2 update, with zero baseline segments.
+  const baselineFreeHeal = await createSignedDocumentSyncRequest({
+    contentKeyBundle: healedBundle,
+    contentKeyCommitment: healedBundle.contentKeyCommitment,
+    created,
+    includeContentKeyBundle: true,
+    owner,
+    root: revokedRoot,
+  });
+  expect(
+    baselineFreeHeal.request.outgoingUpdates.every(
+      (update) => update.baselineId === undefined,
+    ),
+  ).toBe(true);
+  const healResponse = await postDocumentSync(
+    owner,
+    created.id,
+    baselineFreeHeal.request,
+  );
+  expect(healResponse.status).toBe(200);
+  const healBody: unknown = await healResponse.json();
+  expect(isDocumentSyncResponse(healBody)).toBe(true);
+  const healUpdateIds = baselineFreeHeal.request.outgoingUpdates.map(
+    (update) => update.id,
+  );
+  expect((healBody as DocumentSyncResponse).acceptedOutgoingUpdateIds).toEqual(
+    healUpdateIds,
+  );
+
+  // Cold pull returns both epoch-1 and epoch-2 updates plus epoch 1's bundle
+  // so a fresh device can decrypt old-epoch history directly via the keyring.
+  const coldPullResponse = await postDocumentSync(owner, created.id, {
+    contentKeyEpoch: healedBundle.contentKeyEpoch,
+    expectedLinkSetManifestHash: healedBundle.linkSetManifestHash,
+    expectedTargetHash: healedBundle.targetHash,
+    localVersionVector: null,
+    outgoingUpdates: [],
+    supportsPullPagination: true,
+  });
+  expect(coldPullResponse.status).toBe(200);
+  const coldPullBody: unknown = await coldPullResponse.json();
+  expect(isDocumentSyncResponse(coldPullBody)).toBe(true);
+  const coldPull = coldPullBody as DocumentSyncResponse;
+  const pulledIds = coldPull.updates.map((update) => update.id);
+  expect(pulledIds).toEqual(
+    expect.arrayContaining([...preRevokeUpdateIds, ...healUpdateIds]),
+  );
+  expect(
+    (coldPull.contentKeyBundles ?? []).map((bundle) => bundle.contentKeyEpoch),
+  ).toContain(1);
+
+  // Writer projection reflects epoch 2 and exposes its sealedKeyring.
+  const { response: projectionResponse, projection } =
+    await getWriterProjection(owner, created.id);
+  expect(projectionResponse.status).toBe(200);
+  expect(isDocumentWriterProjectionResponse(projection)).toBe(true);
+  const healedProjection = projection as DocumentWriterProjectionResponse;
+  expect(healedProjection.contentKeyBundleStale).toBeUndefined();
+  expect(healedProjection.contentKeyBundle.contentKeyEpoch).toBe(2);
+  expect(healedProjection.contentKeyBundle.sealedKeyring).toEqual(
+    healedBundle.sealedKeyring,
+  );
+
+  // GET /documents/:id/dek-log returns epochs [1, 2] with epoch 2's bridge.
+  const dekLogResponse = await routeApp.request(
+    `/documents/${created.id}/dek-log`,
+    {
+      method: "GET",
+      headers: { Authorization: `Bearer ${owner.token}` },
+    },
+  );
+  expect(dekLogResponse.status).toBe(200);
+  const dekLogBody: unknown = await dekLogResponse.json();
+  expect(isDocumentDekLogResponse(dekLogBody)).toBe(true);
+  const dekLog = dekLogBody as DocumentDekLogResponse;
+  expect(dekLog.epochs.map((epoch) => epoch.contentKeyEpoch)).toEqual([1, 2]);
+  expect(dekLog.epochs[1]?.predecessorBridge).toEqual(
+    healedBundle.predecessorBridge,
+  );
 }, 20_000);

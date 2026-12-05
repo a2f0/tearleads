@@ -38,7 +38,12 @@ import type {
 } from "../types";
 import { withGenerationGuardedPolicyWarmer } from "../types";
 import { documentContainerProjections } from "./documentContainerProjections";
+import { verifyDocumentContentKeyBundleAuthorization } from "./documentContentKeyBundleVerification";
 import { verifyDocumentProjectionManifests } from "./documentManifestVerification";
+import {
+  assertLinkedContainerPublicPathsConsistentWithDocument,
+  verifyLinkedContainerPublicPaths,
+} from "./linkedContainerPublicPaths";
 
 type VerifiedManifestMap = Map<string, VerifiedContainerAccessManifest>;
 type PolicyWarmer = ReferencedPrincipalPolicyWarmer | undefined;
@@ -49,6 +54,7 @@ function readDocumentProjectionContainerPaths(
   return [
     ...projection.documentManifestContainerPaths,
     ...projection.authorizingContainerPaths.map((path) => path.path),
+    ...(projection.linkedContainerPublicPaths ?? []).map((entry) => entry.path),
   ];
 }
 
@@ -89,6 +95,64 @@ function collectDocumentProjectionContainerBundles(
   return bundlesByHash;
 }
 
+function recordContainerPathLeaf(
+  containerPathByManifestHash: Map<
+    string,
+    readonly VerifiedContainerAccessManifest[]
+  >,
+  path: readonly VerifiedContainerAccessManifest[],
+  overwrite: boolean,
+): void {
+  const leaf = path.at(-1);
+  if (!leaf) return;
+  if (overwrite || !containerPathByManifestHash.has(leaf.manifestHash)) {
+    containerPathByManifestHash.set(leaf.manifestHash, path);
+  }
+}
+
+async function verifyDocumentDependencyContainerPaths(input: {
+  readonly authorizationEvidence: readonly PrincipalPolicyAuthorization[];
+  readonly bundlesByHash: ReadonlyMap<string, AccessManifestBundleWireResponse>;
+  readonly checkpointContext: ProjectionCheckpointContext;
+  readonly containerPathByManifestHash: Map<
+    string,
+    readonly VerifiedContainerAccessManifest[]
+  >;
+  readonly paths: readonly (readonly AccessManifestBundleWireResponse[])[];
+  readonly principalPolicyCache: PrincipalPolicyCache;
+  readonly resolveUserKey: ProjectionUserKeyResolver;
+  readonly verifiedByHash: Map<string, VerifiedContainerAccessManifest>;
+  readonly warmReferencedPrincipalPolicies?: PolicyWarmer;
+}): Promise<void> {
+  // Grouping supplies evidence only; each signed artifact selects its citations.
+  for (const [index, path] of input.paths.entries()) {
+    // Historical dependency evidence is verified without current checkpoint
+    // enforcement. Its grouping cannot substitute an uncited ancestor into
+    // document or content-write authorization.
+    const verifiedPath = await verifyContainerManifestPath({
+      authorizationEvidence: input.authorizationEvidence,
+      requireAuthorizationEvidence: true,
+      servedAsCurrent: false,
+      authorizationMembership: "referenced",
+      bundlesByHash: input.bundlesByHash,
+      checkpointContext: input.checkpointContext,
+      enforceLocalCheckpoints: false,
+      label: `Document writer projection dependency path[${index}]`,
+      path,
+      principalPolicyCache: input.principalPolicyCache,
+      resolveUserKey: input.resolveUserKey,
+      verifiedByHash: input.verifiedByHash,
+      warmReferencedPrincipalPolicies: input.warmReferencedPrincipalPolicies,
+    });
+    // The authorizing path recorded for the same leaf takes precedence.
+    recordContainerPathLeaf(
+      input.containerPathByManifestHash,
+      verifiedPath,
+      false,
+    );
+  }
+}
+
 async function verifyProjectionContainerPaths(input: {
   readonly authorizationEvidence: readonly PrincipalPolicyAuthorization[];
   readonly checkpointContext: ProjectionCheckpointContext;
@@ -97,7 +161,15 @@ async function verifyProjectionContainerPaths(input: {
   readonly resolveUserKey: ProjectionUserKeyResolver;
   readonly verifiedByHash?: VerifiedManifestMap | undefined;
   readonly warmReferencedPrincipalPolicies?: PolicyWarmer;
-}): Promise<Map<string, readonly VerifiedContainerAccessManifest[]>> {
+}): Promise<{
+  readonly containerPathByManifestHash: Map<
+    string,
+    readonly VerifiedContainerAccessManifest[]
+  >;
+  readonly verifiedAuthorizingPaths: readonly (readonly VerifiedContainerAccessManifest[])[];
+  readonly verifiedByHash: Map<string, VerifiedContainerAccessManifest>;
+  readonly verifiedPublicPaths: readonly (readonly VerifiedContainerAccessManifest[])[];
+}> {
   const bundlesByHash = collectDocumentProjectionContainerBundles(
     input.projection,
   );
@@ -109,7 +181,11 @@ async function verifyProjectionContainerPaths(input: {
   // same authorizing container paths does not re-verify identical manifests.
   const verifiedByHash =
     input.verifiedByHash ?? new Map<string, VerifiedContainerAccessManifest>();
+  const authorizingContainerIds = new Set<string>();
+  const verifiedAuthorizingPaths: (readonly VerifiedContainerAccessManifest[])[] =
+    [];
   for (const projection of documentContainerProjections(input.projection)) {
+    authorizingContainerIds.add(projection.containerId);
     const path = await verifyContainerWriterProjectionWithContext(
       {
         authorizationEvidence: input.authorizationEvidence,
@@ -121,60 +197,63 @@ async function verifyProjectionContainerPaths(input: {
       },
       input.checkpointContext,
     );
-    const leaf = path.at(-1);
-    if (leaf) {
-      containerPathByManifestHash.set(leaf.manifestHash, path);
-    }
+    verifiedAuthorizingPaths.push(path);
+    recordContainerPathLeaf(containerPathByManifestHash, path, true);
     for (const manifest of path) {
       verifiedByHash.set(manifest.manifestHash, manifest);
     }
   }
-  // Grouping supplies evidence only; each signed artifact selects its citations.
-  for (const [
-    index,
-    path,
-  ] of input.projection.documentManifestContainerPaths.entries()) {
-    // Historical dependency evidence is verified without current checkpoint
-    // enforcement. Its grouping cannot substitute an uncited ancestor into
-    // document or content-write authorization.
-    const verifiedPath = await verifyContainerManifestPath({
-      authorizationEvidence: input.authorizationEvidence,
-      requireAuthorizationEvidence: true,
-      servedAsCurrent: false,
-      authorizationMembership: "referenced",
-      bundlesByHash,
-      checkpointContext: input.checkpointContext,
-      enforceLocalCheckpoints: false,
-      label: `Document writer projection dependency path[${index}]`,
-      path,
-      principalPolicyCache: input.principalPolicyCache,
-      resolveUserKey: input.resolveUserKey,
-      verifiedByHash,
-      warmReferencedPrincipalPolicies: input.warmReferencedPrincipalPolicies,
-    });
-    // The authorizing path recorded for the same leaf takes precedence.
-    const leaf = verifiedPath.at(-1);
-    if (leaf && !containerPathByManifestHash.has(leaf.manifestHash)) {
-      containerPathByManifestHash.set(leaf.manifestHash, verifiedPath);
-    }
+  const {
+    verifiedHeads: verifiedPublicHeads,
+    verifiedPaths: verifiedPublicPaths,
+  } = await verifyLinkedContainerPublicPaths({
+    authorizationEvidence: input.authorizationEvidence,
+    authorizingContainerIds,
+    bundlesByHash,
+    checkpointContext: input.checkpointContext,
+    paths: input.projection.linkedContainerPublicPaths ?? [],
+    principalPolicyCache: input.principalPolicyCache,
+    resolveUserKey: input.resolveUserKey,
+    verifiedByHash,
+    warmReferencedPrincipalPolicies: input.warmReferencedPrincipalPolicies,
+  });
+  for (const verifiedPath of verifiedPublicPaths) {
+    recordContainerPathLeaf(containerPathByManifestHash, verifiedPath, false);
   }
+  await verifyDocumentDependencyContainerPaths({
+    authorizationEvidence: input.authorizationEvidence,
+    bundlesByHash,
+    checkpointContext: input.checkpointContext,
+    containerPathByManifestHash,
+    paths: input.projection.documentManifestContainerPaths,
+    principalPolicyCache: input.principalPolicyCache,
+    resolveUserKey: input.resolveUserKey,
+    verifiedByHash,
+    warmReferencedPrincipalPolicies: input.warmReferencedPrincipalPolicies,
+  });
 
   // Keep every verified head as evidence. Events and content headers select
   // their own signed paths through resolveEventContainerPaths.
   for (const [hash, manifest] of verifiedByHash) {
-    if (!containerPathByManifestHash.has(hash))
+    if (!containerPathByManifestHash.has(hash)) {
       containerPathByManifestHash.set(hash, [manifest]);
+    }
   }
 
   observeAccessManifestCheckpoints(input.checkpointContext, {
-    verifiedHeads: [],
+    verifiedHeads: [...verifiedPublicHeads],
     verifiedManifests: verifiedContainerManifestsForBundles(
       bundlesByHash,
       verifiedByHash,
     ),
   });
 
-  return containerPathByManifestHash;
+  return {
+    containerPathByManifestHash,
+    verifiedAuthorizingPaths,
+    verifiedByHash,
+    verifiedPublicPaths,
+  };
 }
 
 interface DocumentWriterProjectionVerificationInput {
@@ -197,6 +276,7 @@ export interface DocumentWriterProjectionAuthorization {
     string,
     VerifiedDocumentLinkSetManifest
   >;
+  readonly headManifest?: VerifiedDocumentLinkSetManifest | undefined;
   readonly principalPolicies: readonly PrincipalPolicyAuthorization[];
 }
 
@@ -236,7 +316,12 @@ async function verifyDocumentWriterProjectionWithContext(
     stillCurrent: input.stillCurrent,
     warmReferencedPrincipalPolicies: input.warmReferencedPrincipalPolicies,
   });
-  const containerPathByManifestHash = await verifyProjectionContainerPaths({
+  const {
+    containerPathByManifestHash,
+    verifiedAuthorizingPaths,
+    verifiedByHash: verifiedContainerManifests,
+    verifiedPublicPaths,
+  } = await verifyProjectionContainerPaths({
     authorizationEvidence,
     checkpointContext,
     principalPolicyCache,
@@ -245,7 +330,7 @@ async function verifyDocumentWriterProjectionWithContext(
     verifiedByHash: input.verifiedByHash,
     warmReferencedPrincipalPolicies: input.warmReferencedPrincipalPolicies,
   });
-  const { headManifest, verifiedByHash } =
+  const { headFloors, headManifest, verifiedByHash } =
     await verifyDocumentProjectionManifests({
       authorizationEvidence,
       checkpointContext,
@@ -255,6 +340,21 @@ async function verifyDocumentWriterProjectionWithContext(
       resolveUserKey: input.resolveUserKey,
       warmReferencedPrincipalPolicies: input.warmReferencedPrincipalPolicies,
     });
+  assertLinkedContainerPublicPathsConsistentWithDocument({
+    headFloors,
+    headManifest,
+    manifestsByHash: verifiedContainerManifests,
+    verifiedAuthorizingPaths,
+    verifiedPaths: verifiedPublicPaths,
+  });
+  await verifyDocumentContentKeyBundleAuthorization({
+    bundle: input.projection.contentKeyBundle,
+    containerPathByManifestHash,
+    documentManifestByHash: verifiedByHash,
+    headManifest,
+    principalPolicies: authorizationEvidence,
+    resolveUserKey: input.resolveUserKey,
+  });
   await rejectPurgedDocumentProjection(
     headManifest.state.documentId,
     checkpointContext.execSql,
@@ -269,6 +369,7 @@ async function verifyDocumentWriterProjectionWithContext(
     authorization: {
       containerPathByManifestHash,
       documentManifestByHash: verifiedByHash,
+      headManifest,
       principalPolicies: authorizationEvidence,
     },
     headManifest,

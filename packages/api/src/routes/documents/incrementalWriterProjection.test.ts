@@ -2,10 +2,9 @@ import { expect, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
 import { ContainerMutationService } from "@tearleads/client-sdk";
 import {
-  DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-  wrapContentKey,
+  deriveContainerKekWrappingPublicKey,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
 import {
@@ -150,17 +149,20 @@ test("real document projections cite held manifests through links, rotations and
         (entry) => entry.containerId === child.containerId,
       );
       if (!target) throw new Error("Expected child target");
-      const wrapped = await wrapContentKey(
-        created.contentKey,
-        child.containerKey,
-        {
+      const wrapped = await wrapContentKeyToContainerPublicKey({
+        binding: {
           kind: "Document",
           objectId: created.documentId,
           contentKeyEpoch: request.contentKeyBundle.contentKeyEpoch,
           containerId: target.containerId,
           containerKeyEpochId: target.containerKeyEpochId,
         },
-      );
+        containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
+          containerId: target.containerId,
+          keyMaterial: child.containerKey,
+        }),
+        contentKey: created.contentKey,
+      });
       const signedRequest = {
         ...request,
         contentKeyBundle: {
@@ -169,11 +171,7 @@ test("real document projections cite held manifests through links, rotations and
             entry === target
               ? {
                   ...entry,
-                  wrappedKey: bytesToBase64(wrapped.ciphertext),
-                  wrappingMetadata: {
-                    suite: DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-                    iv: bytesToBase64(wrapped.iv),
-                  },
+                  ...wrapped,
                 }
               : entry,
           ),

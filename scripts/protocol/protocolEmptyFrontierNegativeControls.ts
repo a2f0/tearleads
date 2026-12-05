@@ -10,7 +10,7 @@ export const EMPTY_FRONTIER_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     config: CONFIG,
     constants: { LockedUnlink: "FALSE" },
     expect: { kind: "invariant", name: "NoDataLoss" },
-    why: "Without the manifest-head lock a writer commits between the emptiness proof and the unlink commit, and the rotation orphans its update.",
+    why: "Without the manifest-head lock a writer commits between the frontier check and the covering unlink or link-advance commit, and the rotation orphans its update.",
   },
   {
     id: "empty-frontier-link-advances-epoch",
@@ -26,7 +26,7 @@ export const EMPTY_FRONTIER_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     config: CONFIG,
     constants: { FrontierCheck: '"uncovered"' },
     expect: { kind: "invariant", name: "NoDataLoss" },
-    why: "A rotation baseline is itself a committed update sealed to its own epoch, so a later advance that checks only the uncovered frontier strands it.",
+    why: "A rotation baseline is itself a committed update sealed to its own epoch, so a later link advance that checks only the uncovered frontier strands it.",
   },
   {
     id: "empty-frontier-short-baseline",

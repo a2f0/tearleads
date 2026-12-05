@@ -4,8 +4,8 @@ import {
   validateDocumentSyncUpdateImports,
 } from "@tearleads/client-sdk";
 import {
-  DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-  wrapContentKey,
+  deriveContainerKekWrappingPublicKey,
+  wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
@@ -127,22 +127,22 @@ test("an organization member verifies a document's inaccessible sibling-containe
       (target) => target.containerId === readable.response.containerId,
     );
     if (!envelope) throw new Error("Expected readable target");
-    const wrapped = await wrapContentKey(
-      created.contentKey,
-      readable.plaintextKek,
-      {
+    const wrapped = await wrapContentKeyToContainerPublicKey({
+      binding: {
         kind: "Document",
         objectId: created.documentId,
         contentKeyEpoch: request.contentKeyBundle.contentKeyEpoch,
         containerId: envelope.containerId,
         containerKeyEpochId: envelope.containerKeyEpochId,
       },
-    );
-    envelope.wrappedKey = bytesToBase64(wrapped.ciphertext);
-    envelope.wrappingMetadata = {
-      suite: DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-      iv: bytesToBase64(wrapped.iv),
-    };
+      containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
+        containerId: envelope.containerId,
+        keyMaterial: readable.plaintextKek,
+      }),
+      contentKey: created.contentKey,
+    });
+    envelope.wrappedKey = wrapped.wrappedKey;
+    envelope.wrappingMetadata = wrapped.wrappingMetadata;
     const linked = await routeApp.request(
       `/documents/${created.documentId}/link`,
       {

@@ -48,6 +48,7 @@ export async function resolveSyncContentKeyBundle(input: {
   readonly lockedTargets: DocumentKekTargetsRead;
   readonly persistMetadataRefresh?: boolean | undefined;
   readonly request: DocumentSyncRequest;
+  readonly userId?: string | undefined;
 }): Promise<ResolvedSyncContentKeyBundle> {
   if (input.request.contentKeyBundle) {
     return {
@@ -56,6 +57,20 @@ export async function resolveSyncContentKeyBundle(input: {
           ...toStoredContentKeyBundleInput(
             input.documentId,
             input.request.contentKeyBundle,
+            input.userId
+              ? {
+                  actorUserId: input.userId,
+                  executor: input.executor,
+                  ...(input.request.authorizingContainerPathRefs?.length
+                    ? {
+                        expectedAuthorizingManifestHashes:
+                          input.request.authorizingContainerPathRefs.flatMap(
+                            (path) => path.map((ref) => ref.manifestHash),
+                          ),
+                      }
+                    : {}),
+                }
+              : undefined,
           ),
           resolvedTargets: input.lockedTargets,
           carried: input.createdBundle

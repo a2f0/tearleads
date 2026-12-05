@@ -134,3 +134,12 @@ export const documentPullQueryRuntimeRefinements = [
   documentPullQueryResponseUniqueIdsRefinement,
   ...documentSyncResponseRuntimeRefinements,
 ] as const;
+
+export const documentDekLogSingleKeyringRefinement = {
+  description: "a document DEK log page contains at most one sealed keyring",
+  id: "response.document-dek-log-single-keyring",
+} as const;
+
+export const documentDekLogResponseRuntimeRefinements = [
+  documentDekLogSingleKeyringRefinement,
+] as const;

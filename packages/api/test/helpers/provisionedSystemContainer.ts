@@ -196,6 +196,7 @@ export async function createProvisionedDocumentFixture(input: {
       signedAt: "2026-07-12T12:00:00.000Z",
     },
     input.signingPrivateKey,
+    bundle.contentKeyCommitment,
   );
 
   return {
@@ -304,6 +305,7 @@ export async function makeProvisionedDocumentSeedDependencyBearing(
       signedAt: readHeaderString(header, "signedAt"),
     },
     signingPrivateKey,
+    request.contentKeyBundle.contentKeyCommitment,
   );
 
   request.initialSync.outgoingUpdates[0] = {
