@@ -145,8 +145,9 @@ test(
         // Registration commits the genesis user_device_states row atomically
         // (#3580), so sign-in only confirms the already-enrolled device
         // without an extra PUT /auth/device-state round trip.
+        // Includes ML-KEM-1024 wraps and ML-DSA-87 signed content-key bundles (#3588).
         total: 17,
-        bodyBytes: { request: 315_000, response: 54_000 },
+        bodyBytes: { request: 385_000, response: 54_000 },
         byRequest: {
           "GET /auth/device-states/:userId": 1,
           "PUT /auth/device-state": 0,
@@ -228,9 +229,10 @@ test(
       mutations: [{ method: "POST", path: /^\/organizations$/u, count: 1 }],
       budget: {
         // Provisioning primes the new organization's policy locally, so
-        // activation runs in 5 calls (210.4 KB sent, 13.0 KB received).
+        // activation runs in 5 calls (~267.4 KB sent with ML-KEM-1024 wraps
+        // and ML-DSA-87 signed content-key bundles, 13.8 KB received).
         total: 5,
-        bodyBytes: { request: 215_000, response: 15_000 },
+        bodyBytes: { request: 275_000, response: 15_000 },
         byRequest: {
           "GET /principals/organization/:organizationId/policy": 0,
           "GET /principals/group/:groupId/policy": 0,

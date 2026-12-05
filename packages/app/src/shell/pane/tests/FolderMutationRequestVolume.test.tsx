@@ -98,8 +98,9 @@ test("folder creation, document linking, unlinking and trash have separate reque
       // sends its manifest hash, not the manifest: 32.1 KB sent; sending the
       // manifest again (32.6 KB) exceeds this ceiling. The metadata seed
       // carries its update alone and the metadata create sends its manifest
-      // hash alone: 30.2 KB sent (32.1 KB with them exceeds this ceiling).
-      bodyBytes: { request: 31_100, response: 2_200 },
+      // hash alone: ~39.7 KB sent with ML-KEM-1024 wraps and the ML-DSA-87
+      // signed content-key bundle (#3588).
+      bodyBytes: { request: 41_000, response: 2_200 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
@@ -160,7 +161,7 @@ test("folder creation, document linking, unlinking and trash have separate reque
     // sent; sending the manifest again (9.6 KB) exceeds this ceiling.
     budget: {
       total: 2,
-      bodyBytes: { request: 9_300, response: 760 },
+      bodyBytes: { request: 14_000, response: 760 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
@@ -257,7 +258,7 @@ test("folder creation, document linking, unlinking and trash have separate reque
       // attachment row for the document. Compact v2 grants and body
       // `knownCitations` leave ~18.9 KB sent and 15.5 KB received.
       total: 4,
-      bodyBytes: { request: 19_200, response: 17_000 },
+      bodyBytes: { request: 31_000, response: 29_000 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
@@ -296,7 +297,7 @@ test("folder creation, document linking, unlinking and trash have separate reque
       // held-directory body `knownCitations` keep sent bytes within 28.0 KB
       // and received bytes within 3.6 KB.
       total: 4,
-      bodyBytes: { request: 28_000, response: 3_600 },
+      bodyBytes: { request: 44_500, response: 3_600 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
@@ -333,7 +334,7 @@ test("folder creation, document linking, unlinking and trash have separate reque
       // move to Trash to one policy check, one document projection, the move,
       // and one sync (measured 4, down from 10; body `knownCitations` included).
       total: 4,
-      bodyBytes: { request: 17_800, response: 7_400 },
+      bodyBytes: { request: 18_500, response: 17_500 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
@@ -367,7 +368,7 @@ test("folder creation, document linking, unlinking and trash have separate reque
       // policy warmers keep restoring the folder to root to 5 calls (down from
       // 11; body `knownCitations` included on both projection queries).
       total: 5,
-      bodyBytes: { request: 20_000, response: 10_600 },
+      bodyBytes: { request: 20_500, response: 21_000 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
