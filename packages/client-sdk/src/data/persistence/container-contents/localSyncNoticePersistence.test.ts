@@ -44,16 +44,19 @@ test("migration v24 creates local_sync_notices and LocalSyncNoticeRepository bou
       refusalCode: "carried_rekey_limit_reached",
     });
 
-    expect(await repo.countNotices()).toBe(2);
-    expect((await repo.listNotices()).map((notice) => notice.id)).toEqual([
-      second.id,
-      first.id,
-    ]);
+    const allVisibleScope = {
+      accessibleOrganizationIds: ["org-1"],
+      currentOrganizationId: "org-1",
+    };
+    expect(await repo.countNotices(allVisibleScope)).toBe(2);
+    expect(
+      (await repo.listNotices(allVisibleScope)).map((notice) => notice.id),
+    ).toEqual([second.id, first.id]);
     expect(await repo.dismissNotice(first.id)).toBe(true);
     expect(await repo.dismissNotice(first.id)).toBe(false);
-    expect((await repo.listNotices()).map((notice) => notice.id)).toEqual([
-      second.id,
-    ]);
+    expect(
+      (await repo.listNotices(allVisibleScope)).map((notice) => notice.id),
+    ).toEqual([second.id]);
 
     // Retention pruning bounds total stored rows at MAX_LOCAL_SYNC_NOTICES.
     for (let i = 0; i < MAX_LOCAL_SYNC_NOTICES + 5; i += 1) {
@@ -66,7 +69,9 @@ test("migration v24 creates local_sync_notices and LocalSyncNoticeRepository bou
         refusalCode: "path_too_deep",
       });
     }
-    expect(await repo.countNotices()).toBe(MAX_LOCAL_SYNC_NOTICES);
+    expect(await repo.countNotices(allVisibleScope)).toBe(
+      MAX_LOCAL_SYNC_NOTICES,
+    );
   } finally {
     close();
   }

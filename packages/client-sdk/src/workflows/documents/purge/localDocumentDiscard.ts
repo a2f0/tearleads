@@ -7,31 +7,34 @@ import type {
   DocumentsPersistence,
 } from "../../../data/persistence/documents/documentsPersistence";
 import {
+  type ActiveDocumentLinksChecker,
   deleteStoredLocalDocumentCopyIfEligible,
   type LocalDocumentDiscardMode,
+  type LocalDocumentDiscardTarget,
 } from "../../../data/persistence/documents/internal/localDocumentDiscardPersistence";
-import type { ClientSQLiteTransactionScope } from "../../../data/sqlite/sqlitePersistenceRuntime";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import { ensureDocumentClientProjectionTables } from "../persistence";
 
-export type { LocalDocumentDiscardMode };
+export type {
+  ActiveDocumentLinksChecker,
+  LocalDocumentDiscardMode,
+  LocalDocumentDiscardTarget,
+};
 
-export async function deleteLocalDocumentCopyIfEligible(input: {
-  readonly canStartDurableMutation?: (() => boolean) | undefined;
-  readonly deleteDocumentPlacements: DocumentPlacementCleanup;
-  readonly documentProjectors: DocumentProjectorRegistryInput;
-  readonly execSql: ExecSql;
-  readonly hasActiveDocumentLinks?:
-    | ((
-        tx: ClientSQLiteTransactionScope,
-        documentId: string,
-      ) => Promise<boolean>)
-    | undefined;
-  readonly localId: string;
-  readonly mode: LocalDocumentDiscardMode;
-  readonly onDeletedInMutation?: (() => void) | undefined;
-  readonly persistence: DocumentsPersistence;
-}): Promise<boolean> {
+export type DeleteLocalDocumentCopyWorkflowInput =
+  LocalDocumentDiscardTarget & {
+    readonly canStartDurableMutation?: (() => boolean) | undefined;
+    readonly deleteDocumentPlacements: DocumentPlacementCleanup;
+    readonly documentProjectors: DocumentProjectorRegistryInput;
+    readonly execSql: ExecSql;
+    readonly localId: string;
+    readonly onDeletedInMutation?: (() => void) | undefined;
+    readonly persistence: DocumentsPersistence;
+  };
+
+export async function deleteLocalDocumentCopyIfEligible(
+  input: DeleteLocalDocumentCopyWorkflowInput,
+): Promise<boolean> {
   const documentProjectors = resolveDocumentProjectorRegistry(
     input.documentProjectors,
   );
@@ -40,9 +43,12 @@ export async function deleteLocalDocumentCopyIfEligible(input: {
     documentProjectors,
     execSql: input.execSql,
   });
-  return deleteStoredLocalDocumentCopyIfEligible({
+  const shared = {
     canStartDurableMutation: input.canStartDurableMutation,
-    deleteClientProjection: (transactionExecSql, documentKind) =>
+    deleteClientProjection: (
+      transactionExecSql: ExecSql,
+      documentKind: string,
+    ) =>
       documentProjectors.deleteStoredDocumentClientProjection({
         documentKind,
         execSql: transactionExecSql,
@@ -50,9 +56,16 @@ export async function deleteLocalDocumentCopyIfEligible(input: {
       }),
     deleteDocumentPlacements: input.deleteDocumentPlacements,
     execSql: input.execSql,
-    hasActiveDocumentLinks: input.hasActiveDocumentLinks,
     localId: input.localId,
-    mode: input.mode,
     onDeletedInMutation: input.onDeletedInMutation,
-  });
+  };
+  return deleteStoredLocalDocumentCopyIfEligible(
+    input.mode === "orphaned"
+      ? {
+          ...shared,
+          hasActiveDocumentLinks: input.hasActiveDocumentLinks,
+          mode: "orphaned",
+        }
+      : { ...shared, mode: "local-only" },
+  );
 }

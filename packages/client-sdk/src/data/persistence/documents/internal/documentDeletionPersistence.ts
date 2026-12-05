@@ -300,7 +300,6 @@ export async function settleVerifiedRemoteDocumentPurge(
         // purge checkpoint, strip search/calendar projections and placements,
         // and detach the copy read-only into Recovery (#3623 tracks explicit
         // opt-in administrative remote wipe).
-        await beforeCommitInTransaction?.(lockedExecSql);
         await deleteClientProjection(lockedExecSql);
         await deleteDocumentCalendarIndexInTransaction(
           lockedExecSql,
@@ -334,6 +333,7 @@ export async function settleVerifiedRemoteDocumentPurge(
             ),
           )
           .run();
+        await beforeCommitInTransaction?.(lockedExecSql);
         return {
           attemptedAt,
           message: REMOTELY_PURGED_PRESERVED_MESSAGE,

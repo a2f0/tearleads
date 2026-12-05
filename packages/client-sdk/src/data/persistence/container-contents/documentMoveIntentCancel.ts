@@ -58,10 +58,11 @@ export class StaleDocumentMoveCancelError extends Error {
 }
 
 function isIntentCancellable(intent: SelectedPlacementIntent): boolean {
+  if (intent.syncStatus !== "pending") return true;
   return (
-    intent.syncStatus !== "pending" ||
-    (intent.failureCode !== null && intent.failureCode.length > 0) ||
-    (intent.lastError !== null && intent.lastError.length > 0)
+    intent.failureCode !== null &&
+    intent.failureCode.length > 0 &&
+    intent.failureCode !== "server_rejected"
   );
 }
 

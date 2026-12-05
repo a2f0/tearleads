@@ -240,7 +240,9 @@ test("cancelContainerMove, discardBlockedContainerCreate, and abandonStructuralR
         execSql,
       ),
     ).toEqual([]);
-    const notices = await new LocalSyncNoticeRepository(execSql).listNotices();
+    const notices = await new LocalSyncNoticeRepository(execSql).listNotices({
+      currentOrganizationId: "org-1",
+    });
     expect(notices).toHaveLength(1);
     expect(notices[0]).toMatchObject({
       kind: "container_move_reverted",

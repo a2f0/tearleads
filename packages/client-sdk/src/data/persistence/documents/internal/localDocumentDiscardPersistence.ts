@@ -23,29 +23,37 @@ import { deleteStoredDocumentRows } from "./documentDeletionPersistence";
 
 export type LocalDocumentDiscardMode = "local-only" | "orphaned";
 
-export interface DeleteLocalDocumentCopyIfEligibleInput {
-  readonly canStartDurableMutation?: (() => boolean) | undefined;
-  readonly deleteClientProjection: (
-    transactionExecSql: ExecSql,
-    documentKind: string,
-  ) => Promise<void>;
-  readonly deleteDocumentPlacements: DocumentPlacementCleanup;
-  readonly execSql: ExecSql;
-  /**
-   * Returns true when `documentId` still has at least one unheld container
-   * link in `document_container_projection`. Container Contents supplies this
-   * check so Document Store stays decoupled from Container Contents tables.
-   */
-  readonly hasActiveDocumentLinks?:
-    | ((
-        tx: ClientSQLiteTransactionScope,
-        documentId: string,
-      ) => Promise<boolean>)
-    | undefined;
-  readonly localId: string;
-  readonly mode: LocalDocumentDiscardMode;
-  readonly onDeletedInMutation?: (() => void) | undefined;
-}
+export type ActiveDocumentLinksChecker = (
+  tx: ClientSQLiteTransactionScope,
+  documentId: string,
+) => Promise<boolean>;
+
+export type LocalDocumentDiscardTarget =
+  | { readonly mode: "local-only" }
+  | {
+      /**
+       * Returns true when `documentId` still has at least one unheld container
+       * link in `document_container_projection`. Container Contents supplies
+       * this check because `document_container_projection` belongs to
+       * Container Contents (whereas `container_document_tombstone_holds`
+       * belongs to Document Store).
+       */
+      readonly hasActiveDocumentLinks: ActiveDocumentLinksChecker;
+      readonly mode: "orphaned";
+    };
+
+export type DeleteLocalDocumentCopyIfEligibleInput =
+  LocalDocumentDiscardTarget & {
+    readonly canStartDurableMutation?: (() => boolean) | undefined;
+    readonly deleteClientProjection: (
+      transactionExecSql: ExecSql,
+      documentKind: string,
+    ) => Promise<void>;
+    readonly deleteDocumentPlacements: DocumentPlacementCleanup;
+    readonly execSql: ExecSql;
+    readonly localId: string;
+    readonly onDeletedInMutation?: (() => void) | undefined;
+  };
 
 async function isPrimaryPlacementHiddenByHold(
   tx: ClientSQLiteTransactionScope,
@@ -66,18 +74,13 @@ async function isPrimaryPlacementHiddenByHold(
   return rows.length > 0;
 }
 
-async function isDocumentEligibleForLocalDiscard(input: {
-  containerId: string | null;
-  documentId: string | null;
-  hasActiveDocumentLinks?:
-    | ((
-        tx: ClientSQLiteTransactionScope,
-        documentId: string,
-      ) => Promise<boolean>)
-    | undefined;
-  mode: LocalDocumentDiscardMode;
-  tx: ClientSQLiteTransactionScope;
-}): Promise<boolean> {
+async function isDocumentEligibleForLocalDiscard(
+  input: LocalDocumentDiscardTarget & {
+    containerId: string | null;
+    documentId: string | null;
+    tx: ClientSQLiteTransactionScope;
+  },
+): Promise<boolean> {
   if (input.mode === "local-only") {
     return input.documentId === null;
   }
@@ -94,10 +97,7 @@ async function isDocumentEligibleForLocalDiscard(input: {
       return false;
     }
   }
-  if (input.hasActiveDocumentLinks) {
-    return !(await input.hasActiveDocumentLinks(input.tx, input.documentId));
-  }
-  return true;
+  return !(await input.hasActiveDocumentLinks(input.tx, input.documentId));
 }
 
 /**
@@ -134,13 +134,22 @@ export async function deleteStoredLocalDocumentCopyIfEligible(
           .limit(1);
         const effectiveContainerId = projection?.containerId ?? null;
         const documentKind = projection?.documentKind ?? DEFAULT_DOCUMENT_KIND;
-        const eligible = await isDocumentEligibleForLocalDiscard({
-          containerId: effectiveContainerId,
-          documentId: existing.documentId ?? null,
-          hasActiveDocumentLinks: input.hasActiveDocumentLinks,
-          mode: input.mode,
-          tx,
-        });
+        const eligible = await isDocumentEligibleForLocalDiscard(
+          input.mode === "orphaned"
+            ? {
+                containerId: effectiveContainerId,
+                documentId: existing.documentId ?? null,
+                hasActiveDocumentLinks: input.hasActiveDocumentLinks,
+                mode: "orphaned",
+                tx,
+              }
+            : {
+                containerId: effectiveContainerId,
+                documentId: existing.documentId ?? null,
+                mode: "local-only",
+                tx,
+              },
+        );
         if (!eligible) {
           return false;
         }

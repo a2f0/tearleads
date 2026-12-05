@@ -32,7 +32,6 @@ async function runSerializedContainerRecoveryWrite(
 function isCancellableContainerMoveIntent<
   T extends {
     readonly failureCode?: string | null | undefined;
-    readonly lastError: string | null;
     readonly previousParentContainerId: string | null;
     readonly syncStatus: string;
   },
@@ -40,10 +39,12 @@ function isCancellableContainerMoveIntent<
   intent: T | undefined,
 ): intent is T & { readonly previousParentContainerId: string } {
   if (!intent || intent.previousParentContainerId === null) return false;
+  if (intent.syncStatus === "blocked") return true;
   return (
-    intent.syncStatus === "blocked" ||
-    Boolean(intent.failureCode) ||
-    Boolean(intent.lastError)
+    intent.failureCode !== null &&
+    intent.failureCode !== undefined &&
+    intent.failureCode.length > 0 &&
+    intent.failureCode !== "server_rejected"
   );
 }
 

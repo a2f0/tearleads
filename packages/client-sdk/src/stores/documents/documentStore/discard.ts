@@ -1,11 +1,11 @@
 import type { DomainScope } from "../../../data/shared/domainScope";
 import {
-  type ClientSQLiteTransactionScope,
+  type ActiveDocumentLinksChecker,
   type DocumentsPersistence,
   defaultDocumentsPersistence,
   deleteLocalDocumentCopyIfEligible,
   discardPersistedDocumentToShell,
-  type LocalDocumentDiscardMode,
+  type LocalDocumentDiscardTarget,
   reclaimDocumentOrphanBlobs,
 } from "../../../workflows/documents";
 import {
@@ -133,15 +133,7 @@ export async function flushDocumentStoreWrites(
  */
 export async function teardownDocumentStoreLocalCopy(
   state: DocumentStoreState,
-  mode: LocalDocumentDiscardMode,
-  options: {
-    readonly hasActiveDocumentLinks?:
-      | ((
-          tx: ClientSQLiteTransactionScope,
-          documentId: string,
-        ) => Promise<boolean>)
-      | undefined;
-  } = {},
+  target: LocalDocumentDiscardTarget,
 ): Promise<boolean> {
   const runtime = state.runtime;
   if (runtime.infra.dbStatus !== "ready") {
@@ -155,27 +147,34 @@ export async function teardownDocumentStoreLocalCopy(
   await state.writeChain.catch(() => undefined);
 
   return chainIdentityWrite(state, async () => {
-    const deleted = await deleteLocalDocumentCopyIfEligible({
+    const shared = {
       deleteDocumentPlacements: runtime.deleteDocumentPlacements,
       documentProjectors: runtime.infra.documentProjectors,
       execSql: runtime.infra.execSql,
-      hasActiveDocumentLinks: options.hasActiveDocumentLinks,
       localId: state.localId,
-      mode,
       onDeletedInMutation: () => {
         state.doc = null;
         state.localWriteGeneration += 1;
         markDocumentStoreRemoved(state);
       },
       persistence: state.persistence,
-    });
+    };
+    const deleted = await deleteLocalDocumentCopyIfEligible(
+      target.mode === "orphaned"
+        ? {
+            ...shared,
+            hasActiveDocumentLinks: target.hasActiveDocumentLinks,
+            mode: "orphaned",
+          }
+        : { ...shared, mode: "local-only" },
+    );
     if (!deleted) {
       return false;
     }
     void runDocumentOrphanMaintenance(state);
     emitPersistedDocumentDeletion(runtime.state.domainScope, state.localId);
     runtime.util.log(
-      `Documents: discarded ${mode} local copy ${state.localId}`,
+      `Documents: discarded ${target.mode} local copy ${state.localId}`,
     );
     return true;
   });
@@ -183,15 +182,7 @@ export async function teardownDocumentStoreLocalCopy(
 
 interface DocumentStoreLocalCopyHooks {
   readonly discardLocalCopy: (
-    mode: LocalDocumentDiscardMode,
-    options?: {
-      readonly hasActiveDocumentLinks?:
-        | ((
-            tx: ClientSQLiteTransactionScope,
-            documentId: string,
-          ) => Promise<boolean>)
-        | undefined;
-    },
+    target: LocalDocumentDiscardTarget,
   ) => Promise<boolean>;
   readonly flushWrites: () => Promise<void>;
 }
@@ -229,12 +220,6 @@ export async function flushRegisteredDocumentStoreWrites(
 
 export interface DiscardLocalDocumentCopyInput {
   readonly domainScope: DomainScope;
-  readonly hasActiveDocumentLinks?:
-    | ((
-        tx: ClientSQLiteTransactionScope,
-        documentId: string,
-      ) => Promise<boolean>)
-    | undefined;
   readonly localId: string;
   readonly persistence?: DocumentsPersistence | undefined;
   readonly runtime: Pick<
@@ -243,8 +228,13 @@ export interface DiscardLocalDocumentCopyInput {
   >;
 }
 
+export interface DiscardOrphanedDocumentInput
+  extends DiscardLocalDocumentCopyInput {
+  readonly hasActiveDocumentLinks: ActiveDocumentLinksChecker;
+}
+
 async function discardLocalDocumentCopy(
-  mode: LocalDocumentDiscardMode,
+  target: LocalDocumentDiscardTarget,
   input: DiscardLocalDocumentCopyInput,
 ): Promise<boolean> {
   const registered = findRegisteredDocumentStoreByLocalId(
@@ -254,9 +244,7 @@ async function discardLocalDocumentCopy(
   if (registered) {
     const hooks = localCopyHooksByStore.get(registered);
     if (hooks) {
-      const discarded = await hooks.discardLocalCopy(mode, {
-        hasActiveDocumentLinks: input.hasActiveDocumentLinks,
-      });
+      const discarded = await hooks.discardLocalCopy(target);
       if (discarded) {
         unregisterDocumentStoreByLocalId(input.domainScope, input.localId);
       }
@@ -268,22 +256,29 @@ async function discardLocalDocumentCopy(
     return false;
   }
   const persistence = input.persistence ?? defaultDocumentsPersistence;
-  const deleted = await deleteLocalDocumentCopyIfEligible({
+  const shared = {
     deleteDocumentPlacements: input.runtime.deleteDocumentPlacements,
     documentProjectors: input.runtime.infra.documentProjectors,
     execSql: input.runtime.infra.execSql,
-    hasActiveDocumentLinks: input.hasActiveDocumentLinks,
     localId: input.localId,
-    mode,
     persistence,
-  });
+  };
+  const deleted = await deleteLocalDocumentCopyIfEligible(
+    target.mode === "orphaned"
+      ? {
+          ...shared,
+          hasActiveDocumentLinks: target.hasActiveDocumentLinks,
+          mode: "orphaned",
+        }
+      : { ...shared, mode: "local-only" },
+  );
   if (!deleted) {
     return false;
   }
   void reclaimDocumentOrphanBlobs(input.runtime, persistence);
   emitPersistedDocumentDeletion(input.domainScope, input.localId);
   input.runtime.util.log(
-    `Documents: discarded ${mode} local copy ${input.localId}`,
+    `Documents: discarded ${target.mode} local copy ${input.localId}`,
   );
   return true;
 }
@@ -294,9 +289,15 @@ async function discardLocalDocumentCopy(
  * `remotely_purged` copies. Never calls remote APIs or writes purge checkpoints.
  */
 export function discardOrphanedDocument(
-  input: DiscardLocalDocumentCopyInput,
+  input: DiscardOrphanedDocumentInput,
 ): Promise<boolean> {
-  return discardLocalDocumentCopy("orphaned", input);
+  return discardLocalDocumentCopy(
+    {
+      hasActiveDocumentLinks: input.hasActiveDocumentLinks,
+      mode: "orphaned",
+    },
+    input,
+  );
 }
 
 /**
@@ -307,5 +308,5 @@ export function discardOrphanedDocument(
 export function discardLocalOnlyDocument(
   input: DiscardLocalDocumentCopyInput,
 ): Promise<boolean> {
-  return discardLocalDocumentCopy("local-only", input);
+  return discardLocalDocumentCopy({ mode: "local-only" }, input);
 }

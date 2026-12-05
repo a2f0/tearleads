@@ -199,8 +199,8 @@ function registerBackingStoreHooks(input: {
     describeLoadedDocumentRecord(input.state),
   );
   registerDocumentStoreLocalCopyHooks(input.store, {
-    discardLocalCopy: (mode, options) =>
-      teardownDocumentStoreLocalCopy(input.state, mode, options),
+    discardLocalCopy: (target) =>
+      teardownDocumentStoreLocalCopy(input.state, target),
     flushWrites: () => flushDocumentStoreWrites(input.state),
   });
   registerInternalDocumentRelink(input.store, (relinkInput, commitSideEffect) =>

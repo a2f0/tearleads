@@ -116,7 +116,7 @@ export interface ContainerDocumentQueries {
     input: RecoveryOrganizationQueryInput,
   ): Promise<RecoverySummary>;
   listLocalSyncNotices(
-    input?: RecoveryOrganizationQueryInput,
+    input: RecoveryOrganizationQueryInput,
   ): Promise<ReadonlyArray<LocalSyncNotice>>;
   dismissLocalSyncNotice(id: string): Promise<boolean>;
   discardRecoveryFolder(

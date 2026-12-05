@@ -162,6 +162,7 @@ function createDocumentLinkRecoveryActions(
     copyDocumentToContainer: (copyInput) => {
       const links = getLinks();
       return copyDocumentToContainer({
+        allowCrossOrganizationCopy: copyInput.allowCrossOrganizationCopy,
         host: {
           flushSourceWrites: () =>
             flushRegisteredDocumentStoreWrites(

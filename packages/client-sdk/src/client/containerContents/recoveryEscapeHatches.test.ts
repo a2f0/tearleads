@@ -63,9 +63,7 @@ function createWorkflowRuntime(input: {
       documentProjectors: defaultDocumentProjectorRegistry,
       execSql: input.execSql,
     },
-    principalPolicies: {
-      createWarmer: () => async () => undefined,
-    },
+    principalPolicies: { createWarmer: () => async () => undefined },
     resolveTrustedUserIdentity: async () => null,
     state: {
       domainScope: input.domainScope,
@@ -96,16 +94,17 @@ test("escape hatches handle orphan discard, local-only discard, pre-commit & par
       (localId) => deletedLocalIds.push(localId),
     );
 
-    for (const [id, name] of [
-      ["folder-src", "Source"],
-      ["folder-dst", "Destination"],
-      ["folder-readonly", "Read Only"],
+    for (const [id, name, organizationId] of [
+      ["folder-src", "Source", "org-1"],
+      ["folder-dst", "Destination", "org-1"],
+      ["folder-readonly", "Read Only", "org-1"],
+      ["folder-other-org", "Other Org", "org-2"],
     ] as const) {
       await saveTestSyncedContainer({
         execSql,
         id,
         name,
-        organizationId: "org-1",
+        organizationId,
         parentId: "root",
         timestamp: T0,
       });
@@ -451,28 +450,28 @@ test("escape hatches handle orphan discard, local-only discard, pre-commit & par
           },
         ),
     };
-    expect(
-      await copyDocumentToContainer({
+    const runCopy = (
+      targetContainerId: string,
+      allowCrossOrganizationCopy?: boolean,
+    ) =>
+      copyDocumentToContainer({
+        allowCrossOrganizationCopy,
         host: copyHost,
         runtime: runtime as never,
         sourceLocalId: "local-purged-src",
-        targetContainerId: "folder-readonly",
-      }),
-    ).toBeNull();
-    const copied = await copyDocumentToContainer({
-      host: copyHost,
-      runtime: runtime as never,
-      sourceLocalId: "local-purged-src",
-      targetContainerId: "folder-dst",
-    });
-    expect(copied).not.toBeNull();
+        targetContainerId,
+      });
+    expect(await runCopy("folder-other-org")).toBeNull();
+    expect(await runCopy("folder-other-org", true)).not.toBeNull();
+    expect(await runCopy("folder-readonly")).toBeNull();
+    const copied = await runCopy("folder-dst");
+    const copiedId = copied?.localId ?? "";
     expect(copied?.skippedAttachmentNames).toEqual(["missing.txt"]);
-    expect(
-      await defaultDocumentsPersistence.listPendingAttachments(
-        execSql,
-        copied?.localId ?? "",
-      ),
-    ).toHaveLength(1);
+    const pending = await defaultDocumentsPersistence.listPendingAttachments(
+      execSql,
+      copiedId,
+    );
+    expect(pending).toHaveLength(1);
     expect(copied?.summary).toMatchObject({
       containerId: "folder-dst",
       documentId: null,
@@ -481,18 +480,17 @@ test("escape hatches handle orphan discard, local-only discard, pre-commit & par
     });
     const copiedDoc = await loadPersistedDocumentContent({
       execSql,
-      localId: copied?.localId ?? "",
+      localId: copiedId,
       persistence: defaultDocumentsPersistence,
     });
     expect(copiedDoc?.getText("text").toString()).toContain("Salvaged body");
     copiedDoc?.free();
     // Original source remains untouched.
-    expect(
-      await defaultDocumentsPersistence.loadDocument(
-        execSql,
-        "local-purged-src",
-      ),
-    ).not.toBeNull();
+    const original = await defaultDocumentsPersistence.loadDocument(
+      execSql,
+      "local-purged-src",
+    );
+    expect(original).not.toBeNull();
     unsubscribe();
   } finally {
     close();

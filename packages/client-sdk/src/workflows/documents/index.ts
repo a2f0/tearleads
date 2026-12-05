@@ -164,8 +164,10 @@ export {
 } from "./projectionKeys";
 export { buildDocumentPurgeRequest } from "./purge";
 export {
+  type ActiveDocumentLinksChecker,
   deleteLocalDocumentCopyIfEligible,
   type LocalDocumentDiscardMode,
+  type LocalDocumentDiscardTarget,
 } from "./purge/localDocumentDiscard";
 export {
   type DiscardedDocumentShellResult,

@@ -1,5 +1,6 @@
 import type { DocumentSummary } from "../../../data/documents/documentSummary";
 import { canWriteEffectiveAccessLevel } from "../../../data/keying/accessLevel";
+import { readRowNonEmptyString } from "../../../data/sqlite/rows/sqlRowReaders";
 import {
   type DocumentCopyAttachmentUpload,
   defaultDocumentsPersistence,
@@ -9,6 +10,13 @@ import { defaultContainerContentsPersistence } from "../containerPersistence";
 import type { ContainerContentsWorkflowRuntime } from "../runtime";
 
 export interface CopyDocumentToContainerInput {
+  /**
+   * Explicit opt-in required to copy a document into a different organization
+   * (for example, salvaging work from a detached organization into the user's
+   * personal organization). Defaults to `false` to prevent accidental
+   * cross-organization data exfiltration.
+   */
+  readonly allowCrossOrganizationCopy?: boolean | undefined;
   readonly sourceLocalId: string;
   readonly targetContainerId: string;
 }
@@ -25,7 +33,10 @@ export interface CopyTargetDocumentStore {
   attachFiles(files: ReadonlyArray<CopyDocumentAttachmentUpload>): void;
   ensureInitialized(): Promise<boolean>;
   getSnapshot(): {
-    readonly attachments: ReadonlyArray<{ readonly name: string }>;
+    readonly attachments: ReadonlyArray<{
+      readonly byteLength: number;
+      readonly name: string;
+    }>;
     readonly documentKind: string;
     readonly effectiveAccessLevel: DocumentSummary["effectiveAccessLevel"];
     readonly icon: string | null;
@@ -56,31 +67,107 @@ export interface CopyDocumentToContainerHost {
   }) => CopyTargetDocumentStore;
 }
 
-/**
- * Salvages a readable copy of any local document (revoked, orphaned, remotely
- * purged, or trashed) into a new local document inside a writable target
- * container without modifying the original document.
- */
-export async function copyDocumentToContainer(input: {
-  readonly host: CopyDocumentToContainerHost;
-  readonly runtime: ContainerContentsWorkflowRuntime;
+async function resolveSourceDocumentOrganizationId(
+  execSql: ContainerContentsWorkflowRuntime["infra"]["execSql"],
+  sourceLocalId: string,
+): Promise<string | null> {
+  const rows = await execSql(
+    `SELECT COALESCE(NULLIF(dp.organization_id, ''), NULLIF(c.organization_id, '')) AS organization_id
+     FROM document_projection dp
+     LEFT JOIN containers c ON c.id = dp.container_id
+     WHERE dp.local_id = ?
+     LIMIT 1`,
+    [sourceLocalId],
+  );
+  return readRowNonEmptyString(rows[0] ?? {}, "organization_id");
+}
+
+function collectUnpersistedAttachmentNames(
+  uploads: ReadonlyArray<CopyDocumentAttachmentUpload>,
+  persisted: ReadonlyArray<{
+    readonly byteLength: number;
+    readonly name: string;
+  }>,
+): string[] {
+  const remaining = new Map<string, number>();
+  for (const attachment of persisted) {
+    const key = `${attachment.name}\0${attachment.byteLength}`;
+    remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  }
+  const skipped: string[] = [];
+  for (const upload of uploads) {
+    const key = `${upload.name}\0${upload.bytes.byteLength}`;
+    const count = remaining.get(key) ?? 0;
+    if (count > 0) {
+      remaining.set(key, count - 1);
+    } else {
+      skipped.push(upload.name);
+    }
+  }
+  return skipped;
+}
+
+async function isCopyTargetPermitted(input: {
+  readonly allowCrossOrganizationCopy: boolean;
+  readonly execSql: ContainerContentsWorkflowRuntime["infra"]["execSql"];
   readonly sourceLocalId: string;
   readonly targetContainerId: string;
-}): Promise<CopyDocumentToContainerResult | null> {
-  const { host, runtime, sourceLocalId, targetContainerId } = input;
-  if (runtime.infra.dbStatus !== "ready") {
-    return null;
-  }
-  const execSql = runtime.infra.execSql;
+}): Promise<boolean> {
   const targetState =
     await defaultContainerContentsPersistence.loadContainerMetadataState(
-      execSql,
-      targetContainerId,
+      input.execSql,
+      input.targetContainerId,
     );
   if (
     !targetState ||
     !canWriteEffectiveAccessLevel(targetState.container.effectiveAccessLevel)
   ) {
+    return false;
+  }
+  if (input.allowCrossOrganizationCopy) {
+    return true;
+  }
+  const sourceOrganizationId = await resolveSourceDocumentOrganizationId(
+    input.execSql,
+    input.sourceLocalId,
+  );
+  return (
+    sourceOrganizationId === null ||
+    targetState.container.organizationId === sourceOrganizationId
+  );
+}
+
+/**
+ * Salvages a readable copy of any local document (revoked, orphaned, remotely
+ * purged, or trashed) into a new local document inside a writable target
+ * container without modifying the original document. Cross-organization copies
+ * are refused unless `allowCrossOrganizationCopy: true` is passed explicitly.
+ */
+export async function copyDocumentToContainer(input: {
+  readonly allowCrossOrganizationCopy?: boolean | undefined;
+  readonly host: CopyDocumentToContainerHost;
+  readonly runtime: ContainerContentsWorkflowRuntime;
+  readonly sourceLocalId: string;
+  readonly targetContainerId: string;
+}): Promise<CopyDocumentToContainerResult | null> {
+  const {
+    allowCrossOrganizationCopy = false,
+    host,
+    runtime,
+    sourceLocalId,
+    targetContainerId,
+  } = input;
+  if (runtime.infra.dbStatus !== "ready") {
+    return null;
+  }
+  const execSql = runtime.infra.execSql;
+  const permitted = await isCopyTargetPermitted({
+    allowCrossOrganizationCopy,
+    execSql,
+    sourceLocalId,
+    targetContainerId,
+  });
+  if (!permitted) {
     return null;
   }
 
@@ -121,14 +208,12 @@ export async function copyDocumentToContainer(input: {
   targetStore.requestSync();
 
   const snapshot = targetStore.getSnapshot();
-  const persistedAttachmentNames = new Set(
-    snapshot.attachments.map((attachment) => attachment.name),
-  );
   const skippedAttachmentNames = [
     ...copyPayload.skippedAttachmentNames,
-    ...copyPayload.attachmentUploads
-      .filter((upload) => !persistedAttachmentNames.has(upload.name))
-      .map((upload) => upload.name),
+    ...collectUnpersistedAttachmentNames(
+      copyPayload.attachmentUploads,
+      snapshot.attachments,
+    ),
   ];
   const saved = await defaultDocumentsPersistence.loadDocument(
     execSql,

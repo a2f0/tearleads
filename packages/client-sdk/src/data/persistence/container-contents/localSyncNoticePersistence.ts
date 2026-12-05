@@ -57,9 +57,8 @@ function normalizeScopeIds(
 }
 
 function buildNoticeScopeWhere(
-  scope?: LocalSyncNoticeOrganizationScope,
+  scope: LocalSyncNoticeOrganizationScope,
 ): SQL | undefined {
-  if (!scope) return undefined;
   const currentOrgId = scope.currentOrganizationId?.trim() ?? "";
   const accessible = normalizeScopeIds(scope.accessibleOrganizationIds);
   const unattributed = or(
@@ -165,7 +164,7 @@ export class LocalSyncNoticeRepository {
   }
 
   async listNotices(
-    scope?: LocalSyncNoticeOrganizationScope,
+    scope: LocalSyncNoticeOrganizationScope,
   ): Promise<LocalSyncNotice[]> {
     await this.ensureSchema();
     const whereClause = buildNoticeScopeWhere(scope);
@@ -206,9 +205,7 @@ export class LocalSyncNoticeRepository {
     });
   }
 
-  async countNotices(
-    scope?: LocalSyncNoticeOrganizationScope,
-  ): Promise<number> {
+  async countNotices(scope: LocalSyncNoticeOrganizationScope): Promise<number> {
     await this.ensureSchema();
     const whereClause = buildNoticeScopeWhere(scope);
     const query = getClientSQLitePersistenceRuntime(this.execSql)
@@ -219,7 +216,7 @@ export class LocalSyncNoticeRepository {
   }
 
   async countNoticesByOrganization(
-    scope?: LocalSyncNoticeOrganizationScope,
+    scope: LocalSyncNoticeOrganizationScope,
   ): Promise<Array<{ item_count: number; organization_id: string | null }>> {
     await this.ensureSchema();
     const whereClause = buildNoticeScopeWhere(scope);
