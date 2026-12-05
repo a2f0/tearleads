@@ -122,20 +122,6 @@ test.each([false, true])(
       } else {
         await queueMove();
       }
-      if (sameContext) {
-        await waitFor(async () => {
-          const rows = await db.execSql(
-            'select "last_error" from "local_intents" where "lane" = \'document.placement\' and "subject_id" = ?',
-            [documentId],
-          );
-          expect(rows).toEqual([
-            {
-              last_error:
-                "Failed to sync document move: Document remote work is still running; retry the operation",
-            },
-          ]);
-        });
-      }
       const waitForMove = () =>
         waitFor(
           async () =>
@@ -147,9 +133,10 @@ test.each([false, true])(
             ).toEqual([]),
           { timeout: 15_000 },
         );
-      if (!sameContext) await waitForMove();
-      release.resolve();
+      // Baseline-free DEK-keyring moves do not take the document store's remote
+      // work lock, so the queued move settles even while an autosave is held.
       await waitForMove();
+      release.resolve();
       expect(await coordinator.waitForIdle({ timeoutMs: 10_000 })).toBe(true);
       expect(note.getSnapshot().text).toBe("Edited during move");
       const mutations = listProxiedApiRequests()
