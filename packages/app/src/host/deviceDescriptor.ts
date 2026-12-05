@@ -3,6 +3,10 @@ import type {
   UserDevicePlatform,
 } from "@tearleads/client-sdk";
 import {
+  KeyingVerificationError,
+  normalizeUserDeviceDescriptor,
+} from "@tearleads/crypto";
+import {
   applyHighEntropyHints,
   formatIdentity,
   parseOsFromUserAgent,
@@ -45,6 +49,24 @@ export function describeDeviceOs(
   );
 }
 
+/**
+ * The descriptor to report, keeping the operating system only when it can be
+ * sealed: a browser or extension can put anything in its user agent, and an
+ * odd one must not stop registration, recovery, or pairing.
+ */
+export function sealableDeviceDescriptor(
+  platform: UserDevicePlatform,
+  os: string | null,
+): UserDeviceDescriptor {
+  const trimmed = os?.trim() || null;
+  try {
+    return normalizeUserDeviceDescriptor({ os: trimmed, platform });
+  } catch (error) {
+    if (!(error instanceof KeyingVerificationError)) throw error;
+    return { os: null, platform };
+  }
+}
+
 export async function detectDeviceDescriptor(
   target: AppBuildInfo["target"] | undefined,
 ): Promise<UserDeviceDescriptor> {
@@ -54,5 +76,5 @@ export async function detectDeviceDescriptor(
     parseOsFromUserAgent(navigator.userAgent),
     await readHighEntropyHints(),
   );
-  return { os: describeDeviceOs(platform, os), platform };
+  return sealableDeviceDescriptor(platform, describeDeviceOs(platform, os));
 }

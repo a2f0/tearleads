@@ -4,6 +4,7 @@ import {
   describeDeviceOs,
   describeDevicePlatform,
   detectDeviceDescriptor,
+  sealableDeviceDescriptor,
 } from "./deviceDescriptor";
 
 afterEach(() => {
@@ -55,6 +56,25 @@ test("the operating system reads from the user agent without guessing", () => {
   for (const [name, args, expected] of cases) {
     expect([name, describeDeviceOs(...args)]).toEqual([name, expected]);
   }
+});
+
+test("an operating system that cannot be sealed is left out", () => {
+  expect(sealableDeviceDescriptor("web", "  Windows 11 ")).toEqual({
+    os: "Windows 11",
+    platform: "web",
+  });
+  expect(sealableDeviceDescriptor("web", "x".repeat(65))).toEqual({
+    os: null,
+    platform: "web",
+  });
+  expect(sealableDeviceDescriptor("web", "Linux\u0007")).toEqual({
+    os: null,
+    platform: "web",
+  });
+  expect(sealableDeviceDescriptor("web", "   ")).toEqual({
+    os: null,
+    platform: "web",
+  });
 });
 
 test("detection combines the shell and the browser", async () => {

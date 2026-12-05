@@ -33,7 +33,6 @@ import { DeviceDescriptorFields } from "../device-descriptor/DeviceDescriptorFie
 import {
   type DeviceDescriptorDraft,
   descriptorFromDraft,
-  draftFromDescriptor,
 } from "../device-descriptor/deviceDescriptorText";
 import {
   type ApproveDevicePairingEvent,
@@ -92,18 +91,9 @@ function approveOutcomeError(
   return `Could not approve device: ${outcome.reason}`;
 }
 
-/** The user's edits, or what the candidate reported until they make one. */
-function effectiveDescriptorDraft(
-  draft: DeviceDescriptorDraft | null,
-  candidate: DevicePairingCandidate,
-): DeviceDescriptorDraft {
-  return draft ?? draftFromDescriptor(candidate.reportedDescriptor);
-}
-
 function useApproveDevicePairingActions(
   dispatch: Dispatch<ApproveDevicePairingEvent>,
   label: string,
-  descriptorDraft: DeviceDescriptorDraft | null,
   onApproved: ((deviceId: string) => void) | undefined,
 ) {
   const tearleads = useTearleads();
@@ -142,14 +132,15 @@ function useApproveDevicePairingActions(
   );
 
   const runApprove = useCallback(
-    async (candidate: DevicePairingCandidate) => {
+    async (
+      candidate: DevicePairingCandidate,
+      descriptor: DeviceDescriptorDraft,
+    ) => {
       const request = Symbol("approve-pairing");
       dispatch({ request, type: "approve" });
       try {
         const outcome = await tearleads.devices.approvePairing(candidate, {
-          descriptor: descriptorFromDraft(
-            effectiveDescriptorDraft(descriptorDraft, candidate),
-          ),
+          descriptor: descriptorFromDraft(descriptor),
           label: label.trim() || null,
         });
         if (outcome.status === "approved") {
@@ -176,7 +167,7 @@ function useApproveDevicePairingActions(
         });
       }
     },
-    [descriptorDraft, dispatch, label, onApproved, tearleads],
+    [dispatch, label, onApproved, tearleads],
   );
 
   return { runApprove, runInspect };
@@ -353,8 +344,6 @@ function ApproveDevicePairingDialogContent({
   );
   const [rawCode, setRawCode] = useState("");
   const [label, setLabel] = useState("");
-  const [descriptorDraft, setDescriptorDraft] =
-    useState<DeviceDescriptorDraft | null>(null);
   const titleId = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
 
@@ -367,7 +356,6 @@ function ApproveDevicePairingDialogContent({
   const { runApprove, runInspect } = useApproveDevicePairingActions(
     dispatch,
     label,
-    descriptorDraft,
     onApproved,
   );
 
@@ -398,19 +386,17 @@ function ApproveDevicePairingDialogContent({
             approving={state.status === "approving"}
             cancelRef={cancelRef}
             candidate={state.candidate}
-            descriptorDraft={effectiveDescriptorDraft(
-              descriptorDraft,
-              state.candidate,
-            )}
+            descriptorDraft={state.descriptor}
             error={state.status === "confirming" ? state.error : null}
             label={label}
-            onApprove={() => void runApprove(state.candidate)}
+            onApprove={() => void runApprove(state.candidate, state.descriptor)}
             onBack={() => {
               dispatch({ type: "reset" });
               setLabel("");
-              setDescriptorDraft(null);
             }}
-            onDescriptorChange={setDescriptorDraft}
+            onDescriptorChange={(descriptor) =>
+              dispatch({ descriptor, type: "edit-descriptor" })
+            }
             onLabelChange={setLabel}
             titleId={titleId}
           />

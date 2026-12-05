@@ -12,7 +12,7 @@ const candidate: DevicePairingCandidate = {
   expiresAt: "2026-12-04T04:00:00.000Z",
   pairingId: "0123456789abcdef0123456789abcdef",
   pairingNonceHex: "fedcba9876543210fedcba9876543210",
-  reportedDescriptor: null,
+  reportedDescriptor: { os: "iOS 19", platform: "ios" },
   sasCode: "ABCD-EF23",
   signingPublicKey: "sign",
 };
@@ -39,10 +39,17 @@ test("transitions through inspect -> confirm -> approve and ignores stale reques
     request: inspectReq,
     type: "inspected",
   });
+  // The prompt starts from what the new device reported.
   expect(state).toEqual({
     candidate,
+    descriptor: { os: "iOS 19", platform: "ios" },
     error: null,
     status: "confirming",
+  });
+
+  state = transitionApproveDevicePairing(state, {
+    descriptor: { os: "iPadOS 19", platform: "ios" },
+    type: "edit-descriptor",
   });
 
   const approveReq = Symbol("approve");
@@ -50,7 +57,17 @@ test("transitions through inspect -> confirm -> approve and ignores stale reques
     request: approveReq,
     type: "approve",
   });
-  expect(state.status).toBe("approving");
+  expect(state).toMatchObject({
+    descriptor: { os: "iPadOS 19", platform: "ios" },
+    status: "approving",
+  });
+  // An edit arriving mid-approval does not change what is being approved.
+  expect(
+    transitionApproveDevicePairing(state, {
+      descriptor: { os: "", platform: null },
+      type: "edit-descriptor",
+    }),
+  ).toBe(state);
 
   state = transitionApproveDevicePairing(state, {
     deviceId: candidate.deviceId,
@@ -86,6 +103,10 @@ test("failures return to retryable step with error message", () => {
     request: req2,
     type: "inspected",
   });
+  state = transitionApproveDevicePairing(state, {
+    descriptor: { os: "", platform: null },
+    type: "edit-descriptor",
+  });
   const approveReq = Symbol("approve");
   state = transitionApproveDevicePairing(state, {
     request: approveReq,
@@ -96,8 +117,10 @@ test("failures return to retryable step with error message", () => {
     request: approveReq,
     type: "approve-failed",
   });
+  // A failed approval keeps the user's edit for the retry.
   expect(state).toEqual({
     candidate,
+    descriptor: { os: "", platform: null },
     error: "Network offline",
     status: "confirming",
   });

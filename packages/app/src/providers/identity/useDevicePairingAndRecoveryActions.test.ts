@@ -187,3 +187,43 @@ test("runs database preparation, SDK completion, and local persistence in order 
   expect(transitionInFlightRef.current).toBe(false);
   expect(generationIdRef.current).toBe(3);
 });
+
+test("recovery detects a descriptor only when none is given", async () => {
+  const received: unknown[] = [];
+  const tearleads = {
+    devices: {
+      recoverWithSeedPhrase: mock(
+        async (_seed: string, options?: { descriptor?: unknown }) => {
+          received.push(options?.descriptor);
+          return { reason: "stop", status: "unavailable" as const };
+        },
+      ),
+    },
+    identity: { signingFingerprint: null as string | null },
+  } as unknown as ReturnType<typeof useTearleads>;
+  const { result } = renderHook(() =>
+    useDevicePairingAndRecoveryActions({
+      ensureIdentityDatabaseReady: async () => undefined,
+      generationIdRef: { current: 1 },
+      generationInFlight: { current: false },
+      persistLocalIdentity: async () => undefined,
+      setTransitionInFlight: () => undefined,
+      tearleads,
+      transitionInFlightRef: { current: false },
+    }),
+  );
+  const seedPhrase = createIdentitySeedPhraseFromEntropy(
+    new Uint8Array(32).fill(0x66),
+  );
+
+  await result.current.recoverWithSeedPhrase(seedPhrase, { descriptor: null });
+  await result.current.recoverWithSeedPhrase(seedPhrase, {
+    descriptor: { os: "Linux", platform: "cli" },
+  });
+  await result.current.recoverWithSeedPhrase(seedPhrase);
+  expect(received).toEqual([
+    null,
+    { os: "Linux", platform: "cli" },
+    expect.objectContaining({ platform: "web" }),
+  ]);
+});

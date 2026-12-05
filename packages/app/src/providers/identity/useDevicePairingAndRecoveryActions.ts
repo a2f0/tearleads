@@ -150,7 +150,12 @@ function useRecoverWithSeedPhraseAction(
           seedPhrase,
           {
             ...options,
-            descriptor: options?.descriptor ?? (await detectDeviceDescriptor()),
+            // An explicit null records no descriptor; only an omitted one
+            // is detected.
+            descriptor:
+              options?.descriptor !== undefined
+                ? options.descriptor
+                : await detectDeviceDescriptor(),
           },
         );
         if (outcome.status === "recovered") {

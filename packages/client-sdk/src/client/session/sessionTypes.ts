@@ -232,7 +232,8 @@ export interface RegisterIdentityOptions {
   /**
    * What this install is (platform and operating system), sealed into its
    * genesis device entry for the user's own devices to read. Omitted or null
-   * records nothing.
+   * records nothing. The operating system is trimmed; a descriptor that still
+   * cannot be sealed rejects with a RangeError before any request.
    */
   readonly deviceDescriptor?: UserDeviceDescriptor | null | undefined;
 }

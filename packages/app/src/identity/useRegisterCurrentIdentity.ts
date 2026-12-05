@@ -83,12 +83,12 @@ async function registerWithAgreement(
   session: Tearleads["session"],
   agreedVersion: string | null,
   names: RegistrationNames,
-  detectDeviceDescriptor: () => Promise<UserDeviceDescriptor>,
+  deviceDescriptor: UserDeviceDescriptor,
 ): Promise<RegistrationResponse | "awaiting-agreement"> {
   if (agreedVersion !== null) {
     return session.registerIdentity({
       acceptedLegalTermsVersion: agreedVersion,
-      deviceDescriptor: await detectDeviceDescriptor(),
+      deviceDescriptor,
       ...names,
     });
   }
@@ -155,12 +155,15 @@ export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
     async (options?: RegisterCurrentIdentityOptions): Promise<boolean> => {
       if (!canRegisterCurrentIdentity) return false;
 
+      // Detected first: the identity and its agreement are read with no wait
+      // between them and the registration that carries them.
+      const deviceDescriptor = await detectDeviceDescriptor();
       const identitySnapshot = tearleads.identity.snapshot;
       const response = await registerWithAgreement(
         tearleads.session,
         legalTerms.agreedVersionFor(tearleads.identity.signingFingerprint),
         registrationNames(peerLabel, options?.accountName ?? givenName),
-        detectDeviceDescriptor,
+        deviceDescriptor,
       );
       if (tearleads.identity.snapshot !== identitySnapshot) return false;
       if (response === "awaiting-agreement") return false;
