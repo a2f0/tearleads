@@ -1,8 +1,12 @@
 import { expect, test } from "bun:test";
+import { API_VOLATILE_POOL_TAGS } from "./apiDiagnostics";
 import { createSentryEventBudget } from "./budget";
 
 test("changing pool counters cannot spend the budget for unrelated failures", () => {
-  const admit = createSentryEventBudget();
+  const admit = createSentryEventBudget(
+    Number.POSITIVE_INFINITY,
+    API_VOLATILE_POOL_TAGS,
+  );
   for (let count = 0; count < 30; count++) {
     expect(
       admit({

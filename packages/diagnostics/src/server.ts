@@ -6,7 +6,7 @@ import type { ApiDiagnosticOperation } from "./apiVocabulary";
 import { privateDataCollection } from "./collectionPolicy";
 import type { SentryConfig } from "./config";
 import { sanitizeServerEvent } from "./serverEvent";
-import { createPrivateSentryTransport } from "./transport";
+import { createServerSentryTransport } from "./serverPrivacy";
 
 export type { ApiRequestContext } from "./apiRequestContext";
 export type { ApiDiagnosticOperation } from "./apiVocabulary";
@@ -38,7 +38,7 @@ export function createServerDiagnostics(config: SentryConfig) {
     // The transport sanitizes again, after beforeSend has rebuilt every frame
     // under app:///. Only that second pass takes app:// as its root, so a raw
     // app:/// frame never passes a runtime that requires its absolute root.
-    transport: createPrivateSentryTransport({
+    transport: createServerSentryTransport({
       ...config,
       serverSourceRoot: "app://",
     }),

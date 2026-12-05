@@ -1,16 +1,10 @@
 import type { ErrorEvent } from "@sentry/core";
 
-const VOLATILE_POOL_TAGS = new Set([
-  "api_pool_total",
-  "api_pool_idle",
-  "api_pool_waiting",
-  "api_connection_attempts",
-]);
-
 // Bound network volume and memory even if a background retry loop keeps failing.
 // Signatures are built only from the already-sanitized event, never raw errors.
 export function createSentryEventBudget(
   resetAfterMs = Number.POSITIVE_INFINITY,
+  volatileTags?: ReadonlySet<string>,
 ) {
   const seen = new Set<string>();
   let budgetStart = Date.now();
@@ -22,11 +16,13 @@ export function createSentryEventBudget(
       seen.clear();
       budgetStart = now;
     }
-    const tags = Object.fromEntries(
-      Object.entries(event.tags ?? {}).filter(
-        ([key]) => !VOLATILE_POOL_TAGS.has(key),
-      ),
-    );
+    const tags = volatileTags
+      ? Object.fromEntries(
+          Object.entries(event.tags ?? {}).filter(
+            ([key]) => !volatileTags.has(key),
+          ),
+        )
+      : (event.tags ?? {});
     const signature = JSON.stringify([event.exception, tags]);
     if (seen.size >= 20 || seen.has(signature)) return false;
     if (now - windowStart >= 60_000) {

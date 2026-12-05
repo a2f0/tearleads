@@ -5,13 +5,28 @@ Web, Capacitor, Electrobun, and API hosts configure their own DSNs and code-path
 allowlists; this package does not import application or server implementation
 code.
 
-`browser` supplies the app diagnostics contract and browser lifecycle listeners.
-`server` uses an isolated scope for each explicitly captured server error; the
-API and the Electrobun main process use it. Neither client installs automatic
-integrations. `privacy` reconstructs allowed error fields, and `transport`
-repeats that check before sending error envelopes. API reports retain bounded,
-sanitized cause stacks, database acquisition counters, and build-allowlisted
-route templates. Only the API transport also emits locally constructed
-aggregate discard counts; caller-supplied client reports are rejected.
+The package stays one leaf library so both sides share one Sentry privacy core
+(`config`, `collectionPolicy`, `fetch`, `budget`, `privacyCore`, `transportCore`),
+while keeping client and server surfaces isolated behind separate modules and
+architecture rules:
+
+- **Client (`activity`, `network`, `browser`)**: supplies the app diagnostics
+  contract, consent-gated browser client, and client API network-failure
+  classification. Browser bundles exclude API vocabulary and discard reports.
+- **Server (`server`)**: uses an isolated scope for each explicitly captured
+  server error; the API and the Electrobun main process use it. Server bundles
+  exclude client activity vocabulary and network-failure code. API reports retain
+  bounded, sanitized cause stacks, database acquisition counters, build-allowlisted
+  route templates, and locally constructed aggregate discard counts; caller-supplied
+  client reports are rejected.
+- **Shared runtime helpers (`config`, `fetch`)**: DSN/release validation and
+  timeout-bounded fetch shared across client and server hosts.
+- **Test-only compatibility entry points (`privacy`, `transport`)**: combined
+  dispatchers retained for cross-runtime privacy and transport tests; production
+  imports are forbidden by architecture rules so bundles stay isolated.
+
+Neither client installs automatic integrations. Each client rebuilds allowed error
+fields in `beforeSend`, and the transport repeats that check before sending error
+envelopes.
 
 See [the collection and deployment policy](../../docs/developer/operations/sentry.md).

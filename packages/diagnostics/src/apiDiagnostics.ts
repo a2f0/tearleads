@@ -34,6 +34,11 @@ const POOL_COUNTERS = {
   poolWaiting: "api_pool_waiting",
 } as const;
 
+/** Pool depth tags kept on events but excluded from deduplication signatures. */
+export const API_VOLATILE_POOL_TAGS: ReadonlySet<string> = new Set(
+  Object.values(POOL_COUNTERS),
+);
+
 function isErrorStatus(value: unknown): value is number {
   return (
     Number.isInteger(value) && Number(value) >= 400 && Number(value) <= 599
