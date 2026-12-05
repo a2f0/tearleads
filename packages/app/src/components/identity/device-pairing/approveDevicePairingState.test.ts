@@ -12,6 +12,7 @@ const candidate: DevicePairingCandidate = {
   expiresAt: "2026-12-04T04:00:00.000Z",
   pairingId: "0123456789abcdef0123456789abcdef",
   pairingNonceHex: "fedcba9876543210fedcba9876543210",
+  reportedDescriptor: null,
   sasCode: "ABCD-EF23",
   signingPublicKey: "sign",
 };

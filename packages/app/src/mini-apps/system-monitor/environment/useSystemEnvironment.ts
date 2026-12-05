@@ -5,10 +5,10 @@ import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider"
 import {
   applyHighEntropyHints,
   formatIdentity,
-  parseBrowserFromUserAgent,
   parseOsFromUserAgent,
   UNKNOWN_ENVIRONMENT_VALUE,
-} from "./environment";
+} from "../../../utils/userAgentOs";
+import { parseBrowserFromUserAgent } from "./environment";
 import {
   readCpuCores,
   readDeviceMemory,

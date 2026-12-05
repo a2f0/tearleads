@@ -72,6 +72,7 @@ async function synthesizeLegacyUserDeviceProgress(input: {
     encapsulationKeyFingerprint: deviceEncapsulationKeyFingerprint,
     addedAt: input.signedAt,
     encryptedLabel: null,
+    encryptedDescriptor: null,
   };
   return {
     userId: input.userId,
@@ -175,6 +176,7 @@ export async function createTestUserDeviceState(input: {
         signingPublicKey: device.signingKeyPair.signingPublicKey,
         encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
         label: null,
+        descriptor: null,
       },
     ],
     removeDeviceIds: [],

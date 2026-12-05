@@ -10,6 +10,7 @@ import {
   sha256HexStringSchema,
   uuidV4StringSchema,
 } from "../../schema";
+import { sealedUserDeviceDescriptorSchema } from "../../userDeviceStateSchemas";
 import {
   ML_DSA87_PUBLIC_KEY_BYTES,
   ML_DSA87_SIGNATURE_BYTES,
@@ -35,6 +36,7 @@ export const GetDevicePairingResponseSchema = loosePlainObject({
   ),
   expiresAt: boundedNonEmptyStringSchema(ISO_TIMESTAMP_MAX_LENGTH),
   pairingId: devicePairingIdSchema,
+  sealedDescriptor: sealedUserDeviceDescriptorSchema,
   selfSignature: fixedLengthBase64BytesSchema(ML_DSA87_SIGNATURE_BYTES),
   signingPublicKey: fixedLengthBase64BytesSchema(ML_DSA87_PUBLIC_KEY_BYTES),
 });

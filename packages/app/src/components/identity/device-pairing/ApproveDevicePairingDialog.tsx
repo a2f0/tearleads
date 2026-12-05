@@ -29,6 +29,12 @@ import {
   useModalEscapeAndFocusRestore,
 } from "../../mini-app/MiniAppLayout";
 import { QrScanControl, type QrScanCopy } from "../../shared/QrScanControl";
+import { DeviceDescriptorFields } from "../device-descriptor/DeviceDescriptorFields";
+import {
+  type DeviceDescriptorDraft,
+  descriptorFromDraft,
+  draftFromDescriptor,
+} from "../device-descriptor/deviceDescriptorText";
 import {
   type ApproveDevicePairingEvent,
   INITIAL_APPROVE_DEVICE_PAIRING_STATE,
@@ -86,9 +92,18 @@ function approveOutcomeError(
   return `Could not approve device: ${outcome.reason}`;
 }
 
+/** The user's edits, or what the candidate reported until they make one. */
+function effectiveDescriptorDraft(
+  draft: DeviceDescriptorDraft | null,
+  candidate: DevicePairingCandidate,
+): DeviceDescriptorDraft {
+  return draft ?? draftFromDescriptor(candidate.reportedDescriptor);
+}
+
 function useApproveDevicePairingActions(
   dispatch: Dispatch<ApproveDevicePairingEvent>,
   label: string,
+  descriptorDraft: DeviceDescriptorDraft | null,
   onApproved: ((deviceId: string) => void) | undefined,
 ) {
   const tearleads = useTearleads();
@@ -132,6 +147,9 @@ function useApproveDevicePairingActions(
       dispatch({ request, type: "approve" });
       try {
         const outcome = await tearleads.devices.approvePairing(candidate, {
+          descriptor: descriptorFromDraft(
+            effectiveDescriptorDraft(descriptorDraft, candidate),
+          ),
           label: label.trim() || null,
         });
         if (outcome.status === "approved") {
@@ -158,7 +176,7 @@ function useApproveDevicePairingActions(
         });
       }
     },
-    [dispatch, label, onApproved, tearleads],
+    [descriptorDraft, dispatch, label, onApproved, tearleads],
   );
 
   return { runApprove, runInspect };
@@ -246,20 +264,24 @@ function ConfirmDeviceForm({
   approving,
   cancelRef,
   candidate,
+  descriptorDraft,
   error,
   label,
   onApprove,
   onBack,
+  onDescriptorChange,
   onLabelChange,
   titleId,
 }: {
   readonly approving: boolean;
   readonly cancelRef: RefObject<HTMLButtonElement | null>;
   readonly candidate: DevicePairingCandidate;
+  readonly descriptorDraft: DeviceDescriptorDraft;
   readonly error: string | null;
   readonly label: string;
   readonly onApprove: () => void;
   readonly onBack: () => void;
+  readonly onDescriptorChange: (draft: DeviceDescriptorDraft) => void;
   readonly onLabelChange: (value: string) => void;
   readonly titleId: string;
 }) {
@@ -292,6 +314,12 @@ function ConfirmDeviceForm({
           value={label}
         />
       </MiniAppField>
+      <DeviceDescriptorFields
+        disabled={approving}
+        draft={descriptorDraft}
+        onChange={onDescriptorChange}
+        reported={candidate.reportedDescriptor !== null}
+      />
       {error && (
         <MiniAppStatus role="alert" tone="error">
           {error}
@@ -325,6 +353,8 @@ function ApproveDevicePairingDialogContent({
   );
   const [rawCode, setRawCode] = useState("");
   const [label, setLabel] = useState("");
+  const [descriptorDraft, setDescriptorDraft] =
+    useState<DeviceDescriptorDraft | null>(null);
   const titleId = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
 
@@ -337,6 +367,7 @@ function ApproveDevicePairingDialogContent({
   const { runApprove, runInspect } = useApproveDevicePairingActions(
     dispatch,
     label,
+    descriptorDraft,
     onApproved,
   );
 
@@ -367,13 +398,19 @@ function ApproveDevicePairingDialogContent({
             approving={state.status === "approving"}
             cancelRef={cancelRef}
             candidate={state.candidate}
+            descriptorDraft={effectiveDescriptorDraft(
+              descriptorDraft,
+              state.candidate,
+            )}
             error={state.status === "confirming" ? state.error : null}
             label={label}
             onApprove={() => void runApprove(state.candidate)}
             onBack={() => {
               dispatch({ type: "reset" });
               setLabel("");
+              setDescriptorDraft(null);
             }}
+            onDescriptorChange={setDescriptorDraft}
             onLabelChange={setLabel}
             titleId={titleId}
           />

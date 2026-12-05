@@ -1,15 +1,12 @@
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
-import {
-  MAX_USER_DEVICE_LABEL_BYTES,
-  SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES,
-} from "@tearleads/validators/util";
-import {
-  AES_GCM_IV_BYTES,
-  decryptWithDek,
-  encryptWithDek,
-} from "../../primitives/symmetric";
-import { serializeKeyingCanonicalJson } from "../core/canonical";
+import { MAX_USER_DEVICE_LABEL_BYTES } from "@tearleads/validators/util";
 import { throwVerification } from "../core/shared";
+import {
+  decodeUtf8OrNull,
+  openDeviceField,
+  readSealedDeviceField,
+  sealDeviceField,
+  sealedDeviceFieldAad,
+} from "./sealedDeviceField";
 import { deriveUserDeviceLabelKey } from "./userKeyEpoch";
 
 const TEXT_ENCODER = new TextEncoder();
@@ -18,45 +15,19 @@ function additionalData(input: {
   readonly userId: string;
   readonly deviceId: string;
 }): Uint8Array {
-  return TEXT_ENCODER.encode(
-    serializeKeyingCanonicalJson({
-      domain: "tearleads.user-device-label.aad",
-      payload: { version: 1, userId: input.userId, deviceId: input.deviceId },
-    }),
-  );
+  return sealedDeviceFieldAad("tearleads.user-device-label.aad", {
+    version: 1,
+    userId: input.userId,
+    deviceId: input.deviceId,
+  });
 }
-
-const MAX_SEALED_BYTES =
-  SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES + MAX_USER_DEVICE_LABEL_BYTES;
 
 /** A sealed label is canonical base64 of an IV, 1 to 128 bytes, and a tag. */
 export function readSealedUserDeviceLabel(
   value: unknown,
   label: string,
 ): { readonly base64: string; readonly bytes: Uint8Array } {
-  if (
-    typeof value !== "string" ||
-    value.length > Math.ceil(MAX_SEALED_BYTES / 3) * 4
-  ) {
-    throwVerification("invalid_shape", `${label} must be a bounded string`);
-  }
-  let bytes: Uint8Array;
-  try {
-    bytes = base64ToBytes(value);
-  } catch {
-    throwVerification("invalid_shape", `${label} must be base64`);
-  }
-  if (
-    bytesToBase64(bytes) !== value ||
-    bytes.byteLength <= SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES ||
-    bytes.byteLength > MAX_SEALED_BYTES
-  ) {
-    throwVerification(
-      "invalid_shape",
-      `${label} must be a canonical sealed label`,
-    );
-  }
-  return { base64: value, bytes };
+  return readSealedDeviceField(value, label, MAX_USER_DEVICE_LABEL_BYTES);
 }
 
 /**
@@ -81,15 +52,11 @@ export async function sealUserDeviceLabel(input: {
       `user device label must be 1 to ${MAX_USER_DEVICE_LABEL_BYTES} UTF-8 bytes`,
     );
   }
-  const encrypted = await encryptWithDek(
+  return sealDeviceField({
+    key: deriveUserDeviceLabelKey(input.secret),
+    additionalData: additionalData(input),
     plaintext,
-    deriveUserDeviceLabelKey(input.secret),
-    additionalData(input),
-  );
-  const sealed = new Uint8Array(AES_GCM_IV_BYTES + encrypted.ciphertext.length);
-  sealed.set(encrypted.iv);
-  sealed.set(encrypted.ciphertext, AES_GCM_IV_BYTES);
-  return bytesToBase64(sealed);
+  });
 }
 
 export async function openUserDeviceLabel(input: {
@@ -105,22 +72,17 @@ export async function openUserDeviceLabel(input: {
   // Derived outside the guard: a malformed secret is its own refusal, not a
   // label that failed to open.
   const key = deriveUserDeviceLabelKey(input.secret);
-  const aad = additionalData(input);
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(
-      await decryptWithDek(
-        {
-          iv: sealed.slice(0, AES_GCM_IV_BYTES),
-          ciphertext: sealed.slice(AES_GCM_IV_BYTES),
-        },
-        key,
-        aad,
-      ),
-    );
-  } catch {
+  const plaintext = await openDeviceField({
+    key,
+    additionalData: additionalData(input),
+    sealed,
+  });
+  const label = plaintext === null ? null : decodeUtf8OrNull(plaintext);
+  if (label === null) {
     throwVerification(
       "hash_mismatch",
       "user device label does not open for this device and key epoch",
     );
   }
+  return label;
 }

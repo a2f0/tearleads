@@ -19,6 +19,8 @@ describeSchema(
   {
     deviceId: "Random UUIDv4 identifying the new device.",
     encapsulationPublicKey: "Base64 ML-KEM-1024 public key of the new device.",
+    sealedDescriptor:
+      "The new device's platform and operating system, sealed under a key derived from the out-of-band pairing nonce, or null. The server cannot read it.",
     selfSignature:
       "Base64 ML-DSA-87 signature by the new device proving possession of its signing private key.",
     signingPublicKey: "Base64 ML-DSA-87 public key of the new device.",
@@ -45,6 +47,8 @@ describeSchema(
     encapsulationPublicKey: "Base64 ML-KEM-1024 public key of the new device.",
     expiresAt: "ISO-8601 UTC expiration timestamp of the rendezvous.",
     pairingId: "128-bit hex identifier of the rendezvous.",
+    sealedDescriptor:
+      "The new device's sealed platform and operating system as it submitted them, or null.",
     selfSignature: "Base64 ML-DSA-87 proof-of-possession signature.",
     signingPublicKey: "Base64 ML-DSA-87 public key of the new device.",
   },

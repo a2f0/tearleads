@@ -15,6 +15,7 @@ import {
   type UserDeviceSummary,
 } from "./deviceManagement";
 import {
+  type ApproveDevicePairingOptions,
   type ApproveDevicePairingOutcome,
   approveDevicePairing,
   type DevicePairingApproverInput,
@@ -28,6 +29,7 @@ import type {
   FinishDevicePairingOptions,
   FinishDevicePairingOutcome,
   PollDevicePairingOutcome,
+  StartDevicePairingOptions,
   StartDevicePairingOutcome,
   StartedDevicePairing,
 } from "./devicePairingTypes";
@@ -72,18 +74,22 @@ export interface UserDevices {
   inspectPairing(rawToken: string): Promise<InspectDevicePairingOutcome>;
   /**
    * Approving device: commits the verified candidate device onto the user's
-   * device chain and completes the rendezvous with an HMAC-authenticated root
+   * device chain, with the label and descriptor the user confirmed sealed into
+   * its entry, and completes the rendezvous with an HMAC-authenticated root
    * identity payload.
    */
   approvePairing(
     candidate: DevicePairingCandidate,
-    options?: { readonly label?: string | null | undefined },
+    options?: ApproveDevicePairingOptions,
   ): Promise<ApproveDevicePairingOutcome>;
   /**
    * New device: generates fresh device keys inside the SDK, opens a pairing
-   * rendezvous, and returns the public QR token and SAS code.
+   * rendezvous carrying its sealed descriptor, and returns the public QR token
+   * and SAS code.
    */
-  startPairing(): Promise<StartDevicePairingOutcome>;
+  startPairing(
+    options?: StartDevicePairingOptions,
+  ): Promise<StartDevicePairingOutcome>;
   /**
    * New device: polls the rendezvous status and verifies the approver's HMAC
    * tag once approved.
@@ -354,6 +360,7 @@ export function createUserDevices(
 export { InstallDeviceKeyHolder } from "./installDeviceKeyHolder";
 export { retryInstallEnrollment } from "./retryInstallEnrollment";
 export type {
+  ApproveDevicePairingOptions,
   ApproveDevicePairingOutcome,
   DeviceEncryptionKeyScope,
   DevicePairingCandidate,
@@ -365,6 +372,7 @@ export type {
   RecoverWithSeedPhraseOutcome,
   RemoveUserDeviceOutcome,
   RenameUserDeviceOutcome,
+  StartDevicePairingOptions,
   StartDevicePairingOutcome,
   StartedDevicePairing,
   UserDeviceSummary,

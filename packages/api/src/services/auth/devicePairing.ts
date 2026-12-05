@@ -48,6 +48,7 @@ const StoredPendingPairingSchema = z.object({
   deviceId: z.string(),
   encapsulationPublicKey: z.string(),
   expiresAt: z.string(),
+  sealedDescriptor: z.string().nullable(),
   selfSignature: z.string(),
   signingPublicKey: z.string(),
   statusTokenHash: z.string(),
@@ -165,6 +166,7 @@ export async function createDevicePairing(
     deviceId: input.deviceId,
     encapsulationPublicKey: input.encapsulationPublicKey,
     expiresAt,
+    sealedDescriptor: input.sealedDescriptor,
     selfSignature: input.selfSignature,
     signingPublicKey: input.signingPublicKey,
     statusTokenHash,
@@ -205,6 +207,7 @@ export async function getDevicePairing(
     encapsulationPublicKey: pending.encapsulationPublicKey,
     expiresAt: pending.expiresAt,
     pairingId,
+    sealedDescriptor: pending.sealedDescriptor,
     selfSignature: pending.selfSignature,
     signingPublicKey: pending.signingPublicKey,
   };

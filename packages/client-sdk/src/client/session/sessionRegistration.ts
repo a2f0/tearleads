@@ -1,6 +1,7 @@
 import type { UserDeviceChainProgress } from "@tearleads/crypto";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
 import { registerIdentity as registerIdentityWorkflow } from "../../workflows/registration";
+import { normalizeDeviceDescriptor } from "./deviceDescriptorInput";
 import { registrationSessionResult } from "./sessionContext";
 import {
   registrationKeyAlreadyBound,
@@ -127,6 +128,7 @@ export async function registerSessionIdentity(
   try {
     response = await registerIdentityWorkflow({
       ...options,
+      deviceDescriptor: normalizeDeviceDescriptor(options.deviceDescriptor),
       identityTrustDomain: requireSessionTrustDomain(dependencies),
       apiClient: dependencies.api,
       containerId,

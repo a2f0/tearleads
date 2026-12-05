@@ -46,6 +46,7 @@ async function createPendingRecoveryHarness(options: {
       {
         deviceId: oldDevice.deviceId,
         encapsulationPublicKey: oldDevice.encapsulationKeyPair.publicKey,
+        descriptor: null,
         label: null,
         signingPublicKey: oldDevice.signingKeyPair.signingPublicKey,
       },

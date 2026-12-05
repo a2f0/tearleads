@@ -1046,6 +1046,17 @@
                           "pattern": "^[0-9a-f]+$",
                           "type": "string"
                         },
+                        "encryptedDescriptor": {
+                          "anyOf": [
+                            {
+                              "maxLength": 208,
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "encryptedLabel": {
                           "anyOf": [
                             {
@@ -1068,6 +1079,7 @@
                         "addedAt",
                         "deviceId",
                         "encapsulationKeyFingerprint",
+                        "encryptedDescriptor",
                         "encryptedLabel",
                         "signingKeyFingerprint"
                       ],
@@ -3054,6 +3066,18 @@
             "type": "string",
             "description": "Base64 ML-KEM-1024 public key of the new device."
           },
+          "sealedDescriptor": {
+            "anyOf": [
+              {
+                "maxLength": 208,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new device's platform and operating system, sealed under a key derived from the out-of-band pairing nonce, or null. The server cannot read it."
+          },
           "selfSignature": {
             "maxLength": 6172,
             "minLength": 6172,
@@ -3072,6 +3096,7 @@
         "required": [
           "deviceId",
           "encapsulationPublicKey",
+          "sealedDescriptor",
           "selfSignature",
           "signingPublicKey"
         ],
@@ -5695,6 +5720,18 @@
             "type": "string",
             "description": "128-bit hex identifier of the rendezvous."
           },
+          "sealedDescriptor": {
+            "anyOf": [
+              {
+                "maxLength": 208,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new device's sealed platform and operating system as it submitted them, or null."
+          },
           "selfSignature": {
             "maxLength": 6172,
             "minLength": 6172,
@@ -5715,6 +5752,7 @@
           "encapsulationPublicKey",
           "expiresAt",
           "pairingId",
+          "sealedDescriptor",
           "selfSignature",
           "signingPublicKey"
         ],
@@ -15278,6 +15316,17 @@
                             "pattern": "^[0-9a-f]+$",
                             "type": "string"
                           },
+                          "encryptedDescriptor": {
+                            "anyOf": [
+                              {
+                                "maxLength": 208,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "encryptedLabel": {
                             "anyOf": [
                               {
@@ -15300,6 +15349,7 @@
                           "addedAt",
                           "deviceId",
                           "encapsulationKeyFingerprint",
+                          "encryptedDescriptor",
                           "encryptedLabel",
                           "signingKeyFingerprint"
                         ],

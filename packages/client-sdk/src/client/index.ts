@@ -312,6 +312,7 @@ export type {
   SecurityIncidents,
 } from "./securityIncidents";
 export type {
+  ApproveDevicePairingOptions,
   ApproveDevicePairingOutcome,
   DevicePairingCandidate,
   FinishDevicePairingOptions,
@@ -322,6 +323,7 @@ export type {
   RecoverWithSeedPhraseOutcome,
   RemoveUserDeviceOutcome,
   RenameUserDeviceOutcome,
+  StartDevicePairingOptions,
   StartDevicePairingOutcome,
   StartedDevicePairing,
   UserDeviceSummary,

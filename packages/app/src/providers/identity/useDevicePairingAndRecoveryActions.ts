@@ -10,6 +10,7 @@ import {
   validateIdentitySeedPhrase,
 } from "@tearleads/crypto";
 import { type MutableRefObject, useCallback } from "react";
+import { useDetectDeviceDescriptor } from "../host/useDetectDeviceDescriptor";
 import type { useTearleads } from "../sdk/TearleadsProvider";
 
 interface DevicePairingAndRecoveryActionsInput {
@@ -106,6 +107,7 @@ function useRecoverWithSeedPhraseAction(
     tearleads,
     transitionInFlightRef,
   } = input;
+  const detectDeviceDescriptor = useDetectDeviceDescriptor();
   return useCallback(
     async (
       seedPhrase: string,
@@ -146,7 +148,10 @@ function useRecoverWithSeedPhraseAction(
         await ensureIdentityDatabaseReady(fingerprint);
         const outcome = await tearleads.devices.recoverWithSeedPhrase(
           seedPhrase,
-          options,
+          {
+            ...options,
+            descriptor: options?.descriptor ?? (await detectDeviceDescriptor()),
+          },
         );
         if (outcome.status === "recovered") {
           await persistLocalIdentity().catch((error: unknown) => {
@@ -163,6 +168,7 @@ function useRecoverWithSeedPhraseAction(
       }
     },
     [
+      detectDeviceDescriptor,
       ensureIdentityDatabaseReady,
       generationIdRef,
       generationInFlight,

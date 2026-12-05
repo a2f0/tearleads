@@ -751,18 +751,22 @@ remembered device a host persists with the session. See
 the signed-in user's [device chain](../user-device-state.md): `list()` returns
 each active device as a
 [`UserDeviceSummary`](../../../packages/client-sdk/src/client/session/deviceManagement.ts)
-(`deviceId`, `addedAt`, `isThisInstall`, `label`), `rename(deviceId, label)`
+(`deviceId`, `addedAt`, `isThisInstall`, `label`, and a `descriptor` of
+`UserDevicePlatform` and operating system, or null), `rename(deviceId, label)`
 returns a
 [`RenameUserDeviceOutcome`](../../../packages/client-sdk/src/client/session/deviceRename.ts),
 and `remove(deviceId)` returns a `RemoveUserDeviceOutcome` (`removed` with
 `thisInstall` and optional `personalOrgRotated`, `not_active`, or
 `unavailable`). To approve a new device via public-key pairing, an existing
 signed-in install calls `inspectPairing(rawToken)` and
-`approvePairing(candidate, options)`
+`approvePairing(candidate, options)`; the candidate's `reportedDescriptor` is
+what the new device said it is, for the user to confirm or correct as
+`ApproveDevicePairingOptions.descriptor`
 ([`DevicePairingCandidate`](../../../packages/client-sdk/src/client/session/devicePairing.ts),
 [`InspectDevicePairingOutcome`](../../../packages/client-sdk/src/client/session/devicePairing.ts),
 [`ApproveDevicePairingOutcome`](../../../packages/client-sdk/src/client/session/devicePairing.ts)).
-A new device initiates seedless pairing with `startPairing()`,
+A new device initiates seedless pairing with `startPairing(options)`, whose
+`StartDevicePairingOptions.descriptor` it seals for the approver,
 `pollPairing(pairingId)`, `finishPairing(pairingId, options)`, and
 `cancelPairing(pairingId)` (`StartedDevicePairing`,
 `StartDevicePairingOutcome`, `PollDevicePairingOutcome`,
@@ -770,7 +774,10 @@ A new device initiates seedless pairing with `startPairing()`,
 device keys inside the SDK. Explicit cold recovery runs
 `recoverWithSeedPhrase(seedPhrase, options)` (`RecoverWithSeedPhraseOptions`,
 `RecoverWithSeedPhraseOutcome`), enrolling a new device and discarding the root
-private keys. `tearleads.identity` also supports seedless device-backed
+private keys. Registration (`RegisterIdentityOptions.deviceDescriptor`) and
+recovery (`RecoverWithSeedPhraseOptions.descriptor`) describe the install
+itself; the SDK trims the operating system and returns `unavailable` for a
+descriptor it cannot seal. `tearleads.identity` also supports seedless device-backed
 identities (`RootPublicIdentity`, `Identity.rootIdentity`,
 `IdentitySnapshot.rootIdentity`, the v1/v2 `IdentityKeyPackage` union of
 `RootIdentityKeyPackage | DeviceBackedIdentityKeyPackage`,

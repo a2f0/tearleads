@@ -33,12 +33,14 @@ test("collectRotationReferencedUserDeviceHeads refreshes cached direct-user chai
       {
         deviceId: device1.deviceId,
         encapsulationPublicKey: device1.encapsulationKeyPair.publicKey,
+        descriptor: null,
         label: null,
         signingPublicKey: device1.signingKeyPair.signingPublicKey,
       },
       {
         deviceId: device2.deviceId,
         encapsulationPublicKey: device2.encapsulationKeyPair.publicKey,
+        descriptor: null,
         label: null,
         signingPublicKey: device2.signingKeyPair.signingPublicKey,
       },

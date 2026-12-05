@@ -70,6 +70,7 @@ async function rotateUserKeyEpoch(user: TestUser) {
         signingPublicKey: replacementDevice.signingKeyPair.signingPublicKey,
         encapsulationPublicKey:
           replacementDevice.encapsulationKeyPair.publicKey,
+        descriptor: null,
         label: null,
       },
     ],

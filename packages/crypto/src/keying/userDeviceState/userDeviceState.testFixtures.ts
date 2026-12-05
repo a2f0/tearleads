@@ -8,6 +8,7 @@ import {
   type UserDeviceKeys,
 } from "../../identity/userDeviceKeys";
 import { KeyingVerificationError } from "../core/verificationError";
+import type { UserDeviceDescriptor } from "./userDeviceDescriptor";
 import {
   type AuthoredUserDeviceState,
   authorUserDeviceState,
@@ -55,6 +56,12 @@ export interface UserDeviceChainChange {
  * device or the root would, and keeps what a real holder keeps: the verified
  * progress, the key epoch secrets, and the bundles a server would store.
  */
+/** The descriptor the fixture seals for the first device each state adds. */
+export const FIXTURE_DEVICE_DESCRIPTOR: UserDeviceDescriptor = {
+  platform: "desktop",
+  os: "macOS 15.2",
+};
+
 export class UserDeviceChainFixture {
   readonly identity: UserRootIdentity;
 
@@ -66,7 +73,7 @@ export class UserDeviceChainFixture {
   readonly secrets: Uint8Array[] = [createUserKeyEpochSecret()];
   readonly bundles: UserDeviceStateBundle[] = [];
   progress: UserDeviceChainProgress | null = null;
-  /** Whether the first device each state adds gets a display name. */
+  /** Whether the first device each state adds gets a display name and descriptor. */
   labels = true;
   #clock = Date.UTC(2026, 0, 1);
 
@@ -121,6 +128,8 @@ export class UserDeviceChainFixture {
           this.labels && index === 0
             ? `device ${device.deviceId.slice(0, 8)}`
             : null,
+        descriptor:
+          this.labels && index === 0 ? FIXTURE_DEVICE_DESCRIPTOR : null,
       })),
       removeDeviceIds: (change.remove ?? []).map((device) => device.deviceId),
       keyEpochSecrets,

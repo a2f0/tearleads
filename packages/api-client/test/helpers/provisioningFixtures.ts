@@ -111,6 +111,7 @@ function createInitialUserDeviceStateFixture(
             addedAt: "2026-08-30T12:00:00.000Z",
             deviceId: "550e8400-e29b-41d4-a716-446655440010",
             encapsulationKeyFingerprint: "e".repeat(64),
+            encryptedDescriptor: null,
             encryptedLabel: null,
             signingKeyFingerprint: "d".repeat(64),
           },

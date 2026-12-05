@@ -1,17 +1,11 @@
 import type { ApiClient } from "@tearleads/api-client";
 import {
-  computeDevicePairingCommitment,
-  createDevicePairingNonceHex,
-  formatDevicePairingSasCode,
-  formatDevicePairingToken,
-  generateUserDeviceKeys,
   KeyingVerificationError,
-  signDevicePairingRequest,
   toFingerprint,
   userDeviceStateCheckpoint,
   verifyDevicePairingApprovalTag,
 } from "@tearleads/crypto";
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import { base64ToBytes } from "@tearleads/encoding";
 import {
   runWithSecurityIncidentReporting,
   type SecurityIncidentReporter,
@@ -31,16 +25,16 @@ import {
   type ApprovedPairingPayload,
   type InternalPairingSession,
   pollResultForNonPendingState,
-  pruneExpiredSessions,
   transitionPairingSessionState,
   wipePairingSession,
 } from "./devicePairingInitiatorState";
+import { startPairingSession } from "./devicePairingStart";
 import type {
   DevicePairingSessionCommitter,
   FinishDevicePairingOptions,
   FinishDevicePairingOutcome,
   PollDevicePairingOutcome,
-  StartDevicePairingOutcome,
+  StartDevicePairingOptions,
 } from "./devicePairingTypes";
 import type { DeviceEncryptionKeyScope } from "./installDeviceState";
 import type { Session } from "./sessionTypes";
@@ -70,78 +64,6 @@ export interface DevicePairingInitiatorDependencies {
   ) => Promise<void>;
   readonly reportSecurityIncident: SecurityIncidentReporter;
   readonly session: () => Session;
-}
-
-async function startPairingSession(
-  dependencies: DevicePairingInitiatorDependencies,
-  sessions: Map<string, InternalPairingSession>,
-): Promise<StartDevicePairingOutcome> {
-  pruneExpiredSessions(sessions);
-  const deviceKeys = generateUserDeviceKeys();
-  const signingPublicKey = bytesToBase64(
-    deviceKeys.signingKeyPair.signingPublicKey,
-  );
-  const encapsulationPublicKey = bytesToBase64(
-    deviceKeys.encapsulationKeyPair.publicKey,
-  );
-  const selfSignature = signDevicePairingRequest({
-    deviceId: deviceKeys.deviceId,
-    encapsulationPublicKey: deviceKeys.encapsulationKeyPair.publicKey,
-    signingPrivateKey: deviceKeys.signingKeyPair.signingPrivateKey,
-    signingPublicKey: deviceKeys.signingKeyPair.signingPublicKey,
-  });
-  let stored = false;
-  try {
-    const created = await dependencies.api.createDevicePairingResult(
-      {
-        deviceId: deviceKeys.deviceId,
-        encapsulationPublicKey,
-        selfSignature,
-        signingPublicKey,
-      },
-      { reportErrors: false },
-    );
-    if (!created.ok) {
-      return { reason: created.message, status: "unavailable" };
-    }
-    const pairingNonceHex = createDevicePairingNonceHex();
-    const commitmentHex = computeDevicePairingCommitment({
-      deviceId: deviceKeys.deviceId,
-      encapsulationPublicKey,
-      pairingId: created.data.pairingId,
-      signingPublicKey,
-    });
-    const sasCode = formatDevicePairingSasCode(commitmentHex);
-    const token = formatDevicePairingToken({
-      commitmentHex,
-      pairingId: created.data.pairingId,
-      pairingNonceHex,
-      version: 1,
-    });
-    sessions.set(created.data.pairingId, {
-      deviceKeys,
-      expiresAt: created.data.expiresAt,
-      pairingId: created.data.pairingId,
-      pairingNonceHex,
-      state: { status: "pending" },
-      statusToken: created.data.statusToken,
-    });
-    stored = true;
-    return {
-      pairing: {
-        expiresAt: created.data.expiresAt,
-        pairingId: created.data.pairingId,
-        sasCode,
-        token,
-      },
-      status: "started",
-    };
-  } finally {
-    if (!stored) {
-      deviceKeys.signingKeyPair.signingPrivateKey.fill(0);
-      deviceKeys.encapsulationKeyPair.secretKey.fill(0);
-    }
-  }
 }
 
 async function pollPairingSession(
@@ -494,6 +416,7 @@ export function createDevicePairingInitiator(
       report("user.devices.pairing.poll", pairingId, () =>
         pollPairingSession(dependencies, sessions, pairingId),
       ),
-    startPairing: () => startPairingSession(dependencies, sessions),
+    startPairing: (options?: StartDevicePairingOptions) =>
+      startPairingSession(dependencies.api, sessions, options),
   };
 }

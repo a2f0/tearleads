@@ -3,6 +3,7 @@ import {
   createUserKeyEpochSecret,
   recoverUserKeyEpochSecrets,
   type UserDeviceChainProgress,
+  type UserDeviceDescriptor,
   type UserDeviceKeys,
   userDeviceStateCheckpoint,
 } from "@tearleads/crypto";
@@ -22,6 +23,7 @@ const RECOVERY_TIMEOUT_MS = 30_000;
 export interface EnrollRecoveredDeviceInput {
   readonly api: DeviceEnrollmentInput["api"];
   readonly database: Pick<Database, "execSql" | "status">;
+  readonly descriptor: UserDeviceDescriptor | null;
   readonly execSql: NonNullable<Database["execSql"]>;
   readonly identityTrustDomain: string;
   readonly label: string | null;
@@ -212,6 +214,7 @@ async function authorAndCommitRecoveryDevice(input: {
       ? []
       : [
           {
+            descriptor: enrollmentInput.descriptor,
             deviceId: deviceKeys.deviceId,
             encapsulationPublicKey: deviceKeys.encapsulationKeyPair.publicKey,
             label: enrollmentInput.label,

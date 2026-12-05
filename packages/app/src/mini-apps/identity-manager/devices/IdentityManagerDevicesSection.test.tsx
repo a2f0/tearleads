@@ -2,6 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import type {
   DevicePairingCandidate,
   Tearleads,
+  UserDeviceDescriptor,
   UserDeviceSummary,
 } from "@tearleads/client-sdk";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
@@ -28,12 +29,14 @@ test("lists devices, supports inline rename, remove confirmation, and pairing ap
   const devices: UserDeviceSummary[] = [
     {
       addedAt: "2026-12-04T01:00:00.000Z",
+      descriptor: { os: "macOS 15", platform: "desktop" },
       deviceId: "11111111-1111-4111-8111-111111111111",
       isThisInstall: true,
       label: "MacBook Pro",
     },
     {
       addedAt: "2026-12-04T02:00:00.000Z",
+      descriptor: null,
       deviceId: "22222222-2222-4222-8222-222222222222",
       isThisInstall: false,
       label: null,
@@ -46,12 +49,15 @@ test("lists devices, supports inline rename, remove confirmation, and pairing ap
     expiresAt: "2026-12-04T05:00:00.000Z",
     pairingId: "0123456789abcdef0123456789abcdef",
     pairingNonceHex: "fedcba9876543210fedcba9876543210",
+    reportedDescriptor: { os: "iPadOS", platform: "ios" },
     sasCode: "WXYZ-2345",
     signingPublicKey: "sign",
   };
   const renamed: Array<{ deviceId: string; label: string | null }> = [];
   const removed: string[] = [];
   const approvedLabels: Array<string | null | undefined> = [];
+  const approvedDescriptors: Array<UserDeviceDescriptor | null | undefined> =
+    [];
   const tearleadsRef: { current: Tearleads | null } = { current: null };
 
   try {
@@ -86,8 +92,10 @@ test("lists devices, supports inline rename, remove confirmation, and pairing ap
           spyOn(sdk.devices, "approvePairing").mockImplementation(
             async (target, options) => {
               approvedLabels.push(options?.label);
+              approvedDescriptors.push(options?.descriptor);
               devices.push({
                 addedAt: "2026-12-04T03:00:00.000Z",
+                descriptor: options?.descriptor ?? null,
                 deviceId: target.deviceId,
                 isThisInstall: false,
                 label: options?.label ?? null,
@@ -105,6 +113,7 @@ test("lists devices, supports inline rename, remove confirmation, and pairing ap
       expect(view.getByText("MacBook Pro")).toBeTruthy();
     });
     expect(view.getByText("This device")).toBeTruthy();
+    expect(view.getByText("Desktop app · macOS 15")).toBeTruthy();
     expect(view.getByText("Device 22222222")).toBeTruthy();
 
     // Rename the second device.
@@ -156,6 +165,13 @@ test("lists devices, supports inline rename, remove confirmation, and pairing ap
     fireEvent.change(view.getByLabelText("Device name (optional)"), {
       target: { value: "iPad Mini" },
     });
+    // The prompt prefills what the new device reported; the user corrects it.
+    const platform = view.getByLabelText("Platform");
+    const os = view.getByLabelText("Operating system (optional)");
+    expect((platform as HTMLSelectElement).value).toBe("ios");
+    expect((os as HTMLInputElement).value).toBe("iPadOS");
+    expect(view.getByText(/The new device reported this/)).toBeTruthy();
+    fireEvent.change(os, { target: { value: "  iPadOS 19  " } });
     await act(async () => {
       fireEvent.click(view.getByRole("button", { name: "Approve Device" }));
     });
@@ -163,15 +179,20 @@ test("lists devices, supports inline rename, remove confirmation, and pairing ap
       expect(view.getByText("Device paired")).toBeTruthy();
     });
     expect(approvedLabels).toEqual(["iPad Mini"]);
+    expect(approvedDescriptors).toEqual([{ os: "iPadOS 19", platform: "ios" }]);
     fireEvent.click(view.getByRole("button", { name: "Done" }));
     await waitFor(() => {
       expect(view.getByText("iPad Mini")).toBeTruthy();
     });
+    expect(view.getByText("iPhone or iPad app · iPadOS 19")).toBeTruthy();
 
     // committed_not_delivered surfaces guidance and still refreshes the devices list.
     const sdk = tearleadsRef.current;
     if (!sdk) throw new Error("expected tearleads");
-    spyOn(sdk.devices, "approvePairing").mockResolvedValueOnce({
+    const undelivered = spyOn(
+      sdk.devices,
+      "approvePairing",
+    ).mockResolvedValueOnce({
       deviceId: candidate.deviceId,
       status: "committed_not_delivered",
     });
@@ -185,9 +206,23 @@ test("lists devices, supports inline rename, remove confirmation, and pairing ap
     await waitFor(() => {
       expect(view.getByText("WXYZ-2345")).toBeTruthy();
     });
+    // A fresh dialog prefills the report again rather than the last edit, and
+    // clearing the platform approves with no descriptor.
+    expect(
+      (view.getByLabelText("Operating system (optional)") as HTMLInputElement)
+        .value,
+    ).toBe("iPadOS");
+    fireEvent.change(view.getByLabelText("Platform"), {
+      target: { value: "" },
+    });
+    expect(
+      (view.getByLabelText("Operating system (optional)") as HTMLInputElement)
+        .disabled,
+    ).toBe(true);
     await act(async () => {
       fireEvent.click(view.getByRole("button", { name: "Approve Device" }));
     });
+    expect(undelivered.mock.calls.at(-1)?.[1]?.descriptor).toBeNull();
     await waitFor(() => {
       expect(view.getByRole("alert").textContent).toContain(
         "Remove that device in Devices and start again",

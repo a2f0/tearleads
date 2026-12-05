@@ -1,6 +1,11 @@
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import { toFingerprint } from "../../primitives/fingerprint";
 import { compareCanonicalStrings, throwVerification } from "../core/shared";
+import {
+  openUserDeviceDescriptor,
+  sealUserDeviceDescriptor,
+  type UserDeviceDescriptor,
+} from "./userDeviceDescriptor";
 import { openUserDeviceLabel, sealUserDeviceLabel } from "./userDeviceLabel";
 import { signUserDeviceState } from "./userDeviceState";
 import {
@@ -27,12 +32,16 @@ import {
 } from "./userKeyEpoch";
 import { computeSealedUserKeyringHash, sealUserKeyring } from "./userKeyring";
 
-/** A device to add: its public keys and an optional display name. */
+/**
+ * A device to add: its public keys, an optional display name, and an optional
+ * descriptor of its platform and operating system.
+ */
 export interface AuthoredUserDevice {
   readonly deviceId: string;
   readonly signingPublicKey: Uint8Array;
   readonly encapsulationPublicKey: Uint8Array;
   readonly label: string | null;
+  readonly descriptor: UserDeviceDescriptor | null;
 }
 
 export type UserDeviceStateAuthor =
@@ -83,33 +92,63 @@ function requireSecret(
   return secret;
 }
 
+interface SealedFieldInput {
+  readonly secret: Uint8Array;
+  readonly userId: string;
+  readonly deviceId: string;
+}
+
+/** How one sealed device field opens and seals, for carrying it across epochs. */
+interface SealedFieldCodec<T> {
+  open(input: SealedFieldInput & { readonly sealed: string }): Promise<T>;
+  seal(input: SealedFieldInput & { readonly value: T }): Promise<string>;
+}
+
+const LABEL_FIELD: SealedFieldCodec<string> = {
+  open: ({ sealed, ...input }) =>
+    openUserDeviceLabel({ ...input, encryptedLabel: sealed }),
+  seal: ({ value, ...input }) =>
+    sealUserDeviceLabel({ ...input, label: value }),
+};
+
+const DESCRIPTOR_FIELD: SealedFieldCodec<UserDeviceDescriptor> = {
+  open: ({ sealed, ...input }) =>
+    openUserDeviceDescriptor({ ...input, encryptedDescriptor: sealed }),
+  seal: ({ value, ...input }) =>
+    sealUserDeviceDescriptor({ ...input, descriptor: value }),
+};
+
 /**
- * A kept device's label: reused within a key epoch, re-sealed across one. Any
- * active device may write any label, so one that does not open is dropped, not
- * allowed to stop the rotation that removes whoever wrote it.
+ * A kept device's label or descriptor: reused within a key epoch, re-sealed
+ * across one. Any active device may write either, so one that does not open is
+ * dropped, not allowed to stop the rotation that removes whoever wrote it.
  */
-async function carryLabel(input: {
-  readonly device: UserDeviceEntry;
-  readonly head: UnsignedUserDeviceState;
-  readonly secrets: readonly Uint8Array[];
-}): Promise<string | null> {
-  const { device, head, secrets } = input;
-  if (device.encryptedLabel === null || head.keyEpoch === secrets.length) {
-    return device.encryptedLabel;
-  }
-  const label = await openUserDeviceLabel({
-    secret: requireSecret(secrets, head.keyEpoch),
-    userId: head.userId,
-    deviceId: device.deviceId,
-    encryptedLabel: device.encryptedLabel,
-  }).catch(() => null);
-  return label === null
+async function carrySealedField<T>(
+  codec: SealedFieldCodec<T>,
+  input: {
+    readonly deviceId: string;
+    readonly sealed: string | null;
+    readonly head: UnsignedUserDeviceState;
+    readonly secrets: readonly Uint8Array[];
+  },
+): Promise<string | null> {
+  const { deviceId, head, sealed, secrets } = input;
+  if (sealed === null || head.keyEpoch === secrets.length) return sealed;
+  const value = await codec
+    .open({
+      secret: requireSecret(secrets, head.keyEpoch),
+      userId: head.userId,
+      deviceId,
+      sealed,
+    })
+    .catch(() => null);
+  return value === null
     ? null
-    : sealUserDeviceLabel({
+    : codec.seal({
         secret: requireSecret(secrets, secrets.length),
         userId: head.userId,
-        deviceId: device.deviceId,
-        label,
+        deviceId,
+        value,
       });
 }
 
@@ -171,19 +210,30 @@ async function keptDeviceEntries(
       } else {
         encryptedLabel =
           head && entry
-            ? await carryLabel({
-                device: entry,
+            ? await carrySealedField(LABEL_FIELD, {
+                deviceId: device.deviceId,
+                sealed: entry.encryptedLabel,
                 head,
                 secrets: input.keyEpochSecrets,
               })
             : null;
       }
+      const encryptedDescriptor =
+        head && entry
+          ? await carrySealedField(DESCRIPTOR_FIELD, {
+              deviceId: device.deviceId,
+              sealed: entry.encryptedDescriptor,
+              head,
+              secrets: input.keyEpochSecrets,
+            })
+          : null;
       return {
         deviceId: device.deviceId,
         signingKeyFingerprint: device.signingKeyFingerprint,
         encapsulationKeyFingerprint: device.encapsulationKeyFingerprint,
         addedAt: device.addedAt,
         encryptedLabel,
+        encryptedDescriptor,
       };
     }),
   );
@@ -209,6 +259,15 @@ function addedDeviceEntries(
               userId: input.identity.userId,
               deviceId: device.deviceId,
               label: device.label,
+            }),
+      encryptedDescriptor:
+        device.descriptor === null
+          ? null
+          : await sealUserDeviceDescriptor({
+              secret: currentSecret,
+              userId: input.identity.userId,
+              deviceId: device.deviceId,
+              descriptor: device.descriptor,
             }),
     })),
   );

@@ -208,6 +208,7 @@ test("enrollRecoveredDeviceOnChain aborts before writing when database status le
         },
       },
       database,
+      descriptor: null,
       execSql: recovering.input.execSql,
       identityTrustDomain,
       label: "Recovered",

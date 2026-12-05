@@ -9,6 +9,10 @@ export {
   TwoFactorLoginError,
   type TwoFactorLoginErrorCode,
 } from "@tearleads/api-client";
+export type {
+  UserDeviceDescriptor,
+  UserDevicePlatform,
+} from "@tearleads/crypto";
 export {
   LEGAL_DOCUMENT_URLS,
   LEGAL_TERMS_VERSION,
@@ -16,6 +20,7 @@ export {
 export type {
   AbandonOrganizationPolicyMutationInput,
   AddOrganizationGroupUserInput,
+  ApproveDevicePairingOptions,
   ApproveDevicePairingOutcome,
   BlobInfo,
   BlobInfoAttachmentKind,
@@ -232,6 +237,7 @@ export type {
   SessionTwoFactorCode,
   SetActiveDocumentContainerInput,
   SetLinkedContainerIdsForDocument,
+  StartDevicePairingOptions,
   StartDevicePairingOutcome,
   StartedDevicePairing,
   TwoFactor,

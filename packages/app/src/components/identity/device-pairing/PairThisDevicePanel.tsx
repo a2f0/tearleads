@@ -10,6 +10,7 @@ import {
   TWO_FACTOR_MESSAGES,
   twoFactorRefusal,
 } from "../../../identity/useAuthenticateAction";
+import { useDetectDeviceDescriptor } from "../../../providers/host/useDetectDeviceDescriptor";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useMiniAppDetailBackAction } from "../../mini-app/useMiniAppDetailBackAction";
@@ -34,13 +35,16 @@ function useStartPairingEffect(
   dispatch: Dispatch<PairThisDeviceEvent>,
 ) {
   const tearleads = useTearleads();
+  const detectDeviceDescriptor = useDetectDeviceDescriptor();
   const startRequest = state.status === "starting" ? state.request : null;
 
   useEffect(() => {
     if (startRequest === null) return;
     let cancelled = false;
-    void tearleads.devices
-      .startPairing()
+    // The descriptor is sealed under the pairing nonce, so only the approving
+    // device reads it, as a suggestion it asks its user to confirm.
+    void detectDeviceDescriptor()
+      .then((descriptor) => tearleads.devices.startPairing({ descriptor }))
       .then((outcome) => {
         if (cancelled) {
           if (outcome.status === "started") {
@@ -76,7 +80,7 @@ function useStartPairingEffect(
     return () => {
       cancelled = true;
     };
-  }, [dispatch, startRequest, tearleads]);
+  }, [detectDeviceDescriptor, dispatch, startRequest, tearleads]);
 }
 
 function dispatchPollOutcome(
