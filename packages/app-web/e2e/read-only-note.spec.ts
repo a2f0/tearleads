@@ -104,13 +104,15 @@ test("a note in the Trash is plain text that cannot take a caret", async ({
   await page.keyboard.type("more");
   await expect(body).toHaveText(NOTE_TEXT);
 
-  // The text sits exactly where the editor drew it. Both fill the pane down to
-  // the attachments tray, which is shorter without its upload controls, so
-  // only the bottom edge may differ.
+  // A trashed note renders the "In Trash" notice banner above the read-only
+  // body, so horizontal alignment, width, and typography match the editor
+  // while the body starts cleanly below the banner.
+  await expect(window.getByText("In Trash — restore to edit.")).toBeVisible();
   const bodyBox = await body.boundingBox();
-  expect(bodyBox && { ...bodyBox, height: 0 }).toEqual(
-    editorBox && { ...editorBox, height: 0 },
+  expect(bodyBox && { width: bodyBox.width, x: bodyBox.x }).toEqual(
+    editorBox && { width: editorBox.width, x: editorBox.x },
   );
+  expect(bodyBox && editorBox && bodyBox.y > editorBox.y).toBe(true);
   expect(await body.evaluate((element) => getComputedStyle(element).font)).toBe(
     editorFont,
   );
