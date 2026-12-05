@@ -6,6 +6,7 @@ import {
   type LocalSchemaStep,
   localSchemaSteps,
 } from "./localSchemaMigrationTypes";
+import { migrateAddSyncRefusalCodesAndNotices } from "./migrateAddSyncRefusalCodesAndNotices";
 import { migrateCalendarItemsRowId } from "./migrateCalendarItemRowId";
 
 export type {
@@ -461,28 +462,12 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
   {
     name: "add_sync_refusal_codes_and_notices",
     up: async (execSql, context) => {
-      const addColumnIfMissing = async (table: string, column: string) => {
-        if (!(await context.hasTable(table))) return;
-        const info = await execSql(`PRAGMA table_info("${table}")`);
-        if (info.some((row) => Reflect.get(row, "name") === column)) return;
-        await execSql(`ALTER TABLE "${table}" ADD COLUMN "${column}" text`);
-      };
-      await addColumnIfMissing("documents", "sync_failure_code");
-      await addColumnIfMissing("local_intents", "failure_code");
-      await execSql(`
-        CREATE TABLE IF NOT EXISTS "local_sync_notices" (
-          "id" text PRIMARY KEY NOT NULL,
-          "kind" text NOT NULL,
-          "organization_id" text,
-          "object_id" text NOT NULL,
-          "refusal_code" text NOT NULL,
-          "message" text NOT NULL,
-          "created_at" text NOT NULL
-        )
-      `);
-      await execSql(
-        'CREATE INDEX IF NOT EXISTS "local_sync_notices_created_at_idx" ON "local_sync_notices" ("created_at")',
-      );
+      await migrateAddSyncRefusalCodesAndNotices(execSql, context);
+      if (await context.hasTable("local_intents")) {
+        await execSql(
+          `UPDATE "local_intents" SET "failure_code" = 'foreign_container_create' WHERE "lane" = 'container.create' AND "failure_code" IS NULL AND "last_error" LIKE 'Container create adoption was refused%'`,
+        );
+      }
     },
     version: 23,
   },

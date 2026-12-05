@@ -1,4 +1,4 @@
-import { and, count, eq, gte, inArray, ne, or } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, ne, or, sql } from "drizzle-orm";
 import { DOCUMENTS_APP_KIND } from "../../../data/documents/documentConstants";
 import { MAX_LORO_RUNTIME_ATTEMPTS } from "../../../data/documents/shared/sync/loroRuntimeFailureLedger";
 import {
@@ -16,6 +16,7 @@ import { getClientSQLitePersistenceRuntime } from "../../../data/sqlite/sqlitePe
 import { type ExecSql, ensureSqlTables } from "../../../data/sqlite/sqlSchema";
 import {
   parseSyncRefusalCode,
+  resolveIntentSyncStatusFallbackCode,
   type SyncAttentionCategory,
   type SyncRefusalCode,
 } from "../../../data/sync/syncAttention";
@@ -54,12 +55,10 @@ function resolvePlacementIntentRefusalCode(
     | undefined,
 ): SyncRefusalCode | null {
   if (!intent) return null;
-  const parsed = parseSyncRefusalCode(intent.failureCode);
-  if (parsed) return parsed;
-  if (intent.syncStatus === "unavailable") return "destination_deleted";
-  if (intent.syncStatus === "blocked") return "missing_local_container";
-  if (intent.syncStatus === "denied") return "move_access_denied";
-  return null;
+  return (
+    parseSyncRefusalCode(intent.failureCode) ??
+    resolveIntentSyncStatusFallbackCode(intent.syncStatus)
+  );
 }
 
 async function queryDocumentInfoSyncRows(execSql: ExecSql, localId: string) {
@@ -97,6 +96,12 @@ async function queryDocumentInfoSyncRows(execSql: ExecSql, localId: string) {
           eq(localIntents.localId, localId),
           inArray(localIntents.intentType, ["document.move", "document.link"]),
         ),
+      )
+      .orderBy(
+        sql`CASE ${localIntents.syncStatus} WHEN 'unavailable' THEN 0 WHEN 'blocked' THEN 1 WHEN 'denied' THEN 2 ELSE 3 END`,
+        sql`CASE WHEN ${localIntents.lastError} IS NOT NULL AND ${localIntents.lastError} != '' THEN 0 ELSE 1 END`,
+        desc(localIntents.updatedAt),
+        desc(localIntents.id),
       )
       .limit(1),
     db

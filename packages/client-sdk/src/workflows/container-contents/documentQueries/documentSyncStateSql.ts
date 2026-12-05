@@ -1,0 +1,106 @@
+import { CREATE_INTENT_HOLD_KINDS } from "../../../data/containers/shared/createIntentHoldMachine";
+import { LOCAL_INTENT_LANES } from "../../../data/sqlite/schema";
+import { INTENT_SYNC_STATUS_FALLBACK_REFUSAL_CODES } from "../../../data/sync/syncAttention";
+
+export const KNOWN_CREATE_HOLD_KINDS_SQL = Object.values(
+  CREATE_INTENT_HOLD_KINDS,
+)
+  .map((kind) => `'${kind}'`)
+  .join(", ");
+
+export function intentSyncStatusFallbackCaseSql(statusExpr: string): string {
+  const branches = Object.entries(INTENT_SYNC_STATUS_FALLBACK_REFUSAL_CODES)
+    .map(([status, code]) => `WHEN '${status}' THEN '${code}'`)
+    .join(" ");
+  return `CASE ${statusExpr} ${branches} ELSE NULL END`;
+}
+
+export function getContainerContentsDocumentPendingStateCtes(): string {
+  return `
+    document_pending_update_counts AS (
+      SELECT
+        local_id,
+        COUNT(*) AS pending_update_count
+      FROM document_history_updates
+      WHERE app_kind = 'documents' AND update_id IS NOT NULL
+      GROUP BY local_id
+    ),
+    document_pending_attachment_counts AS (
+      SELECT
+        local_id,
+        COUNT(*) AS pending_attachment_count,
+        COALESCE(SUM(byte_length), 0) AS pending_attachment_bytes
+      FROM document_pending_attachments
+      GROUP BY local_id
+    ),
+    document_placement_intent_ranked AS (
+      SELECT
+        local_id,
+        last_error,
+        failure_code,
+        sync_status,
+        CASE WHEN sync_status IN ('blocked', 'unavailable') THEN 1 ELSE 0 END AS is_blocked,
+        ROW_NUMBER() OVER (
+          PARTITION BY local_id
+          ORDER BY
+            CASE sync_status
+              WHEN 'unavailable' THEN 0
+              WHEN 'blocked' THEN 1
+              WHEN 'denied' THEN 2
+              ELSE 3
+            END ASC,
+            CASE WHEN last_error IS NOT NULL AND last_error != '' THEN 0 ELSE 1 END ASC,
+            updated_at DESC,
+            id DESC
+        ) AS rn
+      FROM local_intents
+      WHERE lane = '${LOCAL_INTENT_LANES.documentPlacement}'
+        AND intent_type IN ('document.move', 'document.link')
+        AND local_id IS NOT NULL
+    ),
+    document_placement_intent_state AS (
+      SELECT
+        local_id,
+        last_error,
+        failure_code,
+        sync_status,
+        is_blocked,
+        1 AS has_intent
+      FROM document_placement_intent_ranked
+      WHERE rn = 1
+    )
+  `;
+}
+
+export function getDocumentPendingStateJoinsSql(
+  localIdExpr = "d.local_id",
+): string {
+  return `
+    LEFT JOIN document_pending_update_counts document_updates
+      ON document_updates.local_id = ${localIdExpr}
+    LEFT JOIN document_pending_attachment_counts document_attachments
+      ON document_attachments.local_id = ${localIdExpr}
+    LEFT JOIN documents stored_document
+      ON stored_document.app_kind = 'documents'
+      AND stored_document.local_id = ${localIdExpr}
+    LEFT JOIN document_placement_intent_state placement_intent
+      ON placement_intent.local_id = ${localIdExpr}
+  `;
+}
+
+export const DOCUMENT_PENDING_STATE_JOINS_SQL =
+  getDocumentPendingStateJoinsSql("d.local_id");
+
+export const DOCUMENT_SYNC_STATE_COLUMNS_SQL = `
+    COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
+    COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
+    COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
+    COALESCE(NULLIF(placement_intent.last_error, ''), stored_document.sync_failure_message) AS sync_last_error,
+    COALESCE(
+      NULLIF(placement_intent.failure_code, ''),
+      ${intentSyncStatusFallbackCaseSql("placement_intent.sync_status")},
+      stored_document.sync_failure_code
+    ) AS sync_refusal_code,
+    COALESCE(placement_intent.is_blocked, 0) AS sync_blocked,
+    COALESCE(placement_intent.has_intent, 0) AS has_pending_intent
+`;

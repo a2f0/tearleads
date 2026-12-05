@@ -32,6 +32,21 @@ export const syncedContainerDocumentObjectSyncState: ContainerDocumentObjectSync
     status: "synced",
   };
 
+function resolveObjectSyncStatus(input: {
+  blocked: boolean;
+  category: SyncAttentionCategory | null;
+  lastError: string | null;
+  localOnly: boolean;
+}): ContainerDocumentObjectSyncStatus {
+  if (input.blocked) {
+    return "blocked";
+  }
+  if (input.lastError && input.category !== "waiting") {
+    return "error";
+  }
+  return input.localOnly ? "local-only" : "pending";
+}
+
 export function createContainerDocumentObjectSyncState(input: {
   blocked?: boolean | undefined;
   hasPendingIntent?: boolean | undefined;
@@ -44,6 +59,7 @@ export function createContainerDocumentObjectSyncState(input: {
 }): ContainerDocumentObjectSyncState {
   const blocked = input.blocked === true;
   const hasPendingIntent = input.hasPendingIntent === true;
+  const localOnly = input.localOnly === true;
   const lastError = input.lastError ?? null;
   const refusalCode =
     input.refusalCode ?? (lastError ? "server_rejected" : null);
@@ -51,32 +67,33 @@ export function createContainerDocumentObjectSyncState(input: {
   const pendingAttachmentCount = input.pendingAttachmentCount ?? 0;
   const pendingUpdateCount = input.pendingUpdateCount ?? 0;
 
-  if (
+  const isSynced =
     !blocked &&
     !hasPendingIntent &&
     !lastError &&
     !refusalCode &&
-    !input.localOnly &&
+    !localOnly &&
     pendingAttachmentBytes === 0 &&
     pendingAttachmentCount === 0 &&
-    pendingUpdateCount === 0
-  ) {
+    pendingUpdateCount === 0;
+  if (isSynced) {
     return syncedContainerDocumentObjectSyncState;
   }
 
+  const category = refusalCode ? classifySyncRefusalCode(refusalCode) : null;
+
   return {
-    category: refusalCode ? classifySyncRefusalCode(refusalCode) : null,
+    category,
     lastError,
     pendingAttachmentBytes,
     pendingAttachmentCount,
     pendingUpdateCount,
     refusalCode,
-    status: blocked
-      ? "blocked"
-      : lastError
-        ? "error"
-        : input.localOnly
-          ? "local-only"
-          : "pending",
+    status: resolveObjectSyncStatus({
+      blocked,
+      category,
+      lastError,
+      localOnly,
+    }),
   };
 }

@@ -202,6 +202,24 @@ test("document queries, search, pending writes, and document info surface typed 
       primaryRefusalCode: "destination_deleted",
       status: "blocked",
     });
+
+    // A waiting refusal (e.g. 2FA required) stays pending rather than flashing an error badge.
+    await moveIntents.enqueueMoveIntent({
+      documentId: "remote-doc-1",
+      localId: "local-doc-1",
+      sourceContainerId: "root",
+      targetContainerId: "folder-1",
+    });
+    await moveIntents.recordMoveIntentError({
+      code: "two_factor_required",
+      documentId: "remote-doc-1",
+      message: "The organization requires two-factor sign-in (403)",
+    });
+    expect(await queries.loadDocumentSyncState("local-doc-1")).toMatchObject({
+      category: "waiting",
+      refusalCode: "two_factor_required",
+      status: "pending",
+    });
   } finally {
     close();
   }

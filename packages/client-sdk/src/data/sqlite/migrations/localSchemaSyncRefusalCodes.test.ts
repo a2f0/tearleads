@@ -35,6 +35,13 @@ test("migration v23 adds typed refusal code columns and local_sync_notices", asy
         "updated_at" text NOT NULL
       )
     `);
+    await execSql(`
+      INSERT INTO "local_intents" (
+        "id", "lane", "subject_id", "intent_type", "sync_status", "last_error", "created_at", "updated_at"
+      ) VALUES
+        ('parked-foreign', 'container.create', 'folder-foreign', 'container.create', 'pending', 'Container create adoption was refused: signed by another user', '2026-12-05T00:00:00.000Z', '2026-12-05T00:00:00.000Z'),
+        ('normal-error', 'container.create', 'folder-normal', 'container.create', 'pending', 'Remote container create was rejected or unavailable', '2026-12-05T00:00:00.000Z', '2026-12-05T00:00:00.000Z')
+    `);
 
     await migrateLocalSchema(execSql);
 
@@ -47,10 +54,17 @@ test("migration v23 adds typed refusal code columns and local_sync_notices", asy
     const noticeTables = await execSql(
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'local_sync_notices'`,
     );
+    const backfilledIntents = await execSql(
+      `SELECT id, failure_code FROM "local_intents" ORDER BY id ASC`,
+    );
 
     expect(documentColumns).toEqual(["sync_failure_code"]);
     expect(intentColumns).toEqual(["failure_code"]);
     expect(noticeTables).toEqual([{ name: "local_sync_notices" }]);
+    expect(backfilledIntents).toEqual([
+      { failure_code: null, id: "normal-error" },
+      { failure_code: "foreign_container_create", id: "parked-foreign" },
+    ]);
   } finally {
     close();
   }

@@ -1,6 +1,7 @@
 import { CREATE_INTENT_HOLD_KINDS } from "../../../data/containers/shared/createIntentHoldMachine";
 import {
   parseSyncRefusalCode,
+  resolveIntentSyncStatusFallbackCode,
   type SyncRefusalCode,
 } from "../../../data/sync/syncAttention";
 import type { PendingWriteQueueOperationKind } from "./pendingWritesTypes";
@@ -35,14 +36,9 @@ export function resolvePendingWriteRefusalCode(input: {
   if (explicitCode) {
     return explicitCode;
   }
-  if (input.intentSyncStatus === "unavailable") {
-    return "destination_deleted";
-  }
-  if (input.intentSyncStatus === "blocked") {
-    return "missing_local_container";
-  }
-  if (input.intentSyncStatus === "denied") {
-    return "move_access_denied";
+  const fallback = resolveIntentSyncStatusFallbackCode(input.intentSyncStatus);
+  if (fallback) {
+    return fallback;
   }
   if (input.lastError !== null) {
     return input.operationKind === "revalidation"
