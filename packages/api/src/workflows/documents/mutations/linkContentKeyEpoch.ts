@@ -4,11 +4,11 @@ import { hasCommittedDocumentUpdate } from "./committedDocumentUpdates";
 import { DocumentMutationError } from "./errors";
 
 /**
- * A link carries no rotation baseline, so it may not advance the content-key
- * epoch of a document with committed updates: members of the new container
- * would hold only the new key and could not open the history. Sync refuses
- * the same advance without a covering baseline (#2365 finding 28). Honest
- * clients link at the current epoch and rotate only on unlink.
+ * An honest `document.link` adds a target wrap at the current content-key
+ * epoch via ML-KEM-1024 without rotating; only unlinks and stale-bundle heals
+ * rotate under Option C1. A link carries no rotation baseline, so it may not
+ * advance the content-key epoch of a document with committed updates (#2365
+ * finding 28).
  */
 export async function assertLinkKeepsCommittedContentKeyEpoch(input: {
   readonly contentKeyEpoch: number;

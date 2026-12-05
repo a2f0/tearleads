@@ -243,6 +243,15 @@ a connected runtime's stale copy always has something of its own left to oblige
 a read, and that every runtime's copy converges. See the
 [production mapping and negative controls](./SharedDatabaseListing.md).
 
+## Covering-Baseline Unlinks and Empty-Frontier Link Advances
+
+[`EmptyFrontierUnlink.tla`](./EmptyFrontierUnlink.tla)
+models the acceptance gates for covering-baseline unlinks and for links that
+advance the [content-key](../../docs/glossary/keys.md#content-key) epoch
+without a baseline (baseline-free unlinks use Option C1's
+[`DocumentKeyringReachability`](./DocumentKeyringReachability.md)). See the
+[mapping, negative controls, and bounds](./EmptyFrontierUnlink.md).
+
 ## Staged Baseline Commit
 
 [`StagedBaselineCommit.tla`](./StagedBaselineCommit.tla)

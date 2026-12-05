@@ -22,6 +22,7 @@ import {
   collectContainerKeksForDocumentSync,
   containerPathRefs,
   mergeTargetEnvelopes,
+  unwrapContainerKekPath,
   unwrapDocumentContentKeyFromBundle,
 } from "../../../data/documents/shared/projection";
 import {
@@ -244,26 +245,51 @@ async function resolveLinkSetContentKeyState(input: {
   return { contentKey, contentKeyEpoch, contentKeyRotated, priorEntries };
 }
 
-export async function buildMaterializedDocumentLinkSetMutationPlan(
-  input: {
-    author: DocumentCreateAuthor;
-    dekLogApi?: DocumentDekLogApi | undefined;
-    expectedSubtreeRoot?: SubtreePurgeRoot | undefined;
-    prepareBlobRewraps: (
-      targets: readonly DocumentContentKeyTarget[],
-    ) => Promise<BuildDocumentLinkSetMutationPlanInput["blobRewraps"]>;
-    contentKey?: Uint8Array | undefined;
-    eventId?: string | undefined;
-    execSql?: ExecSql | undefined;
-    operation: DocumentLinkSetMutationOperation;
-    signedAt?: string | undefined;
-    signedEvent?: AccessEvent | undefined;
-    targetContainerProjection: ContainerWriterProjectionResponse;
-    targetSecretKey: UnwrapSecretKey;
-    writerProjection: DocumentWriterProjectionResponse;
-  } & ProjectionVerificationOptions,
-): Promise<MaterializedDocumentLinkSetMutationPlan> {
-  const verificationOptions = projectionVerificationOptions(input);
+async function resolveLinkSetTargetKeks(input: {
+  readonly collectedKeks: ReadonlyMap<string, Uint8Array>;
+  readonly execSql?: ExecSql | undefined;
+  readonly operation: DocumentLinkSetMutationOperation;
+  readonly principalPolicyCache: PrincipalPolicyCache;
+  readonly targetContainerProjection: ContainerWriterProjectionResponse;
+  readonly targetSecretKey: UnwrapSecretKey;
+  readonly verificationOptions: ProjectionVerificationOptions;
+}): Promise<ReadonlyMap<string, Uint8Array>> {
+  if (input.operation !== "link") {
+    return input.collectedKeks;
+  }
+  const targetPathKeks = await unwrapContainerKekPath({
+    execSql: input.execSql,
+    knownContainerKeks: input.collectedKeks,
+    principalPolicyCache: input.principalPolicyCache,
+    projection: input.targetContainerProjection,
+    secretKey: input.targetSecretKey,
+    ...input.verificationOptions,
+  });
+  return new Map([...input.collectedKeks, ...targetPathKeks]);
+}
+
+type BuildMaterializedDocumentLinkSetMutationPlanInput = {
+  author: DocumentCreateAuthor;
+  dekLogApi?: DocumentDekLogApi | undefined;
+  expectedSubtreeRoot?: SubtreePurgeRoot | undefined;
+  prepareBlobRewraps: (
+    targets: readonly DocumentContentKeyTarget[],
+  ) => Promise<BuildDocumentLinkSetMutationPlanInput["blobRewraps"]>;
+  contentKey?: Uint8Array | undefined;
+  eventId?: string | undefined;
+  execSql?: ExecSql | undefined;
+  operation: DocumentLinkSetMutationOperation;
+  signedAt?: string | undefined;
+  signedEvent?: AccessEvent | undefined;
+  targetContainerProjection: ContainerWriterProjectionResponse;
+  targetSecretKey: UnwrapSecretKey;
+  writerProjection: DocumentWriterProjectionResponse;
+} & ProjectionVerificationOptions;
+
+async function verifyLinkSetMaterializationInputs(
+  input: BuildMaterializedDocumentLinkSetMutationPlanInput,
+  verificationOptions: ProjectionVerificationOptions,
+) {
   const principalPolicyCache: PrincipalPolicyCache = new Map();
   let writerAuthorization: DocumentWriterProjectionAuthorization | undefined;
   await assertDocumentWriterProjectionConsistent(input.writerProjection, {
@@ -290,6 +316,15 @@ export async function buildMaterializedDocumentLinkSetMutationPlan(
       ...input,
       principalPolicies: [...principalPolicyCache.values()],
     });
+  return { principalPolicyCache, writerAuthorization };
+}
+
+export async function buildMaterializedDocumentLinkSetMutationPlan(
+  input: BuildMaterializedDocumentLinkSetMutationPlanInput,
+): Promise<MaterializedDocumentLinkSetMutationPlan> {
+  const verificationOptions = projectionVerificationOptions(input);
+  const { principalPolicyCache, writerAuthorization } =
+    await verifyLinkSetMaterializationInputs(input, verificationOptions);
   const targetState = deriveDocumentLinkSetTargetState({
     operation: input.operation,
     targetContainerProjection: input.targetContainerProjection,
@@ -314,10 +349,19 @@ export async function buildMaterializedDocumentLinkSetMutationPlan(
       writerAuthorization,
       writerProjection: input.writerProjection,
     });
+  const targetKeks = await resolveLinkSetTargetKeks({
+    collectedKeks: collectedKeks.keksByEpochId,
+    execSql: input.execSql,
+    operation: input.operation,
+    principalPolicyCache,
+    targetContainerProjection: input.targetContainerProjection,
+    targetSecretKey: input.targetSecretKey,
+    verificationOptions,
+  });
   const targetEnvelopes = await buildLinkSetTargetEnvelopes(input, {
     contentKey,
     contentKeyEpoch,
-    knownContainerKeks: collectedKeks.keksByEpochId,
+    knownContainerKeks: targetKeks,
     targetState,
   });
 

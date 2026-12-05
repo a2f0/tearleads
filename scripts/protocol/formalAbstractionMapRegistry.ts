@@ -9,6 +9,7 @@ export const EXPECTED_ABSTRACTION_MAP_TABLES: Readonly<Record<string, number>> =
     "formal/document-sync/CatchUpCoordination.md": 1,
     "formal/document-sync/DocumentLanePolling.md": 1,
     "formal/document-sync/DocumentListingConvergence.md": 1,
+    "formal/document-sync/EmptyFrontierUnlink.md": 1,
     "formal/document-sync/MetadataListingConvergence.md": 1,
     "formal/document-sync/SharedDatabaseListing.md": 1,
     "formal/document-sync/VoidUpdateProgress.md": 1,

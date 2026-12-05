@@ -52,7 +52,7 @@ export function applyAcceptedHealSideEffects(input: {
   const acceptedHeal =
     (input.materializedPlan.rotationBaselineUpdateIds?.length ?? 0) > 0
       ? responseAcceptedRecoveryBaseline(input.materializedPlan, input.response)
-      : input.response.acceptedOutgoingUpdateIds.length > 0;
+      : true;
   if (
     !input.materializedPlan.healedStaleContentKeyBundle ||
     !acceptedHeal ||

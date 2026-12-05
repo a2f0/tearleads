@@ -7,4 +7,5 @@
 ALTER TABLE "document_content_key_epochs" ADD COLUMN "predecessor_bridge" jsonb;--> statement-breakpoint
 ALTER TABLE "document_content_key_epochs" ADD COLUMN "sealed_keyring" jsonb;--> statement-breakpoint
 ALTER TABLE "document_content_key_epochs" ADD COLUMN "signed_bundle" jsonb NOT NULL;--> statement-breakpoint
-ALTER TABLE "document_content_key_epochs" ADD COLUMN "bundle_hash" text NOT NULL;
+ALTER TABLE "document_content_key_epochs" ADD COLUMN "bundle_hash" text NOT NULL;--> statement-breakpoint
+ALTER TABLE "document_content_key_epochs" ADD CONSTRAINT "document_content_key_epochs_rotation_artifacts_complete" CHECK ((("document_content_key_epochs"."content_key_epoch" = 1 and "document_content_key_epochs"."predecessor_bridge" is null and "document_content_key_epochs"."sealed_keyring" is null) or ("document_content_key_epochs"."content_key_epoch" > 1 and "document_content_key_epochs"."predecessor_bridge" is not null and "document_content_key_epochs"."sealed_keyring" is not null)));

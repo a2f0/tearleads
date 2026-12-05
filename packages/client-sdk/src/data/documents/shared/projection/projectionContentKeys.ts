@@ -25,9 +25,11 @@ import {
   assertContainerKekPathCurrent,
   assertDocumentKekPathsCurrent,
 } from "../containerKek/containerKekCurrency";
-import { unwrapContainerKekPathWithHistoryFailures } from "../containerKek/containerKekPath";
+import {
+  unwrapContainerKekPath,
+  unwrapContainerKekPathWithHistoryFailures,
+} from "../containerKek/containerKekPath";
 import { ContainerKekHistoryUnavailableError } from "../containerKek/containerKekPathHistory";
-import { verifyContainerKekPathProjection } from "../containerKek/containerKekPathVerification";
 import { assertContainerKeyPublicKeyMatchesSecret } from "../containerKek/containerKekWrapping";
 import {
   type DocumentDekLogApi,
@@ -65,7 +67,7 @@ export async function wrapDocumentContentKeyForCreate(
   } & ProjectionVerificationOptions,
 ): Promise<DocumentContentKeyTargetEnvelope[]> {
   assertContainerKekPathCurrent(input.projection.containerKeks);
-  await verifyContainerKekPathProjection({
+  const unwrappedKeks = await unwrapContainerKekPath({
     execSql: input.execSql,
     knownContainerKeks: input.knownContainerKeks,
     persistVerificationCheckpoints: input.persistVerificationCheckpoints,
@@ -79,7 +81,7 @@ export async function wrapDocumentContentKeyForCreate(
   await assertContainerKeyPublicKeyMatchesSecret({
     containerId: target.containerId,
     containerKeyPublicKey: target.containerKeyPublicKey,
-    keyMaterial: input.knownContainerKeks?.get(target.containerKeyEpochId),
+    keyMaterial: unwrappedKeks.get(target.containerKeyEpochId),
   });
   const wrapped = await wrapContentKeyToContainerPublicKey({
     binding: {

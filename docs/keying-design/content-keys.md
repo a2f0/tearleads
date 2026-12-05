@@ -43,7 +43,11 @@ projection serves their current root-to-leaf signed access manifest paths
 (`linkedContainerPublicPaths`), the signed predecessor history and cited
 ancestor heads needed to verify each chain from genesis (in
 `documentContainerManifestHistory`), and public principal-policy evidence;
-read-only readers do not receive `linkedContainerPublicPaths`. This
+read-only readers do not receive `linkedContainerPublicPaths`, though
+`documentContainerManifestHistory` still carries signed structural container
+manifests cited by historical `signedBundle`s so readers can verify
+writer-signed content-key bundles (public structural metadata only, never keys
+or ciphertext). This
 intentionally discloses current and historical structural signed manifest
 fields for those co-linked containers (`containerId`, `parentContainerId`,
 `parentManifestHash`, `containerKeyEpochId`, `containerKeyPublicKey`,

@@ -326,12 +326,15 @@ async function harvestHistoricalKeyringsForMissingEpochs(input: {
       );
     if (!candidate) return;
     harvestedEpochs.add(candidate.contentKeyEpoch);
-    const targetedLog = await fetchDocumentDekLog({
-      apiClient: input.apiClient,
-      documentId: input.documentId,
-      keyringForEpoch: candidate.contentKeyEpoch,
-    });
-    const matched = targetedLog.epochs.find(
+    const targetedPage = await input.apiClient.getDocumentDekLog(
+      input.documentId,
+      {
+        afterKeyEpoch: candidate.contentKeyEpoch - 1,
+        keyringForEpoch: candidate.contentKeyEpoch,
+      },
+    );
+    if (!targetedPage || targetedPage.documentId !== input.documentId) continue;
+    const matched = targetedPage.epochs.find(
       (entry) => entry.contentKeyEpoch === candidate.contentKeyEpoch,
     );
     const candidateKey = input.recovered.get(candidate.contentKeyEpoch);

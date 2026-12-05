@@ -6,7 +6,9 @@ import type {
   SignedDocumentContentKeyBundle,
   WriteHeader,
 } from "@tearleads/crypto";
+import { sql } from "drizzle-orm";
 import {
+  check,
   index,
   integer,
   jsonb,
@@ -87,6 +89,10 @@ export const documentContentKeyEpochs = pgTable(
     uniqueIndex("document_content_key_epochs_document_epoch_idx").on(
       table.documentId,
       table.contentKeyEpoch,
+    ),
+    check(
+      "document_content_key_epochs_rotation_artifacts_complete",
+      sql`((${table.contentKeyEpoch} = 1 and ${table.predecessorBridge} is null and ${table.sealedKeyring} is null) or (${table.contentKeyEpoch} > 1 and ${table.predecessorBridge} is not null and ${table.sealedKeyring} is not null))`,
     ),
   ],
 );

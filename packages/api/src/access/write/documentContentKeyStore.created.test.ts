@@ -18,7 +18,10 @@ import {
   targetEnvelopes,
 } from "../../../test/helpers/documentContentKeyStoreFixtures";
 import { traceDocumentCreate } from "../../../test/helpers/documentCreateTouchFixture";
-import { fixtureDocumentContentKeyCommitment } from "../../../test/helpers/signedDocumentContentKeyBundleFixture";
+import {
+  fixtureDocumentContentKeyCommitment,
+  strayDocumentContentKeyEpochRow as strayEpoch,
+} from "../../../test/helpers/signedDocumentContentKeyBundleFixture";
 import {
   lockAccessManifestHeadsForShare,
   lockAccessManifestHeadsForUpdate,
@@ -246,38 +249,6 @@ test("a create stores its first bundle without re-reading what it wrote", async 
   }
 });
 
-const strayEpoch = (
-  documentId: string,
-  contentKeyCommitment: string,
-  contentKeyEpoch = 1,
-) => ({
-  bundleHash: "2".repeat(64),
-  contentKeyCommitment,
-  contentKeyEpoch,
-  documentId,
-  linkSetManifestHash: "0".repeat(64),
-  predecessorBridge: null,
-  sealedKeyring: null,
-  signedBundle: {
-    contentKeyCommitment,
-    contentKeyEpoch,
-    documentId,
-    linkSetManifestHash: "0".repeat(64),
-    authorizingManifestHashes: ["3".repeat(64)],
-    openingContainerManifestHashes: ["3".repeat(64)],
-    organizationId: "00000000-0000-4000-8000-000000000001",
-    predecessorBridgeHash: null as string | null,
-    sealedKeyringHash: null as string | null,
-    signature: "A".repeat(16),
-    signedAt: "2026-12-04T00:00:00.000Z",
-    signerDeviceId: "test-device",
-    signerKeyFingerprint: "4".repeat(64),
-    signerUserId: "00000000-0000-4000-8000-000000000101",
-    version: 1 as const,
-  },
-  targetHash: "1".repeat(64),
-});
-
 /**
  * Plant an epoch row the way every epoch writer writes one, dropping the
  * transaction's kept latest row first, so these tests never depend on
@@ -299,10 +270,31 @@ function storedEpochs(documentId: string) {
     .orderBy(asc(documentContentKeyEpochs.contentKeyEpoch));
 }
 
-// No flow leaves an epoch row for a document that has no row: purge deletes
-// a document's epochs before its row, and a bundle write needs the document's
-// head. These tests plant one anyway, and require a create's store to treat
-// it exactly as the ordinary store does.
+async function plantMatchingStrayEpoch(
+  tx: DatabaseTransaction,
+  documentId: string,
+  contentKeyCommitment: string,
+  matching: Awaited<ReturnType<typeof signedDocumentContentKeyBundleInput>>,
+) {
+  if (!matching.signedBundle) throw new Error("Expected signed bundle");
+  await plantStrayEpoch(tx, {
+    ...strayEpoch(documentId, contentKeyCommitment),
+    bundleHash: await computeDocumentContentKeyBundleHash(
+      matching.signedBundle,
+    ),
+    signedBundle: {
+      ...matching.signedBundle,
+      authorizingManifestHashes: [
+        ...matching.signedBundle.authorizingManifestHashes,
+      ],
+      openingContainerManifestHashes: [
+        ...matching.signedBundle.openingContainerManifestHashes,
+      ],
+    },
+  });
+}
+
+// Plant a stray epoch row anyway and verify create reconciles identically.
 for (const asCreate of [false, true]) {
   test(`a stray epoch row at the same epoch is reconciled the same way (create=${asCreate})`, async () => {
     // Same commitment: the row is carried, its metadata refreshed in place.
@@ -311,26 +303,13 @@ for (const asCreate of [false, true]) {
       db.transaction((tx) =>
         storeFirstBundle(tx, fixture, {
           asCreate,
-          beforeBundle: async (_targets, matching) => {
-            if (!matching.signedBundle) {
-              throw new Error("Expected signed bundle");
-            }
-            await plantStrayEpoch(tx, {
-              ...strayEpoch(fixture.documentId, matching.contentKeyCommitment),
-              bundleHash: await computeDocumentContentKeyBundleHash(
-                matching.signedBundle,
-              ),
-              signedBundle: {
-                ...matching.signedBundle,
-                authorizingManifestHashes: [
-                  ...matching.signedBundle.authorizingManifestHashes,
-                ],
-                openingContainerManifestHashes: [
-                  ...matching.signedBundle.openingContainerManifestHashes,
-                ],
-              },
-            });
-          },
+          beforeBundle: async (_targets, matching) =>
+            plantMatchingStrayEpoch(
+              tx,
+              fixture.documentId,
+              matching.contentKeyCommitment,
+              matching,
+            ),
         }),
       ),
     );
@@ -365,26 +344,13 @@ for (const asCreate of [false, true]) {
       db.transaction((tx) =>
         storeFirstBundle(tx, refused, {
           asCreate,
-          beforeBundle: async (_targets, matching) => {
-            if (!matching.signedBundle) {
-              throw new Error("Expected signed bundle");
-            }
-            await plantStrayEpoch(tx, {
-              ...strayEpoch(refused.documentId, "d".repeat(64)),
-              bundleHash: await computeDocumentContentKeyBundleHash(
-                matching.signedBundle,
-              ),
-              signedBundle: {
-                ...matching.signedBundle,
-                authorizingManifestHashes: [
-                  ...matching.signedBundle.authorizingManifestHashes,
-                ],
-                openingContainerManifestHashes: [
-                  ...matching.signedBundle.openingContainerManifestHashes,
-                ],
-              },
-            });
-          },
+          beforeBundle: async (_targets, matching) =>
+            plantMatchingStrayEpoch(
+              tx,
+              refused.documentId,
+              "d".repeat(64),
+              matching,
+            ),
         }),
       ),
     ).rejects.toThrow(

@@ -293,7 +293,11 @@ current root-to-leaf signed public access manifests
 (`linkedContainerPublicPaths`) together with their signed predecessor history,
 cited ancestor heads (in `documentContainerManifestHistory`), and public
 principal-policy evidence for co-linked containers outside its own access
-paths. Read-only readers do not receive `linkedContainerPublicPaths`.
+paths. Read-only readers do not receive `linkedContainerPublicPaths`, though
+`documentContainerManifestHistory` still supplies signed structural container
+manifests cited by historical `signedBundle`s so readers can verify
+writer-signed content-key bundles (public structural metadata only, never keys
+or ciphertext).
 
 This is an intentional structural-metadata trade-off to eliminate cross-boundary
 write deadlocks (`#3588` Option 2B): those signed manifests and their

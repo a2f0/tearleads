@@ -2974,7 +2974,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "document_content_key_epochs_rotation_artifacts_complete": {
+          "name": "document_content_key_epochs_rotation_artifacts_complete",
+          "value": "((\"document_content_key_epochs\".\"content_key_epoch\" = 1 and \"document_content_key_epochs\".\"predecessor_bridge\" is null and \"document_content_key_epochs\".\"sealed_keyring\" is null) or (\"document_content_key_epochs\".\"content_key_epoch\" > 1 and \"document_content_key_epochs\".\"predecessor_bridge\" is not null and \"document_content_key_epochs\".\"sealed_keyring\" is not null))"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.document_content_key_targets": {

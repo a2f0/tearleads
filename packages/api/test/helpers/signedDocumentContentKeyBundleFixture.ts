@@ -4,6 +4,8 @@ import {
   computeDocumentContentKeyKeyringHash,
   computeDocumentContentKeyPredecessorBridgeHash,
   createDocumentContentKeyPredecessorBridge,
+  DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE,
+  DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
   type DocumentContentKeyKeyring,
   type DocumentContentKeyPredecessorBridge,
   deriveDocumentContentKeyCommitment,
@@ -206,5 +208,65 @@ export async function buildSignedDocumentContentKeyBundleArtifacts(input: {
     predecessorBridge,
     sealedKeyring,
     signedBundle: toWireSignedBundle(signedBundle),
+  };
+}
+
+export function strayDocumentContentKeyEpochRow(
+  documentId: string,
+  contentKeyCommitment: string,
+  contentKeyEpoch = 1,
+) {
+  const predecessorBridge: DocumentContentKeyPredecessorBridge | null =
+    contentKeyEpoch > 1
+      ? {
+          documentId,
+          iv: "AAAAAAAAAAAAAAAA",
+          predecessorCommitment: "5".repeat(64),
+          predecessorEpoch: contentKeyEpoch - 1,
+          successorCommitment: contentKeyCommitment,
+          successorEpoch: contentKeyEpoch,
+          version: 1,
+          wrappedKey: "A".repeat(64),
+          wrappingSuite: DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
+        }
+      : null;
+  const sealedKeyring: DocumentContentKeyKeyring | null =
+    contentKeyEpoch > 1
+      ? {
+          contentKeyCommitment,
+          contentKeyEpoch,
+          documentId,
+          iv: "AAAAAAAAAAAAAAAA",
+          sealed: "A".repeat(64),
+          sealingSuite: DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE,
+          version: 1,
+        }
+      : null;
+  return {
+    bundleHash: "2".repeat(64),
+    contentKeyCommitment,
+    contentKeyEpoch,
+    documentId,
+    linkSetManifestHash: "0".repeat(64),
+    predecessorBridge,
+    sealedKeyring,
+    signedBundle: {
+      contentKeyCommitment,
+      contentKeyEpoch,
+      documentId,
+      linkSetManifestHash: "0".repeat(64),
+      authorizingManifestHashes: ["3".repeat(64)],
+      openingContainerManifestHashes: ["3".repeat(64)],
+      organizationId: "00000000-0000-4000-8000-000000000001",
+      predecessorBridgeHash: null as string | null,
+      sealedKeyringHash: null as string | null,
+      signature: "A".repeat(16),
+      signedAt: "2026-12-04T00:00:00.000Z",
+      signerDeviceId: "test-device",
+      signerKeyFingerprint: "4".repeat(64),
+      signerUserId: "00000000-0000-4000-8000-000000000101",
+      version: 1 as const,
+    },
+    targetHash: "1".repeat(64),
   };
 }
