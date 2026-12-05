@@ -16,6 +16,9 @@ two of its rules on purpose:
 - A scenario may expect security incidents. bob-and-alice requires an honest
   API to trip none; here a misbehaving or restored API often should.
 
+The operator's view of these results, with what to do before and after a
+restore, is [disaster recovery](../../docs/developer/operations/disaster-recovery.md).
+
 ## Outcomes
 
 Each fault ends in one of three outcomes, which a scenario asserts per device:
@@ -52,6 +55,11 @@ scenario in one file runs in sequence, and Bun runs each file in its own
 process with its own in-memory database, so files run in parallel. Against a
 shared Postgres database, run one file at a time.
 
+[`src/harness/storageLoss.ts`](src/harness/storageLoss.ts) empties the API's
+key-value store, as losing the `KeyValueStore` Durable Object would, and deletes
+the bytes of every blob from its blob store, as losing the R2 bucket's objects
+would. Each leaves the database as it was.
+
 [`src/harness/sharedFolder.ts`](src/harness/sharedFolder.ts) sets up the usual
 starting point (Alice shares a folder with one document with Bob, who has read
 it) and reads each device's incident and refusal codes.
@@ -64,6 +72,8 @@ it) and reads each device's incident and refusal codes.
 | `restoreRevocation` | Gaps: a restore that undoes a revocation leaves the revoking device with `rollback` incidents, unable to write the folder or revoke again; any device that never saw the revocation writes to the restored grant, and the revoked reader reads it. Undoing a group removal leaves the removing device unable to load its organization's groups. A fresh install re-applies the revocation, after which the original device records `equivocation` and stays stranded. |
 | `restoreDiscovery` | Gaps: discovery positions rewind with the database, so an existing reader never lists documents published at positions it already passed, even after a restart; a document created after the backup point is gone, and its creator cannot write it back without a signed purge proof. |
 | `restoreAccount` | Gap: an account registered after the backup point cannot sign in again. |
+| `keyValueStoreLoss` | Every session is gone: each device's next request is refused with `session_refresh_required`, and the device signs in again with its own keys and continues, with no incident. |
+| `blobLoss` | Gap: devices that downloaded an attachment keep it, but none uploads it again; a fresh install is refused with `409 Blob bytes not found` and never shows it, while the document's text keeps syncing. |
 
 ## Running
 

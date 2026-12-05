@@ -13,6 +13,12 @@ telemetry. For deployment topology, secrets, and release order, start with
 - [Soft-reset Terraform drift checks](soft-reset-drift.md): refreshed-resource
   drift checks run by the web-only soft-reset command.
 
+## Disaster recovery
+
+- [Disaster recovery](disaster-recovery.md): what devices do after a database
+  restore, a lost session store or blob bucket, or a compromised server, and
+  what to do before and after a restore.
+
 ## Support and diagnostics
 
 - [Root operator API](root-operator-api.md): internal `/root` staff routes,
