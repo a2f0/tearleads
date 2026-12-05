@@ -63,8 +63,9 @@ would. Each leaves the database as it was.
 
 [`src/harness/tampering.ts`](src/harness/tampering.ts) changes one row below
 the API, as a compromised database or a broken migration would, and returns a
-repair that puts it back: it flips a character of a committed update's
-ciphertext, or adds a field to a stored access manifest's signed state.
+repair that puts it back: it flips a character of the ciphertext inside a
+committed update's encrypted envelope, or adds a field to the newest stored
+access manifest's signed state.
 
 [`src/harness/sharedFolder.ts`](src/harness/sharedFolder.ts) sets up the usual
 starting point (Alice shares a folder with one document with Bob, who has read

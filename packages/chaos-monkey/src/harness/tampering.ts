@@ -22,10 +22,17 @@ function text(value: unknown, column: string): string {
   return value;
 }
 
+function field(value: unknown, name: string): unknown {
+  return typeof value === "object" && value !== null
+    ? Reflect.get(value, name)
+    : undefined;
+}
+
 /**
- * Flips one character of the newest committed update's ciphertext for
- * `documentId`, as a write below the API would: the row keeps its shape,
- * sequence, and hashes, so only a device that decrypts it can tell.
+ * Flips one character of the ciphertext inside the newest committed update's
+ * encrypted envelope for `documentId`, as a write below the API would. The
+ * envelope keeps its fields and JSON shape, and the row keeps its sequence
+ * and hashes, so only a device that checks the ciphertext can tell.
  */
 export async function corruptNewestUpdate(documentId: string): Promise<Repair> {
   const row = await onlyRow<"id" | "data">(
@@ -36,10 +43,21 @@ export async function corruptNewestUpdate(documentId: string): Promise<Repair> {
     "update",
   );
   const id = text(row.id, "update id");
-  const original = text(row.data, "ciphertext");
-  const middle = Math.floor(original.length / 2);
-  const flipped = original[middle] === "A" ? "B" : "A";
-  const corrupted = `${original.slice(0, middle)}${flipped}${original.slice(middle + 1)}`;
+  const original = text(row.data, "encrypted envelope");
+  const ciphertext = text(
+    field(JSON.parse(original), "ciphertext"),
+    "envelope ciphertext",
+  );
+  const middle = Math.floor(ciphertext.length / 2);
+  const flipped = `${ciphertext.slice(0, middle)}${ciphertext[middle] === "A" ? "B" : "A"}${ciphertext.slice(middle + 1)}`;
+  const quoted = `"ciphertext":${JSON.stringify(ciphertext)}`;
+  if (original.split(quoted).length !== 2) {
+    throw new Error("Expected the ciphertext field once in the envelope");
+  }
+  const corrupted = original.replace(
+    quoted,
+    `"ciphertext":${JSON.stringify(flipped)}`,
+  );
   await db.execute(
     sql`UPDATE public.document_updates SET encrypted_data = ${corrupted} WHERE id = ${id}`,
   );
@@ -60,7 +78,7 @@ export async function tamperNewestManifest(objectId: string): Promise<Repair> {
     sql`SELECT id::text AS id, state::text AS state
           FROM public.access_manifests
          WHERE object_id = ${objectId}
-         ORDER BY version DESC LIMIT 1`,
+         ORDER BY epoch DESC LIMIT 1`,
     "access manifest",
   );
   const id = text(row.id, "manifest id");

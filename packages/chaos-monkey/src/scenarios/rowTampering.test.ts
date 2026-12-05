@@ -22,21 +22,26 @@ afterEach(() => {
 
 test("a fresh install refuses a corrupted update and converges once it is repaired", async () => {
   world = await World.create();
-  const { alice, bob, document, bobDevice } = await sharedFolder(world);
+  const { alice, bob, document, aliceDevice, bobDevice } =
+    await sharedFolder(world);
   const ref = world.documentRef(document);
   await world.editDocument(alice, document, "seed\nsecond\n");
+  expect(await readText(bobDevice, ref)).toBe("seed\nsecond\n");
   const repair = await corruptNewestUpdate(document.documentId);
 
   const fresh = await world.newDevice(bob);
   expect(await readText(fresh, ref)).toBe("");
   expect(incidentCodes(fresh)).toContain("invalid_shape document.sync");
   await world.editDocument(alice, document, "seed\nsecond\nthird\n");
+  expect(await readText(bobDevice, ref)).toBe("seed\nsecond\nthird\n");
+  await world.editDocument(bob, document, "seed\nsecond\nthird\nbob\n");
+  expect(await readText(aliceDevice, ref)).toBe("seed\nsecond\nthird\nbob\n");
   expect(await readText(fresh, ref)).toBe("");
 
   await repair();
-  expect(await readText(fresh, ref)).toBe("seed\nsecond\nthird\n");
-  expect(await readText(bobDevice, ref)).toBe("seed\nsecond\nthird\n");
+  expect(await readText(fresh, ref)).toBe("seed\nsecond\nthird\nbob\n");
   expect(incidentCodes(fresh)).toContain("invalid_shape document.sync");
+  expect(incidentCodes(aliceDevice)).toEqual([]);
   expect(incidentCodes(bobDevice)).toEqual([]);
 }, 120_000);
 
@@ -48,6 +53,9 @@ test("a fresh install refuses a tampered access manifest and converges once it i
   const repair = await tamperNewestManifest(folder.id);
 
   await world.editDocument(alice, document, "seed\nwhile tampered\n");
+  expect(await readText(bobDevice, ref)).toBe("seed\nwhile tampered\n");
+  await world.editDocument(bob, document, "seed\nwhile tampered\nbob\n");
+  expect(await readText(aliceDevice, ref)).toBe("seed\nwhile tampered\nbob\n");
   const fresh = await world.newDevice(bob);
   expect(await readText(fresh, ref)).toBeNull();
   expect(incidentCodes(fresh)).toContain(
@@ -55,9 +63,7 @@ test("a fresh install refuses a tampered access manifest and converges once it i
   );
 
   await repair();
-  await world.editDocument(alice, document, "seed\nafter repair\n");
-  expect(await readText(fresh, ref)).toBe("seed\nafter repair\n");
-  expect(await readText(bobDevice, ref)).toBe("seed\nafter repair\n");
+  expect(await readText(fresh, ref)).toBe("seed\nwhile tampered\nbob\n");
   expect(incidentCodes(fresh)).toContain(
     "hash_mismatch container.destination.verify",
   );
