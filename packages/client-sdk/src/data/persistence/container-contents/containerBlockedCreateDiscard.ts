@@ -68,6 +68,11 @@ async function hasContainerChildrenOrDocuments(
       .from(documentContainerProjection)
       .where(eq(documentContainerProjection.containerId, containerId))
       .limit(1),
+    tx
+      .select({ id: localIntents.id })
+      .from(localIntents)
+      .where(eq(localIntents.targetContainerId, containerId))
+      .limit(1),
   ]);
   return checks.some((rows) => rows.length > 0);
 }

@@ -27,6 +27,7 @@ import {
 import { createPrincipalPolicyOperation } from "../../../../workflows/principals/principalPolicyService";
 import type { DocumentsRuntime } from "../../types";
 import { noopDocumentStorePersistenceEffects } from "../documentStore.testFixtures";
+import { relinkDocumentStore } from "../initialization/relinkDocumentStore";
 import { canWriteDocument, createDocumentStoreState } from "../state";
 import { captureDocumentStoreSyncGeneration } from "./syncGeneration";
 import {
@@ -301,6 +302,19 @@ test("verified remote purge wipes clean copies and preserves unsynced offline ed
     });
     expect(attempt).toBeNull();
     expect(dirty.logs).not.toContain("unavailable");
+    // Relinking/moving a remotely_purged copy into a container must be refused.
+    expect(
+      await relinkDocumentStore(
+        dirty.state,
+        {
+          accessEpoch: 1,
+          containerId: "folder-1",
+          documentId: "remote-dirty",
+          localId: "local-dirty",
+        },
+        () => undefined,
+      ),
+    ).toBeNull();
     clean.doc.free();
     dirty.doc.free();
   } finally {
