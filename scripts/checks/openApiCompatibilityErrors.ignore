@@ -1,1 +1,70 @@
-# Intentional flag-day OpenAPI compatibility exceptions (none currently active).
+# Issue #3588 (PR 5B): flag-day removal of baseline error codes (`document_sync_baseline_group_invalid`, `document_sync_checkpoint_coverage_conflict`, `document_unlink_rotation_baseline_stale`) and `baselineStageCode` from DocumentMutationErrorCode / DocumentMutationFailureResponse; remove once PR 5B merges to main.
+POST /containers/with-metadata-document added `subschema #2` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
+DELETE /containers/{containerId} added `subschema #2` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
+POST /containers/{containerId}/move added `subschema #2` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
+POST /containers/{containerId}/recite added `subschema #2` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
+POST /containers/{containerId}/rekey added `subschema #2` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
+POST /containers/{containerId}/revoke added `subschema #2` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
+POST /containers/{containerId}/share added `subschema #2` to the `anyOf[subschema #1]/code/anyOf[#/components/schemas/DocumentMutationErrorCode]/` response property `anyOf` list for the response status `409`
+POST /documents added `subschema #2` to the `code` response property `anyOf` list for the response status `404`
+POST /documents added `subschema #2` to the `code` response property `anyOf` list for the response status `409`
+POST /documents/{documentId}/link added `subschema #2` to the `code` response property `anyOf` list for the response status `404`
+POST /documents/{documentId}/link added `subschema #2` to the `code` response property `anyOf` list for the response status `409`
+GET /documents/{documentId}/purge added `subschema #2` to the `code` response property `anyOf` list for the response status `404`
+GET /documents/{documentId}/purge added `subschema #2` to the `code` response property `anyOf` list for the response status `409`
+POST /documents/{documentId}/purge added `subschema #2` to the `code` response property `anyOf` list for the response status `404`
+POST /documents/{documentId}/purge added `subschema #2` to the `code` response property `anyOf` list for the response status `409`
+POST /documents/{documentId}/unlink added `subschema #2` to the `code` response property `anyOf` list for the response status `404`
+POST /documents/{documentId}/unlink added `subschema #2` to the `code` response property `anyOf` list for the response status `409`
+# Issue #3588 (PR 5B): flag-day removal of baseline fields and baseline error codes from batched document-pull responses; remove once PR 5B merges to main.
+POST /documents/pulls/query added `subschema #1, subschema #3` to the `results/items/` response property `anyOf` list for the response status `200`
+# Issue #3588 (PR 5B / PR #3614 Minor #1): bound PublicContainerManifestPathWireResponse.containerKeyEpoch with minimum: 1 and maximum: MAX_CONTAINER_KEY_EPOCH (replaces exclusiveMinimum: 0 for integers); remove once PR 5B merges to main.
+POST /documents/writer-projections/query the `results/items/anyOf[subschema #1]/projection/linkedContainerPublicPaths/items/containerKeyEpoch` response property's exclusiveMinimum was unset from `0.00` for the response status `200`
+# Issue #3588 (PR 5B): flag-day removal of `"baseline"` from DocumentEditAttributionRangeResponse.authorityKind; remove once PR 5B merges to main.
+GET /documents/{documentId}/attribution/ranges added `subschema #1, subschema #2` to the response body `anyOf` list for the response status `200`
+# Issue #3588 (PR 5B): flag-day removal of the five document rotation baseline stage routes; remove once PR 5B merges to main.
+POST /documents/{documentId}/baseline-stages api path removed without deprecation
+DELETE /documents/{documentId}/baseline-stages/{baselineId} api path removed without deprecation
+GET /documents/{documentId}/baseline-stages/{baselineId} api path removed without deprecation
+PUT /documents/{documentId}/baseline-stages/{baselineId}/segments/{segmentIndex} api path removed without deprecation
+PUT /documents/{documentId}/baseline-stages/{baselineId}/segments/{segmentIndex}/write-header api path removed without deprecation
+# Issue #3588 (PR 5B): flag-day removal of rotation baseline fields (`baselineId`, `baselineSegmentCount`, `baselineSegmentIndex`, `baselineSegmentsDigest`, `coversThroughUpdateId`, `baselineStageId`, `rotationBaseline`, `historyMode`) from document write, sync, and pull request schemas; remove once PR 5B merges to main.
+POST /auth/register removed the request property `initialOrganizationMetadataContainer/initialMetadataSync/outgoingUpdates/items/baselineId` (shared schema: `DocumentCreateSeedRequest`, also at `initialRosterProfileContainer/initialMetadataSync/outgoingUpdates/items/baselineId`, `initialSystemContainers/items/initialMetadataSync/outgoingUpdates/items/baselineId` and 3 more)
+POST /auth/register removed the request property `initialOrganizationMetadataContainer/initialMetadataSync/outgoingUpdates/items/baselineSegmentCount` (shared schema: `DocumentCreateSeedRequest`, also at `initialRosterProfileContainer/initialMetadataSync/outgoingUpdates/items/baselineSegmentCount`, `initialSystemContainers/items/initialMetadataSync/outgoingUpdates/items/baselineSegmentCount` and 3 more)
+POST /auth/register removed the request property `initialOrganizationMetadataContainer/initialMetadataSync/outgoingUpdates/items/baselineSegmentIndex` (shared schema: `DocumentCreateSeedRequest`, also at `initialRosterProfileContainer/initialMetadataSync/outgoingUpdates/items/baselineSegmentIndex`, `initialSystemContainers/items/initialMetadataSync/outgoingUpdates/items/baselineSegmentIndex` and 3 more)
+POST /auth/register removed the request property `initialOrganizationMetadataContainer/initialMetadataSync/outgoingUpdates/items/baselineSegmentsDigest` (shared schema: `DocumentCreateSeedRequest`, also at `initialRosterProfileContainer/initialMetadataSync/outgoingUpdates/items/baselineSegmentsDigest`, `initialSystemContainers/items/initialMetadataSync/outgoingUpdates/items/baselineSegmentsDigest` and 3 more)
+POST /auth/register removed the request property `initialOrganizationMetadataContainer/initialMetadataSync/outgoingUpdates/items/coversThroughUpdateId` (shared schema: `DocumentCreateSeedRequest`, also at `initialRosterProfileContainer/initialMetadataSync/outgoingUpdates/items/coversThroughUpdateId`, `initialSystemContainers/items/initialMetadataSync/outgoingUpdates/items/coversThroughUpdateId` and 3 more)
+POST /blobs/{blobId}/attachment-bindings removed the request property `documentSync/baselineStageId`
+POST /blobs/{blobId}/attachment-bindings removed the request property `documentSync/historyMode`
+POST /blobs/{blobId}/attachment-bindings removed the request property `documentSync/outgoingUpdates/items/baselineId`
+POST /blobs/{blobId}/attachment-bindings removed the request property `documentSync/outgoingUpdates/items/baselineSegmentCount`
+POST /blobs/{blobId}/attachment-bindings removed the request property `documentSync/outgoingUpdates/items/baselineSegmentIndex`
+POST /blobs/{blobId}/attachment-bindings removed the request property `documentSync/outgoingUpdates/items/baselineSegmentsDigest`
+POST /blobs/{blobId}/attachment-bindings removed the request property `documentSync/outgoingUpdates/items/coversThroughUpdateId`
+POST /containers/with-metadata-document removed the request property `initialMetadataSync/outgoingUpdates/items/baselineId`
+POST /containers/with-metadata-document removed the request property `initialMetadataSync/outgoingUpdates/items/baselineSegmentCount`
+POST /containers/with-metadata-document removed the request property `initialMetadataSync/outgoingUpdates/items/baselineSegmentIndex`
+POST /containers/with-metadata-document removed the request property `initialMetadataSync/outgoingUpdates/items/baselineSegmentsDigest`
+POST /containers/with-metadata-document removed the request property `initialMetadataSync/outgoingUpdates/items/coversThroughUpdateId`
+POST /documents removed the request property `initialSync/outgoingUpdates/items/baselineId`
+POST /documents removed the request property `initialSync/outgoingUpdates/items/baselineSegmentCount`
+POST /documents removed the request property `initialSync/outgoingUpdates/items/baselineSegmentIndex`
+POST /documents removed the request property `initialSync/outgoingUpdates/items/baselineSegmentsDigest`
+POST /documents removed the request property `initialSync/outgoingUpdates/items/coversThroughUpdateId`
+POST /documents/pulls/query removed the request property `items/items/historyMode`
+POST /documents/{documentId}/link removed the request property `baselineStageId`
+POST /documents/{documentId}/link removed the request property `rotationBaseline`
+POST /documents/{documentId}/sync removed the request property `baselineStageId`
+POST /documents/{documentId}/sync removed the request property `historyMode`
+POST /documents/{documentId}/sync removed the request property `outgoingUpdates/items/baselineId`
+POST /documents/{documentId}/sync removed the request property `outgoingUpdates/items/baselineSegmentCount`
+POST /documents/{documentId}/sync removed the request property `outgoingUpdates/items/baselineSegmentIndex`
+POST /documents/{documentId}/sync removed the request property `outgoingUpdates/items/baselineSegmentsDigest`
+POST /documents/{documentId}/sync removed the request property `outgoingUpdates/items/coversThroughUpdateId`
+POST /documents/{documentId}/unlink removed the request property `baselineStageId`
+POST /documents/{documentId}/unlink removed the request property `rotationBaseline`
+POST /organizations removed the request property `initialOrganizationMetadataContainer/initialMetadataSync/outgoingUpdates/items/baselineId` (shared schema: `DocumentCreateSeedRequest`, also at `initialRosterProfileContainer/initialMetadataSync/outgoingUpdates/items/baselineId`, `initialSystemContainers/items/initialMetadataSync/outgoingUpdates/items/baselineId` and 3 more)
+POST /organizations removed the request property `initialOrganizationMetadataContainer/initialMetadataSync/outgoingUpdates/items/baselineSegmentCount` (shared schema: `DocumentCreateSeedRequest`, also at `initialRosterProfileContainer/initialMetadataSync/outgoingUpdates/items/baselineSegmentCount`, `initialSystemContainers/items/initialMetadataSync/outgoingUpdates/items/baselineSegmentCount` and 3 more)
+POST /organizations removed the request property `initialOrganizationMetadataContainer/initialMetadataSync/outgoingUpdates/items/baselineSegmentIndex` (shared schema: `DocumentCreateSeedRequest`, also at `initialRosterProfileContainer/initialMetadataSync/outgoingUpdates/items/baselineSegmentIndex`, `initialSystemContainers/items/initialMetadataSync/outgoingUpdates/items/baselineSegmentIndex` and 3 more)
+POST /organizations removed the request property `initialOrganizationMetadataContainer/initialMetadataSync/outgoingUpdates/items/baselineSegmentsDigest` (shared schema: `DocumentCreateSeedRequest`, also at `initialRosterProfileContainer/initialMetadataSync/outgoingUpdates/items/baselineSegmentsDigest`, `initialSystemContainers/items/initialMetadataSync/outgoingUpdates/items/baselineSegmentsDigest` and 3 more)
+POST /organizations removed the request property `initialOrganizationMetadataContainer/initialMetadataSync/outgoingUpdates/items/coversThroughUpdateId` (shared schema: `DocumentCreateSeedRequest`, also at `initialRosterProfileContainer/initialMetadataSync/outgoingUpdates/items/coversThroughUpdateId`, `initialSystemContainers/items/initialMetadataSync/outgoingUpdates/items/coversThroughUpdateId` and 3 more)

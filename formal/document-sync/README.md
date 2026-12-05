@@ -13,31 +13,16 @@ backoff. See the [mapping](./SyncLaneConcurrency.md).
 ## Document Keyring Reachability And Cross-Boundary Wrapping
 
 [`DocumentKeyringReachability.tla`](./DocumentKeyringReachability.tla) specifies
-the target `#3588` protocol for document content-key rotation via predecessor
-bridges and sealed DEK keyrings with ML-KEM-1024 cross-boundary target wrapping
+document content-key rotation via predecessor bridges and sealed DEK keyrings
+with ML-KEM-1024 cross-boundary target wrapping
 ([#3588](https://github.com/a2f0/tearleads/issues/3588)): single-folder writers
 rotate across linked folders without a spanning member, ancestor revocations
 carry multi-linked folders and path-currency checks block wrapping to stale
 KEKs, readers verify every unwrapped DEK against its epoch commitment, and
 retained members recover past poisoned bridges or keyrings via historical wraps
 (`UseWrapBackstop`). Two registered configurations and five single-rule
-negative controls verify the invariants ahead of the API/SDK wire cutover. See
-the [mapping, controls, and boundaries](./DocumentKeyringReachability.md).
-
-## Document Baseline Dominance
-
-[`BaselineDominance.tla`](./BaselineDominance.tla)
-models the no-data-loss gate for document sync baseline redirection: a
-normal-mode read may omit an older-epoch update only when a readable
-current-epoch baseline provably dominates it, and raw mode always serves the
-complete retained missing frontier. A baseline is a group of segments, and
-only a whole group is readable. `NoDataLoss` is stated against what the
-stored segments actually carry, and five controls show that the vector
-coverage check, the whole-group rule, coverage read from spans, raw-mode
-completeness, and keeping current-epoch updates each carry an invariant. The
-TypeScript parity suite checks the real dominance/redirect kernels against an
-independent componentwise-counter oracle on every push. See the
-[production mapping, bounds, and assumptions](./BaselineDominance.md).
+negative controls verify the invariants. See the
+[mapping, controls, and boundaries](./DocumentKeyringReachability.md).
 
 ## Deferred Document-Tail Settlement
 
@@ -70,14 +55,12 @@ can never apply, and records a processed cursor the server pulls after; a
 decoder upgrade or an older replaced state withholds the cursor so the device
 judges again. A Loro runtime failure leaves its update unsettled until enough
 process lifetimes have each failed it, and the user's reload, which the app
-asks for after a failure, starts the next one. A key rotation's rebuild of accepted
-history charges a death to the rotation, never an update, and a window the
-process outlives clears the attempts of the updates it read. It requires that
-no void update's operations are applied, that devices that processed the same
-log with the same judge and final voids agree, that a runtime failure voids no
-update before its bounded attempts with no clean read between them, that a
-rotation's death spends no update's attempts, and that every device eventually
-holds what a fresh reader on its decoder holds. See the
+asks for after a failure, starts the next one. A window the process outlives
+clears the attempts of the updates it read. It requires that no void update's
+operations are applied, that devices that processed the same log with the same
+judge and final voids agree, that a runtime failure voids no update before its
+bounded attempts with no clean read between them, and that every device
+eventually holds what a fresh reader on its decoder holds. See the
 [production mapping, negative controls, and bounds](./VoidUpdateProgress.md).
 
 ## Content-Key Commitment
@@ -92,19 +75,6 @@ targets, and a reader may be handed a stale key. It requires that every
 recorded verdict is the one the committed key gives, so readers agree, and that
 a reader whose wraps hold the committed keys eventually judges the whole log.
 See the [production mapping, negative controls, and bounds](./ContentKeyCommitment.md).
-
-## Rotation Baselines Past a False Op Span
-
-[`BaselineCursorCoverage.tla`](./BaselineCursorCoverage.tla)
-models the server's coverage checks for a rotation baseline over a log that
-can hold an overclaimed op span. A baseline signs its author's processed
-cursor only when the history it carries holds the frontier the cursor was
-recorded with, and the gate and the redirect weigh only updates committed
-after it. It
-requires that no accepted baseline lacks a truthful operation, that an author
-that judged the whole log is never refused, and that a new reader starts at
-the latest accepted baseline. See the
-[production mapping, negative controls, and bounds](./BaselineCursorCoverage.md).
 
 ## Document Peer Ownership
 
@@ -228,29 +198,6 @@ listing leaves the lane uncovered while still running the ask. TLC checks that
 a connected runtime's stale copy always has something of its own left to oblige
 a read, and that every runtime's copy converges. See the
 [production mapping and negative controls](./SharedDatabaseListing.md).
-
-## Covering-Baseline Unlinks and Empty-Frontier Link Advances
-
-[`EmptyFrontierUnlink.tla`](./EmptyFrontierUnlink.tla)
-models the acceptance gates for covering-baseline unlinks and for links that
-advance the [content-key](../../docs/glossary/keys.md#content-key) epoch
-without a baseline (baseline-free unlinks use Option C1's
-[`DocumentKeyringReachability`](./DocumentKeyringReachability.md)). See the
-[mapping, negative controls, and bounds](./EmptyFrontierUnlink.md).
-
-## Staged Baseline Commit
-
-[`StagedBaselineCommit.tla`](./StagedBaselineCommit.tla)
-models a rotation baseline uploaded ahead of time and committed by reference:
-a stage that takes segments in index order, the commit that places them ahead
-of an inline final segment under the manifest-head write lock, the sweep of
-expired stages, and a reader redirected to the latest whole group. TLC checks
-that no staged segment is served before its commit, that a committed group is
-whole and covers the committed frontier, that no delete removes a committed
-segment's payload, that a reader paging one baseline loses nothing when a
-newer one commits, and that a rotator eventually commits under bounded writes.
-See the
-[mapping, negative controls, and bounds](./StagedBaselineCommit.md).
 
 ## Attachment Key Reachability
 

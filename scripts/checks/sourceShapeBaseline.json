@@ -64,12 +64,12 @@
       "bytes": 59014
     },
     "docs/limits-hard.md": {
-      "lines": 369,
-      "bytes": 61713
+      "lines": 281,
+      "bytes": 44160
     },
     "docs/subsystems.md": {
       "lines": 140,
-      "bytes": 40744
+      "bytes": 40693
     },
     "formal/blob-attachments/StagePromotion.tla": {
       "lines": 503,
@@ -96,16 +96,16 @@
       "bytes": 24564
     },
     "packages/client-sdk/src/workflows/README.md": {
-      "lines": 598,
-      "bytes": 45524
+      "lines": 597,
+      "bytes": 45494
     },
     "packages/crypto/src/index.ts": {
-      "lines": 572,
-      "bytes": 18745
+      "lines": 568,
+      "bytes": 18587
     },
     "scripts/architecture/subsystems.ts": {
       "lines": 630,
-      "bytes": 24486
+      "bytes": 24435
     }
   },
   "suppressions": {

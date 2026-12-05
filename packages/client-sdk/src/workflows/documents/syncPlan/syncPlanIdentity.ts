@@ -215,13 +215,13 @@ function assertDocumentSyncRequestMode(
   hasContainerRekeys: boolean,
   hasOutgoingUpdates: boolean,
 ): void {
-  if (input.historyMode === "raw" && input.localVersionVector !== null) {
+  if (input.historyVerification === true && input.localVersionVector !== null) {
     throw new Error(
       "Document raw-history sync must start from a null version vector",
     );
   }
   const hasWrites = hasOutgoingUpdates || hasContainerRekeys;
-  if (input.historyMode === "raw" && hasWrites) {
+  if (input.historyVerification === true && hasWrites) {
     throw new Error("Document raw-history sync must be read-only");
   }
   if (input.pullCursor !== undefined && hasWrites) {
@@ -307,9 +307,6 @@ export async function buildDocumentSyncPlan(
     contentKeyEpoch: input.contentKeyBundle.contentKeyEpoch,
     expectedLinkSetManifestHash,
     expectedTargetHash,
-    ...(input.historyMode === undefined
-      ? {}
-      : { historyMode: input.historyMode }),
     ...(input.inlineRekeyCommitId === undefined
       ? {}
       : { inlineRekeyCommitId: input.inlineRekeyCommitId }),
@@ -318,7 +315,7 @@ export async function buildDocumentSyncPlan(
     outgoingUpdates,
     ...(input.processedThroughUpdateId === undefined ||
     input.localVersionVector === null ||
-    input.historyMode === "raw"
+    input.historyVerification === true
       ? {}
       : { processedThroughUpdateId: input.processedThroughUpdateId }),
     ...(input.pullCursor === undefined ? {} : { pullCursor: input.pullCursor }),
@@ -332,6 +329,9 @@ export async function buildDocumentSyncPlan(
     documentManifest: input.documentManifest,
     expectedLinkSetManifestHash,
     expectedTargetHash,
+    ...(input.historyVerification === true
+      ? { historyVerification: true }
+      : {}),
     minLsn: input.minLsn,
     organizationId,
     request,

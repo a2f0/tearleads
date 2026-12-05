@@ -15,7 +15,7 @@ import {
   type DocumentEditAttributionSegment,
   resolveEditAttribution,
 } from "../../documents/documentEditAttribution";
-import { booleanExpression, jsonTextProperty } from "../../utils/postgresSql";
+import { jsonTextProperty } from "../../utils/postgresSql";
 import {
   KeyingReadAccessError,
   resolveReadableDocumentAccess,
@@ -89,9 +89,6 @@ async function loadDocumentAttributionRows(
       writerKeyFingerprint: sql<
         string | null
       >`${jsonTextProperty(sql`${documentContentWriteHeaders.header}`, "writerKeyFingerprint")}`,
-      isBaseline: booleanExpression(
-        sql`${documentUpdates.baselineId} is not null`,
-      ),
     })
     .from(documents)
     .leftJoin(
@@ -159,7 +156,6 @@ function attributionSpanFromRow(
       "writerKeyFingerprint",
       span.updateId,
     ),
-    isBaseline: span.isBaseline,
     createdAt: span.updateCreatedAt.toISOString(),
     // Carried as stored. Only a range response returns it, and that is
     // where it is held to a timestamp; the compact response never reads it.

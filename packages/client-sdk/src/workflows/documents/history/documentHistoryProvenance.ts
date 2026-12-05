@@ -7,17 +7,14 @@ import type { DocumentEditAttributionRange } from "../../../data/documents/editA
  * edit-attribution range, so one reader resolves a history stop's uploader
  * and upload time from either source.
  *
- * `authorityKind` is `direct` when an ordinary signed upload first carried
- * the operations, and `baseline` when only a rotation baseline did: those
- * remain whatever the baseline's signer asserted. `writerUserId`,
- * `writerKeyFingerprint`, and `signedAt` come from the verified write header;
- * `createdAt` is the server's own, unsigned.
+ * `authorityKind` is `direct`. `writerUserId`, `writerKeyFingerprint`, and
+ * `signedAt` come from the verified write header; `createdAt` is the server's
+ * own, unsigned.
  */
 export type DocumentHistoryVerifiedRange = DocumentEditAttributionRange;
 
 /** An accepted update of a raw history, as its verified header declares it. */
 export interface CreditedHistoryUpdate {
-  readonly authorityKind: DocumentHistoryVerifiedRange["authorityKind"];
   readonly createdAt: string;
   readonly partialEndVersionVector: string;
   readonly partialStartVersionVector: string;
@@ -83,10 +80,9 @@ function comparePeerIds(left: string, right: string): number {
  * Credits every operation of a raw history to the earliest accepted update
  * that carried it. `updates` are the accepted updates in server order, whose
  * spans the import judge checked against their payloads. The same operation
- * can be carried again by a later update, as a rotation baseline carries
- * every peer from its first counter, so a later carrier is credited only with
- * the counters no earlier update covered. Ranges come back ordered by peer,
- * then counter.
+ * can be carried again by a later update (for example during recovery relay),
+ * so a later carrier is credited only with the counters no earlier update
+ * covered. Ranges come back ordered by peer, then counter.
  */
 export function creditDocumentHistoryUpdates(
   updates: readonly CreditedHistoryUpdate[],
@@ -99,7 +95,7 @@ export function creditDocumentHistoryUpdates(
       const covered = coveredByPeer.get(span.peerId) ?? [];
       for (const first of uncoveredSpans(covered, claim)) {
         ranges.push({
-          authorityKind: update.authorityKind,
+          authorityKind: "direct",
           createdAt: update.createdAt,
           endCounter: first.end,
           peerId: span.peerId,

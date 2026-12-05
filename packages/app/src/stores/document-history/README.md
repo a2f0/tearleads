@@ -64,8 +64,8 @@ unauthenticated documents have neither.
   stops mix), with logarithmic operation-count intensity along the stop index
   axis. A change is credited only when every one of its operations was
   first delivered by an ordinary upload from one signing identity. Offline,
-  unsynced, ambiguous, and rotation-baseline changes show no name. As
-  everywhere else, this is the uploader, not proof of who typed the change.
+  unsynced, and ambiguous changes show no name. As everywhere else, this is
+  the uploader, not proof of who typed the change.
 - **When.** A change records its writing device's own time, and a change
   cannot have been made after the server stored it. So the time shown is the
   lesser of the two
@@ -173,7 +173,6 @@ What a verdict does and does not prove is in the SDK's
   | Provenance | What the user reads | Meaning |
   | --- | --- | --- |
   | `direct` | "This change is in a signed upload." | An ordinary signed upload first carried every operation. |
-  | `baseline` | "This change is only in a key-rotation snapshot, as its signer asserted." | The server holds them all, but at least one only in a rotation baseline. |
   | `partial` | "Only part of this change is in the server's history." | The server holds some of the operations and not others. |
   | `absent` | "This change is not in the server's history." | No range covers it: an edit not uploaded yet, or one the server no longer holds. The check cannot tell which. |
 

@@ -50,7 +50,6 @@ test("a write retains its advanced linked head independently of the original lin
     signer: owner,
   });
   const { request } = await createSignedDocumentSyncRequest({
-    checkpoint: true,
     contentKeyCommitment: rotatedArtifacts.contentKeyCommitment,
     created,
     owner,

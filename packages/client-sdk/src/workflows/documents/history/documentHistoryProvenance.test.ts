@@ -15,7 +15,6 @@ function update(
   overrides: Partial<CreditedHistoryUpdate> = {},
 ): CreditedHistoryUpdate {
   return {
-    authorityKind: "direct",
     createdAt: `2026-11-25T00:00:0${updateId.length}.000Z`,
     partialEndVersionVector: encodeVersionVectorCounters(end),
     partialStartVersionVector: encodeVersionVectorCounters(start),
@@ -51,11 +50,11 @@ test("each operation is credited to the first accepted update that carried it", 
   ]);
 });
 
-test("a baseline is credited only with operations no earlier update carried", () => {
+test("an overlapping relay update is credited only with operations no earlier update carried", () => {
   const ranges = creditDocumentHistoryUpdates([
     update("a", {}, { [ALICE]: 2 }),
-    update("base", {}, { [ALICE]: 4, [BOB]: 1 }, { authorityKind: "baseline" }),
-    // An ordinary update served after the baseline does not take them back.
+    update("relay", {}, { [ALICE]: 4, [BOB]: 1 }),
+    // A later update does not take already-credited counters back.
     update("late", { [ALICE]: 2 }, { [ALICE]: 6 }),
   ]);
 
@@ -69,15 +68,15 @@ test("a baseline is credited only with operations no earlier update carried", ()
     ]),
   ).toEqual([
     [ALICE, 0, 2, "a", "direct"],
-    [ALICE, 2, 4, "base", "baseline"],
+    [ALICE, 2, 4, "relay", "direct"],
     [ALICE, 4, 6, "late", "direct"],
-    [BOB, 0, 1, "base", "baseline"],
+    [BOB, 0, 1, "relay", "direct"],
   ]);
   expect(ranges[1]).toMatchObject({
-    createdAt: "2026-11-25T00:00:04.000Z",
+    createdAt: "2026-11-25T00:00:05.000Z",
     signedAt: "2026-11-25T00:00:00.000Z",
-    writerKeyFingerprint: "base-key",
-    writerUserId: "base-user",
+    writerKeyFingerprint: "relay-key",
+    writerUserId: "relay-user",
   });
 });
 

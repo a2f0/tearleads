@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { containerCreateMetadataSeedRefinement } from "../documentCreateSeedRefinements";
-import { documentSyncRequestRotationRefinement } from "../documentSyncRefinements";
 import { organizationProvisioningContainerKeyringRefinement } from "../organizationProvisioningRefinements";
 import { organizationReadModelResponseRuntimeRefinements } from "../organizationReadModelRefinements";
 import {
@@ -79,7 +78,6 @@ export const createContainerWithMetadataDocumentOperation = defineJsonOperation(
     runtimeRefinements: [
       ...containerMutationRuntimeRefinements,
       containerCreateMetadataSeedRefinement,
-      documentSyncRequestRotationRefinement,
     ],
   },
 );

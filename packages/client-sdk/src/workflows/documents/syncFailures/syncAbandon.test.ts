@@ -47,8 +47,8 @@ test("a pull that lost its cursor part way starts over while paused", () => {
   ).toBe(false);
 });
 
-test("an explicit read of raw history runs while paused", () => {
+test("an explicit history verification read runs while paused", () => {
   expect(
-    isRoutinePullHeld({ ...routinePull, historyMode: "raw" }, "paused"),
+    isRoutinePullHeld({ ...routinePull, historyVerification: true }, "paused"),
   ).toBe(false);
 });

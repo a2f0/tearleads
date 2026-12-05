@@ -102,20 +102,12 @@ export function ExplorerDocumentInfoGeneralSection(params: {
   );
 }
 
-function formatContributorOps(contributor: {
-  opCount: number;
-  hasDirectAuthority: boolean;
-}): string {
-  const edits = `${contributor.opCount} ${
+function formatContributorOps(contributor: { opCount: number }): string {
+  return `${contributor.opCount} ${
     contributor.opCount === 1
       ? EXPLORER_LABELS.documentInfoContributorOpSingular
       : EXPLORER_LABELS.documentInfoContributorOpPlural
   }`;
-  // A contributor credited only via a rotation baseline segment is the first
-  // signed uploader of those ops, not a proven author — flag that distinction.
-  return contributor.hasDirectAuthority
-    ? edits
-    : `${edits} ${EXPLORER_LABELS.documentInfoContributorReasserted}`;
 }
 
 export function ExplorerDocumentInfoContributorsSection(
@@ -202,18 +194,6 @@ function formatCharacterCount(count: number): string {
   }`;
 }
 
-function formatBlameCharacters(writer: {
-  characterCount: number;
-  hasDirectAuthority: boolean;
-}): string {
-  const characters = formatCharacterCount(writer.characterCount);
-  // A writer credited only via a rotation baseline segment is the first signed
-  // uploader of those characters, not a proven author — flag that distinction.
-  return writer.hasDirectAuthority
-    ? characters
-    : `${characters} ${EXPLORER_LABELS.documentInfoContributorReasserted}`;
-}
-
 export function ExplorerDocumentInfoCharacterBlameSection(
   params: ExplorerAttributionLabelParams & {
     documentInfo: DocumentInfo | null;
@@ -248,7 +228,7 @@ export function ExplorerDocumentInfoCharacterBlameSection(
               params.attributionUserLabelResolver,
             )}
           >
-            {formatBlameCharacters(writer)}
+            {formatCharacterCount(writer.characterCount)}
           </MiniAppKeyValueRow>
         ))}
         {blame.unattributedCharacterCount > 0 ? (
@@ -302,15 +282,10 @@ function blameRunTitle(
   if (!range.writerUserId || !range.writerKeyFingerprint) {
     return EXPLORER_LABELS.documentInfoBlameUnattributedTitle;
   }
-  const identity =
+  return (
     getExplorerAttributionWriterTitle(range, resolveUserLabel) ??
-    `${range.writerUserId} · ${range.writerKeyFingerprint}`;
-  // A run credited only via a rotation baseline segment is the first signed
-  // uploader of that span, not a proven author — carry the same caveat the
-  // Contributors/Character Blame rows show.
-  return range.authorityKind === "baseline"
-    ? `${identity} ${EXPLORER_LABELS.documentInfoContributorReasserted}`
-    : identity;
+    `${range.writerUserId} · ${range.writerKeyFingerprint}`
+  );
 }
 
 export function ExplorerDocumentInfoBlameSection(

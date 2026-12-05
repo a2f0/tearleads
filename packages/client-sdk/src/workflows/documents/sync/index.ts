@@ -5,7 +5,6 @@ import type {
   SyncRemoteDocumentResult,
 } from "../../../data/documents/shared/sync/documentSyncTypes";
 import { isDocumentSyncUpdateIsolationError } from "../../../data/documents/shared/sync/documentSyncUpdateIsolation";
-import { continuedBaselineGroupRun } from "../../../data/documents/shared/sync/pullContinuation";
 import {
   type DocumentSyncPullContinuation,
   InvalidDocumentSyncPullContinuationError,
@@ -80,7 +79,7 @@ async function submitPlannedSyncAttempt(args: {
       pendingUpdates: args.pendingUpdates,
       plan: args.materializedPlan.plan,
       pull: {
-        historyMode: args.sync.historyMode,
+        historyVerification: args.sync.historyVerification,
         minLsn: args.sync.minLsn,
         // The cursor the pass started with: one invalidated during this pass
         // still marks a pull under way, which must be allowed to restart.
@@ -96,7 +95,7 @@ async function submitPlannedSyncAttempt(args: {
     if (
       error instanceof InvalidDocumentSyncPullContinuationError &&
       args.pullContinuation !== undefined &&
-      args.sync.historyMode !== "raw"
+      args.sync.historyVerification !== true
     ) {
       return "retry" as const;
     }
@@ -157,14 +156,17 @@ async function preparePersistedDocumentSync(
       resolveProjectionUserKey,
     );
     if (persisted?.kind === "completed") return persisted;
-    if (persisted?.kind === "not_completed" && input.historyMode !== "raw") {
+    if (
+      persisted?.kind === "not_completed" &&
+      input.historyVerification !== true
+    ) {
       pullContinuation = await invalidatePullCursor(input, pullContinuation);
     }
   } catch (error) {
     if (
       !(error instanceof InvalidDocumentSyncPullContinuationError) ||
       pullContinuation === undefined ||
-      input.historyMode === "raw"
+      input.historyVerification === true
     ) {
       throw error;
     }
@@ -286,7 +288,7 @@ async function runRemoteDocumentSyncAttempt(input: {
   }
   if (submitted === "retry") {
     assertRawContinuationCanRetry(
-      input.sync.historyMode,
+      input.sync.historyVerification,
       input.state.pullContinuation,
     );
     return retryRemoteSyncAttempt(input.sync, input.state.pullContinuation);
@@ -303,10 +305,6 @@ async function runRemoteDocumentSyncAttempt(input: {
     return recoveryOutcome(input.sync, submitted);
   }
   const result = await resolveSubmittedDocumentSyncResult({
-    baselineGroupRun: continuedBaselineGroupRun(
-      input.state.pullContinuation,
-      materializedPlan.plan.request.pullCursor,
-    ),
     materializedPlan,
     pendingUpdateIds: input.pendingUpdateIds,
     pullComplete: submitted.pullComplete,

@@ -46,7 +46,6 @@ export const EXPLORER_DOCUMENT_INFO_LABELS = {
   documentInfoContentTargetCountOther: "content targets",
   documentInfoContributorOpPlural: "ops",
   documentInfoContributorOpSingular: "op",
-  documentInfoContributorReasserted: "(re-asserted)",
   documentInfoContributorsHeading: "Contributors",
   documentInfoAttributionUnavailable:
     "Edit attribution could not be loaded. Try again after the next refresh.",
@@ -69,7 +68,6 @@ export const EXPLORER_DOCUMENT_INFO_LABELS = {
   documentInfoEditRangeUploadColumn: "Upload",
   documentInfoEditRangeAuthorityColumn: "Authority",
   documentInfoEditRangeAuthorityDirect: "Direct",
-  documentInfoEditRangeAuthorityReasserted: "Re-asserted",
   documentInfoCurrentManifestHashRow: "Current Manifest Hash",
   documentInfoDocumentIdRow: "Document ID",
   documentInfoDocumentKekTargetCountOne: "KEK target",

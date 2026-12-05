@@ -78,12 +78,6 @@ export {
   parseArtifactSigner,
   sameArtifactSignerDevice,
 } from "./core/artifactSigner";
-export {
-  computeDocumentBaselineSegmentsDigest,
-  type DocumentBaselineSegmentDigestEntry,
-  extendDocumentBaselineSegmentsDigest,
-  startDocumentBaselineSegmentsDigest,
-} from "./core/baselineSegmentsDigest";
 export * from "./core/canonical";
 export {
   computeAccessManifestBundleDigest,

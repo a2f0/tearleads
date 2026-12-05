@@ -61,7 +61,6 @@ export function toCoalesceableDocumentPullItem(
     input.outgoingUpdates.length > 0 ||
     input.supportsPullPagination !== true ||
     input.authorizingContainerPathRefs !== undefined ||
-    input.baselineStageId !== undefined ||
     input.containerRekeys !== undefined ||
     input.contentKeyBundle !== undefined ||
     input.inlineRekeyCommitId !== undefined ||
@@ -77,9 +76,6 @@ export function toCoalesceableDocumentPullItem(
     documentId,
     expectedLinkSetManifestHash: input.expectedLinkSetManifestHash,
     expectedTargetHash: input.expectedTargetHash,
-    ...(input.historyMode === undefined
-      ? {}
-      : { historyMode: input.historyMode }),
     localVersionVector: input.localVersionVector,
     ...(input.maxPageUpdates === undefined
       ? {}

@@ -138,20 +138,11 @@ Model-specific gaps:
 - `VoidUpdateProgress` lets honest writers depend only on earlier updates;
   a dishonest writer's forged dependency on a later update is outside it. It
   leaves out content keys and AEAD failures, which `ContentKeyCommitment`
-  checks, devices' own writes, and a payload that kills the process rather
-  than failing the runtime.
+  checks, and devices' own writes.
 - `ContentKeyCommitment` treats the key derivations and AES-GCM as ideal: a
   commitment names one key, and a plaintext hash matches under at most one.
   Its liveness covers a reader whose stored wraps hold the committed keys; a
   reader handed an equivocated wrap waits for a rotation.
-- `BaselineCursorCoverage` treats every reader as voiding exactly the
-  overclaims; decoders, dependencies, and runtime failures are
-  `VoidUpdateProgress`'s. A writer that signs a cursor past its own history
-  is outside it.
-- `StagedBaselineCommit` has one rotator and one document, so a foreign or
-  stale stage's refusals are not exercised, and it has no clock: expiries are
-  bounded, not timed. Its eventual commit holds under bounded writes and does
-  not show a rotation that keeps pace with an unbounded writer.
 - `DiscoveryLaneResumption` bounds crashes, deferrals, and post-sign-in peer
   writes, so its liveness properties check convergence to a quiescent server;
   `DocumentListingConvergence` covers content edits for documents the device

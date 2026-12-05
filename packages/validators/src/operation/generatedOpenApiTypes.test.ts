@@ -182,7 +182,7 @@ test("generated OpenAPI types match the document sync structural contract", () =
     IsNotEqual<
       NormalizeWireType<
         LooseWireObject<{
-          nested: LooseWireObject<{ baselineId?: string }>;
+          nested: LooseWireObject<{ optionalField?: string }>;
         }>
       >,
       NormalizeWireType<LooseWireObject<{ nested: LooseWireObject<object> }>>

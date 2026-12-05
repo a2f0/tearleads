@@ -27,12 +27,7 @@ import {
 } from "../../../access/read/documentContentKeyStore";
 import { readCommitCheckpoint } from "../../../documents/commitLsn";
 import {
-  resolveBaselineRedirectAfterSequence,
-  selectServedSyncUpdates,
-} from "../../../documents/documentSyncBaselineRedirect";
-import {
   type BatchMissingUpdatePageResult,
-  listDocumentsWithStoredBaselines,
   listMissingDocumentUpdatePagesBatch,
   readDocumentUpdateUpperBounds,
   readProcessedThroughSequences,
@@ -86,7 +81,6 @@ type SyncResponseWithoutCommit = Omit<
 interface PlannedPullItem {
   readonly contentKeyBundle: StoredDocumentContentKeyBundle;
   readonly documentId: string;
-  readonly effectivePlan: SyncPullPagePlan;
   readonly item: DocumentPullQueryItem;
   readonly pullIdentity: {
     readonly contentKeyEpoch: number;
@@ -115,7 +109,6 @@ function isPageByteCeilingError(error: unknown): boolean {
 
 async function planAuthorizedPullItem(input: {
   readonly cursorHmacKey: string;
-  readonly docsWithBaselines: ReadonlySet<string>;
   readonly entry: AuthorizedPullItem;
   readonly preloadedBundle: StoredDocumentContentKeyBundle | undefined;
   readonly processedThroughSequence: number;
@@ -149,22 +142,9 @@ async function planAuthorizedPullItem(input: {
       resolveDocumentUpdateCursorBounds(input.tx, { ...cursor, documentId }),
     upperBound: input.upperBound,
   });
-  const afterSequence =
-    item.historyMode === "raw" || !input.docsWithBaselines.has(documentId)
-      ? pullPagePlan.afterSequence
-      : await resolveBaselineRedirectAfterSequence({
-          afterSequence: pullPagePlan.afterSequence,
-          contentKeyEpoch: contentKeyBundle.contentKeyEpoch,
-          documentId,
-          executor: input.tx,
-          firstPage: item.pullCursor === undefined,
-          localVersionVector: item.localVersionVector,
-          upperBoundSequence: pullPagePlan.upperBoundSequence,
-        });
   return {
     contentKeyBundle,
     documentId,
-    effectivePlan: { ...pullPagePlan, afterSequence },
     item,
     pullIdentity,
     pullPagePlan,
@@ -194,20 +174,10 @@ async function buildItemPullResponseWithoutCommit(input: {
       "Document content key changed while building sync response",
     );
   }
-  const entries =
-    item.historyMode === "raw"
-      ? selectServedSyncUpdates({
-          baselineCoverage: null,
-          currentContentKeyEpoch: contentKeyBundle.contentKeyEpoch,
-          entries: materialized.entries,
-          historyMode: "raw",
-        })
-      : materialized.entries;
   return buildPaginatedSyncPullResponse({
     base: { acceptedOutgoingUpdateIds: [], documentId },
     cursorHmacKey: input.cursorHmacKey,
-    entries,
-    historyMode: item.historyMode,
+    entries: materialized.entries,
     identity: pullIdentity,
     loadContentKeyBundle: (epoch) =>
       getDocumentContentKeyBundle(documentId, epoch, input.tx),
@@ -232,10 +202,6 @@ async function planAuthorizedPullBatch(input: {
     input.tx,
   );
   const upperBounds = await readDocumentUpdateUpperBounds(input.tx, docIds);
-  const docsWithBaselines = await listDocumentsWithStoredBaselines(
-    input.tx,
-    docIds,
-  );
   const processedSequences = await readProcessedThroughSequences(
     input.tx,
     input.authorized.map((entry) => ({
@@ -249,7 +215,6 @@ async function planAuthorizedPullBatch(input: {
       plannedItems.push(
         await planAuthorizedPullItem({
           cursorHmacKey: input.cursorHmacKey,
-          docsWithBaselines,
           entry,
           preloadedBundle: preloadedBundles.get(
             documentContentKeyBundleCacheKey(
@@ -392,7 +357,7 @@ async function executeDocumentPullBatchTransaction(input: {
   const pagesByDocId = await listMissingDocumentUpdatePagesBatch(
     input.tx,
     plannedItems.map((planned) => ({
-      afterSequence: planned.effectivePlan.afterSequence,
+      afterSequence: planned.pullPagePlan.afterSequence,
       documentId: planned.documentId,
       localVersionVector: planned.item.localVersionVector,
       maxSerializedBytes: MAX_DOCUMENT_SYNC_RESPONSE_UPDATE_PAGE_BYTES,
@@ -400,7 +365,7 @@ async function executeDocumentPullBatchTransaction(input: {
         planned.item.maxPageUpdates ?? MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
         MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
       ),
-      upperBoundSequence: planned.effectivePlan.upperBoundSequence,
+      upperBoundSequence: planned.pullPagePlan.upperBoundSequence,
     })),
     input.budget?.maxBatchUpdateBytes ??
       MAX_DOCUMENT_SYNC_RESPONSE_UPDATE_PAGE_BYTES,

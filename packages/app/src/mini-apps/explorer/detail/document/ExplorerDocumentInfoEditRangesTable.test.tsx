@@ -64,7 +64,7 @@ const PEER_ID = "peer-0123456789-abcdefghij";
 const UPDATE_ID = "update-0123456789-abcdefghij";
 const WRITER_KEY = "fingerprint-0123456789-abcdefghij";
 const EDIT_RANGE = {
-  authorityKind: "baseline",
+  authorityKind: "direct",
   endCounter: 9,
   peerId: PEER_ID,
   startCounter: 4,
@@ -119,7 +119,7 @@ test("a folded edit range opens its peer, upload, and writer ids whole", () => {
     [EXPLORER_LABELS.infoRowDetailUploadSignedRow]:
       formatMiniAppDateTimeSeconds(EDIT_RANGE.signedAt),
     [EXPLORER_LABELS.documentInfoEditRangeAuthorityColumn]:
-      EXPLORER_LABELS.documentInfoEditRangeAuthorityReasserted,
+      EXPLORER_LABELS.documentInfoEditRangeAuthorityDirect,
   });
 });
 

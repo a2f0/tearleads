@@ -87,18 +87,18 @@ test("document mutations remain successful when realtime publication fails", asy
   }
 });
 
-test("atomic rotation baselines publish a lossy document update hint", async () => {
+test("document updates publish a lossy document update hint", async () => {
   const event = createDocumentUpdateCreatedEvent({
     documentId: "document-1",
     containerIds: ["trash", "root"],
     origin: ORIGIN,
-    updateIds: ["rotation-baseline-1"],
+    updateIds: ["update-1"],
   });
   expect(event).toEqual({
     type: "document_update_created",
     containerIds: ["trash", "root"],
     documentId: "document-1",
-    updateIds: ["rotation-baseline-1"],
+    updateIds: ["update-1"],
     origin: ORIGIN,
   });
 
@@ -113,7 +113,7 @@ test("atomic rotation baselines publish a lossy document update hint", async () 
         containerIds: ["root"],
         origin: ORIGIN,
         publish,
-        updateIds: ["rotation-baseline-1"],
+        updateIds: ["update-1"],
       }),
     ).resolves.toBeUndefined();
     expect(errorSpy).toHaveBeenCalledWith(

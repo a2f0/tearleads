@@ -8,7 +8,6 @@ import {
 } from "@tearleads/api-shared/schema";
 import type { DocumentAccessEventBody } from "@tearleads/crypto";
 import { computeAccessEventHash } from "@tearleads/crypto";
-import { encodeVersionVectorCounters } from "@tearleads/loro";
 import { createTestUser } from "@tearleads/test-utils";
 import type { DocumentLinkSetMutationRequest } from "@tearleads/validators/request";
 import { isDocumentLinkSetMutationResponse } from "@tearleads/validators/response";
@@ -22,10 +21,7 @@ import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
 } from "../../test/helpers/documentLinkMutation";
-import {
-  createSignedDocumentSyncRequest,
-  expectStaleAtomicUnlinkRollsBack,
-} from "../../test/helpers/documentUpdateRequests";
+import { createSignedDocumentSyncRequest } from "../../test/helpers/documentUpdateRequests";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import {
   asVerifiedContainerManifest,
@@ -186,17 +182,16 @@ async function linkDocumentWithCommittedUpdate() {
   return { child, createdDocument, linkedDocument, owner, root };
 }
 
-test("POST /documents/:documentId/unlink rotates without a baseline when carrying a signed bundle and DEK keyring", async () => {
+test("POST /documents/:documentId/unlink rotates with a signed bundle and DEK keyring", async () => {
   const { child, createdDocument, linkedDocument, owner, root } =
     await linkDocumentWithCommittedUpdate();
 
-  const missingBaselineRequest = await buildDocumentUnlinkRequest({
+  const unlinkRequest = await buildDocumentUnlinkRequest({
     child,
     linkedDocument,
     owner,
     root,
   });
-  delete missingBaselineRequest.rotationBaseline;
   // Unsigned rotation is refused even when targets are current.
   const unsignedResponse = await routeApp.request(
     `/documents/${createdDocument.id}/unlink`,
@@ -207,9 +202,9 @@ test("POST /documents/:documentId/unlink rotates without a baseline when carryin
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        ...missingBaselineRequest,
+        ...unlinkRequest,
         contentKeyBundle: {
-          ...missingBaselineRequest.contentKeyBundle,
+          ...unlinkRequest.contentKeyBundle,
           signedBundle: undefined,
         },
       }),
@@ -217,8 +212,8 @@ test("POST /documents/:documentId/unlink rotates without a baseline when carryin
   );
   expect(unsignedResponse.status).toBe(400);
 
-  // Baseline-free unlink succeeds with verified signedBundle + bridge + keyring.
-  const baselinelessResponse = await routeApp.request(
+  // Unlink succeeds with verified signedBundle + bridge + keyring.
+  const unlinkResponse = await routeApp.request(
     `/documents/${createdDocument.id}/unlink`,
     {
       method: "POST",
@@ -226,35 +221,13 @@ test("POST /documents/:documentId/unlink rotates without a baseline when carryin
         Authorization: `Bearer ${owner.token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(missingBaselineRequest),
+      body: JSON.stringify(unlinkRequest),
     },
   );
-  expect(baselinelessResponse.status).toBe(200);
-  const unlinked = await baselinelessResponse.json();
+  expect(unlinkResponse.status).toBe(200);
+  const unlinked = await unlinkResponse.json();
   expect(isDocumentLinkSetMutationResponse(unlinked)).toBe(true);
   expect(unlinked.contentKeyEpoch).toBe(linkedDocument.contentKeyEpoch + 1);
-});
-
-test("POST /documents/:documentId/unlink rolls back a stale atomic rotation baseline", async () => {
-  const { child, createdDocument, linkedDocument, owner, root } =
-    await linkDocumentWithCommittedUpdate();
-
-  await expectStaleAtomicUnlinkRollsBack({
-    buildRequest: () =>
-      buildDocumentUnlinkRequest({
-        child,
-        linkedDocument,
-        owner,
-        root,
-        // Covers another peer's operation but not the committed update. An
-        // empty baseline is refused before staleness is checked.
-        rotationBaselineCoverage: encodeVersionVectorCounters({
-          "4242": 1,
-        }),
-      }),
-    documentId: createdDocument.id,
-    token: owner.token,
-  });
 });
 
 test("POST /documents/:documentId/unlink advances a signed link-set manifest", async () => {
@@ -355,7 +328,7 @@ test("POST /documents/:documentId/unlink advances a signed link-set manifest", a
   );
 });
 
-test("POST /documents/:documentId/unlink accepts a baseline-less unlink for an empty committed frontier", async () => {
+test("POST /documents/:documentId/unlink accepts an unlink for an empty committed frontier", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
@@ -392,9 +365,6 @@ test("POST /documents/:documentId/unlink accepts a baseline-less unlink for an e
     owner,
     root,
   });
-  // A document with no committed updates has nothing for a rotation baseline
-  // to cover, so the unlink may omit it entirely.
-  delete unlinkRequest.rotationBaseline;
   const unlinkResponse = await routeApp.request(
     `/documents/${createdDocument.id}/unlink`,
     {
@@ -418,11 +388,11 @@ test("POST /documents/:documentId/unlink accepts a baseline-less unlink for an e
     root.kekState.containerId,
   ]);
 
-  const baselineRows = await db
+  const updateRows = await db
     .select({ id: documentUpdates.id })
     .from(documentUpdates)
     .where(eq(documentUpdates.documentId, createdDocument.id));
-  expect(baselineRows).toHaveLength(0);
+  expect(updateRows).toHaveLength(0);
 });
 
 test("POST /documents/:documentId/unlink rejects removing the final signed link", async () => {

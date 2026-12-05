@@ -48,24 +48,6 @@ test("a stop with no covering segment stays unknown", () => {
   ).toBeNull();
 });
 
-test("a stop delivered by a rotation baseline stays unknown", () => {
-  expect(
-    resolveDocumentHistoryStopWriter(
-      [segment({ authorityKind: "baseline" })],
-      STOP,
-    ),
-  ).toBeNull();
-  expect(
-    resolveDocumentHistoryStopWriter(
-      [
-        segment({ endCounter: 4 }),
-        segment({ authorityKind: "baseline", startCounter: 4 }),
-      ],
-      STOP,
-    ),
-  ).toBeNull();
-});
-
 test("a stop spanning two signing identities stays unknown", () => {
   expect(
     resolveDocumentHistoryStopWriter(
@@ -111,19 +93,6 @@ test("matching ends do not credit a stop whose middle someone else uploaded", ()
   ).toBeNull();
 });
 
-test("matching ends do not credit a stop whose middle a baseline delivered", () => {
-  expect(
-    resolveDocumentHistoryStopWriter(
-      [
-        segment({ endCounter: 3 }),
-        segment({ authorityKind: "baseline", endCounter: 5, startCounter: 3 }),
-        segment({ startCounter: 5 }),
-      ],
-      STOP,
-    ),
-  ).toBeNull();
-});
-
 test("matching ends do not credit a stop with an unattributed middle", () => {
   // Operations 3 and 4 have no segment at all.
   expect(
@@ -161,12 +130,11 @@ test("indexed stop writer resolver matches direct resolution across overlapping 
       writerUserId: "ada",
     }),
     segment({
-      authorityKind: "baseline",
       endCounter: 10,
       peerId: "8",
       startCounter: 0,
-      writerKeyFingerprint: "fp-bob",
-      writerUserId: "bob",
+      writerKeyFingerprint: "fp-carol",
+      writerUserId: "carol",
     }),
     segment({
       endCounter: 25,

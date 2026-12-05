@@ -147,7 +147,7 @@ test("selects native, proof, and infrastructure checks without skipping their de
   // vectors, so neither the TypeScript verifier nor the TLA+ models need Lean.
   for (const path of [
     "packages/crypto/src/keying/transparency/transparencyProofs.ts",
-    "formal/document-sync/BaselineDominance.tla",
+    "formal/document-sync/DocumentKeyringReachability.tla",
   ]) {
     expect(ciScopes([path]).proofs).toBe(false);
   }

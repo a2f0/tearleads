@@ -36,7 +36,7 @@ export function isPullUnderWay(
 export function isRoutinePullHeld(
   input: Pick<
     RemoteDocumentSyncPass,
-    | "historyMode"
+    | "historyVerification"
     | "isRemoteSyncBlocked"
     | "minLsn"
     | "pullContinuation"
@@ -45,7 +45,7 @@ export function isRoutinePullHeld(
   organizationId: string,
 ): boolean {
   return (
-    input.historyMode !== "raw" &&
+    input.historyVerification !== true &&
     !isPullUnderWay(input) &&
     input.minLsn !== undefined &&
     (input.isRemoteSyncBlocked?.(organizationId, "pull") ?? false)

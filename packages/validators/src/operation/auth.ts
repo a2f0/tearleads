@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { documentSyncRequestRotationRefinement } from "../documentSyncRefinements";
 import {
   organizationProvisioningRequestRuntimeRefinements,
   organizationProvisioningResponseRuntimeRefinements,
@@ -113,7 +112,6 @@ export const registerOperation = defineJsonOperation({
     200: RegistrationResponseSchema,
   },
   runtimeRefinements: [
-    documentSyncRequestRotationRefinement,
     ...organizationProvisioningRequestRuntimeRefinements,
     ...organizationProvisioningResponseRuntimeRefinements,
     ...registrationCommitCheckpointRefinements,

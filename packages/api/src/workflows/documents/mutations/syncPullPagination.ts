@@ -23,9 +23,8 @@ interface SyncPullIdentity {
 
 interface SyncPullCursorPayload extends SyncPullIdentity {
   readonly afterUpdateId: string;
-  readonly historyMode?: "raw" | undefined;
   readonly upperBoundUpdateId: string;
-  readonly version: 1 | 2;
+  readonly version: 1;
 }
 
 interface SyncPullCursor extends SyncPullCursorPayload {
@@ -43,20 +42,6 @@ type SyncPullCursorPayloadWire = readonly [
 ];
 type SyncPullCursorWire = readonly [
   ...payload: SyncPullCursorPayloadWire,
-  signature: string,
-];
-type RawSyncPullCursorPayloadWire = readonly [
-  version: 2,
-  historyMode: "raw",
-  contentKeyEpoch: number,
-  documentId: string,
-  linkSetManifestHash: string,
-  targetHash: string,
-  afterUpdateId: string,
-  upperBoundUpdateId: string,
-];
-type RawSyncPullCursorWire = readonly [
-  ...payload: RawSyncPullCursorPayloadWire,
   signature: string,
 ];
 
@@ -114,11 +99,8 @@ const pullCursorBodySchemas = [
   signatureSchema,
 ] as const;
 
-/** Version 1 is exactly 8 slots; raw-history version 2 is exactly 9. */
-const PullCursorWireSchema = z.union([
-  z.tuple([z.literal(1), ...pullCursorBodySchemas]),
-  z.tuple([z.literal(2), z.literal("raw"), ...pullCursorBodySchemas]),
-]);
+/** Version 1 is exactly 8 slots. */
+const PullCursorWireSchema = z.tuple([z.literal(1), ...pullCursorBodySchemas]);
 
 type PullCursorBody = readonly [
   contentKeyEpoch: number,
@@ -138,7 +120,7 @@ function pullCursorBody([
   afterUpdateId,
   upperBoundUpdateId,
   signature,
-]: PullCursorBody): Omit<SyncPullCursor, "historyMode" | "version"> {
+]: PullCursorBody): Omit<SyncPullCursor, "version"> {
   return {
     afterUpdateId,
     contentKeyEpoch,
@@ -155,29 +137,13 @@ function parsePullCursor(value: unknown): SyncPullCursor | undefined {
   if (!parsed.success) {
     return undefined;
   }
-  if (parsed.data[0] === 2) {
-    const [version, historyMode, ...body] = parsed.data;
-    return { ...pullCursorBody(body), historyMode, version };
-  }
   const [version, ...body] = parsed.data;
   return { ...pullCursorBody(body), version };
 }
 
 function cursorPayloadWire(
   cursor: SyncPullCursorPayload,
-): SyncPullCursorPayloadWire | RawSyncPullCursorPayloadWire {
-  if (cursor.version === 2 && cursor.historyMode === "raw") {
-    return [
-      cursor.version,
-      cursor.historyMode,
-      cursor.contentKeyEpoch,
-      cursor.documentId,
-      cursor.linkSetManifestHash,
-      cursor.targetHash,
-      cursor.afterUpdateId,
-      cursor.upperBoundUpdateId,
-    ];
-  }
+): SyncPullCursorPayloadWire {
   return [
     1,
     cursor.contentKeyEpoch,
@@ -219,19 +185,6 @@ function encodePullCursor(
   cursorHmacKey: string,
 ): string {
   const signature = signPullCursor(cursor, cursorHmacKey);
-  if (cursor.version === 2 && cursor.historyMode === "raw") {
-    return encodeCursor([
-      cursor.version,
-      cursor.historyMode,
-      cursor.contentKeyEpoch,
-      cursor.documentId,
-      cursor.linkSetManifestHash,
-      cursor.targetHash,
-      cursor.afterUpdateId,
-      cursor.upperBoundUpdateId,
-      signature,
-    ] satisfies RawSyncPullCursorWire);
-  }
   return encodeCursor([
     1,
     cursor.contentKeyEpoch,
@@ -247,14 +200,12 @@ function encodePullCursor(
 function cursorMatchesIdentity(
   cursor: SyncPullCursor,
   identity: SyncPullIdentity,
-  historyMode: DocumentSyncRequest["historyMode"],
 ): boolean {
   return (
     cursor.contentKeyEpoch === identity.contentKeyEpoch &&
     cursor.documentId === identity.documentId &&
     cursor.linkSetManifestHash === identity.linkSetManifestHash &&
-    cursor.targetHash === identity.targetHash &&
-    cursor.historyMode === historyMode
+    cursor.targetHash === identity.targetHash
   );
 }
 
@@ -332,9 +283,7 @@ export async function resolveSyncPullPagePlan(input: {
       "Document pull cursor authentication changed; restart the pull",
     );
   }
-  if (
-    !cursorMatchesIdentity(cursor, input.identity, input.request.historyMode)
-  ) {
+  if (!cursorMatchesIdentity(cursor, input.identity)) {
     throw documentSyncStateStale(
       "Document key state changed during paginated pull",
     );
@@ -365,7 +314,6 @@ export async function resolveSyncPullPagePlan(input: {
 export function createSyncPullPageResponse(input: {
   readonly cursorHmacKey: string | null;
   readonly hasMore: boolean;
-  readonly historyMode?: DocumentSyncRequest["historyMode"];
   readonly identity: SyncPullIdentity;
   readonly lastUpdateId: string | null;
   readonly plan: SyncPullPagePlan;
@@ -386,9 +334,8 @@ export function createSyncPullPageResponse(input: {
       {
         ...input.identity,
         afterUpdateId,
-        ...(input.historyMode === "raw" ? { historyMode: "raw" as const } : {}),
         upperBoundUpdateId,
-        version: input.historyMode === "raw" ? 2 : 1,
+        version: 1,
       },
       input.cursorHmacKey,
     );

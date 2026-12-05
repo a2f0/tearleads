@@ -27,7 +27,7 @@ export const subsystems: readonly Subsystem[] = [
     name: "Documents",
     package: "api",
     responsibility:
-      "Document update storage, version-vector spans, commit LSN, rotation-baseline markers, sync baseline redirect, and edit attribution.",
+      "Document update storage, version-vector spans, commit LSN, and edit attribution.",
     seam: "routes/documents; services/documents facade",
     paths: [
       `${api}/routes/documents/`,

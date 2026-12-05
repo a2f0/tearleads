@@ -80,7 +80,6 @@ async function runMoveRemoteContainerDocumentFixture(input: {
       rootProjection.containerId,
     ]);
     const submittedRequests: Array<{
-      hasRotationBaseline: boolean;
       operation: "link" | "unlink";
       targetContainerId: string;
     }> = [];
@@ -117,7 +116,6 @@ async function runMoveRemoteContainerDocumentFixture(input: {
         primeDocumentWriterProjection: () => {},
         linkDocument: async (documentId, request) => {
           submittedRequests.push({
-            hasRotationBaseline: request.rotationBaseline !== undefined,
             operation: "link",
             targetContainerId: String(
               Reflect.get(
@@ -155,7 +153,6 @@ async function runMoveRemoteContainerDocumentFixture(input: {
         },
         unlinkDocument: async (documentId, request) => {
           submittedRequests.push({
-            hasRotationBaseline: request.rotationBaseline !== undefined,
             operation: "unlink",
             targetContainerId: String(
               Reflect.get(
@@ -261,12 +258,10 @@ test("moveRemoteContainerDocument links the target before unlinking the current 
 
   expect(fixture.submittedRequests).toEqual([
     {
-      hasRotationBaseline: false,
       operation: "link",
       targetContainerId: fixture.siblingContainerId,
     },
     {
-      hasRotationBaseline: false,
       operation: "unlink",
       targetContainerId: fixture.rootContainerId,
     },
@@ -288,7 +283,6 @@ test("a generation change after link prevents every unlink leg", async () => {
   expect(fixture.moved).toBeNull();
   expect(fixture.submittedRequests).toEqual([
     {
-      hasRotationBaseline: false,
       operation: "link",
       targetContainerId: fixture.siblingContainerId,
     },

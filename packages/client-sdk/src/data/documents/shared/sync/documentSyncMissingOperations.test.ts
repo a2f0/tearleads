@@ -1,7 +1,4 @@
-// A void for want of a held operation names the operations the reader
-// lacked. The pass reads them to tell a rotation baseline's segment that
-// builds on a void one from a segment served without the ones it builds on
-// (`settleBaselineGroupVerdicts`).
+// A void for want of a held operation names the operations the reader lacked.
 import { expect, test } from "bun:test";
 import {
   createDocument,

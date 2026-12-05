@@ -5,7 +5,6 @@ import { BillingArea } from "./billing";
 import { BlobArea } from "./blobs";
 import { ContainerMutationArea } from "./containerMutations";
 import { ContainerReadArea } from "./containerReads";
-import { DocumentBaselineStageArea } from "./documentBaselineStages";
 import { DocumentArea } from "./documents";
 import { IdentityArea } from "./identities";
 import { OrganizationArea } from "./organizations";
@@ -45,7 +44,6 @@ export abstract class ApiClientAreas implements ApiClientSelf {
   protected readonly containerWrites: ContainerMutationArea;
   protected readonly containerReads: ContainerReadArea;
   protected readonly documents: DocumentArea;
-  protected readonly baselineStages: DocumentBaselineStageArea;
   protected readonly blobs: BlobArea;
   protected readonly projections: WriterProjectionArea;
 
@@ -71,7 +69,6 @@ export abstract class ApiClientAreas implements ApiClientSelf {
       this,
       this.projections.noteDocumentBatchSlotParked,
     );
-    this.baselineStages = new DocumentBaselineStageArea(context);
     this.blobs = new BlobArea(context);
   }
 }

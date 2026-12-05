@@ -68,9 +68,9 @@ async function ownerRowCount(documentId: string): Promise<number> {
 }
 
 // #3230 item 3: a member's ordinary writes may add peers across requests
-// until the document holds more than one statement's worth, and every later
-// rotation baseline carries all of them.
-test("a rotation baseline over more peers than one statement binds commits", async () => {
+// until the document holds more than one statement's worth, and a later update
+// re-asserting all of them must chunk its span rows.
+test("an update over more peers than one statement binds commits", async () => {
   const fixture = await sharedWriterDocument();
   const { owner, writer } = fixture;
   const first = peerIds(0, 7_000);
@@ -80,18 +80,15 @@ test("a rotation baseline over more peers than one statement binds commits", asy
     expect(claim.response.status).toBe(200);
   }
 
-  const baseline = await syncPeerSpans(
-    fixture,
-    owner,
-    [oneOpPerPeer([...first, ...second])],
-    { checkpoint: true },
-  );
+  const wide = await syncPeerSpans(fixture, owner, [
+    oneOpPerPeer([...first, ...second]),
+  ]);
 
-  expect(baseline.response.status).toBe(200);
-  const [baselineId] = baseline.updateIds;
-  if (!baselineId) throw new Error("Expected a baseline id");
-  expect(await committedUpdateIds([baselineId])).toEqual([baselineId]);
-  expect(await spanRowCount(baselineId)).toBe(14_000);
+  expect(wide.response.status).toBe(200);
+  const [wideId] = wide.updateIds;
+  if (!wideId) throw new Error("Expected an update id");
+  expect(await committedUpdateIds([wideId])).toEqual([wideId]);
+  expect(await spanRowCount(wideId)).toBe(14_000);
 }, 120_000);
 
 // A create's seed claims every peer it carries, as an organization's recovery

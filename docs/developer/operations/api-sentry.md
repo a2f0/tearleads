@@ -92,9 +92,7 @@ committed write stays committed. Process and native crashes remain outside this
 integration.
 
 The hourly [blob-GC](../../sync/attachment-retention.md#operations)
-(`blob.maintenance`) and expired [rotation-baseline
-stage](../../sync/document-rotation-baselines.md) cleanup
-(`document.maintenance`) steps, together with the per-minute [billing
+(`blob.maintenance`) step, together with the per-minute [billing
 maintenance](../billing/revenuecat-billing.md#billing-maintenance-worker) runs
 scheduled by the Worker's Cron Triggers, use the same diagnostics configuration
 and report their own swallowed maintenance failures independently so one step

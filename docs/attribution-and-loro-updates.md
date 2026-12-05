@@ -39,10 +39,10 @@ each outgoing update into an encrypted payload and visible signed metadata
   fresh 12-byte IV and a `contentKeyCommitment`. The server never decrypts it.
 - **Visible signed metadata**: `partialStartVersionVector`,
   `partialEndVersionVector`, `dependencyVersionVector`, a per-record keyed
-  `plaintextHash`, optional rotation-baseline segment fields, and a device-
-  signed `writeHeader` committing to the `contentKeyEpoch`, ciphertext hash,
-  metadata hash, access manifest hash, key-target hash, writer user ID, device
-  ID, signing-key fingerprint, and `signedAt`.
+  `plaintextHash`, and a device-signed `writeHeader` committing to the
+  `contentKeyEpoch`, ciphertext hash, metadata hash, access manifest hash,
+  key-target hash, writer user ID, device ID, signing-key fingerprint, and
+  `signedAt`.
 
 ![A local edit produces Loro operations tagged with peer ID and counter. The client encrypts the update bytes under a per-record key derived from the document DEK and signs a write header over the ciphertext hash, version-vector spans, dependency vector, and writer identity. The server verifies signatures, peer ownership, and dependencies without decrypting, and commits the ciphertext, spans, and signed header in one Postgres transaction.](diagrams/loro-update-envelope.svg)
 
@@ -59,10 +59,10 @@ before committing ([peer ownership](sync/peer-ownership.md)):
   otherwise the request rolls back with `409 document_sync_dependency_uncommitted`.
 - **Peer ownership**: the first committed update that extends an unowned peer
   claims that peer in `document_peer_owners` for the writer's user. Any writer
-  may re-assert already-committed counters (as a
-  [rotation baseline](re-keying.md#document-moves-attachments-and-offline-edits)
-  does), but extending past a peer's committed frontier is reserved for its
-  [peer owner](glossary/sync.md#peer-owner) (`409 document_sync_peer_owned`).
+  may re-assert already-committed counters (for example during full-history
+  recovery or relay), but extending past a peer's committed frontier is
+  reserved for its [peer owner](glossary/sync.md#peer-owner)
+  (`409 document_sync_peer_owned`).
 
 Accepted updates commit atomically to `document_updates` (which assigns a
 monotonic receive `sequence` and server `createdAt`), `document_update_spans`
@@ -84,24 +84,18 @@ sync.
 ## Resolving edit attribution
 
 Multiple updates can declare overlapping spans for the same `(peerId, counter)`:
-for example, when access shrinks and a member writes a rotation baseline
-re-asserting the full history from counter `0` under a fresh DEK. Crediting the
-latest or widest update would let a re-asserter take credit for earlier
-writers' work.
+for example, when a member relays or re-publishes already-committed history
+after a remote reset. Crediting the latest or widest update would let a
+re-uploader take credit for earlier writers' work.
 
 To prevent that, the server resolves each peer's spans in server receive order
 (`document_updates.sequence`) and assigns every counter interval exclusively to
 the **earliest** covering upload
 ([edit-attribution resolver](../packages/api/src/documents/documentEditAttribution.ts)).
-Each resolved interval also carries an `authorityKind`:
+Each resolved interval carries `authorityKind: "direct"`, naming the signer of
+the earliest upload that delivered those operations.
 
-- **`direct`**: the earliest covering update was an ordinary incremental
-  upload.
-- **`baseline`**: the earliest covering update was a rotation baseline segment
-  (`baseline_id IS NOT NULL`). This names the member who signed the baseline,
-  not necessarily the original author.
-
-![Three updates arrive in receive order: Alice uploads counters 0 to 7 and 7 to 14 on peer P1 directly, then Bob uploads a rotation baseline re-asserting 0 to 14 on P1 and introducing 0 to 6 on peer P2. Earliest-covering-span resolution keeps P1 0 to 14 credited to Alice as direct authority and credits Bob only for P2 0 to 6 as baseline authority. Per-upload ranges keep each upload separate; compact segments merge adjacent same-authority ranges.](diagrams/attribution-earliest-span.svg)
+![Three updates arrive in receive order: Alice uploads counters 0 to 7 and 7 to 14 on peer P1, then Bob uploads a recovery update re-asserting 0 to 14 on P1 and introducing 0 to 6 on peer P2. Earliest-covering-span resolution keeps P1 0 to 14 credited to Alice and credits Bob only for P2 0 to 6. Per-upload ranges keep each upload separate; compact segments merge adjacent same-authority ranges.](diagrams/attribution-earliest-span.svg)
 
 The API exposes two read-authorized endpoints over this resolved timeline
 ([attribution route](../packages/api/src/routes/documents/attribution.ts),
@@ -141,8 +135,7 @@ annotations are computed locally by joining those two inputs.
 Each view reads Loro metadata at the granularity that container provides:
 
 - **Contributor op counts**: sums `endCounter - startCounter` per signing
-  identity (`writerUserId` and `writerKeyFingerprint`), separated into direct
-  and baseline ops
+  identity (`writerUserId` and `writerKeyFingerprint`)
   ([contributor summary](../packages/client-sdk/src/data/documents/editAttribution.ts)).
   Because op totals count historical operations, a contributor remains listed
   even if all of their text was later deleted.
@@ -187,25 +180,22 @@ writers when bounds are reached (see
 | Character blame scan | 50,000 UTF-16 units ([`MAX_BLAME_CHARACTER_COUNT`](../packages/client-sdk/src/workflows/container-contents/attribution/documentCharacterBlame.ts)) | [`computeDocumentBlame`](../packages/client-sdk/src/workflows/container-contents/attribution/documentCharacterBlame.ts) returns `null` so large notes do not stall opening Document Info; contributor op counts remain available. |
 | Verified raw history | 20,000 updates ([`MAX_VERIFIED_HISTORY_UPDATES`](../packages/client-sdk/src/workflows/documents/history/documentHistoryRawPull.ts)) | `verifyHistory` returns `unavailable` with reason `too_large`. |
 
-When attribution is incomplete, the UI distinguishes three cases:
+When attribution is incomplete, the UI distinguishes two cases:
 
 - **Unattributed**: local edits not yet synced, operations whose earliest
   covering upload was locally voided, or map fields whose peer spans
   conflicting signing identities.
-- **(re-asserted)**: ranges with `authorityKind: "baseline"`, identifying the
-  signed uploader of a rotation baseline rather than the original author.
 - **Unavailable or truncated**: offline, unsynced, or over-limit documents omit
   blame while keeping the rest of Document Info readable.
 
 ### Verifying provenance on demand
 
-Standard attribution endpoints trust the server's indexed spans, and ordinary
-sync can skip older ciphertext when a rotation baseline covers earlier history.
-Calling `documents.verifyHistory` pulls the document's full raw update stream
-from a null version, verifies every write header signature, hash, key
-commitment, and decoded Loro span locally, rebuilds the document from scratch,
-compares it operation-for-operation against local history, and computes
-locally verified per-upload ranges
+Standard attribution endpoints trust the server's indexed spans. Calling
+`documents.verifyHistory` pulls the document's full update stream from a null
+version, verifies every write header signature, hash, key commitment, and
+decoded Loro span locally, rebuilds the document from scratch, compares it
+operation-for-operation against local history, and computes locally verified
+per-upload ranges
 ([history provenance](../packages/client-sdk/src/workflows/documents/history/documentHistoryProvenance.ts),
 [history verification](developer/client-sdk/document-history.md#verifying-history)).
 
@@ -216,8 +206,7 @@ locally verified per-upload ranges
   commit order (authenticated client-side when confirmed by `verifyHistory`,
   subject to the server-omission limit below).
 - **Does not prove who typed an edit**: an authorized uploader's batch can
-  carry operations created by another peer, and `baseline` segments only prove
-  who signed the re-assertion.
+  carry operations created by another peer.
 - **Does not detect server omission**: a server that withholds updates is
   outside the protocol's availability guarantees
   ([security boundaries](security-guarantees/boundaries.md#availability-is-out-of-scope)).

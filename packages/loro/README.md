@@ -42,11 +42,10 @@ document when a reader imports them in order through
 segment when the caller asks for it, so a caller that hands each one on never
 holds the history twice. Each segment carries its index and the vectors
 [`getUpdateVersionVectors`](src/document.ts) reads from it. An empty document
-has no segments. The client SDK's rotation writer calls it to cut the history a
-rotation proved into the segments of a
-[rotation baseline](../../docs/glossary/keys.md#rotation-baseline), and the API
-walks a baseline group's declared spans by the rule
-[`historySegmentsImportInOrder`](src/historySegments.ts) states.
+has no segments. Callers use it to split a document's history into bounded
+update segments (such as remote reset and peer rebase planning), and
+[`historySegmentsImportInOrder`](src/historySegments.ts) states the ordering
+rule those segments satisfy.
 
 - **Cuts.** A segment may start and end at any counter of any peer: between
   changes, inside a change, or inside one long text or list insert. The
@@ -140,7 +139,7 @@ and the sync judge rest on both, so two things must hold:
   updates, or pieces cut at any counter. A false difference fails an honest
   device's rotation proof or voids an honest update.
 - **Two histories that differ in anything that matters never share one.** A
-  false equality lets a forged update or baseline pass as the genuine one.
+  false equality lets a forged update pass as the genuine one.
 
 ### Units
 
@@ -240,7 +239,7 @@ to each commit, never read from the clock) and the way each holder was fed.
 ## Import refusals
 
 Import blobs through `importUpdates` and [`importSnapshot`](src/document.ts),
-never through a document's own `import`. A rotation baseline's segments are
+never through a document's own `import`. History segments are
 update blobs and go through `importUpdates`. Loro throws its refusals as bare
 strings; these helpers name the ones callers act on:
 

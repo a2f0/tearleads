@@ -25,12 +25,10 @@ function isDocumentUnlink(documentId: string) {
 }
 
 interface UnlinkRequestBodyShape {
-  baselineStageId?: unknown;
   contentKeyBundle?: {
     sealedKeyring?: DocumentContentKeyKeyring | null;
     signedBundle?: Record<string, unknown>;
   };
-  rotationBaseline?: unknown;
 }
 
 function flipFirstBase64Byte(encoded: string): string {
@@ -90,12 +88,12 @@ function poisonKeyring(signingPrivateKey: Uint8Array) {
 }
 
 // #3588 Option C1 end-to-end:
-// Across multiple baseline-free rotations (epochs 1 -> 2 -> 3), every rotation
-// seals `predecessorBridge` + `sealedKeyring` under the new DEK and signs the
+// Across multiple rotations (epochs 1 -> 2 -> 3), every rotation seals
+// `predecessorBridge` + `sealedKeyring` under the new DEK and signs the
 // bundle with the writer's ML-DSA-87 key. A brand-new cold Bob device recovers
 // all historical DEKs from epoch 3's `sealedKeyring` in O(1) without calling
-// `/dek-log` and replays v1 + v2 + v3 with zero rotation baselines.
-test("cold device opens O(1) sealed DEK keyring across baseline-free rotations with zero baselines", async () => {
+// `/dek-log` and replays v1 + v2 + v3.
+test("cold device opens O(1) sealed DEK keyring across rotations", async () => {
   world = await World.create();
   const alice = await world.register("alice");
   const bob = await world.register("bob");
@@ -121,13 +119,13 @@ test("cold device opens O(1) sealed DEK keyring across baseline-free rotations w
   const aliceDevice = alice.devices[0];
   if (!aliceDevice) throw new Error("Expected Alice initial device");
 
-  // Epoch 1 -> Epoch 2 (baseline-free unlink of folderB).
+  // Epoch 1 -> Epoch 2 (unlink of folderB).
   await world.linkDocument(alice, document, folderB);
   await world.unlinkDocument(alice, document, folderB);
   expect(await world.contentKeyEpoch(alice, document)).toBe(2);
   await world.editDocument(alice, document, "v2 epoch 2");
 
-  // Epoch 2 -> Epoch 3 (baseline-free unlink of folderC).
+  // Epoch 2 -> Epoch 3 (unlink of folderC).
   await world.linkDocument(alice, document, folderC);
   await world.unlinkDocument(alice, document, folderC);
   expect(await world.contentKeyEpoch(alice, document)).toBe(3);
@@ -139,8 +137,7 @@ test("cold device opens O(1) sealed DEK keyring across baseline-free rotations w
   expect(unlinkExchanges).toHaveLength(2);
   for (const exchange of unlinkExchanges) {
     const body = exchange.body as UnlinkRequestBodyShape;
-    expect(body.rotationBaseline).toBeUndefined();
-    expect(body.baselineStageId).toBeUndefined();
+    expect(body.contentKeyBundle?.sealedKeyring).toBeTruthy();
   }
 
   // Verify GET /documents/{id}/dek-log serves all 3 signed epochs with bridges.
@@ -170,7 +167,7 @@ test("cold device opens O(1) sealed DEK keyring across baseline-free rotations w
 }, 300_000);
 
 // #3588 Option C1 `WrapBackstop` + automatic keyring repair end-to-end:
-// Compromised writer Mallory opens epoch 2 baseline-free with a poisoned
+// Compromised writer Mallory opens epoch 2 with a poisoned
 // `sealedKeyring` ciphertext under Mallory's valid ML-DSA-87 signature.
 // Cold Bob still recovers v1 + v2 via retained wraps / `WrapBackstop`; when
 // Alice later revokes Mallory and rotates to epoch 3, Alice's heal fetches
@@ -214,7 +211,7 @@ test("poisoned sealed DEK keyring recovers via WrapBackstop dek-log and self-hea
     throw new Error("Expected Mallory signing key pair");
   }
 
-  // Compromised Mallory unlinks folderB baseline-free with a poisoned keyring.
+  // Compromised Mallory unlinks folderB with a poisoned keyring.
   malloryDevice.transport.rewriteRequests(
     isDocumentUnlink(document.documentId),
     poisonKeyring(mallorySigningPrivateKey),

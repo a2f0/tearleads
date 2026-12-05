@@ -191,10 +191,6 @@ test("loadDocumentInfo reads remote attribution contributors and segments", asyn
         writerUserId: "writer-1",
         writerKeyFingerprint: "fp-1",
         opCount: 5,
-        directOpCount: 5,
-        baselineOpCount: 0,
-        hasDirectAuthority: true,
-        hasBaselineAuthority: false,
       },
     ]);
     expect(info.remoteInfo?.attributionRevision).toBe(1);

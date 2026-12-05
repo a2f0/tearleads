@@ -1,6 +1,6 @@
 # Sync and Document Replication
 
-Deep-dive specifications for Loro document replication, key rotation baselines,
+Deep-dive specifications for Loro document replication, content-key rotation,
 conflict integrity, and client sync convergence. For high-level orientation,
 start with the [protocol specification](../protocol-specification.md),
 [how re-keying works](../re-keying.md),
@@ -21,10 +21,9 @@ start with the [protocol specification](../protocol-specification.md),
 
 - [Document link and sync protocol](document-link-and-sync-protocol.md):
   link-set manifests and container-derived document access.
-- [Document rekey, rebaselines, and write history](document-rekey-and-audit-history.md):
-  content-key rotation, offline merges, and signed write headers.
-- [Document rotation baselines](document-rotation-baselines.md): baseline
-  segment groups, staging, and serving rules.
+- [Document rekey, content-key rotation, and write history](document-rekey-and-audit-history.md):
+  content-key rotation via sealed DEK keyrings, offline merges, and signed
+  write headers.
 - [Document purge verification](document-purge-verification.md): signed
   terminal purge events and verification rules.
 - [Attachment retention](attachment-retention.md): blob lifecycle and retention

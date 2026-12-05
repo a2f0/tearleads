@@ -63,7 +63,7 @@ export const EXPLORER_DOCUMENT_HISTORY_LABELS = {
   documentHistoryTimeUnknown: "Time not recorded",
   documentHistoryUnattributedLane: "Unattributed",
   documentHistoryUnattributedLaneTitle:
-    "Changes with no single direct signed upload (local, unsynced, or rotation snapshot).",
+    "Changes with no single direct signed upload (local or unsynced).",
   documentHistoryUploadedBy: "Uploaded by",
   documentHistoryUnavailable:
     "This document has no history on this device yet.",
@@ -81,8 +81,6 @@ export const EXPLORER_DOCUMENT_HISTORY_LABELS = {
     "This device's copy differs from the signed uploads.",
   documentHistoryVerifyProvenance: {
     absent: "This change is not in the server's history.",
-    baseline:
-      "This change is only in a key-rotation snapshot, as its signer asserted.",
     direct: "This change is in a signed upload.",
     partial: "Only part of this change is in the server's history.",
   },

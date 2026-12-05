@@ -121,62 +121,10 @@ test("document sync request guard preserves permissive envelope behavior", () =>
 test("document sync request guard preserves cross-field rules", () => {
   const valid = createSyncRequest();
   const update = valid.outgoingUpdates[0];
-  const incompleteCheckpointRequest = {
-    ...valid,
-    outgoingUpdates: [{ ...update, baselineSegmentIndex: 0 }],
-  };
-  const oneSegmentBaseline = {
-    baselineId: "550e8400-e29b-41d4-a716-446655440222",
-    baselineSegmentCount: 1,
-    baselineSegmentIndex: 0,
-    baselineSegmentsDigest: "ab".repeat(32),
-  };
 
   expect(isDocumentSyncRequest({})).toBe(false);
   expect(isDocumentSyncRequest({ outgoingUpdates: "invalid" })).toBe(false);
 
-  expect(
-    isDocumentSyncRequest({
-      ...valid,
-      outgoingUpdates: [
-        {
-          ...update,
-          ...oneSegmentBaseline,
-        },
-      ],
-    }),
-  ).toBe(true);
-  for (const outOfRange of [
-    { baselineSegmentIndex: 4096 },
-    { baselineSegmentIndex: -1 },
-    { baselineSegmentIndex: 0.5 },
-    { baselineSegmentCount: 0 },
-    { baselineSegmentCount: 4097 },
-    { baselineSegmentsDigest: "AB".repeat(32) },
-    { baselineId: "not-a-uuid" },
-  ]) {
-    expect(
-      isDocumentSyncRequest({
-        ...valid,
-        outgoingUpdates: [{ ...update, ...oneSegmentBaseline, ...outOfRange }],
-      }),
-    ).toBe(false);
-  }
-  expect(isDocumentSyncRequest(incompleteCheckpointRequest)).toBe(false);
-  const incompleteCheckpointResult = DocumentSyncRequestSchema.safeParse(
-    incompleteCheckpointRequest,
-  );
-  expect(incompleteCheckpointResult.success).toBe(false);
-  if (!incompleteCheckpointResult.success) {
-    expect(incompleteCheckpointResult.error.issues).toEqual([
-      {
-        code: "custom",
-        message:
-          "baseline fields must be absent, mark a baseline segment, or mark a baseline's final segment",
-        path: ["outgoingUpdates", 0],
-      },
-    ]);
-  }
   expect(
     isDocumentSyncRequest({
       ...valid,
@@ -424,43 +372,6 @@ test("document sync response guard preserves permissive envelope behavior", () =
       updates: [{ ...update, accessEpoch: 1e-10 }],
     }),
   ).toBe(false);
-});
-
-test("document sync response guard preserves baseline segment rules", () => {
-  const valid = createSyncResponse();
-  const update = valid.updates[0];
-  const incompleteCheckpointResponse = {
-    ...valid,
-    updates: [{ ...update, baselineSegmentIndex: 0 }],
-  };
-
-  expect(
-    isDocumentSyncResponse({
-      ...valid,
-      updates: [
-        {
-          ...update,
-          baselineId: "550e8400-e29b-41d4-a716-446655440222",
-          baselineSegmentIndex: 0,
-        },
-      ],
-    }),
-  ).toBe(true);
-  expect(isDocumentSyncResponse(incompleteCheckpointResponse)).toBe(false);
-  const incompleteCheckpointResult = DocumentSyncResponseSchema.safeParse(
-    incompleteCheckpointResponse,
-  );
-  expect(incompleteCheckpointResult.success).toBe(false);
-  if (!incompleteCheckpointResult.success) {
-    expect(incompleteCheckpointResult.error.issues).toEqual([
-      {
-        code: "custom",
-        message:
-          "baseline fields must be absent, mark a baseline segment, or mark a baseline's final segment",
-        path: ["updates", 0],
-      },
-    ]);
-  }
 });
 
 test("document sync response schema preserves signed and extension fields", () => {

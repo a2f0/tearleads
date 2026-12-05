@@ -9,7 +9,7 @@ test("loadDocumentAttributionRanges forwards pagination and returns the page", a
     hasMore: false,
     items: [
       {
-        authorityKind: "baseline",
+        authorityKind: "direct",
         createdAt: "2030-01-01T10:00:00.000Z",
         endCounter: 8,
         peerId: "peer-1",

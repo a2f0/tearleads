@@ -443,10 +443,7 @@ async function saveContainerMetadataPage(
           metadataState.record.lastCommitLsn ??
           null,
         metadataDocumentId: input.documentId,
-        pullContinuation: readPullContinuation(
-          synced.response,
-          synced.baselineGroupRun,
-        ),
+        pullContinuation: readPullContinuation(synced.response),
       },
       persistence: input.persistence,
       runtime: input.runtime,

@@ -62,11 +62,7 @@ export interface VoidedDocumentSyncUpdate {
    * Set, and never empty, when this page judged the update unable to join
    * because the reader lacks operations it starts after or signs a
    * dependency on: for each such peer, the counters from the reader's own
-   * to the one the update names. A rotation baseline's segment in that
-   * state is void only when unapplied segments of its group, served earlier
-   * in the pull, declared every one of them; otherwise it was served
-   * without the segments it builds on, and the pass fails instead of
-   * recording the void (`settleBaselineGroupVerdicts`).
+   * to the one the update names.
    */
   readonly missingOperations?: readonly DocumentOperationSpan[] | undefined;
   /**

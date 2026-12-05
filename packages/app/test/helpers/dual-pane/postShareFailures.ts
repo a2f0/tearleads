@@ -30,8 +30,7 @@ function isRetryableDocumentSyncFailure(request: ProxiedApiRequest): boolean {
     request.status === 409 &&
     /^\/documents\/[^/]+\/sync$/u.test(pathOf(request)) &&
     (code === DOCUMENT_SYNC_ERROR_CODES.stateStale ||
-      code === DOCUMENT_SYNC_ERROR_CODES.updateIdConflict ||
-      code === DOCUMENT_SYNC_ERROR_CODES.checkpointCoverageConflict)
+      code === DOCUMENT_SYNC_ERROR_CODES.updateIdConflict)
   );
 }
 

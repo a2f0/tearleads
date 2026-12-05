@@ -19,7 +19,6 @@ function span(
   return {
     updateId: `u-${overrides.sequence}`,
     writerKeyFingerprint: `fp-${overrides.writerUserId}`,
-    isBaseline: false,
     createdAt: uploadTime(overrides.sequence),
     signedAt: uploadTime(overrides.sequence - 1),
     ...overrides,
@@ -53,9 +52,9 @@ test("attributes a single span to its writer", () => {
 });
 
 test("the earliest-received span wins where two updates cover the same op", () => {
-  // alice's narrow update (seq 1) delivered peer-1 ops [0,3); a later baseline
+  // alice's narrow update (seq 1) delivered peer-1 ops [0,3); a later batch
   // (seq 9) re-asserts [0,10). The original 3 ops must stay attributed to alice;
-  // only the genuinely-new [3,10) is credited to the baseline author.
+  // only the genuinely-new [3,10) is credited to the later uploader.
   const segments = resolveEditAttribution([
     span({
       peerId: "1",
@@ -70,7 +69,6 @@ test("the earliest-received span wins where two updates cover the same op", () =
       endCounter: 10,
       sequence: 9,
       writerUserId: "bob",
-      isBaseline: true,
     }),
   ]);
   expect(segments).toEqual([
@@ -96,7 +94,7 @@ test("the earliest-received span wins where two updates cover the same op", () =
       signedAt: uploadTime(9 - 1),
       writerUserId: "bob",
       writerKeyFingerprint: "fp-bob",
-      authorityKind: "baseline",
+      authorityKind: "direct",
     },
   ]);
 });
@@ -237,33 +235,6 @@ test("drops empty (zero-width) spans", () => {
       }),
     ]),
   ).toEqual([]);
-});
-
-test("a baseline that introduces a peer the server never saw narrowly is marked baseline", () => {
-  const segments = resolveEditAttribution([
-    span({
-      peerId: "7",
-      startCounter: 0,
-      endCounter: 8,
-      sequence: 3,
-      writerUserId: "bob",
-      isBaseline: true,
-    }),
-  ]);
-  expect(segments).toEqual([
-    {
-      peerId: "7",
-      startCounter: 0,
-      endCounter: 8,
-      updateId: "u-3",
-      updateSequence: 3,
-      createdAt: uploadTime(3),
-      signedAt: uploadTime(3 - 1),
-      writerUserId: "bob",
-      writerKeyFingerprint: "fp-bob",
-      authorityKind: "baseline",
-    },
-  ]);
 });
 
 test("later overlap boundaries do not fragment an earlier winning upload", () => {

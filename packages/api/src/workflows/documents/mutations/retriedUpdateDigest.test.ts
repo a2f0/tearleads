@@ -62,11 +62,8 @@ async function writtenUpdate() {
 function existingRowLookups(queries: readonly { readonly sql: string }[]) {
   return queries.filter(({ sql }) => {
     // The pull that follows reads update rows by id too, with their write
-    // headers; the match reads none, and joins only the staged rows that
-    // hold a by-reference payload.
-    const from = sql.indexOf(
-      ' from "document_updates" left join "document_baseline_segments" ',
-    );
+    // headers; the match reads none.
+    const from = sql.indexOf(' from "document_updates" where ');
     return (
       sql.startsWith("select ") &&
       from > 0 &&
@@ -91,9 +88,7 @@ test("a retried update is matched by digest without loading stored content", asy
   const lookups = existingRowLookups(retry.queries);
   expect(lookups.length).toBeGreaterThan(0);
   for (const { sql } of lookups) {
-    // Each content column is read inside a digest and nowhere else. The
-    // payload's digest reads it wherever it is stored: the update row, or
-    // the staged row of a baseline segment committed by reference.
+    // Each content column is read inside a digest and nowhere else.
     const digests = sql.match(/sha256\(convert_to\(.*?, 'UTF8'\)\)/g) ?? [];
     expect(digests).toHaveLength(CONTENT_COLUMNS.length);
     const outsideDigests = digests.reduce(

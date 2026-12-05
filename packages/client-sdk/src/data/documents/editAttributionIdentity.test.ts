@@ -19,15 +19,10 @@ function interval(
   };
 }
 
-test("contributors keep signing keys separate and expose authority totals", () => {
+test("contributors keep signing keys separate and aggregate op totals", () => {
   const contributors = summarizeDocumentContributors([
     interval({ peerId: "1", startCounter: 0, endCounter: 2 }),
-    interval({
-      peerId: "1",
-      startCounter: 2,
-      endCounter: 5,
-      authorityKind: "baseline",
-    }),
+    interval({ peerId: "1", startCounter: 2, endCounter: 5 }),
     interval({
       peerId: "2",
       startCounter: 0,
@@ -41,19 +36,11 @@ test("contributors keep signing keys separate and expose authority totals", () =
       writerUserId: "alice",
       writerKeyFingerprint: "fp-1",
       opCount: 5,
-      directOpCount: 2,
-      baselineOpCount: 3,
-      hasDirectAuthority: true,
-      hasBaselineAuthority: true,
     },
     {
       writerUserId: "alice",
       writerKeyFingerprint: "fp-2",
       opCount: 4,
-      directOpCount: 4,
-      baselineOpCount: 0,
-      hasDirectAuthority: true,
-      hasBaselineAuthority: false,
     },
   ]);
 });
@@ -75,7 +62,6 @@ test("combined blame derives identity totals and prose ranges in one result", ()
         startCounter: 2,
         endCounter: 3,
         writerKeyFingerprint: "fp-2",
-        authorityKind: "baseline",
       }),
       interval({ peerId: "1", startCounter: 0, endCounter: 2 }),
     ],
@@ -87,19 +73,11 @@ test("combined blame derives identity totals and prose ranges in one result", ()
         writerUserId: "alice",
         writerKeyFingerprint: "fp-1",
         characterCount: 2,
-        directCharacterCount: 2,
-        baselineCharacterCount: 0,
-        hasDirectAuthority: true,
-        hasBaselineAuthority: false,
       },
       {
         writerUserId: "alice",
         writerKeyFingerprint: "fp-2",
         characterCount: 1,
-        directCharacterCount: 0,
-        baselineCharacterCount: 1,
-        hasDirectAuthority: false,
-        hasBaselineAuthority: true,
       },
     ],
     totalCharacterCount: 4,
@@ -137,23 +115,6 @@ test("field blame is conservative when one peer has multiple signing keys", () =
   expect(summarizeFieldBlame([{ key: "empty", peerId: null }], [])).toEqual([
     { fieldKey: "empty", writerUserId: null, writerKeyFingerprint: null },
   ]);
-});
-
-test("field blame keeps an identity across direct and baseline intervals", () => {
-  const segments = [
-    interval({ peerId: "1", startCounter: 0, endCounter: 2 }),
-    interval({
-      peerId: "1",
-      startCounter: 2,
-      endCounter: 4,
-      authorityKind: "baseline",
-    }),
-  ];
-
-  expect(writerByPeerId(segments).get("1")).toEqual({
-    writerUserId: "alice",
-    writerKeyFingerprint: "fp-1",
-  });
 });
 
 test("whole-document blame handles many unsorted intervals", () => {

@@ -86,17 +86,18 @@ const SIGNED = replay(MADE_AT);
 
 /** One upload of the whole change, as the server or a verification names it. */
 function upload(input: {
-  authorityKind?: "baseline" | "direct";
   createdAt: string;
+  endCounter?: number;
+  startCounter?: number;
   writerUserId: string;
 }) {
   return {
-    authorityKind: input.authorityKind ?? ("direct" as const),
+    authorityKind: "direct" as const,
     createdAt: input.createdAt,
-    endCounter: 5,
+    endCounter: input.endCounter ?? 5,
     peerId: "7",
     signedAt: input.createdAt,
-    startCounter: 0,
+    startCounter: input.startCounter ?? 0,
     updateId: `update-${input.writerUserId}`,
     writerKeyFingerprint: "0123456789abcdef0123456789abcdef",
     writerUserId: input.writerUserId,
@@ -454,12 +455,12 @@ test("a mismatch does not caption this device's copy from the signed uploads", (
 });
 
 test("a change says where the server's signed history holds it", () => {
-  const baseline = mount({
+  const partial = mount({
     report: report({
       ranges: [
         upload({
-          authorityKind: "baseline",
           createdAt: VERIFIED_STORED,
+          endCounter: 3,
           writerUserId: "grace",
         }),
       ],
@@ -467,12 +468,12 @@ test("a change says where the server's signed history holds it", () => {
     run: 1,
     status: "verified",
   });
-  expect(baseline.caption()).toContain(
-    "This change is only in a key-rotation snapshot, as its signer asserted.",
+  expect(partial.caption()).toContain(
+    "Only part of this change is in the server's history.",
   );
-  // A snapshot re-asserts operations; it does not say who uploaded them.
-  expect(baseline.caption()).not.toContain("Uploaded by");
-  baseline.unmount();
+  // Only part of the stop was uploaded, so no single uploader is credited.
+  expect(partial.caption()).not.toContain("Uploaded by");
+  partial.unmount();
 
   // An edit not uploaded yet, or one the server no longer holds: no range.
   const absent = mount({

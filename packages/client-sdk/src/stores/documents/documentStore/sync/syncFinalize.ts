@@ -211,10 +211,7 @@ async function persistSyncedDocument(
         ...synced.persistedState,
         lastCommitLsn:
           synced.response.commitLsn ?? currentRecord.lastCommitLsn ?? null,
-        pullContinuation: readPullContinuation(
-          synced.response,
-          synced.baselineGroupRun,
-        ),
+        pullContinuation: readPullContinuation(synced.response),
         ...coveredSyncFrontier(state, currentRecord, synced),
       },
       {

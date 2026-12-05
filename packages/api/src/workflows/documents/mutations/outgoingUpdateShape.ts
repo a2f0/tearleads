@@ -44,8 +44,7 @@ export function assertOutgoingDeclaredSpan(
  * An update's declared dependencies must be a version vector. Every honest
  * writer reads them from the bytes it sends, so this refuses only output no
  * honest client produces. Whether they are committed is the peer walk's to
- * judge, and whether a baseline's segments depend only on each other is a
- * group rule.
+ * judge.
  */
 export function assertOutgoingDeclaredDependencies(
   update: Pick<DocumentOutgoingUpdate, "dependencyVersionVector">,
@@ -55,42 +54,6 @@ export function assertOutgoingDeclaredDependencies(
   } catch {
     throw new DocumentMutationError(
       "Document update dependency version vector is invalid",
-      400,
-    );
-  }
-}
-
-/**
- * The one update that may declare no operations is the whole of an empty
- * rotation baseline: its author voided every update through the processed
- * cursor it signs, so the history it carries is empty, and the coverage gate
- * weighs only the updates after the cursor. Its vectors must still be valid.
- * Every other update, a baseline segment included, must name at least one
- * operation.
- */
-export function assertOutgoingSpanOrEmptyBaseline(
-  update: Pick<
-    DocumentOutgoingUpdate,
-    | "baselineSegmentCount"
-    | "baselineSegmentIndex"
-    | "coversThroughUpdateId"
-    | "partialEndVersionVector"
-    | "partialStartVersionVector"
-  >,
-): void {
-  const wholeEmptyBaseline =
-    update.baselineSegmentIndex === 0 &&
-    update.baselineSegmentCount === 1 &&
-    update.coversThroughUpdateId !== undefined;
-  if (!wholeEmptyBaseline) {
-    assertOutgoingDeclaredSpan(update);
-    return;
-  }
-  try {
-    listVersionVectorSpans(update);
-  } catch {
-    throw new DocumentMutationError(
-      "Document update version vectors are invalid",
       400,
     );
   }

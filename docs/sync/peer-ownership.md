@@ -83,9 +83,9 @@ the cut would reach such an operation the rebase throws
 and the pass records the refusal as a terminal failure. The server refuses an
 update that depends on an uncommitted operation, and pull settlement closes
 committed versions over accepted dependencies, so only a forged committed
-operation gets there. A refusal that names no frontiers, such as an unlink's,
-fails that operation; the document's next sync draws the refusal with its
-frontiers and recovers, so a retry builds on the result.
+operation gets there. A refusal that names no frontiers fails that operation;
+the document's next sync draws the refusal with its frontiers and recovers, so
+a retry builds on the result.
 
 A document's fresh peer comes from a new random salt its record keeps
 (`peer_salt`), so a reload writes on that peer and not the refused one. One
@@ -128,10 +128,9 @@ peer:
   document). Because the server refuses any update that depends on an
   uncommitted operation, pulling a dependent update proves an earlier edit of
   this device was committed even if its own acknowledgement was lost before a
-  billing purge. A rotation's raw-history rebuild counts the same way: the
-  version its raw pull served, never an operation the device has not sent;
+  billing purge;
 - the server acknowledged an outgoing update: its span. A document create's
-  seed and the segments of a heal's baseline count the same way;
+  seed counts the same way;
 - a rebase or a relay is installed: what the device knew when it planned the
   recovery. The one update the install queues may start below operations that
   were known committed only for being outside the queue.
@@ -233,8 +232,7 @@ A device that is served a colliding update holds its own operations first, so
 it voids the other writer's update instead. When that void reuses ids under
 the peer id the device writes with, it records a notice in
 `document_peer_preemptions` and reports once which writer (user and key
-fingerprint) signed the update. For a rotation baseline that is the writer
-that relayed the operations, not necessarily the one that forged them. A
+fingerprint) signed the update. A
 forger that declares exactly the counters the device already holds is not
 served to that device, because the device's frontier covers the declared
 span, so the notice catches only a forgery the device is served. Under an

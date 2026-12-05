@@ -1,28 +1,20 @@
 import type { z } from "zod";
 import { documentCreateSeedRefinement } from "../documentCreateSeedRefinements";
-import {
-  documentLinkSetBaselineSegmentBytesRefinement,
-  documentLinkSetPathRefinement,
-} from "../documentSyncRefinements";
+import { documentLinkSetPathRefinement } from "../documentSyncRefinements";
 import { registerJsonSchemaRuntimeRefinements } from "../jsonSchema";
 import {
   arraySchema,
-  boundedNonEmptyArraySchema,
   loosePlainObject,
   nonEmptyStringSchema,
   plainObjectSchema,
   requiredUnknownSchema,
-  uuidV4StringSchema,
 } from "../schema";
 import {
   MAX_CONTAINER_PATH_LENGTH,
-  MAX_DOCUMENT_BASELINE_SEGMENTS,
   MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS,
   MAX_DOCUMENT_SYNC_AUTHORIZATION_PATHS,
-  MAX_DOCUMENT_SYNC_REQUEST_BYTES,
   MAX_INLINE_CONTAINER_REKEYS,
 } from "../util";
-import { serializedJsonBytes } from "../util/serializedJsonBytes";
 import { ContainerMutationRequestSchema } from "./container";
 import {
   DocumentCreateSeedRequestSchema,
@@ -35,7 +27,6 @@ import {
   ContainerManifestRefArrayArraySchema,
   type DocumentContentKeyBundleRequest,
   DocumentContentKeyBundleRequestSchema,
-  DocumentSyncOutgoingUpdateSchema,
   type DocumentSyncRequest,
   DocumentSyncRequestSchema,
 } from "./documentSyncSchema";
@@ -99,36 +90,6 @@ export const DocumentCreateRequestSchema = registerJsonSchemaRuntimeRefinements(
 
 export type DocumentCreateRequest = z.infer<typeof DocumentCreateRequestSchema>;
 
-/**
- * Each inline segment as a whole, not field by field: two strings each under
- * the bound could together make a segment no response page serves.
- *
- * Weighing a segment serializes it a second time. That work is bounded: a
- * group of more than `MAX_DOCUMENT_BASELINE_SEGMENTS` segments is refused by
- * the array's own bound and not weighed, and the segments weighed are part
- * of a body the route already held to its byte ceiling.
- */
-function refineRotationBaselineSegmentBytes(
-  rotationBaseline: unknown,
-  context: z.RefinementCtx,
-): void {
-  if (
-    !Array.isArray(rotationBaseline) ||
-    rotationBaseline.length > MAX_DOCUMENT_BASELINE_SEGMENTS
-  ) {
-    return;
-  }
-  for (const [index, segment] of rotationBaseline.entries()) {
-    if (serializedJsonBytes(segment) > MAX_DOCUMENT_SYNC_REQUEST_BYTES) {
-      context.addIssue({
-        code: "custom",
-        message: documentLinkSetBaselineSegmentBytesRefinement.description,
-        path: ["rotationBaseline", index],
-      });
-    }
-  }
-}
-
 // The prior link-set manifest is the document's current head. The server
 // resolves it from its own store, while the signed event's previous manifest
 // hash pins freshness, so the writer does not echo the bundle back.
@@ -136,7 +97,6 @@ export const DocumentLinkSetMutationRequestSchema =
   registerJsonSchemaRuntimeRefinements(
     loosePlainObject({
       authorizingContainerPathRefs: ContainerManifestRefArrayArraySchema,
-      baselineStageId: uuidV4StringSchema.optional(),
       body: requiredUnknownSchema,
       containerRekeys: arraySchema(
         ContainerMutationRequestSchema,
@@ -145,19 +105,10 @@ export const DocumentLinkSetMutationRequestSchema =
       contentKeyBundle: DocumentContentKeyBundleRequestSchema,
       event: plainObjectSchema,
       expectedManifestHash: nonEmptyStringSchema,
-      // An inline segment is one update, held to what a sync request may
-      // carry: the route's own ceiling is the largest a response page can
-      // serve of one update, and would leave no room for what it is served
-      // with.
-      rotationBaseline: boundedNonEmptyArraySchema(
-        DocumentSyncOutgoingUpdateSchema,
-        MAX_DOCUMENT_BASELINE_SEGMENTS,
-      ).optional(),
       // A container path (root→leaf chain) must carry at least one manifest
       // reference; an empty path authorizes nothing and is never legitimately built.
       targetContainerPathRefs: ContainerManifestPathSchema,
     }).superRefine((request, context) => {
-      refineRotationBaselineSegmentBytes(request.rotationBaseline, context);
       if (
         !Array.isArray(request.authorizingContainerPathRefs) ||
         !Array.isArray(request.targetContainerPathRefs)
@@ -190,10 +141,7 @@ export const DocumentLinkSetMutationRequestSchema =
         });
       }
     }),
-    [
-      documentLinkSetPathRefinement,
-      documentLinkSetBaselineSegmentBytesRefinement,
-    ],
+    [documentLinkSetPathRefinement],
   );
 
 export type DocumentLinkSetMutationRequest = z.infer<

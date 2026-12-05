@@ -112,22 +112,11 @@ export function dependingOn(
   };
 }
 
-/** A rotation baseline declaring every peer from counter 0 to its end. */
-export function baselineSpan(
-  ends: Readonly<Record<string, number>>,
-): DeclaredSpan {
-  return {
-    partialEndVersionVector: encodeVersionVectorCounters(ends),
-    partialStartVersionVector: emptyVersionVector(),
-  };
-}
-
 /** One sync request carrying a signed update per span, in order. */
 async function peerSyncRequest(
   fixture: SharedWriterDocument,
   user: TestUser,
   spans: readonly PeerUpdate[],
-  options: { readonly checkpoint?: boolean } = {},
 ): Promise<{
   readonly request: DocumentSyncRequest;
   readonly updateIds: readonly string[];
@@ -136,7 +125,6 @@ async function peerSyncRequest(
   for (const { dependencyVersionVector, ...declaredSpan } of spans) {
     signed.push(
       await createSignedDocumentSyncRequest({
-        checkpoint: options.checkpoint ?? false,
         created: fixture.created,
         declaredSpan,
         dependencyVersionVector,
@@ -161,14 +149,8 @@ export async function syncPeerSpans(
   fixture: SharedWriterDocument,
   user: TestUser,
   spans: readonly PeerUpdate[],
-  options: { readonly checkpoint?: boolean } = {},
 ) {
-  const { request, updateIds } = await peerSyncRequest(
-    fixture,
-    user,
-    spans,
-    options,
-  );
+  const { request, updateIds } = await peerSyncRequest(fixture, user, spans);
   const response = await postDocumentSync(user, fixture.created.id, request);
   return { response, updateIds };
 }

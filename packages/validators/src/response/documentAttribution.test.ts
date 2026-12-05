@@ -29,12 +29,14 @@ test("isDocumentEditAttributionResponse", () => {
   expect(
     isDocumentEditAttributionResponse({ ...validResponse, segments: [] }),
   ).toBe(true);
-  expect(
-    isDocumentEditAttributionResponse({
-      ...validResponse,
-      segments: [{ ...validSegment, authorityKind: "guessed" }],
-    }),
-  ).toBe(false);
+  for (const invalidAuthorityKind of ["guessed", "baseline"]) {
+    expect(
+      isDocumentEditAttributionResponse({
+        ...validResponse,
+        segments: [{ ...validSegment, authorityKind: invalidAuthorityKind }],
+      }),
+    ).toBe(false);
+  }
   expect(
     isDocumentEditAttributionResponse({
       ...validResponse,
@@ -93,6 +95,12 @@ test("isListDocumentEditAttributionRangesResponse", () => {
       nextCursor: "opaque-cursor",
     }),
   ).toBe(true);
+  expect(
+    isListDocumentEditAttributionRangesResponse({
+      ...finalPage,
+      items: [{ ...validRange, authorityKind: "baseline" }],
+    }),
+  ).toBe(false);
   expect(
     isListDocumentEditAttributionRangesResponse({
       ...finalPage,

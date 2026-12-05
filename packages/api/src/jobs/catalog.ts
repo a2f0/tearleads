@@ -76,11 +76,6 @@ export const SCHEDULED_JOBS = [
           "Deletes blobs no longer referenced once their grace period passes, and expired upload stages.",
       },
       {
-        name: "documentBaselineStageCleanup",
-        label: "Baseline stage cleanup",
-        description: "Deletes expired document rotation baseline stages.",
-      },
-      {
         name: "jobRunRetention",
         label: "Job run retention",
         description: `Deletes successful job runs after ${JOB_RUN_RETENTION_DAYS.succeeded} days and every other run after ${JOB_RUN_RETENTION_DAYS.other}.`,

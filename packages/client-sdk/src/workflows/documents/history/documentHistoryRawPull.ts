@@ -4,7 +4,6 @@ import {
   isLoroRuntimeFailure,
 } from "@tearleads/loro";
 import { readWriteHeader } from "../../../data/documents/shared/readers";
-import { isDocumentBaselineSegment } from "../../../data/documents/shared/sync/baselineSegment";
 import type { SyncRemoteDocumentResult } from "../../../data/documents/shared/sync/documentSyncTypes";
 import { importLiveDocumentSyncUpdates } from "../../../data/documents/shared/sync/documentSyncUpdateImport";
 import { isDocumentSyncUpdateIsolationError } from "../../../data/documents/shared/sync/documentSyncUpdateIsolation";
@@ -143,8 +142,8 @@ interface HistoryPageRequest {
 /**
  * A recorded void every reader of the update reaches: its payload alone
  * decides it, or this device's runtime failed it for good. An import void
- * was decided against the history this device held, which may have started
- * from a rotation baseline, so the verifier judges it again from raw history.
+ * was decided against the history this device held, so the verifier judges
+ * it again against the full history.
  */
 function honorsRecordedVoid(stage: DocumentVoidStage): boolean {
   return stage !== "loro_import";
@@ -219,9 +218,6 @@ function creditedPageUpdates(
     );
     return [
       {
-        authorityKind: isDocumentBaselineSegment(update)
-          ? "baseline"
-          : "direct",
         createdAt: response.createdAt,
         partialEndVersionVector: update.partialEndVersionVector,
         partialStartVersionVector: update.partialStartVersionVector,
@@ -257,7 +253,7 @@ async function pullJudgedHistoryPage(
   }).syncRemoteDocument({
     author: input.author,
     documentId,
-    historyMode: "raw",
+    historyVerification: true,
     localVersionVector: null,
     minLsn: input.record.lastCommitLsn ?? undefined,
     pendingUpdates: [],
@@ -344,7 +340,7 @@ function nextHistoryPage(
   synced: SyncRemoteDocumentResult,
 ): DocumentSyncPullContinuation | null {
   try {
-    return readPullContinuation(synced.response, synced.baselineGroupRun);
+    return readPullContinuation(synced.response);
   } catch {
     return null;
   }

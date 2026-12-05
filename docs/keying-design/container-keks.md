@@ -160,10 +160,10 @@ Current access is history-inclusive. A newly admitted user receives only a
 current recipient wrap, then opens the sealed keyring for every retained
 historical KEK; reading history needs no old user/principal envelope. Revocation
 remains forward-only because a user who possessed an old KEK may retain it, but
-a current user does not depend on a retained device, an old principal key, or a
-document rebaseline to read retained history. Fresh baselines remain a sync
-optimization and content-key [rotation](../glossary/keys.md#rotate) mechanism,
-not a key-recovery or liveness dependency.
+a current user does not depend on a retained device or an old principal key to
+read retained history. Document content-key
+[rotations](../glossary/keys.md#rotate) seal prior DEKs in their own
+predecessor bridges and keyrings without rewriting document history.
 
 This also exposes retained-history metadata to every current member even before
 decryption: keyring size (and therefore rotation count), material-committing

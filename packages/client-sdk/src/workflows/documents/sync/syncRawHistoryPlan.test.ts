@@ -18,19 +18,19 @@ import { InvalidDocumentSyncPullContinuationError } from "../../../data/document
 import { buildDocumentSyncPlan } from "../syncPlan/syncPlanIdentity";
 import { buildMaterializedDocumentSyncPlan } from "../syncPlan/syncPlanMaterial";
 
-test("buildDocumentSyncPlan creates an explicit raw-history pull", async () => {
+test("buildDocumentSyncPlan creates an explicit history-verification pull", async () => {
   const { author, createResponse } = await createSyncFixture();
   const plan = await buildDocumentSyncPlan({
     author,
     contentKeyBundle: createResponse.contentKeyBundle,
     documentKekTargets: createResponse.documentKekTargets,
     documentManifest: createResponse.accessManifest,
-    historyMode: "raw",
+    historyVerification: true,
     localVersionVector: null,
   });
 
   expect(isDocumentSyncRequest(plan.request)).toBe(true);
-  expect(plan.request.historyMode).toBe("raw");
+  expect(plan.historyVerification).toBe(true);
   expect(plan.request.outgoingUpdates).toEqual([]);
   expect(plan.request.authorizingContainerPathRefs).toBeUndefined();
   expect(plan.request.contentKeyBundle).toBeUndefined();
@@ -45,7 +45,7 @@ test("buildDocumentSyncPlan rejects outgoing updates in raw-history mode", async
       contentKeyBundle: createResponse.contentKeyBundle,
       documentKekTargets: createResponse.documentKekTargets,
       documentManifest: createResponse.accessManifest,
-      historyMode: "raw",
+      historyVerification: true,
       localVersionVector: null,
       outgoingUpdates: [await createPreparedUpdate()],
     }),
@@ -61,7 +61,7 @@ test("buildDocumentSyncPlan rejects a non-null raw-history frontier", async () =
       contentKeyBundle: createResponse.contentKeyBundle,
       documentKekTargets: createResponse.documentKekTargets,
       documentManifest: createResponse.accessManifest,
-      historyMode: "raw",
+      historyVerification: true,
       localVersionVector: "{}",
     }),
   ).rejects.toThrow("raw-history sync must start from a null version vector");
@@ -76,7 +76,7 @@ test("raw history fails a stale cursor without restarting its frozen pull", asyn
     const materialized = await buildMaterializedDocumentSyncPlan({
       author: fixture.author,
       execSql,
-      historyMode: "raw",
+      historyVerification: true,
       localVersionVector: null,
       pendingUpdates: [],
       resolveProjectionUserKey: fixture.resolveProjectionUserKey,
@@ -120,7 +120,7 @@ test("raw history fails a stale cursor without restarting its frozen pull", asyn
       author: fixture.author,
       documentId: fixture.writerProjection.documentId,
       execSql,
-      historyMode: "raw",
+      historyVerification: true,
       localVersionVector: null,
       onPullContinuationInvalidated: () => {
         invalidationCount += 1;
@@ -187,7 +187,7 @@ test("raw history fails a page-two state conflict without restarting", async () 
       author: fixture.author,
       documentId: fixture.writerProjection.documentId,
       execSql,
-      historyMode: "raw",
+      historyVerification: true,
       localVersionVector: null,
       onPullContinuationInvalidated: () => {
         invalidationCount += 1;

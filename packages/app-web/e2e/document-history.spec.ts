@@ -359,14 +359,22 @@ test.describe("signed in", () => {
       page.viewportSize()?.width ?? 0,
     );
 
-    // The check reads the document's raw history from the server: every
-    // retained upload, not the updates an ordinary sync asks for.
-    const read = page.waitForResponse(
-      (response) =>
-        response.status() === 200 &&
-        /\/documents\/[^/]+\/sync$/u.test(new URL(response.url()).pathname) &&
-        response.request().postDataJSON()?.historyMode === "raw",
-    );
+    // The check reads the document's full history from the server starting
+    // from a null version: every retained upload, not only newer deltas.
+    const read = page.waitForResponse((response) => {
+      if (
+        response.status() !== 200 ||
+        !/\/documents\/[^/]+\/sync$/u.test(new URL(response.url()).pathname)
+      ) {
+        return false;
+      }
+      const payload = response.request().postDataJSON();
+      return (
+        payload?.localVersionVector === null &&
+        Array.isArray(payload?.outgoingUpdates) &&
+        payload.outgoingUpdates.length === 0
+      );
+    });
     await verify.click();
     await read;
     await expect(status).toHaveText(

@@ -124,7 +124,7 @@ async function resolveSyncPlanContentMaterial(
     } catch (error) {
       if (
         error instanceof DocumentHistoryUnavailableError &&
-        (input.historyMode !== "raw" ||
+        (input.historyVerification !== true ||
           !(error.historyCause instanceof ContainerKekHistoryUnavailableError))
       ) {
         throw error;
@@ -169,7 +169,7 @@ export async function buildMaterializedDocumentSyncPlan(
     /** Optional DEK-log port for wrap-backstop recovery when a keyring is damaged. */
     dekLogApi?: DocumentDekLogApi | undefined;
     execSql?: ExecSql | undefined;
-    historyMode?: "raw" | undefined;
+    historyVerification?: boolean | undefined;
     inlineRekeyCommitId?: string | undefined;
     localVersionVector: string | null;
     maxPageUpdates?: number | undefined;
@@ -278,7 +278,7 @@ async function planResolvedSyncContent(
     documentId,
     documentKekTargets,
     documentManifest,
-    historyMode: input.historyMode,
+    historyVerification: input.historyVerification,
     includeEpochOpeningArtifacts: material.healedStaleContentKeyBundle,
     inlineRekeyCommitId: input.inlineRekeyCommitId,
     localVersionVector: input.localVersionVector,

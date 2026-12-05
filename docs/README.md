@@ -76,7 +76,6 @@ terms.
   [advisory op spans](sync/advisory-op-spans.md),
   [peer ownership](sync/peer-ownership.md),
   [document link and sync](sync/document-link-and-sync-protocol.md),
-  [rotation baselines](sync/document-rotation-baselines.md),
   [rekey and write history](sync/document-rekey-and-audit-history.md),
   [purge verification](sync/document-purge-verification.md),
   [attachment retention](sync/attachment-retention.md),

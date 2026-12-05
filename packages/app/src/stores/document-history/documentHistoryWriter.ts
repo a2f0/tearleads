@@ -3,7 +3,6 @@ import type { DocumentEditAttributionResponse } from "@tearleads/validators/resp
 
 type AttributionSegment = Pick<
   DocumentEditAttributionResponse["segments"][number],
-  | "authorityKind"
   | "endCounter"
   | "peerId"
   | "startCounter"
@@ -36,7 +35,6 @@ function segmentContinuesWriter(
   coveredThrough: number,
 ): boolean {
   return (
-    segment.authorityKind === "direct" &&
     segment.writerUserId === first.writerUserId &&
     segment.writerKeyFingerprint === first.writerKeyFingerprint &&
     segment.startCounter <= coveredThrough
@@ -155,8 +153,7 @@ export function createDocumentHistoryStopWriterResolver(
  * A stop is credited only when every one of its operations was first
  * delivered by an ordinary upload from the same signing identity. Anything
  * else stays unknown: part of it has no segment (offline, unsynced, or
- * attribution unavailable), a rotation baseline delivered part of it (a
- * re-assertion, not authorship), or it spans two identities. Checking only
+ * attribution unavailable), or it spans two identities. Checking only
  * the ends would credit a stop whose middle someone else uploaded. Like every
  * attribution here, this names the signed uploader, not proof of who typed
  * the change.

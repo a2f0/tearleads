@@ -22,7 +22,7 @@ async function folderName(device: Device, folderId: string) {
 
 // A folder's metadata holds a rename whose declared span claims operations no
 // version holds. A reader that voided the forged rename still heals the
-// folder's stale content-key bundle after a revoke via a baseline-free
+// folder's stale content-key bundle after a revoke via a sealed DEK-keyring
 // content-key rotation, and fresh installs void the forged rename and read the
 // honest post-rotation rename.
 test("a folder whose metadata holds a false-span rename still rotates", async () => {

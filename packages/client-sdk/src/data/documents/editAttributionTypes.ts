@@ -5,7 +5,7 @@ export interface DocumentAttributionInterval {
   endCounter: number;
   writerUserId: string;
   writerKeyFingerprint: string;
-  authorityKind: "direct" | "baseline";
+  authorityKind: "direct";
 }
 
 /** One key per signing identity: NUL cannot appear in either field. */

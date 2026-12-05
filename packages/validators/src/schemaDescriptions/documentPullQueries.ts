@@ -17,7 +17,6 @@ describeSchema(
     documentId: "Document id to pull.",
     expectedLinkSetManifestHash: "Expected document link-set manifest hash.",
     expectedTargetHash: "Expected document KEK target hash.",
-    historyMode: "Optional raw-history recovery mode.",
     localVersionVector:
       "Encoded client Loro version vector, or null for a full pull.",
     maxPageUpdates: "Maximum updates to return in this pull page.",

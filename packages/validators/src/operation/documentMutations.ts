@@ -1,10 +1,6 @@
 import { z } from "zod";
 import { documentCreateSeedRefinement } from "../documentCreateSeedRefinements";
-import {
-  documentLinkSetBaselineSegmentBytesRefinement,
-  documentLinkSetPathRefinement,
-  documentSyncRequestRotationRefinement,
-} from "../documentSyncRefinements";
+import { documentLinkSetPathRefinement } from "../documentSyncRefinements";
 import { registerJsonSchemaFragment } from "../jsonSchema";
 import {
   DocumentCreateRequestSchema,
@@ -85,10 +81,7 @@ export const createDocumentOperation = defineJsonOperation({
   params: EmptyDocumentMutationPathParamsSchema,
   path: "/documents",
   responses: { 200: DocumentCreateResponseSchema },
-  runtimeRefinements: [
-    documentCreateSeedRefinement,
-    documentSyncRequestRotationRefinement,
-  ],
+  runtimeRefinements: [documentCreateSeedRefinement],
 });
 
 function defineDocumentLinkSetMutationOperation<
@@ -112,11 +105,7 @@ function defineDocumentLinkSetMutationOperation<
     params: DocumentMutationPathParamsSchema,
     path: input.path,
     responses: { 200: DocumentLinkSetMutationResponseSchema },
-    runtimeRefinements: [
-      documentLinkSetPathRefinement,
-      documentLinkSetBaselineSegmentBytesRefinement,
-      documentSyncRequestRotationRefinement,
-    ],
+    runtimeRefinements: [documentLinkSetPathRefinement],
   });
 }
 
@@ -132,7 +121,7 @@ export const unlinkDocumentOperation = defineDocumentLinkSetMutationOperation({
   id: "documents.unlink",
   summary: "Unlink a document from a container",
   description:
-    "Removes a container from a document's link set through a signed `document.unlink` event and rotates the document content key. The request must carry a rotation baseline covering every committed update, unless the document has none. Requires write access; stale heads, a missing baseline, or incomplete rewraps return 409.",
+    "Removes a container from a document's link set through a signed `document.unlink` event and rotates the document content key. Requires write access; stale heads or incomplete rewraps return 409.",
   path: "/documents/{documentId}/unlink",
 });
 

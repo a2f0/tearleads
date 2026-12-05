@@ -55,8 +55,7 @@ function DocumentHistoryStopWriterFromDocument(params: {
  * this device, its ranges say; until then the live document's edit
  * attribution does, as the server reports it. It must render under the live
  * document's provider unless `segments` are passed in from above. Nothing is
- * shown when the uploader is unknown: offline, unsynced, ambiguous, or
- * delivered by a rotation baseline.
+ * shown when the uploader is unknown: offline, unsynced, or ambiguous.
  */
 export function DocumentHistoryStopWriter(params: {
   resolveUserLabel?: ExplorerAttributionUserLabelResolver | undefined;

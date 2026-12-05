@@ -21,7 +21,7 @@ The abstraction maps to production at these seams:
 | Model action or predicate | Production implementation |
 | --- | --- |
 | `Edit` | [`insertDocumentPendingUpdateWithHistoryInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/documentPendingUpdatePersistence.ts) gives every local write its own row with a fresh `update_id` |
-| `QueueFullState` | a remote-reset outbox row, the one queued row that carries a whole history; [`planQueuedUpdateMerge`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncQueueMergePlan.ts) never merges it and cuts a run at it. A rotation baseline is built for the request that rotates and never queued |
+| `QueueFullState` | a remote-reset outbox row, the one queued row that carries a whole history; [`planQueuedUpdateMerge`](../../packages/client-sdk/src/stores/documents/documentStore/sync/syncQueueMergePlan.ts) never merges it and cuts a run at it |
 | `BeginSubmit` | [`selectDocumentSyncOutgoingBatch`](../../packages/client-sdk/src/data/documents/shared/sync/documentSyncOutgoingBatch.ts) sending queued rows in queue order |
 | `Accept` / `Conflicted` | the server storing each new id with its content and answering 409 for a stored id; [`assertRetryUpdateMatchesAcceptedContent`](../../packages/api/src/workflows/documents/mutations/outgoingUpdateVerification.ts) |
 | `LoseAck` | a response lost after the server committed the request; the rows stay queued, so the next pass repeats their ids and [`isRecoverableDocumentUpdateIdConflict`](../../packages/client-sdk/src/workflows/documents/syncFailures/syncFailureClassification.ts) sends its 409 to recovery |

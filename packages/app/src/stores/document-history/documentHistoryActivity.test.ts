@@ -119,13 +119,19 @@ test("mixed attributed and unattributed stops add an unattributed lane at the bo
     [stop("1", 0, 5), stop("1", 5, 10), stop("2", 0, 3)],
     [
       segment({ endCounter: 5, peerId: "1", writerUserId: "ada" }),
-      // Baseline-only delivery is not credited as direct authorship.
+      // A stop split across two signing identities is not credited to either.
       segment({
-        authorityKind: "baseline",
-        endCounter: 10,
+        endCounter: 8,
         peerId: "1",
         startCounter: 5,
         writerUserId: "ada",
+      }),
+      segment({
+        endCounter: 10,
+        peerId: "1",
+        startCounter: 8,
+        writerKeyFingerprint: "fp-bob",
+        writerUserId: "bob",
       }),
     ],
   );

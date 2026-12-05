@@ -1,7 +1,6 @@
 import type { DocumentSyncResponse } from "@tearleads/validators/response";
 
 type DocumentSyncUpdateIsolationStage =
-  | "baseline_group"
   | "content_key"
   | "decrypt"
   | "decrypt_runtime"
@@ -50,8 +49,6 @@ export class DocumentSyncUpdateIsolationError extends Error {
   readonly attribution: "batch" | "update";
   readonly authorFingerprint: string | null;
   readonly batchUpdateIds: readonly string[];
-  /** The rotation baseline the update is a segment of, if it is one. */
-  readonly baselineId: string | null;
   readonly ciphertextHash: string | null;
   readonly contentKeyEpoch: number | null;
   readonly documentId: string | null;
@@ -90,7 +87,6 @@ export class DocumentSyncUpdateIsolationError extends Error {
     this.attribution = input.updateId === null ? "batch" : "update";
     this.authorFingerprint = input.responseUpdate?.authorFingerprint ?? null;
     this.batchUpdateIds = [...batchUpdateIds];
-    this.baselineId = input.responseUpdate?.baselineId ?? null;
     this.ciphertextHash = optionalHeaderString(
       input.responseUpdate,
       "ciphertextHash",

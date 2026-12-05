@@ -11,48 +11,48 @@ import { sqlDocumentsPersistence } from "./documentsPersistence";
 
 const SMALL_HISTORY_SEGMENTS = { maxBytes: 1024, targetBytes: 256 };
 
-// A synced rotation baseline leaves its segments in the tail as remote
-// updates. Each is an update blob cut from the history at any counter, and a
-// later recovery that holds the history proves and prunes every one.
-test("later recovery accepts a settled rotation baseline's segments in the tail", async () => {
+// Settled remote history segments in the tail are update blobs cut from the
+// history at any counter; a later recovery that holds the history proves and
+// prunes every one.
+test("later recovery accepts settled remote history segments in the tail", async () => {
   const { close, execSql } = await createTestExecSql(
-    "document-recovery-settled-baseline-tail",
+    "document-recovery-settled-segments-tail",
   );
   try {
     await sqlDocumentsPersistence.ensureSchema(execSql);
     const recoveredDocument = await createDocument(
-      "settled-baseline-history-writer",
+      "settled-segments-history-writer",
     );
-    const baselineText = "first rotation ".repeat(100);
-    recoveredDocument.getText("text").update(baselineText);
+    const initialText = "first recovery ".repeat(100);
+    recoveredDocument.getText("text").update(initialText);
     recoveredDocument.commit();
-    const baselineVersion = encodeVersionVector(recoveredDocument);
-    const baselineSnapshot = bytesToBase64(
+    const initialVersion = encodeVersionVector(recoveredDocument);
+    const initialSnapshot = bytesToBase64(
       exportFullHistorySnapshot(recoveredDocument),
     );
-    const baselineSegments = [
+    const settledSegments = [
       ...exportHistorySegments(recoveredDocument, SMALL_HISTORY_SEGMENTS),
     ].map((segment) => bytesToBase64(segment.update));
-    expect(baselineSegments.length).toBeGreaterThan(1);
+    expect(settledSegments.length).toBeGreaterThan(1);
     const initialRecord = {
       accessEpoch: 1,
       containerId: "container-1",
       documentId: "document-1",
-      id: "settled-baseline-local-document",
-      snapshotEndVersion: baselineVersion,
-      text: baselineText,
+      id: "settled-segments-local-document",
+      snapshotEndVersion: initialVersion,
+      text: initialText,
     };
     await sqlDocumentsPersistence.createDocumentWithHistoryCheckpoint(
       execSql,
       initialRecord,
-      { endVersionVector: baselineVersion, snapshot: baselineSnapshot },
+      { endVersionVector: initialVersion, snapshot: initialSnapshot },
       undefined,
       async () => undefined,
     );
     await sqlDocumentsPersistence.appendHistoryUpdates(execSql, {
       localId: initialRecord.id,
       origin: "remote",
-      updates: baselineSegments,
+      updates: settledSegments,
     });
 
     recoveredDocument.getText("text").update("then later recovery");

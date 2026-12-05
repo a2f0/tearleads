@@ -9,6 +9,7 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import type { DocumentSyncRequest } from "@tearleads/validators/request";
 import {
+  type DocumentSyncResponse,
   isDocumentLinkSetMutationResponse,
   isDocumentSyncResponse,
 } from "@tearleads/validators/response";
@@ -30,15 +31,9 @@ import { registerUser } from "../../test/helpers/registerUser";
 import { routeApp } from "../routeApp";
 
 async function loadDocumentWriteRows(documentId: string) {
-  const [rows, writeHeaders] = await Promise.all([
+  const [updates, writeHeaders] = await Promise.all([
     db
-      .select({
-        baselineId: documentUpdates.baselineId,
-        baselineSegmentCount: documentUpdates.baselineSegmentCount,
-        baselineSegmentIndex: documentUpdates.baselineSegmentIndex,
-        baselineSegmentsDigest: documentUpdates.baselineSegmentsDigest,
-        id: documentUpdates.id,
-      })
+      .select({ id: documentUpdates.id })
       .from(documentUpdates)
       .where(eq(documentUpdates.documentId, documentId)),
     db
@@ -46,22 +41,17 @@ async function loadDocumentWriteRows(documentId: string) {
       .from(documentContentWriteHeaders)
       .where(eq(documentContentWriteHeaders.documentId, documentId)),
   ]);
-  const updates = rows.map(({ id }) => ({ id }));
-  const baselines = rows.flatMap(({ id, ...fields }) =>
-    fields.baselineId === null ? [] : [{ ...fields, updateId: id }],
-  );
 
-  return { baselines, updates, writeHeaders };
+  return { updates, writeHeaders };
 }
 
-test("POST /documents/:documentId/sync records a baseline once across a retried write", async () => {
+test("POST /documents/:documentId/sync records an update once across a retried write", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
   const root = await bootstrapRoot(owner);
   const created = await createDocument({ owner, root });
   const { request, updateId } = await createSignedDocumentSyncRequest({
-    checkpoint: true,
     created,
     owner,
     root,
@@ -144,25 +134,12 @@ test("POST /documents/:documentId/sync records a baseline once across a retried 
   expect(isDocumentSyncResponse(retried)).toBe(true);
   expect(retried.acceptedOutgoingUpdateIds).toEqual([updateId]);
 
-  const outgoing = request.outgoingUpdates[0];
-  invariant(outgoing?.baselineId, "expected a baseline segment");
-  const { baselines, updates, writeHeaders } = await loadDocumentWriteRows(
-    created.id,
-  );
+  const { updates, writeHeaders } = await loadDocumentWriteRows(created.id);
   expect(updates).toEqual([{ id: updateId }]);
   expect(writeHeaders).toEqual([{ updateId }]);
-  expect(baselines).toEqual([
-    {
-      baselineId: outgoing.baselineId,
-      baselineSegmentCount: 1,
-      baselineSegmentIndex: 0,
-      baselineSegmentsDigest: outgoing.baselineSegmentsDigest ?? null,
-      updateId,
-    },
-  ]);
 });
 
-test("POST /documents/:documentId/sync redirects historical updates to the atomic rotation baseline", async () => {
+test("POST /documents/:documentId/sync serves historical authorizationTargets and prior-epoch bundles after link and unlink", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
@@ -209,31 +186,33 @@ test("POST /documents/:documentId/sync redirects historical updates to the atomi
   );
   expect(isDocumentLinkSetMutationResponse(linkedDocument)).toBe(true);
 
-  // A raw pull at the linked target set carries the earlier update's own set:
+  // Pulling at the linked target set carries the earlier update's own set:
   // its signed header commits to the pre-link target hash, not the one held.
-  const rawResponse = await routeApp.request(`/documents/${created.id}/sync`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
+  const linkedPullResponse = await routeApp.request(
+    `/documents/${created.id}/sync`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${owner.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        contentKeyEpoch: linkedDocument.contentKeyEpoch,
+        expectedLinkSetManifestHash: linkedDocument.manifestHash,
+        expectedTargetHash: linkedDocument.targetHash,
+        localVersionVector: null,
+        outgoingUpdates: [],
+        supportsPullPagination: true,
+      } satisfies DocumentSyncRequest),
     },
-    body: JSON.stringify({
-      contentKeyEpoch: linkedDocument.contentKeyEpoch,
-      expectedLinkSetManifestHash: linkedDocument.manifestHash,
-      expectedTargetHash: linkedDocument.targetHash,
-      historyMode: "raw",
-      localVersionVector: null,
-      outgoingUpdates: [],
-      supportsPullPagination: true,
-    } satisfies DocumentSyncRequest),
-  });
-  expect(rawResponse.status).toBe(200);
-  const raw = await rawResponse.json();
-  const historical = raw.updates.find(
-    (update: { id: string }) => update.id === updateId,
+  );
+  expect(linkedPullResponse.status).toBe(200);
+  const linkedPull = (await linkedPullResponse.json()) as DocumentSyncResponse;
+  const historical = linkedPull.updates.find(
+    (update) => update.id === updateId,
   );
   expect(historical).toBeDefined();
-  expect(historical?.authorizationTargets).toEqual(
+  expect(historical?.authorizationTargets as unknown).toEqual(
     created.documentKekTargets.targets,
   );
 
@@ -258,6 +237,8 @@ test("POST /documents/:documentId/sync redirects historical updates to the atomi
   const unlinkedDocument = await unlinkResponse.json();
   expect(isDocumentLinkSetMutationResponse(unlinkedDocument)).toBe(true);
 
+  // Pulling after unlink serves the pre-rotation update together with epoch 1's
+  // historical content-key bundle (and never echoes the current epoch's bundle).
   const syncResponse = await routeApp.request(`/documents/${created.id}/sync`, {
     method: "POST",
     headers: {
@@ -275,14 +256,10 @@ test("POST /documents/:documentId/sync redirects historical updates to the atomi
   });
 
   expect(syncResponse.status).toBe(200);
-  const synced = await syncResponse.json();
+  const synced = (await syncResponse.json()) as DocumentSyncResponse;
   expect(isDocumentSyncResponse(synced)).toBe(true);
-  expect(synced.updates.map((update: { id: string }) => update.id)).toEqual(
-    (unlinkRequest.rotationBaseline ?? []).map((segment) => segment.id),
-  );
+  expect(synced.updates.map((update) => update.id)).toEqual([updateId]);
   expect(
-    synced.updates.map((update: { id: string }) => update.id),
-  ).not.toContain(updateId);
-  // The baseline is at the current epoch, whose bundle the response omits.
-  expect(synced.contentKeyBundles).toEqual([]);
+    synced.contentKeyBundles.map((bundle) => bundle.contentKeyEpoch),
+  ).toEqual([1]);
 });

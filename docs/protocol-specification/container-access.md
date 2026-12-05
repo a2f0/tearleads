@@ -296,6 +296,6 @@ body carries database statement text.
 
 ## Document Link And Sync Protocol
 
-The normative link, write-verification, rotation-baseline, pagination,
-checkpoint, and conflict rules live in
+The normative link, write-verification, pagination, checkpoint, and conflict
+rules live in
 [Document Link and Sync Protocol](../sync/document-link-and-sync-protocol.md).

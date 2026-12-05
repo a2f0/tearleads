@@ -154,9 +154,9 @@ test("raw history reports the lowest unavailable epoch regardless of response or
   };
 
   const error = await unwrapDocumentSyncResponseContentKeys({
+    allowUnavailableEpochKeys: true,
     currentContentKey: fixture.contentKey,
     currentContentKeyBundle: currentBundle,
-    historyMode: "raw",
     response: reversedEpochResponse,
     targetSecretKey: fixture.secretKey,
     trustedLocalProjection: true,
@@ -228,9 +228,9 @@ test("a missing bundle outranks an earlier unavailable epoch", async () => {
   };
 
   const error = await unwrapDocumentSyncResponseContentKeys({
+    allowUnavailableEpochKeys: true,
     currentContentKey: fixture.contentKey,
     currentContentKeyBundle: currentBundle,
-    historyMode: "raw",
     response: mixedResponse,
     targetSecretKey: fixture.secretKey,
     trustedLocalProjection: true,
@@ -267,7 +267,7 @@ test("a forged old-epoch header cannot bypass poison isolation through a missing
     };
     const materializedPlan = await buildMaterializedDocumentSyncPlan({
       author: fixture.author,
-      historyMode: "raw",
+      historyVerification: true,
       localVersionVector: null,
       pendingUpdates: [],
       targetSecretKey: fixture.secretKey,
@@ -296,7 +296,6 @@ test("a forged old-epoch header cannot bypass poison isolation through a missing
     });
 
     const error = await syncRemoteDocumentResultFromResponse({
-      baselineGroupRun: null,
       execSql,
       materializedPlan,
       recoveryPendingUpdatesById: new Map(),
@@ -337,7 +336,7 @@ test("a malformed later epoch outranks raw-history unavailability", async () => 
   };
   const materializedPlan = await buildMaterializedDocumentSyncPlan({
     author: fixture.author,
-    historyMode: "raw",
+    historyVerification: true,
     localVersionVector: null,
     pendingUpdates: [],
     targetSecretKey: fixture.secretKey,
@@ -395,9 +394,9 @@ test("a malformed later epoch outranks raw-history unavailability", async () => 
   });
 
   const error = await unwrapDocumentSyncResponseContentKeys({
+    allowUnavailableEpochKeys: true,
     currentContentKey: fixture.contentKey,
     currentContentKeyBundle: currentBundle,
-    historyMode: "raw",
     response,
     targetSecretKey: fixture.secretKey,
     trustedLocalProjection: true,
@@ -434,7 +433,7 @@ test("raw response validation poison-isolates a future content-key epoch", async
     };
     const materializedPlan = await buildMaterializedDocumentSyncPlan({
       author: fixture.author,
-      historyMode: "raw",
+      historyVerification: true,
       localVersionVector: null,
       pendingUpdates: [],
       targetSecretKey: fixture.secretKey,
@@ -456,7 +455,6 @@ test("raw response validation poison-isolates a future content-key epoch", async
     });
 
     const error = await syncRemoteDocumentResultFromResponse({
-      baselineGroupRun: null,
       execSql,
       materializedPlan,
       recoveryPendingUpdatesById: new Map(),

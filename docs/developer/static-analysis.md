@@ -263,7 +263,7 @@ so new copy lands in its area's catalog.
 Generated and tool-owned files are excluded rather than given allowances,
 because their generators and drift checks own their shape, including the OpenAPI
 artifact and its generated types, Drizzle migration outputs, `test-timings.json`
-tables, `subsystemSurfaceBaseline.json`, protocol trace and Lean vector
+tables, `subsystemSurfaceBaseline.json`, Lean vector
 fixtures, the Xcode project file, and every skill listed in
 [`.agent-tool-skills.json`](../../.agent-tool-skills.json). Add a new
 generated output to `ignoredPathPatterns` in

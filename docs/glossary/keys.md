@@ -158,7 +158,7 @@ Advancing key material to a [new epoch](#epoch). Container rekeys rotate
 Related docs:
 
 - [keying-design.md](../keying-design/container-keks.md#additive-versus-subtractive-changes)
-- [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md#rekey--rebaseline-model)
+- [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md#content-key-rotation-model)
 
 ## Rewrap
 
@@ -175,70 +175,15 @@ Related docs:
 ## Rotate
 
 A subtractive-access operation that stops using prior plaintext key material for
-future writes. For documents, rotate means later writes use a [fresh DEK](#dek)
-and normally begin from a fresh encrypted baseline.
+future writes. For documents, rotate advances the content-key epoch to a
+[fresh DEK](#dek) and seals prior DEKs in a write-once predecessor bridge and
+`sealedKeyring` so authorized readers recover history in O(1) without a
+rotation baseline.
 
 Related docs:
 
-- [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md#rotate-means-fresh-baseline-for-later-writes)
+- [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md#rotate-seals-historical-deks-for-later-writes)
 - [keying-design.md](../keying-design/container-keks.md#additive-versus-subtractive-changes)
-
-## Rotation Baseline
-
-The document's whole history, written again by a [rotate](#rotate) under the
-new epoch's [DEK](#dek) to bridge old readable state to the new epoch. It is
-an ordered group of ordinary [Loro updates](./content.md#loro-update), its
-segments, committed together or not at all by the one request that rotates.
-That request carries the whole group, or its final segment and the name of
-the [baseline stage](#baseline-stage) the earlier ones were uploaded to.
-Each segment's
-[signed write header](./content.md#signed-write-header) commits `baselineId`
-and `baselineSegmentIndex`. The final segment also commits
-`baselineSegmentCount`, `baselineSegmentsDigest` (a hash chain over the
-earlier segments), and, optionally, its author's processed cursor as
-`coversThroughUpdateId`. What the group covers is not signed: it is the
-[version vector](./content.md#version-vector) the segments' spans reach
-together. An unlink must carry a baseline whose coverage holds the committed
-update frontier after that cursor (every committed update when it signs
-none), unless the document has no committed updates; a link must not carry
-one. A baseline whose author voided every update is one empty segment, which
-declares no operations and must sign its cursor. The first valid writer for
-the new epoch becomes the canonical baseline, and normal sync can then omit
-older ciphertext a whole stored group covers. That coverage is trusted, not
-verified, because the server cannot open a segment. Readers import segments
-as ordinary updates.
-
-Related docs:
-
-- [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md#rotate-means-fresh-baseline-for-later-writes)
-- [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md#declared-coverage-is-trusted-not-verified)
-- [document-rotation-baselines.md](../sync/document-rotation-baselines.md#group-rules)
-- [document-rotation-baselines.md](../sync/document-rotation-baselines.md#storage)
-
-## Baseline Stage
-
-Where a writer uploads a [rotation baseline](#rotation-baseline) too large
-for one request, ahead of the request that rotates: every segment but the
-final one, in index order, one request each. A stage belongs to one user
-and one document and is named by the baseline's id. Nothing staged is an
-update of the document, and no pull serves it. The unlink or sync that
-rotates carries the final segment and names the stage; the staged segments
-then commit ahead of it in the same transaction, their ciphertext left where
-it was staged. Every request to a stage is checked as a document write is,
-for the caller's access and its organization's standing at that moment. A
-user holds one stage per document and four in all, and a stage stores at
-most 1 GiB. A stage expires an hour after its last upload and at most a
-day after it opened, and an expired or abandoned stage is deleted with what
-it staged.
-
-Current SDK clients rotate content keys baseline-free via sealed DEK keyrings
-and do not stage baselines; the server-side staging contract remains until the
-API baseline routes are retired.
-
-Related docs:
-
-- [document-rotation-baselines.md](../sync/document-rotation-baselines.md#a-baseline-staged-ahead)
-- [limits-hard.md](../limits-hard.md#document-sync)
 
 ## Target Hash
 

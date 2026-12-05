@@ -1,9 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  documentLinkSetBaselineSegmentBytesRefinement,
-  documentLinkSetPathRefinement,
-  documentSyncRequestRotationRefinement,
-} from "../documentSyncRefinements";
+import { documentLinkSetPathRefinement } from "../documentSyncRefinements";
 import {
   DocumentCreateRequestSchema,
   DocumentLinkSetMutationRequestSchema,
@@ -73,11 +69,7 @@ test("document mutation operations own their complete wire metadata", () => {
       failureResponses,
       failureStatuses,
       method: "POST",
-      runtimeRefinements: [
-        documentLinkSetPathRefinement,
-        documentLinkSetBaselineSegmentBytesRefinement,
-        documentSyncRequestRotationRefinement,
-      ],
+      runtimeRefinements: [documentLinkSetPathRefinement],
     });
   }
   expect(purgeDocumentOperation).toMatchObject({
@@ -161,8 +153,6 @@ test("OpenAPI declares the link-set runtime-only invariant", () => {
   ]) {
     expect(operation?.["x-tearleads-runtime-refinements"]).toEqual([
       documentLinkSetPathRefinement,
-      documentLinkSetBaselineSegmentBytesRefinement,
-      documentSyncRequestRotationRefinement,
     ]);
   }
 });

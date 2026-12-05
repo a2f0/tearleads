@@ -141,7 +141,6 @@ async function buildSyncDocumentTransactionResult(input: {
     base: responseBase,
     cursorHmacKey: input.cursorHmacKey,
     entries,
-    historyMode: input.request.historyMode,
     identity: pullIdentity,
     loadContentKeyBundle: (contentKeyEpoch) =>
       getDocumentContentKeyBundle(

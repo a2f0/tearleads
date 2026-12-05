@@ -6,7 +6,6 @@ import {
   MAX_DOCUMENT_PEER_FRONTIERS,
 } from "@tearleads/validators/response";
 import {
-  baselineSpan,
   committedUpdateIds,
   dependingOn,
   peerOwner,
@@ -77,32 +76,6 @@ test("an update may depend on an earlier update of its request, never a later on
   const ordered = await syncPeerSpans(fixture, writer, [first, second]);
   expect(ordered.response.status).toBe(200);
   expect(await committedUpdateIds(ordered.updateIds)).toHaveLength(2);
-}, 30_000);
-
-// A baseline carries a history from nothing, so its first segment depends on
-// nothing: a dependency no earlier segment carries fails the group rule.
-test("a rotation baseline that depends on operations outside it is refused", async () => {
-  const fixture = await sharedWriterDocument();
-  const { writer } = fixture;
-  expect(
-    (await syncPeerSpans(fixture, writer, [peerSpan(freshPeer, 0, 3)])).response
-      .status,
-  ).toBe(200);
-
-  const baseline = await syncPeerSpans(
-    fixture,
-    writer,
-    [dependingOn(baselineSpan({ [freshPeer]: 3 }), { [freshPeer]: 3 })],
-    { checkpoint: true },
-  );
-
-  expect(baseline.response.status).toBe(409);
-  expect(await baseline.response.json()).toEqual({
-    code: DOCUMENT_SYNC_ERROR_CODES.baselineGroupInvalid,
-    error:
-      "Document rotation baseline is not one whole group: the segments do not carry each peer's operations gapless from zero, each depending only on earlier segments",
-  });
-  expect(await committedUpdateIds(baseline.updateIds)).toEqual([]);
 }, 30_000);
 
 test("a dependency vector that does not decode is refused", async () => {

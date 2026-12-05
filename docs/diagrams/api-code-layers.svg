@@ -55,7 +55,7 @@
   <rect x="16" y="452" width="360" height="70" rx="4" class="box"/>
   <text x="28" y="473" class="name">5 · Access and domain helpers</text>
   <text x="28" y="492" class="meta">access/: manifests, KEK state, bundles, bindings</text>
-  <text x="28" y="510" class="meta">documents/: update storage and sync baselines</text>
+  <text x="28" y="510" class="meta">documents/: update storage and attribution</text>
   <path d="M196 522 V544" class="edge" marker-end="url(#arrow)"/>
 
   <rect x="16" y="546" width="568" height="70" rx="4" class="box"/>

@@ -7,7 +7,6 @@ import {
 } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import {
-  baselineSpan,
   committedUpdateIds,
   peerOwner,
   peerSpan,
@@ -101,40 +100,6 @@ test("one request may chain updates on a new peer", async () => {
   expect(chained.response.status).toBe(200);
   expect(await committedUpdateIds(chained.updateIds)).toHaveLength(3);
   expect(await peerOwner(fixture.created.id, freshPeer)).toBe(writer.userId);
-}, 30_000);
-
-test("a rotation baseline re-asserts every user's peers but cannot extend another user's", async () => {
-  const fixture = await sharedWriterDocument();
-  const { owner, writer } = fixture;
-  expect(
-    (await syncPeerSpans(fixture, owner, [peerSpan(ownerPeer, 0, 5)])).response
-      .status,
-  ).toBe(200);
-  expect(
-    (await syncPeerSpans(fixture, writer, [peerSpan(freshPeer, 0, 3)])).response
-      .status,
-  ).toBe(200);
-
-  const covering = await syncPeerSpans(
-    fixture,
-    writer,
-    [baselineSpan({ [freshPeer]: 3, [ownerPeer]: 5 })],
-    { checkpoint: true },
-  );
-  expect(covering.response.status).toBe(200);
-
-  const extending = await syncPeerSpans(
-    fixture,
-    writer,
-    [baselineSpan({ [freshPeer]: 3, [ownerPeer]: 7 })],
-    { checkpoint: true },
-  );
-  expect(extending.response.status).toBe(409);
-  expect(await extending.response.json()).toMatchObject({
-    code: DOCUMENT_SYNC_ERROR_CODES.peerOwned,
-    peerFrontiers: [{ committedEndCounter: 5, peerId: ownerPeer }],
-  });
-  expect(await committedUpdateIds(extending.updateIds)).toEqual([]);
 }, 30_000);
 
 test("a peer with spans but no owner row is never claimed by a re-assertion", async () => {

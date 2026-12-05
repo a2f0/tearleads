@@ -1,8 +1,8 @@
-# Document Rekey, Rebaselines, And Write History
+# Document Rekey, Content-Key Rotation, And Write History
 
-This document defines document [rekey](../glossary/keys.md#rekey), fresh-baseline
-generation, offline merge handling, and how accepted document write history is
-authenticated.
+This document defines document [rekey](../glossary/keys.md#rekey), content-key
+rotation via sealed DEK keyrings, offline merge handling, and how accepted
+document write history is authenticated.
 
 For shared protocol terminology, see [glossary.md](../glossary.md).
 
@@ -38,20 +38,24 @@ set, and retry any local pending Loro updates under the new epoch.
 
 This
 [additive-access path](../keying-design/container-keks.md#additive-versus-subtractive-changes)
-does not require a fresh baseline solely because the access epoch changed.
+keeps the active DEK and does not advance the content-key epoch.
 
-### Rotate Means Fresh Baseline For Later Writes
+### Rotate Seals Historical DEKs For Later Writes
 
-When access shrinks or otherwise invalidates the prior document DEK for later
-writes, the client does not reuse the previous epoch's document DEK. Instead,
-a retained client clears stale pending encrypted updates and resends a fresh
-baseline under the new DEK.
+When access shrinks (such as an unlink) or a linked container KEK rotates, the
+client does not reuse the previous epoch's document DEK for later writes.
+Instead, a retained writer generates a fresh DEK at the next content-key epoch,
+seals a write-once `predecessorBridge` and fixed-width `sealedKeyring` over
+prior DEKs (`1 .. e - 1`), wraps the new DEK to every remaining linked
+container's current KEK public key, and signs the `SignedDocumentContentKeyBundle`.
 
 Distinction:
 
-- old ciphertext remains valid under the old DEK
-- later writes move to a new DEK
-- the rotate baseline is the bridge from old readable state to new epoch state
+- old ciphertext remains valid under its original epoch's DEK
+- later writes move to the new epoch's DEK
+- the `predecessorBridge` and `sealedKeyring` give authorized readers O(1)
+  cold-device access to prior epoch DEKs without rebuilding or uploading a
+  rotation baseline
 
 ### Blob History Is Live-Only
 
@@ -79,98 +83,48 @@ Every retained document update and every attachment blob carries the writer
 device's [signed write header](../glossary/content.md#signed-write-header), and
 clients verify it on every synced record (see [Write
 Integrity](#write-integrity)). Integrity of accepted history therefore does not
-rest on server bookkeeping. The server keeps no separate audit ledger: nullable
-`document_updates` columns only mark which retained updates are segments of
-[rotation baselines](../glossary/keys.md#rotation-baseline), and
-`blob_audit_objects` registers every blob generation an attachment binding
-referenced.
+rest on server bookkeeping. The server keeps no separate audit ledger for
+document updates, while `blob_audit_objects` registers every blob generation an
+attachment binding referenced.
 
-## Rekey / Rebaseline Model
+## Content-Key Rotation Model
 
 ### Any Retained Authorized Client Can Win
 
-If access changes force a rotate, any still-authorized client that can read the
-prior epoch can:
+If access changes force a rotate (an unlink or a stale content-key bundle on
+sync), any still-authorized writer that can unwrap the prior epoch's DEK can:
 
-1. rematerialize document state from the last readable baseline plus accepted
- diffs
-2. generate a new document DEK for the new epoch
-3. encrypt a fresh baseline under that DEK
-4. submit the new current-epoch bundle and baseline
+1. unwrap the previous epoch's DEK (and historical DEKs from the prior
+   `sealedKeyring` or `GET /documents/{documentId}/dek-log` when needed)
+2. generate a fresh document DEK for the next epoch
+3. seal the write-once `predecessorBridge` and fixed-width `sealedKeyring`
+4. wrap the new DEK to every remaining linked container's verified current KEK
+   public key and submit the writer-signed `contentKeyBundle`
 
-The first valid writer for the new epoch becomes the canonical baseline winner
+The first valid writer for the new epoch becomes the canonical bundle winner
 for that epoch.
 
-### Epoch Bump Happens Before The Winning Baseline
+### Retained History And Verification
 
-The access change itself should advance the document `accessEpoch`.
-
-The winning rotate baseline does not decide the new epoch number. It populates
-content for an epoch that already exists because authorization state changed.
-
-### A Baseline Is A Group Of Segments
-
-A rotation baseline is an ordered group of ordinary update records, its
-segments, written at the new content-key epoch. Imported in index order into
-an empty document they rebuild the whole history their writer proved. What a
-group covers is not signed: it is where its segments' spans end, and the
-final segment may sign its author's processed cursor so that only later
-updates need covering.
-[Document rotation baselines](./document-rotation-baselines.md) defines the
-group, its rules, how a large one is staged across requests, and how it is
-stored and served.
-
-### Declared Coverage Is Trusted, Not Verified
-
-Normal sync can omit older ciphertext when the latest whole baseline at the
-current content-key epoch
-([`loadLatestStoredDocumentBaselineGroup`](../../packages/api/src/documents/documentStoredBaselineGroup.ts))
-covers every older update. The server retains every original encrypted document
-update; there is no document-payload GC or pruner.
-
-Under [E2EE](./loro-e2ee-sync-protocol.md) the server cannot open a segment,
-so it cannot verify that the ciphertext carries the operations its spans
-declare. A malicious authorized writer can redirect readers away from older
-ciphertext. Because version vectors describe causal shape rather than
-content, a rotation-capable writer can also sign a baseline whose segments
-declare the same spans but carry fabricated prior plaintext.
-
-The resulting risk has these bounds:
-
-- the attack requires an authorized writer. Current access is
-  history-inclusive: a writer added after rotation recovers every retained
-  [container KEK](../glossary/keys.md#container-kek) through the
-  [sealed keyring](../glossary/keys.md#container-kek-keyring), so any authorized
-  writer can read old history and could substitute content while preserving the
-  visible version-vector shape
-- the declaration is durable and attributable: each segment's signed write
-  header commits to its spans and its place in the group through the metadata
-  hash and names the writer device. Signed ciphertext hashes and a
-  record-key-derived HMAC attribute each retained update, but an ordinary
-  update's commitment is not comparable to that of a segment carrying the
-  same operations again. A current-epoch reader checks each segment's
-  declared span against its payload, as it does for any update. Raw read-only
-  sync can retrieve retained ciphertext without redirection, but only when
-  the client can unwrap every historical epoch key
+The server retains every original encrypted document update in
+`document_updates`; there is no document-payload GC or pruner, and no rotation
+baseline replaces earlier ciphertext. Every reader replays the retained updates
+in commit order, unwrapping historical epoch DEKs through the current bundle's
+`sealedKeyring` (or `GET /documents/{documentId}/dek-log` via retained wraps
+and `predecessorBridge`s if a keyring is damaged).
 
 Any authorized writer may author a content-key rotation, keeping lazy healing
-independent of an administrator or original creator. A client that wants to
-audit its local history against server-retained updates can run
-[history verification](../developer/client-sdk/document-history.md#verifying-history).
-Inner author signatures remain the stronger mitigation.
+independent of an administrator or original creator. A reader that wants to
+check its local durable history against the server's retained signed updates
+can run
+[history verification](../developer/client-sdk/document-history.md#verifying-history)
+(`documents.verifyHistory`), which pulls the full stream from a null version,
+verifies every write header, hash, commitment, and decoded Loro span, and
+compares the rebuild operation-for-operation with local history. It has these
+limits:
 
-A reader can check what it already holds.
-[History verification](../developer/client-sdk/document-history.md#verifying-history)
-(`documents.verifyHistory`) rebuilds the document from raw history and
-compares the rebuild with the device's durable history, operation for
-operation. A device that started from a baseline with fabricated plaintext
-gets `mismatch` and can show the rebuilt history instead. The check is on
-demand and changes nothing on the device. It has these limits:
-
-- it needs the genuine ordinary updates still served, and every historical
-  epoch key reachable; otherwise it reports the epoch it could not reach
-- operations that only a baseline ever carried stay asserted by its signer.
-  Verification marks them `baseline` rather than vouching for them
+- it needs every historical epoch key reachable; otherwise it reports the epoch
+  it could not reach
 - a server that withholds updates is
   [not detected](#what-signed-headers-do-not-detect)
 
@@ -201,19 +155,16 @@ and strand accepted updates behind the losing DEK.
 If a client remains authorized but was offline during the rotate:
 
 - already-uploaded edits are recoverable from the server's encrypted update
- stream when the client has the relevant epoch material
-- local-only edits may not be included in the first winning baseline, because
- the server has not seen them
-- local-only edits should still be recoverable if the client retains its
- local CRDT state
+  stream using the current bundle's `sealedKeyring` and retained epoch bundles
+- local-only edits remain in the client's durable CRDT queue and history
 
-The correct recovery path is not "replay old encrypted pending patches." It
-is:
+The recovery path is:
 
-1. keep the local CRDT state
-2. sync and adopt the canonical post-rotate baseline
-3. merge local state with the canonical state
-4. emit a new baseline or rebased updates under the canonical current-epoch DEK
+1. keep the local CRDT state and queued updates
+2. sync and adopt the canonical current-epoch content-key bundle
+3. merge any remote updates with local state
+4. encrypt and submit the queued local updates under the canonical
+   current-epoch DEK
 
 Local durable-history compaction does not flatten the CRDT. It periodically
 exports a full-history Loro snapshot as a checkpoint and deletes only covered
@@ -237,14 +188,12 @@ Two kinds of client differ:
 - a retained client that already has prior document state and old key material
 - a fresh client that has access now but has never downloaded the older epochs
 
-Winning-baseline generation relies on the retained-client case. Fresh-client
-bootstrap is the supported recovery path: a pristine client unwraps the
-current container KEK from its recipient wrap, opens the sealed keyring for
-every retained historical KEK, fetches prior readable epoch bundles, unwraps
-their [content keys](../glossary/keys.md#content-key) through those historical KEKs,
-and rematerializes current state with no local copy and no other client online.
-Reading never depends on that client subsequently writing a baseline, though a
-full-history baseline it later writes serves ordinary sync optimization.
+Fresh-client bootstrap is the supported recovery path: a pristine client unwraps
+the current container KEK from its recipient wrap, opens the container's sealed
+keyring for any needed historical KEKs, unwraps the current document DEK and
+opens its `sealedKeyring` to recover every prior content-key epoch in O(1),
+and replays the retained update stream with no local copy and no other client
+online.
 
 ## Write Integrity
 
@@ -270,17 +219,15 @@ Every accepted document update stores the writer's signed write header in
   the write was authorized under, plus the dependency manifest hashes it cites
 - `ciphertextHash` over the encrypted record
 - `metadataHash` over the update id, the partial and dependency version
-  vectors, the record-key-derived plaintext HMAC, and, for a baseline
-  segment, its baseline fields
+  vectors, and the record-key-derived plaintext HMAC
 - the writer's user id, device id, and signing-key fingerprint, and `signedAt`
 
 The API verifies the header before it accepts an update. Every client verifies
 it again on every synced update: it recomputes the ciphertext hash and the
 metadata hash from the served record and checks the writer's signature
 ([`packages/client-sdk/src/data/documents/shared/sync/syncResponses.ts`](../../packages/client-sdk/src/data/documents/shared/sync/syncResponses.ts)).
-A tampered ciphertext, version vector, plaintext HMAC, or baseline field
-therefore [fails closed](../glossary/access.md#fail-closed) on the client, and a
-tampered baseline cannot redirect a reader to partial state.
+A tampered ciphertext, version vector, or plaintext HMAC therefore
+[fails closed](../glossary/access.md#fail-closed) on the client.
 
 Signatures are per device, matching how CRDT authorship behaves: several
 devices of one user author concurrently and each signs with its own key.
@@ -312,9 +259,7 @@ the writer's, authenticated but self-reported like the change time itself. A
 reader that shows a change's time can therefore show the lesser of that time
 and the `createdAt` of the upload that delivered the change's first operation,
 which bounds a clock that ran ahead; a clock that ran behind has no such
-bound. A rotation baseline carries the times its writer asserts, under the
-same [coverage limitation](#declared-coverage-is-trusted-not-verified) as its
-content.
+bound.
 
 ### What Signed Headers Do Not Detect
 
@@ -337,7 +282,6 @@ The persistence seams are:
 - causal sync indexing in `document_update_spans`
 - signed write headers in `document_content_write_headers` and
   `blob_content_write_headers`
-- rotation-baseline markers in `document_updates`
 - live blob reachability in `attachment_bindings`
 - the blob registry in `blob_audit_objects`
 - [access-plane](../access-plane.md) material in signed access manifest
@@ -345,15 +289,7 @@ The persistence seams are:
 - live blob metadata and object-store keys in `blobs`
 
 The server retains every original encrypted document update in
-`document_updates`. A rotation baseline carries the full operation history
-as update segments, not a flattened state-only snapshot.
-
-### Rotation baselines in `document_updates`
-
-A baseline's segments are ordinary `document_updates` rows with nullable
-baseline columns, and a staged baseline's segments keep their ciphertext in
-the rows they were staged to:
-[storage](./document-rotation-baselines.md#storage).
+`document_updates`.
 
 ### `blob_audit_objects`
 
@@ -397,7 +333,8 @@ The server does **not** promise:
   table
 - wrapped-DEK or key-target retention for pruned blobs (by contrast, document
   `document_content_key_epochs` and `document_content_key_targets` remain
-  retained until document purge for fresh-client and raw-history replay)
+  retained until document purge for fresh-client replay and history
+  verification)
 - a history of attachment bind, replace, and detach events; detached bindings
   are transient replacement metadata, and the registry records which blob
   generations existed, not when they were bound
@@ -405,14 +342,13 @@ The server does **not** promise:
 The server promises:
 
 - every accepted document update is retained with its signed write header
-- every retained baseline segment is marked with its signed baseline fields
 - every blob generation an attachment referenced stays registered to its
   organization after live pruning
 
 ### Write-Path Boundaries
 
-Baseline markers and registry rows are written inside the same transactions as
-the live writes.
+Write headers, update rows, and registry rows are written inside the same
+transactions as the live writes.
 
 #### `POST /documents/:documentId/sync`
 
@@ -421,13 +357,9 @@ When new active-epoch updates are accepted, the transaction:
 - verifies and stores each update's signed write header in
   `document_content_write_headers`
 - writes `document_updates` and `document_update_spans`
-- sets the baseline columns on each newly inserted update marked as a
-  baseline segment, in the same insert
 
 Only updates the transaction inserts are written, so a retried sync stays
-idempotent. A baseline's segments commit together in that transaction or not
-at all. An unlink's rotation baseline uses the same append, and the unlink
-is refused unless the append inserted every segment.
+idempotent.
 
 #### blob attachment bind/detach
 

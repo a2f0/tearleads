@@ -75,7 +75,7 @@ async function expectUnlinkState(
     .select()
     .from(documentUpdates)
     .where(eq(documentUpdates.documentId, input.document.id));
-  expect(updates).toHaveLength(committed ? 2 : 0);
+  expect(updates).toHaveLength(committed ? 1 : 0);
   for (const blob of input.blobs) {
     const stored = await getLatestBlobContentKeyBundle(blob.blobId, db);
     expect(stored?.contentKeyEpoch).toBe(1);
@@ -84,7 +84,7 @@ async function expectUnlinkState(
 }
 
 for (const committed of [false, true]) {
-  test(`unlink 0/1/3 blob budget with ${committed ? "nonempty frontier and baseline" : "empty frontier without baseline"}`, async () => {
+  test(`unlink 0/1/3 blob budget with ${committed ? "nonempty" : "empty"} committed frontier`, async () => {
     const owner = await blobBudgetOwner();
     const warm = await prepareBlobUnlink({
       ...owner,
@@ -131,14 +131,9 @@ for (const committed of [false, true]) {
     );
     const transactionStatements =
       getDefaultApiDatabaseKind() === "postgres" ? 2 : 0;
-    // The baseline's append, including one peer-ownership read; it only
-    // re-asserts committed peers, so it claims none.
-    const baselineStatements = committed ? 5 : 0;
     expect(sweep).toHaveLength(3);
     for (const [index, ceiling] of [46, 58, 64].entries())
-      expect(sweep[index]).toBeLessThanOrEqual(
-        ceiling + baselineStatements + transactionStatements,
-      );
+      expect(sweep[index]).toBeLessThanOrEqual(ceiling + transactionStatements);
     for (const [index, ceiling] of [45, 57, 63].entries())
       expect(linkSweep[index]).toBeLessThanOrEqual(
         ceiling + transactionStatements,

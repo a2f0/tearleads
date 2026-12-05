@@ -40,32 +40,6 @@ export interface WriteHeader extends UnsignedWriteHeader {
 
 export interface DocumentContentRecordMetadataInput {
   /**
-   * The rotation baseline this update is a segment of. A baseline is an
-   * ordered group of updates, written at the epoch a rotation opened, that
-   * together carry the document's whole history. Absent on an ordinary
-   * update.
-   */
-  baselineId?: string | undefined;
-  /** This segment's place in its baseline, from zero. */
-  baselineSegmentIndex?: number | undefined;
-  /**
-   * On a baseline's final segment only: how many segments the baseline has.
-   * A writer signs the earlier segments before it knows the count.
-   */
-  baselineSegmentCount?: number | undefined;
-  /**
-   * On a baseline's final segment only: the digest of the segments before
-   * it (`computeDocumentBaselineSegmentsDigest`), so a reader that holds
-   * them all can tell none was dropped, replaced, or reordered.
-   */
-  baselineSegmentsDigest?: string | undefined;
-  /**
-   * On a baseline's final segment only, its author's processed cursor:
-   * every update committed at or before it was imported into the baseline
-   * or void for its author.
-   */
-  coversThroughUpdateId?: string | undefined;
-  /**
    * The operations the update depends on outside itself, as a version
    * vector: one past each peer's latest such op. The API refuses an update
    * that depends on an op it has not committed, and a reader voids one whose

@@ -62,45 +62,13 @@ test("summarizeDocumentContributors aggregates op counts per writer, ordered des
       writerUserId: "bob",
       writerKeyFingerprint: "fp-bob",
       opCount: 9,
-      directOpCount: 9,
-      baselineOpCount: 0,
-      hasDirectAuthority: true,
-      hasBaselineAuthority: false,
     },
     {
       writerUserId: "alice",
       writerKeyFingerprint: "fp-alice",
       opCount: 5,
-      directOpCount: 5,
-      baselineOpCount: 0,
-      hasDirectAuthority: true,
-      hasBaselineAuthority: false,
     },
   ]);
-});
-
-test("summarizeDocumentContributors tracks direct vs baseline authority per writer", () => {
-  const [contributor] = summarizeDocumentContributors([
-    segment({
-      peerId: "1",
-      startCounter: 0,
-      endCounter: 2,
-      writerUserId: "alice",
-      authorityKind: "direct",
-    }),
-    segment({
-      peerId: "9",
-      startCounter: 0,
-      endCounter: 4,
-      writerUserId: "alice",
-      authorityKind: "baseline",
-    }),
-  ]);
-  expect(contributor?.hasDirectAuthority).toBe(true);
-  expect(contributor?.hasBaselineAuthority).toBe(true);
-  expect(contributor?.opCount).toBe(6);
-  expect(contributor?.directOpCount).toBe(2);
-  expect(contributor?.baselineOpCount).toBe(4);
 });
 
 test("writerByPeerId resolves a single-writer peer", () => {
@@ -177,11 +145,10 @@ test("resolveOpIdAttribution treats ranges as half-open and carries authorityKin
       startCounter: 2,
       endCounter: 5,
       writerUserId: "carol",
-      authorityKind: "baseline",
     }),
   ];
   expect(resolveOpIdAttribution(segments, "9", 2)?.authorityKind).toBe(
-    "baseline",
+    "direct",
   );
   expect(resolveOpIdAttribution(segments, "9", 4)?.writerUserId).toBe("carol");
   expect(resolveOpIdAttribution(segments, "9", 5)).toBeNull();
@@ -220,14 +187,13 @@ test("summarizeCharacterBlame counts live characters per writer with totals", ()
       startCounter: 0,
       endCounter: 4,
       writerUserId: "carol",
-      authorityKind: "baseline",
     }),
   ];
   const summary = summarizeCharacterBlame(
     [
       { peerId: "1", counter: 0 }, // alice
       { peerId: "1", counter: 1 }, // alice
-      { peerId: "2", counter: 0 }, // carol (baseline)
+      { peerId: "2", counter: 0 }, // carol
       { peerId: "1", counter: 5 }, // bob
       { peerId: "9", counter: 0 }, // no segment covers peer 9 -> unattributed
     ],
@@ -239,65 +205,20 @@ test("summarizeCharacterBlame counts live characters per writer with totals", ()
         writerUserId: "alice",
         writerKeyFingerprint: "fp-alice",
         characterCount: 2,
-        directCharacterCount: 2,
-        baselineCharacterCount: 0,
-        hasDirectAuthority: true,
-        hasBaselineAuthority: false,
       },
       {
         writerUserId: "bob",
         writerKeyFingerprint: "fp-bob",
         characterCount: 1,
-        directCharacterCount: 1,
-        baselineCharacterCount: 0,
-        hasDirectAuthority: true,
-        hasBaselineAuthority: false,
       },
       {
         writerUserId: "carol",
         writerKeyFingerprint: "fp-carol",
         characterCount: 1,
-        directCharacterCount: 0,
-        baselineCharacterCount: 1,
-        hasDirectAuthority: false,
-        hasBaselineAuthority: true,
       },
     ],
     totalCharacterCount: 5,
     unattributedCharacterCount: 1,
-  });
-});
-
-test("summarizeCharacterBlame flags a writer credited both directly and via baseline", () => {
-  const [writer] = summarizeCharacterBlame(
-    [
-      { peerId: "1", counter: 0 },
-      { peerId: "5", counter: 0 },
-    ],
-    [
-      segment({
-        peerId: "1",
-        startCounter: 0,
-        endCounter: 1,
-        writerUserId: "alice",
-      }),
-      segment({
-        peerId: "5",
-        startCounter: 0,
-        endCounter: 1,
-        writerUserId: "alice",
-        authorityKind: "baseline",
-      }),
-    ],
-  ).writers;
-  expect(writer).toEqual({
-    writerUserId: "alice",
-    writerKeyFingerprint: "fp-alice",
-    characterCount: 2,
-    directCharacterCount: 1,
-    baselineCharacterCount: 1,
-    hasDirectAuthority: true,
-    hasBaselineAuthority: true,
   });
 });
 
@@ -359,35 +280,6 @@ test("summarizeBlameRanges coalesces consecutive same-writer code points into ru
       writerKeyFingerprint: null,
       authorityKind: null,
     },
-  ]);
-});
-
-test("summarizeBlameRanges splits the same writer across direct and re-asserted runs", () => {
-  const ranges = summarizeBlameRanges(
-    blameSource([
-      ["a", "1", 0],
-      ["b", "1", 1],
-      ["c", "1", 2],
-    ]),
-    [
-      segment({
-        peerId: "1",
-        startCounter: 0,
-        endCounter: 2,
-        writerUserId: "alice",
-      }),
-      segment({
-        peerId: "1",
-        startCounter: 2,
-        endCounter: 3,
-        writerUserId: "alice",
-        authorityKind: "baseline",
-      }),
-    ],
-  );
-  expect(ranges.map((range) => [range.text, range.authorityKind])).toEqual([
-    ["ab", "direct"],
-    ["c", "baseline"],
   ]);
 });
 

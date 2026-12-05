@@ -13,9 +13,9 @@ import { emptyDocumentSyncImportVerdicts } from "../../../data/documents/shared/
 import { buildMaterializedDocumentSyncPlan } from "../syncPlan/syncPlanMaterial";
 import { syncRemoteDocumentResultFromResponse } from "./syncResponseResult";
 
-for (const historyMode of [undefined, "raw"] as const) {
+for (const historyVerification of [undefined, true] as const) {
   for (const wrongKey of [false, true]) {
-    test(`historical rewrap requires the correct content key (${historyMode ?? "ordinary"} pull, wrong key: ${wrongKey})`, async () => {
+    test(`historical rewrap requires the correct content key (${historyVerification ? "verification" : "ordinary"} pull, wrong key: ${wrongKey})`, async () => {
       const { close, execSql } = await createTestExecSql("rewrapped-history");
       try {
         const fixture = await createMaterializedSyncFixture();
@@ -47,7 +47,7 @@ for (const historyMode of [undefined, "raw"] as const) {
         const materializedPlan = await buildMaterializedDocumentSyncPlan({
           author: fixture.author,
           execSql,
-          historyMode,
+          historyVerification,
           localVersionVector: null,
           pendingUpdates: [],
           resolveProjectionUserKey: fixture.resolveProjectionUserKey,
@@ -78,7 +78,6 @@ for (const historyMode of [undefined, "raw"] as const) {
         });
         let authenticated = false;
         const result = syncRemoteDocumentResultFromResponse({
-          baselineGroupRun: null,
           execSql,
           materializedPlan,
           recoveryPendingUpdatesById: new Map(),

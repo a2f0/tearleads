@@ -112,7 +112,7 @@ test("document writer projection batch failure codes remain explicit", () => {
   }
   expect(
     DocumentWriterProjectionBatchFailureSchema.safeParse({
-      code: DOCUMENT_SYNC_ERROR_CODES.checkpointCoverageConflict,
+      code: DOCUMENT_SYNC_ERROR_CODES.stateStale,
       error: "Sync-only conflict",
       status: 409,
     }).success,

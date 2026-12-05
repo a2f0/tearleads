@@ -156,7 +156,7 @@ function pullFoundingPage(input: {
   }).syncRemoteDocument({
     author,
     documentId,
-    historyMode: "raw",
+    historyVerification: true,
     localVersionVector: null,
     minLsn: record.lastCommitLsn ?? undefined,
     pendingUpdates: [],

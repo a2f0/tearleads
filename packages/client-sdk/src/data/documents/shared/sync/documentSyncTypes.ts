@@ -18,7 +18,6 @@ import type {
   DocumentSyncRequestResultOptions,
   PersistedDocumentSyncState,
 } from "../types";
-import type { BaselineGroupRun } from "./baselineGroupMachine";
 import type {
   DocumentSyncImportVerdicts,
   VoidedDocumentSyncUpdate,
@@ -49,8 +48,6 @@ export interface DocumentEncryptedPendingUpdate {
 }
 
 export interface DecryptedDocumentSyncUpdate {
-  /** The rotation baseline the update is a segment of, if it is one. */
-  baselineId?: string;
   /** The ops its writer signed it as depending on; the judge checks them. */
   dependencyVersionVector: string;
   id: string;
@@ -67,7 +64,8 @@ export interface BuildDocumentSyncPlanInput {
   documentId?: string | undefined;
   documentKekTargets: DocumentKekTargetsResponse;
   documentManifest: AccessManifestBundleWireResponse;
-  historyMode?: "raw" | undefined;
+  /** Client-local read-only full-history verification mode (not sent on wire). */
+  historyVerification?: boolean | undefined;
   /**
    * True only when this sync opens a new content-key epoch (stale-bundle heal)
    * and must submit `signedBundle`, `predecessorBridge`, and `sealedKeyring`.
@@ -81,8 +79,8 @@ export interface BuildDocumentSyncPlanInput {
   outgoingUpdates?: readonly DocumentSyncPreparedUpdate[] | undefined;
   /**
    * The last update a completed pull reached, sent only with the version it
-   * was recorded with; see `processedCursor.ts`. A raw-history request or
-   * one without a version vector omits it.
+   * was recorded with; see `processedCursor.ts`. A history-verification request
+   * or one without a version vector omits it.
    */
   processedThroughUpdateId?: string | undefined;
   pullCursor?: string | undefined;
@@ -97,6 +95,8 @@ export interface DocumentSyncPlan {
   documentWriterAuthorization?: WriterAuthorization | undefined;
   expectedLinkSetManifestHash: string;
   expectedTargetHash: string;
+  /** Client-local flag: read-only full-history verification mode. */
+  historyVerification?: boolean | undefined;
   minLsn?: string | undefined;
   organizationId: string;
   request: DocumentSyncRequest;
@@ -127,12 +127,6 @@ export type IncomingDocumentSyncUpdateValidator = (
 ) => DocumentSyncImportVerdicts | Promise<DocumentSyncImportVerdicts>;
 
 export interface SyncRemoteDocumentResult {
-  /**
-   * The rotation baseline this page ended inside, when the pull follows it
-   * whole: pass it to `readPullContinuation` so the pull's next page checks
-   * the baseline's remaining segments against it.
-   */
-  baselineGroupRun: BaselineGroupRun | null;
   contentKey: Uint8Array;
   /** The served updates this pass accepted, in server order. */
   decryptedUpdates: DecryptedDocumentSyncUpdate[];

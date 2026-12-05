@@ -16,8 +16,8 @@ type UploadRanges = ReadonlyArray<
  * A change carries one time, taken when it begins, so its first operation
  * dates it. The server stored that operation at this moment by its own clock,
  * so the change began no later, whatever the writing device's clock said.
- * That holds for any upload, a rotation baseline included: the bound is on
- * when the operation existed, not on who wrote it.
+ * That holds for any upload: the bound is on when the operation existed, not
+ * on who wrote it.
  */
 export function resolveDocumentHistoryStopUploadedAt(
   ranges: UploadRanges,

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   arraySchema,
+  boundedPositiveIntegerSchema,
   loosePlainObject,
   nonEmptyArraySchema,
   nonEmptyStringSchema,
@@ -10,6 +11,7 @@ import {
 import {
   AccessEventBundleWireResponseSchema,
   AccessManifestBundleWireResponseSchema,
+  MAX_CONTAINER_KEY_EPOCH,
 } from "../util";
 import { ContainerKeyingPathResponseSchema } from "./container";
 import {
@@ -130,7 +132,7 @@ export type DocumentPurgeResponse = z.infer<typeof DocumentPurgeResponseSchema>;
 
 export const PublicContainerManifestPathResponseSchema = loosePlainObject({
   containerId: z.string(),
-  containerKeyEpoch: positiveIntegerSchema,
+  containerKeyEpoch: boundedPositiveIntegerSchema(MAX_CONTAINER_KEY_EPOCH),
   path: nonEmptyArraySchema(AccessManifestBundleWireResponseSchema),
 });
 

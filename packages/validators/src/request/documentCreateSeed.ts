@@ -145,7 +145,6 @@ const SEED_SYNC_ONLY_FIELDS = [
   "contentKeyEpoch",
   "expectedLinkSetManifestHash",
   "expectedTargetHash",
-  "historyMode",
   "inlineRekeyCommitId",
   "localVersionVector",
   "minLsn",
@@ -160,7 +159,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * Holds a create's seed to its update alone and the sync it stands for to the
  * checks a standalone sync request gets: it must parse as a document sync
- * (unique update ids, an authorizing path for the write, rotation fields)
+ * (unique update ids, an authorizing path for the write)
  * and, `withinSyncLimit`, serialize within the sync request limit. The
  * refinement also runs over values whose fields already failed, so it builds
  * that sync only from a well-formed, bounded seed and create.

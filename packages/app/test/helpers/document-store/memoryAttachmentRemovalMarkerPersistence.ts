@@ -23,7 +23,7 @@ function readCommittedAttachment(
   const updates: Uint8Array[] = [];
   for (const { updateData } of history.tailUpdates) {
     const bytes = base64ToBytes(updateData);
-    // Rotation baselines travel through the tail as snapshots.
+    // Snapshot entries can appear in the tail alongside incremental updates.
     if (getImportBlobMetadata(bytes).mode === "snapshot") {
       importSnapshot(doc, bytes);
     } else {

@@ -107,7 +107,6 @@ test("loads only after expansion and lists detailed uploads", async () => {
         },
         {
           ...compactAttributionSegment,
-          authorityKind: "baseline",
           endCounter: 3,
           peerId: "peer-2",
           updateId: "update-bbbb",
@@ -144,8 +143,7 @@ test("loads only after expansion and lists detailed uploads", async () => {
   );
   expect(view.getByText("0–5")).toBeTruthy();
   expect(view.getByText("5")).toBeTruthy();
-  expect(view.getByText("Direct")).toBeTruthy();
-  expect(view.getByText("Re-asserted")).toBeTruthy();
+  expect(view.getAllByText("Direct")).toHaveLength(2);
   expect(view.getByText("Countess")).toBeTruthy();
   expect(view.getByText("update-aaaa").getAttribute("title")).toBe(
     "update-aaaa",

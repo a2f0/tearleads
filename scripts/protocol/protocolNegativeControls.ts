@@ -1,7 +1,6 @@
 import { ACKNOWLEDGEMENT_NEGATIVE_CONTROLS } from "./protocolAcknowledgementNegativeControls";
 import { ANCESTOR_RECOVERY_NEGATIVE_CONTROLS } from "./protocolAncestorRecoveryNegativeControls";
 import { ATTACHMENT_NEGATIVE_CONTROLS } from "./protocolAttachmentNegativeControls";
-import { BASELINE_DOMINANCE_NEGATIVE_CONTROLS } from "./protocolBaselineDominanceNegativeControls";
 import { CONTACT_PROFILE_NEGATIVE_CONTROLS } from "./protocolContactProfileNegativeControls";
 import { CONTAINER_ADOPTION_NEGATIVE_CONTROLS } from "./protocolContainerAdoptionNegativeControls";
 import { CONTAINER_DEPTH_NEGATIVE_CONTROLS } from "./protocolContainerDepthNegativeControls";
@@ -15,7 +14,6 @@ import { DISCOVERY_LANE_NEGATIVE_CONTROLS } from "./protocolDiscoveryLaneNegativ
 import { DOCUMENT_KEYRING_NEGATIVE_CONTROLS } from "./protocolDocumentKeyringNegativeControls";
 import { DOCUMENT_LISTING_NEGATIVE_CONTROLS } from "./protocolDocumentListingNegativeControls";
 import { DOCUMENT_MOVE_NEGATIVE_CONTROLS } from "./protocolDocumentMoveNegativeControls";
-import { EMPTY_FRONTIER_NEGATIVE_CONTROLS } from "./protocolEmptyFrontierNegativeControls";
 import { GROUP_GRANT_REVOCATION_NEGATIVE_CONTROLS } from "./protocolGroupGrantRevocationNegativeControls";
 import { HISTORICAL_POLICY_NEGATIVE_CONTROLS } from "./protocolHistoricalPolicyNegativeControls";
 import { HISTORY_NEGATIVE_CONTROLS } from "./protocolHistoryNegativeControls";
@@ -31,7 +29,6 @@ import { READ_MODEL_STAMP_NEGATIVE_CONTROLS } from "./protocolReadModelStampNega
 import { RECOVERY_NEGATIVE_CONTROLS } from "./protocolRecoveryNegativeControls";
 import { RESTART_PROBE_NEGATIVE_CONTROLS } from "./protocolRestartProbeNegativeControls";
 import { SESSION_RETRY_NEGATIVE_CONTROLS } from "./protocolSessionRetryNegativeControls";
-import { STAGED_BASELINE_NEGATIVE_CONTROLS } from "./protocolStagedBaselineNegativeControls";
 import { STAGE_PROMOTION_NEGATIVE_CONTROLS } from "./protocolStagePromotionNegativeControls";
 import { SYNC_LANE_NEGATIVE_CONTROLS } from "./protocolSyncLaneNegativeControls";
 import { SYSTEM_DESTINATION_NEGATIVE_CONTROLS } from "./protocolSystemDestinationNegativeControls";
@@ -70,7 +67,6 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   ...ATTACHMENT_NEGATIVE_CONTROLS,
   ...CONTACT_PROFILE_NEGATIVE_CONTROLS,
   ...CONTENT_WRITE_NEGATIVE_CONTROLS,
-  ...BASELINE_DOMINANCE_NEGATIVE_CONTROLS,
   ...TOMBSTONE_NEGATIVE_CONTROLS,
   ...DOCUMENT_MOVE_NEGATIVE_CONTROLS,
   ...DEFERRED_TAIL_NEGATIVE_CONTROLS,
@@ -321,8 +317,6 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     expect: { kind: "action", name: "HeldReferencesNeverRegress" },
     why: "A dishonest server can serve a signed successor that reintroduces an older group reference (#2266).",
   },
-  ...EMPTY_FRONTIER_NEGATIVE_CONTROLS,
-  ...STAGED_BASELINE_NEGATIVE_CONTROLS,
   ...USER_DEVICE_CHAIN_NEGATIVE_CONTROLS,
 ];
 

@@ -24,12 +24,9 @@ carry:
 - optional `containerRekeys[]`
 - a document [content-key bundle](../glossary/keys.md#content-key-bundle),
   which declares its epoch's
-  [content-key commitment](../glossary/keys.md#content-key-commitment): a new
-  epoch's commitment is stored, and a bundle at a stored epoch must repeat it
-- on `document.unlink` only, `rotationBaseline` (required when the document has
-  committed updates) and optional `baselineStageId` alongside a final-segment
-  `rotationBaseline` when committing a staged baseline (`document.link` rejects
-  both)
+  [content-key commitment](../glossary/keys.md#content-key-commitment) and
+  writer-signed `signedBundle`: a new epoch's commitment is stored, and a
+  bundle at a stored epoch must repeat it
 
 The API verifies the event, verifies
 [container path](../glossary/access.md#authorizing-container-path)
@@ -117,25 +114,15 @@ stale view therefore costs at most one refused submission per attempt, plus the
 reads its fresh attempt makes (the listing and the evicted writer projection),
 and never a wrong commit.
 
-An unlink [rotates](../glossary/keys.md#rotate) the document content key and must
-carry a `rotationBaseline`: the signed segments, in index order, of one
-[rotation baseline group](#rotation-baseline-groups) whose coverage holds the
-committed update frontier after the baseline's signed processed cursor
-(`coversThroughUpdateId`, or every committed update when it signs none). There
-is one exception: a document with **no committed
-updates** may be unlinked without a baseline. A baseline may declare no
-operations only when it signs a cursor: the author voided every update through
-the cursor, so the baseline is one empty segment; the server refuses an empty
-baseline without a cursor with `409 document_sync_baseline_group_invalid`. For
-a baseline-less unlink, the server proves that no update is committed
-inside the mutation transaction under the document manifest-head write lock.
-Sync writers hold the corresponding exclusive lock, so no update can commit
-between the emptiness proof and the unlink. A baseline-less unlink against a
-non-empty committed frontier is rejected as a conflict. A link must not carry a
-[rotation baseline](../glossary/keys.md#rotation-baseline), so it may advance the
-[content-key epoch](../glossary/access.md#access-epoch) only under the same emptiness
-proof; otherwise the link is rejected as a conflict. A stored baseline segment
-counts as a committed update. Honest clients link at the current epoch.
+An unlink [rotates](../glossary/keys.md#rotate) the document content key by
+advancing `contentKeyEpoch` by one and submitting a writer-signed
+`contentKeyBundle` with a write-once `predecessorBridge`, a fixed-width
+`sealedKeyring` covering prior epochs (`1 .. e - 1`), and ML-KEM-1024 wraps for
+every remaining linked container's verified current KEK public key
+([DocumentKeyringReachability](../../formal/document-sync/DocumentKeyringReachability.md)).
+No rotation baseline or empty-frontier proof is required. A link adds a
+container at the current `contentKeyEpoch` (wrapping the active DEK to the new
+target's KEK public key) without advancing the epoch.
 
 Encrypted [Loro sync](./loro-e2ee-sync-protocol.md) uses
 `POST /documents/:documentId/sync`.
@@ -155,9 +142,7 @@ carries:
 - `supportsPullPagination: true`
 - optional opaque `pullCursor`
 - optional `maxPageUpdates`, from 1 to the server's page limit
-- optional read-only `historyMode: "raw"`
 - optional `processedThroughUpdateId`
-- optional `baselineStageId`
 - `inlineRekeyCommitId`, present exactly when `containerRekeys[]` is non-empty
 - `outgoingUpdates[]`
 
@@ -171,10 +156,7 @@ container KEK target set its header's `targetHash` commits to, unless that hash
 equals the request's `expectedTargetHash`: the client then refills the set from
 the content-key bundle it planned against and re-hashes it against the signed
 `targetHash`, so a set omitted under any other hash fails closed. The stored
-write header keeps its target set. An update carries
-[baseline segment fields](./document-rotation-baselines.md#segment-fields)
-only when it is a segment of a rotation baseline, and an ordinary update
-carries none. Writes
+write header keeps its target set. Writes
 require path refs; the API requires an active path. Reads may
 omit refs and carry no rekeys or bundle. `expectedLinkSetManifestHash` pins the
 server-resolved document head instead of echoing the full manifest.
@@ -223,32 +205,20 @@ epoch, link-set hash, target hash, last returned update, and original upper
 bound with a deployment HMAC key. It is not an authorization capability: each
 request still reauthorizes the document, and both cursor ids must resolve within
 it. Cursor tampering or deployment-key rotation rejects the continuation as
-stale so the client restarts from a fresh bounded snapshot. The latest whole
-[rotation baseline group](./document-rotation-baselines.md#serving-and-the-redirect)
-at the current
-content-key epoch may move the initial lower bound forward, to just before the
-group's first segment, before page selection. It does so only when the group's
-coverage holds every update the client is missing before that group, other
-than those at or before the baseline's signed processed cursor, which its
-author imported or voided (see
-[advisory op spans](./advisory-op-spans.md#rotations-and-unlinks)). An
-explicit read-only `historyMode: "raw"` request bypasses that redirect and
-returns every retained
-update missing from the supplied frontier. Each page includes the content-key
-bundle for every epoch represented by its updates. A request's
-`maxPageUpdates` lowers the page's update count below the server's limit; a
-client isolating updates a process death left unattributed sends 1 (see
+stale so the client restarts from a fresh bounded snapshot. Every pull serves
+all retained updates missing from the supplied frontier (starting after
+`processedThroughUpdateId` when sent). Each page includes the content-key
+bundle for every epoch represented by its updates. A request's `maxPageUpdates`
+lowers the page's update count below the server's limit; a client isolating
+updates a process death left unattributed sends 1 (see
 [Loro read window](../glossary/sync.md#loro-read-window)).
-Raw mode is for deliberate
-[history verification](../developer/client-sdk/document-history.md#verifying-history)
-or diagnosis by clients that can still unwrap the historical keys; it cannot
-make old ciphertext readable to a newly authorized reader who never possessed
-those keys. The opaque continuation cursor binds the selected history mode, so callers
-cannot change modes midway through a frozen pull snapshot. A continuation must
-opt into pagination, carry that cursor, and be read-only: it has no outgoing
-updates, rekeys, key bundle, or authorizing paths. Every page must retain the
-first page's key identity and commit-LSN mode, and its tracked checkpoint must
-satisfy the prior page's `commitLsn`.
+[History verification](../developer/client-sdk/document-history.md#verifying-history)
+pulls from a null `localVersionVector` without a processed cursor to replay and
+verify every retained update. A continuation must opt into pagination, carry
+that cursor, and be read-only: it has no outgoing updates, rekeys, key bundle,
+or authorizing paths. Every page must retain the first page's key identity and
+commit-LSN mode, and its tracked checkpoint must satisfy the prior page's
+`commitLsn`.
 
 One response page contains
 [at most 64 updates and 48 MiB](../limits-hard.md#document-sync) including its key
@@ -261,8 +231,7 @@ and resumes the same frozen snapshot instead of restarting at page one. The
 terminal page clears the continuation durably. Queued writes wait until that
 snapshot drains, and local writes made meanwhile preserve its progress. A
 document/key identity change or rejected cursor invalidates the progress and
-restarts from a fresh bounded snapshot. Rotation recovery persists partial pages
-but cannot rotate until the pull finishes. A cursor-only empty page still makes
+restarts from a fresh bounded snapshot. A cursor-only empty page still makes
 bounded durable progress; a failed request advances nothing and relies on the
 normal
 [sync scheduler/backoff](./client-sync-ordering.md#failure-and-retry-semantics)
@@ -274,56 +243,18 @@ reports `"tracked"`. A backend without a portable WAL position would return
 `"untracked"` with the `0/0` reset sentinel, and the client replaces a
 previously tracked checkpoint with that explicit mode and sentinel.
 
-## Rotation Baseline Groups
-
-A [rotation baseline](../glossary/keys.md#rotation-baseline) is an ordered
-group of ordinary updates, its segments, that rebuild the whole history at
-the epoch a rotation opened. A request sends one whole, as up to 64 segments
-first among a sync's `outgoingUpdates` or in an unlink's `rotationBaseline`,
-or commits one whose earlier segments were staged, by carrying its final
-segment with a `baselineStageId`.
-[Document rotation baselines](./document-rotation-baselines.md) defines the
-segment fields and the digest, the
-[group rules](./document-rotation-baselines.md#group-rules) and their
-refusals, the [stage](./document-rotation-baselines.md#a-baseline-staged-ahead)
-and its commit, [serving](./document-rotation-baselines.md#serving-and-the-redirect),
-and what a [reader checks](./document-rotation-baselines.md#reader-checks).
-
 ## Document Sync Conflict Codes
 
 JSON `409` responses retain `error` for diagnostics and carry a normative code:
 
-| Code                                         | Client action                                  |
-| -------------------------------------------- | ---------------------------------------------- |
-| `document_sync_baseline_group_invalid`       | Terminal failure; a later pass rebuilds it.    |
-| `document_sync_checkpoint_coverage_conflict` | Pull-only pass, then heal again.               |
-| `document_sync_dependency_uncommitted`       | Recover from the peer refusal, retry.          |
-| `document_sync_descendant_rekeys_required`   | Commit the container rekeys standalone, retry. |
-| `document_sync_peer_owned`                   | Recover from the peer refusal, retry.          |
-| `document_sync_state_stale`                  | Refetch the writer projection and replan.      |
-| `document_sync_update_id_conflict`           | Run pending-update ID recovery.                |
-| `document_sync_conflict`                     | Report the terminal conflict without retrying. |
-
-Neither baseline code is retried within the pass. The baseline was built for
-that request and never queued, so there is no local row to repair. After
-`document_sync_baseline_group_invalid`, a resend of the same request is
-refused again, so a later pass builds the baseline anew from the history it
-proves.
-
-A request that commits a
-[staged baseline](./document-rotation-baselines.md#committing-a-stage) and is
-refused for its stage carries `document_sync_baseline_group_invalid` with the
-stage's own code beside it as `baselineStageCode`, one of the
-[`document_baseline_stage_*` codes](./document-rotation-baselines.md#stage-refusals).
-The `code` values of both routes are unchanged by it, and a client that does
-not stage never sees the field.
-
-`document_sync_checkpoint_coverage_conflict` means the device's history is
-behind the committed frontier. A refused request serves no update, so the
-pass ends and the device runs one pull-only pass, then heals again from the
-longer history. No ordinary write commits while the bundle is stale, so one
-pull covers the frontier. A heal refused again straight after that pull is a
-terminal submit failure ([edge case 24](./edge-cases.md#edge-cases)).
+| Code                                       | Client action                                  |
+| ------------------------------------------ | ---------------------------------------------- |
+| `document_sync_dependency_uncommitted`     | Recover from the peer refusal, retry.          |
+| `document_sync_descendant_rekeys_required` | Commit the container rekeys standalone, retry. |
+| `document_sync_peer_owned`                 | Recover from the peer refusal, retry.          |
+| `document_sync_state_stale`                | Refetch the writer projection and replan.      |
+| `document_sync_update_id_conflict`         | Run pending-update ID recovery.                |
+| `document_sync_conflict`                   | Report the terminal conflict without retrying. |
 
 Retry and recovery decisions use status plus `code`, never `error` text. A
 missing or unknown code [fails closed](../glossary/access.md#fail-closed) as a terminal

@@ -97,22 +97,11 @@ test("organization purge statements do not grow with its documents", async () =>
     extraDocuments: 3,
   });
   expect(three).toBe(one);
-  // Budget: the highest count across PGlite, SQLite and PostgreSQL, which
-  // count the transaction's BEGIN and COMMIT. 61 / 63 / 63 before the
-  // document-baseline, principal epoch-key, and built-in grant tables were
-  // retired; 57 / 59 / 59 after. Locking the organization and its two
-  // groups before deleting their principal states adds three advisory locks
-  // where PGlite and Postgres take them: 60 / 59 / 62. Deleting the history
-  // progress of the organization and every group it had, as two index
-  // lookups locked in key order, adds two statements: 62 on PGlite, 64 on
-  // PostgreSQL. Measured before the next step: 63 on PGlite, 65 on a local
-  // PostgreSQL. Reserving the freed ids for the personal organization's owner
-  // reads that owner and inserts one batch per 500 ids: 65 / 67. Deleting
-  // the documents' rotation baseline stages, staged segments and their spans
-  // adds three: 68 / 70. Locking document heads in UUID order before
-  // snapshotting pre-purge peer owners adds two (one lock + one snapshot per
-  // batch of 500): 70 / 72.
-  expect(one).toBeLessThanOrEqual(72);
+  // Budget: the highest count across PGlite and PostgreSQL, which counts the
+  // transaction's BEGIN and COMMIT. Locking document heads in UUID order before
+  // snapshotting pre-purge peer owners gave 70 / 72 before retiring the three
+  // rotation baseline stage tables; 67 / 69 after.
+  expect(one).toBeLessThanOrEqual(69);
 });
 
 test("organization purge statements do not grow with its blobs", async () => {
@@ -125,16 +114,9 @@ test("organization purge statements do not grow with its blobs", async () => {
     extraDocuments: 0,
   });
   expect(three).toBe(one);
-  // Budget: PGlite / PostgreSQL. Dereferencing the blobs is one update per
-  // batch of 500 (61 / 63); locking each batch in UUID order first, so the
-  // update cannot deadlock with a reclaim chunk, adds one lock: 62 / 64.
-  // Deleting the purged principals' history progress adds two: 64 / 66.
-  // Measured before the next step: 65 / 67. Reserving the freed ids for the
-  // owner adds two: 67 / 69. Deleting the documents' rotation baseline
-  // stages, staged segments and their spans adds three: 70 / 72. Locking
-  // document heads in UUID order before snapshotting pre-purge peer owners
-  // adds two: 72 / 74.
-  expect(one).toBeLessThanOrEqual(74);
+  // Budget: PGlite / PostgreSQL. 72 / 74 before retiring the three rotation
+  // baseline stage tables; 69 / 71 after.
+  expect(one).toBeLessThanOrEqual(71);
 });
 
 test("organization blob reclaim statements do not grow with its blobs", async () => {

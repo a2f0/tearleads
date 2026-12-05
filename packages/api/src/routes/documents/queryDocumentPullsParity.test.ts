@@ -11,7 +11,7 @@ import {
   isDocumentLinkSetMutationResponse,
   type QueryDocumentPullsResponse,
 } from "@tearleads/validators/response";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { Logger } from "drizzle-orm/logger";
 import { authenticate } from "../../../test/helpers/authenticate";
 import {
@@ -69,7 +69,7 @@ async function postJson(owner: TestUser, path: string, body: unknown) {
   return response.json();
 }
 
-test("batch pulls match singular pulls for non-null frontiers, processedThroughUpdateId, baseline redirects, and raw history", async () => {
+test("batch pulls match singular pulls for non-null frontiers, processedThroughUpdateId, and post-rotation multi-epoch history", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
@@ -160,41 +160,10 @@ test("batch pulls match singular pulls for non-null frontiers, processedThroughU
   expect(firstItem.sync.updates.map((u) => u.id)).toEqual([p2.id]);
   const secondItem = batchResp.results[1];
   if (!secondItem || !("sync" in secondItem)) throw new Error("Expected sync");
-  expect(secondItem.sync.updates.map((u) => u.id)).not.toContain(u2.id);
-
-  // Raw-history pull bypasses baseline redirect identically on batch and singular routes.
-  const rawReq: DocumentSyncRequest = {
-    contentKeyEpoch: rotated.contentKeyEpoch,
-    expectedLinkSetManifestHash: rotated.manifestHash,
-    expectedTargetHash: rotated.targetHash,
-    historyMode: "raw",
-    localVersionVector: null,
-    outgoingUpdates: [],
-    supportsPullPagination: true,
-  };
-  const singleRaw = (await postJson(
-    owner,
-    `/documents/${created.id}/sync`,
-    rawReq,
-  )) as DocumentSyncResponse;
-  const batchRaw = (await postJson(owner, "/documents/pulls/query", {
-    items: [
-      {
-        contentKeyEpoch: rawReq.contentKeyEpoch,
-        documentId: created.id,
-        expectedLinkSetManifestHash: rawReq.expectedLinkSetManifestHash,
-        expectedTargetHash: rawReq.expectedTargetHash,
-        historyMode: "raw",
-        localVersionVector: null,
-        supportsPullPagination: true,
-      },
-    ],
-  })) as QueryDocumentPullsResponse;
-  const rawItem = batchRaw.results[0];
-  if (!rawItem || !("sync" in rawItem)) throw new Error("Expected raw sync");
-  expect(rawItem.sync.updates).toEqual(singleRaw.updates);
-  expect(rawItem.sync.contentKeyBundles).toEqual(singleRaw.contentKeyBundles);
-  expect(rawItem.sync.updates.map((u) => u.id)).toContain(u2.id);
+  expect(secondItem.sync.updates.map((u) => u.id)).toEqual([u2.id]);
+  expect(
+    secondItem.sync.contentKeyBundles.map((bundle) => bundle.contentKeyEpoch),
+  ).toEqual([1]);
 });
 
 test("shared batch byte budget defers overflow items before loading their payloads, and per-item minLsn defers only lagging items", async () => {
@@ -214,7 +183,7 @@ test("shared batch byte budget defers overflow items before loading their payloa
   const spy = spyOn(logger, "logQuery").mockImplementation(
     (querySql, params) => {
       logQuery(querySql, params);
-      if (querySql.includes("document_baseline_segments")) {
+      if (querySql.includes('"encrypted_data"')) {
         payloadFetchParams.push(JSON.stringify(params));
       }
     },
@@ -345,10 +314,11 @@ test("corrupt update payload or missing container KEK on one document isolates t
     root,
   });
 
-  // Simulate a damaged staged baseline row with no payload anywhere (`check` allows null when baseline_id is set).
-  await db.execute(
-    sql`update ${documentUpdates} set encrypted_data = null, baseline_id = ${corruptUpdate.id}::uuid, baseline_segment_index = 0 where id = ${corruptUpdate.id}::uuid`,
-  );
+  // Simulate a damaged update row whose stored metadata no longer matches its signed write header.
+  await db
+    .update(documentUpdates)
+    .set({ plaintextHash: "corrupted-plaintext-hash" })
+    .where(eq(documentUpdates.id, corruptUpdate.id));
   // Simulate a damaged container KEK epoch on child while keeping its container path manifest intact.
   await db
     .delete(containerKeyEpochs)

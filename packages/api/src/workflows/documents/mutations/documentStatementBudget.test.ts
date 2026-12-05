@@ -151,65 +151,6 @@ test("document create, sync write, and sync pull stay within their statement bud
   );
 }, 30_000);
 
-test("a rotation baseline write and its pull stay within their statement budgets", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const createRequest = await createDocumentRequest({ owner, root });
-  const createResponse = await post(owner.token, "/documents", createRequest);
-  expect(createResponse.status).toBe(200);
-  const createdBody = await createResponse.json();
-  invariant(isDocumentCreateResponse(createdBody), "expected created document");
-  const created = withDocumentMutationArtifacts(createRequest, createdBody);
-
-  // A full-history baseline starts from the empty frontier, so it is the
-  // document's first write here.
-  const { request: baseline } = await createSignedDocumentSyncRequest({
-    checkpoint: true,
-    created,
-    owner,
-    root,
-  });
-  const write = await counted(() =>
-    post(owner.token, `/documents/${created.id}/sync`, baseline),
-  );
-  expect(write.result.status).toBe(200);
-  const pull = await counted(() =>
-    post(owner.token, `/documents/${created.id}/sync`, {
-      contentKeyEpoch: created.contentKeyEpoch,
-      expectedLinkSetManifestHash: created.manifestHash,
-      expectedTargetHash: created.targetHash,
-      localVersionVector: null,
-      outgoingUpdates: [],
-      supportsPullPagination: true,
-    }),
-  );
-  expect(pull.result.status).toBe(200);
-  const pulled = await pull.result.json();
-  expect(
-    pulled.updates.filter(
-      (update: { baselineId?: string }) => update.baselineId !== undefined,
-    ),
-  ).toHaveLength(1);
-
-  // PGlite / SQLite / Postgres: write 50 / 51 / 52 and pull 34 / 35 / 36
-  // while a baseline took a second insert into its own table and the pull
-  // read that table for checkpoints; 48 / 49 / 50 and 33 / 34 / 35 once the
-  // update row carries the baseline's source version vector. Batched history
-  // and adjacent reads now use write 38 / 39 and pull 26 / 27 (PGlite /
-  // SQLite), plus the Postgres transaction-control allowance. The write
-  // measured 36 on PGlite before it read its peers' owners and claimed the
-  // baseline's new peer, 38 after, and 39 once it counted the updates
-  // through its pull's bound for the processed cursor.
-  expect(write.statements).toBeLessThanOrEqual(
-    39 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
-  );
-  expect(pull.statements).toBeLessThanOrEqual(
-    26 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
-  );
-}, 30_000);
-
 test("a seeded document create stays within its statement budget", async () => {
   const owner = createTestUser();
   await registerUser(owner);
