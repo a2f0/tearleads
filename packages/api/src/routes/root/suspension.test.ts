@@ -134,7 +134,7 @@ test("root identities, the operator's own included, cannot be suspended", async 
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({
       error:
-        "Root identities cannot be suspended; revoke root with the API CLI first",
+        "Root identities cannot be suspended; remove them from the operator organization's Admins first",
     });
     expect(await suspendedAt(target.userId)).toBeNull();
     // The refused attempt is still on the trail.

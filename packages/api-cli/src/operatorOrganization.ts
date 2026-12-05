@@ -4,8 +4,6 @@ import type {
 } from "@tearleads/api-shared/postgres";
 import {
   operatorOrganization,
-  organizationBilling,
-  organizationBillingStripeSeats,
   organizationReadModelHeads,
   organizations,
   principalMembershipProjection,
@@ -13,18 +11,15 @@ import {
   rootAuditEvents,
   users,
 } from "@tearleads/api-shared/schema";
-import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
+import {
+  assertBillingDesignatable,
+  grantOperatorEntitlement,
+  lapseReplacedOperatorOrganization,
+} from "./operatorOrganizationBilling";
 
 const ORGANIZATION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
-
-/**
- * How long a replaced operator organization keeps read access before it may
- * be purged: the API's grace for any lapsed organization
- * (`LAPSED_BILLING_PURGE_GRACE_MS`), during which its administrators can
- * subscribe to keep it.
- */
-const REPLACED_ORGANIZATION_PURGE_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 
 interface DesignationRequest {
   readonly organizationId: string;
@@ -65,25 +60,35 @@ export function parseDesignateOperatorOrganizationArgs(
   return { organizationId, replace };
 }
 
-/**
- * Refuses an organization that cannot carry root: one that does not exist,
- * anyone's personal organization (which billing may replace and whose
- * owner's own data it holds), one being or already purged, and one funded by
- * a payment provider, whose subscription could lapse and take root with it.
- */
-async function assertDesignatable(
+interface OrganizationGroups {
+  readonly adminGroupId: string;
+  readonly memberGroupId: string;
+}
+
+async function loadGroups(
   executor: DatabaseSession,
   organizationId: string,
-  now: Date,
-): Promise<void> {
+): Promise<OrganizationGroups | null> {
   const [organization] = await executor
-    .select({ id: organizations.id })
+    .select({
+      adminGroupId: organizations.adminGroupId,
+      memberGroupId: organizations.memberGroupId,
+    })
     .from(organizations)
     .where(eq(organizations.id, organizationId))
     .limit(1);
-  if (!organization) {
-    throw new Error(`No organization is registered with ID ${organizationId}`);
-  }
+  return organization ?? null;
+}
+
+/**
+ * Refuses anyone's personal organization, which billing may replace and
+ * which holds its owner's own data. Billing is checked once the organization
+ * is locked.
+ */
+async function assertNotPersonalOrganization(
+  executor: DatabaseSession,
+  organizationId: string,
+): Promise<void> {
   const [owner] = await executor
     .select({ id: users.id })
     .from(users)
@@ -94,53 +99,13 @@ async function assertDesignatable(
       `Organization ${organizationId} is the personal organization of user ${owner.id}; designate an organization created for operators`,
     );
   }
-  const [billing] = await executor
-    .select({
-      checkoutAttemptExpiresAt: organizationBilling.checkoutAttemptExpiresAt,
-      provider: organizationBilling.provider,
-      providerCustomerId: organizationBilling.providerCustomerId,
-      providerSubscriptionId: organizationBilling.providerSubscriptionId,
-      status: organizationBilling.status,
-    })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId))
-    .limit(1);
-  if (!billing) {
-    throw new Error(`Organization ${organizationId} has no billing row`);
-  }
-  if (billing.status === "deleting" || billing.status === "purged") {
-    throw new Error(
-      `Organization ${organizationId} is ${billing.status}; designate a live organization`,
-    );
-  }
-  const [stripeSubscription] = await executor
-    .select({ id: organizationBillingStripeSeats.id })
-    .from(organizationBillingStripeSeats)
-    .where(
-      and(
-        eq(organizationBillingStripeSeats.organizationId, organizationId),
-        isNotNull(organizationBillingStripeSeats.subscriptionId),
-      ),
-    )
-    .limit(1);
-  if (
-    billing.provider !== null ||
-    billing.providerCustomerId !== null ||
-    billing.providerSubscriptionId !== null ||
-    stripeSubscription !== undefined ||
-    (billing.checkoutAttemptExpiresAt !== null &&
-      billing.checkoutAttemptExpiresAt > now)
-  ) {
-    throw new Error(
-      `Organization ${organizationId} has a payment provider subscription or checkout; cancel it before designating the organization`,
-    );
-  }
 }
 
 /**
  * Locks an organization's read-model head as every group commit does before
- * it changes a group, so the Admins read here and the commits around it see
- * each other's changes.
+ * it changes a group, so the groups read here and the commits around it see
+ * each other's changes. Taken before any billing row, in the order group
+ * commits take them.
  */
 async function lockOrganizationHead(
   executor: DatabaseSession,
@@ -154,32 +119,27 @@ async function lockOrganizationHead(
 }
 
 /**
- * The administrators in an organization's reserved Admins group at its
- * current signed state: the identities that hold root while it is designated.
+ * The users in a group at its current signed state; with `adminsOnly`, only
+ * those with the `admin` role. An organization's administrators hold root
+ * while it is designated, and its members hold its sync seats.
  */
-async function listCurrentAdminIds(
+async function listCurrentGroupUserIds(
   executor: DatabaseSession,
-  organizationId: string,
+  groupId: string,
+  options: { readonly adminsOnly: boolean },
 ): Promise<Set<string>> {
-  const [admins] = await executor
-    .select({
-      principalId: principalStates.principalId,
-      stateHash: principalStates.stateHash,
-    })
+  const [current] = await executor
+    .select({ stateHash: principalStates.stateHash })
     .from(principalStates)
-    .innerJoin(
-      organizations,
-      eq(organizations.adminGroupId, principalStates.principalId),
-    )
     .where(
       and(
-        eq(organizations.id, organizationId),
         eq(principalStates.principalType, "group"),
+        eq(principalStates.principalId, groupId),
       ),
     )
     .orderBy(desc(principalStates.version))
     .limit(1);
-  if (!admins) {
+  if (!current) {
     return new Set();
   }
   const rows = await executor
@@ -188,73 +148,134 @@ async function listCurrentAdminIds(
     .where(
       and(
         eq(principalMembershipProjection.principalType, "group"),
-        eq(principalMembershipProjection.principalId, admins.principalId),
-        eq(principalMembershipProjection.stateHash, admins.stateHash),
-        eq(principalMembershipProjection.role, "admin"),
+        eq(principalMembershipProjection.principalId, groupId),
+        eq(principalMembershipProjection.stateHash, current.stateHash),
+        ...(options.adminsOnly
+          ? [eq(principalMembershipProjection.role, "admin")]
+          : []),
       ),
     );
   return new Set(rows.map((row) => row.userId));
 }
 
-/**
- * An entitlement that never lapses: `active` with no paid period, provider,
- * or trial. Checkout, trials, and native purchases all refuse an active
- * organization, so nothing but another designation moves it.
- */
-async function grantOperatorEntitlement(
-  executor: DatabaseSession,
-  organizationId: string,
-  now: Date,
-): Promise<void> {
-  await executor
-    .update(organizationBilling)
-    .set({
-      currentPeriodEndsAt: null,
-      currentPeriodStartsAt: null,
-      disabledAt: null,
-      purgeAfter: null,
-      status: "active",
-      trialEndsAt: null,
-      trialExpiryAttemptCount: 0,
-      trialExpiryLastError: null,
-      trialExpiryNextAttemptAt: null,
-      updatedAt: now,
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
+interface DesignationSubjects {
+  /** Who administers the organization being designated. */
+  readonly adminIds: ReadonlySet<string>;
+  /** Who is a member of it, and so gets a sync seat. */
+  readonly memberIds: ReadonlySet<string>;
+  /** Who administers the organization it replaces. */
+  readonly previousAdminIds: ReadonlySet<string>;
 }
 
-/** Ends a replaced organization's entitlement as any lapse does. */
-async function lapseOperatorEntitlement(
+/**
+ * Checks and locks both organizations a designation changes and reads their
+ * groups. Read-model heads are locked before the billing row, in the order
+ * group commits take them, so a concurrent Admins or Members commit either
+ * lands first and is read here or waits for the designation to commit.
+ */
+async function lockDesignationSubjects(
   executor: DatabaseSession,
-  organizationId: string,
-  now: Date,
-): Promise<void> {
-  await executor
-    .update(organizationBilling)
-    .set({
-      disabledAt: now,
-      purgeAfter: new Date(
-        now.getTime() + REPLACED_ORGANIZATION_PURGE_GRACE_MS,
-      ),
-      status: "disabled",
-      updatedAt: now,
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
+  input: {
+    readonly now: Date;
+    readonly organizationId: string;
+    readonly previousOrganizationId: string | null;
+  },
+): Promise<DesignationSubjects> {
+  const { now, organizationId, previousOrganizationId } = input;
+  const groups = await loadGroups(executor, organizationId);
+  if (!groups) {
+    throw new Error(`No organization is registered with ID ${organizationId}`);
+  }
+  await assertNotPersonalOrganization(executor, organizationId);
+  const previousGroups =
+    previousOrganizationId === null
+      ? null
+      : await loadGroups(executor, previousOrganizationId);
+
+  const lockedOrganizationIds = [organizationId];
+  if (previousOrganizationId !== null) {
+    lockedOrganizationIds.push(previousOrganizationId);
+  }
+  for (const lockedId of lockedOrganizationIds.sort()) {
+    await lockOrganizationHead(executor, lockedId);
+  }
+  await assertBillingDesignatable(executor, organizationId, now);
+  return {
+    adminIds: await listCurrentGroupUserIds(executor, groups.adminGroupId, {
+      adminsOnly: true,
+    }),
+    memberIds: await listCurrentGroupUserIds(executor, groups.memberGroupId, {
+      adminsOnly: false,
+    }),
+    previousAdminIds:
+      previousGroups === null
+        ? new Set()
+        : await listCurrentGroupUserIds(executor, previousGroups.adminGroupId, {
+            adminsOnly: true,
+          }),
+  };
+}
+
+/**
+ * Records the designation under `designationId`, with a grant for every
+ * administrator who gains root and a revoke for every one who loses it.
+ */
+async function recordDesignation(
+  executor: DatabaseSession,
+  input: DesignationSubjects & {
+    readonly designationId: string;
+    readonly now: Date;
+    readonly organizationId: string;
+    readonly previousOrganizationId: string | null;
+  },
+): Promise<{ grantedUserIds: string[]; revokedUserIds: string[] }> {
+  const { adminIds, now, organizationId, previousAdminIds } = input;
+  const grantedUserIds = [...adminIds]
+    .filter((userId) => !previousAdminIds.has(userId))
+    .sort();
+  const revokedUserIds = [...previousAdminIds]
+    .filter((userId) => !adminIds.has(userId))
+    .sort();
+  await executor.insert(rootAuditEvents).values([
+    {
+      action: "root.operatorOrganization.designate",
+      actorUserId: null,
+      id: input.designationId,
+      occurredAt: now,
+      targetOrganizationId: organizationId,
+    },
+    ...grantedUserIds.map((userId) => ({
+      action: "root.access.grant" as const,
+      actorUserId: null,
+      occurredAt: now,
+      targetOrganizationId: organizationId,
+      targetUserId: userId,
+    })),
+    ...revokedUserIds.map((userId) => ({
+      action: "root.access.revoke" as const,
+      actorUserId: null,
+      occurredAt: now,
+      targetOrganizationId: input.previousOrganizationId,
+      targetUserId: userId,
+    })),
+  ]);
+  return { grantedUserIds, revokedUserIds };
 }
 
 /**
  * Makes `organizationId` the operator organization, whose administrators hold
  * root. In one transaction it serializes with other designations, gives the
- * organization an entitlement that never lapses, lapses a replaced one, and
- * records the designation with a grant for every administrator who gains root
- * and a revoke for every one who loses it. Designating the current
- * organization again changes and records nothing.
+ * organization an entitlement that never lapses with a sync seat for every
+ * member, lapses a replaced one, and records the designation with a grant for
+ * every administrator who gains root and a revoke for every one who loses it.
+ * Designating the current organization again changes and records nothing.
  */
 export async function designateOperatorOrganization(
   db: ApiDatabase,
   request: DesignationRequest,
   now: Date = new Date(),
 ): Promise<DesignationOutcome> {
+  const { organizationId } = request;
   return db.transaction(async (tx) => {
     // Reads (every root check) proceed; a concurrent designation waits.
     await tx.execute(
@@ -265,75 +286,54 @@ export async function designateOperatorOrganization(
       .from(operatorOrganization)
       .limit(1);
     const previousOrganizationId = current?.organizationId ?? null;
-    if (previousOrganizationId === request.organizationId) {
-      return { kind: "unchanged", organizationId: request.organizationId };
+    if (previousOrganizationId === organizationId) {
+      return { kind: "unchanged", organizationId };
     }
     if (previousOrganizationId !== null && !request.replace) {
       throw new Error(
-        `Organization ${previousOrganizationId} is the operator organization; pass --replace to designate ${request.organizationId} instead`,
+        `Organization ${previousOrganizationId} is the operator organization; pass --replace to designate ${organizationId} instead`,
       );
     }
-    await assertDesignatable(tx, request.organizationId, now);
-
-    const lockedOrganizationIds = [request.organizationId];
-    if (previousOrganizationId !== null) {
-      lockedOrganizationIds.push(previousOrganizationId);
-    }
-    for (const organizationId of lockedOrganizationIds.sort()) {
-      await lockOrganizationHead(tx, organizationId);
-    }
-    const previousAdminIds =
-      previousOrganizationId === null
-        ? new Set<string>()
-        : await listCurrentAdminIds(tx, previousOrganizationId);
-    const adminIds = await listCurrentAdminIds(tx, request.organizationId);
+    const subjects = await lockDesignationSubjects(tx, {
+      now,
+      organizationId,
+      previousOrganizationId,
+    });
+    // Names the designation in the seat ledger as well as the audit trail.
+    const designationId = crypto.randomUUID();
 
     await tx
       .insert(operatorOrganization)
-      .values({ designatedAt: now, organizationId: request.organizationId })
+      .values({ designatedAt: now, organizationId })
       .onConflictDoUpdate({
-        set: { designatedAt: now, organizationId: request.organizationId },
+        set: { designatedAt: now, organizationId },
         target: operatorOrganization.singleton,
       });
-    await grantOperatorEntitlement(tx, request.organizationId, now);
+    await grantOperatorEntitlement(tx, {
+      memberIds: [...subjects.memberIds].sort(),
+      now,
+      organizationId,
+      sourceId: designationId,
+    });
     if (previousOrganizationId !== null) {
-      await lapseOperatorEntitlement(tx, previousOrganizationId, now);
+      await lapseReplacedOperatorOrganization(tx, {
+        now,
+        organizationId: previousOrganizationId,
+        sourceId: designationId,
+      });
     }
-
-    const grantedUserIds = [...adminIds]
-      .filter((userId) => !previousAdminIds.has(userId))
-      .sort();
-    const revokedUserIds = [...previousAdminIds]
-      .filter((userId) => !adminIds.has(userId))
-      .sort();
-    await tx.insert(rootAuditEvents).values([
-      {
-        action: "root.operatorOrganization.designate",
-        actorUserId: null,
-        occurredAt: now,
-        targetOrganizationId: request.organizationId,
-      },
-      ...grantedUserIds.map((userId) => ({
-        action: "root.access.grant" as const,
-        actorUserId: null,
-        occurredAt: now,
-        targetOrganizationId: request.organizationId,
-        targetUserId: userId,
-      })),
-      ...revokedUserIds.map((userId) => ({
-        action: "root.access.revoke" as const,
-        actorUserId: null,
-        occurredAt: now,
-        targetOrganizationId: previousOrganizationId,
-        targetUserId: userId,
-      })),
-    ]);
-    return {
-      grantedUserIds,
-      kind: "designated",
-      organizationId: request.organizationId,
+    const changes = await recordDesignation(tx, {
+      ...subjects,
+      designationId,
+      now,
+      organizationId,
       previousOrganizationId,
-      revokedUserIds,
+    });
+    return {
+      ...changes,
+      kind: "designated",
+      organizationId,
+      previousOrganizationId,
     };
   });
 }

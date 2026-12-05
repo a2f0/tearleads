@@ -1,166 +1,24 @@
 import { expect, test } from "bun:test";
-import {
-  type ApiDatabase,
-  createDefaultManagedApiDatabase,
-} from "@tearleads/api-shared/postgres";
+import type { ApiDatabase } from "@tearleads/api-shared/postgres";
 import {
   operatorOrganization,
-  organizationBilling,
-  organizationBillingStripeSeats,
-  organizationReadModelHeads,
   organizations,
-  principalMembershipProjection,
-  principalStates,
-  rootAuditEvents,
-  users,
 } from "@tearleads/api-shared/schema";
-import { asc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import {
   designateOperatorOrganization,
   formatDesignationOutcome,
   parseDesignateOperatorOrganizationArgs,
 } from "./operatorOrganization";
-
-const NOW = new Date("2026-12-05T12:00:00.000Z");
-
-async function withDatabase(run: (db: ApiDatabase) => Promise<void>) {
-  const managed = createDefaultManagedApiDatabase({ API_DATABASE: "memory" });
-  try {
-    await managed.migrate();
-    await run(managed.db);
-  } finally {
-    await managed.close();
-  }
-}
-
-/** Stores a signed Admins state's projection; only its columns matter here. */
-async function insertAdminsState(
-  db: ApiDatabase,
-  adminGroupId: string,
-  version: number,
-  adminIds: readonly string[],
-): Promise<void> {
-  const stateHash = `admins-${adminGroupId}-${version}`;
-  await db.insert(principalStates).values({
-    containerGrants: [],
-    encapsulationPublicKey: "a2V5",
-    grantCount: 0,
-    grantRoot: "root",
-    keyEpoch: version,
-    keyFingerprint: "fingerprint",
-    memberCount: adminIds.length,
-    memberEnvelopesRoot: "root",
-    membershipMode: "projection",
-    membershipRoot: "root",
-    payloadCiphertextHash: "hash",
-    principalId: adminGroupId,
-    principalType: "group",
-    projectionRoot: "root",
-    signature: "signature",
-    signedAt: NOW,
-    signerDeviceId: "device",
-    signerUserId: crypto.randomUUID(),
-    signerUserKeyFingerprint: "fingerprint",
-    stateHash,
-    version,
-  });
-  for (const userId of adminIds) {
-    await db.insert(principalMembershipProjection).values({
-      identityBundleFingerprint: "fingerprint",
-      principalId: adminGroupId,
-      principalType: "group",
-      role: "admin",
-      stateHash,
-      userId,
-    });
-  }
-}
-
-async function insertOrganization(
-  db: ApiDatabase,
-  input: {
-    /** Administrators at the Admins group's current state. */
-    readonly adminIds?: readonly string[];
-    readonly billing?: Partial<typeof organizationBilling.$inferInsert>;
-    /** Administrators at an earlier state, who are no longer. */
-    readonly formerAdminIds?: readonly string[];
-  } = {},
-): Promise<string> {
-  const organizationId = crypto.randomUUID();
-  const adminGroupId = crypto.randomUUID();
-  await db.insert(organizations).values({
-    adminGroupId,
-    id: organizationId,
-    memberGroupId: crypto.randomUUID(),
-    rootContainerId: crypto.randomUUID(),
-  });
-  await db.insert(organizationReadModelHeads).values({ organizationId });
-  await db
-    .insert(organizationBilling)
-    .values({ organizationId, status: "trialing", ...input.billing });
-  const adminIds = input.adminIds ?? [];
-  if (input.formerAdminIds) {
-    await insertAdminsState(db, adminGroupId, 1, [
-      ...adminIds,
-      ...input.formerAdminIds,
-    ]);
-  }
-  if (adminIds.length > 0 || input.formerAdminIds) {
-    await insertAdminsState(db, adminGroupId, 2, adminIds);
-  }
-  return organizationId;
-}
-
-async function insertUser(
-  db: ApiDatabase,
-  defaultOrganizationId: string = crypto.randomUUID(),
-): Promise<string> {
-  const [user] = await db
-    .insert(users)
-    .values({
-      defaultOrganizationId,
-      encapsulationKeyFingerprint: crypto.randomUUID(),
-      encapsulationPublicKey: "a2V5",
-      fingerprint: crypto.randomUUID(),
-      signingPublicKey: "a2V5",
-    })
-    .returning({ id: users.id });
-  if (!user) throw new Error("expected inserted user");
-  return user.id;
-}
-
-function readAudit(db: ApiDatabase) {
-  return db
-    .select({
-      action: rootAuditEvents.action,
-      actorUserId: rootAuditEvents.actorUserId,
-      targetOrganizationId: rootAuditEvents.targetOrganizationId,
-      targetUserId: rootAuditEvents.targetUserId,
-    })
-    .from(rootAuditEvents)
-    .orderBy(asc(rootAuditEvents.action), asc(rootAuditEvents.targetUserId));
-}
-
-async function readBilling(db: ApiDatabase, organizationId: string) {
-  const [row] = await db
-    .select({
-      currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
-      disabledAt: organizationBilling.disabledAt,
-      purgeAfter: organizationBilling.purgeAfter,
-      status: organizationBilling.status,
-      trialEndsAt: organizationBilling.trialEndsAt,
-    })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  return row;
-}
-
-async function readDesignatedId(db: ApiDatabase) {
-  const rows = await db
-    .select({ organizationId: operatorOrganization.organizationId })
-    .from(operatorOrganization);
-  return rows.map((row) => row.organizationId);
-}
+import {
+  insertOrganization,
+  insertUser,
+  NOW,
+  readAudit,
+  readBilling,
+  readDesignatedId,
+  withDatabase,
+} from "./operatorOrganization.testUtils";
 
 /** `db`, except that every insert inside a transaction throws. */
 function withFailingTransactionInserts(db: ApiDatabase): ApiDatabase {
@@ -218,7 +76,6 @@ test("designating an organization grants its current administrators root and an 
     const operatorIds = [crypto.randomUUID(), crypto.randomUUID()].sort();
     const organizationId = await insertOrganization(db, {
       adminIds: operatorIds,
-      billing: { trialEndsAt: new Date(NOW.getTime() + 60_000) },
       // Removed from Admins before the designation: no root.
       formerAdminIds: [crypto.randomUUID()],
     });
@@ -236,7 +93,7 @@ test("designating an organization grants its current administrators root and an 
       revokedUserIds: [],
     });
     expect(await readDesignatedId(db)).toEqual([organizationId]);
-    expect(await readBilling(db, organizationId)).toEqual({
+    expect(await readBilling(db, organizationId)).toMatchObject({
       currentPeriodEndsAt: null,
       disabledAt: null,
       purgeAfter: null,
@@ -278,7 +135,6 @@ test("replacing the operator organization needs --replace and lapses the old one
     });
     const second = await insertOrganization(db, {
       adminIds: [kept, arriving],
-      billing: { status: "local" },
     });
     await designateOperatorOrganization(
       db,
@@ -335,7 +191,7 @@ test("replacing the operator organization needs --replace and lapses the old one
   });
 }, 15_000);
 
-test("designation refuses organizations that cannot carry root", async () => {
+test("designation refuses an unknown organization and anyone's personal one", async () => {
   await withDatabase(async (db) => {
     const unknown = crypto.randomUUID();
     await expect(
@@ -356,39 +212,6 @@ test("designation refuses organizations that cannot carry root", async () => {
       `Organization ${personal} is the personal organization of user ${owner}`,
     );
 
-    const purged = await insertOrganization(db, {
-      billing: { status: "purged" },
-    });
-    await expect(
-      designateOperatorOrganization(db, {
-        organizationId: purged,
-        replace: false,
-      }),
-    ).rejects.toThrow(`Organization ${purged} is purged`);
-
-    const subscribed = await insertOrganization(db, {
-      billing: { provider: "revenuecat", status: "active" },
-    });
-    const checkingOut = await insertOrganization(db, {
-      billing: { checkoutAttemptExpiresAt: new Date(NOW.getTime() + 60_000) },
-    });
-    const stripeBound = await insertOrganization(db);
-    await db.insert(organizationBillingStripeSeats).values({
-      organizationId: stripeBound,
-      subscriptionId: "sub_fixture",
-    });
-    for (const organizationId of [subscribed, checkingOut, stripeBound]) {
-      await expect(
-        designateOperatorOrganization(
-          db,
-          { organizationId, replace: false },
-          NOW,
-        ),
-      ).rejects.toThrow(
-        `Organization ${organizationId} has a payment provider subscription or checkout`,
-      );
-    }
-
     expect(await readDesignatedId(db)).toEqual([]);
     expect(await readAudit(db)).toEqual([]);
   });
@@ -407,7 +230,7 @@ test("a designation whose audit rows cannot be written is rolled back", async ()
       }),
     ).rejects.toThrow("audit store unavailable");
     expect(await readDesignatedId(db)).toEqual([]);
-    expect((await readBilling(db, organizationId))?.status).toBe("trialing");
+    expect((await readBilling(db, organizationId))?.status).toBe("local");
   });
 }, 15_000);
 

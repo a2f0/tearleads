@@ -19,6 +19,9 @@ import { currentPrincipalStateHashSql } from "../principals/currentPrincipalStat
  * others.
  */
 export function holdsRootSql(userId: AnyPgColumn | SQL | string): SQL<boolean> {
+  // The outer `userId` appears only in the WHERE clause, so Postgres can plan
+  // the `exists` as a semi-join: a root-only listing then starts from the
+  // handful of operators instead of testing every identity.
   const membership = sql`exists (
     select 1
     from ${operatorOrganization}
@@ -27,7 +30,6 @@ export function holdsRootSql(userId: AnyPgColumn | SQL | string): SQL<boolean> {
     join ${principalMembershipProjection}
       on ${principalMembershipProjection.principalType} = 'group'
       and ${principalMembershipProjection.principalId} = ${organizations.adminGroupId}
-      and ${principalMembershipProjection.userId} = ${userId}
       and ${principalMembershipProjection.role} = 'admin'
       and ${principalMembershipProjection.stateHash} = ${currentPrincipalStateHashSql(
         {
@@ -35,6 +37,7 @@ export function holdsRootSql(userId: AnyPgColumn | SQL | string): SQL<boolean> {
           principalType: sql`${principalMembershipProjection.principalType}`,
         },
       )}
+    where ${principalMembershipProjection.userId} = ${userId}
   )`;
   // An update's `returning` strips the table from columns placed directly in
   // a selected expression, which would leave this subquery's `id` and

@@ -141,6 +141,31 @@ export const organizationRosterEntries = pgTable(
 );
 
 /**
+ * How long a lapsed organization keeps its synced data before the purge job
+ * may delete it: `purgeAfter` is the lapse time plus this grace.
+ */
+export const LAPSED_BILLING_PURGE_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * `seatPeriodKey`: the stable identity of the trial or paid interval that
+ * `seatCount` licenses, so seat assignments rotate when the interval changes.
+ */
+export function organizationSeatPeriodKey(input: {
+  readonly currentPeriodEndsAt: Date | null;
+  readonly currentPeriodStartsAt: Date | null;
+  readonly status: OrganizationBillingStatus;
+  readonly trialEndsAt: Date | null;
+}): string {
+  if (input.status === "trialing") {
+    return `trial:${input.trialEndsAt?.toISOString() ?? "open"}`;
+  }
+  return (
+    `paid:${input.currentPeriodStartsAt?.toISOString() ?? "open"}:` +
+    (input.currentPeriodEndsAt?.toISOString() ?? "open")
+  );
+}
+
+/**
  * Per-organization sync billing state.
  *
  * Sync is the single paid feature: an organization's containers, documents, and

@@ -42,7 +42,7 @@ export async function suspendIdentity(
   }
   if (result.kind === "root") {
     throw new RootIdentityError(
-      "Root identities cannot be suspended; revoke root with the API CLI first",
+      "Root identities cannot be suspended; remove them from the operator organization's Admins first",
       409,
     );
   }

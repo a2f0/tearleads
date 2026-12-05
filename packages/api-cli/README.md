@@ -125,17 +125,24 @@ tearleads-api-cli designate-operator-org <organization-id> [--replace]
 ```
 
 Create the organization in the app first, as an organization of its own (not
-anyone's personal organization), and copy its ID. The command reads the
+anyone's personal organization), and copy its ID before starting a trial for
+it. The command reads the
 database the same way `migrate` does (`API_DATABASE` defaults to `postgres`,
 connection variables from the environment). In one transaction it:
 
 - refuses an unknown organization, anyone's personal organization, one being or
-  already purged, and one funded by a payment provider or with a checkout in
-  flight;
+  already purged or past its purge date, one funded by a payment provider or
+  with a checkout in flight, and one that has started a trial or holds sync
+  seats;
 - refuses to replace a designated organization unless `--replace` is given;
+- locks both organizations as group commits do, so a concurrent Admins or
+  Members commit lands either before the designation reads the groups or after
+  it commits;
 - records the designation, gives the organization a sync entitlement that never
-  lapses, and lapses a replaced organization's entitlement (it may be purged
-  after the usual grace unless its administrators subscribe);
+  lapses and a sync seat for every current member (later members get seats as
+  they join, with no plan limit), and lapses a replaced organization's
+  entitlement, releasing its seats (it may be purged after the usual grace
+  unless its administrators subscribe);
 - records `root.operatorOrganization.designate`, then `root.access.grant` for
   each administrator who gains root and `root.access.revoke` for each who loses
   it, all
