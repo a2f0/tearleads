@@ -264,7 +264,7 @@ test("fails cleanly and disposes world on missed race, early throw, text mismatc
       measured: async () => undefined,
       generateChunks: () => ["chunk1\n"],
     }),
-  ).rejects.toThrow(/racing document sync/u);
+  ).rejects.toThrow(/pause POST \/unlink/u);
   expect(missedRace.isDisposed()).toBe(true);
 
   const earlyFail = createFakeBaselineHarness({ failBeforeUnlink: true });

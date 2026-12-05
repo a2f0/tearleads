@@ -22,6 +22,11 @@ export type BaselinePhaseName =
   | "fresh-reader-sync"
   | "second-unlink-rotate";
 
+/**
+ * Kept as a constant `"keyring"` mode so `perf:epoch` rows remain schema-
+ * compatible and directly comparable with historical `"inline"` / `"staged"`
+ * snapshots.
+ */
 export type BaselineMode = "keyring";
 
 export interface BaselinePhaseMeasurement extends MeasuredPhaseStats {
@@ -160,13 +165,16 @@ async function runFirstUnlink<TDevice extends BaselineTierDevice>(input: {
       gate.release();
     }
     await unlinking;
+    if (outcome !== "held") {
+      throw new Error(
+        "Expected --race to pause POST /unlink before running the racing edit.",
+      );
+    }
     return racedText;
   } finally {
     gate.cancel();
   }
 }
-
-const DOCUMENT_SYNC_ROUTE = "POST /documents/:documentId/sync";
 
 interface BaselinePhaseRecorder {
   record<T>(
@@ -175,7 +183,6 @@ interface BaselinePhaseRecorder {
     run: () => Promise<T>,
     options?: {
       readonly isRotation?: boolean;
-      readonly requireRacingSync?: boolean;
     },
   ): Promise<T>;
 }
@@ -197,14 +204,6 @@ function createBaselineRecorder(input: {
         device,
         run,
       });
-      if (
-        options.requireRacingSync &&
-        (stats.http.byRoute[DOCUMENT_SYNC_ROUTE]?.count ?? 0) < 1
-      ) {
-        throw new Error(
-          `Expected --race to execute a racing document sync during ${phase}.`,
-        );
-      }
       const meta = options.isRotation
         ? ({ baselineMode: "keyring" } as const)
         : {};
@@ -379,7 +378,7 @@ export async function runBaselineTierWithWorld<
           race: input.race,
           holdBeforeRequest: input.holdBeforeRequest,
         }),
-      { isRotation: true, requireRacingSync: input.race },
+      { isRotation: true },
     );
     await runFreshReaderAndSecondUnlink({
       world,
