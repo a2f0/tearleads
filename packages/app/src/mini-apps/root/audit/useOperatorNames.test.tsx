@@ -120,7 +120,7 @@ test("leaving the operator organization drops its names, and returning reloads t
 
 const names = new Map([["user-1", "Ada Lovelace"]]);
 const ready: OrganizationRosterNamesState = {
-  directory: null,
+  directory: operatorRoster().directory,
   names,
   scopeKey: "scope",
   status: "ready",
@@ -170,4 +170,10 @@ test("the roster's load state carries through while signed in to it", () => {
       roster: { scopeKey: "scope", status: "failed" },
     }),
   ).toEqual({ status: "failed" });
+  expect(
+    describeOperatorNames({
+      ...signedIn,
+      roster: { ...ready, directory: null },
+    }),
+  ).toEqual({ status: "loading" });
 });

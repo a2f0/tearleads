@@ -122,6 +122,41 @@ test("operators and the identities they acted on show their roster names beside 
   }
 });
 
+test("an operator roster this device cannot read leaves keys and says so", async () => {
+  const names = spyOn(OperatorNames, "useOperatorNames").mockReturnValue({
+    status: "failed",
+  });
+  const { restore, tearleads, view } = await renderRootWithSession(true);
+  const events = spyOn(tearleads.root, "listAuditEvents").mockResolvedValue({
+    ok: true,
+    data: {
+      events: [
+        auditEvent({
+          action: "root.access.grant",
+          id: "33333333-3333-4333-8333-333333333333",
+          targetUserId: MEMBER_ID,
+        }),
+      ],
+      nextCursor: null,
+      operatorOrganizationId: OPERATOR_ORGANIZATION_ID,
+    },
+  });
+  try {
+    fireEvent.click(view.getByRole("button", { name: "Audit" }));
+    expect(
+      await view.findByText("Operator names could not be read on this device."),
+    ).toBeTruthy();
+    const table = view.getByRole("table", { name: "Audit events" });
+    expect(
+      within(table).getByRole("button", { name: "abababababab...abababab" }),
+    ).toBeTruthy();
+  } finally {
+    events.mockRestore();
+    names.mockRestore();
+    restore();
+  }
+});
+
 test("signed in to another organization, the trail says where operator names come from", async () => {
   const { restore, tearleads, view } = await renderRootWithSession(true);
   const events = spyOn(tearleads.root, "listAuditEvents").mockResolvedValue({

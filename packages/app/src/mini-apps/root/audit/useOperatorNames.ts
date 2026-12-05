@@ -33,7 +33,11 @@ export function describeOperatorNames(input: {
   }
   switch (input.roster.status) {
     case "ready":
-      return { names: input.roster.names, status: "named" };
+      // A projection of another organization (just after switching) has
+      // not caught up to the operator organization's roster yet.
+      return input.roster.directory === null
+        ? { status: "loading" }
+        : { names: input.roster.names, status: "named" };
     case "failed":
       return { status: "failed" };
     case "inactive":
