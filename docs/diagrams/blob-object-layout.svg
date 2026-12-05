@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="600" height="436" viewBox="0 0 600 436" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title>One blob in the object store</title>
-  <desc>A blob is one object, keyed organizations, organization id, blob-stages, stage id; the key is set when the stage is created and kept when a bind promotes it. The object is a 23-byte magic, a 4-byte header length, a canonical JSON header of at most 64 KiB, and AES-256-GCM chunks of 5 MiB plus a 16-byte tag. Every multipart part but the last is the size of the header plus one encrypted chunk, so part 1 is exactly the header and chunk 0 and later parts are equal slices of the rest, crossing chunk boundaries. Each chunk is encrypted under a record key derived from the blob's content key, with an IV derived from the header's base IV and the chunk index, and additional data that binds the organization, blob, record, key epoch, chunk index, and sizes.</desc>
+  <desc>A blob is one object, keyed organizations, organization id, blob-stages, stage id; the key is set when the stage is created and kept when a bind promotes it. The object is a 23-byte magic, a 4-byte header length, a canonical JSON header of at most 64 KiB, and AES-256-GCM chunks of 5 MiB plus a 16-byte tag. Every multipart part but the last is the size of the header plus one encrypted chunk, so part 1 is exactly the header and chunk 0 and later parts are equal slices of the rest, crossing chunk boundaries. Each chunk is encrypted under a record key derived from the blob's content key, with an IV derived from the header's base IV and the chunk index, and additional data that binds the organization, blob, record, key epoch, the chunk's index and length, the chunk size and count, the plaintext length, and the header's metadata and nonce-domain hashes.</desc>
   <defs>
     <style>
       .canvas,.box,.kbox { fill: #ffffff; }
@@ -64,5 +64,5 @@
   <text x="28" y="358" class="meta">The record key is derived from the blob’s content key for this organization,</text>
   <text x="28" y="374" class="meta">blob, record, and key epoch. The IV is the header’s base IV with the chunk</text>
   <text x="28" y="390" class="meta">index XORed into its last four bytes. The additional data binds the same names,</text>
-  <text x="28" y="406" class="meta">the chunk index, and the blob’s sizes and metadata hash.</text>
+  <text x="28" y="406" class="meta">the chunk’s index and length, the sizes and count, and both header hashes.</text>
 </svg>

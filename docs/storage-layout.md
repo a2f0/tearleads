@@ -1,18 +1,22 @@
 # Storage layout
 
-Tearleads keeps bytes in four places: the API's Postgres database, an
-S3-compatible object store beside it (Cloudflare R2 in production), and on each
-device an encrypted SQLite database and a directory of encrypted files, both in
-the browser's origin private file system (OPFS). Every table in the two
-databases is in the [Postgres](database/postgres.json) and
-[SQLite](database/sqlite.json) schema references. This page covers the rest:
-which files and objects exist, how they are named, and the bytes inside them.
+The API keeps bytes in its Postgres database and in an S3-compatible object
+store beside it (Cloudflare R2 in production). Each device keeps an encrypted
+SQLite database and a directory of encrypted files, both in the browser's origin
+private file system (OPFS), and beside them its keyring in IndexedDB and
+preferences in local and session storage. Every table in the two databases is
+in the [Postgres](database/postgres.json) and [SQLite](database/sqlite.json)
+schema references. This page covers the rest: which files and objects exist,
+how they are named, and the bytes inside them.
 
-Nothing here holds plaintext a server could read. Object-store blobs are
-encrypted on the device under keys the server never sees, and the files in
-OPFS are encrypted under keys from the device's
+No user content here is readable by a server. Object-store blobs are encrypted
+on the device under keys the server never sees, and the database pages and blob
+files in OPFS are encrypted under keys from the device's
 [local keyring](./glossary/keys.md#local-keyring).
 [Cipher suites](./cipher-suites.md#opfs-local-storage) gives the primitives.
+What stays in plaintext is structure: object keys, envelope headers, each pool
+slot's 4096-byte header, and the public desktop installers in the downloads
+bucket.
 
 ## On the device
 
@@ -33,9 +37,10 @@ identity's signing fingerprint.
 The SQLite worker opens each database through SQLite's
 [SyncAccessHandle Pool VFS](https://sqlite.org/wasm/doc/trunk/persistence.md#vfs-opfs-sahpool),
 registered as `tearleads-opfs-sahpool-<segment>` over the directory
-`/tearleads-sqlite/<segment>`. The segment is the database's file name without
-its leading `/`, each run of characters other than letters, digits, `.`, `_`,
-and `-` replaced by one `_`, and underscores trimmed from both ends
+`/tearleads-sqlite/<segment>`. The segment is the database's file name with
+surrounding whitespace and its leading `/` removed, each run of characters other
+than letters, digits, `.`, `_`, and `-` replaced by one `_`, and underscores
+trimmed from both ends; a name that leaves nothing, `.`, or `..` uses `default`
 ([`sahPoolStorage.ts`](../packages/sqlite-worker/src/sahPoolStorage.ts)).
 A separate pool per database lets separate workers open separate databases
 without contending for the same access handles
@@ -168,8 +173,11 @@ An object is the blob envelope, version 2
 Each chunk is encrypted under a record key derived from the blob's
 [content key](./keying-design/content-keys.md) for the organization, blob,
 content record, and key epoch. Its IV is the base IV with the chunk index
-XORed into the last four bytes, and its additional data binds those names, the
-chunk index, the blob's sizes, and its metadata hash. The object's length is
+XORed into the last four bytes. Its additional data binds those names, the
+chunk's index and length, the chunk size and count, the plaintext length, and
+the header's metadata and nonce-domain hashes
+([`chunkedBlobCrypto.ts`](../packages/client-sdk/src/data/blobs/attachments/chunkedBlobCrypto.ts)).
+The object's length is
 the header's plus the plaintext's plus 16 bytes per chunk; `blobs.byte_length`
 records it, and `blobs.sha256` is the SHA-256 of the whole object.
 
