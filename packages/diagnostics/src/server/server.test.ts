@@ -1,7 +1,7 @@
 import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
-import { createSentryEventBudget } from "./budget";
-import type { SentryConfig } from "./config";
-import { sanitizeSentryEvent } from "./privacy";
+import { sanitizeSentryEvent } from "../combined/privacy";
+import { createSentryEventBudget } from "../core/budget";
+import type { SentryConfig } from "../core/config";
 import { createServerDiagnostics } from "./server";
 
 const secret = "SYNTHETIC_PRIVATE_SQL_PASSWORD_DOCUMENT";

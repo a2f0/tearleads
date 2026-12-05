@@ -1,4 +1,6 @@
 import { BrowserClient, defaultStackParser, Scope } from "@sentry/browser";
+import { privateDataCollection } from "../core/collectionPolicy";
+import type { SentryConfig } from "../core/config";
 import {
   type AppDiagnostics,
   isDiagnosticAction,
@@ -12,8 +14,6 @@ import {
   createBrowserSentryTransport,
   sanitizeBrowserSentryEvent,
 } from "./browserPrivacy";
-import { privateDataCollection } from "./collectionPolicy";
-import type { SentryConfig } from "./config";
 
 export interface WebDiagnostics extends AppDiagnostics {
   flush: () => PromiseLike<boolean>;

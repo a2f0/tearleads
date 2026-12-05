@@ -27,7 +27,7 @@ Each shell creates the store with
 [`createTelemetryConsent()`](../../../packages/app/src/host/telemetryConsent.ts)
 (from `app/host/telemetryConsent`) before its collectors and passes it to them
 and to the app's host config. The private browser client takes it as a required
-[`CollectionConsent`](../../../packages/diagnostics/src/browser.ts):
+[`CollectionConsent`](../../../packages/diagnostics/src/client/browser.ts):
 
 - While it is off, the client records no breadcrumbs, network failures never
   reach the reporter (so none uses up its once-per-class event), and

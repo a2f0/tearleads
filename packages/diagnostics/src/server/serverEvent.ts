@@ -1,14 +1,14 @@
 import type { Event, StackParser } from "@sentry/core";
+import type { SentryPrivacyConfig } from "../core/privacyCore";
 import {
   diagnosticErrorChain,
   diagnosticErrorStack,
   errorDataProperty,
 } from "./errorProperties";
-import type { SentryPrivacyConfig } from "./privacyCore";
 import { sanitizeServerSentryEvent } from "./serverPrivacy";
 
 const REPORTER_FRAME =
-  /(?:^|\/)packages\/(?:diagnostics\/src\/server|api\/src\/diagnostics\/(?:sentry|reportBackgroundFailure))\.ts$/u;
+  /(?:^|\/)packages\/(?:diagnostics\/src\/server\/server|api\/src\/diagnostics\/(?:sentry|reportBackgroundFailure))\.ts$/u;
 
 export function sanitizeServerEvent(
   event: Event,

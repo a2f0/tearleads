@@ -1,15 +1,15 @@
 import type { Event } from "@sentry/core";
 import {
+  errorDataProperty as dataProperty,
+  diagnosticErrorChain,
+} from "../errorProperties";
+import {
   API_ERROR_CODES,
   API_ERROR_TYPES,
   API_OPERATIONS,
   type ApiDiagnosticOperation,
   isVocabularyKey,
 } from "./apiVocabulary";
-import {
-  errorDataProperty as dataProperty,
-  diagnosticErrorChain,
-} from "./errorProperties";
 
 type DiagnosticTags = Partial<
   Record<

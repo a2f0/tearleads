@@ -1,8 +1,8 @@
 import { expect, spyOn, test } from "bun:test";
 import { type Client, type LogEnvelope, Scope } from "@sentry/core";
-import { createBrowserDiagnostics } from "./browser";
+import { createBrowserDiagnostics } from "../client/browser";
+import { createServerDiagnostics } from "../server/server";
 import type { SentryConfig } from "./config";
-import { createServerDiagnostics } from "./server";
 
 test("both private clients deny Sentry's expanded collection defaults", async () => {
   const clients: Client[] = [];

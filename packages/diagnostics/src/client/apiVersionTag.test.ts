@@ -1,6 +1,9 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import {
+  type SentryPrivacyConfig,
+  sanitizeSentryEvent,
+} from "../combined/privacy";
 import { createBrowserDiagnostics } from "./browser";
-import { type SentryPrivacyConfig, sanitizeSentryEvent } from "./privacy";
 
 const config: SentryPrivacyConfig = {
   origin: "https://app.tearleads.com",

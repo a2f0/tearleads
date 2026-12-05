@@ -1,6 +1,6 @@
 import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
+import { createPrivateSentryTransport } from "../../combined/transport";
 import { createDiscardReports } from "./discardReports";
-import { createPrivateSentryTransport } from "./transport";
 
 afterEach(() => setSystemTime());
 

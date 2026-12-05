@@ -52,7 +52,7 @@ export const nonApiNetworkSourceFiles: ReadonlyMap<string, string> = new Map([
     "the app Worker's request handler and its static assets binding",
   ],
   [
-    `${packageSourcePath.diagnostics}/fetch.ts`,
+    `${packageSourcePath.diagnostics}/core/fetch.ts`,
     "Sentry envelopes and the packaged sentry-assets.json",
   ],
   [

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import type { SentryConfig } from "../core/config";
 import type { ApiNetworkFailureInput } from "./activity";
 import { createBrowserDiagnostics } from "./browser";
-import type { SentryConfig } from "./config";
 
 const config: SentryConfig = {
   dsn: `https://${"a".repeat(32)}@o1.ingest.us.sentry.io/1`,

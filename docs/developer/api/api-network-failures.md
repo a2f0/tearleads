@@ -82,7 +82,7 @@ errors; the app forwards it to the host diagnostics, so the web app, mobile
 WebViews, and the desktop renderer report it when their [private error
 diagnostics](../operations/sentry.md) are configured. Without a DSN, and in the
 demo and development, nothing subscribes and nothing is sent.
-[`packages/diagnostics/src/apiNetworkFailure.ts`](../../../packages/diagnostics/src/apiNetworkFailure.ts)
+[`packages/diagnostics/src/client/apiNetworkFailure.ts`](../../../packages/diagnostics/src/client/apiNetworkFailure.ts)
 reduces each failure to coarse tags, and the event boundary rejects a network
 event any of whose tags leaves this vocabulary.
 

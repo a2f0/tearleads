@@ -1,7 +1,7 @@
 import type { ClientOptions } from "@sentry/core";
-import { createBrowserSentryTransport } from "./browserPrivacy";
-import type { SentryPrivacyConfig } from "./privacyCore";
-import { createServerSentryTransport } from "./serverPrivacy";
+import { createBrowserSentryTransport } from "../client/browserPrivacy";
+import type { SentryPrivacyConfig } from "../core/privacyCore";
+import { createServerSentryTransport } from "../server/serverPrivacy";
 
 export function createPrivateSentryTransport(
   config: SentryPrivacyConfig,

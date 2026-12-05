@@ -16,7 +16,7 @@ Both API tiers use `privacy=api-allowlist-v3`. Reports carry `api_operation`
 Classification inspects at most five errors in a cause chain. It reads data
 properties without invoking getters, and never exports SQL, connection
 addresses, request URLs, entity IDs, or raw error text. The vocabulary lives in
-[`packages/diagnostics/src/apiVocabulary.ts`](../../../packages/diagnostics/src/apiVocabulary.ts);
+[`packages/diagnostics/src/server/api/apiVocabulary.ts`](../../../packages/diagnostics/src/server/api/apiVocabulary.ts);
 additions need review.
 
 HTTP failures also carry `api_method`, `api_response_status`, and `api_route`.
