@@ -45,7 +45,6 @@ interface OutgoingSettlementPass {
   readonly outgoingUpdateCount: number;
   readonly rekeyedUpdateCount: number;
   readonly settledUpdateCount: number;
-  readonly acceptedRecoveryBaseline?: boolean | undefined;
 }
 
 function isRekeyOnlyPass(pass: OutgoingSettlementPass): boolean {
@@ -73,8 +72,6 @@ export function settleOutgoingPassAndDecideReArm(
   return (
     (isRekeyOnlyPass(pass) &&
       rekeyOnlyPassCount < MAX_CONSECUTIVE_REKEY_ONLY_PASSES) ||
-    (pass.acceptedRecoveryBaseline === true &&
-      pass.outgoingUpdateCount > pass.settledUpdateCount) ||
     (pass.settledUpdateCount > 0 &&
       pass.outgoingUpdateCount > pass.settledUpdateCount)
   );

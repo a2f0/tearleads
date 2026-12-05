@@ -142,7 +142,6 @@ export async function clearDocumentRowsForRemoteReset(input: {
   attachmentUploads: readonly ResetAttachmentUpload[];
   documentLocalIds: readonly string[];
   documentRows: readonly ResetDocumentRow[];
-  oldDocumentIds?: readonly string[] | undefined;
   tx: ClientSQLiteTransactionScope;
 }): Promise<void> {
   const { tx } = input;

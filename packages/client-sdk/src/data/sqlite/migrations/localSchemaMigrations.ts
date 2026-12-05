@@ -1,29 +1,15 @@
-import type { ExecSql } from "../sqlExec";
+import type {
+  LocalSchemaMigration,
+  LocalSchemaMigrationContext,
+  LocalSchemaStep,
+} from "./localSchemaMigrationTypes";
 import { migrateCalendarItemsRowId } from "./migrateCalendarItemRowId";
 
-export interface LocalSchemaMigrationContext {
-  /**
-   * Whether a table exists. Features create their tables lazily, so a
-   * migration must skip a table this database never created: the table's
-   * ensure creates it later in the current shape.
-   */
-  hasTable(name: string): Promise<boolean>;
-}
-
-export interface LocalSchemaStep {
-  readonly version: number;
-  readonly name: string;
-}
-
-export interface LocalSchemaMigration extends LocalSchemaStep {
-  /**
-   * Upgrades the local database from `version - 1` to `version`. It runs on
-   * the locked executor inside the migration savepoint, so it must not BEGIN,
-   * COMMIT, or change `PRAGMA foreign_keys`. Write it against the shape at
-   * `version - 1`, never by importing current table definitions.
-   */
-  up(execSql: ExecSql, context: LocalSchemaMigrationContext): Promise<void>;
-}
+export type {
+  LocalSchemaMigration,
+  LocalSchemaMigrationContext,
+  LocalSchemaStep,
+};
 
 /**
  * Version 1 is the shape the SDK's table definitions created when local
@@ -37,17 +23,6 @@ export const LOCAL_SCHEMA_BASELINE: LocalSchemaStep = {
 };
 
 const DIRECTORY_USERS_TABLE = "organization_read_model_directory_users";
-
-async function tableColumns(
-  execSql: ExecSql,
-  table: string,
-): Promise<Set<string>> {
-  return new Set(
-    (await execSql(`SELECT name FROM pragma_table_info('${table}')`))
-      .map(({ name }) => name)
-      .filter((name): name is string => typeof name === "string"),
-  );
-}
 
 /**
  * Ordered and append-only: version 2 first, each one after the last. Never
@@ -120,12 +95,22 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 6,
   },
   {
-    // Verdicts commit to their update's content key, so void rows and Loro read
-    // windows drop key columns when present on existing tables.
+    // Every verdict is reached under the content key its update's signed
+    // envelope commits to, so neither a void row nor a Loro read window
+    // names the key it was read with. None of these columns is indexed or
+    // part of a key. No step creates either table: each one's ensure does,
+    // after migrating. A database at version 6 from before a table (step 6
+    // shipped a day before the void table, two before the window table), a
+    // pre-ledger database, or a backup any of them took lacks it, and
+    // failing here would leave that database unopenable.
     name: "drop_document_sync_key_columns",
     up: async (execSql) => {
       for (const table of ["document_void_updates", "document_loro_windows"]) {
-        const columns = await tableColumns(execSql, table);
+        const columns = new Set(
+          (await execSql(`SELECT name FROM pragma_table_info('${table}')`)).map(
+            ({ name }) => String(name),
+          ),
+        );
         for (const column of ["content_key_epoch", "key_fingerprint"]) {
           if (!columns.has(column)) continue;
           await execSql(`ALTER TABLE "${table}" DROP COLUMN "${column}"`);
@@ -146,8 +131,14 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 8,
   },
   {
-    // Container listings advertise metadata update counts instead of version
-    // vectors; relist parent lanes when metadata revalidation debts exist.
+    // A container listing advertises its metadata document's update count,
+    // which a processed cursor covers, instead of a version vector. A cursor
+    // recorded before its pull's count is known covers no count. An owed
+    // read keeps its debt at a count of 1, which only a completed pull of a
+    // document with an update settles. That count is below what the listing
+    // saw, so a read from a replica behind that listing could settle it
+    // early: while any debt is owed, every container lane lists again from
+    // the start, owing each read again at the count the server now reports.
     name: "count_metadata_listing_updates",
     up: async (execSql, context) => {
       if (await context.hasTable("document_sync_progress")) {
@@ -176,7 +167,10 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 9,
   },
   {
-    // A read window names what its death is charged to (#3194).
+    // A read window names what its death is charged to: an update, or a key
+    // rotation's rebuild of accepted history (#3194). A window open across
+    // the upgrade was a read window. No step creates the table: its ensure
+    // does, after migrating.
     name: "add_loro_window_kind",
     up: async (execSql, context) => {
       if (await context.hasTable("document_loro_windows")) {
@@ -188,8 +182,12 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 10,
   },
   {
-    // Reset document-lane watermarks once so each lane checks processed
-    // cursors and records owed reads (#3256).
+    // A document lane's watermark now promises that every row it passed was
+    // checked against this device's processed cursor, with a read owed where
+    // the cursor fell short (#3256). An earlier SDK advanced a lane without
+    // that check and probed every opened document instead. Forget the
+    // document-lane cursors, so each lane lists from its start once and
+    // checks every row. Parent lanes and restoration markers keep theirs.
     name: "relist_document_lanes_for_owed_reads",
     up: async (execSql, context) => {
       if (!(await context.hasTable("container_sync_watermarks"))) return;
@@ -202,7 +200,10 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 11,
   },
   {
-    // Record per-member admin two-factor requirement in the directory cache.
+    // An administrator may require a member to sign in with two-factor
+    // authentication. Every member existing before this step had no such
+    // requirement, which the default records; a later change rewrites the
+    // row through the directory lane. The column is unindexed.
     name: "add_directory_two_factor_required",
     up: async (execSql, context) => {
       if (!(await context.hasTable(DIRECTORY_USERS_TABLE))) return;
@@ -213,8 +214,10 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 12,
   },
   {
-    // Keep the server-committed version on document records for peer-refusal
-    // checks (#3263).
+    // A device judges a peer refusal against what it has seen the server
+    // commit, which the record now keeps (#3263). No record written before
+    // this step has one, so the column starts null: nothing is known
+    // committed until the next sync settlement. It is unindexed.
     name: "add_document_committed_version",
     up: async (execSql, context) => {
       if (await context.hasTable("documents")) {
@@ -226,8 +229,14 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 13,
   },
   {
-    // Clear checked_at on document lanes once so owed-lane catch-up relists
-    // every lane after upgrade (#3256).
+    // The catch-up after an acknowledged connection now lists only the
+    // document lanes that are owed a listing: those a tree listing showed
+    // moved, and those never settled (#3256). An earlier SDK listed every
+    // lane instead, and its tree listings advanced without owing anything.
+    // If it stopped between a tree listing and that sweep, no record says
+    // which lanes the sweep still owed. Mark every document lane unsettled,
+    // so each is listed once more from its cursor. No step creates
+    // `document_lane_revalidations`: its ensure does, after migrating.
     name: "relist_document_lanes_once_for_owed_lanes",
     up: async (execSql, context) => {
       if (!(await context.hasTable("container_sync_watermarks"))) return;
@@ -240,8 +249,16 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 14,
   },
   {
-    // Drop the retired queued-baseline source vector column (#3238), refusing
-    // a database that still holds an obsolete queued snapshot baseline row.
+    // A rotation baseline is an ordered group of updates built for the
+    // request that rotates and never queued (#3238), so no queued row is a
+    // baseline and nothing reads the vector that marked one. The column is
+    // unindexed and unconstrained. A table without it (never created, or one
+    // from before the unified update log, which the schema check refuses
+    // next) has nothing to drop. No shipped writer ever set the vector. A
+    // row that has one is a queued snapshot baseline: with the column gone
+    // it would read as an ordinary queued update whose payload is a
+    // snapshot, which no reader takes. This step cannot rewrite it, so a
+    // database that holds one is refused and needs a reset.
     name: "drop_queued_baseline_source_version",
     up: async (execSql) => {
       const column = await execSql(
@@ -263,8 +280,16 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 15,
   },
   {
-    // Key listing revalidation debts per local record and retain the
-    // advertised access epoch (#3339).
+    // A listing's debt now belongs to the record it found behind, not to the
+    // document (#3339). Two records can name one server document after an
+    // identity recovery or a relink, and a pull settled the document's debt
+    // against one record's cursor while the other stayed behind. The debt
+    // also keeps the listed access head's epoch, so a pull a replica
+    // answered from before the head moved settles nothing. Each debt passes
+    // to every record of its document; the head an old row never kept is
+    // epoch 0, which any key bundle covers, as it did before. A debt of a
+    // document no record holds is dropped, as the catch-up would. No step
+    // creates the table: its ensure does, after migrating.
     name: "owe_listing_reads_per_record",
     up: async (execSql, context) => {
       if (!(await context.hasTable("document_listing_revalidations"))) return;
@@ -298,12 +323,20 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 16,
   },
   {
-    // Move container-create holds from sentinel last_error strings into typed
-    // hold_kind / hold_since columns (#3374).
+    // Container create holds (awaiting a parent listing after a root fold,
+    // taken system slot, or too-deep path) moved from sentinel strings in
+    // `last_error` into typed `hold_kind` / `hold_since` columns (#3374), so
+    // `last_error` holds only real replay failures. Backfill any pending
+    // container create row carrying the v16 sentinel messages and clear its
+    // `last_error`.
     name: "type_container_create_intent_holds",
     up: async (execSql, context) => {
       if (!(await context.hasTable("local_intents"))) return;
-      const columns = await tableColumns(execSql, "local_intents");
+      const columns = new Set(
+        (await execSql("SELECT name FROM pragma_table_info('local_intents')"))
+          .map(({ name }) => name)
+          .filter((name): name is string => typeof name === "string"),
+      );
       if (!columns.has("hold_kind")) {
         await execSql(
           'ALTER TABLE "local_intents" ADD COLUMN "hold_kind" TEXT',
@@ -346,11 +379,16 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
   },
   {
     // Persist root-lane membership so realtime interest declarations send only
-    // subtree roots without extra HTTP requests (#3353).
+    // subtree roots (top-level roots plus directly granted nested folders)
+    // without extra HTTP requests (#3353).
     name: "add_container_root_lane_member",
     up: async (execSql, context) => {
       if (!(await context.hasTable("containers"))) return;
-      const columns = await tableColumns(execSql, "containers");
+      const columns = new Set(
+        (await execSql("SELECT name FROM pragma_table_info('containers')"))
+          .map(({ name }) => name)
+          .filter((name): name is string => typeof name === "string"),
+      );
       if (!columns.has("root_lane_member")) {
         await execSql(
           'ALTER TABLE "containers" ADD COLUMN "root_lane_member" INTEGER NOT NULL DEFAULT 0',
@@ -364,11 +402,20 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
   },
   {
     // Project each document's optional custom icon slug from its Loro metadata
-    // map. Nullable and unindexed.
+    // map so listings, search results, and info panels can render it without
+    // opening every document snapshot. Nullable and unindexed.
     name: "add_document_projection_icon",
     up: async (execSql, context) => {
       if (!(await context.hasTable("document_projection"))) return;
-      const columns = await tableColumns(execSql, "document_projection");
+      const columns = new Set(
+        (
+          await execSql(
+            "SELECT name FROM pragma_table_info('document_projection')",
+          )
+        )
+          .map(({ name }) => name)
+          .filter((name): name is string => typeof name === "string"),
+      );
       if (!columns.has("icon")) {
         await execSql(
           'ALTER TABLE "document_projection" ADD COLUMN "icon" TEXT',
@@ -405,8 +452,7 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 21,
   },
   {
-    // Option C1 (#3588) replaces document rotation baselines with DEK keyrings,
-    // retiring both local baseline-staging and rotation-availability tables.
+    // Option C1 (#3588) retires rotation baselines in favor of DEK keyrings.
     name: "drop_document_rotation_baseline_tables",
     up: async (execSql, context) => {
       await execSql('DROP TABLE IF EXISTS "document_rotation_availability"');

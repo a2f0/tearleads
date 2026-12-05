@@ -30,19 +30,6 @@ test("does not re-arm when the server settled nothing (under-settle)", () => {
   ).toBe(false);
 });
 
-test("re-arms after a synthetic recovery baseline leaves queued updates", () => {
-  const lane = { rekeyOnlyPassCount: 0 };
-  expect(
-    settleOutgoingPassAndDecideReArm(lane, {
-      exhaustedPendingUpdateCount: 0,
-      outgoingUpdateCount: 3,
-      rekeyedUpdateCount: 0,
-      settledUpdateCount: 0,
-      acceptedRecoveryBaseline: true,
-    }),
-  ).toBe(true);
-});
-
 test("does not re-arm once everything sent was settled", () => {
   const lane = { rekeyOnlyPassCount: 0 };
   expect(
@@ -136,7 +123,6 @@ test("terminal recovery exhaustion suppresses mixed-pass re-arming", () => {
       outgoingUpdateCount: 3,
       rekeyedUpdateCount: 1,
       settledUpdateCount: 1,
-      acceptedRecoveryBaseline: true,
     }),
   ).toBe(false);
   expect(lane.rekeyOnlyPassCount).toBe(0);

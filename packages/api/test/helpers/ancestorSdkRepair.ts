@@ -9,7 +9,6 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createDocument,
   encodeVersionVector,
-  exportFullHistorySnapshot,
   exportUpdatesSince,
   getTextValue,
   getUpdateVersionVectors,
@@ -271,7 +270,6 @@ export async function editColdDocumentAfterAncestorRotation(input: {
     const write = () =>
       syncRemoteDocument({
         ...syncInput,
-        buildRotationSnapshot: async () => exportFullHistorySnapshot(document),
         pendingUpdates: [
           {
             id: updateId,
