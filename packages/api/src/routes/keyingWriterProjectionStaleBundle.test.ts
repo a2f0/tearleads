@@ -127,9 +127,7 @@ test("a write-bearing sync heals the stale bundle at the next content-key epoch"
 
   // The healing writer re-wraps the content key to the current targets at the
   // next epoch and carries the bundle with its queued update — exactly what
-  // the client sync workflow submits after seeing contentKeyBundleStale. With
-  // no committed updates there is nothing a rotation baseline must dominate,
-  // so a plain update may anchor the advance.
+  // the client sync workflow submits after seeing contentKeyBundleStale.
   const healedBundle = await buildHealedContentKeyBundle({
     created,
     owner,

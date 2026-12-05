@@ -37,7 +37,6 @@ const DocumentPullQueryItemViewSchema = z.strictObject({
   documentId: nonEmptyStringSchema,
   expectedLinkSetManifestHash: nonEmptyStringSchema,
   expectedTargetHash: nonEmptyStringSchema,
-  historyMode: z.literal("raw").optional(),
   localVersionVector: boundedStringSchema(
     MAX_DOCUMENT_SYNC_REQUEST_BYTES,
   ).nullable(),

@@ -394,7 +394,8 @@ its immediate predecessor and a
 [keyring](../glossary/keys.md#container-kek-keyring) holding every predecessor
 KEK sealed under the new key. A user with current access therefore decrypts the
 retained document history from the current recipient wrap in one keyring open;
-adding that user does not require old user/principal envelopes or a rebaseline.
+adding that user does not require old user/principal envelopes or rewriting
+document history.
 
 Related:
 

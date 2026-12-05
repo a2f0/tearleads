@@ -18,7 +18,7 @@ async function heldVersion(): Promise<string> {
 test("a plan carries the processed cursor only with the version it was recorded with", async () => {
   const fixture = await createMaterializedSyncFixture();
   const plan = (input: {
-    readonly historyMode?: "raw";
+    readonly historyVerification?: boolean;
     readonly localVersionVector: string | null;
   }) =>
     buildMaterializedDocumentSyncPlan({
@@ -40,7 +40,8 @@ test("a plan carries the processed cursor only with the version it was recorded 
   // refuses a cursor without a version vector.
   for (const request of [
     (await plan({ localVersionVector: null })).plan.request,
-    (await plan({ historyMode: "raw", localVersionVector: null })).plan.request,
+    (await plan({ historyVerification: true, localVersionVector: null })).plan
+      .request,
   ]) {
     expect("processedThroughUpdateId" in request).toBe(false);
     expect(DocumentSyncRequestSchema.safeParse(request).success).toBe(true);

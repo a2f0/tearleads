@@ -44,10 +44,10 @@ import { recoverDocumentSyncPolicyRepair } from "./syncPolicyRepair";
 const REMOTE_DOCUMENT_DELETED = Symbol("remoteDocumentDeleted");
 
 export function assertRawContinuationCanRetry(
-  historyMode: "raw" | undefined,
+  historyVerification: boolean | undefined,
   pullContinuation: DocumentSyncPullContinuation | undefined,
 ): void {
-  if (historyMode === "raw" && pullContinuation !== undefined) {
+  if (historyVerification === true && pullContinuation !== undefined) {
     throw new InvalidDocumentSyncPullContinuationError(
       "Document raw-history continuation became stale",
     );

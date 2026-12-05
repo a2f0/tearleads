@@ -132,11 +132,7 @@ export async function assertMinLsnSatisfied(
 /**
  * Updates the client's frontier lacks, in commit order. An update is missing
  * when the frontier lacks one of its spans. A row without spans is served
- * too, failing safe, unless it declares an empty range: the empty rotation
- * baseline of a document whose every update was void carries no operation,
- * so every frontier holds it. Counted as missing, it would be served again to
- * every pull that starts before it and keep a later baseline whose cursor
- * precedes it from redirecting a new reader.
+ * too, failing safe, unless it declares an empty range.
  */
 export async function listMissingDocumentUpdateCandidates(
   executor: DatabaseSession,
@@ -282,26 +278,6 @@ export async function resolveDocumentUpdateCursorBounds(
     throw new DocumentUpdateReadError("Document pull cursor is invalid", 400);
   }
   return { afterSequence, upperBoundSequence };
-}
-
-export async function hasMissingDocumentUpdatesThroughSequence(
-  executor: DatabaseSession,
-  input: {
-    /** Only updates committed after this position count. */
-    readonly afterSequence?: number | undefined;
-    readonly documentId: string;
-    readonly localVersionVector: string | null;
-    readonly upperBoundSequence: number;
-  },
-): Promise<boolean> {
-  const candidates = await listMissingDocumentUpdateCandidates(executor, {
-    afterSequence: input.afterSequence,
-    documentId: input.documentId,
-    limit: 1,
-    localVersionVector: input.localVersionVector,
-    upperBoundSequence: input.upperBoundSequence,
-  });
-  return candidates.length > 0;
 }
 
 /** A client version vector serialized for frontier SQL queries. */

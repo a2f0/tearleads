@@ -1,16 +1,11 @@
 import { z } from "zod";
 import {
-  classifyDocumentBaselineSegmentFields,
-  DOCUMENT_BASELINE_SEGMENT_FIELD_SET_ISSUE_MESSAGE,
-} from "../documentBaselineSegment";
-import {
   documentDekLogSingleKeyringRefinement,
   documentSyncResponseCommitLsnModeRefinement,
   documentSyncResponseCommitLsnSentinelRefinement,
   documentSyncResponseHistoricalBundlesRefinement,
   documentSyncResponsePullPageCountRefinement,
   documentSyncResponsePullPageRefinement,
-  documentSyncResponseRotationRefinement,
 } from "../documentSyncRefinements";
 import {
   registerJsonSchemaFragment,
@@ -143,38 +138,22 @@ export function isDocumentDekLogResponse(
   return DocumentDekLogResponseSchema.safeParse(value).success;
 }
 
-export const DocumentSyncUpdateResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject({
-      accessEpoch: positiveIntegerSchema,
-      authorizationTargets: nonEmptyArraySchema(
-        DocumentContentKeyTargetResponseSchema,
-      ).optional(),
-      authorFingerprint: z.string(),
-      baselineId: z.string().min(1).optional(),
-      baselineSegmentCount: positiveIntegerSchema.optional(),
-      baselineSegmentIndex: nonNegativeIntegerSchema.optional(),
-      baselineSegmentsDigest: z.string().min(1).optional(),
-      coversThroughUpdateId: z.string().optional(),
-      createdAt: z.string(),
-      dependencyVersionVector: z.string(),
-      documentId: z.string(),
-      encryptedData: z.string(),
-      id: z.string(),
-      partialEndVersionVector: z.string(),
-      partialStartVersionVector: z.string(),
-      plaintextHash: nonEmptyStringSchema,
-      writeHeader: plainObjectSchema,
-    }).superRefine((update, context) => {
-      if (classifyDocumentBaselineSegmentFields(update) === "invalid") {
-        context.addIssue({
-          code: "custom",
-          message: DOCUMENT_BASELINE_SEGMENT_FIELD_SET_ISSUE_MESSAGE,
-        });
-      }
-    }),
-    [documentSyncResponseRotationRefinement],
-  );
+export const DocumentSyncUpdateResponseSchema = loosePlainObject({
+  accessEpoch: positiveIntegerSchema,
+  authorizationTargets: nonEmptyArraySchema(
+    DocumentContentKeyTargetResponseSchema,
+  ).optional(),
+  authorFingerprint: z.string(),
+  createdAt: z.string(),
+  dependencyVersionVector: z.string(),
+  documentId: z.string(),
+  encryptedData: z.string(),
+  id: z.string(),
+  partialEndVersionVector: z.string(),
+  partialStartVersionVector: z.string(),
+  plaintextHash: nonEmptyStringSchema,
+  writeHeader: plainObjectSchema,
+});
 
 export type DocumentSyncUpdateResponse = z.infer<
   typeof DocumentSyncUpdateResponseSchema

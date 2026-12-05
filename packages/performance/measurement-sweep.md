@@ -33,7 +33,7 @@ before it:
 The core scenarios are `attachmentAccess`, `billingPurgeRecovery`,
 `concurrentFirstWriters`, `deviceFirstCatchUp`, `documentPurge`,
 `firstMemberAdd`, `groupShrinkCarry`, `multiLinkDocument`, `nestedTree`,
-`realtimeHints`, `rotationHistory`, and `stagedBaseline`
+`realtimeHints`, and `rotationHistory`
 ([`src/sweep/suites.ts`](src/sweep/suites.ts)). Change the list or a probe's
 sizes only when starting a new epoch: a snapshot taken with other arguments
 does not compare with the ones before it. `perf:scenarios` keeps every

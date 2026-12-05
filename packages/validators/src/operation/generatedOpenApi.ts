@@ -905,90 +905,6 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/documents/{documentId}/baseline-stages": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Open a rotation baseline stage
-         * @description Opens the stage a writer uploads a rotation baseline's segments to ahead of the unlink or sync that rotates, for a history too large for one request. Requires write access to the document, as every later stage request does, and replaces the caller's earlier stage for it; a user holds at most 4 open stages, and one more returns 409 `document_baseline_stage_limit_reached`. The stage expires 60 minutes after its last upload and at most 24 hours after it opened; nothing staged is served until a rotating request commits it. An open does not wait for the caller's own stage on the document: while another of the caller's requests holds it (a segment being staged, a header being re-signed, a commit) the open returns 503 with `Retry-After` and changes nothing, so a writer lets its other requests to that stage finish before it opens again.
-         */
-        post: operations["documents.baselineStages.open"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/documents/{documentId}/baseline-stages/{baselineId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get rotation baseline stage status
-         * @description Returns the caller's stage: the next segment index it expects, the digest of the segments staged so far, and when it expires, so a writer can resume an interrupted upload. Only the exact 404 `document_baseline_stage_not_found` or 409 `document_baseline_stage_expired` responses prove the stage is gone; any other failure means the writer keeps it.
-         */
-        get: operations["documents.baselineStages.get"];
-        put?: never;
-        post?: never;
-        /**
-         * Abandon a rotation baseline stage
-         * @description Deletes the caller's stage and every segment staged under it. A baseline a request already committed is not a stage and is not touched; a stage that is already gone returns 404 `document_baseline_stage_not_found`.
-         */
-        delete: operations["documents.baselineStages.abandon"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/documents/{documentId}/baseline-stages/{baselineId}/segments/{segmentIndex}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Stage one rotation baseline segment
-         * @description Stages one segment of the baseline, in index order: the server verifies its signed write header and envelope and that it starts every peer where the staged segments left it. The final segment is never staged; it travels in the rotating request. Sending the same index with the same ciphertext again is acknowledged without a write, an index that is not the stage's next returns 409 `document_baseline_stage_segment_out_of_order` naming the next one, and a segment that would take the stage past its byte or span cap returns 409 `document_baseline_stage_too_large`.
-         */
-        put: operations["documents.baselineStages.segments.stage"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/documents/{documentId}/baseline-stages/{baselineId}/segments/{segmentIndex}/write-header": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Re-sign a staged segment's write header
-         * @description Replaces a staged segment's signed write header without uploading its ciphertext again, for a writer whose staged headers name a manifest, key-target set or signing key that has since changed. The new header must sign the same content record, metadata and ciphertext hashes at the stage's epoch. The stage's byte count moves by the difference between the two headers, and a header that would take it past the stage's bound returns 409 `document_baseline_stage_too_large`.
-         */
-        put: operations["documents.baselineStages.segments.resign"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/documents/{documentId}/dek-log": {
         parameters: {
             query?: never;
@@ -1084,7 +1000,7 @@ export type paths = {
         put?: never;
         /**
          * Unlink a document from a container
-         * @description Removes a container from a document's link set through a signed `document.unlink` event and rotates the document content key. The request must carry a rotation baseline covering every committed update, unless the document has none. Requires write access; stale heads, a missing baseline, or incomplete rewraps return 409.
+         * @description Removes a container from a document's link set through a signed `document.unlink` event and rotates the document content key. Requires write access; stale heads or incomplete rewraps return 409.
          */
         post: operations["documents.unlink"];
         delete?: never;
@@ -3134,78 +3050,6 @@ export type components = {
         };
         /** @description Current status of a device pairing rendezvous: either pending approval or completed with the authenticated root identity payload. */
         DevicePairingStatusResponse: components["schemas"]["PendingDevicePairingStatusResponse"] | components["schemas"]["CompletedDevicePairingStatusResponse"];
-        /** @description Acknowledges that a stage and its staged segments were deleted. */
-        DocumentBaselineStageAbandonResponse: {
-            /** @description The abandoned baseline's id. */
-            baselineId: string;
-        } & {
-            [key: string]: unknown;
-        };
-        /** @description A refused stage request. A `document_baseline_stage_*` code says what the stage is worth now; an uncoded conflict is a failed access check or a write that raced another, and leaves the stage as it was. */
-        DocumentBaselineStageConflictErrorResponse: {
-            /** @enum {string} */
-            code?: "document_baseline_stage_epoch_stale" | "document_baseline_stage_expired" | "document_baseline_stage_id_conflict" | "document_baseline_stage_limit_reached" | "document_baseline_stage_segment_conflict" | "document_baseline_stage_segment_invalid" | "document_baseline_stage_segment_out_of_order" | "document_baseline_stage_too_large";
-            error: string;
-            /** @description With `document_baseline_stage_segment_out_of_order`, the index the stage expects next. */
-            nextSegmentIndex?: number;
-            /** @description With `document_baseline_stage_limit_reached`, the caller's open stages on other documents: each one's `baselineId`, `documentId` and `expiresAt`. Abandoning one makes room. */
-            openStages?: ({
-                baselineId: string;
-                documentId: string;
-                expiresAt: string;
-            } & {
-                [key: string]: unknown;
-            })[];
-        } & {
-            [key: string]: unknown;
-        };
-        /** @description The stage does not exist for this caller and document; only this coded 404 proves it is gone. */
-        DocumentBaselineStageNotFoundErrorResponse: {
-            /** @constant */
-            code: "document_baseline_stage_not_found";
-            error: string;
-        } & {
-            [key: string]: unknown;
-        };
-        /** @description Opens the stage of one rotation baseline: the segments a writer uploads ahead of the request that rotates. */
-        DocumentBaselineStageOpenRequest: {
-            /** @description The id every segment of the baseline signs as `baselineId`. Client-chosen; it names the stage in later requests. */
-            baselineId: string;
-            /** @description Commitment of the content key the segments are encrypted under. For the document's current epoch it must be the stored one; for the next epoch it must be the one the rotating request's bundle declares. */
-            contentKeyCommitment: string;
-            /** @description Content-key epoch the segments are written at: the document's current epoch, or the one the rotating request opens. */
-            contentKeyEpoch: number;
-        } & {
-            [key: string]: unknown;
-        };
-        /** @description A rotation baseline stage as the server holds it. */
-        DocumentBaselineStageStatusResponse: {
-            /** @description The staged baseline's id. */
-            baselineId: string;
-            /** @description Commitment of the content key the stage is for. */
-            contentKeyCommitment: string;
-            /** @description Content-key epoch the stage is for. */
-            contentKeyEpoch: number;
-            /** @description When the stage expires unless another segment or header arrives first, as an ISO 8601 instant. */
-            expiresAt: string;
-            /** @description Index the next staged segment must carry, and the index of the final segment a rotating request sends to commit the stage now. */
-            nextSegmentIndex: number;
-            /** @description The baseline digest over the segments staged so far: what a final segment sent now must sign as `baselineSegmentsDigest`. */
-            segmentsDigest: string;
-            /** @description Bytes the stage stores so far: each staged segment's ciphertext, signed vectors, plaintext hash and write header. A stage holds at most 1 GiB. */
-            stagedBytes: number;
-        } & {
-            [key: string]: unknown;
-        };
-        /** @description A staged segment's write header signed again, for the same ciphertext. */
-        DocumentBaselineStageWriteHeaderRequest: {
-            /** @description The new signed write header. It must name the staged segment's content record, metadata hash, ciphertext hash and nonce domain at the stage's epoch. */
-            writeHeader: {
-                [key: string]: unknown;
-            };
-        } & {
-            [key: string]: unknown;
-        };
         /** @description A content-key bundle: one document content-key epoch wrapped to every linked container's KEK. */
         DocumentContentKeyBundleRequest: {
             /** @description The epoch's content-key commitment: an HKDF output of the wrapped key. It opens an epoch and must repeat the stored one when a link adds targets. */
@@ -3396,8 +3240,8 @@ export type components = {
             [key: string]: unknown;
         };
         DocumentEditAttributionRangeResponse: {
-            /** @enum {string} */
-            authorityKind: "direct" | "baseline";
+            /** @constant */
+            authorityKind: "direct";
             /** Format: date-time */
             createdAt: string;
             endCounter: number;
@@ -3425,10 +3269,10 @@ export type components = {
         /** @description A run of Loro operations attributed to the writer of the earliest signed update that delivered them. */
         DocumentEditAttributionSegmentResponse: {
             /**
-             * @description `direct` when the earliest update that delivered the run is an ordinary update, whose writer is the first uploader rather than proven author; `baseline` when it is a rotation baseline, which only re-asserts existing operations.
-             * @enum {string}
+             * @description `direct` when the earliest update that delivered the run is an ordinary update, whose writer is the first uploader rather than proven author.
+             * @constant
              */
-            authorityKind: "direct" | "baseline";
+            authorityKind: "direct";
             /** @description End of the run in the peer's operation counter. */
             endCounter: number;
             /** @description Loro peer id of the writing device. */
@@ -3461,8 +3305,6 @@ export type components = {
         DocumentLinkSetMutationRequest: {
             /** @description Paths through which the caller may write the document now. */
             authorizingContainerPathRefs: components["schemas"]["ContainerManifestRefArrayArray"];
-            /** @description For an unlink, the staged rotation baseline it commits; `rotationBaseline` is its final segment alone. */
-            baselineStageId?: string;
             body: unknown;
             /** @description Container rekeys to commit first in the same transaction. */
             containerRekeys?: components["schemas"]["ContainerMutationRequest"][];
@@ -3473,8 +3315,6 @@ export type components = {
             };
             /** @description Hash of the link-set manifest this mutation derives. */
             expectedManifestHash: string;
-            /** @description For an unlink, the segments of one rotation baseline in index order, together covering every committed update after the final segment's signed `coversThroughUpdateId` (every committed update when it signs none); omitted only when the document has none, and never sent with a link. */
-            rotationBaseline?: components["schemas"]["DocumentSyncOutgoingUpdate"][];
             /** @description Path to the container being linked or unlinked. */
             targetContainerPathRefs: components["schemas"]["ContainerManifestRef"][];
         } & {
@@ -3495,14 +3335,9 @@ export type components = {
             [key: string]: unknown;
         };
         /** @description A machine-readable reason a document mutation was refused. */
-        DocumentMutationErrorCode: "document_manifest_already_exists" | ("document_sync_baseline_group_invalid" | "document_sync_checkpoint_coverage_conflict" | "document_sync_conflict" | "document_sync_dependency_uncommitted" | "document_sync_descendant_rekeys_required" | "document_sync_peer_owned" | "document_sync_state_stale" | "document_sync_update_id_conflict") | "document_not_found" | "container_unavailable" | "document_link_attachments_changed" | "document_unlink_rotation_baseline_stale" | "container_carried_rekey_limit_reached";
+        DocumentMutationErrorCode: "document_manifest_already_exists" | ("document_sync_conflict" | "document_sync_dependency_uncommitted" | "document_sync_descendant_rekeys_required" | "document_sync_peer_owned" | "document_sync_state_stale" | "document_sync_update_id_conflict") | "document_not_found" | "container_unavailable" | "document_link_attachments_changed" | "container_carried_rekey_limit_reached";
         /** @description A refused document create, link, unlink, or purge. */
         DocumentMutationFailureResponse: {
-            /**
-             * @description With `document_sync_baseline_group_invalid`, why the named `baselineStageId` could not commit: a `document_baseline_stage_*` code.
-             * @enum {string}
-             */
-            baselineStageCode?: "document_baseline_stage_epoch_stale" | "document_baseline_stage_expired" | "document_baseline_stage_headers_stale" | "document_baseline_stage_id_conflict" | "document_baseline_stage_limit_reached" | "document_baseline_stage_not_found" | "document_baseline_stage_segment_conflict" | "document_baseline_stage_segment_invalid" | "document_baseline_stage_segment_out_of_order" | "document_baseline_stage_too_large";
             code?: components["schemas"]["DocumentMutationErrorCode"];
             error: string;
         } & {
@@ -3569,11 +3404,6 @@ export type components = {
             expectedLinkSetManifestHash: string;
             /** @description Expected document KEK target hash. */
             expectedTargetHash: string;
-            /**
-             * @description Optional raw-history recovery mode.
-             * @constant
-             */
-            historyMode?: "raw";
             /** @description Encoded client Loro version vector, or null for a full pull. */
             localVersionVector: string | null;
             /** @description Maximum updates to return in this pull page. */
@@ -3635,15 +3465,10 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
-        /** @description A refused sync. The code tells the client what to do: rebuild a malformed rotation baseline or one that no longer covers the committed updates, commit rekeys first, replan, recover update ids, move ops off another user's peer or off uncommitted dependencies, or stop. */
+        /** @description A refused sync. The code tells the client what to do: commit rekeys first, replan, recover update ids, move ops off another user's peer or off uncommitted dependencies, or stop. */
         DocumentSyncErrorResponse: {
-            /**
-             * @description With `document_sync_baseline_group_invalid`, why the named `baselineStageId` could not commit: a `document_baseline_stage_*` code.
-             * @enum {string}
-             */
-            baselineStageCode?: "document_baseline_stage_epoch_stale" | "document_baseline_stage_expired" | "document_baseline_stage_headers_stale" | "document_baseline_stage_id_conflict" | "document_baseline_stage_limit_reached" | "document_baseline_stage_not_found" | "document_baseline_stage_segment_conflict" | "document_baseline_stage_segment_invalid" | "document_baseline_stage_segment_out_of_order" | "document_baseline_stage_too_large";
             /** @enum {string} */
-            code: "document_sync_baseline_group_invalid" | "document_sync_checkpoint_coverage_conflict" | "document_sync_conflict" | "document_sync_dependency_uncommitted" | "document_sync_descendant_rekeys_required" | "document_sync_peer_owned" | "document_sync_state_stale" | "document_sync_update_id_conflict";
+            code: "document_sync_conflict" | "document_sync_dependency_uncommitted" | "document_sync_descendant_rekeys_required" | "document_sync_peer_owned" | "document_sync_state_stale" | "document_sync_update_id_conflict";
             error: string;
             /** @description With `document_sync_peer_owned`, up to 64 peers another user owns that the request extends; with `document_sync_dependency_uncommitted`, up to 64 peers the request depends on past their committed frontier. Each carries the frontier committed before the request. */
             peerFrontiers?: components["schemas"]["DocumentPeerFrontier"][];
@@ -3654,23 +3479,13 @@ export type components = {
         };
         /** @description One encrypted Loro update a client uploads, with its signed write header. */
         DocumentSyncOutgoingUpdate: {
-            /** @description The rotation baseline the update is a segment of: an ordered group of updates that together carry the document's whole history at the epoch a rotation opened. Signed in the content-record metadata; absent for an ordinary update. */
-            baselineId?: string;
-            /** @description On a baseline's final segment only, how many segments the baseline has. Signed in the content-record metadata. */
-            baselineSegmentCount?: number;
-            /** @description The segment's place in its baseline, from zero. Signed in the content-record metadata. A request sends a baseline's segments together, in index order. */
-            baselineSegmentIndex?: number;
-            /** @description On a baseline's final segment only, the digest of the segments before it: a hash chain over each one's index, update id, metadata hash and ciphertext hash, started from the document and baseline ids. Signed in the content-record metadata, so a reader that holds every segment can tell none was dropped, replaced or reordered. */
-            baselineSegmentsDigest?: string;
-            /** @description On a baseline's final segment, its author's processed cursor: every update committed up to this one was imported into the baseline or void for the author, so the segments must cover only later updates. Signed in the content-record metadata; absent means every committed update must be covered. Required on a baseline that declares no operations, the one empty segment of an author who voided every update through the cursor. */
-            coversThroughUpdateId?: string;
-            /** @description Version vector of the operations the update depends on outside itself: one past each peer's latest such operation, as Loro decodes the payload's start frontiers. Signed in the content-record metadata. The server refuses an update that depends on an operation it has not committed (`document_sync_dependency_uncommitted`), and a reader voids one whose payload depends on other operations. A baseline segment depends only on its baseline's earlier segments. */
+            /** @description Version vector of the operations the update depends on outside itself: one past each peer's latest such operation, as Loro decodes the payload's start frontiers. Signed in the content-record metadata. The server refuses an update that depends on an operation it has not committed (`document_sync_dependency_uncommitted`), and a reader voids one whose payload depends on other operations. */
             dependencyVersionVector: string;
             /** @description Base64 ciphertext of the update under the document content key. */
             encryptedData: string;
             /** @description Client-chosen update id; a retry with the same id is accepted only if the ciphertext and header are identical. */
             id: string;
-            /** @description Version vector the update brings the document to. It must declare at least one operation past `partialStartVersionVector`, except on the one segment of an empty baseline, which signs `coversThroughUpdateId`. */
+            /** @description Version vector the update brings the document to. It must declare at least one operation past `partialStartVersionVector`. */
             partialEndVersionVector: string;
             /** @description Version vector the update starts from. */
             partialStartVersionVector: string;
@@ -3700,8 +3515,6 @@ export type components = {
         DocumentSyncRequest: {
             /** @description Container paths that authorize a write; reads may omit them. */
             authorizingContainerPathRefs?: components["schemas"]["ContainerManifestRefArrayArray"];
-            /** @description The staged rotation baseline this sync commits; its final segment comes first in `outgoingUpdates`. */
-            baselineStageId?: string;
             /** @description Container rekeys to commit first in the same transaction. */
             containerRekeys?: ({
                 body: unknown;
@@ -3748,11 +3561,6 @@ export type components = {
             expectedLinkSetManifestHash: string;
             /** @description The key target hash the client planned against. */
             expectedTargetHash: string;
-            /**
-             * @description `raw` asks for every retained update missing from the frontier, bypassing rotation baselines; read-only.
-             * @constant
-             */
-            historyMode?: "raw";
             /** @description Marker that makes carried rekeys and the write replay-safe as one transaction; present exactly when `containerRekeys` is non-empty. */
             inlineRekeyCommitId?: string;
             /** @description The client's current version vector; the response returns updates it does not cover. */
@@ -3807,16 +3615,6 @@ export type components = {
             } & {
                 [key: string]: unknown;
             })[];
-            /** @description The rotation baseline the update is a segment of; absent for an ordinary update. */
-            baselineId?: string;
-            /** @description On a baseline's final segment, how many segments the baseline has. */
-            baselineSegmentCount?: number;
-            /** @description The segment's place in its baseline, from zero. */
-            baselineSegmentIndex?: number;
-            /** @description On a baseline's final segment, the signed digest of the segments before it. */
-            baselineSegmentsDigest?: string;
-            /** @description On a baseline's final segment, the signed processed cursor it was written with. */
-            coversThroughUpdateId?: string;
             createdAt: string;
             /** @description Version vector of the operations the update depends on outside itself, as its writer signed it; every one was committed when the update was accepted. */
             dependencyVersionVector: string;
@@ -10093,513 +9891,6 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    "documents.baselineStages.open": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                documentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DocumentBaselineStageOpenRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentBaselineStageStatusResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionFailureResponse"];
-                };
-            };
-            /** @description Payment Required */
-            402: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PaymentRequiredErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentBaselineStageNotFoundErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentBaselineStageConflictErrorResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Another request of the caller's holds its stage on the document, and the open did not wait for it. Nothing changed. Retry after the `Retry-After` delay (1 second), once the writer's other requests to that stage have finished. Also the answer when the database cannot be reached, as on every route. */
-            503: {
-                headers: {
-                    "retry-after"?: "1";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    "documents.baselineStages.get": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                baselineId: string;
-                documentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentBaselineStageStatusResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionFailureResponse"];
-                };
-            };
-            /** @description Payment Required */
-            402: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PaymentRequiredErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentBaselineStageNotFoundErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentBaselineStageConflictErrorResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    "documents.baselineStages.abandon": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                baselineId: string;
-                documentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentBaselineStageAbandonResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionFailureResponse"];
-                };
-            };
-            /** @description Payment Required */
-            402: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PaymentRequiredErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentBaselineStageNotFoundErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentBaselineStageConflictErrorResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    "documents.baselineStages.segments.stage": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                baselineId: string;
-                documentId: string;
-                segmentIndex: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DocumentSyncOutgoingUpdate"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentBaselineStageStatusResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionFailureResponse"];
-                };
-            };
-            /** @description Payment Required */
-            402: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PaymentRequiredErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentBaselineStageNotFoundErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentBaselineStageConflictErrorResponse"];
-                };
-            };
-            /** @description A serialized staged segment is limited to 16777216 bytes */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    "documents.baselineStages.segments.resign": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                baselineId: string;
-                documentId: string;
-                segmentIndex: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DocumentBaselineStageWriteHeaderRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentBaselineStageStatusResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionFailureResponse"];
-                };
-            };
-            /** @description Payment Required */
-            402: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PaymentRequiredErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentBaselineStageNotFoundErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentBaselineStageConflictErrorResponse"];
-                };
-            };
-            /** @description A serialized write header request is limited to 524288 bytes */
-            413: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -51,7 +51,7 @@ async function post(
 const { API_DATABASE } = process.env;
 const pgTest = test.skipIf(API_DATABASE !== "postgres");
 pgTest(
-  "raw pagination retains its snapshot across primary/tracked mode switches",
+  "pull pagination retains its snapshot across primary/tracked mode switches",
   async () => {
     const { DATABASE_URL: connectionString } = process.env;
     if (!connectionString) throw new Error("DATABASE_URL is required");
@@ -92,7 +92,6 @@ pgTest(
         ...first.request,
         authorizingContainerPathRefs: undefined,
         outgoingUpdates: [],
-        historyMode: "raw",
         minLsn: "FFFFFFFF/FFFFFFFF",
         supportsPullPagination: true,
       };

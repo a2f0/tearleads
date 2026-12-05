@@ -78,7 +78,7 @@ export type ListContainerDocumentsResponse = z.infer<
 >;
 
 const DocumentEditAttributionSegmentShape = {
-  authorityKind: z.literal(["direct", "baseline"]),
+  authorityKind: z.literal("direct"),
   endCounter: safeNonNegativeIntegerSchema,
   peerId: nonEmptyStringSchema,
   startCounter: safeNonNegativeIntegerSchema,

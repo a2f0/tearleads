@@ -6,25 +6,21 @@
  * signed by a writer (writerUserId/writerKeyFingerprint in its write header).
  * The same (peer,counter) can be covered by MORE than one update — a writer's
  * delta exports from their full version vector, so a signed batch can re-assert
- * ops other peers authored, and a rotation baseline's segments re-assert
- * every peer from counter 0. Attributing from the latest/widest covering span
- * would let a re-asserter (or a baseline author) be credited with another
- * member's edits —
+ * ops other peers authored. Attributing from the latest/widest covering span
+ * would let a re-asserter be credited with another member's edits —
  * verifiable-but-WRONG, the worst audit failure.
  *
  * So attribution resolves each op to the EARLIEST covering span by server
  * receive order (document_updates.sequence): the first signed batch that
- * delivered the op. That writer is the authoritative first uploader. We also
- * surface authorityKind: "baseline" when the earliest covering update is a
- * rotation baseline segment (a re-assertion, never proof of authorship) vs
- * "direct" for an ordinary incremental update (normally the author's own edit).
- * Callers should treat "direct" as "first signed uploader", not as a
- * cryptographic proof that this exact member typed these characters.
+ * delivered the op. That writer is the authoritative first uploader
+ * (`authorityKind: "direct"`). Callers should treat "direct" as "first signed
+ * uploader", not as a cryptographic proof that this exact member typed these
+ * characters.
  */
 
 import { compareCanonicalStrings } from "@tearleads/crypto";
 
-export type EditAttributionAuthorityKind = "direct" | "baseline";
+export type EditAttributionAuthorityKind = "direct";
 
 export interface AttributionSpanInput {
   readonly peerId: string;
@@ -36,8 +32,6 @@ export interface AttributionSpanInput {
   readonly sequence: number;
   readonly writerUserId: string;
   readonly writerKeyFingerprint: string;
-  /** The covering update is a rotation baseline segment. */
-  readonly isBaseline: boolean;
   /** When the server stored the update (document_updates.created_at), ISO. */
   readonly createdAt: string;
   /**
@@ -80,12 +74,6 @@ interface ClaimedInterval {
 interface OrderedSpan {
   readonly inputOrder: number;
   readonly span: AttributionSpanInput;
-}
-
-function authorityKindFor(
-  span: AttributionSpanInput,
-): EditAttributionAuthorityKind {
-  return span.isBaseline ? "baseline" : "direct";
 }
 
 function groupSpansByPeer(
@@ -264,7 +252,7 @@ function appendInterval(
     updateSequence: interval.span.sequence,
     writerUserId: interval.span.writerUserId,
     writerKeyFingerprint: interval.span.writerKeyFingerprint,
-    authorityKind: authorityKindFor(interval.span),
+    authorityKind: "direct",
     createdAt: interval.span.createdAt,
     signedAt: interval.span.signedAt,
   });

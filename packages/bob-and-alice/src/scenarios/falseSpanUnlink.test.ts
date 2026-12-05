@@ -21,9 +21,9 @@ function voidReports(device: { errors: readonly { message: unknown }[] }) {
 
 // A writer signs an update whose declared span claims operations its payload
 // does not carry. A reader voids the update and still unlinks the document
-// baseline-free (rotating the content key via the sealed DEK keyring). A fresh
-// install replays across both epochs, voids the forged update once, and reads
-// all honest edits.
+// (rotating the content key via the sealed DEK keyring). A fresh install
+// replays across both epochs, voids the forged update once, and reads all
+// honest edits.
 test("a reader unlinks a document past a false-span update it voided", async () => {
   world = await World.create();
   const alice = await world.register("alice");
@@ -62,7 +62,8 @@ test("a reader unlinks a document past a false-span update it voided", async () 
   expect(await readText(reader, world.documentRef(document))).toBe("seed\n");
   expect(voidReports(reader)).toBe(1);
   await world.unlinkDocument(bob, document, handoff);
-  // Baseline-free unlink never re-reads raw history; the void is reported once.
+  // Unlinking via the sealed DEK keyring never re-reads history; the void is
+  // reported once.
   expect(voidReports(reader)).toBe(1);
 
   await world.editDocument(bob, document, "seed\nbob\n", reader);

@@ -70,9 +70,18 @@ test("a change with no known uploader shows nothing", () => {
   // Offline, unsynced, or attribution unavailable: no segments at all.
   expect(mount([]).container.textContent).toBe("");
   cleanup();
-  // Delivered by a rotation baseline: a re-assertion, not authorship.
+  // Spans two signing identities: ambiguous, so no single uploader is named.
+  const first = ADA[0];
+  if (!first) throw new Error("Expected Ada segment");
   expect(
-    mount([{ ...ADA[0], authorityKind: "baseline" } as Segments[number]])
-      .container.textContent,
+    mount([
+      { ...first, endCounter: 4 },
+      {
+        ...first,
+        startCounter: 4,
+        writerKeyFingerprint: "fedcba9876543210fedcba9876543210",
+        writerUserId: "eve",
+      },
+    ]).container.textContent,
   ).toBe("");
 });

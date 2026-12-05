@@ -4,7 +4,6 @@ import type {
   HttpOperationMethod,
 } from "@tearleads/validators/operation";
 import type {
-  DocumentBaselineStageErrorCode,
   DocumentPeerFrontier,
   ReferencedPrincipalStateResponse,
 } from "@tearleads/validators/response";
@@ -97,27 +96,6 @@ export interface RequestFailure {
    */
   readonly peerFrontiers?: readonly DocumentPeerFrontier[] | undefined;
   /**
-   * With `document_sync_baseline_group_invalid` on a request that commits a
-   * staged rotation baseline: what the refusal means for the stage.
-   */
-  readonly baselineStageCode?: DocumentBaselineStageErrorCode | undefined;
-  /**
-   * With `document_baseline_stage_segment_out_of_order`: the index the stage
-   * expects next.
-   */
-  readonly nextSegmentIndex?: number | undefined;
-  /**
-   * With `document_baseline_stage_limit_reached`: the caller's open stages,
-   * so a writer can abandon one it no longer uploads.
-   */
-  readonly openStages?:
-    | readonly {
-        readonly baselineId: string;
-        readonly documentId: string;
-        readonly expiresAt: string;
-      }[]
-    | undefined;
-  /**
    * With `container_descendant_rekeys_required`, the full owed set, parent-first;
    * with `container_descendant_rekeys_inaccessible`, its unwritable subset.
    * A hint, never authority; verify each container before signing for it.
@@ -139,9 +117,6 @@ export type RequestResult<T> = RequestFailure | RequestSuccess<T>;
 
 export type RequestFailureHints = Pick<
   RequestFailure,
-  | "baselineStageCode"
-  | "nextSegmentIndex"
-  | "openStages"
   | "peerFrontiers"
   | "requiredContainerIds"
   | "stalePrincipalHeads"

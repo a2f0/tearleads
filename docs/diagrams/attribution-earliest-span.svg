@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="586" viewBox="0 0 360 586" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
   <title>Earliest-covering-span attribution across updates</title>
-  <desc>Three updates arrive in server receive order: Alice uploads counters 0 to 7 and 7 to 14 on peer P1 directly, then Bob uploads a rotation baseline that re-asserts 0 to 14 on P1 and introduces 0 to 6 on peer P2. Each counter is credited to the earliest upload that covered it, so Alice keeps P1 0 to 14 as direct authority and Bob is credited only for P2 0 to 6 as baseline authority. Per-upload ranges keep each upload separate; compact segments merge adjacent ranges with the same authority.</desc>
+  <desc>Three updates arrive in server receive order: Alice uploads counters 0 to 7 and 7 to 14 on peer P1, then Bob uploads a recovery update that re-asserts 0 to 14 on P1 and introduces 0 to 6 on peer P2. Each counter is credited to the earliest upload that covered it, so Alice keeps P1 0 to 14 and Bob is credited only for P2 0 to 6. Per-upload ranges keep each upload separate; compact segments merge adjacent ranges with the same authority.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
     <style>
@@ -59,12 +59,12 @@
   <text x="16" y="163" class="mono">Seq 3</text>
   <text x="16" y="178" class="meta">Bob</text>
   <rect x="96" y="150" width="160" height="28" rx="3" class="kbox"/>
-  <text x="176" y="168" text-anchor="middle" class="meta">[0, 14) baseline</text>
+  <text x="176" y="168" text-anchor="middle" class="meta">[0, 14) re-asserted</text>
   <rect x="276" y="150" width="64" height="28" rx="3" class="kbox"/>
   <text x="308" y="168" text-anchor="middle" class="meta">[0, 6)</text>
 
   <text x="16" y="204" class="meta">Earliest covering upload wins each counter;</text>
-  <text x="16" y="222" class="meta">Bob's baseline does not overwrite Alice.</text>
+  <text x="16" y="222" class="meta">Bob's re-assertion does not overwrite Alice.</text>
 
   <path d="M180 232 V260" class="edge" marker-end="url(#arrow)"/>
 
@@ -92,7 +92,7 @@
   <text x="125" y="479" text-anchor="middle" class="meta">same-authority merged</text>
   <rect x="228" y="450" width="104" height="34" rx="3" class="kbox"/>
   <text x="280" y="465" text-anchor="middle" class="meta">P2 · Bob [0, 6)</text>
-  <text x="280" y="479" text-anchor="middle" class="meta">baseline</text>
+  <text x="280" y="479" text-anchor="middle" class="meta">direct</text>
 
   <text x="16" y="534" class="meta">If a reader voided an update locally,</text>
   <text x="16" y="552" class="meta">the SDK drops its ranges and rebuilds</text>

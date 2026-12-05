@@ -25,7 +25,7 @@ function readByteCount(value: unknown): number {
  * encodes a value in fewer bytes, so a page prefix whose floors overflow the
  * byte ceiling would load more than the ceiling, and nothing past it has to
  * be loaded to find the page. What the floors leave out is fixed-size: keys,
- * ids, epochs, timestamps, and a baseline segment's group fields. They count an entry's authorization targets even when the
+ * ids, epochs, and timestamps. They count an entry's authorization targets even when the
  * response omits them (the set the client holds), because the page loads
  * them; such a page can end early by those sets' bytes, and the next page
  * continues it.

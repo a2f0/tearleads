@@ -37,7 +37,7 @@ async function linkedDocumentFixture(input: { readonly committed: boolean }) {
     owner,
     root,
   });
-  // A link that advances the epoch carries no rotation baseline.
+  // A link must not advance the content-key epoch.
   const nextEpoch = linkRequest.contentKeyBundle.contentKeyEpoch + 1;
   const organizationId = String(
     Reflect.get(createdDocument.accessManifest.state, "organizationId"),
@@ -84,8 +84,7 @@ test("a link cannot advance the content-key epoch past committed updates", async
 
   expect(response.status).toBe(409);
   expect(await response.json()).toEqual({
-    error:
-      "Document link cannot rotate the content key; committed updates need a rotation baseline",
+    error: "Document link cannot rotate the content key",
   });
   const links = await currentDocumentLinkRows(createdDocument.id);
   expect(links.map((link) => link.containerId)).toEqual([
@@ -93,8 +92,17 @@ test("a link cannot advance the content-key epoch past committed updates", async
   ]);
 });
 
-test("a document with no committed updates has no history to strand", async () => {
-  const { response } = await linkedDocumentFixture({ committed: false });
+test("a link cannot advance the content-key epoch even with no committed updates", async () => {
+  const { createdDocument, response, root } = await linkedDocumentFixture({
+    committed: false,
+  });
 
-  expect(response.status).toBe(200);
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({
+    error: "Document link cannot rotate the content key",
+  });
+  const links = await currentDocumentLinkRows(createdDocument.id);
+  expect(links.map((link) => link.containerId)).toEqual([
+    root.kekState.containerId,
+  ]);
 });

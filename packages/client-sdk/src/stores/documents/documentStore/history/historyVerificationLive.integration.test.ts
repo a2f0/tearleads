@@ -55,7 +55,10 @@ async function createHeldRawHistoryHarness(name: string) {
         request,
         storedDocument,
       });
-      if (request.historyMode !== "raw") {
+      if (
+        request.localVersionVector !== null ||
+        request.outgoingUpdates.length > 0
+      ) {
         committed.push(...response.updates);
         return response;
       }
@@ -119,7 +122,6 @@ test("a store edits and syncs while a raw history page is held open", async () =
     });
     expect(harness.rawRequests).toHaveLength(1);
     expect(harness.rawRequests[0]).toMatchObject({
-      historyMode: "raw",
       localVersionVector: null,
       outgoingUpdates: [],
     });

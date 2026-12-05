@@ -266,8 +266,7 @@ Each tier is five Cloudflare Workers plus independent Terraform stacks:
   sessions and tickets, and
   [`RealtimeHub`](../../packages/api/src/worker/realtimeHubObject.ts), which
   owns every WebSocket), and the Cron Triggers that run [blob garbage
-  collection](../sync/attachment-retention.md#operations) and [document baseline
-  stage cleanup](../sync/document-rotation-baselines.md) hourly and [billing
+  collection](../sync/attachment-retention.md#operations) hourly and [billing
   maintenance](billing/revenuecat-billing.md#billing-maintenance-worker) every
   minute. A placement hint keeps it near PlanetScale Postgres in `us-east-1`,
   because registration performs many sequential database queries inside one

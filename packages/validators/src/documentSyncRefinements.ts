@@ -1,13 +1,4 @@
-import {
-  MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS,
-  MAX_DOCUMENT_SYNC_REQUEST_BYTES,
-} from "./util/documentSyncLimits";
-
-export const documentSyncRequestRotationRefinement = {
-  description:
-    "baselineId and baselineSegmentIndex must be absent together or both present; baselineSegmentCount and baselineSegmentsDigest appear only together and only with them, marking a baseline's final segment; only a final segment may carry coversThroughUpdateId",
-  id: "request.rotation-baseline-segment-fields",
-} as const;
+import { MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS } from "./util/documentSyncLimits";
 
 export const documentSyncRequestEnvelopeRefinements = [
   {
@@ -34,12 +25,7 @@ export const documentSyncRequestEnvelopeRefinements = [
 export const documentSyncRequestPullFrontierRefinements = [
   {
     description:
-      'historyMode "raw" requires localVersionVector to be null so the complete retained history is requested',
-    id: "request.raw-history-null-frontier",
-  },
-  {
-    description:
-      "processedThroughUpdateId requires a non-null localVersionVector, so a raw-history pull carries none",
+      "processedThroughUpdateId requires a non-null localVersionVector",
     id: "request.processed-cursor-frontier",
   },
 ] as const;
@@ -50,34 +36,17 @@ export const documentSyncRequestPullRefinements = [
       "a request carrying pullCursor must not contain outgoing updates, container rekeys, a content-key bundle, or authorizing paths",
     id: "request.pull-continuation-read-only",
   },
-  {
-    description:
-      'historyMode "raw" must not be combined with outgoing updates, container rekeys, a content-key bundle, or authorizing paths',
-    id: "request.raw-history-read-only",
-  },
   ...documentSyncRequestPullFrontierRefinements,
 ] as const;
 
 export const documentSyncRequestRuntimeRefinements = [
   ...documentSyncRequestEnvelopeRefinements,
   ...documentSyncRequestPullRefinements,
-  documentSyncRequestRotationRefinement,
 ] as const;
 
 export const documentLinkSetPathRefinement = {
   description: `authorizingContainerPathRefs and targetContainerPathRefs may contain at most ${MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS} references in total`,
   id: "request.post-link-authorization-path-total-references",
-} as const;
-
-export const documentLinkSetBaselineSegmentBytesRefinement = {
-  description: `each rotationBaseline segment may serialize to at most ${MAX_DOCUMENT_SYNC_REQUEST_BYTES} bytes, the most a sync request carries`,
-  id: "request.post-link-rotation-baseline-segment-bytes",
-} as const;
-
-export const documentSyncResponseRotationRefinement = {
-  description:
-    "baselineId and baselineSegmentIndex must be absent together or both present; baselineSegmentCount and baselineSegmentsDigest appear only together and only with them, marking a baseline's final segment; only a final segment may carry coversThroughUpdateId",
-  id: "response.rotation-baseline-segment-fields",
 } as const;
 
 export const documentSyncResponseCommitLsnModeRefinement = {
@@ -110,7 +79,6 @@ export const documentSyncResponseHistoricalBundlesRefinement = {
 } as const;
 
 export const documentSyncResponseRuntimeRefinements = [
-  documentSyncResponseRotationRefinement,
   documentSyncResponseCommitLsnModeRefinement,
   documentSyncResponseCommitLsnSentinelRefinement,
   documentSyncResponsePullPageRefinement,

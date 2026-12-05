@@ -92,20 +92,8 @@ test("response byte floors count the UTF-8 bytes of every variable-size part", a
     partialStartVersionVector: "start-✓",
     plaintextHash: "hash-✓",
   });
-  // A baseline segment's group fields are fixed-size, so its floor is an
-  // ordinary update's: here one with no header stored.
-  const segment = { ...ordinary, id: crypto.randomUUID() };
-  const documentId = await storeDocument([ordinary, segment]);
-  await db
-    .update(documentUpdates)
-    .set({
-      baselineCoversThroughUpdateId: crypto.randomUUID(),
-      baselineId: crypto.randomUUID(),
-      baselineSegmentCount: 1,
-      baselineSegmentIndex: 0,
-      baselineSegmentsDigest: "ab".repeat(32),
-    })
-    .where(eq(documentUpdates.id, segment.id));
+  const headerless = { ...ordinary, id: crypto.randomUUID() };
+  const documentId = await storeDocument([ordinary, headerless]);
   const header = { signature: "sig-✓", version: 1, writerDeviceId: "device-✓" };
   const authorizationTargets = [{ containerId: "container-✓", epoch: 2 }];
   await storeWriteHeader({
@@ -123,14 +111,17 @@ test("response byte floors count the UTF-8 bytes of every variable-size part", a
     bytes(ordinary.partialStartVersionVector) +
     bytes(ordinary.plaintextHash);
   expect(
-    await listDocumentUpdateResponseByteFloors(db, [ordinary.id, segment.id]),
+    await listDocumentUpdateResponseByteFloors(db, [
+      ordinary.id,
+      headerless.id,
+    ]),
   ).toEqual(
     new Map([
       [
         ordinary.id,
         stringBytes + jsonBytes(header) + jsonBytes(authorizationTargets),
       ],
-      [segment.id, stringBytes],
+      [headerless.id, stringBytes],
     ]),
   );
 });

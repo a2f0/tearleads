@@ -96,30 +96,10 @@ The protocol is fail-closed:
 - malformed route JSON returns validation errors
 - stale manifest heads, stale key targets, and stale recipient keys return
   conflicts
-- an unlink whose [rotation baseline](../glossary/keys.md#rotation-baseline)
-  does not cover every update committed after its signed cursor, or that
-  carries none while updates are committed, returns
-  `409 document_unlink_rotation_baseline_stale`; the client proves the full
-  history again and retries instead of resubmitting the refused baseline
-- a sync or unlink whose rotation baseline is not one whole group (its
-  segments break a
-  [group rule](../sync/document-rotation-baselines.md#group-rules)) returns
-  `409 document_sync_baseline_group_invalid` and commits nothing; a sync
-  whose whole group does not cover the committed frontier returns
-  `409 document_sync_checkpoint_coverage_conflict`
-- a sync or unlink that commits a
-  [staged baseline](../sync/document-rotation-baselines.md#committing-a-stage)
-  whose stage is gone, expired, for another content key, signed for
-  another manifest, or under an id a request has committed since returns
-  `409 document_sync_baseline_group_invalid` with a `baselineStageCode`,
-  commits nothing, and leaves the stage as it was
-- a reader served a rotation baseline that breaks its group rules fails the
-  sync pass instead of voiding an update
-- a sync or unlink whose update extends a Loro peer past its committed
-  frontier when another user is the peer's
-  [owner](../glossary/sync.md#peer-owner) returns
-  `409 document_sync_peer_owned` and commits nothing; a sync's refusal names
-  the refused peers and their committed frontiers in `peerFrontiers`
+- a sync whose update extends a Loro peer past its committed frontier when
+  another user is the peer's [owner](../glossary/sync.md#peer-owner) returns
+  `409 document_sync_peer_owned` and commits nothing, naming the refused peers
+  and their committed frontiers in `peerFrontiers`
 - a sync whose update declares a
   [dependency frontier](../glossary/sync.md#dependency-frontier) past its
   peer's committed frontier returns `409 document_sync_dependency_uncommitted`

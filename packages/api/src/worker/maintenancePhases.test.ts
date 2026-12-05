@@ -9,10 +9,7 @@ const unrecorded = {
   async finish() {},
 };
 
-// The sweep of expired baseline stages may run for its whole time budget.
-// Blob garbage collection ran every hour before the sweep existed, so it
-// runs first, and no step keeps another from running.
-test("the storage job collects blob garbage before it sweeps baseline stages", async () => {
+test("the storage job collects blob garbage before pruning old job runs", async () => {
   const log = spyOn(console, "log").mockImplementation(() => {});
   const error = spyOn(console, "error").mockImplementation(() => {});
   const ran: string[] = [];
@@ -21,11 +18,6 @@ test("the storage job collects blob garbage before it sweeps baseline stages", a
       blobGarbageCollection: async () => {
         ran.push("blobs");
         if (failing === "blobs") throw new Error("gc broke");
-        return { failed: 0 };
-      },
-      documentBaselineStageCleanup: async () => {
-        ran.push("stages");
-        if (failing === "stages") throw new Error("sweep broke");
         return { failed: 0 };
       },
       jobRunRetention: async () => {
@@ -45,21 +37,19 @@ test("the storage job collects blob garbage before it sweeps baseline stages", a
   try {
     expect(steps().map((step) => [step.name, step.operation])).toEqual([
       ["blobGarbageCollection", "blob.maintenance"],
-      ["documentBaselineStageCleanup", "document.maintenance"],
       ["jobRunRetention", "jobs.retention"],
     ]);
     await run();
-    expect(ran).toEqual(["blobs", "stages", "retention"]);
+    expect(ran).toEqual(["blobs", "retention"]);
     for (const [failing, failed] of [
       ["blobs", "blobGarbageCollection"],
-      ["stages", "documentBaselineStageCleanup"],
       ["retention", "jobRunRetention"],
     ]) {
       ran.length = 0;
       await expect(run(failing)).rejects.toMatchObject({
         failedSteps: [failed],
       });
-      expect(ran).toEqual(["blobs", "stages", "retention"]);
+      expect(ran).toEqual(["blobs", "retention"]);
     }
   } finally {
     log.mockRestore();

@@ -47,6 +47,6 @@
   <path d="M47 300 V324" class="edge" marker-end="url(#arrow)"/>
   <text x="62" y="317" class="meta">Encrypt</text>
   <rect x="16" y="326" width="328" height="52" rx="4" class="box"/>
-  <text x="26" y="347" class="name">New baseline and later edits</text>
+  <text x="26" y="347" class="name">New DEK keyring and later edits</text>
   <text x="26" y="366" class="meta">Earlier ciphertext stays under earlier keys</text>
 </svg>

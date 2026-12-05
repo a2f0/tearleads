@@ -422,12 +422,9 @@ refresh rides the mutation's response as a
 [committed delta](./organization-read-model-sync.md#committed-deltas). The
 policy reads feed signed compare-and-swap mutations, so reusing stale
 authorization state to save them is not an option. Unlinking a document reads a
-current writer projection and runs one rotation-preflight sync; the queued
-unlink's replay reuses that proof while the document is unchanged, because the
-server refuses a baseline that misses a committed update with
-`409 document_unlink_rotation_baseline_stale` and the replay then proves again.
-Dropping the projection or the first proof would need another proof that the
-client holds current authorization and complete history. Moving a document to
-Trash is a [durable link-then-unlink workflow](../developer/client-sdk/document-links.md):
+current writer projection and rotates the content key via a signed DEK bridge
+and sealed keyring (fetching `GET /documents/{documentId}/dek-log` only when a
+prior keyring cannot be opened). Moving a document to Trash is a
+[durable link-then-unlink workflow](../developer/client-sdk/document-links.md):
 an outage can briefly leave both links present, and a retry completes the
 remaining leg.

@@ -2,13 +2,11 @@ import { expect, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020";
 import {
   documentSyncRequestPullRefinements,
-  documentSyncRequestRotationRefinement,
   documentSyncResponseCommitLsnModeRefinement,
   documentSyncResponseCommitLsnSentinelRefinement,
   documentSyncResponseHistoricalBundlesRefinement,
   documentSyncResponsePullPageCountRefinement,
   documentSyncResponsePullPageRefinement,
-  documentSyncResponseRotationRefinement,
 } from "../documentSyncRefinements";
 import { DocumentSyncRequestSchema } from "../request";
 import { DocumentSyncResponseSchema } from "../response";
@@ -40,24 +38,7 @@ function firstOutgoingUpdate() {
   return update;
 }
 
-function firstResponseUpdate() {
-  const update = createSyncResponse().updates[0];
-  if (update === undefined) {
-    throw new Error("Document sync response fixture needs an update");
-  }
-  return update;
-}
-
 const witnesses = {
-  [documentSyncRequestRotationRefinement.id]: {
-    createInput: () => ({
-      ...createSyncRequest(),
-      outgoingUpdates: [{ ...firstOutgoingUpdate(), baselineSegmentIndex: 0 }],
-    }),
-    expectedMessage:
-      "baseline fields must be absent, mark a baseline segment, or mark a baseline's final segment",
-    kind: "request",
-  },
   "request.inline-rekey-commit-marker": {
     createInput: () => ({
       ...createSyncRequest(),
@@ -101,24 +82,6 @@ const witnesses = {
     kind: "request",
   },
   [documentSyncRequestPullRefinements[1].id]: {
-    createInput: () => ({ ...createSyncRequest(), historyMode: "raw" }),
-    expectedMessage: "raw-history pulls must be read-only",
-    kind: "request",
-  },
-  [documentSyncRequestPullRefinements[2].id]: {
-    createInput: () => ({
-      ...createSyncRequest(),
-      authorizingContainerPathRefs: undefined,
-      containerRekeys: undefined,
-      contentKeyBundle: undefined,
-      historyMode: "raw",
-      localVersionVector: "non-null-frontier",
-      outgoingUpdates: [],
-    }),
-    expectedMessage: "raw-history pulls must start from a null version vector",
-    kind: "request",
-  },
-  [documentSyncRequestPullRefinements[3].id]: {
     createInput: () => ({
       ...createSyncRequest(),
       localVersionVector: null,
@@ -127,15 +90,6 @@ const witnesses = {
     expectedMessage:
       "a processed cursor needs the version vector it was recorded with",
     kind: "request",
-  },
-  [documentSyncResponseRotationRefinement.id]: {
-    createInput: () => ({
-      ...createSyncResponse(),
-      updates: [{ ...firstResponseUpdate(), baselineSegmentIndex: 0 }],
-    }),
-    expectedMessage:
-      "baseline fields must be absent, mark a baseline segment, or mark a baseline's final segment",
-    kind: "response",
   },
   [documentSyncResponseCommitLsnModeRefinement.id]: {
     createInput: () => ({

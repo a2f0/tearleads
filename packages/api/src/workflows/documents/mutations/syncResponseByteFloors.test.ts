@@ -38,9 +38,8 @@ test("served sync entries carry at least their byte floors plus only fixed-size 
   const createdBody = await createResponse.json();
   invariant(isDocumentCreateResponse(createdBody), "expected created document");
   const created = withDocumentMutationArtifacts(createRequest, createdBody);
-  for (const checkpoint of [true, false, false]) {
+  for (let index = 0; index < 3; index += 1) {
     const { request } = await createSignedDocumentSyncRequest({
-      checkpoint,
       created,
       owner,
       root,
@@ -95,10 +94,8 @@ test("served sync entries carry at least their byte floors plus only fixed-size 
     return Buffer.byteLength(JSON.stringify(loaded), "utf8") - floor;
   });
   expect(slack.length).toBeGreaterThanOrEqual(3);
-  // What a floor leaves out is keys, ids, epochs, timestamps, and a baseline
-  // segment's group fields: measured as 312 bytes for an ordinary entry and
-  // 571 for a baseline's final segment, which carries its baseline id, index,
-  // count, digest and cursor.
+  // What a floor leaves out is keys, ids, epochs, and timestamps: measured as
+  // 312 bytes for an entry.
   for (const bytes of slack) {
     expect(bytes).toBeGreaterThanOrEqual(0);
     expect(bytes).toBeLessThan(640);

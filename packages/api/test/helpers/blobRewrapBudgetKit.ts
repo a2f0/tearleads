@@ -139,6 +139,5 @@ export async function prepareBlobUnlink(
       targets: [target],
     })),
   });
-  if (!input.committed) delete unlink.rotationBaseline;
   return { blobs, document, post, unlink, linkStatements: counter.statements };
 }

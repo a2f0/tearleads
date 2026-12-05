@@ -189,8 +189,6 @@ export async function recordDocumentLinkSetChange(input: {
   readonly incrementAttributionRevision?: boolean;
   readonly linkedContainerIds: readonly string[];
   readonly previousLinkedContainerIds: readonly string[];
-  /** True when the transaction inserts updates right after (trigger touches documents). */
-  readonly skipDocumentTouch?: boolean | undefined;
 }): Promise<void> {
   const previousContainerIds = uniqueSortedStrings(
     input.previousLinkedContainerIds,
@@ -221,11 +219,6 @@ export async function recordDocumentLinkSetChange(input: {
   }
 
   const affectedContainerIds = [...previousContainerIds, ...nextContainerIds];
-  if (input.skipDocumentTouch) {
-    await touchContainers(input.executor, affectedContainerIds, updatedAt);
-    return;
-  }
-
   await touchDocumentAndLinkedContainers(input.executor, {
     documentId: input.documentId,
     ...(input.incrementAttributionRevision

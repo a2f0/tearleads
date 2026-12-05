@@ -17,7 +17,7 @@ test("an invalid empty raw continuation page is never resubmitted", async () => 
   try {
     const materialized = await buildMaterializedDocumentSyncPlan({
       author: fixture.author,
-      historyMode: "raw",
+      historyVerification: true,
       localVersionVector: null,
       pendingUpdates: [],
       targetSecretKey: fixture.secretKey,
@@ -63,7 +63,7 @@ test("an invalid empty raw continuation page is never resubmitted", async () => 
         author: fixture.author,
         documentId: fixture.writerProjection.documentId,
         execSql,
-        historyMode: "raw",
+        historyVerification: true,
         localVersionVector: null,
         persistedState,
         pullContinuation: {
@@ -107,7 +107,7 @@ test("a plain page-two raw validation failure is never resubmitted", async () =>
     if (!update) throw new Error("Expected a historical response update");
     const materialized = await buildMaterializedDocumentSyncPlan({
       author: fixture.author,
-      historyMode: "raw",
+      historyVerification: true,
       localVersionVector: null,
       pendingUpdates: [],
       targetSecretKey: fixture.secretKey,
@@ -150,7 +150,7 @@ test("a plain page-two raw validation failure is never resubmitted", async () =>
         author: fixture.author,
         documentId: fixture.writerProjection.documentId,
         execSql,
-        historyMode: "raw",
+        historyVerification: true,
         localVersionVector: null,
         persistedState,
         pullContinuation: {

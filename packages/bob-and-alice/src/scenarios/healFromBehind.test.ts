@@ -4,8 +4,6 @@ import { readDocument, readText } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { World } from "../harness/world";
 
-const COVERAGE_CONFLICT = "document_sync_checkpoint_coverage_conflict";
-
 function responseCode(body: unknown): unknown {
   return typeof body === "object" && body !== null
     ? Reflect.get(body, "code")
@@ -16,20 +14,6 @@ function hasOutgoingUpdates(body: unknown): boolean {
   if (typeof body !== "object" || body === null) return false;
   const updates = Reflect.get(body, "outgoingUpdates");
   return Array.isArray(updates) && updates.length > 0;
-}
-
-function hasBaselineSegment(body: unknown): boolean {
-  if (typeof body !== "object" || body === null) return false;
-  const updates = Reflect.get(body, "outgoingUpdates");
-  return (
-    Array.isArray(updates) &&
-    updates.some(
-      (update) =>
-        typeof update === "object" &&
-        update !== null &&
-        Reflect.get(update, "baselineId") !== undefined,
-    )
-  );
 }
 
 function hasSealedKeyringHeal(body: unknown): boolean {
@@ -45,8 +29,7 @@ function hasSealedKeyringHeal(body: unknown): boolean {
 /**
  * Write-bearing document sync posts after `from` (excluding read-only pulls).
  * With DEK-keyring healing, a writer behind the committed frontier heals on
- * its first write request with a sealed keyring, no rotation baseline, and no
- * `document_sync_checkpoint_coverage_conflict` refusal.
+ * its first write request with a sealed keyring.
  */
 function writeSyncExchanges(device: Device, from: number, path?: string) {
   return device.transport.history
@@ -60,19 +43,10 @@ function writeSyncExchanges(device: Device, from: number, path?: string) {
         hasOutgoingUpdates(exchange.body),
     )
     .map(({ body, responseBody, status }) => ({
-      baseline: hasBaselineSegment(body),
       code: responseCode(responseBody),
       sealedKeyring: hasSealedKeyringHeal(body),
       status,
     }));
-}
-
-function hasCoverageConflict(device: Device, from: number): boolean {
-  return device.transport.history
-    .slice(from)
-    .some(
-      ({ responseBody }) => responseCode(responseBody) === COVERAGE_CONFLICT,
-    );
 }
 
 async function folderName(device: Device, folderId: string) {
@@ -125,7 +99,6 @@ test("a writer behind the committed frontier heals a stale bundle directly with 
     .catch(() => false);
   await device.idle();
 
-  expect(hasCoverageConflict(device, beforeReconnect)).toBe(false);
   expect(
     writeSyncExchanges(
       device,
@@ -133,7 +106,6 @@ test("a writer behind the committed frontier heals a stale bundle directly with 
       `/documents/${document.documentId}/sync`,
     ),
   ).toContainEqual({
-    baseline: false,
     code: undefined,
     sealedKeyring: true,
     status: 200,
@@ -187,9 +159,7 @@ test("a folder rename behind the committed frontier heals directly with a DEK ke
   await (await device.tree()).refresh();
   await device.idle();
 
-  expect(hasCoverageConflict(device, beforeReconnect)).toBe(false);
   expect(writeSyncExchanges(device, beforeReconnect)).toContainEqual({
-    baseline: false,
     code: undefined,
     sealedKeyring: true,
     status: 200,

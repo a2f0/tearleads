@@ -22,8 +22,8 @@ import {
   runPreparedDocumentEditAttributionDataWorkflow,
 } from "./documentEditAttribution";
 
-// `early` ⊂ `late` on the same peer: the baseline's frontier (`late`) provably
-// dominates alice's pre-rotation update (`early`).
+// `early` ⊂ `late` on the same peer: the later update's frontier (`late`)
+// covers alice's earlier update (`early`).
 async function buildVersions() {
   const doc = await createDocument("attribution-it-seed");
   const text = doc.getText("text");
@@ -38,15 +38,13 @@ async function buildVersions() {
 
 // One signed update + its write header. `sequence` is a generated identity, so
 // insert order fixes server-receive order: alice (called first) precedes the
-// baseline, which is what makes earliest-span-wins credit alice, not the
-// re-asserter.
+// re-asserting update, which is what makes earliest-span-wins credit alice,
+// not the re-asserter.
 async function insertUpdate(input: {
   documentId: string;
   contentKeyEpoch: number;
   encryptedData: string;
   partialEndVersionVector: string;
-  /** Stores the update as the one segment of a rotation baseline. */
-  baseline?: boolean;
   /** When the server stored the update. */
   createdAt: string;
   /** The time the writer signed into the write header; omitted when absent. */
@@ -56,14 +54,8 @@ async function insertUpdate(input: {
 }): Promise<string> {
   const id = crypto.randomUUID();
   const plaintextHash = `plaintext-${id}`;
-  const partialStartVersionVector = input.baseline
-    ? emptyVersionVector()
-    : "start";
-  const baselineFields = input.baseline
-    ? { baselineId: crypto.randomUUID(), baselineSegmentIndex: 0 }
-    : {};
+  const partialStartVersionVector = "start";
   const metadataHash = await computeDocumentContentRecordMetadataHash({
-    ...baselineFields,
     dependencyVersionVector: emptyVersionVector(),
     documentId: input.documentId,
     partialEndVersionVector: input.partialEndVersionVector,
@@ -72,7 +64,6 @@ async function insertUpdate(input: {
     updateId: id,
   });
   await db.insert(documentUpdates).values({
-    ...baselineFields,
     accessEpoch: 1,
     authorFingerprint: input.writerKeyFingerprint,
     byteLength: new TextEncoder().encode(input.encryptedData).byteLength,
@@ -132,10 +123,11 @@ function attributionShape(
   }));
 }
 
-// Exercise earliest-span-wins across a rotation: alice edits, then bob uploads
-// a rotation baseline re-asserting the peer from zero. The re-assertion must not
-// take authorship credit for operations the server received from alice first.
-test("attributes original uploads ahead of a rotation baseline re-assertion", async () => {
+// Exercise earliest-span-wins across overlapping uploads: alice edits, then
+// bob uploads a wider batch re-asserting the peer from zero. The re-assertion
+// must not take authorship credit for operations the server received from
+// alice first.
+test("attributes original uploads ahead of a wider re-assertion", async () => {
   const { early, late } = await buildVersions();
   const [document] = await db
     .insert(documents)
@@ -166,13 +158,12 @@ test("attributes original uploads ahead of a rotation baseline re-assertion", as
     updateId: aliceUpdateId,
   });
 
-  // bob rotates the key (new epoch) and uploads a rotation baseline that
-  // re-asserts the whole peer [0,10) at a later server sequence.
-  const baselineUpdateId = await insertUpdate({
-    baseline: true,
+  // bob rotates the key (new epoch) and uploads an update covering [0,10) at a
+  // later server sequence.
+  const bobUpdateId = await insertUpdate({
     contentKeyEpoch: 2,
     documentId,
-    encryptedData: "bob-baseline-payload",
+    encryptedData: "bob-later-payload",
     partialEndVersionVector: late,
     createdAt: "2030-01-03T12:30:00.000Z",
     signedAt: "2030-01-03T12:29:59.500Z",
@@ -184,14 +175,11 @@ test("attributes original uploads ahead of a rotation baseline re-assertion", as
     endCounter: 10,
     peerId: "1",
     startCounter: 0,
-    updateId: baselineUpdateId,
+    updateId: bobUpdateId,
   });
-  // Attribution reads writerUserId off the write-header JSON; the row's
-  // baseline id only flags the update as a re-assertion.
 
-  // Earliest-span-wins: alice keeps [0,3) as a direct edit under her own key;
-  // only the genuinely-new [3,10) the baseline first delivered is credited to
-  // bob, flagged "baseline" (a re-assertion, not proof of authorship).
+  // Earliest-span-wins: alice keeps [0,3) under her own key; only the
+  // genuinely-new [3,10) first delivered by bob's upload is credited to bob.
   const expected: ReturnType<typeof attributionShape> = [
     {
       authorityKind: "direct",
@@ -207,13 +195,13 @@ test("attributes original uploads ahead of a rotation baseline re-assertion", as
       writerUserId: "alice",
     },
     {
-      authorityKind: "baseline",
+      authorityKind: "direct",
       createdAt: "2030-01-03T12:30:00.000Z",
       endCounter: 10,
       peerId: "1",
       signedAt: "2030-01-03T12:29:59.500Z",
       startCounter: 3,
-      updateId: baselineUpdateId,
+      updateId: bobUpdateId,
       writerKeyFingerprint: "fp-bob",
       writerUserId: "bob",
     },

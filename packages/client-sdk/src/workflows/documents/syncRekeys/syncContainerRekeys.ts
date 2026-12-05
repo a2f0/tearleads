@@ -69,7 +69,7 @@ export async function buildRemoteDocumentSyncPlan(input: {
     containerRekeys: rekeyPlans?.map(({ plan }) => plan.request),
     dekLogApi: extractDocumentDekLogApi(input.sync.apiClient),
     execSql: input.sync.execSql,
-    historyMode: input.sync.historyMode,
+    historyVerification: input.sync.historyVerification,
     inlineRekeyCommitId,
     localVersionVector:
       input.localVersionVector === undefined

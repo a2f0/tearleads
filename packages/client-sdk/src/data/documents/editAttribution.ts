@@ -22,14 +22,6 @@ export interface DocumentContributor {
   writerKeyFingerprint: string;
   /** Total Loro op counters attributed to this writer across the document. */
   opCount: number;
-  /** Ordinary (incremental) op counters attributed to this signing identity. */
-  directOpCount: number;
-  /** Op counters credited via a rotation baseline segment. */
-  baselineOpCount: number;
-  /** This writer has at least one ordinary (incremental) attributed range. */
-  hasDirectAuthority: boolean;
-  /** This identity has at least one range a rotation baseline segment carried. */
-  hasBaselineAuthority: boolean;
 }
 
 /**
@@ -51,22 +43,12 @@ export function summarizeDocumentContributors(
     const existing = byWriter.get(identityKey);
     if (existing) {
       existing.opCount += opCount;
-      existing.directOpCount +=
-        segment.authorityKind === "direct" ? opCount : 0;
-      existing.baselineOpCount +=
-        segment.authorityKind === "baseline" ? opCount : 0;
-      existing.hasDirectAuthority ||= segment.authorityKind === "direct";
-      existing.hasBaselineAuthority ||= segment.authorityKind === "baseline";
       continue;
     }
     byWriter.set(identityKey, {
       writerUserId: segment.writerUserId,
       writerKeyFingerprint: segment.writerKeyFingerprint,
       opCount,
-      directOpCount: segment.authorityKind === "direct" ? opCount : 0,
-      baselineOpCount: segment.authorityKind === "baseline" ? opCount : 0,
-      hasDirectAuthority: segment.authorityKind === "direct",
-      hasBaselineAuthority: segment.authorityKind === "baseline",
     });
   }
   return [...byWriter.values()].sort(

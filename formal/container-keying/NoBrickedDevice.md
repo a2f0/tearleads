@@ -207,6 +207,8 @@ device's table. Losing the table only removes citations; the next read arrives
 complete. The cite-held and omit-cited rules that make this hold for every
 eviction are checked in [`ManifestHistory`](./ManifestHistory.md).
 
-This model covers the keying refusal rules. The accepted exceptions to the
-invariant are listed with the
-[limits that trade write liveness](../../docs/limits-hard.md#limits-that-trade-write-liveness).
+This model covers the keying refusal rules; see
+[limits that trade write liveness](../../docs/limits-hard.md#limits-that-trade-write-liveness)
+for how the invariant holds across the protocol under an honest server
+(including DEK-keyring content-key rotation in
+[`DocumentKeyringReachability`](../document-sync/DocumentKeyringReachability.md)).

@@ -18,11 +18,12 @@ function detailedSegment(input: {
   endCounter: number;
   startCounter: number;
   updateSequence: number;
-  authorityKind?: "baseline" | "direct";
   peerId?: string;
+  writerKeyFingerprint?: string;
+  writerUserId?: string;
 }) {
   return {
-    authorityKind: input.authorityKind ?? ("direct" as const),
+    authorityKind: "direct" as const,
     createdAt: uploadTime(input.updateSequence),
     endCounter: input.endCounter,
     peerId: input.peerId ?? "peer-1",
@@ -30,8 +31,8 @@ function detailedSegment(input: {
     startCounter: input.startCounter,
     updateId: `update-${input.updateSequence}`,
     updateSequence: input.updateSequence,
-    writerKeyFingerprint: "fingerprint-1",
-    writerUserId: "user-1",
+    writerKeyFingerprint: input.writerKeyFingerprint ?? "fingerprint-1",
+    writerUserId: input.writerUserId ?? "user-1",
   };
 }
 
@@ -53,10 +54,11 @@ test("compacts adjacent effective ranges with the same authority identity", () =
     detailedSegment({ endCounter: 2, startCounter: 0, updateSequence: 1 }),
     detailedSegment({ endCounter: 5, startCounter: 2, updateSequence: 2 }),
     detailedSegment({
-      authorityKind: "baseline",
       endCounter: 7,
       startCounter: 5,
       updateSequence: 3,
+      writerKeyFingerprint: "fingerprint-2",
+      writerUserId: "user-2",
     }),
     detailedSegment({
       endCounter: 3,
@@ -76,12 +78,12 @@ test("compacts adjacent effective ranges with the same authority identity", () =
       writerUserId: "user-1",
     },
     {
-      authorityKind: "baseline",
+      authorityKind: "direct",
       endCounter: 7,
       peerId: "peer-1",
       startCounter: 5,
-      writerKeyFingerprint: "fingerprint-1",
-      writerUserId: "user-1",
+      writerKeyFingerprint: "fingerprint-2",
+      writerUserId: "user-2",
     },
     {
       authorityKind: "direct",

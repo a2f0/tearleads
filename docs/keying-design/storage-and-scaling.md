@@ -95,8 +95,8 @@ The protocol covers:
 6. Signed document link/unlink manifests and multi-container target validation.
 7. Blob attachment binding/detach with blob KEK targets and staged blob
  write headers.
-8. [Rotation-baseline](../glossary/keys.md#rotation-baseline) markers and the
- attachment blob registry for signed write paths.
+8. Document DEK predecessor bridges and sealed keyrings, and the attachment
+ blob registry for signed write paths.
 
 Deployment boundaries:
 

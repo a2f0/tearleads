@@ -373,7 +373,7 @@ test("pins the scenario set and the probe sizes", () => {
     "--scenario",
     coreScenarios[1],
   ]);
-  expect(coreScenarios).toHaveLength(12);
+  expect(coreScenarios).toHaveLength(11);
   expect(planSweepSuite("reload", {})).toEqual({
     suite: "reload",
     script: "src/reload/index.ts",

@@ -1,0 +1,6 @@
+# Issue #3588 (PR 5B): flag-day retirement of server-side and wire document rotation baselines and raw historyMode; remove this file once PR 5B merges to main.
+POST /blobs/{blobId}/attachment-bindings: refinement 'request.processed-cursor-frontier' was reworded; treat semantic changes as breaking.
+POST /documents/pulls/query: refinement 'request.processed-cursor-frontier' was reworded; treat semantic changes as breaking.
+POST /documents/pulls/query: response refinement 'response.rotation-baseline-segment-fields' was removed; existing clients still validate responses against it.
+POST /documents/{documentId}/sync: refinement 'request.processed-cursor-frontier' was reworded; treat semantic changes as breaking.
+POST /documents/{documentId}/sync: response refinement 'response.rotation-baseline-segment-fields' was removed; existing clients still validate responses against it.

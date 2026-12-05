@@ -20,19 +20,10 @@ export function handleDocumentMutationError(error: unknown) {
   throw error;
 }
 
-/** Why a staged baseline's stage refused the commit, when it did. */
-function baselineStageCodeField(
-  error: ReturnType<typeof handleDocumentMutationError>,
-) {
-  const baselineStageCode = error.details?.baselineStageCode;
-  return baselineStageCode === undefined ? {} : { baselineStageCode };
-}
-
 export function documentMutationErrorBody(
   error: ReturnType<typeof handleDocumentMutationError>,
 ): DocumentMutationFailureResponse {
   return {
-    ...baselineStageCodeField(error),
     ...(error.code === undefined ? {} : { code: error.code }),
     error: error.error,
   };

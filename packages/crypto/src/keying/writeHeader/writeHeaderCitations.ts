@@ -8,9 +8,8 @@ import type { ContentObjectKind, WriteHeader } from "./writeHeaderTypes";
  * paths, and a document's sync contract bounds those references. No valid
  * document header cites more, so one that does is refused before its hashes
  * are read: a header is stored and served with its update, and this is what
- * keeps its size bounded where nothing checks its authorization yet, as when
- * a baseline segment is staged. A blob header's citations are bounded by its
- * own request.
+ * keeps its size bounded before authorization is checked. A blob header's
+ * citations are bounded by its own request.
  */
 export function readWriteHeaderCitations(
   value: unknown,

@@ -139,19 +139,14 @@ async function respondWithDocumentLinkSetMutation(
   const session = c.get("session");
 
   try {
-    const {
-      containerPaths,
-      containerRekeys,
-      insertedUpdateIds,
-      linkedContainerIds,
-      response,
-    } = await mutateDocumentLinkSet(input.runtime, {
-      documentId,
-      eventType: input.eventType,
-      fingerprint: session.fingerprint,
-      request: input.request,
-      userId: session.userId,
-    });
+    const { containerPaths, containerRekeys, linkedContainerIds, response } =
+      await mutateDocumentLinkSet(input.runtime, {
+        documentId,
+        eventType: input.eventType,
+        fingerprint: session.fingerprint,
+        request: input.request,
+        userId: session.userId,
+      });
     const origin = { sessionId: session.id, userId: session.userId };
     await publishDocumentSyncContainerRekeyEvents({
       containerRekeys,
@@ -167,16 +162,6 @@ async function respondWithDocumentLinkSetMutation(
       publish: input.publish,
       request: input.request,
     });
-    if (insertedUpdateIds.length > 0) {
-      await publishDocumentUpdateCreatedEvent({
-        containerIds: linkedContainerIds,
-        containerPaths,
-        documentId,
-        origin,
-        publish: input.publish,
-        updateIds: insertedUpdateIds,
-      });
-    }
     return c.json<DocumentLinkSetMutationResponse>(response);
   } catch (error) {
     const result = handleDocumentMutationError(error);

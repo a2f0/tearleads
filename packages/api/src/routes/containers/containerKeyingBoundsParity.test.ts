@@ -324,7 +324,7 @@ test("POST /containers/:id/move refuses an unrotated move reusing the prior KEK 
   });
 });
 
-test("canonical lowercase UUIDs and int4 bounds return HTTP 400 across container, document, and baseline routes", async () => {
+test("canonical lowercase UUIDs and int4 bounds return HTTP 400 across container and document routes", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
@@ -401,21 +401,16 @@ test("canonical lowercase UUIDs and int4 bounds return HTTP 400 across container
   });
   expect(badDeleteRes.status).toBe(400);
 
-  const int4StageRes = await routeApp.request(
-    `/documents/${doc.id}/baseline-stages`,
+  const int4DekLogRes = await routeApp.request(
+    `/documents/${doc.id}/dek-log?afterKeyEpoch=2147483648`,
     {
-      method: "POST",
+      method: "GET",
       headers: {
         Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        baselineId: crypto.randomUUID(),
-        contentKeyEpoch: 2_147_483_648,
-      }),
     },
   );
-  expect(int4StageRes.status).toBe(400);
+  expect(int4DekLogRes.status).toBe(400);
 });
 
 test("verifyContainerKekFromRequest refuses unrotated container grants once same-epoch manifest depth reaches MAX_SAME_EPOCH_MANIFEST_HISTORY", async () => {

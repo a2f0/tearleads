@@ -56,8 +56,8 @@ Document write routes:
   - request shape: `DocumentLinkSetMutationRequest`
   - key fields: signed `event`, event `body`, `expectedManifestHash`,
     `targetContainerPathRefs`, `authorizingContainerPathRefs`, optional
-    `containerRekeys[]`, `contentKeyBundle`, and on unlink `rotationBaseline`
-    (with optional `baselineStageId`); the server resolves the predecessor
+    `containerRekeys[]`, and `contentKeyBundle`; the server resolves the
+    predecessor
   - response shape: `DocumentLinkSetMutationResponse`
 - `POST /documents/:documentId/sync`
   - syncs encrypted Loro updates against the current signed link-set manifest
@@ -67,14 +67,14 @@ Document write routes:
     `inlineRekeyCommitId`, `contentKeyEpoch`, `expectedLinkSetManifestHash`,
     `expectedTargetHash`, optional `authorizingContainerPathRefs`,
     `localVersionVector`, optional `minLsn`, `supportsPullPagination: true`,
-    optional `pullCursor`, `maxPageUpdates`, `historyMode`,
-    `processedThroughUpdateId`, `baselineStageId`, and `outgoingUpdates[]`
+    optional `pullCursor`, `maxPageUpdates`, `processedThroughUpdateId`, and
+    `outgoingUpdates[]`
   - path references name stored signed container manifests;
     `expectedLinkSetManifestHash` pins the document [head](../glossary/sync.md#head)
   - each outgoing update includes `id`, encrypted `encryptedData`, visible
-    start, end, and dependency version vectors, required `plaintextHash`,
-    optional baseline segment fields, and a signed `writeHeader`; its metadata
-    hash commits them, the vectors, and the record-key-derived plaintext HMAC
+    start, end, and dependency version vectors, required `plaintextHash`, and a
+    signed `writeHeader`; its metadata hash commits the vectors and the
+    record-key-derived plaintext HMAC
   - response shape: `DocumentSyncResponse`
   - response fields: `acceptedOutgoingUpdateIds[]`, `commitLsn | null`,
     `commitLsnMode`, `contentKeyBundles[]`, `documentId`, encrypted `updates[]`,
@@ -200,14 +200,14 @@ Behavior:
   source on the same document object instead of creating a new document
 - additive document epoch changes reuse the current document DEK by
   materializing a current-epoch key-target bundle; documents preserve pending
-  Loro updates and retry them under the new epoch instead of replacing them
-  with a full baseline
+  Loro updates and retry them under the new epoch
 - subtractive rotation for document epochs uses the
-  [fresh-baseline path](./document-rekey-and-audit-history.md#rotate-means-fresh-baseline-for-later-writes):
-  the history again as an ordered group of updates, its segments, each signing
-  its place; their update rows mark the group for the coverage-gated redirect
+  [DEK-keyring rotation path](./document-rekey-and-audit-history.md#rotate-seals-historical-deks-for-later-writes):
+  a writer-signed bundle advancing `contentKeyEpoch` with a write-once
+  `predecessorBridge` and fixed-width `sealedKeyring` covering prior epochs,
+  with no rotation baseline
 - note attachment rewrap-only work commits blob key-target updates without
-  sending an unrelated Loro baseline
+  sending unrelated document updates
 - document discovery summaries from `POST /containers/documents/query` expose
   `referencedPrincipals[]` so clients can discover and cache the current signed
   group/org policy states that back those principal recipients
@@ -263,7 +263,7 @@ drive document kind selection. Each change also [records its commit time](./docu
 The server never needs plaintext CRDT state. The visible metadata of an update
 is its `id`, `documentId`, `authorFingerprint`, `createdAt`, `accessEpoch`,
 partial start, end, and dependency version vectors, opaque `plaintextHash`,
-optional baseline segment fields, and signed `writeHeader`. One update may cover
+and signed `writeHeader`. One update may cover
 many local writes: the client merges queued local updates under a fresh `id`
 before sending ([limits](../limits-hard.md#document-sync)), so attribution is per
 upload, and another runtime's in-flight writes may be stored twice, which the

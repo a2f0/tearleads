@@ -61,7 +61,7 @@ test("raw submitted-result refresh preserves an unavailable error when projectio
         author: fixture.author,
         documentId: fixture.writerProjection.documentId,
         execSql,
-        historyMode: "raw",
+        historyVerification: true,
         localVersionVector: null,
         resolveProjectionUserKey: fixture.resolveProjectionUserKey,
         resolveWriterPublicKey: writerKeyResolver(fixture),
@@ -91,7 +91,7 @@ test("raw submitted-result refresh keeps the frozen response plan", async () => 
     };
     const frozenPlan = await buildMaterializedDocumentSyncPlan({
       author: fixture.author,
-      historyMode: "raw",
+      historyVerification: true,
       localVersionVector: null,
       pendingUpdates: [],
       targetSecretKey: fixture.secretKey,
@@ -144,7 +144,7 @@ test("raw submitted-result refresh keeps the frozen response plan", async () => 
       author: fixture.author,
       documentId: fixture.writerProjection.documentId,
       execSql,
-      historyMode: "raw",
+      historyVerification: true,
       localVersionVector: null,
       resolveProjectionUserKey: fixture.resolveProjectionUserKey,
       resolveWriterPublicKey: writerKeyResolver(fixture),
@@ -182,7 +182,7 @@ async function syncPlanFromRequest(
     documentId: writerProjection.documentId,
     documentKekTargets: writerProjection.documentKekTargets,
     documentManifest: writerProjection.documentManifest,
-    historyMode: request.historyMode,
+    historyVerification: true,
     localVersionVector: request.localVersionVector,
   });
   return { ...plan, request };

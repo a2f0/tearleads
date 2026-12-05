@@ -8,7 +8,7 @@ import {
   documentUpdates,
 } from "@tearleads/api-shared/schema";
 import { MAX_DOCUMENT_SYNC_RESPONSE_UPDATE_PAGE_BYTES } from "@tearleads/validators/util";
-import { and, inArray, isNotNull, sql } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { uniqueSortedStrings } from "../utils/array";
 import { textExpression } from "../utils/postgresSql";
@@ -17,7 +17,6 @@ import {
   prefixWithinResponseByteFloors,
 } from "./documentUpdateByteFloors";
 import {
-  DocumentUpdatePayloadMissingError,
   loadDocumentUpdatePageRows,
   selectLoadedPageUpdatesWithinBytes,
 } from "./documentUpdatePageRows";
@@ -56,9 +55,7 @@ export type BatchMissingUpdatePageResult =
   | { readonly status: "fulfilled"; readonly value: MissingDocumentUpdatePage }
   | {
       readonly status: "rejected";
-      readonly reason:
-        | DocumentUpdateReadError
-        | DocumentUpdatePayloadMissingError;
+      readonly reason: DocumentUpdateReadError;
     };
 
 interface CandidateRef {
@@ -108,26 +105,6 @@ export async function readDocumentUpdateUpperBounds(
     });
   }
   return bounds;
-}
-
-/** Documents in `documentIds` that have at least one baseline segment (`document_updates_baseline_idx`). */
-export async function listDocumentsWithStoredBaselines(
-  executor: DatabaseSession,
-  documentIds: readonly string[],
-): Promise<Set<string>> {
-  const uniqueIds = uniqueSortedStrings(documentIds);
-  if (uniqueIds.length === 0) return new Set();
-  const rows = await executor
-    .select({ documentId: documentUpdates.documentId })
-    .from(documentUpdates)
-    .where(
-      and(
-        inArray(documentUpdates.documentId, uniqueIds),
-        isNotNull(documentUpdates.baselineId),
-      ),
-    )
-    .groupBy(documentUpdates.documentId);
-  return new Set(rows.map((row) => row.documentId));
 }
 
 export async function readProcessedThroughSequences(
@@ -302,10 +279,7 @@ async function loadCandidatesForActiveItems(
 
 async function loadPageRowsByUpdateId(
   executor: DatabaseSession,
-  active: readonly BatchMissingUpdatePageInput[],
-  loadableByDocId: Map<string, CandidateRef[]>,
   allLoadableIds: readonly string[],
-  results: Map<string, BatchMissingUpdatePageResult>,
 ): Promise<
   Map<string, Awaited<ReturnType<typeof loadDocumentUpdatePageRows>>[number]>
 > {
@@ -313,34 +287,11 @@ async function loadPageRowsByUpdateId(
     string,
     Awaited<ReturnType<typeof loadDocumentUpdatePageRows>>[number]
   >();
-  try {
-    for (const row of await loadDocumentUpdatePageRows(
-      executor,
-      allLoadableIds,
-    )) {
-      rowsById.set(row.update.id, row);
-    }
-    return rowsById;
-  } catch (error) {
-    if (!(error instanceof DocumentUpdatePayloadMissingError)) throw error;
-  }
-  for (const item of active) {
-    const loadable = loadableByDocId.get(item.documentId);
-    if (!loadable) continue;
-    try {
-      for (const row of await loadDocumentUpdatePageRows(
-        executor,
-        loadable.map((c) => c.id),
-      )) {
-        rowsById.set(row.update.id, row);
-      }
-    } catch (docError) {
-      if (!(docError instanceof DocumentUpdatePayloadMissingError)) {
-        throw docError;
-      }
-      loadableByDocId.delete(item.documentId);
-      results.set(item.documentId, { reason: docError, status: "rejected" });
-    }
+  for (const row of await loadDocumentUpdatePageRows(
+    executor,
+    allLoadableIds,
+  )) {
+    rowsById.set(row.update.id, row);
   }
   return rowsById;
 }
@@ -456,10 +407,7 @@ export async function listMissingDocumentUpdatePagesBatch(
   );
   const rowsById = await loadPageRowsByUpdateId(
     executor,
-    active,
-    loadableByDocId,
     [...loadableByDocId.values()].flatMap((cands) => cands.map((c) => c.id)),
-    results,
   );
   for (const item of active) {
     const loadable = loadableByDocId.get(item.documentId);

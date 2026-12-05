@@ -7,10 +7,6 @@ import type {
 } from "@tearleads/validators/response";
 import { MAX_DOCUMENT_SYNC_RESPONSE_PAGE_BYTES } from "@tearleads/validators/util";
 import type { StoredDocumentContentKeyBundle } from "../../../access/read/documentContentKeyStore";
-import {
-  resolveBaselineRedirectAfterSequence,
-  selectServedSyncUpdates,
-} from "../../../documents/documentSyncBaselineRedirect";
 import { DocumentMutationError, documentSyncStateStale } from "./errors";
 import { toContentKeyBundleResponse } from "./shared/records";
 import {
@@ -58,28 +54,13 @@ export async function listMissingSyncUpdatesForResponse(input: {
   readonly pullPagePlan: SyncPullPagePlan;
   readonly request: DocumentSyncRequest;
 }) {
-  const rawHistoryRequested = input.request.historyMode === "raw";
-  const effectivePullPagePlan: SyncPullPagePlan = {
-    ...input.pullPagePlan,
-    afterSequence: rawHistoryRequested
-      ? input.pullPagePlan.afterSequence
-      : await resolveBaselineRedirectAfterSequence({
-          afterSequence: input.pullPagePlan.afterSequence,
-          contentKeyEpoch: input.contentKeyBundle.contentKeyEpoch,
-          documentId: input.documentId,
-          executor: input.executor,
-          firstPage: input.request.pullCursor === undefined,
-          localVersionVector: input.request.localVersionVector,
-          upperBoundSequence: input.pullPagePlan.upperBoundSequence,
-        }),
-  };
   const missingUpdateResult = await listMissingSyncUpdateEntries({
     documentId: input.documentId,
     executor: input.executor,
     expectedTargetHash: input.request.expectedTargetHash,
     localVersionVector: input.request.localVersionVector,
     maxPageUpdates: input.request.maxPageUpdates,
-    pullPage: effectivePullPagePlan,
+    pullPage: input.pullPagePlan,
   });
   const missingUpdateEntries = missingUpdateResult.entries;
   if (
@@ -93,16 +74,8 @@ export async function listMissingSyncUpdatesForResponse(input: {
       "Document content key changed while building sync response",
     );
   }
-  const servedUpdateEntries = rawHistoryRequested
-    ? selectServedSyncUpdates({
-        baselineCoverage: null,
-        currentContentKeyEpoch: input.contentKeyBundle.contentKeyEpoch,
-        entries: missingUpdateEntries,
-        historyMode: "raw",
-      })
-    : missingUpdateEntries;
   return {
-    entries: servedUpdateEntries,
+    entries: missingUpdateEntries,
     page: missingUpdateResult.page,
   };
 }
@@ -135,7 +108,6 @@ async function selectPullResponsePrefix(input: {
   readonly baseBytes: number;
   readonly cursorHmacKey: string | null;
   readonly entries: readonly PullResponseEntry[];
-  readonly historyMode?: DocumentSyncRequest["historyMode"];
   readonly identity: PullIdentity;
   readonly loadContentKeyBundle: (
     contentKeyEpoch: number,
@@ -154,7 +126,6 @@ async function selectPullResponsePrefix(input: {
   let pullPage = createSyncPullPageResponse({
     cursorHmacKey: input.cursorHmacKey,
     hasMore: input.page.hasMore,
-    historyMode: input.historyMode,
     identity: input.identity,
     lastUpdateId: input.page.lastUpdateId,
     plan: input.plan,
@@ -179,7 +150,6 @@ async function selectPullResponsePrefix(input: {
     const candidatePullPage = createSyncPullPageResponse({
       cursorHmacKey: input.cursorHmacKey,
       hasMore: input.page.hasMore || !selectedEveryEntry,
-      historyMode: input.historyMode,
       identity: input.identity,
       lastUpdateId: selectedEveryEntry
         ? input.page.lastUpdateId
@@ -233,7 +203,6 @@ export async function buildPaginatedSyncPullResponse(input: {
   readonly base: SyncResponseBase;
   readonly cursorHmacKey: string | null;
   readonly entries: readonly PullResponseEntry[];
-  readonly historyMode?: DocumentSyncRequest["historyMode"];
   readonly identity: PullIdentity;
   readonly loadContentKeyBundle: (
     contentKeyEpoch: number,
@@ -256,7 +225,6 @@ export async function buildPaginatedSyncPullResponse(input: {
       baseBytes,
       cursorHmacKey: input.cursorHmacKey,
       entries: input.entries,
-      historyMode: input.historyMode,
       identity: input.identity,
       loadContentKeyBundle: input.loadContentKeyBundle,
       maxBytes,

@@ -50,14 +50,6 @@ const EDIT_RANGE_SECONDARY_COLUMNS = [
   },
 ] as const;
 
-function getEditRangeAuthorityLabel(
-  authorityKind: EditRangeItem["authorityKind"],
-): string {
-  return authorityKind === "direct"
-    ? EXPLORER_LABELS.documentInfoEditRangeAuthorityDirect
-    : EXPLORER_LABELS.documentInfoEditRangeAuthorityReasserted;
-}
-
 function getEditRangeSpan(item: EditRangeItem): string {
   return `${item.startCounter}–${item.endCounter}`;
 }
@@ -108,7 +100,10 @@ function getEditRangeSecondaryFields(
     { ...range, text: getEditRangeSpan(item) },
     { ...ops, text: getEditRangeOpCount(item) },
     { ...upload, text: compactId(item.updateId), title: item.updateId },
-    { ...authority, text: getEditRangeAuthorityLabel(item.authorityKind) },
+    {
+      ...authority,
+      text: EXPLORER_LABELS.documentInfoEditRangeAuthorityDirect,
+    },
   ];
 }
 
@@ -157,7 +152,10 @@ function getEditRangeDetail(
         label: EXPLORER_LABELS.infoRowDetailUploadSignedRow,
         value: formatMiniAppDateTimeSeconds(item.signedAt),
       },
-      { ...authority, value: getEditRangeAuthorityLabel(item.authorityKind) },
+      {
+        ...authority,
+        value: EXPLORER_LABELS.documentInfoEditRangeAuthorityDirect,
+      },
     ],
     title: EXPLORER_LABELS.infoRowDetailEditRangeTitle,
   };

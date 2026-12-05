@@ -7,7 +7,7 @@ import {
 interface OpIdAttribution {
   writerUserId: string;
   writerKeyFingerprint: string;
-  authorityKind: "direct" | "baseline";
+  authorityKind: "direct";
 }
 
 interface CharacterOpId {
@@ -25,12 +25,6 @@ interface DocumentCharacterBlame {
   writerKeyFingerprint: string;
   /** Characters (code points) currently attributed to this signing identity. */
   characterCount: number;
-  /** Live characters credited through ordinary incremental updates. */
-  directCharacterCount: number;
-  /** Live characters credited through rotation baseline segments. */
-  baselineCharacterCount: number;
-  hasDirectAuthority: boolean;
-  hasBaselineAuthority: boolean;
 }
 
 export interface DocumentCharacterBlameSummary {
@@ -49,7 +43,7 @@ export interface DocumentBlameRange {
   text: string;
   writerUserId: string | null;
   writerKeyFingerprint: string | null;
-  authorityKind: "direct" | "baseline" | null;
+  authorityKind: "direct" | null;
 }
 
 interface DocumentBlameSummary {
@@ -126,22 +120,12 @@ function countCharacter(
   const existing = byWriter.get(identityKey);
   if (existing) {
     existing.characterCount += 1;
-    existing.directCharacterCount +=
-      attribution.authorityKind === "direct" ? 1 : 0;
-    existing.baselineCharacterCount +=
-      attribution.authorityKind === "baseline" ? 1 : 0;
-    existing.hasDirectAuthority ||= attribution.authorityKind === "direct";
-    existing.hasBaselineAuthority ||= attribution.authorityKind === "baseline";
     return;
   }
   byWriter.set(identityKey, {
     writerUserId: attribution.writerUserId,
     writerKeyFingerprint: attribution.writerKeyFingerprint,
     characterCount: 1,
-    directCharacterCount: attribution.authorityKind === "direct" ? 1 : 0,
-    baselineCharacterCount: attribution.authorityKind === "baseline" ? 1 : 0,
-    hasDirectAuthority: attribution.authorityKind === "direct",
-    hasBaselineAuthority: attribution.authorityKind === "baseline",
   });
 }
 

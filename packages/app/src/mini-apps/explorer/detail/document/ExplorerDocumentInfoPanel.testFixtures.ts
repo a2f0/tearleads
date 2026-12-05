@@ -31,6 +31,17 @@ const nodes = [
   },
 ] satisfies ReadonlyArray<ContainerNode>;
 
+const attributionSegments = [
+  {
+    peerId: "peer-1",
+    startCounter: 0,
+    endCounter: 7,
+    writerUserId: "writer-1",
+    writerKeyFingerprint: "writer-fingerprint-1",
+    authorityKind: "direct" as const,
+  },
+];
+
 export const documentInfo = {
   attachments: [],
   local: {
@@ -62,29 +73,16 @@ export const documentInfo = {
       totalCharacterCount: 0,
       unattributedCharacterCount: 0,
     },
-    attributionSegments: [
-      {
-        peerId: "peer-1",
-        startCounter: 0,
-        endCounter: 7,
-        writerUserId: "writer-1",
-        writerKeyFingerprint: "writer-fingerprint-1",
-        authorityKind: "direct",
-      },
-    ],
+    attributionSegments,
     authorizingContainerPaths: [],
     contentKeyEpoch: 1,
     contentKeyTargetCount: 1,
     contentKeyTargetHash: "content-key-target-hash",
     contributors: [
       {
-        writerUserId: "writer-1",
-        writerKeyFingerprint: "writer-fingerprint-1",
         opCount: 7,
-        directOpCount: 7,
-        baselineOpCount: 0,
-        hasDirectAuthority: true,
-        hasBaselineAuthority: false,
+        writerKeyFingerprint: "writer-fingerprint-1",
+        writerUserId: "writer-1",
       },
     ],
     currentManifestHash: "document-manifest-hash",

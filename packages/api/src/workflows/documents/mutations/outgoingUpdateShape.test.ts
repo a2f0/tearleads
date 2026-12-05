@@ -17,7 +17,6 @@ import {
   assertOutgoingDeclaredSpan,
   assertOutgoingEnvelopeCommitsToEpochKey,
   assertOutgoingEnvelopeMatchesHeader,
-  assertOutgoingSpanOrEmptyBaseline,
 } from "./outgoingUpdateShape";
 
 const DOCUMENT_ID = "6f1b1f8e-4f5a-4c4e-9a52-6f0a1b2c3d4e";
@@ -45,48 +44,6 @@ test("a declared span must name at least one operation", () => {
       }),
     ).toThrow("Document update declares no operations");
   }
-});
-
-test("only the whole of an empty baseline may declare no operations", () => {
-  const empty = {
-    partialEndVersionVector: emptyVersionVector(),
-    partialStartVersionVector: emptyVersionVector(),
-  };
-  const wholeEmptyBaseline = {
-    ...empty,
-    baselineSegmentCount: 1,
-    baselineSegmentIndex: 0,
-    coversThroughUpdateId: RECORD_ID,
-  };
-  expect(() =>
-    assertOutgoingSpanOrEmptyBaseline(wholeEmptyBaseline),
-  ).not.toThrow();
-  for (const refused of [
-    // No cursor: nothing says which updates its author voided.
-    { ...wholeEmptyBaseline, coversThroughUpdateId: undefined },
-    // One segment of several, final or not.
-    { ...wholeEmptyBaseline, baselineSegmentCount: 2, baselineSegmentIndex: 1 },
-    { ...empty, baselineSegmentIndex: 0 },
-    { ...empty, coversThroughUpdateId: RECORD_ID },
-    empty,
-  ]) {
-    expect(() => assertOutgoingSpanOrEmptyBaseline(refused)).toThrow(
-      "Document update declares no operations",
-    );
-  }
-  expect(() =>
-    assertOutgoingSpanOrEmptyBaseline({
-      partialEndVersionVector: vector({ "7": 5 }),
-      partialStartVersionVector: vector({ "7": 3 }),
-    }),
-  ).not.toThrow();
-  // An empty baseline's vectors must still be vectors.
-  expect(() =>
-    assertOutgoingSpanOrEmptyBaseline({
-      ...wholeEmptyBaseline,
-      partialEndVersionVector: "not-a-vector",
-    }),
-  ).toThrow("Document update version vectors are invalid");
 });
 
 test("declared dependencies must be a version vector", () => {

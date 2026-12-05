@@ -387,9 +387,9 @@ function populateLaneBins(
  *   their own lanes (in first-appearance order) and the rest roll into one
  *   `others` lane so the track height stays bounded on small viewports.
  * - Stops with no direct single-signer attribution (offline, unsynced,
- *   rotation-baseline, ambiguous, or truncated attribution) land in an
- *   `unattributed` lane when mixed with named uploaders, or in a single
- *   `activity` lane when no stop is attributed at all.
+ *   ambiguous, or truncated attribution) land in an `unattributed` lane when
+ *   mixed with named uploaders, or in a single `activity` lane when no stop
+ *   is attributed at all.
  */
 export function buildDocumentHistoryActivity(
   stops: ReadonlyArray<ActivityStop>,

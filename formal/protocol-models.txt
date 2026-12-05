@@ -18,8 +18,6 @@ formal/container-keying/PrincipalHistoryResume.tla|formal/container-keying/Princ
 formal/container-keying/PrincipalReferenceProgress.tla|formal/container-keying/PrincipalReferenceProgress.cfg
 formal/container-keying/PrincipalRecoveryReuse.tla|formal/container-keying/PrincipalRecoveryReuse.cfg
 formal/document-sync/AttachmentKeyReachability.tla|formal/document-sync/AttachmentKeyReachability.cfg
-formal/document-sync/BaselineCursorCoverage.tla|formal/document-sync/BaselineCursorCoverage.cfg
-formal/document-sync/BaselineDominance.tla|formal/document-sync/BaselineDominance.cfg
 formal/document-sync/BlobEnvelopeAuthority.tla|formal/document-sync/BlobEnvelopeAuthority.cfg
 formal/document-sync/ContentKeyCommitment.tla|formal/document-sync/ContentKeyCommitment.cfg
 formal/document-sync/ContentWriteAuthority.tla|formal/document-sync/ContentWriteAuthority.cfg
@@ -28,14 +26,12 @@ formal/document-sync/DocumentKeyringReachability.tla|formal/document-sync/Docume
 formal/document-sync/DocumentKeyringReachability.tla|formal/document-sync/DocumentKeyringReachabilityStalePathGuard.cfg
 formal/document-sync/DiscoveryLaneResumption.tla|formal/document-sync/DiscoveryLaneResumption.cfg
 formal/document-sync/DiscoveryPublication.tla|formal/document-sync/DiscoveryPublication.cfg
-formal/document-sync/EmptyFrontierUnlink.tla|formal/document-sync/EmptyFrontierUnlink.cfg
 formal/document-sync/MetadataListingConvergence.tla|formal/document-sync/MetadataListingConvergence.cfg
 formal/document-sync/MetadataListingConvergence.tla|formal/document-sync/MetadataListingConvergenceVoids.cfg
 formal/document-sync/OutgoingQueueMerge.tla|formal/document-sync/OutgoingQueueMerge.cfg
 formal/document-sync/PeerOwnership.tla|formal/document-sync/PeerOwnership.cfg
 formal/document-sync/RestartProbeConvergence.tla|formal/document-sync/RestartProbeConvergence.cfg
 formal/document-sync/SharedCopyReclaim.tla|formal/document-sync/SharedCopyReclaim.cfg
-formal/document-sync/StagedBaselineCommit.tla|formal/document-sync/StagedBaselineCommit.cfg
 formal/document-sync/VoidUpdateProgress.tla|formal/document-sync/VoidUpdateProgress.cfg
 formal/document-sync/VoidUpdateProgress.tla|formal/document-sync/VoidUpdateProgressKills.cfg
 formal/document-sync/VoidUpdateProgress.tla|formal/document-sync/VoidUpdateProgressTraps.cfg

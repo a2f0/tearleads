@@ -129,7 +129,6 @@ test("relinkRemoteDocument supports baseline-free unlink with signed DEK bridge 
     expect(unlinked?.contentKeyRotated).toBe(true);
     expect(submittedRequests).toHaveLength(1);
     expect(submittedRequests[0]?.contentKeyBundle.contentKeyEpoch).toBe(2);
-    expect(submittedRequests[0]?.rotationBaseline).toBeUndefined();
     expect(submittedRequests[0]?.contentKeyBundle.signedBundle).toBeDefined();
     expect(
       submittedRequests[0]?.contentKeyBundle.predecessorBridge,

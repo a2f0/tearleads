@@ -146,59 +146,27 @@ encrypted content. The stored shapes enforce:
   stops old writers with the API maintenance Worker before it drops data and
   publishes the API Worker only after `migrate`, so no Worker that predates the
   column writes to the migrated table.
-- A [rotation baseline](../../glossary/keys.md#rotation-baseline) is an ordered
-  group of ordinary update rows, its segments
-  ([#3238](https://github.com/a2f0/tearleads/issues/3238)). Each segment's
-  signed metadata carries `baselineId` and `baselineSegmentIndex`, and the
-  final segment's also carries `baselineSegmentCount`,
-  `baselineSegmentsDigest`, and an optional `coversThroughUpdateId`. Migration
-  `0015` adds the `document_updates` columns `baseline_id`,
-  `baseline_segment_index`, `baseline_segment_count`, and
-  `baseline_segments_digest`, keeps `baseline_covers_through_update_id`, and
-  drops `baseline_source_version_vector`: what a group covers is read from
-  its segments' spans. `document_updates_baseline_idx` becomes partial on
-  `baseline_id is not null`, and the unique partial index
-  `document_updates_baseline_segment_idx` covers
-  `(baseline_id, baseline_segment_index)`. A baseline stored as one snapshot
-  row signed fields no build reads, so it can never authenticate again. The
-  migration first adds a check constraint that fails, and rolls back, on a
-  database that still holds such a row, then drops the column. Deploying it
-  requires the reset above.
-- A rotation baseline too large for one request is
-  [staged](../../sync/document-rotation-baselines.md#a-baseline-staged-ahead) and
-  committed by reference. Migration `0016` adds `document_baseline_stages`
-  (one row per open stage, with its staged byte and span counts),
-  `document_baseline_segments` (each staged segment's ciphertext, signed
-  vectors, write header, content record, and nonce domain), and
-  `document_baseline_segment_spans`. It makes
-  `document_updates.encrypted_data` nullable: a segment a stage committed
-  keeps its ciphertext in its `document_baseline_segments` row, and the
-  check constraint `document_updates_payload_by_reference` keeps a null
-  payload to baseline segments. Every reader of a payload goes through the
-  update row and joins the staged row by update id
-  ([`documentUpdatePageRows.ts`](../../../packages/api/src/documents/documentUpdatePageRows.ts)),
-  so a staged segment no request committed is never read. The unique index
-  `document_updates_baseline_segment_idx` gains `document_id` first: a
-  `baselineId` is its writer's choice and names a group only within its
-  document. The stage tables are new. On `document_updates` the migration
-  rebuilds that index and adds the check constraint, and each statement
-  locks the table while it scans every row, so like `0015` it is applied
-  through the reset above, to empty tables. The previous Worker would read a
-  null payload once a stage commits, so the Worker ships with the schema.
+- Content-key rotations are baseline-free via writer-signed `predecessor_bridge`
+  and `sealed_keyring` rows on `document_content_key_epochs`. Every accepted
+  document update stores its encrypted payload directly in
+  `document_updates.encrypted_data` (`NOT NULL`), with no server-side baseline
+  columns or baseline staging tables. Migration `0027` is a signed-shape flag
+  day: committed baseline rows signed baseline fields in
+  `documentContentRecordMetadata` that this build no longer hashes or serves,
+  so `0027` fails and rolls back if any `document_updates` row still has
+  `baseline_id IS NOT NULL`. Deploying it requires the greenfield reset above
+  (stopping previous API Workers with the maintenance Worker before dropping
+  data and running `migrate`, then publishing the new API Worker) and fresh
+  client databases.
 - Signed write headers are the write-integrity mechanism (see
   [document write integrity](../../sync/document-rekey-and-audit-history.md#write-integrity));
-  there is no server-side audit hash chain. A
-  [rotation baseline](../../glossary/keys.md#rotation-baseline) segment's update
-  row keeps only the signed baseline fields its readers consume, and
+  there is no server-side audit hash chain, and
   `access_events.dependency_manifest_hashes` is the only copy of an event's
   dependency citations.
 - The client SDK's outbound write queue lives in `document_history_updates`
   (`update_id` plus the queue columns). A local database without `update_id`
   is refused at startup with the obsolete-schema error, and edits it had not
-  synced are discarded with the reset. No queued row is a rotation baseline,
-  so local schema step 15 (`drop_queued_baseline_source_version`) drops the
-  `source_version_vector` column that marked one. No shipped writer set it;
-  a database that holds a row with one is refused and needs a reset.
+  synced are discarded with the reset.
 - Login challenges are signed for the API origin
   (`tearleads.auth.challenge.v2`), and production requires `API_PUBLIC_ORIGIN`,
   so clients and the API release together.

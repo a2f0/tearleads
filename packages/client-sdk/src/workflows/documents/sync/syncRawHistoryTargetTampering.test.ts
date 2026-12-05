@@ -30,7 +30,7 @@ test("tampered unavailable targets remain poison instead of availability", async
   };
   const materializedPlan = await buildMaterializedDocumentSyncPlan({
     author: fixture.author,
-    historyMode: "raw",
+    historyVerification: true,
     localVersionVector: null,
     pendingUpdates: [],
     targetSecretKey: fixture.secretKey,
@@ -68,9 +68,9 @@ test("tampered unavailable targets remain poison instead of availability", async
   });
 
   const error = await unwrapDocumentSyncResponseContentKeys({
+    allowUnavailableEpochKeys: true,
     currentContentKey: materializedPlan.contentKey,
     currentContentKeyBundle: materializedPlan.plan.sourceContentKeyBundle,
-    historyMode: "raw",
     response,
     targetSecretKey: fixture.secretKey,
     trustedLocalProjection: true,
@@ -104,7 +104,7 @@ for (const mismatchedField of ["targetHash", "linkSetManifestHash"] as const) {
     };
     const materializedPlan = await buildMaterializedDocumentSyncPlan({
       author: fixture.author,
-      historyMode: "raw",
+      historyVerification: true,
       localVersionVector: null,
       pendingUpdates: [],
       targetSecretKey: fixture.secretKey,
@@ -157,9 +157,9 @@ for (const mismatchedField of ["targetHash", "linkSetManifestHash"] as const) {
     });
 
     const error = await unwrapDocumentSyncResponseContentKeys({
+      allowUnavailableEpochKeys: true,
       currentContentKey: materializedPlan.contentKey,
       currentContentKeyBundle: materializedPlan.plan.sourceContentKeyBundle,
-      historyMode: "raw",
       response,
       targetSecretKey: fixture.secretKey,
       trustedLocalProjection: true,
@@ -193,7 +193,7 @@ test("malformed unavailable encrypted records remain poison", async () => {
   };
   const materializedPlan = await buildMaterializedDocumentSyncPlan({
     author: fixture.author,
-    historyMode: "raw",
+    historyVerification: true,
     localVersionVector: null,
     pendingUpdates: [],
     targetSecretKey: fixture.secretKey,
@@ -232,9 +232,9 @@ test("malformed unavailable encrypted records remain poison", async () => {
   });
 
   const error = await unwrapDocumentSyncResponseContentKeys({
+    allowUnavailableEpochKeys: true,
     currentContentKey: materializedPlan.contentKey,
     currentContentKeyBundle: materializedPlan.plan.sourceContentKeyBundle,
-    historyMode: "raw",
     response,
     targetSecretKey: fixture.secretKey,
     trustedLocalProjection: true,

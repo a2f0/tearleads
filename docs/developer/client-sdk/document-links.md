@@ -26,13 +26,12 @@ Replay uses current, verified [writer
 projections](../../glossary/sync.md#writer-projection) to submit signed link
 mutations. It adds only explicitly queued targets, preserves unrelated remote
 links, and does not restore a preferred link removed by a peer. Additions do not
-[rotate](../../glossary/keys.md#rotate) the content key; queued removals require
-a [full-history rotation proof](../../sync/document-rekey-and-audit-history.md).
-Replay reuses the proof taken when the removal was accepted while the document
-is unchanged, and proves again after a restart, a change, or a
-`document_unlink_rotation_baseline_stale` refusal. Network failures leave the
-durable intent available for retry. Permission denials and vanished containers
-use the [structural queue's recovery policy](../../sync/edge-cases.md).
+[rotate](../../glossary/keys.md#rotate) the content key; queued removals rotate
+the content key with a signed predecessor bridge and sealed DEK keyring
+([document rekey and write history](../../sync/document-rekey-and-audit-history.md)).
+Network failures leave the durable intent available for retry. Permission
+denials and vanished containers use the
+[structural queue's recovery policy](../../sync/edge-cases.md).
 Successful settlement clears the parent intent and its targets atomically with
 the verified document state.
 

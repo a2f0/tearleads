@@ -159,19 +159,6 @@ export function documentContentRecordMetadata(
     partialEndVersionVector: input.partialEndVersionVector,
     dependencyVersionVector: input.dependencyVersionVector,
     plaintextHash: input.plaintextHash,
-    ...(input.baselineId === undefined ? {} : { baselineId: input.baselineId }),
-    ...(input.baselineSegmentIndex === undefined
-      ? {}
-      : { baselineSegmentIndex: input.baselineSegmentIndex }),
-    ...(input.baselineSegmentCount === undefined
-      ? {}
-      : { baselineSegmentCount: input.baselineSegmentCount }),
-    ...(input.baselineSegmentsDigest === undefined
-      ? {}
-      : { baselineSegmentsDigest: input.baselineSegmentsDigest }),
-    ...(input.coversThroughUpdateId === undefined
-      ? {}
-      : { coversThroughUpdateId: input.coversThroughUpdateId }),
   };
 }
 

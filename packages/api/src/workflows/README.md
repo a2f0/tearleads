@@ -49,7 +49,7 @@ transaction to prove access. The route-facing facades stay under
 so routes depend on a stable seam while orchestration sits behind the workflow
 boundary.
 
-Document storage, sync-baseline, and edit-attribution helpers that are not
+Document storage and edit-attribution helpers that are not
 route-facing services live under [`../documents/`](../documents/). Workflows may
 compose those
 helpers with access read/write APIs inside a single transaction.

@@ -124,62 +124,6 @@ test("a processed cursor skips judged updates on continuation pages, within the 
   expect(await continuation(60)).toEqual({ afterSequence: 42, ...bound });
 });
 
-test("pull cursor binds raw-history mode across every page", async () => {
-  const plan = await resolveSyncPullPagePlan({
-    countUpdatesThrough,
-    cursorHmacKey: CURSOR_HMAC_KEY,
-    identity: IDENTITY,
-    request: request({ historyMode: "raw" }),
-    resolveCursorBounds,
-    upperBound: { id: UPPER_BOUND_UPDATE_ID, sequence: 42 },
-  });
-  const page = createSyncPullPageResponse({
-    cursorHmacKey: CURSOR_HMAC_KEY,
-    hasMore: true,
-    historyMode: "raw",
-    identity: IDENTITY,
-    lastUpdateId: AFTER_UPDATE_ID,
-    plan,
-  });
-  const rawCursorWire = JSON.parse(
-    Buffer.from(page.nextCursor ?? "", "base64url").toString("utf8"),
-  ) as unknown[];
-  expect(rawCursorWire).toHaveLength(9);
-  expect(rawCursorWire.slice(0, 2)).toEqual([2, "raw"]);
-
-  expect(
-    await resolveSyncPullPagePlan({
-      countUpdatesThrough,
-      cursorHmacKey: CURSOR_HMAC_KEY,
-      identity: IDENTITY,
-      request: request({
-        historyMode: "raw",
-        pullCursor: page.nextCursor ?? undefined,
-      }),
-      resolveCursorBounds,
-      upperBound: { id: crypto.randomUUID(), sequence: 99 },
-    }),
-  ).toEqual({
-    afterSequence: 12,
-    upperBoundSequence: 42,
-    upperBoundUpdateCount: 21,
-    upperBoundUpdateId: UPPER_BOUND_UPDATE_ID,
-  });
-  await expect(
-    resolveSyncPullPagePlan({
-      countUpdatesThrough,
-      cursorHmacKey: CURSOR_HMAC_KEY,
-      identity: IDENTITY,
-      request: request({ pullCursor: page.nextCursor ?? undefined }),
-      resolveCursorBounds,
-      upperBound: { id: crypto.randomUUID(), sequence: 99 },
-    }),
-  ).rejects.toMatchObject({
-    code: DOCUMENT_SYNC_ERROR_CODES.stateStale,
-    status: 409,
-  });
-});
-
 test("pull cursor fails stale when key state rotates", async () => {
   const plan = await resolveSyncPullPagePlan({
     countUpdatesThrough,
@@ -394,7 +338,7 @@ const V1_WIRE = [
   UPPER_BOUND_UPDATE_ID,
   SIGNATURE_SHAPE,
 ];
-const V2_WIRE = [2, "raw", ...V1_WIRE.slice(1, 7), SIGNATURE_SHAPE];
+const RETIRED_V2_WIRE = [2, "raw", ...V1_WIRE.slice(1, 7), SIGNATURE_SHAPE];
 
 function withSlot(wire: readonly unknown[], index: number, value: unknown) {
   const copy = [...wire];
@@ -427,18 +371,13 @@ test("pull cursor rejects every malformed decoded tuple as invalid", async () =>
     [],
     V1_WIRE.slice(0, 7),
     [...V1_WIRE, "extra"],
-    V2_WIRE.slice(0, 8),
-    [...V2_WIRE, "extra"],
+    RETIRED_V2_WIRE,
     withSlot(V1_WIRE, 0, 2),
     withSlot(V1_WIRE, 0, 3),
     withSlot(V1_WIRE, 0, "1"),
-    withSlot(V2_WIRE, 0, 1),
-    withSlot(V2_WIRE, 1, "compacted"),
-    withSlot(V2_WIRE, 1, null),
     ...[0, -1, 1.5, 2 ** 53, "3", null].map((epoch) =>
       withSlot(V1_WIRE, 1, epoch),
     ),
-    withSlot(V2_WIRE, 2, 0),
     withSlot(V1_WIRE, 2, 5),
     withSlot(V1_WIRE, 2, null),
     withSlot(V1_WIRE, 3, null),
@@ -446,12 +385,10 @@ test("pull cursor rejects every malformed decoded tuple as invalid", async () =>
     withSlot(V1_WIRE, 5, "11111111-1111-1111-8111-111111111111"),
     withSlot(V1_WIRE, 5, 11),
     withSlot(V1_WIRE, 6, "not-a-uuid"),
-    withSlot(V2_WIRE, 7, "22222222-2222-4222-c222-222222222222"),
     withSlot(V1_WIRE, 7, "A".repeat(42)),
     withSlot(V1_WIRE, 7, "A".repeat(44)),
     withSlot(V1_WIRE, 7, `${"A".repeat(42)}+`),
     withSlot(V1_WIRE, 7, 43),
-    withSlot(V2_WIRE, 8, null),
   ];
   for (const payload of malformed) {
     await expect(pullWithDecodedCursor(payload)).rejects.toMatchObject({
@@ -465,10 +402,9 @@ test("pull cursor rejects every malformed decoded tuple as invalid", async () =>
 test("pull cursor passes well-formed unsigned tuples on to authentication", async () => {
   for (const payload of [
     V1_WIRE,
-    V2_WIRE,
     withSlot(V1_WIRE, 2, ""),
     withSlot(V1_WIRE, 3, ""),
-    withSlot(V2_WIRE, 5, ""),
+    withSlot(V1_WIRE, 4, ""),
     withSlot(V1_WIRE, 1, Number.MAX_SAFE_INTEGER),
   ]) {
     await expect(pullWithDecodedCursor(payload)).rejects.toMatchObject({

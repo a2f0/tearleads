@@ -20,7 +20,6 @@ import {
 } from "@tearleads/validators/response";
 import { MAX_ROTATION_CONTAINER_REKEYS } from "@tearleads/validators/util";
 import {
-  baselineStageFields,
   peerFrontiersField,
   type RequestFailureHints,
   stalePrincipalHeadsField,
@@ -158,7 +157,6 @@ function parsedErrorResponseDescription(
     error: error.length === 0 ? null : error,
     ...stalePrincipalHeadsField(value, schema),
     ...peerFrontiersField(value, schema),
-    ...baselineStageFields(value, schema),
     ...systemSlotTakenField(value, schema),
     ...((code === CONTAINER_MUTATION_ERROR_CODES.descendantRekeysRequired ||
       code === CONTAINER_MUTATION_ERROR_CODES.descendantRekeysInaccessible) &&

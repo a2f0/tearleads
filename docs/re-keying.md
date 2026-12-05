@@ -46,7 +46,7 @@ child of Team. A retained writer can still read the old note in Drafts.
 Before accepting another edit, the protocol requires a current chain of keys
 all the way from Team to the note.
 
-![After revocation, a writer rotates the Team and Drafts keys and seals a fresh document baseline for the current targets.](diagrams/descendant-rekey.svg)
+![After revocation, a writer rotates the Team and Drafts keys and seals a fresh document DEK for the current targets.](diagrams/descendant-rekey.svg)
 
 The client repairs stale folders parent-first. Some repairs must travel with
 the original rotation so that someone with a direct grant deeper in the tree
@@ -60,23 +60,21 @@ exact key targets. Clients generate keys and create the wraps.
 - **Linking a document to another folder** adds a target. The same DEK can be
   wrapped for the expanded set of folders.
 - **Moving a document** links it to the destination, then unlinks it from
-  the source. Unlinking rotates the DEK. The client wraps the new key for the
-  remaining folders and submits the document's history again, encrypted under
-  the new key (the *baseline*), with the unlink. A document with no committed
-  updates can skip the baseline. Later edits use the new DEK. Older updates
-  keep their keys.
+  the source. Unlinking rotates the DEK: the client generates a fresh DEK,
+  seals the prior DEK history in a predecessor bridge and keyring, and wraps
+  the new key for the remaining folders. Later edits use the new DEK, while
+  older updates keep their keys and remain readable through the keyring.
 - **An existing attachment** has immutable encrypted bytes and a separate
   wrapped content key. Its wraps can change as its active bindings change.
   Changing the key that encrypted the bytes requires replacing or
   re-encrypting the attachment.
 - **A writer who was offline** verifies current access on return. If another
-  device already established the new baseline, the writer adopts the accepted
-  key bundle and can re-emit pending edits from local document state. If a
+  device already rotated the document DEK, the writer adopts the accepted
+  content-key bundle and submits pending edits under the new key. If a
   linked folder still needs repair by someone with access there, edits can
   wait. A writer who lost all write paths cannot submit new edits.
 
 For the protocol details, see the
 [container key hierarchy](keying-design/container-keks.md),
-[document and blob keys](keying-design/content-keys.md),
-[document re-keying and audit history](sync/document-rekey-and-audit-history.md),
-and [document rotation baselines](sync/document-rotation-baselines.md).
+[document and blob keys](keying-design/content-keys.md), and
+[document re-keying and audit history](sync/document-rekey-and-audit-history.md).

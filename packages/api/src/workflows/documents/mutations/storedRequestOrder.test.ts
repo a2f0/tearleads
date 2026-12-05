@@ -3,9 +3,8 @@ import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
 import { assertStoredInRequestOrder } from "./appendOutgoingUpdates";
 import { DocumentMutationError } from "./errors";
 
-// A pull serves by `sequence`, a baseline's segments are read back as a
-// group in it, and a redirect starts at the group's first. The insert is
-// held to that order from the rows it returns, not trusted to keep it.
+// A pull serves by `sequence`. The insert is held to request order from the
+// rows it returns, not trusted to keep it.
 test("a request whose rows were not stored in its order fails", () => {
   const updates = [{ id: "a" }, { id: "b" }, { id: "c" }];
   const stored = (...sequences: number[]) =>

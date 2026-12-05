@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020";
 import { containerCreateMetadataSeedRefinement } from "../documentCreateSeedRefinements";
-import { documentSyncRequestRotationRefinement } from "../documentSyncRefinements";
 import { organizationProvisioningContainerKeyringRefinement } from "../organizationProvisioningRefinements";
 import { organizationReadModelResponseRuntimeRefinements } from "../organizationReadModelRefinements";
 import {
@@ -75,7 +74,6 @@ test("container mutation operations own their complete wire metadata", () => {
     runtimeRefinements: [
       organizationProvisioningContainerKeyringRefinement,
       containerCreateMetadataSeedRefinement,
-      documentSyncRequestRotationRefinement,
     ],
   });
   expect(deleteContainerOperation).toMatchObject({
@@ -174,16 +172,12 @@ test("OpenAPI declares the container keyring runtime-only invariant", () => {
     ...runtimeRefinements,
     ...organizationReadModelResponseRuntimeRefinements,
   ]);
-  // The metadata seed adds its own rule and its update's rotation rule.
+  // The metadata seed adds its own rule.
   expect(
     openApiDocument.paths["/containers/with-metadata-document"]?.post?.[
       "x-tearleads-runtime-refinements"
     ],
-  ).toEqual([
-    ...runtimeRefinements,
-    containerCreateMetadataSeedRefinement,
-    documentSyncRequestRotationRefinement,
-  ]);
+  ).toEqual([...runtimeRefinements, containerCreateMetadataSeedRefinement]);
 
   const responseSchema =
     openApiDocument.paths["/containers/{containerId}/move"]?.post?.responses[

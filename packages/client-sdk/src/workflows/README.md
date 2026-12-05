@@ -198,15 +198,14 @@ document for inspection.
 [history](../../../../docs/developer/client-sdk/document-history.md). Views
 displaced by a relink go read-only (`relinkedElsewhere`) until reopened.
 
-The documents facade admits explicit `historyMode: "raw"` reads through
-`RemoteDocumentService.syncRemoteDocument`. A raw consumer must start at a null
-version vector, send no writes, validate every bounded page in scratch state,
-and publish only after the complete retained frontier validates. History
-verification and founding-update inspection are the reference consumers;
-ordinary sync omits the mode. Raw consumers can handle
-[`DocumentRawHistoryUnavailableError`](documents/syncPlan/syncContentKeys.ts) by
-its stable code and numeric content-key epoch without parsing an integrity-error
-message.
+The documents facade supports client-local `historyVerification: true` reads
+via `RemoteDocumentService.syncRemoteDocument`. Consumers must start at a null
+version vector, send no writes, validate each bounded page in scratch state,
+and publish only after the retained frontier validates. History verification
+and founding-update inspection are the reference consumers; ordinary sync omits
+the flag. Callers can handle
+[`DocumentRawHistoryUnavailableError`](documents/syncPlan/syncContentKeys.ts)
+by its stable code and numeric epoch without parsing an integrity message.
 
 Hosts creating `.env` file documents use the SDK-owned `ENV_FILE_*` kind and
 field names with [`parseEnvFileText`](../data/documents/envFile.ts), so the app

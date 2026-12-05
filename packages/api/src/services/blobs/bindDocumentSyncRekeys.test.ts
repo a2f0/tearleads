@@ -63,7 +63,6 @@ async function rekeyedBindFixture(staleSeed: boolean) {
     owner,
     root: staleSeed ? root : nextRoot,
     includeContentKeyBundle: true,
-    checkpoint: true,
     contentKeyBundle: {
       ...nextTargets.contentKeyBundle,
       ...rotatedArtifacts,

@@ -22,12 +22,6 @@ import {
   type RepairedRosterProfileBinding,
 } from "../../organizations/rosterProfileBindingInvariant";
 import { markStoredDocumentManifest } from "../markStoredDocumentManifest";
-import {
-  appendAtomicRotationBaseline,
-  assertAtomicRotationBaselineCoversCommittedFrontier,
-  requireMutationRotationBaseline,
-  stagedBaselineRequest,
-} from "./atomicRotationBaseline";
 import { DocumentMutationError, toMutationError } from "./errors";
 import { assertLinkKeepsCommittedContentKeyEpoch } from "./linkContentKeyEpoch";
 import {
@@ -43,21 +37,18 @@ import {
 import {
   documentMutationAcknowledgement,
   toStoredContentKeyBundleInput,
-  verifiedDocumentKekTargetsFromResolved,
 } from "./shared/records";
 import {
   loadCurrentDocumentManifest,
   verifyDocumentEvent,
   verifyDocumentLinkSetMutationAuthorizationFromRequest,
 } from "./shared/verification";
-import type { StagedBaselineCommit } from "./stagedBaselineCommit";
 import { ensureCurrentDocumentAccess } from "./syncAccess";
 import type { MutateDocumentLinkSetInput } from "./types";
 
 export interface DocumentLinkSetMutationWorkflowResult {
   readonly containerPaths: Readonly<Record<string, readonly string[]>>;
   readonly containerRekeys: readonly AppliedContainerRekey[];
-  readonly insertedUpdateIds: readonly string[];
   /** The document's KEK target containers after the mutation. */
   readonly linkedContainerIds: readonly string[];
   readonly response: DocumentLinkSetMutationResponse;
@@ -78,7 +69,6 @@ async function toDocumentLinkSetMutationResult(input: {
     ReturnType<typeof storeDocumentContentKeyBundleInTransaction>
   >;
   readonly documentId: string;
-  readonly insertedUpdateIds: readonly string[];
   readonly manifest: Parameters<typeof documentMutationAcknowledgement>[0];
   readonly targetContainerPath?:
     | readonly { readonly state: { readonly containerId: string } }[]
@@ -95,7 +85,6 @@ async function toDocumentLinkSetMutationResult(input: {
   return {
     containerPaths,
     containerRekeys: input.containerRekeys,
-    insertedUpdateIds: input.insertedUpdateIds,
     linkedContainerIds: input.contentKeyBundle.currentTargets.targets.map(
       (target) => target.containerId,
     ),
@@ -110,7 +99,6 @@ async function toDocumentLinkSetMutationResult(input: {
 }
 
 async function advanceDocumentLinkSet(input: {
-  readonly baseline: DocumentLinkSetMutationRequest["rotationBaseline"];
   readonly documentId: string;
   readonly eventType: "document.link" | "document.unlink";
   readonly executor: DatabaseTransaction;
@@ -122,7 +110,6 @@ async function advanceDocumentLinkSet(input: {
   readonly request: DocumentLinkSetMutationRequest;
   readonly userId: string;
 }) {
-  let stagedBaseline: StagedBaselineCommit | null = null;
   await assertDocumentLinkSetCanAdvance(input);
   await storeVerifiedAccessManifestInTransaction(
     { verifiedManifest: input.manifest },
@@ -142,25 +129,16 @@ async function advanceDocumentLinkSet(input: {
     );
   }
   await markStoredDocumentManifest(input.executor, input.manifest.manifestHash);
-  if (input.baseline) {
-    stagedBaseline = await assertAtomicRotationBaselineCoversCommittedFrontier(
-      input.executor,
-      {
-        baseline: input.baseline,
-        documentId: input.documentId,
-        stage: stagedBaselineRequest(input),
-      },
-    );
-  } else if (input.eventType === "document.link") {
+  if (input.eventType === "document.link") {
     await assertLinkKeepsCommittedContentKeyEpoch({
       contentKeyEpoch: input.request.contentKeyBundle.contentKeyEpoch,
       documentId: input.documentId,
       executor: input.executor,
     });
   }
-  // Under Option C1 (#3588), baseline-free unlinks rotate the content-key
-  // epoch with a verified signedBundle + predecessorBridge + sealedKeyring,
-  // enforced by storeDocumentContentKeyBundleInTransaction below.
+  // Under Option C1 (#3588), unlinks always rotate the content-key epoch with
+  // a verified signedBundle + predecessorBridge + sealedKeyring, enforced by
+  // storeDocumentContentKeyBundleInTransaction below.
   const contentKeyBundle = await storeDocumentContentKeyBundleInTransaction(
     toStoredContentKeyBundleInput(
       input.documentId,
@@ -176,7 +154,7 @@ async function advanceDocumentLinkSet(input: {
     ),
     input.executor,
   );
-  return { contentKeyBundle, stagedBaseline };
+  return { contentKeyBundle };
 }
 
 async function lockDocumentLinkSetMutationFrontier(input: {
@@ -236,43 +214,6 @@ async function appendRepairedRosterProfileChanges(
   }
 }
 
-async function appendMutationRotationBaseline(
-  input: MutateDocumentLinkSetWithExecutorInput,
-  authorization: Awaited<
-    ReturnType<typeof verifyDocumentLinkSetMutationAuthorizationFromRequest>
-  >,
-  {
-    contentKeyBundle,
-    stagedBaseline,
-  }: Awaited<ReturnType<typeof advanceDocumentLinkSet>>,
-  rotationBaseline: NonNullable<
-    DocumentLinkSetMutationRequest["rotationBaseline"]
-  > | null,
-): Promise<readonly string[]> {
-  if (!rotationBaseline) {
-    return [];
-  }
-  return appendAtomicRotationBaseline({
-    baseline: rotationBaseline,
-    contentKeyCommitment: contentKeyBundle.contentKeyCommitment,
-    documentId: input.documentId,
-    executor: input.executor,
-    fingerprint: input.fingerprint,
-    manifest: authorization.manifest,
-    request: input.request,
-    stagedBaseline,
-    userId: input.userId,
-    writeAuthorization: {
-      authorizingContainerPaths: authorization.authorizingContainerPaths,
-      documentKekTargets: verifiedDocumentKekTargetsFromResolved(
-        contentKeyBundle.currentTargets,
-      ),
-      documentManifest: authorization.manifest,
-      principalPolicies: authorization.principalPolicies,
-    },
-  });
-}
-
 /** Bound organization and roster profiles keep their validated link shape. */
 async function assertProfileBindingsPreserved(
   input: Parameters<typeof assertRosterProfileBindingPreserved>[0],
@@ -282,7 +223,6 @@ async function assertProfileBindingsPreserved(
 }
 
 async function commitLinkSetSideEffects(input: {
-  readonly advanced: Awaited<ReturnType<typeof advanceDocumentLinkSet>>;
   readonly authorization: Awaited<
     ReturnType<typeof verifyDocumentLinkSetMutationAuthorizationFromRequest>
   >;
@@ -294,10 +234,7 @@ async function commitLinkSetSideEffects(input: {
     typeof documentMutationAcknowledgement
   >[0];
   readonly repairedRosterProfileBindings: readonly RepairedRosterProfileBinding[];
-  readonly rotationBaseline: NonNullable<
-    DocumentLinkSetMutationRequest["rotationBaseline"]
-  > | null;
-}): Promise<readonly string[]> {
+}): Promise<void> {
   const { manifest } = input.authorization;
   await recordDocumentManifestObservationInTransaction(
     input.mutation.executor,
@@ -307,15 +244,6 @@ async function commitLinkSetSideEffects(input: {
       userId: input.mutation.userId,
     },
   );
-  const insertedUpdateIds = await appendMutationRotationBaseline(
-    input.mutation,
-    input.authorization,
-    input.advanced,
-    input.rotationBaseline,
-  );
-  // Touch containers after baseline insertion so container row locks stay
-  // short and `skipDocumentTouch` reflects actual inserted updates (whose
-  // `count_document_updates` trigger already stamped `documents`).
   await recordDocumentLinkSetChange({
     documentId: input.mutation.documentId,
     executor: input.mutation.executor,
@@ -323,7 +251,6 @@ async function commitLinkSetSideEffects(input: {
       input.mutation.eventType === "document.unlink",
     linkedContainerIds: manifest.state.linkedContainerIds,
     previousLinkedContainerIds: input.previousManifest.state.linkedContainerIds,
-    ...(insertedUpdateIds.length > 0 ? { skipDocumentTouch: true } : {}),
   });
   await applyDocumentLinkBlobRewraps({
     ...input.mutation,
@@ -333,7 +260,6 @@ async function commitLinkSetSideEffects(input: {
     input.mutation.executor,
     input.repairedRosterProfileBindings,
   );
-  return insertedUpdateIds;
 }
 
 /**
@@ -403,23 +329,18 @@ async function mutateDocumentLinkSetWithExecutor(
       documentId: input.documentId,
       executor: input.executor,
     });
-    const rotationBaseline = requireMutationRotationBaseline(input);
-    const advanced = await advanceDocumentLinkSet({
+    const { contentKeyBundle } = await advanceDocumentLinkSet({
       ...input,
-      baseline: rotationBaseline ?? undefined,
       lockedHead: lockedHeads.documentHead,
       manifest,
       previousManifest,
     });
-    const { contentKeyBundle } = advanced;
-    const insertedUpdateIds = await commitLinkSetSideEffects({
-      advanced,
+    await commitLinkSetSideEffects({
       authorization,
       blobRewraps,
       mutation: input,
       previousManifest,
       repairedRosterProfileBindings,
-      rotationBaseline,
     });
 
     return {
@@ -428,7 +349,6 @@ async function mutateDocumentLinkSetWithExecutor(
         containerRekeys,
         contentKeyBundle,
         documentId: input.documentId,
-        insertedUpdateIds,
         manifest,
         targetContainerPath: authorization.targetContainerPath,
       }),

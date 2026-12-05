@@ -324,9 +324,9 @@ async function unwrapRemainingHistoricalEpochs(input: {
 }
 
 async function handleRemainingHistoricalFailures(input: {
+  readonly allowUnavailableEpochKeys?: boolean | undefined;
   readonly contentKeysByEpoch: ReadonlyMap<number, Uint8Array>;
   readonly failedEpochs: readonly HistoricalEpochUnwrapFailure[];
-  readonly historyMode?: "raw" | undefined;
   readonly onRawHistoryUnavailable?: RawHistoryUnavailableValidator | undefined;
   readonly response: DocumentSyncResponse;
 }): Promise<void> {
@@ -335,7 +335,7 @@ async function handleRemainingHistoricalFailures(input: {
     | undefined;
   for (const failure of input.failedEpochs) {
     if (
-      input.historyMode === "raw" &&
+      input.allowUnavailableEpochKeys === true &&
       isRawHistoryUnavailableCause(failure.error)
     ) {
       unavailableRawHistory ??= {
@@ -361,12 +361,12 @@ async function handleRemainingHistoricalFailures(input: {
 
 export async function unwrapDocumentSyncResponseContentKeys(
   input: {
+    allowUnavailableEpochKeys?: boolean | undefined;
     currentContentKey: Uint8Array;
     /** The bundle the sync was planned against; it wraps `currentContentKey`. */
     currentContentKeyBundle: DocumentContentKeyBundleResponse;
     dekLogApi?: DocumentDekLogApi | undefined;
     execSql?: ExecSql | undefined;
-    historyMode?: "raw" | undefined;
     /** @internal Validate every decryptable sibling before raw availability wins. */
     onRawHistoryUnavailable?: RawHistoryUnavailableValidator | undefined;
     response: DocumentSyncResponse;
@@ -454,9 +454,9 @@ export async function unwrapDocumentSyncResponseContentKeys(
     writerProjection: input.writerProjection,
   });
   await handleRemainingHistoricalFailures({
+    allowUnavailableEpochKeys: input.allowUnavailableEpochKeys,
     contentKeysByEpoch,
     failedEpochs,
-    historyMode: input.historyMode,
     onRawHistoryUnavailable: input.onRawHistoryUnavailable,
     response: input.response,
   });

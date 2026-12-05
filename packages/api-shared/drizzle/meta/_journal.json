@@ -190,6 +190,13 @@
       "when": 1796429824042,
       "tag": "0026_document_content_key_bundles",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796441506975,
+      "tag": "0027_drop_document_rotation_baselines",
+      "breakpoints": true
     }
   ]
 }

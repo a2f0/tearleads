@@ -160,7 +160,6 @@ test("the job list shows each schedule, latest run, and health, and is audited",
   expect(nextRun.getTime()).toBeGreaterThan(Date.parse(body.generatedAt));
   expect(storage?.steps.map((step) => step.name)).toEqual([
     "blobGarbageCollection",
-    "documentBaselineStageCleanup",
     "jobRunRetention",
   ]);
   expect(storage?.health).toBe("running");

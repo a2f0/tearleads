@@ -263,7 +263,7 @@ test("authenticated raw history reports a retained epoch with no predecessor key
     const materializedPlan = await buildMaterializedDocumentSyncPlan({
       author: fixture.author,
       execSql,
-      historyMode: "raw",
+      historyVerification: true,
       localVersionVector: null,
       pendingUpdates: [],
       resolveProjectionUserKey: fixture.resolveProjectionUserKey,
@@ -286,7 +286,6 @@ test("authenticated raw history reports a retained epoch with no predecessor key
     });
 
     const syncInput = {
-      baselineGroupRun: null,
       execSql,
       materializedPlan,
       recoveryPendingUpdatesById: new Map(),

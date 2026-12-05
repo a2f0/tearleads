@@ -121,8 +121,7 @@ Edit(rt) ==
   /\ UNCHANGED << server, lane, sent, toRekey >>
 
 (* A remote-reset outbox row: the runtime's full history, never mergeable.  *)
-(* A rotation baseline is built for the request that rotates and never     *)
-(* queued, so no other queued row carries a whole history.                 *)
+(* No other queued row carries a whole history.                             *)
 QueueFullState(rt) ==
   /\ doc[rt] # {}
   /\ nextSeq <= MaxRows

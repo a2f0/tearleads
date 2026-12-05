@@ -75,10 +75,6 @@ Write surfaces:
 | Unlink document from container | `POST /documents/:documentId/unlink` | `DocumentLinkSetMutationRequest` |
 | Purge a document | `POST /documents/:documentId/purge` | [`DocumentPurgeRequest`](../packages/validators/src/request/document.ts) |
 | Sync encrypted Loro updates | `POST /documents/:documentId/sync` | [`DocumentSyncRequest`](../packages/validators/src/request/documentSyncSchema.ts) |
-| Open a staged rotation baseline | `POST /documents/:documentId/baseline-stages` | [`DocumentBaselineStageOpenRequest`](../packages/validators/src/request/documentBaselineStage.ts) |
-| Upload a staged rotation-baseline segment | `PUT /documents/:documentId/baseline-stages/:baselineId/segments/:segmentIndex` | `DocumentSyncOutgoingUpdate` |
-| Attach a write header to a staged baseline segment | `PUT /documents/:documentId/baseline-stages/:baselineId/segments/:segmentIndex/write-header` | [`DocumentBaselineStageWriteHeaderRequest`](../packages/validators/src/request/documentBaselineStage.ts) |
-| Discard a staged rotation baseline | `DELETE /documents/:documentId/baseline-stages/:baselineId` | n/a |
 | Initiate multipart blob stage (returns the first parts' upload sources) | `POST /blobs/stages/multipart` | [`InitiateMultipartBlobStageRequest`](../packages/validators/src/request/blob.ts) |
 | Authorize a later or renewed direct multipart blob part | `POST /blobs/stages/multipart/:stageId/parts/:partNumber/upload` | [`MultipartBlobPartUploadRequest`](../packages/validators/src/operation/multipartPartUploads.ts) |
 | Bind or replace blob attachment (completes a staged upload) | `POST /blobs/:blobId/attachment-bindings` | [`BlobAttachmentBindRequest`](../packages/validators/src/request/blob.ts) |
@@ -99,7 +95,7 @@ Read surfaces:
 | Query container writer projections | `POST /containers/writer-projections/query` |
 | Page a container's KEK rotation log | `GET /containers/:containerId/kek-log` |
 | Query document writer projections | `POST /documents/writer-projections/query` |
-| Get staged rotation-baseline status | `GET /documents/:documentId/baseline-stages/:baselineId` |
+| Page a document's DEK rotation log | `GET /documents/:documentId/dek-log` |
 | Get a document purge proof | `GET /documents/:documentId/purge` |
 | Get document edit attribution | `GET /documents/:documentId/attribution` |
 | List document attribution ranges | `GET /documents/:documentId/attribution/ranges` |
@@ -125,10 +121,9 @@ optional `contentKeyBundle`, optional `containerRekeys`, `inlineRekeyCommitId`
 exactly when that rekey array is non-empty, optional
 `authorizingContainerPathRefs`, `localVersionVector`, optional `minLsn`,
 required `supportsPullPagination: true`, optional `pullCursor`, optional
-`maxPageUpdates`, optional `historyMode: "raw"`, optional
-`processedThroughUpdateId`, optional `baselineStageId`, and `outgoingUpdates[]`
+`maxPageUpdates`, optional `processedThroughUpdateId`, and `outgoingUpdates[]`
 with a per-update `writeHeader`.
-Cursor continuations and raw-history pulls are read-only. The path references
+Cursor continuations are read-only. The path references
 identify signed [container manifests](./glossary/access.md#access-manifest) already
 held by the API; the expected link-set hash pins the server-resolved
 [document manifest](./glossary/access.md#document-link-set-manifest). Responses
@@ -311,7 +306,7 @@ The service layer covers these route-backed capabilities:
 - container creation, metadata-document creation, listing, sharing,
   [rekey](./glossary/keys.md#rekey), movement, re-citation, deletion, KEK-log reads,
   replacement lineage, and document listing
-- document creation, sync storage, rotation-baseline stages, purge,
+- document creation, sync storage, DEK-log reads, purge,
   [writer projection](./glossary/sync.md#writer-projection), and edit attribution
 - document attachment listing
 - document link and unlink mutations

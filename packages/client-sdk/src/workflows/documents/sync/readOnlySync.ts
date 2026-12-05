@@ -22,10 +22,6 @@ import type {
   SyncRemoteDocumentResult,
 } from "../../../data/documents/shared/sync/documentSyncTypes";
 import {
-  continuedBaselineGroupRun,
-  pullPageRequest,
-} from "../../../data/documents/shared/sync/pullContinuation";
-import {
   type DocumentSyncPullContinuation,
   resolvePullContinuationMinLsn,
 } from "../../../data/documents/shared/sync/syncPagination";
@@ -78,11 +74,12 @@ async function completeReadOnlyRemoteDocumentSyncWithProjection(
     author: input.author,
     dekLogApi: extractDocumentDekLogApi(input.apiClient),
     execSql: input.execSql,
-    historyMode: input.historyMode,
-    ...pullPageRequest(input.localVersionVector, input.pullContinuation),
+    historyVerification: input.historyVerification,
+    localVersionVector: input.localVersionVector,
     maxPageUpdates: input.maxPageUpdates,
     minLsn: resolvePullContinuationMinLsn(input.pullContinuation, input.minLsn),
     processedThroughUpdateId: input.processedThroughUpdateId,
+    pullCursor: input.pullContinuation?.cursor,
     onSyncTrace: input.onSyncTrace,
     pendingUpdates: [],
     signedAt: input.signedAt,
@@ -93,10 +90,6 @@ async function completeReadOnlyRemoteDocumentSyncWithProjection(
 
   const result = await syncRemoteDocumentResultFromResponse({
     ...projectionVerificationOptions(input),
-    baselineGroupRun: continuedBaselineGroupRun(
-      input.pullContinuation,
-      materializedPlan.plan.request.pullCursor,
-    ),
     dekLogApi: extractDocumentDekLogApi(input.apiClient),
     execSql: input.execSql,
     materializedPlan,
@@ -169,7 +162,7 @@ function parsePersistedDocumentSyncState(
 async function buildReadOnlyDocumentSyncPlanFromPersistedState(input: {
   author: DocumentCreateAuthor;
   documentId: string;
-  historyMode?: "raw" | undefined;
+  historyVerification?: boolean | undefined;
   localVersionVector: string | null;
   maxPageUpdates?: number | undefined;
   minLsn?: string | undefined;
@@ -192,12 +185,13 @@ async function buildReadOnlyDocumentSyncPlanFromPersistedState(input: {
     documentId: input.documentId,
     documentKekTargets: persisted.documentKekTargets,
     documentManifest: persisted.documentManifest,
-    historyMode: input.historyMode,
-    ...pullPageRequest(input.localVersionVector, input.pullContinuation),
+    historyVerification: input.historyVerification,
+    localVersionVector: input.localVersionVector,
     maxPageUpdates: input.maxPageUpdates,
     minLsn: resolvePullContinuationMinLsn(input.pullContinuation, input.minLsn),
     outgoingUpdates: [],
     processedThroughUpdateId: input.processedThroughUpdateId,
+    pullCursor: input.pullContinuation?.cursor,
     signedAt: input.signedAt,
   });
   const request = limitDocumentSyncRequestBytes(plan.request);
@@ -218,7 +212,7 @@ interface ReadOnlyDocumentSyncCompletionInput {
   author: DocumentCreateAuthor;
   documentId: string;
   execSql: ExecSql;
-  historyMode?: "raw" | undefined;
+  historyVerification?: boolean | undefined;
   localVersionVector: string | null;
   maxPageUpdates?: number | undefined;
   minLsn?: string | undefined;
@@ -257,7 +251,7 @@ async function tryCompleteReadOnlyRemoteDocumentSyncWithProjection(input: {
   } catch (error) {
     return handleReadOnlyProjectionCompletionError(error, {
       allowCachedProjectionRefresh: input.allowCachedProjectionRefresh,
-      historyMode: input.completion.historyMode,
+      historyVerification: input.completion.historyVerification,
     });
   }
 }
@@ -283,7 +277,7 @@ async function completeReadOnlyRemoteDocumentSyncWithUpdates(
     return { kind: "completed", result: null };
   }
   const canRefreshProjection =
-    input.historyMode === "raw" || Boolean(reusableWriterProjection);
+    input.historyVerification === true || Boolean(reusableWriterProjection);
   let result:
     | DocumentRawHistoryUnavailableError
     | SyncRemoteDocumentResult
@@ -400,7 +394,10 @@ async function syncReadOnlyRemoteDocumentFromPersistedState(
         documentId: input.documentId,
         status: submitted.status,
       });
-      assertRawContinuationCanRetry(input.historyMode, input.pullContinuation);
+      assertRawContinuationCanRetry(
+        input.historyVerification,
+        input.pullContinuation,
+      );
       return { kind: "not_completed" };
     }
 

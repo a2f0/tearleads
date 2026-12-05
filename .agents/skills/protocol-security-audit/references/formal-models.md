@@ -64,7 +64,6 @@ bun run agent:run -- bun run check:protocol-models
 bun run agent:run -- bun run check:protocol-negative-controls
 bun run agent:run -- bun run lint:formal-maps
 bun run agent:run -- bun run check:no-brick-projection
-bun run agent:run -- bun run check:protocol-traces
 bun run agent:run -- bun run check:protocol-projection
 ```
 

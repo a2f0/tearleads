@@ -72,8 +72,7 @@ function createRemoteHistoryApiClient(
     ): Promise<DocumentSyncResponse> => {
       if (
         input.requireRawHistory !== false &&
-        (request.historyMode !== "raw" ||
-          request.localVersionVector !== null ||
+        (request.localVersionVector !== null ||
           request.outgoingUpdates.length !== 0)
       ) {
         throw new Error("Expected complete read-only raw history sync request");

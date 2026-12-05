@@ -69,8 +69,8 @@ export interface SyncRemoteDocumentRequest {
   /** Overrides automatic ancestor repair for each submission's current projection. */
   buildContainerRekeys?: DocumentSyncContainerRekeyBuilder;
   documentId: string;
-  /** Explicit read-only pull of the full retained update history. */
-  historyMode?: "raw" | undefined;
+  /** Client-local read-only pull of the full retained update history. */
+  historyVerification?: boolean | undefined;
   localVersionVector: string | null;
   /**
    * The most updates a page may hold, while the document isolates updates a

@@ -22,19 +22,11 @@ test("character blame section lists live-character counts per writer", () => {
           writerUserId: "writer-1",
           writerKeyFingerprint: "fingerprint-1",
           characterCount: 8,
-          directCharacterCount: 8,
-          baselineCharacterCount: 0,
-          hasDirectAuthority: true,
-          hasBaselineAuthority: false,
         },
         {
           writerUserId: "writer-2",
           writerKeyFingerprint: "fingerprint-2",
           characterCount: 3,
-          directCharacterCount: 0,
-          baselineCharacterCount: 3,
-          hasDirectAuthority: false,
-          hasBaselineAuthority: true,
         },
       ],
       totalCharacterCount: 13,
@@ -47,8 +39,7 @@ test("character blame section lists live-character counts per writer", () => {
   );
 
   expect(view.getByText("8 characters")).toBeTruthy();
-  // A baseline-only writer is flagged re-asserted.
-  expect(view.getByText("3 characters (re-asserted)")).toBeTruthy();
+  expect(view.getByText("3 characters")).toBeTruthy();
   // Characters no segment covers get their own row.
   expect(view.getByText("Unattributed")).toBeTruthy();
   expect(view.getByText("2 characters")).toBeTruthy();
@@ -138,30 +129,6 @@ test("blame section renders prose runs tinted per writer with a legend", () => {
   // repeats it, so the identity appears more than once.
   expect(view.getAllByTitle("alice · fp-alice").length).toBeGreaterThan(0);
   expect(view.getAllByTitle("bob · fp-bob").length).toBeGreaterThan(0);
-});
-
-test("blame section flags a re-asserted run on its tooltip", () => {
-  const documentInfo = createDocumentInfo({
-    attachments: [],
-    remoteInfo: createRemoteInfo([], [], undefined, [
-      {
-        startIndex: 0,
-        endIndex: 4,
-        text: "base",
-        writerUserId: "alice",
-        writerKeyFingerprint: "fp-alice",
-        authorityKind: "baseline",
-      },
-    ]),
-  });
-
-  const view = render(
-    createElement(ExplorerDocumentInfoBlameSection, { documentInfo }),
-  );
-
-  expect(view.getByText("base").getAttribute("title")).toBe(
-    "alice · fp-alice (re-asserted)",
-  );
 });
 
 test("blame section renders an unattributed run with its legend entry", () => {

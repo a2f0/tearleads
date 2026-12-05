@@ -212,7 +212,7 @@ test("a link must repeat the commitment of the epoch it carries", async () => {
   expect(linked.status).toBe(200);
 });
 
-test("an unlink opens its epoch under a new commitment its baseline must carry", async () => {
+test("an unlink opens its epoch under a new commitment that subsequent updates must carry", async () => {
   const { created, owner, root } = await ownedDocument();
   const honest = await createSignedDocumentSyncRequest({
     created,
@@ -243,31 +243,22 @@ test("an unlink opens its epoch under a new commitment its baseline must carry",
     created.id,
     2,
   );
-  const unlink = (rotationBaselineContentKeyCommitment?: string) =>
-    buildDocumentUnlinkRequest({
-      child,
-      linkedDocument,
-      owner,
-      root,
-      rotationBaselineContentKeyCommitment,
-    });
-
-  // A baseline still encrypted under the old key would leave every reader of
-  // the new epoch unable to open the history it carries.
-  const refused = await postJson(
+  const unlinkRequest = await buildDocumentUnlinkRequest({
+    child,
+    linkedDocument,
+    owner,
+    root,
+  });
+  const unlinkedResponse = await postJson(
     owner.token,
     `/documents/${created.id}/unlink`,
-    await unlink(created.contentKeyBundle.contentKeyCommitment),
+    unlinkRequest,
   );
-  expect(refused.status).toBe(400);
-  expect((await refused.json()).error).toBe(ENVELOPE_MISMATCH);
-
-  const unlinked = await postJson(
-    owner.token,
-    `/documents/${created.id}/unlink`,
-    await unlink(),
+  expect(unlinkedResponse.status).toBe(200);
+  const unlinkedDocument = withDocumentMutationArtifacts(
+    unlinkRequest,
+    await unlinkedResponse.json(),
   );
-  expect(unlinked.status).toBe(200);
   expect(await storedCommitments(created.id)).toEqual([
     {
       contentKeyCommitment: created.contentKeyBundle.contentKeyCommitment,
@@ -275,4 +266,30 @@ test("an unlink opens its epoch under a new commitment its baseline must carry",
     },
     { contentKeyCommitment: rotatedCommitment, contentKeyEpoch: 2 },
   ]);
+
+  // An epoch-2 update still encrypted under the epoch-1 key must be refused.
+  const staleKeySync = await createSignedDocumentSyncRequest({
+    contentKeyBundle: unlinkedDocument.contentKeyBundle,
+    contentKeyCommitment: created.contentKeyBundle.contentKeyCommitment,
+    created: unlinkedDocument as unknown as typeof created,
+    owner,
+    root,
+  });
+  const refused = await postDocumentSync(
+    owner,
+    created.id,
+    staleKeySync.request,
+  );
+  expect(refused.status).toBe(400);
+  expect((await refused.json()).error).toBe(ENVELOPE_MISMATCH);
+
+  const rotatedKeySync = await createSignedDocumentSyncRequest({
+    contentKeyBundle: unlinkedDocument.contentKeyBundle,
+    created: unlinkedDocument as unknown as typeof created,
+    owner,
+    root,
+  });
+  expect(
+    (await postDocumentSync(owner, created.id, rotatedKeySync.request)).status,
+  ).toBe(200);
 });

@@ -1,16 +1,12 @@
 import { Buffer } from "node:buffer";
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
-import {
-  documentBaselineSegments,
-  documentUpdates,
-} from "@tearleads/api-shared/schema";
+import { documentUpdates } from "@tearleads/api-shared/schema";
 import type { WriteHeader } from "@tearleads/crypto";
 import type { DocumentOutgoingUpdate } from "@tearleads/validators/request";
-import { type AnyColumn, eq, inArray, sql } from "drizzle-orm";
+import { type AnyColumn, inArray, sql } from "drizzle-orm";
 import { listDocumentContentWriteHeaders } from "../../../access/read/documentContentKeyStore";
 import { storeDocumentContentWriteHeader } from "../../../access/write/documentContentKeyStore";
 import { claimDocumentPeers } from "../../../documents/documentPeerOwners";
-import { storedDocumentUpdatePayload } from "../../../documents/documentUpdatePageRows";
 import { insertDocumentUpdateSpans } from "../../../documents/documentUpdateSpans";
 import { uniqueSortedStrings } from "../../../utils/array";
 import { requestHeaderSigner } from "../../signerPublicKey";
@@ -27,39 +23,17 @@ import {
   uniqueOutgoingUpdates,
   verifyOutgoingWriteHeader,
 } from "./outgoingUpdateVerification";
-import {
-  assertStagedBaselinePromotable,
-  type PromoteStagedBaselineSegmentsInput,
-  promoteStagedBaselineSegments,
-} from "./stagedBaselinePromotion";
 import type { AppendDocumentUpdatesInput } from "./types";
 
 /**
  * Dedup, idempotent-retry matching, and insertion of a sync request's outgoing
- * updates; a rotation baseline's segments are marked on their own update
- * rows. Split from syncDocument.ts, which keeps the transaction
+ * updates. Split from syncDocument.ts, which keeps the transaction
  * orchestration; per-update verification lives in outgoingUpdateVerification.
  * One insert takes the request's new updates in request order, so their
- * sequences rise in that order and a baseline's segments are served as sent.
+ * sequences rise in that order.
  */
 function documentUpdateByteLength(update: DocumentOutgoingUpdate): number {
   return Buffer.byteLength(update.encryptedData, "utf8");
-}
-
-/**
- * A rotation baseline's segments carry their group fields on their update
- * rows, so the redirect, sync response, and edit attribution find the group
- * without a second insert. Only updates this transaction inserts are
- * written, so a retried segment never changes a committed row.
- */
-function baselineSegmentColumns(update: DocumentOutgoingUpdate) {
-  return {
-    baselineCoversThroughUpdateId: update.coversThroughUpdateId ?? null,
-    baselineId: update.baselineId ?? null,
-    baselineSegmentCount: update.baselineSegmentCount ?? null,
-    baselineSegmentIndex: update.baselineSegmentIndex ?? null,
-    baselineSegmentsDigest: update.baselineSegmentsDigest ?? null,
-  };
 }
 
 function acceptedOutgoingUpdateIds(
@@ -73,12 +47,11 @@ function acceptedOutgoingUpdateIds(
 
 /**
  * A request's updates are committed in request order: a pull serves by
- * `sequence`, a rotation baseline's segments are read back as a group in it,
- * and a redirect starts at the group's first. One multi-row insert assigns
- * the identity column in row order in practice, which Postgres does not
- * promise, so the order is checked from the rows it returned. A request
- * whose rows came back out of order is refused as a coded conflict
- * (`documentUpdatesStoredOutOfOrder`), and its transaction rolls back.
+ * `sequence`. One multi-row insert assigns the identity column in row order
+ * in practice, which Postgres does not promise, so the order is checked from
+ * the rows it returned. A request whose rows came back out of order is
+ * refused as a coded conflict (`documentUpdatesStoredOutOfOrder`), and its
+ * transaction rolls back.
  */
 export function assertStoredInRequestOrder(
   updates: readonly Pick<DocumentOutgoingUpdate, "id">[],
@@ -129,7 +102,6 @@ async function insertNewDocumentUpdates(input: {
         partialEndVersionVector: update.partialEndVersionVector,
         dependencyVersionVector: update.dependencyVersionVector,
         plaintextHash: update.plaintextHash,
-        ...baselineSegmentColumns(update),
       })),
     )
     .onConflictDoNothing({ target: documentUpdates.id })
@@ -165,7 +137,7 @@ async function loadExistingDocumentUpdateRows(input: {
         documentUpdates.dependencyVersionVector,
       ),
       documentId: documentUpdates.documentId,
-      encryptedDataSha256: sql<string>`encode(sha256(convert_to(${storedDocumentUpdatePayload}, 'UTF8')), 'hex')`,
+      encryptedDataSha256: contentSha256(documentUpdates.encryptedData),
       id: documentUpdates.id,
       partialEndVersionVectorSha256: contentSha256(
         documentUpdates.partialEndVersionVector,
@@ -176,10 +148,6 @@ async function loadExistingDocumentUpdateRows(input: {
       plaintextHashSha256: contentSha256(documentUpdates.plaintextHash),
     })
     .from(documentUpdates)
-    .leftJoin(
-      documentBaselineSegments,
-      eq(documentBaselineSegments.updateId, documentUpdates.id),
-    )
     .where(inArray(documentUpdates.id, input.updateIds));
 
   for (const row of existingRows) {
@@ -307,49 +275,6 @@ async function verifyAndCollectNewOutgoingUpdates(input: {
   return newUpdates;
 }
 
-/**
- * A request that commits a staged baseline carries the group's final
- * segment, which the loop above has just verified in full. The staged
- * segments are committed before the request's own updates are inserted:
- * the final segment starts every peer where they end and depends on them,
- * and their rows must take the lower sequences, so a reader pages the group
- * in index order with nothing between.
- */
-function stagedBaselinePromotion(input: {
-  readonly acceptedHeaderHashes: ReadonlyMap<
-    string,
-    { readonly header: WriteHeader }
-  >;
-  readonly appendInput: AppendDocumentUpdatesInput;
-  readonly newUpdates: readonly DocumentOutgoingUpdate[];
-}): PromoteStagedBaselineSegmentsInput | null {
-  const { appendInput } = input;
-  const commit = appendInput.stagedBaseline;
-  if (!commit) return null;
-  const finalHeader = input.acceptedHeaderHashes.get(commit.final.id)?.header;
-  if (
-    !finalHeader ||
-    !appendInput.writeAuthorization ||
-    !input.newUpdates.some((update) => update.id === commit.final.id)
-  ) {
-    throw new DocumentMutationError(
-      "Document rotation baseline was not inserted",
-      409,
-    );
-  }
-  return {
-    accessEpoch: appendInput.accessEpoch,
-    authorizationTargets:
-      appendInput.writeAuthorization.documentKekTargets.targets,
-    commit,
-    contentKeyCommitment: appendInput.contentKeyCommitment,
-    documentId: appendInput.documentId,
-    executor: appendInput.executor,
-    finalHeader,
-    userId: appendInput.userId,
-  };
-}
-
 export async function appendDocumentUpdates(
   input: AppendDocumentUpdatesInput,
 ): Promise<AppendDocumentUpdatesResult> {
@@ -388,24 +313,12 @@ export async function appendDocumentUpdates(
     existingRowsById,
     outgoingUpdates,
   });
-  // Everything that can refuse the request is asked before the stage is
-  // promoted: whether the stage can commit, then whether the request's own
-  // updates may follow it, judged against the frontier and the owners the
-  // promotion will leave. A refused commit keeps its stage and can be sent
-  // again, so it must not cost the promotion's writes each time.
-  const staged = stagedBaselinePromotion({
-    acceptedHeaderHashes,
-    appendInput: input,
-    newUpdates,
-  });
-  if (staged) await assertStagedBaselinePromotable(staged);
   // Retried ids already committed skip the ownership and dependency checks
   // as they skip the insert; the caller's document head lock spans the checks
   // and the insert.
   const refusal = await claimDocumentPeers(input.executor, {
     documentId: input.documentId,
     documentInsertedInTransaction: input.documentInsertedInTransaction,
-    stagedBaselineId: staged?.commit.stage.id,
     updates: newUpdates,
     userId: input.userId,
   });
@@ -415,7 +328,6 @@ export async function appendDocumentUpdates(
   if (refusal?.kind === "dependency_uncommitted") {
     throw documentDependencyUncommitted(refusal.peerFrontiers);
   }
-  if (staged) await promoteStagedBaselineSegments(staged);
 
   const insertedUpdateIds = await insertNewDocumentUpdates({
     accessEpoch: input.accessEpoch,

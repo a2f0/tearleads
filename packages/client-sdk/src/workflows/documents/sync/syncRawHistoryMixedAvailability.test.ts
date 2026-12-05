@@ -45,7 +45,7 @@ test("decryptable poison outranks an unavailable raw-history sibling", async () 
     const materializedPlan = await buildMaterializedDocumentSyncPlan({
       author: fixture.author,
       execSql,
-      historyMode: "raw",
+      historyVerification: true,
       localVersionVector: null,
       pendingUpdates: [],
       resolveProjectionUserKey: fixture.resolveProjectionUserKey,
@@ -97,10 +97,10 @@ test("decryptable poison outranks an unavailable raw-history sibling", async () 
     });
 
     const error = await unwrapDocumentSyncResponseContentKeys({
+      allowUnavailableEpochKeys: true,
       currentContentKey: materializedPlan.contentKey,
       currentContentKeyBundle: materializedPlan.plan.sourceContentKeyBundle,
       execSql,
-      historyMode: "raw",
       onRawHistoryUnavailable: ({ contentKeysByEpoch, updates }) =>
         validateDecryptableRawHistorySiblings({
           contentKeysByEpoch,
@@ -207,10 +207,10 @@ test("an unresolved update does not outrank raw-history availability", async () 
     };
 
     const error = await unwrapDocumentSyncResponseContentKeys({
+      allowUnavailableEpochKeys: true,
       currentContentKey: materializedPlan.contentKey,
       currentContentKeyBundle: materializedPlan.plan.sourceContentKeyBundle,
       execSql,
-      historyMode: "raw",
       onRawHistoryUnavailable: ({ contentKeysByEpoch, updates }) =>
         validateDecryptableRawHistorySiblings({
           contentKeysByEpoch,

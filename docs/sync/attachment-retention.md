@@ -70,7 +70,7 @@ Consequences:
   old blob bytes remain fetchable for historical replay
 - retained clients may still have local blob bytes in their local cache, but
   that is not a server retention guarantee
-- fresh-client bootstrap uses the current live baseline and live attachments,
+- fresh-client bootstrap replays retained document updates and live attachments,
   not every historical attachment version
 
 ### Pending deletion visibility
@@ -134,7 +134,7 @@ Useful historical attachment retention requires deciding:
 - tombstones for removed attachments
 - whether retained-but-revoked users can keep reading old attachment versions
 - how historical attachment records relate to document update history and
-  rotation baselines
+  content-key rotations
 
 The [container KEK keyring](../glossary/keys.md#container-kek-keyring) partly
 answers how historical blob bytes are keyed after access shrink, and the

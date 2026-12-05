@@ -115,12 +115,11 @@ content the document was created with, and no later edit changes it.
 - `writerUserId` is the signer of the update, verified like any pulled write
   header.
 
-It needs the network: it pulls the first raw-history page from a null version,
+It needs the network: it pulls the first history page from a null version,
 verifies it like any sync page, and replays only the first update in a scratch
 document. It persists nothing and leaves open stores untouched. It resolves to
 `null` while the database is not ready or the device is offline, and when the
-document has no remote record, no updates, or a rotation baseline segment as
-its first update.
+document has no remote record or no updates.
 
 The Continuity seed importer uses it before resuming uploads into a document an
 earlier run created. The current fingerprint cannot show when it was written:
@@ -138,14 +137,12 @@ in
 [`workflows/documents`](../../../packages/client-sdk/src/workflows/documents/);
 external hosts call `documents.verifyHistory`.
 
-It needs the network. It pulls the document's whole
-raw update history from
-a null version, a page at a time. For every update it checks what a sync pass
-checks: the ciphertext and metadata hashes the write header signed, the
-header's signature, that its signer was authorized, and the content key's
-commitment. It judges each page in server order, rebuilds the accepted
-updates in a scratch document, and compares the rebuild with the local
-history.
+It needs the network. It pulls the document's whole update history from a null
+version, a page at a time. For every update it checks what a sync pass checks:
+the ciphertext and metadata hashes the write header signed, the header's
+signature, that its signer was authorized, and the content key's commitment. It
+judges each page in server order, rebuilds the accepted updates in a scratch
+document, and compares the rebuild with the local history.
 
 | `status` | Meaning |
 | --- | --- |
@@ -169,11 +166,10 @@ has not sent is outside it. So is an update the device has not pulled, which
   items, in the shape of
   [edit-attribution](../../sync/advisory-op-spans.md#edit-attribution) ranges
   but built on this device from verified write headers. Each credits a run of
-  one peer's counters to the first accepted update that carried it.
-  `authorityKind` is `direct` when that update was an ordinary signed upload,
-  and `baseline` when only a rotation baseline carried the operations. An
-  operation no range covers is not in the server's history: this device has not
-  sent it, or the server no longer serves it. The result does not say which.
+  one peer's counters to the first accepted update that carried it, with
+  `authorityKind` set to `direct`. An operation no range covers is not in the
+  server's history: this device has not sent it, or the server no longer
+  serves it. The result does not say which.
 - `serverAhead`: the server's history holds operations the local one does
   not.
 - `voidUpdateCount`: served updates left out of the rebuild as
@@ -184,7 +180,7 @@ has not sent is outside it. So is an update the device has not pulled, which
 | `offline` | The device is offline, or has no keys or signed-in author. |
 | `not_synced` | The document has no remote record, or the server holds no update of it. |
 | `epoch_key_unreachable` | An older content key cannot be reached from this device. The result carries `contentKeyEpoch` and the [`DocumentRawHistoryUnavailableError`](../../../packages/client-sdk/src/workflows/documents/syncPlan/syncContentKeys.ts). |
-| `rejected` | A served page failed a signature or integrity check or served a rotation baseline that breaks its [group rules](../../sync/document-rotation-baselines.md#reader-checks), or the server repeated a page cursor. |
+| `rejected` | A served page failed a signature or integrity check, or the server repeated a page cursor. |
 | `unsettled` | This device could not finish reading: a Loro runtime failure, an update the judge held behind one or deferred past its rebuild budget, or a document already reading suspect updates one a page. |
 | `too_large` | The server holds more than 20,000 updates of the document ([limits](../../limits-hard.md#loro-runtime)). |
 | `interrupted` | `options.signal` aborted, the session's scope changed, or a request, or material a check needed, did not arrive. |
@@ -202,18 +198,15 @@ The only rows it writes are
 page, each removed before the next page is requested. As with every window,
 while one is open no other window of the same process counts a death. A
 process that dies while verifying leaves one such row: it counts toward no
-update and no rotation, and the document's next sync pass removes it.
+update, and the document's next sync pass removes it.
 
-A void this device recorded while importing is judged again from the raw
-history, because the device may have reached it from a rotation baseline. A
-void the payload alone decides, and one this device's runtime failed for
-good, stay void.
+A void this device recorded while importing is judged again against the full
+history. A void the payload alone decides, and one this device's runtime failed
+for good, stay void.
 
 It is on-demand work, not a background check:
 
-- It makes one request for every 64 updates or 48 MiB of history, and
-  downloads every rotation baseline ever committed. Each is a group of update
-  segments that carries the whole history again as of its rotation.
+- It makes one request for every 64 updates or 48 MiB of history.
 - The judging, the rebuild, and the final comparison run on the main thread,
   a page at a time.
 - Memory holds the local history, the rebuild, and one page, beside the live
@@ -226,23 +219,19 @@ It is on-demand work, not a background check:
 ## Trust limits
 
 A replay shows this device's copy of the history. Until it is verified it is
-unchecked: history that reached the device through a rotation baseline is
-what that baseline's writer
-[asserted](../../sync/document-rekey-and-audit-history.md#declared-coverage-is-trusted-not-verified).
+unchecked against the server's retained signed updates.
 
 `verified` means this device's copy is, operation for operation and commit
 time for commit time, what a fresh reader builds from the signed updates the
-server serves, each authenticated on this device. A device that started from
-a forged baseline gets `mismatch`, as long as the server still serves the
-genuine updates and the device can reach their keys.
+server serves, each authenticated on this device. A device whose local history
+diverges from the retained signed stream gets `mismatch`, as long as the server
+serves those updates and the device can reach their keys.
 
 It does not mean any of these:
 
 - That the server served everything. A server can leave updates out. One
   this device holds then has no range, the same as an edit it has not sent;
   one it never held is not missed at all.
-- That operations only a rotation baseline carried are genuine. Their range
-  says `baseline`: they are what the baseline's signer asserted.
 - That a time is true. Change times and `signedAt` are
   [self-reported](../../sync/document-rekey-and-audit-history.md#change-times) by
   the writing device, and `createdAt` is the server's own, unsigned. A stop's

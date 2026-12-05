@@ -29,7 +29,6 @@ import {
   type VerifiedDocumentAccessResult,
 } from "./syncAccess";
 import { resolveSyncContentKeyBundle } from "./syncContentKeyBundle";
-import { assertSyncRotationBaselinesSound } from "./syncRotationAdvance";
 import { prepareSyncDocumentTransaction } from "./syncTransactionPreparation";
 import {
   type LockedContainerHeads,
@@ -434,14 +433,6 @@ export async function commitSyncDocumentWrites(
     lockedContainerHeads,
     prelockAccess,
   });
-  // Must run before the bundle store below advances the latest epoch and
-  // before the append inserts any baseline row.
-  const stagedBaseline = await assertSyncRotationBaselinesSound({
-    documentId: input.documentId,
-    executor: input.tx,
-    request: input.request,
-    userId: input.userId,
-  });
   const { contentKeyBundle, servedStaleBundle } =
     await resolveSyncContentKeyBundle({
       createdBundle:
@@ -465,7 +456,6 @@ export async function commitSyncDocumentWrites(
     organizationId: currentTargets.organizationId,
     request: input.request,
     signingAuthority: input.signingAuthority,
-    stagedBaseline,
     userId: input.userId,
     writeAuthorization,
   });

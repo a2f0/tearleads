@@ -23,7 +23,7 @@ import { listMissingSyncUpdatesForResponse } from "../../workflows/documents/mut
 const { API_DATABASE } = process.env;
 const pgTest = test.skipIf(API_DATABASE !== "postgres");
 pgTest(
-  "primary-only direct page and response readers retain committed raw updates",
+  "primary-only direct page and response readers retain committed updates",
   async () => {
     const { DATABASE_URL: connectionString } = process.env;
     if (!connectionString) throw new Error("DATABASE_URL is required");
@@ -98,7 +98,6 @@ pgTest(
             request: {
               ...sync.request,
               outgoingUpdates: [],
-              historyMode: "raw",
             },
           });
           return { page, response };

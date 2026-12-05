@@ -8,11 +8,12 @@ import { MAX_WRITER_PROJECTION_BATCH_ITEMS } from "../request/writerProjectionQu
 import {
   arraySchema,
   boundedNonEmptyArraySchema,
+  boundedPositiveIntegerSchema,
   loosePlainObject,
   nonEmptyArraySchema,
   plainRecordSchema,
-  positiveIntegerSchema,
 } from "../schema";
+import { MAX_CONTAINER_KEY_EPOCH } from "../util/containerKekKeyringWire";
 import {
   containerWriterProjectionQueryResponseUniqueIdsRefinement,
   documentWriterProjectionQueryResponseUniqueIdsRefinement,
@@ -111,7 +112,7 @@ export type ContainerWriterProjectionBatchResultWire = z.infer<
 
 export const PublicContainerManifestPathWireResponseSchema = loosePlainObject({
   containerId: z.string(),
-  containerKeyEpoch: positiveIntegerSchema,
+  containerKeyEpoch: boundedPositiveIntegerSchema(MAX_CONTAINER_KEY_EPOCH),
   path: nonEmptyArraySchema(ManifestHashReferenceSchema),
 });
 

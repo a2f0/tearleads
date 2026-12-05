@@ -5,12 +5,16 @@ import {
   createDocumentWriterProjectionResponse,
   jsonRoundTrip,
 } from "../operation/openApiTestFixtures";
-import { toServedAccessManifestBundle } from "../util";
-import type { DocumentWriterProjectionResponse } from "./documentMutation";
+import { MAX_CONTAINER_KEY_EPOCH, toServedAccessManifestBundle } from "../util";
+import {
+  type DocumentWriterProjectionResponse,
+  PublicContainerManifestPathResponseSchema,
+} from "./documentMutation";
 import {
   decodeDocumentWriterProjectionBatch,
   encodeDocumentWriterProjectionBatch,
 } from "./writerProjectionBatchWire";
+import { PublicContainerManifestPathWireResponseSchema } from "./writerProjectionQuery";
 
 function bundle(manifestHash: string) {
   return { ...createAccessManifestBundle(), manifestHash };
@@ -107,4 +111,45 @@ test("linkedContainerPublicPaths deduplicates bundles, tracks omissions, and rej
       held,
     ),
   ).toBeNull();
+});
+
+test("PublicContainerManifestPath schemas bound containerKeyEpoch to MAX_CONTAINER_KEY_EPOCH", () => {
+  const wireBase = {
+    containerId: "sibling-container",
+    path: ["root", "sibling-leaf"],
+  };
+  const responseBase = {
+    containerId: "sibling-container",
+    path: [bundle("root"), bundle("sibling-leaf")],
+  };
+
+  for (const validEpoch of [1, MAX_CONTAINER_KEY_EPOCH]) {
+    expect(
+      PublicContainerManifestPathWireResponseSchema.safeParse({
+        ...wireBase,
+        containerKeyEpoch: validEpoch,
+      }).success,
+    ).toBe(true);
+    expect(
+      PublicContainerManifestPathResponseSchema.safeParse({
+        ...responseBase,
+        containerKeyEpoch: validEpoch,
+      }).success,
+    ).toBe(true);
+  }
+
+  for (const invalidEpoch of [0, -1, 1.5, MAX_CONTAINER_KEY_EPOCH + 1]) {
+    expect(
+      PublicContainerManifestPathWireResponseSchema.safeParse({
+        ...wireBase,
+        containerKeyEpoch: invalidEpoch,
+      }).success,
+    ).toBe(false);
+    expect(
+      PublicContainerManifestPathResponseSchema.safeParse({
+        ...responseBase,
+        containerKeyEpoch: invalidEpoch,
+      }).success,
+    ).toBe(false);
+  }
 });

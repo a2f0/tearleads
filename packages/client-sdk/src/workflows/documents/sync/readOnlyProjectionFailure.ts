@@ -10,7 +10,7 @@ export function handleReadOnlyProjectionCompletionError(
   error: unknown,
   input: {
     allowCachedProjectionRefresh: boolean;
-    historyMode?: "raw" | undefined;
+    historyVerification?: boolean | undefined;
   },
 ):
   | DocumentRawHistoryUnavailableError
@@ -35,7 +35,10 @@ export function handleReadOnlyProjectionCompletionError(
   // The document-store `document.sync` boundary owns durable reporting; this
   // helper only decides whether an ordinary projection miss is retryable.
   rethrowKeyingVerificationError(error);
-  if (projectionIntegrityErrorCode(error) || input.historyMode === "raw") {
+  if (
+    projectionIntegrityErrorCode(error) ||
+    input.historyVerification === true
+  ) {
     throw error;
   }
   return null;

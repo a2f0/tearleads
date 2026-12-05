@@ -67,7 +67,6 @@
   <text x="26" y="456" class="meta">Server createdAt bounds self-reported</text>
   <text x="26" y="474" class="meta">change times from above</text>
 
-  <text x="16" y="520" class="meta">Unsynced or voided ops stay Unattributed;</text>
-  <text x="16" y="538" class="meta">baseline-only ranges show (re-asserted).</text>
-  <text x="16" y="556" class="meta">Truncated lists (&gt;2,000) omit blame.</text>
+  <text x="16" y="520" class="meta">Unsynced or voided ops stay Unattributed.</text>
+  <text x="16" y="538" class="meta">Truncated lists (&gt;2,000) omit blame.</text>
 </svg>

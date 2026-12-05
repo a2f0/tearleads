@@ -8,23 +8,14 @@ import type {
  * verification on this device found:
  *
  * - `direct`: an ordinary signed upload first carried every one of them.
- * - `baseline`: the server holds them all, but at least one only in a
- *   key-rotation snapshot, so it is what that snapshot's signer asserted.
  * - `partial`: the server holds some of them and not others.
  * - `absent`: the server holds none. The device has not uploaded the change,
  *   or the server no longer serves it; a verification cannot tell which.
  */
-export type DocumentHistoryStopProvenance =
-  | "absent"
-  | "baseline"
-  | "direct"
-  | "partial";
+export type DocumentHistoryStopProvenance = "absent" | "direct" | "partial";
 
 type VerifiedRanges = ReadonlyArray<
-  Pick<
-    DocumentHistoryVerifiedRange,
-    "authorityKind" | "endCounter" | "peerId" | "startCounter"
-  >
+  Pick<DocumentHistoryVerifiedRange, "endCounter" | "peerId" | "startCounter">
 >;
 
 /**
@@ -54,7 +45,5 @@ export function resolveDocumentHistoryStopProvenance(
     coveredThrough = Math.max(coveredThrough, range.endCounter);
   }
   if (coveredThrough < stop.endCounter) return "partial";
-  return overlapping.every((range) => range.authorityKind === "direct")
-    ? "direct"
-    : "baseline";
+  return "direct";
 }

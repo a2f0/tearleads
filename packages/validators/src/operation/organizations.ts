@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { documentSyncRequestRotationRefinement } from "../documentSyncRefinements";
 import { organizationDataUsageResponseRuntimeRefinements } from "../organizationDataUsageRefinements";
 import {
   organizationProvisioningContainerKeyringRefinement,
@@ -106,7 +105,6 @@ export const createOrganizationOperation = defineJsonOperation({
     200: CreateOrganizationResponseSchema,
   },
   runtimeRefinements: [
-    documentSyncRequestRotationRefinement,
     ...organizationProvisioningRequestRuntimeRefinements,
     ...organizationProvisioningResponseRuntimeRefinements,
   ],

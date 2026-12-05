@@ -1,14 +1,14 @@
 import { Buffer } from "node:buffer";
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
-import type { DocumentContentKeyTarget, WriteHeader } from "@tearleads/crypto";
+import {
+  computeDocumentContentRecordMetadataHash,
+  type DocumentContentKeyTarget,
+  type WriteHeader,
+} from "@tearleads/crypto";
 import {
   MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
   MAX_DOCUMENT_SYNC_RESPONSE_UPDATE_PAGE_BYTES,
 } from "@tearleads/validators/util";
-import {
-  storedBaselineSegmentFields,
-  storedDocumentUpdateMetadataHash,
-} from "../../../documents/documentStoredBaselineGroup";
 import type {
   DocumentUpdatePageWriteHeader,
   StoredDocumentUpdate,
@@ -22,22 +22,35 @@ import { writeHeaderRecord } from "./shared/records";
 
 /**
  * A stored update's signed fields are an integrity assertion, never an
- * optional response decoration. Its baseline fields ride on its row; if the
- * row no longer gives the metadata hash its header signs, fail the pull
- * instead of serving a baseline segment as an ordinary update or the
- * reverse. Returns the baseline fields the response carries.
+ * optional response decoration. If the row no longer gives the metadata hash
+ * its header signs, fail the pull instead of serving altered metadata.
  */
 export async function authenticateSyncUpdateMetadataForResponse(
-  update: Parameters<typeof storedDocumentUpdateMetadataHash>[0],
+  update: Pick<
+    StoredDocumentUpdate,
+    | "dependencyVersionVector"
+    | "documentId"
+    | "id"
+    | "partialEndVersionVector"
+    | "partialStartVersionVector"
+    | "plaintextHash"
+  >,
   metadataHash: string,
-): Promise<ReturnType<typeof storedBaselineSegmentFields>> {
-  if ((await storedDocumentUpdateMetadataHash(update)) !== metadataHash) {
+): Promise<void> {
+  const actualHash = await computeDocumentContentRecordMetadataHash({
+    dependencyVersionVector: update.dependencyVersionVector,
+    documentId: update.documentId,
+    partialEndVersionVector: update.partialEndVersionVector,
+    partialStartVersionVector: update.partialStartVersionVector,
+    plaintextHash: update.plaintextHash,
+    updateId: update.id,
+  });
+  if (actualHash !== metadataHash) {
     throw new DocumentMutationError(
       "Document update metadata failed integrity validation",
       409,
     );
   }
-  return storedBaselineSegmentFields(update);
 }
 
 /**
@@ -64,12 +77,10 @@ function toSyncUpdate(
     readonly header: WriteHeader;
     readonly headerHash: string;
   },
-  baselineFields: ReturnType<typeof storedBaselineSegmentFields>,
   expectedTargetHash: string,
 ) {
   return {
     accessEpoch: update.accessEpoch,
-    ...baselineFields,
     id: update.id,
     documentId: update.documentId,
     authorFingerprint: update.authorFingerprint,
@@ -93,19 +104,14 @@ async function toSyncResponseEntry(
   if (!writeHeader) {
     throw new DocumentMutationError("Document write header missing", 409);
   }
-  const baselineFields = await authenticateSyncUpdateMetadataForResponse(
+  await authenticateSyncUpdateMetadataForResponse(
     update,
     writeHeader.header.metadataHash,
   );
 
   return {
     sequence: update.sequence,
-    update: toSyncUpdate(
-      update,
-      writeHeader,
-      baselineFields,
-      expectedTargetHash,
-    ),
+    update: toSyncUpdate(update, writeHeader, expectedTargetHash),
     writeHeader: writeHeader.header,
   };
 }
@@ -191,7 +197,7 @@ export async function listMissingSyncUpdateEntries(input: {
   });
   // A page already fits its response byte floors, which count each entry's
   // write header and authorization targets, so its write headers load as one
-  // set. A baseline segment's group fields ride on its update row.
+  // set.
   return materializeMissingSyncUpdatePageEntries(
     page,
     input.expectedTargetHash,

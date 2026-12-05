@@ -3,7 +3,6 @@ import type {
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
 import { projectionVerificationOptions } from "../../../data/documents/shared/projection/projectionVerificationOptions";
-import type { BaselineGroupRun } from "../../../data/documents/shared/sync/baselineGroupMachine";
 import type {
   MaterializedDocumentSyncPlan,
   SyncRemoteDocumentResult,
@@ -25,8 +24,6 @@ import { syncRemoteDocumentResultFromResponse } from "./syncResponseResult";
 import { traceHealed } from "./syncTrace";
 
 type SubmittedDocumentSyncResultInput = {
-  /** The run the request's pull cursor carried, if it had one. */
-  baselineGroupRun: BaselineGroupRun | null;
   materializedPlan: MaterializedDocumentSyncPlan;
   pendingUpdateIds: readonly string[];
   pullComplete: boolean;
@@ -68,7 +65,6 @@ async function submittedDocumentSyncResult(
 ): Promise<SyncRemoteDocumentResult> {
   const result = await syncRemoteDocumentResultFromResponse({
     ...projectionVerificationOptions(input.sync),
-    baselineGroupRun: input.baselineGroupRun,
     dekLogApi: extractDocumentDekLogApi(input.sync.apiClient),
     execSql: input.sync.execSql,
     materializedPlan: input.materializedPlan,
@@ -171,7 +167,7 @@ export async function resolveSubmittedDocumentSyncResult(
       isKeyingVerificationError(error) && error.code === "missing_dependency";
     if (
       !missingDependency &&
-      (input.sync.historyMode !== "raw" ||
+      (input.sync.historyVerification !== true ||
         !(error instanceof DocumentRawHistoryUnavailableError))
     ) {
       throw error;

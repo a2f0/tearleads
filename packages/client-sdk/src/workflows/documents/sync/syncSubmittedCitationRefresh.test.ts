@@ -12,14 +12,14 @@ import { refreshedCitation } from "../../../../test/helpers/workflows/refreshedC
 import { buildMaterializedDocumentSyncPlan } from "../syncPlan/syncPlanMaterial";
 
 for (const inScope of [false, true]) {
-  for (const historyMode of ["normal", "raw"] as const) {
+  for (const pullKind of ["normal", "verification"] as const) {
     for (const hasFreshEvidence of [false, true]) {
-      test(`a submitted ${historyMode} response refreshes valid citations and refuses unrelated paths (fresh=${hasFreshEvidence}, inScope=${inScope})`, async () => {
+      test(`a submitted ${pullKind} response refreshes valid citations and refuses unrelated paths (fresh=${hasFreshEvidence}, inScope=${inScope})`, async () => {
         const fixture = await createMaterializedSyncFixture({
           nestedContainer: inScope,
         });
         const { close, execSql } = await createTestExecSql(
-          `submitted-citation-${historyMode}`,
+          `submitted-citation-${pullKind}`,
         );
         try {
           const updatePlan = await buildMaterializedDocumentSyncPlan({
@@ -60,7 +60,7 @@ for (const inScope of [false, true]) {
             author: fixture.author,
             documentId: fixture.writerProjection.documentId,
             execSql,
-            historyMode: historyMode === "raw" ? "raw" : undefined,
+            historyVerification: pullKind === "verification" ? true : undefined,
             localVersionVector: null,
             resolveProjectionUserKey: fixture.resolveProjectionUserKey,
             resolveWriterPublicKey: writerKeyResolver(fixture),

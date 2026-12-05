@@ -26,26 +26,21 @@ and is refused on a peer another user owns. A refusal rolls the whole request
 back with 409 `document_sync_peer_owned`, whose `peerFrontiers` name at most
 64 refused peers in canonical order, each with the frontier committed before
 the request. Update ids the document already holds are retries and are not
-judged again. A rotation baseline is judged the same way whether a sync or an
-unlink carries it, so it may re-assert every user's peers but extend only its
-writer's; the unlink's refusal carries the code without `peerFrontiers`. A
-purge deletes the owner rows with the spans. Peers committed before the rule
-were backfilled to the user of their first update, or to the nil id, which no
-user has, when that author names no user. The rule is modeled in
-[`PeerOwnership.tla`](../../formal/document-sync/PeerOwnership.md).
+judged again. A purge deletes the owner rows with the spans. Peers committed
+before the rule were backfilled to the user of their first update, or to the
+nil id, which no user has, when that author names no user. The rule is modeled
+in [`PeerOwnership.tla`](../../formal/document-sync/PeerOwnership.md).
 
 Each update also signs, as `dependencyVersionVector`, the operations its
 payload depends on: its Loro start frontiers, each written as one past the
-operation's counter. A baseline segment depends only on its group's earlier
-segments. In the same walk, before an update's spans, the server checks each
-of its [dependency frontiers](../glossary/sync.md#dependency-frontier) against
-the frontier the walk has reached, which counts earlier updates of the request.
-One past it rolls the request back with 409
+operation's counter. In the same walk, before an update's spans, the server
+checks each of its [dependency frontiers](../glossary/sync.md#dependency-frontier)
+against the frontier the walk has reached, which counts earlier updates of the
+request. One past it rolls the request back with 409
 `document_sync_dependency_uncommitted`, whose `peerFrontiers` name the peers
 the same way. A peer another user owns outranks it, so a request refused for
 both carries `document_sync_peer_owned`. A dependency vector that does not
-decode is refused with 400, and a segment depending outside its group with 409
-`document_sync_baseline_group_invalid`
+decode is refused with 400
 ([dependencies](./peer-ownership.md#dependencies)).
 
 ## Void Updates
@@ -62,8 +57,7 @@ payload is not an update blob, its decoder cannot read it, its dependencies are
 on no earlier accepted update, or it carries other operations under ids the
 reader already holds. That comparison reads both copies of the operations in one
 canonical form, so the runs and changes an import split them into never make an
-honest update void: a baseline segment completing a change the reader holds part
-of is accepted. The reader records it in `document_void_updates`, reports it
+honest update void. The reader records it in `document_void_updates`, reports it
 once as `Documents: sync update voided`, and goes on. A void never fails the
 pass or sets the document's sync failure. A reader whose key is not the
 committed one records no verdict for the update: that is an availability
@@ -71,8 +65,7 @@ failure, and the pass fails as an unwrap failure does. So is a failure of its
 own runtime while it derives keys or decrypts, including an AES-GCM refusal when
 the reader cannot round-trip a canary of the record's size under the same key
 (stage `decrypt_runtime`). A sync pass whose judge (`validateIncomingUpdates`)
-returns no verdicts fails, rather than applying updates nobody judged. A served
-baseline that breaks its group rules also fails the pass and is no void.
+returns no verdicts fails, rather than applying updates nobody judged.
 
 A void whose import changed the scratch history the reader judges against
 forces it to rebuild that history before the next update. Each page may spend
@@ -98,9 +91,9 @@ keeps the remote-update signal pending, and does not pull again at once. A
 later pull judges the update again; like a parked sync failure, it waits for
 the next edit, remote hint, reconnect, start, or refresh rather than a timer.
 In the same process it waits out a retry delay (one minute, doubling to an
-hour) and is not read in the meantime. Rotation, a founding view, and history
-verification judge without recording attempts: a runtime failure there fails
-the operation, counts toward no update, and still marks the process as failed.
+hour) and is not read in the meantime. A founding view and history verification
+judge without recording attempts: a runtime failure there fails the operation,
+counts toward no update, and still marks the process as failed.
 So does a runtime failure while the judge builds the reader's own history
 (the page is held whole) or while a judged page is applied to the live
 document.
@@ -132,13 +125,11 @@ its lifetime's only open one: opening a second stops every window of that
 lifetime counting, in every database it has open, and a death then isolates
 them all. Each sync pass holds a window of its own and settles only that one,
 so a stale pass still running after the store moved to another database
-cannot close the window of the pass that replaced it. Container metadata,
-rotation (its raw history, and the sync that settles queued edits first), and
-a founding view read served updates in windows of their own, claimed and
-isolated the same way; such a window closes once its Loro work on the page is
-over, since it saves no page. A rotation's raw-history window can charge a
-death to the rotation instead of an update (below), and a history verifier's
-charges it to nothing ([window kinds](../limits-hard.md#loro-runtime)). A window
+cannot close the window of the pass that replaced it. Container metadata and a
+founding view read served updates in windows of their own, claimed and isolated
+the same way; such a window closes once its Loro work on the page is over,
+since it saves no page. A history verifier's window charges a death to nothing
+([window kinds](../limits-hard.md#loro-runtime)). A window
 the process outlives, closed by a save or settled without one, clears the
 `loro_runtime` attempts counted toward the updates it read, except one the
 runtime failed on inside it, and except in a history window: the process read
@@ -205,9 +196,8 @@ document held through it (0 exactly when the id is null). After the last page,
 the reader stores both as its
 [processed cursor](../glossary/sync.md#processed-cursor), with the frontier it
 reached and its judge (the void-rules version and the Loro decoder version).
-The count includes the updates the reader voided and those a rotation baseline
-replaced, so a container listing's `metadataUpdateCount` at or below it owes no
-read
+The count includes the updates the reader voided, so a container listing's
+`metadataUpdateCount` at or below it owes no read
 ([container metadata under lost hints](./client-sync-ordering.md#container-metadata-under-lost-hints)).
 A create or registration that commits a container's metadata seed stores the
 cursor that seed stands for
@@ -218,9 +208,7 @@ pull sends the cursor as `processedThroughUpdateId`. The server then starts the
 pull after the cursor's commit position, never past the pull's upper bound, so a
 void update is served once instead of on every pull. An id that is not an update
 of this document is ignored. A cursor needs a non-null `localVersionVector`, so
-a raw-history pull carries none. A first page that starts after a cursor still
-goes straight to the latest readable rotation baseline when the baseline covers
-every update between the cursor and it.
+a history-verification pull from a null version carries none.
 
 The reader withholds its cursor, and the next pull judges everything its
 frontier does not cover again, when:
@@ -295,43 +283,14 @@ model an overclaim and the cursor.
 
 ## Rotations and Unlinks
 
-A rotation re-encrypts the document under a new content key from a
-[rotation baseline](../glossary/keys.md#rotation-baseline), and the API
-refuses one whose segments do not cover the committed frontier. An
-overclaim's ops are in no version, so on its own that check would refuse
-every rotation of the document, and with it every unlink.
-
-The client SDK now rotates content keys using writer-signed DEK bridges and
-keyrings without rebuilding or uploading a rotation baseline. For legacy
-baseline callers still supported by the server until API baseline retirement:
-
-Each baseline signs its author's processed cursor in its final segment's
-content-record metadata as `coversThroughUpdateId`, but only when the history
-it carries holds the frontier the cursor was recorded with, so it holds every
-update the cursor's pull imported and the pull voided the rest. The sync and
-unlink gates weigh only the updates committed after that cursor, and a first
-page goes straight to a baseline when the baseline covers every later update
-it would skip. A baseline without a cursor, or with one the document does not
-hold, must cover every committed update. A container metadata baseline signs
-the cursor its metadata pulls recorded, so an overclaim in a folder's metadata
-does not refuse the folder's rotations. The API stores the cursor on that
-segment's row, where one that is not the signed cursor fails the pull closed.
-
-A document whose every update its author voided has an empty history. Its
-baseline is one empty segment that signs the cursor alone, so the gates weigh
-only the updates after it, and a new reader's first pull is redirected past
-the voids (#3194). The empty segment carries nothing, so no pull serves it,
-though a pull's cursor still reaches it, and it never keeps a later baseline
-from redirecting. The API admits an empty span only as the whole of a baseline
-that signs a cursor. A document never written has no cursor, so its unlink
-carries no baseline and the API requires that no update is committed.
-
-A rotation by a device whose older decoder voids an update a newer one reads
-leaves that update out of the baseline for every reader. That is an accepted
-residual of #3135: greenfield clients are expected to run the current Loro,
-so the case is not designed for.
-[`BaselineCursorCoverage`](../../formal/document-sync/BaselineCursorCoverage.md)
-models the cursor in the server gates and redirect.
+Content-key rotations and unlinks seal historical DEKs in a writer-signed
+predecessor bridge and `sealedKeyring`
+([DocumentKeyringReachability](../../formal/document-sync/DocumentKeyringReachability.md))
+rather than replacing history with a rotation baseline. An overclaimed or voided
+update therefore never blocks a rotation, stale-bundle heal, or unlink. Because
+unlinks no longer replace history with a baseline, fresh installs replay the
+retained update stream directly and void and report any forged update on their
+own under their running judge.
 
 ## Edit Attribution
 
