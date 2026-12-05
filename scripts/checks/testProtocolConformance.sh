@@ -29,7 +29,6 @@ exec bun test \
   protocol/leanTools.test.ts \
   protocol/failFastPool.test.ts \
   protocol/noBrickTraceModule.test.ts \
-  ../packages/api/src/documents/documentBaselineDominanceTraceReplay.test.ts \
   ../packages/crypto/src/keying/transparency/transparencyProofs.test.ts \
   ../packages/crypto/src/keying/transparency/transparencyProofMutations.test.ts \
   ../packages/crypto/src/keying/transparency/transparencyLeanVectors.test.ts \

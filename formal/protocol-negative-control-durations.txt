@@ -370,7 +370,6 @@
 1 void-update-kill-counts-page
 1 void-update-memoizes-runtime-failure
 1 void-update-pull-ignores-cursor
-1 void-update-rotation-kill-counts-update
 1 device-chain-signed-by-inactive-device
 1 device-chain-root-cannot-recover
 1 device-chain-stale-successor-stored

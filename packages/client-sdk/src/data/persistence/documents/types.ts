@@ -112,14 +112,6 @@ export interface DocumentsPersistence
     DocumentDeletionPort<StoredDocumentRecord> {
   readonly orphanBlobs: DocumentOrphanBlobPersistence;
   /**
-   * The adapter guarantees that recovery checkpoint replacement, selection of
-   * covered local history, and rejection of unproven ordinary pending rows
-   * share the guarded `commitDocumentMutation` transaction, which also
-   * advances the canonical recovery generation. An unrelated history tail not covered by the rebuild
-   * must abort that transaction.
-   */
-  readonly supportsAtomicRecoveryHistoryPruning: boolean;
-  /**
    * Move a record onto the fork a peer rebase built, atomically, or write
    * nothing and return false when the record or its history moved past what
    * the rebase read. An adapter without it leaves a peer refusal terminal.

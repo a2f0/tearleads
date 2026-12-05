@@ -148,7 +148,7 @@ test("check:fast runs the model passes unless CI defers them to their own job", 
     for (const command of modelCommands) {
       expect(ci).not.toContain(`${command}\n`);
     }
-    expect(ci).toContain("run check:protocol-traces\n");
+    expect(ci).toContain("run check:protocol-projection\n");
   } finally {
     rmSync(repo.cwd, { recursive: true, force: true });
   }

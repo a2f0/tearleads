@@ -29,8 +29,8 @@ import { buildMaterializedDocumentSyncPlan } from "./syncPlanMaterial";
 test("a reader fails closed when a mixed-epoch batch contains an undecryptable epoch", async () => {
   const { author, contentKey, secretKey, writerProjection } =
     await createMaterializedSyncFixture();
-  const sourceDocument = await createDocument("post-rotation-readable");
-  sourceDocument.getText("text").update("post-rotation readable state");
+  const sourceDocument = await createDocument("mixed-epoch-readable");
+  sourceDocument.getText("text").update("mixed-epoch readable state");
   sourceDocument.commit();
   const updateBytes = exportAllUpdates(sourceDocument);
   const vectors = getUpdateVersionVectors(updateBytes);
@@ -86,9 +86,9 @@ test("a reader fails closed when a mixed-epoch batch contains an undecryptable e
   expect(getImportBlobMetadata(decryptedReadable.updateData).mode).toBe(
     "update",
   );
-  const newcomer = await createDocument("post-rotation-newcomer");
+  const newcomer = await createDocument("mixed-epoch-newcomer");
   importUpdates(newcomer, [decryptedReadable.updateData]);
-  expect(getTextValue(newcomer)).toBe("post-rotation readable state");
+  expect(getTextValue(newcomer)).toBe("mixed-epoch readable state");
   expect(encodeVersionVector(newcomer)).toBe(
     encodeVersionVector(sourceDocument),
   );

@@ -17,10 +17,10 @@ import {
 afterEach(resetMockServer, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 test.each([false, true])(
-  "a queued move recovers beside a held autosave (same context: %s)",
+  "a queued move settles beside a held autosave (same context: %s)",
   async (sameContext) => {
     useTestApiAppHandlers();
-    const db = await createTestExecSql("document-move-busy-retry");
+    const db = await createTestExecSql("document-move-during-autosave");
     let replayPaused = sameContext;
     const delayedDiscovery = new Proxy(db.execSql, {
       apply: async (target, _receiver, args: Parameters<ExecSql>) => {
@@ -39,7 +39,7 @@ test.each([false, true])(
     });
     const sdk = await createHeadlessApiClient(
       delayedDiscovery,
-      "move-busy-retry",
+      "move-during-autosave",
     );
     const coordinator = getOrCreateDomainSyncCoordinator(
       sdk.runtime.input().state.domainScope,
@@ -133,8 +133,8 @@ test.each([false, true])(
             ).toEqual([]),
           { timeout: 15_000 },
         );
-      // Baseline-free DEK-keyring moves do not take the document store's remote
-      // work lock, so the queued move settles even while an autosave is held.
+      // DEK-keyring moves do not take the document store's remote work lock, so
+      // the queued move settles even while an autosave is held.
       await waitForMove();
       release.resolve();
       expect(await coordinator.waitForIdle({ timeoutMs: 10_000 })).toBe(true);

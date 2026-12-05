@@ -396,7 +396,7 @@ bindings before checking unwrapped DEKs against `contentKeyCommitment`, blocking
 server-planted DEKs. Blobs rely on the signed `WriteHeader` `ciphertextHash` and
 AEAD decryption, keeping forged wraps an availability fault. Rotated epochs
 (`>= 2`) persist a write-once `predecessorBridge` and fixed-width
-`sealedKeyring` for O(1) cold-device history without mandatory baselines; on a
+`sealedKeyring` for O(1) cold-device history without rotation baselines; on a
 poisoned keyring or bridge, retained wraps and
 `GET /documents/{documentId}/dek-log` (`WrapBackstop`,
 [`DocumentKeyringReachability.tla`](../../formal/document-sync/DocumentKeyringReachability.tla))
@@ -406,7 +406,9 @@ rotation. For cross-boundary multi-linked documents, `linkedContainerPublicPaths
 structural manifests (`directGrants`, principal/device heads,
 `metadataDocumentId`, parent pins, `containerKeyPublicKey`) and public policy
 evidence for genesis verification, never cleartext names, KEKs, wraps, sealed
-keyrings, or mutation authority.
+keyrings, or mutation authority; read-only readers receive the same signed
+structural manifests for historical `signedBundle`s via
+`documentContainerManifestHistory` under the same boundary.
 Container KEK wraps use ML-KEM-1024 plus AES-GCM sealed to a principal key or
 derived parent KEK public key; predecessor KEKs are sealed under AES-GCM by
 their successor. Rotations write a write-once

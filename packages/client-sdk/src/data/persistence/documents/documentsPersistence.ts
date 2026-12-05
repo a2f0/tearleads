@@ -307,7 +307,6 @@ export const sqlDocumentsPersistence: DocumentsPersistence = {
   },
   ...documentRowQueryPersistence,
   ...documentSyncQueuePersistence,
-  supportsAtomicRecoveryHistoryPruning: true,
   installPeerRebase: installDocumentPeerRebase,
   saveHydratedAttachment,
   settleAttachmentRemovalMarker,

@@ -24,6 +24,7 @@ import {
   signBlobAttachmentWriteHeader,
 } from "../../../data/blobs/attachments/events";
 import {
+  collectBlobContainerKeks,
   verifiedBlobWrapTargetsFromDocumentProjection,
   wrapBlobContentKey,
 } from "../../../data/blobs/attachments/projection";
@@ -40,6 +41,7 @@ import {
   type BlobByteSource,
   createBlobByteSource,
 } from "../../../data/blobs/blobContracts";
+import { assertDocumentKekPathsCurrent } from "../../../data/documents/shared/containerKek";
 import {
   authorizingContainerPathRefs,
   shouldRetryWithFreshProjection,
@@ -52,6 +54,7 @@ import { uniqueSortedStrings } from "../../../data/documents/shared/readers";
 import type { DocumentCreateAuthor } from "../../../data/documents/shared/types";
 import { readCanonicalRecord } from "../../../data/keying/canonicalJson";
 import { requireProjectionUserKeyResolver } from "../../../data/keyingProjectionVerification";
+import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import { resolveBlobMutationWriterProjection } from "../verification/writerProjection";
 import { resolveMultipartUploadOptions } from "./automaticMultipartUpload";
@@ -79,6 +82,7 @@ async function buildBlobAttachmentMaterial(
     partSize: number;
     source: BlobByteSource;
     sourceSnapshot?: BlobSourceSnapshot | undefined;
+    targetSecretKey: UnwrapSecretKey;
     writerProjection?: UploadDocumentAttachmentRequest["writerProjection"];
   } & ProjectionVerificationOptions,
 ): Promise<BlobAttachmentMaterial | null> {
@@ -101,6 +105,16 @@ async function buildBlobAttachmentMaterial(
     documentId: input.documentId,
     writerProjection,
   });
+  assertDocumentKekPathsCurrent(
+    writerProjection,
+    new Set(targets.map((target) => target.containerId)),
+  );
+  const knownContainerKeks = await collectBlobContainerKeks({
+    execSql: input.execSql,
+    secretKey: input.targetSecretKey,
+    writerProjection,
+    ...projectionVerificationOptions(input),
+  });
   const targetHash = await computeBlobContentKeyTargetHash(targets);
   const contentKeyBundle: BlobContentKeyBundleRequest = {
     contentKeyEpoch: input.contentKeyEpoch,
@@ -109,6 +123,7 @@ async function buildBlobAttachmentMaterial(
       blobId: input.blobId,
       contentKey: input.contentKey,
       contentKeyEpoch: input.contentKeyEpoch,
+      knownContainerKeks,
       targets,
       writerProjection,
     }),
@@ -365,9 +380,10 @@ export async function uploadPreparedDocumentAttachment(
   }: PreparedUploadDocumentAttachmentRequest,
 ): Promise<UploadDocumentAttachmentResult | null> {
   const { api: apiClient, execSql } = blobs;
-  // Kept as an unlocked-session precondition gate even though ML-KEM blob
-  // wraps encapsulate solely to each container's signed public wrapping key.
-  requireEncapsulationSecretKey(blobs, "Document attachment upload");
+  const targetSecretKey = requireEncapsulationSecretKey(
+    blobs,
+    "Document attachment upload",
+  );
   if (contentKey.byteLength !== 32) {
     throw new Error("Blob content key must be 32 bytes");
   }
@@ -396,6 +412,7 @@ export async function uploadPreparedDocumentAttachment(
       source,
       sourceSnapshot,
       stillCurrent,
+      targetSecretKey,
       warmReferencedPrincipalPolicies,
       writerProjection: freshWriterProjection,
     });
