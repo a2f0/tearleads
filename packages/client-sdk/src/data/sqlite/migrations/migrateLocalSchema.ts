@@ -22,7 +22,15 @@ import {
 /** The ledger table; a local backup carries it like any other table. */
 export const LOCAL_SCHEMA_MIGRATIONS_TABLE = "local_schema_migrations";
 
-const LEDGER_DDL = `CREATE TABLE IF NOT EXISTS "${LOCAL_SCHEMA_MIGRATIONS_TABLE}" ("version" INTEGER PRIMARY KEY NOT NULL, "name" TEXT NOT NULL, "applied_at" INTEGER NOT NULL)`;
+/**
+ * The local schema migration ledger: one row per recorded step of
+ * `localSchemaMigrations`, the baseline included. `version` numbers the steps
+ * from 1 without gaps, `name` is the step's name, and `applied_at` is when it
+ * was recorded, in milliseconds since the epoch. A database whose ledger runs
+ * past this build's newest step is refused as ahead, and one that names a
+ * different step at some version is refused as diverged (`localSchemaState`).
+ */
+export const LOCAL_SCHEMA_MIGRATIONS_DDL = `CREATE TABLE IF NOT EXISTS "${LOCAL_SCHEMA_MIGRATIONS_TABLE}" ("version" INTEGER PRIMARY KEY NOT NULL, "name" TEXT NOT NULL, "applied_at" INTEGER NOT NULL)`;
 const SAVEPOINT = "local_schema_migration";
 const ENSURE_KEY = "local-schema-migrations";
 
@@ -164,7 +172,7 @@ async function applyPendingSteps(
     await execSql(
       [
         `SAVEPOINT ${SAVEPOINT}`,
-        LEDGER_DDL,
+        LOCAL_SCHEMA_MIGRATIONS_DDL,
         ...recordStepsSql(baseline, now()),
       ].join(";\n"),
     );
@@ -191,7 +199,10 @@ async function applyLocalSchemaState(
     // No user tables yet, so there is nothing to roll back and `verify` has
     // no table to refuse: the ledger and its rows travel in one message.
     await execSql(
-      [LEDGER_DDL, ...recordStepsSql(state.record, now())].join(";\n"),
+      [
+        LOCAL_SCHEMA_MIGRATIONS_DDL,
+        ...recordStepsSql(state.record, now()),
+      ].join(";\n"),
     );
     await verify(execSql);
     return;

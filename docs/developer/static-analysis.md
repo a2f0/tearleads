@@ -310,6 +310,23 @@ the base's newest fails. The rules live in
 [`scripts/checks/apiMigrationHistory.ts`](../../scripts/checks/apiMigrationHistory.ts);
 see [schema migrations](api/api-persistence.md#schema-migrations).
 
+## Database schema reference
+
+`bun run lint:database-reference`, in `check:fast`, regenerates the
+website's database schema reference in memory and fails when
+[`docs/database/postgres.json`](../database/postgres.json) or
+[`docs/database/sqlite.json`](../database/sqlite.json) differs; run
+`bun run generate:database-reference` to rewrite them. Each package describes
+its own schema (`schema:describe` in
+[`packages/api-shared`](../../packages/api-shared/scripts/describeSchema.ts) and
+[`packages/client-sdk`](../../packages/client-sdk/scripts/describeSchema.ts)),
+and
+[`scripts/docs/generateDatabaseReference.ts`](../../scripts/docs/generateDatabaseReference.ts)
+joins that with the doc comments beside each table. The check also fails when a
+table has no doc comment, when a comment names a column or constraint the table
+lacks, or when a schema module declares a table the generator does not see.
+`bun run test:database-reference` covers the comment parsing.
+
 ## Shell scripts
 
 `bun run lint:scripts`, in `check:fast` and the push gate, reads a

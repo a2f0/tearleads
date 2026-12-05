@@ -108,6 +108,8 @@ const ignoredPathPatterns = [
   // Generated or tool-owned files, each kept current by its own generator or
   // drift check rather than edited by hand.
   /^docs\/openapi\.json$/,
+  // `bun run generate:database-reference` writes the schema references.
+  /^docs\/database\/(?:postgres|sqlite)\.json$/,
   /^packages\/validators\/src\/operation\/generatedOpenApi\.ts$/,
   /^formal\/lean\/vectors\/[^/]+\.json$/,
   // `bun run generate:test-timings` rewrites these Bun --timings tables.

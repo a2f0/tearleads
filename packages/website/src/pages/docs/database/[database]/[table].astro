@@ -1,0 +1,215 @@
+---
+import DbText from "../../../../components/database/DbText.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import type { DatabaseId } from "../../../../databaseReference/databaseDocument";
+import {
+  databasePath,
+  databaseReferencePath,
+  tablePath,
+} from "../../../../databaseReference/referencePages";
+import { databaseReferences } from "../../../../databaseReference/sources";
+import Layout from "../../../../layouts/Layout.astro";
+import {
+  databaseReferenceListings,
+  sourceUrl,
+} from "../../../../technicalDocs";
+import "../../../../styles/docs.css";
+import "../../../../styles/apiReference.css";
+import "../../../../styles/apiReferenceFields.css";
+import "../../../../styles/databaseReference.css";
+
+export function getStaticPaths() {
+  return [...databaseReferences].flatMap(([database, reference]) =>
+    reference.document.tables.map((table) => ({
+      params: { database, table: table.name },
+      props: { database, table: table.name },
+    })),
+  );
+}
+
+interface Props {
+  readonly database: DatabaseId;
+  readonly table: string;
+}
+
+const { database, table: name } = Astro.props;
+const reference = databaseReferences.get(database);
+if (reference === undefined) throw new Error(`No ${database} reference`);
+const page = reference.tablePage(name);
+const { table, group } = page;
+const listing = databaseReferenceListings.find(
+  (candidate) => candidate.database === database,
+);
+const indexPath = databasePath(database);
+const kind = table.kind === "virtual" ? "virtual table" : "table";
+const pager = [
+  { rel: "prev", label: "Previous", table: page.neighbours.previous },
+  { rel: "next", label: "Next", table: page.neighbours.next },
+];
+---
+
+<Layout
+  title={`${table.name} | ${listing?.title} | Tearleads`}
+  description={`The ${table.name} ${kind} in the Tearleads ${reference.document.title} database: its columns, keys, and indexes.`}
+>
+  <article class="site-page docs-page api-page" aria-labelledby="page-title">
+    <PageHeader title={table.name}>
+      <Fragment slot="title">
+        <span class="db-title">{table.name.split("_").map((word, index) => <>{index > 0 && <>_<wbr /></>}{word}</>)}</span>{" "}
+        <span class="db-title-kind">{reference.document.title} {kind}</span>
+      </Fragment>
+      <nav slot="before" class="site-breadcrumb" aria-label="Breadcrumb">
+        <ol role="list">
+          <li><a href="/docs/">Documentation</a></li>
+          <li><a href={databaseReferencePath}>Database schemas</a></li>
+          <li><a href={indexPath}>{listing?.title}</a></li>
+          <li><a href={`${indexPath}#${group.anchor}`}>{group.title}</a></li>
+        </ol>
+      </nav>
+      {page.lead.length > 0 && (
+        <div class="site-lede api-lead"><DbText text={page.lead} /></div>
+      )}
+      <p class="docs-source">
+        Declared in{" "}
+        <a class="site-link" href={sourceUrl(table.source)}>{table.source}</a>
+      </p>
+    </PageHeader>
+
+    {page.details.length > 0 && (
+      <section class="api-section site-prose db-details" aria-labelledby="description">
+        <h2 id="description" class="api-h2">Description</h2>
+        <DbText text={page.details} />
+      </section>
+    )}
+
+    <section class="api-section" aria-labelledby="columns">
+      <h2 id="columns" class="api-h2">Columns</h2>
+      <ul class="api-fields db-columns" role="list">
+        {page.columns.map(({ column, flags, references, description }) => (
+          <li class="api-field" id={`column-${column.name}`}>
+            <div class="api-field-head">
+              <code class="api-field-name">{column.name}</code>
+              <span class="api-type">{column.type === "" ? "untyped" : column.type}</span>
+            </div>
+            <ul class="api-constraints" role="list">
+              {flags.map((flag) => <li>{flag}</li>)}
+              {column.enumValues !== null && (
+                <li>one of {column.enumValues.map((value, index) => <>{index > 0 && ", "}<code>{value}</code></>)}</li>
+              )}
+              {references.map((key) => (
+                <li>
+                  references{" "}
+                  <a class="api-schema-link" href={tablePath(database, key.foreignTable)}>{key.foreignTable}</a>
+                  {key.columns.length === 1 && <> (<code>{key.foreignColumns.join(", ")}</code>)</>}
+                </li>
+              ))}
+            </ul>
+            {description.length > 0 && (
+              <div class="api-description"><DbText text={description} /></div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+
+    {page.constraints.length > 0 && (
+      <section class="api-section" aria-labelledby="constraints">
+        <h2 id="constraints" class="api-h2">Keys and constraints</h2>
+        <ul class="api-fields" role="list">
+          {page.constraints.map((constraint) => (
+            <li class="api-field">
+              <div class="api-field-head">
+                <span class="db-constraint-label">{constraint.label}</span>
+                {constraint.columns.length > 0 && (
+                  <code class="api-type">({constraint.columns.join(", ")})</code>
+                )}
+                {constraint.foreignKey !== null && (
+                  <span class="api-type">
+                    references{" "}
+                    <a class="api-schema-link" href={tablePath(database, constraint.foreignKey.foreignTable)}>{constraint.foreignKey.foreignTable}</a>{" "}
+                    <code>({constraint.foreignKey.foreignColumns.join(", ")})</code>
+                  </span>
+                )}
+              </div>
+              {constraint.detail !== null && constraint.detail !== "" && (
+                constraint.foreignKey === null ? (
+                  <pre class="db-sql" tabindex="0"><code>{constraint.detail}</code></pre>
+                ) : (
+                  <p class="api-flag">{constraint.detail}</p>
+                )
+              )}
+              {constraint.description.length > 0 && (
+                <div class="api-description"><DbText text={constraint.description} /></div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+
+    {page.indexes.length > 0 && (
+      <section class="api-section" aria-labelledby="indexes">
+        <h2 id="indexes" class="api-h2">Indexes</h2>
+        <ul class="api-fields" role="list">
+          {page.indexes.map(({ index, description }) => (
+            <li class="api-field">
+              <div class="api-field-head">
+                <code class="api-field-name">{index.name}</code>
+                <code class="api-type">({index.columns.join(", ")})</code>
+              </div>
+              <ul class="api-constraints" role="list">
+                {index.unique && <li>unique</li>}
+                {index.method !== null && index.method !== "btree" && <li>{index.method}</li>}
+                {index.where !== null && <li>partial: <code>where {index.where}</code></li>}
+              </ul>
+              {description.length > 0 && (
+                <div class="api-description"><DbText text={description} /></div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+
+    {page.referencedBy.length > 0 && (
+      <section class="api-section" aria-labelledby="referenced-by">
+        <h2 id="referenced-by" class="api-h2">Referenced by</h2>
+        <ul class="api-schema-index" role="list">
+          {page.referencedBy.map(({ table: other, foreignKey }) => (
+            <li>
+              <a class="api-schema-link" href={tablePath(database, other)}>{other}</a>{" "}
+              <span class="api-flag">({foreignKey.columns.join(", ")})</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+
+    {table.ddl !== undefined && (
+      <section class="api-section" aria-labelledby="ddl">
+        <h2 id="ddl" class="api-h2">DDL</h2>
+        <p class="api-section-lede">
+          {table.kind === "virtual"
+            ? "The statement the client runs to create this index."
+            : "The statements the client runs to create this table and its indexes."}
+        </p>
+        <pre class="db-sql" tabindex="0"><code>{table.ddl.join(";\n\n")};</code></pre>
+      </section>
+    )}
+
+    {(page.neighbours.previous !== undefined || page.neighbours.next !== undefined) && (
+      <nav class="api-pager" aria-label={`More in ${listing?.title}`}>
+        {pager.map(({ rel, label, table: neighbour }) =>
+          neighbour === undefined ? (
+            <span class="api-pager-gap" />
+          ) : (
+            <a class={`api-pager-link api-pager-link--${rel}`} rel={rel} href={tablePath(database, neighbour.name)}>
+              <span class="api-pager-label">{label} table</span>
+              <span class="api-pager-target"><code class="api-path">{neighbour.name}</code></span>
+            </a>
+          ),
+        )}
+      </nav>
+    )}
+  </article>
+</Layout>

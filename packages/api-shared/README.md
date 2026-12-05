@@ -54,6 +54,14 @@ If `main` gains a migration while your branch has one, delete yours (its SQL
 file, snapshot, and journal entry), merge, and generate it again, so it sorts
 last. `bun run lint:api-migrations` and the drift test in
 [`src/migrationDrift.test.ts`](src/migrationDrift.test.ts) catch both mistakes.
+Every table carries a doc comment, and its columns either have their own
+comments or are listed under a `Columns:` heading in it. Run
+`bun run generate:database-reference` from the root and commit
+[`docs/database/postgres.json`](../../docs/database/postgres.json), which the
+website renders as the
+[Postgres schema reference](https://tearleads.com/docs/database/postgres/);
+`bun run lint:database-reference` fails when it is stale, when a table has no
+comment, or when the comment names a column the table lacks.
 Update the table-count pins in
 [`src/schemaBootstrap.test.ts`](src/schemaBootstrap.test.ts) and
 [`packages/api-cli/src/compiledMigrations.test.ts`][file-1] when tables are

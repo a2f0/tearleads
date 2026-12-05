@@ -92,6 +92,12 @@ export const DOCUMENT_CALENDAR_ITEMS_FTS_TABLES = [
   DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE,
 ] as const;
 
+/**
+ * Word index over the title, location, and notes of `document_calendar_items`:
+ * an external-content FTS5 table keyed by `calendar_item_rowid`, tokenized with
+ * `unicode61` (diacritics removed). It keeps no copy of the text and is rebuilt
+ * when it is created over existing rows.
+ */
 export const DOCUMENT_CALENDAR_ITEMS_FTS_WORD_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "${DOCUMENT_CALENDAR_ITEMS_FTS_WORD_TABLE}" USING fts5(
   title,
   location,
@@ -101,6 +107,10 @@ export const DOCUMENT_CALENDAR_ITEMS_FTS_WORD_DDL = `CREATE VIRTUAL TABLE IF NOT
   tokenize='unicode61 remove_diacritics 2'
 )`;
 
+/**
+ * Substring index over `document_calendar_items`: the word index's shape with
+ * the `trigram` tokenizer, so a query can match inside words.
+ */
 export const DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "${DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE}" USING fts5(
   title,
   location,

@@ -65,6 +65,12 @@ describe("tokeiParser", () => {
 
     expect(isGeneratedDataPath("/repo/docs/openapi.json", "/repo")).toBe(true);
     expect(
+      isGeneratedDataPath("/repo/docs/database/postgres.json", "/repo"),
+    ).toBe(true);
+    expect(
+      isGeneratedDataPath("/repo/docs/database/sqlite.json", "/repo"),
+    ).toBe(true);
+    expect(
       isGeneratedDataPath(
         "/repo/packages/metrics/data/codebaseLines.json",
         "/repo",

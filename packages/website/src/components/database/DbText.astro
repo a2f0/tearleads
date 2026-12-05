@@ -1,0 +1,24 @@
+---
+/** Schema comment text: paragraphs and lists of text, code, and terms. */
+import type { DocText } from "../../databaseReference/docText";
+import ApiText from "../api/ApiText.astro";
+import DbInline from "./DbInline.astro";
+
+interface Props {
+  readonly text: DocText;
+}
+
+const { text } = Astro.props;
+---
+
+{text.map((block) =>
+  block.kind === "paragraph" ? (
+    <ApiText text={[block.text]} />
+  ) : (
+    <ul>
+      {block.items.map((item) => (
+        <li><DbInline text={item} /></li>
+      ))}
+    </ul>
+  ),
+)}

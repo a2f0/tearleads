@@ -46,6 +46,18 @@ export const userDeviceEnrollments = sqliteTable(
   ],
 );
 
+/**
+ * A personal-organization key rotation still owed after this install removed
+ * a device: one row per identity, cleared once a rotation reaches the target.
+ * A later removal only raises the target, so an older failure never lowers a
+ * newer one.
+ *
+ * Columns:
+ * - `identityTrustDomain`, `userId`: The identity the rotation is owed for.
+ * - `targetKeyEpoch`: The key epoch the personal organization's keys must be
+ *   rotated to, at least.
+ * - `updatedAt`: When the target was last recorded.
+ */
 export const pendingPersonalOrgRotations = sqliteTable(
   "pending_personal_org_rotations",
   {

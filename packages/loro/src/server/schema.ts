@@ -10,6 +10,27 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+/**
+ * One row per server document: the anchor of its encrypted Loro history in
+ * `document_updates` and the counters listings read without scanning it. The
+ * server stores only ciphertext and signed metadata; it never decrypts a
+ * document.
+ *
+ * Columns:
+ * - `id`: Document id.
+ * - `attributionRevision`: Advances with every accepted update (through the
+ *   `count_document_updates` trigger). Edit-attribution `ETag`s and range
+ *   cursors carry it, so a page read across a new write fails instead of
+ *   mixing histories.
+ * - `attributionIncarnation`: Random at creation. Edit-attribution responses
+ *   and cursors carry it as the document incarnation.
+ * - `createdByFingerprint`: Signing-key fingerprint of the session that
+ *   created the document.
+ * - `createdAt`: Server-side creation timestamp.
+ * - `discoveryOrder`: Publication position stamped when a change to the
+ *   document commits; discovery listings page in this order.
+ * - `updatedAt`: Last change, stamped by every accepted update.
+ */
 export const documents = pgTable(
   "documents",
   {
@@ -35,6 +56,27 @@ export const documents = pgTable(
   ],
 );
 
+/**
+ * Each document's encrypted Loro update history: one row per accepted update.
+ * A row holds ciphertext the server never decrypts and the signed metadata it
+ * validates before committing: version-vector spans, dependencies, and the
+ * plaintext hash.
+ *
+ * Columns:
+ * - `sequence`: Commit order, assigned by the database; sync pulls page by it.
+ * - `id`: Update id chosen by the writer. Unique, so a retried upload of an
+ *   accepted update is compared with the stored row instead of stored twice.
+ * - `documentId`: The document the update belongs to.
+ * - `accessEpoch`: The document access epoch the update was accepted under.
+ * - `authorFingerprint`: Fingerprint of the key the update's write header was
+ *   verified under: the writer's root key or one of their devices' keys.
+ * - `encryptedData`: The encrypted Loro update bytes.
+ * - `byteLength`: UTF-8 byte length of `encryptedData`.
+ * - `partialStartVersionVector` / `partialEndVersionVector`: The version-vector
+ *   span the update covers, as its writer signed it.
+ * - `plaintextHash`: The writer's per-record keyed hash of the plaintext update.
+ * - `createdAt`: When the server stored the update.
+ */
 export const documentUpdates = pgTable(
   "document_updates",
   {
@@ -62,6 +104,18 @@ export const documentUpdates = pgTable(
   ],
 );
 
+/**
+ * The Loro peer counters each stored update covers: one row per update and
+ * peer, decoded from its signed version vectors. Peer-ownership checks and
+ * edit attribution read these without decrypting anything.
+ *
+ * Columns:
+ * - `documentId`: The document the update belongs to.
+ * - `updateId`: The update (`document_updates.id`).
+ * - `peerId`: The Loro peer id.
+ * - `startCounter` / `endCounter`: The half-open counter range the update
+ *   covers for that peer.
+ */
 export const documentUpdateSpans = pgTable(
   "document_update_spans",
   {
