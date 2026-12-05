@@ -1,0 +1,77 @@
+# @tearleads/chaos-monkey
+
+Fault and compromise scenarios for the whole fleet: the API's database is
+restored, rows are injected or lost, and the scenarios check what every device
+does next. It answers the question
+[bob-and-alice](../bob-and-alice/README.md) leaves out by design: after the
+server misbehaves, or an operator restores it, does every device recover?
+
+The scenarios reuse bob-and-alice's harness (`World`, `Device`, the device
+transport, and the access model) through its `./harness/*` exports. They break
+two of its rules on purpose:
+
+- A scenario may reach past the SDK and the HTTP API into the API's own
+  storage, as an operator restoring a backup or an attacker holding the
+  database could.
+- A scenario may expect security incidents. bob-and-alice requires an honest
+  API to trip none; here a misbehaving or restored API often should.
+
+## Outcomes
+
+Each fault ends in one of three outcomes, which a scenario asserts per device:
+
+- **Detected:** the device refuses with a typed security incident and accepts
+  no plaintext or key from the forged or rolled-back state.
+- **Undetectable by design:** a non-guarantee the
+  [security guarantees](../../docs/security-guarantees/overview.md) name, such
+  as omission or replay to a device without a checkpoint. It must still
+  corrupt no local plaintext and disclose nothing a revoked reader may not see.
+- **Recovered:** once the server is honest again, every device converges with
+  the access model without a fresh enrollment.
+
+## Gaps
+
+A scenario named `gap (#3625): ...` pins a way the fleet does not reach one of
+those outcomes today. It asserts today's behavior exactly, so a fix fails it,
+and the fixing change rewrites it as the outcome it now reaches. A
+`test.failing` pin would also pass when setup breaks or a step times out, which
+would hide the regression it exists to catch.
+
+## Harness
+
+[`src/harness/databaseSnapshot.ts`](src/harness/databaseSnapshot.ts) copies
+every table of the `public` and `drizzle` schemas, and every sequence position,
+into a private schema of the same database; a restore puts them back in one
+transaction with triggers and foreign keys held off. It runs on PGlite and on
+Postgres alike. Like a restore of the production database, it leaves the
+API process, its key-value store (sessions and tickets), its blob store, and its
+realtime hub as they were.
+
+A restore replaces the whole database, so the harness must own it: every
+scenario in one file runs in sequence, and Bun runs each file in its own
+process with its own in-memory database, so files run in parallel. Against a
+shared Postgres database, run one file at a time.
+
+[`src/harness/sharedFolder.ts`](src/harness/sharedFolder.ts) sets up the usual
+starting point (Alice shares a folder with one document with Bob, who has read
+it) and reads each device's incident and refusal codes.
+
+## Scenarios
+
+| Scenario | Establishes |
+| --- | --- |
+| `restoreLostWrite` | A restore that drops a committed edit: the writer's next edit is refused with `document_sync_dependency_uncommitted` and sends the lost operations again, so every device converges. Gap: a restart does not send them, and another writer who read them is refused with `document_sync_peer_owned` until the original writer edits. |
+| `restoreRevocation` | Gaps: a restore that undoes a revocation leaves the revoking device with `rollback` incidents, unable to write the folder or revoke again; any device that never saw the revocation writes to the restored grant, and the revoked reader reads it. Undoing a group removal leaves the removing device unable to load its organization's groups. A fresh install re-applies the revocation, after which the original device records `equivocation` and stays stranded. |
+| `restoreDiscovery` | Gaps: discovery positions rewind with the database, so an existing reader never lists documents published at positions it already passed, even after a restart; a document created after the backup point is gone, and its creator cannot write it back without a signed purge proof. |
+| `restoreAccount` | Gap: an account registered after the backup point cannot sign in again. |
+
+## Running
+
+```sh
+bun run check:package @tearleads/chaos-monkey
+```
+
+The SDK resolves from `packages/client-sdk/dist`; `check:package` builds it
+first. After a build, `bun run --cwd packages/chaos-monkey test` runs the
+scenarios alone. Set `HARNESS_TRACE=1` to print each operation and every
+request the API refuses, as in bob-and-alice.

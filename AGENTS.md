@@ -141,8 +141,9 @@ deleted as soon as the default branch contains the new contract.
   `packages/keepass`, `packages/loro`, `packages/matrix-secrets`,
   `packages/sqlite-instance`, `packages/sqlite-worker`, `packages/validators`:
   lower-level support packages. Apps import these packages, never the reverse.
-- `packages/test-utils` and `packages/bob-and-alice`: test support only.
-  Production source must not depend on them.
+- `packages/test-utils`, `packages/bob-and-alice`, and
+  `packages/chaos-monkey`: test support only. Production source must not
+  depend on them.
 - `packages/ui`: product-neutral shared UI used by the website and app.
 - `packages/windowing`: app-agnostic window state, window chrome, and the
   menu and sidebar primitives it renders with, plus a launcher of mini-apps:
@@ -191,9 +192,9 @@ deleted as soon as the default branch contains the new contract.
   import server, app, SDK, UI, or deployment implementation code. It publishes
   only its transport surface from its root entry; consumers import wire and
   protocol types from validators or crypto, never through it.
-- Production source must not import `@tearleads/test-utils` or
-  `@tearleads/bob-and-alice`; keep shared test helpers in tests or documented
-  test helper directories.
+- Production source must not import `@tearleads/test-utils`,
+  `@tearleads/bob-and-alice`, or `@tearleads/chaos-monkey`; keep shared test
+  helpers in tests or documented test helper directories.
 - Deployment target packages (`app-web`, `app-capacitor`, `app-electrobun`,
   `metrics`, and `website`) should consume shared packages and app facades, not
   import each other or become dependencies of reusable packages.
