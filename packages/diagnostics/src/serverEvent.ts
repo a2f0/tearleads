@@ -4,7 +4,8 @@ import {
   diagnosticErrorStack,
   errorDataProperty,
 } from "./errorProperties";
-import { type SentryPrivacyConfig, sanitizeSentryEvent } from "./privacy";
+import type { SentryPrivacyConfig } from "./privacyCore";
+import { sanitizeServerSentryEvent } from "./serverPrivacy";
 
 const REPORTER_FRAME =
   /(?:^|\/)packages\/(?:diagnostics\/src\/server|api\/src\/diagnostics\/(?:sentry|reportBackgroundFailure))\.ts$/u;
@@ -16,7 +17,7 @@ export function sanitizeServerEvent(
   captureSite?: Error | null,
   originalError?: unknown,
 ) {
-  if (config.runtime !== "api") return sanitizeSentryEvent(event, config);
+  if (config.runtime !== "api") return sanitizeServerSentryEvent(event, config);
   const chain = diagnosticErrorChain(originalError);
   if (chain.length > 1) {
     const root = event.exception?.values?.[0] ?? {};
@@ -42,7 +43,7 @@ export function sanitizeServerEvent(
       },
     };
   }
-  const original = sanitizeSentryEvent(
+  const original = sanitizeServerSentryEvent(
     {
       ...event,
       tags: { ...event.tags, api_stack: "original" },
@@ -63,7 +64,7 @@ export function sanitizeServerEvent(
   const frames = parseStack(captureSite?.stack ?? "").filter(
     (frame) => !REPORTER_FRAME.test(frame.filename ?? ""),
   );
-  const fallback = sanitizeSentryEvent(
+  const fallback = sanitizeServerSentryEvent(
     {
       ...event,
       tags: { ...event.tags, api_stack: "capture-site" },
