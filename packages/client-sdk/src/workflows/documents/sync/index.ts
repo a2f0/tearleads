@@ -5,6 +5,7 @@ import type {
   SyncRemoteDocumentResult,
 } from "../../../data/documents/shared/sync/documentSyncTypes";
 import { isDocumentSyncUpdateIsolationError } from "../../../data/documents/shared/sync/documentSyncUpdateIsolation";
+import { continuedBaselineGroupRun } from "../../../data/documents/shared/sync/pullContinuation";
 import {
   type DocumentSyncPullContinuation,
   InvalidDocumentSyncPullContinuationError,
@@ -302,6 +303,10 @@ async function runRemoteDocumentSyncAttempt(input: {
     return recoveryOutcome(input.sync, submitted);
   }
   const result = await resolveSubmittedDocumentSyncResult({
+    baselineGroupRun: continuedBaselineGroupRun(
+      input.state.pullContinuation,
+      materializedPlan.plan.request.pullCursor,
+    ),
     materializedPlan,
     pendingUpdateIds: input.pendingUpdateIds,
     pullComplete: submitted.pullComplete,

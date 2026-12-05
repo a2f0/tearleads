@@ -184,11 +184,9 @@ window, so a payload that kills the process there records no attempt.
 And a founding view reads history the device already accepted, so the
 deaths it counts can void an update the live document holds. The device keeps
 that update's operations, which every other device holds too, and stops
-vouching for it: its founding view and edit attribution leave it out, and its
-rotation proof, which rebuilds history without it, fails without a write, so
-this device cannot unlink, move, or purge-unlink that document. It still
-opens, edits, and syncs it, a pull that serves the update again voids it
-without a read, and every other device rotates as before.
+vouching for it: its founding view and edit attribution leave it out, while
+editing, syncing, unlinking, and content-key rotation continue normally, and a
+pull that serves the update again voids it without a read.
 
 ## Peer Ownership
 

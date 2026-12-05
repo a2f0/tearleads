@@ -7,6 +7,7 @@ import {
   parseDocumentEncryptedUpdate,
 } from "@tearleads/crypto";
 import type { DocumentSyncResponse } from "@tearleads/validators/response";
+import { classifyDocumentBaselineSegmentFields } from "@tearleads/validators/util";
 import { contentRecordAdditionalDataBytes } from "../contentRecordAdditionalData";
 import {
   deriveDocumentContentRecordKey,
@@ -20,6 +21,7 @@ import {
   readWriteHeader,
 } from "../readers";
 import { openAesGcmRecord } from "./aesGcmRecordOpening";
+import { documentBaselineSegmentFields } from "./baselineSegment";
 import type { DocumentContentKey } from "./contentKeyCommitment";
 import type { DecryptedDocumentSyncUpdate } from "./documentSyncTypes";
 import { isolateDocumentSyncUpdateError } from "./documentSyncUpdateIsolation";
@@ -35,6 +37,9 @@ async function assertDocumentEncryptedUpdateMatchesHeader(input: {
   update: SyncResponseUpdate;
 }): Promise<void> {
   const { encrypted, update } = input;
+  if (classifyDocumentBaselineSegmentFields(update) === "invalid") {
+    throw new Error("Document rotation baseline segment metadata mismatch");
+  }
   if (encrypted.contentKeyEpoch !== input.contentKeyEpoch) {
     throw new Error("Document encrypted update content-key epoch mismatch");
   }
@@ -49,6 +54,7 @@ async function assertDocumentEncryptedUpdateMatchesHeader(input: {
   }
 
   const metadataHash = await computeDocumentContentRecordMetadataHash({
+    ...documentBaselineSegmentFields(update),
     dependencyVersionVector: update.dependencyVersionVector,
     documentId: input.documentId,
     partialEndVersionVector: update.partialEndVersionVector,
@@ -298,6 +304,9 @@ export async function decryptDocumentSyncUpdate(input: {
     });
   }
   return {
+    ...(input.update.baselineId === undefined
+      ? {}
+      : { baselineId: input.update.baselineId }),
     dependencyVersionVector: input.update.dependencyVersionVector,
     id: input.update.id,
     partialEndVersionVector: input.update.partialEndVersionVector,
