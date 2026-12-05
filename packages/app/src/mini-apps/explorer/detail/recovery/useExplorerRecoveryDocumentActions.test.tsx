@@ -283,3 +283,19 @@ test("cancelDocumentMove, cancelContainerMove, discardDocumentEdits, retryDocume
     EXPLORER_ORPHANED_DOCUMENTS_ID,
   );
 });
+
+test("retryDocumentSync logs and surfaces background error when retry fails", async () => {
+  const ctx = setupActions({
+    retryPendingWriteItem: async () => {
+      throw new Error("queue unavailable");
+    },
+  });
+
+  await act(() => ctx.actions().retryDocumentSync("doc-fail"));
+
+  expect(ctx.logError).toHaveBeenCalledTimes(1);
+  expect(ctx.reportBackgroundError).toHaveBeenCalledWith(
+    EXPLORER_LABELS.writeQueueRetryFailedStatus,
+  );
+  expect(ctx.bumpDocumentListRevision).toHaveBeenCalledTimes(1);
+});

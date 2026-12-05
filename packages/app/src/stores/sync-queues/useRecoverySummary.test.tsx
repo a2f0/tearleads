@@ -33,13 +33,11 @@ test("coalesces bursts of sync and document events into a single recovery summar
 
   const { result } = renderHook(() =>
     useRecoverySummary({
+      accessibleOrganizationIds: ["org-1"],
       currentOrganizationId: "org-1",
       dbReady: true,
       documentQueries,
       domainScope,
-      listLocalOrganizations: async () => [
-        { name: "Personal", organizationId: "org-1", rootContainerId: "root" },
-      ],
     }),
   );
 

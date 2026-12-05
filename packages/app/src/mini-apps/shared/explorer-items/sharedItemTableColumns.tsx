@@ -164,7 +164,6 @@ export interface SharedItemKeyboardRowProps {
 
 export interface SharedItemCellContext {
   avatarUrlByLocalId: AvatarUrlById;
-  canShowRowActions?: ((row: ContainerItemRow) => boolean) | undefined;
   currentSelfContactLocalId: string | null | undefined;
   currentSigningFingerprint: string | null | undefined;
   currentUserId: string | null | undefined;
@@ -237,13 +236,7 @@ function SharedItemSummaryCell(ctx: SharedItemCellContext): ReactNode {
 }
 
 function SharedItemActionsCell(ctx: SharedItemCellContext): ReactNode {
-  const { canShowRowActions, row } = ctx;
-  if (canShowRowActions && !canShowRowActions(row)) {
-    return (
-      <MiniAppTableCell className="mini-app-row-actions-cell" key="actions" />
-    );
-  }
-
+  const { row } = ctx;
   const name = getSharedItemDisplayName(ctx);
 
   return (

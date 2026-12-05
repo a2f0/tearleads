@@ -4,7 +4,7 @@ import type {
   DocumentSummary,
 } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { useContainerViewResource } from "../../../document-types/container-views/shared/useContainerViewResource";
 import { isFileBackedDocumentKind } from "../../../document-types/registry";
 import { loadExplorerPlacementSummary } from "../../../stores/explorer/documentPlacementSummary";
@@ -84,7 +84,7 @@ function useMenuPlacement(
     : undefined;
 }
 
-function hasDocumentCopyTargets(params: {
+function useHasDocumentCopyTargets(params: {
   documentSummaries: ReadonlyArray<DocumentSummary>;
   nodes: ReadonlyArray<ContainerNode>;
   placement: DocumentSummary | undefined;
@@ -92,22 +92,31 @@ function hasDocumentCopyTargets(params: {
   target: ExplorerContextMenuState["id"] | undefined;
 }): boolean {
   const { documentSummaries, nodes, placement, rulesContext, target } = params;
-  if (target?.kind !== "document") return false;
-  return (
-    getDocumentCopyTargetOptions(
-      nodes,
-      target.localId,
-      {
-        documentSummariesById: new Map(
-          [...documentSummaries, ...(placement ? [placement] : [])].map(
-            (doc) => [doc.id, doc],
-          ),
-        ),
-        nodesById: new Map(nodes.map((node) => [node.id, node])),
-      },
-      rulesContext,
-    ).length > 0
+  const nodesById = useMemo(
+    () => new Map(nodes.map((node) => [node.id, node])),
+    [nodes],
   );
+  const documentSummariesById = useMemo(
+    () =>
+      new Map(
+        [...documentSummaries, ...(placement ? [placement] : [])].map((doc) => [
+          doc.id,
+          doc,
+        ]),
+      ),
+    [documentSummaries, placement],
+  );
+  return useMemo(() => {
+    if (target?.kind !== "document") return false;
+    return (
+      getDocumentCopyTargetOptions(
+        nodes,
+        target.localId,
+        { documentSummariesById, nodesById },
+        rulesContext,
+      ).length > 0
+    );
+  }, [documentSummariesById, nodes, nodesById, rulesContext, target]);
 }
 
 // The detail-pane row context menu opens without selecting (selecting would
@@ -182,7 +191,7 @@ export function useExplorerContextMenuDocumentState(params: {
     ...options,
     selectedDocument: placement,
   });
-  const hasCopyTargets = hasDocumentCopyTargets({
+  const hasCopyTargets = useHasDocumentCopyTargets({
     documentSummaries,
     nodes,
     placement,

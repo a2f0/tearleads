@@ -382,6 +382,14 @@ export function useExplorerModel(
     activeContainerNode !== undefined &&
     canWriteContainerNode(activeContainerNode);
 
+  const nodesById = useMemo(
+    () => new Map(explorer.nodes.map((node) => [node.id, node])),
+    [explorer.nodes],
+  );
+  const documentSummariesById = useMemo(
+    () => new Map(documentSummaries.map((doc) => [doc.id, doc])),
+    [documentSummaries],
+  );
   const canCopySelectedDocument = useMemo(() => {
     const selectedDoc = selection.selectedDocument;
     if (!selectedDoc || appData.infra.dbStatus !== "ready") return false;
@@ -389,19 +397,15 @@ export function useExplorerModel(
       getDocumentCopyTargetOptions(
         explorer.nodes,
         selectedDoc.id,
-        {
-          documentSummariesById: new Map(
-            documentSummaries.map((doc) => [doc.id, doc]),
-          ),
-          nodesById: new Map(explorer.nodes.map((node) => [node.id, node])),
-        },
+        { documentSummariesById, nodesById },
         rulesContext,
       ).length > 0
     );
   }, [
     appData.infra.dbStatus,
-    documentSummaries,
+    documentSummariesById,
     explorer.nodes,
+    nodesById,
     rulesContext,
     selection.selectedDocument,
   ]);

@@ -1,12 +1,11 @@
 import {
   type ContainerDocumentQueries,
   type DomainScope,
-  type LocalOrganizationSummary,
   type RecoverySummary,
   subscribeToDomainSyncCoordinator,
   subscribeToPersistedDocuments,
 } from "@tearleads/client-sdk";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 export const EMPTY_RECOVERY_SUMMARY: RecoverySummary = {
   activeOrgItemCount: 0,
@@ -91,19 +90,11 @@ async function fetchRecoverySummaryForScope(params: {
   currentOrganizationId: string | null;
   defaultOrganizationId: string | null | undefined;
   documentQueries: Pick<ContainerDocumentQueries, "getRecoverySummary">;
-  listLocalOrganizations:
-    | (() => Promise<ReadonlyArray<LocalOrganizationSummary>>)
-    | undefined;
 }): Promise<RecoverySummary> {
-  let knownIds = params.accessibleOrganizationIds;
-  if (knownIds === undefined && params.listLocalOrganizations) {
-    const organizations = await params.listLocalOrganizations().catch(() => []);
-    knownIds = organizations.map((org) => org.organizationId);
-  }
   const resolvedAccessible = buildAccessibleOrganizationIds({
     currentOrganizationId: params.currentOrganizationId,
     defaultOrganizationId: params.defaultOrganizationId,
-    knownOrganizationIds: knownIds,
+    knownOrganizationIds: params.accessibleOrganizationIds,
   });
   return params.documentQueries.getRecoverySummary({
     currentOrganizationId: params.currentOrganizationId,
@@ -128,9 +119,6 @@ export function useRecoverySummary(params: {
     "getRecoverySummary"
   >;
   readonly domainScope: DomainScope;
-  readonly listLocalOrganizations?:
-    | (() => Promise<ReadonlyArray<LocalOrganizationSummary>>)
-    | undefined;
   readonly revision?: number | undefined;
 }): RecoverySummaryReadState {
   const {
@@ -140,7 +128,6 @@ export function useRecoverySummary(params: {
     defaultOrganizationId,
     documentQueries,
     domainScope,
-    listLocalOrganizations,
     revision = 0,
   } = params;
   const [state, setState] = useState<RecoverySummaryReadState>(
@@ -149,8 +136,6 @@ export function useRecoverySummary(params: {
   const stableAccessibleIds = useStableOrganizationIds(
     accessibleOrganizationIds,
   );
-  const listOrganizationsRef = useRef(listLocalOrganizations);
-  listOrganizationsRef.current = listLocalOrganizations;
 
   useEffect(() => {
     if (!dbReady || typeof documentQueries.getRecoverySummary !== "function") {
@@ -169,7 +154,6 @@ export function useRecoverySummary(params: {
         currentOrganizationId,
         defaultOrganizationId,
         documentQueries,
-        listLocalOrganizations: listOrganizationsRef.current,
       })
         .then((next) => {
           if (cancelled || version !== requestVersion) return;

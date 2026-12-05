@@ -47,22 +47,6 @@ export function createExplorerOrphanedDocumentsNode(
   };
 }
 
-export function collectExplorerAccessibleOrganizationIds(input: {
-  readonly currentOrganizationId: string | null | undefined;
-  readonly defaultOrganizationId?: string | null | undefined;
-  readonly nodes: ReadonlyArray<Pick<ContainerNode, "id" | "organizationId">>;
-}): ReadonlyArray<string> | undefined {
-  const ids = new Set<string>();
-  if (input.currentOrganizationId) ids.add(input.currentOrganizationId);
-  if (input.defaultOrganizationId) ids.add(input.defaultOrganizationId);
-  for (const node of input.nodes) {
-    if (node.organizationId && !isExplorerOrphanedDocumentsId(node.id)) {
-      ids.add(node.organizationId);
-    }
-  }
-  return ids.size > 0 ? Array.from(ids).sort() : undefined;
-}
-
 export function isDetachedOrganizationId(
   organizationId: string | null | undefined,
   accessibleOrganizationIds: ReadonlyArray<string> | undefined,

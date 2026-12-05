@@ -107,7 +107,10 @@ export interface ExplorerModalController {
   nameInputRef: RefObject<HTMLInputElement | null>;
   openCopyDocumentModal: (documentLocalId: string) => void;
   openCreateChildModal: (nodeId: string) => void;
-  openDiscardLocalDocumentModal: (documentLocalId: string) => void;
+  openDiscardLocalDocumentModal: (
+    documentLocalId: string,
+    discardKind?: "local-edits" | "local-copy",
+  ) => void;
   openEmptyTrashModal: (nodeId: string) => void;
   openLinkDocumentModal: (documentLocalId: string) => void;
   openMoveDocumentModal: (documentLocalId: string) => void;

@@ -59,7 +59,8 @@ function makeControls(): {
     canMove: true,
     canSaveCopy: true,
     openCopyDocumentModal: (id) => calls.push(`copy:${id}`),
-    openDiscardLocalDocumentModal: (id) => calls.push(`discard:${id}`),
+    openDiscardLocalDocumentModal: (id, kind) =>
+      calls.push(`discard:${id}:${kind ?? "auto"}`),
     openMoveDocumentModal: (id) => calls.push(`move:${id}`),
     openRestoreDocumentModal: (id) => calls.push(`restore:${id}`),
     openWriteQueueEntryRoute: (key) => calls.push(`outgoing:${key}`),
@@ -164,7 +165,7 @@ test("remotely_purged document renders read-only with Save a copy and Discard lo
       name: EXPLORER_LABELS.documentDiscardLocalCopyAction,
     }),
   );
-  expect(calls).toEqual(["copy:doc-1", "discard:doc-1"]);
+  expect(calls).toEqual(["copy:doc-1", "discard:doc-1:local-copy"]);
 });
 
 test("write_access_denied locks editing and exposes Save a copy, Discard local edits, and Inspect Outgoing", async () => {
@@ -264,4 +265,80 @@ test("trashed document renders read-only with Restore action", async () => {
     view.getByRole("button", { name: EXPLORER_LABELS.documentRestoreAction }),
   );
   expect(calls).toEqual(["restore:doc-1"]);
+});
+
+test("errored document with zero pending edits does not offer Discard local edits", async () => {
+  stubDocumentViewer();
+  const { controls } = makeControls();
+  const view = renderDetail({
+    controls,
+    selectedDocument: makeSummary(),
+    syncState: {
+      ...syncedContainerDocumentObjectSyncState,
+      category: "access-lost",
+      pendingAttachmentCount: 0,
+      pendingUpdateCount: 0,
+      refusalCode: "write_access_denied",
+      status: "error",
+    },
+  });
+
+  await waitFor(() =>
+    expect(view.getByText("Write access revoked")).toBeTruthy(),
+  );
+  expect(
+    view.queryByRole("button", {
+      name: EXPLORER_LABELS.writeQueueDiscardAction,
+    }),
+  ).toBeNull();
+});
+
+test("switching from a detached orphan to an active-org orphan does not flash detached banner", async () => {
+  stubDocumentViewer();
+  const { controls } = makeControls();
+  const detachedDoc = makeSummary({ containerId: null, id: "detached-1" });
+  const activeDoc = makeSummary({ containerId: null, id: "active-1" });
+  let resolveActive!: (summary: DocumentSummary | null) => void;
+  const documentQueries = {
+    loadDocumentSyncState: async () => syncedContainerDocumentObjectSyncState,
+    loadOrphanedDocumentSummary: ({ localId }: { localId: string }) =>
+      localId === "detached-1"
+        ? Promise.resolve(null)
+        : new Promise<DocumentSummary | null>((resolve) => {
+            resolveActive = resolve;
+          }),
+  } as unknown as ContainerDocumentQueries;
+
+  const baseProps = {
+    accessibleOrganizationIds: ["org-1"],
+    bannerControls: controls,
+    currentOrganizationId: "org-1",
+    currentSelfContactLocalId: null,
+    currentSigningFingerprint: null,
+    currentUserId: "user-1",
+    documentListRevision: 0,
+    documentQueries,
+    initialEditing: false,
+    logError: mock(() => undefined),
+    nodes: [],
+    onInitialEditingConsumed: () => undefined,
+    online: true,
+    readOnly: false,
+    refreshError: null,
+    showHeaderSyncIndicator: false,
+  };
+
+  const view = render(
+    <ExplorerDocumentDetail {...baseProps} selectedDocument={detachedDoc} />,
+  );
+  await waitFor(() =>
+    expect(view.getByText("Organization no longer accessible")).toBeTruthy(),
+  );
+
+  view.rerender(
+    <ExplorerDocumentDetail {...baseProps} selectedDocument={activeDoc} />,
+  );
+  expect(view.queryByText("Organization no longer accessible")).toBeNull();
+  expect(view.getByText("Saved only on this device")).toBeTruthy();
+  resolveActive(activeDoc);
 });

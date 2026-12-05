@@ -109,3 +109,39 @@ test("useOutsideLapsedOrganizationIds drops stale responses across A -> B -> A s
   rerender({ identityKey: null });
   expect(result.current).toEqual([]);
 });
+
+test("two consumers sharing one SyncBillingGate trigger only a single billing fetch per blocked org", async () => {
+  const gate = new SyncBillingGate();
+  let reads = 0;
+  const loadBilling = async (organizationId: string) => {
+    reads += 1;
+    return billing(organizationId, "disabled");
+  };
+
+  const first = renderHook(() =>
+    useOutsideLapsedOrganizationIds({
+      activeOrganizationId: "active-org",
+      gate,
+      identityKey: "user-1",
+      loadBilling,
+    }),
+  );
+  const second = renderHook(() =>
+    useOutsideLapsedOrganizationIds({
+      activeOrganizationId: "active-org",
+      gate,
+      identityKey: "user-1",
+      loadBilling,
+    }),
+  );
+
+  act(() => gate.notifyPaymentRequired("shared-lapsed-org"));
+
+  await waitFor(() =>
+    expect(first.result.current).toEqual(["shared-lapsed-org"]),
+  );
+  await waitFor(() =>
+    expect(second.result.current).toEqual(["shared-lapsed-org"]),
+  );
+  expect(reads).toBe(1);
+});

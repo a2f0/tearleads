@@ -42,7 +42,9 @@ export interface ExplorerDocumentContextMenuProps {
   downloadDocument: (localId: string) => void;
   editContact: (localId: string, containerId: string) => void;
   openCopyDocumentModal?: ((localId: string) => void) | undefined;
-  openDiscardLocalDocumentModal?: ((localId: string) => void) | undefined;
+  openDiscardLocalDocumentModal?:
+    | ((localId: string, discardKind?: "local-edits" | "local-copy") => void)
+    | undefined;
   openDocument?: ((localId: string, containerId: string) => void) | undefined;
   openDocumentInfoRoute: (localId: string, containerId: string) => void;
   openLinkDocumentModal: (localId: string) => void;
@@ -132,7 +134,9 @@ function ExplorerOrphanedDocumentContextMenu(
           !params.canDiscardSelectedDocument ||
           !params.openDiscardLocalDocumentModal
         }
-        onSelect={() => params.openDiscardLocalDocumentModal?.(localId)}
+        onSelect={() =>
+          params.openDiscardLocalDocumentModal?.(localId, "local-copy")
+        }
       />
     </Menu>
   );

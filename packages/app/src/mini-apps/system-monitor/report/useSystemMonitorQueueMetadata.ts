@@ -3,11 +3,9 @@ import type {
   PendingWriteQueueItem,
   RecoverySummary,
 } from "@tearleads/client-sdk";
-import { useCallback, useMemo } from "react";
-import {
-  useTearleads,
-  useTearleadsRuntime,
-} from "../../../providers/sdk/TearleadsProvider";
+import { useMemo } from "react";
+import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
+import { useAccessibleOrganizationIds } from "../../../providers/sdk/useAccessibleOrganizationIds";
 import { useDomainDocumentQueries } from "../../../providers/sdk/useDomainDocumentQueries";
 import { useDomainSyncSnapshot } from "../../../providers/sdk/useDomainSyncSnapshot";
 import type { QueueReadState } from "../../../stores/sync-queues/queueReadMachine";
@@ -79,26 +77,22 @@ export function selectSystemMonitorWriteQueue(input: {
  * queue spans every organization in the database (see `organizationId`).
  */
 export function useSystemMonitorQueueMetadata(): SystemMonitorQueueMetadata {
-  const tearleads = useTearleads();
   const runtime = useTearleadsRuntime();
   const domainScope = runtime.state.domainScope;
   const dbReady = runtime.infra.dbStatus === "ready";
   const documentQueries = useDomainDocumentQueries(runtime);
-  const listLocalOrganizations = useCallback(
-    () => tearleads.organizations.listLocalOrganizations(),
-    [tearleads],
-  );
+  const accessibleOrganizationIds = useAccessibleOrganizationIds();
   const state = useQueueRead(
     getOrCreatePendingWriteQueueStore(domainScope),
     dbReady ? documentQueries : null,
   );
   const recoveryState = useRecoverySummary({
+    accessibleOrganizationIds,
     currentOrganizationId: runtime.auth.organizationId ?? null,
     dbReady,
     defaultOrganizationId: runtime.auth.defaultOrganizationId ?? null,
     documentQueries,
     domainScope,
-    listLocalOrganizations,
   });
   const writeQueue = useMemo(
     () => selectSystemMonitorWriteQueue({ dbReady, state }),

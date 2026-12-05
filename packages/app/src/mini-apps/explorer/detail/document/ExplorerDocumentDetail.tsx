@@ -109,7 +109,10 @@ export interface ExplorerDocumentBannerControls {
   readonly canMove: boolean;
   readonly canSaveCopy: boolean;
   readonly openCopyDocumentModal: (localId: string) => void;
-  readonly openDiscardLocalDocumentModal: (localId: string) => void;
+  readonly openDiscardLocalDocumentModal: (
+    localId: string,
+    discardKind?: "local-edits" | "local-copy",
+  ) => void;
   readonly openMoveDocumentModal: (localId: string) => void;
   readonly openRestoreDocumentModal: (localId: string) => void;
   readonly openWriteQueueEntryRoute: (entryKey: string) => void;
@@ -149,8 +152,10 @@ function runDocumentBannerAction(
       );
       return;
     case "discard-local-edits":
+      controls.openDiscardLocalDocumentModal(documentId, "local-edits");
+      return;
     case "discard-local-copy":
-      controls.openDiscardLocalDocumentModal(documentId);
+      controls.openDiscardLocalDocumentModal(documentId, "local-copy");
       return;
   }
 }
@@ -207,7 +212,10 @@ function useIsDetachedOrphanedDocument(params: {
     documentQueries,
     selectedDocument,
   } = params;
-  const [detached, setDetached] = useState(false);
+  const [state, setState] = useState<{
+    readonly detached: boolean;
+    readonly localId: string | null;
+  }>({ detached: false, localId: null });
   const stableAccessibleIds = useStableOrganizationIds(
     accessibleOrganizationIds,
   );
@@ -218,7 +226,7 @@ function useIsDetachedOrphanedDocument(params: {
       !stableAccessibleIds?.length ||
       typeof documentQueries.loadOrphanedDocumentSummary !== "function"
     ) {
-      setDetached(false);
+      setState({ detached: false, localId: selectedDocument.id });
       return;
     }
     let cancelled = false;
@@ -229,11 +237,16 @@ function useIsDetachedOrphanedDocument(params: {
       })
       .then((activeOrgSummary) => {
         if (!cancelled) {
-          setDetached(activeOrgSummary === null);
+          setState({
+            detached: activeOrgSummary === null,
+            localId: selectedDocument.id,
+          });
         }
       })
       .catch(() => {
-        if (!cancelled) setDetached(false);
+        if (!cancelled) {
+          setState({ detached: false, localId: selectedDocument.id });
+        }
       });
     return () => {
       cancelled = true;
@@ -247,7 +260,7 @@ function useIsDetachedOrphanedDocument(params: {
     stableAccessibleIds,
   ]);
 
-  return detached;
+  return state.localId === selectedDocument.id && state.detached;
 }
 
 function ExplorerDocumentHeader(params: {
@@ -301,9 +314,7 @@ function buildDocumentAttentionBanner(params: {
     selectedDocument.documentId !== null &&
     selectedDocument.containerId !== null &&
     !hasPendingMove &&
-    (syncState.pendingUpdateCount > 0 ||
-      syncState.pendingAttachmentCount > 0 ||
-      syncState.status === "error");
+    (syncState.pendingUpdateCount > 0 || syncState.pendingAttachmentCount > 0);
   return resolveDocumentAttentionBanner({
     canMove: bannerControls?.canMove ?? false,
     canSaveCopy: bannerControls?.canSaveCopy ?? false,

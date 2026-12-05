@@ -3,15 +3,7 @@ import {
   resolveOrganizationBillingView,
   type SyncBillingGate,
 } from "@tearleads/client-sdk";
-import {
-  type Dispatch,
-  type SetStateAction,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTearleads } from "../sdk/TearleadsProvider";
 
 /**
@@ -25,9 +17,35 @@ type OutsideBillingProbeState =
   | { readonly status: "lapsed" }
   | { readonly status: "syncable" };
 
-type OutsideBillingProbeMap = ReadonlyMap<string, OutsideBillingProbeState>;
+interface GateBillingProbeStore {
+  generation: number;
+  identityKey: string | null | undefined;
+  readonly listeners: Set<() => void>;
+  probes: Map<string, OutsideBillingProbeState>;
+}
 
+const storesByGate = new WeakMap<SyncBillingGate, GateBillingProbeStore>();
 const EMPTY_BLOCKED_ORGANIZATION_IDS: readonly string[] = [];
+
+function getOrCreateGateBillingProbeStore(
+  gate: SyncBillingGate,
+): GateBillingProbeStore {
+  let store = storesByGate.get(gate);
+  if (!store) {
+    store = {
+      generation: 0,
+      identityKey: undefined,
+      listeners: new Set(),
+      probes: new Map(),
+    };
+    storesByGate.set(gate, store);
+  }
+  return store;
+}
+
+function notifyProbeStore(store: GateBillingProbeStore): void {
+  for (const listener of [...store.listeners]) listener();
+}
 
 function resolveOutsideBillingProbeState(
   billing: OrganizationBilling,
@@ -38,50 +56,55 @@ function resolveOutsideBillingProbeState(
     : { status: "syncable" };
 }
 
-function retainBlockedProbes(
-  probes: OutsideBillingProbeMap,
-  blockedOrganizationIds: readonly string[],
-): OutsideBillingProbeMap {
-  const blocked = new Set(blockedOrganizationIds);
-  const retained = new Map(
-    Array.from(probes).filter(([orgId]) => blocked.has(orgId)),
-  );
-  return retained.size === probes.size ? probes : retained;
+function syncProbeStoreIdentity(
+  store: GateBillingProbeStore,
+  identityKey: string | null,
+): void {
+  if (store.identityKey === identityKey) return;
+  store.identityKey = identityKey;
+  store.generation += 1;
+  store.probes = new Map();
+  notifyProbeStore(store);
+}
+
+function pruneRecoveredProbes(
+  store: GateBillingProbeStore,
+  gate: SyncBillingGate,
+): void {
+  const stillBlocked = new Set(gate.listBlocksOutsideOrganization(null));
+  let pruned = false;
+  for (const orgId of store.probes.keys()) {
+    if (!stillBlocked.has(orgId)) {
+      store.probes.delete(orgId);
+      pruned = true;
+    }
+  }
+  if (pruned) notifyProbeStore(store);
 }
 
 async function probeUnreadOrganizations(params: {
   readonly generation: number;
-  readonly generationRef: { current: number };
   readonly loadBilling: (
     organizationId: string,
   ) => Promise<OrganizationBilling | null>;
-  readonly probesRef: { current: Map<string, OutsideBillingProbeState> };
-  readonly setProbes: Dispatch<SetStateAction<OutsideBillingProbeMap>>;
+  readonly store: GateBillingProbeStore;
   readonly unread: readonly string[];
 }): Promise<void> {
-  const { generation, generationRef, loadBilling, probesRef, setProbes } =
-    params;
+  const { generation, loadBilling, store } = params;
   for (const orgId of params.unread) {
     const billing = await loadBilling(orgId).catch(() => null);
-    if (generationRef.current !== generation) return;
-    if (!probesRef.current.has(orgId)) continue;
+    if (store.generation !== generation) return;
+    if (!store.probes.has(orgId)) continue;
     if (billing?.organizationId !== orgId) {
-      probesRef.current.delete(orgId);
-      setProbes((current) => {
-        if (!current.has(orgId)) return current;
-        const next = new Map(current);
-        next.delete(orgId);
-        return next;
-      });
+      store.probes.delete(orgId);
+      notifyProbeStore(store);
       continue;
     }
     const nextState = resolveOutsideBillingProbeState(billing, Date.now());
-    probesRef.current.set(orgId, nextState);
-    setProbes((current) =>
-      current.get(orgId)?.status === nextState.status
-        ? current
-        : new Map(current).set(orgId, nextState),
-    );
+    if (store.probes.get(orgId)?.status !== nextState.status) {
+      store.probes.set(orgId, nextState);
+      notifyProbeStore(store);
+    }
   }
 }
 
@@ -89,9 +112,10 @@ async function probeUnreadOrganizations(params: {
  * Resolves which non-active 402-blocked organizations actually have lapsed
  * billing (excluding free `local` organizations).
  *
- * Scoped to one authenticated session via `identityKey` so a logout or
- * identity switch drops prior verdicts and in-flight reads (including an
- * A -> B -> A switch back to the same identity).
+ * State is shared per `SyncBillingGate` so Explorer and the Sync Status tray
+ * reuse a single billing fetch per blocked organization. Scoped to one
+ * authenticated session via `identityKey` so logout or an A -> B -> A session
+ * switch drops prior verdicts and in-flight reads.
  */
 export function useOutsideLapsedOrganizationIds(input: {
   readonly activeOrganizationId: string | null;
@@ -102,28 +126,22 @@ export function useOutsideLapsedOrganizationIds(input: {
   ) => Promise<OrganizationBilling | null>;
 }): ReadonlyArray<string> {
   const { activeOrganizationId, gate, identityKey, loadBilling } = input;
-  const [, setBlockRevision] = useState(0);
-  const [probes, setProbes] = useState<OutsideBillingProbeMap>(() => new Map());
-  // Mirror of probes for synchronous dedup across effect re-runs and StrictMode
-  // without re-reading already-requested organizations when another org blocks.
-  const probesRef = useRef<Map<string, OutsideBillingProbeState>>(new Map());
-  const sessionGenerationRef = useRef(0);
+  const [, setVersion] = useState(0);
+  const store = getOrCreateGateBillingProbeStore(gate);
 
-  useEffect(
-    () => gate.subscribe(() => setBlockRevision((revision) => revision + 1)),
-    [gate],
-  );
-
-  // Drop every verdict when the session changes; declared before the resolving
-  // effect so the clear lands first when both run.
   useEffect(() => {
-    sessionGenerationRef.current += 1;
-    probesRef.current = new Map();
-    setProbes(new Map());
+    const bump = () => setVersion((value) => value + 1);
+    store.listeners.add(bump);
+    const unsubGate = gate.subscribe(bump);
     return () => {
-      sessionGenerationRef.current += 1;
+      store.listeners.delete(bump);
+      unsubGate();
     };
-  }, [identityKey]);
+  }, [gate, store]);
+
+  useEffect(() => {
+    syncProbeStoreIdentity(store, identityKey);
+  }, [identityKey, store]);
 
   const blockedIds =
     identityKey === null
@@ -132,33 +150,31 @@ export function useOutsideLapsedOrganizationIds(input: {
   const blockedKey = blockedIds.join(",");
 
   useEffect(() => {
+    syncProbeStoreIdentity(store, identityKey);
+    pruneRecoveredProbes(store, gate);
+    if (identityKey === null) return;
+
     const ids = blockedKey.length > 0 ? blockedKey.split(",") : [];
-    const blockedSet = new Set(ids);
-    for (const orgId of probesRef.current.keys()) {
-      if (!blockedSet.has(orgId)) probesRef.current.delete(orgId);
-    }
-    setProbes((current) => retainBlockedProbes(current, ids));
+    const unread = ids.filter((orgId) => !store.probes.has(orgId));
+    if (unread.length === 0) return;
 
-    const unread = ids.filter((orgId) => !probesRef.current.has(orgId));
     for (const orgId of unread) {
-      probesRef.current.set(orgId, { status: "loading" });
+      store.probes.set(orgId, { status: "loading" });
     }
-    if (unread.length > 0) {
-      setProbes(new Map(probesRef.current));
-      void probeUnreadOrganizations({
-        generation: sessionGenerationRef.current,
-        generationRef: sessionGenerationRef,
-        loadBilling,
-        probesRef,
-        setProbes,
-        unread,
-      });
-    }
-  }, [blockedKey, identityKey, loadBilling]);
+    void probeUnreadOrganizations({
+      generation: store.generation,
+      loadBilling,
+      store,
+      unread,
+    });
+  }, [blockedKey, gate, identityKey, loadBilling, store]);
 
-  const outsideLapsedKey = blockedIds
-    .filter((orgId) => probes.get(orgId)?.status === "lapsed")
-    .join("\u0000");
+  const outsideLapsedKey =
+    store.identityKey === identityKey
+      ? blockedIds
+          .filter((orgId) => store.probes.get(orgId)?.status === "lapsed")
+          .join("\u0000")
+      : "";
 
   return useMemo(
     () => (outsideLapsedKey.length > 0 ? outsideLapsedKey.split("\u0000") : []),

@@ -145,16 +145,18 @@ const buildExplorerCopyDocumentModal: ExplorerModalBuilder = (
     ),
   );
 
-const buildExplorerDiscardLocalDocumentModal: ExplorerModalBuilder = (
-  params,
-  documentLocalId,
-) => {
+const buildExplorerDiscardLocalDocumentModal = (
+  params: ExplorerModalOpenersParams,
+  documentLocalId: string,
+  explicitDiscardKind?: "local-edits" | "local-copy",
+): ExplorerOpenedModal => {
   const summary =
     params.targetLookups.documentSummariesById.get(documentLocalId);
   const discardKind =
-    summary && summary.documentId !== null && summary.containerId !== null
+    explicitDiscardKind ??
+    (summary && summary.documentId !== null && summary.containerId !== null
       ? "local-edits"
-      : "local-copy";
+      : "local-copy");
   return {
     nextModalState: {
       discardKind,
@@ -244,6 +246,21 @@ const buildExplorerSharePeerModal: ExplorerModalBuilder = (
     : null;
 
 export function useExplorerModalOpeners(params: ExplorerModalOpenersParams) {
+  const openDiscardLocalDocumentModal = useCallback(
+    (documentLocalId: string, discardKind?: "local-edits" | "local-copy") => {
+      const modal = buildExplorerDiscardLocalDocumentModal(
+        params,
+        documentLocalId,
+        discardKind,
+      );
+      params.setModalState(modal.nextModalState);
+      params.setModalError(null);
+      params.setDraftName(modal.draftName ?? "");
+      params.setDraftTargetContainerId(modal.draftTargetContainerId ?? "");
+    },
+    [params],
+  );
+
   return {
     openCopyDocumentModal: useExplorerModalOpener(
       params,
@@ -253,10 +270,7 @@ export function useExplorerModalOpeners(params: ExplorerModalOpenersParams) {
       params,
       buildExplorerCreateChildModal,
     ),
-    openDiscardLocalDocumentModal: useExplorerModalOpener(
-      params,
-      buildExplorerDiscardLocalDocumentModal,
-    ),
+    openDiscardLocalDocumentModal,
     openEmptyTrashModal: useExplorerModalOpener(
       params,
       buildExplorerEmptyTrashModal,

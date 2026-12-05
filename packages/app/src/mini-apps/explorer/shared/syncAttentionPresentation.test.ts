@@ -383,6 +383,18 @@ describe("resolveWriteQueueEntryCapabilities", () => {
       }),
     });
     expect(refusedCreate.canDiscardLocalCopy).toBe(true);
+    expect(refusedCreate.canSaveCopy).toBe(true);
+    expect(waitingCreate.canSaveCopy).toBe(true);
+
+    const healthyPending = resolveWriteQueueEntryCapabilities({
+      billingBlocked: false,
+      item: item({
+        containerId: "documents-container",
+        operations: [operation({ kind: "update", status: "pending" })],
+        status: "pending",
+      }),
+    });
+    expect(healthyPending.canSaveCopy).toBe(false);
   });
 });
 

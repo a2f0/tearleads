@@ -38,6 +38,7 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueEntryGeneralHeading: "Entry Details",
   writeQueueEntryInfoAction: "Entry info",
   writeQueueRetryAction: "Retry sync",
+  writeQueueRetryFailedStatus: "Could not retry sync. Try again.",
   writeQueueEntryLastAttemptRow: "Last Attempt",
   writeQueueEntryLastErrorRow: "Last Error",
   writeQueueEntryLocalIdRow: "Local ID",

@@ -350,6 +350,8 @@ export function useExplorerRecoveryDocumentActions(
     bumpDocumentListRevision,
     documentQueries,
     domainScope,
+    logError,
+    reportBackgroundError,
     selectExplorerItem,
   } = params;
   const copyDocument = useDocumentCopyAction(params);
@@ -363,20 +365,27 @@ export function useExplorerRecoveryDocumentActions(
   >(
     async (localId) => {
       try {
-        await documentQueries
-          .retryPendingWriteItem({
-            localId,
-            namespace: null,
-            objectKind: "document",
-          })
-          .catch(() => undefined);
+        await documentQueries.retryPendingWriteItem({
+          localId,
+          namespace: null,
+          objectKind: "document",
+        });
+      } catch (error) {
+        logError("Failed to retry document sync", error);
+        reportBackgroundError(EXPLORER_LABELS.writeQueueRetryFailedStatus);
       } finally {
         requestAllDomainSyncLanes(domainScope);
         requestContainerContentsDocumentPriming(domainScope);
         bumpDocumentListRevision();
       }
     },
-    [bumpDocumentListRevision, documentQueries, domainScope],
+    [
+      bumpDocumentListRevision,
+      documentQueries,
+      domainScope,
+      logError,
+      reportBackgroundError,
+    ],
   );
 
   const openTwoFactorSettings = useCallback(() => {

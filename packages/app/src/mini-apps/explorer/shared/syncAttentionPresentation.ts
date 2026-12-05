@@ -379,6 +379,17 @@ function hasTerminalCreateFailure(item: PendingWriteQueueItem): boolean {
   );
 }
 
+function collectItemRefusalCodes(
+  item: PendingWriteQueueItem,
+): ReadonlySet<SyncRefusalCode> {
+  const codes = new Set<SyncRefusalCode>();
+  if (item.primaryRefusalCode) codes.add(item.primaryRefusalCode);
+  for (const operation of item.operations) {
+    if (operation.refusalCode) codes.add(operation.refusalCode);
+  }
+  return codes;
+}
+
 /**
  * Resolves which recovery actions apply to a durable write-queue entry without
  * inspecting free-text errors. Matches the SDK escape-hatch preconditions.
@@ -388,39 +399,35 @@ export function resolveWriteQueueEntryCapabilities(params: {
   readonly item: PendingWriteQueueItem;
 }): WriteQueueEntryCapabilities {
   const { billingBlocked, item } = params;
-  const codes = new Set<SyncRefusalCode>();
-  if (item.primaryRefusalCode) codes.add(item.primaryRefusalCode);
-  for (const operation of item.operations) {
-    if (operation.refusalCode) codes.add(operation.refusalCode);
-  }
+  const codes = collectItemRefusalCodes(item);
   const hasMove = item.operations.some((op) => op.kind === "move");
   const isRemotelyPurged = codes.has("remotely_purged");
-  const canDiscardLocalEdits =
-    item.objectKind === "document" &&
-    item.remoteId !== null &&
-    item.containerId !== null &&
-    !hasMove &&
-    !isRemotelyPurged &&
-    item.operations.some((op) => op.kind !== "revalidation");
-  const canDiscardLocalCopy =
-    item.objectKind === "document" &&
+  const isDocument = item.objectKind === "document";
+  const isContainer = item.objectKind === "container";
+  const isRecoveryDocument =
+    isDocument &&
     (item.containerId === null ||
-      (item.remoteId === null && hasTerminalCreateFailure(item)));
-  const canCancelDocumentMove =
-    item.objectKind === "document" && hasTerminalOrRefusedMoveOperation(item);
-  const canCancelContainerMove =
-    item.objectKind === "container" && hasTerminalOrRefusedMoveOperation(item);
-  const canDiscardBlockedContainerCreate =
-    item.objectKind === "container" &&
-    item.remoteId === null &&
-    hasTerminalCreateFailure(item);
+      item.status === "error" ||
+      item.status === "blocked");
 
   return {
-    canCancelContainerMove,
-    canCancelDocumentMove,
-    canDiscardBlockedContainerCreate,
-    canDiscardLocalCopy,
-    canDiscardLocalEdits,
+    canCancelContainerMove:
+      isContainer && hasTerminalOrRefusedMoveOperation(item),
+    canCancelDocumentMove:
+      isDocument && hasTerminalOrRefusedMoveOperation(item),
+    canDiscardBlockedContainerCreate:
+      isContainer && item.remoteId === null && hasTerminalCreateFailure(item),
+    canDiscardLocalCopy:
+      isDocument &&
+      (item.containerId === null ||
+        (item.remoteId === null && hasTerminalCreateFailure(item))),
+    canDiscardLocalEdits:
+      isDocument &&
+      item.remoteId !== null &&
+      item.containerId !== null &&
+      !hasMove &&
+      !isRemotelyPurged &&
+      item.operations.some((op) => op.kind !== "revalidation"),
     canEnableTwoFactor: codes.has("two_factor_required"),
     canOpenBilling: billingBlocked || codes.has("billing_paused"),
     canRetry:
@@ -429,6 +436,6 @@ export function resolveWriteQueueEntryCapabilities(params: {
         item.primaryRefusalCode &&
         NON_RETRYABLE_REFUSALS.has(item.primaryRefusalCode)
       ),
-    canSaveCopy: item.objectKind === "document",
+    canSaveCopy: isRecoveryDocument,
   };
 }

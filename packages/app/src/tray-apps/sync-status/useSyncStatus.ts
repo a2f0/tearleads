@@ -1,3 +1,4 @@
+import type { OrganizationBillingView } from "@tearleads/client-sdk";
 import { useCallback, useMemo } from "react";
 import { useOrganizationBilling } from "../../providers/billing/BillingProvider";
 import { useIdentity } from "../../providers/identity/IdentityProvider";
@@ -6,6 +7,7 @@ import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
+import { useAccessibleOrganizationIds } from "../../providers/sdk/useAccessibleOrganizationIds";
 import { useDomainDocumentQueries } from "../../providers/sdk/useDomainDocumentQueries";
 import { usePausedOrganizationIds } from "../../providers/sdk/usePausedOrganizationIds";
 import { useRecoverySummary } from "../../stores/sync-queues/useRecoverySummary";
@@ -109,13 +111,7 @@ function useOtherBillingBlocked(appData: RuntimeSnapshot): boolean {
  */
 function deriveSyncStatusSummary(params: {
   billingNeedsAttention: boolean;
-  billingStatus: ReturnType<
-    typeof useOrganizationBilling
-  >["view"] extends infer V
-    ? V extends { status: infer S }
-      ? S | null
-      : null
-    : null;
+  billingStatus: OrganizationBillingView["status"] | null;
   dbReady: boolean;
   lanes: ReturnType<typeof useSyncLaneHolds>["lanes"];
   online: boolean;
@@ -175,18 +171,14 @@ function useSyncStatusRecoveryCounts(params: {
   dbReady: boolean;
   documentQueries: ReturnType<typeof useDomainDocumentQueries>;
 }) {
-  const tearleads = useTearleads();
-  const listLocalOrganizations = useCallback(
-    () => tearleads.organizations.listLocalOrganizations(),
-    [tearleads],
-  );
+  const accessibleOrganizationIds = useAccessibleOrganizationIds();
   const recovery = useRecoverySummary({
+    accessibleOrganizationIds,
     currentOrganizationId: params.appData.auth.organizationId ?? null,
     dbReady: params.dbReady,
     defaultOrganizationId: params.appData.auth.defaultOrganizationId ?? null,
     documentQueries: params.documentQueries,
     domainScope: params.appData.state.domainScope,
-    listLocalOrganizations,
   });
   return {
     recoveryItemCount:
