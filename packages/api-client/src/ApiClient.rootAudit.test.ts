@@ -8,6 +8,7 @@ import {
 import { ApiClient } from "./ApiClient";
 
 const subjectId = "11111111-1111-4111-8111-111111111111";
+const operatorOrganizationId = "44444444-4444-4444-8444-444444444444";
 const event = {
   action: "root.identities.get" as const,
   actorSigningKeyFingerprint: "ab".repeat(32),
@@ -28,13 +29,20 @@ testApiClient(
         const query = new URL(request.url).searchParams;
         expect(query.get("subjectId")).toBe(subjectId);
         expect(query.get("cursor")).toBe("opaque");
-        return HttpResponse.json({ events: [event], nextCursor: null });
+        return HttpResponse.json({
+          events: [event],
+          nextCursor: null,
+          operatorOrganizationId,
+        });
       }),
     );
     const client = new ApiClient(apiBaseUrl);
     expect(
       await client.listRootAuditEventsResult({ cursor: "opaque", subjectId }),
-    ).toEqual({ ok: true, data: { events: [event], nextCursor: null } });
+    ).toEqual({
+      ok: true,
+      data: { events: [event], nextCursor: null, operatorOrganizationId },
+    });
   },
 );
 
@@ -44,13 +52,17 @@ testApiClient(
     const newer = { ...event, action: "root.identities.suspension.put" };
     server.use(
       http.get(`${apiBaseUrl}/root/audit-events`, () =>
-        HttpResponse.json({ events: [newer], nextCursor: null }),
+        HttpResponse.json({
+          events: [newer],
+          nextCursor: null,
+          operatorOrganizationId,
+        }),
       ),
     );
     const client = new ApiClient(apiBaseUrl);
     expect(await client.listRootAuditEventsResult()).toEqual({
       ok: true,
-      data: { events: [newer], nextCursor: null },
+      data: { events: [newer], nextCursor: null, operatorOrganizationId },
     });
   },
 );
@@ -61,6 +73,7 @@ testApiClient("root audit transport rejects a non-string action", async () => {
       HttpResponse.json({
         events: [{ ...event, action: 42 }],
         nextCursor: null,
+        operatorOrganizationId,
       }),
     ),
   );

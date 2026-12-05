@@ -63,6 +63,13 @@ const ROOT_TEST_AUDIT_EVENTS: ReadonlyArray<RootAuditEventResponse> = [
 
 const PAGE_SIZE = 3;
 
+/**
+ * The operator organization each page names: not the test session's, so the
+ * console explains where operator names come from rather than reading them.
+ */
+const ROOT_TEST_OPERATOR_ORGANIZATION_ID =
+  "0b000000-0000-4000-8000-000000000001";
+
 export const rootAuditHandlers = [
   http.get("http://localhost:3001/root/audit-events", ({ request }) => {
     const query = new URL(request.url).searchParams;
@@ -81,6 +88,7 @@ export const rootAuditHandlers = [
     return HttpResponse.json<RootAuditEventsResponse>({
       events: page,
       nextCursor: start + PAGE_SIZE < events.length ? "page-2" : null,
+      operatorOrganizationId: ROOT_TEST_OPERATOR_ORGANIZATION_ID,
     });
   }),
 ];

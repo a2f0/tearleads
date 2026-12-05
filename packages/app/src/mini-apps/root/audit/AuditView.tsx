@@ -32,17 +32,64 @@ import {
 import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
 import { rootAuditActionLabel } from "./auditLabels";
 import { useAuditSubjectDraft } from "./useAuditSubjectDraft";
+import { type OperatorNames, useOperatorNames } from "./useOperatorNames";
 
 interface AuditLinks {
   onSelectIdentity: (userId: string) => void;
   onSelectOrganization: (organizationId: string) => void;
 }
 
+const NO_NAMES: ReadonlyMap<string, string> = new Map();
+
+function OperatorNamesStatus({
+  operatorNames,
+}: {
+  operatorNames: OperatorNames;
+}) {
+  switch (operatorNames.status) {
+    case "otherOrganization":
+      return (
+        <MiniAppStatus>
+          Operators are named from the operator organization's roster. Switch to
+          it in Org Manager to see their names.
+        </MiniAppStatus>
+      );
+    case "failed":
+      return (
+        <MiniAppStatus tone="error">
+          Operator names could not be read on this device.
+        </MiniAppStatus>
+      );
+    case "loading":
+    case "named":
+    case "unknown":
+      return null;
+  }
+}
+
+/**
+ * A roster name beside the identifier it belongs to. People choose their own
+ * profile names, so in an audit trail the identifier stays visible.
+ */
+function namedIdentifier(
+  name: string | undefined,
+  identifier: string,
+  unnamed: string,
+): string {
+  return name === undefined
+    ? unnamed
+    : `${name} (${compactRootIdentifier(identifier)})`;
+}
+
 function AuditTarget({
   event,
+  names,
   onSelectIdentity,
   onSelectOrganization,
-}: AuditLinks & { event: RootAuditEvent }) {
+}: AuditLinks & {
+  event: RootAuditEvent;
+  names: ReadonlyMap<string, string>;
+}) {
   const { targetOrganizationId, targetUserId } = event;
   if (targetUserId !== null) {
     return (
@@ -50,7 +97,11 @@ function AuditTarget({
         onClick={() => onSelectIdentity(targetUserId)}
         title={targetUserId}
       >
-        Identity {compactRootIdentifier(targetUserId)}
+        {namedIdentifier(
+          names.get(targetUserId),
+          targetUserId,
+          `Identity ${compactRootIdentifier(targetUserId)}`,
+        )}
       </MiniAppTableActionButton>
     );
   }
@@ -70,10 +121,12 @@ function AuditTarget({
 function AuditRow({
   columnIds,
   event,
+  names,
   ...links
 }: AuditLinks & {
   columnIds: ReadonlyArray<RootAuditColumnId>;
   event: RootAuditEvent;
+  names: ReadonlyMap<string, string>;
 }) {
   const { actorSigningKeyFingerprint, actorUserId } = event;
   return (
@@ -93,8 +146,12 @@ function AuditRow({
                 onClick={() => links.onSelectIdentity(actorUserId)}
                 title={actorSigningKeyFingerprint ?? actorUserId}
               >
-                {compactRootIdentifier(
+                {namedIdentifier(
+                  names.get(actorUserId),
                   actorSigningKeyFingerprint ?? actorUserId,
+                  compactRootIdentifier(
+                    actorSigningKeyFingerprint ?? actorUserId,
+                  ),
                 )}
               </MiniAppTableActionButton>
             ),
@@ -103,7 +160,7 @@ function AuditRow({
               {rootAuditActionLabel(event.action)}
             </MiniAppTableText>
           ),
-          target: <AuditTarget event={event} {...links} />,
+          target: <AuditTarget event={event} names={names} {...links} />,
           filter: (
             <MiniAppTableText
               muted={event.filter === null}
@@ -143,20 +200,26 @@ export function AuditView({
         ...(subjectId === null ? {} : { subjectId }),
         ...(cursor === null ? {} : { cursor }),
       });
-      return result.ok
-        ? {
-            ok: true as const,
-            data: {
-              items: result.data.events,
-              nextCursor: result.data.nextCursor,
-            },
-          }
-        : result;
+      if (!result.ok) {
+        return result;
+      }
+      return {
+        ok: true as const,
+        data: {
+          items: result.data.events,
+          nextCursor: result.data.nextCursor,
+          // Kept across refreshes, so the roster's names stay loaded.
+          context: result.data.operatorOrganizationId,
+        },
+      };
     },
     [subjectId, tearleads],
   );
-  const { items, error, loading, nextCursor, loadMore, refresh } =
+  const { context, items, error, loading, nextCursor, loadMore, refresh } =
     useRootPage(request);
+  const operatorNames = useOperatorNames(context ?? null);
+  const names =
+    operatorNames.status === "named" ? operatorNames.names : NO_NAMES;
   const { columns, visibleColumnIds } = useMiniAppColumnSet(ROOT_AUDIT_COLUMNS);
   useWindowRefreshMenuItem({
     disabled: loading,
@@ -186,6 +249,7 @@ export function AuditView({
         <MiniAppStatus>Enter a full user or organization ID.</MiniAppStatus>
       )}
       {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
+      <OperatorNamesStatus operatorNames={operatorNames} />
       <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.list}>
         <MiniAppTable aria-label="Audit events" columns={columns}>
           {items.length === 0 ? (
@@ -198,6 +262,7 @@ export function AuditView({
                 columnIds={visibleColumnIds}
                 event={event}
                 key={event.id}
+                names={names}
                 {...links}
               />
             ))

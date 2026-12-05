@@ -45,6 +45,17 @@ export function holdsRootSql(userId: AnyPgColumn | SQL | string): SQL<boolean> {
   return sql<boolean>`${membership}`.mapWith(Boolean);
 }
 
+/** The designated operator organization, or null when none is designated. */
+export async function loadOperatorOrganizationId(
+  executor: DatabaseSession,
+): Promise<string | null> {
+  const [row] = await executor
+    .select({ organizationId: operatorOrganization.organizationId })
+    .from(operatorOrganization)
+    .limit(1);
+  return row?.organizationId ?? null;
+}
+
 /**
  * The operator organization `userId` holds root through, or null when it
  * holds none. The `/root` gate applies that organization's two-factor
