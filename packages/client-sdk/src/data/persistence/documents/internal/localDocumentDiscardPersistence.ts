@@ -114,7 +114,9 @@ export async function deleteStoredLocalDocumentCopyIfEligible(
       return false;
     }
     await ensureSqlTables(lockedExecSql, documentPlacementIntentTables);
-    return getClientSQLitePersistenceRuntime(lockedExecSql).transaction(
+    const deleted = await getClientSQLitePersistenceRuntime(
+      lockedExecSql,
+    ).transaction(
       async (tx) => {
         const records = new DocumentRecordRepository(lockedExecSql);
         const existing = await records.loadDocumentRecord({
@@ -162,10 +164,13 @@ export async function deleteStoredLocalDocumentCopyIfEligible(
           tx,
         });
         await input.deleteClientProjection(lockedExecSql, documentKind);
-        input.onDeletedInMutation?.();
         return true;
       },
       { behavior: "immediate" },
     );
+    if (deleted) {
+      input.onDeletedInMutation?.();
+    }
+    return deleted;
   });
 }

@@ -44,6 +44,7 @@ export interface ExpectedPlacementIntentRevision {
 
 export interface PendingDocumentMoveCancellationPlan {
   readonly documentId: string;
+  readonly expectedCurrentLinks: ReadonlyArray<string>;
   readonly expectedIntents: ReadonlyArray<ExpectedPlacementIntentRevision>;
   readonly linkedContainerIds: ReadonlyArray<string>;
   readonly mode: "reverted" | "reconciled_partial";
@@ -217,6 +218,7 @@ export async function planDocumentPlacementIntentCancellation(
 
   return {
     documentId: primary.documentId,
+    expectedCurrentLinks: uniqueSortedStrings(currentLinks),
     expectedIntents,
     linkedContainerIds,
     mode: isPartial ? "reconciled_partial" : "reverted",
@@ -226,16 +228,30 @@ export async function planDocumentPlacementIntentCancellation(
 
 /**
  * Deletes the cancelled placement intent(s) with an `(id, updatedAt)` revision
- * compare-and-swap and reconciles `document_container_projection` inside the
- * caller's relink transaction. Throws `StaleDocumentMoveCancelError` if any
- * planned intent was settled or modified concurrently so the transaction rolls
- * back cleanly.
+ * compare-and-swap and verifies `document_container_projection` still matches
+ * the planned links before reconciling inside the caller's relink transaction.
+ * Throws `StaleDocumentMoveCancelError` if any planned intent or link set
+ * changed concurrently so the transaction rolls back cleanly.
  */
 export async function applyDocumentPlacementIntentCancellationInTransaction(
   execSql: ExecSql,
   plan: PendingDocumentMoveCancellationPlan,
 ): Promise<void> {
   const { db } = getClientSQLitePersistenceRuntime(execSql);
+  const liveLinks = uniqueSortedStrings(
+    (
+      await db
+        .select({ containerId: documentContainerProjection.containerId })
+        .from(documentContainerProjection)
+        .where(eq(documentContainerProjection.documentId, plan.documentId))
+    ).map((row) => row.containerId),
+  );
+  if (
+    liveLinks.length !== plan.expectedCurrentLinks.length ||
+    liveLinks.some((id, index) => id !== plan.expectedCurrentLinks[index])
+  ) {
+    throw new StaleDocumentMoveCancelError();
+  }
   const intentIds = plan.expectedIntents.map((intent) => intent.id);
   let deletedCount = 0;
   for (const expected of plan.expectedIntents) {

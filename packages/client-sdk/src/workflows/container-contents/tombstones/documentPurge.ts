@@ -6,9 +6,6 @@ import {
   deleteDocumentPlacements,
   hasActiveDocumentLinksInTransaction,
 } from "../../../data/persistence/container-contents/documentContainerProjectionPersistence";
-
-export { deleteDocumentPlacements, hasActiveDocumentLinksInTransaction };
-
 import { errorMessage } from "../../../data/shared/errorMessage";
 import { reportAndRethrowKeyingVerificationError } from "../../../data/shared/securityIncidents";
 import {
@@ -23,8 +20,9 @@ import {
 import { ensureDocumentClientProjectionTables } from "../../documents/persistence";
 import type { SubtreePurgeRoot } from "../../documents/purge/subtreePurgeScope";
 import { unwrapSecretKeysFromRuntimeCrypto } from "../../shared/runtimeInput";
-
 import type { ContainerContentsWorkflowRuntime } from "../runtime";
+
+export { deleteDocumentPlacements, hasActiveDocumentLinksInTransaction };
 
 type DocumentPurgeResult =
   | DocumentPurgeResponse
