@@ -30,6 +30,15 @@ async function databaseState(documentId: string) {
   };
 }
 
+async function snapshotSchemaExists(schema: string): Promise<boolean> {
+  return (
+    (await selectValue(
+      `SELECT count(*)::int FROM information_schema.schemata
+        WHERE schema_name = '${schema}'`,
+    )) === 1
+  );
+}
+
 test("a restore puts back rows, counters, and sequence positions without firing triggers", async () => {
   world = await World.create();
   const alice = await world.register("alice");
@@ -47,11 +56,14 @@ test("a restore puts back rows, counters, and sequence positions without firing 
   expect(after.publication).not.toEqual(before.publication);
   expect(after.sequence).not.toEqual(before.sequence);
 
-  await restoreDatabase(snapshot);
+  await restoreDatabase(snapshot, { keep: true });
   expect(await databaseState(document.documentId)).toEqual(before);
+  expect(await snapshotSchemaExists(snapshot.schema)).toBe(true);
 
-  // The same snapshot restores again, as a backup can be restored twice.
+  // The same snapshot restores again, as a backup can be restored twice, and
+  // a restore without `keep` drops it.
   await world.register("carol");
   await restoreDatabase(snapshot);
   expect(await databaseState(document.documentId)).toEqual(before);
+  expect(await snapshotSchemaExists(snapshot.schema)).toBe(false);
 }, 120_000);

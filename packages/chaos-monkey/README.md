@@ -45,10 +45,11 @@ would hide the regression it exists to catch.
 [`src/harness/databaseSnapshot.ts`](src/harness/databaseSnapshot.ts) copies
 every table of the `public` and `drizzle` schemas, and every sequence position,
 into a private schema of the same database; a restore puts them back in one
-transaction with triggers and foreign keys held off. It runs on PGlite and on
-Postgres alike. Like a restore of the production database, it leaves the
-API process, its key-value store (sessions and tickets), its blob store, and its
-realtime hub as they were.
+transaction with triggers and foreign keys held off, and drops that schema
+unless asked to keep it. It runs on PGlite and on Postgres alike. Like a
+restore of the production database, it leaves the API process, its key-value
+store (sessions and tickets), its blob store, and its realtime hub as they
+were.
 
 A restore replaces the whole database, so the harness must own it: every
 scenario in one file runs in sequence, and Bun runs each file in its own
