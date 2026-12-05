@@ -8,7 +8,11 @@ import {
   createKeepassTestKeyFile,
 } from "@tearleads/keepass/test-database";
 import { runCli } from "./cli";
-import { saveTestIdentity, testContext } from "./cli.testUtils";
+import {
+  saveTestIdentity,
+  serveCliTestApi,
+  testContext,
+} from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { readRestoredDocuments } from "./restoredDocuments.testUtils";
 import { removeAllSavedIdentities } from "./savedIdentities";
@@ -65,13 +69,9 @@ const database = (keyFile?: Uint8Array) =>
 test("restore-keepass restores groups as folders and entries as passcodes", async () => {
   await initializeApiDatabase();
   let requests = 0;
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: (request) => {
-      requests++;
-      return routeApp.fetch(request);
-    },
+  const server = serveCliTestApi((request) => {
+    requests++;
+    return routeApp.fetch(request);
   });
   const directory = await mkdtemp(join(tmpdir(), "tearleads-keepass-"));
   try {

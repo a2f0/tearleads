@@ -2,7 +2,11 @@ import { expect, test } from "bun:test";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { continuityDocuments, loadContinuityAssets } from "app/continuity";
 import { runCli } from "./cli";
-import { saveTestIdentity, testContext } from "./cli.testUtils";
+import {
+  saveTestIdentity,
+  serveCliTestApi,
+  testContext,
+} from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
 
@@ -10,26 +14,22 @@ test("seed traces an acknowledged upload whose slot disappears before confirmati
   await initializeApiDatabase();
   let removeSlot: (() => Promise<void>) | undefined;
   let stages = 0;
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    async fetch(request) {
-      const path = new URL(request.url).pathname;
-      if (path === "/blobs/stages/multipart" && ++stages > 1)
-        return new Response(null, { status: 503 });
-      const response = await routeApp.fetch(request);
-      if (
-        removeSlot &&
-        response.ok &&
-        request.method === "POST" &&
-        path.endsWith("/attachment-bindings")
-      ) {
-        const remove = removeSlot;
-        removeSlot = undefined;
-        await remove();
-      }
-      return response;
-    },
+  const server = serveCliTestApi(async (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === "/blobs/stages/multipart" && ++stages > 1)
+      return new Response(null, { status: 503 });
+    const response = await routeApp.fetch(request);
+    if (
+      removeSlot &&
+      response.ok &&
+      request.method === "POST" &&
+      path.endsWith("/attachment-bindings")
+    ) {
+      const remove = removeSlot;
+      removeSlot = undefined;
+      await remove();
+    }
+    return response;
   });
   try {
     const apiBaseUrl = server.url.origin;

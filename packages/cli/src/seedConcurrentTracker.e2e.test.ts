@@ -4,7 +4,11 @@ import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { deriveStableDocumentId } from "@tearleads/client-sdk";
 import { continuityDocuments, loadContinuityAssets } from "app/continuity";
 import { runCli } from "./cli";
-import { saveTestIdentity, testContext } from "./cli.testUtils";
+import {
+  saveTestIdentity,
+  serveCliTestApi,
+  testContext,
+} from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
 import { withSession } from "./session";
@@ -16,45 +20,39 @@ test("racing two first imports of the same tracker preserves exactly its fixture
   let missing = 0;
   const missingSessions = new Set<string>();
   let trackerDocumentId = "";
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: async (request, server) => {
-      const response = await routeApp.fetch(request);
-      if (
-        new URL(request.url).pathname ===
-          "/documents/writer-projections/query" &&
-        trackerDocumentId.length > 0 &&
-        response.ok
-      ) {
-        const body = (await response
-          .clone()
-          .json()
-          .catch(() => null)) as {
-          results?: Array<{
-            documentId?: string;
-            failure?: { status?: number };
-          }>;
-        } | null;
-        const missed = (body?.results ?? []).some(
-          (item) =>
-            item.documentId === trackerDocumentId &&
-            item.failure?.status === 404,
-        );
-        if (missed) {
-          // Hold this response until the other importer reaches the tracker.
-          // The test deadline bounds the wait even on a slow CI runner.
-          server.timeout(request, 0);
-          const session = request.headers.get("Authorization");
-          if (session) missingSessions.add(session);
-          missing++;
-          firstMissing.resolve();
-          if (missingSessions.size === 2) release.resolve();
-          await release.promise;
-        }
+  const server = serveCliTestApi(async (request, server) => {
+    const response = await routeApp.fetch(request);
+    if (
+      new URL(request.url).pathname === "/documents/writer-projections/query" &&
+      trackerDocumentId.length > 0 &&
+      response.ok
+    ) {
+      const body = (await response
+        .clone()
+        .json()
+        .catch(() => null)) as {
+        results?: Array<{
+          documentId?: string;
+          failure?: { status?: number };
+        }>;
+      } | null;
+      const missed = (body?.results ?? []).some(
+        (item) =>
+          item.documentId === trackerDocumentId && item.failure?.status === 404,
+      );
+      if (missed) {
+        // Hold this response until the other importer reaches the tracker.
+        // The test deadline bounds the wait even on a slow CI runner.
+        server.timeout(request, 0);
+        const session = request.headers.get("Authorization");
+        if (session) missingSessions.add(session);
+        missing++;
+        firstMissing.resolve();
+        if (missingSessions.size === 2) release.resolve();
+        await release.promise;
       }
-      return response;
-    },
+    }
+    return response;
   });
   try {
     const apiBaseUrl = server.url.origin;

@@ -2,7 +2,7 @@ import { afterEach, beforeAll, expect, test } from "bun:test";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { createMemoryBlobStore, Tearleads } from "@tearleads/client-sdk";
 import { runCli } from "./cli";
-import { testContext } from "./cli.testUtils";
+import { serveCliTestApi, testContext } from "./cli.testUtils";
 import { openLocalDatabase } from "./localDatabase";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 
@@ -16,17 +16,13 @@ let onRequest: ((request: string) => void) | null = null;
 
 beforeAll(async () => {
   await initializeApiDatabase();
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: (request) => {
-      const { pathname } = new URL(request.url);
-      requests.push(`${request.method} ${pathname}`);
-      onRequest?.(`${request.method} ${pathname}`);
-      return failing?.test(`${request.method} ${pathname}`)
-        ? new Response("unavailable", { status: 503 })
-        : routeApp.fetch(request);
-    },
+  const server = serveCliTestApi((request) => {
+    const { pathname } = new URL(request.url);
+    requests.push(`${request.method} ${pathname}`);
+    onRequest?.(`${request.method} ${pathname}`);
+    return failing?.test(`${request.method} ${pathname}`)
+      ? new Response("unavailable", { status: 503 })
+      : routeApp.fetch(request);
   });
   apiBaseUrl = server.url.origin;
 });

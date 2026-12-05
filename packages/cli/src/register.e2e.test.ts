@@ -12,7 +12,7 @@ import {
 import { createIdentitySeedPhrase } from "@tearleads/crypto";
 import { PROVISIONED_SYSTEM_CONTAINER_SPECS } from "app/host/provisionedSystemContainers";
 import { runCli } from "./cli";
-import { testContext } from "./cli.testUtils";
+import { serveCliTestApi, testContext } from "./cli.testUtils";
 import { loadFolderTree } from "./folderTree";
 import { LEGAL_TERMS_REQUIRED_MESSAGE } from "./legalTerms";
 import { openLocalDatabase } from "./localDatabase";
@@ -23,11 +23,7 @@ let apiBaseUrl = "";
 
 beforeAll(async () => {
   await initializeApiDatabase();
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: (request) => routeApp.fetch(request),
-  });
+  const server = serveCliTestApi((request) => routeApp.fetch(request));
   apiBaseUrl = server.url.origin;
 });
 

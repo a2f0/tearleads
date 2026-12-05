@@ -12,7 +12,11 @@ import {
   writeContinuityDocument,
 } from "app/continuity";
 import { runCli } from "./cli";
-import { saveTestIdentity, testContext } from "./cli.testUtils";
+import {
+  saveTestIdentity,
+  serveCliTestApi,
+  testContext,
+} from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { publishSeedEdit } from "./seedAttachmentMetadata.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
@@ -32,75 +36,67 @@ test("seed uploads the pinned dataset and a fresh device can read it", async () 
   let folderAttempts = 0;
   const firstFolder = Promise.withResolvers<void>();
   const bothFolders = Promise.withResolvers<void>();
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: async (request) => {
-      const path = new URL(request.url).pathname;
-      if (/^\/(containers|documents|blobs)\//u.test(path))
-        contentRequests.push(path);
-      if (
-        interruptUpload &&
-        new URL(request.url).pathname === "/blobs/stages/multipart"
-      )
-        return new Response("unavailable", { status: 503 });
-      if (raceFolders && path === "/containers/with-metadata-document") {
-        folderAttempts++;
-        firstFolder.resolve();
-        if (folderAttempts === 2) bothFolders.resolve();
-        await bothFolders.promise;
+  const server = serveCliTestApi(async (request) => {
+    const path = new URL(request.url).pathname;
+    if (/^\/(containers|documents|blobs)\//u.test(path))
+      contentRequests.push(path);
+    if (
+      interruptUpload &&
+      new URL(request.url).pathname === "/blobs/stages/multipart"
+    )
+      return new Response("unavailable", { status: 503 });
+    if (raceFolders && path === "/containers/with-metadata-document") {
+      folderAttempts++;
+      firstFolder.resolve();
+      if (folderAttempts === 2) bothFolders.resolve();
+      await bothFolders.promise;
+    }
+    if (raceFolders && path === "/documents" && request.method === "POST")
+      return new Response(null, { status: 503 });
+    if (staleTarget && path === "/documents" && request.method === "POST") {
+      staleTarget = false;
+      return Response.json(
+        { error: "Stale create target", code: "document_sync_state_stale" },
+        { status: 409 },
+      );
+    }
+    const response = await routeApp.fetch(request);
+    if (rebindAfterHydration && response.ok && path.endsWith("/attachments")) {
+      const bindings = await response.clone().json();
+      if (Array.isArray(bindings) && bindings.length) {
+        if (listedBindings.has(path))
+          return Response.json(
+            bindings.map((binding) => ({
+              ...binding,
+              ...(rebindAfterHydration === "blob"
+                ? { blobId: crypto.randomUUID() }
+                : { bindingId: crypto.randomUUID() }),
+            })),
+          );
+        listedBindings.add(path);
       }
-      if (raceFolders && path === "/documents" && request.method === "POST")
-        return new Response(null, { status: 503 });
-      if (staleTarget && path === "/documents" && request.method === "POST") {
-        staleTarget = false;
-        return Response.json(
-          { error: "Stale create target", code: "document_sync_state_stale" },
-          { status: 409 },
-        );
+    }
+    if (raceCreates && path === "/documents/writer-projections/query") {
+      const body = (await response
+        .clone()
+        .json()
+        .catch(() => null)) as {
+        results?: Array<{
+          documentId?: string;
+          failure?: { status?: number };
+        }>;
+      } | null;
+      const missingIds = (body?.results ?? [])
+        .filter((item) => item.failure?.status === 404 && item.documentId)
+        .map((item) => item.documentId as string);
+      if (missingIds.length > 0) {
+        missingPaths.push(...missingIds);
+        firstMissing.resolve();
+        if (missingPaths.length >= 2) missing.resolve();
+        await missing.promise;
       }
-      const response = await routeApp.fetch(request);
-      if (
-        rebindAfterHydration &&
-        response.ok &&
-        path.endsWith("/attachments")
-      ) {
-        const bindings = await response.clone().json();
-        if (Array.isArray(bindings) && bindings.length) {
-          if (listedBindings.has(path))
-            return Response.json(
-              bindings.map((binding) => ({
-                ...binding,
-                ...(rebindAfterHydration === "blob"
-                  ? { blobId: crypto.randomUUID() }
-                  : { bindingId: crypto.randomUUID() }),
-              })),
-            );
-          listedBindings.add(path);
-        }
-      }
-      if (raceCreates && path === "/documents/writer-projections/query") {
-        const body = (await response
-          .clone()
-          .json()
-          .catch(() => null)) as {
-          results?: Array<{
-            documentId?: string;
-            failure?: { status?: number };
-          }>;
-        } | null;
-        const missingIds = (body?.results ?? [])
-          .filter((item) => item.failure?.status === 404 && item.documentId)
-          .map((item) => item.documentId as string);
-        if (missingIds.length > 0) {
-          missingPaths.push(...missingIds);
-          firstMissing.resolve();
-          if (missingPaths.length >= 2) missing.resolve();
-          await missing.promise;
-        }
-      }
-      return response;
-    },
+    }
+    return response;
   });
   try {
     const apiBaseUrl = server.url.origin;

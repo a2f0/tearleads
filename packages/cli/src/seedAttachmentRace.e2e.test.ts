@@ -3,7 +3,11 @@ import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { resolveDocumentCreateAuthor } from "@tearleads/client-sdk";
 import { continuityDocuments, loadContinuityAssets } from "app/continuity";
 import { runCli } from "./cli";
-import { saveTestIdentity, testContext } from "./cli.testUtils";
+import {
+  saveTestIdentity,
+  serveCliTestApi,
+  testContext,
+} from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { restoreAttachmentMetadata } from "./seedAttachmentMetadata.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
@@ -41,36 +45,32 @@ test.each([
         hooking = false;
       }
     };
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: async (req) => {
-        const path = new URL(req.url).pathname;
-        if (hooking) return routeApp.fetch(req);
-        const stage = path === "/blobs/stages/multipart";
-        if (stage && interrupt) return new Response(null, { status: 503 });
-        if (!racing) return routeApp.fetch(req);
-        const bind = path.endsWith("/attachment-bindings");
-        if (raceBind ? bind : stage) {
-          const edit = beforeUpload;
-          beforeUpload = undefined;
-          await runHook(edit);
-        }
-        if (!raceBind || !bind) return routeApp.fetch(req);
-        const response = await routeApp.fetch(req);
-        if (response.status === 409) {
-          refusedBinds += 1;
-          // The other device edits again before the importer re-checks.
-          const edit = afterRefusal;
-          afterRefusal = undefined;
-          await runHook(edit);
-          return response;
-        }
-        if (!response.ok || lostBind) return response;
-        // The bind commits but its response is lost.
-        lostBind = true;
-        return new Response(null, { status: 503 });
-      },
+    const server = serveCliTestApi(async (req) => {
+      const path = new URL(req.url).pathname;
+      if (hooking) return routeApp.fetch(req);
+      const stage = path === "/blobs/stages/multipart";
+      if (stage && interrupt) return new Response(null, { status: 503 });
+      if (!racing) return routeApp.fetch(req);
+      const bind = path.endsWith("/attachment-bindings");
+      if (raceBind ? bind : stage) {
+        const edit = beforeUpload;
+        beforeUpload = undefined;
+        await runHook(edit);
+      }
+      if (!raceBind || !bind) return routeApp.fetch(req);
+      const response = await routeApp.fetch(req);
+      if (response.status === 409) {
+        refusedBinds += 1;
+        // The other device edits again before the importer re-checks.
+        const edit = afterRefusal;
+        afterRefusal = undefined;
+        await runHook(edit);
+        return response;
+      }
+      if (!response.ok || lostBind) return response;
+      // The bind commits but its response is lost.
+      lostBind = true;
+      return new Response(null, { status: 503 });
     });
     try {
       const apiBaseUrl = server.url.origin;
