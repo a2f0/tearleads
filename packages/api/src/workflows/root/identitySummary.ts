@@ -1,9 +1,11 @@
 import { users } from "@tearleads/api-shared/schema";
+import { holdsRootSql } from "./operatorOrganization";
 
 /** Operator-facing view of one registered identity. Dates are ISO strings. */
 export interface RootIdentitySummary {
   readonly createdAt: string;
   readonly defaultOrganizationId: string;
+  /** Whether the identity administers the operator organization. */
   readonly isRoot: boolean;
   readonly lastActiveAt: string | null;
   readonly registrationSourceIpAddress: string | null;
@@ -15,7 +17,7 @@ export interface RootIdentitySummary {
 export const rootIdentitySelection = {
   createdAt: users.createdAt,
   defaultOrganizationId: users.defaultOrganizationId,
-  isRoot: users.isRoot,
+  isRoot: holdsRootSql(users.id),
   lastActiveAt: users.lastActiveAt,
   registrationSourceIpAddress: users.registrationSourceIpAddress,
   signingKeyFingerprint: users.fingerprint,

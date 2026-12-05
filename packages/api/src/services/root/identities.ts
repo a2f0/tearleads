@@ -5,7 +5,6 @@ import { decodeCursor, encodeCursor } from "../../utils/cursor";
 import {
   findRootIdentityIdByFingerprint,
   getRootIdentity,
-  isRootIdentity,
 } from "../../workflows/root/identityDetail";
 import {
   listRootIdentityOrganizations,
@@ -13,6 +12,7 @@ import {
 } from "../../workflows/root/identityOrganizations";
 import type { RootIdentitySummary } from "../../workflows/root/identitySummary";
 import { listRootIdentities } from "../../workflows/root/listIdentities";
+import { loadRootOperatorOrganizationId } from "../../workflows/root/operatorOrganization";
 import { createDatabaseWorkflowService } from "../databaseWorkflowService";
 import type { ApiServiceRuntime } from "../runtime";
 
@@ -118,7 +118,10 @@ export async function getIdentityOrganizations(
   return organizations;
 }
 
-export const hasRootAccess = createDatabaseWorkflowService(isRootIdentity);
+/** The operator organization an identity holds root through, or null. */
+export const resolveRootOperatorOrganization = createDatabaseWorkflowService(
+  loadRootOperatorOrganizationId,
+);
 
 export const resolveIdentityIdByFingerprint = createDatabaseWorkflowService(
   findRootIdentityIdByFingerprint,

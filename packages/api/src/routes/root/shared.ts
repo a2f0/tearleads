@@ -20,7 +20,7 @@ export interface RootRouterDeps {
     userId: string;
   }) => Promise<UserSessionSummary[]>;
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
-  /** Runs after `requireAuth`; admits only identities flagged `is_root`. */
+  /** Runs after `requireAuth`; admits only operator organization administrators. */
   readonly requireRoot: MiddlewareHandler<SessionEnv>;
   readonly runtime: ApiServiceRuntime;
 }

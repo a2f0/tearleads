@@ -15,6 +15,7 @@ import {
 import { and, desc, eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { registerUser } from "../../../test/helpers/registerUser";
+import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
 import { createRouteApp, routeApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 
@@ -66,7 +67,7 @@ beforeAll(async () => {
   await registerUser(suspendee);
   await authenticate(root);
   await authenticate(member);
-  await db.update(users).set({ isRoot: true }).where(eq(users.id, root.userId));
+  await grantTestRootAccess(root);
   const [row] = await db
     .select({ organizationId: users.defaultOrganizationId })
     .from(users)
@@ -207,7 +208,12 @@ test("every root operation records who asked for what before it answers", async 
   expect(auditedIds.sort()).toEqual(rootOperationIds);
   const actions: string[] = [...ROOT_AUDIT_ACTIONS];
   expect(actions.sort()).toEqual(
-    [...rootOperationIds, "root.access.grant", "root.access.revoke"].sort(),
+    [
+      ...rootOperationIds,
+      "root.access.grant",
+      "root.access.revoke",
+      "root.operatorOrganization.designate",
+    ].sort(),
   );
 
   for (const request of requests) {

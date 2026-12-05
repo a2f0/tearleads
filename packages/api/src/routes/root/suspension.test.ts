@@ -7,6 +7,7 @@ import { and, eq } from "drizzle-orm";
 import { requestChallenge, submitVerify } from "../../../test/helpers/api";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { registerUser } from "../../../test/helpers/registerUser";
+import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
 import { get, setKeepTtl } from "../../adapters/keyValueStore";
 import { isLiveUserSession, listUserSessions } from "../../middleware/session";
 import { createRouteApp, routeApp } from "../../routeApp";
@@ -70,11 +71,8 @@ beforeAll(async () => {
     await registerUser(user);
     await authenticate(user);
   }
-  await db.update(users).set({ isRoot: true }).where(eq(users.id, root.userId));
-  await db
-    .update(users)
-    .set({ isRoot: true })
-    .where(eq(users.id, otherRoot.userId));
+  await grantTestRootAccess(root);
+  await grantTestRootAccess(otherRoot);
 });
 
 test("suspension signs out every device and refuses sign-in until lifted", async () => {

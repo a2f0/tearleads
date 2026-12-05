@@ -281,7 +281,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 ```
 
-The excerpt omits operational columns such as `is_root` and `suspended_at`.
+The excerpt omits operational columns such as `suspended_at` and `last_active_at`.
 `users_fingerprint_unique` is the auth lookup path for challenge verification
 (`verifyChallenge` in [`packages/api/src/services/auth/verifyChallenge.ts`](../../packages/api/src/services/auth/verifyChallenge.ts)):
 PostgreSQL backs the unique constraint with a btree index, so each challenge

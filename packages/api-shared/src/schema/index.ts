@@ -38,6 +38,7 @@ export {
   jobRuns,
 } from "./jobRuns";
 export { documents, documentUpdateSpans, documentUpdates } from "./loro";
+export { operatorOrganization } from "./operatorOrganization";
 export {
   type OrganizationBillingInvoiceReason,
   organizationBillingInvoiceEvents,

@@ -9,7 +9,8 @@ import {
 
 /**
  * Every action the root audit trail records: one per `/root` operation, plus
- * the API CLI's root grant and revoke.
+ * root grants and revokes (changes to the operator organization's Admins)
+ * and the API CLI's designation of that organization.
  */
 export const ROOT_AUDIT_ACTIONS = [
   "root.access.grant",
@@ -24,6 +25,7 @@ export const ROOT_AUDIT_ACTIONS = [
   "root.jobs.list",
   "root.jobs.runs.get",
   "root.jobs.runs.list",
+  "root.operatorOrganization.designate",
   "root.organizations.dataUsage.get",
   "root.organizations.get",
   "root.organizations.identities.list",
@@ -56,7 +58,7 @@ const RootAuditEventActionSchema = registerJsonSchemaFragment(
 /** One recorded operator action, from `GET /root/audit-events`. */
 export const RootAuditEventResponseSchema = loosePlainObject({
   action: RootAuditEventActionSchema,
-  /** The acting root identity's signing key; null when the API CLI acted. */
+  /** The acting identity's signing key; null when the API CLI acted. */
   actorSigningKeyFingerprint: sha256HexStringSchema.nullable(),
   actorUserId: nonEmptyStringSchema.nullable(),
   /** Listing filters as a sorted query string; null when none applied. */

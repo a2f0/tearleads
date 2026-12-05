@@ -1,12 +1,13 @@
 import { beforeAll, expect, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
-import { users } from "@tearleads/api-shared/schema";
 import { authChallengeSigningBytes, sign } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { requestChallenge, submitVerify } from "../../../test/helpers/api";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import {
+  grantTestRootAccess,
+  revokeTestRootAccess,
+} from "../../../test/helpers/rootOperator";
 
 const user = createTestUser();
 
@@ -30,24 +31,20 @@ async function verifyAndReadIsRoot(): Promise<boolean> {
   return body.isRoot;
 }
 
-async function setRoot(isRoot: boolean): Promise<void> {
-  await db.update(users).set({ isRoot }).where(eq(users.id, user.userId));
-}
-
 beforeAll(async () => {
-  await registerUser(user);
+  await registerAndAuthenticate(user);
 });
 
 test("verify reports an ordinary identity as not root", async () => {
   await expect(verifyAndReadIsRoot()).resolves.toBe(false);
 });
 
-test("verify reports a promoted identity as root", async () => {
-  await setRoot(true);
+test("verify reports an administrator of the operator organization as root", async () => {
+  await grantTestRootAccess(user);
   await expect(verifyAndReadIsRoot()).resolves.toBe(true);
 });
 
-test("verify reports a demoted identity as not root again", async () => {
-  await setRoot(false);
+test("verify reports an identity removed from its Admins as not root again", async () => {
+  await revokeTestRootAccess(user);
   await expect(verifyAndReadIsRoot()).resolves.toBe(false);
 });

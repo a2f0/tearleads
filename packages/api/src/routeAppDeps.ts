@@ -9,7 +9,7 @@ import {
 } from "./middleware/session";
 import { updateSessionTwoFactorStanding as defaultUpdateSessionTwoFactorStanding } from "./middleware/sessionTwoFactorStanding";
 import type { PublishedRealtimeEvent } from "./realtime/publishedRealtimeEvents";
-import { hasRootAccess } from "./services/root/identities";
+import { resolveRootOperatorOrganization } from "./services/root/identities";
 import {
   type ApiServiceRuntime,
   getDefaultApiServiceRuntime,
@@ -22,8 +22,9 @@ export interface RouteAppOverrides {
   readonly publish?: (event: PublishedRealtimeEvent) => Promise<void>;
   readonly requireAuth?: MiddlewareHandler<SessionEnv>;
   /**
-   * Gate for the `/root` operator routes. Defaults to a lookup of
-   * `users.is_root` through the resolved runtime's database.
+   * Gate for the `/root` operator routes. Defaults to a lookup of the session
+   * user's membership of the operator organization through the resolved
+   * runtime's database.
    */
   readonly requireRoot?: MiddlewareHandler<SessionEnv>;
   readonly runtime?: ApiServiceRuntime;
@@ -75,7 +76,9 @@ export function resolveRouteAppDeps({
     requireAuth: resolvedRequireAuth,
     requireRoot:
       requireRoot ??
-      createRequireRoot((userId) => hasRootAccess(resolvedRuntime, userId)),
+      createRequireRoot((userId) =>
+        resolveRootOperatorOrganization(resolvedRuntime, userId),
+      ),
     runtime: resolvedRuntime,
     updateSessionTwoFactorStanding:
       updateSessionTwoFactorStanding ?? defaultUpdateSessionTwoFactorStanding,

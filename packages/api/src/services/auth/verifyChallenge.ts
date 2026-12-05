@@ -19,6 +19,7 @@ import {
   type TwoFactorRecord,
   twoFactorRecordColumns,
 } from "../../workflows/auth/twoFactor/store";
+import { holdsRootSql } from "../../workflows/root/operatorOrganization";
 import type { ApiServiceRuntime } from "../runtime";
 import { openLoginSession } from "./loginSession";
 import { signInKeyOwner } from "./signInKey";
@@ -37,7 +38,7 @@ interface VerifyChallengeInput {
 }
 
 interface VerifyChallengeResult {
-  /** Platform-operator flag from `users.is_root`; gates the root console. */
+  /** Membership of the operator organization; gates the root console. */
   isRoot: boolean;
   organizationId: string;
   rootContainerId: string | null;
@@ -167,7 +168,7 @@ async function loadSignInUser(runtime: ApiServiceRuntime, fingerprint: string) {
     .select({
       defaultOrganizationId: users.defaultOrganizationId,
       id: users.id,
-      isRoot: users.isRoot,
+      isRoot: holdsRootSql(users.id),
       rootContainerId: containers.id,
       // Null unless an active device's key is the one signing in.
       deviceId: userDevices.deviceId,

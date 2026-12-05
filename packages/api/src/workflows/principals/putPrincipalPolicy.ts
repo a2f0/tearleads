@@ -7,6 +7,7 @@ import {
 } from "../../access/read/principalStateStore";
 import { reconcileOrganizationBillingSeats } from "../billing/organizationSeats";
 import { pruneRegainedAccessTombstones } from "../regainedAccessTombstones";
+import { recordOperatorAdminsChanges } from "../root/operatorOrganization";
 import { listPrincipalPolicyAccessGainNotificationUserIds } from "./accessGainNotifications";
 import {
   candidateContainerIdsForPrincipalState,
@@ -342,6 +343,14 @@ async function applyPrincipalPolicyTransitionEffects(input: {
       policy: input.policy,
       rosterSync: rosterSyncTarget,
       tx: input.tx,
+    });
+  }
+  if (input.nextState.principalType === "group") {
+    await recordOperatorAdminsChanges(input.tx, {
+      currentUserIds: input.currentReachableUserIds,
+      groupId: input.nextState.principalId,
+      previousUserIds: input.previousReachableUserIds,
+      signerUserId: input.policy.state.signerUserId,
     });
   }
 

@@ -14,6 +14,7 @@ const ROOT_AUDIT_ACTION_LABELS: Record<RootAuditAction, string> = {
   "root.jobs.list": "Listed scheduled jobs",
   "root.jobs.runs.get": "Viewed scheduled job run",
   "root.jobs.runs.list": "Viewed scheduled job runs",
+  "root.operatorOrganization.designate": "Designated operator organization",
   "root.organizations.dataUsage.get": "Viewed organization data usage",
   "root.organizations.get": "Viewed organization",
   "root.organizations.identities.list": "Viewed organization roster",
