@@ -13,10 +13,8 @@ import type { CommandInput, SeedSyncRefusalsOptions } from "../cliContext";
 import { legalTermsAgreement } from "../legalTerms";
 import { printable } from "../printable";
 import { deriveSeedUuid, resolveSeedAccount } from "../seedAccount";
-import {
-  type SeedSyncRefusalsLocalInput,
-  seedSyncRefusalsLocalState,
-} from "../seedSyncRefusalsLocal";
+import { seedSyncRefusalsLocalState } from "../seedSyncRefusalsLocal";
+import type { SeedSyncRefusalsLocalInput } from "../seedSyncRefusalsRecovery";
 import {
   type SeedSyncRefusalsRemoteResult,
   SYNC_REFUSALS_NAMESPACE,

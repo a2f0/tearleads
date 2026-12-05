@@ -42,6 +42,10 @@ test("backup and restore validate operands and flag combinations", async () => {
       "--skip-remote applies to seed-sync-refusals.",
     ],
     [
+      ["seed-sync-refusals", "--skip-remote", "--accept-terms"],
+      "--accept-terms cannot be combined with --skip-remote.",
+    ],
+    [
       ["backup", "--offline", "--ephemeral"],
       "--offline cannot be combined with --ephemeral.",
     ],

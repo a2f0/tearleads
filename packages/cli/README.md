@@ -58,9 +58,8 @@ Commands:
   whoami     Show the signed-in user, signing fingerprint, and organization.
   orgs       List the organizations you belong to.
   verify-seed  Read back the original fixture contents and attachment bytes.
-  seed       Sync the Continuity screenshot dataset to your personal organization
-             (with --roster, also its groups/members); seed-sync-refusals seeds
-             live/local sync refusal fixtures into a .tbu archive.
+  seed       Sync the Continuity screenshot dataset to your personal organization.
+  seed-sync-refusals  Seed live/local sync refusal fixtures into a .tbu archive.
   ls         List the folders of your organization, or of --org <id>.
   backup     Sync your account and export a streamed .tbu v19 backup archive.
   restore    Restore a .tbu v19 backup archive into the saved identity's local
@@ -240,9 +239,7 @@ An edit, removal or missing download fails the check and identifies the fixture.
 It reads the root and Contacts fixtures only: a folder note is meant to change
 as members add to it, so its text is not an original to compare.
 Add `--trace` to `seed` for per-file staging, confirmation and skip messages.
-
-`scripts/dev/seedSyncRefusals.sh <dev|staging|prod> [output-file]` runs
-`seed-sync-refusals` (live Trash + read-only share + local refusal `.tbu`).
+For sync-refusal inspection, run `scripts/dev/seedSyncRefusals.sh`.
 
 ## Restore a KeePass database
 
@@ -361,13 +358,24 @@ Wrappers: `scripts/dev/backup.sh` and `scripts/dev/restore.sh`. See
 ## Local data
 
 `whoami`, `orgs`, `ls`, `seed`, `backup`, `restore-keepass`, and
-`restore-matrix-secrets` keep the account's SQLite database and attachment bytes
-in an encrypted store (which `restore` replaces from a `.tbu` archive), so later
-runs pull only changes and keep access checkpoints, verified identities, and
-in-progress writes. Runs that start from memory and leave nothing behind:
+`restore-matrix-secrets` keep the account's data in an encrypted store on this
+machine (which `restore` replaces from a `.tbu` archive): the SQLite database
+the client syncs into, and attachment bytes. A later run starts from it and
+pulls only what changed since: in the CLI's own tests, a second `ls` and a
+second `seed` each make fewer than half the API requests the first one did.
 
-- `--ephemeral`, `--key-stdin`, `--api-url`, `verify-seed`, `seed-sync-refusals`,
-  `seed --roster` member accounts, `login`, and `register`.
+The store also carries what makes a device continuous from one run to the
+next: the checkpoints that stop the API from rolling an organization's access
+history back, the identities this account has verified, and the record of
+writes still in progress.
+
+Some runs start from an empty database in memory and leave nothing behind:
+
+- `--ephemeral`, on any of the commands above.
+- `--key-stdin` and `--api-url`, whose key or origin is for that run only.
+- `verify-seed` and `seed-sync-refusals`, which always run in memory.
+- The member accounts `seed --roster` signs in as.
+- `login` and `register`, which only check that the key signs in.
 
 ### Where it lives
 

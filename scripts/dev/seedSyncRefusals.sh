@@ -68,6 +68,7 @@ if [ "$#" -gt 0 ]; then
 fi
 
 encrypt=0
+skip_remote=0
 remaining=$#
 while [ "$remaining" -gt 0 ]; do
   option=$1
@@ -86,7 +87,11 @@ while [ "$remaining" -gt 0 ]; do
     --encrypt)
       encrypt=1
       ;;
-    --force | --skip-remote)
+    --force)
+      set -- "$@" "$option"
+      ;;
+    --skip-remote)
+      skip_remote=1
       set -- "$@" "$option"
       ;;
     --env | --env=* | --api-url | --api-url=* | --key-stdin)
@@ -107,4 +112,8 @@ if [ "$encrypt" -eq 0 ]; then
   set -- "$@" --no-password
 fi
 
-seed_run_tearleads "$SCRIPT_DIR" seed-sync-refusals "$output_file" --accept-terms "$@"
+if [ "$skip_remote" -eq 0 ]; then
+  seed_run_tearleads "$SCRIPT_DIR" seed-sync-refusals "$output_file" --accept-terms "$@"
+else
+  seed_run_tearleads "$SCRIPT_DIR" seed-sync-refusals "$output_file" "$@"
+fi

@@ -22,8 +22,9 @@ const seedRefusals = (
   output: string,
   auth = "[--key-stdin]",
   extra = "",
+  acceptTerms = true,
 ) =>
-  `bun [run] [tearleads] [seed-sync-refusals] [--env] [${env}] ${auth} [${output}] [--accept-terms]${extra ? ` ${extra}` : ""} [--trace]`;
+  `bun [run] [tearleads] [seed-sync-refusals] [--env] [${env}] ${auth} [${output}]${acceptTerms ? " [--accept-terms]" : ""}${extra ? ` ${extra}` : ""} [--trace]`;
 
 describe("seedSyncRefusals.sh", () => {
   test.each([
@@ -60,6 +61,7 @@ describe("seedSyncRefusals.sh", () => {
           join(sandbox.caller, "refusals.tbu"),
           "[--identity=Dev Account]",
           "[--force] [--skip-remote] [--no-password]",
+          false,
         ),
       ],
     });

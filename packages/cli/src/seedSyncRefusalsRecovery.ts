@@ -1,8 +1,47 @@
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
+import { clientSQLiteSchema, type ExecSql } from "@tearleads/client-sdk/sqlite";
 import { captureContinuityScope, openReadyContainerTree } from "app/continuity";
 import { deriveSeedLocalId, deriveSeedUuid } from "./seedAccount";
 import { SYNC_REFUSALS_NAMESPACE } from "./seedSyncRefusalsRemote";
 import type { CliSession } from "./session";
+
+// Compile-time assertions that every SQL column written by the refusal seeder
+// still exists on the SDK's Drizzle SQLite schema.
+const S = clientSQLiteSchema;
+const C = {
+  containerAccessStateHash: S.documents.accessStateHash.name,
+  containerId: S.dormantContainerMetadata.containerId.name,
+  containerMetadataDocId: S.containers.metadataDocumentId.name,
+  containerOrgId: S.containers.organizationId.name,
+  containerParentId: S.containers.parentId.name,
+  containerUpdatedAt: S.containers.localUpdatedAt.name,
+  docAppKind: S.documents.appKind.name,
+  docId: S.documents.documentId.name,
+  docLocalId: S.documents.localId.name,
+  docPendingBase: S.documents.pendingBaseVersion.name,
+  docSnapshotEnd: S.documents.snapshotEndVersion.name,
+  docSyncAttemptedAt: S.documents.syncFailureAttemptedAt.name,
+  docSyncCode: S.documents.syncFailureCode.name,
+  docSyncMessage: S.documents.syncFailureMessage.name,
+  docUpdatedAt: S.documents.updatedAt.name,
+  dormantOrgId: S.dormantContainerMetadata.organizationId.name,
+  dormantRetainedAt: S.dormantContainerMetadata.retainedAt.name,
+  intentFailureCode: S.localIntents.failureCode.name,
+  intentHoldKind: S.localIntents.holdKind.name,
+  intentLane: S.localIntents.lane.name,
+  intentLastAttemptedAt: S.localIntents.lastAttemptedAt.name,
+  intentLastError: S.localIntents.lastError.name,
+  intentSubjectId: S.localIntents.subjectId.name,
+  intentSyncStatus: S.localIntents.syncStatus.name,
+  intentUpdatedAt: S.localIntents.updatedAt.name,
+  projContainerId: S.documentProjection.containerId.name,
+  projDocId: S.documentProjection.documentId.name,
+  projLocalId: S.documentProjection.localId.name,
+  projOrgId: S.documentProjection.organizationId.name,
+  projTitle: S.documentProjection.title.name,
+  projUpdatedAt: S.documentProjection.updatedAt.name,
+} as const;
+
+export const REFUSAL_SCHEMA_COLUMNS = C;
 
 export interface SeedSyncRefusalsLocalInput {
   readonly organizationId: string;
@@ -16,7 +55,7 @@ export interface SeedLocalNoteInput {
   readonly containerId: string;
   readonly key: string;
   readonly keepQueuedUpdate: boolean;
-  readonly remoteDocumentId: string;
+  readonly remoteDocumentId: string | null;
   readonly signingPrivateKey: Uint8Array;
   readonly timestamp: string;
   readonly title: string;
@@ -26,7 +65,7 @@ export async function createOfflineLoroNote(
   session: CliSession,
   execSql: ExecSql,
   input: SeedLocalNoteInput,
-): Promise<{ readonly documentId: string; readonly localId: string }> {
+): Promise<{ readonly documentId: string | null; readonly localId: string }> {
   const localId = deriveSeedLocalId(
     input.signingPrivateKey,
     SYNC_REFUSALS_NAMESPACE,
@@ -47,21 +86,23 @@ export async function createOfflineLoroNote(
 
   await execSql(
     `UPDATE documents
-     SET document_id = ?, updated_at = ?
-     WHERE app_kind = 'documents' AND local_id = ?`,
+     SET ${C.docId} = ?, ${C.docUpdatedAt} = ?
+     WHERE ${C.docAppKind} = 'documents' AND ${C.docLocalId} = ?`,
     [input.remoteDocumentId, input.timestamp, localId],
   );
   await execSql(
     `UPDATE document_projection
-     SET document_id = ?, title = ?, updated_at = ?
-     WHERE local_id = ?`,
+     SET ${C.projDocId} = ?, ${C.projTitle} = ?, ${C.projUpdatedAt} = ?
+     WHERE ${C.projLocalId} = ?`,
     [input.remoteDocumentId, input.title, input.timestamp, localId],
   );
-  await execSql(
-    `INSERT OR REPLACE INTO document_container_projection (document_id, container_id, updated_at)
-     VALUES (?, ?, ?)`,
-    [input.remoteDocumentId, input.containerId, input.timestamp],
-  );
+  if (input.remoteDocumentId !== null) {
+    await execSql(
+      `INSERT OR REPLACE INTO document_container_projection (document_id, container_id, updated_at)
+       VALUES (?, ?, ?)`,
+      [input.remoteDocumentId, input.containerId, input.timestamp],
+    );
+  }
 
   if (!input.keepQueuedUpdate) {
     await execSql(
@@ -72,8 +113,8 @@ export async function createOfflineLoroNote(
     );
     await execSql(
       `UPDATE documents
-       SET pending_base_version = snapshot_end_version
-       WHERE app_kind = 'documents' AND local_id = ?`,
+       SET ${C.docPendingBase} = ${C.docSnapshotEnd}
+       WHERE ${C.docAppKind} = 'documents' AND ${C.docLocalId} = ?`,
       [localId],
     );
   }
@@ -84,21 +125,23 @@ export async function createOfflineLoroNote(
 async function unlinkToOrphan(
   execSql: ExecSql,
   input: {
-    readonly documentId: string;
+    readonly documentId: string | null;
     readonly localId: string;
     readonly organizationId: string;
   },
 ): Promise<void> {
   await execSql(
     `UPDATE document_projection
-     SET container_id = NULL, organization_id = ?
-     WHERE local_id = ?`,
+     SET ${C.projContainerId} = NULL, ${C.projOrgId} = ?
+     WHERE ${C.projLocalId} = ?`,
     [input.organizationId, input.localId],
   );
-  await execSql(
-    `DELETE FROM document_container_projection WHERE document_id = ?`,
-    [input.documentId],
-  );
+  if (input.documentId !== null) {
+    await execSql(
+      `DELETE FROM document_container_projection WHERE document_id = ?`,
+      [input.documentId],
+    );
+  }
 }
 
 async function seedDetachedRetainedFolder(
@@ -129,7 +172,7 @@ async function seedDetachedRetainedFolder(
     throw new Error("Could not create retained folder refusal fixture.");
   }
   await execSql(
-    `INSERT OR REPLACE INTO dormant_container_metadata (container_id, organization_id, retained_at)
+    `INSERT OR REPLACE INTO dormant_container_metadata (${C.containerId}, ${C.dormantOrgId}, ${C.dormantRetainedAt})
      VALUES (?, ?, ?)`,
     [folderId, input.detachedOrganizationId, input.timestamp],
   );
@@ -174,7 +217,7 @@ async function seedDetachedRetainedFolder(
   }
   await execSql(`DELETE FROM containers WHERE id = ?`, [folderId]);
   await execSql(
-    `DELETE FROM local_intents WHERE lane = 'container.create' AND subject_id = ?`,
+    `DELETE FROM local_intents WHERE ${C.intentLane} = 'container.create' AND ${C.intentSubjectId} = ?`,
     [folderId],
   );
   return folderId;
@@ -214,19 +257,19 @@ async function seedDetachedPendingFolderMove(
   }
   await execSql(
     `UPDATE containers
-     SET organization_id = ?, parent_id = ?, local_updated_at = ?
+     SET ${C.containerOrgId} = ?, ${C.containerParentId} = ?, ${C.containerUpdatedAt} = ?
      WHERE id = ?`,
     [input.detachedOrganizationId, missingParentId, input.timestamp, folderId],
   );
   await execSql(
-    `DELETE FROM local_intents WHERE lane = 'container.create' AND subject_id = ?`,
+    `DELETE FROM local_intents WHERE ${C.intentLane} = 'container.create' AND ${C.intentSubjectId} = ?`,
     [folderId],
   );
   await execSql(
     `INSERT OR REPLACE INTO local_intents (
        id, lane, intent_type, subject_id, target_container_id, source_container_id,
        sync_status, failure_code, last_error, last_attempted_at, created_at, updated_at
-     ) VALUES (?, 'container.move', 'container.move', ?, ?, ?, 'blocked', 'destination_deleted', ?, ?, ?, ?)`,
+     ) VALUES (?, 'container.move', 'container.move', ?, ?, ?, 'blocked', 'missing_local_container', ?, ?, ?, ?)`,
     [
       deriveSeedUuid(
         input.signingPrivateKey,
@@ -240,7 +283,7 @@ async function seedDetachedPendingFolderMove(
         SYNC_REFUSALS_NAMESPACE,
         "folder/detached-old-root",
       ),
-      "Target folder was deleted or is no longer accessible.",
+      "Container move intent references a missing destination parent container",
       input.timestamp,
       input.timestamp,
       input.timestamp,
@@ -305,6 +348,8 @@ export async function seedRecoveryFixtures(
     { detachedOrganizationId, rootId, signingPrivateKey, timestamp },
   );
 
+  // Scoped to the detached organization so online orphan priming for the
+  // active personal organization never issues server requests for this fixture.
   const remotelyPurged = await createOfflineLoroNote(session, execSql, {
     body: "Offline edits preserved locally after another device permanently purged this document from Trash.",
     containerId: targetFolderId,
@@ -319,13 +364,16 @@ export async function seedRecoveryFixtures(
     timestamp,
     title: "Purged Spec (Preserved Offline Edits)",
   });
-  await unlinkToOrphan(execSql, { ...remotelyPurged, organizationId });
+  await unlinkToOrphan(execSql, {
+    ...remotelyPurged,
+    organizationId: detachedOrganizationId,
+  });
   await execSql(
     `UPDATE documents
-     SET sync_failure_code = 'remotely_purged',
-         sync_failure_message = ?,
-         sync_failure_attempted_at = ?
-     WHERE app_kind = 'documents' AND local_id = ?`,
+     SET ${C.docSyncCode} = 'remotely_purged',
+         ${C.docSyncMessage} = ?,
+         ${C.docSyncAttemptedAt} = ?
+     WHERE ${C.docAppKind} = 'documents' AND ${C.docLocalId} = ?`,
     [
       "This document was permanently deleted on another device. Your offline edits are preserved locally.",
       timestamp,
@@ -335,6 +383,7 @@ export async function seedRecoveryFixtures(
 
   return {
     activeOrphanLocalId: activeOrphan.localId,
+    count: 5,
     detachedOrphanLocalId: detachedOrphan.localId,
     detachedPendingFolderMoveId,
     detachedRetainedFolderId,

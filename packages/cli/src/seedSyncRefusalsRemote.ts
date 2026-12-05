@@ -32,7 +32,7 @@ const READ_ONLY_SHARED_FOLDER_NAME = "Read-Only Shared Refusals";
 const COLLABORATOR_KEY_SALT =
   "tearleads.sync-refusals/collaborator-recovery-key/v1";
 const CREATE_FOLDER_ENDPOINT = "POST /containers/with-metadata-document";
-const SYNC_IDLE_TIMEOUT_MS = 120_000;
+const SYNC_IDLE_TIMEOUT_MS = 60_000;
 
 export interface SeedSyncRefusalsRemoteInput {
   readonly agreeToLegalTerms: LegalTermsAgreement;
@@ -59,7 +59,9 @@ function findTrashContainerId(
   rootId: string,
   organizationId: string,
 ): string {
-  const trashSpec = PROVISIONED_SYSTEM_CONTAINER_SPECS[0];
+  const trashSpec = PROVISIONED_SYSTEM_CONTAINER_SPECS.find(
+    (spec) => spec.name === "Trash",
+  );
   const trash = nodes.find(
     (node) =>
       node.parentId === rootId &&
@@ -299,14 +301,15 @@ const GUIDE_TEXT = [
   "   - Trash: Trashed Refusal Note and Trashed Refusal Folder -> Archived Trashed Note.",
   "   - Foreign read-only share: Read-Only Shared Refusals -> Read-Only Shared Spec.",
   "",
-  "2. Local refusal & recovery fixtures (restored from the .tbu archive):",
+  "2. Local refusal & recovery fixtures (restored from the .tbu archive; stay inert online):",
   "   - Recovery: Active-org orphan, detached-org orphan, detached retained folder,",
   "     detached pending folder move, and remotely_purged with preserved offline edits.",
-  "   - Sync Refusals folder: write_access_denied, two_factor_required,",
-  "     request_too_large, rekey_attempts_exhausted, incoming_update_quarantined",
-  "     (2 voided updates + 1 peer preemption), three refused document moves",
-  "     (move_access_denied, move_partially_applied, destination_deleted), and",
-  "     two blocked folder creates (foreign_container_create, path_too_deep).",
+  "   - Sync Refusals folder: three refused document moves (move_access_denied,",
+  "     move_partially_applied, destination_deleted), empty discardable",
+  "     Blocked Folder: Foreign Parent (foreign_container_create), and held",
+  "     Blocked Folder: Path Too Deep (path_too_deep) containing write_access_denied,",
+  "     two_factor_required, request_too_large, rekey_attempts_exhausted, and",
+  "     incoming_update_quarantined (2 voided updates + 1 peer preemption).",
   "",
   "Note: local_sync_notices is device-local and omitted from .tbu backups.",
   "To observe a live notice banner, move a deeply nested folder past the depth",

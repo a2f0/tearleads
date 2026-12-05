@@ -212,6 +212,23 @@ function misappliedBackupRestoreFlag(
   return misappliedOfflineFlag(values) ?? misappliedInspectFlag(values);
 }
 
+function misappliedTermsFlag(
+  commandName: string,
+  values: ParsedValues,
+): string | null {
+  if (!values["accept-terms"]) return null;
+  if (commandName === "seed-sync-refusals" && values["skip-remote"]) {
+    return "--accept-terms cannot be combined with --skip-remote.";
+  }
+  const createsAccounts =
+    commandName === "register" ||
+    (commandName === "seed" && values.roster) ||
+    commandName === "seed-sync-refusals";
+  return createsAccounts
+    ? null
+    : "--accept-terms applies to register, seed --roster, and seed-sync-refusals.";
+}
+
 /** A flag given to a command it does not apply to, or null. */
 function misappliedFlag(
   commandName: string,
@@ -223,13 +240,8 @@ function misappliedFlag(
   if (values.roster && commandName !== "seed") {
     return "--roster applies to seed.";
   }
-  const createsAccounts =
-    commandName === "register" ||
-    (commandName === "seed" && values.roster) ||
-    commandName === "seed-sync-refusals";
-  if (values["accept-terms"] && !createsAccounts) {
-    return "--accept-terms applies to register, seed --roster, and seed-sync-refusals.";
-  }
+  const termsError = misappliedTermsFlag(commandName, values);
+  if (termsError !== null) return termsError;
   if (values["key-stdin"] && NO_KEY_STDIN_COMMANDS.has(commandName)) {
     return "--key-stdin applies to commands that sign in, not login, logout, identities, switch, restore, or storage.";
   }

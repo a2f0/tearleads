@@ -1,15 +1,20 @@
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
+import {
+  clientSQLiteSchema,
+  defineSqlTableSchema,
+  type ExecSql,
+  ensureLocalSchemaMigrated,
+  ensureSqlTables,
+} from "@tearleads/client-sdk/sqlite";
 import { captureContinuityScope, openReadyContainerTree } from "app/continuity";
 import { deriveSeedUuid } from "./seedAccount";
 import {
+  REFUSAL_SCHEMA_COLUMNS as C,
   createOfflineLoroNote,
   type SeedSyncRefusalsLocalInput,
   seedRecoveryFixtures,
 } from "./seedSyncRefusalsRecovery";
 import { SYNC_REFUSALS_NAMESPACE } from "./seedSyncRefusalsRemote";
 import type { CliSession } from "./session";
-
-export type { SeedSyncRefusalsLocalInput } from "./seedSyncRefusalsRecovery";
 
 export interface SeedSyncRefusalsLocalResult {
   readonly blockedContainerCreateIds: {
@@ -83,10 +88,13 @@ interface RefusedMoveSpec {
   readonly failureCode: string;
   readonly key: string;
   readonly lastError: string;
-  readonly syncStatus: "blocked" | "denied" | "unavailable";
   readonly title: string;
 }
 
+// Stored with sync_status = 'unavailable' so background move replay never
+// issues doomed network writes or overwrites the refusal code online while
+// still surfacing each typed refusal code in Explorer, Document Info, and
+// Outgoing (and remaining cancellable via Cancel move).
 const REFUSED_DOCUMENT_MOVES: readonly RefusedMoveSpec[] = [
   {
     body: "Move intent denied by the server because the destination folder is read-only or inaccessible.",
@@ -94,7 +102,6 @@ const REFUSED_DOCUMENT_MOVES: readonly RefusedMoveSpec[] = [
     key: "move-access-denied",
     lastError:
       "Destination folder no longer grants write access for moving this document (403).",
-    syncStatus: "denied",
     title: "Refused Move: Access Denied",
   },
   {
@@ -103,7 +110,6 @@ const REFUSED_DOCUMENT_MOVES: readonly RefusedMoveSpec[] = [
     key: "move-partially-applied",
     lastError:
       "Document was linked to the destination, but unlinking the source folder failed.",
-    syncStatus: "blocked",
     title: "Refused Move: Partially Applied",
   },
   {
@@ -112,55 +118,60 @@ const REFUSED_DOCUMENT_MOVES: readonly RefusedMoveSpec[] = [
     key: "move-destination-deleted",
     lastError:
       "Target folder was deleted on the server before this move could sync.",
-    syncStatus: "unavailable",
     title: "Refused Move: Destination Deleted",
   },
 ];
 
-async function ensureRefusalTables(
-  session: CliSession,
-  organizationId: string,
-): Promise<void> {
-  const queries = session.sdk.containerContents.documentQueries();
-  await queries.getRecoverySummary({
-    accessibleOrganizationIds: [organizationId],
-    currentOrganizationId: organizationId,
-  });
-  await queries.listPendingWrites();
-  await session.sdk.containerContents.loadDocumentInfo({
-    localId: "__ensure-schema__",
-    remoteInfoMode: "never",
-  });
+async function ensureRefusalTables(execSql: ExecSql): Promise<void> {
+  await ensureLocalSchemaMigrated(execSql);
+  await ensureSqlTables(execSql, [
+    defineSqlTableSchema(clientSQLiteSchema.containers),
+    defineSqlTableSchema(clientSQLiteSchema.dormantContainerMetadata),
+    defineSqlTableSchema(clientSQLiteSchema.documents),
+    defineSqlTableSchema(clientSQLiteSchema.documentProjection),
+    defineSqlTableSchema(clientSQLiteSchema.documentContainerProjection),
+    defineSqlTableSchema(clientSQLiteSchema.localIntents),
+  ]);
 }
 
 async function seedQuarantinedDocument(
   session: CliSession,
   execSql: ExecSql,
-  input: SeedSyncRefusalsLocalInput,
-  timestamp: string,
+  input: {
+    readonly heldContainerId: string;
+    readonly signingPrivateKey: Uint8Array;
+    readonly timestamp: string;
+  },
 ): Promise<string> {
-  const { signingPrivateKey, targetFolderId } = input;
-  const quarantinedDocId = deriveSeedUuid(
+  const { heldContainerId, signingPrivateKey, timestamp } = input;
+  const quarantinedVerdictDocId = deriveSeedUuid(
     signingPrivateKey,
     SYNC_REFUSALS_NAMESPACE,
     "doc-id/incoming-quarantined",
   );
+  // Placed inside the held folder with document_id = NULL so remoteCreateGate
+  // defers sync online without touching the server or clearing refusal state.
   const note = await createOfflineLoroNote(session, execSql, {
     body: "Open Document Info to inspect 2 voided incoming updates and 1 peer preemption notice.",
-    containerId: targetFolderId,
+    containerId: heldContainerId,
     keepQueuedUpdate: false,
     key: "incoming-quarantined",
-    remoteDocumentId: quarantinedDocId,
+    remoteDocumentId: null,
     signingPrivateKey,
     timestamp,
     title: "Refusal: Incoming Update Quarantined",
   });
+  // Read Document Info on the real created note to initialize verdict tables.
+  await session.sdk.containerContents.loadDocumentInfo({
+    localId: note.localId,
+    remoteInfoMode: "never",
+  });
   await execSql(
     `UPDATE documents
-     SET sync_failure_code = 'incoming_update_quarantined',
-         sync_failure_message = ?,
-         sync_failure_attempted_at = ?
-     WHERE app_kind = 'documents' AND local_id = ?`,
+     SET ${C.docSyncCode} = 'incoming_update_quarantined',
+         ${C.docSyncMessage} = ?,
+         ${C.docSyncAttemptedAt} = ?
+     WHERE ${C.docAppKind} = 'documents' AND ${C.docLocalId} = ?`,
     [
       "Two incoming updates failed cryptographic or history verification and were quarantined.",
       timestamp,
@@ -175,11 +186,11 @@ async function seedQuarantinedDocument(
        ('documents', ?, ?, ?, 'payload', 'Incoming update conflicted with previously accepted history.', NULL, 'seed-judge-v1', ?)`,
     [
       note.localId,
-      quarantinedDocId,
+      quarantinedVerdictDocId,
       deriveSeedUuid(signingPrivateKey, SYNC_REFUSALS_NAMESPACE, "void/1"),
       timestamp,
       note.localId,
-      quarantinedDocId,
+      quarantinedVerdictDocId,
       deriveSeedUuid(signingPrivateKey, SYNC_REFUSALS_NAMESPACE, "void/2"),
       timestamp,
     ],
@@ -190,7 +201,7 @@ async function seedQuarantinedDocument(
      ) VALUES ('documents', ?, ?, ?, 'seed-peer-1', ?, 'a1b2c3d4e5f6', ?)`,
     [
       note.localId,
-      quarantinedDocId,
+      quarantinedVerdictDocId,
       deriveSeedUuid(
         signingPrivateKey,
         SYNC_REFUSALS_NAMESPACE,
@@ -210,32 +221,34 @@ async function seedQuarantinedDocument(
 async function seedDocumentSyncRefusals(
   session: CliSession,
   execSql: ExecSql,
-  input: SeedSyncRefusalsLocalInput,
-  timestamp: string,
+  input: {
+    readonly heldContainerId: string;
+    readonly signingPrivateKey: Uint8Array;
+    readonly timestamp: string;
+  },
 ) {
-  const { signingPrivateKey, targetFolderId } = input;
+  const { heldContainerId, signingPrivateKey, timestamp } = input;
   const localIds = new Map<string, string>();
   for (const spec of OUTBOUND_DOCUMENT_REFUSALS) {
+    // Stored under the held path_too_deep folder with document_id = NULL so
+    // remoteCreateGate defers online sync without creating server documents
+    // or clearing these refusal codes.
     const note = await createOfflineLoroNote(session, execSql, {
       body: spec.body,
-      containerId: targetFolderId,
+      containerId: heldContainerId,
       keepQueuedUpdate: true,
       key: spec.key,
-      remoteDocumentId: deriveSeedUuid(
-        signingPrivateKey,
-        SYNC_REFUSALS_NAMESPACE,
-        `doc-id/${spec.key}`,
-      ),
+      remoteDocumentId: null,
       signingPrivateKey,
       timestamp,
       title: spec.title,
     });
     await execSql(
       `UPDATE documents
-       SET sync_failure_code = ?,
-           sync_failure_message = ?,
-           sync_failure_attempted_at = ?
-       WHERE app_kind = 'documents' AND local_id = ?`,
+       SET ${C.docSyncCode} = ?,
+           ${C.docSyncMessage} = ?,
+           ${C.docSyncAttemptedAt} = ?
+       WHERE ${C.docAppKind} = 'documents' AND ${C.docLocalId} = ?`,
       [spec.code, spec.message, timestamp, note.localId],
     );
     localIds.set(spec.code, note.localId);
@@ -244,9 +257,9 @@ async function seedDocumentSyncRefusals(
     session,
     execSql,
     input,
-    timestamp,
   );
   return {
+    count: OUTBOUND_DOCUMENT_REFUSALS.length + 1,
     incomingQuarantinedLocalId,
     rekeyExhaustedLocalId: localIds.get("rekey_attempts_exhausted") ?? "",
     requestTooLargeLocalId: localIds.get("request_too_large") ?? "",
@@ -284,7 +297,7 @@ async function seedRefusedDocumentMoves(
          id, lane, intent_type, subject_id, local_id, target_container_id,
          source_container_id, replace_linked_containers, sync_status,
          failure_code, last_error, last_attempted_at, created_at, updated_at
-       ) VALUES (?, 'document.placement', 'document.move', ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, 'document.placement', 'document.move', ?, ?, ?, ?, 1, 'unavailable', ?, ?, ?, ?, ?)`,
       [
         deriveSeedUuid(
           signingPrivateKey,
@@ -299,7 +312,6 @@ async function seedRefusedDocumentMoves(
           `move-target/${spec.key}`,
         ),
         targetFolderId,
-        spec.syncStatus,
         spec.failureCode,
         spec.lastError,
         timestamp,
@@ -310,6 +322,7 @@ async function seedRefusedDocumentMoves(
     localIds.set(spec.failureCode, note.localId);
   }
   return {
+    count: REFUSED_DOCUMENT_MOVES.length,
     moveAccessDenied: localIds.get("move_access_denied") ?? "",
     moveDestinationDeleted: localIds.get("destination_deleted") ?? "",
     movePartiallyApplied: localIds.get("move_partially_applied") ?? "",
@@ -339,13 +352,33 @@ async function seedBlockedFolderCreates(
   ) {
     throw new Error("Could not create foreign_container_create fixture.");
   }
+  // Attach remote metadata markers matching a listed-then-refused adoption so
+  // syncListedContainerCreate parks this intent as blocked without writing to
+  // the server during online sync passes.
+  const foreignMetadataDocId = deriveSeedUuid(
+    signingPrivateKey,
+    SYNC_REFUSALS_NAMESPACE,
+    "folder/blocked-foreign-parent-metadata",
+  );
+  await execSql(
+    `UPDATE containers
+     SET ${C.containerMetadataDocId} = ?
+     WHERE id = ?`,
+    [foreignMetadataDocId, foreignParentId],
+  );
+  await execSql(
+    `UPDATE documents
+     SET ${C.docId} = ?, ${C.containerAccessStateHash} = 'seed-foreign-access-hash'
+     WHERE ${C.docAppKind} = 'container-metadata' AND ${C.docLocalId} = ?`,
+    [foreignMetadataDocId, foreignParentId],
+  );
   await execSql(
     `UPDATE local_intents
-     SET failure_code = 'foreign_container_create',
-         last_error = ?,
-         last_attempted_at = ?,
-         updated_at = ?
-     WHERE lane = 'container.create' AND subject_id = ?`,
+     SET ${C.intentFailureCode} = 'foreign_container_create',
+         ${C.intentLastError} = ?,
+         ${C.intentLastAttemptedAt} = ?,
+         ${C.intentUpdatedAt} = ?
+     WHERE ${C.intentLane} = 'container.create' AND ${C.intentSubjectId} = ?`,
     [
       "Cannot create a new folder inside a foreign organization root (403).",
       timestamp,
@@ -368,12 +401,12 @@ async function seedBlockedFolderCreates(
   }
   await execSql(
     `UPDATE local_intents
-     SET hold_kind = 'path_too_deep',
-         failure_code = 'path_too_deep',
-         last_error = ?,
-         last_attempted_at = ?,
-         updated_at = ?
-     WHERE lane = 'container.create' AND subject_id = ?`,
+     SET ${C.intentHoldKind} = 'path_too_deep',
+         ${C.intentFailureCode} = 'path_too_deep',
+         ${C.intentLastError} = ?,
+         ${C.intentLastAttemptedAt} = ?,
+         ${C.intentUpdatedAt} = ?
+     WHERE ${C.intentLane} = 'container.create' AND ${C.intentSubjectId} = ?`,
     [
       "Folder nesting exceeded the maximum container path depth.",
       timestamp,
@@ -383,6 +416,7 @@ async function seedBlockedFolderCreates(
   );
 
   return {
+    count: 2,
     foreignParent: foreignParentId,
     pathTooDeep: pathTooDeepId,
   };
@@ -391,6 +425,8 @@ async function seedBlockedFolderCreates(
 /**
  * Populates 15 representative local SQLite sync refusal and recovery fixtures
  * inside an ephemeral offline session (after `sdk.session.setSyncEnabled(false)`).
+ * Every seeded fixture is structured to remain inert during subsequent online
+ * sync passes after `.tbu` restore.
  */
 export async function seedSyncRefusalsLocalState(
   session: CliSession,
@@ -404,8 +440,16 @@ export async function seedSyncRefusalsLocalState(
     "detached-former-team-org",
   );
 
-  await ensureRefusalTables(session, input.organizationId);
+  await ensureRefusalTables(
+    session.sdk.database.requireExecSql("seed-sync-refusals"),
+  );
 
+  const blockedCreates = await seedBlockedFolderCreates(
+    session,
+    execSql,
+    input,
+    timestamp,
+  );
   const recovery = await seedRecoveryFixtures(
     session,
     execSql,
@@ -413,19 +457,12 @@ export async function seedSyncRefusalsLocalState(
     detachedOrganizationId,
     timestamp,
   );
-  const docRefusals = await seedDocumentSyncRefusals(
-    session,
-    execSql,
-    input,
+  const docRefusals = await seedDocumentSyncRefusals(session, execSql, {
+    heldContainerId: blockedCreates.pathTooDeep,
+    signingPrivateKey: input.signingPrivateKey,
     timestamp,
-  );
+  });
   const moves = await seedRefusedDocumentMoves(
-    session,
-    execSql,
-    input,
-    timestamp,
-  );
-  const blockedContainerCreateIds = await seedBlockedFolderCreates(
     session,
     execSql,
     input,
@@ -433,7 +470,10 @@ export async function seedSyncRefusalsLocalState(
   );
 
   return {
-    blockedContainerCreateIds,
+    blockedContainerCreateIds: {
+      foreignParent: blockedCreates.foreignParent,
+      pathTooDeep: blockedCreates.pathTooDeep,
+    },
     detachedOrganizationId,
     detachedPendingFolderMoveId: recovery.detachedPendingFolderMoveId,
     detachedRetainedFolderId: recovery.detachedRetainedFolderId,
@@ -450,6 +490,7 @@ export async function seedSyncRefusalsLocalState(
       twoFactorRequired: docRefusals.twoFactorRequiredLocalId,
       writeAccessDenied: docRefusals.writeAccessDeniedLocalId,
     },
-    fixtureCount: 15,
+    fixtureCount:
+      blockedCreates.count + recovery.count + docRefusals.count + moves.count,
   };
 }
