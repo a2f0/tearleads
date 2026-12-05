@@ -26,13 +26,17 @@ import { users } from "./users";
  *
  * Columns:
  * - `userId` / `version` / `stateHash` / `prevStateHash`: The chain position.
- * - `keyEpoch` / `userEncryptionKeyFingerprint`: The state's key epoch.
+ * - `keyEpoch` / `userEncryptionKeyFingerprint`: The state's key epoch, and
+ *   the fingerprint of that epoch's user encryption public key, set on every
+ *   state of the epoch.
  * - `userEncryptionPublicKey`: The epoch's public key, on the state that opens
  *   the epoch and null on every other.
  * - `state`: The signed state verbatim, signature included.
  * - `keyEnvelopes` / `sealedUserKeyring`: What only the user's own devices
  *   need. Kept on the head alone and cleared when a successor is stored, since
  *   a superseded state's envelopes wrap nothing a device should still fetch.
+ * - `createdAt`: Server-side insertion timestamp; not part of the signed
+ *   state.
  */
 export const userDeviceStates = pgTable(
   "user_device_states",
@@ -74,14 +78,19 @@ export const userDeviceStates = pgTable(
  * Every device a user's chain has held, projected from its states.
  *
  * Columns:
+ * - `userId` / `deviceId`: The user whose chain holds the device, and the
+ *   device id its states sign. Together the primary key.
  * - `signingPublicKey` / `encapsulationPublicKey`: Base64 public keys, proven
  *   against the fingerprints the adding state signs.
+ * - `signingKeyFingerprint` / `encapsulationKeyFingerprint`: Hex SHA-256
+ *   fingerprints of those keys, as the adding state signs them. The signing
+ *   key fingerprint is unique across all users.
  * - `addedAt`: The signing time of the adding state, as signed.
  * - `addedVersion` / `removedVersion`: The device was active from the first up
  *   to, not including, the second; null while it is active.
  *
- * A signing key belongs to one device of one user: sign-in will look a device
- * up by it.
+ * A signing key belongs to one device of one user, so the key alone names its
+ * device.
  */
 export const userDevices = pgTable(
   "user_devices",

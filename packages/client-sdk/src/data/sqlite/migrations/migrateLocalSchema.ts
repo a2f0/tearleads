@@ -24,11 +24,17 @@ export const LOCAL_SCHEMA_MIGRATIONS_TABLE = "local_schema_migrations";
 
 /**
  * The local schema migration ledger: one row per recorded step of
- * `localSchemaMigrations`, the baseline included. `version` numbers the steps
- * from 1 without gaps, `name` is the step's name, and `applied_at` is when it
- * was recorded, in milliseconds since the epoch. A database whose ledger runs
+ * `localSchemaMigrations`, the baseline included. A database whose ledger runs
  * past this build's newest step is refused as ahead, and one that names a
  * different step at some version is refused as diverged (`localSchemaState`).
+ *
+ * Columns:
+ * - `version`: The step's number. Steps are numbered from 1 (the baseline)
+ *   without gaps.
+ * - `name`: The step's name, in lowercase snake_case.
+ * - `applied_at`: When the step was recorded, in milliseconds since the
+ *   epoch. A fresh database records every step at creation without running
+ *   it.
  */
 export const LOCAL_SCHEMA_MIGRATIONS_DDL = `CREATE TABLE IF NOT EXISTS "${LOCAL_SCHEMA_MIGRATIONS_TABLE}" ("version" INTEGER PRIMARY KEY NOT NULL, "name" TEXT NOT NULL, "applied_at" INTEGER NOT NULL)`;
 const SAVEPOINT = "local_schema_migration";

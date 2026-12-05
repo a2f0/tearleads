@@ -80,8 +80,8 @@ export const documentContainerProjection = sqliteTable(
  *
  * Indexes:
  * - `localId` is the primary key for document projection lookups.
- * - `(containerId) where containerId is not null` serves container-scoped
- *   window/count scans without walking the whole table.
+ * - `(containerId, updatedAt, localId) where containerId is not null` serves
+ *   container-scoped window/count scans without walking the whole table.
  * - `(organizationId) where containerId is null` serves the orphan-recovery
  *   existence and window scans.
  * - `(documentId) where documentId is not null` serves the linked-placement
@@ -121,6 +121,10 @@ export const documentProjection = sqliteTable(
  * Columns:
  * - `localId`: Stable local document id, matching `documentProjection.localId`.
  * - `text`: Plain projected text used to rebuild summaries/details.
+ * - `attachmentNames`: JSON object with one entry per attachment the document
+ *   content records, keyed `<contentSha256>:<slotId>`, whose value holds the
+ *   file `name` and its lower-cased `search` form. Null until the names are
+ *   first projected; a backfill fills null rows.
  */
 export const documentProjectionText = sqliteTable(
   "document_projection_text",

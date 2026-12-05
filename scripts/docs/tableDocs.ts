@@ -33,7 +33,7 @@ const itemHead =
   /^- ((?:`[^`]+`)(?:\s*(?:,|\/|&|\band\b)\s*`[^`]+`)*)\s*:\s*([\s\S]*)$/;
 
 /** The list items after a heading line, and the index where the list ends. */
-function listItems(
+export function listItems(
   lines: readonly string[],
   start: number,
 ): { readonly items: string[]; readonly end: number } {
@@ -120,7 +120,9 @@ export function tableDocs(
   for (const item of items) {
     const parsed = parseItem(item, columns);
     if (parsed.kind === "unmatched") {
-      unmatched.push(item);
+      // Back in the description, a wrapped item's continuation is indented
+      // again, so the site reads it as part of the item, not new prose.
+      unmatched.push(item.replaceAll("\n", "\n  "));
       unknownNames.push(...parsed.unknownNames);
       continue;
     }

@@ -20,9 +20,27 @@ import {
  * - `mimeType`: Optional MIME type supplied for the blob.
  * - `storageKey`: Local blob storage key for upload/readback.
  * - `byteLength`: Blob size in bytes.
+ * - `contentSha256`: Hex SHA-256 of the plaintext bytes at `storageKey`. An
+ *   upload whose source no longer hashes to it is skipped.
  * - `createdAt`: Queue insertion timestamp used for ordered display.
  * - `requeued`: Held bytes staged again for a slot that was bound before, so
  *   the upload lane lists the slot's binding before it binds.
+ * - `uploadBlobId`: Random blob id this device chooses for the upload. It is
+ *   saved with the content key, IV seed, key epoch, and plaintext digest
+ *   before the first upload attempt; the five are null until then.
+ * - `uploadContentKey`: Base64 of the random 32-byte key that encrypts the
+ *   blob. Reusing it with the same IV seed makes every retried chunk
+ *   byte-identical.
+ * - `uploadIv`: Base64 IV seed from which the envelope and chunk IVs are
+ *   derived.
+ * - `uploadContentKeyEpoch`: Epoch of the upload's content key; 1 for a new
+ *   upload identity.
+ * - `uploadPlaintextSha256`: Hex SHA-256 of the plaintext the upload
+ *   identity was made for. Bytes with another digest get a fresh identity.
+ * - `uploadPartSize` / `uploadStageId`: Part size in bytes (the encryption
+ *   chunk size) and server id of the multipart stage, saved before any part
+ *   is sent so an interrupted upload resumes the same stage. Null, together,
+ *   until a stage is resolved.
  *
  * Indexes:
  * - `(localId, slotId)` is the primary key and keeps one pending blob per

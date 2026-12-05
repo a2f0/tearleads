@@ -31,11 +31,21 @@ export const groups = pgTable(
   ],
 );
 
-/** Durable authority tombstone preventing a deleted organization group from
+/**
+ * Durable authority tombstone preventing a deleted organization group from
  * being recreated as either an organization-scoped or standalone principal.
- * `deletedCursor` is the organization read-model cursor that deleted the
- * group's membership; organization purge leaves it at 0 because the purged
- * organization has no read model left to replay. */
+ *
+ * Columns:
+ * - `groupId`: The deleted group's id. Group creation, organization
+ *   provisioning, and group policy commits refuse it, as do container
+ *   manifests that grant to it.
+ * - `organizationId`: Organization the group belonged to. Organization purge
+ *   reads it to clear the principal history of every group it deleted.
+ * - `deletedCursor`: The organization read-model cursor that deleted the
+ *   group's membership; a membership delta after an older cursor reports the
+ *   group as deleted. Organization purge leaves it at 0 because the purged
+ *   organization has no read model left to replay.
+ */
 export const organizationGroupTombstones = pgTable(
   "organization_group_tombstones",
   {

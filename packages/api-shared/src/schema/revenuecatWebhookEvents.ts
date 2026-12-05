@@ -19,6 +19,8 @@ import {
  * as a lightweight audit trail of what the webhook resolved and did.
  *
  * Columns:
+ * - `id`: Row id, distinct from RevenueCat's `eventId`. Event listings page
+ *   newest first by `(eventTimestamp, id)`.
  * - `eventId`: RevenueCat's globally-unique event id. Uniquely indexed; a second
  *   delivery of the same id is a no-op.
  * - `eventType`: RevenueCat event type (e.g. `INITIAL_PURCHASE`, `EXPIRATION`).

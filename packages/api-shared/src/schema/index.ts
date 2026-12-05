@@ -47,13 +47,15 @@ export {
   type OrganizationBillingLifecycleEventType,
   organizationBillingLifecycleEvents,
 } from "./organizationBillingLifecycleEvents";
+export {
+  organizationBillingSeatAssignments,
+  organizationBillingSeatEvents,
+  organizationBillingStripeSeats,
+} from "./organizationBillingSeats";
 export { organizationReadModelHeads } from "./organizationReadModels";
 export {
   LAPSED_BILLING_PURGE_GRACE_MS,
   organizationBilling,
-  organizationBillingSeatAssignments,
-  organizationBillingSeatEvents,
-  organizationBillingStripeSeats,
   organizationRosterEntries,
   organizationSeatPeriodKey,
   organizations,
