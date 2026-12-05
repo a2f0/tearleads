@@ -98,15 +98,15 @@ test("restore claim into a designated restore organization is refused with the o
   };
   expect((await submitCreateOrganization(owner, restore)).status).toBe(200);
 
-  await db
-    .update(operatorOrganization)
-    .set({ organizationId: restore.organizationId });
-  await db
-    .update(organizationBilling)
-    .set({ currentPeriodEndsAt: null, status: "active", trialEndsAt: null })
-    .where(eq(organizationBilling.organizationId, restore.organizationId));
-
   try {
+    await db
+      .update(operatorOrganization)
+      .set({ organizationId: restore.organizationId });
+    await db
+      .update(organizationBilling)
+      .set({ currentPeriodEndsAt: null, status: "active", trialEndsAt: null })
+      .where(eq(organizationBilling.organizationId, restore.organizationId));
+
     const before = await readBillingSnapshot(restore.organizationId);
     const runtime = getDefaultApiServiceRuntime();
     let providerCalls = 0;
