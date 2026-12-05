@@ -8,6 +8,15 @@ public `@tearleads/client-sdk/sqlite` executor contracts.
 [`migrations/`](migrations/README.md) moves an existing local database to the
 current schema version before the first table ensure on a connection.
 
+Every table under [`schema/`](schema/), and every exported raw `*_DDL`
+table, carries a doc comment: on its columns or under a `Columns:` heading in
+it. After a schema change, run `bun run generate:database-reference` from the
+root and commit
+[`docs/database/sqlite.json`](../../../../../docs/database/sqlite.json), which
+the website renders as the
+[SQLite schema reference](https://tearleads.com/docs/database/sqlite/);
+`bun run lint:database-reference` fails when it is stale.
+
 Domain persistence modules under [`../persistence/`](../persistence/) import
 these modules and
 expose domain-shaped persistence APIs to stores and workflows. Host

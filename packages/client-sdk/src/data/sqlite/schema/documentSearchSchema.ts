@@ -46,6 +46,13 @@ export const DOCUMENT_SEARCH_FTS_TABLES = [
   DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE,
 ] as const;
 
+/**
+ * Word index over `document_search_content`: an external-content FTS5 table
+ * keyed by `search_rowid`, tokenized with `unicode61` (diacritics removed). It
+ * keeps no copy of the text. Search persistence writes it with each content
+ * row and rebuilds it when it is created over existing rows, such as after a
+ * local backup restore.
+ */
 export const DOCUMENT_SEARCH_FTS_WORD_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "${DOCUMENT_SEARCH_FTS_WORD_TABLE}" USING fts5(
   title,
   structured_text,
@@ -56,6 +63,10 @@ export const DOCUMENT_SEARCH_FTS_WORD_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS 
   tokenize='unicode61 remove_diacritics 2'
 )`;
 
+/**
+ * Substring index over `document_search_content`: the word index's shape with
+ * the `trigram` tokenizer, so a query can match inside words.
+ */
 export const DOCUMENT_SEARCH_FTS_TRIGRAM_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "${DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE}" USING fts5(
   title,
   structured_text,

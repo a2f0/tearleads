@@ -3,6 +3,7 @@ import PageHeader from "../../components/PageHeader.astro";
 import Layout from "../../layouts/Layout.astro";
 import {
   apiReferenceListing,
+  databaseReferenceListings,
   docPath,
   technicalDocs,
 } from "../../technicalDocs";
@@ -11,12 +12,12 @@ import "../../styles/docs.css";
 
 <Layout
   title="Documentation | Tearleads"
-  description="Guides to local backups, re-keying, and edit attribution, plus the Tearleads security, protocol, and API references."
+  description="Guides to local backups, re-keying, and edit attribution, plus the Tearleads security, protocol, API, and database schema references."
 >
   <div class="site-page docs-page">
     <PageHeader
       title="Documentation"
-      lede="Guides to local backups, re-keying, and edit attribution, along with the security, protocol, and API references."
+      lede="Guides to local backups, re-keying, and edit attribution, along with the security, protocol, API, and database schema references."
     />
 
     <dl class="site-spec site-spec--wide-key docs-index">
@@ -36,6 +37,15 @@ import "../../styles/docs.css";
           <span class="docs-index-path">{apiReferenceListing.source}</span>
         </dd>
       </div>
+      {databaseReferenceListings.map((listing) => (
+        <div>
+          <dt><a class="site-link" href={listing.path}>{listing.title}</a></dt>
+          <dd>
+            {listing.summary}
+            <span class="docs-index-path">{listing.source}</span>
+          </dd>
+        </div>
+      ))}
     </dl>
   </div>
 </Layout>

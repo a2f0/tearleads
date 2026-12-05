@@ -1,0 +1,33 @@
+---
+/** Schema comment text: paragraphs and lists of text, code, and terms. */
+import type { DocText } from "../../databaseReference/docText";
+import ApiText from "../api/ApiText.astro";
+
+interface Props {
+  readonly text: DocText;
+}
+
+const { text } = Astro.props;
+---
+
+{text.map((block) =>
+  block.kind === "paragraph" ? (
+    <ApiText text={[block.text]} />
+  ) : (
+    <ul>
+      {block.items.map((item) => (
+        <li>
+          {item.map((part) =>
+            part.kind === "text" ? (
+              part.text
+            ) : part.kind === "code" ? (
+              <code>{part.text}</code>
+            ) : (
+              <a class="api-term" href={part.href}>{part.text}</a>
+            ),
+          )}
+        </li>
+      ))}
+    </ul>
+  ),
+)}

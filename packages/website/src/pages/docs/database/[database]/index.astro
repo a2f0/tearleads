@@ -1,0 +1,130 @@
+---
+import ApiText from "../../../../components/api/ApiText.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import ReadingLayout from "../../../../components/ReadingLayout.astro";
+import type { DatabaseId } from "../../../../databaseReference/databaseDocument";
+import {
+  databaseReferencePath,
+  tablePath,
+} from "../../../../databaseReference/referencePages";
+import { databaseReference } from "../../../../databaseReference/sources";
+import Layout from "../../../../layouts/Layout.astro";
+import {
+  databaseReferenceListings,
+  sourceUrl,
+} from "../../../../technicalDocs";
+import "../../../../styles/docs.css";
+import "../../../../styles/apiReference.css";
+import "../../../../styles/databaseReference.css";
+
+export function getStaticPaths() {
+  return databaseReferenceListings.map((listing) => ({
+    params: { database: listing.database },
+    props: { database: listing.database },
+  }));
+}
+
+interface Props {
+  readonly database: DatabaseId;
+}
+
+const { database } = Astro.props;
+const listing = databaseReferenceListings.find(
+  (candidate) => candidate.database === database,
+);
+const { document, groups } = databaseReference(database);
+const contents = groups.map((group) => ({
+  href: `#${group.anchor}`,
+  label: group.title,
+}));
+const latest = document.migrations.at(-1);
+---
+
+<Layout
+  title={`${listing?.title} | Tearleads`}
+  description={listing?.summary ?? document.title}
+>
+  <div class="site-page docs-page api-page">
+    <PageHeader title={listing?.title ?? document.title} lede={listing?.summary}>
+      <nav slot="before" class="site-breadcrumb" aria-label="Breadcrumb">
+        <ol role="list">
+          <li><a href="/docs/">Documentation</a></li>
+          <li><a href={databaseReferencePath}>Database schemas</a></li>
+          <li aria-current="page">{listing?.title}</li>
+        </ol>
+      </nav>
+      <p class="docs-source">
+        {document.tables.length} tables, as of{" "}
+        {database === "postgres" ? "migration" : "local schema step"}{" "}
+        <code>{latest}</code>.{" "}
+        <a class="site-link" href={sourceUrl(listing?.source ?? "")}>{listing?.source}</a>
+      </p>
+    </PageHeader>
+
+    <ReadingLayout contents={contents} wide>
+      <div class="site-prose api-intro">
+        {database === "postgres" ? (
+          <>
+            <p>
+              The API's tables in Postgres (PlanetScale in production, PGlite or Postgres in
+              tests), defined with Drizzle in{" "}
+              <a href={sourceUrl("packages/api-shared/src/schema", true)}><code>packages/api-shared/src/schema</code></a>.
+              They change only through the append-only migrations in{" "}
+              <a href={sourceUrl("packages/api-shared/drizzle", true)}><code>packages/api-shared/drizzle</code></a>;{" "}
+              <a href={sourceUrl("docs/developer/api/api-persistence.md")}>API persistence</a>{" "}
+              describes the adapters and the rules each migration follows.
+            </p>
+            <p>
+              Document and blob bytes reach the server already encrypted. The
+              tables hold that ciphertext, the signed metadata the server
+              verifies, and the access state it enforces; blob bytes live in the
+              object store, which these rows name by storage key.
+            </p>
+          </>
+        ) : (
+          <>
+            <p>
+              The tables the client SDK keeps in each identity's local SQLite
+              database, defined with Drizzle in{" "}
+              <a href={sourceUrl("packages/client-sdk/src/data/sqlite/schema", true)}><code>packages/client-sdk/src/data/sqlite/schema</code></a>.
+              The SDK creates a table the first time a feature needs it, and{" "}
+              <a href={sourceUrl("packages/client-sdk/src/data/sqlite/migrations/README.md")}>local schema migrations</a>{" "}
+              move an existing database forward before that. The DDL on each
+              table's page is exactly what the client runs.
+            </p>
+            <p>
+              The whole database file is encrypted at rest with
+              SQLite3MultipleCiphers under a key from the{" "}
+              <a href="/docs/glossary/keys/#local-keyring">local keyring</a>, and
+              on the web it lives in the browser's origin private file system.
+              Host apps add their own projection tables beside these: the
+              Tearleads app adds{" "}
+              <a href={sourceUrl("packages/app/src/document-projectors/contactClientProjection.ts")}><code>contact_projection</code></a>.
+            </p>
+          </>
+        )}
+      </div>
+
+      {groups.map((group) => (
+        <section class="api-section" aria-labelledby={group.anchor}>
+          <h2 id={group.anchor} class="api-h2">{group.title}</h2>
+          <p class="db-group-source">
+            <a class="site-link" href={sourceUrl(group.source)}>{group.source}</a>
+          </p>
+          <ul class="db-index" role="list">
+            {group.tables.map(({ table, summary }) => (
+              <li>
+                <a class="db-index-row" href={tablePath(database, table.name)}>
+                  <code class="db-table-name">{table.name.split("_").map((word, index) => <>{index > 0 && <>_<wbr /></>}{word}</>)}</code>
+                  <span class="api-index-summary">
+                    <ApiText text={[summary]} />
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </ReadingLayout>
+  </div>
+</Layout>

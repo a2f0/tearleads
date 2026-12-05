@@ -1,0 +1,71 @@
+---
+import PageHeader from "../../../components/PageHeader.astro";
+import { databaseReference } from "../../../databaseReference/sources";
+import Layout from "../../../layouts/Layout.astro";
+import {
+  databaseReferenceListings,
+  docForSlug,
+  docPath,
+  sourceUrl,
+} from "../../../technicalDocs";
+import "../../../styles/docs.css";
+import "../../../styles/apiReference.css";
+import "../../../styles/databaseReference.css";
+
+const databases = databaseReferenceListings.map((listing) => ({
+  listing,
+  document: databaseReference(listing.database).document,
+}));
+---
+
+<Layout
+  title="Database schemas | Tearleads"
+  description="Every table in the Tearleads API's Postgres database and in the encrypted SQLite database each device keeps: columns, keys, indexes, and what each holds."
+>
+  <div class="site-page docs-page api-page">
+    <PageHeader
+      title="Database schemas"
+      lede="Every table in the API's Postgres database and in the encrypted SQLite database each device keeps, with its columns, keys, and indexes."
+    >
+      <nav slot="before" class="site-breadcrumb" aria-label="Breadcrumb">
+        <ol role="list">
+          <li><a href="/docs/">Documentation</a></li>
+          <li aria-current="page">Database schemas</li>
+        </ol>
+      </nav>
+    </PageHeader>
+
+    <dl class="site-spec site-spec--wide-key docs-index">
+      {databases.map(({ listing, document }) => (
+        <div>
+          <dt><a class="site-link" href={listing.path}>{listing.title}</a></dt>
+          <dd>
+            {listing.summary} {document.tables.length} tables, as of migration{" "}
+            <code>{document.migrations.at(-1)}</code>.
+            <span class="docs-index-path">{listing.source}</span>
+          </dd>
+        </div>
+      ))}
+    </dl>
+
+    <div class="site-prose api-intro">
+      <p>
+        These pages are generated from the Drizzle table definitions and the
+        comments beside them, so they change with the schema.{" "}
+        <a href={sourceUrl("scripts/docs/generateDatabaseReference.ts")}>The generator</a>{" "}
+        writes <code>docs/database/postgres.json</code> and{" "}
+        <code>docs/database/sqlite.json</code>, and the repository's checks
+        fail when either falls behind its source.
+      </p>
+      <p>
+        The server never sees plaintext: its rows hold ciphertext, signed
+        metadata, and the access state it enforces. The client database is
+        encrypted at rest; the{" "}
+        <a href={`${docPath(docForSlug("cipher-suites"))}#at-rest-database`}>cipher suites</a>{" "}
+        give its codec and key. The{" "}
+        <a href="/docs/api/">API reference</a> covers the requests that read and
+        write these tables.
+      </p>
+    </div>
+  </div>
+</Layout>

@@ -124,6 +124,11 @@ ls:
   packages/website/src/pages/docs/api/schemas:
     .*: regex:\[[a-z]+\]
 
+  # /docs/database/<database>/<table>/: one [database] folder of routes.
+  packages/website/src/pages/docs/database/*:
+    .dir: regex:\[[a-z]+\]
+    .*: regex:[A-Za-z0-9][A-Za-z0-9._-]* | regex:\[[a-z]+\]
+
   # Client SDK data modules live in a folder named for their subsystem or role
   # (docs/developer/client-sdk/client-sdk-seams.md), so the layer root holds no files.
   packages/client-sdk/src/data:

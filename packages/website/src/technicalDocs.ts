@@ -261,6 +261,30 @@ export const apiReferenceListing = {
     "Every HTTP operation, the fields it accepts and returns, and the rules the server enforces.",
 } as const;
 
+/**
+ * The database schema references, rendered from docs/database/*.json
+ * (src/databaseReference/) and listed beside the documents like the API
+ * reference. /docs/database/ introduces both.
+ */
+export const databaseReferenceListings = [
+  {
+    database: "postgres",
+    path: "/docs/database/postgres/",
+    source: "docs/database/postgres.json",
+    title: "Postgres schema reference",
+    summary:
+      "Every table the API keeps in Postgres, with its columns, keys, indexes, and what each holds.",
+  },
+  {
+    database: "sqlite",
+    path: "/docs/database/sqlite/",
+    source: "docs/database/sqlite.json",
+    title: "SQLite schema reference",
+    summary:
+      "Every table the client SDK keeps in each device's encrypted SQLite database.",
+  },
+] as const;
+
 const repositoryUrl = "https://github.com/a2f0/tearleads";
 /** Links from published documents point at the branch the site deploys from. */
 const repositoryRef = "main";

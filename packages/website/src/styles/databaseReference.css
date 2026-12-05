@@ -1,0 +1,122 @@
+/*
+ * Database schema references (/docs/database/): table indexes and table
+ * pages rendered from docs/database/*.json. They reuse the API reference's
+ * sections, field lists, and pager (apiReference.css, apiReferenceFields.css);
+ * these rules cover what the API pages have no equivalent for.
+ */
+
+/* --- Table index --- */
+
+.db-group-source {
+  color: var(--site-ink-3);
+  font: 500 var(--site-text-mono-sm) / 1.6 var(--site-font-mono);
+  overflow-wrap: anywhere;
+}
+
+.db-index {
+  margin: var(--site-space-4) 0 0;
+  padding: 0;
+  border-top: 1px solid var(--site-line-strong);
+  list-style: none;
+}
+
+.db-index li {
+  border-bottom: 1px solid var(--site-line);
+}
+
+.db-index li + li {
+  margin-top: 0;
+}
+
+.db-index-row {
+  display: grid;
+  grid-template-columns: minmax(0, 20rem) minmax(0, 1fr);
+  gap: var(--site-space-4);
+  align-items: baseline;
+  min-height: var(--site-target);
+  padding: var(--site-space-3) 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.website-main .db-table-name {
+  padding: 0;
+  background: none;
+  color: var(--site-ink);
+  font: 600 var(--site-text-mono) / 1.5 var(--site-font-mono);
+  overflow-wrap: anywhere;
+}
+
+.db-index-row .api-index-summary p {
+  max-width: none;
+}
+
+@media (hover: hover) {
+  .db-index-row:hover .db-table-name {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+.db-index-row:focus-visible {
+  outline: 2px solid var(--site-focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 699px) {
+  .db-index-row {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--site-space-1);
+  }
+}
+
+/* --- Table page --- */
+
+/* Long snake_case names break after an underscore, never mid-word. */
+.db-title {
+  font-family: var(--site-font-mono);
+  font-size: 0.85em;
+  word-break: normal;
+}
+
+/* The database and kind, which also keeps a name both databases use (such
+   as documents) from giving two pages one heading. */
+.db-title-kind {
+  display: block;
+  margin-top: var(--site-space-2);
+  color: var(--site-ink-3);
+  font: 500 var(--site-text-mono-sm) / 1.4 var(--site-font-mono);
+  letter-spacing: 0;
+}
+
+.db-details > ul,
+.api-description ul {
+  padding-left: 1.5rem;
+}
+
+.db-details > * + *,
+.api-description > * + * {
+  margin-top: var(--site-space-2);
+}
+
+.db-constraint-label {
+  color: var(--site-ink);
+  font-weight: 600;
+}
+
+.db-sql {
+  max-width: var(--site-wide);
+  margin-top: var(--site-space-3);
+  padding: var(--site-space-3) var(--site-space-4);
+  border: 1px solid var(--site-line-strong);
+  border-radius: var(--site-radius-sm);
+  background: var(--site-surface);
+  font: 400 0.8125rem / 1.6 var(--site-font-mono);
+  overflow-x: auto;
+  white-space: pre;
+  tab-size: 2;
+}
+
+.db-sql code {
+  font: inherit;
+}

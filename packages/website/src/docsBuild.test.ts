@@ -3,8 +3,10 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { parseApiDocument } from "./apiReference/openApiDocument";
+import { parseDatabaseDocument } from "./databaseReference/databaseDocument";
 import {
   apiReferenceListing,
+  databaseReferenceListings,
   docPath,
   publishedDocs,
   technicalDocPages,
@@ -20,13 +22,16 @@ import {
  *
  * It also checks the API reference rendered from docs/openapi.json: a page
  * per operation and schema, every link on those pages reaching a built page
- * and anchor, and /openapi.json serving the document's exact bytes.
+ * and anchor, and /openapi.json serving the document's exact bytes. The
+ * database references from docs/database/*.json get the same page and link
+ * checks.
  */
 
 const website = resolve(import.meta.dir, "..");
 let output = "";
 const pages = new Map<string, string>();
 const apiPages = new Map<string, string>();
+const databasePages = new Map<string, string>();
 const openApiSource = resolve(website, "../../docs/openapi.json");
 
 beforeAll(async () => {
@@ -86,6 +91,12 @@ beforeAll(async () => {
     if (!file.endsWith("index.html")) continue;
     const path = `/docs/api/${file.slice(0, -"index.html".length)}`;
     apiPages.set(path, await Bun.file(resolve(apiRoot, file)).text());
+  }
+  const databaseRoot = resolve(output, "docs/database");
+  for (const file of await readdir(databaseRoot, { recursive: true })) {
+    if (!file.endsWith("index.html")) continue;
+    const path = `/docs/database/${file.slice(0, -"index.html".length)}`;
+    databasePages.set(path, await Bun.file(resolve(databaseRoot, file)).text());
   }
 }, 120_000);
 
@@ -200,15 +211,17 @@ test("/openapi.json serves docs/openapi.json byte for byte", async () => {
   expect(served.equals(await readFile(openApiSource))).toBe(true);
 });
 
-test("every link on the API reference reaches a built page and anchor", async () => {
+async function brokenReferenceLinks(
+  referencePages: ReadonlyMap<string, string>,
+): Promise<string[]> {
   const misses: string[] = [];
   const built = async (target: string) =>
     pages.get(target) ??
-    apiPages.get(target) ??
+    referencePages.get(target) ??
     (await Bun.file(resolve(output, `.${target}index.html`))
       .text()
       .catch(() => undefined));
-  for (const [path, html] of apiPages) {
+  for (const [path, html] of referencePages) {
     for (const href of hrefs(html)) {
       if (/^(?:https?:|mailto:)/.test(href)) continue;
       const [target = "", fragment] = href.split("#");
@@ -227,7 +240,11 @@ test("every link on the API reference reaches a built page and anchor", async ()
       }
     }
   }
-  expect(misses).toEqual([]);
+  return misses;
+}
+
+test("every link on the API reference reaches a built page and anchor", async () => {
+  expect(await brokenReferenceLinks(apiPages)).toEqual([]);
   // Glossary terms link to the published glossary's anchors.
   const index = apiPages.get("/docs/api/") ?? "";
   expect(index).toMatch(
@@ -240,5 +257,34 @@ test("every link on the API reference reaches a built page and anchor", async ()
 test("the docs index and security page list the API reference", () => {
   for (const path of ["/security/", "/docs/"]) {
     expect(hrefs(pages.get(path) ?? "")).toContain(apiReferenceListing.path);
+  }
+});
+
+test("the database references have a page per table, and their links resolve", async () => {
+  let tables = 0;
+  for (const listing of databaseReferenceListings) {
+    const document = parseDatabaseDocument(
+      await readFile(resolve(website, "../..", listing.source), "utf8"),
+    );
+    tables += document.tables.length;
+    for (const table of document.tables) {
+      const path = `${listing.path}${table.name}/`;
+      expect(databasePages.has(path), path).toBe(true);
+    }
+  }
+  // The landing page, one index per database, and the table pages.
+  expect(databasePages.size).toBe(
+    1 + databaseReferenceListings.length + tables,
+  );
+  expect(await brokenReferenceLinks(databasePages)).toEqual([]);
+  expect(databasePages.get("/docs/database/postgres/blobs/")).toMatch(
+    /class="api-term" href="\/docs\/glossary\/[a-z-]+\/#[a-z-]+"/,
+  );
+});
+
+test("the docs index lists the database references", () => {
+  const links = hrefs(pages.get("/docs/") ?? "");
+  for (const listing of databaseReferenceListings) {
+    expect(links, listing.path).toContain(listing.path);
   }
 });

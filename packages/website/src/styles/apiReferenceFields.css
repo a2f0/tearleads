@@ -92,6 +92,11 @@
   line-height: 1.6;
 }
 
+/* The flow spacing between list items would stagger a wrapped row. */
+.api-constraints li + li {
+  margin-top: 0;
+}
+
 .api-constraints li + li::before {
   content: "·";
   margin-right: var(--site-space-3);

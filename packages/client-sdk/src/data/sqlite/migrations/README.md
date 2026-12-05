@@ -80,6 +80,8 @@ ledger does not yet handle.
 5. Never `BEGIN`, `COMMIT`, or change `PRAGMA foreign_keys` in a step; it
    runs inside the migration savepoint.
 6. Test the step on a database written in the previous shape.
+7. Document any new column and run `bun run generate:database-reference` (see
+   [Client SDK SQLite](../README.md)).
 
 Never edit, reorder, or remove a shipped step. A correction is a new step.
 The project is greenfield: a step need not preserve local data. One that
