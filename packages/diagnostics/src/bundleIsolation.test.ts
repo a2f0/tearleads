@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { sanitizeBrowserSentryEvent } from "./browserPrivacy";
+import type { SentryPrivacyConfig } from "./privacyCore";
+import { sanitizeServerSentryEvent } from "./serverPrivacy";
 
 async function bundleSource(entryFile: string): Promise<string> {
   const result = await Bun.build({
@@ -40,4 +43,50 @@ test("server diagnostics bundle excludes browser activity and network-failure co
   ]) {
     expect(bundle).not.toContain(clientOnlyToken);
   }
+});
+
+test("browser sanitizer fails closed when given a server runtime config", () => {
+  const base: SentryPrivacyConfig = {
+    dist: "staging",
+    environment: "staging",
+    origin: "https://app.tearleads.com",
+    release: `tearleads-api@${"a".repeat(40)}`,
+    scriptPath: "/chunk-test.js",
+  };
+  const boundaryEvent = {
+    tags: { area: "explorer", diagnostic_source: "boundary" },
+    exception: { values: [{ type: "Error", value: "private" }] },
+  };
+  expect(sanitizeBrowserSentryEvent(boundaryEvent, base)).not.toBeNull();
+  expect(
+    sanitizeBrowserSentryEvent(boundaryEvent, { ...base, runtime: "api" }),
+  ).toBeNull();
+  expect(
+    sanitizeBrowserSentryEvent(boundaryEvent, {
+      ...base,
+      runtime: "electrobun-main",
+    }),
+  ).toBeNull();
+});
+
+test("server sanitizer fails closed when given a browser config without runtime", () => {
+  const browserConfig: SentryPrivacyConfig = {
+    dist: "staging-app",
+    environment: "staging",
+    origin: "https://app.tearleads.com",
+    release: `tearleads-web@${"a".repeat(40)}`,
+    scriptPath: "/chunk-test.js",
+  };
+  const requestEvent = {
+    tags: { diagnostic_source: "request-error" },
+    exception: { values: [{ type: "Error", value: "private" }] },
+  };
+  expect(sanitizeServerSentryEvent(requestEvent, browserConfig)).toBeNull();
+  expect(
+    sanitizeServerSentryEvent(requestEvent, {
+      ...browserConfig,
+      dist: "staging",
+      runtime: "api",
+    }),
+  ).not.toBeNull();
 });

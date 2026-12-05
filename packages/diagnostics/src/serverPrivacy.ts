@@ -65,6 +65,28 @@ function resolveServerFilename(
   return filename && config.scriptPaths?.has(filename) ? filename : null;
 }
 
+function serverDiagnosticPolicy(
+  tags: Event["tags"],
+  runtime: "api" | "electrobun-main",
+  routes: ReadonlySet<string> | undefined,
+) {
+  if (runtime === "api") {
+    const apiTags = sanitizeApiTags(tags);
+    return {
+      tags: {
+        ...apiTags,
+        ...sanitizeApiRequestTags(tags, routes),
+        privacy: "api-allowlist-v3",
+      },
+      message: apiErrorMessage(apiTags),
+    };
+  }
+  return {
+    tags: { privacy: "allowlist-v2" },
+    message: OMITTED_ERROR_MESSAGE,
+  };
+}
+
 // Reconstruct from an allowlist rather than redacting: API drivers can include
 // credentials, SQL values, and request data in exception messages.
 export function sanitizeServerSentryEvent(
@@ -86,23 +108,11 @@ export function sanitizeServerSentryEvent(
     : [{}];
   const exceptions =
     runtime === "api" ? allExceptions.slice(-5) : allExceptions.slice(0, 1);
-  const policy =
-    runtime === "api"
-      ? (() => {
-          const apiTags = sanitizeApiTags(event.tags);
-          return {
-            tags: {
-              ...apiTags,
-              ...sanitizeApiRequestTags(event.tags, config.routeTemplates),
-              privacy: "api-allowlist-v3",
-            },
-            message: apiErrorMessage(apiTags),
-          };
-        })()
-      : {
-          tags: { privacy: "allowlist-v2" },
-          message: OMITTED_ERROR_MESSAGE,
-        };
+  const policy = serverDiagnosticPolicy(
+    event.tags,
+    runtime,
+    config.routeTemplates,
+  );
   return buildSanitizedErrorEvent({
     area: runtime,
     breadcrumbs: [],

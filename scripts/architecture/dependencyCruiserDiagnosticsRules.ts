@@ -1,5 +1,6 @@
 import type { IConfiguration } from "dependency-cruiser";
 import {
+  allPackageSourceRoots,
   packageSourceRoot as sourceRoot,
   testFilePattern,
 } from "./dependencySourceRoots";
@@ -9,16 +10,18 @@ const testFilesPattern = testFilePattern.source;
 const browserOnlyDiagnosticsPattern =
   "^packages/diagnostics/src/(activity|apiNetworkFailure|browser|browserPrivacy)\\.ts$";
 const serverOnlyDiagnosticsPattern =
-  "^packages/diagnostics/src/(api|apiDiagnostics|apiRequestContext|apiVocabulary|discardReports|errorProperties|redaction|server|serverEvent|serverPrivacy)\\.ts$";
+  "^packages/diagnostics/src/(apiDiagnostics|apiRequestContext|apiVocabulary|discardReports|errorProperties|server|serverEvent|serverPrivacy)\\.ts$";
 const apiOnlyDiagnosticsPattern =
-  "^packages/diagnostics/src/(api|redaction)\\.ts$";
+  "^packages/diagnostics/src/(apiDiagnostics|apiRequestContext|apiVocabulary|discardReports)\\.ts$";
+const combinedDiagnosticsEntryPattern =
+  "^packages/diagnostics/src/(privacy|transport)\\.ts$";
 
 export const diagnosticsBoundaryRules = [
   {
     name: "diagnostics-browser-does-not-import-server",
     severity: "error",
     comment:
-      "Browser diagnostics modules stay free of API/server vocabulary, discard reports, and redaction helpers so client bundles never pull server diagnostics code.",
+      "Browser diagnostics modules stay free of API/server vocabulary and discard reports so client bundles never pull server diagnostics code.",
     from: { path: browserOnlyDiagnosticsPattern },
     to: { path: serverOnlyDiagnosticsPattern },
   },
@@ -31,10 +34,21 @@ export const diagnosticsBoundaryRules = [
     to: { path: browserOnlyDiagnosticsPattern },
   },
   {
+    name: "production-uses-scoped-diagnostics-entries",
+    severity: "error",
+    comment:
+      "The combined privacy and transport entry points exist for cross-runtime tests; production hosts must import browser or server entry points so bundles stay isolated.",
+    from: {
+      path: [...allPackageSourceRoots],
+      pathNot: [testFilesPattern, combinedDiagnosticsEntryPattern],
+    },
+    to: { path: combinedDiagnosticsEntryPattern },
+  },
+  {
     name: "server-packages-do-not-import-browser-diagnostics",
     severity: "error",
     comment:
-      "API and server CLI packages consume server/API diagnostics entrypoints, never browser-only diagnostics.",
+      "API and server CLI packages consume server diagnostics entrypoints, never browser-only diagnostics.",
     from: {
       path: [sourceRoot.api, sourceRoot.apiCli, sourceRoot.apiShared],
       pathNot: testFilesPattern,
@@ -61,13 +75,17 @@ export const diagnosticsBoundaryRules = [
     to: { path: serverOnlyDiagnosticsPattern },
   },
   {
-    name: "electrobun-renderer-does-not-import-server-diagnostics",
+    name: "electrobun-non-main-does-not-import-server-diagnostics",
     severity: "error",
     comment:
-      "Only the Electrobun Bun main process uses server diagnostics; the renderer uses the browser surface.",
+      "Only the Electrobun Bun main process uses @tearleads/diagnostics/server; the renderer and its diagnostics config use the browser surface.",
     from: {
-      path: `${sourceRoot.appElectrobun}renderer/`,
-      pathNot: testFilesPattern,
+      path: sourceRoot.appElectrobun,
+      pathNot: [
+        testFilesPattern,
+        "^packages/app-electrobun/src/bun/",
+        "^packages/app-electrobun/src/diagnostics/mainProcess\\.ts$",
+      ],
     },
     to: { path: serverOnlyDiagnosticsPattern },
   },
@@ -75,7 +93,7 @@ export const diagnosticsBoundaryRules = [
     name: "electrobun-does-not-import-api-only-diagnostics",
     severity: "error",
     comment:
-      "Electrobun main uses @tearleads/diagnostics/server for its runtime, never API-only classification or server secret redaction.",
+      "Electrobun main uses @tearleads/diagnostics/server for its runtime, never API-only vocabulary, tags, or discard reports.",
     from: {
       path: sourceRoot.appElectrobun,
       pathNot: testFilesPattern,
