@@ -5,55 +5,64 @@ import { readJournalMigrations } from "./adapters/migrationHistory";
 
 const DROP_BASELINES_MIGRATION = "0027_drop_document_rotation_baselines";
 
-test("the drop-baselines migration backfills staged payloads and removes baseline artifacts", async () => {
-  const client = new PGlite();
+async function migrateUpTo(client: PGlite, tag: string) {
   const folder = fileURLToPath(new URL("../drizzle", import.meta.url));
-  const documentId = crypto.randomUUID();
-  const baselineId = crypto.randomUUID();
-  const ordinaryUpdateId = crypto.randomUUID();
-  const stagedUpdateId = crypto.randomUUID();
-  const organizationId = crypto.randomUUID();
-  const ownerUserId = crypto.randomUUID();
+  const migrations = readJournalMigrations(folder);
   const runMigration = async (statements: readonly string[]) => {
     await client.transaction(async (tx) => {
       for (const statement of statements) await tx.exec(statement);
     });
   };
+  for (const migration of migrations.filter((m) => m.tag < tag)) {
+    await runMigration(migration.sql);
+  }
+  const target = migrations.find((m) => m.tag === tag);
+  if (!target) throw new Error(`Missing migration ${tag}`);
+  return { runTarget: () => runMigration(target.sql) };
+}
+
+test("the drop-baselines migration fails closed and rolls back if any baseline row remains", async () => {
+  const client = new PGlite();
+  const documentId = crypto.randomUUID();
+  const baselineId = crypto.randomUUID();
+  const baselineUpdateId = crypto.randomUUID();
 
   try {
-    const migrations = readJournalMigrations(folder);
-    for (const migration of migrations.filter(
-      (m) => m.tag < DROP_BASELINES_MIGRATION,
-    )) {
-      await runMigration(migration.sql);
-    }
+    const { runTarget } = await migrateUpTo(client, DROP_BASELINES_MIGRATION);
+    await client.query(
+      `INSERT INTO document_updates (
+         id, document_id, access_epoch, author_fingerprint, encrypted_data,
+         byte_length, partial_start_version_vector, partial_end_version_vector,
+         dependency_version_vector, plaintext_hash, baseline_id, baseline_segment_index
+       ) VALUES ($1, $2, 2, 'author', 'baseline-ciphertext', 19, 'start', 'end', '', 'plain', $3, 0)`,
+      [baselineUpdateId, documentId, baselineId],
+    );
 
-    await client.query(
-      `INSERT INTO document_baseline_stages (
-         document_id, id, organization_id, owner_user_id,
-         content_key_epoch, content_key_commitment, next_segment_index,
-         segments_digest, staged_bytes, staged_spans, expires_at
-       ) VALUES ($1, $2, $3, $4, 2, 'commit', 1, 'digest', 12, 1, now())`,
-      [documentId, baselineId, organizationId, ownerUserId],
+    await expect(runTarget()).rejects.toThrow(
+      /document_updates_no_rotation_baseline/,
     );
-    await client.query(
-      `INSERT INTO document_baseline_segments (
-         update_id, document_id, baseline_id, segment_index,
-         encrypted_data, byte_length, partial_start_version_vector,
-         partial_end_version_vector, dependency_version_vector, plaintext_hash,
-         header, header_hash, content_record_id, nonce_domain_hash, authorization_hash
-       ) VALUES (
-         $1, $2, $3, 0, 'staged-ciphertext', 17, 'start', 'end', '', 'plain',
-         '{}'::jsonb, 'header-hash', 'record-1', 'nonce-1', 'auth-1'
-       )`,
-      [stagedUpdateId, documentId, baselineId],
+
+    // Transaction rolled back: baseline_id column and stage tables stay intact.
+    const remainingTables = await client.query<{ tablename: string }>(
+      `SELECT tablename FROM pg_tables
+       WHERE schemaname = 'public'
+         AND tablename = 'document_baseline_stages'`,
     );
-    await client.query(
-      `INSERT INTO document_baseline_segment_spans (
-         document_id, baseline_id, update_id, peer_id, start_counter, end_counter
-       ) VALUES ($1, $2, $3, '1', 0, 2)`,
-      [documentId, baselineId, stagedUpdateId],
-    );
+    expect(remainingTables.rows).toEqual([
+      { tablename: "document_baseline_stages" },
+    ]);
+  } finally {
+    await client.close();
+  }
+});
+
+test("the drop-baselines migration removes baseline tables, columns, indexes, and restores NOT NULL", async () => {
+  const client = new PGlite();
+  const documentId = crypto.randomUUID();
+  const ordinaryUpdateId = crypto.randomUUID();
+
+  try {
+    const { runTarget } = await migrateUpTo(client, DROP_BASELINES_MIGRATION);
     await client.query(
       `INSERT INTO document_updates (
          id, document_id, access_epoch, author_fingerprint, encrypted_data,
@@ -62,20 +71,8 @@ test("the drop-baselines migration backfills staged payloads and removes baselin
        ) VALUES ($1, $2, 1, 'author', 'inline-ciphertext', 17, 'start', 'end', '', 'plain')`,
       [ordinaryUpdateId, documentId],
     );
-    await client.query(
-      `INSERT INTO document_updates (
-         id, document_id, access_epoch, author_fingerprint, encrypted_data,
-         byte_length, partial_start_version_vector, partial_end_version_vector,
-         dependency_version_vector, plaintext_hash, baseline_id, baseline_segment_index
-       ) VALUES ($1, $2, 2, 'author', NULL, 17, 'start', 'end', '', 'plain', $3, 0)`,
-      [stagedUpdateId, documentId, baselineId],
-    );
 
-    for (const migration of migrations.filter(
-      (m) => m.tag === DROP_BASELINES_MIGRATION,
-    )) {
-      await runMigration(migration.sql);
-    }
+    await runTarget();
 
     const updates = await client.query<{
       id: string;
@@ -83,7 +80,6 @@ test("the drop-baselines migration backfills staged payloads and removes baselin
     }>("SELECT id, encrypted_data FROM document_updates ORDER BY sequence");
     expect(updates.rows).toEqual([
       { id: ordinaryUpdateId, encrypted_data: "inline-ciphertext" },
-      { id: stagedUpdateId, encrypted_data: "staged-ciphertext" },
     ]);
 
     const remainingTables = await client.query<{ tablename: string }>(
@@ -119,16 +115,17 @@ test("the drop-baselines migration backfills staged payloads and removes baselin
       `SELECT indexname FROM pg_indexes
        WHERE schemaname = 'public'
          AND tablename = 'document_updates'
-         AND indexname IN (
-           'document_updates_baseline_idx',
-           'document_updates_baseline_segment_idx'
-         )`,
+         AND indexname LIKE 'document_updates_baseline%'`,
     );
     expect(remainingIndexes.rows).toEqual([]);
 
     const remainingConstraints = await client.query<{ conname: string }>(
       `SELECT conname FROM pg_constraint
-       WHERE conname = 'document_updates_payload_by_reference'`,
+       WHERE conrelid = 'document_updates'::regclass
+         AND conname IN (
+           'document_updates_payload_by_reference',
+           'document_updates_no_rotation_baseline'
+         )`,
     );
     expect(remainingConstraints.rows).toEqual([]);
   } finally {

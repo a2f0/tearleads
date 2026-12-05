@@ -150,7 +150,14 @@ encrypted content. The stored shapes enforce:
   and `sealed_keyring` rows on `document_content_key_epochs`. Every accepted
   document update stores its encrypted payload directly in
   `document_updates.encrypted_data` (`NOT NULL`), with no server-side baseline
-  columns or baseline staging tables.
+  columns or baseline staging tables. Migration `0027` is a signed-shape flag
+  day: committed baseline rows signed baseline fields in
+  `documentContentRecordMetadata` that this build no longer hashes or serves,
+  so `0027` fails and rolls back if any `document_updates` row still has
+  `baseline_id IS NOT NULL`. Deploying it requires the greenfield reset above
+  (stopping previous API Workers with the maintenance Worker before dropping
+  data and running `migrate`, then publishing the new API Worker) and fresh
+  client databases.
 - Signed write headers are the write-integrity mechanism (see
   [document write integrity](../../sync/document-rekey-and-audit-history.md#write-integrity));
   there is no server-side audit hash chain, and

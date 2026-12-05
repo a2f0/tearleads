@@ -209,4 +209,6 @@ eviction are checked in [`ManifestHistory`](./ManifestHistory.md).
 
 This model covers the keying refusal rules; see
 [limits that trade write liveness](../../docs/limits-hard.md#limits-that-trade-write-liveness)
-for the invariant's unconditional status across the protocol.
+for how the invariant holds across the protocol under an honest server
+(including DEK-keyring content-key rotation in
+[`DocumentKeyringReachability`](../document-sync/DocumentKeyringReachability.md)).
