@@ -87,6 +87,7 @@ export function trustedResolver(
           encapsulationPublicKey:
             localUser.device.encapsulationKeyPair.publicKey,
           label: null,
+          descriptor: null,
         },
       ],
       removeDeviceIds: [],

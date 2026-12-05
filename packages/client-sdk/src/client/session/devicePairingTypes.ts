@@ -1,4 +1,14 @@
+import type { UserDeviceDescriptor } from "@tearleads/crypto";
 import type { InstallDeviceKey, SessionTwoFactorCode } from "./sessionTypes";
+
+export interface StartDevicePairingOptions {
+  /**
+   * What this install is, sealed into the rendezvous under the out-of-band
+   * pairing nonce so the approving device can prefill its prompt. Omitted or
+   * null reports nothing.
+   */
+  readonly descriptor?: UserDeviceDescriptor | null | undefined;
+}
 
 export interface StartedDevicePairing {
   readonly pairingId: string;
@@ -49,6 +59,8 @@ export type DevicePairingSessionCommitter = (input: {
 }) => Promise<void>;
 
 export interface RecoverWithSeedPhraseOptions {
+  /** What this install is, sealed into its new device entry; null for none. */
+  readonly descriptor?: UserDeviceDescriptor | null | undefined;
   readonly label?: string | null | undefined;
   readonly removeOtherDevices?: boolean | undefined;
   readonly twoFactor?: SessionTwoFactorCode | undefined;

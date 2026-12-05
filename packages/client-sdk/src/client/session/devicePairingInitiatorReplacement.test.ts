@@ -43,6 +43,7 @@ async function runReplacementPairing(input: {
         {
           deviceId: oldDevice.deviceId,
           encapsulationPublicKey: oldDevice.encapsulationKeyPair.publicKey,
+          descriptor: null,
           label: null,
           signingPublicKey: oldDevice.signingKeyPair.signingPublicKey,
         },
@@ -245,6 +246,7 @@ async function runReplacementPairing(input: {
         {
           deviceId: created.deviceId,
           encapsulationPublicKey: base64ToBytes(created.encapsulationPublicKey),
+          descriptor: null,
           label: null,
           signingPublicKey: base64ToBytes(created.signingPublicKey),
         },

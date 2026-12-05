@@ -1,8 +1,9 @@
-import type { Tearleads } from "@tearleads/client-sdk";
+import type { Tearleads, UserDeviceDescriptor } from "@tearleads/client-sdk";
 import { useCallback } from "react";
 import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
 import { useDatabase } from "../providers/db/DatabaseProvider";
 import { useAppHostConfig } from "../providers/host/AppHostConfigProvider";
+import { useDetectDeviceDescriptor } from "../providers/host/useDetectDeviceDescriptor";
 import { useIdentity } from "../providers/identity/IdentityProvider";
 import { useTearleads } from "../providers/sdk/TearleadsProvider";
 import { selfPaneLabel, usePaneSideOptional } from "../shell/pane/dual-pane";
@@ -82,10 +83,12 @@ async function registerWithAgreement(
   session: Tearleads["session"],
   agreedVersion: string | null,
   names: RegistrationNames,
+  deviceDescriptor: UserDeviceDescriptor,
 ): Promise<RegistrationResponse | "awaiting-agreement"> {
   if (agreedVersion !== null) {
     return session.registerIdentity({
       acceptedLegalTermsVersion: agreedVersion,
+      deviceDescriptor,
       ...names,
     });
   }
@@ -119,6 +122,7 @@ export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
   const { userId, containerId, login, loginWithChallenge } = useCryptoSession();
   const { encapsulationKeyPair, signingKeyPair } = useIdentity();
   const tearleads = useTearleads();
+  const detectDeviceDescriptor = useDetectDeviceDescriptor();
   // Demo-only: name each pane's bootstrapped personal org after its peer label
   // ("Peer 1's Org") and its own roster entry "Peer 1 (You)", matching the
   // peer-labeled self contact. usePaneSideOptional stays null in the regular
@@ -151,11 +155,15 @@ export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
     async (options?: RegisterCurrentIdentityOptions): Promise<boolean> => {
       if (!canRegisterCurrentIdentity) return false;
 
+      // Detected first: the identity and its agreement are read with no wait
+      // between them and the registration that carries them.
+      const deviceDescriptor = await detectDeviceDescriptor();
       const identitySnapshot = tearleads.identity.snapshot;
       const response = await registerWithAgreement(
         tearleads.session,
         legalTerms.agreedVersionFor(tearleads.identity.signingFingerprint),
         registrationNames(peerLabel, options?.accountName ?? givenName),
+        deviceDescriptor,
       );
       if (tearleads.identity.snapshot !== identitySnapshot) return false;
       if (response === "awaiting-agreement") return false;
@@ -172,6 +180,7 @@ export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
     },
     [
       canRegisterCurrentIdentity,
+      detectDeviceDescriptor,
       givenName,
       legalTerms,
       login,

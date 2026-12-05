@@ -25,6 +25,7 @@ async function createDeviceReplacementFixture() {
       {
         deviceId: device.deviceId,
         encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
+        descriptor: null,
         label: "Laptop",
         signingPublicKey: device.signingKeyPair.signingPublicKey,
       },

@@ -233,6 +233,7 @@ async function add(
         signingPublicKey: pending.signingKeyPair.signingPublicKey,
         encapsulationPublicKey: pending.encapsulationKeyPair.publicKey,
         label: null,
+        descriptor: null,
       },
     ],
     removeDeviceIds: [],

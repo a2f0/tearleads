@@ -22,6 +22,7 @@ import {
   revokeSessionBestEffort,
   Unavailable,
 } from "./deviceChainRead";
+import { normalizeDeviceDescriptor } from "./deviceDescriptorInput";
 import type {
   DevicePairingSessionCommitter,
   RecoverWithSeedPhraseOptions,
@@ -230,6 +231,7 @@ async function executeRecoveryWithDerivedKeys(input: {
   let committed = false;
 
   try {
+    const descriptor = normalizeDeviceDescriptor(input.options?.descriptor);
     const rootAuth = await dependencies.api.authenticate(
       rootFingerprint,
       derived.signingKeyPair.signingPrivateKey,
@@ -248,6 +250,7 @@ async function executeRecoveryWithDerivedKeys(input: {
     const enrolled = await enrollRecoveredDeviceOnChain({
       api: dependencies.api,
       database: dependencies.database,
+      descriptor,
       execSql,
       identityTrustDomain,
       label: input.normalizedLabel,

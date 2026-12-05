@@ -88,6 +88,7 @@ testApiClient("a commit reports its head or a conflict", async () => {
         deviceId: device.deviceId,
         signingPublicKey: device.signingKeyPair.signingPublicKey,
         encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
+        descriptor: null,
         label: null,
       },
     ],
@@ -165,6 +166,7 @@ testApiClient(
             encapsulationPublicKey,
             expiresAt,
             pairingId,
+            sealedDescriptor: null,
             selfSignature,
             signingPublicKey,
           });
@@ -209,6 +211,7 @@ testApiClient(
       await client.createDevicePairingResult({
         deviceId: device.deviceId,
         encapsulationPublicKey,
+        sealedDescriptor: null,
         selfSignature,
         signingPublicKey,
       }),

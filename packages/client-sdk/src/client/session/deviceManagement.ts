@@ -3,9 +3,11 @@ import {
   authorUserDeviceState,
   createUserKeyEpochSecret,
   KeyingVerificationError,
+  openUserDeviceDescriptor,
   openUserDeviceLabel,
   recoverUserKeyEpochSecrets,
   type UserDeviceChainProgress,
+  type UserDeviceDescriptor,
   type UserRootIdentity,
   userDeviceStateCheckpoint,
 } from "@tearleads/crypto";
@@ -44,6 +46,12 @@ export interface UserDeviceSummary {
   readonly isThisInstall: boolean;
   /** Optional display name sealed under the current key epoch, or null. */
   readonly label: string | null;
+  /**
+   * The platform and operating system sealed for the device when it was
+   * added, or null. Whoever added the device vouched for it; it is not
+   * attested.
+   */
+  readonly descriptor: UserDeviceDescriptor | null;
 }
 
 export type RemoveUserDeviceOutcome =
@@ -186,37 +194,51 @@ export async function listUserDevices(
   const activeDevices = progress.devices.filter(
     (device) => device.removedVersion === null,
   );
-  const hasAnyLabel = progress.head.devices.some(
-    (entry) => entry.encryptedLabel !== null,
+  const hasAnySealedField = progress.head.devices.some(
+    (entry) =>
+      entry.encryptedLabel !== null || entry.encryptedDescriptor !== null,
   );
-  const epochSecret = hasAnyLabel
+  const epochSecret = hasAnySealedField
     ? await resolveCurrentEpochSecret(input, progress, stored)
     : null;
-  const encryptedLabelsByDeviceId = new Map(
-    progress.head.devices.map((entry) => [
-      entry.deviceId,
-      entry.encryptedLabel,
-    ]),
+  const entriesByDeviceId = new Map(
+    progress.head.devices.map((entry) => [entry.deviceId, entry]),
   );
+  // A field that does not open reads as absent: any active device may have
+  // written it, so it must not hide the device list.
+  const open = <T>(
+    sealed: string | null | undefined,
+    opener: (secret: Uint8Array, sealed: string) => Promise<T>,
+  ): Promise<T | null> =>
+    sealed && epochSecret
+      ? opener(epochSecret, sealed).catch(() => null)
+      : Promise.resolve(null);
   return Promise.all(
     activeDevices.map(async (device) => {
-      const encryptedLabel =
-        encryptedLabelsByDeviceId.get(device.deviceId) ?? null;
-      const label =
-        encryptedLabel && epochSecret
-          ? await openUserDeviceLabel({
-              secret: epochSecret,
-              userId: progress.userId,
-              deviceId: device.deviceId,
-              encryptedLabel,
-            }).catch(() => null)
-          : null;
+      const entry = entriesByDeviceId.get(device.deviceId);
+      const sealedInput = {
+        userId: progress.userId,
+        deviceId: device.deviceId,
+      };
+      const [label, descriptor] = await Promise.all([
+        open(entry?.encryptedLabel, (secret, encryptedLabel) =>
+          openUserDeviceLabel({ ...sealedInput, secret, encryptedLabel }),
+        ),
+        open(entry?.encryptedDescriptor, (secret, encryptedDescriptor) =>
+          openUserDeviceDescriptor({
+            ...sealedInput,
+            secret,
+            encryptedDescriptor,
+          }),
+        ),
+      ]);
       return {
         deviceId: device.deviceId,
         addedAt: device.addedAt,
         isThisInstall:
           stored?.status !== "removed" && device.deviceId === stored?.deviceId,
         label,
+        descriptor,
       };
     }),
   );

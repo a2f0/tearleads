@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import { TwoFactorLoginError } from "@tearleads/client-sdk";
+import {
+  type StartDevicePairingOptions,
+  TwoFactorLoginError,
+} from "@tearleads/client-sdk";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import * as Identity from "../../../providers/identity/IdentityProvider";
 import * as Sdk from "../../../providers/sdk/TearleadsProvider";
@@ -54,7 +57,7 @@ test("starts pairing, polls until approved, invokes completeDevicePairing once, 
     status: "approved" as const,
     userId: "user-1",
   }));
-  const startPairing = mock(async () => ({
+  const startPairing = mock(async (_options?: StartDevicePairingOptions) => ({
     pairing: PAIRING,
     status: "started" as const,
   }));
@@ -88,6 +91,8 @@ test("starts pairing, polls until approved, invokes completeDevicePairing once, 
   });
   expect(view.getByText("ABCD-EFGH")).toBeTruthy();
   expect(startPairing).toHaveBeenCalledTimes(1);
+  // Outside a native or desktop shell the new device reports a web browser.
+  expect(startPairing.mock.calls[0]?.[0]?.descriptor?.platform).toBe("web");
 
   // Trigger poll approval: panel must ask the user to confirm the approving account
   // BEFORE calling completeDevicePairing.

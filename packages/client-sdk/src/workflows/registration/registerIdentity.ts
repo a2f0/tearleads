@@ -8,6 +8,7 @@ import {
   type SigningKeyPair,
   toFingerprint,
   type UserDeviceChainProgress,
+  type UserDeviceDescriptor,
   userDeviceStateCheckpoint,
 } from "@tearleads/crypto";
 import type {
@@ -123,6 +124,8 @@ export interface RegisterIdentityInput {
    * demo host passes each pane's peer-labeled self name ("Peer 1 (You)").
    */
   rosterProfileNickname?: string | undefined;
+  /** What this install is, sealed into its genesis device entry; null for none. */
+  deviceDescriptor?: UserDeviceDescriptor | null | undefined;
   signingKeyFingerprint?: string | null | undefined;
   signingKeyPair: SigningKeyPair;
 }
@@ -188,6 +191,7 @@ async function authorRegistrationGenesisDeviceState(
         signingPublicKey: genesisDevice.signingKeyPair.signingPublicKey,
         encapsulationPublicKey: genesisDevice.encapsulationKeyPair.publicKey,
         label: null,
+        descriptor: input.deviceDescriptor ?? null,
       },
     ],
     removeDeviceIds: [],

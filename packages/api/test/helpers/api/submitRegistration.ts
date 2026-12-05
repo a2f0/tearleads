@@ -188,6 +188,7 @@ export async function createRegistrationRequestBody(
         signingPublicKey: device.signingKeyPair.signingPublicKey,
         encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
         label: null,
+        descriptor: null,
       },
     ],
     removeDeviceIds: [],

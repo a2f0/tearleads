@@ -25,6 +25,7 @@ import {
   readString,
   throwVerification,
 } from "../core/shared";
+import { readSealedUserDeviceDescriptor } from "./userDeviceDescriptor";
 import { readSealedUserDeviceLabel } from "./userDeviceLabel";
 import { readUuid } from "./userDeviceStateFields";
 import {
@@ -59,6 +60,12 @@ function readEncryptedLabel(value: unknown, label: string): string | null {
   return readSealedUserDeviceLabel(value, `${label}.encryptedLabel`).base64;
 }
 
+function readEncryptedDescriptor(value: unknown, label: string): string | null {
+  if (value === null) return null;
+  return readSealedUserDeviceDescriptor(value, `${label}.encryptedDescriptor`)
+    .base64;
+}
+
 function normalizeUserDeviceEntry(value: unknown): UserDeviceEntry {
   const label = `${LABEL}.devices[]`;
   const record = assertExactKeys(
@@ -67,6 +74,7 @@ function normalizeUserDeviceEntry(value: unknown): UserDeviceEntry {
       "addedAt",
       "deviceId",
       "encapsulationKeyFingerprint",
+      "encryptedDescriptor",
       "encryptedLabel",
       "signingKeyFingerprint",
     ],
@@ -86,6 +94,10 @@ function normalizeUserDeviceEntry(value: unknown): UserDeviceEntry {
     ),
     addedAt: readSignedAt(record, "addedAt", label),
     encryptedLabel: readEncryptedLabel(record.encryptedLabel, label),
+    encryptedDescriptor: readEncryptedDescriptor(
+      record.encryptedDescriptor,
+      label,
+    ),
   };
 }
 

@@ -7,6 +7,7 @@ import {
 
 const laptop: UserDeviceSummary = {
   addedAt: "2026-12-04T01:00:00.000Z",
+  descriptor: null,
   deviceId: "11111111-1111-4111-8111-111111111111",
   isThisInstall: true,
   label: "MacBook Pro",
