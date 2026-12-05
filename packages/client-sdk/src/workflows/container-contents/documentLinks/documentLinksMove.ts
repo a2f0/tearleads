@@ -47,7 +47,11 @@ async function fetchMoveWriterProjection(input: {
   // A retired read is no failure of the move.
   if (input.isCurrent?.() === false) return null;
   result.report();
-  input.onFailure?.({ message: result.message, status: result.status });
+  input.onFailure?.({
+    code: result.code,
+    message: result.message,
+    status: result.status,
+  });
   return null;
 }
 

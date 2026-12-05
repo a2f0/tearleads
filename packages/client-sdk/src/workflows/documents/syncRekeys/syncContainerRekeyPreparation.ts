@@ -116,7 +116,10 @@ async function abandonRefusedRepair(
 ): Promise<never> {
   if (!result.ok && isTerminalRepairStatus(result.status)) {
     await sync.onTerminalSubmitFailure?.({
-      code: "document_ancestor_repair_refused",
+      code:
+        result.code === "organization_two_factor_required"
+          ? result.code
+          : "document_ancestor_repair_refused",
       message: `Ancestor repair refused for ${containerId}`,
       ok: false,
       report: () => undefined,

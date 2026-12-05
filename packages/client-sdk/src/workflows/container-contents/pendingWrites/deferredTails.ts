@@ -6,6 +6,7 @@ import {
   getContainerOrganizationAttributionSql,
 } from "../documentQueries/sql";
 import type { PendingWriteCandidate } from "./aggregation";
+import { resolvePendingWriteRefusalCode } from "./pendingWriteRefusalCode";
 import type { PendingWriteQueueObjectKind } from "./pendingWritesTypes";
 
 // Deliberately never loads document content: the diagnostic listing runs
@@ -42,6 +43,7 @@ const DEFERRED_TAIL_CANDIDATE_SQL = `
     ${getContainerDisplayNameSql("metadata_container")} AS container_name,
     metadata_container.id AS metadata_container_id,
     NULLIF(metadata_container.organization_id, '') AS metadata_organization_id,
+    stored.sync_failure_code AS failure_code,
     stored.sync_failure_message AS failure_message,
     stored.sync_failure_attempted_at AS failure_attempted_at
   FROM documents stored
@@ -136,6 +138,14 @@ function mapDeferredTailCandidate(
 
   const objectKind = getObjectKind(appKind);
   const updatedAt = readRowNonEmptyString(row, "updated_at");
+  const lastError = readRowNonEmptyString(row, "failure_message");
+  const refusalCode = resolvePendingWriteRefusalCode({
+    failureCode: readRowNonEmptyString(row, "failure_code"),
+    holdKind: null,
+    intentSyncStatus: null,
+    lastError,
+    operationKind: "deferred-update",
+  });
   return {
     byteLength: 0,
     containerId:
@@ -152,7 +162,7 @@ function mapDeferredTailCandidate(
     // candidate never hides the diagnostic a suppressed failure-only item
     // would have shown.
     lastAttemptedAt: readRowNonEmptyString(row, "failure_attempted_at"),
-    lastError: readRowNonEmptyString(row, "failure_message"),
+    lastError,
     localId,
     name:
       objectKind === "container"
@@ -168,6 +178,7 @@ function mapDeferredTailCandidate(
         : objectKind === "document"
           ? readRowNonEmptyString(row, "document_organization_id")
           : null,
+    refusalCode,
     remoteId:
       objectKind === "container"
         ? readRowNonEmptyString(row, "container_remote_id")

@@ -4,6 +4,7 @@ import { createMemoryBlobStore } from "../../../src/data/blobs/memoryBlobStore";
 import { NO_CREATE_INTENT_HOLD } from "../../../src/data/containers/shared/createIntentHoldMachine";
 import { defaultDocumentProjectorRegistry } from "../../../src/data/documents/documentKinds";
 import { createDomainScope } from "../../../src/data/shared/domainScope";
+import type { SyncRefusalCode } from "../../../src/data/sync/syncAttention";
 import { createTestContainerState } from "../../../src/workflows/container-contents/container-state/containerState.testFixtures";
 import { syncPendingContainerCreateIntents } from "../../../src/workflows/container-contents/container-state/create/createIntentSync";
 import type { ContainerCreateIntentSyncState } from "../../../src/workflows/container-contents/container-state/types";
@@ -60,6 +61,7 @@ export interface ListedIntent {
   readonly containerId: string;
   /** Where the user wants it; defaults to the scenario's parent. */
   readonly desiredParentId?: string;
+  readonly failureCode?: SyncRefusalCode;
   readonly lastError?: string;
   /** The organization the intended parent belongs to locally. */
   readonly organization?: "same" | "other";
@@ -74,6 +76,7 @@ function pendingIntent(
   return {
     containerId: listed.containerId,
     createdAt: "2026-09-30T00:00:00.000Z",
+    failureCode: listed.failureCode ?? null,
     hold: NO_CREATE_INTENT_HOLD,
     id: `create-${listed.containerId}`,
     intentType: "container.create",
@@ -216,6 +219,7 @@ export async function runListedCreateAdoption(input: {
   const incidents: string[] = [];
   const reconciled: Array<string | null> = [];
   const reads: string[] = [];
+  const recordedErrorCodes: Array<SyncRefusalCode | null | undefined> = [];
   const recordedErrors: string[] = [];
   const settlements: Array<{
     readonly containerId: string;
@@ -235,6 +239,7 @@ export async function runListedCreateAdoption(input: {
       ...defaultContainerContentsPersistence,
       listPendingCreateIntents: async () => intents,
       recordCreateIntentRevisionError: async (_execSql, error) => {
+        recordedErrorCodes.push(error.code);
         recordedErrors.push(error.message);
       },
       markCreateIntentRevisionSynced: async (_execSql, synced) => {
@@ -279,6 +284,7 @@ export async function runListedCreateAdoption(input: {
       incidents,
       reads,
       reconciled,
+      recordedErrorCodes,
       recordedErrors,
       settlements,
     };

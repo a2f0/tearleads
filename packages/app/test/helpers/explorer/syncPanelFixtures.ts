@@ -16,11 +16,13 @@ export function operation(
 ): PendingWriteQueueOperation {
   return {
     byteLength: 0,
+    category: null,
     count: 1,
     createdAt: CREATED_AT,
     kind: "update",
     lastAttemptedAt: null,
     lastError: null,
+    refusalCode: null,
     status: "pending",
     targetContainerId: null,
     updatedAt: CREATED_AT,
@@ -32,6 +34,7 @@ export function item(
   overrides: Partial<PendingWriteQueueItem> = {},
 ): PendingWriteQueueItem {
   return {
+    category: null,
     containerId: "documents-container",
     createdAt: CREATED_AT,
     localId: "document-local-id",
@@ -40,6 +43,7 @@ export function item(
     objectKind: "document",
     operations: [operation()],
     organizationId: "personal-org",
+    primaryRefusalCode: null,
     remoteId: "document-remote-id",
     status: "pending",
     updatedAt: CREATED_AT,

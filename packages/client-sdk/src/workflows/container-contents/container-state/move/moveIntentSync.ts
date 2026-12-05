@@ -1,9 +1,11 @@
+import { ContainerAuthorAccessError } from "../../../../data/containers/shared/authorAccess";
 import {
   ContainerCarriedRekeyLimitError,
   ContainerPathTooDeepError,
 } from "../../../../data/containers/shared/containerPathLimits";
 import { errorMessage } from "../../../../data/shared/errorMessage";
 import { reportAndRethrowKeyingVerificationError } from "../../../../data/shared/securityIncidents";
+import type { SyncFailureClassificationInput } from "../../../../data/sync/syncAttention";
 
 import {
   createDetachedContainerMetadataState,
@@ -27,6 +29,7 @@ import {
 } from "./acceptedMoveSettlement";
 import {
   abandonStructuralRefusalMove,
+  recordPendingMoveIntentError,
   settleRefusedContainerMove,
 } from "./moveIntentRefusal";
 
@@ -36,30 +39,6 @@ function currentMoveResult<
   Result extends Exclude<MoveIntentSyncResult, "abandoned">,
 >(isCurrent: () => boolean, result: Result): "abandoned" | Result {
   return isCurrent() ? result : "abandoned";
-}
-
-async function recordPendingMoveIntentError(input: {
-  blocked?: boolean | undefined;
-  containerId: string;
-  expectedIntentId: string;
-  expectedUpdatedAt: string;
-  isCurrent: () => boolean;
-  message: string;
-  state: ContainerMoveIntentSyncState;
-}): Promise<boolean> {
-  if (!input.isCurrent()) {
-    return false;
-  }
-  const execSql = input.state.runtime.infra.execSql;
-  await input.state.persistence.recordMoveIntentError(execSql, {
-    blocked: input.blocked,
-    containerId: input.containerId,
-    expectedIntentId: input.expectedIntentId,
-    expectedUpdatedAt: input.expectedUpdatedAt,
-    message: input.message,
-    stillCurrent: input.isCurrent,
-  });
-  return input.isCurrent();
 }
 
 async function resolveMoveIntentLocalUpdatedAt(input: {
@@ -254,6 +233,10 @@ async function failedMoveReplay(input: {
     return abandonAppliedMove();
   }
   await recordPendingMoveIntentError({
+    code:
+      error instanceof ContainerAuthorAccessError
+        ? "move_access_denied"
+        : "server_rejected",
     containerId: intent.containerId,
     expectedIntentId: intent.id,
     expectedUpdatedAt: intent.updatedAt,
@@ -284,12 +267,16 @@ async function movePendingRemoteContainer(input: {
     }
     return "abandoned" as const;
   };
+  let lastFailure: SyncFailureClassificationInput | null = null;
   try {
     const replayed = await moveRemoteContainer({
       containerId: intent.containerId,
       organizationId: containerState.container.organizationId,
       onAccepted: () => {
         remoteMoveApplied = true;
+      },
+      onFailure: (failure) => {
+        lastFailure = failure;
       },
       parentContainerId: intent.parentContainerId,
       resolveProjectionUserKey: state.resolveProjectionUserKey,
@@ -308,7 +295,11 @@ async function movePendingRemoteContainer(input: {
       const { organizationId } = containerState.container;
       return currentMoveResult(
         syncInput.isCurrent,
-        await settleRefusedContainerMove(syncInput, organizationId),
+        await settleRefusedContainerMove(
+          syncInput,
+          organizationId,
+          lastFailure,
+        ),
       );
     }
     remoteMoveApplied = true;
@@ -358,6 +349,7 @@ async function trySyncPendingContainerMoveIntent(
   if (!containerState) {
     await recordPendingMoveIntentError({
       blocked: true,
+      code: "missing_local_container",
       containerId: intent.containerId,
       expectedIntentId: intent.id,
       expectedUpdatedAt: intent.updatedAt,
@@ -370,6 +362,7 @@ async function trySyncPendingContainerMoveIntent(
   if (!parentState) {
     await recordPendingMoveIntentError({
       blocked: true,
+      code: "missing_local_container",
       containerId: intent.containerId,
       expectedIntentId: intent.id,
       expectedUpdatedAt: intent.updatedAt,
@@ -395,6 +388,7 @@ async function trySyncPendingContainerMoveIntent(
     // missing-dependency block; either way listUnsyncedMoveIntents replays it
     // once the create lands.
     await recordPendingMoveIntentError({
+      code: "parent_not_synced",
       containerId: intent.containerId,
       expectedIntentId: intent.id,
       expectedUpdatedAt: intent.updatedAt,
@@ -409,6 +403,7 @@ async function trySyncPendingContainerMoveIntent(
     input.isCreatePending(intent.parentContainerId)
   ) {
     await recordPendingMoveIntentError({
+      code: "parent_not_synced",
       containerId: intent.containerId,
       expectedIntentId: intent.id,
       expectedUpdatedAt: intent.updatedAt,

@@ -2,6 +2,7 @@ import type { ContainerWriterProjectionResponse } from "@tearleads/validators/re
 import type { DocumentCreateApi } from "../../../data/documents/shared/types";
 
 export type DocumentCreateTerminalFailureHandler = (failure: {
+  readonly code?: string | undefined;
   readonly message: string;
   readonly status: number | null;
 }) => Promise<void> | void;

@@ -15,6 +15,7 @@ afterEach(cleanup);
 // since the write-queue store is shared per scope.
 function queriesWithCount(count: number): ContainerDocumentQueries {
   const item: PendingWriteQueueItem = {
+    category: null,
     containerId: null,
     createdAt: null,
     localId: "local",
@@ -24,17 +25,20 @@ function queriesWithCount(count: number): ContainerDocumentQueries {
     operations: [
       {
         byteLength: 0,
+        category: null,
         count,
         createdAt: null,
         kind: "update",
         lastAttemptedAt: null,
         lastError: null,
+        refusalCode: null,
         status: "pending",
         targetContainerId: null,
         updatedAt: null,
       },
     ],
     organizationId: null,
+    primaryRefusalCode: null,
     remoteId: null,
     status: "pending",
     updatedAt: null,

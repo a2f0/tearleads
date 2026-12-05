@@ -1,3 +1,4 @@
+import { ContainerAuthorAccessError } from "../../../../data/containers/shared/authorAccess";
 import { errorMessage } from "../../../../data/shared/errorMessage";
 import { reportAndRethrowKeyingVerificationError } from "../../../../data/shared/securityIncidents";
 import type {
@@ -52,6 +53,10 @@ export async function recordContainerCreateFailure(input: {
   await input.state.persistence.recordCreateIntentRevisionError(
     input.state.runtime.infra.execSql,
     {
+      code:
+        input.error instanceof ContainerAuthorAccessError
+          ? "write_access_denied"
+          : "server_rejected",
       containerId: input.intent.containerId,
       expectedIntentId: input.intent.id,
       expectedUpdatedAt: input.intent.updatedAt,

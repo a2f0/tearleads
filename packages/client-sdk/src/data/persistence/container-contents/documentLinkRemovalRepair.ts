@@ -85,10 +85,11 @@ async function survivingIntentTarget(input: {
 function repairedIntentStatus(unavailable: boolean) {
   return unavailable
     ? {
+        failureCode: "destination_deleted",
         lastError: "Document placement has no surviving destination container",
         syncStatus: "unavailable",
       }
-    : { lastError: null, syncStatus: "pending" };
+    : { failureCode: null, lastError: null, syncStatus: "pending" };
 }
 
 /** Runs after removed containers have been dropped from local link projections. */

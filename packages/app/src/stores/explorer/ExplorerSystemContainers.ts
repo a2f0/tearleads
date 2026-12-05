@@ -22,8 +22,9 @@ type TrashLookupNode = Pick<
 >;
 
 const SYSTEM_NODE_SYNC_STATUS_RANK = {
-  synced: 3,
-  pending: 2,
+  synced: 4,
+  pending: 3,
+  blocked: 2,
   error: 1,
   "local-only": 0,
 } as const satisfies Record<ContainerNode["syncState"]["status"], number>;

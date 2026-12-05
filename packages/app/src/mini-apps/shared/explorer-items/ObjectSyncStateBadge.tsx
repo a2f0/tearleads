@@ -32,6 +32,10 @@ function getObjectSyncStateLabel(
     return "Error";
   }
 
+  if (syncState.status === "blocked") {
+    return "Blocked";
+  }
+
   if (syncState.pendingAttachmentCount > 0) {
     return formatCount(syncState.pendingAttachmentCount, {
       one: "blob",
@@ -90,6 +94,7 @@ function getObjectSyncGlyphTone(
       return "synced";
     case "error":
       return "error";
+    case "blocked":
     case "local-only":
     case "pending":
       return "pending";

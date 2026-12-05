@@ -1,7 +1,12 @@
+import { CREATE_INTENT_HOLD_KINDS } from "../../../data/containers/shared/createIntentHoldMachine";
 import { LOCAL_INTENT_LANES } from "../../../data/sqlite/schema";
 import { hydratedProjectionSql } from "./hydrationSql";
 import { getOrphanedDocumentWhereSql } from "./orphanedDocumentSql";
 import type { ContainerItemSort } from "./types";
+
+const KNOWN_CREATE_HOLD_KINDS_SQL = Object.values(CREATE_INTENT_HOLD_KINDS)
+  .map((kind) => `'${kind}'`)
+  .join(", ");
 
 // Keep each IN clause below SQLite's historical 999 bind-parameter limit.
 const CONTAINER_DOCUMENT_SQL_ID_BATCH_SIZE = 500;
@@ -85,6 +90,21 @@ export function getContainerContentsDocumentPendingStateCtes(): string {
         COALESCE(SUM(byte_length), 0) AS pending_attachment_bytes
       FROM document_pending_attachments
       GROUP BY local_id
+    ),
+    document_placement_intent_state AS (
+      SELECT
+        local_id,
+        MAX(last_error) AS last_error,
+        MAX(failure_code) AS failure_code,
+        MAX(CASE WHEN sync_status IN ('blocked', 'unavailable') THEN 1 ELSE 0 END) AS is_blocked,
+        MAX(CASE WHEN sync_status = 'unavailable' THEN 1 ELSE 0 END) AS is_unavailable,
+        MAX(CASE WHEN sync_status = 'denied' THEN 1 ELSE 0 END) AS is_denied,
+        1 AS has_intent
+      FROM local_intents
+      WHERE lane = '${LOCAL_INTENT_LANES.documentPlacement}'
+        AND intent_type IN ('document.move', 'document.link')
+        AND local_id IS NOT NULL
+      GROUP BY local_id
     )
   `;
 }
@@ -113,11 +133,42 @@ function createSqlBindMarkers(count: number): string {
   return Array.from({ length: count }, () => "?").join(", ");
 }
 
-export const DOCUMENT_PENDING_STATE_JOINS_SQL = `
-  LEFT JOIN document_pending_update_counts document_updates
-    ON document_updates.local_id = d.local_id
-  LEFT JOIN document_pending_attachment_counts document_attachments
-    ON document_attachments.local_id = d.local_id
+export function getDocumentPendingStateJoinsSql(
+  localIdExpr = "d.local_id",
+): string {
+  return `
+    LEFT JOIN document_pending_update_counts document_updates
+      ON document_updates.local_id = ${localIdExpr}
+    LEFT JOIN document_pending_attachment_counts document_attachments
+      ON document_attachments.local_id = ${localIdExpr}
+    LEFT JOIN documents stored_document
+      ON stored_document.app_kind = 'documents'
+      AND stored_document.local_id = ${localIdExpr}
+    LEFT JOIN document_placement_intent_state placement_intent
+      ON placement_intent.local_id = ${localIdExpr}
+  `;
+}
+
+export const DOCUMENT_PENDING_STATE_JOINS_SQL =
+  getDocumentPendingStateJoinsSql("d.local_id");
+
+export const DOCUMENT_SYNC_STATE_COLUMNS_SQL = `
+    COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
+    COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
+    COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
+    COALESCE(NULLIF(placement_intent.last_error, ''), stored_document.sync_failure_message) AS sync_last_error,
+    COALESCE(
+      NULLIF(placement_intent.failure_code, ''),
+      CASE
+        WHEN placement_intent.is_unavailable = 1 THEN 'destination_deleted'
+        WHEN placement_intent.is_blocked = 1 THEN 'missing_local_container'
+        WHEN placement_intent.is_denied = 1 THEN 'move_access_denied'
+        ELSE NULL
+      END,
+      stored_document.sync_failure_code
+    ) AS sync_refusal_code,
+    COALESCE(placement_intent.is_blocked, 0) AS sync_blocked,
+    COALESCE(placement_intent.has_intent, 0) AS has_pending_intent
 `;
 
 const DOCUMENT_ITEM_SELECT_SQL = `
@@ -132,10 +183,7 @@ const DOCUMENT_ITEM_SELECT_SQL = `
     NULL AS server_created_at,
     NULL AS server_updated_at,
     d.icon AS icon,
-    COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
-    COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
-    COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
-    NULL AS sync_last_error,
+    ${DOCUMENT_SYNC_STATE_COLUMNS_SQL},
     d.title AS name,
     d.document_kind AS type_sort,
     d.updated_at AS created_at,
@@ -150,9 +198,7 @@ function getDocumentRowSelectSql(containerIdSql: string): string {
       ${containerIdSql} AS container_id,
       d.document_kind AS document_kind,
       d.icon AS icon,
-      COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
-      COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
-      COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
+      ${DOCUMENT_SYNC_STATE_COLUMNS_SQL},
       d.title AS title,
       d.updated_at AS updated_at
   `;
@@ -253,11 +299,24 @@ export function getContainerContentsContainerItemsBaseSql(
     pending_container_create_intents AS (
       SELECT
         subject_id AS container_id,
-        MAX(last_error) AS last_error
+        MAX(last_error) AS last_error,
+        MAX(failure_code) AS failure_code,
+        MAX(hold_kind) AS hold_kind
       FROM local_intents
       WHERE lane = '${LOCAL_INTENT_LANES.containerCreate}'
         AND intent_type = 'container.create'
         AND sync_status = 'pending'
+      GROUP BY subject_id
+    ),
+    pending_container_move_intents AS (
+      SELECT
+        subject_id AS container_id,
+        MAX(last_error) AS last_error,
+        MAX(failure_code) AS failure_code,
+        MAX(CASE WHEN sync_status = 'blocked' THEN 1 ELSE 0 END) AS is_blocked
+      FROM local_intents
+      WHERE lane = '${LOCAL_INTENT_LANES.containerMove}'
+        AND intent_type = 'container.move'
       GROUP BY subject_id
     ),
     container_items AS (
@@ -275,7 +334,34 @@ export function getContainerContentsContainerItemsBaseSql(
         COALESCE(container_updates.pending_update_count, 0) AS pending_update_count,
         0 AS pending_attachment_count,
         0 AS pending_attachment_bytes,
-        create_intent.last_error AS sync_last_error,
+        COALESCE(
+          NULLIF(create_intent.last_error, ''),
+          NULLIF(move_intent.last_error, ''),
+          container_metadata.sync_failure_message
+        ) AS sync_last_error,
+        COALESCE(
+          CASE
+            WHEN create_intent.hold_kind IN (${KNOWN_CREATE_HOLD_KINDS_SQL})
+            THEN create_intent.hold_kind
+            ELSE NULL
+          END,
+          NULLIF(create_intent.failure_code, ''),
+          NULLIF(move_intent.failure_code, ''),
+          CASE WHEN move_intent.is_blocked = 1 THEN 'missing_local_container' ELSE NULL END,
+          container_metadata.sync_failure_code
+        ) AS sync_refusal_code,
+        CASE
+          WHEN create_intent.hold_kind IN (${KNOWN_CREATE_HOLD_KINDS_SQL})
+            OR create_intent.failure_code = 'foreign_container_create'
+            OR COALESCE(move_intent.is_blocked, 0) = 1
+          THEN 1
+          ELSE 0
+        END AS sync_blocked,
+        CASE
+          WHEN create_intent.container_id IS NOT NULL OR move_intent.container_id IS NOT NULL
+          THEN 1
+          ELSE 0
+        END AS has_pending_intent,
         ${getContainerDisplayNameSql("c")} AS name,
         'folder' AS type_sort,
         COALESCE(c.server_created_at, c.local_created_at) AS created_at,
@@ -283,8 +369,13 @@ export function getContainerContentsContainerItemsBaseSql(
       FROM containers c
       LEFT JOIN container_metadata_pending_update_counts container_updates
         ON container_updates.local_id = c.id
+      LEFT JOIN documents container_metadata
+        ON container_metadata.app_kind = 'container-metadata'
+        AND container_metadata.local_id = c.id
       LEFT JOIN pending_container_create_intents create_intent
         ON create_intent.container_id = c.id
+      LEFT JOIN pending_container_move_intents move_intent
+        ON move_intent.container_id = c.id
       WHERE c.parent_id = ?
         AND ${hydratedProjectionSql("c.id", "container-metadata")}
         AND ${getContainerContentsContainerSystemSlotFilter({
@@ -325,8 +416,12 @@ export function getOrphanedDocumentItemsBaseSql(): string {
 
 export function getOrphanedDocumentRowsBaseSql(): string {
   return `
-    WITH ${getContainerContentsDocumentPendingStateCtes()}
-    ${getOrphanedDocumentSelectSql(getDocumentRowSelectSql("d.container_id"))}
+    WITH ${getContainerContentsDocumentPendingStateCtes()},
+    orphaned_document_rows AS (
+      ${getOrphanedDocumentSelectSql(getDocumentRowSelectSql("d.container_id"))}
+    )
+    SELECT *
+    FROM orphaned_document_rows
   `;
 }
 

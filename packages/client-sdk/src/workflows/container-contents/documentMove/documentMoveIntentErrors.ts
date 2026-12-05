@@ -1,8 +1,10 @@
 import { DocumentMoveIntentRepository } from "../../../data/persistence/container-contents/documentMoveIntentPersistence";
+import type { SyncRefusalCode } from "../../../data/sync/syncAttention";
 import type { ContainerContentsWorkflowRuntime } from "../runtime";
 
 export async function recordPendingDocumentMoveIntentError(input: {
   blocked?: boolean | undefined;
+  code?: SyncRefusalCode | null | undefined;
   denied?: boolean | undefined;
   documentId: string;
   expectedIntentId?: string | undefined;
@@ -17,6 +19,7 @@ export async function recordPendingDocumentMoveIntentError(input: {
     input.state.runtime.infra.execSql,
   ).recordMoveIntentError({
     blocked: input.blocked,
+    code: input.code,
     denied: input.denied,
     documentId: input.documentId,
     expectedIntentId: input.expectedIntentId,

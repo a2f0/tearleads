@@ -164,7 +164,11 @@ test("document creation records read-only authority as a terminal 403", async ()
   const database = await createTestExecSql("read-only-document-create");
   const fixture = await createReadOnlyFixture(database.execSql);
   let submissions = 0;
-  const failures: { status: number | null; message: string }[] = [];
+  const failures: {
+    code?: string | undefined;
+    status: number | null;
+    message: string;
+  }[] = [];
   try {
     const result = await createRemoteDocument({
       apiClient: createMockApiClient({
@@ -189,7 +193,11 @@ test("document creation records read-only authority as a terminal 403", async ()
     expect(result).toBeNull();
     expect(submissions).toBe(0);
     expect(failures).toEqual([
-      { status: 403, message: expect.stringContaining("write access") },
+      {
+        code: "unauthorized",
+        message: expect.stringContaining("write access"),
+        status: 403,
+      },
     ]);
   } finally {
     database.close();

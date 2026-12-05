@@ -1,6 +1,7 @@
 import { deriveStableDocumentId } from "../../../../data/documents/shared/stableDocumentId";
 import {
   classifyDatabaseFailure,
+  classifySyncSubmitRefusal,
   DOCUMENTS_APP_KIND,
   type DocumentRecord,
   DocumentRecordRepository,
@@ -12,6 +13,7 @@ import {
   resolveDocumentCreateAuthor,
   retryWhileDatabaseBusy,
   runSerializedSqlMutation,
+  type SyncRefusalCode,
 } from "../../../../workflows/documents";
 import { reportDocumentSyncQuarantine } from "../../../../workflows/documents/sync/reportDocumentSyncQuarantine";
 import type { PrincipalPolicyOperation } from "../../../../workflows/principals/principalPolicyService";
@@ -49,6 +51,8 @@ export function documentRevalidationFailureHandler(
   return documentSyncFailureHandler({
     describeFailure: describeDocumentRevalidationFailure,
     generation,
+    resolveCode: (failure) =>
+      failure.status === 402 ? "billing_paused" : "revalidation_refused",
     state,
     suppressForbidden: true,
   });
@@ -79,6 +83,7 @@ export function documentIncomingUpdateIsolationFailureHandler(
   const recordFailure = documentSyncFailureHandler({
     describeFailure: (failure) => failure.message,
     generation,
+    resolveCode: () => "incoming_update_quarantined",
     state,
   });
   return async (failure: DocumentSyncUpdateIsolationError) => {
@@ -102,15 +107,24 @@ export function documentIncomingUpdateIsolationFailureHandler(
  */
 function documentSyncFailureHandler(input: {
   describeFailure: (failure: {
+    readonly code?: string | undefined;
     readonly message: string;
     readonly status: number | null;
   }) => string;
   generation: DocumentStoreSyncGeneration | undefined;
+  resolveCode?:
+    | ((failure: {
+        readonly code?: string | undefined;
+        readonly message: string;
+        readonly status: number | null;
+      }) => SyncRefusalCode)
+    | undefined;
   state: DocumentStoreState;
   suppressForbidden?: boolean;
 }) {
   const { generation, state } = input;
   return async (failure: {
+    readonly code?: string | undefined;
     readonly message: string;
     readonly status: number | null;
   }) => {
@@ -133,6 +147,9 @@ function documentSyncFailureHandler(input: {
           { appKind: DOCUMENTS_APP_KIND, localId: state.localId },
           {
             attemptedAt: new Date().toISOString(),
+            code: input.resolveCode
+              ? input.resolveCode(failure)
+              : classifySyncSubmitRefusal(failure),
             message: input.describeFailure(failure),
           },
         );
@@ -268,6 +285,7 @@ export async function ensureRemoteDocument(
       state,
       generation,
     )({
+      code: "document_missing_local_container",
       message: "Local document has no container for its remote create",
       status: null,
     });

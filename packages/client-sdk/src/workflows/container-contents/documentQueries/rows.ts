@@ -7,6 +7,7 @@ import {
   readRowNumber,
   readRowString,
 } from "../../../data/sqlite/rows/sqlRowReaders";
+import { parseSyncRefusalCode } from "../../../data/sync/syncAttention";
 import {
   type ContainerDocumentObjectSyncState,
   createContainerDocumentObjectSyncState,
@@ -58,6 +59,8 @@ function readContainerDocumentObjectSyncState(
   },
 ): ContainerDocumentObjectSyncState {
   return createContainerDocumentObjectSyncState({
+    blocked: readRowNumber(row, "sync_blocked") !== 0,
+    hasPendingIntent: readRowNumber(row, "has_pending_intent") !== 0,
     lastError: readRowNonEmptyString(row, "sync_last_error"),
     localOnly: options.localOnly,
     pendingAttachmentBytes: readRowNumber(row, "pending_attachment_bytes"),
@@ -65,6 +68,9 @@ function readContainerDocumentObjectSyncState(
     pendingUpdateCount: Math.max(
       readRowNumber(row, "pending_update_count"),
       options.localTimestampPending ? 1 : 0,
+    ),
+    refusalCode: parseSyncRefusalCode(
+      readRowNonEmptyString(row, "sync_refusal_code"),
     ),
   });
 }

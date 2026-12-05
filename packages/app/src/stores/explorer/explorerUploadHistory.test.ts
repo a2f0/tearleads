@@ -34,10 +34,12 @@ function queriesWith(statusByLocalId: Map<string, SyncStatus>) {
       return status === "missing"
         ? null
         : {
+            category: null,
             lastError: null,
             pendingAttachmentBytes: status === "pending" ? 1 : 0,
             pendingAttachmentCount: status === "pending" ? 1 : 0,
             pendingUpdateCount: 0,
+            refusalCode: null,
             status,
           };
     },

@@ -63,10 +63,12 @@ function contactContainerNode(
     organizationId: "organization-id",
     parentId: "root-container-id",
     syncState: {
+      category: null,
       lastError: null,
       pendingAttachmentBytes: 0,
       pendingAttachmentCount: 0,
       pendingUpdateCount: status === "pending" ? 1 : 0,
+      refusalCode: null,
       status,
     },
     systemSlot: CONTACTS_SLOT,

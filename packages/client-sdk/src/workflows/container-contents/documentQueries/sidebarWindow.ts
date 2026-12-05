@@ -1,5 +1,6 @@
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
-import type { ExecSql } from "../../../data/sqlite/sqlSchema";
+import { localIntentTables } from "../../../data/sqlite/schema";
+import { type ExecSql, ensureSqlTables } from "../../../data/sqlite/sqlSchema";
 import { getOrphanedDocumentQueryBind } from "./orphanedDocumentSql";
 import {
   mapContainerDocumentSidebarRow,
@@ -25,6 +26,7 @@ export async function listContainerDocumentSidebarWindow(
   },
 ): Promise<ContainerDocumentSidebarWindow> {
   await sqlDocumentsPersistence.ensureSchema(execSql);
+  await ensureSqlTables(execSql, localIntentTables);
 
   const limit = getContainerDocumentSidebarWindowLimit(input.limit);
   const offset = clampContainerItemWindowValue(input.offset);

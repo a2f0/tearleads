@@ -49,6 +49,7 @@ export function reportAttachmentUploadFailure(input: {
         { appKind: DOCUMENTS_APP_KIND, localId: input.state.localId },
         {
           attemptedAt: new Date().toISOString(),
+          code: "attachment_upload_failed",
           message: error.message,
         },
       );

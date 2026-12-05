@@ -1,3 +1,7 @@
+import {
+  classifySyncSubmitRefusal,
+  type SyncFailureClassificationInput,
+} from "../../../../data/sync/syncAttention";
 import type { ContainerCreateIntentSyncInput } from "../types";
 
 /**
@@ -12,16 +16,22 @@ import type { ContainerCreateIntentSyncInput } from "../types";
 export async function settleRefusedContainerCreate(
   input: ContainerCreateIntentSyncInput,
   organizationId: string,
+  failure?: SyncFailureClassificationInput | null,
 ): Promise<"blocked" | "failed"> {
   if (input.isRemoteSyncBlocked(organizationId)) return "blocked";
   const { intent, state } = input;
+  const code = failure ? classifySyncSubmitRefusal(failure) : "server_rejected";
   await state.persistence.recordCreateIntentRevisionError(
     state.runtime.infra.execSql,
     {
+      code,
       containerId: intent.containerId,
       expectedIntentId: intent.id,
       expectedUpdatedAt: intent.updatedAt,
-      message: "Remote container create was rejected or unavailable",
+      message:
+        code === "two_factor_required"
+          ? "The organization requires two-factor sign-in (403)"
+          : "Remote container create was rejected or unavailable",
       stillCurrent: input.isCurrent,
     },
   );

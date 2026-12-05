@@ -1,7 +1,7 @@
 import type {
   PendingWriteQueueItem,
   PendingWriteQueueOperation,
-  PendingWriteQueueOperationBlockedReason,
+  SyncRefusalCode,
 } from "@tearleads/client-sdk";
 import {
   EXPLORER_LABELS,
@@ -93,18 +93,16 @@ export function getWriteQueueItemName(item: PendingWriteQueueItem): string {
 }
 
 /** Human-readable reason for a typed hold on a blocked operation. */
-export function getBlockedReasonLabel(
-  reason: PendingWriteQueueOperationBlockedReason,
-): string {
-  switch (reason) {
-    case "awaiting-parent-listing":
+export function getBlockedReasonLabel(code: SyncRefusalCode): string | null {
+  switch (code) {
+    case "awaiting_parent_listing":
       return EXPLORER_LABELS.writeQueueEntryReasonAwaitingParentListing;
-    case "slot-taken":
+    case "slot_taken":
       return EXPLORER_LABELS.writeQueueEntryReasonSlotTaken;
-    case "path-too-deep":
+    case "path_too_deep":
       return EXPLORER_LABELS.writeQueueEntryReasonPathTooDeep;
     default:
-      return reason satisfies never;
+      return null;
   }
 }
 
@@ -121,10 +119,13 @@ export function getWriteQueueItemDetail(
 ): string | null {
   const error = getWriteQueueItemError(item);
   if (error !== null) return error;
-  const reason = item.operations.find(
-    (operation) => operation.blockedReason !== undefined,
-  )?.blockedReason;
-  return reason !== undefined ? getBlockedReasonLabel(reason) : null;
+  for (const operation of item.operations) {
+    if (operation.refusalCode !== null) {
+      const label = getBlockedReasonLabel(operation.refusalCode);
+      if (label !== null) return label;
+    }
+  }
+  return null;
 }
 
 /** Every queued write the entries hold, across their operations. */

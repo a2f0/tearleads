@@ -30,6 +30,7 @@ async function markContainerCreateIntentRevisionSynced(input: {
       remoteContainerId: input.remoteContainerId,
       remoteMetadataDocumentId: input.remoteMetadataDocumentId,
       remoteMetadataAccessStateHash: input.remoteMetadataAccessStateHash,
+      failureCode: null,
       lastError: null,
       updatedAt: new Date().toISOString(),
     })

@@ -78,10 +78,12 @@ test("identity discovery ignores reordered rows and content/access/tree metadata
           organizationId: "organization",
           parentId: null,
           syncState: {
+            category: null,
             lastError: null,
             pendingAttachmentBytes: 0,
             pendingAttachmentCount: 0,
             pendingUpdateCount: 0,
+            refusalCode: null,
             status: "synced",
           },
         },

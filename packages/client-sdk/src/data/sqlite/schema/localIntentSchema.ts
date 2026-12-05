@@ -64,6 +64,7 @@ export const CONTAINER_CREATE_INTENT_TYPE = "container.create";
  * - `holdKind`, `holdSince`: Typed hold on a pending container create
  *   (`awaiting_parent_listing` with `holdSince`, `slot_taken`, or
  *   `path_too_deep`), keeping `lastError` strictly for real replay failures.
+ * - `failureCode`: Closed `SyncRefusalCode` persisted alongside `lastError`.
  * - `lastError`, `lastAttemptedAt`: Replay diagnostics.
  * - `createdAt`: FIFO replay order; `updatedAt`: last target/status change.
  *
@@ -92,6 +93,7 @@ export const localIntents = sqliteTable(
     syncStatus: text("sync_status").notNull(),
     holdKind: text("hold_kind"),
     holdSince: text("hold_since"),
+    failureCode: text("failure_code"),
     lastError: text("last_error"),
     lastAttemptedAt: text("last_attempted_at"),
     createdAt: text("created_at").notNull(),

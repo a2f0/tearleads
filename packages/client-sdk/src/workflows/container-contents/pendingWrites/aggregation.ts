@@ -1,9 +1,13 @@
+import {
+  classifySyncRefusalCode,
+  pickPrimarySyncRefusalCode,
+  type SyncRefusalCode,
+} from "../../../data/sync/syncAttention";
 import type {
   PendingWriteQueueItem,
   PendingWriteQueueItemStatus,
   PendingWriteQueueObjectKind,
   PendingWriteQueueOperation,
-  PendingWriteQueueOperationBlockedReason,
   PendingWriteQueueOperationKind,
   PendingWriteQueueOperationStatus,
 } from "./pendingWritesTypes";
@@ -14,7 +18,6 @@ export type PendingWriteCandidateInclusion =
   | "unless-operation-covered";
 
 export interface PendingWriteCandidate {
-  readonly blockedReason?: PendingWriteQueueOperationBlockedReason | undefined;
   readonly byteLength: number;
   readonly containerId: string | null;
   readonly count: number;
@@ -28,6 +31,7 @@ export interface PendingWriteCandidate {
   readonly namespace: string | null;
   readonly objectKind: PendingWriteQueueObjectKind;
   readonly organizationId: string | null;
+  readonly refusalCode: SyncRefusalCode | null;
   readonly remoteId: string | null;
   readonly status: PendingWriteQueueOperationStatus;
   readonly targetContainerId: string | null;
@@ -119,15 +123,16 @@ function operationFromCandidate(
   candidate: PendingWriteCandidate,
 ): PendingWriteQueueOperation {
   return {
-    ...(candidate.blockedReason
-      ? { blockedReason: candidate.blockedReason }
-      : {}),
     byteLength: candidate.byteLength,
+    category: candidate.refusalCode
+      ? classifySyncRefusalCode(candidate.refusalCode)
+      : null,
     count: candidate.count,
     createdAt: candidate.createdAt,
     kind: candidate.kind,
     lastAttemptedAt: candidate.lastAttemptedAt,
     lastError: candidate.lastError,
+    refusalCode: candidate.refusalCode,
     status: candidate.status,
     targetContainerId: candidate.targetContainerId,
     updatedAt: candidate.updatedAt,
@@ -218,7 +223,13 @@ export function groupPendingWriteCandidates(
 
   return Array.from(itemsByKey.values(), (item): PendingWriteQueueItem => {
     const operations = [...item.operations].sort(compareOperations);
+    const primaryRefusalCode = pickPrimarySyncRefusalCode(
+      operations.map((operation) => operation.refusalCode),
+    );
     return {
+      category: primaryRefusalCode
+        ? classifySyncRefusalCode(primaryRefusalCode)
+        : null,
       containerId: item.containerId,
       createdAt: earliestTimestamp(operations),
       localId: item.localId,
@@ -227,6 +238,7 @@ export function groupPendingWriteCandidates(
       objectKind: item.objectKind,
       operations,
       organizationId: item.organizationId,
+      primaryRefusalCode,
       remoteId: item.remoteId,
       status: resolveItemStatus(operations),
       updatedAt: latestTimestamp(operations),

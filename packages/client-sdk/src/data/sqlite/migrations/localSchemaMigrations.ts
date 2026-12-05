@@ -1,7 +1,10 @@
-import type {
-  LocalSchemaMigration,
-  LocalSchemaMigrationContext,
-  LocalSchemaStep,
+import {
+  assertLocalSchemaMigrations,
+  LOCAL_SCHEMA_BASELINE,
+  type LocalSchemaMigration,
+  type LocalSchemaMigrationContext,
+  type LocalSchemaStep,
+  localSchemaSteps,
 } from "./localSchemaMigrationTypes";
 import { migrateCalendarItemsRowId } from "./migrateCalendarItemRowId";
 
@@ -10,17 +13,7 @@ export type {
   LocalSchemaMigrationContext,
   LocalSchemaStep,
 };
-
-/**
- * Version 1 is the shape the SDK's table definitions created when local
- * migrations began. It has no steps: a database from before the ledger is
- * recorded at this version, and an older shape still fails its tables'
- * required-column check.
- */
-export const LOCAL_SCHEMA_BASELINE: LocalSchemaStep = {
-  name: "baseline",
-  version: 1,
-};
+export { assertLocalSchemaMigrations, LOCAL_SCHEMA_BASELINE, localSchemaSteps };
 
 const DIRECTORY_USERS_TABLE = "organization_read_model_directory_users";
 
@@ -465,35 +458,32 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     },
     version: 22,
   },
+  {
+    name: "add_sync_refusal_codes_and_notices",
+    up: async (execSql, context) => {
+      const addColumnIfMissing = async (table: string, column: string) => {
+        if (!(await context.hasTable(table))) return;
+        const info = await execSql(`PRAGMA table_info("${table}")`);
+        if (info.some((row) => Reflect.get(row, "name") === column)) return;
+        await execSql(`ALTER TABLE "${table}" ADD COLUMN "${column}" text`);
+      };
+      await addColumnIfMissing("documents", "sync_failure_code");
+      await addColumnIfMissing("local_intents", "failure_code");
+      await execSql(`
+        CREATE TABLE IF NOT EXISTS "local_sync_notices" (
+          "id" text PRIMARY KEY NOT NULL,
+          "kind" text NOT NULL,
+          "organization_id" text,
+          "object_id" text NOT NULL,
+          "refusal_code" text NOT NULL,
+          "message" text NOT NULL,
+          "created_at" text NOT NULL
+        )
+      `);
+      await execSql(
+        'CREATE INDEX IF NOT EXISTS "local_sync_notices_created_at_idx" ON "local_sync_notices" ("created_at")',
+      );
+    },
+    version: 23,
+  },
 ];
-
-const STEP_NAME_PATTERN = /^[a-z0-9_]+$/;
-
-/** Rejects a registry whose versions are not consecutive from 2. */
-export function assertLocalSchemaMigrations(
-  migrations: ReadonlyArray<LocalSchemaMigration>,
-): void {
-  for (const [index, migration] of migrations.entries()) {
-    const expected = LOCAL_SCHEMA_BASELINE.version + index + 1;
-    if (migration.version !== expected) {
-      throw new Error(
-        `Local schema migration ${migration.name} has version ${migration.version}; expected ${expected}`,
-      );
-    }
-    if (!STEP_NAME_PATTERN.test(migration.name)) {
-      throw new Error(
-        `Local schema migration ${migration.version} needs a snake_case name`,
-      );
-    }
-  }
-}
-
-/** The steps a database at the newest version has recorded, in order. */
-export function localSchemaSteps(
-  migrations: ReadonlyArray<LocalSchemaMigration>,
-): ReadonlyArray<LocalSchemaStep> {
-  return [
-    LOCAL_SCHEMA_BASELINE,
-    ...migrations.map(({ name, version }) => ({ name, version })),
-  ];
-}

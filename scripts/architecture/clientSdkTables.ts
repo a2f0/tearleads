@@ -38,6 +38,7 @@ export const containerContentsTables = [
   "dormantContainerMetadata",
   "dormantMetadataSweepRequests",
   "localIntents",
+  "localSyncNotices",
   "supersededContainerBindings",
   "verifiedSessionRoots",
 ];
@@ -103,10 +104,12 @@ export const documentStoreReadableTables = [
   "documentDiscoveryHeads",
   "documentHistoryCheckpoints",
   "documentHistoryUpdates",
+  "documentPeerPreemptions",
   "documentPendingAttachments",
   "documentProjection",
   "documentProjectionText",
   "documentSearchContent",
+  "documentVoidUpdates",
   "documents",
   "pendingDocumentDiscoveries",
 ];

@@ -36,6 +36,10 @@ import {
   keyingCheckpointTables,
 } from "./keyingCheckpointSchema";
 import { localIntents } from "./localIntentSchema";
+import {
+  localSyncNotices,
+  localSyncNoticeTables,
+} from "./localSyncNoticeSchema";
 import * as organizationDataUsage from "./organizationDataUsageSchema";
 import { organizationFounders } from "./organizationFounderSchema";
 import * as provisioningAttempt from "./organizationProvisioningAttemptSchema";
@@ -118,7 +122,10 @@ const securityIncidentTables: ReadonlyArray<SqlTableSchema> = [
 export const containerTables = containerTableSchemas;
 
 export const localIntentTables: ReadonlyArray<SqlTableSchema> = [
-  defineSqlTableSchema(localIntents),
+  {
+    ...defineSqlTableSchema(localIntents),
+    requiredColumns: ["failure_code"],
+  },
 ];
 
 export const documentPlacementIntentTables: ReadonlyArray<SqlTableSchema> = [
@@ -136,6 +143,7 @@ export const clientSqlTables: ReadonlyArray<SqlTableSchema> = [
   ...userDeviceEnrollmentTables,
   ...securityIncidentTables,
   ...containerTables,
+  ...localSyncNoticeTables,
   ...documentContainerProjectionTables,
   ...documentPlacementIntentTables,
   ...documentProjectionTables,
@@ -169,6 +177,7 @@ export const clientSQLiteSchema = {
   userDeviceEnrollments,
   securityIncidents,
   ...containerSQLiteSchema,
+  localSyncNotices,
   documentContainerProjection,
   localIntents,
   documentIntentLinkTargets,

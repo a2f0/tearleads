@@ -594,4 +594,19 @@ no response, except plain cancellations, with the transport's secret-free
 details and returns an unsubscribe handle; see
 [API network failures](../../../../docs/developer/api/api-network-failures.md#reporting-to-sentry).
 
+## Sync Refusal Classification
+
+[`syncAttention.ts`](../data/sync/syncAttention.ts) defines the closed
+`SyncAttentionCategory` (`SYNC_ATTENTION_CATEGORIES`) and `SyncRefusalCode`
+(`SYNC_REFUSAL_CODES`) taxonomy plus `classifySyncRefusalCode`,
+`isSyncRefusalCode`, `parseSyncRefusalCode`, and `LocalSyncNotice` /
+`LocalSyncNoticeKind`. Durable refusal codes persist on
+`documents.sync_failure_code` and `local_intents.failure_code`, and surface
+through `PendingWriteQueueItem` (`category`, `primaryRefusalCode`),
+`PendingWriteQueueOperation` (`category`, `refusalCode`),
+`ContainerDocumentObjectSyncState` (`status: "blocked"`, `category`,
+`refusalCode`), and `DocumentInfoLocalDetails` (`syncStatus`, `syncCategory`,
+`syncFailureCode`, `syncFailureMessage`, `syncFailureAttemptedAt`,
+`voidUpdateCount`, `peerPreemptionCount`).
+
 [file-1]: ../../../../formal/local-trust/ContainerMoveReplay.tla

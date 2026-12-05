@@ -23,3 +23,45 @@ export interface LocalSchemaMigration extends LocalSchemaStep {
    */
   up(execSql: ExecSql, context: LocalSchemaMigrationContext): Promise<void>;
 }
+
+/**
+ * Version 1 is the shape the SDK's table definitions created when local
+ * migrations began. It has no steps: a database from before the ledger is
+ * recorded at this version, and an older shape still fails its tables'
+ * required-column check.
+ */
+export const LOCAL_SCHEMA_BASELINE: LocalSchemaStep = {
+  name: "baseline",
+  version: 1,
+};
+
+const STEP_NAME_PATTERN = /^[a-z0-9_]+$/;
+
+/** Rejects a registry whose versions are not consecutive from 2. */
+export function assertLocalSchemaMigrations(
+  migrations: ReadonlyArray<LocalSchemaMigration>,
+): void {
+  for (const [index, migration] of migrations.entries()) {
+    const expected = LOCAL_SCHEMA_BASELINE.version + index + 1;
+    if (migration.version !== expected) {
+      throw new Error(
+        `Local schema migration ${migration.name} has version ${migration.version}; expected ${expected}`,
+      );
+    }
+    if (!STEP_NAME_PATTERN.test(migration.name)) {
+      throw new Error(
+        `Local schema migration ${migration.version} needs a snake_case name`,
+      );
+    }
+  }
+}
+
+/** The steps a database at the newest version has recorded, in order. */
+export function localSchemaSteps(
+  migrations: ReadonlyArray<LocalSchemaMigration>,
+): ReadonlyArray<LocalSchemaStep> {
+  return [
+    LOCAL_SCHEMA_BASELINE,
+    ...migrations.map(({ name, version }) => ({ name, version })),
+  ];
+}

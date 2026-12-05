@@ -13,7 +13,7 @@ import type {
   PendingWriteCandidate,
   PendingWriteCandidateInclusion,
 } from "./aggregation";
-import type { PendingWriteQueueOperationBlockedReason } from "./pendingWritesTypes";
+import { resolvePendingWriteRefusalCode } from "./pendingWriteRefusalCode";
 
 const CONTAINER_DISPLAY_NAME_SQL = getContainerDisplayNameSql("container");
 const DOCUMENT_ORGANIZATION_SQL = getContainerOrganizationAttributionSql({
@@ -26,21 +26,6 @@ const KNOWN_CREATE_HOLD_KINDS_SQL = `intent.hold_kind IN (${Object.values(
 )
   .map((kind) => `'${kind}'`)
   .join(", ")})`;
-
-function parseBlockedReason(
-  holdKind: string | null,
-): PendingWriteQueueOperationBlockedReason | undefined {
-  switch (holdKind) {
-    case CREATE_INTENT_HOLD_KINDS.awaitingParentListing:
-      return "awaiting-parent-listing";
-    case CREATE_INTENT_HOLD_KINDS.slotTaken:
-      return "slot-taken";
-    case CREATE_INTENT_HOLD_KINDS.pathTooDeep:
-      return "path-too-deep";
-    default:
-      return undefined;
-  }
-}
 
 const PENDING_WRITE_SOURCE_SQL = `
   WITH pending_update_groups AS (
@@ -70,6 +55,7 @@ const PENDING_WRITE_SOURCE_SQL = `
     NULL AS target_container_id,
     'pending' AS operation_status,
     NULL AS hold_kind,
+    stored.sync_failure_code AS failure_code, NULL AS intent_sync_status,
     stored.sync_failure_message AS last_error,
     stored.sync_failure_attempted_at AS last_attempted_at,
     'always' AS inclusion
@@ -107,6 +93,7 @@ const PENDING_WRITE_SOURCE_SQL = `
     NULL AS target_container_id,
     'pending' AS operation_status,
     NULL AS hold_kind,
+    stored.sync_failure_code AS failure_code, NULL AS intent_sync_status,
     stored.sync_failure_message AS last_error,
     stored.sync_failure_attempted_at AS last_attempted_at,
     'unless-item-covered' AS inclusion
@@ -136,6 +123,7 @@ const PENDING_WRITE_SOURCE_SQL = `
     NULL AS target_container_id,
     'pending' AS operation_status,
     NULL AS hold_kind,
+    metadata.sync_failure_code AS failure_code, NULL AS intent_sync_status,
     metadata.sync_failure_message AS last_error,
     metadata.sync_failure_attempted_at AS last_attempted_at,
     'always' AS inclusion
@@ -171,6 +159,7 @@ const PENDING_WRITE_SOURCE_SQL = `
     NULL AS target_container_id,
     'pending' AS operation_status,
     NULL AS hold_kind,
+    metadata.sync_failure_code AS failure_code, NULL AS intent_sync_status,
     metadata.sync_failure_message AS last_error,
     metadata.sync_failure_attempted_at AS last_attempted_at,
     'unless-item-covered' AS inclusion
@@ -197,6 +186,7 @@ const PENDING_WRITE_SOURCE_SQL = `
     NULL AS target_container_id,
     'pending' AS operation_status,
     NULL AS hold_kind,
+    stored.sync_failure_code AS failure_code, NULL AS intent_sync_status,
     stored.sync_failure_message AS last_error,
     stored.sync_failure_attempted_at AS last_attempted_at,
     'always' AS inclusion
@@ -224,6 +214,7 @@ const PENDING_WRITE_SOURCE_SQL = `
     NULL AS target_container_id,
     'pending' AS operation_status,
     NULL AS hold_kind,
+    stored.sync_failure_code AS failure_code, NULL AS intent_sync_status,
     stored.sync_failure_message AS last_error,
     stored.sync_failure_attempted_at AS last_attempted_at,
     'always' AS inclusion
@@ -253,8 +244,9 @@ const PENDING_WRITE_SOURCE_SQL = `
     intent.created_at AS created_at,
     intent.updated_at AS updated_at,
     intent.target_container_id AS target_container_id,
-    CASE WHEN ${KNOWN_CREATE_HOLD_KINDS_SQL} THEN 'blocked' ELSE 'pending' END AS operation_status,
+    CASE WHEN ${KNOWN_CREATE_HOLD_KINDS_SQL} OR intent.failure_code = 'foreign_container_create' THEN 'blocked' ELSE 'pending' END AS operation_status,
     CASE WHEN ${KNOWN_CREATE_HOLD_KINDS_SQL} THEN intent.hold_kind ELSE NULL END AS hold_kind,
+    intent.failure_code AS failure_code, intent.sync_status AS intent_sync_status,
     intent.last_error AS last_error,
     intent.last_attempted_at AS last_attempted_at,
     'always' AS inclusion
@@ -282,6 +274,7 @@ const PENDING_WRITE_SOURCE_SQL = `
     intent.target_container_id AS target_container_id,
     CASE WHEN intent.sync_status = 'blocked' THEN 'blocked' ELSE 'pending' END AS operation_status,
     NULL AS hold_kind,
+    intent.failure_code AS failure_code, intent.sync_status AS intent_sync_status,
     intent.last_error AS last_error,
     intent.last_attempted_at AS last_attempted_at,
     'always' AS inclusion
@@ -308,6 +301,7 @@ const PENDING_WRITE_SOURCE_SQL = `
     intent.target_container_id AS target_container_id,
     CASE WHEN intent.sync_status IN ('blocked', 'unavailable') THEN 'blocked' ELSE 'pending' END AS operation_status,
     NULL AS hold_kind,
+    COALESCE(NULLIF(intent.failure_code, ''), stored.sync_failure_code) AS failure_code, intent.sync_status AS intent_sync_status,
     COALESCE(NULLIF(intent.last_error, ''), stored.sync_failure_message) AS last_error,
     COALESCE(intent.last_attempted_at, stored.sync_failure_attempted_at) AS last_attempted_at,
     'always' AS inclusion
@@ -340,6 +334,7 @@ const PENDING_WRITE_SOURCE_SQL = `
     projection.container_id AS target_container_id,
     'pending' AS operation_status,
     NULL AS hold_kind,
+    stored.sync_failure_code AS failure_code, NULL AS intent_sync_status,
     stored.sync_failure_message AS last_error,
     stored.sync_failure_attempted_at AS last_attempted_at,
     'unless-operation-covered' AS inclusion
@@ -369,6 +364,7 @@ const PENDING_WRITE_SOURCE_SQL = `
     container.parent_id AS target_container_id,
     'pending' AS operation_status,
     NULL AS hold_kind,
+    NULL AS failure_code, NULL AS intent_sync_status,
     NULL AS last_error,
     NULL AS last_attempted_at,
     'unless-operation-covered' AS inclusion
@@ -398,6 +394,7 @@ const PENDING_WRITE_SOURCE_SQL = `
     NULL AS target_container_id,
     'pending' AS operation_status,
     NULL AS hold_kind,
+    NULL AS failure_code, NULL AS intent_sync_status,
     NULL AS last_error,
     NULL AS last_attempted_at,
     'unless-item-covered' AS inclusion
@@ -436,12 +433,16 @@ function mapPendingWriteSourceRow(
       ? rawInclusion
       : "always";
 
-  const blockedReason = parseBlockedReason(
-    readRowNonEmptyString(row, "hold_kind"),
-  );
+  const lastError = readRowNonEmptyString(row, "last_error");
+  const refusalCode = resolvePendingWriteRefusalCode({
+    failureCode: readRowNonEmptyString(row, "failure_code"),
+    holdKind: readRowNonEmptyString(row, "hold_kind"),
+    intentSyncStatus: readRowNonEmptyString(row, "intent_sync_status"),
+    lastError,
+    operationKind,
+  });
 
   return {
-    ...(blockedReason ? { blockedReason } : {}),
     byteLength: readRowNumber(row, "byte_length"),
     containerId: readRowNonEmptyString(row, "container_id"),
     // Diagnostic-only revalidation items carry NO local operations; clamping
@@ -454,12 +455,13 @@ function mapPendingWriteSourceRow(
     inclusion,
     kind: operationKind,
     lastAttemptedAt: readRowNonEmptyString(row, "last_attempted_at"),
-    lastError: readRowNonEmptyString(row, "last_error"),
+    lastError,
     localId,
     name: readRowNonEmptyString(row, "name"),
     namespace: readRowNonEmptyString(row, "namespace"),
     objectKind,
     organizationId: readRowNonEmptyString(row, "organization_id"),
+    refusalCode,
     remoteId: readRowNonEmptyString(row, "remote_id"),
     status:
       readRowNonEmptyString(row, "operation_status") === "blocked"

@@ -65,8 +65,11 @@ function getWriteQueueEntryBlockedReasons(
 ): string[] {
   const reasons = new Set<string>();
   for (const operation of item.operations) {
-    if (operation.blockedReason !== undefined) {
-      reasons.add(getBlockedReasonLabel(operation.blockedReason));
+    if (operation.refusalCode !== null) {
+      const label = getBlockedReasonLabel(operation.refusalCode);
+      if (label !== null) {
+        reasons.add(label);
+      }
     }
   }
   return Array.from(reasons);
@@ -225,11 +228,12 @@ function ExplorerWriteQueueEntryOperationsSection(params: {
           >
             {getStatusLabel(operation.status)}
           </MiniAppKeyValueRow>
-          {operation.blockedReason !== undefined ? (
+          {operation.refusalCode !== null &&
+          getBlockedReasonLabel(operation.refusalCode) !== null ? (
             <MiniAppKeyValueRow
               label={EXPLORER_LABELS.writeQueueEntryBlockedReasonRow}
             >
-              {getBlockedReasonLabel(operation.blockedReason)}
+              {getBlockedReasonLabel(operation.refusalCode)}
             </MiniAppKeyValueRow>
           ) : null}
           <MiniAppKeyValueRow

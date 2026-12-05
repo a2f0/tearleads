@@ -195,15 +195,18 @@ test("a blocked create surfaces its typed hold reason in the outgoing detail", (
   const [row] = rows({
     writes: [
       item({
+        category: "waiting",
         localId: "contacts-local",
         objectKind: "container",
         operations: [
           operation({
-            blockedReason: "awaiting-parent-listing",
+            category: "waiting",
             kind: "create",
+            refusalCode: "awaiting_parent_listing",
             status: "blocked",
           }),
         ],
+        primaryRefusalCode: "awaiting_parent_listing",
         status: "blocked",
       }),
     ],

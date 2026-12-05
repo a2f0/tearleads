@@ -2,16 +2,19 @@ import { and, eq, isNotNull } from "drizzle-orm";
 import { localIntents } from "../../../sqlite/schema";
 import { documents } from "../../../sqlite/schema/documentRecordSchema";
 import type { ClientSQLiteTransactionScope } from "../../../sqlite/sqlitePersistenceRuntime";
+import type { SyncRefusalCode } from "../../../sync/syncAttention";
 import type { DocumentScope } from "./documentPersistenceTypes";
 
 export interface DocumentSyncFailureFields {
   readonly attemptedAt: string;
+  readonly code?: SyncRefusalCode | null | undefined;
   readonly message: string;
 }
 
 /** The `documents` column values of a scope with no recorded failure. */
 export const CLEARED_DOCUMENT_SYNC_FAILURE = {
   syncFailureAttemptedAt: null,
+  syncFailureCode: null,
   syncFailureMessage: null,
 } as const;
 
@@ -38,6 +41,7 @@ export async function recordDocumentSyncFailureInTransaction(
     .update(documents)
     .set({
       syncFailureAttemptedAt: failure.attemptedAt,
+      syncFailureCode: failure.code ?? null,
       syncFailureMessage: failure.message,
     })
     .where(scopeWhere(scope))
