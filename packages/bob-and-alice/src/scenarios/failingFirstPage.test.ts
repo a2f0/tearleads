@@ -41,6 +41,9 @@ function observedSyncs(history: readonly Exchange[], documentId: string) {
     }));
 }
 
+// Trips `readPullContinuation`'s tracked-LSN validation (`commitLsn` is required
+// whenever `commitLsnMode === "tracked"` and `hasMore` is true) so the first
+// page fails validation after the API already committed the outgoing write.
 function withMissingPageCheckpoint(body: unknown): unknown {
   if (typeof body !== "object" || body === null) return body;
   const pullPage = field(body, "pullPage");
