@@ -1,0 +1,313 @@
+# Loro E2EE Sync Protocol: Wire Shape And Planes
+
+Part of [Loro E2EE sync protocol](../loro-e2ee-sync-protocol.md).
+
+## Protocol Shape
+
+The document plane uses signed Keying mutation routes.
+
+Document write routes:
+
+- `POST /documents`
+  - creates a
+    [document link-set manifest](../../glossary/access.md#document-link-set-manifest)
+    and initial [content-key bundle](../../glossary/keys.md#content-key-bundle)
+  - request shape:
+    [`DocumentCreateRequest`](../../../packages/validators/src/request/document.ts)
+  - key fields: signed `event`, event `body`, `expectedManifestHash` (the server
+    derives the manifest), optional `targetContainerPathRefs`, optional
+    `authorizingContainerPathRefs`, optional signed `containerRekeys[]`,
+    required `contentKeyBundle`, and optional `initialSync` (no predecessor)
+  - response shape:
+    [`DocumentCreateResponse`](../../../packages/validators/src/response/documentMutation.ts)
+- `POST /documents/:documentId/link`
+- `POST /documents/:documentId/unlink`
+  - advances the signed document link-set manifest
+  - request shape: `DocumentLinkSetMutationRequest`
+  - key fields: signed `event`, event `body`, `expectedManifestHash`,
+    `targetContainerPathRefs`, `authorizingContainerPathRefs`, optional
+    `containerRekeys[]`, and `contentKeyBundle`; the server resolves the
+    predecessor
+  - response shape: `DocumentLinkSetMutationResponse`
+- `POST /documents/:documentId/sync`
+  - syncs encrypted Loro updates against the current signed link-set manifest
+    and current derived KEK targets
+  - request shape: [`DocumentSyncRequest`](../../../packages/validators/src/request/documentSyncSchema.ts)
+  - key fields: optional `contentKeyBundle`, optional `containerRekeys[]` with
+    `inlineRekeyCommitId`, `contentKeyEpoch`, `expectedLinkSetManifestHash`,
+    `expectedTargetHash`, optional `authorizingContainerPathRefs`,
+    `localVersionVector`, optional `minLsn`, `supportsPullPagination: true`,
+    optional `pullCursor`, `maxPageUpdates`, `processedThroughUpdateId`, and
+    `outgoingUpdates[]`
+  - path references name stored signed container manifests;
+    `expectedLinkSetManifestHash` pins the document [head](../../glossary/sync.md#head)
+  - each outgoing update includes `id`, encrypted `encryptedData`, visible
+    start, end, and dependency version vectors, required `plaintextHash`, and a
+    signed `writeHeader`; its metadata hash commits the vectors and the
+    record-key-derived plaintext HMAC
+  - response shape: [`DocumentSyncResponse`](../../../packages/validators/src/response/documentSyncSchema.ts)
+  - response fields: `acceptedOutgoingUpdateIds[]`, `commitLsn | null`,
+    `commitLsnMode`, `contentKeyBundles[]`, `documentId`, encrypted `updates[]`,
+    and `pullPage: {hasMore, nextCursor, throughUpdateCount, throughUpdateId}`
+  - `contentKeyBundles[]` holds each older epoch a served update cites, once;
+    the current bundle and KEK targets are the planned ones, never echoed
+  - each returned update includes its stored `accessEpoch`, visible causal
+    metadata, `plaintextHash`, and signed `writeHeader`, which names that
+    content-key epoch; readers verify the signed metadata commitment, decrypt,
+    and reject a plaintext-hash mismatch before importing the Loro update
+
+Attachment write routes:
+
+- multipart stage routes
+  - `POST /blobs/stages/multipart`
+  - `GET /blobs/stages/multipart/:stageId`
+  - `POST /blobs/stages/multipart/:stageId/parts/:partNumber/upload`
+  - store temporary encrypted blob parts directly in object storage via signed
+    URLs; initiation returns the first parts' upload sources, and the bind
+    assembles, verifies, and promotes the stage
+- `POST /blobs/:blobId/attachment-bindings`
+  - binds or same-slot replaces a blob attachment through signed
+    `attachment.bind`
+  - request shape: [`BlobAttachmentBindRequest`](../../../packages/validators/src/request/blob.ts)
+  - key fields: signed event/body, `authorizingContainerPathRefs`, optional
+    `containerRekeys[]`, blob `contentKeyBundle`, `documentVersionVector`,
+    optional `processedThroughUpdateId`, optional `documentSync`, and optional
+    `stagedBlob` with its write header (server resolves the document manifest)
+- `POST /blobs/:blobId/attachment-bindings/:bindingId/detach`
+  - detaches via signed `attachment.detach`
+    ([`BlobAttachmentDetachRequest`](../../../packages/validators/src/request/blob.ts):
+    `documentVersionVector`, optional `processedThroughUpdateId`)
+
+Access write routes are the signed `/containers` mutation family:
+
+- `POST /containers/with-metadata-document`
+- `POST /containers/:containerId/share`
+- `POST /containers/:containerId/revoke`
+- `POST /containers/:containerId/rekey`
+- `POST /containers/:containerId/move`
+- `POST /containers/:containerId/recite`
+
+Container mutations cite every [manifest](../../glossary/access.md#access-manifest)
+the server already stores (previous head, current and destination paths, KEK
+manifest history) by `{containerId, manifestHash}` reference, and every
+[principal policy](../../glossary/principals.md#principal-policy-state) by its
+`{principalType, principalId, version, stateHash}` head; the server derives the
+committed manifest and pins it with `expectedManifestHash`.
+
+For the full HTTP surface, see
+[api-architecture.md](../../api-architecture.md#http-protocol-surface).
+For the cross-package handshake, proof, blob stage, attach, and slot contract,
+see [protocol-specification.md](../../protocol-specification.md).
+
+The server does not decrypt document content; it filters updates by the visible
+partial [version-vector](../../glossary/content.md#version-vector) metadata supplied
+with each encrypted update. `document_update_spans` is the server-side causal
+indexing primitive: it stores one row per document/update peer span with start
+and end counters, plus indexes for `(document_id, peer_id, end_counter)` and
+unique update/peer lookups. The composite index also covers document-only
+lookups. Append paths write the encrypted update row and visible span rows in
+the same transaction, and the sync route asks Postgres for only the updates
+whose causal span is not yet covered by the client's frontier instead of loading
+full document history into application memory. Sync responses include a
+`commitLsn`: accepted current-epoch writes return the append LSN, and read-only
+syncs return the current WAL LSN observed after the missing-update read. Sync
+requests may include `minLsn` as a consistency hook for replica-safe
+read-after-write. Every response declares its mode. The Postgres API always
+reports `commitLsnMode: "tracked"`, which retains the normal
+`commitLsn >= minLsn` requirement; the protocol's `"untracked"` mode, with the
+`0/0` reset sentinel, is for a backend without a portable WAL position.
+
+![One sync round trip: the client seals and sends its pending updates with the head it expects; the server checks that head, appends the updates with their version-vector spans in one transaction, and returns the updates the client lacks, which the client verifies, decrypts, and imports.](../../diagrams/document-sync-round-trip.svg)
+
+The sync response carries no [rewrap](../../glossary/keys.md#rewrap) or
+[rotate](../../glossary/keys.md#rotate) directive. Clients derive that decision
+from
+the signed link-set manifest, current KEK targets,
+[target hash](../../glossary/keys.md#target-hash), content-key epoch, and locally
+retained [DEK](../../glossary/keys.md#dek) material. Additive target changes can
+reuse
+the same [content key](../../glossary/keys.md#content-key) when the submitted bundle
+matches the current derived target hash. Shrinks require a new content-key epoch
+under a fresh content key with a sealed DEK keyring.
+
+Behavior:
+
+- the server stores each encrypted Loro update with:
+  - its `accessEpoch`, the [epoch](../../glossary/access.md#access-epoch) of the
+    signed
+    link-set manifest it was accepted under
+  - AES-GCM ciphertext under a record key derived from the document content key
+  - a fresh per-record AES-GCM IV committed by the encrypted bytes and signed
+    [write-header](../../glossary/content.md#signed-write-header) ciphertext hash
+- sync responses expose stored `accessEpoch` per update; clients reject values
+  newer than the current signed manifest epoch, and no derived epoch summary is
+  sent
+- clients read each required content-key epoch from the signed `writeHeader`,
+  require one consistent response bundle for it, and decrypt with that key; cold
+  and multi-epoch sync [fail closed](../../glossary/access.md#fail-closed) on
+  missing or conflicting bundles
+- accepted current-epoch sync writes return a `commitLsn`, and the server
+  materializes per-peer `document_update_spans` from each update's visible
+  partial version-vector metadata in the same transaction as the encrypted
+  `document_updates` row
+- the current document content-key bundle is materialized in
+  `document_content_key_targets` rows with required wrapped-key material
+- committed blob records carry only the encrypted payload and its metadata;
+  blob content-key bundles are stored in `blob_content_key_epochs` and
+  `blob_content_key_targets`, and [container KEK](../../glossary/keys.md#container-kek)
+  sharing in `container_key_wraps`
+- `POST /auth/register`, `POST /organizations`, and
+  `POST /containers/with-metadata-document` store each metadata document and its
+  content-key bundle in the same transaction as its container
+- committed attachments update blob content-key targets for additive access
+  growth or same-epoch rewraps; `GET /blobs/:blobId/download` returns digest
+  metadata and a byte source, and `GET /blobs/:blobId/bytes` streams the
+  committed encrypted bytes
+- access-sensitive create and structural mutation routes are signed routes:
+  - `POST /documents`
+  - `POST /documents/:documentId/link`
+  - `POST /documents/:documentId/unlink`
+  - signed `/containers` mutations
+- those routes verify signed manifests and current derived targets before
+  accepting key material or writes
+- moving a note between containers links the destination and unlinks the
+  source on the same document object instead of creating a new document
+- additive document epoch changes reuse the current document DEK by
+  materializing a current-epoch key-target bundle; documents preserve pending
+  Loro updates and retry them under the new epoch
+- subtractive rotation for document epochs uses the
+  [DEK-keyring rotation path](../document-rekey-and-audit-history.md#rotate-seals-historical-deks-for-later-writes):
+  a writer-signed bundle advancing `contentKeyEpoch` with a write-once
+  `predecessorBridge` and fixed-width `sealedKeyring` covering prior epochs,
+  with no rotation baseline
+- note attachment rewrap-only work commits blob key-target updates without
+  sending unrelated document updates
+- document discovery summaries from `POST /containers/documents/query` expose
+  `referencedPrincipals[]` so clients can discover and cache the current signed
+  group/org policy states that back those principal recipients
+
+Limitation: document/blob bundle material consumes cached principal policy
+bundles and can target current group/org keys, but
+[managed grants](../../glossary/principals.md#managed-principal) require current
+signed policy state to remain usable; missing policy state fails closed instead
+of degrading to expanded user recipients.
+
+For the access-plane model, see [access-plane.md](../../access-plane.md).
+
+## Why This Boundary Matters
+
+The protocol uses a Loro-native causal sync contract instead of a
+sequence-oriented update fetch. That suits document state, but it does not
+answer attachment lifecycle questions.
+
+If attach and detach existed only inside encrypted Loro diffs, the server could
+not reliably:
+
+- validate staged upload commits
+- reject stale attach after a permission change
+- maintain attachment indexes
+- identify orphaned blobs
+
+Attachment state therefore cannot live only in decrypted Loro content on the
+client; some attachment metadata is visible.
+
+## Reference Model
+
+### 1. Document Plane
+
+The document plane is a Loro-native sync handshake for application document
+state.
+
+This plane owns:
+
+- document identity
+- client causal state summary
+- encrypted Loro updates
+- visible sync metadata needed to route and filter updates
+
+Inside the encrypted Loro state, document kind is explicit structured state,
+not something inferred from serialized text. Notes store their body in the
+Loro `text` container. Structured document types store kind and schema metadata
+in a metadata map and typed scalar fields in first-class Loro maps, so
+independent field edits are normal CRDT map operations. Local SQLite projection
+columns such as `document_kind` and `title` are summary caches derived from
+decrypted Loro state; JSON-looking note text must remain note text and must not
+drive document kind selection. Each change also [records its commit time](../document-rekey-and-audit-history.md#change-times).
+
+The server never needs plaintext CRDT state. The visible metadata of an update
+is its `id`, `documentId`, `authorFingerprint`, `createdAt`, `accessEpoch`,
+partial start, end, and dependency version vectors, opaque `plaintextHash`,
+and signed `writeHeader`. One update may cover
+many local writes: the client merges queued local updates under a fresh `id`
+before sending ([limits](../../limits-hard.md#document-sync)), so attribution is
+per
+upload, and another runtime's in-flight writes may be stored twice, which the
+CRDT ignores.
+
+The database `sequence` column is an internal storage order behind the opaque
+pull cursor; it is not part of the client-visible sync contract.
+
+### 2. Attachment Plane
+
+Attachment lifecycle is a separate, explicit metadata protocol.
+
+This plane owns:
+
+- blob staging
+- attachment bind / replace
+- attachment detach
+- attachment-to-document indexing
+- any server-visible attachment binding identity required for commit and GC
+
+The Loro document may reference attachment IDs for editor semantics, but the
+authoritative attachment state does not live inside encrypted Loro updates.
+
+Objects:
+
+- `blobs`
+  - committed encrypted blob rows and their object-store keys
+- `blob_stages`
+  - temporary multipart uploads owned by one user and organization, keyed by
+    `stageId`, holding the object-store key, upload id, expected digest and
+    length, and completion state; stages expire automatically
+- `attachment_bindings`
+  - document-visible attachment state keyed by opaque `slotId`
+  - `detached_at IS NULL` means the binding is currently active
+  - detached rows are transient replacement metadata, pruned when blob GC
+    removes the now-unreachable blob they referenced
+
+Blob reachability is derived from active attachment bindings.
+
+For the attachment/blob retention decision, see
+[attachment-retention.md](../attachment-retention.md). Historical attachment
+bytes, signed tombstones, and attachment manifests are not retained or part
+of the live attachment binding contract.
+
+For the access-plane model:
+
+- blobs are first-class encrypted objects
+- blobs may be attached to multiple documents
+- a blob's effective recipients are derived from the union of the
+  [principals](../../glossary/principals.md#principal) of the documents that currently
+  reference it
+
+Attach and detach are therefore also security-relevant graph mutations, not
+only indexing operations: they may require blob content-key epoch and
+wrapped-key bundle changes for the blob object.
+
+### 3. Access Plane
+
+Permissions and key distribution are adjacent to both document and attachment
+sync, but remain conceptually separate.
+
+This plane owns:
+
+- recipient membership
+- visible permission checkpoints
+- `accessEpoch`
+- wrapped content keys / key-target envelopes
+
+Limitation: permission revocation is not retroactive. Removing a client that
+already received the relevant DEK or plaintext from a group does not make it
+forget it. Revocation controls subsequent access unless old ciphertext is
+re-encrypted.

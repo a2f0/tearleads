@@ -56,7 +56,8 @@ publishes the seed's [update hint](../developer/api/realtime-hints.md); the clie
 settles its queued row only when that acknowledgement names it. Settling the
 seed answers only the update signal the client held before submitting the
 create, so the pass [skips its
-pull](./client-sync-ordering.md#remote-pull-eligibility). A peer can edit the
+pull](./client-sync-ordering/document-and-blob-phases.md#remote-pull-eligibility).
+A peer can edit the
 document before the response arrives, so the client matches update hints against
 the id it submitted the create under until the response installs it, and any
 such hint keeps the pull owed. A folder's metadata document takes the folder's
@@ -236,7 +237,7 @@ document/key identity change or rejected cursor invalidates the progress and
 restarts from a fresh bounded snapshot. A cursor-only empty page still makes
 bounded durable progress; a failed request advances nothing and relies on the
 normal
-[sync scheduler/backoff](./client-sync-ordering.md#failure-and-retry-semantics)
+[sync scheduler/backoff](./client-sync-ordering/document-and-blob-phases.md#failure-and-retry-semantics)
 rather than creating a busy loop.
 
 Tracked checkpoints are durable backend positions and must satisfy a requested

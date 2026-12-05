@@ -53,7 +53,9 @@ Serve the worker and WASM assets as described in the
 SQLite after constructing the SDK, await `client.init(...)` first, then call
 `tearleads.database.configure(...)` with the initialized runtime's `client` and
 `id`.
-See [database lifecycle](configuration.md#constructor-options) for initialization
+See [database
+lifecycle](configuration/options-and-runtime.md#constructor-options) for
+initialization
 and failure states.
 
 A worker that serves several clients on one database, as the SDK's own worker

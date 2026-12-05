@@ -3,7 +3,7 @@
 The `/root` routes serve internal staff and technical support only. They are
 registered in the protocol operation registry and the generated OpenAPI
 contract, so the
-[root console](../client-sdk/configuration.md#root-operator-lookups)
+[root console](../client-sdk/configuration/services.md#root-operator-lookups)
 reaches them through the typed client; access is enforced by the API, never by
 the client.
 

@@ -2,7 +2,7 @@
 
 How `@tearleads/client-sdk` finds a peer's edit to an ordinary document after
 a restart or a reconnect without probing every document it holds. It
-complements [client sync ordering](./client-sync-ordering.md#remote-pull-eligibility),
+complements [client sync ordering](./client-sync-ordering/document-and-blob-phases.md#remote-pull-eligibility),
 which lists every signal that makes a document store probe.
 
 Probing every opened document on each restart and reconnect costs one sync,
@@ -168,7 +168,7 @@ crawl that the same acknowledgement starts already says which folders moved.
   that without republishing a row. The second listing owes nothing and saves
   no cursor.
 - The catch-up. It waits for the tree crawl the acknowledgement owes, then
-  lists the lanes that are [owed](../developer/client-sdk/device-first.md#owed-document-lanes):
+  lists the lanes that are [owed](../developer/client-sdk/device-first/architecture.md#owed-document-lanes):
   those with a request, those never settled, and those holding staged
   candidates. A lane the crawl was not served and nothing owes did not move;
   it counts as reconciled for the session without a listing. The known
@@ -274,4 +274,4 @@ now name another document, and lane requests of containers it does not store.
 [SharedDatabaseListing](../../formal/document-sync/SharedDatabaseListing.md)
 models the two tabs.
 
-[metadata-debt]: ./client-sync-ordering.md#container-metadata-under-lost-hints
+[metadata-debt]: ./client-sync-ordering/structural-phase.md#container-metadata-under-lost-hints

@@ -45,7 +45,7 @@ adopts the matching active binding. If another device detaches or replaces that
 binding first, it no longer appears in the
 [active-slot](../glossary/content.md#attachment-slot) listing, and the server
 rejects the old blob id as already used, even after
-[garbage collection](./loro-e2ee-sync-protocol.md#orphan-blob-detection).
+[garbage collection](./loro-e2ee-sync-protocol/attachments-and-consistency.md#orphan-blob-detection).
 
 After a definitive stage absence or expiry, the document owner therefore reads
 bindings afresh, evicting the API client's cached listing. A matching active
@@ -70,7 +70,8 @@ and resuming from the resulting persisted state.
 
 Retries are event-driven: reconnect, startup, further changes, or manual sync.
 Permission failures and exhausted conflict-recovery budgets can remain
-[parked](./edge-cases.md#queue-statuses) until their recovery signal or a
+[parked](./edge-cases/model-and-statuses.md#queue-statuses) until their recovery
+signal or a
 manual retry. Preserved work does not imply continuous automatic retries during
 an outage.
 

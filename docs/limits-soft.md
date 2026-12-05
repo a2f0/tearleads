@@ -73,7 +73,7 @@ Values follow MDN's
 | App suspension | Platform-set: a suspended iOS app runs nothing, and the app requests no background execution time. | Writes and uploads are durable queues that resume on return. On resume or a network change the socket is replaced, because WKWebView can keep an `OPEN` WebSocket whose connection is gone ([client sync ordering](./sync/client-sync-ordering.md)). | Sync pauses while suspended. |
 | Android `navigator.onLine` | Platform behavior: Android WebViews misreport connectivity. | The Capacitor shell supplies a native network source ([network failures](./developer/api/api-network-failures.md)). | — |
 | Cross-origin fetch on WKWebView | Platform behavior: requests from the Capacitor origin fail with "Load failed". | `CapacitorHttp` carries every request ([`capacitor.config.ts`](../packages/app-capacitor/capacitor.config.ts)). | — |
-| Native HTTP bridge | Platform-set: the bridge buffers whole bodies and ignores abort. | Upload parts stay at most [32 MiB](./limits-hard.md#blobs). A download without a body stream is buffered whole ([`blobDownloadBody.ts`](../packages/api-client/src/routes/blobs/blobDownloadBody.ts), [blob attachment service](./developer/client-sdk/configuration.md#blob-attachment-service)). | Memory grows with the attachment. |
+| Native HTTP bridge | Platform-set: the bridge buffers whole bodies and ignores abort. | Upload parts stay at most [32 MiB](./limits-hard.md#blobs). A download without a body stream is buffered whole ([`blobDownloadBody.ts`](../packages/api-client/src/routes/blobs/blobDownloadBody.ts), [blob attachment service](./developer/client-sdk/configuration/services.md#blob-attachment-service)). | Memory grows with the attachment. |
 | Downloads and printing | Platform-set: WebViews have no download destination and no print dialog. | Each WebView shell injects a native file saver, since the browser's download-link click does nothing there ([host ports](../packages/client-sdk/src/client/host/README.md)). | — |
 | Native cache directory | Platform-set: the operating system may reclaim it. | Decrypted share and preview copies are staged there and cleared by `clearNativeCache` ([`capacitorFileSaver.ts`](../packages/app-capacitor/src/files/capacitorFileSaver.ts)). | A reclaimed copy is staged again when next needed. |
 
@@ -140,7 +140,7 @@ Values follow the
 
 - **Request rate.** Most session API routes have no per-client rate limit. The
   re-cite pass's cap and pacing are
-  [advisory SDK limits](./security-guarantees/properties.md#held-descendant-re-citation);
+  [advisory SDK limits](./security-guarantees/access-and-content.md#held-descendant-re-citation);
   only two-factor lockout, [sockets per session](./limits-hard.md#realtime), and
   the [device-state commit and device-pairing creation limits](./limits-hard.md#user-device-chains)
   answer 429.

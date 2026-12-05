@@ -66,7 +66,7 @@ Admins and group heads, and admits their checkpoints together. A private lease
 and generation guard enclose planning, dispatch and acknowledgement; escaped
 reference-selection or retention callbacks expire when the operation returns.
 Best-effort
-[descendant recitations](../../security-guarantees/properties.md#held-descendant-re-citation)
+[descendant recitations](../../security-guarantees/access-and-content.md#held-descendant-re-citation)
 run only after exact durable acknowledgement and follow the session lifetime, so
 releasing private-key custody does not cancel that post-commit work. A session
 change still stops it.

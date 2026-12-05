@@ -436,7 +436,8 @@ content-key epoch.
 Local-first creation queues local intents, not fake access hashes. The SDK's
 durable outbox (`local_intents`) holds container creates, container moves, and
 document placements, one intent per lane and subject, [replayed in creation
-order](../sync/client-sync-ordering.md#structural-phase). An intent records its
+order](../sync/client-sync-ordering/structural-phase.md#structural-phase). An
+intent records its
 target, sync status, and, once a create is accepted, the remote container id and
 metadata access-state hash.
 

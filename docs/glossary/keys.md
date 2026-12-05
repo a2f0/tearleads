@@ -52,7 +52,7 @@ which makes the bridge log ground truth for rebuilding a damaged keyring via
 Related docs:
 
 - [keying-design.md](../keying-design/container-keks.md#container-key-epoch-database-row)
-- [security-guarantees.md](../security-guarantees/properties.md#content-confidentiality)
+- [security-guarantees.md](../security-guarantees/access-and-content.md#content-confidentiality)
 
 ## Content Key
 
@@ -77,7 +77,7 @@ document bundle also declares its epoch's
 Related docs:
 
 - [protocol-specification.md](../protocol-specification/container-access.md#document-link-and-sync-protocol)
-- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md#protocol-shape)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol/protocol-and-planes.md#protocol-shape)
 
 ## Content-Key Commitment
 
@@ -136,7 +136,7 @@ from that root.
 Related docs:
 
 - [developer/client-sdk.md](../developer/client-sdk/local-keyring.md#local-keyring)
-- [security-guarantees.md](../security-guarantees/properties.md#local-at-rest-key-wrapping)
+- [security-guarantees.md](../security-guarantees/access-and-content.md#local-at-rest-key-wrapping)
 
 ## Member Envelope
 
@@ -147,7 +147,7 @@ active direct membership projection and recipient key fingerprints.
 Related docs:
 
 - [protocol-specification.md](../protocol-specification/identity-and-policy.md#principal-policy-protocol)
-- [security-guarantees.md](../security-guarantees/properties.md#member-envelope-binding)
+- [security-guarantees.md](../security-guarantees/identity-and-policy.md#member-envelope-binding)
 
 ## Rekey
 
@@ -170,7 +170,7 @@ re-encrypting document content.
 Related docs:
 
 - [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md#rewrap-reuses-the-active-dek)
-- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md#protocol-shape)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol/protocol-and-planes.md#protocol-shape)
 
 ## Rotate
 

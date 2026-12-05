@@ -13,7 +13,7 @@ crash recovery across multi-request sync flows see
 Explorer exposes orphaned documents in a read-only **Recovery** collection
 scoped to the active [organization](../glossary/principals.md#organization):
 
-- **Last-link orphans** ([edge cases row 3](./edge-cases.md#edge-cases)):
+- **Last-link orphans** ([edge cases row 3](./edge-cases/scenarios.md#edge-cases)):
   documents whose `container_id` is `NULL` with no surviving link in
   `document_container_projection`, whether detached by a container tombstone
   cascade or created locally before receiving a first container.
@@ -151,7 +151,8 @@ after byte deletion succeeds; failed deletes defer 30 seconds in memory and
 remain durably queued for the next connection.
 
 Remote deletion also invalidates the store's `localWriteGeneration` inside the
-serialized mutation (and [discard](./edge-cases.md#edge-cases) bumps it before
+serialized mutation (and [discard](./edge-cases/scenarios.md#edge-cases) bumps
+it before
 draining the write chain); direct SDK delete and container-purge paths rely on
 the resurrect guard
 ([`documentPersistGuards.ts`](../../packages/client-sdk/src/workflows/documents/documentPersistGuards.ts))

@@ -165,7 +165,7 @@ local work from shared folders with inaccessible parents.
 `saveContainerDocumentWatermark`: it stores a listing's cursor and settled mark
 ([`ContainerDocumentListingRecord`](container-contents/documentDiscovery/documentDiscoveryTypes.ts),
 a root export) in one statement, so a lane a reload cut short stays
-[owed](../../../../docs/developer/client-sdk/device-first.md#owed-document-lanes).
+[owed](../../../../docs/developer/client-sdk/device-first/architecture.md#owed-document-lanes).
 
 ### Explorer hydration and pending downloads
 

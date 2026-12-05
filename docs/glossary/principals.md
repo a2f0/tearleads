@@ -82,7 +82,7 @@ are missing or stale.
 Related docs:
 
 - [access-plane.md](../access-plane.md#principals)
-- [security-guarantees.md](../security-guarantees/properties.md#managed-grants-fail-closed)
+- [security-guarantees.md](../security-guarantees/identity-and-policy.md#managed-grants-fail-closed)
 
 ## Organization
 
@@ -111,7 +111,7 @@ the API verifies that authority.
 Related docs:
 
 - [access-plane.md](../access-plane.md#principals)
-- [security-guarantees.md](../security-guarantees/properties.md#admin-signer-authorization)
+- [security-guarantees.md](../security-guarantees/identity-and-policy.md#admin-signer-authorization)
 
 ## Organization Members Group
 
@@ -189,4 +189,4 @@ including during role changes or principal-key rotation.
 Related docs:
 
 - [protocol-specification.md](../protocol-specification/identity-and-policy.md#principal-policy-protocol)
-- [security-guarantees.md](../security-guarantees/properties.md#principal-policy-integrity)
+- [security-guarantees.md](../security-guarantees/identity-and-policy.md#principal-policy-integrity)

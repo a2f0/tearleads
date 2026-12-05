@@ -289,7 +289,7 @@ local application.
   generation and container; incremental, partial or earlier-lifecycle listings
   cannot substitute for it.
 - A start whose connection is never acknowledged lists only the document lanes
-  an earlier boot left [owed](../developer/client-sdk/device-first.md#owed-document-lanes):
+  an earlier boot left [owed](../developer/client-sdk/device-first/architecture.md#owed-document-lanes):
   never settled by an applied listing, holding staged candidates, or named by a
   request a tree listing recorded. The resume lists up to four lanes per
   batched request, so a reload that cuts discovery short costs one listing per
@@ -341,7 +341,7 @@ local application.
   processed cursor does not cover owes its metadata document one read, so a
   lost metadata hint is
   recovered at the next reconnect, restart or refresh
-  ([container metadata under lost hints](./client-sync-ordering.md#container-metadata-under-lost-hints)).
+  ([container metadata under lost hints](./client-sync-ordering/structural-phase.md#container-metadata-under-lost-hints)).
   A listing whose metadata nobody else edited owes none, nor does one whose
   only new updates this device voided, so the budgets below are unchanged.
 
