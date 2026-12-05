@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { MAX_USER_DEVICE_STATE_VERSION } from "@tearleads/validators/util";
+import {
+  MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION,
+  MAX_DEVICE_SIGNED_USER_LIFETIME_DEVICES,
+  MAX_USER_DEVICE_STATE_VERSION,
+} from "@tearleads/validators/util";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import { KeyingVerificationError } from "../index";
 import {
@@ -252,6 +256,63 @@ test("the root identity overrides a stolen device that revoked the others", asyn
     chain.author({ add: createUserDevices(1), signer: stolen }),
     "unauthorized",
   );
+});
+
+test("root recovers into reserved headroom after a compromised device hits device-signed caps", async () => {
+  const [stolen, replacement] = createUserDevices(2);
+  if (!stolen || !replacement) throw new Error("missing device");
+  const chain = await UserDeviceChainFixture.start(stolen);
+  const base = chain.verified;
+  const [template] = base.devices;
+  if (!template) throw new Error("missing device");
+
+  const retired = Array.from(
+    { length: MAX_DEVICE_SIGNED_USER_LIFETIME_DEVICES - base.devices.length },
+    (_, index) => ({
+      ...template,
+      deviceId: crypto.randomUUID(),
+      signingKeyFingerprint: `a${index.toString(16).padStart(63, "0")}`,
+      encapsulationKeyFingerprint: `b${index.toString(16).padStart(63, "0")}`,
+      removedVersion: 1,
+    }),
+  );
+  chain.progress = {
+    ...base,
+    head: {
+      ...base.head,
+      version: MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION,
+    },
+    stateHashes: Array.from(
+      { length: MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION },
+      (_, index) =>
+        index === MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION - 1
+          ? (base.stateHashes[0] ?? "c".repeat(64))
+          : `d${index.toString(16).padStart(63, "0")}`,
+    ),
+    devices: [...retired, ...base.devices],
+  };
+
+  // The compromised device cannot spend root-reserved headroom.
+  await expectRejection(
+    chain.author({ add: [replacement], signer: stolen }),
+    "unauthorized",
+  );
+  await expectRejection(
+    chain.author({ remove: [stolen], signer: stolen }),
+    "unauthorized",
+  );
+
+  // The root identity revokes the compromised device and enrolls a replacement
+  // in a single state inside the reserved headroom.
+  const recovered = await chain.apply({ remove: [stolen], add: [replacement] });
+  expect(recovered.progress.head).toMatchObject({
+    version: MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION + 1,
+    keyEpoch: 2,
+    signerKind: "root",
+  });
+  expect(activeUserDevices(recovered.progress).map((d) => d.deviceId)).toEqual([
+    replacement.deviceId,
+  ]);
 });
 
 test("the recovery key recovers every key epoch with no device left", async () => {

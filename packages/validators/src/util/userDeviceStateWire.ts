@@ -29,6 +29,16 @@ export const MAX_USER_DEVICES = 32;
  */
 export const MAX_USER_KEY_EPOCH = 4096;
 
+/**
+ * Lower caps enforced on device-signed transitions, reserving headroom
+ * exclusively for root-signed recovery states (#3619). A compromised active
+ * device can burn only up to these limits and can never lock out the recovery
+ * phrase from revoking it and enrolling a replacement.
+ */
+export const MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION = 7168;
+export const MAX_DEVICE_SIGNED_USER_LIFETIME_DEVICES = 896;
+export const MAX_DEVICE_SIGNED_USER_KEY_EPOCH = 3584;
+
 /** The per-epoch secret every active device and the recovery key unwrap. */
 export const USER_KEY_EPOCH_SECRET_BYTES = 32;
 

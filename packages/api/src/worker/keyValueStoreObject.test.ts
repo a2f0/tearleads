@@ -148,3 +148,20 @@ test("the alarm sweeps expired rows and re-arms itself", async () => {
   expect(store.smembers("s", null)).toEqual(["n"]);
   expect(store.get("a")).toBeNull();
 });
+
+test("incrementWindow atomically counts within a fixed window and resets after expiry", () => {
+  const { store } = createStore();
+  expect(store.incrementWindow("rate:a", 60)).toBe(1);
+  setSystemTime(new Date("2026-10-11T12:00:30.000Z"));
+  expect(store.incrementWindow("rate:a", 60)).toBe(2);
+  // Expiry stays anchored to the first request in the window, not extended.
+  setSystemTime(new Date("2026-10-11T12:00:59.000Z"));
+  expect(store.incrementWindow("rate:a", 60)).toBe(3);
+  setSystemTime(new Date("2026-10-11T12:01:00.000Z"));
+  expect(store.incrementWindow("rate:a", 60)).toBe(1);
+  // A non-numeric or non-expiring value resets cleanly to a fresh window.
+  store.set("rate:a", "not-a-number", 60);
+  expect(store.incrementWindow("rate:a", 60)).toBe(1);
+  store.set("rate:a", "42");
+  expect(store.incrementWindow("rate:a", 60)).toBe(1);
+});

@@ -135,7 +135,7 @@ export type paths = {
         get?: never;
         /**
          * Commit the next user device state
-         * @description Appends one signed state to the signed-in user's device chain: genesis, which the root identity signs, or a successor that pairs a device, removes one, or rotates the user encryption key. The server verifies the state against the registered root identity and the stored chain, and that the key envelopes and sealed keyring are the ones the state signs. A state that does not extend the current head returns 409; sending the stored head again succeeds without change. One a signer may not make returns 403, and any other invalid state 400.
+         * @description Appends one signed state to the signed-in user's device chain: genesis, which the root identity signs, or a successor that pairs a device, removes one, or rotates the user encryption key. The server verifies the state against the registered root identity and the stored chain, and that the key envelopes and sealed keyring are the ones the state signs. A state that does not extend the current head returns 409; sending the stored head again succeeds without change. One a signer may not make (including device-signed states past the root-reserved headroom) returns 403, rapid commits return 429, and any other invalid state returns 400.
          */
         put: operations["auth.deviceState.commit"];
         post?: never;
@@ -6838,6 +6838,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserDeviceStateErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Internal Server Error */

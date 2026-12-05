@@ -1,4 +1,9 @@
-import { MAX_USER_LIFETIME_DEVICES } from "@tearleads/validators/util";
+import {
+  MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION,
+  MAX_DEVICE_SIGNED_USER_KEY_EPOCH,
+  MAX_DEVICE_SIGNED_USER_LIFETIME_DEVICES,
+  MAX_USER_LIFETIME_DEVICES,
+} from "@tearleads/validators/util";
 import { throwVerification } from "../core/shared";
 import type { KeyingVerificationCode } from "../core/verificationError";
 import type {
@@ -18,12 +23,15 @@ import type {
  *   adds cannot sign that state.
  * - A device's keys never change, and a removed device id or key never
  *   returns. A chain holds a bounded number of devices over its lifetime.
+ * - Device-signed states stop below the lifetime version, device, and key-epoch
+ *   caps so headroom remains exclusively for root-signed recovery (#3619).
  * - Removing a device opens a new key epoch under a key the chain has never
  *   used, so the removed device cannot unwrap what is wrapped afterwards. The
  *   key epoch otherwise stays, or advances by one under a new key.
  */
 export type UserDeviceStateTransitionMismatch =
   | "device_added_at_mismatch"
+  | "device_cap_requires_root"
   | "device_identity_changed"
   | "device_key_reuse"
   | "device_lifetime_limit"
@@ -45,6 +53,7 @@ const mismatchCodes: Record<
   KeyingVerificationCode
 > = {
   device_added_at_mismatch: "invalid_shape",
+  device_cap_requires_root: "unauthorized",
   device_identity_changed: "hash_mismatch",
   device_key_reuse: "duplicate_entry",
   device_lifetime_limit: "invalid_shape",
@@ -81,6 +90,24 @@ export function addedUserDevices(
   return next.devices.filter((device) => !active.has(device.deviceId));
 }
 
+function deviceLifetimeLimitMismatch(
+  everHeldCount: number,
+  addedCount: number,
+  signerKind: UnsignedUserDeviceState["signerKind"],
+): UserDeviceStateTransitionMismatch | null {
+  if (addedCount === 0) return null;
+  if (everHeldCount + addedCount > MAX_USER_LIFETIME_DEVICES) {
+    return "device_lifetime_limit";
+  }
+  if (
+    signerKind === "device" &&
+    everHeldCount + addedCount > MAX_DEVICE_SIGNED_USER_LIFETIME_DEVICES
+  ) {
+    return "device_cap_requires_root";
+  }
+  return null;
+}
+
 function deviceMismatch(
   previous: UserDeviceChainProgress | null,
   next: UnsignedUserDeviceState,
@@ -95,9 +122,12 @@ function deviceMismatch(
     previous?.keyEpochs.map((epoch) => epoch.userEncryptionKeyFingerprint),
   );
   const added = next.devices.filter((device) => !active.has(device.deviceId));
-  if (everHeld.length + added.length > MAX_USER_LIFETIME_DEVICES) {
-    return "device_lifetime_limit";
-  }
+  const limitMismatch = deviceLifetimeLimitMismatch(
+    everHeld.length,
+    added.length,
+    next.signerKind,
+  );
+  if (limitMismatch) return limitMismatch;
   for (const device of next.devices) {
     const held = active.get(device.deviceId);
     if (held) {
@@ -154,6 +184,26 @@ function keyEpochMismatch(
   return used.has(next.userEncryptionKeyFingerprint) ? "key_reuse" : null;
 }
 
+function deviceSignerMismatch(
+  previous: UserDeviceChainProgress,
+  next: UnsignedUserDeviceState,
+): UserDeviceStateTransitionMismatch | null {
+  if (next.signerKind !== "device") return null;
+  const activeSigner = activeUserDevices(previous).some(
+    (device) =>
+      device.deviceId === next.signerDeviceId &&
+      device.signingKeyFingerprint === next.signerKeyFingerprint,
+  );
+  if (!activeSigner) return "signer_not_active";
+  if (
+    next.version > MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION ||
+    next.keyEpoch > MAX_DEVICE_SIGNED_USER_KEY_EPOCH
+  ) {
+    return "device_cap_requires_root";
+  }
+  return null;
+}
+
 /**
  * Pure: decides from a verified chain and a normalized candidate alone. It
  * checks no signature and no key material; `advanceUserDeviceChain` does.
@@ -181,17 +231,11 @@ export function getUserDeviceStateTransitionMismatch(input: {
   if (next.prevStateHash !== previous.stateHashes.at(-1)) {
     return "previous_hash_mismatch";
   }
-  if (
-    next.signerKind === "device" &&
-    !activeUserDevices(previous).some(
-      (device) =>
-        device.deviceId === next.signerDeviceId &&
-        device.signingKeyFingerprint === next.signerKeyFingerprint,
-    )
-  ) {
-    return "signer_not_active";
-  }
-  return deviceMismatch(previous, next) ?? keyEpochMismatch(previous, next);
+  return (
+    deviceSignerMismatch(previous, next) ??
+    deviceMismatch(previous, next) ??
+    keyEpochMismatch(previous, next)
+  );
 }
 
 export function throwUserDeviceStateTransitionError(

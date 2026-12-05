@@ -13,7 +13,16 @@ export function createServiceTestRuntime(
     readonly blobObjectStore?: BlobObjectStore;
   } = {},
 ): ApiServiceRuntime {
-  const values = new Map<string, string>();
+  const values = new Map<string, { expiresAt: number | null; value: string }>();
+  const readLive = (key: string) => {
+    const entry = values.get(key);
+    if (!entry) return null;
+    if (entry.expiresAt !== null && entry.expiresAt <= Date.now()) {
+      values.delete(key);
+      return null;
+    }
+    return entry;
+  };
 
   return {
     identityTrustDomain: API_TEST_IDENTITY_TRUST_DOMAIN,
@@ -28,14 +37,37 @@ export function createServiceTestRuntime(
       del: async (key) => {
         values.delete(key);
       },
-      get: async (key) => values.get(key) ?? null,
+      get: async (key) => readLive(key)?.value ?? null,
       getdel: async (key) => {
-        const value = values.get(key) ?? null;
+        const value = readLive(key)?.value ?? null;
         values.delete(key);
         return value;
       },
-      set: async (key, value) => {
-        values.set(key, value);
+      incrementWindow: async (key, windowSeconds) => {
+        const entry = readLive(key);
+        const current = entry ? Number.parseInt(entry.value, 10) : Number.NaN;
+        if (
+          entry &&
+          /^\d+$/.test(entry.value) &&
+          Number.isSafeInteger(current) &&
+          entry.expiresAt !== null
+        ) {
+          const next = current + 1;
+          entry.value = String(next);
+          return next;
+        }
+        values.set(key, {
+          expiresAt: Date.now() + windowSeconds * 1000,
+          value: "1",
+        });
+        return 1;
+      },
+      set: async (key, value, ttlSeconds) => {
+        values.set(key, {
+          expiresAt:
+            ttlSeconds === undefined ? null : Date.now() + ttlSeconds * 1000,
+          value,
+        });
       },
     },
     sessionTokenIssuer: {

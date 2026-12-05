@@ -1,5 +1,7 @@
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
+  MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION,
+  MAX_DEVICE_SIGNED_USER_KEY_EPOCH,
   MAX_USER_DEVICE_STATE_VERSION,
   MAX_USER_DEVICES,
   MAX_USER_KEY_EPOCH,
@@ -167,6 +169,15 @@ function assertSigner(state: UnsignedUserDeviceState): void {
     throwVerification(
       "signer_mismatch",
       `${LABEL} names a device signer inconsistent with its devices`,
+    );
+  }
+  if (
+    state.version > MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION ||
+    state.keyEpoch > MAX_DEVICE_SIGNED_USER_KEY_EPOCH
+  ) {
+    throwVerification(
+      "unauthorized",
+      `${LABEL} version or key epoch is reserved for the root identity`,
     );
   }
 }

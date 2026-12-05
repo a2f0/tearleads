@@ -19,12 +19,14 @@ import {
   deadlined,
   MAX_ATTEMPTS,
   readOwnChain,
-  resolveChainMutationSigner,
-  resolveRecoveryTarget,
   rootIdentity,
   scopeOf,
   standing,
 } from "./deviceManagement";
+import {
+  resolveChainMutationSigner,
+  resolveRecoveryTarget,
+} from "./deviceMutationSigner";
 
 const TEXT_ENCODER = new TextEncoder();
 
@@ -62,14 +64,20 @@ async function attemptRename(
   if (!progress || !device || device.removedVersion !== null) {
     return { status: "not_active" };
   }
-  const head = await readVerifiedHead(input, progress);
-  if (!head) return null;
-
   const activeOwnDevice =
     stored?.status === "enrolled" &&
     standing(progress, stored.deviceId) === "active"
       ? stored
       : null;
+  const signer = resolveChainMutationSigner(input, activeOwnDevice, {
+    addedDeviceCount: 0,
+    lifetimeDeviceCount: progress.devices.length,
+    nextKeyEpoch: progress.head.keyEpoch,
+    nextVersion: progress.head.version + 1,
+  });
+
+  const head = await readVerifiedHead(input, progress);
+  if (!head) return null;
 
   const keyEpochSecrets = await recoverUserKeyEpochSecrets({
     verified: head,
@@ -83,7 +91,7 @@ async function attemptRename(
     removeDeviceIds: [],
     updateDeviceLabels: { [deviceId]: label },
     keyEpochSecrets,
-    signer: resolveChainMutationSigner(input, activeOwnDevice),
+    signer,
     signedAt: new Date().toISOString(),
   });
   if (!input.isCurrent()) throw new Unavailable("the sign-in ended");

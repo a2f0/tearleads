@@ -22,6 +22,10 @@ import {
   readVerifiedHead,
   Unavailable,
 } from "./deviceEnrollment";
+import {
+  resolveChainMutationSigner,
+  resolveRecoveryTarget,
+} from "./deviceMutationSigner";
 
 /**
  * Lists and removes the devices of the signed-in user's device chain (#3503).
@@ -90,62 +94,6 @@ export function rootIdentity(input: DeviceEnrollmentInput): UserRootIdentity {
     rootSigningPublicKey,
     rootRecoveryPublicKey,
   };
-}
-
-export function resolveRecoveryTarget(
-  input: DeviceEnrollmentInput,
-  activeOwnDevice: Extract<
-    Awaited<ReturnType<typeof loadUserDeviceEnrollment>>,
-    { readonly status: "enrolled" }
-  > | null,
-): { readonly deviceId: string | null; readonly secretKey: Uint8Array } {
-  if (activeOwnDevice) {
-    return {
-      deviceId: activeOwnDevice.deviceId,
-      secretKey: activeOwnDevice.encapsulationKeyPair.secretKey,
-    };
-  }
-  if (input.rootRecoveryKeyPair) {
-    return {
-      deviceId: null,
-      secretKey: input.rootRecoveryKeyPair.secretKey,
-    };
-  }
-  throw new Unavailable(
-    "active device keys are required to unwrap user key epochs",
-  );
-}
-
-export function resolveChainMutationSigner(
-  input: DeviceEnrollmentInput,
-  activeOwnDevice: Extract<
-    Awaited<ReturnType<typeof loadUserDeviceEnrollment>>,
-    { readonly status: "enrolled" }
-  > | null,
-):
-  | {
-      readonly kind: "device";
-      readonly deviceId: string;
-      readonly signingPrivateKey: Uint8Array;
-    }
-  | {
-      readonly kind: "root";
-      readonly signingPrivateKey: Uint8Array;
-    } {
-  if (activeOwnDevice) {
-    return {
-      kind: "device",
-      deviceId: activeOwnDevice.deviceId,
-      signingPrivateKey: activeOwnDevice.signingKeyPair.signingPrivateKey,
-    };
-  }
-  if (input.rootSigningKeyPair) {
-    return {
-      kind: "root",
-      signingPrivateKey: input.rootSigningKeyPair.signingPrivateKey,
-    };
-  }
-  throw new Unavailable("active device keys are required to update devices");
 }
 
 export function scopeOf(input: DeviceEnrollmentInput) {
@@ -397,13 +345,19 @@ async function attemptRemoval(
   if (!progress || !device || device.removedVersion !== null) {
     return { status: "not_active" };
   }
-  const head = await readVerifiedHead(input, progress);
-  if (!head) return null;
   const activeOwnDevice =
     stored?.status === "enrolled" &&
     standing(progress, stored.deviceId) === "active"
       ? stored
       : null;
+  const signer = resolveChainMutationSigner(input, activeOwnDevice, {
+    addedDeviceCount: 0,
+    lifetimeDeviceCount: progress.devices.length,
+    nextKeyEpoch: progress.head.keyEpoch + 1,
+    nextVersion: progress.head.version + 1,
+  });
+  const head = await readVerifiedHead(input, progress);
+  if (!head) return null;
   // A removal starts a key epoch the removed device's key never unwraps.
   const keyEpochSecrets = [
     ...(await recoverUserKeyEpochSecrets({
@@ -418,7 +372,7 @@ async function attemptRemoval(
     addDevices: [],
     removeDeviceIds: [deviceId],
     keyEpochSecrets,
-    signer: resolveChainMutationSigner(input, activeOwnDevice),
+    signer,
     signedAt: new Date().toISOString(),
   });
   if (!input.isCurrent()) throw new Unavailable("the sign-in ended");

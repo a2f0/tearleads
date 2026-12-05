@@ -20,6 +20,7 @@ import type {
 import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { ApiServiceRuntime } from "../runtime";
+import { consumeFixedWindowQuota } from "./fixedWindowRateLimit";
 
 const TEXT_ENCODER = new TextEncoder();
 
@@ -115,69 +116,23 @@ function parseStoredStatus(raw: string | null): StoredPairingStatus | null {
   }
 }
 
-const rateLimitQueues = new Map<string, Promise<void>>();
-
-async function serializeRateLimitBucket<T>(
-  bucket: string,
-  operation: () => Promise<T>,
-): Promise<T> {
-  const previous = rateLimitQueues.get(bucket) ?? Promise.resolve();
-  let release: () => void = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const chained = previous.then(() => gate);
-  rateLimitQueues.set(bucket, chained);
-  await previous;
-  try {
-    return await operation();
-  } finally {
-    release();
-    if (rateLimitQueues.get(bucket) === chained) {
-      rateLimitQueues.delete(bucket);
-    }
-  }
-}
-
 async function enforcePairingCreateRateLimit(
   runtime: ApiServiceRuntime,
   clientIp: string | null,
 ): Promise<void> {
   // Always apply a rate-limit bucket (fail closed even if edge/socket IP is absent).
   const bucket = clientIp ?? "unattributed";
-  await serializeRateLimitBucket(bucket, async () => {
-    const key = `${RATE_LIMIT_KEY_PREFIX}${bucket}`;
-    const nowMs = Date.now();
-    const windowMs = DEVICE_PAIRING_RATE_LIMIT_WINDOW_SECONDS * 1000;
-    const raw = await runtime.keyValueStore.get(key);
-    let count = 0;
-    let resetAtMs = nowMs + windowMs;
-    if (raw) {
-      try {
-        const parsed = z
-          .object({ count: z.number(), resetAtMs: z.number() })
-          .safeParse(JSON.parse(raw));
-        if (parsed.success && parsed.data.resetAtMs > nowMs) {
-          count = parsed.data.count;
-          resetAtMs = parsed.data.resetAtMs;
-        }
-      } catch {
-        // Malformed bucket resets cleanly.
-      }
-    }
-    if (count >= DEVICE_PAIRING_RATE_LIMIT_MAX_REQUESTS) {
-      throw new DevicePairingError(
-        429,
-        "Too many device pairing requests; try again shortly",
-      );
-    }
-    const ttlSeconds = Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000));
-    await runtime.keyValueStore.set(
-      key,
-      JSON.stringify({ count: count + 1, resetAtMs }),
-      ttlSeconds,
-    );
+  const allowed = await consumeFixedWindowQuota(runtime.keyValueStore, {
+    key: `${RATE_LIMIT_KEY_PREFIX}${bucket}`,
+    maxRequests: DEVICE_PAIRING_RATE_LIMIT_MAX_REQUESTS,
+    windowSeconds: DEVICE_PAIRING_RATE_LIMIT_WINDOW_SECONDS,
   });
+  if (!allowed) {
+    throw new DevicePairingError(
+      429,
+      "Too many device pairing requests; try again shortly",
+    );
+  }
 }
 
 /** Opens a short-lived pairing rendezvous for a new device's self-signed keys. */
