@@ -117,9 +117,9 @@ async function loadExistingContainerIds(
 async function loadIntentLinkTargetsByOperation(
   execSql: ExecSql,
   intentIds: ReadonlyArray<string>,
-) {
+): Promise<{ addedTargets: string[]; removedTargets: string[] }> {
   if (intentIds.length === 0) {
-    return { addedTargets: [] as string[], removedTargets: [] as string[] };
+    return { addedTargets: [], removedTargets: [] };
   }
   const rows = await getClientSQLitePersistenceRuntime(execSql)
     .db.select({
