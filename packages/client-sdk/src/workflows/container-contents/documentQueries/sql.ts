@@ -4,7 +4,9 @@ import {
   DOCUMENT_SYNC_STATE_COLUMNS_SQL,
   getContainerContentsDocumentPendingStateCtes,
   getDocumentPendingStateJoinsSql,
+  intentHasLastErrorRankCaseSql,
   intentSyncStatusFallbackCaseSql,
+  intentSyncStatusRankCaseSql,
   KNOWN_CREATE_HOLD_KINDS_SQL,
 } from "./documentSyncStateSql";
 import { hydratedProjectionSql } from "./hydrationSql";
@@ -266,8 +268,8 @@ export function getContainerContentsContainerItemsBaseSql(
         ROW_NUMBER() OVER (
           PARTITION BY subject_id
           ORDER BY
-            CASE WHEN sync_status = 'blocked' THEN 0 ELSE 1 END ASC,
-            CASE WHEN last_error IS NOT NULL AND last_error != '' THEN 0 ELSE 1 END ASC,
+            ${intentSyncStatusRankCaseSql("sync_status")} ASC,
+            ${intentHasLastErrorRankCaseSql("last_error")} ASC,
             updated_at DESC,
             id DESC
         ) AS rn
@@ -295,22 +297,38 @@ export function getContainerContentsContainerItemsBaseSql(
         COALESCE(container_updates.pending_update_count, 0) AS pending_update_count,
         0 AS pending_attachment_count,
         0 AS pending_attachment_bytes,
-        COALESCE(
-          NULLIF(create_intent.last_error, ''),
-          NULLIF(move_intent.last_error, ''),
-          container_metadata.sync_failure_message
-        ) AS sync_last_error,
-        COALESCE(
-          CASE
-            WHEN create_intent.hold_kind IN (${KNOWN_CREATE_HOLD_KINDS_SQL})
-            THEN create_intent.hold_kind
-            ELSE NULL
-          END,
-          NULLIF(create_intent.failure_code, ''),
-          NULLIF(move_intent.failure_code, ''),
-          ${intentSyncStatusFallbackCaseSql("move_intent.sync_status")},
-          container_metadata.sync_failure_code
-        ) AS sync_refusal_code,
+        CASE
+          WHEN create_intent.hold_kind IN (${KNOWN_CREATE_HOLD_KINDS_SQL})
+            OR NULLIF(create_intent.failure_code, '') IS NOT NULL
+            OR NULLIF(create_intent.last_error, '') IS NOT NULL
+          THEN NULLIF(create_intent.last_error, '')
+          WHEN NULLIF(move_intent.failure_code, '') IS NOT NULL
+            OR ${intentSyncStatusFallbackCaseSql("move_intent.sync_status")} IS NOT NULL
+            OR NULLIF(move_intent.last_error, '') IS NOT NULL
+          THEN NULLIF(move_intent.last_error, '')
+          ELSE container_metadata.sync_failure_message
+        END AS sync_last_error,
+        CASE
+          WHEN create_intent.hold_kind IN (${KNOWN_CREATE_HOLD_KINDS_SQL})
+            OR NULLIF(create_intent.failure_code, '') IS NOT NULL
+            OR NULLIF(create_intent.last_error, '') IS NOT NULL
+          THEN COALESCE(
+            CASE
+              WHEN create_intent.hold_kind IN (${KNOWN_CREATE_HOLD_KINDS_SQL})
+              THEN create_intent.hold_kind
+              ELSE NULL
+            END,
+            NULLIF(create_intent.failure_code, '')
+          )
+          WHEN NULLIF(move_intent.failure_code, '') IS NOT NULL
+            OR ${intentSyncStatusFallbackCaseSql("move_intent.sync_status")} IS NOT NULL
+            OR NULLIF(move_intent.last_error, '') IS NOT NULL
+          THEN COALESCE(
+            NULLIF(move_intent.failure_code, ''),
+            ${intentSyncStatusFallbackCaseSql("move_intent.sync_status")}
+          )
+          ELSE container_metadata.sync_failure_code
+        END AS sync_refusal_code,
         CASE
           WHEN create_intent.hold_kind IN (${KNOWN_CREATE_HOLD_KINDS_SQL})
             OR create_intent.failure_code = 'foreign_container_create'

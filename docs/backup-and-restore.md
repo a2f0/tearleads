@@ -123,9 +123,7 @@ inside that same transaction: schema step 22 drops the retired pre-C1
 `document_rotation_availability` and `document_staged_baseline_uploads` tables
 and clears legacy `rotation` Loro window markers, while schema step 23 adds
 typed refusal columns (`documents.sync_failure_code` and
-`local_intents.failure_code`) and the `local_sync_notices` table. Refusal codes
-travel with queued work in backups, while `local_sync_notices` is device-local
-and excluded from exports and restores alongside device enrollment state. If
+`local_intents.failure_code`) that travel with queued work in backups. If
 that transaction fails, SQLite rolls it back and the SDK attempts to undo each
 attachment write. Only the bytes included in the file can be recovered from it.
 [Database restore](../packages/client-sdk/src/workflows/backup/backupDatabase.ts),

@@ -98,11 +98,19 @@ test("classifies HTTP and workflow refusals into exact typed codes", () => {
   expect(
     classifySyncSubmitRefusal({ message: "Internal error", status: 500 }),
   ).toBe("server_rejected");
+  // Unknown or forged server codes matching client refusal names do not bypass classification.
   expect(
     classifySyncSubmitRefusal({
-      code: "rekey_attempts_exhausted",
+      code: "remotely_purged",
+      message: "Unexpected error",
+      status: 500,
+    }),
+  ).toBe("server_rejected");
+  expect(
+    classifySyncSubmitRefusal({
+      code: "document_sync_rekey_exhausted",
       message: "Exhausted",
-      status: null,
+      status: 409,
     }),
   ).toBe("rekey_attempts_exhausted");
 });

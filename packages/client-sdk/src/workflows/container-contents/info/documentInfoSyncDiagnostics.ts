@@ -21,6 +21,10 @@ import {
   type SyncRefusalCode,
 } from "../../../data/sync/syncAttention";
 import {
+  intentHasLastErrorRankCaseSql,
+  intentSyncStatusRankCaseSql,
+} from "../documentQueries/documentSyncStateSql";
+import {
   type ContainerDocumentObjectSyncStatus,
   createContainerDocumentObjectSyncState,
 } from "../syncState";
@@ -98,8 +102,8 @@ async function queryDocumentInfoSyncRows(execSql: ExecSql, localId: string) {
         ),
       )
       .orderBy(
-        sql`CASE ${localIntents.syncStatus} WHEN 'unavailable' THEN 0 WHEN 'blocked' THEN 1 WHEN 'denied' THEN 2 ELSE 3 END`,
-        sql`CASE WHEN ${localIntents.lastError} IS NOT NULL AND ${localIntents.lastError} != '' THEN 0 ELSE 1 END`,
+        sql.raw(intentSyncStatusRankCaseSql("sync_status")),
+        sql.raw(intentHasLastErrorRankCaseSql("last_error")),
         desc(localIntents.updatedAt),
         desc(localIntents.id),
       )
@@ -142,13 +146,19 @@ export async function loadDocumentInfoSyncDiagnostics(input: {
 
   const docFailure = docRows[0];
   const placementIntent = intentRows[0];
-  const lastError =
-    (placementIntent?.lastError?.trim() ? placementIntent.lastError : null) ??
-    docFailure?.syncFailureMessage ??
-    null;
-  const refusalCode =
-    resolvePlacementIntentRefusalCode(placementIntent) ??
-    parseSyncRefusalCode(docFailure?.syncFailureCode);
+  const placementLastError = placementIntent?.lastError?.trim()
+    ? placementIntent.lastError
+    : null;
+  const placementRefusalCode =
+    resolvePlacementIntentRefusalCode(placementIntent);
+  const usePlacementFailure =
+    placementLastError !== null || placementRefusalCode !== null;
+  const lastError = usePlacementFailure
+    ? placementLastError
+    : (docFailure?.syncFailureMessage ?? null);
+  const refusalCode = usePlacementFailure
+    ? placementRefusalCode
+    : parseSyncRefusalCode(docFailure?.syncFailureCode);
   const syncState = createContainerDocumentObjectSyncState({
     blocked:
       placementIntent?.syncStatus === "blocked" ||
@@ -165,10 +175,9 @@ export async function loadDocumentInfoSyncDiagnostics(input: {
   return {
     peerPreemptionCount: Number(preemptionRows[0]?.total ?? 0),
     syncCategory: syncState.category,
-    syncFailureAttemptedAt:
-      placementIntent?.lastAttemptedAt ??
-      docFailure?.syncFailureAttemptedAt ??
-      null,
+    syncFailureAttemptedAt: usePlacementFailure
+      ? (placementIntent?.lastAttemptedAt ?? null)
+      : (docFailure?.syncFailureAttemptedAt ?? null),
     syncFailureCode: syncState.refusalCode,
     syncFailureMessage: syncState.lastError,
     syncStatus: syncState.status,

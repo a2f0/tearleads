@@ -466,7 +466,10 @@ export class DocumentMoveIntentRepository {
       // resolvable organization are included (device-first shapes).
       await lockedExecSql(
         `UPDATE local_intents
-         SET sync_status = 'pending', updated_at = ?
+         SET sync_status = 'pending',
+             failure_code = NULL,
+             last_error = NULL,
+             updated_at = ?
          WHERE lane = ?
            AND sync_status = 'denied'
            AND intent_type IN (?, ?)

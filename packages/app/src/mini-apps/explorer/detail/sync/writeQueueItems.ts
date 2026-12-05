@@ -92,18 +92,44 @@ export function getWriteQueueItemName(item: PendingWriteQueueItem): string {
   return displayName.length > 0 ? displayName : item.localId;
 }
 
-/** Human-readable reason for a typed hold on a blocked operation. */
+const REFUSAL_REASON_LABELS: Record<SyncRefusalCode, string | null> = {
+  ancestor_repair_inaccessible:
+    "Sync cannot verify an inaccessible parent folder.",
+  attachment_upload_failed: "An attachment upload was rejected by the server.",
+  awaiting_parent_listing:
+    EXPLORER_LABELS.writeQueueEntryReasonAwaitingParentListing,
+  billing_paused: "Sync is paused until this organization's billing is active.",
+  carried_rekey_limit_reached:
+    "This move carries too many items to rekey in one step.",
+  destination_deleted: "The target folder was deleted on the server.",
+  foreign_container_create:
+    "This folder's remote identity belongs to another account.",
+  incoming_update_quarantined:
+    "An incoming remote update failed verification and was quarantined.",
+  key_epoch_limit: "This object reached the maximum key rotation limit.",
+  missing_local_container:
+    "Waiting for its destination folder to finish hydrating.",
+  move_access_denied: "You no longer have permission to complete this move.",
+  move_partially_applied:
+    "This move linked the new folder, but removing the previous link was refused.",
+  parent_not_synced: "Waiting for its parent folder to sync first.",
+  path_too_deep: EXPLORER_LABELS.writeQueueEntryReasonPathTooDeep,
+  peer_ownership_terminal: "Another device owns this pending sync state.",
+  rekey_attempts_exhausted: "Sync could not complete key rotation.",
+  remote_not_found_uncoded: "The remote object could not be found.",
+  remotely_purged: "This item was permanently deleted on the server.",
+  request_too_large: "Pending edits exceed the single-request sync size limit.",
+  revalidation_refused: "Remote refresh for this item was refused.",
+  server_rejected: null,
+  slot_taken: EXPLORER_LABELS.writeQueueEntryReasonSlotTaken,
+  two_factor_required:
+    "This organization requires two-factor authentication before syncing.",
+  write_access_denied: "You no longer have write access to this item.",
+};
+
+/** Human-readable reason for a typed refusal or hold on a queued operation. */
 export function getBlockedReasonLabel(code: SyncRefusalCode): string | null {
-  switch (code) {
-    case "awaiting_parent_listing":
-      return EXPLORER_LABELS.writeQueueEntryReasonAwaitingParentListing;
-    case "slot_taken":
-      return EXPLORER_LABELS.writeQueueEntryReasonSlotTaken;
-    case "path_too_deep":
-      return EXPLORER_LABELS.writeQueueEntryReasonPathTooDeep;
-    default:
-      return null;
-  }
+  return REFUSAL_REASON_LABELS[code];
 }
 
 /** The first error any of the entry's operations recorded, if one did. */

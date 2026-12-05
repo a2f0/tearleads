@@ -220,6 +220,14 @@ test("document queries, search, pending writes, and document info surface typed 
       refusalCode: "two_factor_required",
       status: "pending",
     });
+    const waitingPending = await listPendingWrites(execSql);
+    expect(
+      waitingPending.find((item) => item.localId === "local-doc-1"),
+    ).toMatchObject({
+      category: "waiting",
+      primaryRefusalCode: "two_factor_required",
+      status: "pending",
+    });
   } finally {
     close();
   }

@@ -38,7 +38,6 @@ export const containerContentsTables = [
   "dormantContainerMetadata",
   "dormantMetadataSweepRequests",
   "localIntents",
-  "localSyncNotices",
   "supersededContainerBindings",
   "verifiedSessionRoots",
 ];

@@ -240,7 +240,9 @@ export async function updateReparentedDescendantContainers(input: {
       await tx
         .update(localIntents)
         .set({
+          failureCode: null,
           id: crypto.randomUUID(),
+          lastError: null,
           targetContainerId: reparent.parentContainerId,
           syncStatus: "pending",
           updatedAt,
@@ -289,9 +291,11 @@ export async function reparentLocalContainerChildren(input: {
     await tx
       .update(localIntents)
       .set({
+        failureCode: null,
         holdKind: null,
         holdSince: null,
         id: crypto.randomUUID(),
+        lastError: null,
         targetContainerId: toContainerId,
         updatedAt,
       })
@@ -308,7 +312,9 @@ export async function reparentLocalContainerChildren(input: {
     await tx
       .update(localIntents)
       .set({
+        failureCode: null,
         id: crypto.randomUUID(),
+        lastError: null,
         targetContainerId: toContainerId,
         syncStatus: "pending",
         updatedAt,

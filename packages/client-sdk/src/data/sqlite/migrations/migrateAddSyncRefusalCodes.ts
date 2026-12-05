@@ -19,9 +19,9 @@ async function addTextColumnIfMissing(
 
 /**
  * Step 23 schema helper: add typed refusal code columns to `documents` and
- * `local_intents`, and create the device-local `local_sync_notices` table.
+ * `local_intents`.
  */
-export async function migrateAddSyncRefusalCodesAndNotices(
+export async function migrateAddSyncRefusalCodes(
   execSql: ExecSql,
   context: LocalSchemaMigrationContext,
 ): Promise<void> {
@@ -36,19 +36,5 @@ export async function migrateAddSyncRefusalCodesAndNotices(
     context,
     "local_intents",
     "failure_code",
-  );
-  await execSql(`
-    CREATE TABLE IF NOT EXISTS "local_sync_notices" (
-      "id" text PRIMARY KEY NOT NULL,
-      "kind" text NOT NULL,
-      "organization_id" text,
-      "object_id" text NOT NULL,
-      "refusal_code" text NOT NULL,
-      "message" text NOT NULL,
-      "created_at" text NOT NULL
-    )
-  `);
-  await execSql(
-    'CREATE INDEX IF NOT EXISTS "local_sync_notices_created_at_idx" ON "local_sync_notices" ("created_at")',
   );
 }

@@ -6,7 +6,7 @@ import {
   type LocalSchemaStep,
   localSchemaSteps,
 } from "./localSchemaMigrationTypes";
-import { migrateAddSyncRefusalCodesAndNotices } from "./migrateAddSyncRefusalCodesAndNotices";
+import { migrateAddSyncRefusalCodes } from "./migrateAddSyncRefusalCodes";
 import { migrateCalendarItemsRowId } from "./migrateCalendarItemRowId";
 
 export type {
@@ -460,9 +460,9 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 22,
   },
   {
-    name: "add_sync_refusal_codes_and_notices",
+    name: "add_sync_refusal_codes",
     up: async (execSql, context) => {
-      await migrateAddSyncRefusalCodesAndNotices(execSql, context);
+      await migrateAddSyncRefusalCodes(execSql, context);
       if (await context.hasTable("local_intents")) {
         await execSql(
           `UPDATE "local_intents" SET "failure_code" = 'foreign_container_create' WHERE "lane" = 'container.create' AND "failure_code" IS NULL AND "last_error" LIKE 'Container create adoption was refused%'`,

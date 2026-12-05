@@ -164,7 +164,12 @@ function resolveItemStatus(
   if (operations.some((operation) => operation.status === "blocked")) {
     return "blocked";
   }
-  if (operations.some((operation) => operation.lastError !== null)) {
+  if (
+    operations.some(
+      (operation) =>
+        operation.lastError !== null && operation.category !== "waiting",
+    )
+  ) {
     return "error";
   }
   return "pending";

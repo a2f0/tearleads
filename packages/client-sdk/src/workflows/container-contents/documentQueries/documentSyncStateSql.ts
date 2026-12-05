@@ -15,6 +15,14 @@ export function intentSyncStatusFallbackCaseSql(statusExpr: string): string {
   return `CASE ${statusExpr} ${branches} ELSE NULL END`;
 }
 
+export function intentSyncStatusRankCaseSql(statusExpr: string): string {
+  return `CASE ${statusExpr} WHEN 'unavailable' THEN 0 WHEN 'blocked' THEN 1 WHEN 'denied' THEN 2 ELSE 3 END`;
+}
+
+export function intentHasLastErrorRankCaseSql(lastErrorExpr: string): string {
+  return `CASE WHEN ${lastErrorExpr} IS NOT NULL AND ${lastErrorExpr} != '' THEN 0 ELSE 1 END`;
+}
+
 export function getContainerContentsDocumentPendingStateCtes(): string {
   return `
     document_pending_update_counts AS (
@@ -43,13 +51,8 @@ export function getContainerContentsDocumentPendingStateCtes(): string {
         ROW_NUMBER() OVER (
           PARTITION BY local_id
           ORDER BY
-            CASE sync_status
-              WHEN 'unavailable' THEN 0
-              WHEN 'blocked' THEN 1
-              WHEN 'denied' THEN 2
-              ELSE 3
-            END ASC,
-            CASE WHEN last_error IS NOT NULL AND last_error != '' THEN 0 ELSE 1 END ASC,
+            ${intentSyncStatusRankCaseSql("sync_status")} ASC,
+            ${intentHasLastErrorRankCaseSql("last_error")} ASC,
             updated_at DESC,
             id DESC
         ) AS rn
@@ -91,16 +94,29 @@ export function getDocumentPendingStateJoinsSql(
 export const DOCUMENT_PENDING_STATE_JOINS_SQL =
   getDocumentPendingStateJoinsSql("d.local_id");
 
+const PLACEMENT_INTENT_HAS_FAILURE_SIGNAL_SQL = `(
+  NULLIF(placement_intent.failure_code, '') IS NOT NULL
+  OR ${intentSyncStatusFallbackCaseSql("placement_intent.sync_status")} IS NOT NULL
+  OR NULLIF(placement_intent.last_error, '') IS NOT NULL
+)`;
+
 export const DOCUMENT_SYNC_STATE_COLUMNS_SQL = `
     COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
     COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
     COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
-    COALESCE(NULLIF(placement_intent.last_error, ''), stored_document.sync_failure_message) AS sync_last_error,
-    COALESCE(
-      NULLIF(placement_intent.failure_code, ''),
-      ${intentSyncStatusFallbackCaseSql("placement_intent.sync_status")},
-      stored_document.sync_failure_code
-    ) AS sync_refusal_code,
+    CASE
+      WHEN ${PLACEMENT_INTENT_HAS_FAILURE_SIGNAL_SQL}
+      THEN NULLIF(placement_intent.last_error, '')
+      ELSE stored_document.sync_failure_message
+    END AS sync_last_error,
+    CASE
+      WHEN ${PLACEMENT_INTENT_HAS_FAILURE_SIGNAL_SQL}
+      THEN COALESCE(
+        NULLIF(placement_intent.failure_code, ''),
+        ${intentSyncStatusFallbackCaseSql("placement_intent.sync_status")}
+      )
+      ELSE stored_document.sync_failure_code
+    END AS sync_refusal_code,
     COALESCE(placement_intent.is_blocked, 0) AS sync_blocked,
     COALESCE(placement_intent.has_intent, 0) AS has_pending_intent
 `;

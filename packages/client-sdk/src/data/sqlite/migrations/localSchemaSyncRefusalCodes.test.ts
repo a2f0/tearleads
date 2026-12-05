@@ -7,7 +7,7 @@ const VERSION_22_STEPS = localSchemaMigrations.filter(
   ({ version }) => version <= 22,
 );
 
-test("migration v23 adds typed refusal code columns and local_sync_notices", async () => {
+test("migration v23 adds typed refusal code columns and backfills foreign container creates", async () => {
   const { close, execSql } = await createTestExecSql(
     "local-schema-v23-refusal-codes",
   );
@@ -51,16 +51,12 @@ test("migration v23 adds typed refusal code columns and local_sync_notices", asy
     const intentColumns = (await execSql('PRAGMA table_info("local_intents")'))
       .map((row) => String(Reflect.get(row, "name")))
       .filter((name) => name === "failure_code");
-    const noticeTables = await execSql(
-      `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'local_sync_notices'`,
-    );
     const backfilledIntents = await execSql(
       `SELECT id, failure_code FROM "local_intents" ORDER BY id ASC`,
     );
 
     expect(documentColumns).toEqual(["sync_failure_code"]);
     expect(intentColumns).toEqual(["failure_code"]);
-    expect(noticeTables).toEqual([{ name: "local_sync_notices" }]);
     expect(backfilledIntents).toEqual([
       { failure_code: null, id: "normal-error" },
       { failure_code: "foreign_container_create", id: "parked-foreign" },

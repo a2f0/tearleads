@@ -64,7 +64,6 @@ export const pendingPersonalOrgRotations = sqliteTable(
  * reader. A table that holds this install's own secrets is listed here.
  */
 export const DEVICE_LOCAL_TABLE_NAMES: ReadonlySet<string> = new Set([
-  "local_sync_notices",
   "pending_personal_org_rotations",
   "user_device_chain_checkpoints",
   "user_device_enrollments",

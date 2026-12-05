@@ -61,7 +61,7 @@
     },
     "docs/developer/client-sdk/public-api.md": {
       "lines": 827,
-      "bytes": 60186
+      "bytes": 60144
     },
     "docs/limits-hard.md": {
       "lines": 283,
@@ -92,12 +92,12 @@
       "bytes": 31883
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 846,
-      "bytes": 24730
+      "lines": 844,
+      "bytes": 24688
     },
     "packages/client-sdk/src/workflows/README.md": {
-      "lines": 612,
-      "bytes": 46322
+      "lines": 611,
+      "bytes": 46279
     },
     "packages/crypto/src/index.ts": {
       "lines": 568,

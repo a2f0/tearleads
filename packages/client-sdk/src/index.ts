@@ -813,8 +813,6 @@ export type {
   DomainDownloadHistorySnapshot,
   DomainSyncCoordinator,
   DomainSyncSnapshot,
-  LocalSyncNotice,
-  LocalSyncNoticeKind,
   RemoteResetInput,
   RemoteResetReplacement,
   SyncAttentionCategory,
