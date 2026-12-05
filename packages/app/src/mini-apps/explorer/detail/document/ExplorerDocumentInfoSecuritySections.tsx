@@ -1,5 +1,6 @@
 import type { DocumentInfo } from "@tearleads/client-sdk";
 import {
+  MiniAppButton,
   MiniAppInfoSection,
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
@@ -14,7 +15,92 @@ import {
   getExplorerDocumentInfoManifestHistoryLabel,
   getExplorerDocumentInfoTargetCountsLabel,
 } from "../../labels";
+import {
+  getDocumentSyncStatusLabel,
+  getSyncRefusalReasonLabel,
+} from "../../shared/syncAttentionPresentation";
 import { ExplorerInfoIdRow } from "../ExplorerInfoIdRow";
+
+function resolveRefusalLabel(
+  local: DocumentInfo["local"] | undefined,
+): string | null {
+  if (!local) return null;
+  if (local.syncFailureCode != null) {
+    return (
+      getSyncRefusalReasonLabel(local.syncFailureCode) ??
+      local.syncFailureMessage ??
+      local.syncFailureCode
+    );
+  }
+  return local.syncFailureMessage ?? null;
+}
+
+function shouldShowInspectOutgoingLink(
+  local: DocumentInfo["local"] | undefined,
+  openWriteQueueEntryRoute: ((entryKey: string) => void) | undefined,
+): boolean {
+  if (!openWriteQueueEntryRoute || !local) return false;
+  return (
+    local.syncStatus === "error" ||
+    local.syncStatus === "blocked" ||
+    local.pendingUpdateCount > 0 ||
+    local.pendingAttachmentCount > 0
+  );
+}
+
+export function ExplorerDocumentInfoSyncRows(params: {
+  local: DocumentInfo["local"] | undefined;
+  localId: string;
+  openWriteQueueEntryRoute?: ((entryKey: string) => void) | undefined;
+}) {
+  const { local, localId, openWriteQueueEntryRoute } = params;
+  if (!local) return null;
+  const refusalLabel = resolveRefusalLabel(local);
+  const showOutgoingLink = shouldShowInspectOutgoingLink(
+    local,
+    openWriteQueueEntryRoute,
+  );
+  return (
+    <>
+      <MiniAppKeyValueRow label={EXPLORER_LABELS.documentInfoSyncStatusRow}>
+        {getDocumentSyncStatusLabel(local.syncStatus)}
+      </MiniAppKeyValueRow>
+      {refusalLabel ? (
+        <MiniAppKeyValueRow
+          label={EXPLORER_LABELS.documentInfoLastRefusalRow}
+          title={local.syncFailureMessage ?? refusalLabel}
+        >
+          <span>{refusalLabel}</span>
+          {showOutgoingLink && openWriteQueueEntryRoute ? (
+            <>
+              {" "}
+              <MiniAppButton
+                onClick={() => openWriteQueueEntryRoute(`document::${localId}`)}
+                variant="ghost"
+              >
+                {EXPLORER_LABELS.writeQueueInspectOutgoingAction}
+              </MiniAppButton>
+            </>
+          ) : null}
+        </MiniAppKeyValueRow>
+      ) : null}
+      {local.voidUpdateCount > 0 ? (
+        <MiniAppKeyValueRow
+          label={EXPLORER_LABELS.documentInfoVoidedUpdatesRow}
+        >
+          {String(local.voidUpdateCount)}
+        </MiniAppKeyValueRow>
+      ) : null}
+      {local.peerPreemptionCount > 0 ? (
+        <MiniAppKeyValueRow
+          label={EXPLORER_LABELS.documentInfoPeerPreemptionsRow}
+        >
+          {String(local.peerPreemptionCount)}
+        </MiniAppKeyValueRow>
+      ) : null}
+    </>
+  );
+}
 
 function ExplorerDocumentInfoLocalSecuritySection(params: {
   documentInfo: DocumentInfo | null;

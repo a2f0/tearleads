@@ -61,6 +61,7 @@ function ExplorerSidebarContent(props: ExplorerSidebarContentProps) {
             onContextMenu={props.onContextMenu}
             onSelectContainer={props.onSelectContainer}
             onToggleCollapsed={props.onToggleCollapsed}
+            recoveryCount={props.recoveryCount}
             rowHeight={props.rowHeight}
             rows={props.rows}
             selectedId={props.selectedId}
@@ -83,6 +84,7 @@ interface ExplorerSidebarPanelParams {
   ) => void;
   organizationNamesById: ReadonlyMap<string, string>;
   primaryOrganizationId: string | null;
+  recoveryCount?: number | undefined;
   folderState: ExplorerFolderState;
   selectedId: string | null;
   setSelectedId: (id: string | null) => void;
@@ -151,6 +153,7 @@ function ExplorerSidebar(props: ExplorerSidebarPanelParams) {
       onContextMenu={props.handleContainerContextMenu}
       onSelectContainer={props.setSelectedId}
       onToggleCollapsed={props.toggleCollapsed}
+      recoveryCount={props.recoveryCount}
       folderState={props.folderState}
       rowHeight={rowHeight}
       rows={rows.slice(sidebarOffset, sidebarOffset + limit)}
@@ -172,6 +175,7 @@ function useExplorerSidebarProps(
       handleContainerContextMenu: params.handleContainerContextMenu,
       organizationNamesById: params.organizationNamesById,
       primaryOrganizationId: params.primaryOrganizationId,
+      recoveryCount: params.recoveryCount,
       folderState: params.folderState,
       selectedId: params.selectedId,
       setSelectedId: params.setSelectedId,
@@ -185,6 +189,7 @@ function useExplorerSidebarProps(
       params.handleContainerContextMenu,
       params.organizationNamesById,
       params.primaryOrganizationId,
+      params.recoveryCount,
       params.folderState,
       params.selectedId,
       params.setSelectedId,

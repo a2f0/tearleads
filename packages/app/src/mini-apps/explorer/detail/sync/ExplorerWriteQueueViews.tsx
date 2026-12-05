@@ -15,21 +15,54 @@ import {
   useModalEscapeAndFocusRestore,
 } from "../../../../components/mini-app/MiniAppLayout";
 import { EXPLORER_LABELS } from "../../labels";
-import { ExplorerWriteQueueEntryDetail } from "./ExplorerWriteQueueEntryDetail";
+import {
+  ExplorerWriteQueueEntryDetail,
+  type WriteQueueEntryDetailActions,
+} from "./ExplorerWriteQueueEntryDetail";
 import { getWriteQueueItemKey, getWriteQueueItemName } from "./writeQueueItems";
 import "./ExplorerWriteQueueViews.css";
 
-// The dialog names the document and states the consequence: discarding
-// deletes queued edits irreversibly, and the action sits next to Retry in
-// the row menu, so a mis-tap must not be able to destroy anything.
+export type WriteQueueDiscardMode =
+  | "local-edits"
+  | "local-copy"
+  | "blocked-folder";
+
+function getDiscardDialogCopy(mode: WriteQueueDiscardMode) {
+  switch (mode) {
+    case "local-copy":
+      return {
+        action: EXPLORER_LABELS.writeQueueDiscardLocalCopyAction,
+        body: EXPLORER_LABELS.writeQueueDiscardLocalCopyConfirmBody,
+        title: EXPLORER_LABELS.writeQueueDiscardLocalCopyConfirmTitle,
+      };
+    case "blocked-folder":
+      return {
+        action: EXPLORER_LABELS.writeQueueDiscardBlockedFolderAction,
+        body: EXPLORER_LABELS.writeQueueDiscardBlockedFolderConfirmBody,
+        title: EXPLORER_LABELS.writeQueueDiscardBlockedFolderConfirmTitle,
+      };
+    case "local-edits":
+      return {
+        action: EXPLORER_LABELS.writeQueueDiscardAction,
+        body: EXPLORER_LABELS.writeQueueDiscardConfirmBody,
+        title: EXPLORER_LABELS.writeQueueDiscardConfirmTitle,
+      };
+  }
+}
+
+// The dialog names the object and states the consequence: discarding deletes
+// local work irreversibly, and the action sits next to Retry in the row menu,
+// so a mis-tap must not be able to destroy anything.
 export function WriteQueueDiscardConfirmDialog(params: {
   item: PendingWriteQueueItem;
+  mode?: WriteQueueDiscardMode | undefined;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
   const titleId = useId();
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
   useModalEscapeAndFocusRestore(params.onCancel, cancelButtonRef);
+  const copy = getDiscardDialogCopy(params.mode ?? "local-edits");
   return (
     <MiniAppModalBackdrop role="presentation">
       <MiniAppModalPanel
@@ -43,20 +76,20 @@ export function WriteQueueDiscardConfirmDialog(params: {
             params.onConfirm();
           }}
         >
-          <h2 id={titleId}>{EXPLORER_LABELS.writeQueueDiscardConfirmTitle}</h2>
+          <h2 id={titleId}>{copy.title}</h2>
           <MiniAppStatus>
             <MiniAppModalHighlight>
               {getWriteQueueItemName(params.item)}
             </MiniAppModalHighlight>
             {" — "}
-            {EXPLORER_LABELS.writeQueueDiscardConfirmBody}
+            {copy.body}
           </MiniAppStatus>
           <MiniAppActions>
             <MiniAppButton ref={cancelButtonRef} onClick={params.onCancel}>
               Cancel
             </MiniAppButton>
             <MiniAppButton type="submit" variant="danger">
-              {EXPLORER_LABELS.writeQueueDiscardAction}
+              {copy.action}
             </MiniAppButton>
           </MiniAppActions>
         </MiniAppModalForm>
@@ -68,6 +101,7 @@ export function WriteQueueDiscardConfirmDialog(params: {
 /** Why nothing queued can leave right now: offline, signed out, or billing. */
 export function WriteQueueBlockers(params: {
   billingBlockedOrganizationId: string | null;
+  billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
   isAuthenticated: boolean;
   online: boolean;
   organizationNamesById: ReadonlyMap<string, string>;
@@ -79,10 +113,13 @@ export function WriteQueueBlockers(params: {
   if (!params.isAuthenticated) {
     messages.push(EXPLORER_LABELS.writeQueueSignedOut);
   }
+  const blockedOrgIds = new Set<string>(params.billingBlockedOrganizationIds);
   if (params.billingBlockedOrganizationId) {
+    blockedOrgIds.add(params.billingBlockedOrganizationId);
+  }
+  for (const blockedOrgId of blockedOrgIds) {
     const organization =
-      params.organizationNamesById.get(params.billingBlockedOrganizationId) ??
-      params.billingBlockedOrganizationId;
+      params.organizationNamesById.get(blockedOrgId) ?? blockedOrgId;
     messages.push(
       `${EXPLORER_LABELS.writeQueueBillingPausedMessage} ${organization}.`,
     );
@@ -110,7 +147,9 @@ export function WriteQueueLoadError(params: { error: string }) {
 }
 
 interface ExplorerWriteQueueEntryViewProps {
+  actions?: WriteQueueEntryDetailActions | undefined;
   billingBlockedOrganizationId: string | null;
+  billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
   // Why the latest pending-write read failed, or null when it succeeded.
   error: string | null;
   isAuthenticated: boolean;
@@ -137,7 +176,9 @@ function WriteQueueEntryBody(
   if (params.selectedEntry) {
     return (
       <ExplorerWriteQueueEntryDetail
+        actions={params.actions}
         billingBlockedOrganizationId={params.billingBlockedOrganizationId}
+        billingBlockedOrganizationIds={params.billingBlockedOrganizationIds}
         containerNamesById={containerNamesById}
         isAuthenticated={params.isAuthenticated}
         item={params.selectedEntry}

@@ -31,17 +31,12 @@ export interface ExplorerItemCellContext {
   setSelectedId: (id: string | null) => void;
 }
 
-function canShowExplorerRowActions(row: ContainerItemRow): boolean {
-  return !(row.itemKind === "document" && row.containerId === null);
-}
-
 export function renderExplorerItemCell(
   columnId: ExplorerItemColumnId,
   ctx: ExplorerItemCellContext,
 ): ReactNode {
   return renderSharedItemCell(columnId, {
     avatarUrlByLocalId: ctx.avatarUrlByLocalId,
-    canShowRowActions: canShowExplorerRowActions,
     currentSelfContactLocalId: ctx.currentSelfContactLocalId,
     currentSigningFingerprint: ctx.currentSigningFingerprint,
     currentUserId: ctx.currentUserId,

@@ -8,6 +8,7 @@ import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemS
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { type MouseEvent, useRef } from "react";
+import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../../stores/explorer/orphanedDocuments";
 import { createCanonicalSelfContactIdentity } from "../model/canonicalSelfContact.testUtils";
 import {
   createExplorerContainerRulesContext,
@@ -409,7 +410,7 @@ test("right-clicking a detail-pane row opens its menu without navigating", () =>
   }
 });
 
-test("an orphan recovery row has no source-container context menu", () => {
+test("an orphan recovery row opens the Recovery document context menu", () => {
   const navigations: Array<string | null> = [];
   const openedTargets: Array<ExplorerContextMenuState["id"]> = [];
   const view = render(
@@ -423,5 +424,11 @@ test("an orphan recovery row has no source-container context menu", () => {
   fireEvent.click(view.getByRole("button", { name: "open" }));
 
   expect(navigations).toEqual([]);
-  expect(openedTargets).toEqual([]);
+  expect(openedTargets).toEqual([
+    {
+      containerId: EXPLORER_ORPHANED_DOCUMENTS_ID,
+      kind: "document",
+      localId: documentRow.localId,
+    },
+  ]);
 });

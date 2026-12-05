@@ -33,7 +33,7 @@ export function useSystemMonitorReport({
   const status = useSystemStatusSnapshot();
   const logEntries = useSystemMonitorLogEntries();
   const featureFlags = useSystemMonitorFeatureFlagRows();
-  const { syncLanes, writeQueue } = useSystemMonitorQueueMetadata();
+  const { recovery, syncLanes, writeQueue } = useSystemMonitorQueueMetadata();
 
   return useCallback(
     () =>
@@ -44,6 +44,7 @@ export function useSystemMonitorReport({
         // Omitted outside developer mode, matching the tab the user can see.
         featureFlags: includeFeatureFlags ? featureFlags : undefined,
         logEntries,
+        recovery,
         status,
         syncLanes,
         writeQueue,
@@ -54,6 +55,7 @@ export function useSystemMonitorReport({
       featureFlags,
       includeFeatureFlags,
       logEntries,
+      recovery,
       signingFingerprint,
       status,
       syncLanes,

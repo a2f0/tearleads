@@ -26,6 +26,7 @@ import {
 } from "../attributionDisplay";
 import { compactId } from "../compactId";
 import { ExplorerInfoIdRow } from "../ExplorerInfoIdRow";
+import { ExplorerDocumentInfoSyncRows } from "./ExplorerDocumentInfoSecuritySections";
 import "./ExplorerDocumentInfoBlame.css";
 
 interface ExplorerAttributionLabelParams {
@@ -47,8 +48,10 @@ export function ExplorerDocumentInfoGeneralSection(params: {
   containerName: string | null;
   documentInfo: DocumentInfo | null;
   localId: string;
+  openWriteQueueEntryRoute?: ((entryKey: string) => void) | undefined;
 }) {
-  const { containerName, documentInfo, localId } = params;
+  const { containerName, documentInfo, localId, openWriteQueueEntryRoute } =
+    params;
   const local = documentInfo?.local;
   const pendingChanges = local
     ? getExplorerDocumentInfoPendingChangesLabel({
@@ -97,6 +100,11 @@ export function ExplorerDocumentInfoGeneralSection(params: {
         >
           {pendingChanges}
         </MiniAppKeyValueRow>
+        <ExplorerDocumentInfoSyncRows
+          local={local}
+          localId={localId}
+          openWriteQueueEntryRoute={openWriteQueueEntryRoute}
+        />
       </MiniAppKeyValueList>
     </MiniAppInfoSection>
   );

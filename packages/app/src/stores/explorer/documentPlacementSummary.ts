@@ -13,11 +13,13 @@ export async function loadExplorerPlacementSummary(
   summary: DocumentSummary,
   containerId: string,
   currentOrganizationId: string | null,
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined,
 ): Promise<DocumentSummary | null> {
   if (isExplorerOrphanedDocumentsId(containerId)) {
     return queries.loadOrphanedDocumentSummary({
       localId: summary.id,
       currentOrganizationId,
+      ...(accessibleOrganizationIds ? { accessibleOrganizationIds } : {}),
       requireHydrated: true,
     });
   }

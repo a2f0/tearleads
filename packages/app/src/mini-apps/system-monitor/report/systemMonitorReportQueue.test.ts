@@ -160,11 +160,13 @@ test("report serializes write-queue item and operation detail", () => {
   expect(report).toContain(`### document ${LOCAL_ID}`);
   expect(report).not.toContain("Quarterly Plan");
   expect(report).toContain("| Status | error |");
+  expect(report).toContain("| Category | - |");
+  expect(report).toContain("| Primary Refusal | - |");
   expect(report).toContain(`| Local ID | ${LOCAL_ID} |`);
   expect(report).toContain(`| Organization ID | ${ORGANIZATION_ID} |`);
   expect(report).not.toContain("upload rejected");
   expect(report).toContain(
-    "| attachment | blocked | 4 | 2048 | - | - | 2026-07-17T11:30:00.000Z | - | [redacted] |",
+    "| attachment | blocked | - | - | 4 | 2048 | - | - | 2026-07-17T11:30:00.000Z | - | [redacted] |",
   );
 });
 
@@ -212,7 +214,7 @@ test("report redacts caller-controlled queue identifiers and namespaces", () => 
   expect(report).toContain("| Namespace | [redacted] |");
   expect(report).toContain("| Local ID | [redacted] |");
   expect(report).toContain(
-    "| update | pending | 1 | 0 | - | - | - | [redacted] | - |",
+    "| update | pending | - | - | 1 | 0 | - | - | - | [redacted] | - |",
   );
 });
 
@@ -361,4 +363,58 @@ test("report distinguishes unavailable sync lanes from an empty coordinator", ()
     syncLanes: createSyncSnapshot(),
   });
   expect(empty).toContain("_No active sync lanes._");
+});
+
+test("report includes Recovery counts and non-PII refusal metadata", () => {
+  const report = formatSystemMonitorReport({
+    capturedAt: CAPTURED_AT,
+    environment: [],
+    logEntries: [],
+    recovery: {
+      status: "available",
+      summary: {
+        activeOrgItemCount: 4,
+        detachedOrgItemCount: 2,
+        noticeCount: 3,
+        orphanedDocumentCount: 1,
+        pendingFolderMoveCount: 1,
+        retainedFolderCount: 1,
+        totalCount: 6,
+      },
+    },
+    status: createStatus(),
+    writeQueue: {
+      status: "available",
+      items: [
+        createWriteItem({
+          category: "access-lost",
+          primaryRefusalCode: "write_access_denied",
+          status: "error",
+          operations: [
+            createOperation({
+              category: "access-lost",
+              lastError: "PRIVATE secret filename",
+              refusalCode: "write_access_denied",
+              status: "blocked",
+            }),
+          ],
+        }),
+      ],
+    },
+  });
+
+  expect(report).toContain("## Recovery");
+  expect(report).toContain("| Total Items | 6 |");
+  expect(report).toContain("| Active Organization Items | 4 |");
+  expect(report).toContain("| Detached Organization Items | 2 |");
+  expect(report).toContain("| Orphaned Documents | 1 |");
+  expect(report).toContain("| Retained Folders | 1 |");
+  expect(report).toContain("| Pending Folder Moves | 1 |");
+  expect(report).toContain("| Local Notices | 3 |");
+  expect(report).toContain("| Category | access-lost |");
+  expect(report).toContain("| Primary Refusal | write_access_denied |");
+  expect(report).toContain(
+    "| update | blocked | access-lost | write_access_denied |",
+  );
+  expect(report).not.toContain("PRIVATE secret filename");
 });

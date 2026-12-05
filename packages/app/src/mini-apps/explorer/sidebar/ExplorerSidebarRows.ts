@@ -1,3 +1,4 @@
+import { isExplorerOrphanedDocumentsId } from "../../../stores/explorer/orphanedDocuments";
 import { EXPLORER_LABELS } from "../labels";
 import type { ExplorerTreeEntry } from "./explorerTreeModel";
 
@@ -21,18 +22,49 @@ interface ExplorerSidebarRootGroup {
   organizationId: string | null;
 }
 
+function partitionRecoveryEntries(entries: ReadonlyArray<ExplorerTreeEntry>) {
+  const recoveryEntries: ExplorerTreeEntry[] = [];
+  const regularEntries: ExplorerTreeEntry[] = [];
+  for (const entry of entries) {
+    if (isExplorerOrphanedDocumentsId(entry.node.id)) {
+      recoveryEntries.push(entry);
+    } else {
+      regularEntries.push(entry);
+    }
+  }
+  const recoveryGroup: ReadonlyArray<ExplorerSidebarRootGroup> =
+    recoveryEntries.length > 0
+      ? [
+          {
+            entries: recoveryEntries,
+            label: EXPLORER_LABELS.recoverySectionLabel,
+            organizationId: null,
+          },
+        ]
+      : [];
+  return { recoveryGroup, regularEntries };
+}
+
 // Groups the root entries for section headings: the user's own roots stay
 // unlabelled; each *foreign* org whose display name has decrypted gets its own
 // heading; foreign orgs whose name has not resolved yet collapse into the
-// single legacy "Shared with me" bucket.
+// single legacy "Shared with me" bucket; Recovery is always pinned in its own
+// bottom section rather than sorted alphabetically among user folders.
 function getExplorerSidebarRootGroups(params: {
   entries: ReadonlyArray<ExplorerTreeEntry>;
   organizationNamesById: ReadonlyMap<string, string>;
   primaryOrganizationId: string | null;
 }): ReadonlyArray<ExplorerSidebarRootGroup> {
   const { entries, organizationNamesById, primaryOrganizationId } = params;
+  const { recoveryGroup, regularEntries } = partitionRecoveryEntries(entries);
+
   if (!primaryOrganizationId) {
-    return [{ entries, label: null, organizationId: null }];
+    return [
+      ...(regularEntries.length > 0
+        ? [{ entries: regularEntries, label: null, organizationId: null }]
+        : []),
+      ...recoveryGroup,
+    ];
   }
 
   const ownedEntries: ExplorerTreeEntry[] = [];
@@ -41,7 +73,7 @@ function getExplorerSidebarRootGroups(params: {
     { entries: ExplorerTreeEntry[]; label: string }
   >();
   const unnamedForeignEntries: ExplorerTreeEntry[] = [];
-  for (const entry of entries) {
+  for (const entry of regularEntries) {
     const { organizationId } = entry.node;
     if (!organizationId || organizationId === primaryOrganizationId) {
       ownedEntries.push(entry);
@@ -86,6 +118,7 @@ function getExplorerSidebarRootGroups(params: {
           },
         ]
       : []),
+    ...recoveryGroup,
   ];
 }
 

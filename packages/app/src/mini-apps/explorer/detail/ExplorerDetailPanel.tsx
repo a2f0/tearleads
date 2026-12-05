@@ -23,6 +23,7 @@ import type { SetExplorerDocumentIcon } from "../../../stores/explorer/useSetExp
 import type { BlobPickTarget } from "../../shared/blob-pick/BlobPickProvider";
 import type { ExplorerContextMenuTarget } from "../context-menu/ExplorerContextMenu";
 import type { ExplorerAttributionProfileHydrationRequester } from "../hooks/explorerAttributionReadModel";
+import type { ExplorerRecoveryActions } from "../hooks/useExplorerRecoveryDocumentActions";
 import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import type { OpenInlineDocument } from "../hooks/useInlineDocumentAction";
 import {
@@ -38,7 +39,10 @@ import type { MiniAppWindowPosition } from "../types";
 import type { ExplorerAttributionUserLabelResolver } from "./attributionDisplay";
 import { ExplorerContainerDetail } from "./container/ExplorerContainerDetail";
 import { ExplorerContainerInfoPanel } from "./container/ExplorerContainerInfoPanel";
-import { ExplorerDocumentDetail } from "./document/ExplorerDocumentDetail";
+import {
+  type ExplorerDocumentBannerControls,
+  ExplorerDocumentDetail,
+} from "./document/ExplorerDocumentDetail";
 import { ExplorerNewStructuredDocumentPanel } from "./document/ExplorerNewStructuredDocumentPanel";
 import {
   ExplorerDocumentRouteDetail,
@@ -80,6 +84,7 @@ function ExplorerNewStructuredDocumentRoutePanel(params: {
 }
 
 interface ExplorerDetailPanelProps {
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
   activateLinkedContainer: (
     documentId: string,
     targetContainerId: string,
@@ -87,8 +92,10 @@ interface ExplorerDetailPanelProps {
   attributionUserLabelResolver?:
     | ExplorerAttributionUserLabelResolver
     | undefined;
+  bannerControls?: ExplorerDocumentBannerControls | undefined;
   blobStore: BlobStore;
   billingBlockedOrganizationId: string | null;
+  billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
   canActivateLinkedContainer: boolean;
   canMutateDocumentLinks: boolean;
   canShareWithPeer: boolean;
@@ -162,6 +169,8 @@ interface ExplorerDetailPanelProps {
   openWriteQueueEntryRoute: (entryKey: string) => void;
   peerUserId: string | null;
   folderState: ExplorerFolderState;
+  recoveryActions?: ExplorerRecoveryActions | undefined;
+  recoveryCount?: number | undefined;
   refreshError: string | null;
   route: ExplorerRoute;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
@@ -257,6 +266,7 @@ function renderExplorerRouteDetail(
         blobPickTarget={params.blobPickTarget}
         blobStore={params.blobStore}
         billingBlockedOrganizationId={params.billingBlockedOrganizationId}
+        billingBlockedOrganizationIds={params.billingBlockedOrganizationIds}
         dbReady={params.dbReady}
         domainScope={params.domainScope}
         documentQueries={params.documentQueries}
@@ -270,11 +280,14 @@ function renderExplorerRouteDetail(
         organizationNamesById={params.organizationNamesById}
         openBlobBrowserRoute={params.openBlobBrowserRoute}
         openContainerInfoRoute={params.openContainerInfoRoute}
+        openCopyDocumentModal={params.bannerControls?.openCopyDocumentModal}
         openDocumentInfoRoute={params.openDocumentInfoRoute}
         openSyncLanesRoute={params.openSyncLanesRoute}
         openIncomingRoute={params.openIncomingRoute}
         openOutgoingRoute={params.openOutgoingRoute}
         openWriteQueueEntryRoute={params.openWriteQueueEntryRoute}
+        recoveryActions={params.recoveryActions}
+        recoveryCount={params.recoveryCount}
         route={route}
         selectDocumentProjection={params.selectDocumentProjection}
         uploadManager={params.uploadManager}
@@ -350,6 +363,7 @@ function renderExplorerRouteDetail(
         logError={params.logError}
         nodes={params.nodes}
         openBlobBrowserRoute={params.openBlobBrowserRoute}
+        openWriteQueueEntryRoute={params.openWriteQueueEntryRoute}
         isContainerReadOnly={(containerId) =>
           isContainerReadOnly(params, containerId)
         }
@@ -386,6 +400,9 @@ function renderExplorerRouteDetail(
     // no note edit mode, no blob attach/detach. Enforced in the UI only.
     return (
       <ExplorerDocumentDetail
+        accessibleOrganizationIds={params.accessibleOrganizationIds}
+        bannerControls={params.bannerControls}
+        currentOrganizationId={params.currentOrganizationId}
         currentSigningFingerprint={params.currentSigningFingerprint}
         currentSelfContactLocalId={params.currentSelfContactLocalId}
         currentUserId={params.currentUserId}
@@ -417,6 +434,7 @@ function renderExplorerRouteDetail(
         readOnly={isContainerReadOnly(params, selectedNode.id)}
       >
         <ExplorerContainerDetail
+          accessibleOrganizationIds={params.accessibleOrganizationIds}
           onRecoveryChanged={params.onRecoveryChanged}
           containerNodes={params.nodes}
           documentAvatarSource={params.documentAvatarSource}
@@ -427,6 +445,7 @@ function renderExplorerRouteDetail(
           currentUserId={params.currentUserId}
           documentListRevision={params.documentListRevision}
           documentQueries={params.documentQueries}
+          organizationNamesById={params.organizationNamesById}
           uploadManager={params.uploadManager}
           online={params.online}
           onAutoFocusListConsumed={params.onAutoFocusListConsumed}

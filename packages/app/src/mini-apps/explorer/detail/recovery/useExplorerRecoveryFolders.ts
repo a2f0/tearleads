@@ -1,0 +1,259 @@
+import type {
+  ContainerDocumentQueries,
+  ContainerNode,
+  LocalSyncNotice,
+  RecoveryFolder,
+} from "@tearleads/client-sdk";
+import { useEffect, useMemo, useState } from "react";
+import {
+  containerTopologyKey,
+  isDetachedOrganizationId,
+  listLocalOrphanFolders,
+} from "../../../../stores/explorer/orphanedDocuments";
+
+export interface UseExplorerRecoveryFoldersParams {
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
+  containerNodes: ReadonlyArray<ContainerNode>;
+  currentOrganizationId: string | null;
+  documentQueries: ContainerDocumentQueries;
+  documentListRevision: number;
+  onRecoveryChanged: () => void;
+}
+
+function useRecoveryDiscard(input: {
+  confirm: RecoveryFolder | null;
+  documentQueries: ContainerDocumentQueries;
+  onResult: (removed: boolean) => void;
+  setError: (message: string | null) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const discard = async () => {
+    if (!input.confirm || busy) return;
+    setBusy(true);
+    try {
+      input.onResult(
+        await input.documentQueries.discardRecoveryFolder(input.confirm),
+      );
+    } catch (cause) {
+      input.setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not discard the local copy.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, discard };
+}
+
+function fetchRecoveryFolderSnapshot(
+  documentQueries: ContainerDocumentQueries,
+  currentOrganizationId: string | null,
+  accessibleKey: string,
+) {
+  const resolvedAccessible =
+    accessibleKey.length > 0 ? accessibleKey.split("\u0000") : undefined;
+  const scopeInput = {
+    currentOrganizationId,
+    ...(resolvedAccessible
+      ? { accessibleOrganizationIds: resolvedAccessible }
+      : {}),
+  };
+  const noticesPromise =
+    typeof documentQueries.listLocalSyncNotices === "function"
+      ? documentQueries.listLocalSyncNotices(scopeInput)
+      : Promise.resolve<LocalSyncNotice[]>([]);
+  return Promise.all([
+    documentQueries.listRecoveryFolders(scopeInput),
+    documentQueries.listRecoveryFolderMoveIds(scopeInput),
+    noticesPromise,
+  ]);
+}
+
+function useRecoveryFolderSnapshotState(params: {
+  accessibleKey: string;
+  currentOrganizationId: string | null;
+  documentListRevision: number;
+  documentQueries: ContainerDocumentQueries;
+  nodeIdsKey: string;
+  revision: number;
+  setConfirm: (folder: RecoveryFolder | null) => void;
+  setError: (error: string | null) => void;
+}) {
+  const [folders, setFolders] = useState<RecoveryFolder[]>([]);
+  const [notices, setNotices] = useState<ReadonlyArray<LocalSyncNotice>>([]);
+  const [pendingMoveIds, setPendingMoveIds] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  const {
+    accessibleKey,
+    currentOrganizationId,
+    documentListRevision,
+    documentQueries,
+    nodeIdsKey,
+    revision,
+    setConfirm,
+    setError,
+  } = params;
+  useEffect(() => {
+    setFolders([]);
+    setNotices([]);
+    setPendingMoveIds(new Set());
+    setConfirm(null);
+    setError(null);
+  }, [
+    accessibleKey,
+    currentOrganizationId,
+    documentQueries,
+    setConfirm,
+    setError,
+  ]);
+  useEffect(() => {
+    let current = true;
+    void fetchRecoveryFolderSnapshot(
+      documentQueries,
+      currentOrganizationId,
+      accessibleKey,
+    ).then(
+      ([next, moves, nextNotices]) => {
+        if (!current) return;
+        setFolders(next);
+        setPendingMoveIds(new Set(moves));
+        setNotices(nextNotices);
+      },
+      (cause: unknown) => {
+        if (!current) return;
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not load retained folders.",
+        );
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [
+    accessibleKey,
+    nodeIdsKey,
+    currentOrganizationId,
+    documentQueries,
+    documentListRevision,
+    revision,
+    setError,
+  ]);
+  return { folders, notices, pendingMoveIds, setFolders, setNotices };
+}
+
+export function partitionRecoveryFolders(params: {
+  accessibleOrganizationIds: ReadonlyArray<string> | undefined;
+  folders: ReadonlyArray<RecoveryFolder>;
+  localFolders: ReadonlyArray<ContainerNode>;
+}) {
+  const isDetached = (organizationId: string | null) =>
+    isDetachedOrganizationId(organizationId, params.accessibleOrganizationIds);
+  const activeLocalFolders = params.localFolders.filter(
+    (folder) => !isDetached(folder.organizationId),
+  );
+  const detachedLocalFolders = params.localFolders.filter((folder) =>
+    isDetached(folder.organizationId),
+  );
+  const activeFolders = params.folders.filter(
+    (folder) => !isDetached(folder.organizationId),
+  );
+  const detachedFolders = params.folders.filter((folder) =>
+    isDetached(folder.organizationId),
+  );
+  return {
+    activeFolders,
+    activeLocalFolders,
+    detachedFolders,
+    detachedLocalFolders,
+    hasAnyFolders: params.folders.length > 0 || params.localFolders.length > 0,
+    hasDetachedFolders:
+      detachedFolders.length > 0 || detachedLocalFolders.length > 0,
+  };
+}
+
+export function useExplorerRecoveryFolders(
+  params: UseExplorerRecoveryFoldersParams,
+) {
+  const [revision, setRevision] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<RecoveryFolder | null>(null);
+  const {
+    accessibleOrganizationIds,
+    containerNodes,
+    currentOrganizationId,
+    documentQueries,
+    documentListRevision,
+  } = params;
+  const nodeIdsKey = containerTopologyKey(containerNodes);
+  const accessibleKey = useMemo(
+    () => (accessibleOrganizationIds ?? []).join("\u0000"),
+    [accessibleOrganizationIds],
+  );
+  const { folders, notices, pendingMoveIds, setFolders, setNotices } =
+    useRecoveryFolderSnapshotState({
+      accessibleKey,
+      currentOrganizationId,
+      documentListRevision,
+      documentQueries,
+      nodeIdsKey,
+      revision,
+      setConfirm,
+      setError,
+    });
+  const localFolders = listLocalOrphanFolders(
+    containerNodes,
+    currentOrganizationId,
+    pendingMoveIds,
+    accessibleOrganizationIds,
+  );
+  const { busy, discard } = useRecoveryDiscard({
+    confirm,
+    documentQueries,
+    setError,
+    onResult: (removed) => {
+      setConfirm(null);
+      if (!removed) {
+        setRevision((value) => value + 1);
+        setError(
+          "This folder changed. Review the updated copy before discarding it.",
+        );
+      } else {
+        params.onRecoveryChanged();
+        setError(null);
+        setFolders((rows) =>
+          rows.filter((row) => row.containerId !== confirm?.containerId),
+        );
+      }
+    },
+  });
+  const dismissNotice = async (noticeId: string) => {
+    if (typeof documentQueries.dismissLocalSyncNotice !== "function") return;
+    try {
+      await documentQueries.dismissLocalSyncNotice(noticeId);
+      setNotices((rows) => rows.filter((row) => row.id !== noticeId));
+      params.onRecoveryChanged();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not dismiss notice.",
+      );
+    }
+  };
+
+  return {
+    folders,
+    notices,
+    localFolders,
+    error,
+    confirm,
+    setConfirm,
+    busy,
+    discard,
+    dismissNotice,
+    setRevision,
+  };
+}

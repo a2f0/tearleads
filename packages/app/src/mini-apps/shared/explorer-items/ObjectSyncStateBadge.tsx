@@ -80,10 +80,18 @@ function getObjectSyncStateTitle(
   }
   if (syncState.lastError) {
     details.push(syncState.lastError);
+  } else if (syncState.refusalCode) {
+    details.push(syncState.refusalCode.replaceAll("_", " "));
   }
 
   const label = getObjectSyncStateLabel(syncState);
   return details.length > 0 ? `${label}: ${details.join(", ")}` : label;
+}
+
+export function isAttentionSyncStatus(
+  status: ContainerDocumentObjectSyncStatus,
+): boolean {
+  return status === "error" || status === "blocked";
 }
 
 function getObjectSyncGlyphTone(
@@ -95,6 +103,7 @@ function getObjectSyncGlyphTone(
     case "error":
       return "error";
     case "blocked":
+      return "blocked";
     case "local-only":
     case "pending":
       return "pending";

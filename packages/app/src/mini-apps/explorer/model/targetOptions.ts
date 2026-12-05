@@ -1,4 +1,5 @@
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
+import { isContainerUnderTrash } from "../../../stores/explorer/ExplorerSystemContainers";
 import { isExplorerOrphanedDocumentsId } from "../../../stores/explorer/orphanedDocuments";
 import {
   canCreateChildContainerByRules,
@@ -139,6 +140,7 @@ export function getDocumentMoveTargetOptions(
   lookups: ExplorerTargetLookups,
   rulesContext: ExplorerContainerRulesContext,
   linkedContainerIdsByDocumentId: ReadonlyMap<string, ReadonlyArray<string>>,
+  options?: { readonly excludeTrash?: boolean | undefined },
 ): ReadonlyArray<MoveTargetOption> {
   const { documentSummariesById, nodesById } = lookups;
   const movingDocument = documentSummariesById.get(documentLocalId);
@@ -181,11 +183,45 @@ export function getDocumentMoveTargetOptions(
         candidateNode.id !== currentContainer?.id &&
         !isExplorerOrphanedDocumentsId(candidateNode.id) &&
         candidateNode.organizationId === sourceOrganizationId &&
+        (!options?.excludeTrash ||
+          !isContainerUnderTrash(nodes, candidateNode.id, {
+            currentOrganizationId: rulesContext.currentOrganizationId,
+            trashSystemSlot: rulesContext.trashSystemSlot,
+          })) &&
         canMoveDocumentToContainerByRules(
           rulesContext,
           currentContainer,
           candidateNode,
           movingDocument,
+        ),
+    ),
+  );
+}
+
+/**
+ * Writable destination folders for "Save a copy to…". Unlike Move, saving a
+ * copy can target any writable non-Trash folder across accessible organizations
+ * so edits on a detached-org, revoked, trashed, or purged copy can be salvaged.
+ */
+export function getDocumentCopyTargetOptions(
+  nodes: ReadonlyArray<ContainerNode>,
+  documentLocalId: string,
+  lookups: ExplorerTargetLookups,
+  rulesContext: ExplorerContainerRulesContext,
+): ReadonlyArray<MoveTargetOption> {
+  const sourceDocument = lookups.documentSummariesById.get(documentLocalId);
+  return getSortedTargetOptions(
+    nodes.filter(
+      (candidateNode) =>
+        !isExplorerOrphanedDocumentsId(candidateNode.id) &&
+        !isContainerUnderTrash(nodes, candidateNode.id, {
+          currentOrganizationId: rulesContext.currentOrganizationId,
+          trashSystemSlot: rulesContext.trashSystemSlot,
+        }) &&
+        canLinkDocumentIntoContainerByRules(
+          rulesContext,
+          candidateNode,
+          sourceDocument,
         ),
     ),
   );

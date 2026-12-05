@@ -17,13 +17,15 @@ import {
   MiniAppTableText,
   miniAppRowActionsColumn,
 } from "../../../../components/mini-app/MiniAppTable";
+import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../../../stores/explorer/orphanedDocuments";
 import { formatByteLength } from "../../../../utils/formatByteLength";
 import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import { EXPLORER_LABELS } from "../../labels";
+import { resolveWriteQueueEntryCapabilities } from "../../shared/syncAttentionPresentation";
 import { WriteQueueRowActionsCell } from "../sync/ExplorerWriteQueueRowActions";
+import type { WriteQueueDiscardMode } from "../sync/ExplorerWriteQueueViews";
 import { getWriteQueueEntryClipboardText } from "../sync/writeQueueEntryClipboardText";
 import {
-  canDiscardWriteQueueItem,
   getOperationsLabel,
   getWriteQueueItemIdentity,
   getWriteQueueItemKey,
@@ -80,13 +82,19 @@ const OUTGOING_COMPACT_COLUMNS: ReadonlyArray<MiniAppTableColumn> = [
 /** Where a row's taps lead, and what its write-queue menu runs. */
 export interface OutgoingRowActions {
   billingBlockedOrganizationId: string | null;
+  billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
+  cancelMove?: ((item: PendingWriteQueueItem) => void) | undefined;
   containerNamesById: ReadonlyMap<string, string>;
   openContainerInfoRoute: (containerId: string) => void;
   openDocument: (localId: string, containerId: string) => void;
+  openRecovery?: (() => void) | undefined;
   openWriteQueueEntryRoute: (entryKey: string) => void;
   organizationNamesById: ReadonlyMap<string, string>;
   /** Asks to confirm; only the dialog's confirm discards. */
-  requestDiscardPendingWrites: (item: PendingWriteQueueItem) => void;
+  requestDiscardPendingWrites: (
+    item: PendingWriteQueueItem,
+    mode?: WriteQueueDiscardMode,
+  ) => void;
   retryPendingWrites: (item: PendingWriteQueueItem) => void;
 }
 
@@ -108,8 +116,8 @@ function getRowIdentity(row: OutgoingRow): string {
   }
 }
 
-// A queued entry opens its folder's info or its document; a file opens its
-// document once it is stored and not deleted.
+// A queued entry opens its folder's info or its document (routing orphans and
+// dormant folders to Recovery); a file opens its document once it is stored.
 function getRowOpenAction(
   row: OutgoingRow,
   name: string,
@@ -124,15 +132,33 @@ function getRowOpenAction(
   }
   const { write } = row;
   if (write.objectKind === "container") {
+    const inActiveTree = actions.containerNamesById.has(write.localId);
+    if (!inActiveTree && actions.openRecovery) {
+      return {
+        label: `${EXPLORER_LABELS.writeQueueOpenInRecoveryAction}: ${name}`,
+        onOpen: () => actions.openRecovery?.(),
+      };
+    }
     return {
       label,
       onOpen: () => actions.openContainerInfoRoute(write.localId),
     };
   }
-  const { containerId } = write;
-  return write.objectKind === "document" && containerId !== null
-    ? { label, onOpen: () => actions.openDocument(write.localId, containerId) }
-    : null;
+  if (write.objectKind === "document") {
+    const { containerId } = write;
+    if (containerId === null) {
+      return {
+        label: `${EXPLORER_LABELS.writeQueueOpenInRecoveryAction}: ${name}`,
+        onOpen: () =>
+          actions.openDocument(write.localId, EXPLORER_ORPHANED_DOCUMENTS_ID),
+      };
+    }
+    return {
+      label,
+      onOpen: () => actions.openDocument(write.localId, containerId),
+    };
+  }
+  return null;
 }
 
 function WriteActionsCell(params: {
@@ -146,22 +172,43 @@ function WriteActionsCell(params: {
   const billingBlocked = isBillingBlockedWrite(
     write,
     actions.billingBlockedOrganizationId,
+    actions.billingBlockedOrganizationIds,
   );
+  const caps = resolveWriteQueueEntryCapabilities({
+    billingBlocked,
+    item: write,
+  });
   return (
     <WriteQueueRowActionsCell
       entryName={params.name}
+      onCancelMove={
+        (caps.canCancelDocumentMove || caps.canCancelContainerMove) &&
+        actions.cancelMove
+          ? () => actions.cancelMove?.(write)
+          : null
+      }
       onCopy={() =>
         copy(getWriteQueueEntryClipboardText({ billingBlocked, item: write }))
       }
       onDiscard={
-        canDiscardWriteQueueItem(write)
-          ? () => actions.requestDiscardPendingWrites(write)
+        caps.canDiscardLocalEdits
+          ? () => actions.requestDiscardPendingWrites(write, "local-edits")
+          : null
+      }
+      onDiscardBlockedFolder={
+        caps.canDiscardBlockedContainerCreate
+          ? () => actions.requestDiscardPendingWrites(write, "blocked-folder")
+          : null
+      }
+      onDiscardLocalCopy={
+        caps.canDiscardLocalCopy
+          ? () => actions.requestDiscardPendingWrites(write, "local-copy")
           : null
       }
       onOpenEntryInfo={() =>
         actions.openWriteQueueEntryRoute(getWriteQueueItemKey(write))
       }
-      onRetry={() => actions.retryPendingWrites(write)}
+      onRetry={caps.canRetry ? () => actions.retryPendingWrites(write) : null}
     />
   );
 }

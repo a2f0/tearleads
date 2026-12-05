@@ -9,16 +9,20 @@ import { useContainerViewResource } from "../../../document-types/container-view
 import { isFileBackedDocumentKind } from "../../../document-types/registry";
 import { loadExplorerPlacementSummary } from "../../../stores/explorer/documentPlacementSummary";
 import { isContainerUnderTrash } from "../../../stores/explorer/ExplorerSystemContainers";
+import { isExplorerOrphanedDocumentsId } from "../../../stores/explorer/orphanedDocuments";
 import type { ExplorerContextMenuState } from "../context-menu/ExplorerContextMenu";
 import {
   canWriteDocumentSummary,
   type ExplorerContainerRulesContext,
 } from "../model/containerRules";
 import { getDocumentByLocalId } from "../model/documentSummaries";
+import { getDocumentCopyTargetOptions } from "../model/targetOptions";
 import { getSelectedDocumentMutationState } from "./selectedDocumentMutationState";
 import { useDocumentTargetOptions } from "./useSelectedDocumentStructuralState";
 
 interface ExplorerContextMenuDocumentState {
+  canCopyContextMenuDocument: boolean;
+  canDiscardContextMenuDocument: boolean;
   canEditContextMenuContact: boolean;
   canDeleteContextMenuDocument: boolean;
   canDownloadContextMenuDocument: boolean;
@@ -32,31 +36,77 @@ type MenuQueries = Pick<
   | "loadDocumentSummary"
   | "loadOrphanedDocumentSummary"
   | "loadContainerDocumentSummary"
->;
+> &
+  Partial<Pick<ContainerDocumentQueries, "loadDocumentSyncState">>;
+
+interface LoadedMenuPlacement {
+  readonly isRemotelyPurged: boolean;
+  readonly summary: DocumentSummary;
+}
 
 function useMenuPlacement(
   queries: MenuQueries,
   target: ExplorerContextMenuState["id"] | undefined,
   currentOrganizationId: string | null,
+  accessibleOrganizationIds: ReadonlyArray<string> | undefined,
   revision: number,
-) {
-  const load = useCallback(async () => {
+): LoadedMenuPlacement | undefined {
+  const accessibleKey = (accessibleOrganizationIds ?? []).join("\u0000");
+  const load = useCallback(async (): Promise<LoadedMenuPlacement | null> => {
     if (target?.kind !== "document") return null;
     const summary = await queries.loadDocumentSummary(target.localId, {
       requireHydrated: true,
     });
     if (!summary) return null;
-    return loadExplorerPlacementSummary(
+    const resolvedAccessible =
+      accessibleKey.length > 0 ? accessibleKey.split("\u0000") : undefined;
+    const placement = await loadExplorerPlacementSummary(
       queries,
       summary,
       target.containerId,
       currentOrganizationId,
+      resolvedAccessible,
     );
-  }, [queries, target, currentOrganizationId, revision]);
+    if (!placement) return null;
+    const syncState =
+      typeof queries.loadDocumentSyncState === "function"
+        ? await queries.loadDocumentSyncState(placement.id).catch(() => null)
+        : null;
+    return {
+      isRemotelyPurged: syncState?.refusalCode === "remotely_purged",
+      summary: placement,
+    };
+  }, [queries, target, currentOrganizationId, accessibleKey, revision]);
   const resource = useContainerViewResource(load);
   return resource.status === "ready"
     ? (resource.value ?? undefined)
     : undefined;
+}
+
+function hasDocumentCopyTargets(params: {
+  documentSummaries: ReadonlyArray<DocumentSummary>;
+  nodes: ReadonlyArray<ContainerNode>;
+  placement: DocumentSummary | undefined;
+  rulesContext: ExplorerContainerRulesContext;
+  target: ExplorerContextMenuState["id"] | undefined;
+}): boolean {
+  const { documentSummaries, nodes, placement, rulesContext, target } = params;
+  if (target?.kind !== "document") return false;
+  return (
+    getDocumentCopyTargetOptions(
+      nodes,
+      target.localId,
+      {
+        documentSummariesById: new Map(
+          [...documentSummaries, ...(placement ? [placement] : [])].map(
+            (doc) => [doc.id, doc],
+          ),
+        ),
+        nodesById: new Map(nodes.map((node) => [node.id, node])),
+      },
+      rulesContext,
+    ).length > 0
+  );
 }
 
 // The detail-pane row context menu opens without selecting (selecting would
@@ -64,6 +114,7 @@ function useMenuPlacement(
 // link/move target options are derived from the right-clicked target document
 // here rather than from the global selection.
 export function useExplorerContextMenuDocumentState(params: {
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
   appData: Parameters<typeof getSelectedDocumentMutationState>[0]["appData"];
   canResolveTrashContainer: boolean;
   documentListRevision: number;
@@ -77,6 +128,7 @@ export function useExplorerContextMenuDocumentState(params: {
   trashSystemSlot: ContainerSystemSlot | null;
 }): ExplorerContextMenuDocumentState {
   const {
+    accessibleOrganizationIds,
     appData,
     canResolveTrashContainer,
     contextMenu,
@@ -88,14 +140,21 @@ export function useExplorerContextMenuDocumentState(params: {
     trashSystemSlot,
   } = params;
   const target = contextMenu?.id;
-  const placement = useMenuPlacement(
+  const loadedPlacement = useMenuPlacement(
     params.documentQueries,
     appData.infra.dbStatus === "ready" ? target : undefined,
     rulesContext.currentOrganizationId ?? null,
+    accessibleOrganizationIds,
     params.documentListRevision,
   );
+  const placement = loadedPlacement?.summary;
+  const isOrphanedTarget =
+    target?.kind === "document" &&
+    isExplorerOrphanedDocumentsId(target.containerId);
   const home =
-    placement && getDocumentByLocalId(documentSummaries, placement.id);
+    placement &&
+    (getDocumentByLocalId(documentSummaries, placement.id) ??
+      (isOrphanedTarget ? placement : undefined));
   const { linkTargetOptions, linkedContainerIds, moveTargetOptions } =
     useDocumentTargetOptions({
       document: home,
@@ -114,8 +173,6 @@ export function useExplorerContextMenuDocumentState(params: {
     trashContainerId,
     trashSystemSlot,
   };
-  // The Link and Move dialogs operate on the document's home placement.
-  // Trash and purge act directly on the clicked folder link.
   const homeActions = getSelectedDocumentMutationState({
     ...options,
     selectedDocument: home,
@@ -124,8 +181,19 @@ export function useExplorerContextMenuDocumentState(params: {
     ...options,
     selectedDocument: placement,
   });
+  const hasCopyTargets = hasDocumentCopyTargets({
+    documentSummaries,
+    nodes,
+    placement,
+    rulesContext,
+    target,
+  });
 
   return {
+    canCopyContextMenuDocument:
+      appData.infra.dbStatus === "ready" && hasCopyTargets,
+    canDiscardContextMenuDocument:
+      appData.infra.dbStatus === "ready" && isOrphanedTarget,
     canEditContextMenuContact:
       canResolveTrashContainer &&
       placement?.documentKind === "contact" &&
@@ -141,7 +209,8 @@ export function useExplorerContextMenuDocumentState(params: {
       appData.infra.dbStatus === "ready" &&
       isFileBackedDocumentKind(placement?.documentKind ?? null),
     canLinkContextMenuDocument: homeActions.canLinkSelectedDocument,
-    canMoveContextMenuDocument: homeActions.canMoveSelectedDocument,
+    canMoveContextMenuDocument:
+      !loadedPlacement?.isRemotelyPurged && homeActions.canMoveSelectedDocument,
     canPurgeContextMenuDocument: placementActions.canPurgeSelectedDocument,
   };
 }

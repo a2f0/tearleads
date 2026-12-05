@@ -1,10 +1,10 @@
 import type {
   PendingWriteQueueItem,
   SyncLaneSnapshot,
-  SyncLaneStatus,
 } from "@tearleads/client-sdk";
 import type { ExplorerUploadItem } from "../../../../stores/explorer/explorerUploadItemMachine";
 import { EXPLORER_LABELS } from "../../labels";
+import type { ExplorerSyncBadgeStatus } from "../sync/ExplorerSyncLaneShared";
 import {
   getStatusLabel,
   getWriteQueueItemDetail,
@@ -64,6 +64,7 @@ export type OutgoingRow =
 
 export interface OutgoingRowsInput {
   billingBlockedOrganizationId: string | null;
+  billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
   lanes: ReadonlyArray<SyncLaneSnapshot>;
   /** The session's uploads, oldest first, as their history keeps them. */
   uploads: ReadonlyArray<ExplorerUploadItem>;
@@ -74,10 +75,14 @@ export interface OutgoingRowsInput {
 export function isBillingBlockedWrite(
   write: PendingWriteQueueItem,
   billingBlockedOrganizationId: string | null,
+  billingBlockedOrganizationIds?: ReadonlySet<string> | undefined,
 ): boolean {
+  if (write.organizationId === null) {
+    return false;
+  }
   return (
-    write.organizationId !== null &&
-    write.organizationId === billingBlockedOrganizationId
+    write.organizationId === billingBlockedOrganizationId ||
+    Boolean(billingBlockedOrganizationIds?.has(write.organizationId))
   );
 }
 
@@ -86,7 +91,12 @@ function getWriteTransfer(
   write: PendingWriteQueueItem,
   billingBlocked: boolean,
 ): ExplorerTransferProgress {
-  const status: SyncLaneStatus = write.status === "error" ? "error" : "queued";
+  const status: ExplorerSyncBadgeStatus =
+    write.status === "error"
+      ? "error"
+      : write.status === "blocked"
+        ? "blocked"
+        : "queued";
   return {
     detail:
       billingBlocked && write.status === "pending"
@@ -99,7 +109,7 @@ function getWriteTransfer(
 }
 
 // While its file is still on its way, a joined row reads as the upload: its
-// lane status and transferred bytes. A queue error or a billing pause says
+// lane status and transferred bytes. A queue error, hold, or billing pause says
 // more about why it is stuck, and once the upload settled (or failed after its
 // document was stored) what remains queued is the document's own writes.
 function getFileWriteTransfer(
@@ -109,7 +119,9 @@ function getFileWriteTransfer(
   billingBlocked: boolean,
 ): ExplorerTransferProgress {
   const writeExplains =
-    write.status === "error" || (billingBlocked && write.status === "pending");
+    write.status === "error" ||
+    write.status === "blocked" ||
+    (billingBlocked && write.status === "pending");
   return upload.status === "imported" && !writeExplains
     ? uploadTransfer
     : getWriteTransfer(write, billingBlocked);
@@ -161,6 +173,7 @@ export function deriveOutgoingRows(
     const billingBlocked = isBillingBlockedWrite(
       write,
       input.billingBlockedOrganizationId,
+      input.billingBlockedOrganizationIds,
     );
     const partner = isUploadableDocument(write)
       ? uploadsByLocalId.get(write.localId)

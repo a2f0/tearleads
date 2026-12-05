@@ -165,6 +165,7 @@ export function MiniAppItemGridHeader({
  * hold opens the same context menu a right-click does.
  */
 export function MiniAppItemTile({
+  badge,
   className,
   label,
   onContextMenu,
@@ -172,6 +173,7 @@ export function MiniAppItemTile({
   visual,
   ...props
 }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "type"> & {
+  badge?: ReactNode | undefined;
   label: string;
   selected?: boolean | undefined;
   visual: ReactNode;
@@ -191,6 +193,7 @@ export function MiniAppItemTile({
       title={label}
       type="button"
     >
+      {badge ? <span className="mini-app-item-tile-badge">{badge}</span> : null}
       <MiniAppItemThumb className="mini-app-item-tile-visual">
         {visual}
       </MiniAppItemThumb>

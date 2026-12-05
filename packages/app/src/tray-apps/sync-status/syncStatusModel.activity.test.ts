@@ -299,9 +299,18 @@ test("the popover offers Sync now and a view for each line that needs one", () =
       downloads: { failed: 1, firstError: "x", pending: 4, status: "read" },
       lanes: { failed: 1, firstError: "x", running: 0 },
       pendingWriteCount: 2,
+      recoveryTotalCount: 1,
+      twoFactorRequiredCount: 1,
       uploadingFileCount: 1,
     }),
-  ).toEqual(["sync-now", "write-queue", "downloads", "uploads", "sync-lanes"]);
+  ).toEqual([
+    "sync-now",
+    "two-factor",
+    "recovery",
+    "outgoing",
+    "downloads",
+    "sync-lanes",
+  ]);
   // The active organization's billing replaces Sync now, which it would refuse.
   expect(
     listSyncStatusActions({
@@ -310,5 +319,5 @@ test("the popover offers Sync now and a view for each line that needs one", () =
       downloads: { message: "Storage unavailable", status: "unreadable" },
       queueReadFailed: true,
     }),
-  ).toEqual(["billing", "write-queue", "downloads"]);
+  ).toEqual(["billing", "outgoing", "downloads"]);
 });

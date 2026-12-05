@@ -17,6 +17,7 @@ import type { MoveTargetOption } from "../model/targetOptions";
 import type { ExplorerPurgeRun } from "../purge-progress/useExplorerPurgeRun";
 import type { ExplorerDocumentMutationAction } from "./explorerModelTypes";
 import type { ExplorerDocumentModalState } from "./useExplorerDocumentModalState";
+import type { ExplorerRecoveryActions } from "./useExplorerRecoveryDocumentActions";
 import type { ExplorerRouteState } from "./useExplorerRoute";
 import type { ExplorerUploadManager } from "./useExplorerUploadManager";
 import type { OpenInlineDocument } from "./useInlineDocumentAction";
@@ -65,6 +66,7 @@ export interface ExplorerPanelState {
   purgeRun: ExplorerPurgeRun;
   organizationNamesById: ReadonlyMap<string, string>;
   openInlineDocument: OpenInlineDocument;
+  recoveryActions: ExplorerRecoveryActions;
   consumeInitialDocumentEditing: (localId: string) => void;
   // Marks a document to re-enter edit mode on its next mount. Used to keep a
   // structured document in edit mode across the blob-picker round-trip, which

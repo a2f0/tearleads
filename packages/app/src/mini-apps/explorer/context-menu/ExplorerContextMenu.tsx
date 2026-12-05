@@ -9,6 +9,7 @@ import {
   isContainerUnderTrash,
   resolveExplorerDeleteTrashTarget,
 } from "../../../stores/explorer/ExplorerSystemContainers";
+import { explorerDocumentRouteContainerId } from "../../../stores/explorer/orphanedDocuments";
 import {
   canCreateChildContainerByRules,
   canCreateStructuredDocumentInContainerByRules,
@@ -176,14 +177,9 @@ export function useExplorerContextMenu(
         return;
       }
 
-      if (row.containerId === null) {
-        event.preventDefault();
-        return;
-      }
-
       openContextMenu(event, {
         kind: "document",
-        containerId: row.containerId,
+        containerId: explorerDocumentRouteContainerId(row.containerId),
         localId: row.localId,
       });
     },

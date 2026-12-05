@@ -217,3 +217,19 @@ test("a blocked create surfaces its typed hold reason in the outgoing detail", (
     EXPLORER_LABELS.writeQueueEntryReasonAwaitingParentListing,
   );
 });
+
+test("flags non-active organizations paused for billing via billingBlockedOrganizationIds", () => {
+  const [paused, active] = rows({
+    billingBlockedOrganizationId: null,
+    billingBlockedOrganizationIds: new Set(["lapsed-org"]),
+    writes: [
+      item({ localId: "lapsed-doc", organizationId: "lapsed-org" }),
+      item({ localId: "active-doc", organizationId: "personal-org" }),
+    ],
+  });
+
+  expect(paused?.transfer.detail).toBe(EXPLORER_LABELS.writeQueueBillingPaused);
+  expect(active?.transfer.detail).not.toBe(
+    EXPLORER_LABELS.writeQueueBillingPaused,
+  );
+});

@@ -1,22 +1,17 @@
 import { Menu, MenuItem } from "@tearleads/windowing";
-import type { IconGlyph } from "../../../components/icons/iconGlyph";
 import {
   AddressBookIcon,
   ArrowsOutCardinalIcon,
-  DownloadSimpleIcon,
   FilePlusIcon,
   FolderPlusIcon,
   InfoIcon,
-  LinkSimpleIcon,
   MagnifyingGlassIcon,
   PencilSimpleIcon,
   TrashIcon,
   UploadSimpleIcon,
   WarningCircleIcon,
 } from "../../../components/icons/themedIcons";
-import { CopyIdentityLinkMenuItem } from "../../../components/identity/CopyIdentityLinkMenuItem";
 import { DiagnosticMenuItem } from "../../../components/shared/DiagnosticMenuItem";
-import type { DiagnosticAction } from "../../../host/AppDiagnostics";
 import type { ExplorerContextMenuModel } from "../hooks/explorerPanelStateTypes";
 import { EXPLORER_LABELS } from "../labels";
 import type {
@@ -24,11 +19,12 @@ import type {
   ExplorerContextMenuState,
   ExplorerContextMenuTarget,
 } from "./ExplorerContextMenu";
+import {
+  ExplorerDocumentContextMenu,
+  type ExplorerDocumentContextMenuState,
+  ExplorerOptionalMenuItem,
+} from "./ExplorerDocumentContextMenu";
 import { ExplorerFavoriteMenuItem } from "./ExplorerFavoriteMenuItem";
-
-type ExplorerDocumentContextMenuState = ExplorerContextMenuState & {
-  id: Extract<ExplorerContextMenuTarget, { kind: "document" }>;
-};
 
 type ExplorerContainerContextMenuState = ExplorerContextMenuState & {
   id: Extract<ExplorerContextMenuTarget, { kind: "container" }>;
@@ -44,102 +40,6 @@ function isExplorerContainerContextMenu(
   contextMenu: ExplorerContextMenuState,
 ): contextMenu is ExplorerContainerContextMenuState {
   return contextMenu.id.kind === "container";
-}
-
-interface ExplorerDocumentContextMenuProps {
-  canDeleteSelectedDocument: boolean;
-  canDownloadSelectedDocument: boolean;
-  canEditContextMenuContact: boolean;
-  canLinkSelectedDocument: boolean;
-  canMoveSelectedDocument: boolean;
-  canPurgeSelectedDocument: boolean;
-  closeContextMenu: () => void;
-  contextMenu: ExplorerDocumentContextMenuState;
-  contextMenuContactUserId: string | null;
-  deleteDocument: (localId: string, containerId: string) => Promise<unknown>;
-  downloadDocument: (localId: string) => void;
-  editContact: (localId: string, containerId: string) => void;
-  openDocumentInfoRoute: (localId: string, containerId: string) => void;
-  openLinkDocumentModal: (localId: string) => void;
-  openMoveDocumentModal: (localId: string) => void;
-  purgeDocument: (localId: string, containerId: string) => Promise<unknown>;
-}
-
-function ExplorerDocumentContextMenu(params: ExplorerDocumentContextMenuProps) {
-  const { closeContextMenu, contextMenu } = params;
-  const { localId, containerId } = contextMenu.id;
-  return (
-    <Menu
-      position={contextMenu.position}
-      onClose={closeContextMenu}
-      direction="down"
-    >
-      <MenuItem
-        icon={InfoIcon}
-        label={EXPLORER_LABELS.documentInfoGetInfoAction}
-        onClick={() => {
-          closeContextMenu();
-          params.openDocumentInfoRoute(localId, containerId);
-        }}
-      />
-      <ExplorerFavoriteMenuItem
-        closeContextMenu={closeContextMenu}
-        target={{ kind: "document", localId }}
-      />
-      <ExplorerOptionalMenuItem
-        closeContextMenu={closeContextMenu}
-        icon={PencilSimpleIcon}
-        label="Edit"
-        diagnosticAction="edit"
-        disabled={!params.canEditContextMenuContact}
-        onSelect={() => params.editContact(localId, containerId)}
-      />
-      <CopyIdentityLinkMenuItem
-        onSelect={closeContextMenu}
-        userId={params.contextMenuContactUserId}
-      />
-      <ExplorerOptionalMenuItem
-        closeContextMenu={closeContextMenu}
-        icon={DownloadSimpleIcon}
-        label={EXPLORER_LABELS.documentDownloadAction}
-        diagnosticAction="export"
-        disabled={!params.canDownloadSelectedDocument}
-        onSelect={() => params.downloadDocument(localId)}
-      />
-      <ExplorerOptionalMenuItem
-        closeContextMenu={closeContextMenu}
-        icon={LinkSimpleIcon}
-        label={EXPLORER_LABELS.documentLinkAction}
-        diagnosticAction="share"
-        disabled={!params.canLinkSelectedDocument}
-        onSelect={() => params.openLinkDocumentModal(localId)}
-      />
-      <ExplorerOptionalMenuItem
-        closeContextMenu={closeContextMenu}
-        icon={ArrowsOutCardinalIcon}
-        label={EXPLORER_LABELS.documentMoveAction}
-        diagnosticAction="move"
-        disabled={!params.canMoveSelectedDocument}
-        onSelect={() => params.openMoveDocumentModal(localId)}
-      />
-      <ExplorerOptionalMenuItem
-        closeContextMenu={closeContextMenu}
-        icon={TrashIcon}
-        label={EXPLORER_LABELS.documentDeleteAction}
-        diagnosticAction="move-to-trash"
-        disabled={!params.canDeleteSelectedDocument}
-        onSelect={() => void params.deleteDocument(localId, containerId)}
-      />
-      <ExplorerOptionalMenuItem
-        closeContextMenu={closeContextMenu}
-        icon={WarningCircleIcon}
-        label={EXPLORER_LABELS.documentPurgeAction}
-        diagnosticAction="delete"
-        disabled={!params.canPurgeSelectedDocument}
-        onSelect={() => void params.purgeDocument(localId, containerId)}
-      />
-    </Menu>
-  );
 }
 
 interface ExplorerContainerContextMenuProps {
@@ -228,32 +128,6 @@ function ExplorerContactsContainerContextMenu(
         }}
       />
     </Menu>
-  );
-}
-
-function ExplorerOptionalMenuItem(params: {
-  closeContextMenu: () => void;
-  disabled: boolean;
-  icon: IconGlyph;
-  label: string;
-  onSelect: () => void;
-  diagnosticAction: DiagnosticAction;
-}) {
-  const { closeContextMenu, disabled, icon, label, onSelect } = params;
-  if (disabled) {
-    return null;
-  }
-
-  return (
-    <DiagnosticMenuItem
-      icon={icon}
-      label={label}
-      diagnosticAction={params.diagnosticAction}
-      onClick={() => {
-        closeContextMenu();
-        onSelect();
-      }}
-    />
   );
 }
 
@@ -433,7 +307,9 @@ function ExplorerContainerContextMenu(
 // The layer takes the whole context-menu model (capability flags, variant, and
 // open-state) plus the document flags and actions resolved outside it.
 export function ExplorerContextMenuLayer(params: {
+  canCopySelectedDocument?: boolean | undefined;
   canDeleteSelectedDocument: boolean;
+  canDiscardSelectedDocument?: boolean | undefined;
   canDownloadSelectedDocument: boolean;
   canEditContextMenuContact: boolean;
   canLinkSelectedDocument: boolean;
@@ -446,7 +322,10 @@ export function ExplorerContextMenuLayer(params: {
   editContact: (localId: string, containerId: string) => void;
   moveContainerToTrash: (containerId: string) => Promise<unknown>;
   openContainerInfoRoute: (containerId: string) => void;
+  openCopyDocumentModal?: ((localId: string) => void) | undefined;
   openCreateChildModal: (containerId: string) => void;
+  openDiscardLocalDocumentModal?: ((localId: string) => void) | undefined;
+  openDocument?: ((localId: string, containerId: string) => void) | undefined;
   openDocumentInfoRoute: (localId: string, containerId: string) => void;
   openEmptyTrashModal: (containerId: string) => void;
   openLinkDocumentModal: (localId: string) => void;

@@ -34,7 +34,10 @@ import {
   getSharedItemDisplayName,
   renderSharedItemRowVisual,
 } from "./itemVisual";
-import { ObjectSyncStateBadge } from "./ObjectSyncStateBadge";
+import {
+  isAttentionSyncStatus,
+  ObjectSyncStateBadge,
+} from "./ObjectSyncStateBadge";
 import "../../../components/mini-app/item-view/MiniAppItemView.css";
 import "./ExplorerItemList.css";
 
@@ -203,6 +206,7 @@ function SharedItemNameButton(
 
 function SharedItemSummaryCell(ctx: SharedItemCellContext): ReactNode {
   const type = getSharedContainerItemTypeLabel(ctx.row);
+  const showAttentionBadge = isAttentionSyncStatus(ctx.row.syncState.status);
 
   return (
     <MiniAppTableCell key="summary">
@@ -212,11 +216,19 @@ function SharedItemSummaryCell(ctx: SharedItemCellContext): ReactNode {
         </span>
         <span className="mini-app-item-summary-copy explorer-item-summary-copy">
           {SharedItemNameButton(ctx, { showVisual: false })}
-          <span className="explorer-item-summary-type" title={type}>
-            <span className="explorer-item-summary-field-label">
-              {SHARED_ITEM_LABELS.itemTypeColumn}:{" "}
+          <span className="explorer-item-summary-meta">
+            <span className="explorer-item-summary-type" title={type}>
+              <span className="explorer-item-summary-field-label">
+                {SHARED_ITEM_LABELS.itemTypeColumn}:{" "}
+              </span>
+              {type}
             </span>
-            {type}
+            {showAttentionBadge ? (
+              <ObjectSyncStateBadge
+                online={ctx.online}
+                syncState={ctx.row.syncState}
+              />
+            ) : null}
           </span>
         </span>
       </span>

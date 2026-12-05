@@ -8,6 +8,7 @@ import {
 } from "../model/containerRules";
 import {
   type ExplorerTargetLookups,
+  getDocumentCopyTargetOptions,
   getDocumentLinkedContainerIds,
   getDocumentLinkTargetOptions,
   getDocumentMoveTargetOptions,
@@ -114,6 +115,43 @@ const buildExplorerMoveDocumentModal: ExplorerModalBuilder = (
     ),
   );
 
+const buildExplorerRestoreDocumentModal: ExplorerModalBuilder = (
+  params,
+  documentLocalId,
+) =>
+  openedTargetModal(
+    { documentLocalId, excludeTrash: true, mode: "move-document" },
+    getDocumentMoveTargetOptions(
+      params.nodes,
+      documentLocalId,
+      params.targetLookups,
+      params.rulesContext,
+      params.linkedContainerIdsByDocumentId,
+      { excludeTrash: true },
+    ),
+  );
+
+const buildExplorerCopyDocumentModal: ExplorerModalBuilder = (
+  params,
+  documentLocalId,
+) =>
+  openedTargetModal(
+    { documentLocalId, mode: "copy-document" },
+    getDocumentCopyTargetOptions(
+      params.nodes,
+      documentLocalId,
+      params.targetLookups,
+      params.rulesContext,
+    ),
+  );
+
+const buildExplorerDiscardLocalDocumentModal: ExplorerModalBuilder = (
+  _params,
+  documentLocalId,
+) => ({
+  nextModalState: { documentLocalId, mode: "discard-local-document" },
+});
+
 const buildExplorerLinkDocumentModal: ExplorerModalBuilder = (
   params,
   documentLocalId,
@@ -195,9 +233,17 @@ const buildExplorerSharePeerModal: ExplorerModalBuilder = (
 
 export function useExplorerModalOpeners(params: ExplorerModalOpenersParams) {
   return {
+    openCopyDocumentModal: useExplorerModalOpener(
+      params,
+      buildExplorerCopyDocumentModal,
+    ),
     openCreateChildModal: useExplorerModalOpener(
       params,
       buildExplorerCreateChildModal,
+    ),
+    openDiscardLocalDocumentModal: useExplorerModalOpener(
+      params,
+      buildExplorerDiscardLocalDocumentModal,
     ),
     openEmptyTrashModal: useExplorerModalOpener(
       params,
@@ -214,6 +260,10 @@ export function useExplorerModalOpeners(params: ExplorerModalOpenersParams) {
     openMoveModal: useExplorerModalOpener(params, buildExplorerMoveModal),
     openPurgeModal: useExplorerModalOpener(params, buildExplorerPurgeModal),
     openRenameModal: useExplorerModalOpener(params, buildExplorerRenameModal),
+    openRestoreDocumentModal: useExplorerModalOpener(
+      params,
+      buildExplorerRestoreDocumentModal,
+    ),
     openSharePeerModal: useExplorerModalOpener(
       params,
       buildExplorerSharePeerModal,

@@ -62,6 +62,7 @@ test("stays in the loading state until the db is ready", () => {
     firstError: null,
     organizationIds: [],
     readError: null,
+    twoFactorRequiredCount: 0,
   });
 });
 
@@ -96,6 +97,7 @@ test("resets to loading when the db goes not-ready", async () => {
     firstError: null,
     organizationIds: [],
     readError: null,
+    twoFactorRequiredCount: 0,
   });
 });
 

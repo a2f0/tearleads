@@ -1,9 +1,9 @@
 import type {
-  ContainerDocumentQueries,
   ContainerNode,
+  LocalSyncNotice,
   RecoveryFolder,
 } from "@tearleads/client-sdk";
-import { type MouseEvent, useEffect, useId, useState } from "react";
+import { type MouseEvent, useId } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -11,223 +11,285 @@ import {
   MiniAppModalForm,
   MiniAppModalHighlight,
   MiniAppModalPanel,
+  MiniAppNoticeBanner,
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
+import { EXPLORER_LABELS } from "../../labels";
+import { getLocalSyncNoticePresentation } from "../../shared/syncAttentionPresentation";
 import {
-  containerTopologyKey,
-  listLocalOrphanFolders,
-} from "../../../../stores/explorer/orphanedDocuments";
+  partitionRecoveryFolders,
+  type UseExplorerRecoveryFoldersParams,
+  useExplorerRecoveryFolders,
+} from "./useExplorerRecoveryFolders";
 
-interface RecoveryFoldersProps {
-  containerNodes: ReadonlyArray<ContainerNode>;
-  currentOrganizationId: string | null;
-  documentQueries: ContainerDocumentQueries;
-  documentListRevision: number;
-  onRecoveryChanged: () => void;
+interface RecoveryFoldersProps extends UseExplorerRecoveryFoldersParams {
+  hasDetachedDocumentRows?: boolean | undefined;
   onContainerContextMenu: (event: MouseEvent<HTMLElement>, id: string) => void;
+  organizationNamesById?: ReadonlyMap<string, string> | undefined;
   setSelectedId: (id: string | null) => void;
 }
 
-function useRecoveryDiscard(input: {
-  confirm: RecoveryFolder | null;
-  documentQueries: ContainerDocumentQueries;
-  onResult: (removed: boolean) => void;
-  setError: (message: string | null) => void;
+function RecoveryFolderRow(params: {
+  folder: RecoveryFolder;
+  onDiscard: (folder: RecoveryFolder) => void;
+  organizationLabel: string | null;
 }) {
-  const [busy, setBusy] = useState(false);
-  const discard = async () => {
-    if (!input.confirm || busy) return;
-    setBusy(true);
-    try {
-      input.onResult(
-        await input.documentQueries.discardRecoveryFolder(input.confirm),
-      );
-    } catch (cause) {
-      input.setError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not discard the local copy.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, discard };
+  const { folder, organizationLabel } = params;
+  return (
+    <MiniAppActions key={folder.containerId}>
+      <strong>{folder.name}</strong>
+      {organizationLabel ? <span>({organizationLabel})</span> : null}
+      <span>
+        {folder.pendingUpdateCount} queued{" "}
+        {folder.pendingUpdateCount === 1 ? "edit" : "edits"}
+        {folder.hasStructuralIntent ? ", pending placement" : ""}
+      </span>
+      <MiniAppButton onClick={() => params.onDiscard(folder)}>
+        Discard local copy
+      </MiniAppButton>
+    </MiniAppActions>
+  );
 }
 
-function useRecoveryFolders(params: RecoveryFoldersProps) {
-  const [folders, setFolders] = useState<RecoveryFolder[]>([]);
-  const [pendingMoveIds, setPendingMoveIds] = useState<ReadonlySet<string>>(
-    new Set(),
+function LocalOrphanFolderRow(params: {
+  folder: ContainerNode;
+  onContainerContextMenu: (event: MouseEvent<HTMLElement>, id: string) => void;
+  organizationLabel: string | null;
+  setSelectedId: (id: string | null) => void;
+}) {
+  const { folder, organizationLabel } = params;
+  return (
+    <MiniAppActions key={folder.id}>
+      <MiniAppButton onClick={() => params.setSelectedId(folder.id)}>
+        {folder.name}
+      </MiniAppButton>
+      {organizationLabel ? <span>({organizationLabel})</span> : null}
+      <span>
+        {folder.metadataDocumentId ? "Pending folder move" : "Local folder"}
+      </span>
+      <MiniAppButton
+        onClick={(event) => params.onContainerContextMenu(event, folder.id)}
+        aria-label={`Actions for ${folder.name}`}
+      >
+        Actions
+      </MiniAppButton>
+    </MiniAppActions>
   );
-  const [revision, setRevision] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<RecoveryFolder | null>(null);
-  const {
-    containerNodes,
-    currentOrganizationId,
-    documentQueries,
-    documentListRevision,
-  } = params;
-  const nodeIdsKey = containerTopologyKey(containerNodes);
-  useEffect(() => {
-    setFolders([]);
-    setPendingMoveIds(new Set());
-    setConfirm(null);
-    setError(null);
-  }, [currentOrganizationId, documentQueries]);
-  useEffect(() => {
-    let current = true;
-    void Promise.all([
-      documentQueries.listRecoveryFolders({ currentOrganizationId }),
-      documentQueries.listRecoveryFolderMoveIds({ currentOrganizationId }),
-    ])
-      .then(([next, moves]) => {
-        if (current) {
-          setFolders(next);
-          setPendingMoveIds(new Set(moves));
-        }
-      })
-      .catch((cause: unknown) => {
-        if (current)
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Could not load retained folders.",
-          );
-      });
+}
 
-    return () => {
-      current = false;
-    };
-  }, [
-    nodeIdsKey,
-    currentOrganizationId,
-    documentQueries,
-    documentListRevision,
-    revision,
-  ]);
-  const localFolders = listLocalOrphanFolders(
-    containerNodes,
-    currentOrganizationId,
-    pendingMoveIds,
+function RecoveryNoticesSection(params: {
+  notices: ReadonlyArray<LocalSyncNotice>;
+  onDismiss: (noticeId: string) => void;
+}) {
+  if (params.notices.length === 0) return null;
+  return (
+    <section aria-label={EXPLORER_LABELS.recoveryNoticesHeading}>
+      {params.notices.map((notice) => {
+        const presentation = getLocalSyncNoticePresentation(notice);
+        return (
+          <MiniAppNoticeBanner
+            description={presentation.description}
+            dismissLabel={EXPLORER_LABELS.recoveryDismissNoticeAction}
+            key={notice.id}
+            onDismiss={() => params.onDismiss(notice.id)}
+            title={presentation.title}
+            tone={presentation.tone}
+          />
+        );
+      })}
+    </section>
   );
-  const { busy, discard } = useRecoveryDiscard({
-    confirm,
-    documentQueries,
-    setError,
-    onResult: (removed) => {
-      setConfirm(null);
-      if (!removed) {
-        setRevision((value) => value + 1);
-        setError(
-          "This folder changed. Review the updated copy before discarding it.",
-        );
-      } else {
-        params.onRecoveryChanged();
-        setError(null);
-        setFolders((rows) =>
-          rows.filter((row) => row.containerId !== confirm?.containerId),
-        );
-      }
-    },
-  });
+}
 
-  return {
-    folders,
-    localFolders,
-    error,
-    confirm,
-    setConfirm,
-    busy,
-    discard,
-    setRevision,
-  };
+function RecoveryDiscardDialog(params: {
+  busy: boolean;
+  confirm: RecoveryFolder;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const titleId = useId();
+  return (
+    <MiniAppModalBackdrop role="presentation">
+      <MiniAppModalPanel
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
+        <MiniAppModalForm
+          onSubmit={(event) => {
+            event.preventDefault();
+            params.onConfirm();
+          }}
+        >
+          <h2 id={titleId}>Discard local folder copy?</h2>
+          <MiniAppStatus>
+            This permanently removes saved metadata and queued edits for{" "}
+            <MiniAppModalHighlight>{params.confirm.name}</MiniAppModalHighlight>
+            , and cancels pending links to this folder. Documents and remote
+            data are kept.
+          </MiniAppStatus>
+          <MiniAppActions>
+            <MiniAppButton disabled={params.busy} onClick={params.onCancel}>
+              Cancel
+            </MiniAppButton>
+            <MiniAppButton disabled={params.busy} type="submit">
+              Discard local copy
+            </MiniAppButton>
+          </MiniAppActions>
+        </MiniAppModalForm>
+      </MiniAppModalPanel>
+    </MiniAppModalBackdrop>
+  );
+}
+
+function RecoveryFolderRowsList(params: {
+  folders: ReadonlyArray<RecoveryFolder>;
+  localFolders: ReadonlyArray<ContainerNode>;
+  onContainerContextMenu: RecoveryFoldersProps["onContainerContextMenu"];
+  onDiscard: (folder: RecoveryFolder) => void;
+  resolveOrgLabel?:
+    | ((organizationId: string | null) => string | null)
+    | undefined;
+  setSelectedId: (id: string | null) => void;
+}) {
+  return (
+    <>
+      {params.localFolders.map((folder) => (
+        <LocalOrphanFolderRow
+          folder={folder}
+          key={folder.id}
+          onContainerContextMenu={params.onContainerContextMenu}
+          organizationLabel={
+            params.resolveOrgLabel?.(folder.organizationId) ?? null
+          }
+          setSelectedId={params.setSelectedId}
+        />
+      ))}
+      {params.folders.map((folder) => (
+        <RecoveryFolderRow
+          folder={folder}
+          key={folder.containerId}
+          onDiscard={params.onDiscard}
+          organizationLabel={
+            params.resolveOrgLabel?.(folder.organizationId) ?? null
+          }
+        />
+      ))}
+    </>
+  );
+}
+
+function DetachedOrganizationFoldersSection(params: {
+  detachedFolders: ReadonlyArray<RecoveryFolder>;
+  detachedLocalFolders: ReadonlyArray<ContainerNode>;
+  onContainerContextMenu: RecoveryFoldersProps["onContainerContextMenu"];
+  onDiscard: (folder: RecoveryFolder) => void;
+  organizationNamesById?: ReadonlyMap<string, string> | undefined;
+  setSelectedId: (id: string | null) => void;
+}) {
+  if (
+    params.detachedFolders.length === 0 &&
+    params.detachedLocalFolders.length === 0
+  ) {
+    return null;
+  }
+  const resolveOrgLabel = (organizationId: string | null) =>
+    organizationId
+      ? (params.organizationNamesById?.get(organizationId) ?? organizationId)
+      : null;
+
+  return (
+    <section aria-label={EXPLORER_LABELS.recoveryDetachedOrganizationsHeading}>
+      <strong>{EXPLORER_LABELS.recoveryDetachedOrganizationsHeading}</strong>
+      <MiniAppStatus>
+        {EXPLORER_LABELS.recoveryDetachedOrganizationsDescription}
+      </MiniAppStatus>
+      <RecoveryFolderRowsList
+        folders={params.detachedFolders}
+        localFolders={params.detachedLocalFolders}
+        onContainerContextMenu={params.onContainerContextMenu}
+        onDiscard={params.onDiscard}
+        resolveOrgLabel={resolveOrgLabel}
+        setSelectedId={params.setSelectedId}
+      />
+    </section>
+  );
 }
 
 export function ExplorerRecoveryFolders(params: RecoveryFoldersProps) {
-  const {
-    folders,
-    localFolders,
-    error,
-    confirm,
-    setConfirm,
-    busy,
-    discard,
-    setRevision,
-  } = useRecoveryFolders(params);
-  const titleId = useId();
+  const state = useExplorerRecoveryFolders(params);
+  const groups = partitionRecoveryFolders({
+    accessibleOrganizationIds: params.accessibleOrganizationIds,
+    folders: state.folders,
+    localFolders: state.localFolders,
+  });
+  const showDetachedDocumentBanner =
+    Boolean(params.hasDetachedDocumentRows) && !groups.hasDetachedFolders;
+  const showRetainedSection = groups.hasAnyFolders || Boolean(state.error);
+
+  if (
+    !showRetainedSection &&
+    state.notices.length === 0 &&
+    !showDetachedDocumentBanner
+  ) {
+    return null;
+  }
+
   return (
-    <section aria-label="Retained folders">
-      <MiniAppStatus>
-        Folders kept on this device while their remote location is unavailable.
-        Local folders can be opened or moved using their actions menu.
-      </MiniAppStatus>
-      <MiniAppButton onClick={() => setRevision((value) => value + 1)}>
-        Refresh list
-      </MiniAppButton>
-      {error ? <MiniAppStatus tone="error">{error}</MiniAppStatus> : null}
-      {localFolders.map((folder) => (
-        <MiniAppActions key={folder.id}>
-          <MiniAppButton onClick={() => params.setSelectedId(folder.id)}>
-            {folder.name}
-          </MiniAppButton>
-          <span>
-            {folder.metadataDocumentId ? "Pending folder move" : "Local folder"}
-          </span>
-          <MiniAppButton
-            onClick={(event) => params.onContainerContextMenu(event, folder.id)}
-            aria-label={`Actions for ${folder.name}`}
-          >
-            Actions
-          </MiniAppButton>
-        </MiniAppActions>
-      ))}
-      {folders.map((folder) => (
-        <MiniAppActions key={folder.containerId}>
-          <strong>{folder.name}</strong>
-          <span>
-            {folder.pendingUpdateCount} queued{" "}
-            {folder.pendingUpdateCount === 1 ? "edit" : "edits"}
-            {folder.hasStructuralIntent ? ", pending placement" : ""}
-          </span>
-          <MiniAppButton onClick={() => setConfirm(folder)}>
-            Discard local copy
-          </MiniAppButton>
-        </MiniAppActions>
-      ))}
-      {confirm ? (
-        <MiniAppModalBackdrop role="presentation">
-          <MiniAppModalPanel
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={titleId}
-          >
-            <MiniAppModalForm
-              onSubmit={(event) => {
-                event.preventDefault();
-                void discard();
-              }}
-            >
-              <h2 id={titleId}>Discard local folder copy?</h2>
-              <MiniAppStatus>
-                This permanently removes saved metadata and queued edits for{" "}
-                <MiniAppModalHighlight>{confirm.name}</MiniAppModalHighlight>,
-                and cancels pending links to this folder. Documents and remote
-                data are kept.
-              </MiniAppStatus>
-              <MiniAppActions>
-                <MiniAppButton disabled={busy} onClick={() => setConfirm(null)}>
-                  Cancel
-                </MiniAppButton>
-                <MiniAppButton disabled={busy} type="submit">
-                  Discard local copy
-                </MiniAppButton>
-              </MiniAppActions>
-            </MiniAppModalForm>
-          </MiniAppModalPanel>
-        </MiniAppModalBackdrop>
+    <>
+      <RecoveryNoticesSection
+        notices={state.notices}
+        onDismiss={(noticeId) => void state.dismissNotice(noticeId)}
+      />
+      {showDetachedDocumentBanner ? (
+        <MiniAppNoticeBanner
+          description={EXPLORER_LABELS.recoveryDetachedOrganizationsDescription}
+          title={EXPLORER_LABELS.recoveryDetachedOrganizationsHeading}
+          tone="warning"
+        />
       ) : null}
-    </section>
+      {showRetainedSection ? (
+        <section aria-label="Retained folders">
+          {groups.hasAnyFolders ? (
+            <MiniAppStatus>
+              Folders kept on this device while their remote location is
+              unavailable. Local folders can be opened or moved using their
+              actions menu.
+            </MiniAppStatus>
+          ) : null}
+          <MiniAppButton
+            onClick={() => state.setRevision((value) => value + 1)}
+          >
+            Refresh list
+          </MiniAppButton>
+          {state.error ? (
+            <MiniAppStatus tone="error">{state.error}</MiniAppStatus>
+          ) : null}
+          <RecoveryFolderRowsList
+            folders={groups.activeFolders}
+            localFolders={groups.activeLocalFolders}
+            onContainerContextMenu={params.onContainerContextMenu}
+            onDiscard={state.setConfirm}
+            setSelectedId={params.setSelectedId}
+          />
+          <DetachedOrganizationFoldersSection
+            detachedFolders={groups.detachedFolders}
+            detachedLocalFolders={groups.detachedLocalFolders}
+            onContainerContextMenu={params.onContainerContextMenu}
+            onDiscard={state.setConfirm}
+            organizationNamesById={params.organizationNamesById}
+            setSelectedId={params.setSelectedId}
+          />
+          {state.confirm ? (
+            <RecoveryDiscardDialog
+              busy={state.busy}
+              confirm={state.confirm}
+              onCancel={() => state.setConfirm(null)}
+              onConfirm={() => void state.discard()}
+            />
+          ) : null}
+        </section>
+      ) : null}
+    </>
   );
 }

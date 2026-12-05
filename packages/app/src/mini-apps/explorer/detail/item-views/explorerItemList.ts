@@ -107,7 +107,8 @@ export function isExplorerContainerItemContextTarget(
   return (
     contextTarget.kind === "document" &&
     contextTarget.localId === row.localId &&
-    contextTarget.containerId === row.containerId
+    contextTarget.containerId ===
+      explorerDocumentRouteContainerId(row.containerId)
   );
 }
 

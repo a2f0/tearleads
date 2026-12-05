@@ -89,6 +89,7 @@ interface Props {
   logError: (message: string | Error, cause?: unknown) => void;
   nodes: ReadonlyArray<ContainerNode>;
   openBlobBrowserRoute: OpenBlobBrowserRoute;
+  openWriteQueueEntryRoute?: ((entryKey: string) => void) | undefined;
   requestAttributionProfileHydration: ExplorerAttributionProfileHydrationRequester;
   setDocumentIcon?: SetExplorerDocumentIcon | undefined;
   setSelectedId: (id: string | null) => void;
@@ -214,6 +215,7 @@ function ExplorerDocumentInfoTabPanel(params: {
   logError: (message: string | Error, cause?: unknown) => void;
   nodes: ReadonlyArray<ContainerNode>;
   openBlobBrowserRoute: OpenBlobBrowserRoute;
+  openWriteQueueEntryRoute?: ((entryKey: string) => void) | undefined;
   requestAttributionProfileHydration: ExplorerAttributionProfileHydrationRequester;
   selectedIcon: string | null;
   setSelectedId: (id: string | null) => void;
@@ -235,6 +237,7 @@ function ExplorerDocumentInfoTabPanel(params: {
           containerName={params.containerName}
           documentInfo={params.documentInfo}
           localId={params.localId}
+          openWriteQueueEntryRoute={params.openWriteQueueEntryRoute}
         />
       ) : null}
       {params.activeTab === "icon" ? (
@@ -474,6 +477,7 @@ export function ExplorerDocumentInfoPanel(params: Props) {
           logError={params.logError}
           nodes={params.nodes}
           openBlobBrowserRoute={params.openBlobBrowserRoute}
+          openWriteQueueEntryRoute={params.openWriteQueueEntryRoute}
           requestAttributionProfileHydration={
             params.requestAttributionProfileHydration
           }

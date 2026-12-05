@@ -5,7 +5,9 @@ import type { ExplorerModalState } from "./types";
 // One failure sentence per modal mode; the user-facing error ends with "." and
 // the console log ends with ":" (the thrown error follows it).
 const EXPLORER_MODAL_FAILURES: Record<ExplorerModalState["mode"], string> = {
+  "copy-document": "Failed to save a copy of document",
   "create-child": "Failed to create child container",
+  "discard-local-document": "Failed to discard local copy",
   "empty-trash": "Failed to empty the Trash",
   "link-document": "Failed to link document",
   move: "Failed to move container",
@@ -30,6 +32,10 @@ export function getExplorerModalLog(mode: ExplorerModalState["mode"]): string {
 
 export function getExplorerModalTitle(modalState: ExplorerModalState): string {
   switch (modalState.mode) {
+    case "copy-document":
+      return "Save a Copy";
+    case "discard-local-document":
+      return EXPLORER_LABELS.writeQueueDiscardLocalCopyConfirmTitle;
     case "empty-trash":
       return "Empty Trash";
     case "link-document":
@@ -37,7 +43,7 @@ export function getExplorerModalTitle(modalState: ExplorerModalState): string {
     case "move":
       return "Move Container";
     case "move-document":
-      return "Move Document";
+      return modalState.excludeTrash ? "Restore Document" : "Move Document";
     case "purge":
       return "Delete Container Forever";
     case "share-peer":
@@ -55,6 +61,10 @@ export function getExplorerModalSubmitLabel(
 ): string {
   if (!isSubmittingModal) {
     switch (modalState.mode) {
+      case "copy-document":
+        return "Save Copy";
+      case "discard-local-document":
+        return EXPLORER_LABELS.documentDiscardLocalCopyAction;
       case "empty-trash":
         return EXPLORER_LABELS.containerEmptyTrashAction;
       case "link-document":
@@ -62,7 +72,7 @@ export function getExplorerModalSubmitLabel(
       case "move":
         return "Move";
       case "move-document":
-        return "Move";
+        return modalState.excludeTrash ? "Restore" : "Move";
       case "purge":
         return "Delete Forever";
       case "share-peer":
@@ -75,6 +85,10 @@ export function getExplorerModalSubmitLabel(
   }
 
   switch (modalState.mode) {
+    case "copy-document":
+      return "Saving...";
+    case "discard-local-document":
+      return "Discarding...";
     case "empty-trash":
       return "Emptying...";
     case "link-document":
@@ -82,7 +96,7 @@ export function getExplorerModalSubmitLabel(
     case "move":
       return "Moving...";
     case "move-document":
-      return "Moving...";
+      return modalState.excludeTrash ? "Restoring..." : "Moving...";
     case "purge":
       return "Deleting...";
     case "share-peer":
@@ -119,7 +133,8 @@ export function isExplorerModalSubmitDisabled(params: {
   }
 
   if (
-    (modalState.mode === "link-document" ||
+    (modalState.mode === "copy-document" ||
+      modalState.mode === "link-document" ||
       modalState.mode === "move" ||
       modalState.mode === "move-document") &&
     draftTargetContainerId.length === 0

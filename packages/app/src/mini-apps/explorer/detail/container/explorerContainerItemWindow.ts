@@ -106,6 +106,7 @@ function failContainerItemWindowLoad(
 }
 
 interface ExplorerContainerItemWindowParams {
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
   // The current container nodes; its reference changes whenever the container
   // tree is rebuilt, which is used purely as a refetch signal (not read).
   containerNodes: ReadonlyArray<ContainerNode>;
@@ -134,6 +135,61 @@ function serializeVisibleSlots(
   return Array.from(slots).sort().join("\u0000");
 }
 
+function buildContainerItemWindowQuery(params: {
+  accessibleKey: string;
+  containerId: string;
+  currentOrganizationId: string | null | undefined;
+  limit: number;
+  offset: number;
+  serializedSystemSlots: string;
+  sortDirection: ContainerItemSort["direction"];
+  sortKey: ContainerItemSort["key"];
+}) {
+  const resolvedAccessible =
+    params.accessibleKey.length > 0
+      ? params.accessibleKey.split("\u0000")
+      : undefined;
+  return {
+    ...(resolvedAccessible
+      ? { accessibleOrganizationIds: resolvedAccessible }
+      : {}),
+    containerId: explorerDocumentQueryContainerId(params.containerId),
+    currentOrganizationId: params.currentOrganizationId,
+    limit: params.limit,
+    offset: params.offset,
+    sort: { direction: params.sortDirection, key: params.sortKey },
+    visibleForeignSystemContainerNames: [CONTACTS_CONTAINER_NAME],
+    visibleSystemSlots: params.serializedSystemSlots
+      ? params.serializedSystemSlots.split("\u0000")
+      : [],
+  };
+}
+
+function getChildContainerSignature(
+  containerNodes: ReadonlyArray<ContainerNode>,
+  selectedNodeId: string,
+): string {
+  return containerNodes
+    .filter((node) => node.parentId === selectedNodeId)
+    .map((node) => `${node.id} ${node.name} ${node.syncState}`)
+    .join("|");
+}
+
+function buildLoadedWindowState(
+  containerId: string,
+  offset: number,
+  window: { rows: ReadonlyArray<ContainerItemRow>; totalCount: number },
+): ContainerItemWindowState {
+  return {
+    error: null,
+    isLoading: false,
+    loadedContainerId: containerId,
+    offset,
+    rows: window.rows,
+    totalCount: window.totalCount,
+  };
+}
+
 export function useExplorerContainerItemWindow(
   params: ExplorerContainerItemWindowParams,
 ) {
@@ -155,19 +211,14 @@ export function useExplorerContainerItemWindow(
     selectedNode.organizationId,
     params.currentOrganizationId,
   );
-  // Refetch only when the selected container's own child sub-containers change
-  // (id/name/sync), not when any container elsewhere in the tree does. Documents
-  // are tracked separately via `documentListRevision`.
   const childContainerSignature = useMemo(
-    () =>
-      containerNodes
-        .filter((node) => node.parentId === selectedNode.id)
-        .map((node) => `${node.id} ${node.name} ${node.syncState}`)
-        .join("|"),
+    () => getChildContainerSignature(containerNodes, selectedNode.id),
     [containerNodes, selectedNode.id],
   );
-  // Depend on the sort primitives, not the object reference, so a re-created
-  // `sort` with the same key/direction doesn't re-run the fetch.
+  const accessibleKey = useMemo(
+    () => (params.accessibleOrganizationIds ?? []).join("\u0000"),
+    [params.accessibleOrganizationIds],
+  );
   const { direction: sortDirection, key: sortKey } = sort;
 
   useEffect(() => {
@@ -181,45 +232,38 @@ export function useExplorerContainerItemWindow(
     setState((current) => startContainerItemWindowLoad(current, containerId));
 
     void documentQueries
-      .listContainerItemWindow({
-        containerId: explorerDocumentQueryContainerId(containerId),
-        currentOrganizationId: params.currentOrganizationId,
-        limit,
-        offset,
-        sort: { direction: sortDirection, key: sortKey },
-        visibleForeignSystemContainerNames: [CONTACTS_CONTAINER_NAME],
-        visibleSystemSlots: serializedSystemSlots
-          ? serializedSystemSlots.split("\u0000")
-          : [],
-      })
-      .then((window) => {
-        if (cancelled) {
-          return;
-        }
-
-        setState({
-          error: null,
-          isLoading: false,
-          loadedContainerId: containerId,
+      .listContainerItemWindow(
+        buildContainerItemWindowQuery({
+          accessibleKey,
+          containerId,
+          currentOrganizationId: params.currentOrganizationId,
+          limit,
           offset,
-          rows: window.rows,
-          totalCount: window.totalCount,
-        });
-      })
-      .catch((error: unknown) => {
-        if (cancelled) {
-          return;
-        }
-
-        setState((current) =>
-          failContainerItemWindowLoad(current, containerId, error),
-        );
-      });
+          serializedSystemSlots,
+          sortDirection,
+          sortKey,
+        }),
+      )
+      .then(
+        (window) => {
+          if (!cancelled) {
+            setState(buildLoadedWindowState(containerId, offset, window));
+          }
+        },
+        (error: unknown) => {
+          if (!cancelled) {
+            setState((current) =>
+              failContainerItemWindowLoad(current, containerId, error),
+            );
+          }
+        },
+      );
 
     return () => {
       cancelled = true;
     };
   }, [
+    accessibleKey,
     childContainerSignature,
     params.currentOrganizationId,
     documentListRevision,

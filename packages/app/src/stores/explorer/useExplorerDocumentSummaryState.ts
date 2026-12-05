@@ -104,26 +104,30 @@ function useTrackedDocumentSummarySubscription(params: {
   }, [containerId, domainScope, mergeTrackedDocumentSummary, tearleads]);
 }
 
-function useExplorerDocumentSummaryLoaders(params: {
+interface ExplorerDocumentSummaryLoadersParams {
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
   currentOrganizationId: string | null;
   dbStatus: RuntimeSnapshot["infra"]["dbStatus"];
   documentQueries: ContainerDocumentQueries;
   mergeDocumentSummary: (summary: DocumentSummary) => void;
-}) {
+}
+
+function useLoadExplorerDocumentSummary(
+  params: ExplorerDocumentSummaryLoadersParams,
+) {
   const {
+    accessibleOrganizationIds,
     currentOrganizationId,
     dbStatus,
     documentQueries,
     mergeDocumentSummary,
   } = params;
-  const loadDocumentSummary = useCallback(
+  return useCallback(
     async (
       localId: string,
       sourceContainerId?: string,
     ): Promise<DocumentSummary | null> => {
-      if (dbStatus !== "ready") {
-        return null;
-      }
+      if (dbStatus !== "ready") return null;
 
       const documentSummary = await documentQueries.loadDocumentSummary(
         localId,
@@ -135,43 +139,65 @@ function useExplorerDocumentSummaryLoaders(params: {
           documentSummary,
           sourceContainerId,
           currentOrganizationId,
+          accessibleOrganizationIds,
         );
       }
-      if (documentSummary) {
-        mergeDocumentSummary(documentSummary);
-      }
-
+      if (documentSummary) mergeDocumentSummary(documentSummary);
       return documentSummary;
     },
-    [currentOrganizationId, dbStatus, documentQueries, mergeDocumentSummary],
+    [
+      accessibleOrganizationIds,
+      currentOrganizationId,
+      dbStatus,
+      documentQueries,
+      mergeDocumentSummary,
+    ],
   );
+}
+
+function useExplorerDocumentSummaryLoaders(
+  params: ExplorerDocumentSummaryLoadersParams,
+) {
+  const {
+    accessibleOrganizationIds,
+    currentOrganizationId,
+    dbStatus,
+    documentQueries,
+    mergeDocumentSummary,
+  } = params;
+  const loadDocumentSummary = useLoadExplorerDocumentSummary(params);
   const loadOrphanedDocumentSummary = useCallback(
     async (localId: string): Promise<DocumentSummary | null> => {
-      if (dbStatus !== "ready") {
-        return null;
-      }
+      if (dbStatus !== "ready") return null;
 
       const documentSummary = await documentQueries.loadOrphanedDocumentSummary(
-        { currentOrganizationId, localId, requireHydrated: true },
+        {
+          currentOrganizationId,
+          ...(accessibleOrganizationIds ? { accessibleOrganizationIds } : {}),
+          localId,
+          requireHydrated: true,
+        },
       );
-      if (documentSummary) {
-        mergeDocumentSummary(documentSummary);
-      }
-
+      if (documentSummary) mergeDocumentSummary(documentSummary);
       return documentSummary;
     },
-    [currentOrganizationId, dbStatus, documentQueries, mergeDocumentSummary],
+    [
+      accessibleOrganizationIds,
+      currentOrganizationId,
+      dbStatus,
+      documentQueries,
+      mergeDocumentSummary,
+    ],
   );
   const loadRouteDocumentSummary = useCallback(
     async (
       localId: string,
       routeContainerId: string,
     ): Promise<ExplorerRouteDocumentSummaryResult> => {
-      if (dbStatus !== "ready") {
-        return { status: "deferred" };
-      }
+      if (dbStatus !== "ready") return { status: "deferred" };
 
       const result = await loadExplorerRouteSummary({
+        accessibleOrganizationIds,
         documentQueries,
         localId,
         currentOrganizationId,
@@ -181,7 +207,13 @@ function useExplorerDocumentSummaryLoaders(params: {
         mergeDocumentSummary(result.documentSummary);
       return result;
     },
-    [dbStatus, documentQueries, currentOrganizationId, mergeDocumentSummary],
+    [
+      accessibleOrganizationIds,
+      dbStatus,
+      documentQueries,
+      currentOrganizationId,
+      mergeDocumentSummary,
+    ],
   );
 
   return {
@@ -197,6 +229,7 @@ export function useExplorerDocumentSummaryState(
   containerId: RuntimeSnapshot["state"]["containerId"],
   currentOrganizationId: string | null,
   documentQueries: ContainerDocumentQueries,
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined,
 ) {
   const tearleads = useTearleads();
   const [documentSummaries, setDocumentSummaries] = useState<
@@ -258,6 +291,7 @@ export function useExplorerDocumentSummaryState(
     loadOrphanedDocumentSummary,
     loadRouteDocumentSummary,
   } = useExplorerDocumentSummaryLoaders({
+    accessibleOrganizationIds,
     currentOrganizationId,
     dbStatus,
     documentQueries,

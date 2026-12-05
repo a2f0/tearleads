@@ -22,10 +22,15 @@ export const EXPLORER_LABELS = {
   // Phone-tier header: the narrow column can only fit one word on a line.
   dateModifiedColumnCompact: "Modified",
   documentDeleteAction: "Move to Trash",
+  documentDiscardLocalCopyAction: "Discard local copy",
   documentDownloadAction: "Download",
   documentLinkAction: "Link",
   documentMoveAction: "Move",
+  documentMoveToFolderAction: "Move to folder…",
+  documentOpenAction: "Open",
   documentPurgeAction: "Delete Forever",
+  documentRestoreAction: "Restore…",
+  documentSaveCopyAction: "Save a copy to…",
   emptyTrashConfirmBody:
     "This permanently deletes everything in the Trash, including all trashed folders and their contents. This cannot be undone.",
   emptyTrashProgressTitle: "Emptying Trash",
@@ -57,6 +62,12 @@ export const EXPLORER_LABELS = {
   purgeProgressPartialFailure: "Some items could not be permanently deleted.",
   purgeProgressPreparingStatus: "Preparing…",
   purgeProgressStopAction: "Stop",
+  recoveryDetachedOrganizationsDescription:
+    "Items kept on this device from organizations you no longer have access to.",
+  recoveryDetachedOrganizationsHeading: "Detached organizations",
+  recoveryDismissNoticeAction: "Dismiss",
+  recoveryNoticesHeading: "Sync notices",
+  recoverySectionLabel: "Recovery",
   removeFromFavoritesAction: "Remove from Favorites",
   retry: "Retry",
   searchFolderAction: "Search in this folder",
