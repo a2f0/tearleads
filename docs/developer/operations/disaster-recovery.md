@@ -106,9 +106,22 @@ record a typed incident. They do not detect denial of service, omission, split
 views between devices, replay to a device without a checkpoint, or identity
 keys substituted on first contact
 ([security guarantees](../../security-guarantees/overview.md#short-answer)).
-Recovering a compromised
-tier usually means restoring a backup from before the compromise, which meets
-every restore gap above, so treat each revocation made during the compromise
-window as undone. Rotate the database logins. Rotating `TWO_FACTOR_SECRET_KEY`
-disables every enrolled second factor, so weigh it against what the
-compromise exposed.
+Rows changed below the API behave this way, as
+[`rowTampering`](../../../packages/chaos-monkey/src/scenarios/rowTampering.test.ts)
+establishes:
+
+| Tampered row | Result |
+| --- | --- |
+| A committed update's ciphertext | Devices that already hold the update are unaffected. A fresh install records `invalid_shape` and shows the document empty. Once the row is repaired, it converges without a restart. |
+| A stored access manifest's signed state | Devices that already verified the manifest are unaffected. A fresh install records `hash_mismatch` and cannot open the document. Once the row is repaired, it converges without a restart. |
+
+Putting the original rows back recovers every device without the restore gaps
+above, so prefer it to a restore when the damaged rows are known and their
+originals are available, for example from a backup. A device keeps each
+incident on its ledger after the repair.
+
+Recovering a compromised tier whose damage is unknown usually means restoring
+a backup from before the compromise, which meets every restore gap above, so
+treat each revocation made during the compromise window as undone. Rotate the
+database logins. Rotating `TWO_FACTOR_SECRET_KEY` disables every enrolled
+second factor, so weigh it against what the compromise exposed.

@@ -226,6 +226,7 @@
         "@tearleads/api": "workspace:*",
         "@tearleads/bob-and-alice": "workspace:*",
         "@types/bun": "catalog:",
+        "drizzle-orm": "0.45.4",
       },
     },
     "packages/cli": {
