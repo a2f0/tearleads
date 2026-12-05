@@ -261,16 +261,17 @@ function normalizeAccessibleOrgs(
   ids: ReadonlyArray<string> | undefined,
 ): string[] | undefined {
   if (ids === undefined) return undefined;
-  return Array.from(
+  const normalized = Array.from(
     new Set(ids.map((id) => id.trim()).filter((id) => id.length > 0)),
   );
+  return normalized.length > 0 ? normalized : undefined;
 }
 
 /**
  * Organization predicate for folder recovery rows (`dormant_container_metadata`
- * and `containers`). When `accessibleOrganizationIds` is omitted, requires an
- * active `organizationId`; when provided, also includes detached organizations
- * whose id is no longer in `accessibleOrganizationIds`.
+ * and `containers`). When `accessibleOrganizationIds` is omitted or empty,
+ * requires an active `organizationId`; when non-empty, also includes detached
+ * organizations whose id is no longer in `accessibleOrganizationIds`.
  */
 export function buildRecoveryFolderOrganizationFilter(
   columnSql: string,
@@ -283,9 +284,6 @@ export function buildRecoveryFolderOrganizationFilter(
     return activeOrgId
       ? { bind: [activeOrgId], sql: `${columnSql} = ?` }
       : null;
-  }
-  if (accessible.length === 0) {
-    return { bind: [], sql: "1 = 1" };
   }
   const placeholders = accessible.map(() => "?").join(", ");
   if (activeOrgId) {

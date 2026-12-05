@@ -210,7 +210,8 @@ test("RecoverySummary and recovery queries surface detached organizations and no
       }),
     ).toBeNull();
 
-    // Without accessibleOrganizationIds, detached org stays excluded.
+    // Without accessibleOrganizationIds (or with an empty list while loading),
+    // detached orgs stay excluded so other orgs never leak.
     const activeOnlySummary = await queries.getRecoverySummary({
       currentOrganizationId: "org-active",
     });
@@ -223,6 +224,20 @@ test("RecoverySummary and recovery queries surface detached organizations and no
       retainedFolderCount: 0,
       totalCount: 3,
     });
+    expect(
+      await queries.getRecoverySummary({
+        accessibleOrganizationIds: [],
+        currentOrganizationId: "org-active",
+      }),
+    ).toEqual(activeOnlySummary);
+    expect(
+      (
+        await queries.listLocalSyncNotices({
+          accessibleOrganizationIds: [],
+          currentOrganizationId: "org-active",
+        })
+      ).map((n) => n.id),
+    ).toEqual([activeNotice.id]);
 
     // Scoped notices never leak another accessible organization's folder notices.
     expect(

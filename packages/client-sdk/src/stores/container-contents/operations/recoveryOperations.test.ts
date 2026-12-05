@@ -104,6 +104,12 @@ test("cancelContainerMove, discardBlockedContainerCreate, and abandonStructuralR
       },
     } as never);
 
+    // Healthy pending move cannot be cancelled while potentially in flight.
+    expect(await methods.cancelContainerMove("folder-a")).toBe(false);
+    // Once blocked or refused, cancelContainerMove reverts parentId and clears the intent.
+    await execSql(
+      `UPDATE local_intents SET sync_status = 'blocked', failure_code = 'move_access_denied', last_error = 'Forbidden' WHERE subject_id = 'folder-a'`,
+    );
     expect(await methods.cancelContainerMove("folder-a")).toBe(true);
     expect(state.containersById.get("folder-a")?.container.parentId).toBe(
       "folder-orig",

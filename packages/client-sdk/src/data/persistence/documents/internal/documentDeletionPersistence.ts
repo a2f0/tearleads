@@ -32,7 +32,7 @@ import { getDocumentScope } from "./documentRows";
 import { deleteDocumentSearchIndexInTransaction } from "./documentSearchIndexPersistence";
 import { queueDocumentAttachmentBlobReclaims } from "./orphanSideRows";
 
-async function deleteStoredDocumentRows(input: {
+export async function deleteStoredDocumentRows(input: {
   deleteDocumentPlacements: DocumentPlacementCleanup;
   existingDocumentId: string | null;
   localId: string;

@@ -29,6 +29,24 @@ async function runSerializedContainerRecoveryWrite(
   return isCurrent() && result;
 }
 
+function isCancellableContainerMoveIntent<
+  T extends {
+    readonly failureCode?: string | null | undefined;
+    readonly lastError: string | null;
+    readonly previousParentContainerId: string | null;
+    readonly syncStatus: string;
+  },
+>(
+  intent: T | undefined,
+): intent is T & { readonly previousParentContainerId: string } {
+  if (!intent || intent.previousParentContainerId === null) return false;
+  return (
+    intent.syncStatus === "blocked" ||
+    Boolean(intent.failureCode) ||
+    Boolean(intent.lastError)
+  );
+}
+
 export function createContainerRecoveryMethods(
   state: ContainerContentsStoreState,
 ): Pick<
@@ -53,7 +71,7 @@ export function createContainerRecoveryMethods(
           const intent = moveIntents.find(
             (candidate) => candidate.containerId === containerId,
           );
-          if (!intent || intent.previousParentContainerId === null) {
+          if (!isCancellableContainerMoveIntent(intent)) {
             return false;
           }
           const abandoned = await state.persistence.abandonMoveIntentRevision(

@@ -112,7 +112,11 @@ async function purgeDocumentFromLinks(input: {
     let discarded = false;
     try {
       discarded = await input.runtime.discardLocalOnlyDocument(note.id);
-    } catch {
+    } catch (error) {
+      input.runtime.util.logError?.(
+        `Container contents: failed to discard local-only document ${note.id}`,
+        error,
+      );
       return null;
     }
     if (!discarded) return null;
@@ -163,6 +167,11 @@ function createDocumentLinkRecoveryActions(
             flushRegisteredDocumentStoreWrites(
               runtime.state.domainScope,
               copyInput.sourceLocalId,
+            ),
+          flushTargetWrites: (targetLocalId) =>
+            flushRegisteredDocumentStoreWrites(
+              runtime.state.domainScope,
+              targetLocalId,
             ),
           openTargetDocument: (targetInput) => links.openDocument(targetInput),
         },

@@ -42,19 +42,18 @@ export interface LocalSyncNoticeOrganizationScope {
   readonly currentOrganizationId?: string | null | undefined;
 }
 
-function parseLocalSyncNoticeKind(value: string): LocalSyncNoticeKind {
-  return value === "container_move_reverted"
-    ? value
-    : "container_move_reverted";
+function parseLocalSyncNoticeKind(value: string): LocalSyncNoticeKind | null {
+  return value === "container_move_reverted" ? value : null;
 }
 
 function normalizeScopeIds(
   ids: ReadonlyArray<string> | undefined,
 ): string[] | undefined {
   if (ids === undefined) return undefined;
-  return Array.from(
+  const normalized = Array.from(
     new Set(ids.map((id) => id.trim()).filter((id) => id.length > 0)),
   );
+  return normalized.length > 0 ? normalized : undefined;
 }
 
 function buildNoticeScopeWhere(
@@ -70,9 +69,6 @@ function buildNoticeScopeWhere(
   if (accessible === undefined) {
     if (currentOrgId.length === 0) return unattributed;
     return or(eq(localSyncNotices.organizationId, currentOrgId), unattributed);
-  }
-  if (accessible.length === 0) {
-    return undefined;
   }
   const detached = and(notInArray(localSyncNotices.organizationId, accessible));
   if (currentOrgId.length === 0) {
@@ -192,15 +188,22 @@ export class LocalSyncNoticeRepository {
           desc(localSyncNotices.createdAt),
           desc(localSyncNotices.id),
         );
-    return rows.map((row) => ({
-      createdAt: row.createdAt,
-      id: row.id,
-      kind: parseLocalSyncNoticeKind(row.kind),
-      message: row.message,
-      objectId: row.objectId,
-      organizationId: row.organizationId ?? null,
-      refusalCode: parseSyncRefusalCode(row.refusalCode) ?? "server_rejected",
-    }));
+    return rows.flatMap((row) => {
+      const kind = parseLocalSyncNoticeKind(row.kind);
+      if (kind === null) return [];
+      return [
+        {
+          createdAt: row.createdAt,
+          id: row.id,
+          kind,
+          message: row.message,
+          objectId: row.objectId,
+          organizationId: row.organizationId ?? null,
+          refusalCode:
+            parseSyncRefusalCode(row.refusalCode) ?? "server_rejected",
+        },
+      ];
+    });
   }
 
   async countNotices(

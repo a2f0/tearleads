@@ -55,7 +55,7 @@ function createWorkflowRuntime(input: {
     crypto: {
       encapsulationKeyPair: null,
       signingKeyPair: null,
-      userEncryptionSecretKeys: [],
+      userEncryptionSecretKeys: [new Uint8Array(32)],
     },
     infra: {
       blobStore: input.blobStore,
@@ -431,6 +431,8 @@ test("escape hatches handle orphan discard, local-only discard, pre-commit & par
     const copyHost: CopyDocumentToContainerHost = {
       flushSourceWrites: () =>
         flushRegisteredDocumentStoreWrites(domainScope, "local-purged-src"),
+      flushTargetWrites: (targetLocalId) =>
+        flushRegisteredDocumentStoreWrites(domainScope, targetLocalId),
       openTargetDocument: (targetInput) =>
         openDocumentStore(
           domainScope,
@@ -465,6 +467,12 @@ test("escape hatches handle orphan discard, local-only discard, pre-commit & par
     });
     expect(copied).not.toBeNull();
     expect(copied?.skippedAttachmentNames).toEqual(["missing.txt"]);
+    expect(
+      await defaultDocumentsPersistence.listPendingAttachments(
+        execSql,
+        copied?.localId ?? "",
+      ),
+    ).toHaveLength(1);
     expect(copied?.summary).toMatchObject({
       containerId: "folder-dst",
       documentId: null,

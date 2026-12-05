@@ -25,6 +25,7 @@ export interface CopyTargetDocumentStore {
   attachFiles(files: ReadonlyArray<CopyDocumentAttachmentUpload>): void;
   ensureInitialized(): Promise<boolean>;
   getSnapshot(): {
+    readonly attachments: ReadonlyArray<{ readonly name: string }>;
     readonly documentKind: string;
     readonly effectiveAccessLevel: DocumentSummary["effectiveAccessLevel"];
     readonly icon: string | null;
@@ -36,6 +37,9 @@ export interface CopyTargetDocumentStore {
 
 export interface CopyDocumentToContainerHost {
   readonly flushSourceWrites?: (() => Promise<void>) | undefined;
+  readonly flushTargetWrites?:
+    | ((targetLocalId: string) => Promise<void>)
+    | undefined;
   readonly openTargetDocument: (input: {
     readonly containerId: string;
     readonly createIfMissing: true;
@@ -113,9 +117,19 @@ export async function copyDocumentToContainer(input: {
   if (copyPayload.attachmentUploads.length > 0) {
     targetStore.attachFiles(copyPayload.attachmentUploads);
   }
+  await host.flushTargetWrites?.(newLocalId);
   targetStore.requestSync();
 
   const snapshot = targetStore.getSnapshot();
+  const persistedAttachmentNames = new Set(
+    snapshot.attachments.map((attachment) => attachment.name),
+  );
+  const skippedAttachmentNames = [
+    ...copyPayload.skippedAttachmentNames,
+    ...copyPayload.attachmentUploads
+      .filter((upload) => !persistedAttachmentNames.has(upload.name))
+      .map((upload) => upload.name),
+  ];
   const saved = await defaultDocumentsPersistence.loadDocument(
     execSql,
     newLocalId,
@@ -136,7 +150,7 @@ export async function copyDocumentToContainer(input: {
   );
   return {
     localId: newLocalId,
-    skippedAttachmentNames: copyPayload.skippedAttachmentNames,
+    skippedAttachmentNames,
     summary,
   };
 }

@@ -5,14 +5,9 @@ import {
 } from "../../../documents/documentConstants";
 import {
   containerDocumentTombstoneHolds,
-  documentAttachmentBlobProjection,
-  documentPendingAttachments,
   documentPlacementIntentTables,
 } from "../../../sqlite/schema";
-import {
-  documentProjection,
-  documentProjectionText,
-} from "../../../sqlite/schema/documentProjectionSchema";
+import { documentProjection } from "../../../sqlite/schema/documentProjectionSchema";
 import {
   type ClientSQLiteTransactionScope,
   getClientSQLitePersistenceRuntime,
@@ -24,10 +19,7 @@ import {
 } from "../../../sqlite/sqlSchema";
 import type { DocumentPlacementCleanup } from "../documentDeletionPort";
 import { DocumentRecordRepository } from "../records";
-import { deleteDocumentCalendarIndexInTransaction } from "./documentCalendarIndexPersistence";
-import { getDocumentScope } from "./documentRows";
-import { deleteDocumentSearchIndexInTransaction } from "./documentSearchIndexPersistence";
-import { queueDocumentAttachmentBlobReclaims } from "./orphanSideRows";
+import { deleteStoredDocumentRows } from "./documentDeletionPersistence";
 
 export type LocalDocumentDiscardMode = "local-only" | "orphaned";
 
@@ -153,45 +145,13 @@ export async function deleteStoredLocalDocumentCopyIfEligible(
           return false;
         }
 
-        await queueDocumentAttachmentBlobReclaims({
-          localWhere: eq(
-            documentAttachmentBlobProjection.localId,
-            input.localId,
-          ),
-          pendingWhere: eq(documentPendingAttachments.localId, input.localId),
+        await deleteStoredDocumentRows({
+          deleteDocumentPlacements: input.deleteDocumentPlacements,
+          existingDocumentId: existing.documentId ?? null,
+          localId: input.localId,
+          lockedExecSql,
           tx,
         });
-        await tx
-          .delete(documentProjection)
-          .where(eq(documentProjection.localId, input.localId))
-          .run();
-        await tx
-          .delete(documentProjectionText)
-          .where(eq(documentProjectionText.localId, input.localId))
-          .run();
-        await deleteDocumentCalendarIndexInTransaction(
-          lockedExecSql,
-          input.localId,
-        );
-        await deleteDocumentSearchIndexInTransaction(
-          lockedExecSql,
-          input.localId,
-        );
-        await tx
-          .delete(documentPendingAttachments)
-          .where(eq(documentPendingAttachments.localId, input.localId))
-          .run();
-        await tx
-          .delete(documentAttachmentBlobProjection)
-          .where(eq(documentAttachmentBlobProjection.localId, input.localId))
-          .run();
-        if (existing.documentId) {
-          await input.deleteDocumentPlacements(tx, existing.documentId);
-        }
-        const scope = getDocumentScope(input.localId);
-        await records.deleteDocumentHistory(scope);
-        await records.clearDocumentSyncFailure(scope);
-        await records.deleteDocumentRecord(scope);
         await input.deleteClientProjection(lockedExecSql, documentKind);
         input.onDeletedInMutation?.();
         return true;

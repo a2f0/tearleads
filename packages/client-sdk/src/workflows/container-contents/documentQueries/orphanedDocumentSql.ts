@@ -9,9 +9,12 @@ export function normalizeAccessibleOrganizationIds(
   ids: ReadonlyArray<string> | undefined,
 ): string[] | undefined {
   if (ids === undefined) return undefined;
-  return Array.from(
+  const normalized = Array.from(
     new Set(ids.map((id) => id.trim()).filter((id) => id.length > 0)),
   );
+  // Treat an empty list the same as omitted so callers whose organization list
+  // has not loaded yet only see the active org and unattributed local state.
+  return normalized.length > 0 ? normalized : undefined;
 }
 
 /**
@@ -36,9 +39,6 @@ function buildOrphanedDocumentOrganizationFilter(
       bind: [currentOrgId],
       sql: `(${columnSql} = ? OR ${columnSql} IS NULL OR ${columnSql} = '')`,
     };
-  }
-  if (accessible.length === 0) {
-    return { bind: [], sql: "1 = 1" };
   }
   const placeholders = accessible.map(() => "?").join(", ");
   return {

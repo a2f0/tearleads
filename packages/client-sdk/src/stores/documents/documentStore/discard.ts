@@ -148,47 +148,28 @@ export async function teardownDocumentStoreLocalCopy(
     return false;
   }
 
-  // Cheap eligibility probe before disturbing the live store so an obviously
-  // ineligible call never drops in-flight edits or forces a reload. The
-  // persistence layer re-checks under its serialized transaction.
-  const record = await state.persistence.loadDocument(
-    runtime.infra.execSql,
-    state.localId,
-  );
-  const eligible =
-    record !== null &&
-    (mode === "local-only"
-      ? record.documentId === null
-      : record.documentId !== null && record.containerId === null);
-  if (!eligible) {
-    return false;
-  }
-
-  state.doc = null;
-  state.localWriteGeneration += 1;
+  // Drain any in-flight local writes first without disturbing `state.doc` so a
+  // refused discard (for example, an open document that is still linked) never
+  // drops active edits or resets the live store. Teardown invalidation runs
+  // atomically inside `onDeletedInMutation` once SQLite confirms eligibility.
   await state.writeChain.catch(() => undefined);
 
   return chainIdentityWrite(state, async () => {
-    let deleted = false;
-    try {
-      deleted = await deleteLocalDocumentCopyIfEligible({
-        deleteDocumentPlacements: runtime.deleteDocumentPlacements,
-        documentProjectors: runtime.infra.documentProjectors,
-        execSql: runtime.infra.execSql,
-        hasActiveDocumentLinks: options.hasActiveDocumentLinks,
-        localId: state.localId,
-        mode,
-        onDeletedInMutation: () => {
-          markDocumentStoreRemoved(state);
-        },
-        persistence: state.persistence,
-      });
-    } catch {
-      resetDocumentStore(state);
-      return false;
-    }
+    const deleted = await deleteLocalDocumentCopyIfEligible({
+      deleteDocumentPlacements: runtime.deleteDocumentPlacements,
+      documentProjectors: runtime.infra.documentProjectors,
+      execSql: runtime.infra.execSql,
+      hasActiveDocumentLinks: options.hasActiveDocumentLinks,
+      localId: state.localId,
+      mode,
+      onDeletedInMutation: () => {
+        state.doc = null;
+        state.localWriteGeneration += 1;
+        markDocumentStoreRemoved(state);
+      },
+      persistence: state.persistence,
+    });
     if (!deleted) {
-      resetDocumentStore(state);
       return false;
     }
     void runDocumentOrphanMaintenance(state);
