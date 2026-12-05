@@ -409,6 +409,25 @@ test("transient local SQLite errors defer enrollment without throwing", async ()
       }),
     ).toEqual({ status: "superseded" });
 
+    // A KeyingVerificationError in a cause chain still throws even when wrapped
+    // in a transient-looking local database error.
+    const wrappedVerificationError = new Error(
+      DATABASE_TRANSACTION_BUSY_MESSAGE,
+      {
+        cause: new KeyingVerificationError("rollback", "wrapped rollback"),
+      },
+    );
+    await expect(
+      enrollUserDevice({
+        ...laptop.input,
+        execSql: createExecSql({
+          exec: async () => {
+            throw wrappedVerificationError;
+          },
+        }),
+      }),
+    ).rejects.toBe(wrappedVerificationError);
+
     // Non-transient local errors still throw rather than being masked.
     const unexpectedError = new Error("SQLITE_CORRUPT: malformed database");
     const corruptExecSql = createExecSql({

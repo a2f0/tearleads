@@ -13,7 +13,7 @@ import {
   userDeviceStateCheckpoint,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { isKeyingVerificationError } from "../../data/shared/securityIncidents";
+import { keyingVerificationErrorInCauseChain } from "../../data/shared/securityIncidents";
 import {
   isDatabaseTransactionBusyError,
   isDatabaseUnavailableError,
@@ -425,7 +425,7 @@ function classifyEnrollmentError(
   caller: DeviceEnrollmentInput,
 ): DeviceEnrollmentOutcome {
   // A chain that failed verification is evidence, whenever it surfaces.
-  if (isKeyingVerificationError(error)) throw error;
+  if (keyingVerificationErrorInCauseChain(error)) throw error;
   if (!caller.isCurrent()) return SUPERSEDED;
   if (error instanceof Unavailable) {
     return { status: "unavailable", reason: error.message };

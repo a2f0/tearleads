@@ -194,31 +194,33 @@ test("enrollRecoveredDeviceOnChain aborts before writing when database status le
     });
     const commitsBefore = user.server.commits;
 
-    await expect(
-      enrollRecoveredDeviceOnChain({
-        api: {
-          ...user.server.api,
-          getUserDeviceKeysResult: async (opts) => {
-            const keys = await user.server.api.getUserDeviceKeysResult(opts);
-            database.configure({
-              execSql: recovering.input.execSql,
-              id: "recovery-status-target",
-              status: "terminated",
-            });
-            return keys;
-          },
+    const recoveryError = await enrollRecoveredDeviceOnChain({
+      api: {
+        ...user.server.api,
+        getUserDeviceKeysResult: async (opts) => {
+          const keys = await user.server.api.getUserDeviceKeysResult(opts);
+          database.configure({
+            execSql: recovering.input.execSql,
+            id: "recovery-status-target",
+            status: "terminated",
+          });
+          return keys;
         },
-        database,
-        execSql: recovering.input.execSql,
-        identityTrustDomain,
-        label: "Recovered",
-        newDevice: generateUserDeviceKeys(),
-        removeOtherDevices: false,
-        rootRecoveryKeyPair,
-        rootSigningKeyPair,
-        userId: recovering.input.userId,
-      }),
-    ).rejects.toBeInstanceOf(Unavailable);
+      },
+      database,
+      execSql: recovering.input.execSql,
+      identityTrustDomain,
+      label: "Recovered",
+      newDevice: generateUserDeviceKeys(),
+      removeOtherDevices: false,
+      rootRecoveryKeyPair,
+      rootSigningKeyPair,
+      userId: recovering.input.userId,
+    }).catch((error: unknown) => error);
+    expect(recoveryError).toBeInstanceOf(Unavailable);
+    expect(recoveryError).toMatchObject({
+      message: "local database changed during recovery",
+    });
 
     expect(user.server.commits).toBe(commitsBefore);
     expect(await recovering.stored()).toBeNull();
@@ -243,18 +245,25 @@ test("hydration drops in-flight reads when database status leaves ready with the
 
     const readStarted = Promise.withResolvers<void>();
     const readGate = Promise.withResolvers<void>();
+    const readSettled = Promise.withResolvers<void>();
     const gatedExecSql = createExecSql({
       async exec({ sql, bind, rowMode }) {
-        if (/select/i.test(sql) && /user_device_enrollments/i.test(sql)) {
+        const isEnrollmentSelect =
+          /select/i.test(sql) && /user_device_enrollments/i.test(sql);
+        if (isEnrollmentSelect) {
           readStarted.resolve();
           await readGate.promise;
         }
-        const rows = await tablet.input.execSql(
-          sql,
-          bind,
-          rowMode ? { rowMode } : {},
-        );
-        return { rows };
+        try {
+          const rows = await tablet.input.execSql(
+            sql,
+            bind,
+            rowMode ? { rowMode } : {},
+          );
+          return { rows };
+        } finally {
+          if (isEnrollmentSelect) readSettled.resolve();
+        }
       },
     });
     const hydrateDb = new Database({ execSql: gatedExecSql, id: "db-tablet" });
@@ -278,9 +287,43 @@ test("hydration drops in-flight reads when database status leaves ready with the
       status: "error",
     });
     readGate.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await readSettled.promise;
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(hydrateKeys.encryptionSecretKeysFor(scope)).toEqual([]);
     hydrateRunner.dispose();
+
+    // Positive control: the exact same hydration flow populates keys when
+    // status remains `ready`.
+    const readySettled = Promise.withResolvers<void>();
+    const readyDb = new Database({
+      execSql: tablet.input.execSql,
+      id: "db-tablet",
+    });
+    const readyKeys = new InstallDeviceKeyHolder();
+    const unsubscribeReady = readyKeys.subscribe(() => {
+      if (readyKeys.encryptionSecretKeysFor(scope).length > 0) {
+        readySettled.resolve();
+      }
+    });
+    const readyRunner = createUserEncryptionKeyHydrator({
+      api: user.server.api,
+      currentScope: () => scope,
+      database: readyDb,
+      deviceKeys: readyKeys,
+      getIdentity: () => ({
+        encapsulationKeyPair: tablet.input.rootRecoveryKeyPair,
+        signingKeyPair: tablet.input.rootSigningKeyPair,
+      }),
+      identityTrustDomain,
+    });
+    try {
+      readyRunner.hydrate(scope);
+      await readySettled.promise;
+      expect(readyKeys.encryptionSecretKeysFor(scope)).toHaveLength(1);
+    } finally {
+      unsubscribeReady();
+      readyRunner.dispose();
+    }
   } finally {
     user.close();
   }
