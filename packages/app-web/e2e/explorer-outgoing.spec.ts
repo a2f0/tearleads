@@ -52,7 +52,7 @@ test("a file uploaded in Explorer is one Outgoing row with its queued writes", a
     .getByRole("button", { name: /not yet synced/ })
     .first()
     .click();
-  await page.getByRole("button", { name: "View write queue" }).click();
+  await page.getByRole("button", { name: "Open Outgoing" }).click();
 
   const table = page.getByRole("table", { name: "Outgoing" });
   const rows = table.getByRole("row").filter({ hasText: FILE_NAME });
