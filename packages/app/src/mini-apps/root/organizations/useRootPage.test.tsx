@@ -58,3 +58,32 @@ test("paging appends rows and a failed refresh cannot resume an old cursor", asy
   act(() => view.result.current.loadMore());
   expect(cursors).toEqual([null, "next", null, null]);
 });
+
+test("a page's context lands only with the latest page and survives a refresh", async () => {
+  type ContextPage = Page & { context: string };
+  const landed = (context: string): RootRequestOutcome<ContextPage> => ({
+    ok: true,
+    data: { context, items: [context], nextCursor: null },
+  });
+  let release: ((result: RootRequestOutcome<ContextPage>) => void) | undefined;
+  const stale = new Promise<RootRequestOutcome<ContextPage>>((resolve) => {
+    release = resolve;
+  });
+  let pending: Promise<RootRequestOutcome<ContextPage>> | null = null;
+  const oldRequest = () => stale;
+  const newRequest = () => pending ?? Promise.resolve(landed("new"));
+  const view = renderHook(({ request }) => useRootPage(request), {
+    initialProps: { request: oldRequest },
+  });
+  view.rerender({ request: newRequest });
+  await waitFor(() => expect(view.result.current.context).toBe("new"));
+  await act(async () => {
+    release?.(landed("old"));
+  });
+  expect(view.result.current.context).toBe("new");
+
+  pending = new Promise(() => undefined);
+  act(() => view.result.current.refresh());
+  expect(view.result.current.items).toEqual([]);
+  expect(view.result.current.context).toBe("new");
+});

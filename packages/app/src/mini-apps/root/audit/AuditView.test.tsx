@@ -1,5 +1,5 @@
 import "../../../../test/helpers/msw/server";
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import type { RootAuditEvent } from "@tearleads/client-sdk";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import { cleanupIdentityManagerTestEnvironment } from "../../../../test/helpers/identityManagerTestRuntime";
@@ -15,6 +15,8 @@ const MEMBER_ID = "11111111-1111-4111-8111-111111111111";
 const OPERATOR_ORGANIZATION_ID = "55555555-5555-4555-8555-555555555555";
 
 afterEach(async () => {
+  // Spies installed before a failed setup still come off.
+  mock.restore();
   await cleanupIdentityManagerTestEnvironment();
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
 

@@ -58,11 +58,11 @@ export function useOrganizationRosterNames(input: {
     let cancelled = false;
     let sequence = 0;
     let unsubscribe: () => void = () => undefined;
-    const reportFailure = (error: unknown) => {
-      if (!cancelled) {
-        tearleads.logError(failureMessage, error);
-        dispatch({ scopeKey, type: "failed" });
-      }
+    const reportFailure = (error: unknown, superseded = false) => {
+      if (cancelled) return;
+      tearleads.logError(failureMessage, error);
+      // A newer reload is still in flight and decides the outcome.
+      if (!superseded) dispatch({ scopeKey, type: "failed" });
     };
     const projection =
       demand.revision > 0
@@ -99,7 +99,7 @@ export function useOrganizationRosterNames(input: {
               dispatch({ directory, names, scopeKey, type: "loaded" });
             }
           } catch (error) {
-            reportFailure(error);
+            reportFailure(error, current !== sequence);
           }
         };
         if (profileDocumentIds.size > 0) {

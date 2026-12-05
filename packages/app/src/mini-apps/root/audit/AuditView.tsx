@@ -1,6 +1,6 @@
 import type { RootAuditEvent } from "@tearleads/client-sdk";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import {
   MiniAppButton,
   MiniAppInput,
@@ -190,9 +190,6 @@ export function AuditView({
   onSubjectChange: (subjectId: string | null) => void;
 }) {
   const tearleads = useTearleads();
-  const [operatorOrganizationId, setOperatorOrganizationId] = useState<
-    string | null
-  >(null);
   const { draft, draftIsIncomplete, updateDraft } = useAuditSubjectDraft(
     subjectId,
     onSubjectChange,
@@ -206,22 +203,21 @@ export function AuditView({
       if (!result.ok) {
         return result;
       }
-      // Kept apart from the page, which a refresh clears, so the roster
-      // names stay loaded across refreshes.
-      setOperatorOrganizationId(result.data.operatorOrganizationId);
       return {
         ok: true as const,
         data: {
           items: result.data.events,
           nextCursor: result.data.nextCursor,
+          // Kept across refreshes, so the roster's names stay loaded.
+          context: result.data.operatorOrganizationId,
         },
       };
     },
     [subjectId, tearleads],
   );
-  const { items, error, loading, nextCursor, loadMore, refresh } =
+  const { context, items, error, loading, nextCursor, loadMore, refresh } =
     useRootPage(request);
-  const operatorNames = useOperatorNames(operatorOrganizationId);
+  const operatorNames = useOperatorNames(context ?? null);
   const names =
     operatorNames.status === "named" ? operatorNames.names : NO_NAMES;
   const { columns, visibleColumnIds } = useMiniAppColumnSet(ROOT_AUDIT_COLUMNS);
