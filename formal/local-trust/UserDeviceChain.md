@@ -53,9 +53,10 @@ behind or dishonest. The client keeps the longest prefix it has verified.
   version a state was built on, and which devices an epoch was wrapped to.
   This is not a cryptographic proof.
 - The model has one user, one in-flight signed state, one remembered
-  artifact, and one client. Its registered bounds are two devices and three
-  versions, the smallest that reach a removal followed by a return, a stale
-  successor, and a removal that keeps its epoch.
+  artifact, and one client. Its registered bounds are two devices, three
+  device-signable versions, and four versions total, keeping multi-step
+  device-signed sequences (such as pairing followed by revocation) plus a
+  root-only headroom version.
 - A client cannot tell when a device signed: an artifact that cites a state
   the device was active in verifies after the device's removal. Refusing a
   removed device's new artifacts is the API's `CheckSubmittedActive`, and the

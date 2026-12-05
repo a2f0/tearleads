@@ -54,8 +54,7 @@ function commitRateLimitKey(
   if (request.link.state.signerKind === "root") {
     return `${USER_DEVICE_STATE_RATE_LIMIT_KEY_PREFIX}root:${caller.userId}`;
   }
-  const signerDevice = request.link.state.signerDeviceId ?? "unknown";
-  return `${USER_DEVICE_STATE_RATE_LIMIT_KEY_PREFIX}device-via-root:${caller.userId}:${signerDevice}`;
+  return `${USER_DEVICE_STATE_RATE_LIMIT_KEY_PREFIX}device-via-root:${caller.userId}`;
 }
 
 async function enforceCommitRateLimit(
