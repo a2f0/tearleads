@@ -35,6 +35,7 @@ export async function relinkDocumentStore(
   // over the one this relink assigns.
   const persisted = await chainIdentityWrite(state, async () => {
     if (!isDocumentStoreSyncGenerationCurrent(state, generation)) return null;
+    if (state.record?.syncFailureCode === "remotely_purged") return null;
     const currentDocumentId = state.record?.documentId ?? null;
     const patch = relinkRecordPatch(state.record, input);
 

@@ -59,8 +59,10 @@ export interface ContainerNode {
 export type ContainerContentsContextValue = ContainerContentsSnapshot &
   Pick<
     ContainerContentsStore,
+    | "cancelContainerMove"
     | "createChild"
     | "deleteContainer"
+    | "discardBlockedContainerCreate"
     | "emptyTrash"
     | "ensureSystemContainer"
     | "moveContainer"
@@ -114,6 +116,8 @@ export interface CreateChildContainerOptions {
 }
 
 export interface ContainerContentsStore {
+  /** Reverts a queued container move back to its previous parent locally. */
+  cancelContainerMove: (containerId: string) => Promise<boolean>;
   /**
    * Makes a child folder. `options.id` gives it a stable UUID v4-shaped id,
    * so a caller can find it again by id; null when that id is malformed or
@@ -125,6 +129,11 @@ export interface ContainerContentsStore {
     options?: CreateChildContainerOptions | undefined,
   ) => Promise<ContainerNode | null>;
   deleteContainer: (containerId: string) => Promise<boolean>;
+  /**
+   * Discards a blocked or refused local-only folder create when it has no child
+   * containers and no placed documents.
+   */
+  discardBlockedContainerCreate: (containerId: string) => Promise<boolean>;
   ensureSystemContainer: (
     systemSlot: ContainerSystemSlot,
     name: string,

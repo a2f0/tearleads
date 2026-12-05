@@ -116,6 +116,7 @@ const DOCUMENT_ITEM_SELECT_SQL = `
     d.local_id AS item_id,
     d.document_id AS document_id,
     d.document_kind AS document_kind,
+    d.organization_id AS organization_id,
     NULL AS metadata_document_id,
     NULL AS local_updated_at,
     NULL AS server_created_at,
@@ -135,6 +136,7 @@ function getDocumentRowSelectSql(containerIdSql: string): string {
       d.document_id AS document_id,
       ${containerIdSql} AS container_id,
       d.document_kind AS document_kind,
+      d.organization_id AS organization_id,
       d.icon AS icon,
       ${DOCUMENT_SYNC_STATE_COLUMNS_SQL},
       d.title AS title,
@@ -207,13 +209,17 @@ function getContainerPlacedDocumentsUnionSql(
   `;
 }
 
-function getOrphanedDocumentSelectSql(selectSql: string): string {
+function getOrphanedDocumentSelectSql(
+  selectSql: string,
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined,
+): string {
   return `
       ${selectSql}
       FROM document_projection d
       ${DOCUMENT_PENDING_STATE_JOINS_SQL}
       WHERE ${hydratedProjectionSql("d.local_id", "documents")}
         AND ${getOrphanedDocumentWhereSql({
+          accessibleOrganizationIds,
           documentIdSql: "d.document_id",
           projectionAlias: "d",
         })}
@@ -289,6 +295,7 @@ export function getContainerContentsContainerItemsBaseSql(
         c.id AS item_id,
         NULL AS document_id,
         NULL AS document_kind,
+        c.organization_id AS organization_id,
         c.metadata_document_id AS metadata_document_id,
         c.local_updated_at AS local_updated_at,
         c.server_created_at AS server_created_at,
@@ -382,29 +389,35 @@ export function getContainerContentsDocumentRowsBaseSql(): string {
   `;
 }
 
-export function getOrphanedDocumentItemsBaseSql(): string {
+export function getOrphanedDocumentItemsBaseSql(
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined,
+): string {
   return `
     WITH ${getContainerContentsDocumentPendingStateCtes()},
     orphaned_document_items AS (
-      ${getOrphanedDocumentSelectSql(DOCUMENT_ITEM_SELECT_SQL)}
+      ${getOrphanedDocumentSelectSql(DOCUMENT_ITEM_SELECT_SQL, accessibleOrganizationIds)}
     )
     SELECT *
     FROM orphaned_document_items
   `;
 }
 
-export function getOrphanedDocumentRowsBaseSql(): string {
+export function getOrphanedDocumentRowsBaseSql(
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined,
+): string {
   return `
     WITH ${getContainerContentsDocumentPendingStateCtes()},
     orphaned_document_rows AS (
-      ${getOrphanedDocumentSelectSql(getDocumentRowSelectSql("d.container_id"))}
+      ${getOrphanedDocumentSelectSql(getDocumentRowSelectSql("d.container_id"), accessibleOrganizationIds)}
     )
     SELECT *
     FROM orphaned_document_rows
   `;
 }
 
-export function getOrphanedDocumentExistsSql(): string {
+export function getOrphanedDocumentExistsSql(
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined,
+): string {
   // Split the OR so unplaced rows use the partial orphan index. CROSS JOIN
   // keeps the held branch driven by holds, not the much larger projection.
   const branches = [
@@ -425,6 +438,7 @@ export function getOrphanedDocumentExistsSql(): string {
     SELECT 1 FROM ${from}
     WHERE ${hydratedProjectionSql("d.local_id", "documents")}
       AND ${getOrphanedDocumentWhereSql({
+        accessibleOrganizationIds,
         documentIdSql: "d.document_id",
         projectionAlias: "d",
         placementSql,

@@ -427,3 +427,54 @@ test("typed holds honor CAS, stay mutually exclusive with lastError, and clear o
     close();
   }
 });
+
+test("reparentLocalContainerChildren preserves foreign_container_create refusal code", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "reparent-preserves-foreign-create",
+  );
+  const t0 = "2026-12-05T00:00:00.000Z";
+  try {
+    await sqlContainerContentsPersistence.ensureSchema(execSql);
+    await sqlContainerContentsPersistence.saveContainer(
+      execSql,
+      {
+        effectiveAccessLevel: "admin",
+        icon: null,
+        id: "foreign-child",
+        metadataDocumentId: null,
+        name: "Foreign Child",
+        organizationId: "org-1",
+        parentId: "local-parent",
+      },
+      null,
+      {
+        createIntent: { parentContainerId: "local-parent" },
+        localUpdatedAt: t0,
+      },
+    );
+    await execSql(
+      `UPDATE local_intents SET failure_code = 'foreign_container_create', last_error = 'Foreign parent' WHERE subject_id = 'foreign-child'`,
+    );
+    await sqlContainerContentsPersistence.reconcileLocalSystemContainer(
+      execSql,
+      {
+        localContainerId: "local-parent",
+        remoteContainerId: "remote-parent",
+        remoteOrganizationId: "org-1",
+      },
+    );
+    expect(
+      await execSql(
+        `SELECT target_container_id, failure_code, last_error FROM local_intents WHERE subject_id = 'foreign-child'`,
+      ),
+    ).toEqual([
+      {
+        failure_code: "foreign_container_create",
+        last_error: "Foreign parent",
+        target_container_id: "remote-parent",
+      },
+    ]);
+  } finally {
+    close();
+  }
+});

@@ -72,7 +72,7 @@ export interface DocumentHistoryRestoreState {
 export interface RelinkPersistedDocumentInput {
   accessEpoch: number;
   accessStateHash?: string | null;
-  containerId: string;
+  containerId: string | null;
   documentId: string | null;
   localId: string;
 }

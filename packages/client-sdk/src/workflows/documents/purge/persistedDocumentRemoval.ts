@@ -7,8 +7,10 @@ import type {
   DiscardDocumentToShellResult,
   DocumentPlacementCleanup,
   DocumentsPersistence,
+  SettleVerifiedRemotePurgeOutcome,
   StoredDocumentRecord,
 } from "../../../data/persistence/documents/documentsPersistence";
+import { KeyingCheckpointRepository } from "../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import {
   type ExecSql,
   runSerializedSqlMutation,
@@ -97,6 +99,89 @@ export async function deletePersistedDocument(input: {
     deleted = true;
   });
   return deleted;
+}
+
+export async function hasDocumentPurgeCheckpoint(
+  execSql: ExecSql,
+  documentId: string,
+): Promise<boolean> {
+  const checkpoint = await new KeyingCheckpointRepository(
+    execSql,
+  ).loadDocumentPurgeCheckpoint(documentId);
+  return checkpoint !== null;
+}
+
+export async function settleVerifiedRemotePurgeForPersistedDocument(input: {
+  beforeCommitInTransaction?:
+    | ((transactionExecSql: ExecSql) => Promise<void>)
+    | undefined;
+  canStartDurableMutation?: (() => boolean) | undefined;
+  deleteDocumentPlacements: DocumentPlacementCleanup;
+  documentProjectors: DocumentProjectorRegistryInput;
+  execSql: ExecSql;
+  expectedRecord: StoredDocumentRecord;
+  localId: string;
+  onDeletedInMutation?: (() => void) | undefined;
+  onPreservedInMutation?:
+    | ((details: { attemptedAt: string; message: string }) => void)
+    | undefined;
+  persistence: DocumentsPersistence;
+}): Promise<SettleVerifiedRemotePurgeOutcome> {
+  if (!input.persistence.settleVerifiedRemotePurge) {
+    const deleted = await deletePersistedDocument({
+      beforeDeleteInTransaction: input.beforeCommitInTransaction,
+      canStartDurableMutation: input.canStartDurableMutation,
+      deleteDocumentPlacements: input.deleteDocumentPlacements,
+      documentProjectors: input.documentProjectors,
+      execSql: input.execSql,
+      expectedRecord: input.expectedRecord,
+      localId: input.localId,
+      onDeletedInMutation: input.onDeletedInMutation,
+      persistence: input.persistence,
+    });
+    return { outcome: deleted ? "deleted" : "mismatch" };
+  }
+
+  const documentProjectors = resolveDocumentProjectorRegistry(
+    input.documentProjectors,
+  );
+  await input.persistence.ensureSchema(input.execSql);
+  await ensureDocumentClientProjectionTables({
+    documentProjectors,
+    execSql: input.execSql,
+  });
+  let result: SettleVerifiedRemotePurgeOutcome = { outcome: "mismatch" };
+  await runSerializedSqlMutation(input.execSql, async (lockedExecSql) => {
+    if (input.canStartDurableMutation && !input.canStartDurableMutation()) {
+      return;
+    }
+    const settled = await input.persistence.settleVerifiedRemotePurge?.(
+      lockedExecSql,
+      input.expectedRecord,
+      (transactionExecSql) =>
+        documentProjectors.deleteStoredDocumentClientProjection({
+          documentKind:
+            input.expectedRecord.documentKind ?? DEFAULT_DOCUMENT_KIND,
+          execSql: transactionExecSql,
+          localId: input.localId,
+        }),
+      input.deleteDocumentPlacements,
+      input.beforeCommitInTransaction,
+    );
+    if (!settled || settled.outcome === "mismatch") {
+      return;
+    }
+    result = settled;
+    if (settled.outcome === "deleted") {
+      input.onDeletedInMutation?.();
+    } else {
+      input.onPreservedInMutation?.({
+        attemptedAt: settled.attemptedAt,
+        message: settled.message,
+      });
+    }
+  });
+  return result;
 }
 
 export type DiscardedDocumentShellResult = DiscardDocumentToShellResult;

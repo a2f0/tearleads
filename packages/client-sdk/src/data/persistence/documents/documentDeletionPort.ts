@@ -12,6 +12,15 @@ export type DocumentPlacementCleanup = (
   documentId: string,
 ) => Promise<void>;
 
+export type SettleVerifiedRemotePurgeOutcome =
+  | { readonly outcome: "mismatch" }
+  | { readonly outcome: "deleted" }
+  | {
+      readonly attemptedAt: string;
+      readonly message: string;
+      readonly outcome: "preserved";
+    };
+
 /**
  * The `DocumentsPersistence` members that delete a document. Each runs
  * `deleteDocumentPlacements` inside its deletion transaction.
@@ -33,6 +42,20 @@ export interface DocumentDeletionPort<StoredRecord> {
     deleteClientProjection: (transactionExecSql: ExecSql) => Promise<void>,
     deleteDocumentPlacements: DocumentPlacementCleanup,
   ) => Promise<boolean>;
+  /**
+   * Atomically settle a cryptographically verified remote purge: clean copies
+   * wipe immediately, while documents holding unsynced offline edits pin the
+   * purge proof and detach read-only into Recovery (`remotely_purged`).
+   */
+  settleVerifiedRemotePurge?: (
+    execSql: ExecSql,
+    expectedRecord: StoredRecord,
+    deleteClientProjection: (transactionExecSql: ExecSql) => Promise<void>,
+    deleteDocumentPlacements: DocumentPlacementCleanup,
+    beforeCommitInTransaction?:
+      | ((transactionExecSql: ExecSql) => Promise<void>)
+      | undefined,
+  ) => Promise<SettleVerifiedRemotePurgeOutcome>;
   /**
    * Delete orphaned side rows only if the canonical document is still absent.
    * The absence check, row cleanup, and client projection callback must share

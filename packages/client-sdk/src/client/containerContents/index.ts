@@ -155,10 +155,14 @@ export type {
   DocumentSearchBackfillStatus,
 } from "../../workflows/documents";
 export type {
+  CancelDocumentMoveInput,
+  CancelDocumentMoveResult,
   ContainerContents,
   ContainerDocumentLinkInput,
   ContainerDocumentLinks,
   ContainerInfoInput,
+  CopyDocumentToContainerInput,
+  CopyDocumentToContainerResult,
   DocumentInfoInput,
   EnsureDocumentCalendarIndexOptions,
   EnsureDocumentSearchIndexOptions,

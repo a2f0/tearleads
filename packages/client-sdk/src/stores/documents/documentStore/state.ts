@@ -360,6 +360,9 @@ export function canAttachFiles(state: DocumentStoreState): boolean {
 }
 
 export function canWriteDocument(state: DocumentStoreState): boolean {
+  if (state.record?.syncFailureCode === "remotely_purged") {
+    return false;
+  }
   return canWriteEffectiveAccessLevel(state.record?.effectiveAccessLevel);
 }
 

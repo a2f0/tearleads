@@ -110,6 +110,7 @@ test("client sqlite schema creates tables and indexes", async () => {
       "documents_sync_failure_idx",
       "dormant_container_metadata_organization_idx",
       "local_intents_lane_status_created_idx",
+      "local_sync_notices_created_at_idx",
       "organization_provisioning_creation_intent_idx",
       "pending_document_discoveries_document_idx",
       "principal_history_entries_organization_idx",

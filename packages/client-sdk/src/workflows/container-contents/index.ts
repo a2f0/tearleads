@@ -34,6 +34,10 @@ export {
 } from "./containerPersistence";
 export type { ContainerDocumentListingRecord } from "./documentDiscovery/documentDiscoveryTypes";
 export {
+  type CancelDocumentMoveResult,
+  cancelDocumentMove,
+} from "./documentMove/cancelDocumentMove";
+export {
   type ContainerDocumentLinkInput,
   type ContainerDocumentQueries,
   type ContainerDocumentSidebarRow,
@@ -117,7 +121,17 @@ export {
   createContainerContentsProjectionUserKeyResolver,
   didContainerContentsProjectionKeyRuntimeChange,
 } from "./projectionKeys";
-export type { RecoveryFolder } from "./recovery/folderRecovery";
+export {
+  type CopyDocumentToContainerHost,
+  type CopyDocumentToContainerInput,
+  type CopyDocumentToContainerResult,
+  copyDocumentToContainer,
+} from "./recovery/copyDocumentToContainer";
+export type {
+  RecoveryFolder,
+  RecoveryOrganizationQueryInput,
+} from "./recovery/folderRecovery";
+export type { RecoverySummary } from "./recovery/recoverySummary";
 export {
   type ContainerContentsRootAdopter,
   type ContainerContentsRootAdoptionInput,

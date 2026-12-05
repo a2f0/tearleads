@@ -38,8 +38,10 @@ test("explorer context preserves its exact surface and projected nodes", async (
   };
   const snapshot = { nodes: [root, trash, hidden], ready: true };
   const store = {
+    cancelContainerMove: unused,
     createChild: unused,
     deleteContainer: unused,
+    discardBlockedContainerCreate: unused,
     emptyTrash: unused,
     ensureSystemContainer: unused,
     getSnapshot: () => snapshot,
@@ -83,9 +85,11 @@ test("explorer context preserves its exact surface and projected nodes", async (
     [
       "builtInSystemContainers",
       "canResolveTrashContainer",
+      "cancelContainerMove",
       "contactsSystemSlot",
       "createChild",
       "deleteContainer",
+      "discardBlockedContainerCreate",
       "emptyTrash",
       "ensureSystemContainer",
       "ensureTrashContainer",

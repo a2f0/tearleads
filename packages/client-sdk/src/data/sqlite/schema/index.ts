@@ -36,6 +36,10 @@ import {
   keyingCheckpointTables,
 } from "./keyingCheckpointSchema";
 import { localIntents } from "./localIntentSchema";
+import {
+  localSyncNotices,
+  localSyncNoticeTables,
+} from "./localSyncNoticeSchema";
 import * as organizationDataUsage from "./organizationDataUsageSchema";
 import { organizationFounders } from "./organizationFounderSchema";
 import * as provisioningAttempt from "./organizationProvisioningAttemptSchema";
@@ -104,6 +108,10 @@ export {
   localIntents,
 } from "./localIntentSchema";
 export {
+  localSyncNotices,
+  localSyncNoticeTables,
+} from "./localSyncNoticeSchema";
+export {
   principalPolicyBundleReferences,
   principalPolicyBundles,
   principalPolicyCheckpoints,
@@ -139,6 +147,7 @@ export const clientSqlTables: ReadonlyArray<SqlTableSchema> = [
   ...userDeviceEnrollmentTables,
   ...securityIncidentTables,
   ...containerTables,
+  ...localSyncNoticeTables,
   ...documentContainerProjectionTables,
   ...documentPlacementIntentTables,
   ...documentProjectionTables,
@@ -172,6 +181,7 @@ export const clientSQLiteSchema = {
   userDeviceEnrollments,
   securityIncidents,
   ...containerSQLiteSchema,
+  localSyncNotices,
   documentContainerProjection,
   localIntents,
   documentIntentLinkTargets,

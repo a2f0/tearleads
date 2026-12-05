@@ -4,6 +4,7 @@ import {
   containers,
   containerTables,
   localIntentTables,
+  localSyncNoticeTables,
 } from "../../sqlite/schema";
 import { containerSyncWatermarkTables } from "../../sqlite/schema/containerSyncWatermarkSchema";
 import {
@@ -216,6 +217,7 @@ export const sqlContainerContentsPersistence: ContainerContentsPersistence = {
       // One ensure, so a cold connection sends three DDL messages in total.
       ensureSqlTables(execSql, [
         ...containerTables,
+        ...localSyncNoticeTables,
         ...documentTables,
         ...localIntentTables,
         // Metadata rows consult document purge checkpoints before writing.

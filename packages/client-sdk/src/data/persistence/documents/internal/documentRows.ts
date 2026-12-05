@@ -1,4 +1,4 @@
-import { and, eq, getTableColumns, lte, type SQL } from "drizzle-orm";
+import { and, eq, getTableColumns, lte, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import {
   DEFAULT_DOCUMENT_KIND,
@@ -172,10 +172,25 @@ export async function saveDocumentRows(input: {
   updatedAt: string;
 }): Promise<boolean> {
   const { document, tx, updatedAt } = input;
+  const baseRow = toDocumentRecordRow({ document, updatedAt });
   const documentRow = {
-    ...toDocumentRecordRow({ document, updatedAt }),
+    ...baseRow,
     ...(input.clearSyncFailure ? CLEARED_DOCUMENT_SYNC_FAILURE : {}),
   };
+  const conflictSet = input.clearSyncFailure
+    ? {
+        ...baseRow,
+        syncFailureAttemptedAt: sql<
+          string | null
+        >`CASE WHEN ${documents.syncFailureCode} = 'remotely_purged' THEN ${documents.syncFailureAttemptedAt} ELSE NULL END`,
+        syncFailureCode: sql<
+          string | null
+        >`CASE WHEN ${documents.syncFailureCode} = 'remotely_purged' THEN ${documents.syncFailureCode} ELSE NULL END`,
+        syncFailureMessage: sql<
+          string | null
+        >`CASE WHEN ${documents.syncFailureCode} = 'remotely_purged' THEN ${documents.syncFailureMessage} ELSE NULL END`,
+      }
+    : baseRow;
   // The recovery-generation fence rides on the upsert: a stored row from a
   // newer recovery generation is left untouched and returns no row, so a
   // stale writer skips the projection writes without a separate read.
@@ -184,7 +199,7 @@ export async function saveDocumentRows(input: {
     .values(documentRow)
     .onConflictDoUpdate({
       target: [documents.appKind, documents.localId],
-      set: documentRow,
+      set: conflictSet,
       setWhere: lte(
         documents.recoveryGeneration,
         documentRow.recoveryGeneration,
