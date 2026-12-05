@@ -57,7 +57,7 @@ export function finalText(history: DocumentHistory): string {
 /**
  * Everything durable a verification could have changed: the record, the
  * local history, the sync cursor, void rows and their attempts, read
- * windows, isolation, rotation deaths, and recorded sync failures.
+ * windows, isolation, and recorded sync failures.
  */
 export async function readDurableDocumentState(
   execSql: ExecSql,
@@ -71,7 +71,6 @@ export async function readDurableDocumentState(
     isolation: await execSql("SELECT * FROM document_loro_isolation"),
     progress: await execSql("SELECT * FROM document_sync_progress"),
     record: await sqlDocumentsPersistence.loadDocument(execSql, localId),
-    rotation: await execSql("SELECT * FROM document_rotation_availability"),
     terminalFailures: await new DocumentRecordRepository(
       execSql,
     ).hasRecordedTerminalSyncFailures(),

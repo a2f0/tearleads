@@ -168,7 +168,6 @@ export async function moveRemoteContainerDocument(input: {
   onFailure?: DocumentLinkSetFailureHandler | undefined;
   replaceLinkedContainers?: boolean | undefined;
   resolveProjectionUserKey: ProjectionUserKeyResolver;
-  rotationSnapshot: Uint8Array;
   runtime: ContainerDocumentLinkRuntime;
   targetContainerId: string;
 }): Promise<MoveRemoteContainerDocumentResult | null> {
@@ -280,7 +279,6 @@ async function unlinkMovedDocumentSources(input: {
   onFailure?: DocumentLinkSetFailureHandler | undefined;
   policyOperation: PrincipalPolicyOperation;
   resolveProjectionUserKey: ProjectionUserKeyResolver;
-  rotationSnapshot: Uint8Array;
   runtime: ContainerDocumentLinkRuntime;
   targetContainerId: string;
   unlinkContainerIds: readonly string[];
@@ -302,7 +300,6 @@ async function unlinkMovedDocumentSources(input: {
       onFailure: input.onFailure,
       policyOperation: input.policyOperation,
       resolveProjectionUserKey: input.resolveProjectionUserKey,
-      rotationSnapshot: input.rotationSnapshot,
       runtime,
       targetContainerId: unlinkContainerId,
     });

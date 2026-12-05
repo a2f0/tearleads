@@ -8,10 +8,7 @@ import {
   type DocumentStructuralMutationRuntime,
   removeDocumentLink,
 } from "../../../src/workflows/container-contents/documentQueries/documentStructure";
-import {
-  type DocumentRotationProofMode,
-  defaultDocumentsPersistence,
-} from "../../../src/workflows/documents";
+import { defaultDocumentsPersistence } from "../../../src/workflows/documents";
 
 export async function persistQueuedDocumentPlacement(input: {
   execSql: ExecSql;
@@ -79,24 +76,14 @@ export async function persistQueuedDocumentPlacement(input: {
 
 export function createQueuedDocumentPlacementHost(input: {
   execSql: ExecSql;
-  rotationSnapshot: Uint8Array;
-  submittedOperations: string[];
   relinkInputs: DocumentStructuralMutationRelinkInput[];
 }) {
-  const { execSql, rotationSnapshot, submittedOperations, relinkInputs } =
-    input;
-  const rotationProofModes: DocumentRotationProofMode[] = [];
+  const { execSql, relinkInputs } = input;
   return {
     documentWorkflowRuntime: (containerId: string | null) =>
       `runtime:${containerId}`,
     mergeDocumentSummary: () => {},
-    rotationProofModes,
     openDocumentStore: () => ({
-      assertCanRotateContentKey: async (proof: DocumentRotationProofMode) => {
-        rotationProofModes.push(proof);
-        submittedOperations.push("preflight");
-        return rotationSnapshot;
-      },
       ensureInitialized: async () => true,
       relink: async (relinkInput: DocumentStructuralMutationRelinkInput) => {
         relinkInputs.push(relinkInput);

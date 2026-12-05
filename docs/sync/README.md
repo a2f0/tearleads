@@ -16,8 +16,6 @@ start with the [protocol specification](../protocol-specification.md),
   runtime failures, and the processed cursor.
 - [Peer ownership](peer-ownership.md): peer-extension authorization,
   dependencies, rebasing, billing-purge recovery, and preemption notices.
-- [Raw document-history recovery](raw-document-history-recovery.md): rebuilding
-  a document from raw updates without trusting a rotation baseline.
 
 ## Document rotation, rekey, and lifecycle
 
@@ -27,10 +25,6 @@ start with the [protocol specification](../protocol-specification.md),
   content-key rotation, offline merges, and signed write headers.
 - [Document rotation baselines](document-rotation-baselines.md): baseline
   segment groups, staging, and serving rules.
-- [Rotation baseline writer](rotation-baseline-writer.md): client SDK staging,
-  chunking, and commit behavior for rotation baselines.
-- [Rotation deaths](rotation-deaths.md): raw-history read-window crash
-  accounting and rotation availability fallback.
 - [Document purge verification](document-purge-verification.md): signed
   terminal purge events and verification rules.
 - [Attachment retention](attachment-retention.md): blob lifecycle and retention

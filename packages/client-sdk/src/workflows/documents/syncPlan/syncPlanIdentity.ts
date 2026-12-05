@@ -18,7 +18,6 @@ import {
   sortDocumentTargets,
   targetEnvelopeReference,
 } from "../../../data/documents/shared/readers";
-import { documentBaselineSegmentFields } from "../../../data/documents/shared/sync/baselineSegment";
 import type {
   BuildDocumentSyncPlanInput,
   DocumentSyncPlan,
@@ -179,7 +178,6 @@ export async function signDocumentOutgoingUpdate(input: {
   );
 
   return {
-    ...documentBaselineSegmentFields(input.update),
     id: input.update.id,
     dependencyVersionVector: input.update.dependencyVersionVector,
     encryptedData: input.update.encryptedData,
@@ -243,19 +241,12 @@ function assertDocumentSyncRequestMode(
 
 /**
  * What a request sends only when it has it: the pull's page limit and
- * consistency floor, and the stage that holds the earlier segments of the
- * rotation baseline whose final segment leads its updates.
+ * consistency floor.
  */
 function optionalRequestFields(
-  input: Pick<
-    BuildDocumentSyncPlanInput,
-    "baselineStageId" | "maxPageUpdates" | "minLsn"
-  >,
+  input: Pick<BuildDocumentSyncPlanInput, "maxPageUpdates" | "minLsn">,
 ) {
   return {
-    ...(input.baselineStageId === undefined
-      ? {}
-      : { baselineStageId: input.baselineStageId }),
     ...(input.maxPageUpdates === undefined
       ? {}
       : { maxPageUpdates: input.maxPageUpdates }),

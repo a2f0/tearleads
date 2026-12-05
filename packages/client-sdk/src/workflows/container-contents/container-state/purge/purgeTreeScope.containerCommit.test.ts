@@ -56,7 +56,6 @@ for (const race of [
             controller.abort();
         },
         resolveProjectionUserKey: async () => null,
-        prepareDocumentRotationSnapshot: async () => null,
         runtime: {
           infra: { execSql },
           util: { log: () => {} },

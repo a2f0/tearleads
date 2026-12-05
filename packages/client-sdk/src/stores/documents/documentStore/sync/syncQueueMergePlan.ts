@@ -10,8 +10,8 @@ import type { DocumentState } from "../state";
 
 /**
  * Largest merged `updateData` (base64 characters, as the outgoing batch
- * counts them). Half a request leaves room for a baseline and other rows, so
- * a merged update is always sendable.
+ * counts them). Half a request leaves room for other rows, so a merged update
+ * is always sendable.
  */
 export const QUEUED_UPDATE_MERGE_MAX_DATA_CHARACTERS = Math.floor(
   MAX_DOCUMENT_SYNC_REQUEST_BYTES / 2,

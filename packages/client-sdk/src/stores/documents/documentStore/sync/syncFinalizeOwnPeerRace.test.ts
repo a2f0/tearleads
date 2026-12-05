@@ -8,9 +8,9 @@ import {
 } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
-  createRotationRecoveryRuntime,
+  createRemoteHistoryRuntime,
   persistFullHistoryDocument,
-} from "../../../../../test/helpers/workflows/rotationRecoveryRuntime";
+} from "../../../../../test/helpers/workflows/remoteHistoryRuntime";
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
 import { createDocumentSyncLoroWindow } from "../../../../workflows/documents/sync/loroPassWindow";
 import { createPrincipalPolicyOperation } from "../../../../workflows/principals/principalPolicyService";
@@ -58,7 +58,7 @@ async function openStoreServedOwnPeerPage(name: string) {
     localId,
   });
   let served = fixture.response;
-  const baseRuntime = createRotationRecoveryRuntime({
+  const baseRuntime = createRemoteHistoryRuntime({
     execSql,
     fixture,
     requireRawHistory: false,

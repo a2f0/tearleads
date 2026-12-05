@@ -39,9 +39,6 @@ interface PurgeContainerTreeInput {
   readonly keepRootContainer?: boolean;
   readonly onProgress?: ((progress: PurgeProgress) => void) | undefined;
   readonly persistence: ContainerContentsPersistence;
-  readonly prepareDocumentRotationSnapshot: (
-    document: DocumentSummary,
-  ) => Promise<Uint8Array | null>;
   readonly resolveProjectionUserKey: ProjectionUserKeyResolver;
   readonly rootContainerId: string;
   readonly runtime: PurgeContainerTreeRuntime;
@@ -68,24 +65,12 @@ async function unlinkSubtreeDocument(input: {
   readonly stillCurrent?: (() => boolean) | undefined;
   readonly containerIds: readonly string[];
   readonly document: DocumentSummary;
-  readonly prepareDocumentRotationSnapshot: PurgeContainerTreeInput["prepareDocumentRotationSnapshot"];
   readonly resolveProjectionUserKey: ProjectionUserKeyResolver;
   readonly runtime: PurgeContainerTreeRuntime;
 }): Promise<boolean> {
   const documentId = input.document.documentId;
   if (!documentId) {
     return true;
-  }
-  let rotationSnapshot: Uint8Array | null;
-  try {
-    rotationSnapshot = await input.prepareDocumentRotationSnapshot(
-      input.document,
-    );
-  } catch {
-    return false;
-  }
-  if (!rotationSnapshot) {
-    return false;
   }
   for (const containerId of input.containerIds) {
     const result = await unlinkRemoteContainerDocument({
@@ -95,7 +80,6 @@ async function unlinkSubtreeDocument(input: {
       isCurrent: input.stillCurrent,
       noteId: input.document.id,
       resolveProjectionUserKey: input.resolveProjectionUserKey,
-      rotationSnapshot,
       runtime: input.runtime,
       targetContainerId: containerId,
     });
@@ -167,7 +151,6 @@ function resolveSubtreeDocumentOperations(
         document,
         expectedSubtreeRoot,
         stillCurrent: input.stillCurrent,
-        prepareDocumentRotationSnapshot: input.prepareDocumentRotationSnapshot,
         resolveProjectionUserKey: input.resolveProjectionUserKey,
         runtime: input.runtime,
       }),

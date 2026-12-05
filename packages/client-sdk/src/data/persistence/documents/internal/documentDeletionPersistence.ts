@@ -21,10 +21,6 @@ import {
 } from "../../../sqlite/sqlSchema";
 import type { DocumentPlacementCleanup } from "../documentDeletionPort";
 import { DocumentRecordRepository } from "../records";
-import {
-  deleteDocumentStagedBaselineUploadsInTransaction,
-  ensureDocumentBaselineStageTables,
-} from "../records/documentBaselineStagePersistence";
 import type { StoredDocumentRecord } from "../types";
 import { deleteDocumentCalendarIndexInTransaction } from "./documentCalendarIndexPersistence";
 import { sameCanonicalDocumentSecurityIdentity } from "./documentRecordIdentity";
@@ -65,9 +61,6 @@ async function deleteStoredDocumentRows(input: {
     .run();
   if (existingDocumentId) {
     await input.deleteDocumentPlacements(tx, existingDocumentId);
-    await deleteDocumentStagedBaselineUploadsInTransaction(tx, [
-      existingDocumentId,
-    ]);
   }
   const scope = getDocumentScope(localId);
   const records = new DocumentRecordRepository(lockedExecSql);
@@ -77,10 +70,9 @@ async function deleteStoredDocumentRows(input: {
 }
 
 async function ensureDocumentDeletionTables(execSql: ExecSql): Promise<void> {
-  // Move intents and staged-baseline uploads live in tables that document-only
-  // or pre-rotation callers may not have initialized yet.
+  // Move intents live in tables that document-only callers may not have
+  // initialized yet.
   await ensureSqlTables(execSql, documentPlacementIntentTables);
-  await ensureDocumentBaselineStageTables(execSql);
 }
 
 async function hasAnotherDocumentAlias(input: {

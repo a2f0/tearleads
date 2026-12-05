@@ -352,8 +352,6 @@ export function createDocumentStoreFacade(
   const facade: DocumentStoreFacade = {
     addRow: (fields, options) =>
       superseded ? refuseWrite() : targetStore.addRow(fields, options),
-    assertCanRotateContentKey: (proof) =>
-      targetStore.assertCanRotateContentKey(proof),
     // Returned as-is: callers await the store's work behind the void type.
     attachFiles: (files: ReadonlyArray<DocumentAttachmentUpload>) =>
       superseded ? undefined : targetStore.attachFiles(files),

@@ -8,7 +8,6 @@ import {
 } from "../../../../test/helpers/data/documentResponseFixtures";
 import { createInaccessibleStaleIntermediateFixture } from "../../../../test/helpers/workflows/inaccessibleStaleIntermediate";
 import { syncRemoteDocumentForTest as syncRemoteDocument } from "../../../../test/helpers/workflows/remoteDocumentServiceFixture";
-import { createFullHistoryRotationSnapshot } from "../../../../test/helpers/workflows/staleBundleSyncFixture";
 import { ContainerKekRepairInaccessibleError } from "../../../data/documents/shared/containerKek/containerKekCurrency";
 import { unwrapContainerKekPath } from "../../../data/documents/shared/containerKek/containerKekPath";
 import { normalizeContainerKeyWrap } from "../../../data/documents/shared/readers";
@@ -98,7 +97,6 @@ test("a writer below an inaccessible stale intermediate parks its writes", async
           return null;
         },
       }),
-      buildRotationSnapshot: createFullHistoryRotationSnapshot,
       documentId: projection.documentId,
       localVersionVector: null,
       onSyncAbandoned: (reason: string) => abandoned.push(reason),
@@ -185,7 +183,6 @@ test("the writer repairs its own leaf once the intermediate is repaired", async 
       sync: {
         ...writer,
         apiClient: createMockApiClient(),
-        buildRotationSnapshot: createFullHistoryRotationSnapshot,
         documentId: projection.documentId,
         localVersionVector: null,
         resolveWriterPublicKey: writerKeyResolver(fixture.root),
@@ -265,7 +262,6 @@ test("losing write access on the document's own container is a refusal, not a pa
     const result = await syncRemoteDocument({
       ...leafWriterInput(fixture, database.execSql),
       apiClient: createMockApiClient(),
-      buildRotationSnapshot: createFullHistoryRotationSnapshot,
       documentId: projection.documentId,
       localVersionVector: null,
       onSyncAbandoned: (reason: string) => abandoned.push(reason),

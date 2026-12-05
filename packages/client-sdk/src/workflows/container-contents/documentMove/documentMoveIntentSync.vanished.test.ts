@@ -78,12 +78,7 @@ test("a stale ancestor path refreshes the destination and completes the move", a
   expect(
     fixture.passes[0]?.remoteRequests.filter((request) => request === "link"),
   ).toHaveLength(2);
-  expect(fixture.passes[0]?.submittedOperations).toEqual([
-    "preflight",
-    "preflight",
-    "link",
-    "unlink",
-  ]);
+  expect(fixture.passes[0]?.submittedOperations).toEqual(["link", "unlink"]);
   expect(fixture.linkedContainerIds).toEqual([fixture.trashContainerId]);
   expect(fixture.intentRows).toEqual([]);
   expect(fixture.passes[1]?.remoteRequests).toEqual([]);
@@ -163,12 +158,7 @@ test("a stale source ancestor path refreshes the sources and completes the move"
   ]);
   // Link accepted, unlink refused (a refused submission is not an accepted
   // operation), refreshed, then the unlink accepted on the retry.
-  expect(fixture.passes[0]?.submittedOperations).toEqual([
-    "preflight",
-    "link",
-    "preflight",
-    "unlink",
-  ]);
+  expect(fixture.passes[0]?.submittedOperations).toEqual(["link", "unlink"]);
   expect(
     fixture.passes[0]?.remoteRequests.filter((request) => request === "unlink"),
   ).toHaveLength(2);
@@ -204,11 +194,7 @@ test("a server-asserted source 404 never skips the unlink or completes the move"
     `document:${fixture.documentId}`,
     `container:${fixture.rootContainerId}`,
   ]);
-  expect(fixture.passes[0]?.submittedOperations).toEqual([
-    "preflight",
-    "link",
-    "preflight",
-  ]);
+  expect(fixture.passes[0]?.submittedOperations).toEqual(["link"]);
   expect(
     fixture.passes[0]?.remoteRequests.filter(
       (request) => request === "container-projection",
@@ -254,8 +240,6 @@ test("a source linked only remotely is refreshed before the retry", async () => 
   ]);
   // The retry links, then unlinks both the remote-only and the local source.
   expect(fixture.passes[0]?.submittedOperations).toEqual([
-    "preflight",
-    "preflight",
     "link",
     "unlink",
     "unlink",
@@ -288,18 +272,11 @@ test("a repeated ancestor race stays pending and completes on the next pass", as
   expect(
     fixture.passes[0]?.remoteRequests.filter((request) => request === "link"),
   ).toHaveLength(2);
-  expect(fixture.passes[0]?.submittedOperations).toEqual([
-    "preflight",
-    "preflight",
-  ]);
+  expect(fixture.passes[0]?.submittedOperations).toEqual([]);
   // Pass 2: the intent was still pending, so it is attempted again and lands.
   expect(fixture.passes[1]?.syncedCount).toBe(1);
   expect(fixture.passes[1]?.cacheEvictions).toEqual([]);
-  expect(fixture.passes[1]?.submittedOperations).toEqual([
-    "preflight",
-    "link",
-    "unlink",
-  ]);
+  expect(fixture.passes[1]?.submittedOperations).toEqual(["link", "unlink"]);
   expect(fixture.syncedCount).toBe(1);
   expect(fixture.linkedContainerIds).toEqual([fixture.trashContainerId]);
   expect(fixture.intentRows).toEqual([]);

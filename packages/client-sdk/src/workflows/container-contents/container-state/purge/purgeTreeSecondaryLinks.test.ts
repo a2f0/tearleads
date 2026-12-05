@@ -65,7 +65,6 @@ test("purgeContainerTree purges a sole in-subtree link whose primary containerId
           loadContainerMetadataState: async (_execSql, id) =>
             containerState(id, null),
         },
-        prepareDocumentRotationSnapshot: async () => null,
         resolveProjectionUserKey: async () => null,
         rootContainerId: "trashed",
         runtime: { infra: { execSql } } as never,
@@ -183,7 +182,6 @@ test("subtree purge planning and move settlement stay within SQLite bind limits 
         loadContainerMetadataState: async (_execSql, id) =>
           containerState(id, null),
       },
-      prepareDocumentRotationSnapshot: async () => null,
       resolveProjectionUserKey: async () => null,
       rootContainerId: "trashed",
       runtime: { infra: { execSql } } as never,
@@ -242,9 +240,6 @@ test("purgeContainerTree skips a stale primary inside the subtree whose remainin
           listUnsyncedMoveIntents: async () => [],
           loadContainerMetadataState: async (_execSql, id) =>
             containerState(id, null),
-        },
-        prepareDocumentRotationSnapshot: async () => {
-          throw new Error("Unexpected rotation snapshot preparation");
         },
         resolveProjectionUserKey: async () => null,
         rootContainerId: "trashed",

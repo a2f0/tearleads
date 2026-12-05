@@ -174,25 +174,11 @@ three process lifetimes before it is void
 ([runtime failures](../sync/advisory-op-spans.md#loro-runtime-failures)). In a
 browser, tabs can share one process, so a killer one tab reads can also end
 another tab's read of an honest update read alone, and spend that update's
-attempts on the device until it too is void there. A founding view—and any
-rotation page reading updates the device has not yet accepted—opens a `read`
-window whose deaths can count toward voiding an update. A rotation page whose
-updates the live document already covers opens a `rotation` window instead: its
-deaths count toward
-[`MAX_ROTATION_DEATHS`](../../packages/client-sdk/src/data/documents/shared/sync/rotationAvailabilityMachine.ts)
-on that device's rotation of the document, never toward voiding an update. After
-three deaths under one judge it either leaves the crashing update out (up to
-`MAX_ROTATION_LEFT_OUT`) or marks that device's rotation of the document
-unavailable so unlinks and moves are left to other members while the device
-still edits and syncs it ([rotation deaths](../sync/rotation-deaths.md)). A
-device that rotates with an older decoder leaves an update a newer decoder reads
-out of the baseline, and so out of what new readers start from ([rotations and
-unlinks](../sync/advisory-op-spans.md#rotations-and-unlinks)); greenfield
-clients are expected to run the current Loro. A writer whose updates are all
-void no longer blocks the unlink of its document: the baseline is one empty
-segment signing the reader's processed cursor. A rotation judges raw history
-with no rebuild budget, so a writer who commits many voids behind a large update
-makes each rotation, and so each unlink, of that document rebuild once per void.
+attempts on the device until it too is void there. A founding view opens a
+`read` window whose deaths can count toward voiding an update. Content-key
+rotations and unlinks are baseline-free (sealing historical DEKs in the
+content-key bundle's `sealedKeyring`), so they neither rebuild raw history nor
+track per-document rotation deaths.
 
 The API cannot read a document content-key wrap, predecessor bridge, or sealed
 DEK keyring. Every document content-key epoch is signed by the opening device

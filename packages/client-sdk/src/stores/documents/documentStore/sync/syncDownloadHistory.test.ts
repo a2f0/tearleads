@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { createDocument, importSnapshot } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
-  createRotationRecoveryRuntime,
+  createRemoteHistoryRuntime,
   persistFullHistoryDocument,
-} from "../../../../../test/helpers/workflows/rotationRecoveryRuntime";
+} from "../../../../../test/helpers/workflows/remoteHistoryRuntime";
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
 import { getDomainDownloadHistorySnapshot } from "../../../../data/sync/downloadHistory";
 import { createContainerDocumentQueriesFromRuntime } from "../../../../workflows/container-contents/documentQueries";
@@ -87,7 +87,7 @@ test("a discovered document's paged first pull is one download, recorded when it
       },
     ]);
     let requests = 0;
-    const runtime = createRotationRecoveryRuntime({
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture,
       requireRawHistory: false,
@@ -180,7 +180,7 @@ test("a discovered document's single-page first pull is a download", async () =>
         linkedContainerIds: ["source-container"],
       },
     ]);
-    const runtime = createRotationRecoveryRuntime({
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture,
       requireRawHistory: false,
@@ -241,7 +241,7 @@ async function syncStoredDocument(name: string, paged: boolean) {
     });
     let requests = 0;
     let pullBound: string | null = null;
-    const runtime = createRotationRecoveryRuntime({
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture,
       requireRawHistory: false,

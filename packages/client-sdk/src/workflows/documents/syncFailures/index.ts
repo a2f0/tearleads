@@ -35,7 +35,6 @@ import {
   canRecoverDocumentUpdateIdConflict,
   canRetryDocumentSyncConflict,
   handleUpstreamDeletedDocumentSyncFailure,
-  healAwaitsPull,
   type RemoteDocumentDeletionHandler,
   shouldRetrySyncWithFreshWriterProjection,
   type TerminalSubmitFailureHandler,
@@ -63,7 +62,6 @@ type DocumentWriterProjectionResolution =
 type FailedDocumentSyncAction =
   | "retry"
   | "stop"
-  | "pull-before-heal"
   | {
       readonly kind: "recover_update_id_conflict";
       readonly recoveryPendingUpdatesById: Map<string, PendingUpdateRecord>;
@@ -118,10 +116,6 @@ async function classifyFailedDocumentSyncAction(input: {
   onRemoteDocumentDeleted?: RemoteDocumentDeletionHandler | undefined;
   onTerminalSubmitFailure?: TerminalSubmitFailureHandler | undefined;
   pendingUpdates: readonly PendingUpdateRecord[];
-  /** Answers a heal refused for coverage; see `RemoteDocumentSyncPass`. */
-  pullBeforeHeal?: (() => boolean) | undefined;
-  /** The refusal left a staged baseline that planning again answers. */
-  replansStagedBaseline: boolean;
 }): Promise<FailedDocumentSyncAction> {
   if (
     await handleUpstreamDeletedDocumentSyncFailure({
@@ -155,10 +149,6 @@ async function classifyFailedDocumentSyncAction(input: {
     return "retry";
   }
 
-  if (input.attempt < input.maxAttempts && input.replansStagedBaseline) {
-    return "retry";
-  }
-
   if (
     canRecoverDocumentUpdateIdConflict({
       attempt: input.attempt,
@@ -185,10 +175,6 @@ async function classifyFailedDocumentSyncAction(input: {
     return { failure: input.failure, kind: "rebase_peer", refusal };
   }
 
-  if (healAwaitsPull(input.failure, input.pullBeforeHeal)) {
-    return "pull-before-heal";
-  }
-
   input.failure.report();
   await input.onTerminalSubmitFailure?.(input.failure);
   return "stop";
@@ -207,11 +193,6 @@ async function submitDocumentSyncAttempt(input: {
   onTerminalSubmitFailure?: TerminalSubmitFailureHandler | undefined;
   pendingUpdates: readonly PendingUpdateRecord[];
   plan: DocumentSyncPlan;
-  pullBeforeHeal?: (() => boolean) | undefined;
-  /** Settles a staged baseline; true when planning again answers. */
-  settleBaselineCommit?:
-    | ((outcome: DocumentSyncSubmitFailure | { ok: true }) => Promise<boolean>)
-    | undefined;
   stillCurrent?: (() => boolean) | undefined;
   warmReferencedPrincipalPolicies?: ReferencedPrincipalPolicyWarmer | undefined;
 }): Promise<DocumentSyncAttemptSubmission> {
@@ -222,13 +203,6 @@ async function submitDocumentSyncAttempt(input: {
     plan: input.plan,
     stillCurrent: input.stillCurrent,
   });
-  // Told first: a commit the server took must not leave its upload waiting.
-  const replansStagedBaseline =
-    (submitted &&
-      (await input.settleBaselineCommit?.(
-        submitted.ok ? { ok: true } : submitted,
-      ))) ??
-    false;
   if (input.stillCurrent?.() === false) return "cancelled";
   if (!submitted) {
     return "stop";
@@ -260,8 +234,6 @@ async function submitDocumentSyncAttempt(input: {
     onSyncTrace: input.onSyncTrace,
     onTerminalSubmitFailure: input.onTerminalSubmitFailure,
     pendingUpdates: input.pendingUpdates,
-    pullBeforeHeal: input.pullBeforeHeal,
-    replansStagedBaseline,
   });
 }
 

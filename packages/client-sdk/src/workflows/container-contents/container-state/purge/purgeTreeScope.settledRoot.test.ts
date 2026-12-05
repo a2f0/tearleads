@@ -37,7 +37,6 @@ for (const restored of [false, true]) {
         containersById,
         rootContainerId: "root",
         resolveProjectionUserKey: async () => null,
-        prepareDocumentRotationSnapshot: async () => null,
         persistence: {
           ...persistence,
           listUnsyncedMoveIntents: async (connection) => {

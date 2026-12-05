@@ -1,5 +1,4 @@
 import { and, eq, inArray, or, sql } from "drizzle-orm";
-import { deleteDocumentStagedBaselineUploadsInTransaction } from "../../../data/persistence/documents/records/documentBaselineStagePersistence";
 import {
   queuedUpdateRow,
   unqueueDocumentScopesInTransaction,
@@ -143,7 +142,7 @@ export async function clearDocumentRowsForRemoteReset(input: {
   attachmentUploads: readonly ResetAttachmentUpload[];
   documentLocalIds: readonly string[];
   documentRows: readonly ResetDocumentRow[];
-  oldDocumentIds: readonly string[];
+  oldDocumentIds?: readonly string[] | undefined;
   tx: ClientSQLiteTransactionScope;
 }): Promise<void> {
   const { tx } = input;
@@ -171,15 +170,6 @@ export async function clearDocumentRowsForRemoteReset(input: {
       .where(inArray(documentListingRevalidations.localId, localIdBatch))
       .run();
   }
-  const stagedDocumentIds = [
-    ...new Set([
-      ...input.oldDocumentIds,
-      ...input.documentRows.flatMap((row) =>
-        row.recoveryDocumentId ? [row.recoveryDocumentId] : [],
-      ),
-    ]),
-  ];
-  await deleteDocumentStagedBaselineUploadsInTransaction(tx, stagedDocumentIds);
 }
 
 /**

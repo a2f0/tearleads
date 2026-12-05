@@ -99,7 +99,6 @@ for (const restore of ["none", "queued", "blocked", "during-read"] as const) {
           },
         },
         rootContainerId: root.id,
-        prepareDocumentRotationSnapshot: async () => null,
         resolveProjectionUserKey: async () => null,
         runtime: {
           infra: {

@@ -11,12 +11,6 @@ import {
   DocumentSyncResponseUpdateContentKeyError,
   persistedDocumentSyncStateFromResponse,
 } from "../../../data/documents/shared/responses";
-import type { BaselineGroupRun } from "../../../data/documents/shared/sync/baselineGroupMachine";
-import {
-  isColdPullPage,
-  judgeServedBaselineGroups,
-  settleBaselineGroupVerdicts,
-} from "../../../data/documents/shared/sync/baselineGroupProgress";
 import type {
   IncomingDocumentSyncUpdateValidator,
   MaterializedDocumentSyncPlan,
@@ -38,7 +32,6 @@ import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { TerminalSubmitFailureHandler } from "../syncFailures/syncFailureClassification";
 import { unwrapDocumentSyncResponseContentKeys } from "../syncPlan/syncContentKeys";
-import { responseAcceptedRecoveryBaseline } from "../syncPlan/syncPlanRequestBounds";
 import {
   type RekeyPendingUpdate,
   rekeyAndReportUnsettledRecoveryPendingUpdates,
@@ -64,11 +57,6 @@ function isolateContentKeyResponseFailure(
 }
 
 type SyncRemoteDocumentResultInput = {
-  /**
-   * The rotation baseline the pull's page before this one ended inside,
-   * from the continuation the request was sent with; null on a first page.
-   */
-  baselineGroupRun: BaselineGroupRun | null;
   dekLogApi?: DocumentDekLogApi | undefined;
   execSql: ExecSql;
   materializedPlan: MaterializedDocumentSyncPlan;
@@ -171,39 +159,9 @@ function inServerOrder(
 }
 
 /**
- * The run a page leaves for the pull's next one, after holding the rotation
- * baselines among its served updates to their group rules; it throws on a
- * group that breaks one. The served updates must be authenticated already.
- */
-export function baselineGroupRunAfterPage(input: {
-  readonly baselineGroupRun: BaselineGroupRun | null;
-  readonly plan: MaterializedDocumentSyncPlan["plan"];
-  readonly response: DocumentSyncResponse;
-}): Promise<BaselineGroupRun | null> {
-  const { request } = input.plan;
-  return judgeServedBaselineGroups({
-    cold: isColdPullPage({
-      historyMode: request.historyMode,
-      localVersionVector: request.localVersionVector,
-      processedThroughUpdateId: request.processedThroughUpdateId,
-      pullCursor: request.pullCursor,
-      run: input.baselineGroupRun,
-    }),
-    documentId: input.plan.documentId,
-    pullComplete: (input.response.pullPage?.nextCursor ?? null) === null,
-    run: input.baselineGroupRun,
-    updates: input.response.updates,
-  });
-}
-
-/**
  * Decrypts and judges the served updates in server order: a payload that is
  * not its declared update is void before import, and the import verdicts run
  * over what remains, so a writer's follow-up to a void update is void too.
- * Between the two, the rotation baselines among the served updates are held
- * to their group rules, and after them a baseline segment served without
- * the segments it builds on is told from a void; either fails the pass
- * before any update is imported or any void recorded.
  */
 async function judgeDocumentSyncResponseUpdates(
   input: SyncRemoteDocumentResultInput,
@@ -216,11 +174,6 @@ async function judgeDocumentSyncResponseUpdates(
     organizationId: plan.organizationId,
     updates: input.response.updates,
   });
-  const baselineGroupRun = await baselineGroupRunAfterPage({
-    baselineGroupRun: input.baselineGroupRun,
-    plan,
-    response: input.response,
-  });
   const importVerdicts = requireDocumentSyncImportVerdicts(
     await input.validateIncomingUpdates({
       decryptedUpdates: decrypted.accepted,
@@ -232,13 +185,6 @@ async function judgeDocumentSyncResponseUpdates(
     importVerdicts,
   );
   return {
-    baselineGroupRun: settleBaselineGroupVerdicts({
-      appliedUpdateIds: new Set(decryptedUpdates.map(({ id }) => id)),
-      nextRun: baselineGroupRun,
-      run: input.baselineGroupRun,
-      updates: input.response.updates,
-      voided: importVerdicts.voided,
-    }),
     decryptedUpdates,
     deferred: importVerdicts.deferredUpdateIds.length > 0,
     held: importVerdicts.heldUpdateIds.length > 0,
@@ -271,27 +217,18 @@ export async function syncRemoteDocumentResultFromResponse(
   const { plan } = input.materializedPlan;
   const { contentKeysByEpoch, persistedState } =
     await resolveVerifiedResponseState(input);
-  const { baselineGroupRun, decryptedUpdates, deferred, held, voidedUpdates } =
+  const { decryptedUpdates, deferred, held, voidedUpdates } =
     await judgeDocumentSyncResponseUpdates(input, contentKeysByEpoch);
   const pageOutcome = documentPullOutcome({
     deferred,
     held,
     pullComplete: true,
   });
-  const acceptedRecoveryBaseline = responseAcceptedRecoveryBaseline(
-    input.materializedPlan,
-    input.response,
-  );
-  // A heal's rotation baseline is built for the request and matches no
-  // pending-queue row, so an acknowledged segment settles none.
-  const rotationBaselineUpdateIds = new Set(
-    input.materializedPlan.rotationBaselineUpdateIds,
-  );
   const settledPendingUpdateIds = settledPendingUpdateIdsFromSync({
     decryptedUpdates,
     recoveryPendingUpdatesById: input.recoveryPendingUpdatesById,
     response: input.response,
-  }).filter((updateId) => !rotationBaselineUpdateIds.has(updateId));
+  });
   const { exhaustedPendingUpdateCount, rekeyedPendingUpdateIds } =
     await rekeyAndReportUnsettledRecoveryPendingUpdates({
       execSql: input.execSql,
@@ -303,8 +240,6 @@ export async function syncRemoteDocumentResultFromResponse(
     });
 
   return {
-    // A pass that restarts its pull follows every group from its start again.
-    baselineGroupRun: deferred || held ? null : baselineGroupRun,
     exhaustedPendingUpdateCount,
     contentKey: input.materializedPlan.contentKey,
     decryptedUpdates,
@@ -317,7 +252,6 @@ export async function syncRemoteDocumentResultFromResponse(
     rekeyedPendingUpdateIds,
     response: deferred || held ? restartedPull(input.response) : input.response,
     settledPendingUpdateIds,
-    acceptedRecoveryBaseline,
     voidedUpdates,
     writerProjection: input.writerProjection,
   };

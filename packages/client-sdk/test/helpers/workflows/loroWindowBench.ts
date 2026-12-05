@@ -208,41 +208,6 @@ export function createLoroWindowBench() {
       });
     },
     /**
-     * One lifetime's rotation page reading `updates`, whose save never
-     * runs, on a device whose live document is at `acceptedVersion`. Like
-     * the rotation, it claims dead lifetimes' windows before the pull.
-     */
-    async rotateIn(
-      lifetimes: LoroLifetimes,
-      updates: readonly DecryptedDocumentSyncUpdate[],
-      acceptedVersion: string,
-      window: DocumentSyncLoroWindow = createDocumentSyncLoroWindow(),
-    ) {
-      await claimDocumentSyncOrphanWindows({
-        ...MAIN,
-        execSql: current(),
-        lifetimes,
-      });
-      const currentDocument = await createDocument("windows-rebuild");
-      try {
-        return await judgeUnrecordedDocumentSyncImports({
-          currentDocument,
-          documentId: DOCUMENT_ID,
-          execSql: current(),
-          lifetimes,
-          loroWindow: window,
-          reads: { acceptedVersion, kind: "rotation" },
-          result: {
-            decryptedUpdates: [...updates],
-            response: EMPTY_RESPONSE,
-          },
-          scope: SCOPE,
-        });
-      } finally {
-        currentDocument.free();
-      }
-    },
-    /**
      * One lifetime's history-verification page reading `updates`, which it
      * never settles. The verifier claims no dead lifetime's windows; this
      * claims them first so a test sees what a claim does with a history one.
@@ -275,12 +240,6 @@ export function createLoroWindowBench() {
       } finally {
         currentDocument.free();
       }
-    },
-    /** The scope's stored rotation deaths. */
-    rotationDeaths() {
-      return current()(
-        "SELECT status, deaths FROM document_rotation_availability",
-      );
     },
   };
 }

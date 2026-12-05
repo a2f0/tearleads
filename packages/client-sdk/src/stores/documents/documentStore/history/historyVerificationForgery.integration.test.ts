@@ -9,24 +9,24 @@ import {
   servePages,
   verifyHistory,
 } from "../../../../../test/helpers/stores/historyVerificationFixtures";
-import { createForgedRotationBaseline } from "../../../../../test/helpers/workflows/rawHistoryFixtures";
+import { createForgedHistoryUpdate } from "../../../../../test/helpers/workflows/rawHistoryFixtures";
 import {
-  createRotationRecoveryRuntime,
+  createRemoteHistoryRuntime,
   persistFullHistoryDocument,
-} from "../../../../../test/helpers/workflows/rotationRecoveryRuntime";
+} from "../../../../../test/helpers/workflows/remoteHistoryRuntime";
 
 const FORGED_ID = "550e8400-e29b-41d4-a716-446655440448";
 
 /**
- * A device whose whole history came from a forged rotation baseline: the
- * same operation ids as the genuine updates, at the same version, with other
- * content. The server still retains the genuine updates and serves them
- * first, so a reader of raw history accepts them and voids the baseline.
+ * A device whose whole history came from a forged update: the same operation
+ * ids as the genuine updates, at the same version, with other content. The
+ * server still retains the genuine updates and serves them first, so a reader
+ * of raw history accepts them and voids the forged update.
  */
-async function bootstrapFromForgedBaseline(name: string) {
+async function bootstrapFromForgedHistory(name: string) {
   const bench = await openHistoryVerificationBench(name);
   const { execSql, fixture } = bench;
-  const forged = await createForgedRotationBaseline(fixture, FORGED_ID);
+  const forged = await createForgedHistoryUpdate(fixture, FORGED_ID);
   const localId = `${name}-local`;
   const documentId = fixture.writerProjection.documentId;
   await persistFullHistoryDocument({
@@ -38,7 +38,7 @@ async function bootstrapFromForgedBaseline(name: string) {
   const served = servePages([
     [...fixture.response.updates, ...forged.response.updates],
   ]);
-  const runtime = createRotationRecoveryRuntime({
+  const runtime = createRemoteHistoryRuntime({
     execSql,
     fixture,
     responseForRequest: served.responseForRequest,
@@ -46,8 +46,8 @@ async function bootstrapFromForgedBaseline(name: string) {
   return { ...bench, documentId, localId, runtime, served };
 }
 
-test("a device bootstrapped from a forged baseline learns its history differs", async () => {
-  const device = await bootstrapFromForgedBaseline("history-verify-forged");
+test("a device bootstrapped from forged history learns its history differs", async () => {
+  const device = await bootstrapFromForgedHistory("history-verify-forged");
   const { execSql, localId } = device;
   try {
     const before = await readDurableDocumentState(execSql, localId);
@@ -79,9 +79,9 @@ test("a device bootstrapped from a forged baseline learns its history differs", 
 // That device's sync passes judged the genuine updates against the forged
 // history it held, and voided them as reusing held ids. A verifier that kept
 // those voids would leave the genuine updates out of its rebuild, accept the
-// forged baseline into the gap, and call the forgery verified.
+// forged update into the gap, and call the forgery verified.
 test("recorded import voids of the genuine updates do not hide the forgery", async () => {
-  const device = await bootstrapFromForgedBaseline("history-verify-voided");
+  const device = await bootstrapFromForgedHistory("history-verify-voided");
   const { documentId, execSql, localId } = device;
   try {
     for (const updateId of [FIRST_UPDATE_ID, SECOND_UPDATE_ID]) {

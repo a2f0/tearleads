@@ -3,10 +3,7 @@ import {
   createPendingUpdateRecord,
   createSyncResponse,
 } from "../../../../test/helpers/data/documentFixtures";
-import {
-  createFullHistoryRotationSnapshot,
-  createStaleBundleSyncFixture,
-} from "../../../../test/helpers/workflows/staleBundleSyncFixture";
+import { createStaleBundleSyncFixture } from "../../../../test/helpers/workflows/staleBundleSyncFixture";
 import { buildMaterializedDocumentSyncPlan } from "../syncPlan/syncPlanMaterial";
 import { applyAcceptedHealSideEffects } from "./syncSubmittedResult";
 
@@ -15,7 +12,6 @@ test("expired response verification cannot evict or trace a healed projection", 
   const pendingUpdate = createPendingUpdateRecord();
   const materializedPlan = await buildMaterializedDocumentSyncPlan({
     author: fixture.author,
-    buildRotationSnapshot: createFullHistoryRotationSnapshot,
     localVersionVector: null,
     pendingUpdates: [pendingUpdate],
     targetSecretKey: fixture.secretKey,

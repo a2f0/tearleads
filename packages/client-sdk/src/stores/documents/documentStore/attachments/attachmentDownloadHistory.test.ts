@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { createRotationRecoveryRuntime } from "../../../../../test/helpers/workflows/rotationRecoveryRuntime";
+import { createRemoteHistoryRuntime } from "../../../../../test/helpers/workflows/remoteHistoryRuntime";
 import { createMemoryBlobStore } from "../../../../data/blobs/memoryBlobStore";
 import { addDocumentAttachments } from "../../../../data/documents/documentContent";
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
@@ -28,7 +28,7 @@ for (const heldBefore of [false, true]) {
     try {
       await sqlDocumentsPersistence.ensureSchema(execSql);
       const fixture = await createRemoteHistoryFixture();
-      const baseRuntime = createRotationRecoveryRuntime({ execSql, fixture });
+      const baseRuntime = createRemoteHistoryRuntime({ execSql, fixture });
       const runtime = {
         ...baseRuntime,
         infra: { ...baseRuntime.infra, blobStore: createMemoryBlobStore() },

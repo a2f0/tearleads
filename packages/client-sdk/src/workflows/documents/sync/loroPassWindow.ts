@@ -1,8 +1,4 @@
-import { satisfiesVersionVector } from "@tearleads/loro";
-import type {
-  DecryptedDocumentSyncUpdate,
-  SyncRemoteDocumentResult,
-} from "../../../data/documents/shared/sync/documentSyncTypes";
+import type { SyncRemoteDocumentResult } from "../../../data/documents/shared/sync/documentSyncTypes";
 import {
   type DocumentSyncImportVerdicts,
   documentVerdictJudge,
@@ -106,53 +102,12 @@ export type LoroWindowOpening = "none" | "isolating" | "counting";
 
 /**
  * What a page's reads are. A sync pass, container metadata, and a founding
- * view `read` served updates. A key rotation rebuilds raw history, which
- * holds the updates this device accepted, all covered by its live document
- * (`acceptedVersion`), and past them any it has not, which the rotation
- * installs with the rest. Null names no live document, so none is accepted.
- * History verification rebuilds raw history only to compare it (`history`).
+ * view `read` served updates. History verification rebuilds raw history only
+ * to compare it (`history`).
  */
 export type DocumentSyncLoroReads =
   | { readonly kind: "read" }
-  | { readonly kind: "rotation"; readonly acceptedVersion: string | null }
   | { readonly kind: "history" };
-
-function acceptedBy(
-  version: string,
-  update: DecryptedDocumentSyncUpdate,
-): boolean {
-  try {
-    return satisfiesVersionVector(version, update.partialEndVersionVector);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * The page's window kind. A rotation's page reads history this device
- * accepted only when its live document covers every update the page reads:
- * a death there is likelier the rebuild's size or state, so it counts toward
- * the rotation. A page reading an update new to the device reads it as a
- * sync pass would, and its death counts toward the update. A verifier's
- * page is a history window whatever it reads.
- */
-function pageWindowKind(
-  reads: DocumentSyncLoroReads,
-  updates: readonly DecryptedDocumentSyncUpdate[],
-): LoroWindowKind {
-  switch (reads.kind) {
-    case "read":
-    case "history":
-      return reads.kind;
-    case "rotation": {
-      const accepted = reads.acceptedVersion;
-      return accepted !== null &&
-        updates.every((update) => acceptedBy(accepted, update))
-        ? "rotation"
-        : "read";
-    }
-  }
-}
 
 /**
  * The pass's window for this page: the one it holds, when a later page of
@@ -218,10 +173,9 @@ async function stopCountingElsewhere(held: HeldLoroWindow): Promise<void> {
  *
  * A death counts only toward the update alone in the lifetime's only open
  * window, so opening this window stops every other window of the lifetime
- * counting, in any database. A `rotation` window counts a death toward the
- * rotation instead, never an update. A page isolating the updates a death
- * left waits to read alone (`loroWindowGate.ts`). Returns whether a window
- * now covers the page's reads, and whether it counts a death.
+ * counting, in any database. A page isolating the updates a death left waits
+ * to read alone (`loroWindowGate.ts`). Returns whether a window now covers
+ * the page's reads, and whether it counts a death.
  */
 export async function openDocumentSyncLoroWindow(
   input: WindowScopeInput & {
@@ -241,7 +195,7 @@ export async function openDocumentSyncLoroWindow(
   );
   const unsettled = read.map((update) => update.id);
   if (unsettled.length === 0 || !(await lifetimes.ready())) return "none";
-  const kind = pageWindowKind(input.reads, read);
+  const kind: LoroWindowKind = input.reads.kind;
   const isolating =
     loroIsolationPageLimit(
       await readLoroIsolation(
@@ -367,8 +321,8 @@ export async function stopCountingLoroWindows(
  * Closes the pass's window in the transaction that saves the page, clears
  * the attempts counted toward the updates it read and survived, and clears
  * the suspects the page passed (accepted or voided, not held or deferred); a
- * completed pull clears them all. A save with no window, such as rotation's,
- * still clears the suspects it passed.
+ * completed pull clears them all. A save with no window still clears the
+ * suspects it passed.
  */
 export async function closeDocumentSyncLoroWindowInTransaction(
   transactionExecSql: ExecSql,

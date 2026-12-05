@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { encodeVersionVector } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { createRotationRecoveryRuntime } from "../../../../../test/helpers/workflows/rotationRecoveryRuntime";
+import { createRemoteHistoryRuntime } from "../../../../../test/helpers/workflows/remoteHistoryRuntime";
 import { attachmentContentSha256 } from "../../../../data/blobs/attachmentContentIdentity";
 import { createMemoryBlobStore } from "../../../../data/blobs/memoryBlobStore";
 import {
@@ -34,7 +34,7 @@ for (const change of [
     try {
       await sqlDocumentsPersistence.ensureSchema(execSql);
       const fixture = await createRemoteHistoryFixture();
-      const baseRuntime = createRotationRecoveryRuntime({ execSql, fixture });
+      const baseRuntime = createRemoteHistoryRuntime({ execSql, fixture });
       const blobStore = createMemoryBlobStore();
       let uploadCalls = 0;
       const runtime = {

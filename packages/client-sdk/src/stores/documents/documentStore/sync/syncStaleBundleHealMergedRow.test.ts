@@ -2,17 +2,15 @@ import { expect, test } from "bun:test";
 import {
   createDocument,
   encodeVersionVector,
-  exportFullHistorySnapshot,
   exportUpdatesInVersionRange,
   exportUpdatesSince,
-  satisfiesVersionVector,
 } from "@tearleads/loro";
 import { createStaleBundleSyncFixture } from "../../../../../test/helpers/workflows/staleBundleSyncFixture";
 import { createPendingUpdateFields } from "../../../../data/documents/documentSync";
 import { buildMaterializedDocumentSyncPlan } from "../../../../workflows/documents/syncPlan/syncPlanMaterial";
 import { planQueuedUpdateMerge } from "./syncQueueMergePlan";
 
-test("a stale-bundle heal carries a merged queued row after its baseline", async () => {
+test("a stale-bundle heal carries a merged queued row with epoch-opening bundle artifacts", async () => {
   const fixture = await createStaleBundleSyncFixture();
   const doc = await createDocument("stale-heal-merged-writer");
   const rows = ["a", "ab", "abc"].map((text) => {
@@ -36,7 +34,6 @@ test("a stale-bundle heal carries a merged queued row after its baseline", async
 
   const materialized = await buildMaterializedDocumentSyncPlan({
     author: fixture.author,
-    buildRotationSnapshot: async () => exportFullHistorySnapshot(doc),
     localVersionVector: null,
     pendingUpdates: [merged],
     signedAt: "2026-07-26T00:00:00.000Z",
@@ -46,24 +43,19 @@ test("a stale-bundle heal carries a merged queued row after its baseline", async
   });
 
   expect(materialized.healedStaleContentKeyBundle).toBe(true);
-  const { outgoingUpdates } = materialized.plan.request;
-  // The baseline's one segment leads, and the merged row follows it.
   expect(
-    outgoingUpdates.map((update) => update.baselineSegmentIndex ?? null),
-  ).toEqual([0, null]);
-  expect(outgoingUpdates[0]?.baselineSegmentCount).toBe(1);
-  expect(materialized.rotationBaselineUpdateIds).toEqual(
-    outgoingUpdates.slice(0, 1).map((update) => update.id),
-  );
-  expect(outgoingUpdates[1]?.id).toBe(merged.id);
-  expect(outgoingUpdates[1]?.partialEndVersionVector).toBe(
+    materialized.plan.request.contentKeyBundle?.signedBundle,
+  ).toBeDefined();
+  expect(
+    materialized.plan.request.contentKeyBundle?.predecessorBridge,
+  ).toBeDefined();
+  expect(
+    materialized.plan.request.contentKeyBundle?.sealedKeyring,
+  ).toBeDefined();
+  const { outgoingUpdates } = materialized.plan.request;
+  expect(outgoingUpdates).toHaveLength(1);
+  expect(outgoingUpdates[0]?.id).toBe(merged.id);
+  expect(outgoingUpdates[0]?.partialEndVersionVector).toBe(
     merged.partialEndVersionVector,
   );
-  // The baseline covers every operation the merged row carries.
-  expect(
-    satisfiesVersionVector(
-      outgoingUpdates[0]?.partialEndVersionVector,
-      merged.partialEndVersionVector,
-    ),
-  ).toBe(true);
 });

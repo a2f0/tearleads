@@ -12,14 +12,9 @@ import {
   createSyncResponse,
 } from "../../../../test/helpers/data/documentFixtures";
 import { replaceEncryptedPlaintext } from "../../../../test/helpers/data/replaceEncryptedPlaintext";
-import { servedUpdateFromOutgoing } from "../../../../test/helpers/data/rotationBaselineFixtures";
 import { createMaterializedSyncFixture } from "../../../../test/helpers/workflows/materializedSyncFixture";
-import { encryptRotationBaselineGroup } from "../../../../test/helpers/workflows/rotationBaselineGroup";
 import { decryptDocumentSyncUpdates } from "../../../data/documents/shared/crypto";
-import { authorizingContainerPathRefs } from "../../../data/documents/shared/projection";
-import { openDocumentContentKey } from "../../../data/documents/shared/sync/contentKeyCommitment";
 import { isDocumentSyncUpdateIsolationError } from "../../../data/documents/shared/sync/documentSyncUpdateIsolation";
-import { signDocumentOutgoingUpdate } from "./syncPlanIdentity";
 import { buildMaterializedDocumentSyncPlan } from "./syncPlanMaterial";
 
 function errorCauseTree(error: unknown): unknown[] {
@@ -248,76 +243,6 @@ async function snapshotPendingUpdate(name: string) {
   });
 }
 
-// A rotation baseline is its history as update blobs. A whole-history
-// snapshot signed as a baseline's one segment earns no exemption: the label
-// does not change what a payload must be.
-test("decryptDocumentSyncUpdates rejects a snapshot labeled as a rotation baseline segment", async () => {
-  const { author, contentKey, secretKey, writerProjection } =
-    await createMaterializedSyncFixture();
-  const { plan } = await buildMaterializedDocumentSyncPlan({
-    author,
-    localVersionVector: null,
-    pendingUpdates: [],
-    targetSecretKey: secretKey,
-    trustedLocalProjection: true,
-    writerProjection,
-  });
-  const baselineId = crypto.randomUUID();
-  const [prepared] = await encryptRotationBaselineGroup({
-    baselineId,
-    contentKey: await openDocumentContentKey({
-      contentKey,
-      contentKeyEpoch: plan.contentKeyEpoch,
-      documentId: plan.documentId,
-    }),
-    contentKeyEpoch: plan.contentKeyEpoch,
-    documentId: plan.documentId,
-    organizationId: plan.organizationId,
-    segments: [await snapshotPendingUpdate("baseline-snapshot-payload")],
-  });
-  if (!prepared) throw new Error("Expected an encrypted baseline segment");
-  expect(prepared.baselineId).toBe(baselineId);
-  expect(prepared.baselineSegmentCount).toBe(1);
-  const served = servedUpdateFromOutgoing({
-    author,
-    documentId: plan.documentId,
-    update: await signDocumentOutgoingUpdate({
-      author,
-      authorizingContainerPathRefs:
-        authorizingContainerPathRefs(writerProjection),
-      contentKeyEpoch: plan.contentKeyEpoch,
-      documentId: plan.documentId,
-      expectedLinkSetManifestHash: plan.expectedLinkSetManifestHash,
-      expectedTargetHash: plan.expectedTargetHash,
-      organizationId: plan.organizationId,
-      signedAt: "2026-04-27T00:00:00.000Z",
-      update: prepared,
-    }),
-    writerProjection,
-  });
-
-  let isolated: unknown;
-  try {
-    await decryptDocumentSyncUpdates({
-      contentKey,
-      contentKeyEpoch: plan.contentKeyEpoch,
-      documentId: plan.documentId,
-      organizationId: plan.organizationId,
-      updates: [served],
-    });
-  } catch (error) {
-    isolated = error;
-  }
-  expect(isDocumentSyncUpdateIsolationError(isolated)).toBe(true);
-  if (!isDocumentSyncUpdateIsolationError(isolated)) return;
-  expect(isolated.stage).toBe("loro_metadata");
-  expect(isolated.updateId).toBe(served.id);
-  expect(isolated.baselineId).toBe(baselineId);
-  expect(isolated.message).toContain(
-    "Document update payload is not an update blob",
-  );
-});
-
 test("decryptDocumentSyncUpdates rejects a snapshot labeled as an ordinary update", async () => {
   const { author, contentKey, secretKey, writerProjection } =
     await createMaterializedSyncFixture();
@@ -345,7 +270,6 @@ test("decryptDocumentSyncUpdates rejects a snapshot labeled as an ordinary updat
   expect(isDocumentSyncUpdateIsolationError(isolated)).toBe(true);
   if (!isDocumentSyncUpdateIsolationError(isolated)) return;
   expect(isolated.stage).toBe("loro_metadata");
-  expect(isolated.baselineId).toBeNull();
   expect(isolated.message).toContain(
     "Document update payload is not an update blob",
   );

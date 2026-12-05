@@ -65,9 +65,7 @@ export type DocumentHistoryVersion = ReadonlyArray<DocumentHistoryVersionEntry>;
  * done; it holds a WASM document.
  *
  * Times are the writing devices' own clocks, and a change is never recorded
- * earlier than the newest time its document already held. History that
- * arrived through a rotation baseline is whatever that baseline's writer
- * asserted.
+ * earlier than the newest time its document already held.
  */
 export interface DocumentHistory {
   /** Every change, in the order the timeline plays them. */

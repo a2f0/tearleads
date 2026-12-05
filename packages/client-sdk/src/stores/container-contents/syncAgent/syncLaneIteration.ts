@@ -16,7 +16,6 @@ import type { PrincipalPolicyOperation } from "../../../workflows/principals/pri
 import { unwrapSecretKeysFromRuntimeCrypto } from "../../../workflows/shared/runtimeInput";
 import { openDocumentStore, requestDomainDocumentSync } from "../../documents";
 import { relinkDocumentStoreWithCommitSideEffect } from "../../documents/documentStore/internalRelink";
-import { DocumentRemoteWorkBusyError } from "../../documents/documentStore/sync/remoteWork";
 import { removeMissingSyncedContainerState } from "../containerState/missingSyncedContainerState";
 import { ownsContainerStore } from "../containerState/storeScope";
 import { runContainerDocumentWork } from "../documentWork";
@@ -81,7 +80,6 @@ function captureStructuralSyncGeneration(
 
 function createContainerContentsStoreDocumentMoveHost(
   state: ContainerContentsStoreSyncState,
-  isCurrent: () => boolean,
 ): DocumentMoveIntentSyncHost<ContainerContentsStorePrimeDocumentRuntime> {
   const runtime = state.runtime;
   const domainScope = runtime.state.domainScope;
@@ -96,15 +94,6 @@ function createContainerContentsStoreDocumentMoveHost(
         documentId,
       );
       return {
-        assertCanRotateContentKey: (proof) =>
-          store.assertCanRotateContentKey(proof).catch((error: unknown) => {
-            if (error instanceof DocumentRemoteWorkBusyError) {
-              void error.whenIdle.then(() => {
-                if (isCurrent()) requestContainerContentsStoreSync(state);
-              });
-            }
-            throw error;
-          }),
         ensureInitialized: () => store.ensureInitialized(),
         relink: ({ commitSideEffect, ...input }) =>
           commitSideEffect
@@ -128,10 +117,7 @@ function syncPendingStoreDocumentMoves(input: {
   state: ContainerContentsStoreSyncState;
 }) {
   return syncPendingDocumentMoveIntents({
-    host: createContainerContentsStoreDocumentMoveHost(
-      input.state,
-      input.isCurrent,
-    ),
+    host: createContainerContentsStoreDocumentMoveHost(input.state),
     isCreatePending: input.isCreatePending,
     isCurrent: input.isCurrent,
     isRemoteSyncBlocked: input.isRemoteSyncBlocked,

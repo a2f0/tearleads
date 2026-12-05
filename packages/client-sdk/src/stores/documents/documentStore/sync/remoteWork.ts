@@ -15,7 +15,7 @@ const remoteWorkByState = new WeakMap<
   }
 >();
 
-export class DocumentRemoteWorkBusyError extends Error {
+class DocumentRemoteWorkBusyError extends Error {
   constructor(readonly whenIdle: Promise<void>) {
     super("Document remote work is still running; retry the operation");
     this.name = "DocumentRemoteWorkBusyError";

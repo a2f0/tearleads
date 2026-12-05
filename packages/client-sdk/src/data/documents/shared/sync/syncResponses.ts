@@ -21,7 +21,6 @@ import {
   readWriteHeader,
   serializedPersistedDocumentState,
 } from "../readers";
-import { documentBaselineSegmentFields } from "./baselineSegment";
 
 export { submitDocumentSync } from "./syncPagination";
 
@@ -145,7 +144,6 @@ async function assertDocumentSyncResponseUpdateHashes(input: {
     throw new Error("Document sync response ciphertext hash mismatch");
   }
   const metadataHash = await computeDocumentContentRecordMetadataHash({
-    ...documentBaselineSegmentFields(update),
     dependencyVersionVector: update.dependencyVersionVector,
     documentId: update.documentId,
     partialEndVersionVector: update.partialEndVersionVector,

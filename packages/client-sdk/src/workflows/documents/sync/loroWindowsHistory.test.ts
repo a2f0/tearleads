@@ -14,8 +14,7 @@ import {
 } from "./loroPassWindow";
 
 const bench = createLoroWindowBench();
-const { judgeIn, pageLimit, recordedAttempts, rotationDeaths, verifyIn } =
-  bench;
+const { judgeIn, pageLimit, recordedAttempts, verifyIn } = bench;
 
 let execSql: ExecSql;
 
@@ -29,8 +28,8 @@ const windowRows = () =>
   execSql("SELECT kind, counts FROM document_loro_windows");
 
 // History verification rebuilds a whole history for a viewer. A death there
-// is likeliest the rebuild's size, and a viewer must cost neither an update
-// nor the device's rotation (#2970): the window it leaves is discarded.
+// is likeliest the rebuild's size, and a viewer must not cost an update
+// (#2970): the window it leaves is discarded.
 test("a death verifying history counts nothing and isolates nothing", async () => {
   const host = device();
   const { update } = await honest(FIRST);
@@ -43,7 +42,6 @@ test("a death verifying history counts nothing and isolates nothing", async () =
   expect(await windowRows()).toEqual([]);
   expect(await recordedAttempts(FIRST)).toBeNull();
   expect(await pageLimit()).toBeUndefined();
-  expect(await rotationDeaths()).toEqual([]);
   expect(await execSql("SELECT update_id FROM document_void_updates")).toEqual(
     [],
   );
@@ -60,12 +58,11 @@ test("a death verifying a page of several updates leaves no suspects", async () 
 
   expect(await windowRows()).toEqual([]);
   expect(await pageLimit()).toBeUndefined();
-  expect(await rotationDeaths()).toEqual([]);
 });
 
 // Verification persists nothing but its window rows, so the window it
-// outlives clears no attempt an earlier death counted, as a sync pass's or a
-// rotation's would.
+// outlives clears no attempt an earlier death counted, as a sync pass's
+// would.
 test("a history window the process outlives keeps recorded attempts", async () => {
   const host = device();
   const { update } = await honest(FIRST);

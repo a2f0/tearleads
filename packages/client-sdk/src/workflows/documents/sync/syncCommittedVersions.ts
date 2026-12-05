@@ -73,9 +73,8 @@ function servedDependencyVersions(
 
 /**
  * What a sync pass saw the server hold, for the record's committed version:
- * the spans of the outgoing updates the response acknowledged (a heal's
- * baseline among them), the spans of the served updates the pass accepted,
- * and the causal dependencies of those accepted served updates. A served
+ * the spans of the outgoing updates the response acknowledged, the spans of
+ * the served updates the pass accepted, and the causal dependencies of those accepted served updates. A served
  * update the pass voided or held is not counted: the device does not hold
  * its operations as its writer signed them.
  */

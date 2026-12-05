@@ -3,7 +3,6 @@ import type {
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
 import { projectionVerificationOptions } from "../../../data/documents/shared/projection/projectionVerificationOptions";
-import type { BaselineGroupRun } from "../../../data/documents/shared/sync/baselineGroupMachine";
 import type {
   MaterializedDocumentSyncPlan,
   SyncRemoteDocumentResult,
@@ -18,18 +17,13 @@ import { isKeyingVerificationError } from "../../../data/shared/securityIncident
 import { refreshSyncAttemptWriterProjection } from "../syncFailures";
 import { DocumentRawHistoryUnavailableError } from "../syncPlan/syncContentKeys";
 import { extractDocumentDekLogApi } from "../syncPlan/syncHistoricalContentKeys";
-import {
-  hasDeferredPendingUpdatesAfterSubmit,
-  responseAcceptedRecoveryBaseline,
-} from "../syncPlan/syncPlanRequestBounds";
+import { hasDeferredPendingUpdatesAfterSubmit } from "../syncPlan/syncPlanRequestBounds";
 import { withPullCompletion } from "./pullOutcome";
 import type { RemoteDocumentSyncPass } from "./remoteDocumentSyncPass";
 import { syncRemoteDocumentResultFromResponse } from "./syncResponseResult";
 import { traceHealed } from "./syncTrace";
 
 type SubmittedDocumentSyncResultInput = {
-  /** The run the request's pull cursor carried, if it had one. */
-  baselineGroupRun: BaselineGroupRun | null;
   materializedPlan: MaterializedDocumentSyncPlan;
   pendingUpdateIds: readonly string[];
   pullComplete: boolean;
@@ -49,13 +43,8 @@ export function applyAcceptedHealSideEffects(input: {
   response: DocumentSyncResponse;
   stillCurrent: RemoteDocumentSyncPass["stillCurrent"];
 }): void {
-  const acceptedHeal =
-    (input.materializedPlan.rotationBaselineUpdateIds?.length ?? 0) > 0
-      ? responseAcceptedRecoveryBaseline(input.materializedPlan, input.response)
-      : true;
   if (
     !input.materializedPlan.healedStaleContentKeyBundle ||
-    !acceptedHeal ||
     input.stillCurrent?.() === false
   ) {
     return;
@@ -76,7 +65,6 @@ async function submittedDocumentSyncResult(
 ): Promise<SyncRemoteDocumentResult> {
   const result = await syncRemoteDocumentResultFromResponse({
     ...projectionVerificationOptions(input.sync),
-    baselineGroupRun: input.baselineGroupRun,
     dekLogApi: extractDocumentDekLogApi(input.sync.apiClient),
     execSql: input.sync.execSql,
     materializedPlan: input.materializedPlan,
@@ -112,18 +100,15 @@ async function submittedDocumentSyncResult(
     {
       ...result,
       hasDeferredPendingUpdates:
-        input.sync.deferQueuedWrites === true
-          ? false
-          : (input.materializedPlan.plan.request.pullCursor !== undefined &&
-              input.pendingUpdateIds.length > 0 &&
-              result.exhaustedPendingUpdateCount === 0) ||
-            hasDeferredPendingUpdatesAfterSubmit({
-              acceptedRecoveryBaseline: result.acceptedRecoveryBaseline,
-              exhaustedPendingUpdateCount: result.exhaustedPendingUpdateCount,
-              pendingUpdateIds: input.pendingUpdateIds,
-              rekeyedPendingUpdateIds: result.rekeyedPendingUpdateIds,
-              settledPendingUpdateIds: result.settledPendingUpdateIds,
-            }),
+        (input.materializedPlan.plan.request.pullCursor !== undefined &&
+          input.pendingUpdateIds.length > 0 &&
+          result.exhaustedPendingUpdateCount === 0) ||
+        hasDeferredPendingUpdatesAfterSubmit({
+          exhaustedPendingUpdateCount: result.exhaustedPendingUpdateCount,
+          pendingUpdateIds: input.pendingUpdateIds,
+          rekeyedPendingUpdateIds: result.rekeyedPendingUpdateIds,
+          settledPendingUpdateIds: result.settledPendingUpdateIds,
+        }),
     },
     input.pullComplete,
   );

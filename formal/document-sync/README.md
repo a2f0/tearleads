@@ -145,11 +145,6 @@ unconditionally committed. See the
 
 ## Opened-Document Recovery Probes
 
-[Raw-history reconstruction](../../docs/sync/raw-document-history-recovery.md) before
-key rotation is covered separately by
-[RawHistoryRecovery](./RawHistoryRecovery.md), including install
-ownership, checkpoint retirement, waiting writers, and fair worker termination.
-
 [`RestartProbeConvergence.tla`](./RestartProbeConvergence.tla)
 models startup and acknowledged-reconnect probes, peer writes during the
 handshake or an in-flight pull, and signal-sequence coalescing for encrypted

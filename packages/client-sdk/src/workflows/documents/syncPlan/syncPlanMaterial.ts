@@ -2,13 +2,11 @@ import type {
   VerifiedContainerAccessManifest,
   VerifiedPrincipalPolicy,
 } from "@tearleads/crypto";
-import type { HistorySegmentSizes } from "@tearleads/loro";
 import type {
   AccessManifestBundleWireResponse,
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
 import { documentKekTargetsFromContentKeyBundle } from "@tearleads/validators/response";
-import { MAX_DOCUMENT_SYNC_REQUEST_BYTES } from "@tearleads/validators/util";
 import { assertDocumentKekPathsCurrent } from "../../../data/documents/shared/containerKek/containerKekCurrency";
 import type { DocumentDekLogApi } from "../../../data/documents/shared/documentDek";
 import {
@@ -22,11 +20,7 @@ import {
 import type { ProjectionVerificationOptions } from "../../../data/documents/shared/projection/projectionVerificationOptions";
 import { projectionVerificationOptions } from "../../../data/documents/shared/projection/projectionVerificationOptions";
 import { assertDocumentManifestBundleConsistent } from "../../../data/documents/shared/readers";
-import type { DocumentBaselineStageApi } from "../../../data/documents/shared/sync/baselineStageApi";
-import {
-  isDocumentSyncRequestLimitError,
-  selectDocumentSyncOutgoingBatch,
-} from "../../../data/documents/shared/sync/documentSyncOutgoingBatch";
+import { selectDocumentSyncOutgoingBatch } from "../../../data/documents/shared/sync/documentSyncOutgoingBatch";
 import type {
   BuildDocumentSyncPlanInput,
   MaterializedDocumentSyncPlan,
@@ -36,7 +30,6 @@ import type { DocumentWriterProjectionAuthorization } from "../../../data/keying
 import type { PendingUpdateRecord } from "../../../data/persistence/documents/records";
 import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
-import { releaseStagedBaselineCommit } from "../baselineStage/rotationBaselineWriter";
 import {
   type DocumentSyncTraceEmitter,
   traceHealBlocked,
@@ -56,9 +49,10 @@ import {
  * Resolves the content material a sync plan encrypts and carries. A stale
  * bundle names predecessor KEK targets while the document's current targets
  * name successor epochs, so it splits by intent: a write-bearing pass heals
- * the document with a FRESH content key at the next epoch, anchored by a
- * covering rotation baseline, while a read-only pass keeps the stale pair and
- * unwraps it through predecessor KEKs so the server can settle a complete pull.
+ * the document with a FRESH content key at the next epoch, carrying its
+ * signed bundle, predecessor bridge, and sealed DEK keyring, while a read-only
+ * pass keeps the stale pair and unwraps it through predecessor KEKs so the
+ * server can settle a complete pull.
  */
 /**
  * The manifest bundle a stale read-only plan must pair with: the one the
@@ -171,17 +165,6 @@ async function resolveSyncPlanContentMaterial(
 export async function buildMaterializedDocumentSyncPlan(
   input: {
     author: DocumentCreateAuthor;
-    /**
-     * The API port's stage routes, through which a heal uploads a baseline
-     * that does not fit its request. Without them such a heal cannot go.
-     */
-    baselineStageApi?: Partial<DocumentBaselineStageApi> | undefined;
-    /**
-     * Supplies a full-history Loro snapshot of the local document when a
-     * stale content-key bundle must be healed. Without it that pass fails
-     * with a descriptive error instead.
-     */
-    buildRotationSnapshot?: (() => Promise<Uint8Array | null>) | undefined;
     containerRekeys?: BuildDocumentSyncPlanInput["containerRekeys"];
     /** Optional DEK-log port for wrap-backstop recovery when a keyring is damaged. */
     dekLogApi?: DocumentDekLogApi | undefined;
@@ -197,11 +180,6 @@ export async function buildMaterializedDocumentSyncPlan(
     onSyncTrace?: DocumentSyncTraceEmitter | undefined;
     pendingUpdates?: readonly PendingUpdateRecord[] | undefined;
     persistVerificationCheckpoints?: boolean | undefined;
-    /**
-     * The sizes a heal cuts its baseline's segments at; Loro's defaults when
-     * absent.
-     */
-    rotationBaselineSegmentSizes?: HistorySegmentSizes | undefined;
     signedAt?: string | undefined;
     targetSecretKey: UnwrapSecretKey;
     writerProjection: DocumentWriterProjectionResponse;
@@ -237,37 +215,24 @@ export async function buildMaterializedDocumentSyncPlan(
     label: "Document sync manifest",
   });
   const signing = {
-    inlineBaselineCharacters: MAX_DOCUMENT_SYNC_REQUEST_BYTES,
     organizationId: manifestIdentity.organizationId,
     signedAt: input.signedAt ?? new Date().toISOString(),
   };
-  const context = { collectedKeks, signing, writerAuthorization };
-  const planned = await planResolvedSyncContent(input, context);
-  if (planned.kind === "planned") return planned.plan;
-  // The heal's baseline was cut to travel whole, and the request it leads
-  // cannot carry all of it: stage it, so the request carries only its final
-  // segment.
-  const staged = await planResolvedSyncContent(input, {
-    ...context,
-    signing: { ...signing, inlineBaselineCharacters: 0 },
+  return planResolvedSyncContent(input, {
+    collectedKeks,
+    signing,
+    writerAuthorization,
   });
-  if (staged.kind === "planned") return staged.plan;
-  throw staged.error;
 }
 
 /**
  * Resolve what the plan carries, encrypt and sign it, and hold the request
- * to its byte ceiling. `oversized` is the one failure the caller answers: a
- * heal's baseline sent whole that the request cannot carry beside the rest
- * of what it holds.
+ * to its byte ceiling.
  */
 async function planResolvedSyncContent(
   input: Parameters<typeof buildMaterializedDocumentSyncPlan>[0],
   context: SyncPlanContext,
-): Promise<
-  | { readonly kind: "planned"; readonly plan: MaterializedDocumentSyncPlan }
-  | { readonly error: unknown; readonly kind: "oversized" }
-> {
+): Promise<MaterializedDocumentSyncPlan> {
   const { signing } = context;
   const documentId = input.writerProjection.documentId;
   let material: ResolvedSyncPlanContentMaterial;
@@ -296,56 +261,38 @@ async function planResolvedSyncContent(
     documentManifest,
     pendingUpdates,
   } = material;
-  const { rotationBaseline } = material;
-  try {
-    const outgoingUpdates = await prepareDocumentOutgoingUpdates({
-      baselineSegments: rotationBaseline?.segments,
-      contentKey,
-      contentKeyEpoch: contentKeyBundle.contentKeyEpoch,
-      documentId,
-      organizationId: signing.organizationId,
-      pendingUpdates,
-    });
-    const basePlan = await buildDocumentSyncPlan({
-      author: { ...input.author, organizationId: signing.organizationId },
-      authorizingContainerPathRefs: authorizingContainerPathRefs(
-        input.writerProjection,
-      ),
-      baselineStageId: rotationBaseline?.baselineStageId,
-      containerRekeys: input.containerRekeys,
-      contentKeyBundle,
-      documentId,
-      documentKekTargets,
-      documentManifest,
-      historyMode: input.historyMode,
-      includeEpochOpeningArtifacts: material.healedStaleContentKeyBundle,
-      inlineRekeyCommitId: input.inlineRekeyCommitId,
-      localVersionVector: input.localVersionVector,
-      maxPageUpdates: input.maxPageUpdates,
-      minLsn: input.minLsn,
-      outgoingUpdates,
-      processedThroughUpdateId: input.processedThroughUpdateId,
-      pullCursor: input.pullCursor,
-      signedAt: signing.signedAt,
-    });
-    const plan = finalizeMaterializedDocumentSyncPlan({
-      basePlan,
-      material,
-      writerAuthorization: context.writerAuthorization,
-      writerProjection: input.writerProjection,
-    });
-    return { kind: "planned", plan };
-  } catch (error) {
-    const sentWhole =
-      rotationBaseline !== undefined &&
-      rotationBaseline.baselineStageId === undefined &&
-      signing.inlineBaselineCharacters > 0;
-    if (sentWhole && isDocumentSyncRequestLimitError(error)) {
-      return { error, kind: "oversized" };
-    }
-    if (rotationBaseline?.stagedCommit) {
-      await releaseStagedBaselineCommit(rotationBaseline.stagedCommit);
-    }
-    throw error;
-  }
+  const outgoingUpdates = await prepareDocumentOutgoingUpdates({
+    contentKey,
+    contentKeyEpoch: contentKeyBundle.contentKeyEpoch,
+    documentId,
+    organizationId: signing.organizationId,
+    pendingUpdates,
+  });
+  const basePlan = await buildDocumentSyncPlan({
+    author: { ...input.author, organizationId: signing.organizationId },
+    authorizingContainerPathRefs: authorizingContainerPathRefs(
+      input.writerProjection,
+    ),
+    containerRekeys: input.containerRekeys,
+    contentKeyBundle,
+    documentId,
+    documentKekTargets,
+    documentManifest,
+    historyMode: input.historyMode,
+    includeEpochOpeningArtifacts: material.healedStaleContentKeyBundle,
+    inlineRekeyCommitId: input.inlineRekeyCommitId,
+    localVersionVector: input.localVersionVector,
+    maxPageUpdates: input.maxPageUpdates,
+    minLsn: input.minLsn,
+    outgoingUpdates,
+    processedThroughUpdateId: input.processedThroughUpdateId,
+    pullCursor: input.pullCursor,
+    signedAt: signing.signedAt,
+  });
+  return finalizeMaterializedDocumentSyncPlan({
+    basePlan,
+    material,
+    writerAuthorization: context.writerAuthorization,
+    writerProjection: input.writerProjection,
+  });
 }

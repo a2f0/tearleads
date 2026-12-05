@@ -17,7 +17,6 @@ import {
   createRotatedAncestorFixture,
 } from "../../../../test/helpers/workflows/ancestorRotationRecovery";
 import { syncRemoteDocumentForTest as syncRemoteDocument } from "../../../../test/helpers/workflows/remoteDocumentServiceFixture";
-import { createFullHistoryRotationSnapshot } from "../../../../test/helpers/workflows/staleBundleSyncFixture";
 import { emptyDocumentSyncImportVerdicts } from "../../../data/documents/shared/sync/documentUpdateVerdict";
 import {
   buildMaterializedDocumentCreatePlan,
@@ -80,7 +79,6 @@ test("a pass told to repair standalone commits every repair before writing", asy
       apiClient: createMockApiClient({
         rekeyContainer: standaloneRekeyRecorder(fixture, committed),
       }),
-      buildRotationSnapshot: createFullHistoryRotationSnapshot,
       documentId: projection.documentId,
       execSql: database.execSql,
       localVersionVector: null,
@@ -127,7 +125,6 @@ test("a refused inline batch retries the pass with standalone repairs", async ()
           });
         },
       }),
-      buildRotationSnapshot: createFullHistoryRotationSnapshot,
       documentId: projection.documentId,
       execSql: database.execSql,
       localVersionVector: null,
@@ -186,7 +183,6 @@ test("a repair that carried the next level does not resubmit that level", async 
         rekeyContainer: server.apiClient.rekeyContainer,
         rekeyContainerResult: server.apiClient.rekeyContainerResult,
       }),
-      buildRotationSnapshot: createFullHistoryRotationSnapshot,
       documentId: projection.documentId,
       execSql: database.execSql,
       localVersionVector: null,
@@ -250,7 +246,6 @@ test("a carry stops the prefix so the levels below it are re-planned", async () 
         rekeyContainer: server.apiClient.rekeyContainer,
         rekeyContainerResult: server.apiClient.rekeyContainerResult,
       }),
-      buildRotationSnapshot: createFullHistoryRotationSnapshot,
       documentId: projection.documentId,
       execSql: database.execSql,
       localVersionVector: null,

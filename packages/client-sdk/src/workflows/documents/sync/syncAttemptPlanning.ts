@@ -9,18 +9,12 @@ import {
 } from "../../../data/documents/shared/sync/syncPagination";
 import { checkWithHeldBundleRecovery } from "../../../data/keyingProjectionVerification";
 import type { PendingUpdateRecord } from "../../../data/persistence/documents/records";
-import {
-  DocumentRotationBaselineUploadEndedError,
-  isDocumentRotationBaselineStageError,
-} from "../baselineStage/rotationBaselineErrors";
 import { retrySyncPlanOrAbandon } from "../syncFailures";
 import {
   abandonAncestorRepair,
   abandonBlockedSync,
-  abandonEndedBaselineUpload,
   abandonInaccessibleAncestorRepair,
   abandonOversizedSyncPlan,
-  abandonRefusedBaselineStage,
   isPullUnderWay,
 } from "../syncFailures/syncAbandon";
 import type { TerminalSubmitFailureHandler } from "../syncFailures/syncFailureClassification";
@@ -64,7 +58,6 @@ async function plannedPendingUpdates(input: {
   writerProjection: DocumentWriterProjectionResponse;
 }): Promise<readonly PendingUpdateRecord[] | null> {
   if (input.pullContinuation !== undefined) return [];
-  if (input.sync.deferQueuedWrites === true) return [];
   if (input.pendingUpdates.length === 0) return input.pendingUpdates;
   // A held head this check refuses is dropped, so the next sync fetches it.
   const { organizationId } = await checkWithHeldBundleRecovery(
@@ -102,12 +95,6 @@ function abandonUnplannedSyncAttempt(
   if (error instanceof ContainerKekRepairInaccessibleError) {
     return abandonInaccessibleAncestorRepair(sync, error);
   }
-  if (error instanceof DocumentRotationBaselineUploadEndedError) {
-    return abandonEndedBaselineUpload(sync, error);
-  }
-  if (isDocumentRotationBaselineStageError(error)) {
-    return abandonRefusedBaselineStage(sync, error);
-  }
   if (!isDocumentSyncRequestLimitError(error)) throw error;
   return abandonOversizedSyncPlan(sync, error);
 }
@@ -129,9 +116,7 @@ export async function planDocumentSyncAttempt(input: {
     // Durable repair happens once at this explicit attempt boundary. The
     // retryable builder below may only sign inline plans against its projection.
     const prepared =
-      pendingUpdates.length &&
-      !input.sync.buildContainerRekeys &&
-      input.sync.buildRotationSnapshot
+      pendingUpdates.length && !input.sync.buildContainerRekeys
         ? await prepareSyncAttemptContainerRekeys(
             input.sync,
             input.writerProjection,

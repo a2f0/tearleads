@@ -28,7 +28,6 @@ import { OUTGOING_QUEUE_MERGE_NEGATIVE_CONTROLS } from "./protocolOutgoingQueueM
 import { PEER_OWNERSHIP_NEGATIVE_CONTROLS } from "./protocolPeerOwnershipNegativeControls";
 import { PURGE_SCOPE_NEGATIVE_CONTROLS } from "./protocolPurgeScopeNegativeControls";
 import { READ_MODEL_STAMP_NEGATIVE_CONTROLS } from "./protocolReadModelStampNegativeControls";
-import { RECOVERY_NEGATIVE_CONTROLS } from "./protocolRecoveryNegativeControls";
 import { RESTART_PROBE_NEGATIVE_CONTROLS } from "./protocolRestartProbeNegativeControls";
 import { SESSION_RETRY_NEGATIVE_CONTROLS } from "./protocolSessionRetryNegativeControls";
 import { STAGED_BASELINE_NEGATIVE_CONTROLS } from "./protocolStagedBaselineNegativeControls";
@@ -79,7 +78,6 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   ...CONTENT_KEY_COMMITMENT_NEGATIVE_CONTROLS,
   ...DOCUMENT_KEYRING_NEGATIVE_CONTROLS,
   ...PEER_OWNERSHIP_NEGATIVE_CONTROLS,
-  ...RECOVERY_NEGATIVE_CONTROLS,
   ...RESTART_PROBE_NEGATIVE_CONTROLS,
   ...CONTAINER_ADOPTION_NEGATIVE_CONTROLS,
   ...CONTAINER_MOVE_REPLAY_NEGATIVE_CONTROLS,

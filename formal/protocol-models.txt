@@ -34,8 +34,6 @@ formal/document-sync/MetadataListingConvergence.tla|formal/document-sync/Metadat
 formal/document-sync/MetadataListingConvergence.tla|formal/document-sync/MetadataListingConvergenceVoids.cfg
 formal/document-sync/OutgoingQueueMerge.tla|formal/document-sync/OutgoingQueueMerge.cfg
 formal/document-sync/PeerOwnership.tla|formal/document-sync/PeerOwnership.cfg
-formal/document-sync/RawHistoryRecovery.tla|formal/document-sync/RawHistoryRecovery.cfg
-formal/document-sync/RawHistoryRecovery.tla|formal/document-sync/RawHistoryRecoveryProgress.cfg
 formal/document-sync/RestartProbeConvergence.tla|formal/document-sync/RestartProbeConvergence.cfg
 formal/document-sync/SharedCopyReclaim.tla|formal/document-sync/SharedCopyReclaim.cfg
 formal/document-sync/StagedBaselineCommit.tla|formal/document-sync/StagedBaselineCommit.cfg

@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { createDocument, importSnapshot } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
-  createRotationRecoveryRuntime,
+  createRemoteHistoryRuntime,
   persistFullHistoryDocument,
-} from "../../../../../test/helpers/workflows/rotationRecoveryRuntime";
+} from "../../../../../test/helpers/workflows/remoteHistoryRuntime";
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
 import { createDocumentSyncLoroWindow } from "../../../../workflows/documents/sync/loroPassWindow";
 import { createPrincipalPolicyOperation } from "../../../../workflows/principals/principalPolicyService";
@@ -44,7 +44,7 @@ for (const outcome of ["applied", "incomplete", "superseded"] as const) {
         execSql,
         localId,
       });
-      const runtime = createRotationRecoveryRuntime({
+      const runtime = createRemoteHistoryRuntime({
         execSql,
         fixture,
         requireRawHistory: false,

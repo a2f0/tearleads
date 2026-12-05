@@ -107,8 +107,11 @@ test("missing linked container path fails closed, and stale inaccessible linked 
           getDocumentWriterProjection: async () => fixture.writerProjection,
         }),
         author: fixture.author,
-        buildRotationSnapshot: async () => {
-          throw staleInaccessible;
+        buildContainerRekeys: async (projection) => {
+          if (projection.contentKeyBundleStale) {
+            throw staleInaccessible;
+          }
+          return [];
         },
         documentId: fixture.writerProjection.documentId,
         execSql: database.execSql,
@@ -132,8 +135,11 @@ test("missing linked container path fails closed, and stale inaccessible linked 
           getDocumentWriterProjection: async () => staleProjection,
         }),
         author: fixture.author,
-        buildRotationSnapshot: async () => {
-          throw staleInaccessible;
+        buildContainerRekeys: async (projection) => {
+          if (projection.contentKeyBundleStale) {
+            throw staleInaccessible;
+          }
+          return [];
         },
         documentId: fixture.writerProjection.documentId,
         execSql: database.execSql,

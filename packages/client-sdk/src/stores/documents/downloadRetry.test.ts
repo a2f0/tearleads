@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
-  createRotationRecoveryRuntime,
+  createRemoteHistoryRuntime,
   persistFullHistoryDocument,
-} from "../../../test/helpers/workflows/rotationRecoveryRuntime";
+} from "../../../test/helpers/workflows/remoteHistoryRuntime";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
 import {
   addDocumentAttachments,
@@ -42,7 +42,7 @@ async function createReader(name: string) {
     "UPDATE document_projection_text SET attachment_names = ? WHERE local_id = 'drill'",
     [serializeDocumentAttachmentNames(fixture.remoteDocument)],
   );
-  const base = createRotationRecoveryRuntime({
+  const base = createRemoteHistoryRuntime({
     execSql: database.execSql,
     fixture,
     requireRawHistory: false,

@@ -5,7 +5,6 @@
 export const documentStoreTables = [
   "containerDocumentTombstoneHolds",
   "documentAttachmentBlobProjection",
-  "documentBaselineStageUploads",
   "documentCalendarIndex",
   "documentCalendarItems",
   "documentDiscoveryHeads",
@@ -21,7 +20,6 @@ export const documentStoreTables = [
   "documentProjection",
   "documentProjectionText",
   "documentRecordedAttachmentSlots",
-  "documentRotationAvailability",
   "documentSearchContent",
   "documentSyncProgress",
   "documentVoidUpdates",

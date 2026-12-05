@@ -5,7 +5,6 @@ import { buildRemoteDocumentSyncPlan } from "../../../src/workflows/documents/sy
 import { writerKeyResolver } from "../data/documentFixtures";
 import { createPendingUpdateRecord } from "../data/documentResponseFixtures";
 import { documentWithStaleAncestors } from "./staleAncestorDocument";
-import { createFullHistoryRotationSnapshot } from "./staleBundleSyncFixture";
 
 export async function repairedAncestorDocument() {
   const context = await documentWithStaleAncestors();
@@ -41,7 +40,6 @@ export async function repairedAncestorDocument() {
         ...input,
         apiClient: createMockApiClient(),
         buildContainerRekeys: async () => [child, leaf],
-        buildRotationSnapshot: createFullHistoryRotationSnapshot,
         documentId: projection.documentId,
         localVersionVector: null,
         resolveWriterPublicKey: writerKeyResolver(fixture.root),

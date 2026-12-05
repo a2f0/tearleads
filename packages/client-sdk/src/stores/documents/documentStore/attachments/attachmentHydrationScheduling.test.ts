@@ -5,9 +5,9 @@ import {
   createUploadedAttachmentFixture,
 } from "../../../../../test/helpers/workflows/blobHydration";
 import {
-  createRotationRecoveryRuntime,
+  createRemoteHistoryRuntime,
   persistFullHistoryDocument,
-} from "../../../../../test/helpers/workflows/rotationRecoveryRuntime";
+} from "../../../../../test/helpers/workflows/remoteHistoryRuntime";
 import { addDocumentAttachments } from "../../../../data/documents/documentContent";
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
 import { createPrincipalPolicyOperation } from "../../../../workflows/principals/principalPolicyService";
@@ -23,7 +23,7 @@ test("settled attachments skip listings until a remote signal or missing/mismatc
   const fixture = await createRemoteHistoryFixture();
   try {
     await sqlDocumentsPersistence.ensureSchema(execSql);
-    const runtime = createRotationRecoveryRuntime({ execSql, fixture });
+    const runtime = createRemoteHistoryRuntime({ execSql, fixture });
     const state = createDocumentStoreState(
       "local",
       runtime,

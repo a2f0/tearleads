@@ -4,7 +4,7 @@ import {
   createInternalRuntimeFixture,
   createWorkflowInputFixture,
 } from "../../../test/helpers/workflows/internalRuntimeFixtures";
-import { persistFullHistoryDocument } from "../../../test/helpers/workflows/rotationRecoveryRuntime";
+import { persistFullHistoryDocument } from "../../../test/helpers/workflows/remoteHistoryRuntime";
 import { DocumentContainerProjectionRepository as Links } from "../../data/persistence/container-contents/documentContainerProjectionPersistence";
 import { DocumentMoveIntentRepository } from "../../data/persistence/container-contents/documentMoveIntentPersistence";
 import { sqlDocumentsPersistence as documents } from "../../data/persistence/documents/documentsPersistence";

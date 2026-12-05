@@ -1,7 +1,4 @@
-import {
-  encodeVersionVector,
-  exportFullHistorySnapshot,
-} from "@tearleads/loro";
+import { encodeVersionVector } from "@tearleads/loro";
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
 import { isRejectedDecodedProjection } from "@tearleads/validators/response";
 import type { ProjectionUserKeyResolver } from "../../../data/keyingProjectionVerification";
@@ -28,11 +25,6 @@ import {
   installContainerMetadataRecord,
   persistContainerMetadataStateFromRuntime,
 } from "./metadataPersistence";
-import {
-  metadataPullBeforeHeal,
-  settleMetadataQueuedWriteDeferralAfterSync,
-  shouldDeferMetadataQueuedWrites,
-} from "./metadataQueuedWriteDeferral";
 import {
   type ContainerMetadataSyncAttempt,
   type ContainerMetadataSyncRuntime,
@@ -86,12 +78,9 @@ export function settleContainerMetadataOutgoingPass(
 ): boolean {
   const shouldReArmOutgoing = settleOutgoingPassAndDecideReArm(metadataState, {
     exhaustedPendingUpdateCount: attempt.synced.exhaustedPendingUpdateCount,
-    outgoingUpdateCount: attempt.writesDeferred
-      ? 0
-      : attempt.outgoingUpdateCount,
+    outgoingUpdateCount: attempt.outgoingUpdateCount,
     rekeyedUpdateCount: attempt.synced.rekeyedPendingUpdateIds.length,
     settledUpdateCount: attempt.synced.settledPendingUpdateIds.length,
-    acceptedRecoveryBaseline: attempt.synced.acceptedRecoveryBaseline,
   });
   return (
     attempt.synced.hasDeferredPendingUpdates ||
@@ -124,12 +113,6 @@ function resolveSyncedContainerMetadataWriterProjection(
       synced.plan.documentKekTargets.documentKeyTargetHash
     ? resolvedWriterProjection
     : null;
-}
-
-function metadataRotationSnapshotProvider(
-  metadataState: ContainerMetadataState,
-): () => Promise<Uint8Array | null> {
-  return async () => exportFullHistorySnapshot(metadataState.doc);
 }
 
 interface SyncContainerMetadataStateInput {
@@ -165,12 +148,8 @@ async function requestContainerMetadataSync(input: {
     sentUpdateIds,
     () =>
       syncRemoteContainerMetadata({
-        buildRotationSnapshot: metadataRotationSnapshotProvider(metadataState),
         containerId: metadataState.container.id,
         currentDocument: metadataState.doc,
-        deferQueuedWrites:
-          input.pendingUpdates.length > 0 &&
-          shouldDeferMetadataQueuedWrites(syncInput.metadataState),
         documentId: input.documentId,
         isCurrent,
         lastCommitLsn: metadataState.record.lastCommitLsn,
@@ -196,7 +175,6 @@ async function requestContainerMetadataSync(input: {
         pendingUpdates: input.pendingUpdates,
         persistedState: metadataState.record,
         policyOperation: syncInput.policyOperation,
-        pullBeforeHeal: metadataPullBeforeHeal(syncInput),
         pullContinuation:
           currentMetadataPullContinuation(metadataState) ?? undefined,
         rebaseOntoFreshPeer: containerMetadataPeerRebaser({
@@ -318,7 +296,6 @@ async function syncDetachedContainerMetadataState(
   const finalized = await finalizeContainerMetadataSync({
     documentId,
     isCurrent,
-    liveMetadataState,
     locallyAcceptedUpdateIds: input.locallyAcceptedUpdateIds,
     loroWindow,
     metadataState,
@@ -343,7 +320,6 @@ async function syncDetachedContainerMetadataState(
 async function finalizeContainerMetadataSync(input: {
   documentId: string;
   isCurrent: () => boolean;
-  liveMetadataState: ContainerMetadataState;
   locallyAcceptedUpdateIds: Set<string> | undefined;
   loroWindow: DocumentSyncLoroWindow;
   metadataState: ContainerMetadataState;
@@ -422,27 +398,16 @@ async function finalizeContainerMetadataSync(input: {
   // A superseded save ran no recorder; the next pull judges its page again.
   verdicts.settle(input.runtime.util.logError);
 
-  const resumedDeferredWrites =
-    !persisted.pullContinuationSuperseded &&
-    settleMetadataQueuedWriteDeferralAfterSync({
-      acceptedRecoveryBaseline: synced.acceptedRecoveryBaseline,
-      metadataState: input.liveMetadataState,
-      pullComplete: !synced.hasIncompletePull && !synced.hasHeldPull,
-      settledPendingUpdateCount: synced.settledPendingUpdateIds.length,
-      writesDeferred: syncAttempt.writesDeferred,
-    });
   return {
     ...persisted,
     ...(resumedEarlierMetadataPull(syncAttempt)
       ? { resumedEarlierPull: true as const }
       : {}),
-    shouldRequestFollowupSync:
-      resumedDeferredWrites ||
-      shouldRequestContainerMetadataFollowup({
-        persisted,
-        settleOutgoingPass: () =>
-          settleContainerMetadataOutgoingPass(metadataState, syncAttempt),
-      }),
+    shouldRequestFollowupSync: shouldRequestContainerMetadataFollowup({
+      persisted,
+      settleOutgoingPass: () =>
+        settleContainerMetadataOutgoingPass(metadataState, syncAttempt),
+    }),
   };
 }
 
@@ -458,7 +423,6 @@ async function saveContainerMetadataPage(
       clearSyncFailure: shouldClearDocumentSyncFailureAfterPass(
         synced,
         outgoingUpdateCount,
-        syncAttempt.writesDeferred === true,
       ),
       commitSideEffect: verdicts.commitSideEffect,
       committedVersions: documentSyncCommittedVersions(
@@ -479,10 +443,7 @@ async function saveContainerMetadataPage(
           metadataState.record.lastCommitLsn ??
           null,
         metadataDocumentId: input.documentId,
-        pullContinuation: readPullContinuation(
-          synced.response,
-          synced.baselineGroupRun,
-        ),
+        pullContinuation: readPullContinuation(synced.response),
       },
       persistence: input.persistence,
       runtime: input.runtime,

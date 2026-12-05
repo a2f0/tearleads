@@ -1,4 +1,3 @@
-import type { HistorySegmentSizes } from "@tearleads/loro";
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
 import type {
   DocumentSyncApi,
@@ -67,26 +66,10 @@ export type DocumentPeerRebaser = (
 /** What one `RemoteDocumentService.syncRemoteDocument` call varies. */
 export interface SyncRemoteDocumentRequest {
   author: DocumentCreateAuthor;
-  /**
-   * Supplies a full-history Loro snapshot of the local document so a
-   * write-bearing pass can heal a stale content-key bundle by rotating to a
-   * fresh content key anchored by a rotation baseline.
-   */
-  buildRotationSnapshot?: (() => Promise<Uint8Array | null>) | undefined;
-  /**
-   * The sizes a heal cuts its rotation baseline's segments at; Loro's
-   * defaults when absent.
-   */
-  rotationBaselineSegmentSizes?: HistorySegmentSizes | undefined;
   /** Overrides automatic ancestor repair for each submission's current projection. */
   buildContainerRekeys?: DocumentSyncContainerRekeyBuilder;
-  /**
-   * Withhold queued writes for this pass and run pull-only (e.g. while
-   * catching up after a heal refused for coverage so remote reads stay live).
-   */
-  deferQueuedWrites?: boolean | undefined;
   documentId: string;
-  /** Explicit read-only recovery that bypasses rotation-baseline redirect. */
+  /** Explicit read-only pull of the full retained update history. */
   historyMode?: "raw" | undefined;
   localVersionVector: string | null;
   /**
@@ -135,17 +118,6 @@ export interface SyncRemoteDocumentRequest {
   onTerminalSubmitFailure?: TerminalSubmitFailureHandler | undefined;
   pendingUpdates?: readonly PendingUpdateRecord[] | undefined;
   persistedState?: PersistedDocumentSyncState | null | undefined;
-  /**
-   * Answers a heal the server refused for coverage
-   * (`document_sync_checkpoint_coverage_conflict`): the local history its
-   * rotation baseline was built from is behind the committed frontier, and
-   * a refused request serves no update. Returning true says the host will
-   * run a pull-only pass (`deferQueuedWrites`) and then sync again, so the
-   * pass ends without a terminal failure, abandoned as `heal-awaits-pull`.
-   * Only a request that heals is offered it. Without it, or when it returns
-   * false, the refusal is terminal.
-   */
-  pullBeforeHeal?: (() => boolean) | undefined;
   /**
    * Answers a `document_sync_peer_owned` refusal (another user owns a peer
    * the queued updates extend) or a `document_sync_dependency_uncommitted`

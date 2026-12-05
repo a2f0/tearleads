@@ -20,11 +20,10 @@ function voidReports(device: { errors: readonly { message: unknown }[] }) {
 }
 
 // A writer signs an update whose declared span claims operations its payload
-// does not carry. No version can hold them, so the API refused every rotation
-// baseline and no device could unlink the document. A reader that voided the
-// update unlinks it: the baseline signs the reader's processed cursor, and
-// the API asks it to cover only later updates. A fresh install then starts
-// from the baseline and never meets the update.
+// does not carry. A reader voids the update and still unlinks the document
+// baseline-free (rotating the content key via the sealed DEK keyring). A fresh
+// install replays across both epochs, voids the forged update once, and reads
+// all honest edits.
 test("a reader unlinks a document past a false-span update it voided", async () => {
   world = await World.create();
   const alice = await world.register("alice");
@@ -63,7 +62,7 @@ test("a reader unlinks a document past a false-span update it voided", async () 
   expect(await readText(reader, world.documentRef(document))).toBe("seed\n");
   expect(voidReports(reader)).toBe(1);
   await world.unlinkDocument(bob, document, handoff);
-  // Rotation judges the raw history again; the void is reported once.
+  // Baseline-free unlink never re-reads raw history; the void is reported once.
   expect(voidReports(reader)).toBe(1);
 
   await world.editDocument(bob, document, "seed\nbob\n", reader);
@@ -71,7 +70,7 @@ test("a reader unlinks a document past a false-span update it voided", async () 
   expect(await readText(fresh, world.documentRef(document))).toBe(
     "seed\nbob\n",
   );
-  expect(voidReports(fresh)).toBe(0);
+  expect(voidReports(fresh)).toBe(1);
   expect(await readText(liar, world.documentRef(document))).toContain("bob");
   expectNoSecurityIncidents(world);
 }, 240_000);

@@ -239,10 +239,11 @@ bundle for every epoch represented by its updates. A request's
 `maxPageUpdates` lowers the page's update count below the server's limit; a
 client isolating updates a process death left unattributed sends 1 (see
 [Loro read window](../glossary/sync.md#loro-read-window)).
-[Raw mode](./raw-document-history-recovery.md) is for deliberate recovery or
-diagnosis by clients that can still unwrap the historical keys; it cannot make
-old ciphertext readable to a newly authorized reader who never possessed those
-keys. The opaque continuation cursor binds the selected history mode, so callers
+Raw mode is for deliberate
+[history verification](../developer/client-sdk/document-history.md#verifying-history)
+or diagnosis by clients that can still unwrap the historical keys; it cannot
+make old ciphertext readable to a newly authorized reader who never possessed
+those keys. The opaque continuation cursor binds the selected history mode, so callers
 cannot change modes midway through a frozen pull snapshot. A continuation must
 opt into pagination, carry that cursor, and be read-only: it has no outgoing
 updates, rekeys, key bundle, or authorizing paths. Every page must retain the

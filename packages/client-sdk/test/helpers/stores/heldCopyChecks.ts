@@ -24,9 +24,9 @@ import {
 import type { HydrateDocumentAttachmentBlobsRequest } from "../../../src/workflows/blobs/hydration/hydrate";
 import { createPrincipalPolicyOperation } from "../../../src/workflows/principals/principalPolicyService";
 import {
-  createRotationRecoveryRuntime,
+  createRemoteHistoryRuntime,
   persistFullHistoryDocument,
-} from "../workflows/rotationRecoveryRuntime";
+} from "../workflows/remoteHistoryRuntime";
 
 export const BYTES = new Uint8Array([1, 2, 3, 4]);
 export const SLOT_ID = "file";
@@ -67,7 +67,7 @@ export async function openHeldCopy(
   const fixture = await createRemoteHistoryFixture();
   const { execSql } = sqlite;
   await sqlDocumentsPersistence.ensureSchema(execSql);
-  const runtime = createRotationRecoveryRuntime({ execSql, fixture });
+  const runtime = createRemoteHistoryRuntime({ execSql, fixture });
   Object.assign(runtime.infra, { blobStore: createMemoryBlobStore(files) });
   const documentId = fixture.writerProjection.documentId;
   const attachment = {

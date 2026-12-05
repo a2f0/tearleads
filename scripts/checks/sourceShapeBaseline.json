@@ -64,8 +64,8 @@
       "bytes": 59014
     },
     "docs/limits-hard.md": {
-      "lines": 391,
-      "bytes": 69005
+      "lines": 377,
+      "bytes": 62992
     },
     "docs/subsystems.md": {
       "lines": 140,
@@ -83,10 +83,6 @@
       "lines": 550,
       "bytes": 25411
     },
-    "formal/document-sync/RawHistoryRecovery.tla": {
-      "lines": 593,
-      "bytes": 25189
-    },
     "formal/document-sync/RestartProbeConvergence.tla": {
       "lines": 522,
       "bytes": 21345
@@ -101,7 +97,7 @@
     },
     "packages/client-sdk/src/workflows/README.md": {
       "lines": 598,
-      "bytes": 45527
+      "bytes": 45524
     },
     "packages/crypto/src/index.ts": {
       "lines": 572,

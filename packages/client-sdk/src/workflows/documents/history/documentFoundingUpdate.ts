@@ -2,7 +2,6 @@ import { createReadOnlyDocument, importUpdates } from "@tearleads/loro";
 import { DOCUMENTS_APP_KIND } from "../../../data/documents/documentConstants";
 import { readSeedTag } from "../../../data/documents/documentContent";
 import { readWriteHeader } from "../../../data/documents/shared/readers";
-import { isDocumentBaselineSegment } from "../../../data/documents/shared/sync/baselineSegment";
 import type { DocumentScope } from "../../../data/persistence/documents/records";
 import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import { unwrapSecretKeysFromRuntimeCrypto } from "../../shared/runtimeInput";
@@ -45,9 +44,9 @@ export interface DocumentFoundingUpdate {
  *
  * Resolves to null when there is no founding update to read: the document has
  * no remote record or updates, the device is offline or lacks keys, the scope
- * changed, the first committed update is a rotation baseline, or this device
- * holds it void. Its reads run in a Loro window, so an update that ends the
- * process here counts toward its void as a sync pass's would (#3194).
+ * changed, or this device holds it void. Its reads run in a Loro window, so
+ * an update that ends the process here counts toward its void as a sync
+ * pass's would (#3194).
  */
 export async function readDocumentFoundingUpdate(input: {
   readonly localId: string;
@@ -95,13 +94,7 @@ export async function readDocumentFoundingUpdate(input: {
     });
     const first = synced?.response.updates[0];
     const update = synced?.decryptedUpdates[0];
-    if (
-      !first ||
-      update?.id !== first.id ||
-      isDocumentBaselineSegment(update) ||
-      !stillCurrent()
-    )
-      return null;
+    if (!first || update?.id !== first.id || !stillCurrent()) return null;
     // The import and every read of the imported state are the page's Loro
     // work: a trap in any of them ends the window uncleanly.
     const founded = runDocumentSyncLoroWork(loroWindow, () => {

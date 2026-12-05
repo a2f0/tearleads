@@ -33,16 +33,6 @@ interface UnlinkRequestBodyShape {
   rotationBaseline?: unknown;
 }
 
-function stripRotationBaseline(body: unknown): UnlinkRequestBodyShape {
-  if (typeof body !== "object" || body === null) return {};
-  const {
-    baselineStageId: _baselineStageId,
-    rotationBaseline: _rotationBaseline,
-    ...rest
-  } = body as UnlinkRequestBodyShape;
-  return rest;
-}
-
 function flipFirstBase64Byte(encoded: string): string {
   const bytes = Buffer.from(encoded, "base64");
   if (bytes.length === 0) throw new Error("Expected non-empty base64 payload");
@@ -51,18 +41,19 @@ function flipFirstBase64Byte(encoded: string): string {
 }
 
 /**
- * Simulates a compromised authorized writer who strips the rotation baseline
- * and poisons the rotated epoch's `sealedKeyring` ciphertext while still
- * validly signing `signedBundle` with their own ML-DSA-87 device key.
- * Because the API is zero-knowledge and cannot decrypt `sealedKeyring`, it
- * accepts the rotation; honest readers must fall back via `WrapBackstop`.
+ * Simulates a compromised authorized writer who poisons the rotated epoch's
+ * `sealedKeyring` ciphertext while still validly signing `signedBundle` with
+ * their own ML-DSA-87 device key. Because the API is zero-knowledge and cannot
+ * decrypt `sealedKeyring`, it accepts the rotation; honest readers must fall
+ * back via `WrapBackstop`.
  */
-function stripBaselineAndPoisonKeyring(signingPrivateKey: Uint8Array) {
+function poisonKeyring(signingPrivateKey: Uint8Array) {
   return async (body: unknown): Promise<unknown> => {
-    const stripped = stripRotationBaseline(body);
-    const bundle = stripped.contentKeyBundle;
+    if (typeof body !== "object" || body === null) return body;
+    const request = body as UnlinkRequestBodyShape;
+    const bundle = request.contentKeyBundle;
     if (!bundle?.sealedKeyring || !bundle.signedBundle) {
-      return stripped;
+      return request;
     }
     const poisonedKeyring: DocumentContentKeyKeyring = {
       ...bundle.sealedKeyring,
@@ -80,7 +71,7 @@ function stripBaselineAndPoisonKeyring(signingPrivateKey: Uint8Array) {
       signingPrivateKey,
     );
     return {
-      ...stripped,
+      ...request,
       contentKeyBundle: {
         ...bundle,
         sealedKeyring: poisonedKeyring,
@@ -129,10 +120,6 @@ test("cold device opens O(1) sealed DEK keyring across baseline-free rotations w
   const document = await world.createDocument(alice, folderA, "v1 epoch 1");
   const aliceDevice = alice.devices[0];
   if (!aliceDevice) throw new Error("Expected Alice initial device");
-  aliceDevice.transport.rewriteRequests(
-    isDocumentUnlink(document.documentId),
-    stripRotationBaseline,
-  );
 
   // Epoch 1 -> Epoch 2 (baseline-free unlink of folderB).
   await world.linkDocument(alice, document, folderB);
@@ -145,6 +132,16 @@ test("cold device opens O(1) sealed DEK keyring across baseline-free rotations w
   await world.unlinkDocument(alice, document, folderC);
   expect(await world.contentKeyEpoch(alice, document)).toBe(3);
   await world.editDocument(alice, document, "v3 epoch 3");
+
+  const unlinkExchanges = aliceDevice.transport.history.filter(
+    isDocumentUnlink(document.documentId),
+  );
+  expect(unlinkExchanges).toHaveLength(2);
+  for (const exchange of unlinkExchanges) {
+    const body = exchange.body as UnlinkRequestBodyShape;
+    expect(body.rotationBaseline).toBeUndefined();
+    expect(body.baselineStageId).toBeUndefined();
+  }
 
   // Verify GET /documents/{id}/dek-log serves all 3 signed epochs with bridges.
   const dekLog = await aliceDevice.sdk.documents
@@ -220,7 +217,7 @@ test("poisoned sealed DEK keyring recovers via WrapBackstop dek-log and self-hea
   // Compromised Mallory unlinks folderB baseline-free with a poisoned keyring.
   malloryDevice.transport.rewriteRequests(
     isDocumentUnlink(document.documentId),
-    stripBaselineAndPoisonKeyring(mallorySigningPrivateKey),
+    poisonKeyring(mallorySigningPrivateKey),
   );
   await world.unlinkDocument(mallory, document, folderB);
   expect(await world.contentKeyEpoch(mallory, document)).toBe(2);

@@ -1,7 +1,9 @@
 import { expect, spyOn, test } from "bun:test";
 import {
   createDocument,
+  encodeVersionVector,
   exportFullHistorySnapshot,
+  exportUpdatesSince,
   importSnapshot,
 } from "@tearleads/loro";
 import {
@@ -13,14 +15,14 @@ import {
   servePages,
   verifyHistory,
 } from "../../../../../test/helpers/stores/historyVerificationFixtures";
-import { createRotationBaselineUpdate } from "../../../../../test/helpers/workflows/rawHistoryFixtures";
 import {
-  createRotationRecoveryRuntime,
+  createRemoteHistoryRuntime,
   persistFullHistoryDocument,
-} from "../../../../../test/helpers/workflows/rotationRecoveryRuntime";
+} from "../../../../../test/helpers/workflows/remoteHistoryRuntime";
 import { processLoroLifetimes } from "../../../../data/documents/shared/sync/loroLifetime";
+import { createRemoteUpdatesResponse } from "../documentStore.testFixtures";
 
-const BASELINE_ID = "550e8400-e29b-41d4-a716-446655440449";
+const THIRD_UPDATE_ID = "550e8400-e29b-41d4-a716-446655440449";
 
 /** A document of peer `seed` that holds `source`'s history and one more edit. */
 async function editedCopy(
@@ -40,24 +42,25 @@ test("an honest history read over several pages is verified, with who uploaded w
   const opening = spyOn(processLoroLifetimes, "openWindow");
   const { execSql, fixture } = bench;
   try {
-    // A rotation baseline whose writer had made an edit no ordinary update
-    // carries: those operations reach readers only through the baseline.
-    const rotated = await editedCopy(
-      "history-verify-rotator",
+    // A third ordinary update authored on a second peer after the first two.
+    const thirdPeer = await editedCopy(
+      "history-verify-third-peer",
       fixture.remoteDocument,
-      "survives key rotation, and a baseline",
+      "survives key rotation, and a third edit",
     );
-    const baseline = await createRotationBaselineUpdate(
-      fixture,
-      BASELINE_ID,
-      rotated,
+    const thirdUpdate = exportUpdatesSince(
+      thirdPeer,
+      encodeVersionVector(fixture.remoteDocument),
     );
+    const thirdResponse = await createRemoteUpdatesResponse(fixture, [
+      { id: THIRD_UPDATE_ID, update: thirdUpdate },
+    ]);
     const [first, second] = fixture.response.updates;
     if (!first || !second) throw new Error("Expected two ordinary updates");
     const localId = "history-verify-honest-local";
     const documentId = fixture.writerProjection.documentId;
     await persistFullHistoryDocument({
-      doc: rotated,
+      doc: thirdPeer,
       documentId,
       execSql,
       localId,
@@ -71,11 +74,8 @@ test("an honest history read over several pages is verified, with who uploaded w
       stage: "loro_runtime",
       updateId: SECOND_UPDATE_ID,
     });
-    const served = servePages([
-      [first],
-      [second, ...baseline.response.updates],
-    ]);
-    const runtime = createRotationRecoveryRuntime({
+    const served = servePages([[first], [second, ...thirdResponse.updates]]);
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture,
       responseForRequest: served.responseForRequest,
@@ -118,12 +118,12 @@ test("an honest history read over several pages is verified, with who uploaded w
       peerId: writer.peerIdStr,
       startCounter: firstRange?.endCounter,
     });
-    // The baseline carried them again, and is credited only with its own.
-    expect(rangeOf(BASELINE_ID)).toMatchObject({
+    // The third update carried the second peer's operations directly.
+    expect(rangeOf(THIRD_UPDATE_ID)).toMatchObject({
       ...signer,
-      authorityKind: "baseline",
-      endCounter: rotated.oplogVersion().get(rotated.peerIdStr),
-      peerId: rotated.peerIdStr,
+      authorityKind: "direct",
+      endCounter: thirdPeer.oplogVersion().get(thirdPeer.peerIdStr),
+      peerId: thirdPeer.peerIdStr,
       startCounter: 0,
     });
     expect(progress).toEqual([
@@ -162,7 +162,7 @@ test("an unsent edit leaves the history verified, with no range over it", async 
       localId,
     });
     const served = servePages([fixture.response.updates]);
-    const runtime = createRotationRecoveryRuntime({
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture,
       responseForRequest: served.responseForRequest,
@@ -199,7 +199,7 @@ test("updates the device has not pulled leave the history verified and the serve
       execSql,
       localId,
     });
-    const runtime = createRotationRecoveryRuntime({
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture,
       responseForRequest: servePages([fixture.response.updates])

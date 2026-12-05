@@ -231,14 +231,13 @@ most 1 GiB. A stage expires an hour after its last upload and at most a
 day after it opened, and an expired or abandoned stage is deleted with what
 it staged.
 
-The SDK stages a baseline only when it does not fit the request that
-rotates, and keeps the upload in memory: an attempt that follows a refusal
-goes on from what the stage holds, and a restarted process starts over.
+Current SDK clients rotate content keys baseline-free via sealed DEK keyrings
+and do not stage baselines; the server-side staging contract remains until the
+API baseline routes are retired.
 
 Related docs:
 
 - [document-rotation-baselines.md](../sync/document-rotation-baselines.md#a-baseline-staged-ahead)
-- [the SDK writer](../sync/rotation-baseline-writer.md)
 - [limits-hard.md](../limits-hard.md#document-sync)
 
 ## Target Hash

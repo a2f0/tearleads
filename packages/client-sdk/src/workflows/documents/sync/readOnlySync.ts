@@ -21,10 +21,7 @@ import type {
   IncomingDocumentSyncUpdateValidator,
   SyncRemoteDocumentResult,
 } from "../../../data/documents/shared/sync/documentSyncTypes";
-import {
-  continuedBaselineGroupRun,
-  pullPageRequest,
-} from "../../../data/documents/shared/sync/pullContinuation";
+import { pullPageRequest } from "../../../data/documents/shared/sync/pullContinuation";
 import {
   type DocumentSyncPullContinuation,
   resolvePullContinuationMinLsn,
@@ -93,10 +90,6 @@ async function completeReadOnlyRemoteDocumentSyncWithProjection(
 
   const result = await syncRemoteDocumentResultFromResponse({
     ...projectionVerificationOptions(input),
-    baselineGroupRun: continuedBaselineGroupRun(
-      input.pullContinuation,
-      materializedPlan.plan.request.pullCursor,
-    ),
     dekLogApi: extractDocumentDekLogApi(input.apiClient),
     execSql: input.execSql,
     materializedPlan,

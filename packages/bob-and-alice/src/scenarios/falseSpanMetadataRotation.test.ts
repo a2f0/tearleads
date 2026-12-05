@@ -20,13 +20,11 @@ async function folderName(device: Device, folderId: string) {
   return tree.getSnapshot().nodes.find((node) => node.id === folderId)?.name;
 }
 
-// A folder's metadata holds a rename whose declared span claims operations
-// no version holds. A rotation baseline must cover every committed update it
-// does not stand past, so before metadata kept a processed cursor, that one
-// rename refused every rotation baseline of the folder's metadata, and no
-// device could rename the folder after its key rotated. A reader that voided
-// the rename signs its processed cursor into the baseline, and the API weighs
-// only the updates after it.
+// A folder's metadata holds a rename whose declared span claims operations no
+// version holds. A reader that voided the forged rename still heals the
+// folder's stale content-key bundle after a revoke via a baseline-free
+// content-key rotation, and fresh installs void the forged rename and read the
+// honest post-rotation rename.
 test("a folder whose metadata holds a false-span rename still rotates", async () => {
   world = await World.create();
   const alice = await world.register("alice");
@@ -67,7 +65,7 @@ test("a folder whose metadata holds a false-span rename still rotates", async ()
   expect(await folderName(reader, folder.id)).toBe("Shared");
 
   // Removing the liar rotates the folder's key, so the next rename of the
-  // folder re-encrypts its metadata from a rotation baseline.
+  // folder heals the stale content-key bundle at a fresh epoch.
   await world.revoke(alice, folder, carol);
   expect(
     await (await reader.tree()).renameContainer(folder.id, "Bob's name"),

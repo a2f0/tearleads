@@ -22,7 +22,6 @@ test("metadata sync re-arms an incomplete paginated pull", () => {
       outgoingUpdateCount: 0,
       requestRecord: metadataState.record,
       synced: {
-        acceptedRecoveryBaseline: false,
         exhaustedPendingUpdateCount: 0,
         hasIncompletePull: true,
         rekeyedPendingUpdateIds: [],

@@ -243,10 +243,6 @@ test("stale document move identity failures do not report into a replacement", a
       host: {
         documentWorkflowRuntime: () => null,
         openDocumentStore: () => ({
-          assertCanRotateContentKey: async () => {
-            current = false;
-            throw integrityError;
-          },
           ensureInitialized: async () => true,
           relink: async () => null,
           requestSync: () => undefined,
@@ -264,6 +260,12 @@ test("stale document move identity failures do not report into a replacement", a
         ]),
         resolveProjectionUserKey: async () => null,
         runtime: {
+          apiClient: {
+            getDocumentWriterProjectionResult: async () => {
+              current = false;
+              throw integrityError;
+            },
+          },
           infra: { execSql },
           util: {
             log: () => undefined,

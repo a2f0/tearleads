@@ -26,7 +26,6 @@ test.each(SCOPE_RETIREMENTS)(
           failures.push(failure);
         },
         resolveProjectionUserKey: async () => null,
-        rotationSnapshot: new Uint8Array(),
         runtime: {
           apiClient: server.api,
         } as unknown as ContainerDocumentLinkRuntime,

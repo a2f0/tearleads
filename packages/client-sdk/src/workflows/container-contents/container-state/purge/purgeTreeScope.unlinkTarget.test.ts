@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { createDocument, exportFullHistorySnapshot } from "@tearleads/loro";
 import {
   createContainerWriterProjectionFixture,
   createMockApiClient,
@@ -148,29 +147,31 @@ for (const restoreDuringPreparation of [false, true]) {
         keepRootContainer: true,
         rootContainerId: root.container.id,
         persistence,
-        prepareDocumentRotationSnapshot: async () => {
-          // The user restores B after the upfront checks have passed.
-          if (restoreDuringPreparation)
-            await persistence.saveContainer(
-              execSql,
-              { ...child.container, parentId: "restored" },
-              null,
-              {
-                moveIntent: {
-                  parentContainerId: "restored",
-                  previousParentContainerId: root.container.id,
-                },
-              },
-            );
-          return exportFullHistorySnapshot(await createDocument("unlink"));
-        },
         resolveProjectionUserKey: fixture.resolveProjectionUserKey,
         runtime: withPrincipalPolicies({
           apiClient: createMockApiClient({
-            getContainerWriterProjection: async (containerId) =>
-              containerId === fixture.child.containerId
+            getContainerWriterProjection: async (containerId) => {
+              // The user restores B after the upfront checks have passed.
+              if (
+                restoreDuringPreparation &&
+                containerId === fixture.child.containerId
+              ) {
+                await persistence.saveContainer(
+                  execSql,
+                  { ...child.container, parentId: "restored" },
+                  null,
+                  {
+                    moveIntent: {
+                      parentContainerId: "restored",
+                      previousParentContainerId: root.container.id,
+                    },
+                  },
+                );
+              }
+              return containerId === fixture.child.containerId
                 ? fixture.child
-                : fixture.root,
+                : fixture.root;
+            },
             getDocumentWriterProjection: async () => writerProjection,
             listDocumentAttachments: async () => [],
             primeDocumentWriterProjection: () => {},
@@ -317,41 +318,43 @@ for (const mode of [
         ]),
         rootContainerId: child.container.id,
         persistence,
-        prepareDocumentRotationSnapshot: async () => {
-          if (mode === "restore-target") {
-            await persistence.saveContainer(
-              execSql,
-              { ...child.container, parentId: "restored" },
-              null,
-              {
-                moveIntent: {
-                  parentContainerId: "restored",
-                  previousParentContainerId: root.container.id,
-                },
-              },
-            );
-          } else if (mode === "document-move-intent") {
-            await new DocumentMoveIntentRepository(execSql).enqueueMoveIntent({
-              documentId: writerProjection.documentId,
-              localId: "local-note",
-              sourceContainerId: root.container.id,
-              targetContainerId: "other-folder",
-            });
-          } else if (mode === "concurrent-unlink") {
-            await new Links(execSql).replaceDocumentLinks(
-              writerProjection.documentId,
-              [root.container.id],
-            );
-          }
-          return exportFullHistorySnapshot(await createDocument("unlink"));
-        },
         resolveProjectionUserKey: fixture.resolveProjectionUserKey,
         runtime: withPrincipalPolicies({
           apiClient: createMockApiClient({
-            getContainerWriterProjection: async (containerId) =>
-              containerId === fixture.child.containerId
+            getContainerWriterProjection: async (containerId) => {
+              if (containerId === fixture.child.containerId) {
+                if (mode === "restore-target") {
+                  await persistence.saveContainer(
+                    execSql,
+                    { ...child.container, parentId: "restored" },
+                    null,
+                    {
+                      moveIntent: {
+                        parentContainerId: "restored",
+                        previousParentContainerId: root.container.id,
+                      },
+                    },
+                  );
+                } else if (mode === "document-move-intent") {
+                  await new DocumentMoveIntentRepository(
+                    execSql,
+                  ).enqueueMoveIntent({
+                    documentId: writerProjection.documentId,
+                    localId: "local-note",
+                    sourceContainerId: root.container.id,
+                    targetContainerId: "other-folder",
+                  });
+                } else if (mode === "concurrent-unlink") {
+                  await new Links(execSql).replaceDocumentLinks(
+                    writerProjection.documentId,
+                    [root.container.id],
+                  );
+                }
+              }
+              return containerId === fixture.child.containerId
                 ? fixture.child
-                : fixture.root,
+                : fixture.root;
+            },
             getDocumentWriterProjection: async () => writerProjection,
             listDocumentAttachments: async () => [],
             primeDocumentWriterProjection: () => {},

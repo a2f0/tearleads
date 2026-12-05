@@ -6,14 +6,11 @@
 
 /**
  * What a death in a window is charged to. A `read` window's death counts
- * toward the update it read alone. A `rotation` window reads history this
- * device already accepted, to rebuild it for a key rotation, so its death
- * is far likelier the rebuild's size or state than the update: it counts
- * toward the rotation, never an update. A `history` window rebuilds a whole
+ * toward the update it read alone. A `history` window rebuilds a whole
  * history to compare it with the device's own, for a viewer (#2970): its
  * death is charged to nothing, and it changes nothing durable.
  */
-export type LoroWindowKind = "read" | "rotation" | "history";
+export type LoroWindowKind = "read" | "history";
 
 /** A window another lifetime left, as stored. */
 export interface LoroWindow {
@@ -30,11 +27,6 @@ export interface LoroWindow {
 export type OrphanVerdict =
   /** The lifetime died reading this update alone: one attempt toward it. */
   | { readonly kind: "count"; readonly updateId: string }
-  /**
-   * The lifetime died rebuilding history for a rotation: one death toward
-   * the device's rotation of the document. Its updates are read alone.
-   */
-  | { readonly kind: "rotationDeath"; readonly suspects: readonly string[] }
   /** The death says nothing about any one update: read each alone. */
   | { readonly kind: "isolate"; readonly suspects: readonly string[] }
   /**
@@ -46,8 +38,7 @@ export type OrphanVerdict =
 /**
  * A window counts when its lifetime has met no Loro runtime failure, so a
  * lifetime counts at most one failure. A read window counts only when it
- * holds one unsettled update; a rotation window counts its death toward the
- * rotation whatever its page held; a history window never counts.
+ * holds one unsettled update; a history window never counts.
  */
 export function loroWindowCounts(
   kind: LoroWindowKind,
@@ -58,8 +49,6 @@ export function loroWindowCounts(
   switch (kind) {
     case "read":
       return unsettledUpdates === 1;
-    case "rotation":
-      return true;
     case "history":
       return false;
   }
@@ -73,7 +62,6 @@ export function loroWindowCounts(
 export function loroWindowClearsAttempts(kind: LoroWindowKind): boolean {
   switch (kind) {
     case "read":
-    case "rotation":
       return true;
     case "history":
       return false;
@@ -89,7 +77,6 @@ export function loroWindowClearsAttempts(kind: LoroWindowKind): boolean {
 export function loroWindowTakesScopeRow(kind: LoroWindowKind): boolean {
   switch (kind) {
     case "read":
-    case "rotation":
       return true;
     case "history":
       return false;
@@ -117,12 +104,8 @@ export function judgeOrphanWindow(
   const charged = window.counts && !context.endedFailed;
   switch (window.kind) {
     case "history":
-      // No attempt, no suspect, no rotation death: sync keeps its page size.
+      // No attempt, no suspect: sync keeps its page size.
       return { kind: "discard" };
-    case "rotation":
-      return charged
-        ? { kind: "rotationDeath", suspects: window.updateIds }
-        : { kind: "isolate", suspects: window.updateIds };
     case "read": {
       const [only] = window.updateIds;
       if (charged && window.updateIds.length === 1 && only !== undefined) {

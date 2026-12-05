@@ -183,7 +183,6 @@ test("a completed cursor re-arms queued document writes", async () => {
       shouldReArmDocumentSync(fixture.state, {
         outgoingUpdateCount: 1,
         synced: {
-          acceptedRecoveryBaseline: false,
           exhaustedPendingUpdateCount: 0,
           hasDeferredPendingUpdates: true,
           hasIncompletePull: false,

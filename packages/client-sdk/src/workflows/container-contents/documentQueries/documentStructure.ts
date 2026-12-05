@@ -236,11 +236,6 @@ export async function removeDocumentLink<TRuntime>(params: {
     return null;
   }
 
-  // Prove the full history before accepting an unlink. The store keeps this
-  // proof in memory; the durable intent's replay reuses it while the document
-  // is unchanged, and proves again after a reload, a local or pulled change,
-  // or the server's stale-baseline refusal.
-  await currentDocumentStore.assertCanRotateContentKey("prove");
   return removeDocumentLinkLocally({
     ...params,
     currentDocumentStore,

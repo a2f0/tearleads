@@ -12,7 +12,6 @@ import type { DocumentWriterProjectionAuthorization } from "../../../data/keying
 import {
   boundDocumentSyncPlanRequest,
   materializedDocumentSyncPlan,
-  rotationBaselineUpdateIdsOf,
 } from "./syncPlanRequestBounds";
 
 interface SyncPlanProjectionMaterial {
@@ -21,12 +20,6 @@ interface SyncPlanProjectionMaterial {
   readonly documentKekTargets: DocumentKekTargetsResponse;
   readonly documentManifest: AccessManifestBundleWireResponse;
   readonly healedStaleContentKeyBundle: boolean;
-  readonly rotationBaseline?:
-    | {
-        readonly segments: readonly { readonly id: string }[];
-        readonly stagedCommit?: { readonly attempt: number } | undefined;
-      }
-    | undefined;
 }
 
 function writerProjectionAfterContentKeyHeal(
@@ -58,10 +51,7 @@ export function finalizeMaterializedDocumentSyncPlan(input: {
         documentWriterAuthorization: input.writerAuthorization,
       }
     : input.basePlan;
-  const plan = boundDocumentSyncPlanRequest(
-    unboundedPlan,
-    rotationBaselineUpdateIdsOf(input.material),
-  );
+  const plan = boundDocumentSyncPlanRequest(unboundedPlan);
   return materializedDocumentSyncPlan(
     input.material,
     plan,

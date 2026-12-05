@@ -144,13 +144,10 @@ API judges it in one pass (`judgeDocumentBaselineGroup`):
 | A new group reuses a `baselineId` its document committed. | `409`, an uncoded write conflict |
 | An unlink's group holds a segment whose update id is already committed. | `409`: an update id conflict, or an uncoded refusal when the committed row is identical |
 
-The SDK sends a baseline this way when the group fits: at most 64 segments
-whose payloads total no more than the sync request ceiling, 16 MiB, on
-either route. A small document's rotation is one request, as it was before
-staging existed. Any other history goes through a stage, by the
-[rotation baseline writer](./rotation-baseline-writer.md), which also
-answers each refusal below.
-The SDK builds a group for the request that sends it and queues nothing
+The API accepts an inline baseline when the group fits: at most 64 segments
+whose payloads total no more than the sync request ceiling, 16 MiB, on either
+route; any larger baseline goes through a stage below. Current SDK clients
+rotate content keys baseline-free via sealed DEK keyrings and queue nothing
 locally as a baseline: every queued row is an ordinary update.
 
 ## A Baseline Staged Ahead

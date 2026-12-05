@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { generateKemSeedAndKeyPair } from "@tearleads/crypto";
-import { createDocument, exportFullHistorySnapshot } from "@tearleads/loro";
 import {
   createContainerWriterProjectionFixture,
   createMockApiClient,
@@ -20,19 +19,11 @@ import { DocumentContainerProjectionRepository as Links } from "../../../data/pe
 import { buildMaterializedDocumentCreatePlan } from "../../documents/create";
 import { moveRemoteContainerDocument } from "./documentLinksMove";
 
-async function createRotationSnapshot(seed: string) {
-  const document = await createDocument(seed);
-  document.getText("text").update("rotation state");
-  document.commit();
-  return exportFullHistorySnapshot(document);
-}
-
 async function runMoveRemoteContainerDocumentFixture(input: {
   invalidateAfterLink?: boolean;
   invalidateAfterUnlink?: boolean;
   invalidateDuringInnerProjectionFetch?: boolean;
   replayAfterInvalidation?: boolean;
-  rotationSnapshot: Uint8Array;
   testDbName: string;
 }) {
   const { close, execSql } = await createTestExecSql(input.testDbName);
@@ -239,7 +230,6 @@ async function runMoveRemoteContainerDocumentFixture(input: {
         isCurrent: () => current,
         noteId: "containerContents-note-1",
         resolveProjectionUserKey,
-        rotationSnapshot: input.rotationSnapshot,
         runtime,
         targetContainerId: siblingProjection.containerId,
       });
@@ -266,7 +256,6 @@ async function runMoveRemoteContainerDocumentFixture(input: {
 
 test("moveRemoteContainerDocument links the target before unlinking the current container", async () => {
   const fixture = await runMoveRemoteContainerDocumentFixture({
-    rotationSnapshot: await createRotationSnapshot("move-rotation"),
     testDbName: "containerContents-document-move-test",
   });
 
@@ -277,7 +266,7 @@ test("moveRemoteContainerDocument links the target before unlinking the current 
       targetContainerId: fixture.siblingContainerId,
     },
     {
-      hasRotationBaseline: true,
+      hasRotationBaseline: false,
       operation: "unlink",
       targetContainerId: fixture.rootContainerId,
     },
@@ -290,36 +279,9 @@ test("moveRemoteContainerDocument links the target before unlinking the current 
   expect(fixture.linkedContainerIds).toEqual([fixture.siblingContainerId]);
 });
 
-test("moveRemoteContainerDocument completes an empty document move with a baseline-less unlink", async () => {
-  const emptyDocument = await createDocument("empty-move-rotation");
-  const fixture = await runMoveRemoteContainerDocumentFixture({
-    rotationSnapshot: exportFullHistorySnapshot(emptyDocument),
-    testDbName: "containerContents-empty-document-move-test",
-  });
-
-  expect(fixture.submittedRequests).toEqual([
-    {
-      hasRotationBaseline: false,
-      operation: "link",
-      targetContainerId: fixture.siblingContainerId,
-    },
-    {
-      hasRotationBaseline: false,
-      operation: "unlink",
-      targetContainerId: fixture.rootContainerId,
-    },
-  ]);
-  expect(fixture.moved?.status).toBe("complete");
-  expect(fixture.moved?.linkedContainerIds).toEqual([
-    fixture.siblingContainerId,
-  ]);
-  expect(fixture.linkedContainerIds).toEqual([fixture.siblingContainerId]);
-});
-
 test("a generation change after link prevents every unlink leg", async () => {
   const fixture = await runMoveRemoteContainerDocumentFixture({
     invalidateAfterLink: true,
-    rotationSnapshot: await createRotationSnapshot("move-generation"),
     testDbName: "containerContents-document-move-generation-test",
   });
 
@@ -337,7 +299,6 @@ test("a generation change after link prevents every unlink leg", async () => {
 test("a generation change during link planning prevents the remote mutation", async () => {
   const fixture = await runMoveRemoteContainerDocumentFixture({
     invalidateDuringInnerProjectionFetch: true,
-    rotationSnapshot: await createRotationSnapshot("move-planning-generation"),
     testDbName: "containerContents-document-move-planning-generation-test",
   });
 
@@ -350,7 +311,6 @@ test("replay adopts an unlink committed as its generation expires", async () => 
   const fixture = await runMoveRemoteContainerDocumentFixture({
     invalidateAfterUnlink: true,
     replayAfterInvalidation: true,
-    rotationSnapshot: await createRotationSnapshot("unlink-response-expiry"),
     testDbName: "containerContents-unlink-response-expiry",
   });
 

@@ -3,7 +3,6 @@ import { importUpdates } from "@tearleads/loro";
 import type { DocumentSyncPullContinuation } from "../../documents";
 import type { ContainerDocumentRecord as DocumentRecord } from "../containerPersistence";
 import { createContainerMetadataDocument } from "./containerMetadataDocument";
-import { resetMetadataQueuedWriteDeferral } from "./metadataQueuedWriteDeferral";
 import type { ContainerMetadataState } from "./metadataTypes";
 
 export interface ExpectedContainerMetadataSyncState {
@@ -61,5 +60,4 @@ export async function replaceSupersededMetadataIdentity(input: {
   }
   input.metadataState.doc = replacementDoc;
   input.metadataState.metadataWriterProjection = null;
-  resetMetadataQueuedWriteDeferral(input.metadataState);
 }

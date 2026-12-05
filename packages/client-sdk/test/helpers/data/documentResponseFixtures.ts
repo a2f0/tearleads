@@ -22,10 +22,6 @@ import { buildDocumentCreatePlan } from "../../../src/data/documents/shared/even
 import { deriveDocumentCreateTargets } from "../../../src/data/documents/shared/projection";
 import { targetEnvelopeReference } from "../../../src/data/documents/shared/readers";
 import type { AcknowledgedDocumentMutation } from "../../../src/data/documents/shared/responses";
-import {
-  type DocumentBaselineSegmentFields,
-  documentBaselineSegmentFields,
-} from "../../../src/data/documents/shared/sync/baselineSegment";
 import type { DocumentCreatePlan } from "../../../src/data/documents/shared/types";
 import type { buildDocumentSyncPlan } from "../../../src/workflows/documents/syncPlan/syncPlanIdentity";
 import {
@@ -327,8 +323,6 @@ export async function createSyncFixture() {
 
 export async function createPreparedUpdate(
   overrides: {
-    /** Marks the update as a segment of a rotation baseline. */
-    baseline?: DocumentBaselineSegmentFields | undefined;
     ciphertextHash?: string | undefined;
     contentRecordId?: string | undefined;
     dependencyVersionVector?: string | undefined;
@@ -344,7 +338,6 @@ export async function createPreparedUpdate(
   const partialEndVersionVector =
     overrides.partialEndVersionVector ?? '{"actor":1}';
   return {
-    ...documentBaselineSegmentFields(overrides.baseline ?? {}),
     id: overrides.id ?? "550e8400-e29b-41d4-a716-446655440111",
     dependencyVersionVector: overrides.dependencyVersionVector ?? "{}",
     encryptedData: overrides.encryptedData ?? "encrypted-update",
@@ -412,7 +405,6 @@ export async function createSyncResponse(
         authorizationTargets: plan.sourceContentKeyBundle.targets.map(
           targetEnvelopeReference,
         ),
-        ...documentBaselineSegmentFields(update),
         id: update.id,
         documentId: plan.documentId,
         authorFingerprint: writeHeader.writerKeyFingerprint,

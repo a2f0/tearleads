@@ -8,7 +8,10 @@ import type {
   BlobContentKeyBundleResponse,
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
-import { assertDocumentKekPathsCurrent } from "../../documents/shared/containerKek";
+import {
+  assertContainerKeyPublicKeyMatchesSecret,
+  assertDocumentKekPathsCurrent,
+} from "../../documents/shared/containerKek";
 import {
   deriveDocumentTargetWithPublicKeyFromProjection,
   deriveDocumentTargetWithPublicKeyFromPublicPath,
@@ -120,6 +123,7 @@ export async function wrapBlobContentKey(input: {
   readonly blobId: string;
   readonly contentKey: Uint8Array;
   readonly contentKeyEpoch: number;
+  readonly knownContainerKeks?: ReadonlyMap<string, Uint8Array> | undefined;
   readonly targets: readonly BlobContentKeyTarget[];
   readonly writerProjection: DocumentWriterProjectionResponse;
 }): Promise<BlobContentKeyTargetEnvelopeRequest[]> {
@@ -155,6 +159,12 @@ export async function wrapBlobContentKey(input: {
           `Blob target ${target.containerId} epoch ${target.containerKeyEpochId} is not a verified current head`,
         );
       }
+
+      await assertContainerKeyPublicKeyMatchesSecret({
+        containerId: target.containerId,
+        containerKeyPublicKey,
+        keyMaterial: input.knownContainerKeks?.get(target.containerKeyEpochId),
+      });
 
       const wrapped = await wrapContentKeyToContainerPublicKey({
         binding: {

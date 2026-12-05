@@ -153,11 +153,11 @@ The resulting risk has these bounds:
   sync can retrieve retained ciphertext without redirection, but only when
   the client can unwrap every historical epoch key
 
-Any authorized writer may author a rotation baseline, keeping lazy healing
-independent of an administrator or original creator. A client that distrusts a
-baseline can use [raw recovery](./raw-document-history-recovery.md) to
-reconstruct from retained ordinary updates without redirection. Inner author
-signatures remain the stronger mitigation.
+Any authorized writer may author a content-key rotation, keeping lazy healing
+independent of an administrator or original creator. A client that wants to
+audit its local history against server-retained updates can run
+[history verification](../developer/client-sdk/document-history.md#verifying-history).
+Inner author signatures remain the stronger mitigation.
 
 A reader can check what it already holds.
 [History verification](../developer/client-sdk/document-history.md#verifying-history)
@@ -296,9 +296,9 @@ commits share one change only while they fall within
 
 - inside the ciphertext, so the server learns nothing it could not already
   infer from upload times
-- part of the operation log, so they survive upload merging, rotation
-  baselines, and local checkpoint compaction, and the
-  [exact-history comparison](./raw-document-history-recovery.md#client-contract)
+- part of the operation log, so they survive upload merging and local
+  checkpoint compaction, and
+  [history verification](../developer/client-sdk/document-history.md#verifying-history)
   covers them
 - self-reported by the writing device, and never earlier than the newest time
   the document already holds, so one device whose clock runs ahead moves every

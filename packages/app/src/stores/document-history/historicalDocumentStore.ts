@@ -74,8 +74,6 @@ export function createHistoricalDocumentStore(
   const listeners = new Set<() => void>();
   const store: DocumentStore = {
     addRow: () => Promise.resolve(null),
-    assertCanRotateContentKey: () =>
-      Promise.reject(new Error("A past version cannot rotate keys.")),
     attachFiles: () => undefined,
     checkHeldAttachments: () => Promise.resolve(),
     discardLocalState: () => Promise.resolve(false),

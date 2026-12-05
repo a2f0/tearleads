@@ -123,8 +123,7 @@ function reportHistoryVerification(input: {
  * toward nothing; the next sync pass of the document removes it. A scope
  * already reading suspects alone is left to it: the outcome is `unsettled`
  * and nothing is read. Recorded import voids are judged again from raw
- * history, since this device may have reached them from a rotation
- * baseline; a void the payload alone decides, or one this device's runtime
+ * history; a void the payload alone decides, or one this device's runtime
  * failed for good, stands.
  *
  * Expected outcomes come back as a status. A failure that is none of them,

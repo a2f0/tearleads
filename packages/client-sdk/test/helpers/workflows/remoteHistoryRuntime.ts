@@ -9,7 +9,6 @@ import { createMockApiClient } from "@tearleads/test-utils";
 import type { DocumentSyncRequest } from "@tearleads/validators/request";
 import type { DocumentSyncResponse } from "@tearleads/validators/response";
 import { defaultDocumentProjectorRegistry } from "../../../src/data/documents/documentKinds";
-import { documentBaselineSegmentFields } from "../../../src/data/documents/shared/sync/baselineSegment";
 import { deleteDocumentPlacements } from "../../../src/data/persistence/container-contents/documentContainerProjectionPersistence";
 import { sqlDocumentsPersistence } from "../../../src/data/persistence/documents/documentsPersistence";
 import { createDomainScope } from "../../../src/data/shared/domainScope";
@@ -46,7 +45,7 @@ export async function persistFullHistoryDocument(input: {
   });
 }
 
-export function createRotationRecoveryRuntime(input: {
+interface RemoteHistoryRuntimeInput {
   fixture: Awaited<ReturnType<typeof createRemoteHistoryFixture>>;
   execSql: DocumentsRuntime["infra"]["execSql"];
   online?: boolean | undefined;
@@ -58,10 +57,13 @@ export function createRotationRecoveryRuntime(input: {
       ) => DocumentSyncResponse | Promise<DocumentSyncResponse>)
     | undefined;
   syncCalls?: { count: number } | undefined;
-}): DocumentsRuntime {
-  const { author, publicKey, response, secretKey, signingPublicKey } =
-    input.fixture;
-  const apiClient = createMockApiClient({
+}
+
+function createRemoteHistoryApiClient(
+  input: RemoteHistoryRuntimeInput,
+): DocumentsRuntime["apiClient"] {
+  const { author, response } = input.fixture;
+  return createMockApiClient({
     getDocumentWriterProjection: async () => input.fixture.writerProjection,
     getUserIdentity: async () => null,
     syncDocument: async (
@@ -74,9 +76,7 @@ export function createRotationRecoveryRuntime(input: {
           request.localVersionVector !== null ||
           request.outgoingUpdates.length !== 0)
       ) {
-        throw new Error(
-          "Rotation recovery must request complete read-only raw history",
-        );
+        throw new Error("Expected complete read-only raw history sync request");
       }
       if (input.syncCalls) {
         input.syncCalls.count += 1;
@@ -92,7 +92,6 @@ export function createRotationRecoveryRuntime(input: {
               containerManifestHash: target.containerManifestHash,
             }),
           ),
-        ...documentBaselineSegmentFields(update),
         authorFingerprint: author.signerKeyFingerprint,
         createdAt: "2026-04-27T00:00:00.000Z",
         dependencyVersionVector: update.dependencyVersionVector,
@@ -116,6 +115,13 @@ export function createRotationRecoveryRuntime(input: {
         : defaultResponse;
     },
   }) as unknown as DocumentsRuntime["apiClient"];
+}
+
+export function createRemoteHistoryRuntime(
+  input: RemoteHistoryRuntimeInput,
+): DocumentsRuntime {
+  const { author, publicKey, secretKey, signingPublicKey } = input.fixture;
+  const apiClient = createRemoteHistoryApiClient(input);
   const util = {
     log: () => undefined,
     reportSecurityIncident: async () => undefined,
@@ -161,7 +167,7 @@ export function createRotationRecoveryRuntime(input: {
       domainScope: createDomainScope(),
       events: [],
       online: input.online ?? true,
-      peerScope: "rotation-recovery-restart",
+      peerScope: "remote-history-runtime",
     },
     util,
   });

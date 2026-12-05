@@ -43,26 +43,6 @@ test("every emitted trace line matches the clipboard-safe pattern", () => {
       documentId: DOCUMENT_ID,
       status: 409,
     });
-    // A refused rotation baseline is reported under its own code and stops.
-    traceSubmitFailed(emit, {
-      action: "stop",
-      code: "document_sync_checkpoint_coverage_conflict",
-      documentId: DOCUMENT_ID,
-      status: 409,
-    });
-    // A host that pulls before it heals again answers the same refusal.
-    traceSubmitFailed(emit, {
-      action: "pull-before-heal",
-      code: "document_sync_checkpoint_coverage_conflict",
-      documentId: DOCUMENT_ID,
-      status: 409,
-    });
-    traceSubmitFailed(emit, {
-      action: "stop",
-      code: "document_sync_baseline_group_invalid",
-      documentId: DOCUMENT_ID,
-      status: 409,
-    });
     traceSubmitFailed(emit, {
       action: "stop",
       code: undefined,
@@ -86,21 +66,12 @@ test("every emitted trace line matches the clipboard-safe pattern", () => {
     }
   });
 
-  expect(lines).toHaveLength(13 + ANCESTOR_REPAIR_ABANDON_REASONS.length);
+  expect(lines).toHaveLength(10 + ANCESTOR_REPAIR_ABANDON_REASONS.length);
   for (const line of lines) {
     expect(line).toMatch(DOCUMENT_SYNC_TRACE_PATTERN);
   }
   expect(lines).toContain(
     `document sync heal planned document=${DOCUMENT_ID} fromEpoch=1 toEpoch=2 updates=3 segments=4`,
-  );
-  expect(lines).toContain(
-    `document sync submit failed document=${DOCUMENT_ID} status=409 code=document_sync_checkpoint_coverage_conflict action=stop`,
-  );
-  expect(lines).toContain(
-    `document sync submit failed document=${DOCUMENT_ID} status=409 code=document_sync_baseline_group_invalid action=stop`,
-  );
-  expect(lines).toContain(
-    `document sync submit failed document=${DOCUMENT_ID} status=409 code=document_sync_checkpoint_coverage_conflict action=pull-before-heal`,
   );
 });
 
@@ -118,10 +89,13 @@ test("the validator is anchored and rejects tokens outside the vocabulary", () =
     `document sync projection failed document=${DOCUMENT_ID} status=409 code=patient_name`,
     // Non-UUID document ids must fail the strict shape.
     "document sync healed document=a epoch=2 accepted=4",
-    // A heal names its baseline's segments and nothing else after its updates.
+    // A heal names its segment count and nothing else after its updates.
     `document sync heal planned document=${DOCUMENT_ID} fromEpoch=1 toEpoch=2 updates=3`,
     `document sync heal planned document=${DOCUMENT_ID} fromEpoch=1 toEpoch=2 updates=3 segments=many`,
     `document sync heal planned document=${DOCUMENT_ID} fromEpoch=1 toEpoch=2 updates=3 heldBack=1`,
+    // Retired baseline-stage and pull-before-heal lines are rejected.
+    `document sync baseline stage document=${DOCUMENT_ID} status=opening segments=2`,
+    `document sync submit failed document=${DOCUMENT_ID} status=409 code=document_sync_state_stale action=pull-before-heal`,
   ];
   for (const line of rejected) {
     expect(line).not.toMatch(DOCUMENT_SYNC_TRACE_PATTERN);

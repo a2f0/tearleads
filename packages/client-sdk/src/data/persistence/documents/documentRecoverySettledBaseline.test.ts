@@ -7,8 +7,9 @@ import {
   exportHistorySegments,
 } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { SMALL_BASELINE_SEGMENTS } from "../../../../test/helpers/data/rotationBaselineFixtures";
 import { sqlDocumentsPersistence } from "./documentsPersistence";
+
+const SMALL_HISTORY_SEGMENTS = { maxBytes: 1024, targetBytes: 256 };
 
 // A synced rotation baseline leaves its segments in the tail as remote
 // updates. Each is an update blob cut from the history at any counter, and a
@@ -30,7 +31,7 @@ test("later recovery accepts a settled rotation baseline's segments in the tail"
       exportFullHistorySnapshot(recoveredDocument),
     );
     const baselineSegments = [
-      ...exportHistorySegments(recoveredDocument, SMALL_BASELINE_SEGMENTS),
+      ...exportHistorySegments(recoveredDocument, SMALL_HISTORY_SEGMENTS),
     ].map((segment) => bytesToBase64(segment.update));
     expect(baselineSegments.length).toBeGreaterThan(1);
     const initialRecord = {

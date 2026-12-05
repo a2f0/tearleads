@@ -66,7 +66,6 @@ for (const race of [
         persistence,
         rootContainerId: "root",
         resolveProjectionUserKey: async () => null,
-        prepareDocumentRotationSnapshot: async () => null,
         runtime: {
           infra: {
             execSql,

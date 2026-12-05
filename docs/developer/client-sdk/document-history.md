@@ -139,7 +139,7 @@ in
 external hosts call `documents.verifyHistory`.
 
 It needs the network. It pulls the document's whole
-[raw history](../../sync/raw-document-history-recovery.md#read-only-consumers) from
+raw update history from
 a null version, a page at a time. For every update it checks what a sync pass
 checks: the ciphertext and metadata hashes the write header signed, the
 header's signature, that its signer was authorized, and the content key's

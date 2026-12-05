@@ -9,7 +9,6 @@ import {
   createForkedRotatedAncestorFixture,
   createRotatedAncestorFixture,
 } from "../../../../test/helpers/workflows/ancestorRotationRecovery";
-import { createFullHistoryRotationSnapshot } from "../../../../test/helpers/workflows/staleBundleSyncFixture";
 import { unwrapContainerKekPath } from "../../../data/documents/shared/containerKek/containerKekPath";
 import { emptyDocumentSyncImportVerdicts } from "../../../data/documents/shared/sync/documentUpdateVerdict";
 import { buildMaterializedContainerRekeyPlan } from "../../containers/child/rekey";
@@ -41,7 +40,6 @@ test("ordinary document sync repairs a stale ancestor chain before encrypting it
     const sync = {
       ...input,
       apiClient: createMockApiClient(),
-      buildRotationSnapshot: createFullHistoryRotationSnapshot,
       documentId: projection.documentId,
       localVersionVector: null,
       resolveWriterPublicKey: writerKeyResolver(fixture.root),
@@ -79,7 +77,7 @@ test("ordinary document sync repairs a stale ancestor chain before encrypting it
       Reflect.get(childRepair.keyEpoch, "id"),
     );
     expect(write.plan.request.inlineRekeyCommitId).toHaveLength(64);
-    expect(write.plan.request.outgoingUpdates).toHaveLength(2);
+    expect(write.plan.request.outgoingUpdates).toHaveLength(1);
     expect(Reflect.get(leafRepair.keyEpoch, "id")).toBe(
       write.plan.request.contentKeyBundle?.targets[0]?.containerKeyEpochId,
     );
@@ -92,50 +90,6 @@ test("ordinary document sync repairs a stale ancestor chain before encrypting it
     expect(originalKeys.get(fixture.grandchild.epochId)).toEqual(
       fixture.grandchild.key,
     );
-  } finally {
-    database.close();
-  }
-});
-
-// Rotation settlement submits only the ordinary local stream and therefore
-// supplies no rotation snapshot. Repairing this document's own container there
-// would mark the content-key bundle stale with nothing able to heal it — and on
-// a chain past the inline limit, only after a standalone prefix had already been
-// committed. Such a pass must decline to repair and fail as it did before.
-
-test("a pass that cannot heal a stale bundle declines to repair its ancestors", async () => {
-  const fixture = await createRotatedAncestorFixture();
-  const database = await createTestExecSql("settlement-declines-repair");
-  try {
-    const input = { ...fixture.input, execSql: database.execSql };
-    const created = await buildMaterializedDocumentCreatePlan({
-      ...input,
-      containerProjection: fixture.grandchild.projection,
-    });
-    const original = documentWriterProjectionFromCreateResponse({
-      containerProjection: fixture.grandchild.projection,
-      response: await createResponseFromRequest(created.plan.request),
-    });
-    const projection = {
-      ...original,
-      authorizingContainerPaths: [fixture.projection],
-    };
-    const settlement = {
-      ...input,
-      apiClient: createMockApiClient(),
-      // omitted exactly as syncRequest.ts does for allowRecoveryBaseline: false
-      documentId: projection.documentId,
-      localVersionVector: null,
-      resolveWriterPublicKey: writerKeyResolver(fixture.root),
-      validateIncomingUpdates: emptyDocumentSyncImportVerdicts,
-    };
-    await expect(
-      buildRemoteDocumentSyncPlan({
-        pendingUpdates: [createPendingUpdateRecord()],
-        projection,
-        sync: settlement,
-      }),
-    ).rejects.toThrow(/ancestor KEK repair/);
   } finally {
     database.close();
   }
@@ -172,7 +126,6 @@ test("a repair path outside the author's organization is refused", async () => {
     const sync = {
       ...input,
       apiClient: createMockApiClient(),
-      buildRotationSnapshot: createFullHistoryRotationSnapshot,
       documentId: projection.documentId,
       localVersionVector: null,
       resolveWriterPublicKey: writerKeyResolver(fixture.root),

@@ -33,7 +33,6 @@ import type {
 import { installDocumentWriterProjection } from "../writerProjectionGeneration";
 import { noteDocumentDownloadDrained } from "./downloadCompletion";
 import { applyingPage } from "./ownPeerPage";
-import { settleDocumentStoreQueuedWriteDeferralAfterSync } from "./queuedWriteDeferral";
 import { logRevalidationApplied as logApplied } from "./remoteRevalidationTelemetry";
 import { noteDocumentPullCompleted } from "./replacedBindingSightings";
 import {
@@ -140,7 +139,6 @@ function documentSyncSaveOptions(
     clearSyncFailure: shouldClearDocumentSyncFailureAfterPass(
       syncAttempt.synced,
       syncAttempt.outgoingUpdateCount,
-      syncAttempt.writesDeferred === true,
     ),
     // What this response showed the server to hold (spans + causal deps).
     committedVersions: documentSyncCommittedVersions(
@@ -213,10 +211,7 @@ async function persistSyncedDocument(
         ...synced.persistedState,
         lastCommitLsn:
           synced.response.commitLsn ?? currentRecord.lastCommitLsn ?? null,
-        pullContinuation: readPullContinuation(
-          synced.response,
-          synced.baselineGroupRun,
-        ),
+        pullContinuation: readPullContinuation(synced.response),
         ...coveredSyncFrontier(state, currentRecord, synced),
       },
       {
@@ -296,20 +291,14 @@ async function settleUnsavedLoroWindow(
 
 export function shouldReArmDocumentSync(
   state: DocumentStoreState,
-  syncAttempt: Pick<
-    DocumentSyncAttempt,
-    "outgoingUpdateCount" | "synced" | "writesDeferred"
-  >,
+  syncAttempt: Pick<DocumentSyncAttempt, "outgoingUpdateCount" | "synced">,
 ): boolean {
   const { synced } = syncAttempt;
   const shouldReArmOutgoing = settleOutgoingPassAndDecideReArm(state, {
     exhaustedPendingUpdateCount: synced.exhaustedPendingUpdateCount,
-    outgoingUpdateCount: syncAttempt.writesDeferred
-      ? 0
-      : syncAttempt.outgoingUpdateCount,
+    outgoingUpdateCount: syncAttempt.outgoingUpdateCount,
     rekeyedUpdateCount: synced.rekeyedPendingUpdateIds.length,
     settledUpdateCount: synced.settledPendingUpdateIds.length,
-    acceptedRecoveryBaseline: synced.acceptedRecoveryBaseline,
   });
   return (
     synced.hasDeferredPendingUpdates ||
@@ -471,16 +460,7 @@ export async function finalizeDocumentSync(
     nextRecord,
   );
 
-  if (
-    settleDocumentStoreQueuedWriteDeferralAfterSync({
-      acceptedRecoveryBaseline: synced.acceptedRecoveryBaseline,
-      pullComplete: !synced.hasIncompletePull && !synced.hasHeldPull,
-      settledPendingUpdateCount: synced.settledPendingUpdateIds.length,
-      state,
-      writesDeferred: syncAttempt.writesDeferred,
-    }) ||
-    shouldReArmDocumentSync(state, syncAttempt)
-  ) {
+  if (shouldReArmDocumentSync(state, syncAttempt)) {
     requestDocumentStoreSync(state);
   }
 

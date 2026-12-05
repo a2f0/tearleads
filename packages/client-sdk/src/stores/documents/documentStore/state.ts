@@ -45,7 +45,6 @@ import type {
 } from "../types";
 import { getAttachmentSlotSnapshot } from "./attachments/attachmentSnapshot";
 import { areDocumentSnapshotsEqual } from "./snapshotEquality";
-import { resetDocumentStoreQueuedWriteDeferral } from "./sync/queuedWriteDeferral";
 import { observeRecordedAttachmentSlots } from "./sync/removedSlotDetaches";
 import {
   initialStartupProbeState,
@@ -108,7 +107,6 @@ export interface DocumentSyncAttempt {
   policyOperation: PrincipalPolicyOperation;
   requestRecord: DocumentRecord;
   synced: SyncRemoteDocumentResult;
-  writesDeferred?: boolean | undefined;
   writerProjectionGeneration: number;
 }
 export interface DocumentStorePersistenceEffects {
@@ -334,7 +332,6 @@ function clearDocumentStoreState(
   state.startupProbe = resetStartupProbe(state.startupProbe);
   state.remoteSyncBlocked = state.startupProbe.status === "onDemand";
   state.awaitingAncestorRepair = false;
-  resetDocumentStoreQueuedWriteDeferral(state);
   state.remoteUpdatePending = false;
   state.remoteUpdateSignalSeq = 0;
   state.unsavedLocalEdits = false;
