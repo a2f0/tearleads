@@ -170,10 +170,4 @@ test("the roster's load state carries through while signed in to it", () => {
       roster: { scopeKey: "scope", status: "failed" },
     }),
   ).toEqual({ status: "failed" });
-  expect(
-    describeOperatorNames({
-      ...signedIn,
-      roster: { ...ready, directory: null },
-    }),
-  ).toEqual({ status: "loading" });
 });

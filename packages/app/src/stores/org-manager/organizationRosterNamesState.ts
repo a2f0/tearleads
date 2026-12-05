@@ -11,12 +11,16 @@ export type OrganizationDirectory = OrganizationDirectoryAndGroups["directory"];
 export type OrganizationRosterNamesState =
   /** Signed out, the local database is not ready, or the caller opted out. */
   | { readonly status: "inactive" }
+  /**
+   * Includes a load that found no directory for the organization yet: the
+   * local projection still belongs to the previous one, just after switching,
+   * until the read model catches up.
+   */
   | { readonly scopeKey: string; readonly status: "loading" }
   /** The first load for the scope failed; nothing is known yet. */
   | { readonly scopeKey: string; readonly status: "failed" }
   | {
-      /** Null when the local projection belongs to another organization. */
-      readonly directory: OrganizationDirectory | null;
+      readonly directory: OrganizationDirectory;
       readonly names: ReadonlyMap<string, string>;
       readonly scopeKey: string;
       readonly status: "ready";
@@ -25,6 +29,7 @@ export type OrganizationRosterNamesState =
 export type OrganizationRosterNamesEvent =
   | { readonly scopeKey: string | null; readonly type: "scopeChanged" }
   | {
+      /** Null when the local projection belongs to another organization. */
       readonly directory: OrganizationDirectory | null;
       readonly names: ReadonlyMap<string, string>;
       readonly scopeKey: string;
@@ -61,14 +66,19 @@ export function transitionOrganizationRosterNames(
         ? state
         : { scopeKey: event.scopeKey, status: "loading" };
     case "loaded":
-      return holdsScope(state, event.scopeKey)
-        ? {
+      if (!holdsScope(state, event.scopeKey)) {
+        return state;
+      }
+      // No directory yet is still waiting for the read model, so a failure
+      // that follows is reported rather than dropped as a reload's.
+      return event.directory === null
+        ? { scopeKey: event.scopeKey, status: "loading" }
+        : {
             directory: event.directory,
             names: event.names,
             scopeKey: event.scopeKey,
             status: "ready",
-          }
-        : state;
+          };
     case "failed":
       return state.status === "loading" && state.scopeKey === event.scopeKey
         ? { scopeKey: event.scopeKey, status: "failed" }
