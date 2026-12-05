@@ -147,5 +147,4 @@ test("mutations on a past version change nothing", async () => {
   expect(store.hasQueuedWrites()).toBe(false);
   expect(store.hasUnsavedLocalEdits()).toBe(false);
   expect(await store.discardLocalState("remote-1")).toBe(false);
-  expect(store.assertCanRotateContentKey("prove")).rejects.toThrow();
 });

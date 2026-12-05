@@ -13,16 +13,14 @@ import {
 import { syncRemoteDocumentWithoutImportValidationForTest as syncRemoteDocument } from "../../../../test/helpers/workflows/documentSync";
 import { createLoroPendingUpdate } from "../../../../test/helpers/workflows/documentSyncFixtures";
 import { createMaterializedSyncFixture } from "../../../../test/helpers/workflows/materializedSyncFixture";
-import { createFullHistoryRotationSnapshot } from "../../../../test/helpers/workflows/staleBundleSyncFixture";
 import { documentContainerProjections } from "../../../data/keyingProjectionVerification/document/documentContainerProjections";
 import { ensureDocumentTables } from "../../../data/persistence/documents/records";
 import { buildMaterializedContainerRekeyPlan } from "../../containers/child/rekey";
 import { buildMaterializedDocumentSyncPlan } from "../syncPlan/syncPlanMaterial";
 
 // An inline rekey moves the document's key target, so the request that
-// carries it heals the content-key bundle: a fresh rotation baseline goes
-// ahead of the queued update. The baseline is built for each request and is
-// no queue row, so recovery re-keys the queued update alone.
+// carries it heals the content-key bundle baseline-free alongside the queued
+// update; recovery re-keys the queued update alone.
 test("lost inline rekey recovery re-keys the queued update its heal carried", async () => {
   const {
     author,
@@ -31,7 +29,6 @@ test("lost inline rekey recovery re-keys the queued update its heal carried", as
     signingPublicKey,
     writerProjection,
   } = await createMaterializedSyncFixture();
-  const rotationSnapshot = await createFullHistoryRotationSnapshot();
   const queuedUpdate = await createLoroPendingUpdate(
     "queued behind the inline rekey",
     "550e8400-e29b-41d4-a716-446655440777",
@@ -103,7 +100,6 @@ test("lost inline rekey recovery re-keys the queued update its heal carried", as
             }),
           ];
         },
-        buildRotationSnapshot: async () => rotationSnapshot,
         documentId: writerProjection.documentId,
         execSql,
         localVersionVector: null,
@@ -131,20 +127,14 @@ test("lost inline rekey recovery re-keys the queued update its heal carried", as
     expect(
       submittedRequests.map((request) => request.inlineRekeyCommitId),
     ).toEqual([firstCommitId, firstCommitId, undefined]);
-    // Both write-bearing requests send a one-segment baseline, then the
-    // queued update under its own id. The recovery pull sends nothing.
+    // Both write-bearing requests send only the queued update under its own
+    // id. The recovery pull sends nothing.
     const writeRequests = submittedRequests.slice(0, 2);
     expect(
       writeRequests.map((request) =>
-        request.outgoingUpdates.map((update) => update.baselineSegmentCount),
+        request.outgoingUpdates.map((update) => update.id),
       ),
-    ).toEqual([
-      [1, undefined],
-      [1, undefined],
-    ]);
-    expect(
-      writeRequests.map((request) => request.outgoingUpdates.at(-1)?.id),
-    ).toEqual([queuedUpdate.id, queuedUpdate.id]);
+    ).toEqual([[queuedUpdate.id], [queuedUpdate.id]]);
     expect(submittedRequests[2]?.outgoingUpdates).toEqual([]);
     expect(rekeyedInputIds).toEqual([queuedUpdate.id]);
     expect(synced?.rekeyedPendingUpdateIds).toEqual([replacementId]);

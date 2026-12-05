@@ -1,10 +1,6 @@
 import { expect, test } from "bun:test";
 import { KeyingVerificationError } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
-import {
-  DOCUMENT_MUTATION_ERROR_CODES,
-  DOCUMENT_SYNC_ERROR_CODES,
-} from "@tearleads/validators/response";
 import { runQueuedDocumentMoveFixture } from "../../../../test/helpers/workflows/queuedDocumentMoveFixture";
 import { DocumentMoveIntentRepository } from "../../../data/persistence/container-contents/documentMoveIntentPersistence";
 import { createDomainScope } from "../../../data/shared/domainScope";
@@ -24,7 +20,7 @@ test("pending document move intents replay signed link-set mutations and clear a
   });
 
   expect(fixture.syncedCount).toBe(1);
-  expect(fixture.submittedOperations).toEqual(["preflight", "link", "unlink"]);
+  expect(fixture.submittedOperations).toEqual(["link", "unlink"]);
   expect(fixture.relinkInputs).toHaveLength(1);
   expect(fixture.relinkInputs[0]).toMatchObject({
     containerId: fixture.trashContainerId,
@@ -46,7 +42,7 @@ test("a null-source move replay does not unlink its new target", async () => {
   });
 
   expect(fixture.syncedCount).toBe(1);
-  expect(fixture.submittedOperations).toEqual(["preflight", "link"]);
+  expect(fixture.submittedOperations).toEqual(["link"]);
   expect(fixture.linkedContainerIds).toContain(fixture.trashContainerId);
   expect(fixture.pendingIntents).toEqual([]);
 });
@@ -61,53 +57,13 @@ test("a partially applied document move stays pending without reporting progress
   });
 
   expect(fixture.syncedCount).toBe(0);
-  expect(fixture.submittedOperations).toEqual(["preflight", "link", "unlink"]);
+  expect(fixture.submittedOperations).toEqual(["link", "unlink"]);
   expect(fixture.pendingIntents).toHaveLength(1);
   expect(fixture.pendingIntents[0]).toMatchObject({
     documentId: fixture.documentId,
     lastError: "Remote document move partially applied; retry required",
     syncStatus: "pending",
   });
-});
-
-// The replay reuses the proof taken when the unlink was accepted. Only the
-// server's coded stale-baseline refusal makes it prove the full history again
-// and retry; any other unlink refusal leaves the move pending as before.
-test("a stale unlink rotation baseline proves again and retries the replay", async () => {
-  const staleBaseline = {
-    code: DOCUMENT_MUTATION_ERROR_CODES.unlinkRotationBaselineStale,
-    message: "Document unlink rotation baseline is stale",
-    status: 409,
-  };
-  const fixture = await runQueuedDocumentMoveFixture({
-    testDbName: "containerContents-document-move-stale-baseline",
-    unlinkAvailable: true,
-    unlinkFailure: staleBaseline,
-    unlinkFailureTimes: 1,
-  });
-
-  expect(fixture.syncedCount).toBe(1);
-  expect(fixture.rotationProofModes).toEqual(["reuse", "prove"]);
-  expect(fixture.submittedOperations).toEqual([
-    "preflight",
-    "link",
-    "preflight",
-    "unlink",
-  ]);
-  expect(fixture.pendingIntents).toEqual([]);
-
-  const otherConflict = await runQueuedDocumentMoveFixture({
-    testDbName: "containerContents-document-move-other-unlink-conflict",
-    unlinkAvailable: true,
-    unlinkFailure: {
-      ...staleBaseline,
-      code: DOCUMENT_SYNC_ERROR_CODES.conflict,
-    },
-    unlinkFailureTimes: 1,
-  });
-  expect(otherConflict.syncedCount).toBe(0);
-  expect(otherConflict.rotationProofModes).toEqual(["reuse"]);
-  expect(otherConflict.pendingIntents).toHaveLength(1);
 });
 
 test("document move sync propagates identity failures without recording a retry", async () => {
@@ -149,9 +105,6 @@ test("document move sync propagates identity failures without recording a retry"
         host: {
           documentWorkflowRuntime: () => null,
           openDocumentStore: () => ({
-            assertCanRotateContentKey: async () => {
-              throw integrityError;
-            },
             ensureInitialized: async () => true,
             relink: async () => null,
             requestSync: () => undefined,
@@ -169,6 +122,11 @@ test("document move sync propagates identity failures without recording a retry"
           ]),
           resolveProjectionUserKey: async () => null,
           runtime: {
+            apiClient: {
+              getDocumentWriterProjectionResult: async () => {
+                throw integrityError;
+              },
+            },
             infra: { execSql },
             util: { log: () => undefined },
           } as unknown as ContainerContentsWorkflowRuntime,
@@ -262,7 +220,6 @@ test("a blocked document move keeps replaying and re-records its reason", async 
         host: {
           documentWorkflowRuntime: () => null,
           openDocumentStore: () => ({
-            assertCanRotateContentKey: async () => new Uint8Array(),
             ensureInitialized: async () => true,
             relink: async () => null,
             requestSync: () => undefined,

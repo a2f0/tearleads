@@ -8,7 +8,6 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createDocument as createLoroDocument,
   encodeVersionVector,
-  exportFullHistorySnapshot,
   exportUpdatesSince,
   getTextValue,
   getUpdateVersionVectors,
@@ -163,15 +162,18 @@ export function documentAuthor(user: TestUser, organizationId: string) {
   };
 }
 
-export function writerResolver(user: TestUser) {
+export function writerResolver(...users: readonly TestUser[]) {
   return async (input: {
     writerSigningKeyFingerprint: string;
     writerUserId: string;
-  }) =>
-    input.writerUserId === user.userId &&
-    input.writerSigningKeyFingerprint === user.fingerprint
-      ? user.signing.signingPublicKey
-      : null;
+  }) => {
+    const match = users.find(
+      (user) =>
+        input.writerUserId === user.userId &&
+        input.writerSigningKeyFingerprint === user.fingerprint,
+    );
+    return match ? match.signing.signingPublicKey : null;
+  };
 }
 
 export async function createEncryptedColdDocument(input: {
@@ -343,8 +345,6 @@ export async function syncDocumentWithInlineRootRekey(input: {
         rekeyManifestHash = rekey.plan.manifestHash;
         return [rekey];
       },
-      buildRotationSnapshot: () =>
-        Promise.resolve(exportFullHistorySnapshot(document)),
       documentId: created.documentId,
       execSql,
       localVersionVector: null,
@@ -453,7 +453,11 @@ export async function coldRematerializeEncryptedDocument(input: {
       execSql,
       localVersionVector: null,
       resolveProjectionUserKey: resolveTrustedUserIdentity,
-      resolveWriterPublicKey: writerResolver(input.owner),
+      resolveWriterPublicKey: writerResolver(
+        input.owner,
+        input.reader,
+        ...(input.knownUsers ?? []),
+      ),
       targetSecretKey: input.reader.userEncryptionKem.secretKey,
       validateIncomingUpdates: ({ decryptedUpdates, response }) =>
         validateDocumentSyncUpdateImports({

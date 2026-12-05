@@ -72,7 +72,6 @@ import {
 export {
   assertDocumentLinkAuthorizationPathCapacity,
   assertDocumentLinkTargetCapacity,
-  deriveDocumentLinkSetTargetState,
 };
 
 // Resolve the organization a link/unlink mutation belongs to: the document's

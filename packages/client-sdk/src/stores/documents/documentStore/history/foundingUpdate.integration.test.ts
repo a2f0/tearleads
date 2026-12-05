@@ -132,10 +132,10 @@ test("a document without a remote record or network has no founding update to re
   }
 });
 
-test("a rotation baseline or an empty history is not a founding update", async () => {
-  const harness = await createFoundingHarness("founding-update-baseline");
+test("an empty history has no founding update", async () => {
+  const harness = await createFoundingHarness("founding-update-empty");
   const store = createDocumentStore(
-    "founding-baseline",
+    "founding-empty",
     harness.runtime,
     defaultDocumentsPersistence,
     null,
@@ -145,37 +145,16 @@ test("a rotation baseline or an empty history is not a founding update", async (
   try {
     expect(await store.ensureInitialized()).toBe(true);
     expect(await store.requestRemoteSyncAndWait()).toBe(true);
-    const [first] = harness.committed;
-    if (!first) throw new Error("Missing committed update");
-    const read = async (
-      updates: DocumentSyncResponse["updates"],
-      decryptedUpdates: SyncRemoteDocumentResult["decryptedUpdates"],
-    ) => {
-      sync.mockResolvedValueOnce({
-        decryptedUpdates,
-        response: { updates },
-      } as unknown as SyncRemoteDocumentResult);
-      return readDocumentFoundingUpdate({
-        localId: "founding-baseline",
+    sync.mockResolvedValueOnce({
+      decryptedUpdates: [],
+      response: { updates: [] },
+    } as unknown as SyncRemoteDocumentResult);
+    expect(
+      await readDocumentFoundingUpdate({
+        localId: "founding-empty",
         runtime: harness.runtime,
         stillCurrent: () => true,
-      });
-    };
-    expect(await read([], [])).toBeNull();
-    expect(
-      await read(
-        [first],
-        [
-          {
-            baselineId: "550e8400-e29b-41d4-a716-4466554400f0",
-            dependencyVersionVector: first.dependencyVersionVector,
-            id: first.id,
-            partialEndVersionVector: first.partialEndVersionVector,
-            partialStartVersionVector: first.partialStartVersionVector,
-            updateData: new Uint8Array(),
-          },
-        ],
-      ),
+      }),
     ).toBeNull();
   } finally {
     sync.mockRestore();

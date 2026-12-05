@@ -350,24 +350,23 @@ test("each poison update is voided on its own and the valid sibling is kept", as
   expect(voidedIds(voided)).toEqual(poisonIds);
 });
 
-test("a poison baseline segment and a poison delta are each voided", async () => {
+test("two poison updates are each voided", async () => {
   const current = await createDocument("isolation-mixed-poison-current");
-  const segmentId = "550e8400-e29b-41d4-a716-4466554400e1";
-  const deltaId = "550e8400-e29b-41d4-a716-4466554400e2";
+  const firstId = "550e8400-e29b-41d4-a716-4466554400e1";
+  const secondId = "550e8400-e29b-41d4-a716-4466554400e2";
 
   const { voided } = await validateDocumentSyncUpdateImports({
     currentDocument: current,
     decryptedUpdates: [
       {
-        baselineId: "550e8400-e29b-41d4-a716-4466554400e0",
-        id: segmentId,
+        id: firstId,
         dependencyVersionVector: "AA==",
         partialEndVersionVector: "AA==",
         partialStartVersionVector: "AA==",
         updateData: new Uint8Array([1, 2, 3]),
       },
       {
-        id: deltaId,
+        id: secondId,
         dependencyVersionVector: "AA==",
         partialEndVersionVector: "AA==",
         partialStartVersionVector: "AA==",
@@ -376,5 +375,5 @@ test("a poison baseline segment and a poison delta are each voided", async () =>
     ],
   });
 
-  expect(voidedIds(voided)).toEqual([segmentId, deltaId]);
+  expect(voidedIds(voided)).toEqual([firstId, secondId]);
 });

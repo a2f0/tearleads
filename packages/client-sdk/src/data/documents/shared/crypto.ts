@@ -66,7 +66,7 @@ function pendingUpdateMetadataHash(input: {
  * bytes, so a writer can tell whether bytes it exports again are the bytes
  * it encrypted before without keeping either.
  */
-export async function computeDocumentUpdatePlaintextHash(input: {
+async function computeDocumentUpdatePlaintextHash(input: {
   contentKeyEpoch: number;
   contentKeyMaterial: CryptoKey;
   contentRecordId: string;

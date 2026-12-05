@@ -88,7 +88,6 @@ for (const capturedParentId of ["materialized-sync-parent", "trash"]) {
         containersById: new Map([[rootId, root]]),
         rootContainerId: rootId,
         persistence,
-        prepareDocumentRotationSnapshot: async () => null,
         resolveProjectionUserKey: fixture.resolveProjectionUserKey,
         runtime: withPrincipalPolicies({
           apiClient: {

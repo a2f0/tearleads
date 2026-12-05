@@ -7,7 +7,6 @@ import {
 import { writerKeyResolver } from "../data/documentFixtures";
 import { createResponseFromRequest } from "../data/documentResponseFixtures";
 import { createDeepRotatedAncestorFixture } from "./ancestorRotationRecovery";
-import { createFullHistoryRotationSnapshot } from "./staleBundleSyncFixture";
 
 export async function withStaleDocument(
   depth: number,
@@ -43,7 +42,6 @@ async function setup(depth: number) {
       ...fixture.input,
       execSql: database.execSql,
       apiClient: createMockApiClient(),
-      buildRotationSnapshot: createFullHistoryRotationSnapshot,
       documentId: projection.documentId,
       localVersionVector: null,
       resolveWriterPublicKey: writerKeyResolver(fixture.root),

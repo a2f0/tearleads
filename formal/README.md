@@ -150,8 +150,6 @@ Model-specific gaps:
   commitment names one key, and a plaintext hash matches under at most one.
   Its liveness covers a reader whose stored wraps hold the committed keys; a
   reader handed an equivocated wrap waits for a rotation.
-- `RawHistoryRecovery` progress assumes awaited worker operations return; it
-  does not cover retries, cancellation, or network failure.
 - `BaselineCursorCoverage` treats every reader as voiding exactly the
   overclaims; decoders, dependencies, and runtime failures are
   `VoidUpdateProgress`'s. A writer that signs a cursor past its own history

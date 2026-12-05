@@ -99,7 +99,7 @@ test("a death in a window of several updates isolates them", async () => {
 });
 
 // A newer build's window says nothing this build can charge a death to, so
-// it neither counts toward the update nor ends a rotation: it isolates.
+// it does not count toward the update: it isolates.
 test("a death in a window of a kind this build does not know isolates", async () => {
   const host = device();
   const { update } = await honest(FIRST);
@@ -110,9 +110,6 @@ test("a death in a window of a kind this build does not know isolates", async ()
   await judgeIn(host.lifetime("next"), [update]);
 
   expect(await recordedAttempts(FIRST)).toBeNull();
-  expect(
-    await execSql("SELECT local_id FROM document_rotation_availability"),
-  ).toEqual([]);
   expect(await pageLimit()).toBe(1);
 });
 
@@ -266,9 +263,9 @@ test("a trap stops its lifetime's window counting", async () => {
   expect(await pageLimit()).toBe(1);
 });
 
-// A trap in container metadata, rotation, or a founding view marks the
-// lifetime as failed too. A window the document page held open then counts
-// nothing: the death may be the module's state, not the update.
+// A trap in container metadata or a founding view marks the lifetime as
+// failed too. A window the document page held open then counts nothing: the
+// death may be the module's state, not the update.
 test("a failure elsewhere in the lifetime stops its open window counting", async () => {
   const host = device();
   const { update } = await honest(FIRST);

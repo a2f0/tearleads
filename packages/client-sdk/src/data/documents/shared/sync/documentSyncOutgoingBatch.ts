@@ -90,7 +90,7 @@ export function selectDocumentSyncOutgoingBatch<
 const TEXT_ENCODER = new TextEncoder();
 
 /** The bytes `value` takes in a request body. */
-export function serializedBytes(value: unknown): number {
+function serializedBytes(value: unknown): number {
   return TEXT_ENCODER.encode(JSON.stringify(value)).byteLength;
 }
 

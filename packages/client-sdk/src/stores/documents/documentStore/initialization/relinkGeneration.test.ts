@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
-  createRotationRecoveryRuntime,
+  createRemoteHistoryRuntime,
   persistFullHistoryDocument,
-} from "../../../../../test/helpers/workflows/rotationRecoveryRuntime";
+} from "../../../../../test/helpers/workflows/remoteHistoryRuntime";
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
 import {
   createRemoteHistoryFixture,
@@ -55,7 +55,7 @@ test("queued A to B to A relinks invalidate both live identity transitions", asy
     };
     const state = createDocumentStoreState(
       localId,
-      createRotationRecoveryRuntime({ execSql, fixture }),
+      createRemoteHistoryRuntime({ execSql, fixture }),
       gatedPersistence,
       noopDocumentStorePersistenceEffects,
       fixture.writerProjection.documentId,
@@ -123,7 +123,7 @@ test("a reset during relink cannot restore the stale document generation", async
     });
     const state = createDocumentStoreState(
       localId,
-      createRotationRecoveryRuntime({ execSql, fixture }),
+      createRemoteHistoryRuntime({ execSql, fixture }),
       sqlDocumentsPersistence,
       noopDocumentStorePersistenceEffects,
       fixture.writerProjection.documentId,
@@ -200,7 +200,7 @@ test("an expired structural generation rolls back a document relink", async () =
     };
     const state = createDocumentStoreState(
       localId,
-      createRotationRecoveryRuntime({ execSql, fixture }),
+      createRemoteHistoryRuntime({ execSql, fixture }),
       persistence,
       noopDocumentStorePersistenceEffects,
       fixture.writerProjection.documentId,

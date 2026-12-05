@@ -44,9 +44,10 @@ export function requireMutationRotationBaseline(input: {
     }
     return null;
   }
-  // An unlink may omit its rotation baseline only when the document has no
-  // committed updates; advanceDocumentLinkSet proves that emptiness under the
-  // manifest-head lock before replacing the link set.
+  // An unlink may omit its rotation baseline when carrying a writer-signed DEK
+  // bridge and sealed keyring (the baseline-free C1 path) or when the document
+  // has no committed updates; advanceDocumentLinkSet enforces those rules
+  // under the manifest-head lock before replacing the link set.
   return baseline ?? null;
 }
 

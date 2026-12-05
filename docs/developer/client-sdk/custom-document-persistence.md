@@ -41,8 +41,8 @@ expected write context is present, the adapter compares both
 inside the same mutation. An absent or different context returns `false` and
 writes nothing; this is a normal compare-and-set loss, not an exception.
 `documentIdentityMatches(...)` performs the same canonical write-context check
-for a no-op update, where there is no queue row to insert but a relink or [raw
-history recovery](../../sync/raw-document-history-recovery.md) still must be
+for a no-op update, where there is no queue row to insert but a relink or
+peer rebase still must be
 observed before the caller reports success.
 
 `replaceQueuedPendingUpdates(...)` merges a run of queued local updates into one

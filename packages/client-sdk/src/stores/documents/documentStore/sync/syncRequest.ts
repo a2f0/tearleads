@@ -1,9 +1,5 @@
-import {
-  encodeVersionVector,
-  exportFullHistorySnapshot,
-} from "@tearleads/loro";
+import { encodeVersionVector } from "@tearleads/loro";
 import { isRejectedDecodedProjection } from "@tearleads/validators/response";
-import { recordHealRefused } from "../../../../data/documents/shared/sync/healCatchUp";
 import {
   claimThenReadDocumentSyncPageLimit,
   createDocumentWriterPublicKeyResolver,
@@ -34,7 +30,6 @@ import {
 } from "../state";
 import { documentStorePeerRebaser } from "./peerRebase";
 import { invalidateDocumentStorePullContinuation } from "./pullContinuationInvalidation";
-import { shouldDeferDocumentStoreQueuedWrites } from "./queuedWriteDeferral";
 import {
   type DocumentStoreSyncGeneration,
   isDocumentStoreSyncGenerationCurrent,
@@ -108,7 +103,6 @@ function createDocumentSyncAttempt(input: {
   policyOperation: PrincipalPolicyOperation;
   requestedPullContinuation: DocumentStoreState["pullContinuation"];
   synced: DocumentSyncAttempt["synced"];
-  writesDeferred?: boolean | undefined;
   writerProjectionGeneration: number;
 }): DocumentSyncAttempt {
   return {
@@ -121,13 +115,11 @@ function createDocumentSyncAttempt(input: {
     policyOperation: input.policyOperation,
     requestRecord: input.currentRecord,
     synced: input.synced,
-    ...(input.writesDeferred ? { writesDeferred: true } : {}),
     writerProjectionGeneration: input.writerProjectionGeneration,
   };
 }
 
 interface RequestRemoteDocumentSyncInput {
-  allowRecoveryBaseline?: boolean | undefined;
   currentDoc: DocumentState;
   currentRecord: DocumentRecord;
   encapsulationKeyPair: EncapsulationKeyPair | null;
@@ -142,8 +134,7 @@ interface RequestRemoteDocumentSyncInput {
   /**
    * The Loro read window (`loroPassWindow.ts`) the page is read in. A
    * scheduled pass's pages `finalizeDocumentSync` saves, closing it, and the
-   * pass settles it as it ends; rotation settlement settles its own once its
-   * request is over.
+   * pass settles it as it ends.
    */
   loroWindow: DocumentSyncLoroWindow;
   state: DocumentStoreState;
@@ -212,21 +203,14 @@ function createRemoteDocumentServiceForSync(
   });
 }
 
-/**
- * The store's answer to a heal refused for coverage: the first refusal asks
- * for the pull-only pass that brings the history the heal lacked, and one
- * that follows a drained pull stays terminal.
- */
-function documentStorePullBeforeHeal(
+function cachedSyncWriterProjection(
   state: DocumentStoreState,
-  generation: DocumentStoreSyncGeneration,
-): () => boolean {
-  return () => {
-    if (!isDocumentStoreSyncGenerationCurrent(state, generation)) return false;
-    const pulls = recordHealRefused(state);
-    if (pulls) requestDocumentStoreSync(state);
-    return pulls;
-  };
+  currentRecord: DocumentRecord,
+) {
+  return state.writerProjection?.documentId === currentRecord.documentId &&
+    !isRejectedDecodedProjection(state.writerProjection)
+    ? state.writerProjection
+    : undefined;
 }
 
 function runRemoteDocumentSync(
@@ -234,7 +218,6 @@ function runRemoteDocumentSync(
   author: NonNullable<ReturnType<typeof resolveDocumentCreateAuthor>>,
   documentId: string,
   pullStart: PullStart,
-  deferQueuedWrites: boolean,
 ) {
   const { currentDoc, currentRecord, generation, pendingUpdates, state } =
     input;
@@ -246,15 +229,6 @@ function runRemoteDocumentSync(
   if (!remoteDocuments) return Promise.resolve(null);
   return remoteDocuments.syncRemoteDocument({
     author,
-    // Heal a stale content-key bundle from this full-history snapshot. Rotation
-    // settlement disables this: it may submit only the ordinary local stream.
-    ...(input.allowRecoveryBaseline === false
-      ? {}
-      : {
-          buildRotationSnapshot: async () =>
-            exportFullHistorySnapshot(currentDoc),
-        }),
-    ...(deferQueuedWrites ? { deferQueuedWrites: true } : {}),
     documentId,
     localVersionVector: encodeVersionVector(currentDoc),
     ...pullPosition(currentRecord, pullStart),
@@ -296,7 +270,6 @@ function runRemoteDocumentSync(
     ),
     pendingUpdates,
     persistedState: currentRecord,
-    pullBeforeHeal: documentStorePullBeforeHeal(state, generation),
     rebaseOntoFreshPeer: documentStorePeerRebaser(input),
     rekeyPendingUpdate: state.persistence.rekeyPendingUpdate,
     resolveProjectionUserKey: state.resolveProjectionUserKey,
@@ -311,11 +284,7 @@ function runRemoteDocumentSync(
       operation: input.policyOperation,
       preferLocalCurrent: pendingUpdates.length === 0,
     }),
-    writerProjection:
-      state.writerProjection?.documentId === currentRecord.documentId &&
-      !isRejectedDecodedProjection(state.writerProjection)
-        ? state.writerProjection
-        : undefined,
+    writerProjection: cachedSyncWriterProjection(state, currentRecord),
   });
 }
 
@@ -362,12 +331,6 @@ export async function requestRemoteDocumentSync(
     scope,
   });
   if (!isDocumentStoreSyncGenerationCurrent(state, generation)) return null;
-  const deferQueuedWrites =
-    pendingUpdates.length > 0 &&
-    shouldDeferDocumentStoreQueuedWrites(
-      state,
-      input.allowRecoveryBaseline !== false,
-    );
   const synced = await runRemoteDocumentSync(
     input,
     author,
@@ -377,7 +340,6 @@ export async function requestRemoteDocumentSync(
       maxPageUpdates,
       processedThroughUpdateId,
     },
-    deferQueuedWrites,
   );
   if (!isDocumentStoreSyncGenerationCurrent(state, generation)) return null;
   if (!synced) return null;
@@ -390,7 +352,6 @@ export async function requestRemoteDocumentSync(
     policyOperation: input.policyOperation,
     requestedPullContinuation,
     synced,
-    writesDeferred: deferQueuedWrites,
     writerProjectionGeneration,
   });
 }

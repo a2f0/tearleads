@@ -1,5 +1,4 @@
 import { generateKemSeedAndKeyPair } from "@tearleads/crypto";
-import { createDocument, exportFullHistorySnapshot } from "@tearleads/loro";
 import {
   createContainerWriterProjectionFixture,
   createMockApiClient,
@@ -142,10 +141,6 @@ export async function runQueuedDocumentMoveFixture(input: {
       targetSecretKey: keyPair.secretKey,
     });
     const createdResponse = createResponse(created.plan);
-    const rotationDocument = await createDocument("queued-move-rotation");
-    rotationDocument.getText("text").update("queued move state");
-    rotationDocument.commit();
-    const rotationSnapshot = exportFullHistorySnapshot(rotationDocument);
     const initialWriterProjection: DocumentWriterProjectionResponse = {
       policyEvidence: {
         organization: null,
@@ -386,7 +381,6 @@ export async function runQueuedDocumentMoveFixture(input: {
             preLinkFailures.push(`${failure.message} (${failure.status})`);
           },
           operation,
-          rotationSnapshot,
           resolveProjectionUserKey,
           targetContainerId:
             operation === "link"
@@ -410,8 +404,6 @@ export async function runQueuedDocumentMoveFixture(input: {
     await input.beforeReplay?.(execSql);
     const host = createQueuedDocumentPlacementHost({
       execSql,
-      rotationSnapshot,
-      submittedOperations,
       relinkInputs,
     });
     const unlink = (removedContainerId: string) =>
@@ -485,7 +477,6 @@ export async function runQueuedDocumentMoveFixture(input: {
         "SELECT * FROM document_intent_link_targets",
       ),
       relinkInputs,
-      rotationProofModes: host.rotationProofModes,
       rootContainerId: rootProjection.containerId,
       submittedOperations,
       syncedCount,

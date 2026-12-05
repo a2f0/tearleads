@@ -37,7 +37,6 @@ export type {
   DocumentCreateAuthor,
   DocumentLinkSetFailureHandler,
   DocumentLinkSetMutationFailure,
-  DocumentRotationProofMode,
   RelinkRemoteDocumentResult,
 } from "../../data/documents/shared/types";
 export { DocumentRecordRepository } from "../../data/persistence/documents/records";
@@ -220,15 +219,6 @@ export type {
   DocumentPeerRebaser,
   SyncRemoteDocumentRequest,
 } from "./sync/remoteDocumentSyncPass";
-export {
-  claimThenAssertDocumentRotationAvailable,
-  claimThenReadDocumentRotationPageLimit,
-  DocumentRotationUnavailableError,
-  noteDocumentRotationDiverged,
-  noteDocumentRotationProven,
-  noteDocumentRotationRebuilt,
-  readDocumentRotationLeftOut,
-} from "./sync/rotationAvailability";
 export {
   getRuntimeHealth,
   prepareRuntimeRestart,

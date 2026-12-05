@@ -93,28 +93,19 @@ async function throwRawHistoryUnavailable(input: {
   );
 }
 
-/**
- * Encrypts what a sync sends, in request order: a heal's rotation baseline
- * segments, which the baseline writer encrypted already, then the pending
- * updates. The baseline signs the processed cursor its version covers the
- * recorded frontier of (`writeRotationBaseline`), so the API asks it to
- * cover only updates committed after the cursor.
- */
+/** Encrypts pending updates for a sync request in queue order. */
 export async function prepareDocumentOutgoingUpdates(input: {
-  /** A heal's baseline segments, as its request carries them. */
-  baselineSegments?: readonly DocumentSyncPreparedUpdate[] | undefined;
   contentKey: Uint8Array;
   contentKeyEpoch: number;
   documentId: string;
   organizationId: string;
   pendingUpdates: readonly PendingUpdateRecord[];
 }): Promise<DocumentSyncPreparedUpdate[]> {
-  const baselineSegments = input.baselineSegments ?? [];
   if (input.pendingUpdates.length === 0) {
-    return [...baselineSegments];
+    return [];
   }
   const contentKey = await openDocumentContentKey(input);
-  const ordinaryUpdates = await Promise.all(
+  return Promise.all(
     input.pendingUpdates.map(async (update) => {
       const encrypted = await encryptDocumentPendingUpdate({
         contentKey,
@@ -137,7 +128,6 @@ export async function prepareDocumentOutgoingUpdates(input: {
       };
     }),
   );
-  return [...baselineSegments, ...ordinaryUpdates];
 }
 
 function assertBundleMatchesUpdateHeaders(input: {

@@ -51,7 +51,6 @@ export const EXPECTED_ABSTRACTION_MAP_TABLES: Readonly<Record<string, number>> =
     "formal/document-sync/DiscoveryLaneResumption.md": 1,
     "formal/document-sync/OutgoingQueueMerge.md": 1,
     "formal/document-sync/PeerOwnership.md": 1,
-    "formal/document-sync/RawHistoryRecovery.md": 1,
     "formal/document-sync/RestartProbeConvergence.md": 1,
     "formal/document-sync/SharedCopyReclaim.md": 1,
     "formal/document-sync/StagedBaselineCommit.md": 1,

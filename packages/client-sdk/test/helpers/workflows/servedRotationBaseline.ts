@@ -10,6 +10,7 @@ import type {
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
 import { authorizingContainerPathRefs } from "../../../src/data/documents/shared/projection";
+import { documentBaselineSegmentFields } from "../../../src/data/documents/shared/sync/baselineSegment";
 import { openDocumentContentKey } from "../../../src/data/documents/shared/sync/contentKeyCommitment";
 import type { DocumentSyncPlan } from "../../../src/data/documents/shared/sync/documentSyncTypes";
 import type { DocumentCreateAuthor } from "../../../src/data/documents/shared/types";
@@ -96,8 +97,9 @@ export async function createServedRotationBaseline(input: {
   });
   const outgoing: DocumentOutgoingUpdate[] = [];
   for (const update of prepared) {
-    outgoing.push(
-      await signDocumentOutgoingUpdate({
+    outgoing.push({
+      ...documentBaselineSegmentFields(update),
+      ...(await signDocumentOutgoingUpdate({
         author: input.author,
         authorizingContainerPathRefs: authorizingContainerPathRefs(
           input.writerProjection,
@@ -109,8 +111,8 @@ export async function createServedRotationBaseline(input: {
         organizationId: plan.organizationId,
         signedAt: input.signedAt ?? "2026-04-27T00:00:00.000Z",
         update,
-      }),
-    );
+      })),
+    });
   }
   return {
     baselineId: history.baselineId,

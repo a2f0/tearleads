@@ -1,9 +1,7 @@
 import type {
-  AccessEvent,
   DocumentContentKeyTarget,
   DocumentLinkAccessEventBody,
 } from "@tearleads/crypto";
-import type { HistorySegmentSizes } from "@tearleads/loro";
 import type {
   ContainerWriterProjectionResponse,
   DocumentLinkSetMutationResponse,
@@ -34,7 +32,6 @@ import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import { recordDocumentAuthorAccessFailure } from "../authorAccessFailure";
 import type { SubtreePurgeRoot } from "../purge/subtreePurgeScope";
 import type { RemoteDocumentCollaborators } from "../remote/remoteDocumentCollaborators";
-import type { DocumentSyncTraceEmitter } from "../sync/syncTrace";
 import { buildMaterializedDocumentLinkSetMutationPlan } from "./index";
 import {
   type LinkSetAttachmentReuse,
@@ -53,7 +50,7 @@ import {
   transitionLinkSetLeg,
 } from "./linkSetLegMachine";
 import { seedLinkSetWriterProjection } from "./linkSetProjectionSeed";
-import { fixedLinkSetPlan, submitLinkSetLeg } from "./linkSetSubmit";
+import { submitLinkSetLeg } from "./linkSetSubmit";
 
 /** Hand a refusal the leg does not recover from to its host and caller. */
 function reportLinkSetFailure(
@@ -185,14 +182,9 @@ export interface RelinkRemoteDocumentRequest {
   documentId: string;
   expectedSubtreeRoot?: SubtreePurgeRoot | undefined;
   eventId?: string | undefined;
-  /** Progress of an unlink baseline that goes through a stage. */
-  onBaselineStageTrace?: DocumentSyncTraceEmitter | undefined;
   onFailure?: DocumentLinkSetFailureHandler | undefined;
   operation: DocumentLinkSetMutationOperation;
   resolveProjectionUserKey: ProjectionUserKeyResolver;
-  /** The sizes an unlink cuts its baseline at; the defaults when absent. */
-  rotationBaselineSegmentSizes?: HistorySegmentSizes | undefined;
-  rotationSnapshot?: Uint8Array | undefined;
   signedAt?: string | undefined;
   stillCurrent?: (() => boolean) | undefined;
   targetContainerId: string;
@@ -298,13 +290,12 @@ async function relinkRemoteDocumentOnce(
   const targetContainerProjection = targetContainerFetch.projection;
   if (input.stillCurrent?.() === false) return null;
 
-  const fixed = await fixedLinkSetPlan(
-    input,
-    writerProjection,
-    targetContainerProjection,
-  );
   const materializedPlan = await prepareRemoteLinkSetMutation(
-    { ...input, ...fixed, resolveProjectionUserKey },
+    {
+      ...input,
+      resolveProjectionUserKey,
+      signedAt: input.signedAt ?? new Date().toISOString(),
+    },
     writerProjection,
     targetContainerProjection,
     attempt,
@@ -313,7 +304,6 @@ async function relinkRemoteDocumentOnce(
   const submitted = await submitLinkSetLeg(
     input,
     materializedPlan,
-    fixed,
     onSubmitFailure,
   );
   if (!submitted) return null;
@@ -385,7 +375,6 @@ function prepareRemoteLinkSetMutation(
   input: RelinkRemoteDocumentInput & {
     resolveProjectionUserKey: ProjectionUserKeyResolver;
     signedAt: string;
-    signedEvent: AccessEvent | undefined;
   },
   writerProjection: DocumentWriterProjectionResponse,
   targetContainerProjection: ContainerWriterProjectionResponse,
@@ -430,7 +419,6 @@ function prepareRemoteLinkSetMutation(
           operation: input.operation,
           resolveProjectionUserKey: input.resolveProjectionUserKey,
           signedAt: input.signedAt,
-          signedEvent: input.signedEvent,
           stillCurrent: input.stillCurrent,
           targetContainerProjection,
           targetSecretKey: input.targetSecretKey,

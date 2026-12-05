@@ -3,9 +3,9 @@ import { createDocument, importSnapshot } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
 import {
-  createRotationRecoveryRuntime,
+  createRemoteHistoryRuntime,
   persistFullHistoryDocument,
-} from "../../../../test/helpers/workflows/rotationRecoveryRuntime";
+} from "../../../../test/helpers/workflows/remoteHistoryRuntime";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
 import { createDocumentSyncLoroWindow } from "../../../workflows/documents/sync/loroPassWindow";
 import { createPrincipalPolicyOperation } from "../../../workflows/principals/principalPolicyService";
@@ -41,7 +41,7 @@ test("a sync whose request straddles a hint does not reinstall its pre-hint proj
     });
     let state: DocumentStoreState | null = null;
     let hintsDelivered = 0;
-    const runtime = createRotationRecoveryRuntime({
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture,
       requireRawHistory: false,
@@ -128,7 +128,7 @@ test("an undisturbed sync settlement installs its projection", async () => {
       execSql,
       localId,
     });
-    const runtime = createRotationRecoveryRuntime({
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture,
       requireRawHistory: false,
@@ -186,7 +186,7 @@ test("an attachment upload settled after a hint leaves the projection empty", as
   try {
     await sqlDocumentsPersistence.ensureSchema(execSql);
     const fixture = await createRemoteHistoryFixture();
-    const runtime = createRotationRecoveryRuntime({ execSql, fixture });
+    const runtime = createRemoteHistoryRuntime({ execSql, fixture });
     const state = createDocumentStoreState(
       "attachment-settle-local",
       runtime,

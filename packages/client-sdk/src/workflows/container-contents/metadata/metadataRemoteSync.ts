@@ -47,14 +47,11 @@ export interface ContainerMetadataSyncAttempt {
   outgoingUpdateCount: number;
   requestRecord: ContainerMetadataState["record"];
   synced: SyncRemoteDocumentResult;
-  writesDeferred?: boolean | undefined;
 }
 
 interface SyncRemoteContainerMetadataInput {
-  buildRotationSnapshot?: (() => Promise<Uint8Array | null>) | undefined;
   containerId: string;
   currentDocument: ContainerMetadataState["doc"];
-  deferQueuedWrites?: boolean | undefined;
   documentId: string | null;
   isCurrent: () => boolean;
   lastCommitLsn?: string | null | undefined;
@@ -68,8 +65,6 @@ interface SyncRemoteContainerMetadataInput {
   pendingUpdates: readonly PendingUpdateRecord[];
   persistedState: ContainerMetadataState["record"];
   policyOperation: PrincipalPolicyOperation;
-  /** Answers a heal refused for coverage by asking for a pull-only pass. */
-  pullBeforeHeal?: SyncRemoteDocumentRequest["pullBeforeHeal"];
   pullContinuation?: ContainerMetadataState["pullContinuation"];
   /** Moves the live metadata off peers the server refused as another user's. */
   rebaseOntoFreshPeer?: DocumentPeerRebaser | undefined;
@@ -85,7 +80,6 @@ function createContainerMetadataSyncAttempt(input: {
   requestedPullContinuation: ContainerMetadataState["pullContinuation"];
   requestRecord: ContainerMetadataState["record"];
   synced: SyncRemoteDocumentResult;
-  writesDeferred?: boolean | undefined;
 }): ContainerMetadataSyncAttempt {
   return {
     consumedPullContinuation:
@@ -95,7 +89,6 @@ function createContainerMetadataSyncAttempt(input: {
     outgoingUpdateCount: input.outgoingUpdateCount,
     requestRecord: input.requestRecord,
     synced: input.synced,
-    ...(input.writesDeferred ? { writesDeferred: true } : {}),
   };
 }
 
@@ -178,8 +171,6 @@ export async function syncRemoteContainerMetadata(
   const synced = await remoteDocuments
     .syncRemoteDocument({
       author,
-      buildRotationSnapshot: input.buildRotationSnapshot,
-      ...(input.deferQueuedWrites ? { deferQueuedWrites: true } : {}),
       documentId,
       localVersionVector: input.localVersionVector,
       maxPageUpdates,
@@ -204,7 +195,6 @@ export async function syncRemoteContainerMetadata(
       pendingUpdates: input.pendingUpdates,
       persistedState: input.persistedState,
       processedThroughUpdateId,
-      pullBeforeHeal: input.pullBeforeHeal,
       pullContinuation: input.pullContinuation ?? undefined,
       pullRecoveryRequired:
         input.persistedState.pullContinuationRecoveryRequired === true,
@@ -239,6 +229,5 @@ export async function syncRemoteContainerMetadata(
     requestedPullContinuation: input.pullContinuation,
     requestRecord: input.persistedState,
     synced,
-    writesDeferred: input.deferQueuedWrites,
   });
 }

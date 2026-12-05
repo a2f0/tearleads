@@ -14,7 +14,6 @@ import {
   writeLoroWindowInTransaction,
 } from "./loroWindowPersistence";
 import { RecordedAttachmentSlotRepository } from "./recordedAttachmentSlotRepository";
-import { writeRotationAvailabilityInTransaction } from "./rotationAvailabilityPersistence";
 
 const APP_KIND = "container-metadata";
 const KEPT = "kept";
@@ -100,17 +99,6 @@ async function judgedScope(localId: string) {
     { appKind: APP_KIND, localId },
     { status: "isolating", documentId: DOCUMENT_ID, suspects: [THROUGH] },
   );
-  await writeRotationAvailabilityInTransaction(
-    db,
-    { appKind: APP_KIND, localId },
-    {
-      deaths: 1,
-      documentId: DOCUMENT_ID,
-      judge: "void-rules-1:loro-crdt@1.0.0",
-      status: "dying",
-    },
-    "2026-11-22T00:00:01.000Z",
-  );
 }
 
 async function scopesWith(table: string): Promise<unknown[]> {
@@ -123,7 +111,6 @@ async function judgedScopes() {
     notices: await scopesWith("document_peer_preemptions"),
     progress: await scopesWith("document_sync_progress"),
     isolation: await scopesWith("document_loro_isolation"),
-    rotations: await scopesWith("document_rotation_availability"),
     sightings: await scopesWith("document_recorded_attachment_slots"),
     voids: await scopesWith("document_void_updates"),
     windows: await scopesWith("document_loro_windows"),
@@ -141,7 +128,6 @@ beforeEach(async () => {
     isolation: [CLEARED, KEPT],
     notices: [CLEARED, KEPT],
     progress: [CLEARED, KEPT],
-    rotations: [CLEARED, KEPT],
     sightings: [CLEARED, KEPT],
     voids: [CLEARED, KEPT],
     windows: [CLEARED, KEPT],
@@ -163,7 +149,6 @@ test("rebinding a scope to another server document drops its cursor, voids, noti
     isolation: [KEPT],
     notices: [KEPT],
     progress: [KEPT],
-    rotations: [KEPT],
     sightings: [KEPT],
     voids: [KEPT],
     windows: [KEPT],
@@ -180,7 +165,6 @@ test("deleting a scope's rows drops its cursor, voids, notices, sightings, Loro 
     isolation: [KEPT],
     notices: [KEPT],
     progress: [KEPT],
-    rotations: [KEPT],
     sightings: [KEPT],
     voids: [KEPT],
     windows: [KEPT],

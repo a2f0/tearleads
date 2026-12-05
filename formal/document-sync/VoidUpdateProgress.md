@@ -113,11 +113,8 @@ The abstraction maps to production at these seams:
 | `Process` / `cursorVersion` | [`recordDocumentSyncVerdictsInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/documentSyncVerdictPersistence.ts) as the commit side effect of a document's record save, or of [`commitStoredMetadataMutation`](../../packages/client-sdk/src/data/persistence/container-contents/containerMetadataMutationPersistence.ts) through [`containerMetadataVerdictRecorder`](../../packages/client-sdk/src/workflows/container-contents/metadata/metadataSyncVerdicts.ts), recording the saved `snapshotEndVersion` |
 | `Upgrade` / `cursorJudge` | [`documentVerdictJudge`](../../packages/client-sdk/src/data/documents/shared/sync/documentUpdateVerdict.ts), from [`loroDecoderIdentity`](../../packages/loro/src/importMetadata.ts) and the void rules version |
 | `Replace` | a replaced local state whose frontier no longer satisfies the recorded one ([`satisfiesVersionVector`](../../packages/loro/src/document.ts)); [`deleteDocumentSyncVerdictsInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/documentSyncVerdictPersistence.ts) on a rebind or delete |
-| `RefuseVoid` | [`assertNoVoidedDocumentSyncUpdates`](../../packages/client-sdk/src/data/documents/shared/sync/documentUpdateVerdict.ts), which rotation still uses for the history it re-encrypts |
-| `Rotate` / `rebuilding` | [`pullVerifiedRawHistoryForRotation`](../../packages/client-sdk/src/stores/documents/documentStore/rotation/rotationRawHistoryPull.ts), whose pages [`rotationIncomingUpdateIsolation`](../../packages/client-sdk/src/stores/documents/documentStore/rotation/rotationRawHistoryJudge.ts) judges with `judgeUnrecordedDocumentSyncImports` against the live document's version ([`DocumentSyncLoroReads`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts)); [`pageWindowKind`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts) opens a rotation window ([`LoroWindowKind`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts)) only when that version covers every update the page reads, and a `read` window otherwise; `loroWindowCounts` lets a rotation window count whatever its page held, since its death is charged to the rotation. [`claimThenAssertDocumentRotationAvailable`](../../packages/client-sdk/src/workflows/documents/sync/rotationAvailability.ts) claims the scope's orphans first and refuses with [`DocumentRotationUnavailableError`](../../packages/client-sdk/src/workflows/documents/sync/rotationAvailability.ts) once the rotation is unavailable under the running judge |
-| `DieRotating` / `rotationDeaths` | `judgeOrphanWindow` returning a rotation-death [`OrphanVerdict`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts) for a counting rotation window, which [`applyOrphanVerdict`](../../packages/client-sdk/src/workflows/documents/sync/loroWindows.ts) records through [`transitionRotationAvailability`](../../packages/client-sdk/src/data/documents/shared/sync/rotationAvailabilityMachine.ts) in `document_rotation_availability` ([`writeRotationAvailabilityInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/rotationAvailabilityPersistence.ts)), at most once a claim, and isolates the window's updates; [`reportRotationDeath`](../../packages/client-sdk/src/workflows/documents/sync/loroWindows.ts) reports each death to the host's diagnostics and Sentry, and the one that makes the rotation unavailable. At the limit production first passes through `leavingOut` when that death's window read one update alone (out of the model, below). The model's limit, MaxAttempts, stands for [`MAX_ROTATION_DEATHS`](../../packages/client-sdk/src/data/documents/shared/sync/rotationAvailabilityMachine.ts), equal to `MAX_LORO_RUNTIME_ATTEMPTS` |
-| `RotateDone` | [`noteDocumentRotationRebuilt`](../../packages/client-sdk/src/workflows/documents/sync/rotationAvailability.ts) once a rotation's raw pull completed, which clears a dying state, and a `leftOut` one's deaths, but neither an unavailable nor a `leavingOut` one; [`currentRotationAvailability`](../../packages/client-sdk/src/data/documents/shared/sync/rotationAvailabilityMachine.ts) reads a state under another judge or server document as available |
-| `CleanRead` / `strikes` | [`noteDocumentSyncLoroWindowVerdicts`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts), which notes the updates a page's window read except one the runtime failed on or left unread, and [`clearSurvivedLoroAttemptsInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/documentSyncVerdictPersistence.ts), which deletes their non-final `loro_runtime` rows when the window closes, in the page's save (`closeDocumentSyncLoroWindowInTransaction`) or when no save commits (`settleDocumentSyncLoroWindow`), for sync, metadata, rotation, and founding-view windows alike. A history verification's window notes none and clears none ([`loroWindowClearsAttempts`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts)), since verification writes nothing but its window rows. A window whose Loro work after the judge threw, or, on a sync or metadata page, whose save threw before it committed, clears none ([`runDocumentSyncLoroWork`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts), [`noteDocumentSyncLoroWorkFailed`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts)): it was no clean read. A save also deletes the void rows of the updates it accepted (`recordDocumentSyncVerdictsInTransaction`) |
+| `RefuseVoid` | [`assertNoVoidedDocumentSyncUpdates`](../../packages/client-sdk/src/data/documents/shared/sync/documentUpdateVerdict.ts) |
+| `CleanRead` / `strikes` | [`noteDocumentSyncLoroWindowVerdicts`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts), which notes the updates a page's window read except one the runtime failed on or left unread, and [`clearSurvivedLoroAttemptsInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/documentSyncVerdictPersistence.ts), which deletes their non-final `loro_runtime` rows when the window closes, in the page's save (`closeDocumentSyncLoroWindowInTransaction`) or when no save commits (`settleDocumentSyncLoroWindow`), for sync, metadata, and founding-view windows alike. A history verification's window notes none and clears none ([`loroWindowClearsAttempts`](../../packages/client-sdk/src/data/documents/shared/sync/loroWindowMachine.ts)), since verification writes nothing but its window rows. A window whose Loro work after the judge threw, or, on a sync or metadata page, whose save threw before it committed, clears none ([`runDocumentSyncLoroWork`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts), [`noteDocumentSyncLoroWorkFailed`](../../packages/client-sdk/src/workflows/documents/sync/loroPassWindow.ts)): it was no clean read. A save also deletes the void rows of the updates it accepted (`recordDocumentSyncVerdictsInTransaction`) |
 
 The checked configuration sets every switch to its safe value. Its invariants
 require that:
@@ -216,72 +213,38 @@ under the older judge.
 
 Outside the model: the rotation-baseline redirect of a pull's first page, which
 skips only updates after the cursor that the baseline covers
-([`BaselineDominance`](./BaselineDominance.md) checks that gate); the group
-rules a served baseline must meet (index order from its first segment on a
-page requested with no version, one baseline, the signed count and digest),
-which
-[`judgeServedBaselineGroups`](../../packages/client-sdk/src/data/documents/shared/sync/baselineGroupProgress.ts)
-checks before `Judge` reads a payload, and a segment served without the segments
-it builds on, which
-[`settleBaselineGroupVerdicts`](../../packages/client-sdk/src/data/documents/shared/sync/baselineGroupProgress.ts)
-tells from a void once `Judge` has read the page: it is void only when every
-operation it lacks is one an unapplied segment of its group, served earlier in
-the pull, declared; both fail the pass without a verdict, as a duplicate update
-id does; AEAD failures and content keys, which
-[`ContentKeyCommitment`](./ContentKeyCommitment.md) checks, so no verdict or
-cursor depends on the key a reader holds; duplicate update ids, which still fail
-a page; a pull's pages beyond the collapse above, and a cursor withheld between
-them, which abandons the pull as an upgrade does; the per-page rebuild budget,
-whose deferred updates are served again as a shorter page would leave them; the
-retry delay between a process's attempts and its uncounted later failures, which
-only hold a pull as a stutter would; a rotation page that reads several updates,
-whose death counts toward the rotation as one alone does, so the model reads
-one; a founding view's window, which reads raw history the device may already
-have accepted and counts a death toward the update as a pull's window does (a
-final void the device already accepted then fails its rotation proof and
-founding view, while the device keeps holding it, outside the model's cursor and
-sync); a history verification's windows, which read raw history for a viewer and
-are charged with nothing (next paragraph); a page cut short by a runtime
-failure, whose earlier updates' attempts production also clears and the model
-keeps, which only makes voids likelier; deaths outside a rotation page's window,
-between pages or in its final comparison, which count toward nothing; a death in
-the live apply after a page's save, when the update is already accepted;
-acceptance itself, which the model's `Rotate` checks against what the device
-holds and production reads off the update's declared span against the live
-document's version, so a writer that declares a span of counters already
-committed passes an update the device never held as accepted (an honest server
-accepts such a span, per
-[advisory op spans](../../docs/sync/advisory-op-spans.md)): rotation deaths on
-it count toward the rotation, which then reads one update a page while deaths
-stand
-([`rotationIsolates`](../../packages/client-sdk/src/data/documents/shared/sync/rotationAvailabilityMachine.ts)),
-and when the limit's death read one update alone production does not stop at
-once but rebuilds once more leaving that update out (`leavingOut` in
-`rotationAvailabilityMachine.ts`), adding each update that rebuild then dies
-reading alone, and
-[`assertExactDocumentHistory`](../../packages/client-sdk/src/stores/documents/documentStore/rotation/rotationProvenance.ts)
-decides: a rebuild without them that still equals the live document rotates and
-leaves them out from then on (`leftOut`, through
-[`noteDocumentRotationProven`](../../packages/client-sdk/src/workflows/documents/sync/rotationAvailability.ts),
-up to
-[`MAX_ROTATION_LEFT_OUT`](../../packages/client-sdk/src/data/documents/shared/sync/rotationAvailabilityMachine.ts)
-updates), and one whose live document holds counters within a left-out span that
-the rebuild lacks (`heldLeftOut`) shows the device holds one and stops this
-device's rotations
-([`noteDocumentRotationDiverged`](../../packages/client-sdk/src/workflows/documents/sync/rotationAvailability.ts)),
-where the model stops at once
-([rotation deaths](../../docs/sync/rotation-deaths.md)); a document isolating
-suspects that waits longer than the window gate allows (30 seconds) for other
-documents' windows to close, which then reads beside them and counts nothing, so
-it only delays progress as a stutter would; the record of import voids that
-spares a device a second import of an update under the same judge; and devices'
-own writes. Every update's dependencies are on operations committed before it:
-the server refuses a declared dependency past its peer's committed frontier, and
-readers void an update whose payload depends on other operations than it
-declares (#3194, B2). So a dishonest writer can no longer forge a dependency on
-a later update that a device judging an update again (after an upgrade or a
-replaced state) would accept while a device judging in server order voided it.
-[PeerOwnership](./PeerOwnership.md) models that rule.
+([`BaselineDominance`](./BaselineDominance.md) checks that gate); AEAD failures
+and content keys, which [`ContentKeyCommitment`](./ContentKeyCommitment.md)
+checks, so no verdict or cursor depends on the key a reader holds; duplicate
+update ids, which still fail a page; a pull's pages beyond the collapse above,
+and a cursor withheld between them, which abandons the pull as an upgrade does;
+the per-page rebuild budget, whose deferred updates are served again as a
+shorter page would leave them; the retry delay between a process's attempts and
+its uncounted later failures, which only hold a pull as a stutter would; a
+founding view's window, which reads raw history the device may already have
+accepted and counts a death toward the update as a pull's window does (a final
+void the device already accepted then fails its founding view, while the device
+keeps holding it, outside the model's cursor and sync); a history
+verification's windows, which read raw history for a viewer and are charged
+with nothing (next paragraph); a page cut short by a runtime failure, whose
+earlier updates' attempts production also clears and the model keeps, which
+only makes voids likelier; a death in the live apply after a page's save, when
+the update is already accepted; the model's `Rotate`, `DieRotating`, and
+`RotateDone` actions, which are no longer exercised by the client SDK now that
+content-key rotations are baseline-free via sealed DEK keyrings (without raw
+history rotation rebuilds or per-document rotation-death accounting); a
+document isolating suspects that waits longer than the window gate allows (30
+seconds) for other documents' windows to close, which then reads beside them
+and counts nothing, so it only delays progress as a stutter would; the record
+of import voids that spares a device a second import of an update under the
+same judge; and devices' own writes. Every update's dependencies are on
+operations committed before it: the server refuses a declared dependency past
+its peer's committed frontier, and readers void an update whose payload depends
+on other operations than it declares (#3194, B2). So a dishonest writer can no
+longer forge a dependency on a later update that a device judging an update
+again (after an upgrade or a replaced state) would accept while a device
+judging in server order voided it. [PeerOwnership](./PeerOwnership.md) models
+that rule.
 
 History verification (`verifyDocumentHistory`, #2970) has no action in the
 model, and prose is enough for it. Each of its pages reads raw history in a

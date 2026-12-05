@@ -1,8 +1,5 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const RAW_HISTORY_MODULE = "formal/document-sync/RawHistoryRecovery.tla";
-const RAW_HISTORY_CONFIG = "formal/document-sync/RawHistoryRecovery.cfg";
-
 export const RECOVERY_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {
     id: "self-revoke-without-repair-authority",
@@ -11,84 +8,6 @@ export const RECOVERY_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     constants: { RequireRepairAuthority: "FALSE" },
     expect: { kind: "invariant", name: "GrantedPathNeverStranded" },
     why: "A self-revoker cannot commit the carried repairs after losing authority on the owed levels.",
-  },
-  {
-    id: "recovery-never-finishes-verified-install",
-    module: RAW_HISTORY_MODULE,
-    config: "formal/document-sync/RawHistoryRecoveryProgress.cfg",
-    constants: { FinishVerifiedRecovery: "FALSE" },
-    expect: { kind: "liveness", name: "RecoveryEventuallyTerminates" },
-    why: "A verified recovery must finish without relying on an external reset or competing writer to unstick it.",
-  },
-  {
-    id: "recovery-fails-on-void",
-    module: RAW_HISTORY_MODULE,
-    config: RAW_HISTORY_CONFIG,
-    constants: { ExcludeVoids: "FALSE" },
-    expect: { kind: "invariant", name: "RecoveryFailsOnlyForCause" },
-    why: "A rotation that fails on a void update fails every rotation, and every unlink, of its document (#3135).",
-  },
-  {
-    id: "recovery-rebuilds-ordinary-updates-alone",
-    module: RAW_HISTORY_MODULE,
-    config: RAW_HISTORY_CONFIG,
-    constants: { RebuildServedCheckpoints: "FALSE" },
-    expect: { kind: "invariant", name: "RecoveryFailsOnlyForCause" },
-    why: "A rebuild without the served checkpoint sync applied never equals the live history, so every rotation and unlink of the document fails (#3135).",
-  },
-  {
-    id: "recovery-rebuilds-local-checkpoints",
-    module: RAW_HISTORY_MODULE,
-    config: RAW_HISTORY_CONFIG,
-    constants: { RebuildOnlyServedCheckpoints: "FALSE" },
-    expect: { kind: "invariant", name: "ScratchNeverLaundersCheckpoints" },
-    why: "A checkpoint queued or installed on this device was never served, so rebuilding it would launder unverified history into the baseline the rotator signs.",
-  },
-  {
-    id: "recovery-rebuilds-unsettled-checkpoints",
-    module: RAW_HISTORY_MODULE,
-    config: RAW_HISTORY_CONFIG,
-    constants: { RequireSettledVerdicts: "FALSE" },
-    expect: { kind: "invariant", name: "ScratchNeverLaundersCheckpoints" },
-    why: "A checkpoint whose verdict is held or runtime-pending is one sync has not applied, so rebuilding it would sign history no reader holds.",
-  },
-  {
-    id: "recovery-publishes-after-generation-change",
-    module: RAW_HISTORY_MODULE,
-    config: RAW_HISTORY_CONFIG,
-    constants: { RequireCurrentGeneration: "FALSE" },
-    expect: { kind: "invariant", name: "ChangedGenerationNeverPublishes" },
-    why: "A reset after exact-history verification must prevent the old recovery from publishing into its replacement generation.",
-  },
-  {
-    id: "recovery-overwrites-winning-install",
-    module: RAW_HISTORY_MODULE,
-    config: RAW_HISTORY_CONFIG,
-    constants: { RequireWinningInstall: "FALSE" },
-    expect: { kind: "invariant", name: "SupersededInstallNeverPublishes" },
-    why: "A recovery that loses the record/checkpoint comparison must preserve the competing install.",
-  },
-  {
-    id: "recovery-retains-queued-checkpoints",
-    module: RAW_HISTORY_MODULE,
-    config: RAW_HISTORY_CONFIG,
-    constants: { RetireCheckpoints: "FALSE" },
-    expect: {
-      kind: "invariant",
-      name: "CompleteRecoveryRetiresQueuedCheckpoints",
-    },
-    why: "Successful reconstruction must retire checkpoint artifacts, including ones queued during collection.",
-  },
-  {
-    id: "writer-crosses-recovery-fence",
-    module: RAW_HISTORY_MODULE,
-    config: RAW_HISTORY_CONFIG,
-    constants: { FenceBlockedWriters: "FALSE" },
-    expect: {
-      kind: "invariant",
-      name: "CompleteRecoveryContainsAppliedHistory",
-    },
-    why: "A resumed writer must not overwrite the recovered checkpoint with its stale pre-recovery history.",
   },
   {
     id: "strict-parent-epoch-pin-strands-descendant",

@@ -17,7 +17,6 @@ import {
 import { principalRepairEvidence } from "../../../../test/helpers/data/principalRepairEvidence";
 import { syncRemoteDocumentWithoutImportValidationForTest as syncRemoteDocument } from "../../../../test/helpers/workflows/documentSync";
 import { createMaterializedSyncFixture } from "../../../../test/helpers/workflows/materializedSyncFixture";
-import { createFullHistoryRotationSnapshot } from "../../../../test/helpers/workflows/staleBundleSyncFixture";
 import type { DocumentSyncPlan } from "../../../data/documents/shared/sync/documentSyncTypes";
 import { documentContainerProjections } from "../../../data/keyingProjectionVerification/document/documentContainerProjections";
 import type {
@@ -216,7 +215,6 @@ test("syncRemoteDocument retries failed chained rekeys after recovering stale po
           },
         }));
       },
-      buildRotationSnapshot: createFullHistoryRotationSnapshot,
       documentId: writerProjection.documentId,
       execSql,
       localVersionVector: null,
@@ -391,7 +389,6 @@ test("response-loss recovery does not commit a second inline rekey", async () =>
             }),
           ];
         },
-        buildRotationSnapshot: createFullHistoryRotationSnapshot,
         documentId: writerProjection.documentId,
         execSql,
         localVersionVector: null,
@@ -419,8 +416,11 @@ test("response-loss recovery does not commit a second inline rekey", async () =>
     expect(
       submittedRequests.map((request) => request.inlineRekeyCommitId),
     ).toEqual([firstCommitId, firstCommitId, undefined]);
-    expect(submittedRequests[0]?.outgoingUpdates[0]?.id).not.toBe(
-      submittedRequests[1]?.outgoingUpdates[0]?.id,
+    expect(submittedRequests[0]?.outgoingUpdates[0]?.id).toBe(
+      pendingUpdates[0]?.id,
+    );
+    expect(submittedRequests[1]?.outgoingUpdates[0]?.id).toBe(
+      pendingUpdates[0]?.id,
     );
     expect(submittedRequests[1]?.outgoingUpdates).toHaveLength(
       (submittedRequests[0]?.outgoingUpdates.length ?? 0) + 1,

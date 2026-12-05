@@ -24,22 +24,12 @@ import type { DocumentSyncPreparedUpdate } from "../../../src/data/documents/sha
 import type { PendingUpdateRecord } from "../../../src/data/persistence/documents/records";
 
 /** A proven history cut into the segments of one rotation baseline. */
-export interface DocumentRotationBaselineHistory {
+interface DocumentRotationBaselineHistory {
   readonly baselineId: string;
   /** In index order. A history with no operations has none. */
   readonly segments: readonly PendingUpdateRecord[];
   /** The version the history reaches, which the segments reach together. */
   readonly version: string;
-}
-
-/** The base64 characters a baseline's payloads add to a request. */
-export function rotationBaselineDataCharacters(
-  history: DocumentRotationBaselineHistory,
-): number {
-  return history.segments.reduce(
-    (sum, segment) => sum + segment.updateData.length,
-    0,
-  );
 }
 
 /** Cut the history in a full-history `snapshot` into a baseline's segments. */
@@ -104,6 +94,9 @@ export function emptyRotationBaselineSegment(): PendingUpdateRecord {
  * the group. The final segment also signs the count, the digest of the
  * segments before it, and the author's processed cursor.
  */
+type PreparedBaselineSegment = DocumentSyncPreparedUpdate &
+  DocumentBaselineSegmentFields;
+
 export async function encryptRotationBaselineGroup(input: {
   readonly baselineId: string;
   /** The epoch's key, opened for this document and `contentKeyEpoch`. */
@@ -113,9 +106,9 @@ export async function encryptRotationBaselineGroup(input: {
   readonly documentId: string;
   readonly organizationId: string;
   readonly segments: readonly PendingUpdateRecord[];
-}): Promise<DocumentSyncPreparedUpdate[]> {
+}): Promise<PreparedBaselineSegment[]> {
   const digestEntries: DocumentBaselineSegmentDigestEntry[] = [];
-  const prepared: DocumentSyncPreparedUpdate[] = [];
+  const prepared: PreparedBaselineSegment[] = [];
   for (const [index, segment] of input.segments.entries()) {
     const baseline: DocumentBaselineSegmentFields = {
       baselineId: input.baselineId,

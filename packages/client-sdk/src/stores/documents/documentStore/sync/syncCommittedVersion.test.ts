@@ -9,9 +9,9 @@ import {
 } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
-  createRotationRecoveryRuntime,
+  createRemoteHistoryRuntime,
   persistFullHistoryDocument,
-} from "../../../../../test/helpers/workflows/rotationRecoveryRuntime";
+} from "../../../../../test/helpers/workflows/remoteHistoryRuntime";
 import { planPeerRefusalRecovery } from "../../../../data/documents/shared/sync/peerRefusalRecovery";
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
 import type { PendingUpdateRecord } from "../../../../data/persistence/documents/records";
@@ -98,7 +98,7 @@ test("a pull and an acknowledgement each raise what the record saw committed", a
       localId: documentId,
     });
     behind.free();
-    const runtime = createRotationRecoveryRuntime({
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture,
       requireRawHistory: false,

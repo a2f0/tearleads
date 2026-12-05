@@ -40,12 +40,7 @@ test("retry after a lost unlink response settles the verified remote epoch", asy
     passes: 2,
   });
   expect(fixture.passes.map((pass) => pass.syncedCount)).toEqual([0, 1]);
-  expect(fixture.submittedOperations).toEqual([
-    "preflight",
-    "link",
-    "unlink",
-    "preflight",
-  ]);
+  expect(fixture.submittedOperations).toEqual(["link", "unlink"]);
   expect(fixture.pendingIntents).toEqual([]);
   expect(fixture.persistedDocument?.accessEpoch).toBe(3);
   expect(fixture.relinkInputs[1]?.accessStateHash).toBeTruthy();

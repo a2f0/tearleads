@@ -8,7 +8,6 @@ import { reportAndRethrowKeyingVerificationError } from "../../../data/shared/se
 import {
   type DocumentLinkSetFailureHandler,
   type DocumentRecord,
-  DocumentRotationUnavailableError,
   defaultDocumentsPersistence,
 } from "../../documents";
 import { availableDocumentLinkIntent } from "../documentLinks/availableDocumentLinkIntent";
@@ -32,7 +31,6 @@ import {
 } from "./documentMoveFailure";
 import { recordPendingDocumentMoveIntentError } from "./documentMoveIntentErrors";
 import { settleDocumentMoveIntent } from "./documentMoveIntentSettlement";
-import { moveWithRotationProof } from "./documentMoveRotationProof";
 import { moveWithVanishedContainerRefresh } from "./documentMoveVanishedRefresh";
 
 type DocumentMoveIntentReplayResult =
@@ -140,45 +138,30 @@ async function persistMovedDocumentReplay<TRuntime>(input: {
   });
 }
 
-async function movePendingDocumentIntent<TRuntime>(input: {
+async function movePendingDocumentIntent(input: {
   existingContainerId: string | null | undefined;
-  host: DocumentMoveIntentSyncHost<TRuntime>;
   isCurrent: () => boolean;
   intent: DocumentMoveIntentRecord;
   onFailure: DocumentLinkSetFailureHandler;
   state: DocumentMoveIntentSyncState;
 }) {
-  // Adding links keeps the content key and needs no full-history rotation proof.
   const linkOnly = input.intent.intentType === DOCUMENT_LINK_INTENT_TYPE;
-  const move = (
-    rotationSnapshot: Uint8Array,
-    onFailure: DocumentLinkSetFailureHandler,
-  ) =>
-    moveRemoteContainerDocument({
-      linkOnly,
-      additionalLinkContainerIds: input.intent.additionalLinkContainerIds,
-      removedLinkContainerIds: input.intent.removedLinkContainerIds,
-      currentContainerId:
-        input.intent.sourceContainerId ??
-        input.existingContainerId ??
-        input.intent.targetContainerId,
-      documentId: input.intent.documentId,
-      isCurrent: input.isCurrent,
-      noteId: input.intent.localId,
-      onFailure,
-      replaceLinkedContainers: input.intent.replaceLinkedContainers,
-      resolveProjectionUserKey: input.state.resolveProjectionUserKey,
-      rotationSnapshot,
-      runtime: input.state.runtime,
-      targetContainerId: input.intent.targetContainerId,
-    });
-  if (linkOnly && !input.intent.removedLinkContainerIds?.length) {
-    return move(new Uint8Array(), input.onFailure);
-  }
-  return moveWithRotationProof({
-    ...input,
-    attempt: move,
-    log: (message) => input.state.runtime.util.log(message),
+  return moveRemoteContainerDocument({
+    linkOnly,
+    additionalLinkContainerIds: input.intent.additionalLinkContainerIds,
+    removedLinkContainerIds: input.intent.removedLinkContainerIds,
+    currentContainerId:
+      input.intent.sourceContainerId ??
+      input.existingContainerId ??
+      input.intent.targetContainerId,
+    documentId: input.intent.documentId,
+    isCurrent: input.isCurrent,
+    noteId: input.intent.localId,
+    onFailure: input.onFailure,
+    replaceLinkedContainers: input.intent.replaceLinkedContainers,
+    resolveProjectionUserKey: input.state.resolveProjectionUserKey,
+    runtime: input.state.runtime,
+    targetContainerId: input.intent.targetContainerId,
   });
 }
 
@@ -378,7 +361,6 @@ async function trySyncPendingDocumentMoveIntent<TRuntime>(input: {
       attempt: (onFailure) =>
         movePendingDocumentIntent({
           existingContainerId: existingDocument.containerId,
-          host,
           isCurrent: input.isCurrent,
           intent: available.intent,
           onFailure,
@@ -427,10 +409,6 @@ async function trySyncPendingDocumentMoveIntent<TRuntime>(input: {
     if (!input.isCurrent()) return "abandoned";
     const message = errorMessage(error);
     await recordPendingDocumentMoveIntentError({
-      // A device that starts no rotation of the document parks the move as
-      // a denial: it replays once a launch, not every pass, and other
-      // members can still move the document (#3194).
-      denied: error instanceof DocumentRotationUnavailableError,
       documentId: intent.documentId,
       expectedIntentId: intent.id,
       expectedUpdatedAt: intent.updatedAt,

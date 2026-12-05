@@ -296,14 +296,9 @@ SDK's own pulls there isolate an update that kills the process but never void
 it. Inline callbacks pass
 `verification` to `buildMaterializedContainerRekeyPlan(...)`, including
 chains; sync derives successor targets and coded retries. Preserve
-`KeyingVerificationError`; missing [raw-history](../../sync/raw-document-history-recovery.md)
-epochs throw `DocumentRawHistoryUnavailableError`.
-
-A request may pass `pullBeforeHeal`. When the API refuses a stale-bundle heal
-with `document_sync_checkpoint_coverage_conflict`, the pass calls it and
-returns `null`; returning `true` promises a pull-only pass
-(`deferQueuedWrites`) and another sync: the pass records no terminal failure
-and is abandoned as `heal-awaits-pull`.
+`KeyingVerificationError`; missing historical content-key epochs during
+[history verification](./document-history.md#verifying-history) throw
+`DocumentRawHistoryUnavailableError`.
 
 A request may pass `rebaseOntoFreshPeer`, a `DocumentPeerRebaser`. When the
 API refuses the pass with `document_sync_peer_owned` or

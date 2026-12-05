@@ -10,7 +10,7 @@ import {
   createInternalRuntimeFixture,
   createWorkflowInputFixture,
 } from "../workflows/internalRuntimeFixtures";
-import { persistFullHistoryDocument } from "../workflows/rotationRecoveryRuntime";
+import { persistFullHistoryDocument } from "../workflows/remoteHistoryRuntime";
 
 export async function createPlacementCommitFixture() {
   const db = await createFileBackedSql();
@@ -69,7 +69,6 @@ export async function createPlacementCommitFixture() {
         replaceLinkedContainers: true,
       }),
     link: () => documentLinks.linkDocumentToContainer(common),
-    // The local enqueue/commit below is downstream of unlink's rotation proof.
     // Keep the real store commit bridge; do not fake a transaction or a relink.
     unlink: () =>
       removeDocumentLinkLocally({

@@ -206,9 +206,6 @@ test("purgeContainerTree unlinks extra internal links before remote purge", asyn
         loadContainerMetadataState: async (_execSql, id) =>
           containerState(id, id === "trashed" ? null : "trashed"),
       },
-      prepareDocumentRotationSnapshot: async () => {
-        throw new Error("Unexpected rotation snapshot preparation");
-      },
       resolveProjectionUserKey: async () => null,
       rootContainerId: "trashed",
       runtime: { infra: { execSql } } as never,
@@ -278,7 +275,6 @@ test("purgeContainerTree stops at the next document when its generation expires"
         loadContainerMetadataState: async (_execSql, id) =>
           containerState(id, id === "trashed" ? null : "trashed"),
       },
-      prepareDocumentRotationSnapshot: async () => null,
       resolveProjectionUserKey: async () => null,
       rootContainerId: "trashed",
       runtime: { infra: { execSql } } as never,
@@ -357,7 +353,6 @@ test("purgeContainerTree reports zero completions after a later unlink fails", a
         loadContainerMetadataState: async (_execSql, id) =>
           containerState(id, id === "trashed" ? null : "trashed"),
       },
-      prepareDocumentRotationSnapshot: async () => null,
       resolveProjectionUserKey: async () => null,
       rootContainerId: "trashed",
       runtime: { infra: { execSql: database.execSql } } as never,
@@ -429,9 +424,6 @@ test("purgeContainerTree unlinks a secondary-linked document whose primary folde
         listUnsyncedMoveIntents: async () => [],
         loadContainerMetadataState: async (_execSql, id) =>
           containerState(id, null),
-      },
-      prepareDocumentRotationSnapshot: async () => {
-        throw new Error("Unexpected rotation snapshot preparation");
       },
       resolveProjectionUserKey: async () => null,
       rootContainerId: "trashed",

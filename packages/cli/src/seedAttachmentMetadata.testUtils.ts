@@ -16,6 +16,7 @@ import {
   exportUpdatesSince,
   getUpdateVersionVectors,
   importSnapshot,
+  importUpdates,
 } from "@tearleads/loro";
 
 /** Publish a content-only edit so the active binding generation stays fixed. */
@@ -29,6 +30,25 @@ export async function restoreAttachmentMetadata(
   );
 }
 
+async function restorePersistedLoroDocument(
+  historyRestoreState: Awaited<
+    ReturnType<typeof defaultDocumentsPersistence.loadHistoryRestoreState>
+  >,
+) {
+  const doc = await createDocument(crypto.randomUUID());
+  if (!historyRestoreState) return doc;
+  importSnapshot(doc, Buffer.from(historyRestoreState.snapshot, "base64"));
+  if (historyRestoreState.tailUpdates.length > 0) {
+    importUpdates(
+      doc,
+      historyRestoreState.tailUpdates.map((entry) =>
+        Buffer.from(entry.updateData, "base64"),
+      ),
+    );
+  }
+  return doc;
+}
+
 export async function publishSeedEdit(
   sdk: Tearleads,
   store: DocumentStore,
@@ -38,12 +58,6 @@ export async function publishSeedEdit(
   const { documentId } = store.getSnapshot();
   const author = resolveDocumentCreateAuthor(runtime);
   if (!documentId || !author) throw new Error("Missing document author");
-  const doc = await createDocument(crypto.randomUUID());
-  importSnapshot(doc, await store.assertCanRotateContentKey("prove"));
-  const before = encodeVersionVector(doc);
-  edit(doc);
-  const update = exportUpdatesSince(doc, before);
-  const id = crypto.randomUUID();
   const localId = await sdk.documents.findLocalIdByDocumentId(documentId);
   const execSql = runtime.infra.execSql;
   const userKeys = runtime.crypto.userEncryptionSecretKeys;
@@ -53,6 +67,16 @@ export async function publishSeedEdit(
       : runtime.crypto.encapsulationKeyPair?.secretKey;
   if (!localId || !encapsulationSecretKey)
     throw new Error("Missing document keys");
+  const { document: persistedState, historyRestoreState } =
+    await defaultDocumentsPersistence.loadDocumentWithHistoryRestoreState(
+      execSql,
+      localId,
+    );
+  const doc = await restorePersistedLoroDocument(historyRestoreState);
+  const before = encodeVersionVector(doc);
+  edit(doc);
+  const update = exportUpdatesSince(doc, before);
+  const id = crypto.randomUUID();
   const result = await new RemoteDocumentService({
     api: runtime.apiClient,
     execSql,
@@ -61,10 +85,7 @@ export async function publishSeedEdit(
     author,
     documentId,
     localVersionVector: encodeVersionVector(doc),
-    persistedState: await defaultDocumentsPersistence.loadDocument(
-      execSql,
-      localId,
-    ),
+    persistedState,
     pendingUpdates: [
       {
         id,

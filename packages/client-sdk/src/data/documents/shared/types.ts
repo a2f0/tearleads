@@ -27,7 +27,6 @@ import type {
 import type { ContainerMutationAuthor } from "../../containers/shared/types";
 import type { DocumentRecord } from "../../persistence/documents/records";
 import type { DocumentDekLogApi } from "./documentDek/documentDekLogFetch";
-import type { DocumentBaselineStageApi } from "./sync/baselineStageApi";
 import type { DocumentSyncSubmitFailure } from "./sync/syncSubmitFailure";
 
 export {
@@ -221,27 +220,15 @@ export type DocumentLinkSetFailureHandler = (
   failure: DocumentLinkSetMutationFailure,
 ) => void;
 
-/**
- * `prove` pulls and verifies the document's full history. `reuse` returns the
- * store's last completed proof while the same local document still sits at
- * that proof's version vector, and proves otherwise; only a caller the server
- * re-checks (an unlink's rotation baseline) may reuse.
- */
-export type DocumentRotationProofMode = "prove" | "reuse";
-
 type DocumentLinkSetMutationResult =
   | { readonly data: DocumentLinkSetMutationResponse; readonly ok: true }
   | (DocumentLinkSetMutationFailure & {
-      /** What a refused commit of a staged baseline means for its stage. */
-      readonly baselineStageCode?: string | undefined;
       readonly ok: false;
       /** The host report a `reportErrors: false` request withheld. */
       readonly report?: (() => void) | undefined;
     });
 
-export interface DocumentLinkSetMutationApi
-  extends Partial<DocumentBaselineStageApi>,
-    Partial<DocumentDekLogApi> {
+export interface DocumentLinkSetMutationApi extends Partial<DocumentDekLogApi> {
   getBlobBytes(
     blobId: string,
     options?: { readonly stillCurrent?: (() => boolean) | undefined },

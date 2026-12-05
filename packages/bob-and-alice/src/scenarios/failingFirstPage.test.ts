@@ -1,15 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { readDocument, readText } from "../harness/documentReads";
+import type { Exchange, ObservedRequest } from "../harness/transport";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
-import {
-  documentSync,
-  largeText,
-  observedSyncs,
-  servedBaselineSegments,
-  unlinkBaselineSegments,
-  withoutFirstBaselineSegments,
-} from "./baselineGroup.testUtils";
 
 let world: World | null = null;
 afterEach(() => {
@@ -20,15 +13,61 @@ afterEach(() => {
 const CONFLICT = "document_sync_update_id_conflict";
 const FAILING_PASSES = 7;
 
-// A device sends its queued write with a pull whose first page serves a
-// rotation baseline without its first segment. The reader fails that page
-// (#3238), after the API committed the write. The device settles nothing
-// from a failed page, so the write stays queued and goes out again on every
-// pass. Each resend is encrypted again, so the API refuses the reused update
-// id with a conflict, and the pass falls back to a read-only recovery pull,
-// which fails on the same page: two requests a pass, and no second commit.
-// Once the server serves the baseline whole, the recovery pull settles the
-// write by its content.
+function field(body: unknown, name: string): unknown {
+  return typeof body === "object" && body !== null
+    ? Reflect.get(body, name)
+    : undefined;
+}
+
+function list(body: unknown, name: string): unknown[] {
+  const value = field(body, name);
+  return Array.isArray(value) ? value : [];
+}
+
+function documentSync(documentId: string) {
+  return (request: ObservedRequest): boolean =>
+    request.method === "POST" &&
+    request.path.endsWith(`/documents/${documentId}/sync`);
+}
+
+function observedSyncs(history: readonly Exchange[], documentId: string) {
+  return history
+    .filter(documentSync(documentId))
+    .filter((exchange) => exchange.status !== undefined)
+    .map((exchange) => ({
+      errorCode: exchange.errorCode,
+      outgoing: list(exchange.body, "outgoingUpdates").length,
+      status: exchange.status,
+    }));
+}
+
+// Trips `readPullContinuation`'s tracked-LSN validation (`commitLsn` is required
+// whenever `commitLsnMode === "tracked"` and `hasMore` is true) so the first
+// page fails validation after the API already committed the outgoing write.
+function withMissingPageCheckpoint(body: unknown): unknown {
+  if (typeof body !== "object" || body === null) return body;
+  const pullPage = field(body, "pullPage");
+  if (typeof pullPage !== "object" || pullPage === null) return body;
+  return {
+    ...body,
+    commitLsn: null,
+    commitLsnMode: "tracked",
+    pullPage: {
+      ...pullPage,
+      hasMore: true,
+      nextCursor: "withheld-checkpoint",
+    },
+  };
+}
+
+// A device sends its queued write with a pull whose first page fails
+// continuation validation after the API committed the write. The device
+// settles nothing from a failed page, so the write stays queued and goes out
+// again on every pass. Each resend is encrypted again, so the API refuses the
+// reused update id with a conflict, and the pass falls back to a read-only
+// recovery pull, which fails on the same page: two requests a pass, and no
+// second commit. Once the server serves the page whole, the recovery pull
+// settles the write by its content.
 test("a write sent with a failing first page commits once and settles when the page is whole", async () => {
   world = await World.create();
   const alice = await world.register("alice");
@@ -49,21 +88,20 @@ test("a write sent with a failing first page commits once and settles when the p
   if (!store) throw device.failure("cannot open the document");
   expect(store.getSnapshot().text).toBe("seed\n");
 
-  // While Bob's device is away, Alice writes a history that takes several
-  // segments and unlinks, so her baseline carries operations it lacks.
+  // While Bob's device is away, Alice edits and unlinks so Bob's projection
+  // is stale and the server holds updates Bob lacks.
   device.setOnline(false);
-  const history = `seed\n${largeText(5)}`;
+  const history = "seed\nalice\n";
   await world.editDocument(alice, document, history);
   await world.unlinkDocument(alice, document, handoff);
-  expect(unlinkBaselineSegments(owner.transport.history)).toBeGreaterThan(1);
 
   await store.setText("seed\nbob\n");
   let withheld = true;
   let failedPages = 0;
   device.transport.rewriteResponses(documentSync(documentId), (body) => {
-    if (!withheld || servedBaselineSegments(body) === 0) return body;
+    if (!withheld) return body;
     failedPages += 1;
-    return withoutFirstBaselineSegments(body);
+    return withMissingPageCheckpoint(body);
   });
   const before = observedSyncs(device.transport.history, documentId).length;
   const passes = () =>
@@ -112,7 +150,7 @@ test("a write sent with a failing first page commits once and settles when the p
   expect(committed).toContain("bob\n");
   expect(committed).toContain(history.slice("seed\n".length));
 
-  // The server serves the baseline whole: the recovery pull settles the row.
+  // The server serves the page whole: the recovery pull settles the row.
   withheld = false;
   await until(async () => {
     await pass();

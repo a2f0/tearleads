@@ -117,9 +117,15 @@ derives fresh container and document IDs for the replacement organization:
   folders hydrate as fresh shares alongside the archived pre-purge local copy.
 
 The SDK streams each verified attachment into the local blob store, then
-rebuilds and migrates the database inside a SQLite transaction. If that
-transaction fails, SQLite rolls it back and the SDK attempts to undo each
-attachment write. Only the bytes included in the file can be recovered from it.
+rebuilds and migrates the database inside a SQLite transaction. Restoring a v19
+backup taken before local schema step 22 forward-migrates its local schema
+inside that same transaction (schema step 22 drops the retired pre-C1
+`document_rotation_availability` and `document_staged_baseline_uploads` tables
+and clears any legacy `rotation` Loro window markers, since document history
+recovery now uses writer-signed DEK keyrings directly rather than local
+rotation-baseline staging). If that transaction fails, SQLite rolls it back and
+the SDK attempts to undo each attachment write. Only the bytes included in the
+file can be recovered from it.
 [Database restore](../packages/client-sdk/src/workflows/backup/backupDatabase.ts),
 [restore workflow](../packages/client-sdk/src/workflows/backup/restoreBackup.ts),
 and [purge checkpoint rules](../formal/backup-restore/TerminalAnchors.md).

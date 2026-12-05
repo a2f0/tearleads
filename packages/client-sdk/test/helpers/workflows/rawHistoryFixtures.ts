@@ -4,7 +4,12 @@ import {
   verifyDocumentContentKeyKeyringEntry,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { createDocument, encodeVersionVector } from "@tearleads/loro";
+import {
+  createDocument,
+  encodeVersionVector,
+  exportAllUpdates,
+  getUpdateVersionVectors,
+} from "@tearleads/loro";
 import { asContainerMutationFixture } from "@tearleads/test-utils";
 import type { DocumentContentKeyBundleResponse } from "@tearleads/validators/response";
 import { sealRotatedDocumentContentKeyBundleArtifacts } from "../../../src/data/documents/shared/documentDek";
@@ -16,54 +21,22 @@ import type { ExecSql } from "../../../src/data/sqlite/sqlSchema";
 import type { createRemoteHistoryFixture } from "../../../src/stores/documents/documentStore/documentStore.testFixtures";
 import { buildMaterializedDocumentSyncPlan } from "../../../src/workflows/documents/syncPlan/syncPlanMaterial";
 import { createMutationResponseFromRequest } from "../data/containerFixtures";
-import { createSyncResponse } from "../data/documentFixtures";
+import {
+  createPendingUpdateRecord,
+  createSyncResponse,
+} from "../data/documentFixtures";
 import { createContainerMutationServiceFixture } from "./containerMutationServiceFixture";
-import { persistFullHistoryDocument } from "./rotationRecoveryRuntime";
-import { createServedRotationBaseline } from "./servedRotationBaseline";
+import { persistFullHistoryDocument } from "./remoteHistoryRuntime";
 
 type RemoteHistoryFixture = Awaited<
   ReturnType<typeof createRemoteHistoryFixture>
 >;
-type FixtureDocument = Awaited<ReturnType<typeof createDocument>>;
 
 /**
- * A rotation baseline of `document` in one segment, signed by the fixture's
- * author, as the server would serve it. `updateId` names the segment.
- */
-export async function createRotationBaselineUpdate(
-  fixture: RemoteHistoryFixture,
-  updateId: string,
-  document: FixtureDocument,
-) {
-  const plan = await buildMaterializedDocumentSyncPlan({
-    author: fixture.author,
-    localVersionVector: null,
-    pendingUpdates: [],
-    targetSecretKey: fixture.secretKey,
-    trustedLocalProjection: true,
-    writerProjection: fixture.writerProjection,
-  });
-  const baseline = await createServedRotationBaseline({
-    author: fixture.author,
-    contentKey: plan.contentKey,
-    document,
-    plan: plan.plan,
-    segmentIds: [updateId],
-    writerProjection: fixture.writerProjection,
-  });
-  return {
-    response: await createSyncResponse(plan.plan, {
-      acceptedOutgoingUpdateIds: [],
-      updates: baseline.updates,
-    }),
-  };
-}
-
-/**
- * A rotation baseline whose history reuses the honest writer's operation
+ * A forged update whose history reuses the honest writer's operation
  * ids, at the honest history's version, with other content.
  */
-export async function createForgedRotationBaseline(
+export async function createForgedHistoryUpdate(
   fixture: RemoteHistoryFixture,
   updateId: string,
 ) {
@@ -75,9 +48,26 @@ export async function createForgedRotationBaseline(
   expect(encodeVersionVector(forgedDocument)).toBe(
     encodeVersionVector(fixture.remoteDocument),
   );
+  const update = exportAllUpdates(forgedDocument);
+  const plan = await buildMaterializedDocumentSyncPlan({
+    author: fixture.author,
+    localVersionVector: null,
+    pendingUpdates: [
+      createPendingUpdateRecord({
+        id: updateId,
+        updateData: bytesToBase64(update),
+        ...getUpdateVersionVectors(update),
+      }),
+    ],
+    targetSecretKey: fixture.secretKey,
+    trustedLocalProjection: true,
+    writerProjection: fixture.writerProjection,
+  });
   return {
     document: forgedDocument,
-    ...(await createRotationBaselineUpdate(fixture, updateId, forgedDocument)),
+    response: await createSyncResponse(plan.plan, {
+      acceptedOutgoingUpdateIds: [],
+    }),
   };
 }
 

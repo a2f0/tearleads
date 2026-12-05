@@ -23,19 +23,10 @@ export async function buildRemoteDocumentSyncPlan(input: {
   projection: DocumentWriterProjectionResponse;
   sync: RemoteDocumentSyncPass;
 }) {
-  // Repairing this document's own container moves its key target hash, which
-  // marks the content-key bundle stale. Only a pass that can build a rotation
-  // snapshot is able to heal that; rotation settlement deliberately cannot
-  // (`syncRequest.ts` omits the builder for `allowRecoveryBaseline: false`), so
-  // repairing there would trade a classified "ancestor repair required" failure
-  // for an unhealable bundle — after a standalone prefix may already have been
-  // committed. Such a pass is left to fail as it did before automatic repair.
-  const canHealStaleBundle = input.sync.buildRotationSnapshot !== undefined;
   let automaticPlans = input.preparedRekeys;
   if (
     input.pendingUpdates.length &&
     !input.sync.buildContainerRekeys &&
-    canHealStaleBundle &&
     automaticPlans === undefined
   ) {
     const batch = await buildAutomaticContainerRekeys(
@@ -75,8 +66,6 @@ export async function buildRemoteDocumentSyncPlan(input: {
   }
   return buildMaterializedDocumentSyncPlan({
     author: input.sync.author,
-    baselineStageApi: input.sync.apiClient,
-    buildRotationSnapshot: input.sync.buildRotationSnapshot,
     containerRekeys: rekeyPlans?.map(({ plan }) => plan.request),
     dekLogApi: extractDocumentDekLogApi(input.sync.apiClient),
     execSql: input.sync.execSql,
@@ -93,7 +82,6 @@ export async function buildRemoteDocumentSyncPlan(input: {
     persistVerificationCheckpoints: rekeyPlans?.length ? false : undefined,
     processedThroughUpdateId: input.processedThroughUpdateId,
     pullCursor: input.pullCursor,
-    rotationBaselineSegmentSizes: input.sync.rotationBaselineSegmentSizes,
     signedAt: input.sync.signedAt,
     targetSecretKey: input.sync.targetSecretKey,
     writerProjection,

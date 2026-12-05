@@ -18,10 +18,7 @@ import { isKeyingVerificationError } from "../../../data/shared/securityIncident
 import { refreshSyncAttemptWriterProjection } from "../syncFailures";
 import { DocumentRawHistoryUnavailableError } from "../syncPlan/syncContentKeys";
 import { extractDocumentDekLogApi } from "../syncPlan/syncHistoricalContentKeys";
-import {
-  hasDeferredPendingUpdatesAfterSubmit,
-  responseAcceptedRecoveryBaseline,
-} from "../syncPlan/syncPlanRequestBounds";
+import { hasDeferredPendingUpdatesAfterSubmit } from "../syncPlan/syncPlanRequestBounds";
 import { withPullCompletion } from "./pullOutcome";
 import type { RemoteDocumentSyncPass } from "./remoteDocumentSyncPass";
 import { syncRemoteDocumentResultFromResponse } from "./syncResponseResult";
@@ -49,13 +46,8 @@ export function applyAcceptedHealSideEffects(input: {
   response: DocumentSyncResponse;
   stillCurrent: RemoteDocumentSyncPass["stillCurrent"];
 }): void {
-  const acceptedHeal =
-    (input.materializedPlan.rotationBaselineUpdateIds?.length ?? 0) > 0
-      ? responseAcceptedRecoveryBaseline(input.materializedPlan, input.response)
-      : true;
   if (
     !input.materializedPlan.healedStaleContentKeyBundle ||
-    !acceptedHeal ||
     input.stillCurrent?.() === false
   ) {
     return;
@@ -112,18 +104,15 @@ async function submittedDocumentSyncResult(
     {
       ...result,
       hasDeferredPendingUpdates:
-        input.sync.deferQueuedWrites === true
-          ? false
-          : (input.materializedPlan.plan.request.pullCursor !== undefined &&
-              input.pendingUpdateIds.length > 0 &&
-              result.exhaustedPendingUpdateCount === 0) ||
-            hasDeferredPendingUpdatesAfterSubmit({
-              acceptedRecoveryBaseline: result.acceptedRecoveryBaseline,
-              exhaustedPendingUpdateCount: result.exhaustedPendingUpdateCount,
-              pendingUpdateIds: input.pendingUpdateIds,
-              rekeyedPendingUpdateIds: result.rekeyedPendingUpdateIds,
-              settledPendingUpdateIds: result.settledPendingUpdateIds,
-            }),
+        (input.materializedPlan.plan.request.pullCursor !== undefined &&
+          input.pendingUpdateIds.length > 0 &&
+          result.exhaustedPendingUpdateCount === 0) ||
+        hasDeferredPendingUpdatesAfterSubmit({
+          exhaustedPendingUpdateCount: result.exhaustedPendingUpdateCount,
+          pendingUpdateIds: input.pendingUpdateIds,
+          rekeyedPendingUpdateIds: result.rekeyedPendingUpdateIds,
+          settledPendingUpdateIds: result.settledPendingUpdateIds,
+        }),
     },
     input.pullComplete,
   );

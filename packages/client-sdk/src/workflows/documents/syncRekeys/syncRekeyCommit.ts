@@ -5,7 +5,7 @@ const textEncoder = new TextEncoder();
 
 /**
  * Identifies one logical inline-rekey flush across plan rematerialization.
- * Rotation baselines and signed rekey events can be freshly randomized on a
+ * Rotated content-key bundles and signed rekey events can be freshly randomized on a
  * retry. The durable FIFO head and pre-rekey projection stay stable even when
  * a new local edit is appended to the queue after a response is lost.
  */

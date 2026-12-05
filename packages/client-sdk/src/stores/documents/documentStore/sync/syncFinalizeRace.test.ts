@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { createDocument, getTextValue, importSnapshot } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
-  createRotationRecoveryRuntime,
+  createRemoteHistoryRuntime,
   persistFullHistoryDocument,
-} from "../../../../../test/helpers/workflows/rotationRecoveryRuntime";
+} from "../../../../../test/helpers/workflows/remoteHistoryRuntime";
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
 import { DocumentRecordRepository } from "../../../../data/persistence/documents/records";
 import type { DocumentsPersistence } from "../../../../workflows/documents";
@@ -45,7 +45,7 @@ test("a superseded finalize keeps its signal and requests another pass", async (
       commitLsnMode: "tracked" as const,
       cursor: "other-pane-page-2",
     };
-    const runtime = createRotationRecoveryRuntime({
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture,
       requireRawHistory: false,
@@ -212,7 +212,7 @@ for (const typeDuringClaim of [false, true]) {
         execSql,
         localId,
       });
-      const runtime = createRotationRecoveryRuntime({
+      const runtime = createRemoteHistoryRuntime({
         execSql,
         fixture,
         requireRawHistory: false,

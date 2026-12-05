@@ -7,28 +7,23 @@ import {
   exportFullHistorySnapshot,
 } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { deriveDocumentContentKeyCommitment } from "../../data/documents/shared/sync/contentKeyCommitment";
 import { documentVerdictJudge } from "../../data/documents/shared/sync/documentUpdateVerdict";
 import { DocumentListingRevalidationRepository } from "../../data/persistence/documents/documentListingRevalidationRepository";
-import { saveDocumentStagedBaselineUpload } from "../../data/persistence/documents/records/documentBaselineStagePersistence";
 import { recordDocumentSyncVerdictsInTransaction } from "../../data/persistence/documents/records/documentSyncVerdictPersistence";
 import {
   writeLoroIsolationInTransaction,
   writeLoroWindowInTransaction,
 } from "../../data/persistence/documents/records/loroWindowPersistence";
-import { writeRotationAvailabilityInTransaction } from "../../data/persistence/documents/records/rotationAvailabilityPersistence";
 import { clientSqlTables } from "../../data/sqlite/schema";
 import { getClientSQLitePersistenceRuntime } from "../../data/sqlite/sqlitePersistenceRuntime";
 import { type ExecSql, ensureSqlTables } from "../../data/sqlite/sqlSchema";
 import { coversMetadataUpdateCount } from "../container-contents/metadata/metadataSyncVerdicts";
-import { getOrCreateStagedBaselineUploads } from "../documents/baselineStage/stagedBaselineUploads";
 import { claimThenReadDocumentSyncPageLimit } from "../documents/sync/loroWindows";
 import {
   readProcessedCursorForSync,
   readProcessedCursorForVersion,
   recordCommittedDocumentSeedProgress,
 } from "../documents/sync/processedCursor";
-import { claimThenAssertDocumentRotationAvailable } from "../documents/sync/rotationAvailability";
 import { clearRemoteSyncState } from "./remoteReset";
 
 const ORG_ID = "11111111-1111-4111-8111-111111111111";
@@ -41,7 +36,6 @@ const PRE_PURGE_META_UPDATE_ID = "55555555-5555-4555-8555-555555555552";
 const PRE_PURGE_VOID_UPDATE_ID = "55555555-5555-4555-8555-555555555553";
 const POST_PURGE_DOC_SEED_ID = "66666666-6666-4666-8666-666666666661";
 const POST_PURGE_META_SEED_ID = "66666666-6666-4666-8666-666666666662";
-const STAGED_BASELINE_ID = "77777777-7777-4777-8777-777777777777";
 const OLD_HEAD = "a".repeat(64);
 const NEW_HEAD = "b".repeat(64);
 
@@ -64,7 +58,7 @@ async function countRows(table: string): Promise<number> {
   return Number(Reflect.get(rows[0] ?? {}, "count") ?? 0);
 }
 
-test("clearRemoteSyncState clears document sync verdicts, Loro isolation, rotation lockout, listing debt, and staged baseline uploads", async () => {
+test("clearRemoteSyncState clears document sync verdicts, Loro isolation, and listing debt", async () => {
   const now = "2026-11-28T10:00:00.000Z";
   const judge = documentVerdictJudge();
 
@@ -212,17 +206,6 @@ test("clearRemoteSyncState clears document sync verdicts, Loro isolation, rotati
       suspects: [PRE_PURGE_DOC_UPDATE_ID],
     },
   );
-  await writeRotationAvailabilityInTransaction(
-    db,
-    { appKind: "documents", localId: DOC_LOCAL_ID },
-    {
-      deaths: 3,
-      documentId: DOC_REMOTE_ID,
-      judge,
-      status: "unavailable",
-    },
-    now,
-  );
   const revalidations = new DocumentListingRevalidationRepository(execSql);
   await revalidations.request([
     {
@@ -233,29 +216,6 @@ test("clearRemoteSyncState clears document sync verdicts, Loro isolation, rotati
     },
   ]);
 
-  const prePurgeKey = new Uint8Array(32).fill(0xab);
-  await saveDocumentStagedBaselineUpload(execSql, {
-    baselineId: STAGED_BASELINE_ID,
-    contentKey: prePurgeKey,
-    contentKeyCommitment: await deriveDocumentContentKeyCommitment({
-      contentKey: prePurgeKey,
-      contentKeyEpoch: 2,
-      documentId: DOC_REMOTE_ID,
-    }),
-    contentKeyEpoch: 2,
-    documentId: DOC_REMOTE_ID,
-    headersSignedFor: null,
-    keyTargets: [
-      { containerId: CONTAINER_ID, containerKeyEpochId: "epoch-old" },
-    ],
-    linkSetEvent: undefined,
-    records: [],
-    signedAt: now,
-  });
-  const stagedUploads = getOrCreateStagedBaselineUploads(execSql);
-  await stagedUploads.ensureLoaded();
-  expect(stagedUploads.get(DOC_REMOTE_ID)).not.toBeNull();
-
   await clearRemoteSyncState(execSql, { organizationId: ORG_ID });
 
   expect(await countRows("document_sync_progress")).toBe(0);
@@ -263,10 +223,7 @@ test("clearRemoteSyncState clears document sync verdicts, Loro isolation, rotati
   expect(await countRows("document_peer_preemptions")).toBe(0);
   expect(await countRows("document_loro_windows")).toBe(0);
   expect(await countRows("document_loro_isolation")).toBe(0);
-  expect(await countRows("document_rotation_availability")).toBe(0);
   expect(await countRows("document_listing_revalidations")).toBe(0);
-  expect(await countRows("document_staged_baseline_uploads")).toBe(0);
-  expect(stagedUploads.get(DOC_REMOTE_ID)).toBeNull();
 
   // Simulate post-purge recovery reusing the reserved document IDs.
   await execSql(
@@ -339,13 +296,6 @@ test("clearRemoteSyncState clears document sync verdicts, Loro isolation, rotati
       version: userVersion,
     }),
   ).toBe(POST_PURGE_DOC_SEED_ID);
-  await expect(
-    claimThenAssertDocumentRotationAvailable({
-      documentId: DOC_REMOTE_ID,
-      execSql,
-      scope: { appKind: "documents", localId: DOC_LOCAL_ID },
-    }),
-  ).resolves.toBeUndefined();
   expect(
     await claimThenReadDocumentSyncPageLimit({
       documentId: DOC_REMOTE_ID,

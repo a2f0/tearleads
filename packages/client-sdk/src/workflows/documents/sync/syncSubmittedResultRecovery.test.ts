@@ -8,7 +8,6 @@ import {
 } from "../../../../test/helpers/data/documentFixtures";
 import { syncRemoteDocumentWithoutImportValidationForTest as syncRemoteDocument } from "../../../../test/helpers/workflows/documentSync";
 import { createMaterializedSyncFixture } from "../../../../test/helpers/workflows/materializedSyncFixture";
-import { createFullHistoryRotationSnapshot } from "../../../../test/helpers/workflows/staleBundleSyncFixture";
 import { emptyDocumentSyncImportVerdicts } from "../../../data/documents/shared/sync/documentUpdateVerdict";
 import { DocumentRawHistoryUnavailableError } from "../syncPlan/syncContentKeys";
 import { buildDocumentSyncPlan } from "../syncPlan/syncPlanIdentity";
@@ -116,7 +115,6 @@ test("raw submitted-result refresh keeps the frozen response plan", async () => 
     });
     const heal = await buildMaterializedDocumentSyncPlan({
       author: fixture.author,
-      buildRotationSnapshot: createFullHistoryRotationSnapshot,
       localVersionVector: null,
       pendingUpdates: [createPendingUpdateRecord()],
       targetSecretKey: fixture.secretKey,

@@ -84,7 +84,6 @@ for (const race of ["none", "move", "intent"] as const) {
         persistence,
         keepRootContainer: true,
         rootContainerId: parent.projection.containerId,
-        prepareDocumentRotationSnapshot: async () => null,
         resolveProjectionUserKey: createParentProjectionUserKeyResolver(parent),
         // Stop after the first real document operation: container deletion is
         // irrelevant to whether stale scope already destroyed its local note.

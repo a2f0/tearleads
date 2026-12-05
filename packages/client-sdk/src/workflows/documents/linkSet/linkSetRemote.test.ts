@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { type AccessEvent, generateKemSeedAndKeyPair } from "@tearleads/crypto";
-import { createDocument, exportFullHistorySnapshot } from "@tearleads/loro";
 import {
   createContainerWriterProjectionFixture,
   createMockApiClient,
@@ -377,9 +376,6 @@ test("relinkRemoteDocument rejects bad unlink target container signatures before
   signedEvent.signature = `${signature.slice(0, -1)}${
     signature.endsWith("A") ? "B" : "A"
   }`;
-  const rotationDocument = await createDocument("remote-unlink-rotation");
-  rotationDocument.getText("text").update("rotation state");
-  rotationDocument.commit();
   let unlinkCalled = false;
   const { close, execSql } = await createTestExecSql(
     "bad-unlink-target-signature",
@@ -413,7 +409,6 @@ test("relinkRemoteDocument rejects bad unlink target container signatures before
       documentId: linkedWriterProjection.documentId,
       operation: "unlink",
       resolveProjectionUserKey,
-      rotationSnapshot: exportFullHistorySnapshot(rotationDocument),
       targetContainerId: projection.containerId,
     }),
   ).rejects.toMatchObject({ code: "signature_mismatch" });

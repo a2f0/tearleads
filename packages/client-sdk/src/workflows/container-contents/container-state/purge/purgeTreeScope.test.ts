@@ -242,7 +242,6 @@ for (const scenario of [
           },
         },
         persistence: sqlContainerContentsPersistence,
-        prepareDocumentRotationSnapshot: async () => null,
         resolveProjectionUserKey: createParentProjectionUserKeyResolver(parent),
         runtime: state.runtime as ContainerContentsWorkflowRuntime,
         signal: controller.signal,

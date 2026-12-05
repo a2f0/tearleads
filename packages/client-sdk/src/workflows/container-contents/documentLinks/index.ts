@@ -75,7 +75,6 @@ export async function relinkRemoteContainerDocument(input: {
   /** A workflow root's token; each leg otherwise discovers on its own. */
   policyOperation?: PrincipalPolicyOperation | undefined;
   resolveProjectionUserKey: ProjectionUserKeyResolver;
-  rotationSnapshot?: Uint8Array | undefined;
   runtime: ContainerDocumentLinkRuntime;
   targetContainerId: string;
 }): Promise<RelinkRemoteDocumentResult | null> {
@@ -114,12 +113,9 @@ export async function relinkRemoteContainerDocument(input: {
       author,
       documentId,
       expectedSubtreeRoot: input.expectedSubtreeRoot,
-      onBaselineStageTrace: (line) =>
-        runtime.util.log(`Container contents: ${line}`),
       onFailure: input.onFailure,
       operation,
       resolveProjectionUserKey,
-      rotationSnapshot: input.rotationSnapshot,
       stillCurrent: input.isCurrent,
       targetContainerId,
       warmReferencedPrincipalPolicies: runtime.principalPolicies.createWarmer({
@@ -174,7 +170,6 @@ export async function unlinkRemoteContainerDocument(input: {
   onFailure?: DocumentLinkSetFailureHandler | undefined;
   policyOperation?: PrincipalPolicyOperation | undefined;
   resolveProjectionUserKey: ProjectionUserKeyResolver;
-  rotationSnapshot: Uint8Array;
   runtime: ContainerDocumentLinkRuntime;
   targetContainerId: string;
 }): Promise<RelinkRemoteDocumentResult | null> {

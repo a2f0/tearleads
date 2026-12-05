@@ -38,7 +38,7 @@ test("a document move whose unlink draws the first 402 stays partial with no err
   });
 
   expect(fixture.syncedCount).toBe(0);
-  expect(fixture.submittedOperations).toEqual(["preflight", "link"]);
+  expect(fixture.submittedOperations).toEqual(["link"]);
   expect(fixture.passes[0]?.remoteRequests).toContain("unlink");
   expect(gateChecks).toBe(2);
   expect(fixture.intentRows).toEqual([

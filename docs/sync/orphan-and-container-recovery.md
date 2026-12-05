@@ -6,9 +6,7 @@ How the client and server preserve and recover orphaned
 metadata, and documents racing deletion. This document expands the recovery
 paths referenced from [edge cases](./edge-cases.md) (rows 3, 4, and 21). For
 crash recovery across multi-request sync flows see
-[interruption safety](./interruption-safety.md); for rebuilding a document from
-raw Loro updates see
-[raw document-history recovery](./raw-document-history-recovery.md).
+[interruption safety](./interruption-safety.md).
 
 ## Orphaned documents and Explorer Recovery
 

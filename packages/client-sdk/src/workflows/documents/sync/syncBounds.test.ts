@@ -3,7 +3,6 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createDocument,
   exportAllUpdates,
-  exportFullHistorySnapshot,
   getUpdateVersionVectors,
 } from "@tearleads/loro";
 import {
@@ -12,28 +11,14 @@ import {
   createTestExecSql,
 } from "@tearleads/test-utils";
 import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
-import {
-  MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
-  MAX_DOCUMENT_SYNC_REQUEST_BYTES,
-} from "@tearleads/validators/util";
+import { MAX_DOCUMENT_SYNC_REQUEST_BYTES } from "@tearleads/validators/util";
 import {
   createPendingUpdateRecord,
   createSyncResponse,
   writerKeyResolver,
 } from "../../../../test/helpers/data/documentFixtures";
-import { SMALL_BASELINE_SEGMENTS } from "../../../../test/helpers/data/rotationBaselineFixtures";
 import { syncRemoteDocumentWithoutImportValidationForTest as syncRemoteDocument } from "../../../../test/helpers/workflows/documentSync";
-import { createLoroPendingUpdate } from "../../../../test/helpers/workflows/documentSyncFixtures";
 import { createMaterializedSyncFixture } from "../../../../test/helpers/workflows/materializedSyncFixture";
-import {
-  rotationBaselineDataCharacters,
-  segmentRotationSnapshot,
-} from "../../../../test/helpers/workflows/rotationBaselineGroup";
-import { createStagedHealHarness } from "../../../../test/helpers/workflows/stagedBaselineHeal";
-import {
-  createInterleavedHistoryDocument,
-  createStaleBundleSyncFixture,
-} from "../../../../test/helpers/workflows/staleBundleSyncFixture";
 import type { DocumentSyncSubmitFailure } from "../../../data/documents/shared/sync/syncSubmitFailure";
 import { ensureDocumentTables } from "../../../data/persistence/documents/records";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
@@ -125,48 +110,6 @@ test("conflict recovery re-keys only updates submitted by a bounded request", as
   expect(synced?.hasDeferredPendingUpdates).toBe(true);
 });
 
-// A heal's baseline goes whole or the heal does not go, so the group takes
-// its places in the request first and the queue fills what is left.
-test("a heal's baseline group takes its room ahead of a full queue", async () => {
-  const fixture = await createStaleBundleSyncFixture();
-  const document = await createInterleavedHistoryDocument("full-queue-heal");
-  const queuedEdit = await createLoroPendingUpdate("queued behind the heal");
-  const pendingUpdates = Array.from(
-    { length: MAX_DOCUMENT_SYNC_OUTGOING_UPDATES },
-    (_, index) => ({
-      ...queuedEdit,
-      id: `550e8400-e29b-41d4-a716-${String(index).padStart(12, "0")}`,
-    }),
-  );
-
-  const materialized = await buildMaterializedDocumentSyncPlan({
-    author: fixture.author,
-    buildRotationSnapshot: async () => exportFullHistorySnapshot(document),
-    localVersionVector: null,
-    pendingUpdates,
-    rotationBaselineSegmentSizes: SMALL_BASELINE_SEGMENTS,
-    signedAt: "2026-07-26T00:00:00.000Z",
-    targetSecretKey: fixture.secretKey,
-    trustedLocalProjection: true,
-    writerProjection: fixture.staleWriterProjection,
-  });
-
-  const segmentIds = materialized.rotationBaselineUpdateIds ?? [];
-  expect(segmentIds.length).toBeGreaterThan(2);
-  const queuedCount = MAX_DOCUMENT_SYNC_OUTGOING_UPDATES - segmentIds.length;
-  const { outgoingUpdates } = materialized.plan.request;
-  expect(outgoingUpdates.map(({ id }) => id)).toEqual([
-    ...segmentIds,
-    ...pendingUpdates.slice(0, queuedCount).map(({ id }) => id),
-  ]);
-  expect(
-    outgoingUpdates.map(({ baselineSegmentIndex }) => baselineSegmentIndex),
-  ).toEqual([
-    ...segmentIds.map((_, index) => index),
-    ...Array.from({ length: queuedCount }, () => undefined),
-  ]);
-});
-
 /**
  * A document of one insert of incompressible text, `slackBytes` short of the
  * plaintext that base64 turns into a whole request's worth of characters.
@@ -204,44 +147,6 @@ async function updateNearRequestLimit() {
   );
   return { ...getUpdateVersionVectors(update), updateData };
 }
-
-// A baseline is not trimmed to fit as a queue is: every segment the request
-// carries has to lead it. A group is cut to travel whole by its plaintext,
-// and the request's exact byte check is made once it is encrypted and
-// signed. One that fits the first and not the second is staged instead, so
-// the request carries only its final segment. It used to end in
-// `document_sync_request_too_large`.
-test("a heal whose baseline group fits only before it is encrypted goes through a stage", async () => {
-  const harness = await createStagedHealHarness();
-  // Each segment is framed apart, so the history leaves room for a few.
-  const document = await documentNearRequestLimit("near-limit-history", 2048);
-  const history = segmentRotationSnapshot({
-    purpose: "Near-limit history fixture",
-    snapshot: exportFullHistorySnapshot(document),
-  });
-  expect(history.segments.length).toBeGreaterThan(1);
-  const dataCharacters = rotationBaselineDataCharacters(history);
-  expect(dataCharacters).toBeLessThanOrEqual(MAX_DOCUMENT_SYNC_REQUEST_BYTES);
-  expect(dataCharacters).toBeGreaterThan(
-    MAX_DOCUMENT_SYNC_REQUEST_BYTES - 4096,
-  );
-
-  // The default segment sizes, as a host uses them.
-  const synced = await harness.heal(document, execSql, {});
-
-  expect(synced?.acceptedRecoveryBaseline).toBe(true);
-  expect(harness.terminalFailures).toEqual([]);
-  expect(harness.abandonedReasons).toEqual([]);
-  expect(harness.server.calls[0]).toBe("open");
-  expect(harness.server.committed).toHaveLength(1);
-  // Nothing was sent until the group was staged: one request commits it.
-  expect(harness.requests).toHaveLength(1);
-  const [request] = harness.requests;
-  expect(request?.baselineStageId).toBeDefined();
-  expect(
-    request?.outgoingUpdates.filter((update) => update.baselineId),
-  ).toHaveLength(1);
-}, 120_000);
 
 test("an encrypted update that cannot fit records a terminal queue failure", async () => {
   const {
@@ -290,7 +195,7 @@ test("an encrypted update that cannot fit records a terminal queue failure", asy
     "cannot fit within the request limit",
   );
   expect(abandonedReasons).toEqual([
-    "one queued update or operation cannot fit a document sync request, or the history needs more segments than a staged rotation baseline holds",
+    "one queued update cannot fit a document sync request",
   ]);
 });
 

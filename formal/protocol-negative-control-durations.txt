@@ -2,18 +2,9 @@
 # The check starts its runs in this order, and any run with no entry
 # before them; only the order matters. Regenerate with
 # bun run generate:protocol-durations <log>...
-486 recovery-publishes-after-generation-change
-407 recovery-retains-queued-checkpoints
-404 recovery-overwrites-winning-install
-317 writer-crosses-recovery-fence
-266 recovery-rebuilds-ordinary-updates-alone
 105 stage-promotion-reuses-blob-id
 66 document-listing-forgets-durable-debt
 65 stage-cleanup-strands-fenced-claims
-28 recovery-never-finishes-verified-install
-12 recovery-rebuilds-local-checkpoints
-12 recovery-rebuilds-unsettled-checkpoints
-9 recovery-fails-on-void
 5 content-key-commitment-aead-failure-holds
 5 document-lane-forgets-durable-request
 5 document-listing-drops-closed-store-hint

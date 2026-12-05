@@ -21,11 +21,9 @@ function voidReports(device: { errors: readonly { message: unknown }[] }) {
 
 // Every committed update of the document declares an operation its payload
 // does not carry, so a reader voids all of them and holds an empty document.
-// Its history holds no operation, and before #3194 that meant no baseline:
-// the unlink went without one, and the API refused it while any update was
-// committed. The reader's baseline is now one empty segment that signs its
-// processed cursor, so the API weighs only the updates after it. A fresh
-// install is redirected past the voids and never meets them.
+// Baseline-free unlink still rotates the content key cleanly via the sealed
+// DEK keyring, and fresh installs across one or more rotations void the forged
+// update once and read every honest edit.
 test("a reader unlinks a document whose every update it voided", async () => {
   world = await World.create();
   const alice = await world.register("alice");
@@ -65,23 +63,23 @@ test("a reader unlinks a document whose every update it voided", async () => {
   expect(voidReports(reader)).toBeGreaterThan(0);
   const reported = voidReports(reader);
   await world.unlinkDocument(bob, document, handoff);
-  // Rotation judges the raw history again; each void is reported once.
+  // Baseline-free unlink never re-reads raw history; each void is reported once.
   expect(voidReports(reader)).toBe(reported);
 
   await world.editDocument(bob, document, "bob\n", reader);
   const fresh = await world.newDevice(bob);
   expect(await readText(fresh, world.documentRef(document))).toBe("bob\n");
-  expect(voidReports(fresh)).toBe(0);
+  expect(voidReports(fresh)).toBe(reported);
   expect(await readText(liar, world.documentRef(document))).toContain("bob");
 
-  // A second rotation past the empty baseline is accepted, and a device
-  // installed after it starts from the new baseline.
+  // A second baseline-free rotation is accepted, and a device installed after
+  // it replays across all epochs via the sealed DEK keyring.
   await world.linkDocument(bob, document, handoff);
   await world.unlinkDocument(bob, document, handoff);
   expect(voidReports(reader)).toBe(reported);
   expect(await readText(fresh, world.documentRef(document))).toBe("bob\n");
   const later = await world.newDevice(bob);
   expect(await readText(later, world.documentRef(document))).toBe("bob\n");
-  expect(voidReports(later)).toBe(0);
+  expect(voidReports(later)).toBe(reported);
   expectNoSecurityIncidents(world);
 }, 240_000);

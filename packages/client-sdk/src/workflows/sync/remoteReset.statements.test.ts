@@ -130,11 +130,10 @@ test("remote reset rewrites server identity once per batch", async () => {
   // 58 / 71 / 86); one policy bundle table and root ownership on stage and
   // prefix rows saved two more deletes (was 56 / 69 / 84); clearing durable
   // `verified_session_roots` per organization adds one delete (55 / 68 / 83);
-  // clearing document sync verdicts, Loro windows/isolation, rotation
-  // availability, and staged baseline uploads adds seven batched deletes
-  // (62 / 75 / 90); deriving fresh replacement ids adds three batched
-  // statements per 50-row batch (checking pre-hydrated replacement containers
-  // and remapping container-metadata checkpoints and history updates: 65 / 81 /
-  // 99).
-  expect(counts).toEqual({ children1: 65, children51: 81, children101: 99 });
+  // clearing document sync verdicts and Loro windows/isolation adds five
+  // batched deletes (60 / 73 / 88); deriving fresh replacement ids adds three
+  // batched statements per 50-row batch (checking pre-hydrated replacement
+  // containers and remapping container-metadata checkpoints and history
+  // updates: 63 / 79 / 97).
+  expect(counts).toEqual({ children1: 63, children51: 79, children101: 97 });
 });

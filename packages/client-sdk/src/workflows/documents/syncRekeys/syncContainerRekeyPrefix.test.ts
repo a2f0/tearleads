@@ -9,7 +9,6 @@ import { writerKeyResolver } from "../../../../test/helpers/data/documentFixture
 import { createPendingUpdateRecord } from "../../../../test/helpers/data/documentResponseFixtures";
 import { prepareDeepDocumentRepairFixture } from "../../../../test/helpers/workflows/deepDocumentRepairFixture";
 import { syncRemoteDocumentForTest as syncRemoteDocument } from "../../../../test/helpers/workflows/remoteDocumentServiceFixture";
-import { createFullHistoryRotationSnapshot } from "../../../../test/helpers/workflows/staleBundleSyncFixture";
 import { emptyDocumentSyncImportVerdicts } from "../../../data/documents/shared/sync/documentUpdateVerdict";
 import { prepareAutomaticContainerRekeys } from "./syncContainerRekeyPreparation";
 
@@ -80,7 +79,6 @@ test("a refused standalone repair abandons the pass", async () => {
     const sync = {
       ...fixture.input,
       apiClient: createMockApiClient({ rekeyContainer: async () => null }),
-      buildRotationSnapshot: createFullHistoryRotationSnapshot,
       documentId: projection.documentId,
       execSql: cold.execSql,
       localVersionVector: null,
@@ -233,7 +231,6 @@ test.each([
             statusText: "refused",
           }),
         }),
-        buildRotationSnapshot: createFullHistoryRotationSnapshot,
         documentId: projection.documentId,
         execSql: cold.execSql,
         localVersionVector: null,

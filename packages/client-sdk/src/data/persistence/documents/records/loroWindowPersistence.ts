@@ -9,7 +9,6 @@ import {
 import {
   documentLoroIsolation,
   documentLoroWindows,
-  documentRotationAvailability,
 } from "../../../sqlite/schema/documentLoroWindowSchema";
 import { sqliteRowsPerStatement } from "../../../sqlite/sqliteBindBudget";
 import type { ClientSQLiteTransactionScope } from "../../../sqlite/sqlitePersistenceRuntime";
@@ -20,7 +19,6 @@ const LOCAL_IDS_PER_STATEMENT = sqliteRowsPerStatement(1, 1);
 const LORO_WINDOW_KINDS: Readonly<Record<LoroWindowKind, LoroWindowKind>> = {
   history: "history",
   read: "read",
-  rotation: "rotation",
 };
 
 /** The stored kind, when this build knows it. */
@@ -230,10 +228,7 @@ export async function writeLoroIsolationInTransaction(
     .run();
 }
 
-/**
- * Drops the windows, isolation, and rotation availability of deleted or
- * rebound scopes.
- */
+/** Drops the windows and isolation of deleted or rebound scopes. */
 export async function deleteDocumentLoroWindowsInTransaction(
   tx: Pick<ClientSQLiteTransactionScope, "delete">,
   appKind: string,
@@ -260,15 +255,6 @@ export async function deleteDocumentLoroWindowsInTransaction(
         and(
           eq(documentLoroIsolation.appKind, appKind),
           inArray(documentLoroIsolation.localId, batch),
-        ),
-      )
-      .run();
-    await tx
-      .delete(documentRotationAvailability)
-      .where(
-        and(
-          eq(documentRotationAvailability.appKind, appKind),
-          inArray(documentRotationAvailability.localId, batch),
         ),
       )
       .run();

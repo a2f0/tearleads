@@ -426,27 +426,6 @@ test("syncContainerMetadataState skips clean metadata with current read state", 
   expect(writerProjectionCalls).toBe(0);
 });
 
-test("metadata sync re-arms when a recovery baseline displaces queued edits", () => {
-  const metadataState = {
-    container: createContainerRecord({ id: "container-4", parentId: null }),
-    doc: {} as never,
-    record: createDocumentRecord({ id: "container-4" }),
-  };
-
-  expect(
-    settleContainerMetadataOutgoingPass(metadataState, {
-      consumedPullContinuation: null,
-      outgoingUpdateCount: 2,
-      requestRecord: metadataState.record,
-      synced: {
-        rekeyedPendingUpdateIds: [],
-        settledPendingUpdateIds: [],
-        acceptedRecoveryBaseline: true,
-      } as never,
-    }),
-  ).toBe(true);
-});
-
 test("a completed metadata cursor re-arms its queued writes", () => {
   const metadataState = {
     container: createContainerRecord({ id: "container-6", parentId: null }),
@@ -460,7 +439,6 @@ test("a completed metadata cursor re-arms its queued writes", () => {
       outgoingUpdateCount: 1,
       requestRecord: metadataState.record,
       synced: {
-        acceptedRecoveryBaseline: false,
         exhaustedPendingUpdateCount: 0,
         hasDeferredPendingUpdates: true,
         hasIncompletePull: false,

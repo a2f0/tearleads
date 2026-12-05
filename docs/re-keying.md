@@ -79,5 +79,4 @@ For the protocol details, see the
 [container key hierarchy](keying-design/container-keks.md),
 [document and blob keys](keying-design/content-keys.md),
 [document re-keying and audit history](sync/document-rekey-and-audit-history.md),
-[document rotation baselines](sync/document-rotation-baselines.md), and
-[rotation deaths](sync/rotation-deaths.md).
+and [document rotation baselines](sync/document-rotation-baselines.md).

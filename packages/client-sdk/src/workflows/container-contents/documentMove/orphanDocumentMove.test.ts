@@ -44,7 +44,6 @@ test("a remote orphan moves from null scope into a writable container", async ()
       openDocumentStore: (input) => {
         openedScopes.push(input.containerId);
         return {
-          assertCanRotateContentKey: async () => new Uint8Array(),
           ensureInitialized: async () => true,
           relink: async (relinkInput) => {
             relinkInputs.push(relinkInput);

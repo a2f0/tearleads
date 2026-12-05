@@ -49,7 +49,6 @@ import { relinkDocumentStore } from "./initialization/relinkDocumentStore";
 import { registerInternalDocumentRelink } from "./internalRelink";
 import { countQueuedWrite } from "./localWriteQueue";
 import { setDocumentStructuredFields, setDocumentText } from "./mutations";
-import { assertLoadedDocumentStoreCanRotate } from "./rotation/rotationPreflight";
 import { createRowWrites } from "./rows";
 import {
   createDocumentStoreState,
@@ -263,10 +262,6 @@ function createBackingDocumentStore(
     withLiveSyncLane(() => countQueuedWrite(state, write()));
   const store: DocumentStore = {
     ...createRowWrites(state, scheduleSync, liveWrite),
-    assertCanRotateContentKey: (proof) =>
-      withLiveSyncLane(() =>
-        assertLoadedDocumentStoreCanRotate(state, scheduleSync, proof),
-      ),
     attachFiles: (files: ReadonlyArray<DocumentAttachmentUpload>) =>
       liveWrite(() => attachFilesToDocumentStore(state, scheduleSync, files)),
     checkHeldAttachments: () =>

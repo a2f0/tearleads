@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { emptyVersionVector } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { createRotationRecoveryRuntime } from "../../../../../test/helpers/workflows/rotationRecoveryRuntime";
+import { createRemoteHistoryRuntime } from "../../../../../test/helpers/workflows/remoteHistoryRuntime";
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
 import { createContainerDocumentQueriesFromRuntime } from "../../../../workflows/container-contents/documentQueries";
 import { createDocumentSyncLoroWindow } from "../../../../workflows/documents/sync/loroPassWindow";
@@ -34,7 +34,7 @@ for (const hasMore of [false, true]) {
           linkedContainerIds: ["source-container"],
         },
       ]);
-      const runtime = createRotationRecoveryRuntime({
+      const runtime = createRemoteHistoryRuntime({
         execSql,
         fixture,
         requireRawHistory: false,

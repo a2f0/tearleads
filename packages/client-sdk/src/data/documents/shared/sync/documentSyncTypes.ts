@@ -19,16 +19,13 @@ import type {
   PersistedDocumentSyncState,
 } from "../types";
 import type { BaselineGroupRun } from "./baselineGroupMachine";
-import type { OptionalDocumentBaselineSegmentFields } from "./baselineSegment";
-import type { DocumentBaselineStageApi } from "./baselineStageApi";
 import type {
   DocumentSyncImportVerdicts,
   VoidedDocumentSyncUpdate,
 } from "./documentUpdateVerdict";
 import type { DocumentSyncSubmitFailure } from "./syncSubmitFailure";
 
-export interface DocumentSyncPreparedUpdate
-  extends OptionalDocumentBaselineSegmentFields {
+export interface DocumentSyncPreparedUpdate {
   ciphertextHash: string;
   contentRecordId?: string | undefined;
   /** The ops the update depends on, decoded from its bytes and signed. */
@@ -65,11 +62,6 @@ export interface DecryptedDocumentSyncUpdate {
 export interface BuildDocumentSyncPlanInput {
   author: DocumentCreateAuthor;
   authorizingContainerPathRefs?: readonly (readonly ContainerManifestRef[])[];
-  /**
-   * The stage that holds the earlier segments of the rotation baseline whose
-   * final segment leads `outgoingUpdates`.
-   */
-  baselineStageId?: string | undefined;
   containerRekeys?: DocumentSyncRequest["containerRekeys"];
   contentKeyBundle: DocumentContentKeyBundleResponse;
   documentId?: string | undefined;
@@ -122,18 +114,6 @@ export interface MaterializedDocumentSyncPlan {
   healedStaleContentKeyBundle: boolean;
   plan: DocumentSyncPlan;
   writerProjection: DocumentWriterProjectionResponse;
-  /**
-   * The update ids of the rotation baseline the plan carries, in segment
-   * order. The baseline is built for the request and is no pending queue
-   * row, so an acknowledged segment settles none.
-   */
-  rotationBaselineUpdateIds?: readonly string[];
-  /**
-   * The run of the staged baseline upload whose final segment the plan
-   * carries. The request's answer settles that run alone: a later run of
-   * the same upload is not moved by it.
-   */
-  baselineStageAttempt?: number;
 }
 
 /**
@@ -181,7 +161,6 @@ export interface SyncRemoteDocumentResult {
   rekeyedPendingUpdateIds: readonly string[];
   response: DocumentSyncResponse;
   settledPendingUpdateIds: readonly string[];
-  acceptedRecoveryBaseline: boolean;
   /**
    * Served updates this pass will never apply, in server order: each one's
    * payload is not its declared update, or it cannot join the history built
@@ -191,9 +170,7 @@ export interface SyncRemoteDocumentResult {
   writerProjection?: DocumentWriterProjectionResponse | undefined;
 }
 
-export interface DocumentSyncApi
-  extends Partial<DocumentBaselineStageApi>,
-    Partial<DocumentDekLogApi> {
+export interface DocumentSyncApi extends Partial<DocumentDekLogApi> {
   rekeyContainer: ContainerRekeyApi["rekeyContainer"];
   /**
    * Optional status-bearing rekey. Present on the real client; an adapter that

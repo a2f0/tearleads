@@ -1,6 +1,5 @@
 import type { PurgeOptions } from "../../../workflows/container-contents/container-state/purge/purgeProgress";
 import { purgeContainerTree } from "../../../workflows/container-contents/container-state/purge/purgeTree";
-import { prepareContainerDocumentRotationSnapshot } from "../documentWork/documentRotation";
 import { getContainerContentsStoreLogLabel } from "../logLabel";
 import type { ContainerWriteGuard } from "../remoteWrites/writeGeneration";
 import { updateContainerContentsSnapshot } from "../state";
@@ -106,8 +105,6 @@ export async function runContainerPurge(
     keepRootContainer: operation.keepRootContainer ?? false,
     onProgress: options?.onProgress,
     persistence: state.persistence,
-    prepareDocumentRotationSnapshot: (document) =>
-      prepareContainerDocumentRotationSnapshot(state.runtime, document),
     resolveProjectionUserKey: state.resolveProjectionUserKey,
     rootContainerId: containerId,
     runtime: state.runtime,

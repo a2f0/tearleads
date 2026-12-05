@@ -18,35 +18,62 @@ function hasOutgoingUpdates(body: unknown): boolean {
   return Array.isArray(updates) && updates.length > 0;
 }
 
-/**
- * What `device` sent since `from` to the one sync route a heal was refused
- * on for coverage: each request's status, its refusal code, and whether it
- * carried writes or only pulled.
- */
-function syncsOfRefusedHeal(device: Device, from: number) {
-  const exchanges = device.transport.history.slice(from);
-  const refused = exchanges.find(
-    ({ responseBody }) => responseCode(responseBody) === COVERAGE_CONFLICT,
+function hasBaselineSegment(body: unknown): boolean {
+  if (typeof body !== "object" || body === null) return false;
+  const updates = Reflect.get(body, "outgoingUpdates");
+  return (
+    Array.isArray(updates) &&
+    updates.some(
+      (update) =>
+        typeof update === "object" &&
+        update !== null &&
+        Reflect.get(update, "baselineId") !== undefined,
+    )
   );
-  return exchanges
-    .filter(({ method, path }) => method === "POST" && path === refused?.path)
+}
+
+function hasSealedKeyringHeal(body: unknown): boolean {
+  if (typeof body !== "object" || body === null) return false;
+  const bundle = Reflect.get(body, "contentKeyBundle");
+  return (
+    typeof bundle === "object" &&
+    bundle !== null &&
+    Reflect.get(bundle, "sealedKeyring") !== undefined
+  );
+}
+
+/**
+ * Write-bearing document sync posts after `from` (excluding read-only pulls).
+ * With DEK-keyring healing, a writer behind the committed frontier heals on
+ * its first write request with a sealed keyring, no rotation baseline, and no
+ * `document_sync_checkpoint_coverage_conflict` refusal.
+ */
+function writeSyncExchanges(device: Device, from: number, path?: string) {
+  return device.transport.history
+    .slice(from)
+    .filter(
+      (exchange) =>
+        exchange.method === "POST" &&
+        (path === undefined
+          ? /^\/documents\/[^/]+\/sync$/.test(exchange.path)
+          : exchange.path === path) &&
+        hasOutgoingUpdates(exchange.body),
+    )
     .map(({ body, responseBody, status }) => ({
+      baseline: hasBaselineSegment(body),
       code: responseCode(responseBody),
-      sent: hasOutgoingUpdates(body) ? "writes" : "pull",
+      sealedKeyring: hasSealedKeyringHeal(body),
       status,
     }));
 }
 
-/**
- * The heal is built from a history that lacks the other member's update, so
- * the server refuses it once. The device answers with one pull-only request,
- * then heals from the longer history.
- */
-const REFUSED_THEN_PULLED_THEN_HEALED = [
-  { code: COVERAGE_CONFLICT, sent: "writes", status: 409 },
-  { code: undefined, sent: "pull", status: 200 },
-  { code: undefined, sent: "writes", status: 200 },
-];
+function hasCoverageConflict(device: Device, from: number): boolean {
+  return device.transport.history
+    .slice(from)
+    .some(
+      ({ responseBody }) => responseCode(responseBody) === COVERAGE_CONFLICT,
+    );
+}
 
 async function folderName(device: Device, folderId: string) {
   const tree = await device.tree();
@@ -65,7 +92,7 @@ afterEach(() => {
 // the folder key and leaves the document's content-key bundle stale. Nobody
 // heals it before Bob returns, so Bob's queued edit must heal it, and his
 // history lacks Carol's committed update.
-test("a writer behind the committed frontier pulls, then heals a stale bundle", async () => {
+test("a writer behind the committed frontier heals a stale bundle directly with a DEK keyring", async () => {
   world = await World.create();
   const alice = await world.register("alice");
   const bob = await world.register("bob");
@@ -98,9 +125,19 @@ test("a writer behind the committed frontier pulls, then heals a stale bundle", 
     .catch(() => false);
   await device.idle();
 
-  expect(syncsOfRefusedHeal(device, beforeReconnect).slice(-3)).toEqual(
-    REFUSED_THEN_PULLED_THEN_HEALED,
-  );
+  expect(hasCoverageConflict(device, beforeReconnect)).toBe(false);
+  expect(
+    writeSyncExchanges(
+      device,
+      beforeReconnect,
+      `/documents/${document.documentId}/sync`,
+    ),
+  ).toContainEqual({
+    baseline: false,
+    code: undefined,
+    sealedKeyring: true,
+    status: 200,
+  });
   expect(
     (
       await device.sdk.containerContents.documentQueries().listPendingWrites()
@@ -119,7 +156,7 @@ test("a writer behind the committed frontier pulls, then heals a stale bundle", 
 // The same wait on a folder's metadata: Bob renames the folder offline, Carol
 // renames it and is revoked, and Bob's queued rename has to heal the
 // metadata's stale bundle from a history that lacks Carol's rename.
-test("a folder rename behind the committed frontier pulls, then heals", async () => {
+test("a folder rename behind the committed frontier heals directly with a DEK keyring", async () => {
   world = await World.create();
   const alice = await world.register("alice");
   const bob = await world.register("bob");
@@ -150,9 +187,13 @@ test("a folder rename behind the committed frontier pulls, then heals", async ()
   await (await device.tree()).refresh();
   await device.idle();
 
-  expect(syncsOfRefusedHeal(device, beforeReconnect).slice(-3)).toEqual(
-    REFUSED_THEN_PULLED_THEN_HEALED,
-  );
+  expect(hasCoverageConflict(device, beforeReconnect)).toBe(false);
+  expect(writeSyncExchanges(device, beforeReconnect)).toContainEqual({
+    baseline: false,
+    code: undefined,
+    sealedKeyring: true,
+    status: 200,
+  });
 
   // Both renames reached the server, so every device settles on one name.
   const fresh = await world.newDevice(alice);

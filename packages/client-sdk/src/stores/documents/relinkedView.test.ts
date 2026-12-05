@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
-  createRotationRecoveryRuntime,
+  createRemoteHistoryRuntime,
   persistFullHistoryDocument,
-} from "../../../test/helpers/workflows/rotationRecoveryRuntime";
+} from "../../../test/helpers/workflows/remoteHistoryRuntime";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
 import { addDocumentAttachments } from "../../data/documents/documentContent";
 import { sqlDocumentsPersistence } from "../../data/persistence/documents/documentsPersistence";
@@ -67,7 +67,7 @@ test("a relink from another pane leaves the open editor on its own record", asyn
         localId,
       });
     }
-    const base = createRotationRecoveryRuntime({
+    const base = createRemoteHistoryRuntime({
       execSql,
       fixture,
       requireRawHistory: false,

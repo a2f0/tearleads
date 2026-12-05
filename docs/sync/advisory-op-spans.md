@@ -184,16 +184,9 @@ window, so a payload that kills the process there records no attempt.
 And a founding view reads history the device already accepted, so the
 deaths it counts can void an update the live document holds. The device keeps
 that update's operations, which every other device holds too, and stops
-vouching for it: its founding view and edit attribution leave it out, and its
-rotation proof, which rebuilds history without it, fails without a write, so
-this device cannot unlink, move, or purge-unlink that document. It still
-opens, edits, and syncs it, a pull that serves the update again voids it
-without a read, and every other device rotates as before.
-
-A rotation's raw-history pages count deaths toward the device's rotation of
-the document when the live document already covers them;
-[rotation deaths](./rotation-deaths.md) covers that count, the update a
-rotation can leave out, and when a device leaves rotations to other members.
+vouching for it: its founding view and edit attribution leave it out, while
+editing, syncing, unlinking, and content-key rotation continue normally, and a
+pull that serves the update again voids it without a read.
 
 ## Peer Ownership
 
@@ -308,23 +301,11 @@ refuses one whose segments do not cover the committed frontier. An
 overclaim's ops are in no version, so on its own that check would refuse
 every rotation of the document, and with it every unlink.
 
-Rotation's [raw-history recovery](./raw-document-history-recovery.md) judges
-the whole history with the import judge a sync pass uses, keeping each void
-this device recorded void without a Loro call and with no rebuild budget. It
-rebuilds exactly what a sync pass applied: every ordinary update and every
-served baseline segment the judge accepted, so the operations a baseline
-alone carries reach the new one, and no history checkpoint installed on
-this device. It leaves out each void, which sync never applied either, and the
-rebuilt history must still equal the live one. Only then does it record each
-void its payload alone decides and report it the first time this device meets
-it; an import void, which depends on the history it is judged against, is left
-out unrecorded. An update held after a runtime failure fails the rotation,
-which retries later. A death in the rebuild counts toward the device's
-rotation of the document, not the update; three under one judge leave the
-document's rotations to other members
-([Loro runtime failures](#loro-runtime-failures)).
+The client SDK now rotates content keys using writer-signed DEK bridges and
+keyrings without rebuilding or uploading a rotation baseline. For legacy
+baseline callers still supported by the server until API baseline retirement:
 
-Each baseline then signs its author's processed cursor in its final segment's
+Each baseline signs its author's processed cursor in its final segment's
 content-record metadata as `coversThroughUpdateId`, but only when the history
 it carries holds the frontier the cursor was recorded with, so it holds every
 update the cursor's pull imported and the pull voided the rest. The sync and
@@ -350,9 +331,7 @@ leaves that update out of the baseline for every reader. That is an accepted
 residual of #3135: greenfield clients are expected to run the current Loro,
 so the case is not designed for.
 [`BaselineCursorCoverage`](../../formal/document-sync/BaselineCursorCoverage.md)
-models the cursor in the gates and the redirect, and
-[`RawHistoryRecovery`](../../formal/document-sync/RawHistoryRecovery.md) the
-history recovery rebuilds and the voids it leaves out.
+models the cursor in the server gates and redirect.
 
 ## Edit Attribution
 

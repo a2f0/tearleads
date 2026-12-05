@@ -49,8 +49,7 @@ export async function createRemoteUpdatesResponse(
 /**
  * A remote document whose op log spans two commits ("survives key" then
  * "survives key rotation"), materialized into a sync response a store-level
- * recovery pull can replay. The rotation-preflight and stale-heal recovery
- * tests both rebuild full history from this fixture.
+ * recovery pull can replay.
  */
 export async function createRemoteHistoryFixture(): Promise<
   Awaited<ReturnType<typeof createMaterializedSyncFixture>> & {

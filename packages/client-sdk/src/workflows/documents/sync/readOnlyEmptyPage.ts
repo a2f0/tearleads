@@ -39,7 +39,6 @@ async function emptyPageSyncResult(input: {
     rekeyedPendingUpdateIds: [],
     response: input.response,
     settledPendingUpdateIds: [],
-    acceptedRecoveryBaseline: false,
     voidedUpdates: [],
   };
 }

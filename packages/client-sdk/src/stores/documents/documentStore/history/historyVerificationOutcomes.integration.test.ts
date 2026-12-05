@@ -12,9 +12,9 @@ import {
   createUnreachableEpochFixture,
 } from "../../../../../test/helpers/workflows/rawHistoryFixtures";
 import {
-  createRotationRecoveryRuntime,
+  createRemoteHistoryRuntime,
   persistFullHistoryDocument,
-} from "../../../../../test/helpers/workflows/rotationRecoveryRuntime";
+} from "../../../../../test/helpers/workflows/remoteHistoryRuntime";
 import { DocumentRawHistoryUnavailableError } from "../../../../workflows/documents";
 import {
   MAX_EMPTY_HISTORY_PAGES,
@@ -44,7 +44,7 @@ test("an unreachable epoch key is reported with its epoch, and nothing changes",
       localId,
     });
     const syncCalls = { count: 0 };
-    const runtime = createRotationRecoveryRuntime({
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture: currentFixture,
       syncCalls,
@@ -89,7 +89,7 @@ test("a malformed historical bundle is rejected, not reported unavailable", asyn
       execSql,
       localId,
     });
-    const runtime = createRotationRecoveryRuntime({
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture: currentFixture,
     });
@@ -119,7 +119,7 @@ test("a history past the cap is refused from its first page", async () => {
       [[first], [second]],
       MAX_VERIFIED_HISTORY_UPDATES + 1,
     );
-    const runtime = createRotationRecoveryRuntime({
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture,
       responseForRequest: served.responseForRequest,
@@ -145,7 +145,7 @@ test("offline, unsynced, and isolating documents are not read", async () => {
     await persistRemoteHistory(bench, localId);
     const syncCalls = { count: 0 };
     const runtimeWhen = (online: boolean) =>
-      createRotationRecoveryRuntime({ execSql, fixture, online, syncCalls });
+      createRemoteHistoryRuntime({ execSql, fixture, online, syncCalls });
 
     expect(await verifyHistory(runtimeWhen(false), localId)).toEqual({
       reason: "offline",
@@ -184,7 +184,7 @@ test("a server that holds no update of the document has nothing to verify", asyn
   try {
     const localId = "history-verify-empty-local";
     await persistRemoteHistory(bench, localId);
-    const runtime = createRotationRecoveryRuntime({
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture,
       responseForRequest: servePages([[]]).responseForRequest,
@@ -210,7 +210,7 @@ test("an abort between pages interrupts the verification", async () => {
     const [first, second] = fixture.response.updates;
     if (!first || !second) throw new Error("Expected two ordinary updates");
     const served = servePages([[first], [second]]);
-    const runtime = createRotationRecoveryRuntime({
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture,
       responseForRequest: served.responseForRequest,
@@ -240,7 +240,7 @@ test("a cursor the server repeats is rejected", async () => {
     const localId = "history-verify-cycle-local";
     await persistRemoteHistory(bench, localId);
     const requested: Array<string | undefined> = [];
-    const runtime = createRotationRecoveryRuntime({
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture,
       responseForRequest: (request, response) => {
@@ -276,7 +276,7 @@ test("a server that keeps promising more while serving nothing is rejected", asy
     const localId = "history-verify-empty-local";
     await persistRemoteHistory(bench, localId);
     let pages = 0;
-    const runtime = createRotationRecoveryRuntime({
+    const runtime = createRemoteHistoryRuntime({
       execSql,
       fixture,
       responseForRequest: (_request, response) => {

@@ -92,7 +92,6 @@ async function clearDerivedRemoteTablesInTransaction(input: {
     attachmentUploads: plans.attachmentUploads,
     documentLocalIds: snapshot.documentLocalIds,
     documentRows: snapshot.documentRows,
-    oldDocumentIds: snapshot.oldDocumentIds,
     tx,
   });
   await clearRemoteResetSyncCursors({

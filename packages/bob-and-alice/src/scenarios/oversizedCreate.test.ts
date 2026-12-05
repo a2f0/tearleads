@@ -1,6 +1,19 @@
 import { afterEach, expect, test } from "bun:test";
 import { World } from "../harness/world";
-import { largeText } from "./baselineGroup.testUtils";
+
+const MEBIBYTE = 1024 * 1024;
+const LINE_BYTES = 64;
+
+/** About `mebibytes` of incompressible hex text lines. */
+function largeText(mebibytes: number): string {
+  const lines: string[] = [];
+  const random = new Uint8Array((LINE_BYTES - 1) / 2 + 1);
+  for (let bytes = 0; bytes < mebibytes * MEBIBYTE; bytes += LINE_BYTES) {
+    crypto.getRandomValues(random);
+    lines.push(random.toHex().slice(0, LINE_BYTES - 1));
+  }
+  return `${lines.join("\n")}\n`;
+}
 
 let world: World | null = null;
 afterEach(() => {

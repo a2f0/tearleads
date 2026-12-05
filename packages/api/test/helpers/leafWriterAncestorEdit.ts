@@ -8,7 +8,6 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createDocument,
   encodeVersionVector,
-  exportFullHistorySnapshot,
   exportUpdatesSince,
   getTextValue,
   getUpdateVersionVectors,
@@ -112,7 +111,6 @@ export async function createLeafWriterAncestorEdit(input: {
     } | null> => {
       const written = await syncRemoteDocument({
         ...syncInput,
-        buildRotationSnapshot: async () => exportFullHistorySnapshot(document),
         pendingUpdates: [
           {
             id: updateId,

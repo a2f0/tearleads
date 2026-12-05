@@ -1,29 +1,15 @@
-import type { ExecSql } from "../sqlExec";
+import type {
+  LocalSchemaMigration,
+  LocalSchemaMigrationContext,
+  LocalSchemaStep,
+} from "./localSchemaMigrationTypes";
 import { migrateCalendarItemsRowId } from "./migrateCalendarItemRowId";
 
-export interface LocalSchemaMigrationContext {
-  /**
-   * Whether a table exists. Features create their tables lazily, so a
-   * migration must skip a table this database never created: the table's
-   * ensure creates it later in the current shape.
-   */
-  hasTable(name: string): Promise<boolean>;
-}
-
-export interface LocalSchemaStep {
-  readonly version: number;
-  readonly name: string;
-}
-
-export interface LocalSchemaMigration extends LocalSchemaStep {
-  /**
-   * Upgrades the local database from `version - 1` to `version`. It runs on
-   * the locked executor inside the migration savepoint, so it must not BEGIN,
-   * COMMIT, or change `PRAGMA foreign_keys`. Write it against the shape at
-   * `version - 1`, never by importing current table definitions.
-   */
-  up(execSql: ExecSql, context: LocalSchemaMigrationContext): Promise<void>;
-}
+export type {
+  LocalSchemaMigration,
+  LocalSchemaMigrationContext,
+  LocalSchemaStep,
+};
 
 /**
  * Version 1 is the shape the SDK's table definitions created when local
@@ -464,6 +450,20 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
       }
     },
     version: 21,
+  },
+  {
+    // Option C1 (#3588) retires rotation baselines in favor of DEK keyrings.
+    name: "drop_document_rotation_baseline_tables",
+    up: async (execSql, context) => {
+      await execSql('DROP TABLE IF EXISTS "document_rotation_availability"');
+      await execSql('DROP TABLE IF EXISTS "document_staged_baseline_uploads"');
+      if (await context.hasTable("document_loro_windows")) {
+        await execSql(
+          `DELETE FROM "document_loro_windows" WHERE "kind" = 'rotation'`,
+        );
+      }
+    },
+    version: 22,
   },
 ];
 

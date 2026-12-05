@@ -4,7 +4,6 @@ import { chainIdentityWrite } from "../identityWriteChain";
 import type { DocumentRelinkCommitSideEffect } from "../internalRelink";
 import { documentSummaryFromRecord, persistDocument } from "../persistence";
 import type { DocumentStoreState } from "../state";
-import { resetDocumentStoreQueuedWriteDeferral } from "../sync/queuedWriteDeferral";
 import {
   captureDocumentStoreSyncGeneration,
   invalidateDocumentStoreRemoteSync,
@@ -65,7 +64,6 @@ export async function relinkDocumentStore(
     );
     if (result && currentDocumentId !== input.documentId) {
       state.writerProjection = null;
-      resetDocumentStoreQueuedWriteDeferral(state);
       invalidateDocumentStoreRemoteSync(state);
     }
     return result;
