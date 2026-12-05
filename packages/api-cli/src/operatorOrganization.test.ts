@@ -202,7 +202,7 @@ test("replacing the operator organization needs --replace and lapses the old one
   });
 }, 15_000);
 
-test("designation refuses an unknown organization, anyone's personal one, and a personal one's replacement", async () => {
+test("designation refuses an unknown organization, anyone's personal one, a personal one's replacement, and an unclaimed restore one", async () => {
   await withDatabase(async (db) => {
     const unknown = crypto.randomUUID();
     await expect(
@@ -235,6 +235,23 @@ test("designation refuses an unknown organization, anyone's personal one, and a 
       }),
     ).rejects.toThrow(
       `Organization ${replacement} replaces the personal organization ${purged}`,
+    );
+
+    // Provisioned for a user's store-subscription restore and not yet claimed.
+    const restoreOwner = crypto.randomUUID();
+    const restore = await insertOrganization(db, {
+      billing: {
+        nativeRestoreClaimedAt: null,
+        nativeRestoreUserId: restoreOwner,
+      },
+    });
+    await expect(
+      designateOperatorOrganization(db, {
+        organizationId: restore,
+        replace: false,
+      }),
+    ).rejects.toThrow(
+      `Organization ${restore} is an unclaimed native-subscription restore organization for user ${restoreOwner}`,
     );
 
     expect(await readDesignatedId(db)).toEqual([]);

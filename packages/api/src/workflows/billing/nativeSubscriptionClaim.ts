@@ -20,6 +20,10 @@ import { requireDirectOrganizationAccess } from "../organizations/access";
 import { OrganizationManagerError } from "../organizations/errors";
 import { withOrganizationAdminTransaction } from "../organizations/mutationAccess";
 import { assertNativeClaimEligibility } from "./nativeSubscriptionClaimEligibility";
+import {
+  isOperatorOrganization,
+  OPERATOR_ORGANIZATION_BILLING_REASON,
+} from "./operatorOrganizationBilling";
 import { reconcileOrganizationBillingSeats } from "./organizationSeats";
 import { isPurgedPersonalOrganizationReplacement } from "./personalOrganizationTarget";
 import type { VerifiedPlayReplacement } from "./revenuecatPlayReplacement";
@@ -286,6 +290,12 @@ export async function runAuthorizeNativeSubscriptionClaimWorkflow(
     { organizationId, userId: sessionUserId },
     async (tx) => {
       const target = await lockBilling(tx, organizationId);
+      if (await isOperatorOrganization(tx, organizationId)) {
+        throw new OrganizationManagerError(
+          OPERATOR_ORGANIZATION_BILLING_REASON,
+          409,
+        );
+      }
       const isAuthorizedRestoreTarget =
         target.nativeRestoreUserId === sessionUserId ||
         (await isPurgedPersonalOrganizationReplacement(
@@ -341,6 +351,12 @@ async function authorizeNativeSubscriptionClaimTarget(input: {
     });
   }
   const target = await lockBilling(input.executor, input.organizationId);
+  if (await isOperatorOrganization(input.executor, input.organizationId)) {
+    throw new OrganizationManagerError(
+      OPERATOR_ORGANIZATION_BILLING_REASON,
+      409,
+    );
+  }
   if (target.status === "deleting" || target.status === "purged") {
     throw new OrganizationManagerError(
       "Organization purge is terminal; provision a replacement organization",
