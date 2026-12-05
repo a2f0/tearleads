@@ -4,6 +4,7 @@ import type {
   JobRunOutputLine,
   JobRunOutputRecord,
 } from "@tearleads/api-shared/schema";
+import { createSecretRedactor } from "@tearleads/diagnostics/redaction";
 
 /**
  * Bounds on what one run keeps. A line past `maxLineChars` is cut; lines past
@@ -22,9 +23,6 @@ const LEVELS: readonly JobRunOutputLevel[] = [
   "log",
   "warn",
 ];
-const REDACTED = "[redacted]";
-/** Shorter values are too likely to occur by chance to be worth redacting. */
-const MIN_REDACTED_LENGTH = 8;
 const TEE = Symbol.for("tearleads.jobOutputTee");
 
 interface CaptureScope {
@@ -72,37 +70,6 @@ function ensureConsoleTee(): void {
   }
 }
 
-/** A malformed escape must not throw: this runs before any job does. */
-function decodedPassword(password: string): string {
-  try {
-    return decodeURIComponent(password);
-  } catch {
-    return password;
-  }
-}
-
-/**
- * The forms of one secret to look for. A URL is also matched without its
- * trailing slashes, the form a request to one of its paths prints, and a URL
- * carrying credentials has its password redacted on its own as well, since a
- * driver may print it apart from the URL. Each form is also matched as JSON
- * escapes it, since a logged object is written as JSON.
- */
-function secretForms(value: string | undefined): string[] {
-  const trimmed = value?.trim().replace(/\/+$/u, "");
-  if (!trimmed) return [];
-  const forms = [trimmed];
-  if (URL.canParse(trimmed)) {
-    const { password } = new URL(trimmed);
-    if (password) forms.push(password, decodedPassword(password));
-  }
-  return [
-    ...new Set(
-      forms.flatMap((form) => [form, JSON.stringify(form).slice(1, -1)]),
-    ),
-  ].filter((form) => form.length >= MIN_REDACTED_LENGTH);
-}
-
 function cut(text: string): string {
   return text.length > JOB_OUTPUT_LIMITS.maxLineChars
     ? `${text.slice(0, JOB_OUTPUT_LIMITS.maxLineChars)}… [cut]`
@@ -135,7 +102,7 @@ function formatValue(value: unknown, depth = 0): string {
 /** The console output of one run, collected across its steps. */
 export class JobOutput {
   readonly #lines: JobRunOutputLine[] = [];
-  readonly #redactions: readonly string[];
+  readonly #redact: (text: string) => string;
   readonly #now: () => Date;
   #bytes = 0;
   #omittedLines = 0;
@@ -148,20 +115,13 @@ export class JobOutput {
       readonly now?: () => Date;
     } = {},
   ) {
-    // Longest first, so a secret containing another is replaced whole.
-    this.#redactions = [
-      ...new Set((options.redact ?? []).flatMap(secretForms)),
-    ].sort((left, right) => right.length - left.length);
+    this.#redact = createSecretRedactor(options.redact ?? []);
     this.#now = options.now ?? (() => new Date());
   }
 
   /** `text` with every secret this output keeps out replaced. */
   redact(text: string): string {
-    let redacted = text;
-    for (const secret of this.#redactions) {
-      redacted = redacted.replaceAll(secret, REDACTED);
-    }
-    return redacted;
+    return this.#redact(text);
   }
 
   /** Runs `work`, keeping what it writes to the console under `step`. */
