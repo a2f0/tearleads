@@ -3,6 +3,7 @@ import {
   type DocumentRecord,
   DocumentRecordRepository,
   type DocumentSyncLoroWindow,
+  hasDocumentPurgeCheckpoint,
   type PendingAttachmentRecord,
 } from "../../../../workflows/documents";
 import type { PrincipalPolicyOperation } from "../../../../workflows/principals/principalPolicyService";
@@ -48,6 +49,19 @@ function rearmStaleAttachmentSync(
   }
 }
 
+async function isAttachmentSyncStoppedByRemotePurge(
+  record: DocumentRecord,
+  generation: DocumentStoreSyncGeneration,
+): Promise<boolean> {
+  if (record.syncFailureCode === "remotely_purged") {
+    return true;
+  }
+  return (
+    record.documentId !== null &&
+    hasDocumentPurgeCheckpoint(generation.execSql, record.documentId)
+  );
+}
+
 /**
  * Uploads and binds the queued attachments. The returned record is the one
  * the rest of the pass must sync from: a pull after a refused bind replaces
@@ -67,7 +81,14 @@ export async function syncPendingAttachments(input: {
   const { attachmentGeneration, encapsulationKeyPair, policyOperation, state } =
     input;
   const currentDoc = state.doc;
-  if (state.pendingAttachments.length === 0 || !currentDoc) {
+  if (
+    state.pendingAttachments.length === 0 ||
+    !currentDoc ||
+    (await isAttachmentSyncStoppedByRemotePurge(
+      input.nextRecord,
+      input.generation,
+    ))
+  ) {
     return { completed: false, nextRecord: input.nextRecord };
   }
 

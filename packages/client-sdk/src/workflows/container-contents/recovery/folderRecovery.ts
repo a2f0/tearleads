@@ -21,19 +21,29 @@ export interface RecoveryFolder {
   revision: string;
 }
 
+export interface RecoveryOrganizationQueryInput {
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
+  currentOrganizationId: string | null;
+}
+
 export function createFolderRecoveryQueries(execSql: ExecSql) {
   return {
-    listRecoveryFolderMoveIds(input: {
-      currentOrganizationId: string | null;
-    }): Promise<string[]> {
-      return listRecoveryFolderMoveIds(execSql, input.currentOrganizationId);
+    listRecoveryFolderMoveIds(
+      input: RecoveryOrganizationQueryInput,
+    ): Promise<string[]> {
+      return listRecoveryFolderMoveIds(
+        execSql,
+        input.currentOrganizationId,
+        input.accessibleOrganizationIds,
+      );
     },
-    async listRecoveryFolders(input: {
-      currentOrganizationId: string | null;
-    }): Promise<RecoveryFolder[]> {
+    async listRecoveryFolders(
+      input: RecoveryOrganizationQueryInput,
+    ): Promise<RecoveryFolder[]> {
       const records = await listRetainedContainerMetadata(
         execSql,
         input.currentOrganizationId,
+        input.accessibleOrganizationIds,
       );
       return Promise.all(
         records.map(async ({ metadataUpdates, ...record }) => {

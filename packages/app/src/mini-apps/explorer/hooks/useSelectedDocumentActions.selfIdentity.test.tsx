@@ -84,6 +84,10 @@ function renderIdentityActions(
       writes.push(`unlink:${note.id}:${removedContainerId}`);
       return note;
     },
+    cancelDocumentMove: async () => ({ cancelled: false }),
+    copyDocumentToContainer: async () => null,
+    discardLocalOnlyDocument: async () => false,
+    discardOrphanedDocument: async () => false,
   };
   const view = renderHook(() => {
     const rulesContext = createSelfIdentityRules(useIdentity());

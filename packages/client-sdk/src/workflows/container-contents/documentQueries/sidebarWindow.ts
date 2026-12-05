@@ -18,6 +18,7 @@ import type { ContainerDocumentSidebarWindow } from "./types";
 export async function listContainerDocumentSidebarWindow(
   execSql: ExecSql,
   input: {
+    accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
     containerId: string | null;
     currentOrganizationId?: string | null | undefined;
     documentKind?: string | undefined;
@@ -33,11 +34,14 @@ export async function listContainerDocumentSidebarWindow(
   const orphaned = input.containerId === null;
   const bind = [
     ...(orphaned
-      ? getOrphanedDocumentQueryBind(input.currentOrganizationId)
+      ? getOrphanedDocumentQueryBind(
+          input.currentOrganizationId,
+          input.accessibleOrganizationIds,
+        )
       : [input.containerId, input.containerId]),
   ];
   const rowsSql = orphaned
-    ? getOrphanedDocumentRowsBaseSql()
+    ? getOrphanedDocumentRowsBaseSql(input.accessibleOrganizationIds)
     : getContainerContentsDocumentRowsBaseSql();
   const baseSql =
     input.documentKind === undefined

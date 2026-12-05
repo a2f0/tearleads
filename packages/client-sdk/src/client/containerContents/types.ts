@@ -11,6 +11,11 @@ import type {
   DocumentStoreOpenOptions,
 } from "../../stores/documents";
 import type {
+  CancelDocumentMoveResult,
+  CopyDocumentToContainerInput,
+  CopyDocumentToContainerResult,
+} from "../../workflows/container-contents";
+import type {
   DocumentAttributionRangesInput,
   DocumentAttributionRangesPage,
 } from "../../workflows/container-contents/attribution/documentAttributionRanges";
@@ -157,8 +162,30 @@ export interface PurgeDocumentResult {
   readonly reclaimedBlobStorageKeys: ReadonlyArray<string>;
 }
 
+export type {
+  CancelDocumentMoveResult,
+  CopyDocumentToContainerInput,
+  CopyDocumentToContainerResult,
+};
+
+export interface CancelDocumentMoveInput {
+  readonly localId: string;
+  readonly mergeDocumentSummary?: MergeDocumentSummary | undefined;
+  readonly setLinkedContainerIdsForDocument?:
+    | SetLinkedContainerIdsForDocument
+    | undefined;
+}
+
 export interface ContainerDocumentLinks
   extends ContainerContentsWorkflowRuntime {
+  cancelDocumentMove(
+    input: CancelDocumentMoveInput,
+  ): Promise<CancelDocumentMoveResult>;
+  copyDocumentToContainer(
+    input: CopyDocumentToContainerInput,
+  ): Promise<CopyDocumentToContainerResult | null>;
+  discardLocalOnlyDocument(localId: string): Promise<boolean>;
+  discardOrphanedDocument(localId: string): Promise<boolean>;
   documentRuntime(containerId: string | null): DocumentsWorkflowRuntime;
   openDocument(input: OpenContainerDocumentInput): DocumentStore;
   setActiveDocumentContainer(

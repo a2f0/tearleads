@@ -182,6 +182,7 @@ function abandonTooDeepMove(
   return abandonStructuralRefusalMove(
     syncInput,
     "its path would exceed the maximum depth",
+    "path_too_deep",
   );
 }
 
@@ -210,6 +211,7 @@ async function failedMoveReplay(input: {
     return abandonStructuralRefusalMove(
       syncInput,
       "organization reached the carried-rekey limit",
+      "carried_rekey_limit_reached",
     );
   // Even a refused acknowledgement leaves the move on the server; its replay
   // verifies the head again before settling.

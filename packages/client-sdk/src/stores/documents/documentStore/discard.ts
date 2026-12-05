@@ -1,7 +1,26 @@
-import { discardPersistedDocumentToShell } from "../../../workflows/documents";
+import type { DomainScope } from "../../../data/shared/domainScope";
+import {
+  type ClientSQLiteTransactionScope,
+  type DocumentsPersistence,
+  defaultDocumentsPersistence,
+  deleteLocalDocumentCopyIfEligible,
+  discardPersistedDocumentToShell,
+  type LocalDocumentDiscardMode,
+  reclaimDocumentOrphanBlobs,
+} from "../../../workflows/documents";
+import {
+  emitPersistedDocumentDeletion,
+  findRegisteredDocumentStoreByLocalId,
+  unregisterDocumentStoreByLocalId,
+} from "../registry";
+import type { DocumentStore, DocumentsRuntime } from "../types";
 import { chainIdentityWrite } from "./identityWriteChain";
 import { runDocumentOrphanMaintenance } from "./orphanMaintenance";
-import { type DocumentStoreState, resetDocumentStore } from "./state";
+import {
+  type DocumentStoreState,
+  markDocumentStoreRemoved,
+  resetDocumentStore,
+} from "./state";
 
 /**
  * User-initiated escape hatch for a document whose queued local writes can no
@@ -98,4 +117,198 @@ export async function discardDocumentStoreLocalState(
     );
     return true;
   });
+}
+
+export async function flushDocumentStoreWrites(
+  state: DocumentStoreState,
+): Promise<void> {
+  await state.writeChain.catch(() => undefined);
+}
+
+/**
+ * Store-serialized local teardown for an orphaned remote-backed document or a
+ * local-only document. Stops new writes, drains `writeChain` outside the
+ * identity chain, verifies eligibility inside SQLite's immediate transaction,
+ * and emits `emitPersistedDocumentDeletion` on success.
+ */
+export async function teardownDocumentStoreLocalCopy(
+  state: DocumentStoreState,
+  mode: LocalDocumentDiscardMode,
+  options: {
+    readonly hasActiveDocumentLinks?:
+      | ((
+          tx: ClientSQLiteTransactionScope,
+          documentId: string,
+        ) => Promise<boolean>)
+      | undefined;
+  } = {},
+): Promise<boolean> {
+  const runtime = state.runtime;
+  if (runtime.infra.dbStatus !== "ready") {
+    return false;
+  }
+
+  state.doc = null;
+  state.localWriteGeneration += 1;
+  await state.writeChain.catch(() => undefined);
+
+  return chainIdentityWrite(state, async () => {
+    let deleted = false;
+    try {
+      deleted = await deleteLocalDocumentCopyIfEligible({
+        deleteDocumentPlacements: runtime.deleteDocumentPlacements,
+        documentProjectors: runtime.infra.documentProjectors,
+        execSql: runtime.infra.execSql,
+        hasActiveDocumentLinks: options.hasActiveDocumentLinks,
+        localId: state.localId,
+        mode,
+        onDeletedInMutation: () => {
+          markDocumentStoreRemoved(state);
+        },
+        persistence: state.persistence,
+      });
+    } catch {
+      resetDocumentStore(state);
+      return false;
+    }
+    if (!deleted) {
+      resetDocumentStore(state);
+      return false;
+    }
+    void runDocumentOrphanMaintenance(state);
+    emitPersistedDocumentDeletion(runtime.state.domainScope, state.localId);
+    runtime.util.log(
+      `Documents: discarded ${mode} local copy ${state.localId}`,
+    );
+    return true;
+  });
+}
+
+interface DocumentStoreLocalCopyHooks {
+  readonly discardLocalCopy: (
+    mode: LocalDocumentDiscardMode,
+    options?: {
+      readonly hasActiveDocumentLinks?:
+        | ((
+            tx: ClientSQLiteTransactionScope,
+            documentId: string,
+          ) => Promise<boolean>)
+        | undefined;
+    },
+  ) => Promise<boolean>;
+  readonly flushWrites: () => Promise<void>;
+}
+
+const localCopyHooksByStore = new WeakMap<
+  DocumentStore,
+  DocumentStoreLocalCopyHooks
+>();
+
+export function registerDocumentStoreLocalCopyHooks(
+  store: DocumentStore,
+  hooks: DocumentStoreLocalCopyHooks,
+): void {
+  localCopyHooksByStore.set(store, hooks);
+}
+
+export function forwardDocumentStoreLocalCopyHooks(
+  facade: DocumentStore,
+  backingStore: DocumentStore,
+): void {
+  const hooks = localCopyHooksByStore.get(backingStore);
+  if (hooks) {
+    localCopyHooksByStore.set(facade, hooks);
+  }
+}
+
+export async function flushRegisteredDocumentStoreWrites(
+  domainScope: DomainScope,
+  localId: string,
+): Promise<void> {
+  const store = findRegisteredDocumentStoreByLocalId(domainScope, localId);
+  if (!store) return;
+  await localCopyHooksByStore.get(store)?.flushWrites();
+}
+
+export interface DiscardLocalDocumentCopyInput {
+  readonly domainScope: DomainScope;
+  readonly hasActiveDocumentLinks?:
+    | ((
+        tx: ClientSQLiteTransactionScope,
+        documentId: string,
+      ) => Promise<boolean>)
+    | undefined;
+  readonly localId: string;
+  readonly persistence?: DocumentsPersistence | undefined;
+  readonly runtime: Pick<
+    DocumentsRuntime,
+    "deleteDocumentPlacements" | "infra" | "util"
+  >;
+}
+
+async function discardLocalDocumentCopy(
+  mode: LocalDocumentDiscardMode,
+  input: DiscardLocalDocumentCopyInput,
+): Promise<boolean> {
+  const registered = findRegisteredDocumentStoreByLocalId(
+    input.domainScope,
+    input.localId,
+  );
+  if (registered) {
+    const hooks = localCopyHooksByStore.get(registered);
+    if (hooks) {
+      const discarded = await hooks.discardLocalCopy(mode, {
+        hasActiveDocumentLinks: input.hasActiveDocumentLinks,
+      });
+      if (discarded) {
+        unregisterDocumentStoreByLocalId(input.domainScope, input.localId);
+      }
+      return discarded;
+    }
+  }
+
+  if (input.runtime.infra.dbStatus !== "ready") {
+    return false;
+  }
+  const persistence = input.persistence ?? defaultDocumentsPersistence;
+  const deleted = await deleteLocalDocumentCopyIfEligible({
+    deleteDocumentPlacements: input.runtime.deleteDocumentPlacements,
+    documentProjectors: input.runtime.infra.documentProjectors,
+    execSql: input.runtime.infra.execSql,
+    hasActiveDocumentLinks: input.hasActiveDocumentLinks,
+    localId: input.localId,
+    mode,
+    persistence,
+  });
+  if (!deleted) {
+    return false;
+  }
+  void reclaimDocumentOrphanBlobs(input.runtime, persistence);
+  emitPersistedDocumentDeletion(input.domainScope, input.localId);
+  input.runtime.util.log(
+    `Documents: discarded ${mode} local copy ${input.localId}`,
+  );
+  return true;
+}
+
+/**
+ * Store-safe local teardown for an unlinked remote-backed document
+ * (`containerId === null && documentId !== null`), including preserved
+ * `remotely_purged` copies. Never calls remote APIs or writes purge checkpoints.
+ */
+export function discardOrphanedDocument(
+  input: DiscardLocalDocumentCopyInput,
+): Promise<boolean> {
+  return discardLocalDocumentCopy("orphaned", input);
+}
+
+/**
+ * Store-safe local teardown for a local-only document (`documentId === null`).
+ * Serializes through any open `DocumentStore` so racing edits cannot resurrect
+ * the discarded document.
+ */
+export function discardLocalOnlyDocument(
+  input: DiscardLocalDocumentCopyInput,
+): Promise<boolean> {
+  return discardLocalDocumentCopy("local-only", input);
 }

@@ -2,7 +2,13 @@ import type { DocumentPurgeResponse } from "@tearleads/validators/response";
 import type { StoredDocumentKind } from "../../../data/documents/documentKinds";
 import type { ProjectionUserKeyResolver } from "../../../data/keyingProjectionVerification";
 import { rethrowProjectionVerificationCancelled } from "../../../data/keyingProjectionVerification/types";
-import { deleteDocumentPlacements } from "../../../data/persistence/container-contents/documentContainerProjectionPersistence";
+import {
+  deleteDocumentPlacements,
+  hasActiveDocumentLinksInTransaction,
+} from "../../../data/persistence/container-contents/documentContainerProjectionPersistence";
+
+export { deleteDocumentPlacements, hasActiveDocumentLinksInTransaction };
+
 import { errorMessage } from "../../../data/shared/errorMessage";
 import { reportAndRethrowKeyingVerificationError } from "../../../data/shared/securityIncidents";
 import {

@@ -89,6 +89,24 @@ const ATTENTION_CATEGORY_PRIORITY: Record<SyncAttentionCategory, number> = {
   lifecycle: 4,
 };
 
+export type LocalSyncNoticeKind = "container_move_reverted";
+
+/**
+ * Payload-free, device-local notice explaining an automatic local action that
+ * left nothing in the outbound queue (for example, reverting a queued folder
+ * move that exceeded a structural server bound). Never exported into `.tbu`
+ * backups.
+ */
+export interface LocalSyncNotice {
+  readonly createdAt: string;
+  readonly id: string;
+  readonly kind: LocalSyncNoticeKind;
+  readonly message: string;
+  readonly objectId: string;
+  readonly organizationId: string | null;
+  readonly refusalCode: SyncRefusalCode;
+}
+
 export function isSyncRefusalCode(value: unknown): value is SyncRefusalCode {
   return typeof value === "string" && SYNC_REFUSAL_CODE_SET.has(value);
 }

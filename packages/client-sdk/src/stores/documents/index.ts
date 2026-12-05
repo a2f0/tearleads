@@ -1,5 +1,11 @@
 export * from "./documentStore";
 export {
+  type DiscardLocalDocumentCopyInput,
+  discardLocalOnlyDocument,
+  discardOrphanedDocument,
+  flushRegisteredDocumentStoreWrites,
+} from "./documentStore/discard";
+export {
   createSeededDocument,
   type SeededDocumentInput,
 } from "./documentStore/initialization/createSeededDocument";

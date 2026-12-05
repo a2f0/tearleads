@@ -4,12 +4,7 @@ import type {
   DiscoveredDocumentInput,
   DocumentSummary,
 } from "../../../data/documents/documentSummary";
-import { sqlContainerContentsPersistence } from "../../../data/persistence/container-contents/containerContentsPersistence";
 import { ensureContainerTables } from "../../../data/persistence/container-contents/containerPersistence";
-import {
-  RECOVERY_FOLDER_MOVES_SQL,
-  RETAINED_CONTAINER_METADATA_SQL,
-} from "../../../data/persistence/container-contents/containerRecoveryPersistence";
 import {
   ContainerSyncWatermarkRepository,
   containerContentsSyncLane,
@@ -19,16 +14,15 @@ import {
   deleteContainerDocumentTombstonePlacementRows,
 } from "../../../data/persistence/container-contents/documentContainerProjectionPersistence";
 import { loadLinkedDocumentSummaryRow } from "../../../data/persistence/container-contents/linkedDocumentSummary";
+import { LocalSyncNoticeRepository } from "../../../data/persistence/container-contents/localSyncNoticePersistence";
 import {
   applyContainerDocumentTombstones as applyPersistedContainerDocumentTombstones,
   sqlDocumentsPersistence,
   upsertDiscoveredDocuments,
 } from "../../../data/persistence/documents/documentsPersistence";
-import {
-  LOCAL_INTENT_LANES,
-  localIntentTables,
-} from "../../../data/sqlite/schema";
+import { localIntentTables } from "../../../data/sqlite/schema";
 import { type ExecSql, ensureSqlTables } from "../../../data/sqlite/sqlSchema";
+import type { LocalSyncNotice } from "../../../data/sync/syncAttention";
 import type { ContainerDocumentListingRecord } from "../documentDiscovery/documentDiscoveryTypes";
 import {
   listPendingWrites,
@@ -38,7 +32,13 @@ import {
 import {
   createFolderRecoveryQueries,
   type RecoveryFolder,
+  type RecoveryOrganizationQueryInput,
 } from "../recovery/folderRecovery";
+import {
+  getRecoverySummary,
+  hasOrphanedDocumentsInRecovery,
+  type RecoverySummary,
+} from "../recovery/recoverySummary";
 import type { ContainerDocumentObjectSyncState } from "../syncState";
 import { hydratedProjectionSql } from "./hydrationSql";
 import {
@@ -64,7 +64,6 @@ import {
   getContainerContentsContainerItemsBaseSql,
   getContainerContentsDocumentPendingStateCtes,
   getContainerItemWindowLimit,
-  getOrphanedDocumentExistsSql,
   getOrphanedDocumentItemsBaseSql,
   listContainerContentsSqlIdBatches,
 } from "./sql";
@@ -87,7 +86,10 @@ export type {
   ContainerItemSortKey,
 } from "./types";
 
+export type { RecoveryFolder, RecoveryOrganizationQueryInput, RecoverySummary };
+
 interface ListContainerItemWindowInput {
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
   /** Null selects the virtual orphaned-documents recovery collection. */
   containerId: string | null;
   currentOrganizationId?: string | null | undefined;
@@ -104,22 +106,26 @@ export interface ContainerDocumentQueries {
     containerId: string;
     documentId: string;
   }): Promise<DocumentSummary | null>;
-  listRecoveryFolderMoveIds(input: {
-    currentOrganizationId: string | null;
-  }): Promise<string[]>;
-  listRecoveryFolders(input: {
-    currentOrganizationId: string | null;
-  }): Promise<RecoveryFolder[]>;
+  listRecoveryFolderMoveIds(
+    input: RecoveryOrganizationQueryInput,
+  ): Promise<string[]>;
+  listRecoveryFolders(
+    input: RecoveryOrganizationQueryInput,
+  ): Promise<RecoveryFolder[]>;
+  getRecoverySummary(
+    input: RecoveryOrganizationQueryInput,
+  ): Promise<RecoverySummary>;
+  listLocalSyncNotices(): Promise<ReadonlyArray<LocalSyncNotice>>;
+  dismissLocalSyncNotice(id: string): Promise<boolean>;
   discardRecoveryFolder(
     input: Pick<RecoveryFolder, "containerId" | "organizationId" | "revision">,
   ): Promise<boolean>;
   applyContainerDocumentTombstones(
     tombstones: ReadonlyArray<ContainerDocumentTombstone>,
   ): Promise<ReadonlyArray<DocumentSummary>>;
-  hasOrphanedDocuments(input: {
-    currentOrganizationId: string | null;
-  }): Promise<boolean>;
+  hasOrphanedDocuments(input: RecoveryOrganizationQueryInput): Promise<boolean>;
   listContainerDocumentSidebarWindow(input: {
+    accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
     /** Null selects the virtual orphaned-documents recovery collection. */
     containerId: string | null;
     currentOrganizationId?: string | null | undefined;
@@ -138,6 +144,7 @@ export interface ContainerDocumentQueries {
     options?: { requireHydrated?: boolean },
   ): Promise<DocumentSummary | null>;
   loadOrphanedDocumentSummary(input: {
+    accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
     requireHydrated?: boolean;
     currentOrganizationId: string | null;
     localId: string;
@@ -187,7 +194,10 @@ async function listContainerItemWindow(
     : [];
   const orphaned = input.containerId === null;
   const bind = orphaned
-    ? getOrphanedDocumentQueryBind(input.currentOrganizationId)
+    ? getOrphanedDocumentQueryBind(
+        input.currentOrganizationId,
+        input.accessibleOrganizationIds,
+      )
     : [
         input.containerId,
         ...visibleSystemSlots,
@@ -198,7 +208,7 @@ async function listContainerItemWindow(
         input.containerId,
       ];
   const baseSql = orphaned
-    ? getOrphanedDocumentItemsBaseSql()
+    ? getOrphanedDocumentItemsBaseSql(input.accessibleOrganizationIds)
     : getContainerContentsContainerItemsBaseSql(
         visibleSystemSlots.length,
         visibleForeignSystemContainerNames.length,
@@ -224,35 +234,6 @@ async function listContainerItemWindow(
     rows: rows.map((row) => mapContainerItemRow(input.containerId, row)),
     totalCount,
   };
-}
-
-async function hasOrphanedDocuments(
-  execSql: ExecSql,
-  currentOrganizationId: string | null,
-): Promise<boolean> {
-  await sqlDocumentsPersistence.ensureSchema(execSql);
-  // One statement for all three probes; the folder probes need an
-  // organization, as their standalone readers do.
-  const folderProbes = currentOrganizationId
-    ? `OR EXISTS(${RETAINED_CONTAINER_METADATA_SQL}) OR EXISTS(${RECOVERY_FOLDER_MOVES_SQL})`
-    : "";
-  if (currentOrganizationId)
-    await sqlContainerContentsPersistence.ensureSchema(execSql);
-  const rows = await execSql(
-    `SELECT (EXISTS(${getOrphanedDocumentExistsSql()}) ${folderProbes}) AS found`,
-    [
-      ...getOrphanedDocumentQueryBind(currentOrganizationId),
-      ...getOrphanedDocumentQueryBind(currentOrganizationId),
-      ...(currentOrganizationId
-        ? [
-            currentOrganizationId,
-            LOCAL_INTENT_LANES.containerMove,
-            currentOrganizationId,
-          ]
-        : []),
-    ],
-  );
-  return Number(Object.values(rows[0] ?? {})[0] ?? 0) !== 0;
 }
 
 async function queryContainerContentsDocumentSummary(
@@ -306,11 +287,17 @@ function loadContainerContentsOrphanedDocumentSummary(
   localId: string,
   currentOrganizationId: string | null,
   requireHydrated: boolean,
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined,
 ): Promise<DocumentSummary | null> {
   return queryContainerContentsDocumentSummary(execSql, localId, {
-    bind: getOrphanedDocumentQueryBind(currentOrganizationId),
+    bind: getOrphanedDocumentQueryBind(
+      currentOrganizationId,
+      accessibleOrganizationIds,
+    ),
     whereSql: `${requireHydrated ? `AND ${hydratedProjectionSql("d.local_id", "documents")}` : ""} AND ${getOrphanedDocumentWhereSql(
       {
+        accessibleOrganizationIds,
+        currentOrganizationId,
         documentIdSql: "d.document_id",
         projectionAlias: "d",
       },
@@ -400,8 +387,17 @@ export function createContainerDocumentQueriesFromRuntime(
         deleteContainerDocumentTombstonePlacementRows,
       );
     },
-    hasOrphanedDocuments({ currentOrganizationId }) {
-      return hasOrphanedDocuments(execSql, currentOrganizationId);
+    hasOrphanedDocuments(input) {
+      return hasOrphanedDocumentsInRecovery(execSql, input);
+    },
+    getRecoverySummary(input) {
+      return getRecoverySummary(execSql, input);
+    },
+    listLocalSyncNotices() {
+      return new LocalSyncNoticeRepository(execSql).listNotices();
+    },
+    dismissLocalSyncNotice(id) {
+      return new LocalSyncNoticeRepository(execSql).dismissNotice(id);
     },
     listContainerDocumentSidebarWindow(input) {
       return listContainerDocumentSidebarWindow(execSql, input);
@@ -420,6 +416,7 @@ export function createContainerDocumentQueriesFromRuntime(
       );
     },
     loadOrphanedDocumentSummary({
+      accessibleOrganizationIds,
       currentOrganizationId,
       localId,
       requireHydrated = false,
@@ -429,6 +426,7 @@ export function createContainerDocumentQueriesFromRuntime(
         localId,
         currentOrganizationId,
         requireHydrated,
+        accessibleOrganizationIds,
       );
     },
     loadContainerDocumentWatermark(containerId) {

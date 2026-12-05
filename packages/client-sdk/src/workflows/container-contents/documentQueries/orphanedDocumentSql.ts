@@ -1,11 +1,67 @@
 import { HIDDEN_DOCUMENT_SUMMARY_KINDS } from "../../../data/documents/documentSummary";
 
+export interface RecoveryOrganizationFilterInput {
+  readonly accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
+  readonly currentOrganizationId?: string | null | undefined;
+}
+
+export function normalizeAccessibleOrganizationIds(
+  ids: ReadonlyArray<string> | undefined,
+): string[] | undefined {
+  if (ids === undefined) return undefined;
+  return Array.from(
+    new Set(ids.map((id) => id.trim()).filter((id) => id.length > 0)),
+  );
+}
+
+/**
+ * Builds the organization predicate + bind values for orphaned documents.
+ *
+ * When `accessibleOrganizationIds` is omitted, only the active organization and
+ * unattributed device-first rows match. When provided, rows attributed to a
+ * detached organization (not in `accessibleOrganizationIds`) also match so
+ * whole-organization revocations surface in Recovery instead of hiding local
+ * work.
+ */
+function buildOrphanedDocumentOrganizationFilter(
+  columnSql: string,
+  input: RecoveryOrganizationFilterInput,
+): { bind: string[]; sql: string } {
+  const accessible = normalizeAccessibleOrganizationIds(
+    input.accessibleOrganizationIds,
+  );
+  const currentOrgId = input.currentOrganizationId?.trim() ?? "";
+  if (accessible === undefined) {
+    return {
+      bind: [currentOrgId],
+      sql: `(${columnSql} = ? OR ${columnSql} IS NULL OR ${columnSql} = '')`,
+    };
+  }
+  if (accessible.length === 0) {
+    return { bind: [], sql: "1 = 1" };
+  }
+  const placeholders = accessible.map(() => "?").join(", ");
+  return {
+    bind: [currentOrgId, ...accessible],
+    sql: `(${columnSql} = ? OR ${columnSql} IS NULL OR ${columnSql} = '' OR ${columnSql} NOT IN (${placeholders}))`,
+  };
+}
+
 export function getOrphanedDocumentWhereSql(input: {
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
+  currentOrganizationId?: string | null | undefined;
   documentIdSql: string;
   projectionAlias: string;
   placementSql?: string;
 }): string {
   const { documentIdSql, projectionAlias } = input;
+  const orgFilter = buildOrphanedDocumentOrganizationFilter(
+    `${projectionAlias}.organization_id`,
+    {
+      accessibleOrganizationIds: input.accessibleOrganizationIds,
+      currentOrganizationId: input.currentOrganizationId,
+    },
+  );
   const placementSql =
     input.placementSql ??
     `
@@ -20,11 +76,7 @@ export function getOrphanedDocumentWhereSql(input: {
     )`;
   return `
     ${placementSql}
-    AND (
-      ${projectionAlias}.organization_id = ?
-      OR ${projectionAlias}.organization_id IS NULL
-      OR ${projectionAlias}.organization_id = ''
-    )
+    AND ${orgFilter.sql}
     AND ${projectionAlias}.document_kind NOT IN (${HIDDEN_DOCUMENT_SUMMARY_KINDS.map(
       () => "?",
     ).join(", ")})
@@ -47,6 +99,11 @@ export function getOrphanedDocumentWhereSql(input: {
 
 export function getOrphanedDocumentQueryBind(
   currentOrganizationId: string | null | undefined,
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined,
 ): ReadonlyArray<string> {
-  return [currentOrganizationId ?? "", ...HIDDEN_DOCUMENT_SUMMARY_KINDS];
+  const orgFilter = buildOrphanedDocumentOrganizationFilter("organization_id", {
+    accessibleOrganizationIds,
+    currentOrganizationId,
+  });
+  return [...orgFilter.bind, ...HIDDEN_DOCUMENT_SUMMARY_KINDS];
 }

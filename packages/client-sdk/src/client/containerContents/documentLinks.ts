@@ -1,7 +1,16 @@
 import { DEFAULT_DOCUMENT_KIND } from "../../data/documents/documentConstants";
 import type { DocumentSummary } from "../../data/documents/documentSummary";
-import { openDocumentStore } from "../../stores/documents";
+import {
+  discardLocalOnlyDocument,
+  discardOrphanedDocument,
+  flushRegisteredDocumentStoreWrites,
+  openDocumentStore,
+} from "../../stores/documents";
 import { relinkDocumentStoreWithCommitSideEffect } from "../../stores/documents/documentStore/internalRelink";
+import {
+  cancelDocumentMove,
+  copyDocumentToContainer,
+} from "../../workflows/container-contents";
 import {
   activateDocumentLink,
   addDocumentLink,
@@ -17,7 +26,8 @@ import {
   createContainerContentsDocumentsRuntime,
 } from "../../workflows/container-contents/runtime";
 import {
-  purgeLocalContainerDocument,
+  deleteDocumentPlacements,
+  hasActiveDocumentLinksInTransaction,
   purgeRemoteContainerDocument,
 } from "../../workflows/container-contents/tombstones/documentPurge";
 import type { DocumentsWorkflowRuntime } from "../../workflows/documents";
@@ -92,17 +102,20 @@ function openContainerDocument(
   );
 }
 
-function purgeDocumentFromLinks(input: {
+async function purgeDocumentFromLinks(input: {
   readonly document: Parameters<ContainerDocumentLinks["purgeDocument"]>[0];
   readonly resolveProjectionUserKey: ContainerDocumentLinks["resolveProjectionUserKey"];
   readonly runtime: ContainerDocumentLinks;
 }) {
   const { note } = input.document;
   if (!note.documentId) {
-    return purgeLocalContainerDocument({
-      noteId: note.id,
-      runtime: input.runtime,
-    });
+    const discarded = await input.runtime.discardLocalOnlyDocument(note.id);
+    if (!discarded) return null;
+    return {
+      documentId: note.id,
+      purgedAt: new Date().toISOString(),
+      reclaimedBlobStorageKeys: [],
+    };
   }
   return purgeRemoteContainerDocument({
     documentId: note.documentId,
@@ -111,6 +124,70 @@ function purgeDocumentFromLinks(input: {
     resolveProjectionUserKey: input.resolveProjectionUserKey,
     runtime: input.runtime,
   });
+}
+
+function createDocumentLinkRecoveryActions(
+  runtime: ContainerContentsStoreWorkflowRuntime,
+  getLinks: () => ContainerDocumentLinks,
+): Pick<
+  ContainerDocumentLinks,
+  | "cancelDocumentMove"
+  | "copyDocumentToContainer"
+  | "discardLocalOnlyDocument"
+  | "discardOrphanedDocument"
+> {
+  return {
+    cancelDocumentMove: (cancelInput) => {
+      const links = getLinks();
+      return cancelDocumentMove({
+        host: createDocumentLinkHost(
+          links,
+          cancelInput.mergeDocumentSummary ?? (() => undefined),
+        ),
+        localId: cancelInput.localId,
+        runtime: links,
+        setLinkedContainerIdsForDocument:
+          cancelInput.setLinkedContainerIdsForDocument,
+      });
+    },
+    copyDocumentToContainer: (copyInput) => {
+      const links = getLinks();
+      return copyDocumentToContainer({
+        host: {
+          flushSourceWrites: () =>
+            flushRegisteredDocumentStoreWrites(
+              runtime.state.domainScope,
+              copyInput.sourceLocalId,
+            ),
+          openTargetDocument: (targetInput) => links.openDocument(targetInput),
+        },
+        runtime: links,
+        sourceLocalId: copyInput.sourceLocalId,
+        targetContainerId: copyInput.targetContainerId,
+      });
+    },
+    discardLocalOnlyDocument: (localId) =>
+      discardLocalOnlyDocument({
+        domainScope: runtime.state.domainScope,
+        localId,
+        runtime: {
+          deleteDocumentPlacements,
+          infra: runtime.infra,
+          util: runtime.util,
+        },
+      }),
+    discardOrphanedDocument: (localId) =>
+      discardOrphanedDocument({
+        domainScope: runtime.state.domainScope,
+        hasActiveDocumentLinks: hasActiveDocumentLinksInTransaction,
+        localId,
+        runtime: {
+          deleteDocumentPlacements,
+          infra: runtime.infra,
+          util: runtime.util,
+        },
+      }),
+  };
 }
 
 export function createContainerDocumentLinks(input: {
@@ -124,6 +201,7 @@ export function createContainerDocumentLinks(input: {
     createContainerContentsDocumentsRuntime(runtime, containerId);
   const documentLinks: ContainerDocumentLinks = {
     ...runtime,
+    ...createDocumentLinkRecoveryActions(runtime, () => documentLinks),
     documentRuntime,
     openDocument: (openInput) =>
       openContainerDocument(runtime, documentRuntime, openInput),

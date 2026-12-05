@@ -17,7 +17,7 @@ export async function relinkContainerDocumentLocally<TRuntime>(params: {
   remoteState?: RemoteDocumentPersistedState | undefined;
   requestSync: boolean;
   runtime: DocumentStructuralMutationRuntime;
-  targetContainerId: string;
+  targetContainerId: string | null;
 }) {
   const {
     accessEpoch,

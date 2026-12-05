@@ -28,6 +28,7 @@ import {
 import type { ContainerMetadataRevalidationPersistence } from "./containerMetadataRevalidations";
 import type { ContainerRecord } from "./containerPersistence";
 import type { DormantMetadataSweepPersistence } from "./dormantMetadataSweep";
+import type { RecordLocalSyncNoticeInput } from "./localSyncNoticePersistence";
 
 export {
   CONTAINER_MOVE_INTENT_TYPE,
@@ -113,6 +114,10 @@ export interface SaveContainerWithPendingUpdateOptions
 export interface ContainerContentsPersistence
   extends DormantMetadataSweepPersistence,
     ContainerMetadataRevalidationPersistence {
+  recordLocalSyncNotice?: (
+    execSql: ExecSql,
+    input: RecordLocalSyncNoticeInput,
+  ) => Promise<void>;
   containerExists: (execSql: ExecSql, containerId: string) => Promise<boolean>;
   /** Updates `root_lane_member` on nested containers after a root-lane membership sweep. */
   setRootLaneMembers?: (
