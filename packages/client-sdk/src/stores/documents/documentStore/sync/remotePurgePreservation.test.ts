@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { generateKemKeyPair, generateSigningKeyPair } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createDocument,
@@ -80,6 +81,9 @@ async function seedSyncedDocument(input: {
       ...pendingFields,
     });
   }
+  const signingKeyPair = generateSigningKeyPair(new Uint8Array(32).fill(7));
+  const encapsulationKeyPair = generateKemKeyPair(new Uint8Array(64).fill(9));
+  const logs: string[] = [];
   const runtime = {
     apiClient: {
       syncDocument: () => {
@@ -88,8 +92,8 @@ async function seedSyncedDocument(input: {
     },
     auth: { isAuthenticated: true, organizationId: "org-1", userId: "user-1" },
     crypto: {
-      encapsulationKeyPair: null,
-      signingKeyPair: null,
+      encapsulationKeyPair,
+      signingKeyPair,
       userEncryptionSecretKeys: [],
     },
     deleteDocumentPlacements,
@@ -102,7 +106,10 @@ async function seedSyncedDocument(input: {
     },
     resolveTrustedUserIdentity: async () => null,
     state: { domainScope: createDomainScope() },
-    util: { isRemoteSyncBlocked: () => false, log: () => undefined },
+    util: {
+      isRemoteSyncBlocked: () => false,
+      log: (message: string) => logs.push(message),
+    },
   } as unknown as DocumentsRuntime;
   const state = createDocumentStoreState(
     localId,
@@ -117,7 +124,7 @@ async function seedSyncedDocument(input: {
   state.snapshot = { ...state.snapshot, ready: true };
   const generation = captureDocumentStoreSyncGeneration(state, doc);
   if (!generation) throw new Error("Expected live sync generation");
-  return { doc, generation, record, state };
+  return { doc, encapsulationKeyPair, generation, logs, record, state };
 }
 
 test("verified remote purge wipes clean copies and preserves unsynced offline edits read-only in Recovery without re-syncing", async () => {
@@ -221,7 +228,7 @@ test("verified remote purge wipes clean copies and preserves unsynced offline ed
     expect(canWriteDocument(dirty.state)).toBe(false);
     expect(dirty.state.snapshot.canWrite).toBe(false);
 
-    // Retrying from Outgoing or clearing sync failure must never clear `remotely_purged`.
+    // Retrying from Outgoing, clearing failure, or saving with clearSyncFailure must never clear `remotely_purged`.
     await resetPendingWriteRetryState(execSql, {
       localId: "local-dirty",
       namespace: null,
@@ -231,6 +238,18 @@ test("verified remote purge wipes clean copies and preserves unsynced offline ed
       appKind: "documents",
       localId: "local-dirty",
     });
+    if (!preserved) throw new Error("Expected preserved document");
+    await sqlDocumentsPersistence.commitDocumentMutation(
+      execSql,
+      {
+        acceptedPendingUpdateIds: [],
+        clearSyncFailure: true,
+        document: preserved,
+        expectedRecord: preserved,
+        settleAcceptedPendingOnConflict: false,
+      },
+      async () => undefined,
+    );
     expect(
       await sqlDocumentsPersistence.loadDocument(execSql, "local-dirty"),
     ).toMatchObject({
@@ -263,15 +282,16 @@ test("verified remote purge wipes clean copies and preserves unsynced offline ed
       }),
     ).toMatchObject({ id: "local-dirty" });
 
-    // Future sync attempts short-circuit without calling the network.
+    // Future sync attempts short-circuit without calling the network or logging unavailable author.
     const nextGen = captureDocumentStoreSyncGeneration(dirty.state, dirty.doc);
     if (!nextGen || !dirty.state.record) {
       throw new Error("Expected preserved state record");
     }
+    dirty.logs.length = 0;
     const attempt = await requestRemoteDocumentSync({
       currentDoc: dirty.doc,
       currentRecord: dirty.state.record,
-      encapsulationKeyPair: null,
+      encapsulationKeyPair: dirty.encapsulationKeyPair,
       generation: nextGen,
       loroWindow: createDocumentSyncLoroWindow(),
       pendingUpdates: [],
@@ -280,6 +300,7 @@ test("verified remote purge wipes clean copies and preserves unsynced offline ed
       unavailableWriterLogMessage: "unavailable",
     });
     expect(attempt).toBeNull();
+    expect(dirty.logs).not.toContain("unavailable");
     clean.doc.free();
     dirty.doc.free();
   } finally {
