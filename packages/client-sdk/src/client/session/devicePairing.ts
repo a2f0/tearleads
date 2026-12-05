@@ -5,8 +5,10 @@ import {
   computeDevicePairingCommitment,
   formatDevicePairingSasCode,
   KeyingVerificationError,
+  openDevicePairingDescriptor,
   parseDevicePairingToken,
   recoverUserKeyEpochSecrets,
+  type UserDeviceDescriptor,
   userDeviceStateCheckpoint,
   verifyDevicePairingRequest,
 } from "@tearleads/crypto";
@@ -15,6 +17,7 @@ import {
   saveUserDeviceEnrollment,
   UserDeviceEnrollmentConflictError,
 } from "../../data/trustedUserIdentity";
+import { normalizeDeviceDescriptor } from "./deviceDescriptorInput";
 import {
   type Deadlined,
   type DeviceEnrollmentInput,
@@ -54,6 +57,18 @@ export interface DevicePairingCandidate {
   readonly signingPublicKey: string;
   readonly encapsulationPublicKey: string;
   readonly expiresAt: string;
+  /**
+   * The platform and operating system the new device reported, opened with
+   * the scanned nonce, or null when it reported none. A claim to show the user
+   * for confirmation, not an attestation.
+   */
+  readonly reportedDescriptor: UserDeviceDescriptor | null;
+}
+
+export interface ApproveDevicePairingOptions {
+  readonly label?: string | null | undefined;
+  /** The platform and operating system the user confirmed, or null for none. */
+  readonly descriptor?: UserDeviceDescriptor | null | undefined;
 }
 
 export type InspectDevicePairingOutcome =
@@ -74,7 +89,9 @@ export type ApproveDevicePairingOutcome =
 /**
  * Approving device: parses a scanned or pasted token, fetches the rendezvous
  * record, and verifies both the device's ML-DSA-87 self-signature and its
- * out-of-band SHA-256 commitment.
+ * out-of-band SHA-256 commitment, then opens the descriptor the device sealed
+ * under the token's nonce. A descriptor that does not open is refused: only
+ * the server could have put it there.
  */
 export async function inspectDevicePairing(
   caller: DevicePairingApproverInput,
@@ -124,6 +141,14 @@ export async function inspectDevicePairing(
       "Served device pairing keys do not match the scanned commitment",
     );
   }
+  const reportedDescriptor =
+    record.sealedDescriptor === null
+      ? null
+      : await openDevicePairingDescriptor({
+          deviceId: record.deviceId,
+          pairingNonceHex: token.pairingNonceHex,
+          sealedDescriptor: record.sealedDescriptor,
+        });
 
   return {
     candidate: {
@@ -133,6 +158,7 @@ export async function inspectDevicePairing(
       expiresAt: record.expiresAt,
       pairingId: token.pairingId,
       pairingNonceHex: token.pairingNonceHex,
+      reportedDescriptor,
       sasCode: formatDevicePairingSasCode(token.commitmentHex),
       signingPublicKey: record.signingPublicKey,
     },
@@ -174,7 +200,10 @@ async function persistApprovedEnrollment(
 async function attemptApprovePairing(
   input: Deadlined,
   candidate: DevicePairingCandidate,
-  label: string | null,
+  device: {
+    readonly label: string | null;
+    readonly descriptor: UserDeviceDescriptor | null;
+  },
 ): Promise<{ readonly headStateHash: string } | null> {
   const { progress, stored } = await readOwnChain(input);
   if (!progress) {
@@ -222,9 +251,10 @@ async function attemptApprovePairing(
     progress,
     addDevices: [
       {
+        descriptor: device.descriptor,
         deviceId: candidate.deviceId,
         encapsulationPublicKey: base64ToBytes(candidate.encapsulationPublicKey),
-        label,
+        label: device.label,
         signingPublicKey: base64ToBytes(candidate.signingPublicKey),
       },
     ],
@@ -361,23 +391,22 @@ async function completePairingRendezvous(
 export async function approveDevicePairing(
   caller: DevicePairingApproverInput,
   candidate: DevicePairingCandidate,
-  options?: { readonly label?: string | null | undefined },
+  options?: ApproveDevicePairingOptions,
 ): Promise<ApproveDevicePairingOutcome> {
   const input: DeadlinedApprover = {
     ...deadlined(caller),
     api: caller.api,
   };
   try {
-    const normalizedLabel = normalizeDeviceLabel(options?.label);
+    const device = {
+      descriptor: normalizeDeviceDescriptor(options?.descriptor),
+      label: normalizeDeviceLabel(options?.label),
+    };
     if ((await ensurePairingRendezvousStillLive(input, candidate)) !== "live") {
       return { status: "not_found" };
     }
     for (let tries = 0; tries < MAX_ATTEMPTS; tries += 1) {
-      const committed = await attemptApprovePairing(
-        input,
-        candidate,
-        normalizedLabel,
-      );
+      const committed = await attemptApprovePairing(input, candidate, device);
       if (!committed) continue;
       const completed = await completePairingRendezvous(
         input,

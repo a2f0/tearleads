@@ -59,5 +59,13 @@ export function sealedUserKeyringBytes(keyEpoch: number): number {
 export const MAX_USER_DEVICE_LABEL_BYTES = 128;
 export const SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES = 12 + 16;
 
+/**
+ * A device descriptor (platform and operating system) is canonical JSON of at
+ * most this many UTF-8 bytes before sealing, with the same AES-GCM overhead as
+ * a label. Its operating system name is at most 64 UTF-8 bytes.
+ */
+export const MAX_USER_DEVICE_DESCRIPTOR_BYTES = 128;
+export const MAX_USER_DEVICE_DESCRIPTOR_OS_BYTES = 64;
+
 /** Links one chain page may serve; a reader pages from its last version. */
 export const USER_DEVICE_CHAIN_PAGE_LIMIT = 64;

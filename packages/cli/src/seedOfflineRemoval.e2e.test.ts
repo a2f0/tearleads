@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { runCli } from "./cli";
-import { saveTestIdentity, testContext } from "./cli.testUtils";
+import {
+  saveTestIdentity,
+  serveCliTestApi,
+  testContext,
+} from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
 
@@ -12,15 +16,11 @@ test.each(["seed", "personal"] as const)(
     let interrupt = true;
     let personalBindingId: string | undefined;
     let contactId: string | null = null;
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: async (req) => {
-        const path = new URL(req.url).pathname;
-        if (interrupt && path === "/blobs/stages/multipart")
-          return new Response(null, { status: 503 });
-        return routeApp.fetch(req);
-      },
+    const server = serveCliTestApi(async (req) => {
+      const path = new URL(req.url).pathname;
+      if (interrupt && path === "/blobs/stages/multipart")
+        return new Response(null, { status: 503 });
+      return routeApp.fetch(req);
     });
     try {
       const apiBaseUrl = server.url.origin;

@@ -13,8 +13,8 @@ import {
   continuityGroups,
   loadContinuityAssets,
 } from "app/continuity";
+import { serveCliTestApi } from "./cli.testUtils";
 import { loadFolderTree } from "./folderTree";
-
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { resolveSeedAccount } from "./seedAccount";
 import { createSeedRun, seedContinuityDocument } from "./seedDocument";
@@ -36,14 +36,10 @@ let signIns = 0;
 
 beforeAll(async () => {
   await initializeApiDatabase();
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: (request) => {
-      if (countSignIns && new URL(request.url).pathname === "/auth/verify")
-        signIns += 1;
-      return routeApp.fetch(request);
-    },
+  const server = serveCliTestApi((request) => {
+    if (countSignIns && new URL(request.url).pathname === "/auth/verify")
+      signIns += 1;
+    return routeApp.fetch(request);
   });
   apiBaseUrl = server.url.origin;
 });

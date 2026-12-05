@@ -21,6 +21,9 @@ const KEYRING_SEAL_INFO = TEXT_ENCODER.encode(
 const DEVICE_LABEL_INFO = TEXT_ENCODER.encode(
   "tearleads.user-key-epoch.device-label.aes-256-gcm.v1",
 );
+const DEVICE_DESCRIPTOR_INFO = TEXT_ENCODER.encode(
+  "tearleads.user-key-epoch.device-descriptor.aes-256-gcm.v1",
+);
 
 function assertSecret(secret: Uint8Array): void {
   if (secret.byteLength !== USER_KEY_EPOCH_SECRET_BYTES) {
@@ -39,7 +42,8 @@ function derive(secret: Uint8Array, info: Uint8Array, length: number) {
 /**
  * One key epoch is one random secret. Everything the epoch needs derives from
  * it, so a device that unwraps 32 bytes holds the user encryption key pair,
- * the key that opens the keyring of predecessor epochs, and the label key.
+ * the key that opens the keyring of predecessor epochs, and the label and
+ * descriptor keys.
  */
 export function createUserKeyEpochSecret(): Uint8Array {
   return crypto.getRandomValues(new Uint8Array(USER_KEY_EPOCH_SECRET_BYTES));
@@ -66,4 +70,8 @@ export function deriveUserKeyringSealKey(secret: Uint8Array): Uint8Array {
 
 export function deriveUserDeviceLabelKey(secret: Uint8Array): Uint8Array {
   return derive(secret, DEVICE_LABEL_INFO, AES_256_KEY_BYTES);
+}
+
+export function deriveUserDeviceDescriptorKey(secret: Uint8Array): Uint8Array {
+  return derive(secret, DEVICE_DESCRIPTOR_INFO, AES_256_KEY_BYTES);
 }

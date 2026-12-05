@@ -13,7 +13,11 @@ import { join } from "node:path";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { PASSCODE_ATTRIBUTE_VALUE_FIELD } from "app/passcode";
 import { runCli } from "./cli";
-import { saveTestIdentity, testContext } from "./cli.testUtils";
+import {
+  saveTestIdentity,
+  serveCliTestApi,
+  testContext,
+} from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { readRestoredDocuments } from "./restoredDocuments.testUtils";
 import { removeAllSavedIdentities } from "./savedIdentities";
@@ -50,13 +54,9 @@ async function writeSecretsFolder(base: string): Promise<string> {
 test("restore-matrix-secrets restores directories as folders, .env files and other files as documents", async () => {
   await initializeApiDatabase();
   let requests = 0;
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: (request) => {
-      requests++;
-      return routeApp.fetch(request);
-    },
+  const server = serveCliTestApi((request) => {
+    requests++;
+    return routeApp.fetch(request);
   });
   const base = await realpath(await mkdtemp(join(tmpdir(), "tearleads-mx-")));
   try {

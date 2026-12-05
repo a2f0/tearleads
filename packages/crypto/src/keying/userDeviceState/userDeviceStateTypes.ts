@@ -26,6 +26,8 @@ export interface UserDeviceEntry {
   addedAt: string;
   /** A label sealed under the current key epoch, or null. */
   encryptedLabel: string | null;
+  /** A platform and operating system sealed under the current key epoch, or null. */
+  encryptedDescriptor: string | null;
 }
 
 export interface UnsignedUserDeviceState {

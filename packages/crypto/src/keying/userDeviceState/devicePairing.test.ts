@@ -205,6 +205,7 @@ describe("devicePairing", () => {
           signingPublicKey: laptop.signingKeyPair.signingPublicKey,
           encapsulationPublicKey: laptop.encapsulationKeyPair.publicKey,
           label: "Initial Laptop",
+          descriptor: null,
         },
       ],
       removeDeviceIds: [],

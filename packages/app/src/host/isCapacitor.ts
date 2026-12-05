@@ -14,6 +14,7 @@
  */
 declare global {
   interface CapacitorBridge {
+    getPlatform?: () => string;
     isNativePlatform?: () => boolean;
   }
 
@@ -46,4 +47,11 @@ export function isCapacitor(): boolean {
     return false;
   }
   return window.Capacitor?.isNativePlatform?.() === true;
+}
+
+/** The native Capacitor shell's platform, or null outside one. */
+export function capacitorNativePlatform(): "android" | "ios" | null {
+  if (!isCapacitor()) return null;
+  const platform = window.Capacitor?.getPlatform?.();
+  return platform === "android" || platform === "ios" ? platform : null;
 }

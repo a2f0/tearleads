@@ -83,10 +83,10 @@ replaced.
 The **user encryption key** is the one ML-KEM-1024 key that container and group
 wraps target for a user, so a wrap never fans out per device. It belongs to a
 **key epoch**. An epoch is one random 32-byte secret; HKDF-SHA-256 derives the
-encryption key pair, the key that seals the keyring of earlier epochs, and the
-device-label key from it
+encryption key pair, the key that seals the keyring of earlier epochs, the
+device-label key, and the device-descriptor key from it
 ([`userKeyEpoch.ts`](../../packages/crypto/src/keying/userDeviceState/userKeyEpoch.ts)).
-A device that unwraps the secret holds all three.
+A device that unwraps the secret holds all four.
 
 ## The signed state
 
@@ -103,7 +103,7 @@ the signer signs the same fields under
 | `keyEpoch` | Starts at 1 and never exceeds `version` |
 | `rootSigningKeyFingerprint`, `rootRecoveryKeyFingerprint` | The root identity, constant along a chain |
 | `userEncryptionKeyFingerprint` | The epoch's user encryption key |
-| `devices` | Every active device, by id: both key fingerprints, `addedAt`, and a sealed label or null |
+| `devices` | Every active device, by id: both key fingerprints, `addedAt`, a sealed label or null, and a sealed descriptor or null |
 | `keyEnvelopesHash` | Commits the epoch's envelopes |
 | `sealedUserKeyringHash` | Commits the keyring; null exactly at key epoch 1 |
 | `signedAt` | Canonical signing time |
@@ -230,7 +230,8 @@ throws locally.
 Labels are the one part of a device entry any active device may rewrite. A
 rotation re-seals each kept label under the new epoch; a label that does not
 open is dropped to null, so a device that defaces labels cannot stop the
-rotation that removes it.
+rotation that removes it. A sealed [descriptor](user-device-descriptors.md),
+the platform and operating system a device was added as, is carried the same way.
 
 ## API
 
@@ -402,6 +403,8 @@ against the checkpoint the install holds.
 - `startPairing()` / `inspectPairing()` / `approvePairing()` / `pollPairing()`
   / `finishPairing()` enroll a new seedless device over the short-lived pairing
   rendezvous while verifying the out-of-band commitment and HMAC approval tag.
+  The new device may report a [descriptor](user-device-descriptors.md), which
+  the approver confirms or corrects.
 
 After the commit the remover stores the new epoch's secret and the new head,
 or, if it removed itself, forgets its keys. The API ends the removed device's
@@ -475,7 +478,8 @@ this one's keys.
 
 [`userDeviceStateWire.ts`](../../packages/validators/src/util/userDeviceStateWire.ts)
 holds the bounds: 32 active devices, 4096 key epochs, a 128-byte device label,
-and 64 states per chain page. A chain holds at most 8192 states and 1024
+a 128-byte device descriptor with a 64-byte operating system name, and 64
+states per chain page. A chain holds at most 8192 states and 1024
 devices over its lifetime, which the transition rules enforce, because a
 verifier reads a chain's whole history of hashes and fingerprints to extend
 it.

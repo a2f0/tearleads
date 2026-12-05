@@ -1,6 +1,8 @@
 import type { UserDeviceChainProgress } from "@tearleads/crypto";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
 import { registerIdentity as registerIdentityWorkflow } from "../../workflows/registration";
+import { Unavailable } from "./deviceChainRead";
+import { normalizeDeviceDescriptor } from "./deviceDescriptorInput";
 import { registrationSessionResult } from "./sessionContext";
 import {
   registrationKeyAlreadyBound,
@@ -15,6 +17,20 @@ import type {
   SessionRegistrationRefusal,
   SessionRegistrationResult,
 } from "./sessionTypes";
+
+/**
+ * The descriptor to seal into the genesis entry. Registration has no
+ * `unavailable` outcome, so one it cannot seal rejects with a RangeError
+ * before anything is read or sent.
+ */
+function registrationDeviceDescriptor(options: RegisterIdentityOptions) {
+  try {
+    return normalizeDeviceDescriptor(options.deviceDescriptor);
+  } catch (error) {
+    if (error instanceof Unavailable) throw new RangeError(error.message);
+    throw error;
+  }
+}
 
 function resolveRegistrationPreconditions(
   dependencies: SessionDependencies,
@@ -95,6 +111,7 @@ export async function registerSessionIdentity(
   session: Session,
   options: RegisterIdentityOptions,
 ): Promise<SessionRegistrationResult | SessionRegistrationRefusal | null> {
+  const deviceDescriptor = registrationDeviceDescriptor(options);
   const preconditions = resolveRegistrationPreconditions(
     dependencies,
     session.containerId,
@@ -127,6 +144,7 @@ export async function registerSessionIdentity(
   try {
     response = await registerIdentityWorkflow({
       ...options,
+      deviceDescriptor,
       identityTrustDomain: requireSessionTrustDomain(dependencies),
       apiClient: dependencies.api,
       containerId,

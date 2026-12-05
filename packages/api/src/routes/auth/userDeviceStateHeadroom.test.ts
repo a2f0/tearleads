@@ -107,6 +107,7 @@ test("API refuses device-signed commits past soft caps and allows root recovery 
       {
         deviceId: replacement.deviceId,
         encapsulationPublicKey: replacement.encapsulationKeyPair.publicKey,
+        descriptor: null,
         label: null,
         signingPublicKey: replacement.signingKeyPair.signingPublicKey,
       },
@@ -256,6 +257,7 @@ test("API refuses device-signed commits past soft caps and allows root recovery 
       {
         deviceId: replacement.deviceId,
         encapsulationPublicKey: replacement.encapsulationKeyPair.publicKey,
+        descriptor: null,
         label: null,
         signingPublicKey: replacement.signingKeyPair.signingPublicKey,
       },
@@ -303,6 +305,7 @@ test("device commit rate limit isolates each device session from honest devices 
       {
         deviceId: honestPhone.deviceId,
         encapsulationPublicKey: honestPhone.encapsulationKeyPair.publicKey,
+        descriptor: null,
         label: null,
         signingPublicKey: honestPhone.signingKeyPair.signingPublicKey,
       },
@@ -443,6 +446,7 @@ test("device commit rate limit isolates each device session from honest devices 
       {
         deviceId: replacement.deviceId,
         encapsulationPublicKey: replacement.encapsulationKeyPair.publicKey,
+        descriptor: null,
         label: null,
         signingPublicKey: replacement.signingKeyPair.signingPublicKey,
       },

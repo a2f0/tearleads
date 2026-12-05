@@ -29,6 +29,7 @@ describe("auth device pairing completed grace window", () => {
           encapsulationPublicKey: bytesToBase64(
             device.encapsulationKeyPair.publicKey,
           ),
+          sealedDescriptor: null,
           selfSignature: signDevicePairingRequest({
             deviceId: device.deviceId,
             encapsulationPublicKey: device.encapsulationKeyPair.publicKey,

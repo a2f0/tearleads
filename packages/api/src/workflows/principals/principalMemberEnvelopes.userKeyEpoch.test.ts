@@ -101,6 +101,7 @@ async function rotateBareUserKeyEpoch(
         signingPublicKey: replacementDevice.signingKeyPair.signingPublicKey,
         encapsulationPublicKey:
           replacementDevice.encapsulationKeyPair.publicKey,
+        descriptor: null,
         label: null,
       },
     ],

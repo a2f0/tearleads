@@ -265,6 +265,7 @@ async function createInitiatorHarness(options: HarnessOptions = {}) {
             {
               deviceId: crypto.randomUUID(),
               encapsulationPublicKey: otherDeviceKem.publicKey,
+              descriptor: null,
               label: null,
               signingPublicKey: otherDeviceSigning.signingPublicKey,
             },
@@ -275,6 +276,7 @@ async function createInitiatorHarness(options: HarnessOptions = {}) {
               encapsulationPublicKey: base64ToBytes(
                 createdPairing.encapsulationPublicKey,
               ),
+              descriptor: null,
               label: null,
               signingPublicKey: base64ToBytes(createdPairing.signingPublicKey),
             },

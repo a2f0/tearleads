@@ -1,0 +1,30 @@
+# User Device Descriptors
+
+A [device chain](user-device-state.md) entry's `encryptedDescriptor` says what
+the device is, so a user can tell their devices apart without naming each one:
+a platform
+(`android`, `cli`, `desktop`, `ios`, or `web`) and an optional operating system
+name of at most 64 UTF-8 bytes, trimmed, with no control characters
+([`userDeviceDescriptor.ts`](../../packages/crypto/src/keying/userDeviceState/userDeviceDescriptor.ts)).
+It is sealed like a label, under its own key from the epoch secret, with
+additional data binding the user and device, because any signed-in user can
+read a chain. Its plaintext is canonical JSON with a version, at most 128
+bytes. It is set when the device is added and carried, re-sealed, and dropped
+to null like a label. It is the adder's word, not an attestation: nothing
+proves the device is what it claims.
+
+An install describes itself at registration and recovery. A paired device is
+described by its approver: the new device seals what it detected into the
+pairing rendezvous under a key derived from the pairing nonce
+([`devicePairingDescriptor.ts`](../../packages/crypto/src/keying/userDeviceState/devicePairingDescriptor.ts)),
+which travels only out of band, so the server can withhold it but neither read
+nor alter it. The approving device opens it, refuses one that does not open,
+and asks its user to confirm or correct it before sealing the result into the
+chain.
+
+The app detects the platform from its shell (the Capacitor native platform, or
+the Electrobun desktop build, else a web browser) and the operating system from
+the user agent and, where offered, its client hints
+([`deviceDescriptor.ts`](../../packages/app/src/host/deviceDescriptor.ts)). It
+leaves the operating system out rather than guess, so a frozen user-agent
+version is dropped and an unknown system reads as none.

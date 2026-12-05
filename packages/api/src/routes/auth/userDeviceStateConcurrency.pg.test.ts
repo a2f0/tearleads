@@ -62,6 +62,7 @@ async function authorNextDeviceAdd(
         deviceId: deviceToAdd.deviceId,
         signingPublicKey: deviceToAdd.signingKeyPair.signingPublicKey,
         encapsulationPublicKey: deviceToAdd.encapsulationKeyPair.publicKey,
+        descriptor: null,
         label: null,
       },
     ],

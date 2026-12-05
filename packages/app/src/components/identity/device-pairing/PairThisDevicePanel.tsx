@@ -10,6 +10,7 @@ import {
   TWO_FACTOR_MESSAGES,
   twoFactorRefusal,
 } from "../../../identity/useAuthenticateAction";
+import { useDetectDeviceDescriptor } from "../../../providers/host/useDetectDeviceDescriptor";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useMiniAppDetailBackAction } from "../../mini-app/useMiniAppDetailBackAction";
@@ -29,54 +30,64 @@ interface PairThisDevicePanelProps {
   readonly onPaired: () => void;
 }
 
+type StartPairingOutcome = Awaited<
+  ReturnType<ReturnType<typeof useTearleads>["devices"]["startPairing"]>
+>;
+
+function dispatchStartOutcome(
+  outcome: StartPairingOutcome,
+  request: symbol,
+  dispatch: Dispatch<PairThisDeviceEvent>,
+) {
+  if (outcome.status === "started") {
+    dispatch({ pairing: outcome.pairing, request, type: "started" });
+    return;
+  }
+  dispatch({
+    message: `Could not start device pairing: ${outcome.reason}`,
+    request,
+    type: "start-failed",
+  });
+}
+
 function useStartPairingEffect(
   state: PairThisDeviceState,
   dispatch: Dispatch<PairThisDeviceEvent>,
 ) {
   const tearleads = useTearleads();
+  const detectDeviceDescriptor = useDetectDeviceDescriptor();
   const startRequest = state.status === "starting" ? state.request : null;
 
   useEffect(() => {
     if (startRequest === null) return;
     let cancelled = false;
-    void tearleads.devices
-      .startPairing()
-      .then((outcome) => {
-        if (cancelled) {
-          if (outcome.status === "started") {
-            void tearleads.devices.cancelPairing(outcome.pairing.pairingId);
-          }
-          return;
-        }
-        if (outcome.status === "started") {
-          dispatch({
-            pairing: outcome.pairing,
-            request: startRequest,
-            type: "started",
-          });
-          return;
-        }
-        dispatch({
-          message: `Could not start device pairing: ${outcome.reason}`,
-          request: startRequest,
-          type: "start-failed",
-        });
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return;
-        dispatch({
-          message:
-            error instanceof Error
-              ? error.message
-              : "Could not start device pairing.",
-          request: startRequest,
-          type: "start-failed",
-        });
+    const start = async () => {
+      // The descriptor is sealed under the pairing nonce, so only the
+      // approving device reads it, as a suggestion it asks its user to confirm.
+      const descriptor = await detectDeviceDescriptor();
+      if (cancelled) return;
+      const outcome = await tearleads.devices.startPairing({ descriptor });
+      if (!cancelled) {
+        dispatchStartOutcome(outcome, startRequest, dispatch);
+      } else if (outcome.status === "started") {
+        void tearleads.devices.cancelPairing(outcome.pairing.pairingId);
+      }
+    };
+    start().catch((error: unknown) => {
+      if (cancelled) return;
+      dispatch({
+        message:
+          error instanceof Error
+            ? error.message
+            : "Could not start device pairing.",
+        request: startRequest,
+        type: "start-failed",
       });
+    });
     return () => {
       cancelled = true;
     };
-  }, [dispatch, startRequest, tearleads]);
+  }, [detectDeviceDescriptor, dispatch, startRequest, tearleads]);
 }
 
 function dispatchPollOutcome(
