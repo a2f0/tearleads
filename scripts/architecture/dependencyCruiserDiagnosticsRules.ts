@@ -7,16 +7,17 @@ import {
 
 const testFilesPattern = testFilePattern.source;
 
+// Production modules only: the `[^./]+\\.ts$` tails exclude dotted test files.
 const sharedCoreDiagnosticsPattern =
-  "^packages/diagnostics/src/(budget|collectionPolicy|config|fetch|privacyCore|transportCore)\\.ts$";
+  "^packages/diagnostics/src/core/[^./]+\\.ts$";
 const browserOnlyDiagnosticsPattern =
-  "^packages/diagnostics/src/(activity|apiNetworkFailure|browser|browserPrivacy)\\.ts$";
+  "^packages/diagnostics/src/client/[^./]+\\.ts$";
 const serverOnlyDiagnosticsPattern =
-  "^packages/diagnostics/src/(api|apiDiagnostics|apiRequestContext|apiVocabulary|discardReports|errorProperties|redaction|server|serverEvent|serverPrivacy)\\.ts$";
+  "^packages/diagnostics/src/server/(?:api/)?[^./]+\\.ts$";
 const apiOnlyDiagnosticsPattern =
-  "^packages/diagnostics/src/(api|apiDiagnostics|apiRequestContext|apiVocabulary|discardReports|redaction)\\.ts$";
+  "^packages/diagnostics/src/server/api/[^./]+\\.ts$";
 const combinedDiagnosticsEntryPattern =
-  "^packages/diagnostics/src/(privacy|transport)\\.ts$";
+  "^packages/diagnostics/src/combined/[^./]+\\.ts$";
 
 export const diagnosticsBoundaryRules = [
   {

@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
-import type { SentryConfig } from "./config";
-import { createServerDiagnostics } from "./server";
+import type { SentryConfig } from "../../core/config";
+import { createServerDiagnostics } from "../server";
 
 const secret = "SYNTHETIC_PRIVATE_SQL_TOKEN_PARAMETER";
 const config: SentryConfig = {

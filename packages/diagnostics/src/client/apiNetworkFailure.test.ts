@@ -1,12 +1,15 @@
 import { expect, spyOn, test } from "bun:test";
 import type { Event } from "@sentry/core";
 import {
+  type SentryPrivacyConfig,
+  sanitizeSentryEvent,
+} from "../combined/privacy";
+import {
   type ApiNetworkFailureInput,
   apiNetworkFailureTags,
   createApiNetworkFailureReporter,
 } from "./apiNetworkFailure";
 import { createBrowserDiagnostics } from "./browser";
-import { type SentryPrivacyConfig, sanitizeSentryEvent } from "./privacy";
 
 const routes: ReadonlySet<string> = new Set(
   // Stand-in for the app's operation registry (apiRouteTemplates).

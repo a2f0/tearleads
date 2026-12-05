@@ -1,15 +1,15 @@
 import { createStackParser, Scope } from "@sentry/core";
 import { nodeStackLineParser, ServerRuntimeClient } from "@sentry/core/server";
-import { apiErrorTags } from "./apiDiagnostics";
-import type { ApiRequestContext } from "./apiRequestContext";
-import type { ApiDiagnosticOperation } from "./apiVocabulary";
-import { privateDataCollection } from "./collectionPolicy";
-import type { SentryConfig } from "./config";
+import { privateDataCollection } from "../core/collectionPolicy";
+import type { SentryConfig } from "../core/config";
+import { apiErrorTags } from "./api/apiDiagnostics";
+import type { ApiRequestContext } from "./api/apiRequestContext";
+import type { ApiDiagnosticOperation } from "./api/apiVocabulary";
 import { sanitizeServerEvent } from "./serverEvent";
 import { createServerSentryTransport } from "./serverPrivacy";
 
-export type { ApiRequestContext } from "./apiRequestContext";
-export type { ApiDiagnosticOperation } from "./apiVocabulary";
+export type { ApiRequestContext } from "./api/apiRequestContext";
+export type { ApiDiagnosticOperation } from "./api/apiVocabulary";
 
 // `background-error` covers post-commit and post-handshake failures the API
 // logged and swallowed: they produce no HTTP error response, so tagging them as

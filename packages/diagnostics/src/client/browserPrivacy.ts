@@ -4,6 +4,14 @@ import type {
   ErrorEvent,
   Event,
 } from "@sentry/core";
+import {
+  buildSanitizedErrorEvent,
+  createFrameSanitizer,
+  OMITTED_ERROR_MESSAGE,
+  type SentryPrivacyConfig,
+  STANDARD_ERROR_TYPES,
+} from "../core/privacyCore";
+import { createScopedSentryTransport } from "../core/transportCore";
 import { isDiagnosticAction, isDiagnosticArea } from "./activity";
 import {
   type ApiNetworkTags,
@@ -11,14 +19,6 @@ import {
   sanitizeApiNetworkBreadcrumb,
   sanitizeApiNetworkTags,
 } from "./apiNetworkFailure";
-import {
-  buildSanitizedErrorEvent,
-  createFrameSanitizer,
-  OMITTED_ERROR_MESSAGE,
-  type SentryPrivacyConfig,
-  STANDARD_ERROR_TYPES,
-} from "./privacyCore";
-import { createScopedSentryTransport } from "./transportCore";
 
 const BROWSER_SOURCES = new Set([
   "api-network",

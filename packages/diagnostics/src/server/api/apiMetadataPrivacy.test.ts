@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
 import { createStackParser } from "@sentry/core";
 import { nodeStackLineParser } from "@sentry/core/server";
+import {
+  type SentryPrivacyConfig,
+  sanitizeSentryEvent,
+} from "../../combined/privacy";
+import { sanitizeServerEvent } from "../serverEvent";
 import { apiErrorTags } from "./apiDiagnostics";
-import { type SentryPrivacyConfig, sanitizeSentryEvent } from "./privacy";
-import { sanitizeServerEvent } from "./serverEvent";
 
 const config: SentryPrivacyConfig = {
   environment: "production",

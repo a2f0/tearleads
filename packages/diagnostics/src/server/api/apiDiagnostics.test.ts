@@ -1,12 +1,12 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { createStackParser } from "@sentry/core";
 import { nodeStackLineParser } from "@sentry/core/server";
+import { sanitizeSentryEvent } from "../../combined/privacy";
+import { createPrivateSentryTransport } from "../../combined/transport";
+import type { SentryConfig } from "../../core/config";
+import { createServerDiagnostics } from "../server";
+import { sanitizeServerEvent } from "../serverEvent";
 import { apiErrorTags } from "./apiDiagnostics";
-import type { SentryConfig } from "./config";
-import { sanitizeSentryEvent } from "./privacy";
-import { createServerDiagnostics } from "./server";
-import { sanitizeServerEvent } from "./serverEvent";
-import { createPrivateSentryTransport } from "./transport";
 
 const secret = "SYNTHETIC_PRIVATE_PASSWORD_SQL_TOKEN_ID";
 const config: SentryConfig = {
@@ -183,7 +183,7 @@ test("transport rejects forged API metadata and does not admit arbitrary message
 
 test("HTTP capture sites retain the error handler and omit only reporter wrappers", () => {
   const paths = [
-    "/packages/diagnostics/src/server.ts",
+    "/packages/diagnostics/src/server/server.ts",
     "/packages/api/src/diagnostics/sentry.ts",
     "/packages/api/src/diagnostics/reportBackgroundFailure.ts",
     "/packages/api/src/diagnostics/errorHandler.ts",

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { sanitizeBrowserSentryEvent } from "./browserPrivacy";
-import type { SentryPrivacyConfig } from "./privacyCore";
-import { sanitizeServerSentryEvent } from "./serverPrivacy";
+import { sanitizeBrowserSentryEvent } from "../client/browserPrivacy";
+import type { SentryPrivacyConfig } from "../core/privacyCore";
+import { sanitizeServerSentryEvent } from "../server/serverPrivacy";
 
 async function bundleSource(entryFile: string): Promise<string> {
   const result = await Bun.build({
@@ -18,7 +18,7 @@ async function bundleSource(entryFile: string): Promise<string> {
 }
 
 test("browser diagnostics bundle excludes API-only vocabulary and discard reports", async () => {
-  const bundle = await bundleSource("browser.ts");
+  const bundle = await bundleSource("../client/browser.ts");
   for (const apiOnlyToken of [
     "PG_CONNECT_TIMEOUT",
     "billing.seat-sync",
@@ -33,7 +33,7 @@ test("browser diagnostics bundle excludes API-only vocabulary and discard report
 });
 
 test("server diagnostics bundle excludes browser activity and network-failure code", async () => {
-  const bundle = await bundleSource("server.ts");
+  const bundle = await bundleSource("../server/server.ts");
   for (const clientOnlyToken of [
     "network-allowlist-v1",
     "failed-to-fetch",
@@ -46,7 +46,7 @@ test("server diagnostics bundle excludes browser activity and network-failure co
 });
 
 test("api and redaction entry points stay free of Sentry runtime and browser code", async () => {
-  for (const entry of ["api.ts", "redaction.ts"]) {
+  for (const entry of ["../server/api/api.ts", "../server/api/redaction.ts"]) {
     const bundle = await bundleSource(entry);
     expect(bundle).not.toContain("@sentry/");
     expect(bundle).not.toContain("network-allowlist-v1");

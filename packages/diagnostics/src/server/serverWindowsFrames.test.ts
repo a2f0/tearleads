@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { SentryPrivacyConfig } from "./privacy";
-import { sanitizeSentryEvent } from "./privacy";
+import type { SentryPrivacyConfig } from "../combined/privacy";
+import { sanitizeSentryEvent } from "../combined/privacy";
 
 for (const serverSourceRoot of [
   "C:\\Users\\Private Name\\Tearleads\\Resources\\app",

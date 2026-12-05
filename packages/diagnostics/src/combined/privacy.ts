@@ -2,9 +2,9 @@ import type { ErrorEvent, Event } from "@sentry/core";
 import {
   sanitizeBreadcrumb,
   sanitizeBrowserSentryEvent,
-} from "./browserPrivacy";
-import type { SentryPrivacyConfig } from "./privacyCore";
-import { sanitizeServerSentryEvent } from "./serverPrivacy";
+} from "../client/browserPrivacy";
+import type { SentryPrivacyConfig } from "../core/privacyCore";
+import { sanitizeServerSentryEvent } from "../server/serverPrivacy";
 
 export type { SentryPrivacyConfig };
 export { sanitizeBreadcrumb };
