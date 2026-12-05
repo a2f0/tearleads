@@ -117,9 +117,9 @@ derives fresh container and document IDs for the replacement organization:
   folders hydrate as fresh shares alongside the archived pre-purge local copy.
 
 The SDK streams each verified attachment into the local blob store, then
-rebuilds and migrates the database inside a SQLite transaction. Restoring an
-older v19 backup forward-migrates its local schema inside that same transaction
-(for example, schema step 22 drops the retired pre-C1
+rebuilds and migrates the database inside a SQLite transaction. Restoring a v19
+backup taken before local schema step 22 forward-migrates its local schema
+inside that same transaction (schema step 22 drops the retired pre-C1
 `document_rotation_availability` and `document_staged_baseline_uploads` tables
 and clears any legacy `rotation` Loro window markers, since document history
 recovery now uses writer-signed DEK keyrings directly rather than local
