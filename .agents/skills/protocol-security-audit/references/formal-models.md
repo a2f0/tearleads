@@ -95,7 +95,7 @@ Model-shaped findings change which behaviors are allowed over time:
 - recovery reachability, such as keyrings, rewraps, and stale bundles;
 - data-integrity state machines, such as cross-tab connection/timeout/port
   retirement, transaction rollback and cache invalidation, purge/restore/reset
-  atomicity, staged-baseline refusal handling, and realtime budget admission.
+  atomicity, key-rotation refusal handling, and realtime budget admission.
 
 Not model-shaped: byte canonicalization, hashing and sort order, cryptographic
 primitive use, schema validation, and authorization leaks with no state

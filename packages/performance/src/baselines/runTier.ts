@@ -166,6 +166,8 @@ async function runFirstUnlink<TDevice extends BaselineTierDevice>(input: {
   }
 }
 
+const DOCUMENT_SYNC_ROUTE = "POST /documents/:documentId/sync";
+
 interface BaselinePhaseRecorder {
   record<T>(
     phase: BaselinePhaseName,
@@ -173,6 +175,7 @@ interface BaselinePhaseRecorder {
     run: () => Promise<T>,
     options?: {
       readonly isRotation?: boolean;
+      readonly requireRacingSync?: boolean;
     },
   ): Promise<T>;
 }
@@ -194,6 +197,14 @@ function createBaselineRecorder(input: {
         device,
         run,
       });
+      if (
+        options.requireRacingSync &&
+        (stats.http.byRoute[DOCUMENT_SYNC_ROUTE]?.count ?? 0) < 1
+      ) {
+        throw new Error(
+          `Expected --race to execute a racing document sync during ${phase}.`,
+        );
+      }
       const meta = options.isRotation
         ? ({ baselineMode: "keyring" } as const)
         : {};
@@ -368,7 +379,7 @@ export async function runBaselineTierWithWorld<
           race: input.race,
           holdBeforeRequest: input.holdBeforeRequest,
         }),
-      { isRotation: true },
+      { isRotation: true, requireRacingSync: input.race },
     );
     await runFreshReaderAndSecondUnlink({
       world,

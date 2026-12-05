@@ -405,15 +405,22 @@ test("canonical lowercase UUIDs and key-epoch bounds return HTTP 400 across cont
   });
   expect(badDeleteRes.status).toBe(400);
 
-  for (const path of [
-    `/documents/${doc.id}/dek-log?afterKeyEpoch=${MAX_DOCUMENT_CONTENT_KEY_EPOCH + 1}`,
-    `/containers/${root.kekState.containerId}/kek-log?afterKeyEpoch=${MAX_CONTAINER_KEY_EPOCH + 1}`,
-  ]) {
-    const res = await routeApp.request(path, {
-      method: "GET",
-      headers: { Authorization: `Bearer ${owner.token}` },
+  const authHeaders = { Authorization: `Bearer ${owner.token}` };
+  for (const [base, max] of [
+    [`/documents/${doc.id}/dek-log`, MAX_DOCUMENT_CONTENT_KEY_EPOCH],
+    [
+      `/containers/${root.kekState.containerId}/kek-log`,
+      MAX_CONTAINER_KEY_EPOCH,
+    ],
+  ] as const) {
+    const ok = await routeApp.request(`${base}?afterKeyEpoch=${max}`, {
+      headers: authHeaders,
     });
-    expect(res.status).toBe(400);
+    expect(ok.status).toBe(200);
+    const over = await routeApp.request(`${base}?afterKeyEpoch=${max + 1}`, {
+      headers: authHeaders,
+    });
+    expect(over.status).toBe(400);
   }
 });
 

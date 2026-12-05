@@ -15,6 +15,7 @@ import {
 
 interface FakeBaselineOptions {
   readonly badFreshText?: boolean;
+  readonly skipRaceGate?: boolean;
   readonly failBeforeUnlink?: boolean;
   readonly failRacingEdit?: boolean;
 }
@@ -176,7 +177,7 @@ function createFakeBaselineHarness(options: FakeBaselineOptions = {}) {
       if (options.failBeforeUnlink) {
         throw new Error("unlink setup boom");
       }
-      const gate = pendingGate;
+      const gate = options.skipRaceGate ? null : pendingGate;
       if (
         gate &&
         !gate.cancelled &&
@@ -249,7 +250,23 @@ test("records keyring unlink-rotation and race phases with attribution and clean
   expect(raceRows[1]?.http.conflicts).toBe(0);
 });
 
-test("fails cleanly and disposes world on early throw, text mismatch, or racing edit failure", async () => {
+test("fails cleanly and disposes world on missed race, early throw, text mismatch, or racing edit failure", async () => {
+  const missedRace = createFakeBaselineHarness({ skipRaceGate: true });
+  await expect(
+    runBaselineTierWithWorld(missedRace.world, {
+      sizeMiB: 13,
+      chunkMiB: 6,
+      race: true,
+      sample: 1,
+      http: missedRace.http,
+      traffic: emptyTraffic,
+      holdBeforeRequest: missedRace.holdBeforeRequest,
+      measured: async () => undefined,
+      generateChunks: () => ["chunk1\n"],
+    }),
+  ).rejects.toThrow(/racing document sync/u);
+  expect(missedRace.isDisposed()).toBe(true);
+
   const earlyFail = createFakeBaselineHarness({ failBeforeUnlink: true });
   await expect(
     runBaselineTierWithWorld(earlyFail.world, {

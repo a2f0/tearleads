@@ -38,9 +38,9 @@ Client paths are under `packages/client-sdk/src` and API paths are under
   unlink check write access on a remaining linked container?
 - Can a purge proof without predecessors, or with an ancestor the device has
   since pinned newer, advance or block the local checkpoint?
-- Data integrity (C): can a staged-baseline refusal leave the state machine in
-  a no-op loop, can an inline `containerRekeys` mutation skip its realtime
-  hint, or can a failed sync drop pending local updates?
+- Data integrity (C): can a key-rotation refusal leave the state machine in a
+  no-op loop, can an inline `containerRekeys` mutation skip its realtime hint,
+  or can a failed sync drop pending local updates?
 
 ## `containers`
 
