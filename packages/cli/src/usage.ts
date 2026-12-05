@@ -7,6 +7,7 @@ export const usage = `Usage: tearleads <command> [--env production|staging|devel
        tearleads switch <identity> [--env <target>]
        tearleads logout [<identity> | --all] [--env <target>]
        tearleads seed [--roster [--accept-terms]]
+       tearleads seed-sync-refusals [output-file] [--no-password] [--force] [--skip-remote] [--accept-terms]
        tearleads backup [output-file] [--offline] [--no-blobs] [--no-password] [--force] [--org <id>] [--ephemeral]
        tearleads restore <file.tbu> [--inspect] [--force]
        tearleads restore-keepass <file.kdbx> [--name <folder>] [--key-file <path>]
@@ -28,6 +29,8 @@ Commands:
   whoami     Show the signed-in user, signing fingerprint, and organization.
   orgs       List the organizations you belong to.
   seed       Sync the Continuity screenshot dataset to your personal organization.
+  seed-sync-refusals  Seed live Trash/read-only refusal fixtures and export a
+             .tbu archive populated with local refusal and recovery states.
   verify-seed  Check the original fixture contents and bytes from a fresh session.
   ls         List the folders of your organization, or of --org <id>.
   backup     Sync your account (including attachments) and write a streamed
@@ -55,8 +58,8 @@ whoami, orgs, ls, seed, backup, and the import restore commands keep each
 identity's data in an encrypted local store between runs, so a later run pulls
 only what changed; restore replaces that local store from a .tbu backup archive.
 --ephemeral makes one of them start from an empty database in memory instead
-and leave nothing behind, as verify-seed and any command with --key-stdin or
---api-url always do. storage shows and clears the store.
+and leave nothing behind, as verify-seed, seed-sync-refusals, and any command
+with --key-stdin or --api-url always do. storage shows and clears the store.
 
 --key-stdin reads a one-time recovery key for commands that sign in (not
 login, logout, identities, switch, restore, or storage), from the terminal

@@ -1,5 +1,3 @@
-import { hkdfSync } from "node:crypto";
-import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import {
   type ContinuityGroup,
   continuityRosterActions,
@@ -8,12 +6,8 @@ import {
 } from "app/continuity";
 import type { LegalTermsAgreement } from "./legalTerms";
 import { registerAccount } from "./registerAccount";
+import { deriveSeedRecoveryKey, settleSeedStep } from "./seedAccount";
 import { type CliSession, withSession } from "./session";
-
-// Roster writes settle as the organization read model catches up with each
-// membership change, which takes a few round trips.
-const SETTLE_ATTEMPTS = 40;
-const SETTLE_DELAY_MS = 250;
 
 // HKDF's own salt keeps member keys apart from the container system slots,
 // which the SDK derives (and publishes) as an HMAC keyed directly by the same
@@ -29,22 +23,11 @@ export function memberRecoveryKey(
   ownerSigningPrivateKey: Uint8Array,
   contactId: string,
 ): string {
-  const entropy = hkdfSync(
-    "sha256",
+  return deriveSeedRecoveryKey(
     ownerSigningPrivateKey,
     MEMBER_KEY_SALT,
     contactId,
-    32,
   );
-  return createIdentitySeedPhraseFromEntropy(new Uint8Array(entropy));
-}
-
-async function settle(step: () => Promise<boolean>, failure: string) {
-  for (let attempt = 0; attempt < SETTLE_ATTEMPTS; attempt += 1) {
-    if (await step()) return;
-    await Bun.sleep(SETTLE_DELAY_MS);
-  }
-  throw new Error(failure);
 }
 
 /**
@@ -107,7 +90,7 @@ export async function seedRoster(
         const verified = await sdk.userIdentities.verifyLink(link);
         const memberUserId = verified.userId;
         await tracer.span(`roster ${member.contactId}`, () =>
-          settle(
+          settleSeedStep(
             () =>
               seedRosterEntry(actions, memberUserId, {
                 firstName: member.firstName,
@@ -122,7 +105,7 @@ export async function seedRoster(
       groupUserIds.push(userId);
     }
     await tracer.span(`group ${group.name}`, () =>
-      settle(
+      settleSeedStep(
         createGroupMembersSeed(actions, group.name, groupUserIds),
         `Could not add the members of ${group.name}.`,
       ),
