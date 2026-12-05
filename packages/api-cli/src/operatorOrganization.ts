@@ -4,6 +4,7 @@ import type {
 } from "@tearleads/api-shared/postgres";
 import {
   operatorOrganization,
+  organizationBilling,
   organizationReadModelHeads,
   organizations,
   principalMembershipProjection,
@@ -82,8 +83,11 @@ async function loadGroups(
 
 /**
  * Refuses anyone's personal organization, which billing may replace and
- * which holds its owner's own data. Billing is checked once the organization
- * is locked.
+ * which holds its owner's own data, and the replacement provisioned for a
+ * purged one, which its owner can make personal by finalizing it. An owner
+ * cannot be removed from their personal organization's Admins, so either
+ * would give its owner root nobody could revoke. Called once the billing row
+ * is locked: finalizing a replacement locks it too, so the two serialize.
  */
 async function assertNotPersonalOrganization(
   executor: DatabaseSession,
@@ -99,6 +103,16 @@ async function assertNotPersonalOrganization(
       `Organization ${organizationId} is the personal organization of user ${owner.id}; designate an organization created for operators`,
     );
   }
+  const [replaced] = await executor
+    .select({ organizationId: organizationBilling.organizationId })
+    .from(organizationBilling)
+    .where(eq(organizationBilling.replacementOrganizationId, organizationId))
+    .limit(1);
+  if (replaced) {
+    throw new Error(
+      `Organization ${organizationId} replaces the personal organization ${replaced.organizationId}; designate an organization created for operators`,
+    );
+  }
 }
 
 /**
@@ -111,11 +125,14 @@ async function lockOrganizationHead(
   executor: DatabaseSession,
   organizationId: string,
 ): Promise<void> {
-  await executor
+  const [head] = await executor
     .select({ organizationId: organizationReadModelHeads.organizationId })
     .from(organizationReadModelHeads)
     .where(eq(organizationReadModelHeads.organizationId, organizationId))
     .for("update");
+  if (!head) {
+    throw new Error(`Organization ${organizationId} has no read-model head`);
+  }
 }
 
 /**
@@ -186,7 +203,6 @@ async function lockDesignationSubjects(
   if (!groups) {
     throw new Error(`No organization is registered with ID ${organizationId}`);
   }
-  await assertNotPersonalOrganization(executor, organizationId);
   const previousGroups =
     previousOrganizationId === null
       ? null
@@ -200,6 +216,7 @@ async function lockDesignationSubjects(
     await lockOrganizationHead(executor, lockedId);
   }
   await assertBillingDesignatable(executor, organizationId, now);
+  await assertNotPersonalOrganization(executor, organizationId);
   return {
     adminIds: await listCurrentGroupUserIds(executor, groups.adminGroupId, {
       adminsOnly: true,

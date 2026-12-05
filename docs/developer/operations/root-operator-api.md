@@ -87,10 +87,12 @@ organization's reserved Admins group at the group's current signed state, so:
 The API CLI's `designate-operator-org` command (wrapped by
 [`scripts/admin/designateOperatorOrg.sh`](../../../scripts/admin/designateOperatorOrg.sh))
 makes the designation; replacing a designated organization needs `--replace`.
-It refuses anyone's personal organization, an organization being or already
-purged or past its purge date, one funded by a payment provider or with a
-checkout Stripe could still settle (one started within the last day), and one
-that has started a trial or holds sync seats, so designate an organization
+It refuses anyone's personal organization or the replacement provisioned for
+one (an owner cannot be removed from their personal organization's Admins), an
+organization being or already purged or past its purge date, one funded by a
+payment provider or with a checkout Stripe could still settle (one started
+within the last day), and one that has started a trial or holds sync seats, so
+designate an organization
 before starting its trial. It then gives the
 organization a sync entitlement that never lapses (`active`, with no provider,
 period, or trial; checkout, trials, and native purchases all refuse an active

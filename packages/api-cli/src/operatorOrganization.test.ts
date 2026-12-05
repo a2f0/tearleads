@@ -202,7 +202,7 @@ test("replacing the operator organization needs --replace and lapses the old one
   });
 }, 15_000);
 
-test("designation refuses an unknown organization and anyone's personal one", async () => {
+test("designation refuses an unknown organization, anyone's personal one, and a personal one's replacement", async () => {
   await withDatabase(async (db) => {
     const unknown = crypto.randomUUID();
     await expect(
@@ -221,6 +221,20 @@ test("designation refuses an unknown organization and anyone's personal one", as
       }),
     ).rejects.toThrow(
       `Organization ${personal} is the personal organization of user ${owner}`,
+    );
+
+    // Not yet anyone's default, but its owner can make it so by finalizing.
+    const replacement = await insertOrganization(db);
+    const purged = await insertOrganization(db, {
+      billing: { replacementOrganizationId: replacement, status: "purged" },
+    });
+    await expect(
+      designateOperatorOrganization(db, {
+        organizationId: replacement,
+        replace: false,
+      }),
+    ).rejects.toThrow(
+      `Organization ${replacement} replaces the personal organization ${purged}`,
     );
 
     expect(await readDesignatedId(db)).toEqual([]);
