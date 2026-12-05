@@ -1,4 +1,9 @@
-import type { Breadcrumb, ErrorEvent, Event } from "@sentry/core";
+import type {
+  Breadcrumb,
+  ClientOptions,
+  ErrorEvent,
+  Event,
+} from "@sentry/core";
 import { isDiagnosticAction, isDiagnosticArea } from "./activity";
 import {
   type ApiNetworkTags,
@@ -13,6 +18,7 @@ import {
   type SentryPrivacyConfig,
   STANDARD_ERROR_TYPES,
 } from "./privacyCore";
+import { createScopedSentryTransport } from "./transportCore";
 
 const BROWSER_SOURCES = new Set([
   "api-network",
@@ -170,5 +176,14 @@ export function sanitizeBrowserSentryEvent(
     resolveExceptionType: (type) => browserExceptionType(type, network),
     sanitizeFrames,
     source,
+  });
+}
+
+export function createBrowserSentryTransport(
+  config: SentryPrivacyConfig,
+): ClientOptions["transport"] {
+  return createScopedSentryTransport({
+    budgetResetMs: config.budgetResetMs,
+    sanitize: (event) => sanitizeBrowserSentryEvent(event, config),
   });
 }

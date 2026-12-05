@@ -7,6 +7,8 @@ import {
 
 const testFilesPattern = testFilePattern.source;
 
+const sharedCoreDiagnosticsPattern =
+  "^packages/diagnostics/src/(budget|collectionPolicy|config|fetch|privacyCore|transportCore)\\.ts$";
 const browserOnlyDiagnosticsPattern =
   "^packages/diagnostics/src/(activity|apiNetworkFailure|browser|browserPrivacy)\\.ts$";
 const serverOnlyDiagnosticsPattern =
@@ -17,6 +19,20 @@ const combinedDiagnosticsEntryPattern =
   "^packages/diagnostics/src/(privacy|transport)\\.ts$";
 
 export const diagnosticsBoundaryRules = [
+  {
+    name: "diagnostics-shared-core-stays-neutral",
+    severity: "error",
+    comment:
+      "Shared diagnostics core modules must not import browser-only, server-only, or combined entry modules so either surface can depend on them without cross-bleed.",
+    from: { path: sharedCoreDiagnosticsPattern },
+    to: {
+      path: [
+        browserOnlyDiagnosticsPattern,
+        serverOnlyDiagnosticsPattern,
+        combinedDiagnosticsEntryPattern,
+      ],
+    },
+  },
   {
     name: "diagnostics-browser-does-not-import-server",
     severity: "error",
@@ -59,9 +75,10 @@ export const diagnosticsBoundaryRules = [
     name: "browser-client-packages-do-not-import-server-diagnostics",
     severity: "error",
     comment:
-      "Browser, mobile, SDK, UI, windowing, and website packages consume client diagnostics entrypoints, never server/API diagnostics.",
+      "Browser, mobile, API client, SDK, UI, windowing, and website packages consume client diagnostics entrypoints, never server/API diagnostics.",
     from: {
       path: [
+        sourceRoot.apiClient,
         sourceRoot.app,
         sourceRoot.appWeb,
         sourceRoot.appCapacitor,

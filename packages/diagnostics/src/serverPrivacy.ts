@@ -1,7 +1,12 @@
-import type { ErrorEvent, Event } from "@sentry/core";
-import { apiErrorMessage, sanitizeApiTags } from "./apiDiagnostics";
+import type { ClientOptions, ErrorEvent, Event } from "@sentry/core";
+import {
+  API_VOLATILE_POOL_TAGS,
+  apiErrorMessage,
+  sanitizeApiTags,
+} from "./apiDiagnostics";
 import { sanitizeApiRequestTags } from "./apiRequestContext";
 import { API_ERROR_TYPES } from "./apiVocabulary";
+import { createDiscardReports } from "./discardReports";
 import {
   buildSanitizedErrorEvent,
   createFrameSanitizer,
@@ -9,6 +14,7 @@ import {
   type SentryPrivacyConfig,
   STANDARD_ERROR_TYPES,
 } from "./privacyCore";
+import { createScopedSentryTransport } from "./transportCore";
 
 // Each server runtime admits only failures its host raises: the API installs no
 // process-wide handlers; the Electrobun main process does.
@@ -127,5 +133,16 @@ export function sanitizeServerSentryEvent(
       safeServerErrorType(type ?? "Error", runtime),
     sanitizeFrames,
     source,
+  });
+}
+
+export function createServerSentryTransport(
+  config: SentryPrivacyConfig,
+): ClientOptions["transport"] {
+  return createScopedSentryTransport({
+    budgetResetMs: config.budgetResetMs,
+    createDiscards: config.runtime === "api" ? createDiscardReports : undefined,
+    sanitize: (event) => sanitizeServerSentryEvent(event, config),
+    volatileTags: config.runtime === "api" ? API_VOLATILE_POOL_TAGS : undefined,
   });
 }

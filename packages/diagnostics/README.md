@@ -19,9 +19,11 @@ architecture rules:
   bounded, sanitized cause stacks, database acquisition counters, build-allowlisted
   route templates, and locally constructed aggregate discard counts; caller-supplied
   client reports are rejected.
-- **Shared boundary helpers (`config`, `fetch`, `privacy`, `transport`)**:
-  DSN/release validation, timeout-bounded fetch, and compatibility entry points
-  that verify privacy rules across both runtimes.
+- **Shared runtime helpers (`config`, `fetch`)**: DSN/release validation and
+  timeout-bounded fetch shared across client and server hosts.
+- **Test-only compatibility entry points (`privacy`, `transport`)**: combined
+  dispatchers retained for cross-runtime privacy and transport tests; production
+  imports are forbidden by architecture rules so bundles stay isolated.
 
 Neither client installs automatic integrations. Each client rebuilds allowed error
 fields in `beforeSend`, and the transport repeats that check before sending error

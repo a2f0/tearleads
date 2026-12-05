@@ -8,10 +8,12 @@ import {
   apiNetworkFailureMessage,
   createApiNetworkFailureReporter,
 } from "./apiNetworkFailure";
-import { sanitizeBrowserSentryEvent } from "./browserPrivacy";
+import {
+  createBrowserSentryTransport,
+  sanitizeBrowserSentryEvent,
+} from "./browserPrivacy";
 import { privateDataCollection } from "./collectionPolicy";
 import type { SentryConfig } from "./config";
-import { createScopedSentryTransport } from "./transportCore";
 
 export interface WebDiagnostics extends AppDiagnostics {
   flush: () => PromiseLike<boolean>;
@@ -70,10 +72,7 @@ export function createBrowserDiagnostics(
     release: config.release,
     dist: config.dist,
     stackParser: defaultStackParser,
-    transport: createScopedSentryTransport({
-      budgetResetMs: config.budgetResetMs,
-      sanitize: (event) => sanitizeBrowserSentryEvent(event, config),
-    }),
+    transport: createBrowserSentryTransport(config),
     // A private client/scope with no SDK integrations means no automatic DOM,
     // console, network, URL, user, session, performance, or replay collection.
     integrations: [],
