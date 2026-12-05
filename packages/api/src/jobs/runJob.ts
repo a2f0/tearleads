@@ -98,7 +98,7 @@ function errorRecord(
   error: unknown,
   output: JobOutput,
 ): NonNullable<JobRunStepRecord["error"]> {
-  const name = error instanceof Error ? error.name : "Error";
+  const name = output.redact(error instanceof Error ? error.name : "Error");
   const message = output.redact(
     error instanceof Error ? error.message : String(error),
   );

@@ -12,9 +12,9 @@ const sharedCoreDiagnosticsPattern =
 const browserOnlyDiagnosticsPattern =
   "^packages/diagnostics/src/(activity|apiNetworkFailure|browser|browserPrivacy)\\.ts$";
 const serverOnlyDiagnosticsPattern =
-  "^packages/diagnostics/src/(apiDiagnostics|apiRequestContext|apiVocabulary|discardReports|errorProperties|server|serverEvent|serverPrivacy)\\.ts$";
+  "^packages/diagnostics/src/(api|apiDiagnostics|apiRequestContext|apiVocabulary|discardReports|errorProperties|redaction|server|serverEvent|serverPrivacy)\\.ts$";
 const apiOnlyDiagnosticsPattern =
-  "^packages/diagnostics/src/(apiDiagnostics|apiRequestContext|apiVocabulary|discardReports)\\.ts$";
+  "^packages/diagnostics/src/(api|apiDiagnostics|apiRequestContext|apiVocabulary|discardReports|redaction)\\.ts$";
 const combinedDiagnosticsEntryPattern =
   "^packages/diagnostics/src/(privacy|transport)\\.ts$";
 
@@ -110,7 +110,7 @@ export const diagnosticsBoundaryRules = [
     name: "electrobun-does-not-import-api-only-diagnostics",
     severity: "error",
     comment:
-      "Electrobun main uses @tearleads/diagnostics/server for its runtime, never API-only vocabulary, tags, or discard reports.",
+      "Electrobun main uses @tearleads/diagnostics/server for its runtime, never API-only vocabulary, classification, discard reports, or server secret redaction.",
     from: {
       path: sourceRoot.appElectrobun,
       pathNot: testFilesPattern,

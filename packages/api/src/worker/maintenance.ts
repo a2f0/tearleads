@@ -1,4 +1,5 @@
 import { reportBackgroundFailure } from "../diagnostics/reportBackgroundFailure";
+import { apiSecretValues } from "../diagnostics/secretRedaction";
 import { flushApiDiagnostics } from "../diagnostics/sentry";
 import { type ScheduledJobId, scheduledJobForCron } from "../jobs/catalog";
 import { type JobStep, runScheduledJob } from "../jobs/runJob";
@@ -13,26 +14,6 @@ import { withHealthcheck } from "./healthchecks";
 import { storageMaintenanceSteps } from "./maintenancePhases";
 
 const blobGcHealthcheckUrlEnvKey = "BLOB_GC_HEALTHCHECK_URL";
-
-/**
- * The Worker's secrets (Wrangler mirrors them into `process.env`), kept out
- * of what a run records: its output, its step errors, and its error. Root
- * operators read runs; they never need these. A test holds this to every
- * secret `scripts/deployApi.sh` uploads.
- */
-export const RECORDED_RUN_SECRET_ENV_KEYS = [
-  blobGcHealthcheckUrlEnvKey,
-  "BLOB_OBJECT_STORE_S3_SECRET_ACCESS_KEY",
-  "DATABASE_URL",
-  "DOCUMENT_SYNC_CURSOR_HMAC_KEY",
-  "POSTGRES_PASSWORD",
-  "POSTGRES_URL",
-  "REVENUECAT_V2_SECRET_KEY",
-  "REVENUECAT_WEBHOOK_AUTH_HEADER",
-  "STRIPE_SECRET_KEY",
-  "STRIPE_WEBHOOK_SECRET",
-  "TWO_FACTOR_SECRET_KEY",
-] as const;
 
 /** Each catalog job's steps, built fresh for every run. */
 const jobSteps: Record<
@@ -73,7 +54,7 @@ export async function runScheduledMaintenance(
     const buildSteps = jobSteps[job.id];
     await runScheduledJob({
       job,
-      redact: RECORDED_RUN_SECRET_ENV_KEYS.map((key) => process.env[key]),
+      redact: apiSecretValues(),
       report: reportBackgroundFailure,
       scheduledAt: new Date(scheduledTime),
       steps: () => buildSteps(runtime),

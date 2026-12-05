@@ -45,6 +45,15 @@ test("server diagnostics bundle excludes browser activity and network-failure co
   }
 });
 
+test("api and redaction entry points stay free of Sentry runtime and browser code", async () => {
+  for (const entry of ["api.ts", "redaction.ts"]) {
+    const bundle = await bundleSource(entry);
+    expect(bundle).not.toContain("@sentry/");
+    expect(bundle).not.toContain("network-allowlist-v1");
+    expect(bundle).not.toContain("app.activity");
+  }
+});
+
 test("browser sanitizer fails closed when given a server runtime config", () => {
   const base: SentryPrivacyConfig = {
     dist: "staging",

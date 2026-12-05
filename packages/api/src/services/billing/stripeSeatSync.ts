@@ -1,5 +1,6 @@
+import { formatSafeApiError } from "@tearleads/diagnostics/api";
 import { getSyncBillingTierForSeatCount } from "@tearleads/validators/billing";
-import type { StripeApiDeps } from "../../billing/stripeApi";
+import { type StripeApiDeps, StripeApiError } from "../../billing/stripeApi";
 import { voidUnpaidInvoice } from "../../billing/stripeCheckoutVoid";
 import { getStripePriceIdForTier } from "../../billing/stripeHttp";
 import {
@@ -27,6 +28,16 @@ const PRORATION_ELIGIBLE_STATUSES: ReadonlySet<string> = new Set([
   "active",
   "trialing",
 ]);
+const KNOWN_STRIPE_SUBSCRIPTION_STATUSES: ReadonlySet<string> = new Set([
+  "active",
+  "canceled",
+  "incomplete",
+  "incomplete_expired",
+  "past_due",
+  "paused",
+  "trialing",
+  "unpaid",
+]);
 
 interface StripeSeatSyncDeps {
   readonly stripe?: StripeApiDeps;
@@ -38,8 +49,20 @@ interface StripeSeatSyncSummary {
   readonly synced: number;
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Unknown Stripe seat error";
+class StripeSeatPeriodRebound extends Error {}
+class StripeSeatBindingInvalid extends Error {}
+class StripeSeatSyncError extends Error {}
+
+function seatSyncFailureMessage(error: unknown): string {
+  if (
+    error instanceof StripeSeatBindingInvalid ||
+    error instanceof StripeSeatQuantityInvalid ||
+    error instanceof StripeSeatSyncError ||
+    error instanceof StripeApiError
+  ) {
+    return error.message;
+  }
+  return formatSafeApiError(error, "billing.seat-sync");
 }
 
 interface ValidSeatBinding {
@@ -51,9 +74,6 @@ interface ValidSeatBinding {
   readonly status: string | null;
   readonly subscriptionItemId: string;
 }
-
-class StripeSeatPeriodRebound extends Error {}
-class StripeSeatBindingInvalid extends Error {}
 
 function validateSeatBinding(
   claim: StripeSeatSyncClaim,
@@ -126,7 +146,9 @@ async function rebindAdvancedPeriod(
     now,
   );
   if (outcome.status === "retry") {
-    throw new Error("Stripe subscription replacement order is ambiguous");
+    throw new StripeSeatSyncError(
+      "Stripe subscription replacement order is ambiguous",
+    );
   }
   await releaseOrganizationStripeSeatSyncClaim({
     claim,
@@ -150,7 +172,9 @@ async function voidAbandonedUpgradeInvoice(
     binding?.pendingInvoiceId &&
     !(await voidUnpaidInvoice(binding.pendingInvoiceId, deps.stripe ?? {}))
   ) {
-    throw new Error("A pending Stripe plan upgrade was paid; retrying");
+    throw new StripeSeatSyncError(
+      "A pending Stripe plan upgrade was paid; retrying",
+    );
   }
 }
 
@@ -166,8 +190,12 @@ function requireProrationEligibleStatus(
     operationTarget > paidCapacity &&
     (!status || !PRORATION_ELIGIBLE_STATUSES.has(status))
   ) {
-    throw new Error(
-      `Stripe subscription status ${status ?? "unknown"} cannot accept seat prorations`,
+    const safeStatus =
+      status && KNOWN_STRIPE_SUBSCRIPTION_STATUSES.has(status)
+        ? status
+        : "unknown";
+    throw new StripeSeatSyncError(
+      `Stripe subscription status ${safeStatus} cannot accept seat prorations`,
     );
   }
 }
@@ -190,7 +218,9 @@ async function setQuantity(input: {
     input.stripe ?? {},
   );
   if (!updated) {
-    throw new Error("Stripe seat synchronization is not configured");
+    throw new StripeSeatSyncError(
+      "Stripe seat synchronization is not configured",
+    );
   }
 }
 
@@ -305,7 +335,9 @@ async function synchronizeClaim(
   );
   const desiredTier = getSyncBillingTierForSeatCount(desiredQuantity);
   if (!desiredTier) {
-    throw new Error("Stripe seat target has no configured billing tier");
+    throw new StripeSeatSyncError(
+      "Stripe seat target has no configured billing tier",
+    );
   }
   // When the prorated capacity write already landed exactly on the renewal
   // tier, omit a redundant no-proration confirm write; completion compares the
@@ -398,7 +430,7 @@ export async function runStripeSeatSynchronization(
       failed += 1;
       await failOrganizationStripeSeatSync({
         claim,
-        error: errorMessage(error),
+        error: seatSyncFailureMessage(error),
         executor: runtime.db,
         now,
       });

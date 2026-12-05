@@ -8,9 +8,11 @@ import {
   organizationBillingSeatAssignments,
   organizationBillingSeatEvents,
 } from "@tearleads/api-shared/schema";
+import { formatSafeApiError } from "@tearleads/diagnostics/api";
 import { and, desc, eq, isNull, lte, or } from "drizzle-orm";
 import { LAPSED_BILLING_PURGE_GRACE_MS } from "../../billing/organizationBilling";
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
+import { redactApiSecrets } from "../../diagnostics/secretRedaction";
 import {
   normalizeTrialExpiryLimit,
   selectDueOrganizationTrials,
@@ -34,11 +36,14 @@ function nextExpiryRetryAt(now: Date, attemptCount: number): Date {
   return new Date(now.getTime() + delayMs);
 }
 
+class TrialExpiryError extends Error {}
+
 function expiryErrorMessage(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).slice(
-    0,
-    1000,
-  );
+  const summary =
+    error instanceof TrialExpiryError
+      ? error.message
+      : formatSafeApiError(error, "billing.trial-expiry");
+  return redactApiSecrets(summary).slice(0, 1000);
 }
 
 export function freeTrialLifecycleSourceId(
@@ -160,7 +165,9 @@ async function loadTrialPeriod(input: {
     )
     .limit(1);
   if (!initialized) {
-    throw new Error("Expired free trial has no initialization event");
+    throw new TrialExpiryError(
+      "Expired free trial has no initialization event",
+    );
   }
   return {
     sourceId: initialized.sourceId,

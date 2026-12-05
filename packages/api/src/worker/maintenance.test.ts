@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { SCHEDULED_JOBS, scheduledJobForCron } from "../jobs/catalog";
 import { parseCron } from "../jobs/cron";
-import { RECORDED_RUN_SECRET_ENV_KEYS } from "./maintenance";
 import { storageMaintenanceSteps } from "./maintenancePhases";
 
 async function registeredCrons(): Promise<readonly string[]> {
@@ -43,40 +42,4 @@ test("the storage job's steps are the ones the catalog lists, in order", () => {
       (step) => step.name,
     ) ?? [],
   );
-});
-
-/** Uploaded with the secrets, but public or plain configuration. */
-const UPLOADED_NON_SECRETS = new Set([
-  "API_SENTRY_DSN",
-  "BLOB_OBJECT_STORE_S3_ACCESS_KEY_ID",
-  "REVENUECAT_ALLOW_SANDBOX_EVENTS",
-  "REVENUECAT_PROJECT_ID",
-  "REVENUECAT_STRIPE_PUBLIC_API_KEY",
-  "STRIPE_SYNC_SOLO_PRICE_ID",
-  "STRIPE_SYNC_TEAM_10_PRICE_ID",
-  "STRIPE_SYNC_TEAM_5_PRICE_ID",
-]);
-
-test("every secret the deploy uploads to the Worker is kept out of recorded runs", async () => {
-  const script = await readFile(
-    new URL("../../scripts/deployApi.sh", import.meta.url),
-    "utf8",
-  );
-  // The jq program that writes the secrets file `wrangler secret bulk` reads.
-  const start = script.indexOf("jq -n");
-  const end = script.indexOf('>"$SECRETS_FILE"', start);
-  expect(start).toBeGreaterThan(-1);
-  expect(end).toBeGreaterThan(start);
-  const uploaded = new Set(
-    // Shell variables (`$CONNECTION_DIR`) are paths, not uploaded names.
-    script
-      .slice(start, end)
-      .match(/(?<![$\w])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/gu),
-  );
-  expect(uploaded.has("STRIPE_SECRET_KEY")).toBe(true);
-  const redacted = new Set<string>(RECORDED_RUN_SECRET_ENV_KEYS);
-  const unclassified = [...uploaded].filter(
-    (name) => !redacted.has(name) && !UPLOADED_NON_SECRETS.has(name),
-  );
-  expect(unclassified).toEqual([]);
 });

@@ -398,8 +398,10 @@ test("secret values are redacted from the recorded output", async () => {
 test("secret values are redacted from recorded step and run errors", async () => {
   const restore = silenced();
   const secret = "sk_live_0d1f7f9e5a";
-  const throwing = (message: string) => async () => {
-    throw new Error(message);
+  const throwing = (message: string, name?: string) => async () => {
+    const error = new Error(message);
+    if (name) error.name = name;
+    throw error;
   };
   try {
     const stepFailure = memoryStore();
@@ -413,16 +415,17 @@ test("secret values are redacted from recorded step and run errors", async () =>
           {
             name: "sync",
             operation: "billing.seat-sync",
-            run: throwing(`Stripe refused key ${secret}`),
+            run: throwing(`Stripe refused key ${secret}`, `Stripe:${secret}`),
           },
         ],
         store: stepFailure.store,
       }),
     ).rejects.toBeInstanceOf(JobFailedError);
     const recorded = stepFailure.finished[0]?.[1];
-    expect(recorded?.steps[0]?.error?.message).toBe(
-      "Stripe refused key [redacted]",
-    );
+    expect(recorded?.steps[0]?.error).toEqual({
+      message: "Stripe refused key [redacted]",
+      name: "Stripe:[redacted]",
+    });
     expect(JSON.stringify(recorded)).not.toContain(secret);
 
     const prepareFailure = memoryStore();

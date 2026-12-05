@@ -6,11 +6,13 @@
   "type": "module",
   "exports": {
     "./activity": "./src/activity.ts",
+    "./api": "./src/api.ts",
     "./browser": "./src/browser.ts",
     "./config": "./src/config.ts",
     "./fetch": "./src/fetch.ts",
     "./network": "./src/apiNetworkFailure.ts",
     "./privacy": "./src/privacy.ts",
+    "./redaction": "./src/redaction.ts",
     "./server": "./src/server.ts",
     "./transport": "./src/transport.ts"
   },

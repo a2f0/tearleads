@@ -73,11 +73,8 @@ export async function assertOutgoingEnvelopeMatchesHeader(input: {
   let envelope: ParsedDocumentEncryptedUpdate;
   try {
     envelope = parseDocumentEncryptedUpdate(input.update.encryptedData);
-  } catch (error) {
-    throw new DocumentMutationError(
-      `Document update envelope is invalid: ${error instanceof Error ? error.message : String(error)}`,
-      400,
-    );
+  } catch {
+    throw new DocumentMutationError("Document update envelope is invalid", 400);
   }
   const { header } = input;
   const nonceDomainHash = await computeContentRecordNonceDomainHash({

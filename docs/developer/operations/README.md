@@ -21,5 +21,7 @@ telemetry. For deployment topology, secrets, and release order, start with
   reporting and privacy boundaries.
 - [API error diagnostics](api-sentry.md): server-side Sentry capture for HTTP
   and WebSocket errors.
+- [Error text privacy and secret redaction](error-privacy.md): allowlist-first
+  error policy, shared secret redaction, and audited sink inventory.
 - [Hosted click analytics](click-tracking.md): `@a2f0/ct-client` setup on the
   website and browser app.
