@@ -36,7 +36,7 @@ function RecoveryFolderRow(params: {
 }) {
   const { folder, organizationLabel } = params;
   return (
-    <MiniAppActions key={folder.containerId}>
+    <MiniAppActions>
       <strong>{folder.name}</strong>
       {organizationLabel ? <span>({organizationLabel})</span> : null}
       <span>
@@ -59,7 +59,7 @@ function LocalOrphanFolderRow(params: {
 }) {
   const { folder, organizationLabel } = params;
   return (
-    <MiniAppActions key={folder.id}>
+    <MiniAppActions>
       <MiniAppButton onClick={() => params.setSelectedId(folder.id)}>
         {folder.name}
       </MiniAppButton>

@@ -127,7 +127,10 @@ function useOutgoingDiscardExecution(params: ExplorerOutgoingViewProps) {
     (request: DiscardRequest) => {
       if (request.mode === "local-copy") {
         if (!recoveryActions) return;
-        void recoveryActions.discardLocalDocument(request.item.localId);
+        void recoveryActions.discardLocalDocument(
+          request.item.localId,
+          "local-copy",
+        );
         return;
       }
       if (request.mode === "blocked-folder") {

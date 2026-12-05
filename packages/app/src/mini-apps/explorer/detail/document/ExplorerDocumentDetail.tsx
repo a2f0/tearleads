@@ -49,7 +49,10 @@ function useSelectedDocumentSyncState(params: {
   documentQueries: ContainerDocumentQueries;
   logError: (message: string | Error, cause?: unknown) => void;
   selectedDocument: DocumentSummary;
-}): ContainerDocumentObjectSyncState {
+}): {
+  readonly loaded: boolean;
+  readonly syncState: ContainerDocumentObjectSyncState;
+} {
   const { documentListRevision, documentQueries, logError, selectedDocument } =
     params;
   const fallbackSyncState = useMemo(
@@ -59,7 +62,10 @@ function useSelectedDocumentSyncState(params: {
       }),
     [selectedDocument.documentId],
   );
-  const [syncState, setSyncState] = useState(fallbackSyncState);
+  const [state, setState] = useState<{
+    readonly loadedLocalId: string | null;
+    readonly syncState: ContainerDocumentObjectSyncState;
+  }>({ loadedLocalId: null, syncState: fallbackSyncState });
   const selectedDocumentIdRef = useRef(selectedDocument.id);
 
   useEffect(() => {
@@ -68,14 +74,17 @@ function useSelectedDocumentSyncState(params: {
       selectedDocumentIdRef.current !== selectedDocument.id;
     selectedDocumentIdRef.current = selectedDocument.id;
     if (selectedDocumentChanged) {
-      setSyncState(fallbackSyncState);
+      setState({ loadedLocalId: null, syncState: fallbackSyncState });
     }
 
     void documentQueries
       .loadDocumentSyncState(selectedDocument.id)
       .then((nextSyncState) => {
-        if (!cancelled && nextSyncState) {
-          setSyncState(nextSyncState);
+        if (!cancelled) {
+          setState({
+            loadedLocalId: selectedDocument.id,
+            syncState: nextSyncState ?? fallbackSyncState,
+          });
         }
       })
       .catch((error: unknown) => {
@@ -88,7 +97,10 @@ function useSelectedDocumentSyncState(params: {
         if (!isIgnorableDatabaseWorkerError(error)) {
           logError("Failed to load the explorer document sync state", error);
         }
-        setSyncState(fallbackSyncState);
+        setState({
+          loadedLocalId: selectedDocument.id,
+          syncState: fallbackSyncState,
+        });
       });
 
     return () => {
@@ -102,7 +114,10 @@ function useSelectedDocumentSyncState(params: {
     selectedDocument.id,
   ]);
 
-  return syncState;
+  return {
+    loaded: state.loadedLocalId === selectedDocument.id,
+    syncState: state.syncState,
+  };
 }
 
 export interface ExplorerDocumentBannerControls {
@@ -327,7 +342,7 @@ function buildDocumentAttentionBanner(params: {
   });
 }
 
-export function ExplorerDocumentDetail(params: {
+interface ExplorerDocumentDetailProps {
   accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
   bannerControls?: ExplorerDocumentBannerControls | undefined;
   currentOrganizationId?: string | null | undefined;
@@ -346,7 +361,23 @@ export function ExplorerDocumentDetail(params: {
   refreshError: string | null;
   selectedDocument: DocumentSummary;
   showHeaderSyncIndicator: boolean;
+}
+
+function useConsumeInitialDocumentEditing(params: {
+  initialEditing: boolean;
+  localId: string;
+  onInitialEditingConsumed: (localId: string) => void;
+  ready: boolean;
 }) {
+  const { initialEditing, localId, onInitialEditingConsumed, ready } = params;
+  useEffect(() => {
+    if (initialEditing && ready) {
+      onInitialEditingConsumed(localId);
+    }
+  }, [initialEditing, localId, onInitialEditingConsumed, ready]);
+}
+
+export function ExplorerDocumentDetail(params: ExplorerDocumentDetailProps) {
   const selectedDocumentKind = getDocumentSummaryKind(params.selectedDocument);
   const selectedDocumentTitle = getViewerRelativeContactDocumentLabel({
     currentSigningFingerprint: params.currentSigningFingerprint,
@@ -361,12 +392,13 @@ export function ExplorerDocumentDetail(params: {
         (node) => node.id === params.selectedDocument.containerId,
       )
     : null;
-  const selectedDocumentSyncState = useSelectedDocumentSyncState({
-    documentListRevision: params.documentListRevision,
-    documentQueries: params.documentQueries,
-    logError: params.logError,
-    selectedDocument: params.selectedDocument,
-  });
+  const { loaded: syncStateLoaded, syncState: selectedDocumentSyncState } =
+    useSelectedDocumentSyncState({
+      documentListRevision: params.documentListRevision,
+      documentQueries: params.documentQueries,
+      logError: params.logError,
+      selectedDocument: params.selectedDocument,
+    });
   const isDetachedOrganization = useIsDetachedOrphanedDocument({
     accessibleOrganizationIds: params.accessibleOrganizationIds,
     currentOrganizationId: params.currentOrganizationId,
@@ -382,17 +414,18 @@ export function ExplorerDocumentDetail(params: {
     syncState: selectedDocumentSyncState,
   });
   const effectiveReadOnly = params.readOnly || (banner?.readOnly ?? false);
+  const editStateReady =
+    syncStateLoaded || params.selectedDocument.documentId === null;
+  const effectiveInitialEditing =
+    !effectiveReadOnly && params.initialEditing && editStateReady;
   const SelectedDocumentApp =
     getDocumentTypeDefinition(selectedDocumentKind).App;
-  useEffect(() => {
-    if (params.initialEditing) {
-      params.onInitialEditingConsumed(params.selectedDocument.id);
-    }
-  }, [
-    params.initialEditing,
-    params.onInitialEditingConsumed,
-    params.selectedDocument.id,
-  ]);
+  useConsumeInitialDocumentEditing({
+    initialEditing: params.initialEditing,
+    localId: params.selectedDocument.id,
+    onInitialEditingConsumed: params.onInitialEditingConsumed,
+    ready: editStateReady,
+  });
 
   return (
     <MiniAppPanel
@@ -419,7 +452,7 @@ export function ExplorerDocumentDetail(params: {
       />
       <div className="explorer-inline-note">
         <SelectedDocumentApp
-          initialEditing={effectiveReadOnly ? false : params.initialEditing}
+          initialEditing={effectiveInitialEditing}
           localId={params.selectedDocument.id}
           readOnly={effectiveReadOnly}
           {...(params.selectedDocument.containerId === null

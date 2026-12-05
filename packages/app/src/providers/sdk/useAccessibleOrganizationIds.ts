@@ -60,15 +60,17 @@ function useOfflineRootOrganizationIds(params: {
   readonly enabled: boolean;
   readonly domainScope: DomainScope;
   readonly tearleads: Tearleads;
-}): ReadonlyArray<string> {
+}): ReadonlyArray<string> | null {
   const { domainScope, enabled, tearleads } = params;
-  const [rootOrgIds, setRootOrgIds] = useState<ReadonlyArray<string>>([]);
+  const [rootOrgIds, setRootOrgIds] = useState<ReadonlyArray<string> | null>(
+    null,
+  );
 
   useEffect(() => {
     const listLocalOrganizations =
       tearleads.organizations?.listLocalOrganizations;
     if (!enabled || typeof listLocalOrganizations !== "function") {
-      setRootOrgIds([]);
+      setRootOrgIds(null);
       return;
     }
 
@@ -87,6 +89,7 @@ function useOfflineRootOrganizationIds(params: {
             .map((org) => org.organizationId)
             .sort();
           setRootOrgIds((current) =>
+            current !== null &&
             current.length === next.length &&
             current.every((id, index) => id === next[index])
               ? current
@@ -144,13 +147,15 @@ export function useAccessibleOrganizationIds(input?: {
     tearleads,
   });
 
-  const resolved = ready
-    ? buildAccessibleOrganizationIds({
-        currentOrganizationId: runtime.auth.organizationId ?? null,
-        defaultOrganizationId: runtime.auth.defaultOrganizationId ?? null,
-        knownOrganizationIds: serverIds ?? offlineRootIds,
-      })
-    : undefined;
+  const knownOrganizationIds = serverIds ?? offlineRootIds;
+  const resolved =
+    ready && knownOrganizationIds !== null
+      ? buildAccessibleOrganizationIds({
+          currentOrganizationId: runtime.auth.organizationId ?? null,
+          defaultOrganizationId: runtime.auth.defaultOrganizationId ?? null,
+          knownOrganizationIds,
+        })
+      : undefined;
 
   return useStableOrganizationIds(resolved);
 }

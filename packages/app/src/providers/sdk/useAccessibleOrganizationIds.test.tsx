@@ -132,6 +132,9 @@ test("offline fallback includes only workspace roots, coalesces sync bursts, and
   });
   const { result } = renderHook(() => useAccessibleOrganizationIds());
 
+  // Fails closed (`undefined`) while neither server memberships nor offline
+  // roots have resolved yet, preventing a flash of sibling orgs as detached.
+  expect(result.current).toBeUndefined();
   await waitFor(() => expect(resolvers).toHaveLength(1));
 
   // Trigger a rapid burst of sync-coordinator notifications; they must coalesce
