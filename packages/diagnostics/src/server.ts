@@ -1,12 +1,14 @@
 import { createStackParser, Scope } from "@sentry/core";
 import { nodeStackLineParser, ServerRuntimeClient } from "@sentry/core/server";
-import { apiErrorTags } from "./apiDiagnostics";
+import { API_VOLATILE_POOL_TAGS, apiErrorTags } from "./apiDiagnostics";
 import type { ApiRequestContext } from "./apiRequestContext";
 import type { ApiDiagnosticOperation } from "./apiVocabulary";
 import { privateDataCollection } from "./collectionPolicy";
 import type { SentryConfig } from "./config";
+import { createDiscardReports } from "./discardReports";
 import { sanitizeServerEvent } from "./serverEvent";
-import { createPrivateSentryTransport } from "./transport";
+import { sanitizeServerSentryEvent } from "./serverPrivacy";
+import { createScopedSentryTransport } from "./transportCore";
 
 export type { ApiRequestContext } from "./apiRequestContext";
 export type { ApiDiagnosticOperation } from "./apiVocabulary";
@@ -38,9 +40,17 @@ export function createServerDiagnostics(config: SentryConfig) {
     // The transport sanitizes again, after beforeSend has rebuilt every frame
     // under app:///. Only that second pass takes app:// as its root, so a raw
     // app:/// frame never passes a runtime that requires its absolute root.
-    transport: createPrivateSentryTransport({
-      ...config,
-      serverSourceRoot: "app://",
+    transport: createScopedSentryTransport({
+      budgetResetMs: config.budgetResetMs,
+      createDiscards:
+        config.runtime === "api" ? createDiscardReports : undefined,
+      sanitize: (event) =>
+        sanitizeServerSentryEvent(event, {
+          ...config,
+          serverSourceRoot: "app://",
+        }),
+      volatileTags:
+        config.runtime === "api" ? API_VOLATILE_POOL_TAGS : undefined,
     }),
     integrations: [],
     traceLifecycle: "static",

@@ -1,4 +1,4 @@
-import type { SentryPrivacyConfig } from "./privacy";
+import type { SentryPrivacyConfig } from "./privacyCore";
 
 export interface SentryConfig extends SentryPrivacyConfig {
   dsn: string;

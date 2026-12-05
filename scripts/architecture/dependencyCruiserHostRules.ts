@@ -1,4 +1,5 @@
 import type { IConfiguration } from "dependency-cruiser";
+import { diagnosticsBoundaryRules } from "./dependencyCruiserDiagnosticsRules";
 import {
   allPackageSourceRoots,
   packageSourceRoot,
@@ -102,4 +103,5 @@ export const hostDependencyRules = [
     from: { path: packageSourceRoot.website, pathNot: testFilePattern.source },
     to: { path: packageSourceRoot.app },
   },
+  ...diagnosticsBoundaryRules,
 ] satisfies NonNullable<IConfiguration["forbidden"]>;
