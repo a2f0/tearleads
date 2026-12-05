@@ -25,12 +25,14 @@ import {
   deadlined,
   MAX_ATTEMPTS,
   readOwnChain,
-  resolveChainMutationSigner,
-  resolveRecoveryTarget,
   rootIdentity,
   scopeOf,
   standing,
 } from "./deviceManagement";
+import {
+  resolveChainMutationSigner,
+  resolveRecoveryTarget,
+} from "./deviceMutationSigner";
 import { normalizeDeviceLabel } from "./deviceRename";
 
 export interface DevicePairingApproverInput
@@ -178,20 +180,6 @@ async function attemptApprovePairing(
   if (!progress) {
     throw new Unavailable("this account has no device chain yet");
   }
-  const head = await readVerifiedHead(input, progress);
-  if (!head) return null;
-
-  const activeOwnDevice =
-    stored?.status === "enrolled" &&
-    standing(progress, stored.deviceId) === "active"
-      ? stored
-      : null;
-
-  const keyEpochSecrets = await recoverUserKeyEpochSecrets({
-    verified: head,
-    ...resolveRecoveryTarget(input, activeOwnDevice),
-  });
-
   // If the exact device (id + both public keys) is already active from an earlier retry, reuse the head hash.
   const alreadyActive = progress.devices.some(
     (device) =>
@@ -208,6 +196,27 @@ async function attemptApprovePairing(
     return { headStateHash };
   }
 
+  const activeOwnDevice =
+    stored?.status === "enrolled" &&
+    standing(progress, stored.deviceId) === "active"
+      ? stored
+      : null;
+
+  const signer = resolveChainMutationSigner(input, activeOwnDevice, {
+    addedDeviceCount: 1,
+    lifetimeDeviceCount: progress.devices.length,
+    nextKeyEpoch: progress.head.keyEpoch,
+    nextVersion: progress.head.version + 1,
+  });
+
+  const head = await readVerifiedHead(input, progress);
+  if (!head) return null;
+
+  const keyEpochSecrets = await recoverUserKeyEpochSecrets({
+    verified: head,
+    ...resolveRecoveryTarget(input, activeOwnDevice),
+  });
+
   const authored = await authorUserDeviceState({
     identity: rootIdentity(input),
     progress,
@@ -221,7 +230,7 @@ async function attemptApprovePairing(
     ],
     removeDeviceIds: [],
     keyEpochSecrets,
-    signer: resolveChainMutationSigner(input, activeOwnDevice),
+    signer,
     signedAt: new Date().toISOString(),
   });
   if (!input.isCurrent()) throw new Unavailable("the sign-in ended");

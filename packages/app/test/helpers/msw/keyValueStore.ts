@@ -3,6 +3,7 @@ export interface TestApiKeyValueStore {
   expire: (key: string, ttlSeconds: number) => Promise<void>;
   get: (key: string) => Promise<string | null>;
   getdel: (key: string) => Promise<string | null>;
+  incrementWindow: (key: string, windowSeconds: number) => Promise<number>;
   sadd: (key: string, member: string) => Promise<void>;
   set: (key: string, value: string, ttlSeconds?: number) => Promise<void>;
   setKeepTtl: (key: string, value: string) => Promise<void>;
@@ -74,6 +75,27 @@ export function createInMemoryKeyValueStore(): TestApiKeyValueStore {
         strings.delete(key);
       }
       return value;
+    },
+    incrementWindow: async (key: string, windowSeconds: number) => {
+      const liveValue = getNonExpired(key);
+      const entry = liveValue !== null ? strings.get(key) : undefined;
+      const current = entry ? Number.parseInt(entry.value, 10) : Number.NaN;
+      if (
+        entry &&
+        /^\d+$/.test(entry.value) &&
+        Number.isSafeInteger(current) &&
+        entry.expiresAt !== null
+      ) {
+        const next = current + 1;
+        entry.value = String(next);
+        return next;
+      }
+      sets.delete(key);
+      strings.set(key, {
+        expiresAt: expiresAtFromTtl(windowSeconds),
+        value: "1",
+      });
+      return 1;
     },
     sadd: async (key: string, member: string) => {
       const members = getNonExpiredSet(key) ?? new Set<string>();

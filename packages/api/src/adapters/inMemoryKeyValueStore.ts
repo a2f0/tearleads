@@ -90,6 +90,30 @@ export async function inMemoryGetDel(key: string): Promise<string | null> {
   return value;
 }
 
+export async function inMemoryIncrementWindow(
+  key: string,
+  windowSeconds: number,
+): Promise<number> {
+  const entry = getStringEntry(key);
+  const current = entry ? Number.parseInt(entry.value, 10) : Number.NaN;
+  if (
+    entry &&
+    /^\d+$/.test(entry.value) &&
+    Number.isSafeInteger(current) &&
+    entry.expiresAt !== null
+  ) {
+    const next = current + 1;
+    entry.value = String(next);
+    return next;
+  }
+  setEntries.delete(key);
+  stringEntries.set(key, {
+    expiresAt: ttlExpiresAt(windowSeconds),
+    value: "1",
+  });
+  return 1;
+}
+
 export async function inMemoryDel(key: string): Promise<void> {
   deleteKey(key);
 }

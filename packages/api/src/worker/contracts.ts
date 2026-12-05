@@ -8,6 +8,8 @@ export interface KeyValueStoreRpc {
   expire(key: string, ttlSeconds: number): void;
   get(key: string): string | null;
   getdel(key: string): string | null;
+  /** Atomically increments a fixed-window counter and returns the new count. */
+  incrementWindow(key: string, windowSeconds: number): number;
   sadd(key: string, member: string): void;
   set(key: string, value: string, ttlSeconds?: number): void;
   setKeepTtl(key: string, value: string): void;

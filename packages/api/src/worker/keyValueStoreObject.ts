@@ -79,6 +79,45 @@ export class KeyValueStore extends DurableObject implements KeyValueStoreRpc {
     return value;
   }
 
+  /**
+   * Atomically increments a fixed-window counter and returns the new count,
+   * starting a fresh window when the key is absent, expired, or non-numeric.
+   */
+  incrementWindow(key: string, windowSeconds: number): number {
+    const now = Date.now();
+    const rows = this.ctx.storage.sql
+      .exec<{ readonly expires_at: number | null; readonly value: string }>(
+        "SELECT value, expires_at FROM entries WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)",
+        key,
+        now,
+      )
+      .toArray();
+    const existing = rows[0];
+    const current = existing ? Number.parseInt(existing.value, 10) : Number.NaN;
+    if (
+      existing &&
+      /^\d+$/.test(existing.value) &&
+      Number.isSafeInteger(current) &&
+      existing.expires_at !== null
+    ) {
+      const next = current + 1;
+      this.ctx.storage.sql.exec(
+        "UPDATE entries SET value = ? WHERE key = ?",
+        String(next),
+        key,
+      );
+      return next;
+    }
+    this.deleteSet(key);
+    this.ctx.storage.sql.exec(
+      "INSERT INTO entries (key, value, expires_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at",
+      key,
+      "1",
+      now + windowSeconds * 1000,
+    );
+    return 1;
+  }
+
   del(key: string): void {
     this.ctx.storage.sql.exec("DELETE FROM entries WHERE key = ?", key);
     this.deleteSet(key);

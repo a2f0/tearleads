@@ -106,4 +106,11 @@ export const USER_DEVICE_CHAIN_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     expect: { kind: "invariant", name: "PairedDevicesWereCommitted" },
     why: "An approving device must verify the out-of-band pairing commitment so a rendezvous server cannot substitute another device key. (#3580)",
   },
+  {
+    ...model,
+    id: "device-chain-device-exhausts-root-headroom",
+    constants: { CheckDeviceHeadroom: "FALSE" },
+    expect: { kind: "invariant", name: "RootHeadroomPreserved" },
+    why: "Device-signed transitions must stop below MaxVersion so a compromised device cannot exhaust the chain and lock out root recovery. (#3619)",
+  },
 ];

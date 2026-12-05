@@ -21,6 +21,7 @@ never moves back, and that the root identity can always add a device.
 | `Submit` / `CheckSubmittedActive` / `CheckCitation` / `AcceptedArtifactsWereSignedByActiveDevices` | [`loadArtifactSignerPublicKey`](../../packages/api/src/workflows/signerPublicKey.ts) requires a submitted artifact's device to be active and to cite a state it was active in; [`loadStoredAccessEventSigner`](../../packages/api/src/workflows/signerPublicKey.ts) requires only the citation |
 | `Read` / `CheckCheckpoint` / `CheckpointsNeverRegress` | [`assertUserDeviceChainExtendsCheckpoint`](../../packages/crypto/src/keying/userDeviceState/userDeviceChain.ts) refuses a served chain behind the stored checkpoint |
 | `RootCanAlwaysAddADevice` | [`enrollUserDevice`](../../packages/client-sdk/src/client/session/deviceEnrollment.ts) adds an install's device with the root identity's signature |
+| `MaxDeviceVersion` / `CheckDeviceHeadroom` / `RootHeadroomPreserved` | [`normalizeUnsignedUserDeviceState`](../../packages/crypto/src/keying/userDeviceState/userDeviceState.ts) and [`getUserDeviceStateTransitionMismatch`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateTransition.ts) stop device-signed states at `MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION` below `MAX_USER_DEVICE_STATE_VERSION` so root recovery keeps reserved version headroom (#3619); lifetime-device and key-epoch headroom are enforced by the same functions and covered by unit, API, and SDK tests |
 
 ## What it models
 
@@ -52,9 +53,10 @@ behind or dishonest. The client keeps the longest prefix it has verified.
   version a state was built on, and which devices an epoch was wrapped to.
   This is not a cryptographic proof.
 - The model has one user, one in-flight signed state, one remembered
-  artifact, and one client. Its registered bounds are two devices and three
-  versions, the smallest that reach a removal followed by a return, a stale
-  successor, and a removal that keeps its epoch.
+  artifact, and one client. Its registered bounds are two devices, three
+  device-signable versions, and four versions total, keeping multi-step
+  device-signed sequences (such as pairing followed by revocation) plus a
+  root-only headroom version.
 - A client cannot tell when a device signed: an artifact that cites a state
   the device was active in verifies after the device's removal. Refusing a
   removed device's new artifacts is the API's `CheckSubmittedActive`, and the
@@ -66,4 +68,7 @@ behind or dishonest. The client keeps the longest prefix it has verified.
 - `StartSignIn` and `FinishSignIn` model a sign-in challenge that overlaps a
   concurrent device removal; `WrapToUser` models user-targeted key wraps;
   `StartPairing` and `ApprovePairing` model out-of-band public-key pairing
-  commitment checks (#3580).
+  commitment checks (#3580); `MaxDeviceVersion` and `CheckDeviceHeadroom` model
+  root-only reserved version headroom below `MaxVersion` so compromised devices
+  cannot exhaust the chain version cap (#3619) (lifetime-device and key-epoch
+  headroom are not modeled as separate TLA+ counters).
