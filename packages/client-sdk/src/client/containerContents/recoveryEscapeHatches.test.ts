@@ -96,45 +96,22 @@ test("escape hatches handle orphan discard, local-only discard, pre-commit & par
       (localId) => deletedLocalIds.push(localId),
     );
 
-    await saveTestSyncedContainer({
-      execSql,
-      id: "folder-src",
-      name: "Source",
-      organizationId: "org-1",
-      parentId: "root",
-      timestamp: T0,
-    });
-    await saveTestSyncedContainer({
-      execSql,
-      id: "folder-dst",
-      name: "Destination",
-      organizationId: "org-1",
-      parentId: "root",
-      timestamp: T0,
-    });
-    await defaultContainerContentsPersistence.saveContainer(
-      execSql,
-      {
-        effectiveAccessLevel: "read",
-        icon: null,
-        id: "folder-readonly",
-        metadataDocumentId: "metadata-folder-readonly",
-        name: "Read Only",
+    for (const [id, name] of [
+      ["folder-src", "Source"],
+      ["folder-dst", "Destination"],
+      ["folder-readonly", "Read Only"],
+    ] as const) {
+      await saveTestSyncedContainer({
+        execSql,
+        id,
+        name,
         organizationId: "org-1",
         parentId: "root",
-      },
-      {
-        accessEpoch: 1,
-        accessStateHash: "access-folder-readonly",
-        documentId: "metadata-folder-readonly",
-        id: "folder-readonly",
-        metadataUpdates: "",
-        snapshotEndVersion: "",
-      },
-      {
-        localUpdatedAt: T0,
-        serverTimestamps: { createdAt: T0, updatedAt: T0 },
-      },
+        timestamp: T0,
+      });
+    }
+    await execSql(
+      `UPDATE containers SET effective_access_level = 'read' WHERE id = 'folder-readonly'`,
     );
 
     // 1. discardOrphanedDocument: discards unlinked remote-backed doc & refuses linked doc.
@@ -321,7 +298,7 @@ test("escape hatches handle orphan discard, local-only discard, pre-commit & par
       [...(await linksRepo.listLinkedContainerIds("remote-linked"))].sort(),
     ).toEqual(["folder-dst", "folder-src"]);
 
-    // 4b. cancelDocumentMove: when source container is gone, detaches document_projection.container_id to null (Recovery).
+    // 4b. cancelDocumentMove: refuses healthy pending move; detaches to Recovery when denied & source gone.
     await linksRepo.replaceDocumentLinksBatch([
       { containerIds: ["folder-dst"], documentId: "remote-linked" },
     ]);
@@ -330,6 +307,19 @@ test("escape hatches handle orphan discard, local-only discard, pre-commit & par
       localId: "local-linked",
       sourceContainerId: "folder-deleted-source",
       targetContainerId: "folder-dst",
+    });
+    expect(
+      await cancelDocumentMove({
+        host: host as never,
+        localId: "local-linked",
+        runtime: runtime as never,
+      }),
+    ).toEqual({ cancelled: false });
+    await moveIntents.recordMoveIntentError({
+      code: "move_access_denied",
+      denied: true,
+      documentId: "remote-linked",
+      message: "Denied (403)",
     });
     const cancelledToRecovery = await cancelDocumentMove({
       host: host as never,
@@ -347,7 +337,7 @@ test("escape hatches handle orphan discard, local-only discard, pre-commit & par
         ?.containerId,
     ).toBeNull();
 
-    // 5. discardBlockedLocalContainerCreate: deletes empty blocked create and refuses non-empty folder.
+    // 5. discardBlockedLocalContainerCreate: refuses transient errors, deletes terminal holds.
     await defaultContainerContentsPersistence.saveContainer(
       execSql,
       {
@@ -365,6 +355,12 @@ test("escape hatches handle orphan discard, local-only discard, pre-commit & par
         localUpdatedAt: T0,
       },
     );
+    await execSql(
+      `UPDATE local_intents SET last_error = 'Temporary 503' WHERE subject_id = 'folder-too-deep'`,
+    );
+    expect(
+      await discardBlockedLocalContainerCreate(execSql, "folder-too-deep"),
+    ).toBe(false);
     await execSql(
       `UPDATE local_intents SET hold_kind = ? WHERE subject_id = 'folder-too-deep'`,
       [CREATE_INTENT_HOLD_KINDS.pathTooDeep],
@@ -394,6 +390,13 @@ test("escape hatches handle orphan discard, local-only discard, pre-commit & par
         mimeType: "text/plain",
         name: "notes.txt",
         slotId: "slot-1",
+      },
+      {
+        byteLength: 12,
+        contentSha256: "b".repeat(64),
+        mimeType: "text/plain",
+        name: "missing.txt",
+        slotId: "slot-missing",
       },
     ]);
     await createPersistedDocument({
@@ -461,6 +464,7 @@ test("escape hatches handle orphan discard, local-only discard, pre-commit & par
       targetContainerId: "folder-dst",
     });
     expect(copied).not.toBeNull();
+    expect(copied?.skippedAttachmentNames).toEqual(["missing.txt"]);
     expect(copied?.summary).toMatchObject({
       containerId: "folder-dst",
       documentId: null,

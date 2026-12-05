@@ -38,7 +38,6 @@ import {
   completeDormantMetadataSweepRequest,
   listDormantMetadataSweepRequests,
 } from "./dormantMetadataSweep";
-import { LocalSyncNoticeRepository } from "./localSyncNoticePersistence";
 
 export type {
   ContainerContentsPersistence,
@@ -143,9 +142,6 @@ export const sqlContainerContentsPersistence: ContainerContentsPersistence = {
   ...containerReconcilePersistence,
   claimDormantMetadataSweepAttempt,
   completeDormantMetadataSweepRequest,
-  async recordLocalSyncNotice(execSql, input) {
-    await new LocalSyncNoticeRepository(execSql).recordNotice(input);
-  },
   async setRootLaneMembers(execSql, input) {
     const addIds = Array.from(new Set(input.addIds));
     const removeIds = Array.from(new Set(input.removeIds));

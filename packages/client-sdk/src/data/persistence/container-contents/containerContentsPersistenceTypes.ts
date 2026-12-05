@@ -114,10 +114,6 @@ export interface SaveContainerWithPendingUpdateOptions
 export interface ContainerContentsPersistence
   extends DormantMetadataSweepPersistence,
     ContainerMetadataRevalidationPersistence {
-  recordLocalSyncNotice?: (
-    execSql: ExecSql,
-    input: RecordLocalSyncNoticeInput,
-  ) => Promise<void>;
   containerExists: (execSql: ExecSql, containerId: string) => Promise<boolean>;
   /** Updates `root_lane_member` on nested containers after a root-lane membership sweep. */
   setRootLaneMembers?: (
@@ -455,6 +451,7 @@ export interface ContainerContentsPersistence
   abandonMoveIntentRevision: (
     execSql: ExecSql,
     input: ContainerMoveIntentRevisionInput & {
+      notice?: RecordLocalSyncNoticeInput | undefined;
       previousParentContainerId: string;
     },
   ) => Promise<boolean>;

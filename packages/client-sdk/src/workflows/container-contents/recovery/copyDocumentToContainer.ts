@@ -15,6 +15,7 @@ export interface CopyDocumentToContainerInput {
 
 export interface CopyDocumentToContainerResult {
   readonly localId: string;
+  readonly skippedAttachmentNames: ReadonlyArray<string>;
   readonly summary: DocumentSummary;
 }
 
@@ -133,5 +134,9 @@ export async function copyDocumentToContainer(input: {
   runtime.util.log(
     `Container contents: copied document ${sourceLocalId} into ${targetContainerId} as ${newLocalId}`,
   );
-  return { localId: newLocalId, summary };
+  return {
+    localId: newLocalId,
+    skippedAttachmentNames: copyPayload.skippedAttachmentNames,
+    summary,
+  };
 }

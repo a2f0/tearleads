@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { uniqueSortedStrings } from "../../documents/shared/readers";
 import {
   containers,
@@ -30,16 +30,39 @@ interface SelectedPlacementIntent {
   readonly failureCode: string | null;
   readonly id: string | null;
   readonly intentType: string;
+  readonly lastError: string | null;
   readonly sourceContainerId: string | null;
+  readonly syncStatus: string;
   readonly targetContainerId: string | null;
+  readonly updatedAt: string;
+}
+
+export interface ExpectedPlacementIntentRevision {
+  readonly id: string;
+  readonly updatedAt: string;
 }
 
 export interface PendingDocumentMoveCancellationPlan {
   readonly documentId: string;
-  readonly intentIds: ReadonlyArray<string>;
+  readonly expectedIntents: ReadonlyArray<ExpectedPlacementIntentRevision>;
   readonly linkedContainerIds: ReadonlyArray<string>;
   readonly mode: "reverted" | "reconciled_partial";
   readonly restoredContainerId: string | null;
+}
+
+export class StaleDocumentMoveCancelError extends Error {
+  constructor() {
+    super("Document placement intent changed before cancellation committed");
+    this.name = "StaleDocumentMoveCancelError";
+  }
+}
+
+function isIntentCancellable(intent: SelectedPlacementIntent): boolean {
+  return (
+    intent.syncStatus !== "pending" ||
+    (intent.failureCode !== null && intent.failureCode.length > 0) ||
+    (intent.lastError !== null && intent.lastError.length > 0)
+  );
 }
 
 function collectCandidateContainerIds(input: {
@@ -132,8 +155,11 @@ export async function planDocumentPlacementIntentCancellation(
       failureCode: localIntents.failureCode,
       id: localIntents.id,
       intentType: localIntents.intentType,
+      lastError: localIntents.lastError,
       sourceContainerId: localIntents.sourceContainerId,
+      syncStatus: localIntents.syncStatus,
       targetContainerId: localIntents.targetContainerId,
+      updatedAt: localIntents.updatedAt,
     })
     .from(localIntents)
     .where(
@@ -142,13 +168,17 @@ export async function planDocumentPlacementIntentCancellation(
         eq(localIntents.localId, localId),
         inArray(localIntents.intentType, [...DOCUMENT_PLACEMENT_TYPES]),
       ),
-    );
+    )
+    .orderBy(asc(localIntents.createdAt), asc(localIntents.id));
   const primary = intentRows[0];
-  if (!primary) return null;
+  if (!primary || !intentRows.every(isIntentCancellable)) return null;
 
-  const intentIds = intentRows.flatMap((row) =>
-    row.id !== null ? [row.id] : [],
-  );
+  const expectedIntents: ExpectedPlacementIntentRevision[] = [];
+  for (const row of intentRows) {
+    if (row.id === null) return null;
+    expectedIntents.push({ id: row.id, updatedAt: row.updatedAt });
+  }
+  const intentIds = expectedIntents.map((intent) => intent.id);
   const { addedTargets, removedTargets } =
     await loadIntentLinkTargetsByOperation(execSql, intentIds);
   const isPartial = intentRows.some(
@@ -186,7 +216,7 @@ export async function planDocumentPlacementIntentCancellation(
 
   return {
     documentId: primary.documentId,
-    intentIds,
+    expectedIntents,
     linkedContainerIds,
     mode: isPartial ? "reconciled_partial" : "reverted",
     restoredContainerId,
@@ -194,22 +224,41 @@ export async function planDocumentPlacementIntentCancellation(
 }
 
 /**
- * Deletes the cancelled placement intent(s) and reconciles
- * `document_container_projection` inside the caller's relink transaction.
+ * Deletes the cancelled placement intent(s) with an `(id, updatedAt)` revision
+ * compare-and-swap and reconciles `document_container_projection` inside the
+ * caller's relink transaction. Throws `StaleDocumentMoveCancelError` if any
+ * planned intent was settled or modified concurrently so the transaction rolls
+ * back cleanly.
  */
 export async function applyDocumentPlacementIntentCancellationInTransaction(
   execSql: ExecSql,
   plan: PendingDocumentMoveCancellationPlan,
 ): Promise<void> {
   const { db } = getClientSQLitePersistenceRuntime(execSql);
-  await db
-    .delete(documentIntentLinkTargets)
-    .where(inArray(documentIntentLinkTargets.intentId, [...plan.intentIds]))
-    .run();
-  await db
-    .delete(localIntents)
-    .where(inArray(localIntents.id, [...plan.intentIds]))
-    .run();
+  const intentIds = plan.expectedIntents.map((intent) => intent.id);
+  let deletedCount = 0;
+  for (const expected of plan.expectedIntents) {
+    const deleted = await db
+      .delete(localIntents)
+      .where(
+        and(
+          inLocalIntentLane(LOCAL_INTENT_LANES.documentPlacement),
+          eq(localIntents.id, expected.id),
+          eq(localIntents.updatedAt, expected.updatedAt),
+        ),
+      )
+      .returning({ id: localIntents.id });
+    deletedCount += deleted.length;
+  }
+  if (deletedCount !== plan.expectedIntents.length) {
+    throw new StaleDocumentMoveCancelError();
+  }
+  if (intentIds.length > 0) {
+    await db
+      .delete(documentIntentLinkTargets)
+      .where(inArray(documentIntentLinkTargets.intentId, intentIds))
+      .run();
+  }
   await replaceDocumentLinksInTransaction(
     execSql,
     plan.documentId,

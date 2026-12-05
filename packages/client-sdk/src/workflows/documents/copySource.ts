@@ -22,6 +22,7 @@ export interface PersistedDocumentCopyPayload {
   readonly documentKind: string;
   readonly icon: string | null;
   readonly rows: ReadonlyArray<Readonly<Record<string, string>>>;
+  readonly skippedAttachmentNames: ReadonlyArray<string>;
   readonly structuredFields: Readonly<Record<string, string>>;
   readonly text: string;
 }
@@ -31,10 +32,15 @@ async function readCopyableAttachmentUploads(input: {
   readonly doc: Parameters<typeof getDocumentAttachments>[0];
   readonly execSql: ExecSql;
   readonly sourceLocalId: string;
-}): Promise<DocumentCopyAttachmentUpload[]> {
+}): Promise<{
+  skippedAttachmentNames: string[];
+  uploads: DocumentCopyAttachmentUpload[];
+}> {
   const { blobStore, doc, execSql, sourceLocalId } = input;
   const activeAttachments = getDocumentAttachments(doc);
-  if (activeAttachments.length === 0) return [];
+  if (activeAttachments.length === 0) {
+    return { skippedAttachmentNames: [], uploads: [] };
+  }
 
   const [localAttachments, pendingAttachments] = await Promise.all([
     defaultDocumentsPersistence.listLocalAttachments(execSql, sourceLocalId),
@@ -49,18 +55,25 @@ async function readCopyableAttachmentUploads(input: {
   }
 
   const uploads: DocumentCopyAttachmentUpload[] = [];
+  const skippedAttachmentNames: string[] = [];
   for (const attachment of activeAttachments) {
     const storageKey = storageKeyBySlotId.get(attachment.slotId);
-    if (!storageKey) continue;
+    if (!storageKey) {
+      skippedAttachmentNames.push(attachment.name);
+      continue;
+    }
     const bytes = await blobStore.readBytes(storageKey);
-    if (!bytes) continue;
+    if (!bytes) {
+      skippedAttachmentNames.push(attachment.name);
+      continue;
+    }
     uploads.push({
       bytes: new Uint8Array(bytes),
       mimeType: attachment.mimeType,
       name: attachment.name,
     });
   }
-  return uploads;
+  return { skippedAttachmentNames, uploads };
 }
 
 /**
@@ -89,17 +102,19 @@ export async function readPersistedDocumentCopyPayload(input: {
     );
     const rows = listDocumentRows(sourceDoc).map((row) => ({ ...row.fields }));
     const icon = readStoredDocumentIcon(sourceDoc);
-    const attachmentUploads = await readCopyableAttachmentUploads({
-      blobStore: input.blobStore,
-      doc: sourceDoc,
-      execSql: input.execSql,
-      sourceLocalId: input.sourceLocalId,
-    });
+    const { skippedAttachmentNames, uploads: attachmentUploads } =
+      await readCopyableAttachmentUploads({
+        blobStore: input.blobStore,
+        doc: sourceDoc,
+        execSql: input.execSql,
+        sourceLocalId: input.sourceLocalId,
+      });
     return {
       attachmentUploads,
       documentKind: state.documentKind,
       icon,
       rows,
+      skippedAttachmentNames,
       structuredFields: state.structuredFields,
       text: state.text,
     };

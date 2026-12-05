@@ -1,4 +1,5 @@
 import { and, eq, isNull } from "drizzle-orm";
+import { CREATE_INTENT_HOLD_KINDS } from "../../containers/shared/createIntentHoldMachine";
 import {
   CONTAINER_CREATE_INTENT_TYPE,
   containers,
@@ -26,7 +27,6 @@ async function hasRefusedOrHeldCreateIntent(
     .select({
       failureCode: localIntents.failureCode,
       holdKind: localIntents.holdKind,
-      lastError: localIntents.lastError,
     })
     .from(localIntents)
     .where(
@@ -38,11 +38,14 @@ async function hasRefusedOrHeldCreateIntent(
     )
     .limit(1);
   if (!intent) return false;
-  return (
-    intent.holdKind !== null ||
-    intent.failureCode !== null ||
-    (intent.lastError !== null && intent.lastError.length > 0)
-  );
+  const hasTerminalHold =
+    intent.holdKind !== null &&
+    intent.holdKind !== CREATE_INTENT_HOLD_KINDS.awaitingParentListing;
+  const hasTypedRefusal =
+    intent.failureCode !== null &&
+    intent.failureCode.length > 0 &&
+    intent.failureCode !== "server_rejected";
+  return hasTerminalHold || hasTypedRefusal;
 }
 
 async function hasContainerChildrenOrDocuments(

@@ -118,14 +118,28 @@ test("RecoverySummary and recovery queries surface detached organizations and no
        ) VALUES ('move-revoked', ?, 'folder-move-revoked', 'container.move', 'missing-parent', 'root', 'blocked', ?, ?)`,
       [LOCAL_INTENT_LANES.containerMove, T0, T0],
     );
-    // 7. Device-local sync notice
+    // 7. Device-local sync notices: active, sibling accessible (hidden!), and detached org
     const notices = new LocalSyncNoticeRepository(execSql);
-    const notice = await notices.recordNotice({
+    const activeNotice = await notices.recordNotice({
       kind: "container_move_reverted",
       message: "Folder move reverted: depth exceeded",
       objectId: "folder-1",
       organizationId: "org-active",
       refusalCode: "path_too_deep",
+    });
+    const siblingNotice = await notices.recordNotice({
+      kind: "container_move_reverted",
+      message: "Sibling org folder move reverted",
+      objectId: "folder-sibling-notice",
+      organizationId: "org-sibling",
+      refusalCode: "path_too_deep",
+    });
+    const detachedNotice = await notices.recordNotice({
+      kind: "container_move_reverted",
+      message: "Detached org folder move reverted",
+      objectId: "folder-revoked-notice",
+      organizationId: "org-revoked",
+      refusalCode: "carried_rekey_limit_reached",
     });
 
     const accessibleOrganizationIds = ["org-active", "org-sibling"];
@@ -134,13 +148,13 @@ test("RecoverySummary and recovery queries surface detached organizations and no
       currentOrganizationId: "org-active",
     });
     expect(summary).toEqual({
-      activeOrgCount: 2,
-      detachedOrgCount: 3,
-      localOrphanFolderCount: 1,
-      noticeCount: 1,
+      activeOrgItemCount: 3,
+      detachedOrgItemCount: 4,
+      noticeCount: 2,
       orphanedDocumentCount: 3,
+      pendingFolderMoveCount: 1,
       retainedFolderCount: 1,
-      totalCount: 6,
+      totalCount: 7,
     });
 
     const itemWindow = await queries.listContainerItemWindow({
@@ -196,25 +210,85 @@ test("RecoverySummary and recovery queries surface detached organizations and no
       }),
     ).toBeNull();
 
-    // Without accessibleOrganizationIds, detached org stays excluded (backwards-compatible default).
+    // Without accessibleOrganizationIds, detached org stays excluded.
     const activeOnlySummary = await queries.getRecoverySummary({
       currentOrganizationId: "org-active",
     });
     expect(activeOnlySummary).toEqual({
-      activeOrgCount: 2,
-      detachedOrgCount: 0,
-      localOrphanFolderCount: 0,
+      activeOrgItemCount: 3,
+      detachedOrgItemCount: 0,
       noticeCount: 1,
       orphanedDocumentCount: 2,
+      pendingFolderMoveCount: 0,
       retainedFolderCount: 0,
       totalCount: 3,
     });
 
-    expect((await queries.listLocalSyncNotices()).map((n) => n.id)).toEqual([
-      notice.id,
-    ]);
-    expect(await queries.dismissLocalSyncNotice(notice.id)).toBe(true);
-    expect(await queries.listLocalSyncNotices()).toEqual([]);
+    // Scoped notices never leak another accessible organization's folder notices.
+    expect(
+      (
+        await queries.listLocalSyncNotices({
+          accessibleOrganizationIds,
+          currentOrganizationId: "org-active",
+        })
+      )
+        .map((n) => n.id)
+        .sort(),
+    ).toEqual([activeNotice.id, detachedNotice.id].sort());
+    expect(
+      (
+        await queries.listLocalSyncNotices({
+          accessibleOrganizationIds,
+          currentOrganizationId: "org-sibling",
+        })
+      )
+        .map((n) => n.id)
+        .sort(),
+    ).toEqual([detachedNotice.id, siblingNotice.id].sort());
+    expect(await queries.dismissLocalSyncNotice(activeNotice.id)).toBe(true);
+    expect(
+      (
+        await queries.listLocalSyncNotices({
+          currentOrganizationId: "org-active",
+        })
+      ).map((n) => n.id),
+    ).toEqual([]);
+
+    // hasOrphanedDocuments ignores notice-only states when no orphaned docs/folders exist.
+    await execSql(
+      `DELETE FROM document_projection WHERE local_id = 'local-unattributed-orphan'`,
+    );
+    await notices.recordNotice({
+      kind: "container_move_reverted",
+      message: "Isolated org notice",
+      objectId: "folder-empty-org",
+      organizationId: "org-empty",
+      refusalCode: "path_too_deep",
+    });
+    expect(
+      await queries.hasOrphanedDocuments({
+        accessibleOrganizationIds: [
+          "org-active",
+          "org-sibling",
+          "org-revoked",
+          "org-empty",
+        ],
+        currentOrganizationId: "org-empty",
+      }),
+    ).toBe(false);
+    expect(
+      (
+        await queries.getRecoverySummary({
+          accessibleOrganizationIds: [
+            "org-active",
+            "org-sibling",
+            "org-revoked",
+            "org-empty",
+          ],
+          currentOrganizationId: "org-empty",
+        })
+      ).noticeCount,
+    ).toBe(1);
   } finally {
     close();
   }

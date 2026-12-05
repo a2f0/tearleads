@@ -115,7 +115,9 @@ export interface ContainerDocumentQueries {
   getRecoverySummary(
     input: RecoveryOrganizationQueryInput,
   ): Promise<RecoverySummary>;
-  listLocalSyncNotices(): Promise<ReadonlyArray<LocalSyncNotice>>;
+  listLocalSyncNotices(
+    input?: RecoveryOrganizationQueryInput,
+  ): Promise<ReadonlyArray<LocalSyncNotice>>;
   dismissLocalSyncNotice(id: string): Promise<boolean>;
   discardRecoveryFolder(
     input: Pick<RecoveryFolder, "containerId" | "organizationId" | "revision">,
@@ -393,8 +395,8 @@ export function createContainerDocumentQueriesFromRuntime(
     getRecoverySummary(input) {
       return getRecoverySummary(execSql, input);
     },
-    listLocalSyncNotices() {
-      return new LocalSyncNoticeRepository(execSql).listNotices();
+    listLocalSyncNotices(input) {
+      return new LocalSyncNoticeRepository(execSql).listNotices(input);
     },
     dismissLocalSyncNotice(id) {
       return new LocalSyncNoticeRepository(execSql).dismissNotice(id);

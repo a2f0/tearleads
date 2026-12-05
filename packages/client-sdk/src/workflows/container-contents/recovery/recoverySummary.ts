@@ -6,11 +6,8 @@ import {
 } from "../../../data/persistence/container-contents/containerRecoveryPersistence";
 import { LocalSyncNoticeRepository } from "../../../data/persistence/container-contents/localSyncNoticePersistence";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
-import {
-  LOCAL_INTENT_LANES,
-  localSyncNoticeTables,
-} from "../../../data/sqlite/schema";
-import { type ExecSql, ensureSqlTables } from "../../../data/sqlite/sqlSchema";
+import { LOCAL_INTENT_LANES } from "../../../data/sqlite/schema";
+import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import { hydratedProjectionSql } from "../documentQueries/hydrationSql";
 import {
   getOrphanedDocumentQueryBind,
@@ -21,11 +18,14 @@ import { getOrphanedDocumentExistsSql } from "../documentQueries/sql";
 import type { RecoveryOrganizationQueryInput } from "./folderRecovery";
 
 export interface RecoverySummary {
-  readonly activeOrgCount: number;
-  readonly detachedOrgCount: number;
-  readonly localOrphanFolderCount: number;
+  /** Recovery items and notices attributed to the active org or unattributed local state. */
+  readonly activeOrgItemCount: number;
+  /** Recovery items and notices attributed to organizations no longer in `accessibleOrganizationIds`. */
+  readonly detachedOrgItemCount: number;
   readonly noticeCount: number;
   readonly orphanedDocumentCount: number;
+  /** Queued folder moves whose target parent container is missing locally. */
+  readonly pendingFolderMoveCount: number;
   readonly retainedFolderCount: number;
   readonly totalCount: number;
 }
@@ -126,32 +126,38 @@ export async function getRecoverySummary(
       )
     : [];
 
-  const noticeCount = await new LocalSyncNoticeRepository(
+  const noticeRows = await new LocalSyncNoticeRepository(
     execSql,
-  ).countNotices();
+  ).countNoticesByOrganization({
+    accessibleOrganizationIds: accessible,
+    currentOrganizationId: input.currentOrganizationId,
+  });
 
   const docs = accumulateOrgCounts(orphanDocRows, accessibleSet);
   const retained = accumulateOrgCounts(retainedRows, accessibleSet);
   const localMoves = accumulateOrgCounts(localMoveRows, accessibleSet);
+  const notices = accumulateOrgCounts(noticeRows, accessibleSet);
 
-  const activeOrgCount = docs.active + retained.active + localMoves.active;
-  const detachedOrgCount =
-    docs.detached + retained.detached + localMoves.detached;
+  const activeOrgItemCount =
+    docs.active + retained.active + localMoves.active + notices.active;
+  const detachedOrgItemCount =
+    docs.detached + retained.detached + localMoves.detached + notices.detached;
   const orphanedDocumentCount = docs.total;
   const retainedFolderCount = retained.total;
-  const localOrphanFolderCount = localMoves.total;
+  const pendingFolderMoveCount = localMoves.total;
+  const noticeCount = notices.total;
 
   return {
-    activeOrgCount,
-    detachedOrgCount,
-    localOrphanFolderCount,
+    activeOrgItemCount,
+    detachedOrgItemCount,
     noticeCount,
     orphanedDocumentCount,
+    pendingFolderMoveCount,
     retainedFolderCount,
     totalCount:
       orphanedDocumentCount +
       retainedFolderCount +
-      localOrphanFolderCount +
+      pendingFolderMoveCount +
       noticeCount,
   };
 }
@@ -161,7 +167,6 @@ export async function hasOrphanedDocumentsInRecovery(
   input: RecoveryOrganizationQueryInput,
 ): Promise<boolean> {
   await sqlDocumentsPersistence.ensureSchema(execSql);
-  await ensureSqlTables(execSql, localSyncNoticeTables);
   const retainedFilter = buildRecoveryFolderOrganizationFilter(
     "d.organization_id",
     input.currentOrganizationId,
@@ -183,7 +188,7 @@ export async function hasOrphanedDocumentsInRecovery(
     input.accessibleOrganizationIds,
   );
   const rows = await execSql(
-    `SELECT (EXISTS(${getOrphanedDocumentExistsSql(input.accessibleOrganizationIds)}) ${folderProbes} OR EXISTS(SELECT 1 FROM local_sync_notices)) AS found`,
+    `SELECT (EXISTS(${getOrphanedDocumentExistsSql(input.accessibleOrganizationIds)}) ${folderProbes}) AS found`,
     [
       ...orphanBind,
       ...orphanBind,

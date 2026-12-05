@@ -90,33 +90,32 @@ export async function abandonStructuralRefusalMove(
   if (previousParentId === null) {
     throw new Error("A queued container move must name its previous parent");
   }
+  const containerState = state.containersById.get(intent.containerId);
   const abandoned = await state.persistence.abandonMoveIntentRevision(
     state.runtime.infra.execSql,
     {
       containerId: intent.containerId,
       expectedIntentId: intent.id,
       expectedUpdatedAt: intent.updatedAt,
+      notice: {
+        kind: "container_move_reverted",
+        message: `Folder move was reverted because ${reason}.`,
+        objectId: intent.containerId,
+        organizationId: containerState?.container.organizationId ?? null,
+        refusalCode,
+      },
       previousParentContainerId: previousParentId,
       stillCurrent: syncInput.isCurrent,
     },
   );
   if (!syncInput.isCurrent()) return "abandoned";
   if (!abandoned) return "failed";
-  const containerState = state.containersById.get(intent.containerId);
   if (containerState) {
     containerState.container = {
       ...containerState.container,
       parentId: previousParentId,
     };
   }
-  await state.persistence.recordLocalSyncNotice?.(state.runtime.infra.execSql, {
-    kind: "container_move_reverted",
-    message: `Folder move was reverted because ${reason}.`,
-    objectId: intent.containerId,
-    organizationId: containerState?.container.organizationId ?? null,
-    refusalCode,
-  });
-  if (!syncInput.isCurrent()) return "abandoned";
   host.updateSnapshot();
   state.runtime.util.log(
     `Container contents: abandoned queued move of ${intent.containerId}; ${reason}`,

@@ -295,7 +295,21 @@ export async function settleVerifiedRemoteDocumentPurge(
           return { outcome: "deleted" };
         }
 
+        // Verified remote purge without unsynced local work wipes immediately.
+        // When unsynced offline edits or pending attachments exist, pin the
+        // purge checkpoint, strip search/calendar projections and placements,
+        // and detach the copy read-only into Recovery (#3623 tracks explicit
+        // opt-in administrative remote wipe).
         await beforeCommitInTransaction?.(lockedExecSql);
+        await deleteClientProjection(lockedExecSql);
+        await deleteDocumentCalendarIndexInTransaction(
+          lockedExecSql,
+          expectedRecord.id,
+        );
+        await deleteDocumentSearchIndexInTransaction(
+          lockedExecSql,
+          expectedRecord.id,
+        );
         if (existingDocument.documentId) {
           await deleteDocumentPlacements(tx, existingDocument.documentId);
         }

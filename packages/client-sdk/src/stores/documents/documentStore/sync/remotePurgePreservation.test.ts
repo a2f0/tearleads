@@ -14,10 +14,14 @@ import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/
 import { KeyingCheckpointRepository } from "../../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import { createDomainScope } from "../../../../data/shared/domainScope";
 import { createContainerDocumentQueriesFromRuntime } from "../../../../workflows/container-contents/documentQueries";
-import { listPendingWrites } from "../../../../workflows/container-contents/pendingWrites";
+import {
+  listPendingWrites,
+  resetPendingWriteRetryState,
+} from "../../../../workflows/container-contents/pendingWrites";
 import {
   createDocumentSyncLoroWindow,
   type DocumentRecord,
+  DocumentRecordRepository,
 } from "../../../../workflows/documents";
 import { createPrincipalPolicyOperation } from "../../../../workflows/principals/principalPolicyService";
 import type { DocumentsRuntime } from "../../types";
@@ -165,6 +169,10 @@ test("verified remote purge wipes clean copies and preserves unsynced offline ed
       execSql,
       localId: "local-dirty",
     });
+    await execSql(
+      `INSERT INTO document_search_content (local_id, title, body_text)
+       VALUES ('local-dirty', 'Synced line', 'Synced line + offline edits')`,
+    );
     await deleteUpstreamDeletedDocument(
       dirty.state,
       dirty.generation,
@@ -205,8 +213,30 @@ test("verified remote purge wipes clean copies and preserves unsynced offline ed
         "remote-dirty",
       ),
     ).not.toBeNull();
+    expect(
+      await execSql(
+        `SELECT local_id FROM document_search_content WHERE local_id = 'local-dirty'`,
+      ),
+    ).toEqual([]);
     expect(canWriteDocument(dirty.state)).toBe(false);
     expect(dirty.state.snapshot.canWrite).toBe(false);
+
+    // Retrying from Outgoing or clearing sync failure must never clear `remotely_purged`.
+    await resetPendingWriteRetryState(execSql, {
+      localId: "local-dirty",
+      namespace: null,
+      objectKind: "document",
+    });
+    await new DocumentRecordRepository(execSql).clearDocumentSyncFailure({
+      appKind: "documents",
+      localId: "local-dirty",
+    });
+    expect(
+      await sqlDocumentsPersistence.loadDocument(execSql, "local-dirty"),
+    ).toMatchObject({
+      containerId: null,
+      syncFailureCode: "remotely_purged",
+    });
 
     // Appears in Recovery & surfaces blocked remotely_purged in sync state and Outgoing.
     const queries = createContainerDocumentQueriesFromRuntime({

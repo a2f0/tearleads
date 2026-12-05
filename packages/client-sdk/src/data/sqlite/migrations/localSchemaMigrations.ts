@@ -4,12 +4,10 @@ import {
   type LocalSchemaMigrationContext,
   type LocalSchemaStep,
 } from "./localSchemaMigrationTypes";
-import {
-  migrateAddLocalSyncNotices,
-  migrateDropLegacyProjectionIndex,
-} from "./migrateAddLocalSyncNotices";
+import { migrateAddLocalSyncNotices } from "./migrateAddLocalSyncNotices";
 import { migrateAddSyncRefusalCodes } from "./migrateAddSyncRefusalCodes";
 import { migrateCalendarItemsRowId } from "./migrateCalendarItemRowId";
+import { migrateDropLegacyProjectionIndex } from "./migrateDropLegacyProjectionIndex";
 
 export type {
   LocalSchemaMigration,

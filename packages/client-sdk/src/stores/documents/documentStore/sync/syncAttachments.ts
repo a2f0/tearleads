@@ -56,9 +56,12 @@ async function isAttachmentSyncStoppedByRemotePurge(
   if (record.syncFailureCode === "remotely_purged") {
     return true;
   }
-  return (
-    record.documentId !== null &&
-    hasDocumentPurgeCheckpoint(generation.execSql, record.documentId)
+  if (record.documentId === null) {
+    return false;
+  }
+  return await hasDocumentPurgeCheckpoint(
+    generation.execSql,
+    record.documentId,
   );
 }
 

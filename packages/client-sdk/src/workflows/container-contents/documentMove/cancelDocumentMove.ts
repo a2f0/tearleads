@@ -5,6 +5,7 @@ import {
 import {
   applyDocumentPlacementIntentCancellationInTransaction,
   planDocumentPlacementIntentCancellation,
+  StaleDocumentMoveCancelError,
 } from "../../../data/persistence/container-contents/documentMoveIntentCancel";
 import { defaultDocumentsPersistence } from "../../documents";
 import { relinkContainerDocumentLocally } from "../documentLinks/documentLocalRelink";
@@ -89,20 +90,28 @@ export async function cancelDocumentMove<TRuntime>(input: {
     return { cancelled: false };
   }
 
-  const relinked = await relinkContainerDocumentLocally({
-    accessEpoch: stored.accessEpoch ?? DEFAULT_DOCUMENT_ACCESS_EPOCH,
-    commitSideEffect: (transactionExecSql) =>
-      applyDocumentPlacementIntentCancellationInTransaction(
-        transactionExecSql,
-        plan,
-      ),
-    currentDocumentStore,
-    host: input.host,
-    note: buildDocumentSummaryForCancel(stored, input.localId),
-    requestSync: false,
-    runtime: input.runtime,
-    targetContainerId: plan.restoredContainerId,
-  });
+  let relinked: Awaited<ReturnType<typeof relinkContainerDocumentLocally>>;
+  try {
+    relinked = await relinkContainerDocumentLocally({
+      accessEpoch: stored.accessEpoch ?? DEFAULT_DOCUMENT_ACCESS_EPOCH,
+      commitSideEffect: (transactionExecSql) =>
+        applyDocumentPlacementIntentCancellationInTransaction(
+          transactionExecSql,
+          plan,
+        ),
+      currentDocumentStore,
+      host: input.host,
+      note: buildDocumentSummaryForCancel(stored, input.localId),
+      requestSync: false,
+      runtime: input.runtime,
+      targetContainerId: plan.restoredContainerId,
+    });
+  } catch (error) {
+    if (error instanceof StaleDocumentMoveCancelError) {
+      return { cancelled: false };
+    }
+    throw error;
+  }
   if (!relinked) {
     return { cancelled: false };
   }

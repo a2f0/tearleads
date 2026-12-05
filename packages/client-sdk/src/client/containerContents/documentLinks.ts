@@ -109,7 +109,12 @@ async function purgeDocumentFromLinks(input: {
 }) {
   const { note } = input.document;
   if (!note.documentId) {
-    const discarded = await input.runtime.discardLocalOnlyDocument(note.id);
+    let discarded = false;
+    try {
+      discarded = await input.runtime.discardLocalOnlyDocument(note.id);
+    } catch {
+      return null;
+    }
     if (!discarded) return null;
     return {
       documentId: note.id,

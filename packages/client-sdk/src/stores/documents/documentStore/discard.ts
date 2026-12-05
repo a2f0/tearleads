@@ -148,6 +148,22 @@ export async function teardownDocumentStoreLocalCopy(
     return false;
   }
 
+  // Cheap eligibility probe before disturbing the live store so an obviously
+  // ineligible call never drops in-flight edits or forces a reload. The
+  // persistence layer re-checks under its serialized transaction.
+  const record = await state.persistence.loadDocument(
+    runtime.infra.execSql,
+    state.localId,
+  );
+  const eligible =
+    record !== null &&
+    (mode === "local-only"
+      ? record.documentId === null
+      : record.documentId !== null && record.containerId === null);
+  if (!eligible) {
+    return false;
+  }
+
   state.doc = null;
   state.localWriteGeneration += 1;
   await state.writeChain.catch(() => undefined);

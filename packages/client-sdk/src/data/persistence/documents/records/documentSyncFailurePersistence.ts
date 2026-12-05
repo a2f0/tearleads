@@ -1,4 +1,4 @@
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, ne, or } from "drizzle-orm";
 import { localIntents } from "../../../sqlite/schema";
 import { documents } from "../../../sqlite/schema/documentRecordSchema";
 import type { ClientSQLiteTransactionScope } from "../../../sqlite/sqlitePersistenceRuntime";
@@ -26,6 +26,22 @@ function scopeWhere(scope: DocumentScope) {
 }
 
 /**
+ * `remotely_purged` is a terminal local lifecycle state: once a verified purge
+ * detaches a copy with unsynced edits into Recovery, neither retries nor later
+ * failure writes may overwrite or clear it until the user explicitly discards
+ * the local copy.
+ */
+function mutableFailureScopeWhere(scope: DocumentScope) {
+  return and(
+    scopeWhere(scope),
+    or(
+      isNull(documents.syncFailureCode),
+      ne(documents.syncFailureCode, "remotely_purged"),
+    ),
+  );
+}
+
+/**
  * Record the last terminal failure or incoming-update quarantine on a document
  * scope's row. The durable pending-update queue has no status columns, so
  * these columns let the write-queue view explain a blocked document. A newer
@@ -44,7 +60,7 @@ export async function recordDocumentSyncFailureInTransaction(
       syncFailureCode: failure.code ?? null,
       syncFailureMessage: failure.message,
     })
-    .where(scopeWhere(scope))
+    .where(mutableFailureScopeWhere(scope))
     .run();
 }
 
@@ -87,6 +103,6 @@ export async function clearDocumentSyncFailureInTransaction(
   await tx
     .update(documents)
     .set(CLEARED_DOCUMENT_SYNC_FAILURE)
-    .where(scopeWhere(scope))
+    .where(mutableFailureScopeWhere(scope))
     .run();
 }
