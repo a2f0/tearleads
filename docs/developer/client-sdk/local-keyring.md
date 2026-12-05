@@ -6,7 +6,7 @@ Part of the [client SDK guide](../client-sdk.md).
 
 The SDK exports [local keyring](../../glossary/keys.md#local-keyring) helpers for
 host-controlled
-[at-rest secrets](../../security-guarantees/properties.md#local-at-rest-key-wrapping):
+[at-rest secrets](../../security-guarantees/access-and-content.md#local-at-rest-key-wrapping):
 
 ```ts
 import {

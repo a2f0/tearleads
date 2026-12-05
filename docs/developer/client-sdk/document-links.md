@@ -100,7 +100,7 @@ candidates retry independently with the tombstone backoff (fifteen minutes,
 doubling to thirty-two hours); verified siblings and tombstones settle
 immediately. Pending candidates are acknowledged only after local apply, and a
 newer candidate cannot be removed by an older attempt's acknowledgement. The
-[background reconciler](./device-first.md#layer-b--reconciliationservice)
+[background reconciler](./device-first/architecture.md#layer-b--reconciliationservice)
 publishes each partial result and schedules the next batch or delayed retry,
 keeping the open container at active priority and cancelling timers when its
 lifecycle stops. A refuted tombstone stays visible during later network failures

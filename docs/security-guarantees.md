@@ -15,6 +15,8 @@ For shared protocol terminology, see [glossary.md](./glossary.md).
   - [Document Decrypt Verdicts](./security-guarantees/overview.md#document-decrypt-verdicts-do-not-depend-on-the-readers-key)
   - [Protocol Handshake](./security-guarantees/overview.md#protocol-handshake)
 - [Security properties](./security-guarantees/properties.md)
+  - [Identity and policy](./security-guarantees/identity-and-policy.md)
+  - [Access and content](./security-guarantees/access-and-content.md)
 - [Boundaries](./security-guarantees/boundaries.md)
   - [Boundaries](./security-guarantees/boundaries.md#boundaries)
   - [Information-Disclosure Scenarios](./security-guarantees/boundaries.md#information-disclosure-scenarios)

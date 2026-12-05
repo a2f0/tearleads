@@ -45,7 +45,7 @@ through their durable mutation journal and exact receipt handling. Standalone
 hosts own transport and outcome recovery, including the optional
 pending-recovery callback. Policy and container acknowledgements remain inside
 the lease; background
-[descendant recitations](../../security-guarantees/properties.md#held-descendant-re-citation)
+[descendant recitations](../../security-guarantees/access-and-content.md#held-descendant-re-citation)
 use the caller's session lifetime. Hosts must support nested private custody
 leases during projection verification. Without a caller predicate, background
 scheduling stays active by default; hosts supply a predicate to cancel it when

@@ -10,7 +10,7 @@ blob reachability, blob read access, replacement, and detach behavior.
 
 Related docs:
 
-- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md#attachment-semantics)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol/attachments-and-consistency.md#attachment-semantics)
 - [protocol-specification.md](../protocol-specification/blobs.md#attachment-bind-replace-detach-and-slots)
 - [attachment-retention.md](../sync/attachment-retention.md)
 
@@ -35,7 +35,7 @@ at a time.
 
 Related docs:
 
-- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md#why-slotid-instead-of-bindingid)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol/attachments-and-consistency.md#why-slotid-instead-of-bindingid)
 - [protocol-specification.md](../protocol-specification/blobs.md#attachment-bind-replace-detach-and-slots)
 
 ## Blob
@@ -62,7 +62,7 @@ assembles and verifies.
 Related docs:
 
 - [protocol-specification.md](../protocol-specification/blobs.md#blob-stage-protocol)
-- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md#protocol-shape)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol/protocol-and-planes.md#protocol-shape)
 
 ## Document
 
@@ -74,7 +74,7 @@ not own direct ACLs. Access is resolved through their
 Related docs:
 
 - [access-plane.md](../access-plane.md#documents)
-- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md#reference-model)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol/protocol-and-planes.md#reference-model)
 
 ## Document Plane
 
@@ -121,7 +121,7 @@ declares, but only readers can check it.
 
 Related docs:
 
-- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md#protocol-shape)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol/protocol-and-planes.md#protocol-shape)
 
 ## Void Update
 
@@ -139,4 +139,4 @@ lifetimes have each failed it.
 Related docs:
 
 - [advisory-op-spans.md](../sync/advisory-op-spans.md)
-- [edge-cases.md](../sync/edge-cases.md#the-failure-isolation-model)
+- [edge-cases.md](../sync/edge-cases/model-and-statuses.md#the-failure-isolation-model)
