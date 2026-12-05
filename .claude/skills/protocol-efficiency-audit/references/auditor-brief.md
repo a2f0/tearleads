@@ -109,14 +109,13 @@ Estimated); file:line evidence for the current behavior; the proposed shape
 change; impact (High, Medium, Low) and risk (Low, Medium, High) using the
 coordinator's definitions; a preserved-by line for each capability it
 touches, or the explicit capability trade; security findings it touches and
-why they stay fixed; docs, canary ceilings, and formal models that would
-change; and prerequisites among your proposals. End with short lists of
-checked paths and tables, refuted candidates with reasons, database leads
-(findings that change only query shape, statement batching, transaction
-scope, or an index: one claim each, with its file:line and its claimed
-saving and unit), unchecked paths,
-and next steps. Open the message with proposal ids with impact, coverage
-status, and the next step.
+why they stay fixed; docs, schema reference entries, canary ceilings, and
+formal models that would change; and prerequisites among your proposals. End
+with short lists of checked paths and tables, refuted candidates with
+reasons, database leads (findings that change only query shape, statement
+batching, transaction scope, or an index: one claim each, with its file:line
+and its claimed saving and unit), unchecked paths, and next steps. Open the
+message with proposal ids with impact, coverage status, and the next step.
 ```
 
 Default `<EXCLUSIONS>`: billing routes and tables; root administration
