@@ -148,9 +148,12 @@ test("an operator roster this device cannot read leaves keys and says so", async
     expect(
       await view.findByText("Operator names could not be read on this device."),
     ).toBeTruthy();
+    // The note does not wait for the events, so wait for the row as well.
     const table = view.getByRole("table", { name: "Audit events" });
     expect(
-      within(table).getByRole("button", { name: "abababababab...abababab" }),
+      await within(table).findByRole("button", {
+        name: "abababababab...abababab",
+      }),
     ).toBeTruthy();
   } finally {
     events.mockRestore();
