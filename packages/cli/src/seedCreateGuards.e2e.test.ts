@@ -7,6 +7,7 @@ import {
   ensureContactsContainer,
   writeContinuityDocument,
 } from "app/continuity";
+import { serveCliTestApi } from "./cli.testUtils";
 import { loadFolderTree } from "./folderTree";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { withSession } from "./session";
@@ -30,27 +31,23 @@ test.each([
       "createRemoteDocument",
     );
     let switchDatabase: (() => void) | undefined;
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: async (request) => {
-        const path = new URL(request.url).pathname;
-        if (watch && path === "/documents" && request.method === "POST") {
-          posts++;
-          return new Response(null, { status: 503 });
-        }
-        const response = await routeApp.fetch(request);
-        if (
-          watch &&
-          path.endsWith("/writer-projections/query") &&
-          switchDatabase
-        ) {
-          const change = switchDatabase;
-          switchDatabase = undefined;
-          change();
-        }
-        return response;
-      },
+    const server = serveCliTestApi(async (request) => {
+      const path = new URL(request.url).pathname;
+      if (watch && path === "/documents" && request.method === "POST") {
+        posts++;
+        return new Response(null, { status: 503 });
+      }
+      const response = await routeApp.fetch(request);
+      if (
+        watch &&
+        path.endsWith("/writer-projections/query") &&
+        switchDatabase
+      ) {
+        const change = switchDatabase;
+        switchDatabase = undefined;
+        change();
+      }
+      return response;
     });
     try {
       const apiBaseUrl = server.url.origin;
@@ -208,11 +205,7 @@ test.each([
 
 test("changing organizations during Contacts slot derivation never opens the replacement tree", async () => {
   await initializeApiDatabase();
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: routeApp.fetch,
-  });
+  const server = serveCliTestApi(routeApp.fetch);
   try {
     const apiBaseUrl = server.url.origin;
     const { seedPhrase } = await registerCliTestAccount(apiBaseUrl);
@@ -242,11 +235,7 @@ test("changing organizations during Contacts slot derivation never opens the rep
 
 test("a later edit identical to a fixture cannot stand in for its original seed", async () => {
   await initializeApiDatabase();
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: routeApp.fetch,
-  });
+  const server = serveCliTestApi(routeApp.fetch);
   try {
     const apiBaseUrl = server.url.origin;
     const { seedPhrase, rootContainerId } =

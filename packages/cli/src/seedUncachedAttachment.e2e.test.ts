@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { runCli } from "./cli";
-import { saveTestIdentity, testContext } from "./cli.testUtils";
+import {
+  saveTestIdentity,
+  serveCliTestApi,
+  testContext,
+} from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
 
@@ -13,33 +17,25 @@ test("a seed retry never reuploads a bound avatar whose bytes cannot be download
   let interruptBirth = false;
   let seededAttempts = 0;
   let plainAttempts = 0;
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: async (request) => {
-      const path = new URL(request.url).pathname;
-      if (
-        interruptBirth &&
-        path === "/documents" &&
-        request.method === "POST"
-      ) {
-        const body = await request.clone().json();
-        if (body.initialSync) {
-          seededAttempts++;
-          return new Response(null, { status: 503 });
-        }
-        plainAttempts++;
-      }
-      if (interruptBirth && seededAttempts > 0 && path.endsWith("/sync"))
-        return new Response(null, { status: 503 });
-      if (path === "/blobs/stages/multipart" && ++uploads > 1)
-        return new Response(null, { status: 503 });
-      if (blockDownloads && path.endsWith("/download")) {
-        downloads++;
+  const server = serveCliTestApi(async (request) => {
+    const path = new URL(request.url).pathname;
+    if (interruptBirth && path === "/documents" && request.method === "POST") {
+      const body = await request.clone().json();
+      if (body.initialSync) {
+        seededAttempts++;
         return new Response(null, { status: 503 });
       }
-      return routeApp.fetch(request);
-    },
+      plainAttempts++;
+    }
+    if (interruptBirth && seededAttempts > 0 && path.endsWith("/sync"))
+      return new Response(null, { status: 503 });
+    if (path === "/blobs/stages/multipart" && ++uploads > 1)
+      return new Response(null, { status: 503 });
+    if (blockDownloads && path.endsWith("/download")) {
+      downloads++;
+      return new Response(null, { status: 503 });
+    }
+    return routeApp.fetch(request);
   });
   try {
     const apiBaseUrl = server.url.origin;

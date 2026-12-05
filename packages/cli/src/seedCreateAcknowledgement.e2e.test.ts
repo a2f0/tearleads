@@ -2,7 +2,11 @@ import { expect, test } from "bun:test";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { continuityDocuments, loadContinuityAssets } from "app/continuity";
 import { runCli } from "./cli";
-import { saveTestIdentity, testContext } from "./cli.testUtils";
+import {
+  saveTestIdentity,
+  serveCliTestApi,
+  testContext,
+} from "./cli.testUtils";
 import { loadFolderTree } from "./folderTree";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
@@ -15,37 +19,32 @@ test.each(["missing", "different", "lost", "empty", "edited shell"] as const)(
     let committed: string | undefined;
     let inject = false;
     let uploads = 0;
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: async (request) => {
-        const path = new URL(request.url).pathname;
-        if (path === "/blobs/stages/multipart") uploads++;
-        if (inject && path === "/documents" && request.method === "POST") {
-          // Interrupt the retry at the next fixture after the first one finishes.
-          if (committed) return new Response(null, { status: 503 });
-          if (fault === "empty" || fault === "edited shell") {
-            const body = await request.clone().json();
-            delete body.initialSync;
-            request = new Request(request, { body: JSON.stringify(body) });
-          }
-          const response = await routeApp.fetch(request);
-          if (!response.ok) return response;
-          const body = await response.json();
-          committed = body.id;
-          if (fault === "lost") return new Response(null, { status: 503 });
-          if (
-            fault === "missing" ||
-            fault === "empty" ||
-            fault === "edited shell"
-          )
-            delete body.initialSync;
-          else
-            body.initialSync.acceptedOutgoingUpdateIds = [crypto.randomUUID()];
-          return Response.json(body, { status: response.status });
+    const server = serveCliTestApi(async (request) => {
+      const path = new URL(request.url).pathname;
+      if (path === "/blobs/stages/multipart") uploads++;
+      if (inject && path === "/documents" && request.method === "POST") {
+        // Interrupt the retry at the next fixture after the first one finishes.
+        if (committed) return new Response(null, { status: 503 });
+        if (fault === "empty" || fault === "edited shell") {
+          const body = await request.clone().json();
+          delete body.initialSync;
+          request = new Request(request, { body: JSON.stringify(body) });
         }
-        return routeApp.fetch(request);
-      },
+        const response = await routeApp.fetch(request);
+        if (!response.ok) return response;
+        const body = await response.json();
+        committed = body.id;
+        if (fault === "lost") return new Response(null, { status: 503 });
+        if (
+          fault === "missing" ||
+          fault === "empty" ||
+          fault === "edited shell"
+        )
+          delete body.initialSync;
+        else body.initialSync.acceptedOutgoingUpdateIds = [crypto.randomUUID()];
+        return Response.json(body, { status: response.status });
+      }
+      return routeApp.fetch(request);
     });
     try {
       const apiBaseUrl = server.url.origin;

@@ -2,7 +2,11 @@ import { expect, test } from "bun:test";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { loadContinuityAssets } from "app/continuity";
 import { runCli } from "./cli";
-import { saveTestIdentity, testContext } from "./cli.testUtils";
+import {
+  saveTestIdentity,
+  serveCliTestApi,
+  testContext,
+} from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
 
@@ -12,30 +16,26 @@ test("an unrelated edit that refuses the importer's bind still lets the seed fin
   let hooking = false;
   let refusedBinds = 0;
   let peerEdit: (() => Promise<void>) | undefined;
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: async (req) => {
-      const path = new URL(req.url).pathname;
-      // The other device's own requests pass straight through.
-      if (hooking) return routeApp.fetch(req);
-      if (interrupt && path === "/blobs/stages/multipart")
-        return new Response(null, { status: 503 });
-      if (!path.endsWith("/attachment-bindings")) return routeApp.fetch(req);
-      // The edit commits after the importer pulled, so the API refuses this
-      // bind; the importer pulls, checks the slot again, and binds.
-      const edit = peerEdit;
-      peerEdit = undefined;
-      hooking = true;
-      try {
-        await edit?.();
-      } finally {
-        hooking = false;
-      }
-      const response = await routeApp.fetch(req);
-      if (response.status === 409) refusedBinds += 1;
-      return response;
-    },
+  const server = serveCliTestApi(async (req) => {
+    const path = new URL(req.url).pathname;
+    // The other device's own requests pass straight through.
+    if (hooking) return routeApp.fetch(req);
+    if (interrupt && path === "/blobs/stages/multipart")
+      return new Response(null, { status: 503 });
+    if (!path.endsWith("/attachment-bindings")) return routeApp.fetch(req);
+    // The edit commits after the importer pulled, so the API refuses this
+    // bind; the importer pulls, checks the slot again, and binds.
+    const edit = peerEdit;
+    peerEdit = undefined;
+    hooking = true;
+    try {
+      await edit?.();
+    } finally {
+      hooking = false;
+    }
+    const response = await routeApp.fetch(req);
+    if (response.status === 409) refusedBinds += 1;
+    return response;
   });
   try {
     const apiBaseUrl = server.url.origin;

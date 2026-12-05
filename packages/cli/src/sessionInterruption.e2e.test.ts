@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, spyOn, test } from "bun:test";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
+import { serveCliTestApi } from "./cli.testUtils";
 import * as localDatabase from "./localDatabase";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { withSession } from "./session";
@@ -17,28 +18,24 @@ let onRequest: ((request: string) => void) | null = null;
 
 beforeAll(async () => {
   await initializeApiDatabase();
-  server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: async (request) => {
-      const { pathname } = new URL(request.url);
-      requests.push(`${request.method} ${pathname}`);
-      onRequest?.(`${request.method} ${pathname}`);
-      if (expireNextSessionList && pathname.endsWith("/sessions")) {
-        expireNextSessionList = false;
-        return Response.json(
-          { code: "session_refresh_required", error: "Expired session" },
-          { status: 401 },
-        );
-      }
-      if (dropIssuedReply && pathname.endsWith("/auth/verify")) {
-        await routeApp.fetch(request);
-        return new Response("sign-in response lost", { status: 503 });
-      }
-      return failing?.test(`${request.method} ${pathname}`)
-        ? new Response("unavailable", { status: 503 })
-        : routeApp.fetch(request);
-    },
+  server = serveCliTestApi(async (request) => {
+    const { pathname } = new URL(request.url);
+    requests.push(`${request.method} ${pathname}`);
+    onRequest?.(`${request.method} ${pathname}`);
+    if (expireNextSessionList && pathname.endsWith("/sessions")) {
+      expireNextSessionList = false;
+      return Response.json(
+        { code: "session_refresh_required", error: "Expired session" },
+        { status: 401 },
+      );
+    }
+    if (dropIssuedReply && pathname.endsWith("/auth/verify")) {
+      await routeApp.fetch(request);
+      return new Response("sign-in response lost", { status: 503 });
+    }
+    return failing?.test(`${request.method} ${pathname}`)
+      ? new Response("unavailable", { status: 503 })
+      : routeApp.fetch(request);
   });
   apiBaseUrl = server.url.origin;
 });

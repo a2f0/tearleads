@@ -15,7 +15,11 @@ import {
   prepareContinuityAttachments,
 } from "app/continuity";
 import { runCli } from "./cli";
-import { saveTestIdentity, testContext } from "./cli.testUtils";
+import {
+  saveTestIdentity,
+  serveCliTestApi,
+  testContext,
+} from "./cli.testUtils";
 import { loadFolderTree } from "./folderTree";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { resolveSeedAccount, seedLocalId } from "./seedAccount";
@@ -65,20 +69,16 @@ async function editOnSecondDevice(
 async function startApi(failUpload: () => boolean, failCreate: () => boolean) {
   await initializeApiDatabase();
   const stages = { attempted: 0, opened: 0 };
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: async (request) => {
-      const path = new URL(request.url).pathname;
-      const stage = path === "/blobs/stages/multipart";
-      if (stage) stages.attempted++;
-      if (stage && failUpload()) return new Response(null, { status: 503 });
-      if (path === "/documents" && request.method === "POST" && failCreate())
-        return new Response(null, { status: 503 });
-      const response = await routeApp.fetch(request);
-      if (stage && response.ok) stages.opened++;
-      return response;
-    },
+  const server = serveCliTestApi(async (request) => {
+    const path = new URL(request.url).pathname;
+    const stage = path === "/blobs/stages/multipart";
+    if (stage) stages.attempted++;
+    if (stage && failUpload()) return new Response(null, { status: 503 });
+    if (path === "/documents" && request.method === "POST" && failCreate())
+      return new Response(null, { status: 503 });
+    const response = await routeApp.fetch(request);
+    if (stage && response.ok) stages.opened++;
+    return response;
   });
   const apiBaseUrl = server.url.origin;
   const { seedPhrase } = await registerCliTestAccount(apiBaseUrl);

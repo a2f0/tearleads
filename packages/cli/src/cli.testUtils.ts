@@ -6,6 +6,25 @@ import { deriveSigningFingerprint } from "./signingFingerprint";
 import type { TargetName } from "./targets";
 
 const DUMMY_FINGERPRINT = "0".repeat(64);
+/**
+ * Matches the 120s sync watchdog (and bob-and-alice's API server) so parallel
+ * CI contention never hits Bun's 10s default socket idle timeout (ECONNRESET).
+ */
+const CLI_TEST_SERVER_IDLE_TIMEOUT_SECONDS = 120;
+
+export function serveCliTestApi(
+  fetch: (
+    request: Request,
+    server: Bun.Server<undefined>,
+  ) => Response | Promise<Response>,
+): Bun.Server<undefined> {
+  return Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    idleTimeout: CLI_TEST_SERVER_IDLE_TIMEOUT_SECONDS,
+    fetch,
+  });
+}
 
 export interface MemoryRecoveryKeyStore extends RecoveryKeyStore {
   /** Encoded per-target identity indexes, keyed by target. */
