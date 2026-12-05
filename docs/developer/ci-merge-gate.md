@@ -18,9 +18,12 @@ entry points. `Lint` passes pull-request names to
 `agent-tool branch check --pre-push` as stdin ref tuples, so the policy also
 applies to pull requests from clones without hooks.
 
-The API, app, client SDK, bob-and-alice, and CLI suites run in `Test (...)`
-jobs of their own, and `Build and test` runs the remaining package tests. Every
-one of these suites splits into Bun shards (`--shard=1/3` and so on);
+The API, app, client SDK, bob-and-alice, chaos-monkey, and CLI suites run in
+`Test (...)` jobs of their own, and `Build and test` runs the remaining package
+tests. chaos-monkey has a runner of its own though it is short, because its four
+scenario workers each run an API and several clients, and beside other packages
+they pushed a near-limit fastlane test past Bun's 5 s timeout. Every other
+suite splits into Bun shards (`--shard=1/3` and so on);
 [`ciPolicy.test.ts`](../../scripts/checks/staticAnalysis/ciPolicy.test.ts)
 checks that every sharded suite's shards are all present, that a suite's shards
 share their other arguments, and that each sharded suite's `test` script passes
