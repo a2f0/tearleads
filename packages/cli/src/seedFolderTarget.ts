@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto";
 import {
   type ContinuityFolder,
   captureContinuityScope,
@@ -6,6 +5,7 @@ import {
 } from "app/continuity";
 import { waitForFoldersSynced } from "./folderSync";
 import { loadFolderTree, uniqueFolderName } from "./folderTree";
+import { deriveSeedUuid } from "./seedAccount";
 import type { SeedRun } from "./seedDocument";
 
 /**
@@ -19,20 +19,11 @@ export function seedFolderId(
   rootId: string,
   name: string,
 ): string {
-  const bytes = createHmac("sha256", signingPrivateKey)
-    .update(`tearleads.continuity/${rootId}/folder/${name}`)
-    .digest()
-    .subarray(0, 16);
-  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
-  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
-  const hex = bytes.toString("hex");
-  return [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    hex.slice(12, 16),
-    hex.slice(16, 20),
-    hex.slice(20),
-  ].join("-");
+  return deriveSeedUuid(
+    signingPrivateKey,
+    "tearleads.continuity",
+    `${rootId}/folder/${name}`,
+  );
 }
 
 const CREATE_FOLDER_ENDPOINT = "POST /containers/with-metadata-document";

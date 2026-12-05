@@ -1,15 +1,16 @@
 import {
   type BackupSummary,
-  type BlobStore,
   createBackupFileName,
-  exportLocalBackupToSink,
 } from "@tearleads/client-sdk";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
+import {
+  assertBackupPasswordStdinCompatible,
+  resolveBackupPassword,
+  runBackupExport,
+} from "../backupArchiveExport";
 import {
   formatBackupSummaryLine,
   resolveBackupOutputPath,
-  writeBackupToFile,
 } from "../backupFileIo";
 import type { BackupOptions, CommandInput } from "../cliContext";
 import { withOfflineStoreSession } from "../offlineSession";
@@ -22,47 +23,6 @@ import {
   requireCredential,
   withCredential,
 } from "./account";
-
-interface BackupExportRuntime {
-  readonly blobStore: BlobStore;
-  readonly databaseId: string | null;
-  readonly execSql: ExecSql;
-  readonly signingFingerprint: string | null;
-}
-
-async function resolveBackupPassword(
-  input: CommandInput,
-  options: BackupOptions,
-): Promise<string | undefined> {
-  if (options.noPassword) {
-    return undefined;
-  }
-  const password = await input.context.readPassword("Backup password: ");
-  if (!password) {
-    throw new Error(
-      "Enter a backup password, or pass --no-password to export an unencrypted backup.",
-    );
-  }
-  if (input.context.stdinIsTerminal) {
-    const confirmation = await input.context.readPassword(
-      "Confirm backup password: ",
-    );
-    if (password !== confirmation) {
-      throw new Error("Backup passwords do not match.");
-    }
-  }
-  return password;
-}
-
-interface RunBackupExportInput {
-  readonly command: CommandInput;
-  readonly createdAt: string;
-  readonly force: boolean;
-  readonly includeBlobs: boolean;
-  readonly outputPath: string;
-  readonly password: string | undefined;
-  readonly runtime: BackupExportRuntime;
-}
 
 interface ExecuteBackupInput {
   readonly command: CommandInput;
@@ -120,31 +80,6 @@ function reportBackupExport(
         : "Attachment bytes were omitted (--no-blobs).",
     );
   }
-}
-
-async function runBackupExport(input: RunBackupExportInput) {
-  return input.command.tracer.span("export .tbu archive", () =>
-    writeBackupToFile(input.outputPath, { force: input.force }, (sink) =>
-      exportLocalBackupToSink({
-        blobStore: input.runtime.blobStore,
-        createdAt: input.createdAt,
-        databaseId: input.runtime.databaseId,
-        execSql: input.runtime.execSql,
-        includeBlobs: input.includeBlobs,
-        onProgress: (progress) => {
-          if (progress.item) {
-            input.command.tracer.event(
-              `backup ${progress.phase} ${progress.current}/${progress.total}`,
-            );
-          }
-        },
-        password: input.password,
-        signingFingerprint: input.runtime.signingFingerprint,
-        sink,
-        userAgent: "tearleads-cli",
-      }),
-    ),
-  );
 }
 
 async function executeBackup(input: ExecuteBackupInput) {
@@ -235,15 +170,7 @@ export async function backup(input: CommandInput): Promise<void> {
   };
   const includeBlobs = !options.noBlobs;
 
-  if (
-    input.keyFromStdin &&
-    !options.noPassword &&
-    !input.context.stdinIsTerminal
-  ) {
-    throw new Error(
-      "backup --key-stdin reads the recovery key and then the backup password, so it needs a terminal: piped stdin carries only one of them.",
-    );
-  }
+  assertBackupPasswordStdinCompatible("backup", input, options.noPassword);
 
   const credential = await requireCredential(input);
   const signingFingerprint =

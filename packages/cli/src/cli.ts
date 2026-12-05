@@ -32,6 +32,8 @@ const commands = {
       input,
     ),
   seed: async (input) => (await import("./commands/seed")).seed(input),
+  "seed-sync-refusals": async (input) =>
+    (await import("./commands/seedSyncRefusals")).seedSyncRefusals(input),
   storage,
   switch: switchIdentity,
   "verify-seed": async (input) =>

@@ -43,6 +43,7 @@ test("--ephemeral applies only to commands that keep local data", async () => {
     ["identities"],
     ["switch", "aaaa"],
     ["verify-seed"],
+    ["seed-sync-refusals"],
     ["storage", "status"],
   ]) {
     const { context, output } = testContext();
@@ -132,7 +133,7 @@ test("--api-url is a one-time-key origin in place of --env", async () => {
     ...[["whoami"], ["seed"], ["verify-seed", "--key-stdin"]].map(
       (argv): [string[], string] => [
         [...argv, "--accept-terms"],
-        "--accept-terms applies to register and seed --roster.",
+        "--accept-terms applies to register, seed --roster, and seed-sync-refusals.",
       ],
     ),
     ...[

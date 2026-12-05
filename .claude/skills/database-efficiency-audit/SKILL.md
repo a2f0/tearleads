@@ -42,7 +42,13 @@ Four rules frame every proposal:
   coordinated reset in `docs/developer/api/api-persistence.md`. No migrations,
   backfills, dual reads, or rollout flags. Any baseline change, an index
   drop included, means each deployed tier's database is re-initialized when
-  it ships; say so in the proposal.
+  it ships; say so in the proposal. The same change keeps the
+  [schema reference](../../../docs/developer/static-analysis.md#database-schema-reference)
+  current: a note for every new column, the table's `Indexes:` items naming
+  only keys it declares (an added index gets an item saying what it serves; a
+  dropped one loses its item), and `docs/database/*.json` regenerated with
+  `bun run generate:database-reference`, which `lint:database-reference`
+  enforces.
 - **Measure before claiming.** A saving is a number from a statement capture,
   a query plan, or a probe at the audited revision. Production telemetry
   ranks where to look; it does not prove a saving on code it never ran.
@@ -123,7 +129,14 @@ and inspect bounded excerpts with `bun run agent:logs <path>`.
    [`references/measurement.md`](references/measurement.md): API tables and
    API indexes, client tables and indexes, and the existing
    statement-budget and query-plan tests with their ceilings. Record counts;
-   the issue reports them.
+   the issue reports them. Read the schema reference beside them
+   (`docs/database/postgres.json` and `docs/database/sqlite.json`, rendered at
+   `https://tearleads.com/docs/database/`): its column notes say what each
+   column holds and who writes it, and each `Indexes:` item says which query
+   an index serves. An index whose stated query no longer exists, or now
+   plans onto another index, is an unused-index lead to confirm with a plan.
+   The app's projection tables under `packages/app/src/document-projectors`
+   are not in the reference; read their source.
 4. Capture the statement baseline once per audited revision: run the
    scenario set in `references/measurement.md` through `perf:statements` and
    `perf:canaries --statements`, and save per-scenario statement counts and

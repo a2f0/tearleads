@@ -19,9 +19,11 @@ shared baseline when needed, rolls the structured performance ledger to a new
 epoch, and executes the full measure-implement-verify-ship-record loop across
 as many focused PRs as required until the queue is closed.
 
-Keep byte-identical copies of this skill under
-`.agents/skills/full-optimization/SKILL.md` and
-`.claude/skills/full-optimization/SKILL.md`.
+Keep byte-identical copies of this skill and its
+[`references/lessons.md`](references/lessons.md) under
+`.agents/skills/full-optimization/` and `.claude/skills/full-optimization/`.
+Read the lessons from earlier passes before Phase 0; they record the traps
+each pass found.
 
 ## Invocation Modes
 
@@ -203,12 +205,29 @@ For each planned PR:
    - Enhance `packages/bob-and-alice` scenarios and `packages/performance`
      probes when existing fixtures do not exercise the targeted failure or scale
      axis.
+   - Keep the
+     [database schema reference](../../../docs/developer/static-analysis.md#database-schema-reference)
+     current in the same PR whenever a slice adds, drops, renames, or retypes a
+     table, column, or index under `packages/api-shared/src/schema`,
+     `packages/loro/src/server/schema.ts`, or
+     `packages/client-sdk/src/data/sqlite`: give every new column a note
+     (`Columns:` item or property comment), rewrite the table comment when its
+     purpose or invariants move, and keep its `Indexes:` items naming keys the
+     table declares, deleting the item for a dropped index and adding one,
+     with the query it serves, for a new index. A slice that only moves a
+     query onto another index still rewrites the item whose stated use moved.
+     Then run `bun run generate:database-reference` and commit
+     `docs/database/postgres.json` and `docs/database/sqlite.json` with the
+     schema change.
 3. Validate before review:
    - Rebuild SDK (`bun run --filter='@tearleads/client-sdk' build`), then run
      targeted `bun run check:package <workspace>` suites.
    - Run `bun tsc --build --pretty false`, `bun run lint:architecture`,
      `bun run check:fast`, and `bun run test:postgres-concurrency` (whenever
      API transactions, locks, triggers, or isolation-sensitive reads change).
+   - After any schema or schema-comment edit, `bun run lint:database-reference`
+     (also in `check:fast`) must pass: it fails on a stale reference, a column
+     without a note, and an `Indexes:` item that names no declared key.
 4. Measure the checkpoint and inspect tradeoffs:
    - Re-run the whole sweep (`bun run perf:sweep`): a snapshot holds all
      nine suites, and a slice often moves a suite it was not aimed at.
@@ -253,6 +272,15 @@ For each planned PR:
      squash-merge via `node_modules/.bin/agent-tool pr merge '' "<sha>" main`,
      clean up with `reset` + `sh scripts/git/install-hooks.sh`, and confirm
      `main` base health is green.
+   - **Publish the schema reference**: when the merged PR changed
+     `docs/database/*.json` and deployment is authorized, deploy the
+     production website from the clean, reset `main` with
+     `scripts/deploy/deployProductionWebsite.sh --skip-terraform` (through
+     `agent:run`), then load
+     `https://tearleads.com/docs/database/<postgres|sqlite>/<table>/` for each
+     changed table and confirm it shows the new columns, notes, and
+     indexes. Without deployment authorization, list the unpublished tables
+     in the final report.
 
 ## Phase 4: Final Epoch Sweep & Closeout
 
@@ -275,7 +303,8 @@ After the last optimization PR merges:
    `CLOSED`. File deferred bugs via `open-issue` when the user has asked for
    issues; otherwise list them in the final snapshot's `--notes` and in the
    final report. Append the pass's lessons learned to both byte-identical
-   copies of this skill, and run `bun run agent-tool teardown`.
+   copies of [`references/lessons.md`](references/lessons.md), and run
+   `bun run agent-tool teardown`.
 5. Refresh the metrics site inputs, verify its build, and deploy when
    authorized:
    - While `HEAD` points to a merged `main` commit (never an unmerged branch
@@ -291,210 +320,12 @@ After the last optimization PR merges:
      authorized with `scripts/deploy/deployStagingMetrics.sh` and/or
      `scripts/deploy/deployProductionMetrics.sh` (`metrics.tearleads.com`), and
      verify the live site serves the new epoch snapshot.
+   - Confirm the live schema reference matches `main`: when any pass PR
+     changed `docs/database/*.json` after the last website deploy, deploy it
+     as in Phase 3 step 5 and spot-check the changed tables' pages.
 6. Show the user the result in the final report, not only the PR list: the
    path to `packages/performance/results/epoch-<N>/TRENDS.md`, the rows of
    its cumulative scorecard that moved from the baseline to the final
    snapshot, and which per-step regressions were load or an ordering and
    not a change. Say which checkpoint revisions are branch commits that a
    squash merge left out of `main`'s history.
-
-## Lessons Learned (Epoch 2 Pass 1)
-
-1. **Separate write-planning vs. read-path policy warmers.** Using
-   `preferLocalCurrent: true` on read-only paths (document pulls with
-   `pendingUpdates.length === 0`, projection hydration, verification warmers)
-   safely eliminates redundant `GET /principals/organization/:id/policy` and
-   `GET /principals/history` reads, whereas write-planning paths (share, move,
-   create, link/unlink, write-bearing syncs, standalone ancestor rekeys) must
-   keep fresh online policy checks so compare-and-swap mutations never fail
-   with unhandled `409 principal_policy_stale` or stale pre-flight `403`s.
-2. **Restrict cross-statement SQLite read caches to cross-tab-safe immutable or
-   content-addressed tables.** Web runtimes share one SQLite handle across tabs
-   and multi-adapter callers; never cache mutable security anchors
-   (`principal_policy_checkpoints`, `access_manifest_checkpoints`,
-   `document_discovery_sequence`) or mutable recovery state across statements.
-   Positive-only caching of immutable/content-addressed tables
-   (`trusted_user_identity_pins` with provenance-upgrade misses and
-   `assertCurrent` checked before caching, `principal_history_entries` and
-   `principal_history_nodes` re-verified against `indexRootHash`, and
-   `organization_founders`) plus fresh-read warm-prefix write skipping captures
-   the vast majority of client SQLite savings (`-40%` statements, `-71%`
-   `BEGIN`/`COMMIT` controls) with zero cross-tab staleness risk.
-3. **Track full SQL statement syntax on
-   [`createExecSql`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts)
-   handles.** Any connection-scoped SQLite cache must activate only for
-   `createExecSql`-tracked handles (bypassing untracked raw test adapters),
-   strip `--` / `/*...*/` comments, split multi-statement batches outside quoted
-   strings/identifiers, track `SAVEPOINT`/`RELEASE`/`ROLLBACK TO` stacks
-   alongside `BEGIN`/`COMMIT`, allowlist read-only `PRAGMA`s (excluding `=` and
-   non-query argument forms), and conservatively invalidate on any DML after
-   `CREATE TRIGGER`.
-4. **History-invariant KEK digests beat non-lineage citation widening.**
-   Hashing KEK levels independently of `containerManifestHistory` lets authored
-   KEK levels match wire stubs and adopt updated history without refetching,
-   without breaking pending-move citation contracts.
-5. **Verify PostgreSQL generic plans on scaled data, not PGlite.** PGlite hides
-   PostgreSQL generic-plan `Sort` and `Materialize` nodes; run `perf:plans`
-   against local PostgreSQL 17 with `EXPLAIN (ANALYZE, BUFFERS)` and verify
-   `test:postgres-concurrency` whenever API transaction caching or read-only
-   pull locking changes.
-6. **Rebuild `@tearleads/client-sdk` directly after test-only mtime changes.**
-   `bun run build:runtime` can hit Turbo's content cache while leaving `dist`
-   mtime older than edited `packages/client-sdk/src/*.test.ts` files, tripping
-   the `packages/app` stale-dist preload; run
-   `bun run --filter='@tearleads/client-sdk' build` before app tests and canary
-   runs.
-7. **Always format `packages/performance/results/` after `perf:epoch record` and
-   stage `packages/performance/results/README.md`.** `perf:epoch record` updates
-   the snapshot, `manifest.json`, `TRENDS.md`, and `results/README.md`; run
-   `bun x biome format --write packages/performance/results/epoch-<N>/` before
-   committing so pre-commit hooks stay clean.
-8. **Preserve concurrent startup race headroom when ratcheting restart budgets.**
-   Faster local machines can consistently beat UI-vs-probe races (for example,
-   Explorer opening after the initial document probe settles in
-   `PaneRestartRequestVolume`), while slower Linux CI runners routinely hit the
-   concurrent ordering (`+1` `POST /containers/documents/query`). Tighten policy,
-   history, and projection slack aggressively, but retain documented race
-   headroom where startup concurrency allows both orderings.
-
-## Lessons Learned (Epoch 3 Pass 1)
-
-1. **Bound the audits to where the baseline holds the mass, and say so.** Two
-   `full` audits are nineteen slices with follow-up and closing waves. A pass
-   that also ships cannot afford that. Read the baseline sweep first (top API
-   routes by statements, top client statements, bytes per route, drift since
-   the last epoch), audit the three slices per audit that hold the most, mark
-   the report `Partial`, and list the unaudited slices so the next pass
-   starts there. Six auditors found thirty proposals in under half an hour.
-2. **Publishing the audit needs the user's word.** `open-issue` refuses an
-   issue the user did not ask for, and invoking this skill is not that. Draft
-   the unified report in a directory beside the two audits' own (this pass
-   used `~/.claude/audits/tearleads-shared/<sha>/unified/`), tell the user
-   where it is, and carry each proposal's summary in its PR body until they
-   answer.
-3. **Run implementers in idle clones and keep measurement, review, and
-   shipping in one place.** One agent per slice in a standalone clone
-   (`~/github/tearleads-issue<N>`, reused after a fetch and fast-forward)
-   delivers a local, unpushed branch of one commit per proposal. The
-   orchestrator cherry-picks it onto fresh `main`, sweeps, records the
-   checkpoint, reviews, and ships, one PR at a time, because every PR edits
-   the same ledger files. Review findings go back to the agent that wrote
-   the code as one more commit. Fetch the agent's branch again before
-   cherry-picking a repair: a missing object fails a multi-commit
-   cherry-pick without applying any of it.
-4. **Statement counts cannot see an over-fetch; the byte rows can.** A memo
-   that answered every in-transaction signer read from a five-column identity
-   row saved seven statements per registration and added a public key to
-   every write transaction's signer check. No count moved. The realtime
-   probe's `bytesReturned` did, by 2,318 bytes for the same ten statements.
-   Read the PostgreSQL byte rows (hub authorization, settled reload,
-   fresh-reader rotation) at every checkpoint, and when a change widens a
-   select, ask who else reads through it.
-5. **Timing rows need an idle machine on both sides.** Total client SQLite
-   duration moved 29% and the longest lock hold 148% between two sweeps of
-   one revision when other suites were running. Sweep the baseline and the
-   final on an idle machine, hold implementers until a checkpoint sweep is
-   done when you can, and say in `--notes` when a sweep was not idle. Counts
-   are unaffected beyond their noise thresholds.
-6. **A reload probe must launch the way the app launches.** `perf:reload`
-   restored the session before opening the device-first view, never armed
-   the initial document probe, and reported one request where the app makes
-   two. The largest protocol saving of the pass (heads-only probe rows, 71 KB
-   to 24 KB at 100 documents) was invisible until the probe ran. When a
-   canary and a scaled probe disagree about a request count, the probe is
-   missing a step.
-7. **Screen plans from raw statements.** Normalized SQL collapses a
-   `values` row of placeholders and joins a `--` comment to the next line, so
-   the plan screen skipped three of the top twenty-five statements for a
-   whole epoch and reported fewer sorts than there were. A plan on an empty
-   scratch table is a lead: rerun with `--disable-seqscan`, then confirm on
-   scaled data before proposing a shape.
-8. **Leave out the reduction whose argument does not close.** Each slice
-   dropped proposals the audit had ranked: skipping a mutation that samples
-   a pause under the lock, one set read that would have compared later
-   principals against an older read, a wider select on a hot path. Say in
-   the PR body what was left out and why; the count it would have saved is
-   not worth a guarantee nobody can state.
-9. **Size a new ceiling for the orderings CI produces.** A byte ceiling
-   fitted to the common ordering fails on the runner that takes the other
-   one. Add the measured size of each request the count budget still allows,
-   and run the canary file ten times before trusting it.
-10. **A row that held for three checkpoints and then moved can still be an
-    ordering.** The bootstrap canary's document queries measured the same
-    bytes at the baseline and two checkpoints, then 171 B more sent and 639 B
-    fewer returned after an API-only change. Five runs on one revision gave
-    both forms, three and two times. Before calling a byte or count move real
-    or noise, run that canary alone with `--samples 5` and say in `--notes`
-    which it was. The final sweep flagged the fresh-reader rotation's
-    PostgreSQL bytes the same way: four runs of one revision split two and
-    two on one more policy read, a 0.32% step over a 0.1% threshold. Rerun
-    the one suite (`bun run perf:sweep --suite rotations`) before believing
-    a regression. When a row takes a known ordering step, compare it only
-    between runs of the same ordering (the byte row's `pickPair` skips a
-    pair one request apart, and a request row shows the ordering)
-    in preference to a threshold wide enough to hide a real over-fetch. The
-    PostgreSQL concurrency lane needs the same care:
-    at a load average near 30 it had 22 timeouts and no assertion failure,
-    and passed on the rerun.
-11. **Ratchet a request ceiling from a distribution, under real load.** Each
-    phase ran 40 times before a ceiling moved: 15 with no added load, 15
-    beside four `yes` processes, and 10 beside sixteen. Four barely slowed a
-    twelve-core machine; sixteen doubled test time and reached the orderings
-    a CI runner produces. Lower a ceiling to the highest count seen, keep a
-    request that a document or the test's comment names for an ordering even
-    when no run took it, and when a comment describes a request no run sent,
-    trace whether its code path was removed before setting the route to zero.
-    An exact ceiling's first Linux run is its PR's CI: a failure there means
-    the route needs its request back with the ordering written down.
-12. **Sweep after the ratchet PR, not beside it.** The inventory suite
-    counts canary ceilings that sit above their measurement, so a closing
-    sweep taken while the ratchet PR is on CI records the slack the PR
-    removes. An idle sweep takes about ten minutes; wait for the merge. A
-    clean idle clone at `main` is a fine place to run it while the working
-    checkout holds the closeout branch.
-13. **Check where a branch command left you.** `agent-tool branch create`
-    fails when a local branch of that name exists and leaves the checkout on
-    `main`; cherry-picks that follow land there. `repo context --fetch` does
-    not move `origin/main`, so `git fetch origin main` before comparing or
-    resetting against it.
-
-## Lessons Learned (Epoch 4 Pass 1)
-
-1. **Coalesce async SQLite-gated requests by holding a batch slot before the
-   local read.** Microtask coalescers miss parallel workers whose requests
-   stagger behind serialized `sqlite-worker` reads (`prepareDocumentSyncPlan`,
-   destination verification). Calling `holdDocumentPullBatchSlot()` before the
-   local SQLite read and counting `inFlightBatchedEntries` inside a state
-   machine (`SlotGatedBatchFlusher`) lets waves of 32 concurrent workers flush
-   immediately once the last held slot drains without arbitrary timer delays.
-2. **Elide large PostgreSQL columns by SHA-256 digest instead of skipping live
-   MVCC reads.** Caching decrypted `PrincipalHistoryProgress` or policy
-   artifacts across transactions risks missing cross-isolate updates or failing
-   tamper-detection negative controls. Passing a bounded `ByteBudgetCache`
-   SHA-256 digest into SQL (`CASE WHEN encode(sha256(...), 'hex') = known THEN
-   NULL ELSE col END`) cut cold-pull PostgreSQL bytes by `76.7%` (`31.21 MB ->
-   7.27 MB`) while keeping live row-existence and hash verification on every
-   read.
-3. **Skip empty leaf crawls on initial hydration, not on reconnect, and leave
-   skipped leaves unmarked.** Computing `hasChildContainers` (`EXISTS` joined
-   to `access_manifest_heads` and `access_manifests` so unheaded rows never
-   mask empty leaves) lets cold and cache-first crawls skip empty leaf
-   `parent-lanes/query` round trips. Leaving `container_sync_watermarks`
-   unmarked (`checkRecord === null`) for skipped leaves ensures post-ack
-   `reconnect` and explicit parent-lane crawls still list them and record real
-   server checks.
-4. **Pipeline metadata pulls across crawl batches while deferring stale-root
-   adoption to crawl completion.** Firing `scheduleSync()` after multi-folder
-   crawl batches overlaps metadata decryption with deeper parent-lane rounds,
-   provided `matchesListedState` fingerprints only structural container fields
-   (ignoring decrypted `name`/`icon`/`metadataUpdates`) and
-   `deferredStaleRootRecovery` stays scoped to the active crawl's state so
-   normal crawls never block document moves or priming.
-5. **Keep `packages/metrics` descriptors in lockstep and collect line counts on
-   a merged `main` commit.** `packages/metrics` reads
-   `packages/performance/results/` directly and tests descriptor parity against
-   `packages/performance/src/epoch/`. Run `bun run metrics:lines` while `HEAD`
-   points to a merged `main` commit (before creating closeout branch commits)
-   so `codebaseLines.json` and `apiSurface.json` never record a pre-squash
-   branch SHA, then deploy `metrics.tearleads.com` after the closeout PR merges
-   onto `main`.
