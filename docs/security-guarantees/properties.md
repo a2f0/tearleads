@@ -387,17 +387,26 @@ use `tearleads.*.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek` sealed
 to the target container's signed `containerKeyPublicKey` (HKDF-SHA-256 +
 AES-GCM; canonical AAD binds suite, object, epoch, target, and public-key
 fingerprint so a server cannot serve one object's or epoch's wrap as another's).
-Because ML-KEM wrapping does not authenticate the wrapper, documents verify
-unwrapped DEKs against `contentKeyCommitment`, while blobs rely on the
-writer-signed `WriteHeader` `ciphertextHash` plus AEAD chunk decryption so a
-server-forged wrap is an availability fault rather than plaintext forgery.
-For multi-linked documents spanning access boundaries,
-`linkedContainerPublicPaths` (served only to authorized writers) and its
-supporting manifest history disclose co-linked containers' current and
-historical signed structural manifests (`directGrants`, principal/device heads,
-`metadataDocumentId`, parent pins, and `containerKeyPublicKey`) plus public
-policy evidence for chain verification from genesis, but never cleartext names,
-KEKs, wraps, sealed keyrings, or mutation authority.
+Because ML-KEM wrapping does not authenticate the wrapper, every document epoch
+carries a writer-signed `SignedDocumentContentKeyBundle` (ML-DSA-87 over epoch,
+`contentKeyCommitment`, opening `linkSetManifestHash`,
+`openingContainerManifestHashes`, `authorizingManifestHashes`, bridge hash, and
+keyring hash); clients verify signer write/admin authority and opening KEK-epoch
+bindings before checking unwrapped DEKs against `contentKeyCommitment`, blocking
+server-planted DEKs. Blobs rely on the signed `WriteHeader` `ciphertextHash` and
+AEAD decryption, keeping forged wraps an availability fault. Rotated epochs
+(`>= 2`) persist a write-once `predecessorBridge` and fixed-width
+`sealedKeyring` for O(1) cold-device history without mandatory baselines; on a
+poisoned keyring or bridge, retained wraps and
+`GET /documents/{documentId}/dek-log` (`WrapBackstop`,
+[`DocumentKeyringReachability.tla`](../../formal/document-sync/DocumentKeyringReachability.tla))
+preserve recovery for retained members and repair the keyring on the next honest
+rotation. For cross-boundary multi-linked documents, `linkedContainerPublicPaths`
+(served only to authorized writers) and its supporting history disclose co-linked
+structural manifests (`directGrants`, principal/device heads,
+`metadataDocumentId`, parent pins, `containerKeyPublicKey`) and public policy
+evidence for genesis verification, never cleartext names, KEKs, wraps, sealed
+keyrings, or mutation authority.
 Container KEK wraps use ML-KEM-1024 plus AES-GCM sealed to a principal key or
 derived parent KEK public key; predecessor KEKs are sealed under AES-GCM by
 their successor. Rotations write a write-once
@@ -473,26 +482,17 @@ principal-addressed object envelope.
 
 ### Local At-Rest Key Wrapping
 
-The SDK [local keyring](../glossary/keys.md#local-keyring) is a host-facing at-rest
-key management layer. It stores a manifest containing a wrapped account-root
-secret and derives local SQLite, blob-store, identity-persistence, and
-custom-purpose keys from that root. The manifest is not itself a keychain;
-confidentiality depends on the host `WrappingKeyKeystore` implementation, such
-as a browser, desktop, iOS, or Android secure-storage primitive.
-
-The wrapped account-root envelope binds its purpose and normalized scope as
-authenticated context. A manifest for one namespace, account id, or signing
-fingerprint should not unwrap under another scope. The memory keystore and
-manifest store exported by the SDK are test/development helpers only and do
-not provide durable platform protection.
-
-PIN-code local keyring support is an optional wrapper over a host keystore. In
-that mode, the account-root secret is wrapped by the inner keystore and then
-the inner envelope is encrypted with a PBKDF2-SHA256/AES-GCM key derived from
-the supplied PIN. Reopening the local session requires both the host wrapping
-key and the PIN; the default browser local keyring does not require a PIN.
-
-This keyring protects local database and blob-store keys at rest on the
-client device. It does not change server-side access authorization, signed
-manifest verification, [content-key bundle](../glossary/keys.md#content-key-bundle)
-validation, or remote ciphertext confidentiality.
+The SDK [local keyring](../glossary/keys.md#local-keyring) wraps the
+account-root secret in a host-facing manifest and derives SQLite, blob-store,
+identity-persistence, and custom-purpose keys from it. Confidentiality depends
+on the host `WrappingKeyKeystore` (browser, desktop, iOS, or Android secure
+storage); the exported memory keystore/manifest store are test/development
+helpers only. The wrapped envelope binds purpose and normalized scope as
+authenticated context, so one namespace, account id, or signing fingerprint
+cannot unwrap under another. Optional PIN-code mode wraps the inner envelope
+under a PBKDF2-SHA256/AES-GCM key derived from the PIN, requiring both the host
+wrapping key and PIN on reopen (the default browser keyring uses no PIN). This
+protects local database and blob keys at rest without changing server-side
+authorization, signed manifest verification,
+[content-key bundle](../glossary/keys.md#content-key-bundle) validation, or
+remote ciphertext confidentiality.

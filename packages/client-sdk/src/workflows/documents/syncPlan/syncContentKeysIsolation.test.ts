@@ -254,6 +254,7 @@ test("a forged old-epoch header cannot bypass poison isolation through a missing
   try {
     const fixture = await createMaterializedSyncFixture();
     const currentBundle = await sealContentKeyBundle({
+      author: fixture.author,
       bundle: fixture.writerProjection.contentKeyBundle,
       contentKey: fixture.contentKey,
       contentKeyEpoch: 3,
@@ -323,6 +324,7 @@ test("a forged old-epoch header cannot bypass poison isolation through a missing
 test("a malformed later epoch outranks raw-history unavailability", async () => {
   const fixture = await createMaterializedSyncFixture();
   const currentBundle = await sealContentKeyBundle({
+    author: fixture.author,
     bundle: fixture.writerProjection.contentKeyBundle,
     contentKey: fixture.contentKey,
     contentKeyEpoch: 3,
@@ -419,6 +421,7 @@ test("raw response validation poison-isolates a future content-key epoch", async
   try {
     const fixture = await createMaterializedSyncFixture();
     const currentBundle = await sealContentKeyBundle({
+      author: fixture.author,
       bundle: fixture.writerProjection.contentKeyBundle,
       contentKey: fixture.contentKey,
       contentKeyEpoch: 3,

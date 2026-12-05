@@ -1,11 +1,13 @@
+import { MAX_DOCUMENT_CONTENT_KEY_EPOCH } from "@tearleads/validators/util";
 import { DocumentContentKeyBundleError } from "./documentContentKeyTargets";
 
 /**
  * How a submitted document content-key epoch relates to the latest stored
- * one. `first`: nothing is stored yet. `carry`: the same epoch, whose stored
- * targets the current KEK targets can still carry, so the submission may add
- * targets to it. `rotate`: a newer epoch. An older epoch, or the same epoch
- * after a linked container's key material changed, is refused here.
+ * one. `first`: nothing is stored yet (must open epoch 1). `carry`: the same
+ * epoch, whose stored targets the current KEK targets can still carry, so the
+ * submission may add targets to it. `rotate`: the exact next consecutive epoch
+ * (`latest + 1`). Older epochs, skipped epochs, epochs past the lifetime cap,
+ * or same-epoch carries after target key material changed are refused here.
  */
 export type DocumentContentKeyEpochPlan =
   | { readonly kind: "first" }
@@ -17,8 +19,20 @@ export function planDocumentContentKeyEpoch(input: {
   readonly latestContentKeyEpoch: number | null;
   readonly latestTargetsStillCurrent: () => boolean;
 }): DocumentContentKeyEpochPlan {
+  if (input.contentKeyEpoch > MAX_DOCUMENT_CONTENT_KEY_EPOCH) {
+    throw new DocumentContentKeyBundleError(
+      `Document content key epoch exceeds MAX_DOCUMENT_CONTENT_KEY_EPOCH (${MAX_DOCUMENT_CONTENT_KEY_EPOCH})`,
+      400,
+    );
+  }
   const latest = input.latestContentKeyEpoch;
   if (latest === null) {
+    if (input.contentKeyEpoch !== 1) {
+      throw new DocumentContentKeyBundleError(
+        "Document initial content key epoch must be 1",
+        400,
+      );
+    }
     return { kind: "first" };
   }
   if (input.contentKeyEpoch < latest) {
@@ -28,6 +42,12 @@ export function planDocumentContentKeyEpoch(input: {
     );
   }
   if (input.contentKeyEpoch > latest) {
+    if (input.contentKeyEpoch !== latest + 1) {
+      throw new DocumentContentKeyBundleError(
+        "Document content key epoch must advance by 1",
+        400,
+      );
+    }
     return { kind: "rotate" };
   }
   if (!input.latestTargetsStillCurrent()) {

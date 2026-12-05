@@ -142,7 +142,15 @@ test("syncRemoteDocument retries failed chained rekeys after recovering stale po
             expectedTargetHash: request.expectedTargetHash,
             organizationId: author.organizationId,
             request,
-            sourceContentKeyBundle: { documentId, ...contentKeyBundle },
+            sourceContentKeyBundle: {
+              documentId,
+              ...contentKeyBundle,
+              predecessorBridge: contentKeyBundle.predecessorBridge ?? null,
+              sealedKeyring: contentKeyBundle.sealedKeyring ?? null,
+              signedBundle:
+                contentKeyBundle.signedBundle ??
+                writerProjection.contentKeyBundle.signedBundle,
+            },
           };
           return {
             data: await createSyncResponse(plan),
@@ -253,8 +261,17 @@ test("syncRemoteDocument retries failed chained rekeys after recovering stale po
       writerProjection: returnedWriterProjection,
     });
     expect(consecutivePlan.healedStaleContentKeyBundle).toBe(false);
-    expect(consecutivePlan.plan.request.contentKeyBundle).toEqual(
-      synced.plan.request.contentKeyBundle,
+    expect(consecutivePlan.plan.sourceContentKeyBundle).toEqual(
+      synced.plan.sourceContentKeyBundle,
+    );
+    expect(
+      consecutivePlan.plan.request.contentKeyBundle?.signedBundle,
+    ).toBeUndefined();
+    expect(
+      consecutivePlan.plan.request.contentKeyBundle?.sealedKeyring,
+    ).toBeUndefined();
+    expect(consecutivePlan.plan.request.contentKeyBundle?.targets).toEqual(
+      synced.plan.request.contentKeyBundle?.targets,
     );
     expect(consecutivePlan.contentKey).toEqual(synced.contentKey);
     expect(consecutivePlan.plan.contentKeyEpoch).toBe(

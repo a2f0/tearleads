@@ -12,6 +12,7 @@ import type {
 } from "@tearleads/validators/response";
 import type { ContainerRekeyApi } from "../../../containers/shared/types";
 import type { DocumentWriterProjectionAuthorization as WriterAuthorization } from "../../../keyingProjectionVerification";
+import type { DocumentDekLogApi } from "../documentDek";
 import type {
   DocumentCreateAuthor,
   DocumentSyncRequestResultOptions,
@@ -75,6 +76,12 @@ export interface BuildDocumentSyncPlanInput {
   documentKekTargets: DocumentKekTargetsResponse;
   documentManifest: AccessManifestBundleWireResponse;
   historyMode?: "raw" | undefined;
+  /**
+   * True only when this sync opens a new content-key epoch (stale-bundle heal)
+   * and must submit `signedBundle`, `predecessorBridge`, and `sealedKeyring`.
+   * Ordinary same-epoch sync writes omit those write-once artifacts.
+   */
+  includeEpochOpeningArtifacts?: boolean | undefined;
   inlineRekeyCommitId?: string | undefined;
   localVersionVector: string | null;
   maxPageUpdates?: number | undefined;
@@ -184,7 +191,9 @@ export interface SyncRemoteDocumentResult {
   writerProjection?: DocumentWriterProjectionResponse | undefined;
 }
 
-export interface DocumentSyncApi extends Partial<DocumentBaselineStageApi> {
+export interface DocumentSyncApi
+  extends Partial<DocumentBaselineStageApi>,
+    Partial<DocumentDekLogApi> {
   rekeyContainer: ContainerRekeyApi["rekeyContainer"];
   /**
    * Optional status-bearing rekey. Present on the real client; an adapter that

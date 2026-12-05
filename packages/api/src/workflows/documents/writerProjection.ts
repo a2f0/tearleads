@@ -48,6 +48,7 @@ async function loadDocumentWriterProjectionVerificationMaterial(input: {
   readonly additionalContainerHistoryManifestHashes?:
     | readonly string[]
     | undefined;
+  readonly additionalDependencyManifestHashes?: readonly string[] | undefined;
   readonly documentManifest: AccessManifestBundleWireResponse;
   readonly executor: DatabaseSession;
 }): Promise<
@@ -67,15 +68,19 @@ async function loadDocumentWriterProjectionVerificationMaterial(input: {
     ...input,
     manifestCache,
   });
+  const writeDependencies = await listDocumentContentWriteDependencyHashes(
+    readDocumentManifestDocumentId(input.documentManifest.state),
+    input.executor,
+    { includeContentKeyBundles: true },
+  );
   const containerMaterial = await loadDocumentContainerDependencyMaterial({
     ...input,
     additionalContainerHistoryManifestHashes:
       input.additionalContainerHistoryManifestHashes,
-    additionalDependencyManifestHashes:
-      await listDocumentContentWriteDependencyHashes(
-        readDocumentManifestDocumentId(input.documentManifest.state),
-        input.executor,
-      ),
+    additionalDependencyManifestHashes: uniqueSortedStrings([
+      ...writeDependencies,
+      ...(input.additionalDependencyManifestHashes ?? []),
+    ]),
     documentManifestHistory,
     manifestCache,
   });
@@ -226,10 +231,18 @@ async function resolveDocumentTargetsAndAuthorizingPaths(input: {
       true,
     );
     const authorizing = input.authorizingContainerPathsOverride
-      ? {
-          hasWriteAccess: false,
-          paths: input.authorizingContainerPathsOverride,
-        }
+      ? (() => {
+          if (input.linkedContainerIds.length !== 1) {
+            throw new DocumentWriterProjectionError(
+              "Authorizing container path override requires a single-linked document",
+              409,
+            );
+          }
+          return {
+            hasWriteAccess: false,
+            paths: input.authorizingContainerPathsOverride,
+          };
+        })()
       : await resolveAuthorizingContainerPaths({
           containerIds: input.linkedContainerIds,
           context: input.containerProjectionContext,
@@ -312,6 +325,13 @@ export async function resolveDocumentWriterProjectionWithoutPolicyEvidence(input
         linkedContainerPublicPaths.flatMap((entry) =>
           entry.path.map((bundle) => bundle.manifestHash),
         ),
+      additionalDependencyManifestHashes: [
+        ...contentKeyBundle.bundle.signedBundle.openingContainerManifestHashes,
+        ...contentKeyBundle.bundle.signedBundle.authorizingManifestHashes,
+        ...contentKeyBundle.bundle.targets.map(
+          (target) => target.containerManifestHash,
+        ),
+      ],
       documentManifest,
       executor: input.executor,
     });

@@ -25,6 +25,7 @@ import {
   fixtureHash,
 } from "../data/documentFixtures";
 import type { rotateRootKekKeyringFixture } from "../data/keyringRotationFixtures";
+import { placeholderSignedDocumentContentKeyBundle } from "../data/signedContentKeyBundleFixture";
 
 type ProjectionKek = ContainerWriterProjectionResponse["containerKeks"][number];
 
@@ -75,15 +76,27 @@ async function createContentKeyBundle(input: {
     contentKey: input.contentKey,
   });
 
+  const contentKeyCommitment = await deriveDocumentContentKeyCommitment({
+    contentKey: input.contentKey,
+    contentKeyEpoch: input.contentKeyEpoch,
+    documentId: DOCUMENT_ID,
+  });
+
   return {
-    contentKeyCommitment: await deriveDocumentContentKeyCommitment({
-      contentKey: input.contentKey,
-      contentKeyEpoch: input.contentKeyEpoch,
-      documentId: DOCUMENT_ID,
-    }),
+    contentKeyCommitment,
     contentKeyEpoch: input.contentKeyEpoch,
     documentId: DOCUMENT_ID,
     linkSetManifestHash: input.linkSetManifestHash,
+    predecessorBridge: null,
+    sealedKeyring: null,
+    signedBundle: placeholderSignedDocumentContentKeyBundle({
+      contentKeyCommitment,
+      contentKeyEpoch: input.contentKeyEpoch,
+      documentId: DOCUMENT_ID,
+      linkSetManifestHash: input.linkSetManifestHash,
+      openingContainerManifestHashes: [input.containerManifestHash],
+      organizationId: ORGANIZATION_ID,
+    }),
     targetHash: await computeDocumentContentKeyTargetHash([target]),
     targets: [
       {

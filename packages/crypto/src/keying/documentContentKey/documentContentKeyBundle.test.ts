@@ -1,28 +1,27 @@
 import { describe, expect, test } from "bun:test";
 import { toFingerprint } from "../../primitives/fingerprint";
 import { generateSigningKeyPair } from "../../signing/generateKeyPair";
-import { computeDocumentContentKeyTargetHash } from "../containerKek/documentKeyTargets";
 import type { KeyingVerificationCode } from "../core/verificationError";
 import {
   computeDocumentContentKeyBundleHash,
-  computeDocumentContentKeyBundleTargetEnvelopesHash,
   signDocumentContentKeyBundle,
   verifyDocumentContentKeyBundle,
 } from "./documentContentKeyBundle";
 import {
   makeBundleTestKey,
   makeEpoch2BundleFixture,
-  makeSignedBundleTarget,
 } from "./documentContentKeyBundle.testFixtures";
 import { deriveDocumentContentKeyCommitment } from "./documentContentKeyCommitment";
 
 describe("documentContentKeyBundle", () => {
-  test("signs and verifies an epoch-1 device-signed bundle with ML-KEM wraps across two folders", async () => {
+  test("signs and verifies an epoch-1 device-signed bundle citing two opening folders", async () => {
     const signer = generateSigningKeyPair(makeBundleTestKey(101));
     const signerKeyFingerprint = await toFingerprint(signer.signingPublicKey);
     const documentId = "doc-bundle-1";
     const organizationId = "org-1";
     const linkSetManifestHash = "1".repeat(64);
+    const openingContainerManifestHashes = ["a".repeat(64), "b".repeat(64)];
+    const authorizingManifestHashes = ["a".repeat(64)];
     const key1 = makeBundleTestKey(1);
     const commitment1 = await deriveDocumentContentKeyCommitment({
       contentKey: key1,
@@ -30,57 +29,18 @@ describe("documentContentKeyBundle", () => {
       documentId,
     });
 
-    const targetB = await makeSignedBundleTarget({
-      containerId: "container-b",
-      containerKeyEpoch: 1,
-      containerKeyEpochId: "kek-b-1",
-      containerKek: makeBundleTestKey(31),
-      containerManifestHash: "b".repeat(64),
-      contentKey: key1,
-      contentKeyEpoch: 1,
-      documentId,
-    });
-    const targetA = await makeSignedBundleTarget({
-      containerId: "container-a",
-      containerKeyEpoch: 1,
-      containerKeyEpochId: "kek-a-1",
-      containerKek: makeBundleTestKey(30),
-      containerManifestHash: "a".repeat(64),
-      contentKey: key1,
-      contentKeyEpoch: 1,
-      documentId,
-    });
-
-    const targetHash = await computeDocumentContentKeyTargetHash(
-      [targetA, targetB].map((target) => ({
-        containerId: target.containerId,
-        containerManifestHash: target.containerManifestHash,
-        containerKeyEpochId: target.containerKeyEpochId,
-        containerKeyEpoch: target.containerKeyEpoch,
-      })),
-    );
-    const hashAB = await computeDocumentContentKeyBundleTargetEnvelopesHash([
-      targetA,
-      targetB,
-    ]);
-    const hashBA = await computeDocumentContentKeyBundleTargetEnvelopesHash([
-      targetB,
-      targetA,
-    ]);
-    expect(hashAB).toBe(hashBA);
-
     const signed = signDocumentContentKeyBundle(
       {
         version: 1,
         documentId,
         organizationId,
         linkSetManifestHash,
-        targetHash,
+        openingContainerManifestHashes,
+        authorizingManifestHashes,
         contentKeyEpoch: 1,
         contentKeyCommitment: commitment1,
         predecessorBridgeHash: null,
         sealedKeyringHash: null,
-        targetEnvelopesHash: hashAB,
         signerUserId: "user-alice",
         signerDeviceId: "device-alice-1",
         signerKeyFingerprint,
@@ -97,10 +57,10 @@ describe("documentContentKeyBundle", () => {
       expectedContentKeyEpoch: 1,
       expectedContentKeyCommitment: commitment1,
       expectedLinkSetManifestHash: linkSetManifestHash,
-      expectedTargetHash: targetHash,
+      expectedOpeningContainerManifestHashes: ["b".repeat(64), "a".repeat(64)],
+      expectedAuthorizingManifestHashes: authorizingManifestHashes,
       expectedSignerUserId: "user-alice",
       expectedSignerDeviceId: "device-alice-1",
-      targets: [targetB, targetA],
       predecessorBridge: null,
       sealedKeyring: null,
     });
@@ -121,10 +81,9 @@ describe("documentContentKeyBundle", () => {
       expectedContentKeyEpoch: 1,
       expectedContentKeyCommitment: commitment1,
       expectedLinkSetManifestHash: linkSetManifestHash,
-      expectedTargetHash: targetHash,
+      expectedOpeningContainerManifestHashes: openingContainerManifestHashes,
       expectedSignerUserId: "user-alice",
       expectedSignerDeviceId: "device-alice-1",
-      targets: [targetA, targetB],
       predecessorBridge: epoch2.bridge,
       sealedKeyring: null,
     });
@@ -141,10 +100,9 @@ describe("documentContentKeyBundle", () => {
       expectedContentKeyEpoch: 1,
       expectedContentKeyCommitment: commitment1,
       expectedLinkSetManifestHash: linkSetManifestHash,
-      expectedTargetHash: targetHash,
+      expectedOpeningContainerManifestHashes: openingContainerManifestHashes,
       expectedSignerUserId: "user-alice",
       expectedSignerDeviceId: "device-alice-1",
-      targets: [targetA, targetB],
       predecessorBridge: null,
       sealedKeyring: epoch2.keyring,
     });
@@ -154,26 +112,8 @@ describe("documentContentKeyBundle", () => {
     }
   });
 
-  test("verifies epoch-2 bundle and rejects signer, expected binding, signature, and missing artifact errors", async () => {
+  test("verifies epoch-2 bundle, optional dek-log keyring omission, and expected binding rejections", async () => {
     const fx = await makeEpoch2BundleFixture();
-
-    const verified = await verifyDocumentContentKeyBundle({
-      bundle: fx.signed,
-      signerPublicKey: fx.signer.signingPublicKey,
-      expectedDocumentId: fx.documentId,
-      expectedOrganizationId: fx.organizationId,
-      expectedContentKeyEpoch: 2,
-      expectedContentKeyCommitment: fx.commitment2,
-      expectedLinkSetManifestHash: fx.linkSetManifestHash,
-      expectedTargetHash: fx.targetHash,
-      expectedSignerUserId: "user-alice",
-      expectedSignerDeviceId: "device-alice-1",
-      targets: [fx.targetA],
-      predecessorBridge: fx.bridge,
-      sealedKeyring: fx.keyring,
-    });
-    expect(verified.ok).toBe(true);
-
     const baseInput = {
       bundle: fx.signed,
       signerPublicKey: fx.signer.signingPublicKey,
@@ -182,13 +122,24 @@ describe("documentContentKeyBundle", () => {
       expectedContentKeyEpoch: 2,
       expectedContentKeyCommitment: fx.commitment2,
       expectedLinkSetManifestHash: fx.linkSetManifestHash,
-      expectedTargetHash: fx.targetHash,
+      expectedOpeningContainerManifestHashes: fx.openingContainerManifestHashes,
+      expectedAuthorizingManifestHashes: fx.authorizingManifestHashes,
+      expectedPredecessorCommitment: fx.commitment1,
       expectedSignerUserId: "user-alice",
       expectedSignerDeviceId: "device-alice-1",
-      targets: [fx.targetA],
       predecessorBridge: fx.bridge,
       sealedKeyring: fx.keyring,
     };
+
+    expect((await verifyDocumentContentKeyBundle(baseInput)).ok).toBe(true);
+
+    // dek-log entries omit sealedKeyring when keyringForEpoch targets another epoch.
+    const withoutKeyringAllowed = await verifyDocumentContentKeyBundle({
+      ...baseInput,
+      requireSealedKeyring: false,
+      sealedKeyring: null,
+    });
+    expect(withoutKeyringAllowed.ok).toBe(true);
 
     const cases: Array<{
       name: string;
@@ -244,8 +195,27 @@ describe("documentContentKeyBundle", () => {
         code: "hash_mismatch",
       },
       {
-        name: "expectedTargetHash mismatch",
-        input: { ...baseInput, expectedTargetHash: "e".repeat(64) },
+        name: "expectedOpeningContainerManifestHashes mismatch",
+        input: {
+          ...baseInput,
+          expectedOpeningContainerManifestHashes: ["e".repeat(64)],
+        },
+        code: "hash_mismatch",
+      },
+      {
+        name: "expectedAuthorizingManifestHashes mismatch",
+        input: {
+          ...baseInput,
+          expectedAuthorizingManifestHashes: ["e".repeat(64)],
+        },
+        code: "hash_mismatch",
+      },
+      {
+        name: "expectedPredecessorCommitment mismatch",
+        input: {
+          ...baseInput,
+          expectedPredecessorCommitment: fx.commitment3,
+        },
         code: "hash_mismatch",
       },
       {
@@ -254,7 +224,7 @@ describe("documentContentKeyBundle", () => {
         code: "missing_dependency",
       },
       {
-        name: "missing keyring on epoch >= 2",
+        name: "missing keyring on epoch >= 2 when required",
         input: { ...baseInput, sealedKeyring: null },
         code: "missing_dependency",
       },
@@ -297,10 +267,14 @@ describe("documentContentKeyBundle", () => {
         code: "signature_mismatch",
       },
       {
-        name: "tampered targetEnvelopesHash without re-signing",
+        name: "tampered openingContainerManifestHashes without re-signing",
         input: {
           ...baseInput,
-          bundle: { ...fx.signed, targetEnvelopesHash: "9".repeat(64) },
+          expectedOpeningContainerManifestHashes: ["9".repeat(64)],
+          bundle: {
+            ...fx.signed,
+            openingContainerManifestHashes: ["9".repeat(64)],
+          },
         },
         code: "signature_mismatch",
       },

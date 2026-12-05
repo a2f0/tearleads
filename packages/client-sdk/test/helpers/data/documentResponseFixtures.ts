@@ -13,6 +13,7 @@ import type {
 } from "@tearleads/validators/request";
 import type {
   ContainerWriterProjectionResponse,
+  DocumentContentKeyBundleResponse,
   DocumentCreateResponse,
   DocumentLinkSetMutationResponse,
   DocumentSyncResponse,
@@ -32,6 +33,7 @@ import {
   createProjection,
   fixtureHash,
 } from "./documentFixturePrimitives";
+import { placeholderSignedDocumentContentKeyBundle } from "./signedContentKeyBundleFixture";
 
 /**
  * A create or link-set acknowledgement together with the material a client
@@ -78,6 +80,18 @@ export function createResponse(
       contentKeyCommitment: plan.request.contentKeyBundle.contentKeyCommitment,
       contentKeyEpoch: plan.request.contentKeyBundle.contentKeyEpoch,
       linkSetManifestHash: plan.request.contentKeyBundle.linkSetManifestHash,
+      predecessorBridge: plan.contentKeyArtifacts.predecessorBridge,
+      sealedKeyring: plan.contentKeyArtifacts.sealedKeyring,
+      signedBundle: {
+        ...plan.contentKeyArtifacts.signedBundle,
+        authorizingManifestHashes: [
+          ...plan.contentKeyArtifacts.signedBundle.authorizingManifestHashes,
+        ],
+        openingContainerManifestHashes: [
+          ...plan.contentKeyArtifacts.signedBundle
+            .openingContainerManifestHashes,
+        ],
+      },
       targetHash: plan.request.contentKeyBundle.targetHash,
       targets: plan.request.contentKeyBundle.targets,
     },
@@ -143,6 +157,20 @@ export async function createResponseFromRequest(
       contentKeyCommitment: request.contentKeyBundle.contentKeyCommitment,
       contentKeyEpoch: request.contentKeyBundle.contentKeyEpoch,
       linkSetManifestHash: request.contentKeyBundle.linkSetManifestHash,
+      predecessorBridge: request.contentKeyBundle.predecessorBridge ?? null,
+      sealedKeyring: request.contentKeyBundle.sealedKeyring ?? null,
+      signedBundle:
+        request.contentKeyBundle.signedBundle ??
+        placeholderSignedDocumentContentKeyBundle({
+          contentKeyCommitment: request.contentKeyBundle.contentKeyCommitment,
+          contentKeyEpoch: request.contentKeyBundle.contentKeyEpoch,
+          documentId,
+          linkSetManifestHash: request.contentKeyBundle.linkSetManifestHash,
+          openingContainerManifestHashes: targets.map(
+            (target) => target.containerManifestHash,
+          ),
+          organizationId: event.organizationId,
+        }),
       targetHash: request.contentKeyBundle.targetHash,
       targets: request.contentKeyBundle.targets,
     },
@@ -164,6 +192,7 @@ export async function createResponseFromRequest(
 export async function createLinkSetResponseFromRequest(
   documentId: string,
   request: DocumentLinkSetMutationRequest,
+  previousContentKeyBundle?: DocumentContentKeyBundleResponse,
 ): Promise<DocumentLinkSetFixture> {
   const body = request.body as Record<string, unknown>;
   const event = request.event as unknown as AccessEvent;
@@ -186,6 +215,13 @@ export async function createLinkSetResponseFromRequest(
     expectedManifestHash: request.expectedManifestHash,
     linkedContainerIds,
   });
+  const carriedFromPrevious =
+    request.contentKeyBundle.signedBundle === undefined &&
+    previousContentKeyBundle !== undefined &&
+    previousContentKeyBundle.contentKeyEpoch ===
+      request.contentKeyBundle.contentKeyEpoch
+      ? previousContentKeyBundle
+      : undefined;
 
   return {
     bundleDigest: UNMATCHED_BUNDLE_DIGEST,
@@ -209,6 +245,27 @@ export async function createLinkSetResponseFromRequest(
       contentKeyCommitment: request.contentKeyBundle.contentKeyCommitment,
       contentKeyEpoch: request.contentKeyBundle.contentKeyEpoch,
       linkSetManifestHash: request.contentKeyBundle.linkSetManifestHash,
+      predecessorBridge:
+        request.contentKeyBundle.predecessorBridge ??
+        carriedFromPrevious?.predecessorBridge ??
+        null,
+      sealedKeyring:
+        request.contentKeyBundle.sealedKeyring ??
+        carriedFromPrevious?.sealedKeyring ??
+        null,
+      signedBundle:
+        request.contentKeyBundle.signedBundle ??
+        carriedFromPrevious?.signedBundle ??
+        placeholderSignedDocumentContentKeyBundle({
+          contentKeyCommitment: request.contentKeyBundle.contentKeyCommitment,
+          contentKeyEpoch: request.contentKeyBundle.contentKeyEpoch,
+          documentId,
+          linkSetManifestHash: request.contentKeyBundle.linkSetManifestHash,
+          openingContainerManifestHashes: targets.map(
+            (target) => target.containerManifestHash,
+          ),
+          organizationId: event.organizationId,
+        }),
       targetHash: request.contentKeyBundle.targetHash,
       targets: request.contentKeyBundle.targets,
     },

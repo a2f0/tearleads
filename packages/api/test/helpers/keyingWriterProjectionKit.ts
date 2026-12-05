@@ -2,39 +2,23 @@ import { expect } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { containers, organizations, users } from "@tearleads/api-shared/schema";
 import {
-  type AttachmentAccessEventBody,
-  type ContainerAccessEventBody,
   type ContainerAccessManifestState,
   type ContainerKeyEpoch,
   type ContainerKeyWrap,
   type ContainerUserRecipientKey,
-  computeAccessEventBodyHash,
   computeAccessManifestHash,
-  computeDocumentContentKeyTargetHash,
-  type DocumentAccessEventBody,
-  type DocumentLinkAccessEventBody,
   deriveContainerAccessManifest,
-  deriveDocumentLinkSetManifest,
-  type KeyingCanonicalJson,
   parseUserRecipientKeyEpochId,
-  signAccessEvent,
   type VerifiedAccessEvent,
-  type VerifiedContainerAccessManifest,
   type VerifiedContainerKekState,
   type VerifiedPrincipalPolicy,
   verifyContainerKekState,
-  verifySignedAccessEvent,
 } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
+import type { AccessManifestBundleWire } from "@tearleads/validators/request";
 import type {
-  AccessManifestBundleWire,
-  DocumentCreateRequest,
-} from "@tearleads/validators/request";
-import {
-  type ContainerMutationResponse,
-  type ContainerReciteResponse,
-  type DocumentCreateResponse,
-  isDocumentCreateResponse,
+  ContainerMutationResponse,
+  ContainerReciteResponse,
 } from "@tearleads/validators/response";
 import { and, eq, isNull } from "drizzle-orm";
 import invariant from "invariant";
@@ -43,15 +27,12 @@ import {
   getCurrentContainerKeyEpoch,
   listContainerKeyWraps,
 } from "../../src/access/read/containerKekStore";
-import { routeApp } from "../../src/routeApp";
-import { contentKeyEnvelopeFixture } from "./contentKeyEnvelope";
 import {
-  type CreatedDocumentFixture,
-  withDocumentMutationArtifacts,
-} from "./documentAcknowledgementFixture";
-import { CONTENT_KEY_COMMITMENT_FIXTURE } from "./documentEnvelopeFixture";
+  asVerifiedContainerManifest,
+  createSignedAccessEvent,
+  type StoredRootFixture,
+} from "./keyingWriterProjectionCore";
 import { loadVerifiedPrincipalPolicy } from "./principalPolicy";
-import { rememberRequestManifest } from "./requestManifests";
 import {
   type StoredContainerMutation,
   storedContainerManifestBundle,
@@ -59,17 +40,16 @@ import {
 } from "./storedContainerMutation";
 
 export { buildRootGrantRequest } from "./containerGrantMutation";
+export {
+  asVerifiedContainerManifest,
+  createSignedAccessEvent,
+  type StoredRootFixture,
+};
 
 interface RootContainerFixture {
   readonly adminGroupId: string;
   readonly id: string;
   readonly organizationId: string;
-}
-
-export interface StoredRootFixture {
-  readonly bundle: AccessManifestBundleWire;
-  readonly kekState: VerifiedContainerKekState;
-  readonly principalPolicies: readonly VerifiedPrincipalPolicy[];
 }
 
 async function getRootContainerForUser(
@@ -104,58 +84,6 @@ async function getRootContainerForUser(
   invariant(organization, "expected registered organization");
 
   return { ...rootContainer, adminGroupId: organization.adminGroupId };
-}
-
-export function asVerifiedContainerManifest(
-  bundle: AccessManifestBundleWire,
-): VerifiedContainerAccessManifest {
-  return bundle as unknown as VerifiedContainerAccessManifest;
-}
-
-export async function createSignedAccessEvent(input: {
-  readonly body:
-    | AttachmentAccessEventBody
-    | ContainerAccessEventBody
-    | DocumentAccessEventBody;
-  readonly dependencyManifestHashes?: readonly string[];
-  readonly objectId: string;
-  readonly objectKind: "blob" | "container" | "document";
-  readonly organizationId: string;
-  readonly previousManifestHash: string | null;
-  readonly signer: TestUser;
-}): Promise<VerifiedAccessEvent> {
-  const event = await signAccessEvent(
-    {
-      version: 1,
-      eventId: crypto.randomUUID(),
-      eventType: input.body.eventType,
-      objectKind: input.objectKind,
-      objectId: input.objectId,
-      organizationId: input.organizationId,
-      previousManifestHash: input.previousManifestHash,
-      dependencyManifestHashes: [...(input.dependencyManifestHashes ?? [])],
-      bodyHash: await computeAccessEventBodyHash(
-        input.body as unknown as KeyingCanonicalJson,
-      ),
-      signerUserId: input.signer.userId,
-      signerDeviceId: "test-device",
-      signerKeyFingerprint: input.signer.fingerprint,
-      signedAt: "2026-04-27T12:00:00.000Z",
-    },
-    input.signer.signing.signingPrivateKey,
-  );
-  const verified = await verifySignedAccessEvent({
-    body: input.body as unknown as KeyingCanonicalJson,
-    event,
-    signerPublicKey: input.signer.signing.signingPublicKey,
-  });
-
-  expect(verified.ok).toBe(true);
-  if (!verified.ok) {
-    throw verified.error;
-  }
-
-  return verified.value;
 }
 
 export async function verifyKekState(input: {
@@ -403,98 +331,7 @@ export function createContainerKeyWrap(input: {
     wrapManifestHash: input.wrapManifestHash,
   };
 }
-export async function createDocumentRequest(input: {
-  readonly containerPath?: readonly AccessManifestBundleWire[] | undefined;
-  readonly documentId?: string | undefined;
-  readonly owner: TestUser;
-  readonly root: StoredRootFixture;
-}): Promise<DocumentCreateRequest> {
-  const documentId = input.documentId ?? crypto.randomUUID();
-  const containerPath = input.containerPath ?? [input.root.bundle];
-  const organizationId = asVerifiedContainerManifest(input.root.bundle).state
-    .organizationId;
-  const body: DocumentLinkAccessEventBody = {
-    blobRewraps: [],
-    eventType: "document.link",
-    containerId: input.root.kekState.containerId,
-    containerManifestHash: input.root.bundle.manifestHash,
-  };
-  const event = await createSignedAccessEvent({
-    body,
-    dependencyManifestHashes: containerPath.map((b) => b.manifestHash),
-    objectId: documentId,
-    objectKind: "document",
-    organizationId,
-    previousManifestHash: null,
-    signer: input.owner,
-  });
-  const manifest = await deriveDocumentLinkSetManifest({
-    version: 1,
-    documentId,
-    organizationId,
-    epoch: 1,
-    previousManifestHash: null,
-    eventHash: event.eventHash,
-    linkedContainerIds: [input.root.kekState.containerId],
-  });
-  const manifestHash = await computeAccessManifestHash(manifest);
-  const targets = [
-    {
-      containerId: input.root.kekState.containerId,
-      containerManifestHash: input.root.bundle.manifestHash,
-      containerKeyEpochId: input.root.kekState.containerKeyEpochId,
-      containerKeyEpoch: input.root.kekState.containerKeyEpoch,
-    },
-  ];
-  const targetHash = await computeDocumentContentKeyTargetHash(targets);
-
-  return rememberRequestManifest(
-    {
-      event: event.event as unknown as Record<string, unknown>,
-      body: body as unknown as Record<string, unknown>,
-      expectedManifestHash: manifestHash,
-      targetContainerPathRefs: containerPath.map((bundle) => ({
-        containerId: asVerifiedContainerManifest(bundle).state.containerId,
-        manifestHash: bundle.manifestHash,
-      })),
-      contentKeyBundle: {
-        contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
-        contentKeyEpoch: 1,
-        linkSetManifestHash: manifestHash,
-        targetHash,
-        targets: targets.map((target) => ({
-          ...target,
-          ...contentKeyEnvelopeFixture(
-            "Document",
-            `document-key:${documentId}`,
-          ),
-        })),
-      },
-    },
-    manifest,
-  );
-}
-
-export async function createDocument(input: {
-  readonly containerPath?: readonly AccessManifestBundleWire[] | undefined;
-  readonly owner: TestUser;
-  readonly root: StoredRootFixture;
-}): Promise<CreatedDocumentFixture> {
-  const request = await createDocumentRequest(input);
-  const headers = {
-    Authorization: `Bearer ${input.owner.token}`,
-    "Content-Type": "application/json",
-  };
-  const createResponse = await routeApp.request("/documents", {
-    method: "POST",
-    headers,
-    body: JSON.stringify(request),
-  });
-  expect(createResponse.status).toBe(200);
-  const created = await createResponse.json();
-  expect(isDocumentCreateResponse(created)).toBe(true);
-  return withDocumentMutationArtifacts(
-    request,
-    created as DocumentCreateResponse,
-  );
-}
+export {
+  createDocument,
+  createDocumentRequest,
+} from "./keyingWriterProjectionDocument";

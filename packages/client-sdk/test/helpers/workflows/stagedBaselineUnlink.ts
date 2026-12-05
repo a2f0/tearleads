@@ -58,6 +58,7 @@ export async function createLinkedDocumentFixture() {
   const response = await createLinkSetResponseFromRequest(
     source.writerProjection.documentId,
     linked.plan.request,
+    source.writerProjection.contentKeyBundle,
   );
   return {
     ...source,
@@ -115,7 +116,11 @@ export async function createStagedUnlinkHarness() {
             : null);
         if (refused) return createMockRequestFailure(refused);
         return {
-          data: await createLinkSetResponseFromRequest(documentId, request),
+          data: await createLinkSetResponseFromRequest(
+            documentId,
+            request,
+            fixture.writerProjection.contentKeyBundle,
+          ),
           ok: true as const,
         };
       },

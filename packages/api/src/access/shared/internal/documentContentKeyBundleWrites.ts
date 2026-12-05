@@ -4,6 +4,11 @@ import {
   documentContentKeyTargets,
   documents,
 } from "@tearleads/api-shared/schema";
+import type {
+  DocumentContentKeyKeyring,
+  DocumentContentKeyPredecessorBridge,
+  SignedDocumentContentKeyBundle,
+} from "@tearleads/crypto";
 import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
 import { and, eq, notExists, sql } from "drizzle-orm";
 import type { ContentKeyStoreCarriedState } from "./contentKeyStoreTypes";
@@ -12,6 +17,12 @@ import {
   forgetLatestDocumentContentKeyEpochs,
   toStoredBundle,
 } from "./documentContentKeyBundleReads";
+import {
+  assertCarriedEpochArtifactsMatchExisting,
+  type DocumentContentKeySignerKeyResolver,
+  type PreparedDocumentContentKeyEpoch,
+  type PreparedNewDocumentContentKeyEpoch,
+} from "./documentContentKeyBundleVerification";
 import {
   DocumentContentKeyBundleError,
   type DocumentContentKeyTargetEnvelope,
@@ -22,6 +33,10 @@ import {
 import type { DocumentKekTargetsRead } from "./documentKekTargets";
 
 export interface StoreDocumentContentKeyBundleInput {
+  /** Authenticated actor opening the epoch; bound to `signedBundle.signerUserId`. */
+  readonly actorUserId?: string | undefined;
+  /** Expected authorizing container path manifest hashes when opening an epoch. */
+  readonly expectedAuthorizingManifestHashes?: readonly string[] | undefined;
   /**
    * The content-key commitment the submitter derived from the key it wraps.
    * It opens a new epoch; at an existing epoch it must equal the stored one.
@@ -30,17 +45,6 @@ export interface StoreDocumentContentKeyBundleInput {
   /**
    * What the caller's transaction already knows of the document's bundles;
    * `none` when absent.
-   *
-   * `created`: the genuine immediate-create result, with no intervening
-   * bundle writes. One for another document is ignored.
-   *
-   * `identifierInserted`: this transaction inserted the document's row, so
-   * the document should have no content-key epochs: purge deletes a
-   * document's epochs before its row, under the head lock, and every bundle
-   * write first resolves the document's head, which no other transaction can
-   * see before this one commits. The store checks rather than assumes it
-   * (`insertFirstDocumentContentKeyEpochRow`), and resolves the targets from
-   * the head and links the transaction's manifest store kept.
    */
   readonly carried?:
     | ContentKeyStoreCarriedState<StoredDocumentContentKeyBundle>
@@ -48,8 +52,18 @@ export interface StoreDocumentContentKeyBundleInput {
   readonly documentId: string;
   readonly contentKeyEpoch: number;
   readonly linkSetManifestHash: string;
+  readonly predecessorBridge?:
+    | DocumentContentKeyPredecessorBridge
+    | null
+    | undefined;
+  /** Resolves the ML-DSA-87 signer public key for a newly opened epoch bundle. */
+  readonly resolveSignerPublicKey?:
+    | DocumentContentKeySignerKeyResolver
+    | undefined;
   /** Targets this transaction resolved under its locks; see `assertDocumentKekTargetsCurrent`. */
   readonly resolvedTargets?: DocumentKekTargetsRead;
+  readonly sealedKeyring?: DocumentContentKeyKeyring | null | undefined;
+  readonly signedBundle?: SignedDocumentContentKeyBundle | undefined;
   readonly targetHash: string;
   readonly targets: readonly DocumentContentKeyTargetEnvelope[];
 }
@@ -67,11 +81,22 @@ const epochConflictTarget = [
   documentContentKeyEpochs.contentKeyEpoch,
 ];
 
+function requireNewEpochPreparation(
+  preparation: PreparedDocumentContentKeyEpoch,
+): PreparedNewDocumentContentKeyEpoch {
+  if (preparation.kind === "carry") {
+    throw staleBundle("Document content-key bundle conflict");
+  }
+  return preparation;
+}
+
 /** The inserted epoch row, or null when the document already has that epoch. */
 export async function insertDocumentContentKeyEpochRow(
   input: StoreDocumentContentKeyBundleInput,
   executor: DatabaseSession,
+  preparation: PreparedDocumentContentKeyEpoch,
 ) {
+  const verified = requireNewEpochPreparation(preparation);
   forgetLatestDocumentContentKeyEpochs(executor);
   const [row] = await executor
     .insert(documentContentKeyEpochs)
@@ -81,6 +106,10 @@ export async function insertDocumentContentKeyEpochRow(
       contentKeyEpoch: input.contentKeyEpoch,
       linkSetManifestHash: input.linkSetManifestHash,
       targetHash: input.targetHash,
+      predecessorBridge: verified.predecessorBridge,
+      sealedKeyring: verified.sealedKeyring,
+      signedBundle: verified.verifiedBundle.bundle,
+      bundleHash: verified.verifiedBundle.bundleHash,
     })
     .onConflictDoNothing({ target: epochConflictTarget })
     .returning();
@@ -96,7 +125,9 @@ export async function insertDocumentContentKeyEpochRow(
  */
 export function firstDocumentContentKeyEpochSelection(
   input: StoreDocumentContentKeyBundleInput,
+  preparation: PreparedNewDocumentContentKeyEpoch,
 ) {
+  const serializedBundle = JSON.stringify(preparation.verifiedBundle.bundle);
   return {
     id: sql<string>`gen_random_uuid()`.as("id"),
     documentId: documents.id,
@@ -109,6 +140,20 @@ export function firstDocumentContentKeyEpochSelection(
     targetHash: sql<string>`${input.targetHash}::text`.as("target_hash"),
     contentKeyCommitment: sql<string>`${input.contentKeyCommitment}::text`.as(
       "content_key_commitment",
+    ),
+    predecessorBridge:
+      sql<DocumentContentKeyPredecessorBridge | null>`null::jsonb`.as(
+        "predecessor_bridge",
+      ),
+    sealedKeyring: sql<DocumentContentKeyKeyring | null>`null::jsonb`.as(
+      "sealed_keyring",
+    ),
+    signedBundle:
+      sql<SignedDocumentContentKeyBundle>`${serializedBundle}::jsonb`.as(
+        "signed_bundle",
+      ),
+    bundleHash: sql<string>`${preparation.verifiedBundle.bundleHash}::text`.as(
+      "bundle_hash",
     ),
   };
 }
@@ -124,14 +169,16 @@ export function firstDocumentContentKeyEpochSelection(
 export async function insertFirstDocumentContentKeyEpochRow(
   input: StoreDocumentContentKeyBundleInput,
   executor: DatabaseSession,
+  preparation: PreparedDocumentContentKeyEpoch,
 ) {
+  const verified = requireNewEpochPreparation(preparation);
   const epochs = documentContentKeyEpochs;
   forgetLatestDocumentContentKeyEpochs(executor);
   const [row] = await executor
     .insert(epochs)
     .select(
       executor
-        .select(firstDocumentContentKeyEpochSelection(input))
+        .select(firstDocumentContentKeyEpochSelection(input, verified))
         .from(documents)
         .where(
           and(
@@ -223,6 +270,13 @@ export async function addDocumentContentKeyTargetsToExistingBundle(input: {
   readonly nextBundle: StoreDocumentContentKeyBundleInput;
   readonly executor: DatabaseSession;
 }): Promise<StoredDocumentContentKeyBundle> {
+  await assertCarriedEpochArtifactsMatchExisting({
+    existingBundle: input.existingBundle,
+    onConflict: staleBundle,
+    predecessorBridge: input.nextBundle.predecessorBridge,
+    sealedKeyring: input.nextBundle.sealedKeyring,
+    signedBundle: input.nextBundle.signedBundle,
+  });
   const existingByContainerId = new Map(
     input.existingBundle.targets.map((target) => [target.containerId, target]),
   );
@@ -293,6 +347,13 @@ export async function refreshExistingBundleMetadata(input: {
   readonly nextBundle: StoreDocumentContentKeyBundleInput;
   readonly executor: DatabaseSession;
 }): Promise<StoredDocumentContentKeyBundle> {
+  await assertCarriedEpochArtifactsMatchExisting({
+    existingBundle: input.existingBundle,
+    onConflict: staleBundle,
+    predecessorBridge: input.nextBundle.predecessorBridge,
+    sealedKeyring: input.nextBundle.sealedKeyring,
+    signedBundle: input.nextBundle.signedBundle,
+  });
   if (
     input.existingBundle.targetHash !== input.nextBundle.targetHash ||
     input.existingBundle.linkSetManifestHash !==

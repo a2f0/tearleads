@@ -13,6 +13,7 @@ export {
   unwrapContainerKekPath,
 } from "./containerKekPath";
 export { signedHistoryEpochIds } from "./containerKekPathHistory";
+export { assertContainerKeyPublicKeyMatchesSecret } from "./containerKekWrapping";
 export {
   type AggregatedContainerKekLog,
   fetchContainerKekLog,

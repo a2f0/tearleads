@@ -233,11 +233,11 @@ test("buildMaterializedDocumentSyncPlan verifies each authorizing path once acro
 
   // With the shared verification cache the unwrap pass reuses the consistency
   // pass's verified container manifests instead of re-verifying them. For this
-  // fixture that lowers signer-key resolutions from 5 (un-cached two-pass build)
-  // to 4; the saving grows with container-path depth, where the same manifests
-  // recur across passes. Pinning the count guards against the cache threading
-  // being dropped (which would push this back to 5).
-  expect(signerKeyResolutions).toBe(4);
+  // fixture that lowers signer-key resolutions from 6 (un-cached two-pass build)
+  // to 5 (including the writer-signed content-key bundle); the saving grows with
+  // container-path depth, where the same manifests recur across passes. Pinning
+  // the count guards against the cache threading being dropped.
+  expect(signerKeyResolutions).toBe(5);
 });
 
 test("buildMaterializedDocumentSyncPlan verifies linked document manifest history", async () => {
@@ -296,6 +296,7 @@ test("buildMaterializedDocumentSyncPlan verifies linked document manifest histor
   const linkResponse = await createLinkSetResponseFromRequest(
     createdResponse.id,
     linked.plan.request,
+    initialWriterProjection.contentKeyBundle,
   );
   const resolveProjectionUserKey = createTestTrustedUserIdentityResolver({
     encapsulationPublicKey: encapsulationKeyPair.publicKey,

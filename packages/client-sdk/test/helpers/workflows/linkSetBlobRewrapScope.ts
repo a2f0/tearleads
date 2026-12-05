@@ -51,6 +51,7 @@ export async function createRelinkScopeFixture() {
     const response = await createLinkSetResponseFromRequest(
       source.writerProjection.documentId,
       linked.plan.request,
+      source.writerProjection.contentKeyBundle,
     );
     const projections = [source.projection, rotated.writerProjection];
     const writerProjection: DocumentWriterProjectionResponse = {

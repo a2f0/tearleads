@@ -4,6 +4,7 @@ import {
   DOCUMENT_BASELINE_SEGMENT_FIELD_SET_ISSUE_MESSAGE,
 } from "../documentBaselineSegment";
 import {
+  documentDekLogSingleKeyringRefinement,
   documentSyncResponseCommitLsnModeRefinement,
   documentSyncResponseCommitLsnSentinelRefinement,
   documentSyncResponseHistoricalBundlesRefinement,
@@ -18,6 +19,7 @@ import {
 import {
   arraySchema,
   boundedNonEmptyStringSchema,
+  boundedPositiveIntegerSchema,
   loosePlainObject,
   nonEmptyArraySchema,
   nonEmptyStringSchema,
@@ -27,6 +29,14 @@ import {
   sha256HexStringSchema,
 } from "../schema";
 import {
+  DOCUMENT_DEK_LOG_PAGE_LIMIT,
+  DocumentContentKeyKeyringWireRecordSchema,
+  DocumentContentKeyPredecessorBridgeWireRecordSchema,
+  MAX_DOCUMENT_CONTENT_KEY_EPOCH,
+  SignedDocumentContentKeyBundleWireRecordSchema,
+} from "../util/documentContentKeyWire";
+import {
+  MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS,
   MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
   MAX_DOCUMENT_SYNC_PULL_CURSOR_LENGTH,
   MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
@@ -71,6 +81,10 @@ export const DocumentContentKeyBundleResponseSchema = loosePlainObject({
   contentKeyEpoch: positiveIntegerSchema,
   documentId: z.string(),
   linkSetManifestHash: nonEmptyStringSchema,
+  predecessorBridge:
+    DocumentContentKeyPredecessorBridgeWireRecordSchema.nullable(),
+  sealedKeyring: DocumentContentKeyKeyringWireRecordSchema.nullable(),
+  signedBundle: SignedDocumentContentKeyBundleWireRecordSchema,
   targetHash: nonEmptyStringSchema,
   targets: nonEmptyArraySchema(DocumentContentKeyTargetEnvelopeResponseSchema),
 });
@@ -78,6 +92,56 @@ export const DocumentContentKeyBundleResponseSchema = loosePlainObject({
 export type DocumentContentKeyBundleResponse = z.infer<
   typeof DocumentContentKeyBundleResponseSchema
 >;
+
+export const DocumentDekLogEpochResponseSchema = loosePlainObject({
+  contentKeyCommitment: sha256HexStringSchema,
+  contentKeyEpoch: boundedPositiveIntegerSchema(MAX_DOCUMENT_CONTENT_KEY_EPOCH),
+  linkSetManifestHash: nonEmptyStringSchema,
+  predecessorBridge:
+    DocumentContentKeyPredecessorBridgeWireRecordSchema.nullable(),
+  sealedKeyring: DocumentContentKeyKeyringWireRecordSchema.nullable(),
+  signedBundle: SignedDocumentContentKeyBundleWireRecordSchema,
+  targetHash: nonEmptyStringSchema,
+  targets: arraySchema(
+    DocumentContentKeyTargetEnvelopeResponseSchema,
+    MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS,
+  ),
+});
+
+export type DocumentDekLogEpochResponse = z.infer<
+  typeof DocumentDekLogEpochResponseSchema
+>;
+
+export const DocumentDekLogResponseSchema =
+  registerJsonSchemaRuntimeRefinements(
+    loosePlainObject({
+      documentId: nonEmptyStringSchema,
+      epochs: arraySchema(
+        DocumentDekLogEpochResponseSchema,
+        DOCUMENT_DEK_LOG_PAGE_LIMIT,
+      ),
+      hasMore: z.boolean(),
+    }).superRefine(({ epochs }, context) => {
+      if (epochs.filter((epoch) => epoch.sealedKeyring !== null).length > 1) {
+        context.addIssue({
+          code: "custom",
+          message: "document DEK log pages contain at most one keyring",
+          path: ["epochs"],
+        });
+      }
+    }),
+    [documentDekLogSingleKeyringRefinement],
+  );
+
+export type DocumentDekLogResponse = z.infer<
+  typeof DocumentDekLogResponseSchema
+>;
+
+export function isDocumentDekLogResponse(
+  value: unknown,
+): value is DocumentDekLogResponse {
+  return DocumentDekLogResponseSchema.safeParse(value).success;
+}
 
 export const DocumentSyncUpdateResponseSchema =
   registerJsonSchemaRuntimeRefinements(

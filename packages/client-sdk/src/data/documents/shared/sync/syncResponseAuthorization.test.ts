@@ -13,6 +13,7 @@ import {
   grantBy,
   manifestBundle,
 } from "../../../../../test/helpers/data/ancestorCitationScenario";
+import { signEpoch1BundleWithSigner } from "../../../../../test/helpers/data/signedContentKeyBundleFixture";
 import { verifyDocumentWriterProjectionAuthorization } from "../../../keyingProjectionVerification";
 import { KeyingCheckpointRepository } from "../../../persistence/keyingCheckpoints/keyingCheckpointRepository";
 import { openPrincipalPolicyBundleReader } from "../../../persistence/principalPolicy/principalPolicyBundleRepository";
@@ -68,6 +69,17 @@ test("a new-to-device document head and its historical write retain cited ancest
     contentKeyCommitment: "c".repeat(64),
     contentKeyEpoch: 1,
     linkSetManifestHash: document.manifestHash,
+    predecessorBridge: null,
+    sealedKeyring: null,
+    signedBundle: await signEpoch1BundleWithSigner({
+      authorizingManifestHashes: [root1.manifestHash, child1.manifestHash],
+      contentKeyCommitment: "c".repeat(64),
+      documentId,
+      linkSetManifestHash: document.manifestHash,
+      openingContainerManifestHashes: [child1.manifestHash],
+      organizationId,
+      signer: mallory,
+    }),
     targetHash,
     targets: targets.map((target) => ({
       ...target,

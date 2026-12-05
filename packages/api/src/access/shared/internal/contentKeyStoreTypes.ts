@@ -62,6 +62,7 @@ export interface CreateContentKeyStoreOptions<
   readonly insertEpochRow: (
     input: TInput,
     executor: DatabaseSession,
+    preparation: TPreparation,
   ) => Promise<TEpochRow | null>;
   /**
    * Inserts the epoch row only while the identifier has no epoch row at all,
@@ -69,7 +70,11 @@ export interface CreateContentKeyStoreOptions<
    * `identifierInserted` carried state as `none`.
    */
   readonly insertFirstEpochRow?:
-    | ((input: TInput, executor: DatabaseSession) => Promise<TEpochRow | null>)
+    | ((
+        input: TInput,
+        executor: DatabaseSession,
+        preparation: TPreparation,
+      ) => Promise<TEpochRow | null>)
     | undefined;
   /**
    * Inserts the epoch's targets. `epochInserted` says the epoch row was
@@ -95,7 +100,7 @@ export interface CreateContentKeyStoreOptions<
   ) => Promise<TEpochRow | null>;
   readonly prepareStore: (
     input: StorePreparationInput<TInput, TBundle, TCurrentTargets>,
-  ) => TPreparation;
+  ) => TPreparation | Promise<TPreparation>;
   readonly reconcileExistingBundle: (
     input: ReconcileBundleInput<TInput, TBundle, TCurrentTargets, TPreparation>,
   ) => Promise<TBundle>;

@@ -115,6 +115,7 @@ export async function successor(input: {
 }
 
 export async function grantBy(input: {
+  readonly accessLevel?: "read" | "write" | "admin" | undefined;
   readonly cited: readonly string[];
   readonly previous: VerifiedContainerAccessManifest;
   readonly referencedUserDeviceHead?: ReferencedUserDeviceHead | undefined;
@@ -122,7 +123,7 @@ export async function grantBy(input: {
   readonly subjectId: string;
 }): Promise<VerifiedContainerAccessManifest> {
   const grant = {
-    accessLevel: "admin" as const,
+    accessLevel: input.accessLevel ?? ("admin" as const),
     subjectId: input.subjectId,
     subjectType: "user" as const,
   };

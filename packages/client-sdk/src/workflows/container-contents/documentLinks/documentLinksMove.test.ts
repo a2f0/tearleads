@@ -138,6 +138,7 @@ async function runMoveRemoteContainerDocumentFixture(input: {
           const response = await createLinkSetResponseFromRequest(
             documentId,
             request,
+            writerProjection.contentKeyBundle,
           );
           writerProjection = {
             policyEvidence: {
@@ -175,6 +176,7 @@ async function runMoveRemoteContainerDocumentFixture(input: {
           const response = await createLinkSetResponseFromRequest(
             documentId,
             request,
+            writerProjection.contentKeyBundle,
           );
           writerProjection = {
             policyEvidence: {

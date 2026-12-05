@@ -83,3 +83,26 @@ export async function assertSignedWrappingPublicKey(
     );
   }
 }
+
+/**
+ * Defense-in-depth cross-check (#3588 Round 5 Minor #1): whenever the writer
+ * holds the secret KEK for a target container epoch, verify that the signed
+ * ML-KEM-1024 wrapping public key matches the keypair derived from that secret
+ * KEK before encapsulating a document or blob content key to it.
+ */
+export async function assertContainerKeyPublicKeyMatchesSecret(input: {
+  readonly containerId: string;
+  readonly containerKeyPublicKey: string;
+  readonly keyMaterial: Uint8Array | undefined;
+}): Promise<void> {
+  if (!input.keyMaterial) return;
+  const derived = await deriveContainerKekWrappingPublicKey({
+    containerId: input.containerId,
+    keyMaterial: input.keyMaterial,
+  });
+  if (derived !== input.containerKeyPublicKey) {
+    throw new Error(
+      `Container ${input.containerId} wrapping public key does not match its KEK material`,
+    );
+  }
+}

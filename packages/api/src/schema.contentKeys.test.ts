@@ -48,10 +48,28 @@ test("document content key schema stores epochs, targets, and write headers thro
 
   await db.insert(documentContentKeyEpochs).values({
     id: documentContentEpochId,
+    bundleHash: fixtureHash("document-bundle"),
     documentId,
     contentKeyCommitment: "c".repeat(64),
     contentKeyEpoch: 1,
     linkSetManifestHash: documentManifestHash,
+    signedBundle: {
+      authorizingManifestHashes: [containerManifestHash],
+      contentKeyCommitment: "c".repeat(64),
+      contentKeyEpoch: 1,
+      documentId,
+      linkSetManifestHash: documentManifestHash,
+      openingContainerManifestHashes: [containerManifestHash],
+      organizationId,
+      predecessorBridgeHash: null,
+      sealedKeyringHash: null,
+      signature: "A".repeat(16),
+      signedAt: "2026-12-04T00:00:00.000Z",
+      signerDeviceId: "test-device",
+      signerKeyFingerprint: fixtureHash("writer-key"),
+      signerUserId: writerUserId,
+      version: 1,
+    },
     targetHash: documentTargetHash,
   });
   await db.insert(documentContentKeyTargets).values({

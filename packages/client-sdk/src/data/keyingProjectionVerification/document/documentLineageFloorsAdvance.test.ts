@@ -13,6 +13,7 @@ import {
   createScenario,
   manifestBundle,
 } from "../../../../test/helpers/data/ancestorCitationScenario";
+import { signEpoch1BundleWithSigner } from "../../../../test/helpers/data/signedContentKeyBundleFixture";
 import { documentWriteAuthorizationForHeader } from "../../documents/shared/sync/syncResponseAuthorization";
 import { openPrincipalPolicyBundleReader } from "../../persistence/principalPolicy/principalPolicyBundleRepository";
 import { verifyDocumentWriterProjectionAuthorization } from "./documentProjectionVerification";
@@ -91,6 +92,21 @@ test("accepts advancing container heads across document history and content Writ
     previousManifestHash: d1.manifestHash,
   });
 
+  const signedBundle = await signEpoch1BundleWithSigner({
+    authorizingManifestHashes: [root1.manifestHash, child1.manifestHash],
+    contentKeyCommitment: "0".repeat(64),
+    documentId,
+    linkSetManifestHash: d1.manifestHash,
+    openingContainerManifestHashes: [child1.manifestHash],
+    organizationId,
+    signer: alice,
+  });
+  const child1Target = {
+    containerId: child1.state.containerId,
+    containerKeyEpoch: child1.state.epoch,
+    containerKeyEpochId: child1.state.containerKeyEpochId ?? "epoch-1",
+    containerManifestHash: child1.manifestHash,
+  };
   const database = await createTestExecSql("doc-lineage-advance-positive");
   try {
     const projection: DocumentWriterProjectionResponse = {
@@ -100,8 +116,17 @@ test("accepts advancing container heads across document history and content Writ
         contentKeyEpoch: 1,
         documentId,
         linkSetManifestHash: d2.manifestHash,
+        predecessorBridge: null,
+        sealedKeyring: null,
+        signedBundle,
         targetHash: "0".repeat(64),
-        targets: [],
+        targets: [
+          {
+            ...child1Target,
+            wrappedKey: "wrapped",
+            wrappingMetadata: { iv: "iv", suite: "AES-256-GCM" },
+          },
+        ],
       },
       documentContainerManifestHistory: [root1, root2].map(manifestBundle),
       documentId,
@@ -149,6 +174,9 @@ test("accepts advancing container heads across document history and content Writ
       contentKeyEpoch: 1,
       documentId,
       linkSetManifestHash: d1.manifestHash,
+      predecessorBridge: null,
+      sealedKeyring: null,
+      signedBundle,
       targetHash,
       targets: [
         {

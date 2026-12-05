@@ -3,6 +3,7 @@ import {
   DOCUMENT_DEK_LOG_PAGE_LIMIT,
   isDocumentContentKeyKeyringWireRecord,
   isDocumentContentKeyPredecessorBridgeWireRecord,
+  isSignedDocumentContentKeyBundleWireRecord,
   MAX_DOCUMENT_CONTENT_KEY_EPOCH,
   MAX_SEALED_DOCUMENT_CONTENT_KEY_KEYRING_BASE64_LENGTH,
   sealedDocumentContentKeyKeyringBytes,
@@ -106,4 +107,44 @@ test("the DEK predecessor bridge wire guard accepts sound records and rejects ov
     ),
   ).toBe(false);
   expect(isDocumentContentKeyPredecessorBridgeWireRecord(null)).toBe(false);
+});
+
+test("the signed document content-key bundle wire guard accepts sound records and rejects invalid ones", () => {
+  const valid = {
+    version: 1,
+    documentId: "doc-1",
+    organizationId: "org-1",
+    linkSetManifestHash: "a".repeat(64),
+    openingContainerManifestHashes: ["b".repeat(64)],
+    authorizingManifestHashes: ["b".repeat(64)],
+    contentKeyEpoch: 1,
+    contentKeyCommitment: "c".repeat(64),
+    predecessorBridgeHash: null,
+    sealedKeyringHash: null,
+    signerUserId: "user-1",
+    signerDeviceId: "device-1",
+    signerKeyFingerprint: "d".repeat(64),
+    signedAt: "2026-12-04T00:00:00.000Z",
+    signature: "A".repeat(16),
+  };
+  expect(isSignedDocumentContentKeyBundleWireRecord(valid)).toBe(true);
+  expect(
+    isSignedDocumentContentKeyBundleWireRecord({
+      ...valid,
+      contentKeyEpoch: 0,
+    }),
+  ).toBe(false);
+  expect(
+    isSignedDocumentContentKeyBundleWireRecord({
+      ...valid,
+      contentKeyEpoch: MAX_DOCUMENT_CONTENT_KEY_EPOCH + 1,
+    }),
+  ).toBe(false);
+  expect(
+    isSignedDocumentContentKeyBundleWireRecord({
+      ...valid,
+      version: 2,
+    }),
+  ).toBe(false);
+  expect(isSignedDocumentContentKeyBundleWireRecord(null)).toBe(false);
 });

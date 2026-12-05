@@ -1,5 +1,4 @@
 import { sha256 } from "@noble/hashes/sha2.js";
-import type { DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE } from "../containerKek/contentKeyTargetTypes";
 import { verifiedBrandValue } from "../core/keyingVerifiedBrand";
 
 export const DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE =
@@ -68,18 +67,19 @@ export function makeVerifiedDocumentContentKeyKeyringEntry(
   entry: DocumentContentKeyKeyringEntry,
   documentId: string,
 ): VerifiedDocumentContentKeyKeyringEntry {
+  const keyMaterial = entry.keyMaterial.slice();
   const verified: VerifiedDocumentContentKeyKeyringEntry =
     Object.freeze<VerifiedDocumentContentKeyKeyringEntry>({
       contentKeyEpoch: entry.contentKeyEpoch,
       contentKeyCommitment: entry.contentKeyCommitment,
-      keyMaterial: entry.keyMaterial,
+      keyMaterial,
       [verifiedDocumentContentKeyKeyringEntryBrand]: verifiedBrandValue,
     });
   verifiedKeyringEntries.set(verified, {
     documentId,
     contentKeyEpoch: entry.contentKeyEpoch,
     contentKeyCommitment: entry.contentKeyCommitment,
-    keyMaterialDigest: sha256(entry.keyMaterial),
+    keyMaterialDigest: sha256(keyMaterial),
   });
   return verified;
 }
@@ -98,29 +98,17 @@ export function isVerifiedDocumentContentKeyKeyringEntryForDocument(
   );
 }
 
-export interface DocumentContentKeyBundleTarget {
-  readonly containerId: string;
-  readonly containerManifestHash: string;
-  readonly containerKeyEpochId: string;
-  readonly containerKeyEpoch: number;
-  readonly wrappedKey: string;
-  readonly wrappingMetadata: {
-    readonly suite: typeof DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE;
-    readonly kemCipherText: string;
-  };
-}
-
 export interface UnsignedDocumentContentKeyBundle {
   readonly version: 1;
   readonly documentId: string;
   readonly organizationId: string;
   readonly linkSetManifestHash: string;
-  readonly targetHash: string;
+  readonly openingContainerManifestHashes: readonly string[];
+  readonly authorizingManifestHashes: readonly string[];
   readonly contentKeyEpoch: number;
   readonly contentKeyCommitment: string;
   readonly predecessorBridgeHash: string | null;
   readonly sealedKeyringHash: string | null;
-  readonly targetEnvelopesHash: string;
   readonly signerUserId: string;
   readonly signerDeviceId: string;
   readonly signerKeyFingerprint: string;

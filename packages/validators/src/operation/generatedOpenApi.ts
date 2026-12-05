@@ -989,6 +989,26 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/documents/{documentId}/dek-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Page a document's DEK rotation log
+         * @description Pages a document's append-only content-key (DEK) rotation log: every epoch with its signed content-key bundle, write-once predecessor bridge, and retained container wraps filtered to the caller's authorizing containers, plus the sealed DEK keyring of one epoch named by `keyringForEpoch`. Clients use it as the wrap-backstop recovery path when a sealed DEK keyring or predecessor bridge is damaged.
+         */
+        get: operations["documents.dekLog.get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/documents/{documentId}/link": {
         parameters: {
             query?: never;
@@ -3133,6 +3153,12 @@ export type components = {
             contentKeyEpoch: number;
             /** @description Document link-set manifest the targets were derived from. */
             linkSetManifestHash: string;
+            /** @description Required non-null when opening epoch >= 2; omitted or null at epoch 1 and on same-epoch additive links. */
+            predecessorBridge?: components["schemas"]["DocumentContentKeyPredecessorBridgeWireRecord"] | null;
+            /** @description Required non-null when opening epoch >= 2; omitted or null at epoch 1 and on same-epoch additive links. */
+            sealedKeyring?: components["schemas"]["DocumentContentKeyKeyringWireRecord"] | null;
+            /** @description Writer-signed content-key bundle required when opening any new epoch; optional on same-epoch additive links. */
+            signedBundle?: components["schemas"]["SignedDocumentContentKeyBundleWireRecord"];
             /** @description Target hash the wraps must match; the API derives it from verified access state. */
             targetHash: string;
             targets: components["schemas"]["DocumentContentKeyTargetEnvelope"][];
@@ -3147,9 +3173,55 @@ export type components = {
             documentId: string;
             /** @description Document link-set manifest the targets were derived from. */
             linkSetManifestHash: string;
+            /** @description Write-once predecessor DEK bridge for epoch >= 2, or null at epoch 1. */
+            predecessorBridge: components["schemas"]["DocumentContentKeyPredecessorBridgeWireRecord"] | null;
+            /** @description Sealed predecessor DEK keyring for epoch >= 2 on writer projections, or null at epoch 1 and on historical sync-page bundles. */
+            sealedKeyring: components["schemas"]["DocumentContentKeyKeyringWireRecord"] | null;
+            /** @description Write-once ML-DSA-87 writer-signed commitment that opened this content-key epoch. */
+            signedBundle: components["schemas"]["SignedDocumentContentKeyBundleWireRecord"];
             /** @description Hash of the key target set the wraps cover. */
             targetHash: string;
             targets: components["schemas"]["DocumentContentKeyTargetEnvelopeResponse"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description AES-256-GCM sealed keyring containing all predecessor DEKs `1..(contentKeyEpoch - 1)` under the current DEK. */
+        DocumentContentKeyKeyringWireRecord: {
+            /** @description Content-key commitment of the epoch that seals this keyring. */
+            contentKeyCommitment: string;
+            /** @description Content-key epoch (>= 2) whose DEK seals this keyring. */
+            contentKeyEpoch: number;
+            documentId: string;
+            /** @description 12-byte AES-GCM IV, base64-encoded. */
+            iv: string;
+            /** @description Exact-length AES-GCM ciphertext + tag (`8 + (contentKeyEpoch - 1) * 64 + 16` bytes), base64-encoded. */
+            sealed: string;
+            /** @description Keyring sealing suite (`tearleads.document.content-key-keyring.aes-256-gcm-current-dek`). */
+            sealingSuite: string;
+            /** @constant */
+            version: 1;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description AES-256-GCM wrap sealing a document's predecessor DEK (epoch - 1) under its successor DEK (epoch). */
+        DocumentContentKeyPredecessorBridgeWireRecord: {
+            documentId: string;
+            /** @description 12-byte AES-GCM IV, base64-encoded. */
+            iv: string;
+            /** @description Authoritative content-key commitment of the wrapped predecessor epoch. */
+            predecessorCommitment: string;
+            /** @description Predecessor content-key epoch (successorEpoch - 1). */
+            predecessorEpoch: number;
+            /** @description Content-key commitment of the successor epoch that wraps the predecessor. */
+            successorCommitment: string;
+            /** @description Successor content-key epoch (>= 2). */
+            successorEpoch: number;
+            /** @constant */
+            version: 1;
+            /** @description 48-byte AES-GCM ciphertext + tag, base64-encoded. */
+            wrappedKey: string;
+            /** @description Bridge wrapping suite (`tearleads.document.content-key-wrap.aes-256-gcm-predecessor-dek`). */
+            wrappingSuite: string;
         } & {
             [key: string]: unknown;
         };
@@ -3233,6 +3305,33 @@ export type components = {
         /** @description A create's seed: the one encrypted update a document is born with. The API checks and commits it as the document sync it stands for, made from the create's content-key bundle, expected hashes and target path. */
         DocumentCreateSeedRequest: {
             outgoingUpdates: components["schemas"]["DocumentSyncOutgoingUpdate"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description One epoch entry in a document's append-only DEK rotation log. */
+        DocumentDekLogEpochResponse: {
+            contentKeyCommitment: string;
+            contentKeyEpoch: number;
+            linkSetManifestHash: string;
+            /** @description Write-once predecessor bridge for epoch >= 2, or null at epoch 1. */
+            predecessorBridge: components["schemas"]["DocumentContentKeyPredecessorBridgeWireRecord"] | null;
+            /** @description Sealed DEK keyring only when this epoch matches `keyringForEpoch`; null otherwise. */
+            sealedKeyring: components["schemas"]["DocumentContentKeyKeyringWireRecord"] | null;
+            /** @description Write-once ML-DSA-87 writer-signed commitment that opened this epoch. */
+            signedBundle: components["schemas"]["SignedDocumentContentKeyBundleWireRecord"];
+            targetHash: string;
+            /** @description Retained container wraps filtered to containers on the requester's authorizing paths. */
+            targets: components["schemas"]["DocumentContentKeyTargetEnvelopeResponse"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description One bounded page of a document's append-only DEK rotation log for wrap-backstop recovery and keyring repair. */
+        DocumentDekLogResponse: {
+            documentId: string;
+            /** @description Ordered historical epochs after `afterKeyEpoch`. */
+            epochs: components["schemas"]["DocumentDekLogEpochResponse"][];
+            /** @description True when epochs above this page's last remain unserved. */
+            hasMore: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -5713,6 +5812,37 @@ export type components = {
              */
             code?: "session_refresh_required";
             error: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description ML-DSA-87 writer-signed commitment opening a document content-key epoch, preventing server-planted content keys. */
+        SignedDocumentContentKeyBundleWireRecord: {
+            /** @description Canonically sorted container manifest hashes covering the signer's authorizing root-to-leaf container path(s) when the epoch opened. */
+            authorizingManifestHashes: string[];
+            /** @description Authoritative HKDF commitment to the epoch's document DEK. */
+            contentKeyCommitment: string;
+            /** @description Document content-key epoch opened by this signed bundle. */
+            contentKeyEpoch: number;
+            documentId: string;
+            /** @description Verified document link-set manifest head when this epoch was opened. */
+            linkSetManifestHash: string;
+            /** @description Canonically sorted container manifest hashes covering every linked container in `linkSetManifestHash` when the epoch opened. */
+            openingContainerManifestHashes: string[];
+            organizationId: string;
+            /** @description Domain hash of the epoch's predecessor bridge, or null at epoch 1. */
+            predecessorBridgeHash: string | null;
+            /** @description Domain hash of the epoch's sealed DEK keyring, or null at epoch 1. */
+            sealedKeyringHash: string | null;
+            /** @description Base64-encoded ML-DSA-87 signature by the opening writer. */
+            signature: string;
+            signedAt: string;
+            /** @description Device identity (`device:<deviceId>:<stateHash>` or root signer name) that produced the signature. */
+            signerDeviceId: string;
+            /** @description SHA-256 fingerprint of the signer's ML-DSA-87 key. */
+            signerKeyFingerprint: string;
+            signerUserId: string;
+            /** @constant */
+            version: 1;
         } & {
             [key: string]: unknown;
         };
@@ -10257,6 +10387,94 @@ export interface operations {
             };
             /** @description A serialized write header request is limited to 524288 bytes */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "documents.dekLog.get": {
+        parameters: {
+            query?: {
+                afterKeyEpoch?: number;
+                keyringForEpoch?: number;
+            };
+            header?: never;
+            path: {
+                documentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentDekLogResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentNotFoundErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -84,6 +84,7 @@ export async function createPurgeChainFixture() {
   const linkedResponse = await createLinkSetResponseFromRequest(
     fixture.writerProjection.documentId,
     linkedPlan.plan.request,
+    fixture.writerProjection.contentKeyBundle,
   );
   const linkedProjection = projectionAfterMutation({
     operation: "link",
@@ -103,6 +104,7 @@ export async function createPurgeChainFixture() {
   const unlinkedResponse = await createLinkSetResponseFromRequest(
     fixture.writerProjection.documentId,
     unlinkedPlan.plan.request,
+    linkedProjection.contentKeyBundle,
   );
   const headProjection = projectionAfterMutation({
     operation: "unlink",

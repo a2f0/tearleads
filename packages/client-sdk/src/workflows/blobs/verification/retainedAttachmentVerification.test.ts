@@ -78,6 +78,19 @@ async function buildLinkedInaccessibleSiblingFixture() {
     contentKeyBundle: {
       ...linked.plan.request.contentKeyBundle,
       documentId: fixture.writerProjection.documentId,
+      predecessorBridge: linked.plan.contentKeyArtifacts.predecessorBridge,
+      sealedKeyring: linked.plan.contentKeyArtifacts.sealedKeyring,
+      signedBundle: {
+        ...linked.plan.contentKeyArtifacts.signedBundle,
+        authorizingManifestHashes: [
+          ...linked.plan.contentKeyArtifacts.signedBundle
+            .authorizingManifestHashes,
+        ],
+        openingContainerManifestHashes: [
+          ...linked.plan.contentKeyArtifacts.signedBundle
+            .openingContainerManifestHashes,
+        ],
+      },
     },
     contentKeyBundleStale: true,
     documentContainerManifestHistory: [

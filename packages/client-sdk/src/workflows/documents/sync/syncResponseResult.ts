@@ -4,6 +4,7 @@ import type {
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
 import { judgeDocumentSyncUpdateDecryption } from "../../../data/documents/shared/crypto";
+import type { DocumentDekLogApi } from "../../../data/documents/shared/documentDek";
 import { assertDocumentWriterProjectionConsistent } from "../../../data/documents/shared/projection";
 import { projectionVerificationOptions } from "../../../data/documents/shared/projection/projectionVerificationOptions";
 import {
@@ -68,6 +69,7 @@ type SyncRemoteDocumentResultInput = {
    * from the continuation the request was sent with; null on a first page.
    */
   baselineGroupRun: BaselineGroupRun | null;
+  dekLogApi?: DocumentDekLogApi | undefined;
   execSql: ExecSql;
   materializedPlan: MaterializedDocumentSyncPlan;
   onTerminalSubmitFailure?: TerminalSubmitFailureHandler | undefined;
@@ -135,6 +137,7 @@ async function resolveVerifiedResponseState(
   const contentKeysByEpoch = await unwrapDocumentSyncResponseContentKeys({
     currentContentKey: input.materializedPlan.contentKey,
     currentContentKeyBundle: plan.sourceContentKeyBundle,
+    dekLogApi: input.dekLogApi,
     execSql: input.execSql,
     historyMode: plan.request.historyMode,
     onRawHistoryUnavailable: async ({ contentKeysByEpoch, updates }) =>
@@ -147,6 +150,7 @@ async function resolveVerifiedResponseState(
       }),
     response: input.response,
     targetSecretKey: input.targetSecretKey,
+    writerAuthorization: plan.documentWriterAuthorization,
     writerProjection: input.writerProjection,
     ...projectionVerificationOptions(input),
   });

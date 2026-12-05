@@ -194,14 +194,20 @@ segment signing the reader's processed cursor. A rotation judges raw history
 with no rebuild budget, so a writer who commits many voids behind a large update
 makes each rotation, and so each unlink, of that document rebuild once per void.
 
-The API cannot read a document content-key wrap, so a member that opens an epoch
-or carries its key to a new target (by creating, linking, unlinking, or healing
-the document) can wrap a key other than the committed one to some target. A
-reader of that target fails the epoch's [content-key
-commitment](../glossary/keys.md#content-key-commitment), records no verdict, and
-cannot read the epoch until a member holding the committed key opens a new epoch
-for the document, as an unlink or a stale-bundle heal does. Bundles are not
-signed, so the reader cannot tell which member wrapped the wrong key.
+The API cannot read a document content-key wrap, predecessor bridge, or sealed
+DEK keyring. Every document content-key epoch is signed by the opening device
+(`SignedDocumentContentKeyBundle`), preventing a dishonest server from planting
+a server-chosen DEK with a matching commitment and attributing each epoch's
+commitment, bridge hash, and keyring hash to its signer. A compromised
+authorized writer that opens an epoch or carries its key to a new target can
+still wrap a non-matching key to some target or sign an undecryptable
+bridge/keyring: a reader checks every unwrapped DEK and keyring entry against
+the epoch's [content-key commitment](../glossary/keys.md#content-key-commitment),
+records no void verdict on mismatch, falls back to retained wraps and
+`GET /documents/{documentId}/dek-log` (`WrapBackstop`), and repairs a poisoned
+keyring on the next honest rotation. If no retained member can recover an epoch
+below a poisoned bridge, those historical epochs remain unavailable to fresh
+readers until an authorized holder rotates again.
 
 ## Information-Disclosure Scenarios
 

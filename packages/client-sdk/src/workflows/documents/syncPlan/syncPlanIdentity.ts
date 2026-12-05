@@ -29,9 +29,24 @@ import { readCanonicalRecord } from "../../../data/keying/canonicalJson";
 
 function contentKeyBundleForSyncRequest(
   input: DocumentContentKeyBundleResponse,
+  includeEpochOpeningArtifacts: boolean,
 ): NonNullable<DocumentSyncRequest["contentKeyBundle"]> {
-  const { documentId: _omit, ...bundle } = input;
-  return bundle;
+  const {
+    documentId: _omit,
+    predecessorBridge,
+    sealedKeyring,
+    signedBundle,
+    ...bundle
+  } = input;
+  if (!includeEpochOpeningArtifacts) {
+    return bundle;
+  }
+  return {
+    ...bundle,
+    predecessorBridge,
+    sealedKeyring,
+    signedBundle,
+  };
 }
 
 async function resolveDocumentSyncIdentity(
@@ -284,27 +299,21 @@ export async function buildDocumentSyncPlan(
       }),
     ),
   );
-  // Writes always carry the verified current content-key bundle so the server
-  // can validate and materialize the current wrapping material in the same
-  // request. Read-only syncs omit it because they do not update server state.
-  const shouldIncludeContentKeyBundle = outgoingUpdates.length > 0;
+  const hasOutgoingUpdates = outgoingUpdates.length > 0;
   const request: DocumentSyncRequest = {
-    ...(shouldIncludeContentKeyBundle
+    ...(hasOutgoingUpdates
       ? {
+          authorizingContainerPathRefs: normalizeAuthorizingContainerPathRefs(
+            input.authorizingContainerPathRefs,
+          ),
           contentKeyBundle: contentKeyBundleForSyncRequest(
             input.contentKeyBundle,
+            input.includeEpochOpeningArtifacts === true,
           ),
         }
       : {}),
     ...(containerRekeys.length === 0 ? {} : { containerRekeys }),
     contentKeyEpoch: input.contentKeyBundle.contentKeyEpoch,
-    ...(outgoingUpdates.length === 0
-      ? {}
-      : {
-          authorizingContainerPathRefs: normalizeAuthorizingContainerPathRefs(
-            input.authorizingContainerPathRefs,
-          ),
-        }),
     expectedLinkSetManifestHash,
     expectedTargetHash,
     ...(input.historyMode === undefined

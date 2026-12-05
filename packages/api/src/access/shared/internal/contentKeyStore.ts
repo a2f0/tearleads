@@ -108,9 +108,14 @@ class ContentKeyStore<
   private async createBundle(
     input: TInput,
     executor: DatabaseSession,
+    preparation: TPreparation,
   ): Promise<TBundle> {
     const identifier = this.options.getIdentifier(input);
-    const insertedEpochRow = await this.options.insertEpochRow(input, executor);
+    const insertedEpochRow = await this.options.insertEpochRow(
+      input,
+      executor,
+      preparation,
+    );
     const epochRow =
       insertedEpochRow ??
       (await this.options.loadEpochRow(
@@ -182,8 +187,12 @@ class ContentKeyStore<
   ): Promise<TBundle | null> {
     const { insertFirstEpochRow } = this.options;
     if (!insertFirstEpochRow) return null;
-    this.options.prepareStore({ currentTargets, input, latestBundle: null });
-    const epochRow = await insertFirstEpochRow(input, executor);
+    const preparation = await this.options.prepareStore({
+      currentTargets,
+      input,
+      latestBundle: null,
+    });
+    const epochRow = await insertFirstEpochRow(input, executor, preparation);
     return epochRow
       ? this.storeBundleTargets(input, executor, epochRow, true)
       : null;
@@ -199,7 +208,7 @@ class ContentKeyStore<
       input,
       executor,
     );
-    if (carried.kind === "identifierInserted") {
+    if (carried.kind === "identifierInserted" && input.contentKeyEpoch === 1) {
       const firstBundle = await this.createFirstBundle(
         input,
         executor,
@@ -213,7 +222,7 @@ class ContentKeyStore<
       executor,
       carried,
     );
-    const preparation = this.options.prepareStore({
+    const preparation = await this.options.prepareStore({
       currentTargets,
       input,
       latestBundle,
@@ -221,7 +230,7 @@ class ContentKeyStore<
 
     let bundle: TBundle;
     if (!existingBundle) {
-      bundle = await this.createBundle(input, executor);
+      bundle = await this.createBundle(input, executor, preparation);
     } else if (
       targetEnvelopeBundlesEqual(
         existingBundle.targets,

@@ -21,6 +21,7 @@ import {
   createDocumentRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
+import { buildSignedDocumentContentKeyBundleArtifacts } from "../../../test/helpers/signedDocumentContentKeyBundleFixture";
 import { getCurrentAccessManifestHead } from "../../access/read/accessManifestStore";
 import { bindBlobAttachment } from "./blobMutations";
 
@@ -44,6 +45,19 @@ async function rekeyedBindFixture(staleSeed: boolean) {
     owner,
     root: nextRoot,
   });
+  const nextContentKeyEpoch = document.contentKeyEpoch + 1;
+  const organizationId = String(
+    Reflect.get(document.accessManifest.state, "organizationId"),
+  );
+  const rotatedArtifacts = await buildSignedDocumentContentKeyBundleArtifacts({
+    authorizingManifestHashes: [nextRoot.bundle.manifestHash],
+    contentKeyEpoch: nextContentKeyEpoch,
+    documentId: document.id,
+    linkSetManifestHash: document.manifestHash,
+    openingContainerManifestHashes: [nextRoot.bundle.manifestHash],
+    organizationId,
+    signer: owner,
+  });
   const { request: sync, updateId } = await createSignedDocumentSyncRequest({
     created: document,
     owner,
@@ -52,8 +66,9 @@ async function rekeyedBindFixture(staleSeed: boolean) {
     checkpoint: true,
     contentKeyBundle: {
       ...nextTargets.contentKeyBundle,
+      ...rotatedArtifacts,
       documentId: document.id,
-      contentKeyEpoch: document.contentKeyEpoch + 1,
+      contentKeyEpoch: nextContentKeyEpoch,
       linkSetManifestHash: document.manifestHash,
     },
   });

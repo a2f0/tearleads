@@ -72,11 +72,35 @@ export function withDocumentMutationArtifacts<
     eventHash: response.eventHash,
     linkedContainerIds,
   };
+  const signedBundle = request.contentKeyBundle.signedBundle ?? {
+    contentKeyCommitment: request.contentKeyBundle.contentKeyCommitment,
+    contentKeyEpoch: response.contentKeyEpoch,
+    documentId: response.id,
+    linkSetManifestHash: response.manifestHash,
+    authorizingManifestHashes: request.contentKeyBundle.targets
+      .map((target) => target.containerManifestHash)
+      .sort(),
+    openingContainerManifestHashes: request.contentKeyBundle.targets
+      .map((target) => target.containerManifestHash)
+      .sort(),
+    organizationId: String(Reflect.get(manifest, "organizationId")),
+    predecessorBridgeHash: null,
+    sealedKeyringHash: null,
+    signature: "A".repeat(16),
+    signedAt: "2026-12-04T00:00:00.000Z",
+    signerDeviceId: "test-device",
+    signerKeyFingerprint: "d".repeat(64),
+    signerUserId: "test-user",
+    version: 1 as const,
+  };
   const contentKeyBundle: DocumentContentKeyBundleResponse = {
     documentId: response.id,
     contentKeyCommitment: request.contentKeyBundle.contentKeyCommitment,
     contentKeyEpoch: response.contentKeyEpoch,
     linkSetManifestHash: response.manifestHash,
+    predecessorBridge: request.contentKeyBundle.predecessorBridge ?? null,
+    sealedKeyring: request.contentKeyBundle.sealedKeyring ?? null,
+    signedBundle,
     targetHash: response.targetHash,
     targets: request.contentKeyBundle.targets.map((target) => ({
       ...target,

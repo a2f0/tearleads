@@ -14,10 +14,7 @@ import {
   outgoingWriteHeaderSigners,
 } from "../../signerPublicKey";
 import { appendDocumentUpdates } from "./appendOutgoingUpdates";
-import {
-  committedFrontierAfterBaselineCursor,
-  hasCommittedDocumentUpdate,
-} from "./committedDocumentUpdates";
+import { committedFrontierAfterBaselineCursor } from "./committedDocumentUpdates";
 import { DocumentMutationError } from "./errors";
 import { requireOutgoingBaselineGroup } from "./outgoingBaselineGroup";
 import {
@@ -133,30 +130,6 @@ function unlinkRotationBaselineStale(): DocumentMutationError {
     409,
     DOCUMENT_MUTATION_ERROR_CODES.unlinkRotationBaselineStale,
   );
-}
-
-/**
- * A baseline-less unlink is sound only when the document has no committed
- * updates at all: with an empty committed frontier there is no old-epoch
- * payload a rotation baseline would need to dominate, so rotating the content
- * key without a replayable baseline cannot orphan history. The caller must
- * hold the document manifest-head write lock through this read and the
- * link-set replacement; sync writers take the same exclusive lock, so no
- * update can commit between this emptiness proof and the unlink.
- */
-export async function assertBaselinelessUnlinkHasEmptyCommittedFrontier(
-  executor: DatabaseSession,
-  input: { readonly documentId: string },
-): Promise<void> {
-  if (await hasCommittedDocumentUpdate(executor, input.documentId)) {
-    // Same refusal as a stale baseline: the client's empty-history proof no
-    // longer covers the committed frontier, so it proves again and retries.
-    throw new DocumentMutationError(
-      "Document unlink requires a rotation baseline covering committed updates",
-      409,
-      DOCUMENT_MUTATION_ERROR_CODES.unlinkRotationBaselineStale,
-    );
-  }
 }
 
 /**

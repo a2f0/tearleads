@@ -4,6 +4,7 @@ import type {
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
 import { encryptDocumentPendingUpdate } from "../../../data/documents/shared/crypto";
+import type { DocumentDekLogApi } from "../../../data/documents/shared/documentDek";
 import {
   ContainerKekHistoryUnavailableError,
   collectContainerKeksForDocumentSync,
@@ -16,16 +17,21 @@ import { projectionVerificationOptions } from "../../../data/documents/shared/pr
 import { readWriteHeader } from "../../../data/documents/shared/readers";
 import { openDocumentContentKey } from "../../../data/documents/shared/sync/contentKeyCommitment";
 import type { DocumentSyncPreparedUpdate } from "../../../data/documents/shared/sync/documentSyncTypes";
-import { assertDocumentSyncUpdateEncryptedRecord } from "../../../data/documents/shared/sync/documentSyncUpdateDecryption";
-import {
-  isDocumentSyncUpdateIsolationError,
-  isolateDocumentSyncBatchError,
-  isolateDocumentSyncUpdateError,
-} from "../../../data/documents/shared/sync/documentSyncUpdateIsolation";
+import { isolateDocumentSyncBatchError } from "../../../data/documents/shared/sync/documentSyncUpdateIsolation";
+import type { DocumentWriterProjectionAuthorization } from "../../../data/keyingProjectionVerification";
 import type { PendingUpdateRecord } from "../../../data/persistence/documents/records";
 import { isKeyingVerificationError } from "../../../data/shared/securityIncidents";
 import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
+import {
+  applyDekLogFallbackToFailedEpochs,
+  assertResponseEncryptedRecords,
+  type HistoricalEpochUnwrapFailure,
+  resolveHistoricalContentKeysFromCurrentKeyring,
+  syncResponseContentKeyBundlesByEpoch,
+  syncResponseUpdatesByContentKeyEpoch,
+  verifyHistoricalSyncContentKeyBundle,
+} from "./syncHistoricalContentKeys";
 
 type SyncResponseUpdate = DocumentSyncResponse["updates"][number];
 type RawHistoryUnavailableCause =
@@ -60,39 +66,6 @@ export class DocumentRawHistoryUnavailableError extends Error {
       { cause },
     );
     this.name = "DocumentRawHistoryUnavailableError";
-  }
-}
-
-async function assertResponseEncryptedRecords(
-  updates: readonly SyncResponseUpdate[],
-): Promise<void> {
-  const inspections = await Promise.allSettled(
-    updates.map(assertDocumentSyncUpdateEncryptedRecord),
-  );
-  const failures = inspections.flatMap((inspection, index) =>
-    inspection.status === "rejected"
-      ? [{ index, reason: inspection.reason }]
-      : [],
-  );
-  const firstFailure = failures[0];
-  if (failures.length === 1 && firstFailure) {
-    throw firstFailure.reason;
-  }
-  if (failures.length > 1 && firstFailure) {
-    const stage =
-      isDocumentSyncUpdateIsolationError(firstFailure.reason) &&
-      failures.every(
-        ({ reason }) =>
-          isDocumentSyncUpdateIsolationError(reason) &&
-          reason.stage === firstFailure.reason.stage,
-      )
-        ? firstFailure.reason.stage
-        : "encrypted_record";
-    throw isolateDocumentSyncBatchError({
-      cause: new Error("Multiple document encrypted records are invalid"),
-      stage,
-      updateIds: failures.map(({ index }) => updates[index]?.id ?? "unknown"),
-    });
   }
 }
 
@@ -165,51 +138,6 @@ export async function prepareDocumentOutgoingUpdates(input: {
     }),
   );
   return [...baselineSegments, ...ordinaryUpdates];
-}
-
-function syncResponseContentKeyBundlesByEpoch(
-  currentContentKeyBundle: DocumentContentKeyBundleResponse,
-  response: DocumentSyncResponse,
-): ReadonlyMap<number, DocumentContentKeyBundleResponse> {
-  const byEpoch = new Map<number, DocumentContentKeyBundleResponse>();
-
-  for (const bundle of [
-    currentContentKeyBundle,
-    ...response.contentKeyBundles,
-  ]) {
-    if (byEpoch.has(bundle.contentKeyEpoch)) {
-      throw new Error("Document sync response repeats a content-key epoch");
-    }
-    byEpoch.set(bundle.contentKeyEpoch, bundle);
-  }
-
-  return byEpoch;
-}
-
-function syncResponseUpdatesByContentKeyEpoch(
-  response: DocumentSyncResponse,
-): ReadonlyMap<number, readonly SyncResponseUpdate[]> {
-  const updatesByEpoch = new Map<number, SyncResponseUpdate[]>();
-  for (const update of response.updates) {
-    let contentKeyEpoch: number;
-    try {
-      contentKeyEpoch = readWriteHeader(
-        update.writeHeader,
-        "Document sync response write header",
-      ).contentKeyEpoch;
-    } catch (error) {
-      throw isolateDocumentSyncUpdateError({
-        cause: error,
-        responseUpdate: update,
-        stage: "write_header",
-        updateId: update.id,
-      });
-    }
-    const epochUpdates = updatesByEpoch.get(contentKeyEpoch);
-    if (epochUpdates) epochUpdates.push(update);
-    else updatesByEpoch.set(contentKeyEpoch, [update]);
-  }
-  return updatesByEpoch;
 }
 
 function assertBundleMatchesUpdateHeaders(input: {
@@ -314,24 +242,147 @@ function requireContentKeyBundle(
   return bundle;
 }
 
+async function verifyMissingSyncContentKeyBundles(input: {
+  readonly bundlesByEpoch: ReturnType<
+    typeof syncResponseContentKeyBundlesByEpoch
+  >;
+  readonly missingContentKeyEpochs: readonly number[];
+  readonly missingUpdates: readonly SyncResponseUpdate[];
+  readonly resolveProjectionUserKey?:
+    | ProjectionVerificationOptions["resolveProjectionUserKey"]
+    | undefined;
+  readonly updatesByContentKeyEpoch: ReadonlyMap<
+    number,
+    readonly SyncResponseUpdate[]
+  >;
+  readonly writerAuthorization?:
+    | DocumentWriterProjectionAuthorization
+    | undefined;
+}): Promise<void> {
+  for (const contentKeyEpoch of input.missingContentKeyEpochs) {
+    const responseUpdates =
+      input.updatesByContentKeyEpoch.get(contentKeyEpoch) ??
+      input.missingUpdates;
+    const bundle = requireContentKeyBundle(
+      input.bundlesByEpoch,
+      contentKeyEpoch,
+      responseUpdates,
+    );
+    try {
+      assertBundleMatchesUpdateHeaders({
+        bundle,
+        requireOriginalTargets: false,
+        updates: responseUpdates,
+      });
+      await verifyHistoricalSyncContentKeyBundle({
+        bundle,
+        resolveProjectionUserKey: input.resolveProjectionUserKey,
+        writerAuthorization: input.writerAuthorization,
+      });
+    } catch (error) {
+      throwDocumentSyncContentKeyFailure({
+        cause: error,
+        updates: responseUpdates,
+      });
+    }
+  }
+}
+
+async function unwrapRemainingHistoricalEpochs(input: {
+  readonly bundlesByEpoch: ReturnType<
+    typeof syncResponseContentKeyBundlesByEpoch
+  >;
+  readonly collectedKeks: Awaited<
+    ReturnType<typeof collectContainerKeksForDocumentSync>
+  >;
+  readonly contentKeysByEpoch: Map<number, Uint8Array>;
+  readonly documentId: string;
+  readonly missingUpdates: readonly SyncResponseUpdate[];
+  readonly remainingEpochs: readonly number[];
+  readonly updatesByContentKeyEpoch: ReadonlyMap<
+    number,
+    readonly SyncResponseUpdate[]
+  >;
+}): Promise<HistoricalEpochUnwrapFailure[]> {
+  const failedEpochs: HistoricalEpochUnwrapFailure[] = [];
+  for (const contentKeyEpoch of input.remainingEpochs) {
+    const responseUpdates =
+      input.updatesByContentKeyEpoch.get(contentKeyEpoch) ??
+      input.missingUpdates;
+    const bundle = requireContentKeyBundle(
+      input.bundlesByEpoch,
+      contentKeyEpoch,
+      responseUpdates,
+    );
+    try {
+      input.contentKeysByEpoch.set(
+        bundle.contentKeyEpoch,
+        await unwrapHistoricalContentKey({
+          bundle,
+          collectedKeks: input.collectedKeks,
+          documentId: input.documentId,
+          updates: responseUpdates,
+        }),
+      );
+    } catch (error) {
+      failedEpochs.push({ contentKeyEpoch, error, updates: responseUpdates });
+    }
+  }
+  return failedEpochs;
+}
+
+async function handleRemainingHistoricalFailures(input: {
+  readonly contentKeysByEpoch: ReadonlyMap<number, Uint8Array>;
+  readonly failedEpochs: readonly HistoricalEpochUnwrapFailure[];
+  readonly historyMode?: "raw" | undefined;
+  readonly onRawHistoryUnavailable?: RawHistoryUnavailableValidator | undefined;
+  readonly response: DocumentSyncResponse;
+}): Promise<void> {
+  let unavailableRawHistory:
+    | { cause: RawHistoryUnavailableCause; contentKeyEpoch: number }
+    | undefined;
+  for (const failure of input.failedEpochs) {
+    if (
+      input.historyMode === "raw" &&
+      isRawHistoryUnavailableCause(failure.error)
+    ) {
+      unavailableRawHistory ??= {
+        cause: failure.error,
+        contentKeyEpoch: failure.contentKeyEpoch,
+      };
+      continue;
+    }
+    throwDocumentSyncContentKeyFailure({
+      cause: failure.error,
+      updates: failure.updates,
+    });
+  }
+  if (unavailableRawHistory) {
+    await throwRawHistoryUnavailable({
+      contentKeysByEpoch: input.contentKeysByEpoch,
+      response: input.response,
+      unavailable: unavailableRawHistory,
+      validate: input.onRawHistoryUnavailable,
+    });
+  }
+}
+
 export async function unwrapDocumentSyncResponseContentKeys(
   input: {
     currentContentKey: Uint8Array;
     /** The bundle the sync was planned against; it wraps `currentContentKey`. */
     currentContentKeyBundle: DocumentContentKeyBundleResponse;
+    dekLogApi?: DocumentDekLogApi | undefined;
     execSql?: ExecSql | undefined;
     historyMode?: "raw" | undefined;
     /** @internal Validate every decryptable sibling before raw availability wins. */
     onRawHistoryUnavailable?: RawHistoryUnavailableValidator | undefined;
     response: DocumentSyncResponse;
     targetSecretKey: UnwrapSecretKey;
+    writerAuthorization?: DocumentWriterProjectionAuthorization | undefined;
     writerProjection: DocumentWriterProjectionResponse;
   } & ProjectionVerificationOptions,
 ): Promise<ReadonlyMap<number, Uint8Array>> {
-  // A stale read-only pass can carry an empty placeholder when none of its
-  // authorizing paths reaches the bundle target. Do not mark that epoch as
-  // resolved: every served update must instead unwrap its bundle through the
-  // verified predecessor KEK chain or fail with an honest error.
   const currentEpoch = input.currentContentKeyBundle.contentKeyEpoch;
   const contentKeysByEpoch = new Map<number, Uint8Array>(
     input.currentContentKey.byteLength > 0
@@ -341,15 +392,12 @@ export async function unwrapDocumentSyncResponseContentKeys(
   const updatesByContentKeyEpoch = syncResponseUpdatesByContentKeyEpoch(
     input.response,
   );
-  const missingContentKeyEpochs = [...updatesByContentKeyEpoch.keys()].filter(
-    (contentKeyEpoch) => !contentKeysByEpoch.has(contentKeyEpoch),
-  );
-  missingContentKeyEpochs.sort((left, right) => left - right);
-  if (missingContentKeyEpochs.length === 0) {
-    return contentKeysByEpoch;
-  }
+  const missingContentKeyEpochs = [...updatesByContentKeyEpoch.keys()]
+    .filter((epoch) => !contentKeysByEpoch.has(epoch))
+    .sort((left, right) => left - right);
+  if (missingContentKeyEpochs.length === 0) return contentKeysByEpoch;
   const missingUpdates = missingContentKeyEpochs.flatMap(
-    (contentKeyEpoch) => updatesByContentKeyEpoch.get(contentKeyEpoch) ?? [],
+    (epoch) => updatesByContentKeyEpoch.get(epoch) ?? [],
   );
   let bundlesByEpoch: ReturnType<typeof syncResponseContentKeyBundlesByEpoch>;
   try {
@@ -363,64 +411,60 @@ export async function unwrapDocumentSyncResponseContentKeys(
       updates: missingUpdates,
     });
   }
-  const absentBundleEpoch = missingContentKeyEpochs.find(
-    (contentKeyEpoch) => !bundlesByEpoch.has(contentKeyEpoch),
-  );
-  if (absentBundleEpoch !== undefined) {
-    throwDocumentSyncContentKeyFailure({
-      cause: new Error("Document sync response content-key bundle missing"),
-      updates:
-        updatesByContentKeyEpoch.get(absentBundleEpoch) ?? missingUpdates,
-    });
-  }
+  await verifyMissingSyncContentKeyBundles({
+    bundlesByEpoch,
+    missingContentKeyEpochs,
+    missingUpdates,
+    resolveProjectionUserKey: input.resolveProjectionUserKey,
+    updatesByContentKeyEpoch,
+    writerAuthorization: input.writerAuthorization,
+  });
+
+  // O(1) fast path: open the current epoch's sealed DEK keyring and cross-check
+  // each entry's commitment against its verified historical signedBundle.
+  const remainingEpochs = await resolveHistoricalContentKeysFromCurrentKeyring({
+    bundlesByEpoch,
+    contentKeysByEpoch,
+    currentContentKey: input.currentContentKey,
+    currentContentKeyBundle: input.currentContentKeyBundle,
+    documentId: input.writerProjection.documentId,
+    missingEpochs: missingContentKeyEpochs,
+  });
+  if (remainingEpochs.length === 0) return contentKeysByEpoch;
+
   const collectedKeks = await collectContainerKeksForDocumentSync({
     execSql: input.execSql,
     secretKey: input.targetSecretKey,
     writerProjection: input.writerProjection,
     ...projectionVerificationOptions(input),
   });
-  let unavailableRawHistory:
-    | { cause: RawHistoryUnavailableCause; contentKeyEpoch: number }
-    | undefined;
-
-  for (const contentKeyEpoch of missingContentKeyEpochs) {
-    const responseUpdates =
-      updatesByContentKeyEpoch.get(contentKeyEpoch) ?? missingUpdates;
-    const bundle = requireContentKeyBundle(
-      bundlesByEpoch,
-      contentKeyEpoch,
-      responseUpdates,
-    );
-    try {
-      contentKeysByEpoch.set(
-        bundle.contentKeyEpoch,
-        await unwrapHistoricalContentKey({
-          bundle,
-          collectedKeks,
-          documentId: input.writerProjection.documentId,
-          updates: responseUpdates,
-        }),
-      );
-    } catch (error) {
-      if (input.historyMode === "raw" && isRawHistoryUnavailableCause(error)) {
-        unavailableRawHistory ??= { cause: error, contentKeyEpoch };
-        continue;
-      }
-      throwDocumentSyncContentKeyFailure({
-        cause: error,
-        updates: responseUpdates,
-      });
-    }
-  }
-
-  if (unavailableRawHistory) {
-    await throwRawHistoryUnavailable({
-      contentKeysByEpoch,
-      response: input.response,
-      unavailable: unavailableRawHistory,
-      validate: input.onRawHistoryUnavailable,
-    });
-  }
-
+  const failedEpochs = await unwrapRemainingHistoricalEpochs({
+    bundlesByEpoch,
+    collectedKeks,
+    contentKeysByEpoch,
+    documentId: input.writerProjection.documentId,
+    missingUpdates,
+    remainingEpochs,
+    updatesByContentKeyEpoch,
+  });
+  await applyDekLogFallbackToFailedEpochs({
+    bundlesByEpoch,
+    containerKeksByEpochId: collectedKeks.keksByEpochId,
+    contentKeysByEpoch,
+    currentContentKey: input.currentContentKey,
+    currentContentKeyBundle: input.currentContentKeyBundle,
+    dekLogApi: input.dekLogApi,
+    failedEpochs,
+    resolveProjectionUserKey: input.resolveProjectionUserKey,
+    writerAuthorization: input.writerAuthorization,
+    writerProjection: input.writerProjection,
+  });
+  await handleRemainingHistoricalFailures({
+    contentKeysByEpoch,
+    failedEpochs,
+    historyMode: input.historyMode,
+    onRawHistoryUnavailable: input.onRawHistoryUnavailable,
+    response: input.response,
+  });
   return contentKeysByEpoch;
 }

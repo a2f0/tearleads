@@ -25,8 +25,7 @@ import {
   shareAndRevokeRoot,
 } from "../../test/helpers/staleBundleHealKit";
 
-/** The healed epoch's key differs from the first epoch's, and so does a loser's. */
-const HEALED_COMMITMENT = "e".repeat(64);
+/** A losing concurrent healer's commitment differs from the winning epoch's. */
 const LOSING_COMMITMENT = "f".repeat(64);
 
 // The epoch-advance invariants of the stale-bundle heal: a sync that installs a
@@ -93,9 +92,11 @@ test("a heal that advances the content-key epoch must carry a newly written base
   });
   const healedBundle = await buildHealedContentKeyBundle({
     created,
+    owner,
     revokedKek,
     revokedManifestHash: revokedManifest.manifestHash,
   });
+  const healedCommitment = healedBundle.contentKeyCommitment;
   const revokedRoot = { bundle: revokedManifest, kekState: revokedKek };
   const revokedPathRefs = [
     [
@@ -110,9 +111,12 @@ test("a heal that advances the content-key epoch must carry a newly written base
     expectedLinkSetManifestHash: healedBundle.linkSetManifestHash,
     expectedTargetHash: healedBundle.targetHash,
     contentKeyBundle: {
-      contentKeyCommitment: HEALED_COMMITMENT,
+      contentKeyCommitment: healedCommitment,
       contentKeyEpoch: healedBundle.contentKeyEpoch,
       linkSetManifestHash: healedBundle.linkSetManifestHash,
+      predecessorBridge: healedBundle.predecessorBridge,
+      sealedKeyring: healedBundle.sealedKeyring,
+      signedBundle: healedBundle.signedBundle,
       targetHash: healedBundle.targetHash,
       targets: healedBundle.targets,
     },
@@ -121,30 +125,31 @@ test("a heal that advances the content-key epoch must carry a newly written base
     supportsPullPagination: true,
   };
 
-  // An epoch advance with no baseline would orphan the committed pre-rotation
-  // update for every reader; the server refuses it.
-  const baselinelessHeal = await createSignedDocumentSyncRequest({
-    contentKeyCommitment: HEALED_COMMITMENT,
+  // Opening a new epoch without its signed bundle or DEK bridge/keyring is
+  // refused even when the targets match the current container KEKs.
+  const unsignedHeal = await createSignedDocumentSyncRequest({
+    contentKeyCommitment: healedCommitment,
     contentKeyBundle: healedBundle,
     created,
     includeContentKeyBundle: true,
     owner,
     root: revokedRoot,
   });
-  const baselinelessResponse = await postDocumentSync(
-    owner,
-    created.id,
-    baselinelessHeal.request,
-  );
-  expect(baselinelessResponse.status).toBe(409);
-  expect((await baselinelessResponse.json()).error).toBe(
-    "Document content-key rotation requires a rotation baseline covering committed updates",
-  );
+  const unsignedHealBundle = unsignedHeal.request.contentKeyBundle;
+  if (!unsignedHealBundle) throw new Error("Expected heal contentKeyBundle");
+  const unsignedHealResponse = await postDocumentSync(owner, created.id, {
+    ...unsignedHeal.request,
+    contentKeyBundle: {
+      ...unsignedHealBundle,
+      signedBundle: undefined,
+    },
+  });
+  expect(unsignedHealResponse.status).toBe(400);
 
   // A baseline built by a device that never saw the committed update does not
   // dominate the frontier; the server refuses that too.
   const underCoveringHeal = await createSignedDocumentSyncRequest({
-    contentKeyCommitment: HEALED_COMMITMENT,
+    contentKeyCommitment: healedCommitment,
     checkpoint: true,
     contentKeyBundle: healedBundle,
     created,
@@ -167,7 +172,7 @@ test("a heal that advances the content-key epoch must carry a newly written base
   // A baseline whose source vector does not decode is a client error, never
   // a 500 out of the vector decoder.
   const malformedVectorHeal = await createSignedDocumentSyncRequest({
-    contentKeyCommitment: HEALED_COMMITMENT,
+    contentKeyCommitment: healedCommitment,
     checkpoint: true,
     contentKeyBundle: healedBundle,
     created,
@@ -225,7 +230,7 @@ test("a heal that advances the content-key epoch must carry a newly written base
   const coveringBaseline = await createSignedAtomicRotationBaseline({
     dependencyManifestHashes: [revokedRoot.bundle.manifestHash],
     accessManifestHash: created.manifestHash,
-    contentKeyCommitment: HEALED_COMMITMENT,
+    contentKeyCommitment: healedCommitment,
     contentKeyEpoch: healedBundle.contentKeyEpoch,
     documentId: created.id,
     organizationId,
@@ -252,7 +257,7 @@ test("a heal that advances the content-key epoch must carry a newly written base
     healedBundle.contentKeyEpoch,
   );
   expect(healedProjection.contentKeyBundle.contentKeyCommitment).toBe(
-    HEALED_COMMITMENT,
+    healedCommitment,
   );
 
   // Once healed, the stale read tolerance must not pin pre-heal readers to
@@ -284,7 +289,7 @@ test("a heal that advances the content-key epoch must carry a newly written base
   // after a lost heal ack — must not shadow the covering baseline as the
   // newest one the redirect reads.
   const regressingCheckpoint = await createSignedDocumentSyncRequest({
-    contentKeyCommitment: HEALED_COMMITMENT,
+    contentKeyCommitment: healedCommitment,
     checkpoint: true,
     contentKeyBundle: healedBundle,
     created,

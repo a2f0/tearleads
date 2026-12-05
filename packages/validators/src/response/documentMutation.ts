@@ -28,6 +28,10 @@ export {
   DocumentContentKeyBundleResponseSchema,
   type DocumentContentKeyTargetEnvelopeResponse,
   DocumentContentKeyTargetEnvelopeResponseSchema,
+  type DocumentDekLogEpochResponse,
+  DocumentDekLogEpochResponseSchema,
+  type DocumentDekLogResponse,
+  DocumentDekLogResponseSchema,
   type DocumentKekTargetsResponse,
   DocumentKekTargetsResponseSchema,
   type DocumentSyncPullPageResponse,
@@ -36,6 +40,7 @@ export {
   DocumentSyncResponseSchema,
   type DocumentSyncUpdateResponse,
   DocumentSyncUpdateResponseSchema,
+  isDocumentDekLogResponse,
 } from "./documentSyncSchema";
 
 /**

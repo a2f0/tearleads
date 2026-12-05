@@ -38,6 +38,7 @@ import type {
 } from "../types";
 import { withGenerationGuardedPolicyWarmer } from "../types";
 import { documentContainerProjections } from "./documentContainerProjections";
+import { verifyDocumentContentKeyBundleAuthorization } from "./documentContentKeyBundleVerification";
 import { verifyDocumentProjectionManifests } from "./documentManifestVerification";
 import {
   assertLinkedContainerPublicPathsConsistentWithDocument,
@@ -275,6 +276,7 @@ export interface DocumentWriterProjectionAuthorization {
     string,
     VerifiedDocumentLinkSetManifest
   >;
+  readonly headManifest?: VerifiedDocumentLinkSetManifest | undefined;
   readonly principalPolicies: readonly PrincipalPolicyAuthorization[];
 }
 
@@ -345,6 +347,14 @@ async function verifyDocumentWriterProjectionWithContext(
     verifiedAuthorizingPaths,
     verifiedPaths: verifiedPublicPaths,
   });
+  await verifyDocumentContentKeyBundleAuthorization({
+    bundle: input.projection.contentKeyBundle,
+    containerPathByManifestHash,
+    documentManifestByHash: verifiedByHash,
+    headManifest,
+    principalPolicies: authorizationEvidence,
+    resolveUserKey: input.resolveUserKey,
+  });
   await rejectPurgedDocumentProjection(
     headManifest.state.documentId,
     checkpointContext.execSql,
@@ -359,6 +369,7 @@ async function verifyDocumentWriterProjectionWithContext(
     authorization: {
       containerPathByManifestHash,
       documentManifestByHash: verifiedByHash,
+      headManifest,
       principalPolicies: authorizationEvidence,
     },
     headManifest,

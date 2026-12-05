@@ -214,18 +214,19 @@ async function assertInlineSyncBaselineSound(input: {
       })
     : null;
   const advancesEpoch = await requestAdvancesContentKeyEpoch(input);
-  if (!group && !advancesEpoch) {
+  if (!group) {
+    // Under Option C1 (#3588), baseline-free content-key rotations carry a
+    // verified signedBundle + predecessorBridge + sealedKeyring (validated by
+    // storeDocumentContentKeyBundleInTransaction), so a rotation baseline is
+    // no longer required when advancing contentKeyEpoch.
     return;
   }
 
   if (!(await hasCommittedDocumentUpdate(input.executor, input.documentId))) {
     return;
   }
-  if (!segments || !group) {
-    throw new DocumentMutationError(
-      "Document content-key rotation requires a rotation baseline covering committed updates",
-      409,
-    );
+  if (!segments) {
+    return;
   }
 
   const committed = await readCommittedBaselineGroupState(

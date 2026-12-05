@@ -12,6 +12,7 @@ import {
   createScenario,
   manifestBundle,
 } from "../../../../test/helpers/data/ancestorCitationScenario";
+import { signEpoch1BundleWithSigner } from "../../../../test/helpers/data/signedContentKeyBundleFixture";
 import { documentWriteAuthorizationForHeader } from "../../documents/shared/sync/syncResponseAuthorization";
 import { openPrincipalPolicyBundleReader } from "../../persistence/principalPolicy/principalPolicyBundleRepository";
 import {
@@ -89,6 +90,17 @@ test("rejects document link transition that regresses an ancestor container head
       contentKeyEpoch: 1,
       documentId,
       linkSetManifestHash: forgedD2Manifest.manifestHash,
+      predecessorBridge: null,
+      sealedKeyring: null,
+      signedBundle: await signEpoch1BundleWithSigner({
+        authorizingManifestHashes: [root2.manifestHash, child1.manifestHash],
+        contentKeyCommitment: "c".repeat(64),
+        documentId,
+        linkSetManifestHash: d1Manifest.manifestHash,
+        openingContainerManifestHashes: [child1.manifestHash],
+        organizationId,
+        signer: alice,
+      }),
       targetHash,
       targets: [{ ...target, wrappedKey: "wrapped", wrappingMetadata: {} }],
     },
@@ -171,6 +183,17 @@ test("rejects content WriteHeader that regresses an ancestor container head belo
     contentKeyEpoch: 1,
     documentId,
     linkSetManifestHash: d1Manifest.manifestHash,
+    predecessorBridge: null,
+    sealedKeyring: null,
+    signedBundle: await signEpoch1BundleWithSigner({
+      authorizingManifestHashes: [root2.manifestHash, child1.manifestHash],
+      contentKeyCommitment: "c".repeat(64),
+      documentId,
+      linkSetManifestHash: d1Manifest.manifestHash,
+      openingContainerManifestHashes: [child1.manifestHash],
+      organizationId,
+      signer: alice,
+    }),
     targetHash,
     targets: targets.map((t) => ({
       ...t,

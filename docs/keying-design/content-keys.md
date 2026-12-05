@@ -143,8 +143,12 @@ concurrent writers must be unable to reuse the same AEAD key/nonce pair for two
 different plaintexts.
 
 For additive changes, the document content key may be reused and wrapped to a
-new target if the target set only grows. For shrink, subsequent writes require a
-new document content-key epoch and a fresh baseline. Revocation remains
+new target if the target set only grows. For shrink or stale-bundle heal,
+subsequent writes open a new document content-key epoch carrying a
+writer-signed `SignedDocumentContentKeyBundle` (binding
+`openingContainerManifestHashes` and `authorizingManifestHashes`), an immutable
+`predecessorBridge`, and a fixed-width `sealedKeyring` covering all prior
+epochs (`1 .. e - 1`); a rotation baseline is not required. Revocation remains
 forward-only unless old ciphertext is re-encrypted.
 
 ### Content-Key Commitment
@@ -215,17 +219,33 @@ Content-key and KEK wraps do not use the content-record HKDF suite. Their
 - predecessor keyring sealed under the current container KEK:
   `tearleads.container-kek-keyring.aes-256-gcm-current-kek`
 
-Cryptographic primitives for the upcoming baseline-free document DEK keyring
-transition ([#3588](https://github.com/a2f0/tearleads/issues/3588)) also live
-in `@tearleads/crypto` and `@tearleads/validators`:
+Document content-key rotations
+([#3588](https://github.com/a2f0/tearleads/issues/3588) Option C1) pair
+ML-KEM-1024 target wraps with writer-signed epoch artifacts persisted on
+`document_content_key_epochs` and served through projections and
+`GET /documents/{documentId}/dek-log`:
 
 - predecessor document DEK sealed under successor DEK:
   `tearleads.document.content-key-wrap.aes-256-gcm-predecessor-dek`
 - fixed-width document DEK keyring sealed under current DEK:
   `tearleads.document.content-key-keyring.aes-256-gcm-current-dek`
-- device-signed document content-key bundle (`signDocumentContentKeyBundle` /
-  `verifyDocumentContentKeyBundle`) committing to the manifest, target hash,
-  target envelopes hash, predecessor bridge, and sealed DEK keyring.
+- writer-signed document content-key bundle (`signDocumentContentKeyBundle` /
+  `verifyDocumentContentKeyBundle`) committing to the document/organization id,
+  opening link-set manifest hash, `openingContainerManifestHashes`,
+  `authorizingManifestHashes`, `contentKeyEpoch`, `contentKeyCommitment`,
+  `predecessorBridgeHash`, and `sealedKeyringHash`.
+
+Clients verify every untrusted document writer projection's and historical
+bundle's `signedBundle` ML-DSA-87 signature, opening-manifest/KEK-epoch
+binding (allowing verified same-KEK `container.grant` descendants), lineage
+floors, and signer write/admin authority over `authorizingManifestHashes` before
+unwrapping or encrypting. This closes the public-key wrapping forgery vector
+where a dishonest server holding `containerKeyPublicKey` could otherwise plant a
+server-chosen DEK with a matching commitment. Cold devices open historical DEKs
+in O(1) from the current epoch's `sealedKeyring`, falling back to retained wraps
+and `GET /documents/{documentId}/dek-log` (`WrapBackstop`) if a compromised
+writer poisoned a keyring or bridge, and automatically repair the keyring on the
+next honest rotation.
 
 Document and blob content-key target envelopes carry `wrappingMetadata.suite`
 and a canonical 1,568-byte `kemCipherText` encapsulated to the target

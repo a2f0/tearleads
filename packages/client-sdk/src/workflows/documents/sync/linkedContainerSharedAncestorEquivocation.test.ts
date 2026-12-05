@@ -12,6 +12,7 @@ import {
   createParentProjection,
   createParentProjectionUserKeyResolver,
 } from "../../../../test/helpers/data/containerFixtures";
+import { signEpoch1ContentKeyBundleForFixture } from "../../../../test/helpers/data/signedContentKeyBundleFixture";
 import { verifyDocumentWriterProjection } from "../../../data/keyingProjectionVerification/document/documentProjectionVerification";
 import { openPrincipalPolicyBundleReader } from "../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import {
@@ -173,6 +174,19 @@ test("cold device accepts consistent shared root and rejects co-linked public pa
         },
       ];
       const targetHash = await computeDocumentContentKeyTargetHash(targets);
+      const signedBundle = signEpoch1ContentKeyBundleForFixture({
+        author: root.author,
+        authorizingManifestHashes: [
+          ...authProj.path.map((bundle) => bundle.manifestHash),
+        ],
+        contentKeyCommitment: "c".repeat(64),
+        documentId,
+        linkSetManifestHash: d2.manifestHash,
+        openingContainerManifestHashes: targets.map(
+          (target) => target.containerManifestHash,
+        ),
+        organizationId,
+      });
       return {
         authorizingContainerPaths: [authProj],
         contentKeyBundle: {
@@ -180,6 +194,9 @@ test("cold device accepts consistent shared root and rejects co-linked public pa
           contentKeyEpoch: 1,
           documentId,
           linkSetManifestHash: d2.manifestHash,
+          predecessorBridge: null,
+          sealedKeyring: null,
+          signedBundle,
           targetHash,
           targets: targets.map((target) => ({
             ...target,

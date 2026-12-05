@@ -7,6 +7,7 @@ export {
 import { requireTrustedUserIdentityResolver } from "../trustedUserIdentity";
 import type { ProjectionUserKeyResolver } from "./types";
 
+export { verifyDocumentContentKeyBundleAuthorization } from "./document/documentContentKeyBundleVerification";
 export {
   collectDocumentManifestFloorHashes,
   resolveEventContainerPaths,

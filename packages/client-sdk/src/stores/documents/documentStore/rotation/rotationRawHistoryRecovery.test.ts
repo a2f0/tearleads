@@ -291,7 +291,11 @@ test("a missing raw-history bundle is poison-isolated without durable mutation",
     await sqlDocumentsPersistence.ensureSchema(execSql);
     const fixture = await createRemoteHistoryFixture();
     const currentContentKeyBundle = await buildRotatedDocumentContentKeyBundle({
+      author: fixture.author,
       contentKey: crypto.getRandomValues(new Uint8Array(32)),
+      organizationId: fixture.author.organizationId,
+      priorContentKey: fixture.contentKey,
+      signedAt: "2026-12-04T00:00:00.000Z",
       writerProjection: fixture.writerProjection,
     });
     const currentFixture = {

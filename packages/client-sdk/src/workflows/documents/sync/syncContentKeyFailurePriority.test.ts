@@ -4,6 +4,7 @@ import {
   KeyingVerificationError,
 } from "@tearleads/crypto";
 import type { DocumentContentKeyBundleResponse } from "@tearleads/validators/response";
+import { placeholderSignedDocumentContentKeyBundle } from "../../../../test/helpers/data/signedContentKeyBundleFixture";
 import {
   ContainerKekHistoryUnavailableError,
   DocumentHistoryUnavailableError,
@@ -34,6 +35,17 @@ async function bundleWithTargets(
     contentKeyEpoch: 1,
     documentId: "document-id",
     linkSetManifestHash: "link-set-manifest",
+    predecessorBridge: null,
+    sealedKeyring: null,
+    signedBundle: placeholderSignedDocumentContentKeyBundle({
+      contentKeyCommitment: "c".repeat(64),
+      contentKeyEpoch: 1,
+      documentId: "document-id",
+      linkSetManifestHash: "a".repeat(64),
+      openingContainerManifestHashes: targets.map(
+        (target) => target.containerManifestHash,
+      ),
+    }),
     targetHash: await computeDocumentContentKeyTargetHash(
       targets.map(targetEnvelopeReference),
     ),

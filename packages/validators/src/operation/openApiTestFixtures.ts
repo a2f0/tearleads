@@ -244,12 +244,38 @@ export function createSyncRequest() {
   };
 }
 
+export function createSignedDocumentContentKeyBundleFixture(
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    authorizingManifestHashes: ["b".repeat(64)],
+    contentKeyCommitment: "c".repeat(64),
+    contentKeyEpoch: 1,
+    documentId: "document-1",
+    linkSetManifestHash: "a".repeat(64),
+    openingContainerManifestHashes: ["b".repeat(64)],
+    organizationId: "organization-1",
+    predecessorBridgeHash: null,
+    sealedKeyringHash: null,
+    signature: "A".repeat(16),
+    signedAt: "2026-12-04T00:00:00.000Z",
+    signerDeviceId: "device-1",
+    signerKeyFingerprint: "d".repeat(64),
+    signerUserId: "user-1",
+    version: 1 as const,
+    ...overrides,
+  };
+}
+
 export function createContentKeyBundleResponse() {
   return {
     contentKeyCommitment: "c".repeat(64),
     contentKeyEpoch: 1,
     documentId: "document-1",
     linkSetManifestHash: "link-set-hash",
+    predecessorBridge: null,
+    sealedKeyring: null,
+    signedBundle: createSignedDocumentContentKeyBundleFixture(),
     targetHash: "target-hash",
     targets: [
       {

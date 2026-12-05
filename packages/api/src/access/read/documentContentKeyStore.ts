@@ -2,9 +2,12 @@ export {
   documentContentKeyBundleCacheKey,
   getDocumentContentKeyBundle,
   getDocumentContentKeyBundles,
+  getDocumentContentKeyEpochKeyring,
   getLatestCurrentDocumentContentKeyBundle,
   getLatestDocumentContentKeyBundleProjection,
   getLatestDocumentContentKeyEpoch,
+  listDocumentContentKeyEpochPage,
+  listDocumentContentKeyTargetsByEpochIds,
 } from "../shared/internal/documentContentKeyStore";
 export type {
   DocumentContentKeyTargetEnvelope,

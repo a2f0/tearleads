@@ -2,6 +2,7 @@ import type {
   BlobContentKeyBundleResponse,
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
+import { placeholderSignedDocumentContentKeyBundle } from "./signedContentKeyBundleFixture";
 
 export function createDocumentWriterProjection(): DocumentWriterProjectionResponse {
   return {
@@ -45,6 +46,16 @@ export function createDocumentWriterProjection(): DocumentWriterProjectionRespon
       contentKeyEpoch: 2,
       documentId: "document-1",
       linkSetManifestHash: "document-manifest-hash",
+      predecessorBridge: null,
+      sealedKeyring: null,
+      signedBundle: placeholderSignedDocumentContentKeyBundle({
+        contentKeyCommitment: "c".repeat(64),
+        contentKeyEpoch: 2,
+        documentId: "document-1",
+        linkSetManifestHash: "a".repeat(64),
+        openingContainerManifestHashes: ["b".repeat(64)],
+        organizationId: "org-1",
+      }),
       targetHash: "document-key-target-hash",
       targets: [
         {

@@ -1,16 +1,30 @@
 import { z } from "zod";
 import { registerJsonSchemaFragment } from "../jsonSchema";
-import { boundedStringSchema, loosePlainObject } from "../schema";
-import { base64Length, SHA256_HEX_LENGTH } from "./protocol";
+import {
+  arraySchema,
+  boundedStringSchema,
+  loosePlainObject,
+  nonEmptyStringSchema,
+} from "../schema";
+import {
+  MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS,
+  MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS,
+} from "./documentSyncLimits";
+import {
+  base64Length,
+  MAX_ACCESS_EVENT_NAME_LENGTH,
+  ML_DSA87_SIGNATURE_BYTES,
+  SHA256_HEX_LENGTH,
+} from "./protocol";
 
 /**
- * Shared wire arithmetic for document content-key predecessor bridges and
- * sealed DEK keyrings (#3588).
+ * Shared wire arithmetic for document content-key predecessor bridges,
+ * sealed DEK keyrings, and signed content-key bundles (#3588).
  *
  * Mirrors `containerKekKeyringWire.ts`: defines the exact sealed DEK keyring
  * length equation (`sealedDocumentContentKeyKeyringBytes(contentKeyEpoch)`)
- * and parse-time schemas consumed by `@tearleads/crypto` and by the follow-up
- * API/SDK wire cutover so every layer shares one equation.
+ * and parse-time schemas consumed by `@tearleads/crypto`, the API, and the
+ * client SDK so every layer shares one equation.
  */
 export const MAX_DOCUMENT_CONTENT_KEY_EPOCH = 65536;
 export const SEALED_DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES = 8;
@@ -35,15 +49,29 @@ export const MAX_SEALED_DOCUMENT_CONTENT_KEY_KEYRING_BASE64_LENGTH =
 
 const AES_GCM_IV_BASE64_LENGTH = base64Length(12);
 const AES_GCM_WRAPPED_DEK_BASE64_LENGTH = base64Length(32 + 16);
+const ML_DSA87_SIGNATURE_BASE64_LENGTH = base64Length(ML_DSA87_SIGNATURE_BYTES);
 
 const DocumentContentKeyArtifactVersionSchema = registerJsonSchemaFragment(
-  z.custom<number>((value) => value === 1),
+  z.custom<1>((value) => value === 1),
   { const: 1, type: "number" },
 );
 
+function integerRangeSchema(minimum: number, maximum: number) {
+  return registerJsonSchemaFragment(
+    z.custom<number>(
+      (value) =>
+        typeof value === "number" &&
+        Number.isInteger(value) &&
+        value >= minimum &&
+        value <= maximum,
+    ),
+    { maximum, minimum, type: "integer" },
+  );
+}
+
 export const DocumentContentKeyKeyringWireRecordSchema = loosePlainObject({
   contentKeyCommitment: boundedStringSchema(SHA256_HEX_LENGTH),
-  contentKeyEpoch: z.number().int().min(2).max(MAX_DOCUMENT_CONTENT_KEY_EPOCH),
+  contentKeyEpoch: integerRangeSchema(2, MAX_DOCUMENT_CONTENT_KEY_EPOCH),
   documentId: z.string(),
   iv: boundedStringSchema(AES_GCM_IV_BASE64_LENGTH),
   sealed: boundedStringSchema(
@@ -53,6 +81,10 @@ export const DocumentContentKeyKeyringWireRecordSchema = loosePlainObject({
   version: DocumentContentKeyArtifactVersionSchema,
 });
 
+export type DocumentContentKeyKeyringWireRecord = z.infer<
+  typeof DocumentContentKeyKeyringWireRecordSchema
+>;
+
 /**
  * Structural bound applied before any allocation-heavy or cryptographic work.
  * Exact length for the epoch, AEAD authentication, and per-entry commitment
@@ -60,7 +92,7 @@ export const DocumentContentKeyKeyringWireRecordSchema = loosePlainObject({
  */
 export function isDocumentContentKeyKeyringWireRecord(
   value: unknown,
-): value is Record<string, unknown> {
+): value is DocumentContentKeyKeyringWireRecord {
   return DocumentContentKeyKeyringWireRecordSchema.safeParse(value).success;
 }
 
@@ -69,22 +101,57 @@ export const DocumentContentKeyPredecessorBridgeWireRecordSchema =
     documentId: z.string(),
     iv: boundedStringSchema(AES_GCM_IV_BASE64_LENGTH),
     predecessorCommitment: boundedStringSchema(SHA256_HEX_LENGTH),
-    predecessorEpoch: z
-      .number()
-      .int()
-      .min(1)
-      .max(MAX_DOCUMENT_CONTENT_KEY_EPOCH - 1),
+    predecessorEpoch: integerRangeSchema(1, MAX_DOCUMENT_CONTENT_KEY_EPOCH - 1),
     successorCommitment: boundedStringSchema(SHA256_HEX_LENGTH),
-    successorEpoch: z.number().int().min(2).max(MAX_DOCUMENT_CONTENT_KEY_EPOCH),
+    successorEpoch: integerRangeSchema(2, MAX_DOCUMENT_CONTENT_KEY_EPOCH),
     version: DocumentContentKeyArtifactVersionSchema,
     wrappedKey: boundedStringSchema(AES_GCM_WRAPPED_DEK_BASE64_LENGTH),
     wrappingSuite: z.string(),
   });
 
+export type DocumentContentKeyPredecessorBridgeWireRecord = z.infer<
+  typeof DocumentContentKeyPredecessorBridgeWireRecordSchema
+>;
+
 export function isDocumentContentKeyPredecessorBridgeWireRecord(
   value: unknown,
-): value is Record<string, unknown> {
+): value is DocumentContentKeyPredecessorBridgeWireRecord {
   return DocumentContentKeyPredecessorBridgeWireRecordSchema.safeParse(value)
+    .success;
+}
+
+export const SignedDocumentContentKeyBundleWireRecordSchema = loosePlainObject({
+  authorizingManifestHashes: arraySchema(
+    boundedStringSchema(SHA256_HEX_LENGTH),
+    MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS,
+  ),
+  contentKeyCommitment: boundedStringSchema(SHA256_HEX_LENGTH),
+  contentKeyEpoch: integerRangeSchema(1, MAX_DOCUMENT_CONTENT_KEY_EPOCH),
+  documentId: nonEmptyStringSchema,
+  linkSetManifestHash: boundedStringSchema(SHA256_HEX_LENGTH),
+  openingContainerManifestHashes: arraySchema(
+    boundedStringSchema(SHA256_HEX_LENGTH),
+    MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS,
+  ),
+  organizationId: nonEmptyStringSchema,
+  predecessorBridgeHash: boundedStringSchema(SHA256_HEX_LENGTH).nullable(),
+  sealedKeyringHash: boundedStringSchema(SHA256_HEX_LENGTH).nullable(),
+  signature: boundedStringSchema(ML_DSA87_SIGNATURE_BASE64_LENGTH),
+  signedAt: nonEmptyStringSchema,
+  signerDeviceId: boundedStringSchema(MAX_ACCESS_EVENT_NAME_LENGTH),
+  signerKeyFingerprint: boundedStringSchema(SHA256_HEX_LENGTH),
+  signerUserId: nonEmptyStringSchema,
+  version: DocumentContentKeyArtifactVersionSchema,
+});
+
+export type SignedDocumentContentKeyBundleWireRecord = z.infer<
+  typeof SignedDocumentContentKeyBundleWireRecordSchema
+>;
+
+export function isSignedDocumentContentKeyBundleWireRecord(
+  value: unknown,
+): value is SignedDocumentContentKeyBundleWireRecord {
+  return SignedDocumentContentKeyBundleWireRecordSchema.safeParse(value)
     .success;
 }
 

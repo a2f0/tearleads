@@ -13,7 +13,7 @@ import type { DocumentOutgoingUpdate } from "@tearleads/validators/request";
 import type { DocumentBaselineStageStatusResponse } from "@tearleads/validators/response";
 import { and, asc, eq } from "drizzle-orm";
 import { routeApp } from "../../src/routeApp";
-import { CONTENT_KEY_COMMITMENT_FIXTURE } from "./documentEnvelopeFixture";
+import { fixtureDocumentContentKeyCommitment } from "./signedDocumentContentKeyBundleFixture";
 
 function stageRequest(
   owner: TestUser,
@@ -31,7 +31,7 @@ function stageRequest(
   });
 }
 
-export function openStage(
+export async function openStage(
   owner: TestUser,
   documentId: string,
   stage: {
@@ -47,7 +47,11 @@ export function openStage(
     {
       baselineId: stage.baselineId,
       contentKeyCommitment:
-        stage.contentKeyCommitment ?? CONTENT_KEY_COMMITMENT_FIXTURE,
+        stage.contentKeyCommitment ??
+        (await fixtureDocumentContentKeyCommitment(
+          documentId,
+          stage.contentKeyEpoch,
+        )),
       contentKeyEpoch: stage.contentKeyEpoch,
     },
   );

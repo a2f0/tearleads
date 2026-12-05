@@ -219,7 +219,9 @@ async function loadHistoricalBundle(
   if (!storedBundle) {
     throw new DocumentMutationError("Document content-key bundle missing", 409);
   }
-  return toContentKeyBundleResponse(storedBundle);
+  return toContentKeyBundleResponse(storedBundle, undefined, {
+    includeSealedKeyring: false,
+  });
 }
 
 /**

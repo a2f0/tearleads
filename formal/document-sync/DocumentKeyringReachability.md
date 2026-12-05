@@ -18,26 +18,16 @@ epoch's stored `contentKeyCommitment`, fall back to historical folder wraps
 (`UseWrapBackstop`) if a dishonest rotator poisoned a bridge or keyring, and
 repair poisoned keyrings on their next honest rotation.
 
-> [!NOTE]
-> The production seams mapped below cover the `@tearleads/crypto` and
-> `@tearleads/validators` cryptographic foundation plus Option 2B
-> cross-boundary ML-KEM wrapping, carried multi-linked rekeys
-> (`CarryMultiLinkedFolders`), and whole-path public currency
-> (`RequireFolderPathCurrent`) in the API and client SDK. The remaining Option
-> C1 wire integration (persisting DEK predecessor bridges, sealed DEK keyrings,
-> device-signed bundles, and `UseWrapBackstop` over
-> `GET /documents/:documentId/dek-log`) follows in the next `#3588` PR.
-
 ## Production Mapping
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `CrossBoundaryRotate` / `CanWrapTarget` | [`wrapContentKeyToContainerPublicKey`](../../packages/crypto/src/envelopes/mlKemContentKeyEnvelope.ts), [`verifiedDocumentWrapTargets`](../../packages/client-sdk/src/data/documents/shared/projection/projectionTargets.ts), [`resolveDocumentWriterProjectionWithoutPolicyEvidence`](../../packages/api/src/workflows/documents/writerProjection.ts), [`signDocumentContentKeyBundle`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyBundle.ts), and [`verifyDocumentContentKeyBundle`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyBundle.ts) |
+| `CrossBoundaryRotate` / `CanWrapTarget` | [`wrapContentKeyToContainerPublicKey`](../../packages/crypto/src/envelopes/mlKemContentKeyEnvelope.ts), [`verifiedDocumentWrapTargets`](../../packages/client-sdk/src/data/documents/shared/projection/projectionTargets.ts), [`resolveDocumentWriterProjectionWithoutPolicyEvidence`](../../packages/api/src/workflows/documents/writerProjection.ts), [`signDocumentContentKeyBundle`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyBundle.ts), [`verifyDocumentContentKeyBundle`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyBundle.ts), and [`verifyDocumentContentKeyBundleAuthorization`](../../packages/client-sdk/src/data/keyingProjectionVerification/document/documentContentKeyBundleVerification.ts) |
 | `RequireFolderPathCurrent` | [`assertDocumentKekPathsCurrent`](../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekCurrency.ts), [`verifyLinkedContainerPublicPaths`](../../packages/client-sdk/src/data/keyingProjectionVerification/document/linkedContainerPublicPaths.ts), and [`assertLinkedContainerPublicPathsConsistentWithDocument`](../../packages/client-sdk/src/data/keyingProjectionVerification/document/linkedContainerPublicPaths.ts) |
-| `bridgeIntact` | [`createDocumentContentKeyPredecessorBridge`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyPredecessor.ts) and [`unwrapDocumentContentKeyPredecessorBridge`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyPredecessor.ts) |
-| `keyringHonest` | [`sealDocumentContentKeyKeyring`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyKeyring.ts), [`openDocumentContentKeyKeyring`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyKeyring.ts), and [`assertSealedDocumentContentKeyKeyringLength`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyKeyring.ts) |
-| `CheckCommitment` / `ReaderOpen` | [`deriveDocumentContentKeyCommitment`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyCommitment.ts), [`assertDocumentContentKeyMatchesCommitment`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyCommitment.ts), and [`verifyDocumentContentKeyKeyringEntry`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyKeyring.ts) |
-| `HeldFromWraps` / `Recoverable` | [`unwrapContentKeyFromContainerKek`](../../packages/crypto/src/envelopes/mlKemContentKeyEnvelope.ts) and [`openDocumentContentKeyKeyring`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyKeyring.ts) |
+| `bridgeIntact` | [`createDocumentContentKeyPredecessorBridge`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyPredecessor.ts), [`unwrapDocumentContentKeyPredecessorBridge`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyPredecessor.ts), and [`sealRotatedDocumentContentKeyBundleArtifacts`](../../packages/client-sdk/src/data/documents/shared/documentDek/documentDekSealing.ts) |
+| `keyringHonest` | [`sealDocumentContentKeyKeyring`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyKeyring.ts), [`openDocumentContentKeyKeyring`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyKeyring.ts), [`assertSealedDocumentContentKeyKeyringLength`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyKeyring.ts), and [`openVerifiedDocumentKeyringEntries`](../../packages/client-sdk/src/data/documents/shared/documentDek/documentDekSealing.ts) |
+| `CheckCommitment` / `ReaderOpen` | [`deriveDocumentContentKeyCommitment`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyCommitment.ts), [`assertDocumentContentKeyMatchesCommitment`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyCommitment.ts), [`verifyDocumentContentKeyKeyringEntry`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyKeyring.ts), and [`resolveHistoricalContentKeysFromCurrentKeyring`](../../packages/client-sdk/src/workflows/documents/syncPlan/syncHistoricalContentKeys.ts) |
+| `HeldFromWraps` / `UseWrapBackstop` / `Recoverable` | [`unwrapContentKeyFromContainerKek`](../../packages/crypto/src/envelopes/mlKemContentKeyEnvelope.ts), [`createDocumentDekLogRoute`](../../packages/api/src/routes/documents/dekLog.ts), [`recoverDocumentDekHistoryFromLog`](../../packages/client-sdk/src/data/documents/shared/documentDek/documentDekRecovery.ts), and [`applyDekLogFallbackToFailedEpochs`](../../packages/client-sdk/src/workflows/documents/syncPlan/syncHistoricalContentKeys.ts) |
 
 ## Registered configurations
 

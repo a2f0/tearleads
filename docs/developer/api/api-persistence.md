@@ -119,9 +119,17 @@ encrypted content. The stored shapes enforce:
   encapsulate under ML-KEM-1024 to the target container's signed
   `containerKeyPublicKey` (`kemCipherText` + HKDF-SHA-256 + AES-256-GCM) and
   authenticate the suite, object id, content-key epoch, target, and public-key
-  fingerprint as HKDF info and AES-GCM associated data. Switching away from the
-  legacy symmetric AES-GCM content-key wrap suite (`#3588`) is a reset-only
-  format break requiring the reset above and fresh client databases.
+  fingerprint as HKDF info and AES-GCM associated data. Each document
+  content-key epoch also stores its write-once ML-DSA-87
+  `signed_bundle` (committing to `openingContainerManifestHashes`,
+  `authorizingManifestHashes`, `contentKeyCommitment`, `predecessorBridgeHash`,
+  and `sealedKeyringHash`) and, for epochs `>= 2`, its `predecessor_bridge` and
+  fixed-width `sealed_keyring` (`0025_document_content_key_bundles.sql`), served
+  through writer projections and paginated `GET /documents/{documentId}/dek-log`.
+  Migration `0025` adds `signed_bundle` as `NOT NULL` with no default and
+  replaces the legacy symmetric wrap suite (`#3588` Options 2B and C1): it fails
+  on databases holding old epoch rows and requires the reset above and fresh
+  client databases.
 - Each document content-key epoch stores the
   [content-key commitment](../../glossary/keys.md#content-key-commitment) its
   opening bundle declared, and every document update envelope names it

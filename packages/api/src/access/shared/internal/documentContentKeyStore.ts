@@ -13,12 +13,19 @@ import {
 import type { ContentKeyStoreCarriedState } from "./contentKeyStoreTypes";
 import {
   documentContentKeyBundleCacheKey,
+  getDocumentContentKeyEpochKeyring,
+  listDocumentContentKeyEpochPage,
+  listDocumentContentKeyTargetsByEpochIds,
   loadDocumentContentKeyBundle,
   loadDocumentContentKeyBundles,
   loadDocumentContentKeyEpochRow,
   loadLatestDocumentContentKeyEpochRow,
   toStoredBundle,
 } from "./documentContentKeyBundleReads";
+import {
+  type PreparedDocumentContentKeyEpoch,
+  verifyNewDocumentContentKeyEpochBundle,
+} from "./documentContentKeyBundleVerification";
 import {
   addDocumentContentKeyTargetsToExistingBundle,
   insertDocumentContentKeyEpochRow,
@@ -28,10 +35,7 @@ import {
   type StoreDocumentContentKeyBundleInput,
   staleBundle,
 } from "./documentContentKeyBundleWrites";
-import {
-  type DocumentContentKeyEpochPlan,
-  planDocumentContentKeyEpoch,
-} from "./documentContentKeyEpochPlan";
+import { planDocumentContentKeyEpoch } from "./documentContentKeyEpochPlan";
 import {
   assertStoredTargetsMatchCurrent,
   assertSubmittedTargetsMatchCurrent,
@@ -52,14 +56,25 @@ import {
   type DocumentKekTargetsRead,
 } from "./documentKekTargets";
 
-export { documentContentKeyBundleCacheKey };
+export {
+  documentContentKeyBundleCacheKey,
+  getDocumentContentKeyEpochKeyring,
+  listDocumentContentKeyEpochPage,
+  listDocumentContentKeyTargetsByEpochIds,
+};
 
 export async function getDocumentContentKeyBundle(
   documentId: string,
   contentKeyEpoch: number,
   executor: DatabaseSession,
+  options?: { readonly includeSealedKeyring?: boolean | undefined },
 ): Promise<StoredDocumentContentKeyBundle | null> {
-  return loadDocumentContentKeyBundle(documentId, contentKeyEpoch, executor);
+  return loadDocumentContentKeyBundle(
+    documentId,
+    contentKeyEpoch,
+    executor,
+    options,
+  );
 }
 
 export async function getDocumentContentKeyBundles(
@@ -225,7 +240,7 @@ const documentContentKeyStore = createContentKeyStore<
   typeof documentContentKeyEpochs.$inferSelect,
   StoredDocumentContentKeyBundle,
   CurrentDocumentKekTargets,
-  DocumentContentKeyEpochPlan
+  PreparedDocumentContentKeyEpoch
 >({
   // A concurrent writer can commit an epoch first. The loser must refetch and
   // rebuild through the client's coded stateStale retry path.
@@ -248,8 +263,8 @@ const documentContentKeyStore = createContentKeyStore<
     }),
   loadEpochRow: loadDocumentContentKeyEpochRow,
   loadLatestEpochRow: loadLatestDocumentContentKeyEpochRow,
-  prepareStore: ({ currentTargets, input, latestBundle }) =>
-    planDocumentContentKeyEpoch({
+  prepareStore: async ({ currentTargets, input, latestBundle }) => {
+    const plan = planDocumentContentKeyEpoch({
       contentKeyEpoch: input.contentKeyEpoch,
       latestContentKeyEpoch: latestBundle?.contentKeyEpoch ?? null,
       latestTargetsStillCurrent: () =>
@@ -258,7 +273,26 @@ const documentContentKeyStore = createContentKeyStore<
           bundle: latestBundle,
           currentTargets,
         }),
-    }),
+    });
+    if (plan.kind === "carry") {
+      return { kind: "carry" };
+    }
+    return verifyNewDocumentContentKeyEpochBundle({
+      actorUserId: input.actorUserId,
+      contentKeyCommitment: input.contentKeyCommitment,
+      contentKeyEpoch: input.contentKeyEpoch,
+      currentTargets,
+      documentId: input.documentId,
+      expectedAuthorizingManifestHashes:
+        input.expectedAuthorizingManifestHashes,
+      plan,
+      predecessorBridge: input.predecessorBridge,
+      previousBundle: latestBundle,
+      resolveSignerPublicKey: input.resolveSignerPublicKey,
+      sealedKeyring: input.sealedKeyring,
+      signedBundle: input.signedBundle,
+    });
+  },
   reconcileExistingBundle: ({
     existingBundle,
     executor,
@@ -408,7 +442,12 @@ export async function requireAndRefreshCurrentDocumentContentKeyBundle(input: {
         ? refreshedBundle
         : await addDocumentContentKeyTargetsToExistingBundle({
             existingBundle: bundle,
-            nextBundle: refreshedBundle,
+            nextBundle: {
+              ...refreshedBundle,
+              predecessorBridge: undefined,
+              sealedKeyring: undefined,
+              signedBundle: undefined,
+            },
             executor,
           });
     assertStoredTargetsMatchCurrent({

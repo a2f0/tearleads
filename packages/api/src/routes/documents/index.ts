@@ -6,6 +6,7 @@ import type { ApiServiceRuntime } from "../../services/runtime";
 import { createDocumentAttachmentsRoute } from "./attachments";
 import { createDocumentAttributionRoute } from "./attribution";
 import { createDocumentBaselineStagesRoute } from "./baselineStages";
+import { createDocumentDekLogRoute } from "./dekLog";
 import { createDocumentMutationsRoute } from "./mutations";
 import { createDocumentWriterProjectionRoute } from "./writerProjection";
 
@@ -33,6 +34,10 @@ export function createDocumentsRouter({
   documentsRouter.route(
     "/",
     createDocumentBaselineStagesRoute({ requireAuth, runtime }),
+  );
+  documentsRouter.route(
+    "/",
+    createDocumentDekLogRoute({ requireAuth, runtime }),
   );
   documentsRouter.route(
     "/",

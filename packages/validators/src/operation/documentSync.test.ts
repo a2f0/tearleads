@@ -17,11 +17,15 @@ import {
   operationRoutePath,
 } from "./definition";
 import {
+  DocumentDekLogQuerySchema,
   DocumentSyncPathParamsSchema,
   documentSyncOperation,
+  getDocumentDekLogOperation,
+  isGetDocumentDekLogOperationResponse,
   queryDocumentPullsOperation,
 } from "./documentSync";
 import { createOpenApiDocument } from "./openApi";
+import { createSignedDocumentContentKeyBundleFixture } from "./openApiTestFixtures";
 
 test("document sync operation owns its HTTP contract metadata", () => {
   expect(documentSyncOperation.id).toBe("documents.sync");
@@ -121,6 +125,57 @@ test("operation definitions preserve schema identity", () => {
   });
 
   expect(operation.responses[200]).toBe(schema);
+});
+
+test("document DEK log operation bounds query epochs and enforces at most one sealed keyring per page", () => {
+  expect(getDocumentDekLogOperation.id).toBe("documents.dekLog.get");
+  expect(getDocumentDekLogOperation.method).toBe("GET");
+  expect(getDocumentDekLogOperation.path).toBe(
+    "/documents/{documentId}/dek-log",
+  );
+  expect(
+    DocumentDekLogQuerySchema.safeParse({ afterKeyEpoch: "1" }).success,
+  ).toBe(true);
+  expect(
+    DocumentDekLogQuerySchema.safeParse({ afterKeyEpoch: "0" }).success,
+  ).toBe(false);
+  const keyring = {
+    contentKeyCommitment: "c".repeat(64),
+    contentKeyEpoch: 2,
+    documentId: "doc-1",
+    iv: "A".repeat(16),
+    sealed: "A".repeat(120),
+    sealingSuite:
+      "tearleads.document.content-key-keyring.aes-256-gcm-current-dek",
+    version: 1 as const,
+  };
+  const epochEntry = (epoch: number, sealedKeyring: typeof keyring | null) => ({
+    contentKeyCommitment: "c".repeat(64),
+    contentKeyEpoch: epoch,
+    linkSetManifestHash: "a".repeat(64),
+    predecessorBridge: null,
+    sealedKeyring,
+    signedBundle: createSignedDocumentContentKeyBundleFixture({
+      contentKeyEpoch: epoch,
+      documentId: "doc-1",
+    }),
+    targetHash: "target-hash",
+    targets: [],
+  });
+  expect(
+    isGetDocumentDekLogOperationResponse({
+      documentId: "doc-1",
+      epochs: [epochEntry(1, null), epochEntry(2, keyring)],
+      hasMore: false,
+    }),
+  ).toBe(true);
+  expect(
+    isGetDocumentDekLogOperationResponse({
+      documentId: "doc-1",
+      epochs: [epochEntry(2, keyring), epochEntry(3, keyring)],
+      hasMore: false,
+    }),
+  ).toBe(false);
 });
 
 test("operation definitions reject bodies for undeclared failure statuses", () => {

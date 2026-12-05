@@ -1,6 +1,9 @@
 import type {
+  DocumentContentKeyKeyring,
+  DocumentContentKeyPredecessorBridge,
   DocumentContentKeyTarget,
   KeyingCanonicalJson,
+  SignedDocumentContentKeyBundle,
   WriteHeader,
 } from "@tearleads/crypto";
 import {
@@ -46,6 +49,16 @@ import {
  *   of the content key that the bundle opening the epoch declared. It never
  *   changes: a link that adds targets must repeat it, and every update of the
  *   epoch must carry it in its signed encrypted envelope.
+ * - `predecessorBridge`: Write-once AES-256-GCM wrap of epoch `e - 1`'s DEK
+ *   under epoch `e`'s DEK (`null` at epoch 1, non-null for `e >= 2`).
+ * - `sealedKeyring`: Write-once AES-256-GCM sealed keyring carrying all
+ *   predecessor DEKs `1..(e - 1)` (`null` at epoch 1, non-null for `e >= 2`).
+ * - `signedBundle`: Write-once ML-DSA-87 writer-signed content-key bundle that
+ *   opened this epoch, committing to `contentKeyCommitment`,
+ *   `linkSetManifestHash`, `openingContainerManifestHashes`, and the hashes of
+ *   `predecessorBridge` and `sealedKeyring`.
+ * - `bundleHash`: Domain hash of `signedBundle` for fast equality and retry
+ *   checks.
  *
  * Indexes:
  * - `(documentId, contentKeyEpoch)` is unique because a document can have only
@@ -62,6 +75,13 @@ export const documentContentKeyEpochs = pgTable(
     linkSetManifestHash: text("link_set_manifest_hash").notNull(),
     targetHash: text("target_hash").notNull(),
     contentKeyCommitment: text("content_key_commitment").notNull(),
+    predecessorBridge:
+      jsonb("predecessor_bridge").$type<DocumentContentKeyPredecessorBridge>(),
+    sealedKeyring: jsonb("sealed_keyring").$type<DocumentContentKeyKeyring>(),
+    signedBundle: jsonb("signed_bundle")
+      .$type<SignedDocumentContentKeyBundle>()
+      .notNull(),
+    bundleHash: text("bundle_hash").notNull(),
   },
   (table) => [
     uniqueIndex("document_content_key_epochs_document_epoch_idx").on(

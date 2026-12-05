@@ -31,6 +31,7 @@ test("decryptable poison outranks an unavailable raw-history sibling", async () 
   try {
     const fixture = await createMaterializedSyncFixture();
     const currentBundle = await sealContentKeyBundle({
+      author: fixture.author,
       bundle: fixture.writerProjection.contentKeyBundle,
       contentKey: fixture.contentKey,
       contentKeyEpoch: 3,
@@ -133,6 +134,7 @@ test("an unresolved update does not outrank raw-history availability", async () 
   try {
     const fixture = await createMaterializedSyncFixture();
     const currentBundle = await sealContentKeyBundle({
+      author: fixture.author,
       bundle: fixture.writerProjection.contentKeyBundle,
       contentKey: fixture.contentKey,
       contentKeyEpoch: 3,

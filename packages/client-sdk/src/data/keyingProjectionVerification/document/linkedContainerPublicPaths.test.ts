@@ -1,28 +1,19 @@
 import { expect, test } from "bun:test";
 import {
-  type ContainerAccessEventBody,
-  computeDocumentContentKeyTargetHash,
   deriveContainerKekWrappingPublicKey,
   KeyingVerificationError,
   unwrapContentKeyFromContainerKek,
 } from "@tearleads/crypto";
-import {
-  createVerifiedContainerAccessEvent,
-  createVerifiedDocumentAccessEvent,
-} from "@tearleads/crypto/access-event-test-fixtures";
-import { fixtureHash } from "@tearleads/crypto/canonical-test-fixtures";
-import { createContainerManifestFixture } from "@tearleads/crypto/container-access-test-fixtures";
-import { createDocumentLinkSetManifestFixture } from "@tearleads/crypto/document-link-set-manifest-test-fixtures";
-import { createTestExecSql } from "@tearleads/test-utils";
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
 import {
-  createScenario,
-  grantBy,
   manifestBundle,
   ORGANIZATION_ID,
   ROOT_ID,
-  successor,
 } from "../../../../test/helpers/data/ancestorCitationScenario";
+import {
+  createCoLinkedFixture,
+  withCoLinkedTestDb as withTestDb,
+} from "../../../../test/helpers/data/coLinkedPublicPathFixture";
 import { wrapBlobContentKey } from "../../blobs/attachments/projection";
 import {
   assertDocumentKekPathsCurrent,
@@ -31,209 +22,6 @@ import {
 import { buildRotatedDocumentContentKeyBundle } from "../../documents/shared/projection";
 import { openPrincipalPolicyBundleReader } from "../../persistence/principalPolicy/principalPolicyBundleRepository";
 import { verifyDocumentWriterProjection } from "./documentProjectionVerification";
-
-async function withTestDb<T>(
-  name: string,
-  run: (
-    execSql: Awaited<ReturnType<typeof createTestExecSql>>["execSql"],
-  ) => Promise<T>,
-): Promise<T> {
-  const database = await createTestExecSql(name);
-  try {
-    return await run(database.execSql);
-  } finally {
-    database.close();
-  }
-}
-
-async function createCoLinkedFixture() {
-  const scenario = await createScenario();
-  const { alice, resolveUserKey, root1, root2 } = scenario;
-  const childBKekV1 = crypto.getRandomValues(new Uint8Array(32));
-  const childBKekV2 = crypto.getRandomValues(new Uint8Array(32));
-  const childBId = "co-linked-folder-b";
-  const [childBPkV1, childBPkV2] = await Promise.all([
-    deriveContainerKekWrappingPublicKey({
-      containerId: childBId,
-      keyMaterial: childBKekV1,
-    }),
-    deriveContainerKekWrappingPublicKey({
-      containerId: childBId,
-      keyMaterial: childBKekV2,
-    }),
-  ]);
-
-  // Child B created under root1 (epoch 1) — stale once root advances to root2.
-  const childB1Body: ContainerAccessEventBody = {
-    containerKeyEpochId: "child-b-key-1",
-    containerKeyPublicKey: childBPkV1,
-    directGrants: [],
-    eventType: "container.create",
-    metadataDocumentId: `${childBId}-metadata-document`,
-    parentContainerId: ROOT_ID,
-    parentManifestHash: root1.manifestHash,
-    referencedPrincipalHeads: [],
-    referencedUserDeviceHeads: [],
-    systemSlot: null,
-  };
-  const childB1 = await createContainerManifestFixture({
-    containerId: childBId,
-    containerKeyEpochId: "child-b-key-1",
-    containerKeyPublicKey: childBPkV1,
-    directGrants: [],
-    event: await createVerifiedContainerAccessEvent({
-      body: childB1Body,
-      dependencyManifestHashes: [root1.manifestHash],
-      objectId: childBId,
-      organizationId: ORGANIZATION_ID,
-      previousManifestHash: null,
-      signer: alice.keyPair,
-      signerUserId: alice.userId,
-    }),
-    organizationId: ORGANIZATION_ID,
-    parentContainerId: ROOT_ID,
-    parentManifestHash: root1.manifestHash,
-    signer: alice.keyPair,
-    signerUserId: alice.userId,
-  });
-
-  // Child B rekeyed under root2 (epoch 2) — KEK-current under root2.
-  const childB2 = await successor({
-    body: {
-      containerKeyEpochId: "child-b-key-2",
-      containerKeyPublicKey: childBPkV2,
-      eventType: "container.rekey",
-      keyringHash: await fixtureHash("child-b-keyring-2"),
-      parentManifestHash: root2.manifestHash,
-      predecessorBridgeHash: await fixtureHash("child-b-bridge-2"),
-      referencedPrincipalHeads: [],
-      referencedUserDeviceHeads: [],
-    },
-    cited: [root2.manifestHash],
-    previous: childB1,
-    signer: alice,
-    state: () => ({
-      containerKeyEpochId: "child-b-key-2",
-      parentManifestHash: root2.manifestHash,
-    }),
-  });
-
-  // Harmless grant on root2 -> root3 preserving root2's containerKeyEpochId ("root-key-2").
-  const root3 = await grantBy({
-    cited: [root2.manifestHash],
-    previous: root2,
-    signer: alice,
-    subjectId: "bob",
-  });
-
-  const documentId = "doc-co-linked-public-paths";
-  const createLinkDoc = async (parent: typeof root1, leaf: typeof childB1) =>
-    createDocumentLinkSetManifestFixture({
-      documentId,
-      epoch: 1,
-      event: await createVerifiedDocumentAccessEvent({
-        body: {
-          blobRewraps: [],
-          containerId: childBId,
-          containerManifestHash: leaf.manifestHash,
-          eventType: "document.link",
-        },
-        dependencyManifestHashes: [
-          parent.manifestHash,
-          leaf.manifestHash,
-        ].sort(),
-        objectId: documentId,
-        organizationId: ORGANIZATION_ID,
-        previousManifestHash: null,
-        signer: alice.keyPair,
-        signerUserId: alice.userId,
-      }),
-      linkedContainerIds: [childBId],
-      organizationId: ORGANIZATION_ID,
-    });
-  const d1 = await createLinkDoc(root1, childB1);
-
-  const buildProjection = async (input: {
-    readonly documentManifest?: typeof d1;
-    readonly historyBundles: readonly (typeof root1)[];
-    readonly publicPath: readonly (typeof root1)[];
-    readonly targetEpoch: number;
-    readonly targetManifest: typeof childB1;
-  }): Promise<DocumentWriterProjectionResponse> => {
-    const docManifest = input.documentManifest ?? d1;
-    const target = {
-      containerId: input.targetManifest.state.containerId,
-      containerKeyEpoch: input.targetEpoch,
-      containerKeyEpochId:
-        input.targetManifest.state.containerKeyEpochId ?? "missing",
-      containerManifestHash: input.targetManifest.manifestHash,
-    };
-    const targetHash = await computeDocumentContentKeyTargetHash([target]);
-    return {
-      authorizingContainerPaths: [],
-      contentKeyBundle: {
-        contentKeyCommitment: "c".repeat(64),
-        contentKeyEpoch: 1,
-        documentId,
-        linkSetManifestHash: docManifest.manifestHash,
-        targetHash,
-        targets: [
-          {
-            ...target,
-            wrappedKey: "A".repeat(64),
-            wrappingMetadata: {
-              kemCipherText: `${"A".repeat(2091)}=`,
-              suite:
-                "tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek",
-            },
-          },
-        ],
-      },
-      contentKeyBundleStale: true,
-      documentContainerManifestHistory:
-        input.historyBundles.map(manifestBundle),
-      documentId,
-      documentKekTargets: {
-        documentId,
-        documentKeyTargetHash: targetHash,
-        linkSetManifestHash: docManifest.manifestHash,
-        linkedContainerKeyEpochIds: [target.containerKeyEpochId],
-        linkedContainerManifestHashes: [target.containerManifestHash],
-        targets: [target],
-      },
-      documentManifest: manifestBundle(docManifest),
-      documentManifestContainerPaths: [[root1, childB1].map(manifestBundle)],
-      documentManifestHistory: [],
-      linkedContainerPublicPaths: [
-        {
-          containerId: childBId,
-          containerKeyEpoch: input.targetEpoch,
-          path: input.publicPath.map(manifestBundle),
-        },
-      ],
-      policyEvidence: {
-        groups: [],
-        organization: null,
-        organizationPayloads: [],
-      },
-    };
-  };
-
-  return {
-    buildProjection,
-    childB1,
-    childB2,
-    childBId,
-    childBKekV1,
-    childBKekV2,
-    createLinkDoc,
-    documentId,
-    resolveUserKey,
-    root1,
-    root2,
-    root3,
-  };
-}
 
 test("current co-linked public path verifies across parent grants and wraps document and blob keys", async () => {
   const f = await createCoLinkedFixture();
@@ -255,10 +43,42 @@ test("current co-linked public path verifies across parent grants and wraps docu
     expect(() => assertDocumentKekPathsCurrent(projection)).not.toThrow();
 
     // Document DEK rotation wraps cleanly to childB2's verified ML-KEM public key.
+    // Supply a synthetic authorizing path for the root so bundle signing has
+    // an authorizing path ref while childB2 stays strictly public-only.
     const freshDocDek = crypto.getRandomValues(new Uint8Array(32));
     const rotatedBundle = await buildRotatedDocumentContentKeyBundle({
+      author: f.aliceAuthor,
       contentKey: freshDocDek,
-      writerProjection: projection,
+      organizationId: ORGANIZATION_ID,
+      priorContentKey: f.priorContentKey,
+      signedAt: "2026-12-04T00:00:00.000Z",
+      writerProjection: {
+        ...projection,
+        authorizingContainerPaths: [
+          {
+            containerId: ROOT_ID,
+            containerKeks: [
+              {
+                accessManifestHash: f.root3.manifestHash,
+                containerId: ROOT_ID,
+                containerKeyEpoch: 2,
+                containerKeyEpochId:
+                  f.root3.state.containerKeyEpochId ?? "root-key-2",
+                containerManifestHistory: [],
+                keyEpoch: {},
+                keyEpochHash: "a".repeat(64),
+                keyTargetHash: "b".repeat(64),
+                keyring: null,
+                parentContainerKeyEpochId: null,
+                recipientTargets: [],
+                wraps: [],
+              },
+            ],
+            organizationId: ORGANIZATION_ID,
+            path: [manifestBundle(f.root3)],
+          },
+        ],
+      },
     });
     const [docEnvelope] = rotatedBundle.targets;
     if (!docEnvelope) throw new Error("Expected document envelope");
@@ -345,7 +165,11 @@ test("stale co-linked public path allows verification for reads but refuses wrap
     );
     await expect(
       buildRotatedDocumentContentKeyBundle({
+        author: f.aliceAuthor,
         contentKey: crypto.getRandomValues(new Uint8Array(32)),
+        organizationId: ORGANIZATION_ID,
+        priorContentKey: f.priorContentKey,
+        signedAt: "2026-12-04T00:00:00.000Z",
         writerProjection: staleProjection,
       }),
     ).rejects.toBeInstanceOf(ContainerKekRepairInaccessibleError);

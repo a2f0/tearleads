@@ -60,6 +60,7 @@ import {
 } from "./documentMutations";
 import {
   documentSyncOperation,
+  getDocumentDekLogOperation,
   queryDocumentPullsOperation,
 } from "./documentSync";
 import { getHealthOperation } from "./health";
@@ -253,6 +254,7 @@ export const protocolOperations: readonly [
   typeof suspendRootIdentityOperation,
   typeof liftRootIdentitySuspensionOperation,
   typeof documentSyncOperation,
+  typeof getDocumentDekLogOperation,
   typeof queryDocumentPullsOperation,
 ] = [
   getHealthOperation,
@@ -356,5 +358,6 @@ export const protocolOperations: readonly [
   suspendRootIdentityOperation,
   liftRootIdentitySuspensionOperation,
   documentSyncOperation,
+  getDocumentDekLogOperation,
   queryDocumentPullsOperation,
 ];

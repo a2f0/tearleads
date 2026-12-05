@@ -17,6 +17,7 @@ import {
   rotateRootKekKeyringFixture,
   tamperSealedKeyring,
 } from "../../../../../test/helpers/data/keyringRotationFixtures";
+import { placeholderSignedDocumentContentKeyBundle } from "../../../../../test/helpers/data/signedContentKeyBundleFixture";
 import {
   ContainerKekHistoryUnavailableError,
   collectContainerKeksForDocumentSync,
@@ -73,15 +74,26 @@ async function wrapContentKeyToEpoch1(rotated: KeyringRotationFixture) {
     containerManifestHash: rotated.successor.accessManifestHash,
     ...wrapped,
   };
-  const bundle = {
-    contentKeyCommitment: await deriveDocumentContentKeyCommitment({
-      contentKey,
-      contentKeyEpoch: 1,
-      documentId,
-    }),
+  const contentKeyCommitment = await deriveDocumentContentKeyCommitment({
+    contentKey,
     contentKeyEpoch: 1,
     documentId,
-    linkSetManifestHash: await fixtureHash("history-link-set"),
+  });
+  const linkSetManifestHash = await fixtureHash("history-link-set");
+  const bundle = {
+    contentKeyCommitment,
+    contentKeyEpoch: 1,
+    documentId,
+    linkSetManifestHash,
+    predecessorBridge: null,
+    sealedKeyring: null,
+    signedBundle: placeholderSignedDocumentContentKeyBundle({
+      contentKeyCommitment,
+      contentKeyEpoch: 1,
+      documentId,
+      linkSetManifestHash,
+      openingContainerManifestHashes: [target.containerManifestHash],
+    }),
     targetHash: await computeDocumentContentKeyTargetHash([
       targetEnvelopeReference(target),
     ]),

@@ -25,7 +25,6 @@ import { markStoredDocumentManifest } from "../markStoredDocumentManifest";
 import {
   appendAtomicRotationBaseline,
   assertAtomicRotationBaselineCoversCommittedFrontier,
-  assertBaselinelessUnlinkHasEmptyCommittedFrontier,
   requireMutationRotationBaseline,
   stagedBaselineRequest,
 } from "./atomicRotationBaseline";
@@ -152,21 +151,28 @@ async function advanceDocumentLinkSet(input: {
         stage: stagedBaselineRequest(input),
       },
     );
-  } else if (input.eventType === "document.unlink") {
-    await assertBaselinelessUnlinkHasEmptyCommittedFrontier(input.executor, {
-      documentId: input.documentId,
-    });
-  } else {
+  } else if (input.eventType === "document.link") {
     await assertLinkKeepsCommittedContentKeyEpoch({
       contentKeyEpoch: input.request.contentKeyBundle.contentKeyEpoch,
       documentId: input.documentId,
       executor: input.executor,
     });
   }
+  // Under Option C1 (#3588), baseline-free unlinks rotate the content-key
+  // epoch with a verified signedBundle + predecessorBridge + sealedKeyring,
+  // enforced by storeDocumentContentKeyBundleInTransaction below.
   const contentKeyBundle = await storeDocumentContentKeyBundleInTransaction(
     toStoredContentKeyBundleInput(
       input.documentId,
       input.request.contentKeyBundle,
+      {
+        actorUserId: input.userId,
+        executor: input.executor,
+        expectedAuthorizingManifestHashes:
+          input.request.authorizingContainerPathRefs.flatMap((path) =>
+            path.map((ref) => ref.manifestHash),
+          ),
+      },
     ),
     input.executor,
   );

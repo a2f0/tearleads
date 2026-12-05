@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
+import { placeholderSignedDocumentContentKeyBundle } from "../../../../test/helpers/data/signedContentKeyBundleFixture";
 import type { ContainerMetadataRecord } from "../../../data/persistence/container-contents/containerContentsPersistence";
 import type { ContainerRecord } from "../../../data/persistence/container-contents/containerPersistence";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
@@ -72,6 +73,16 @@ function createMetadataWriterProjection(
       contentKeyEpoch: 1,
       documentId,
       linkSetManifestHash: manifestHash,
+      predecessorBridge: null,
+      sealedKeyring: null,
+      signedBundle: placeholderSignedDocumentContentKeyBundle({
+        contentKeyCommitment: "c".repeat(64),
+        contentKeyEpoch: 1,
+        documentId,
+        linkSetManifestHash: "a".repeat(64),
+        openingContainerManifestHashes: ["b".repeat(64)],
+        organizationId: "org-1",
+      }),
       targetHash,
       targets: [],
     },

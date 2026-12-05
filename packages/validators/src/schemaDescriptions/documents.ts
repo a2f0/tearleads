@@ -61,6 +61,12 @@ describeSchema(
       "The epoch's content-key commitment: an HKDF output of the wrapped key. It opens an epoch and must repeat the stored one when a link adds targets.",
     linkSetManifestHash:
       "Document link-set manifest the targets were derived from.",
+    predecessorBridge:
+      "Required non-null when opening epoch >= 2; omitted or null at epoch 1 and on same-epoch additive links.",
+    sealedKeyring:
+      "Required non-null when opening epoch >= 2; omitted or null at epoch 1 and on same-epoch additive links.",
+    signedBundle:
+      "Writer-signed content-key bundle required when opening any new epoch; optional on same-epoch additive links.",
     targetHash:
       "Target hash the wraps must match; the API derives it from verified access state.",
   },
@@ -74,6 +80,12 @@ describeSchema(
       "The epoch's content-key commitment; every update of the epoch carries it in its signed envelope.",
     linkSetManifestHash:
       "Document link-set manifest the targets were derived from.",
+    predecessorBridge:
+      "Write-once predecessor DEK bridge for epoch >= 2, or null at epoch 1.",
+    sealedKeyring:
+      "Sealed predecessor DEK keyring for epoch >= 2 on writer projections, or null at epoch 1 and on historical sync-page bundles.",
+    signedBundle:
+      "Write-once ML-DSA-87 writer-signed commitment that opened this content-key epoch.",
     targetHash: "Hash of the key target set the wraps cover.",
   },
 );

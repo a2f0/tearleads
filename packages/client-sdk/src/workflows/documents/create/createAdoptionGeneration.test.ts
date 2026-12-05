@@ -18,7 +18,7 @@ test("create adoption does not prime or succeed after content-key unwrap expires
     enumerable: true,
     get: () => {
       targetReads += 1;
-      if (targetReads === 2) current = false;
+      if (targetReads === 3) current = false;
       return originalBundle.targets;
     },
   });

@@ -56,6 +56,7 @@ import {
   type TerminalSubmitFailureHandler,
 } from "../syncFailures/syncFailureClassification";
 import { DocumentRawHistoryUnavailableError } from "../syncPlan/syncContentKeys";
+import { extractDocumentDekLogApi } from "../syncPlan/syncHistoricalContentKeys";
 import { buildDocumentSyncPlan } from "../syncPlan/syncPlanIdentity";
 import { buildMaterializedDocumentSyncPlan } from "../syncPlan/syncPlanMaterial";
 import { withPullCompletion } from "./pullOutcome";
@@ -75,6 +76,7 @@ async function completeReadOnlyRemoteDocumentSyncWithProjection(
 ): Promise<SyncRemoteDocumentResult> {
   const materializedPlan = await buildMaterializedDocumentSyncPlan({
     author: input.author,
+    dekLogApi: extractDocumentDekLogApi(input.apiClient),
     execSql: input.execSql,
     historyMode: input.historyMode,
     ...pullPageRequest(input.localVersionVector, input.pullContinuation),
@@ -95,6 +97,7 @@ async function completeReadOnlyRemoteDocumentSyncWithProjection(
       input.pullContinuation,
       materializedPlan.plan.request.pullCursor,
     ),
+    dekLogApi: extractDocumentDekLogApi(input.apiClient),
     execSql: input.execSql,
     materializedPlan,
     recoveryPendingUpdatesById: new Map(),

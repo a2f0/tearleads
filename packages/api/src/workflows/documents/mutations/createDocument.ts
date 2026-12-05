@@ -325,6 +325,12 @@ async function persistCreatedDocumentArtifacts(
       ...toStoredContentKeyBundleInput(
         manifest.state.documentId,
         input.request.contentKeyBundle,
+        {
+          actorUserId: input.userId,
+          executor: input.executor,
+          expectedAuthorizingManifestHashes:
+            manifest.event.event.dependencyManifestHashes,
+        },
       ),
       // `insertCreatedDocumentRow` inserted this document's row above, and
       // the manifest store kept the head and links it wrote for it.

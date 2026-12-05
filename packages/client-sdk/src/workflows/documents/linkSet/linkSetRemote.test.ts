@@ -25,47 +25,6 @@ import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import { buildMaterializedDocumentCreatePlan } from "../create";
 import { buildMaterializedDocumentLinkSetMutationPlan } from "./index";
 
-test("relinkRemoteDocument rejects unlink without reading projections when its rotation snapshot is missing", async () => {
-  const { author } = await createAuthor();
-  let projectionReads = 0;
-  const { close, execSql } = await createTestExecSql("missing-unlink-rotation");
-
-  await expect(
-    createRemoteDocumentServiceFixture({
-      api: createMockApiClient({
-        listDocumentAttachments: async () => [],
-        getContainerWriterProjection: async () => {
-          projectionReads += 1;
-          throw new Error("Unexpected container projection read");
-        },
-        getDocumentWriterProjection: async () => {
-          projectionReads += 1;
-          throw new Error("Unexpected document projection read");
-        },
-        primeDocumentWriterProjection: () => {},
-        linkDocument: async () => {
-          throw new Error("Unexpected link call");
-        },
-        unlinkDocument: async () => {
-          throw new Error("Unexpected unlink call");
-        },
-      }),
-      encapsulationSecretKey: crypto.getRandomValues(new Uint8Array(32)),
-      execSql,
-    }).relinkRemoteDocument({
-      author,
-      documentId: "document-without-rotation-snapshot",
-      operation: "unlink",
-      resolveProjectionUserKey: async () => null,
-      targetContainerId: "target-container",
-    }),
-  ).rejects.toThrow(
-    "Document unlink requires a proven full-history rotation snapshot",
-  );
-  expect(projectionReads).toBe(0);
-  close();
-});
-
 test("relinkRemoteDocument submits a verified signed link-set mutation", async () => {
   const { author, signingPublicKey } = await createAuthor();
   const resourceOrganizationId = "shared-organization";
@@ -138,7 +97,11 @@ test("relinkRemoteDocument submits a verified signed link-set mutation", async (
         requestedOrganizationId =
           options?.expectedPaymentRequiredOrganizationId;
         submittedRequests.push(request);
-        return createLinkSetResponseFromRequest(documentId, request);
+        return createLinkSetResponseFromRequest(
+          documentId,
+          request,
+          writerProjection.contentKeyBundle,
+        );
       },
       unlinkDocument: async () => {
         throw new Error("Unexpected unlink call");
@@ -386,6 +349,7 @@ test("relinkRemoteDocument rejects bad unlink target container signatures before
   const linkResponse = await createLinkSetResponseFromRequest(
     initialWriterProjection.documentId,
     linked.plan.request,
+    initialWriterProjection.contentKeyBundle,
   );
   const linkedWriterProjection: DocumentWriterProjectionResponse = {
     policyEvidence: {

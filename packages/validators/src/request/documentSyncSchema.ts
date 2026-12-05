@@ -31,6 +31,11 @@ import {
 } from "../schema";
 import { MAX_INLINE_CONTAINER_REKEYS } from "../util/containerKekKeyringWire";
 import {
+  DocumentContentKeyKeyringWireRecordSchema,
+  DocumentContentKeyPredecessorBridgeWireRecordSchema,
+  SignedDocumentContentKeyBundleWireRecordSchema,
+} from "../util/documentContentKeyWire";
+import {
   MAX_DOCUMENT_STAGED_BASELINE_SEGMENTS,
   MAX_DOCUMENT_SYNC_AUTHORIZATION_PATHS,
   MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS,
@@ -87,6 +92,11 @@ export const DocumentContentKeyBundleRequestSchema = loosePlainObject({
   contentKeyCommitment: sha256HexStringSchema,
   contentKeyEpoch: positiveIntegerSchema,
   linkSetManifestHash: nonEmptyStringSchema,
+  predecessorBridge:
+    DocumentContentKeyPredecessorBridgeWireRecordSchema.nullable().optional(),
+  sealedKeyring:
+    DocumentContentKeyKeyringWireRecordSchema.nullable().optional(),
+  signedBundle: SignedDocumentContentKeyBundleWireRecordSchema.optional(),
   targetHash: nonEmptyStringSchema,
   targets: arraySchema(
     DocumentContentKeyTargetEnvelopeSchema,

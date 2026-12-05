@@ -15,6 +15,7 @@ import {
   targetEnvelopeReference,
   uniqueSortedStrings,
 } from "../../../data/documents/shared/readers";
+import { ProjectionDependencyUnavailableError } from "../../../data/shared/dependencyUnavailable";
 
 // A compromised API controls `documentKekTargets`. Listing a linked container
 // a second time at a superseded epoch — one a revoked member still holds, and
@@ -70,7 +71,11 @@ test("the stale-bundle heal refuses a linked container listed at two epochs", as
 
   await expect(
     buildRotatedDocumentContentKeyBundle({
+      author: fixture.author,
       contentKey: crypto.getRandomValues(new Uint8Array(32)),
+      organizationId: fixture.author.organizationId,
+      priorContentKey: fixture.contentKey,
+      signedAt: "2026-12-04T00:00:00.000Z",
       writerProjection: poisoned,
     }),
   ).rejects.toMatchObject({ code: "duplicate_entry" });
@@ -83,7 +88,11 @@ test("the stale-bundle heal refuses a linked container listed at two epochs", as
   ).rejects.toThrow("more than once");
 
   const healed = await buildRotatedDocumentContentKeyBundle({
+    author: fixture.author,
     contentKey: crypto.getRandomValues(new Uint8Array(32)),
+    organizationId: fixture.author.organizationId,
+    priorContentKey: fixture.contentKey,
+    signedAt: "2026-12-04T00:00:00.000Z",
     writerProjection: fixture.staleWriterProjection,
   });
   expect(healed.targets.map((target) => target.containerKeyEpochId)).toEqual([
@@ -92,7 +101,7 @@ test("the stale-bundle heal refuses a linked container listed at two epochs", as
 });
 
 test("the stale-bundle heal refuses a target that is not the verified head", async () => {
-  const { poisoned, predecessorTarget, stale } =
+  const { fixture, poisoned, predecessorTarget, stale } =
     await poisonedStaleProjection();
   const predecessorOnly: DocumentWriterProjectionResponse = {
     ...poisoned,
@@ -109,7 +118,11 @@ test("the stale-bundle heal refuses a target that is not the verified head", asy
 
   await expect(
     buildRotatedDocumentContentKeyBundle({
+      author: fixture.author,
       contentKey: crypto.getRandomValues(new Uint8Array(32)),
+      organizationId: fixture.author.organizationId,
+      priorContentKey: fixture.contentKey,
+      signedAt: "2026-12-04T00:00:00.000Z",
       writerProjection: predecessorOnly,
     }),
   ).rejects.toBeInstanceOf(KeyingVerificationError);
@@ -178,5 +191,5 @@ test("partial projection omitting verified path for a linked container fails clo
       documentId: partialAccess.documentId,
       writerProjection: partialAccess,
     }),
-  ).toThrow(KeyingVerificationError);
+  ).toThrow(ProjectionDependencyUnavailableError);
 });

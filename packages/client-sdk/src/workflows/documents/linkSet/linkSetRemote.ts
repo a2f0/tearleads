@@ -267,11 +267,6 @@ async function relinkRemoteDocumentOnce(
   attempt: LinkSetAttemptSlot,
   onSubmitFailure: (failure: LinkSetSubmitFailure) => void,
 ): Promise<RelinkRemoteDocumentResult | null> {
-  if (input.operation === "unlink" && !input.rotationSnapshot) {
-    throw new Error(
-      "Document unlink requires a proven full-history rotation snapshot",
-    );
-  }
   const resolveProjectionUserKey = requireProjectionUserKeyResolver(
     input.resolveProjectionUserKey,
     "Remote document link-set mutation",
@@ -420,6 +415,13 @@ function prepareRemoteLinkSetMutation(
       nullOnProjectionVerificationCancellation(() =>
         buildMaterializedDocumentLinkSetMutationPlan({
           author: input.author,
+          dekLogApi: input.apiClient.getDocumentDekLog
+            ? {
+                getDocumentDekLog: input.apiClient.getDocumentDekLog.bind(
+                  input.apiClient,
+                ),
+              }
+            : undefined,
           expectedSubtreeRoot: input.expectedSubtreeRoot,
           prepareBlobRewraps,
           contentKey: input.contentKey,

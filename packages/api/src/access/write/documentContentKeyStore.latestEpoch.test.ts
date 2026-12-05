@@ -8,13 +8,17 @@ import {
   documentContentKeyEpochs,
   documents,
 } from "@tearleads/api-shared/schema";
+import {
+  computeDocumentContentKeyBundleHash,
+  makeVerifiedDocumentContentKeyBundle,
+} from "@tearleads/crypto";
 import { eq, getTableColumns } from "drizzle-orm";
 import {
   setupDocumentTargets,
+  signedDocumentContentKeyBundleInput,
   targetEnvelopes,
 } from "../../../test/helpers/documentContentKeyStoreFixtures";
 import { failNextStatement } from "../../../test/helpers/documentCreateTouchFixture";
-import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../../test/helpers/documentEnvelopeFixture";
 import { lockAccessManifestHeadsForUpdate } from "../read/accessManifestStore";
 import { resolveCurrentDocumentKekTargets } from "../read/documentKekTargets";
 import { loadLatestDocumentContentKeyEpochRow } from "../shared/internal/documentContentKeyBundleReads";
@@ -39,14 +43,12 @@ async function storedBundleFixture() {
     updatedAt: new Date(),
   });
   const targets = await resolveCurrentDocumentKekTargets(documentId, db);
-  const input = {
-    documentId,
-    contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+  const input = await signedDocumentContentKeyBundleInput({
     contentKeyEpoch: 1,
-    linkSetManifestHash: targets.linkSetManifestHash,
-    targetHash: targets.documentKeyTargetHash,
+    documentId,
+    resolvedTargets: targets,
     targets: targetEnvelopes(targets),
-  };
+  });
   await storeDocumentContentKeyBundle(input, db);
   const currentHashes = {
     linkSetManifestHash: input.linkSetManifestHash,
@@ -144,11 +146,22 @@ test("a failed latest epoch read is not kept", async () => {
 
 test("the first-epoch insert selects every epoch column in the table's order", async () => {
   const { input } = await storedBundleFixture();
+  const signedBundle = input.signedBundle;
+  if (!signedBundle) throw new Error("Expected signedBundle");
+  const preparation = {
+    kind: "first" as const,
+    predecessorBridge: null,
+    sealedKeyring: null,
+    verifiedBundle: makeVerifiedDocumentContentKeyBundle({
+      bundle: signedBundle,
+      bundleHash: await computeDocumentContentKeyBundleHash(signedBundle),
+    }),
+  };
   // An insert from a select has no column list of its own. A column added to
   // the table belongs in the selection at the same position.
-  expect(Object.keys(firstDocumentContentKeyEpochSelection(input))).toEqual(
-    Object.keys(getTableColumns(documentContentKeyEpochs)),
-  );
+  expect(
+    Object.keys(firstDocumentContentKeyEpochSelection(input, preparation)),
+  ).toEqual(Object.keys(getTableColumns(documentContentKeyEpochs)));
 });
 
 test("a reader's change to the kept latest epoch row does not reach the next reader", async () => {

@@ -5,6 +5,7 @@ import {
   deriveContainerKekWrappingPublicKey,
   wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
+import { placeholderSignedDocumentContentKeyBundle } from "../../../../../test/helpers/data/signedContentKeyBundleFixture";
 import { targetEnvelopeReference } from "../readers";
 import {
   DocumentContentKeyCommitmentError,
@@ -114,6 +115,15 @@ test("a bundle naming another document is refused before any unwrap", async () =
         contentKeyEpoch: SEALED.contentKeyEpoch,
         documentId: "document-b",
         linkSetManifestHash: "link-set",
+        predecessorBridge: null,
+        sealedKeyring: null,
+        signedBundle: placeholderSignedDocumentContentKeyBundle({
+          contentKeyCommitment: "c".repeat(64),
+          contentKeyEpoch: SEALED.contentKeyEpoch,
+          documentId: "document-b",
+          linkSetManifestHash: "a".repeat(64),
+          openingContainerManifestHashes: ["b".repeat(64)],
+        }),
         targetHash: await computeDocumentContentKeyTargetHash([]),
         targets: [],
       },
@@ -130,15 +140,25 @@ test("an unwrapped key the epoch did not commit to is refused", async () => {
     containerKeyEpoch: 1,
     containerManifestHash: "a".repeat(64),
   };
+  const contentKeyCommitment = await deriveDocumentContentKeyCommitment({
+    contentKey,
+    contentKeyEpoch: SEALED.contentKeyEpoch,
+    documentId: SEALED.objectId,
+  });
   const bundle = {
-    contentKeyCommitment: await deriveDocumentContentKeyCommitment({
-      contentKey,
-      contentKeyEpoch: SEALED.contentKeyEpoch,
-      documentId: SEALED.objectId,
-    }),
+    contentKeyCommitment,
     contentKeyEpoch: SEALED.contentKeyEpoch,
     documentId: SEALED.objectId,
     linkSetManifestHash: "link-set",
+    predecessorBridge: null,
+    sealedKeyring: null,
+    signedBundle: placeholderSignedDocumentContentKeyBundle({
+      contentKeyCommitment,
+      contentKeyEpoch: SEALED.contentKeyEpoch,
+      documentId: SEALED.objectId,
+      linkSetManifestHash: "a".repeat(64),
+      openingContainerManifestHashes: [target.containerManifestHash],
+    }),
     targetHash: await computeDocumentContentKeyTargetHash([
       targetEnvelopeReference(target),
     ]),

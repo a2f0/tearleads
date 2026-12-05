@@ -232,12 +232,12 @@ described under [existing client devices](#external-and-operational-state-to-add
 
 Merging the format change does not perform or authorize a deployed-data reset.
 
-### ML-KEM-1024 content-key wrap format
+### ML-KEM-1024 wraps and signed DEK keyrings
 
-Switching document and blob content-key wraps from symmetric AES-GCM to
-ML-KEM-1024 + HKDF-SHA-256 + AES-256-GCM (`#3588` Option 2B) is a reset-only
-format change with no legacy symmetric reader or mixed-format rollout. Deploy
-only after an authorized environment reset with fresh client databases.
+ML-KEM-1024 content-key wraps (`#3588` Option 2B) and writer-signed
+`SignedDocumentContentKeyBundle` rows with `predecessor_bridge` and
+`sealed_keyring` (`0025`, Option C1) are reset-only format breaks with no legacy
+reader or backfill; deploy only after an authorized reset with fresh clients.
 
 ## Preflight before downtime
 

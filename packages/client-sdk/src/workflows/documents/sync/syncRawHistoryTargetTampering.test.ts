@@ -17,6 +17,7 @@ import { buildMaterializedDocumentSyncPlan } from "../syncPlan/syncPlanMaterial"
 test("tampered unavailable targets remain poison instead of availability", async () => {
   const fixture = await createMaterializedSyncFixture();
   const currentBundle = await sealContentKeyBundle({
+    author: fixture.author,
     bundle: fixture.writerProjection.contentKeyBundle,
     contentKey: fixture.contentKey,
     contentKeyEpoch: 3,
@@ -90,6 +91,7 @@ for (const mismatchedField of ["targetHash", "linkSetManifestHash"] as const) {
   test(`unavailable bundles with mismatched ${mismatchedField} remain integrity failures`, async () => {
     const fixture = await createMaterializedSyncFixture();
     const currentBundle = await sealContentKeyBundle({
+      author: fixture.author,
       bundle: fixture.writerProjection.contentKeyBundle,
       contentKey: fixture.contentKey,
       contentKeyEpoch: 3,
@@ -178,6 +180,7 @@ for (const mismatchedField of ["targetHash", "linkSetManifestHash"] as const) {
 test("malformed unavailable encrypted records remain poison", async () => {
   const fixture = await createMaterializedSyncFixture();
   const currentBundle = await sealContentKeyBundle({
+    author: fixture.author,
     bundle: fixture.writerProjection.contentKeyBundle,
     contentKey: fixture.contentKey,
     contentKeyEpoch: 3,

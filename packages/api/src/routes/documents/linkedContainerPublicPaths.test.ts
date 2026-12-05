@@ -41,15 +41,18 @@ async function querySingleDocumentProjection(
   return item;
 }
 
-test("POST /documents/writer-projections/query serves co-linked public paths only to authorized writers, omits secrets, and reports 409 on target mismatch", async () => {
-  const tree = await createOwnedTree(2);
-  const [writer, reader] = tree.members;
-  if (!writer || !reader) throw new Error("Expected writer and reader");
+test("POST /documents/writer-projections/query serves co-linked public paths only to authorized writers and admins, omits secrets, and reports 409 on target mismatch", async () => {
+  const tree = await createOwnedTree(3);
+  const [writer, admin, reader] = tree.members;
+  if (!writer || !admin || !reader) {
+    throw new Error("Expected writer, admin, and reader");
+  }
 
   const context = await createAncestorSdkContext(
     tree.owner,
     tree.organizationId,
     writer,
+    admin,
     reader,
   );
   const server = Bun.serve({
@@ -92,14 +95,22 @@ test("POST /documents/writer-projections/query serves co-linked public paths onl
       }),
     ).not.toBeNull();
 
-    // Share only folderA: writer gets write access, reader gets read-only access.
-    // Neither has any access to folderB.
+    // Share only folderA: writer gets write access, admin gets admin access,
+    // reader gets read-only access. None has any access to folderB.
     expect(
       await ownerContainers.shareRemoteContainer({
         ...context.mutation,
         accessLevel: "write",
         containerId: folderA,
         recipientUserId: writer.userId,
+      }),
+    ).not.toBeNull();
+    expect(
+      await ownerContainers.shareRemoteContainer({
+        ...context.mutation,
+        accessLevel: "admin",
+        containerId: folderA,
+        recipientUserId: admin.userId,
       }),
     ).not.toBeNull();
     expect(
@@ -138,6 +149,14 @@ test("POST /documents/writer-projections/query serves co-linked public paths onl
     expect(publicEntry.containerId).toBe(folderB);
     expect(publicEntry.containerKeyEpoch).toBe(2);
     expect(publicEntry.path.length).toBeGreaterThanOrEqual(2);
+    const FORBIDDEN_SECRET_FIELDS = new Set([
+      "wrappedKey",
+      "wrappingMetadata",
+      "keyring",
+      "sealedKeyring",
+      "predecessorBridge",
+      "containerKeks",
+    ]);
     for (const bundle of publicEntry.path) {
       expect(Object.keys(bundle).sort()).toEqual([
         "event",
@@ -145,6 +164,11 @@ test("POST /documents/writer-projections/query serves co-linked public paths onl
         "manifestHash",
         "state",
       ]);
+      if (typeof bundle.event.body === "object" && bundle.event.body !== null) {
+        for (const bodyKey of Object.keys(bundle.event.body)) {
+          expect(FORBIDDEN_SECRET_FIELDS.has(bodyKey)).toBe(false);
+        }
+      }
     }
     const leaf = publicEntry.path.at(-1);
     const leafPredecessor = leaf
@@ -158,6 +182,19 @@ test("POST /documents/writer-projections/query serves co-linked public paths onl
         (bundle) => bundle.manifestHash,
       ),
     ).toContain(leafPredecessor);
+
+    // 1b. Authorized admin also receives folderB's co-linked public path.
+    const adminItem = await querySingleDocumentProjection(
+      admin.token,
+      created.documentId,
+    );
+    if ("failure" in adminItem) {
+      throw new Error(`Unexpected admin failure: ${adminItem.failure.error}`);
+    }
+    expect(adminItem.projection.linkedContainerPublicPaths).toHaveLength(1);
+    expect(
+      adminItem.projection.linkedContainerPublicPaths?.[0]?.containerId,
+    ).toBe(folderB);
 
     // 2. Read-only member does not receive linkedContainerPublicPaths at all.
     const readerItem = await querySingleDocumentProjection(

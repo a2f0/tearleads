@@ -7,9 +7,9 @@ import { documents } from "@tearleads/api-shared/schema";
 import {
   createVerifiedDocumentLinkSetManifest,
   setupDocumentTargets,
+  signedDocumentContentKeyBundleInput,
   targetEnvelopes,
 } from "../../../../test/helpers/documentContentKeyStoreFixtures";
-import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../../../test/helpers/documentEnvelopeFixture";
 import { lockAccessManifestHeadsForUpdate } from "../../../access/read/accessManifestStore";
 import { getLatestDocumentContentKeyEpoch } from "../../../access/read/documentContentKeyStore";
 import {
@@ -29,14 +29,12 @@ test("a purge drops the latest epoch row its transaction kept", async () => {
   });
   const targets = await resolveCurrentDocumentKekTargets(documentId, db);
   await storeDocumentContentKeyBundle(
-    {
-      documentId,
-      contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+    await signedDocumentContentKeyBundleInput({
       contentKeyEpoch: 1,
-      linkSetManifestHash: targets.linkSetManifestHash,
-      targetHash: targets.documentKeyTargetHash,
+      documentId,
+      resolvedTargets: targets,
       targets: targetEnvelopes(targets),
-    },
+    }),
     db,
   );
 
