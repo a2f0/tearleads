@@ -4,6 +4,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
 } from "react";
+import { WarningCircleIcon } from "../../../components/icons/themedIcons";
 import { useKeyboardListNavigation } from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   MiniAppRow,
@@ -26,6 +27,7 @@ export interface ExplorerSidebarRowProps {
   onContextMenu: (event: MouseEvent<HTMLElement>, id: string) => void;
   onSelectContainer: (id: string) => void;
   onToggleCollapsed: (id: string) => void;
+  recoveryCount?: number | undefined;
   selectedId: string | null;
 }
 
@@ -43,6 +45,70 @@ function getSidebarRowKey(row: ExplorerSidebarVirtualRow): string {
 
 function isSidebarRowFocusable(row: ExplorerSidebarVirtualRow): boolean {
   return row.kind === "container";
+}
+
+function ExplorerTreeContainerIcon(props: {
+  icon: string | null | undefined;
+  isOpen: boolean;
+  isRecoveryRow: boolean;
+}) {
+  if (props.isRecoveryRow) {
+    return (
+      <WarningCircleIcon
+        aria-hidden="true"
+        className="mini-app-item-icon mini-app-item-icon--inline explorer-recovery-icon"
+        data-icon="warning-circle"
+        focusable="false"
+        size={16}
+        weight="fill"
+      />
+    );
+  }
+  const folderIcon = getContainerIcon({
+    icon: props.icon,
+    isOpen: props.isOpen,
+  });
+  const FolderGlyph = folderIcon.Component;
+  return (
+    <FolderGlyph
+      aria-hidden="true"
+      className="mini-app-item-icon mini-app-item-icon--inline explorer-folder-icon"
+      data-container-icon={folderIcon.containerIcon ?? undefined}
+      data-icon={folderIcon.name}
+      focusable="false"
+      size={16}
+      weight="regular"
+    />
+  );
+}
+
+function ExplorerSidebarNodeToggle(props: {
+  hasChildren: boolean;
+  isCollapsed: boolean;
+  onToggle: () => void;
+}) {
+  if (!props.hasChildren) {
+    return <span className="explorer-node-spacer" aria-hidden="true" />;
+  }
+  return (
+    <button
+      type="button"
+      className="explorer-node-toggle"
+      aria-label={props.isCollapsed ? "Expand container" : "Collapse container"}
+      aria-expanded={!props.isCollapsed}
+      tabIndex={-1}
+      onClick={props.onToggle}
+    >
+      <span
+        className={
+          "explorer-node-icon" +
+          (!props.isCollapsed ? " explorer-node-icon--expanded" : "")
+        }
+      >
+        {"▶"}
+      </span>
+    </button>
+  );
 }
 
 function ExplorerTreeContainerRow(
@@ -70,49 +136,30 @@ function ExplorerTreeContainerRow(
     selectedId,
   } = props;
   const hasChildren = entry.children.length > 0;
+  const isRecoveryRow = isExplorerOrphanedDocumentsId(entry.node.id);
   const isSelected = selectedId === entry.node.id;
   const isOpen =
     !isCollapsed &&
     (isSelected || props.activeContainerId === entry.node.id || hasChildren);
-  const folderIcon = getContainerIcon({
-    icon: entry.node.icon,
-    isOpen,
-  });
-  const FolderGlyph = folderIcon.Component;
+  const recoveryCount = props.recoveryCount ?? 0;
 
   return (
     <div
       className="explorer-sidebar-row"
       style={getExplorerSidebarRowStyle(depth)}
     >
-      {hasChildren ? (
-        <button
-          type="button"
-          className="explorer-node-toggle"
-          aria-label={isCollapsed ? "Expand container" : "Collapse container"}
-          aria-expanded={!isCollapsed}
-          tabIndex={-1}
-          onClick={() => onToggleCollapsed(entry.node.id)}
-        >
-          <span
-            className={
-              "explorer-node-icon" +
-              (!isCollapsed ? " explorer-node-icon--expanded" : "")
-            }
-          >
-            {"▶"}
-          </span>
-        </button>
-      ) : (
-        <span className="explorer-node-spacer" aria-hidden="true" />
-      )}
+      <ExplorerSidebarNodeToggle
+        hasChildren={hasChildren}
+        isCollapsed={isCollapsed}
+        onToggle={() => onToggleCollapsed(entry.node.id)}
+      />
       <MiniAppRowButton
         {...keyboardProps}
         aria-expanded={hasChildren ? !isCollapsed : undefined}
         className="explorer-sidebar-item"
         onClick={() => onSelectContainer(entry.node.id)}
         onContextMenu={(event) => {
-          if (isExplorerOrphanedDocumentsId(entry.node.id)) {
+          if (isRecoveryRow) {
             event.preventDefault();
             return;
           }
@@ -120,16 +167,20 @@ function ExplorerTreeContainerRow(
         }}
         selected={isSelected}
       >
-        <FolderGlyph
-          aria-hidden="true"
-          className="mini-app-item-icon mini-app-item-icon--inline explorer-folder-icon"
-          data-container-icon={folderIcon.containerIcon ?? undefined}
-          data-icon={folderIcon.name}
-          focusable="false"
-          size={16}
-          weight="regular"
+        <ExplorerTreeContainerIcon
+          icon={entry.node.icon}
+          isOpen={isOpen}
+          isRecoveryRow={isRecoveryRow}
         />
         <MiniAppRowText>{entry.node.name}</MiniAppRowText>
+        {isRecoveryRow && recoveryCount > 0 ? (
+          <span
+            className="explorer-sidebar-badge"
+            title={`${recoveryCount} recovery ${recoveryCount === 1 ? "item" : "items"}`}
+          >
+            {recoveryCount}
+          </span>
+        ) : null}
       </MiniAppRowButton>
     </div>
   );

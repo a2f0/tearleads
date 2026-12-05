@@ -13,6 +13,7 @@ import {
   upload,
   uploadManager,
 } from "../../../../../test/helpers/explorer/syncPanelFixtures";
+import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../../../stores/explorer/orphanedDocuments";
 import {
   EXPLORER_LABELS,
   getExplorerWriteQueueAttachmentLabel,
@@ -323,4 +324,164 @@ test("a failed upload announces its status with the error beneath", () => {
   expect(view.getByText("read failed")).toBeTruthy();
   // A document deleted before its upload settled is not a failure.
   expect(view.getByText(EXPLORER_LABELS.uploadsRemovedStatus)).toBeTruthy();
+});
+
+test("orphaned documents and dormant containers route to Recovery and offer escape-hatch menu actions", () => {
+  const openedDocuments: Array<[string, string]> = [];
+  let recoveryOpened = 0;
+  const cancelledMoves: string[] = [];
+  const requestedDiscards: Array<[string, string]> = [];
+
+  const orphanedDoc = item({
+    containerId: null,
+    localId: "orphan-doc-1",
+    name: "Orphaned report",
+    operations: [
+      operation({
+        category: "lifecycle",
+        kind: "update",
+        refusalCode: "remotely_purged",
+        status: "blocked",
+      }),
+    ],
+    primaryRefusalCode: "remotely_purged",
+    status: "error",
+  });
+  const dormantContainer = item({
+    containerId: null,
+    localId: "dormant-folder-1",
+    name: "Retained folder",
+    objectKind: "container",
+    operations: [
+      operation({
+        category: "access-lost",
+        kind: "create",
+        refusalCode: "foreign_container_create",
+        status: "blocked",
+      }),
+    ],
+    primaryRefusalCode: "foreign_container_create",
+    remoteId: null,
+    status: "error",
+  });
+  const refusedMoveDoc = item({
+    localId: "moving-doc-1",
+    name: "Refused move note",
+    operations: [
+      operation({
+        category: "access-lost",
+        kind: "move",
+        refusalCode: "move_access_denied",
+        status: "blocked",
+        targetContainerId: ARCHIVE_NODE.id,
+      }),
+    ],
+    primaryRefusalCode: "move_access_denied",
+    status: "error",
+  });
+
+  const view = renderOutgoingView({
+    openDocument: (localId, containerId) =>
+      openedDocuments.push([localId, containerId]),
+    recoveryActions: {
+      cancelContainerMove: async (id) => {
+        cancelledMoves.push(id);
+        return true;
+      },
+      cancelDocumentMove: async (id) => {
+        cancelledMoves.push(id);
+        return true;
+      },
+      copyDocument: async () => null,
+      discardBlockedContainerCreate: async (id) => {
+        requestedDiscards.push([id, "blocked-folder"]);
+        return true;
+      },
+      discardDocumentEdits: async () => true,
+      discardLocalDocument: async (id) => {
+        requestedDiscards.push([id, "local-copy"]);
+        return true;
+      },
+      openBillingSettings: () => undefined,
+      openRecovery: () => {
+        recoveryOpened += 1;
+      },
+      openTwoFactorSettings: () => undefined,
+      retryDocumentSync: async () => undefined,
+    },
+    writes: [orphanedDoc, dormantContainer, refusedMoveDoc],
+  });
+
+  fireEvent.click(
+    view.getByRole("button", {
+      name: `${EXPLORER_LABELS.writeQueueOpenInRecoveryAction}: Orphaned report`,
+    }),
+  );
+  fireEvent.click(
+    view.getByRole("button", {
+      name: `${EXPLORER_LABELS.writeQueueOpenInRecoveryAction}: Retained folder`,
+    }),
+  );
+  expect(openedDocuments).toEqual([
+    ["orphan-doc-1", EXPLORER_ORPHANED_DOCUMENTS_ID],
+  ]);
+  expect(recoveryOpened).toBe(1);
+
+  fireEvent.click(view.getByRole("button", kebab("Orphaned report")));
+  expect(
+    view.queryByRole("button", { name: EXPLORER_LABELS.writeQueueRetryAction }),
+  ).toBeNull();
+  fireEvent.click(
+    view.getByRole("button", {
+      name: EXPLORER_LABELS.writeQueueDiscardLocalCopyAction,
+    }),
+  );
+  const confirmLocalCopy = view
+    .getByRole("dialog")
+    .querySelector('button[type="submit"]');
+  if (!confirmLocalCopy) throw new Error("Missing discard confirmation");
+  fireEvent.click(confirmLocalCopy);
+
+  fireEvent.click(view.getByRole("button", kebab("Retained folder")));
+  fireEvent.click(
+    view.getByRole("button", {
+      name: EXPLORER_LABELS.writeQueueDiscardBlockedFolderAction,
+    }),
+  );
+  const confirmBlockedFolder = view
+    .getByRole("dialog")
+    .querySelector('button[type="submit"]');
+  if (!confirmBlockedFolder) throw new Error("Missing discard confirmation");
+  fireEvent.click(confirmBlockedFolder);
+
+  fireEvent.click(view.getByRole("button", kebab("Refused move note")));
+  fireEvent.click(
+    view.getByRole("button", {
+      name: EXPLORER_LABELS.writeQueueCancelMoveAction,
+    }),
+  );
+
+  expect(requestedDiscards).toEqual([
+    ["orphan-doc-1", "local-copy"],
+    ["dormant-folder-1", "blocked-folder"],
+  ]);
+  expect(cancelledMoves).toEqual(["moving-doc-1"]);
+});
+
+test("omits recovery discard menu actions when recoveryActions is not provided", () => {
+  const orphanedDoc = item({
+    containerId: null,
+    localId: "orphan-no-handler",
+    name: "Orphaned without handler",
+    primaryRefusalCode: "remotely_purged",
+    status: "error",
+  });
+  const view = renderOutgoingView({ writes: [orphanedDoc] });
+
+  fireEvent.click(view.getByRole("button", kebab("Orphaned without handler")));
+  expect(
+    view.queryByRole("button", {
+      name: EXPLORER_LABELS.writeQueueDiscardLocalCopyAction,
+    }),
+  ).toBeNull();
 });

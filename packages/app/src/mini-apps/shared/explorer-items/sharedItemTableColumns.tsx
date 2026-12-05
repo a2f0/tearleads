@@ -34,7 +34,10 @@ import {
   getSharedItemDisplayName,
   renderSharedItemRowVisual,
 } from "./itemVisual";
-import { ObjectSyncStateBadge } from "./ObjectSyncStateBadge";
+import {
+  isAttentionSyncStatus,
+  ObjectSyncStateBadge,
+} from "./ObjectSyncStateBadge";
 import "../../../components/mini-app/item-view/MiniAppItemView.css";
 import "./ExplorerItemList.css";
 
@@ -161,7 +164,6 @@ export interface SharedItemKeyboardRowProps {
 
 export interface SharedItemCellContext {
   avatarUrlByLocalId: AvatarUrlById;
-  canShowRowActions?: ((row: ContainerItemRow) => boolean) | undefined;
   currentSelfContactLocalId: string | null | undefined;
   currentSigningFingerprint: string | null | undefined;
   currentUserId: string | null | undefined;
@@ -203,6 +205,7 @@ function SharedItemNameButton(
 
 function SharedItemSummaryCell(ctx: SharedItemCellContext): ReactNode {
   const type = getSharedContainerItemTypeLabel(ctx.row);
+  const showAttentionBadge = isAttentionSyncStatus(ctx.row.syncState.status);
 
   return (
     <MiniAppTableCell key="summary">
@@ -212,11 +215,19 @@ function SharedItemSummaryCell(ctx: SharedItemCellContext): ReactNode {
         </span>
         <span className="mini-app-item-summary-copy explorer-item-summary-copy">
           {SharedItemNameButton(ctx, { showVisual: false })}
-          <span className="explorer-item-summary-type" title={type}>
-            <span className="explorer-item-summary-field-label">
-              {SHARED_ITEM_LABELS.itemTypeColumn}:{" "}
+          <span className="explorer-item-summary-meta">
+            <span className="explorer-item-summary-type" title={type}>
+              <span className="explorer-item-summary-field-label">
+                {SHARED_ITEM_LABELS.itemTypeColumn}:{" "}
+              </span>
+              {type}
             </span>
-            {type}
+            {showAttentionBadge ? (
+              <ObjectSyncStateBadge
+                online={ctx.online}
+                syncState={ctx.row.syncState}
+              />
+            ) : null}
           </span>
         </span>
       </span>
@@ -225,13 +236,7 @@ function SharedItemSummaryCell(ctx: SharedItemCellContext): ReactNode {
 }
 
 function SharedItemActionsCell(ctx: SharedItemCellContext): ReactNode {
-  const { canShowRowActions, row } = ctx;
-  if (canShowRowActions && !canShowRowActions(row)) {
-    return (
-      <MiniAppTableCell className="mini-app-row-actions-cell" key="actions" />
-    );
-  }
-
+  const { row } = ctx;
   const name = getSharedItemDisplayName(ctx);
 
   return (

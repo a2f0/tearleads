@@ -47,15 +47,30 @@ export function createExplorerOrphanedDocumentsNode(
   };
 }
 
+export function isDetachedOrganizationId(
+  organizationId: string | null | undefined,
+  accessibleOrganizationIds: ReadonlyArray<string> | undefined,
+): boolean {
+  if (!organizationId || !accessibleOrganizationIds?.length) {
+    return false;
+  }
+  return !accessibleOrganizationIds.includes(organizationId);
+}
+
 export function listLocalOrphanFolders(
   nodes: readonly ContainerNode[],
   organizationId: string | null,
   pendingMoveIds: ReadonlySet<string>,
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined,
 ): ContainerNode[] {
   const ids = new Set(nodes.map((node) => node.id));
   return nodes.filter(
     (node) =>
-      node.organizationId === organizationId &&
+      (node.organizationId === organizationId ||
+        isDetachedOrganizationId(
+          node.organizationId,
+          accessibleOrganizationIds,
+        )) &&
       (!node.metadataDocumentId ||
         node.syncState.status === "local-only" ||
         pendingMoveIds.has(node.id)) &&

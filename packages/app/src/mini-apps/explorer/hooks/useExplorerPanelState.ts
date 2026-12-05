@@ -15,10 +15,6 @@ import {
   useExplorerDocumentInfoLoader,
 } from "../../../stores/explorer/documentInfo";
 import { useExplorerDocumentLinks } from "../../../stores/explorer/documentRuntime";
-import {
-  isExplorerContainerUnderTrash,
-  resolveExplorerDeleteTrashTarget,
-} from "../../../stores/explorer/ExplorerSystemContainers";
 import type { ExplorerRouteDocumentSummaryResult } from "../../../stores/explorer/useExplorerDocumentSummaryState";
 import {
   type ExplorerDroppedFileImportLabels,
@@ -30,6 +26,7 @@ import { useBlobOrganizationNames } from "../../shared/blob-pick/blob-list/useBl
 import { useOrganizationNames } from "../../shared/organizations/useOrganizationNames";
 import { useExplorerContextMenu } from "../context-menu/ExplorerContextMenu";
 import { useExplorerDocumentVersionCopy } from "../detail/history/useExplorerDocumentVersionCopy";
+import { useExplorerRecoveryDocumentActions } from "../detail/recovery/useExplorerRecoveryDocumentActions";
 import {
   EXPLORER_LABELS,
   getExplorerDroppedFileImportFailureLog,
@@ -45,8 +42,8 @@ import type { ExplorerTreeEntry } from "../sidebar/explorerTreeModel";
 import type { ExplorerModelExplorer } from "./explorerModelTypes";
 import type { ExplorerPanelState } from "./explorerPanelStateTypes";
 import {
-  resolveExplorerTrashDestination,
   useExplorerContainerTrashActions,
+  useExplorerDocumentTrashActions,
   useExplorerSelectionFollowUp,
 } from "./useExplorerContainerTrashActions";
 import { useExplorerDocumentModalState } from "./useExplorerDocumentModalState";
@@ -91,6 +88,7 @@ export function useExplorerPanelState(params: {
   canShareWithPeer: boolean;
   peerUserId: string | null;
   primaryOrganizationId: string | null;
+  recoveryCount: number;
   rulesContext: ExplorerContainerRulesContext;
   selection: ExplorerSelectionState;
   setLinkedContainerIdsForDocument: (
@@ -115,6 +113,7 @@ export function useExplorerPanelState(params: {
     canShareWithPeer,
     peerUserId,
     primaryOrganizationId,
+    recoveryCount,
     rulesContext,
     selection,
     setLinkedContainerIdsForDocument,
@@ -241,6 +240,7 @@ export function useExplorerPanelState(params: {
     handleContainerContextMenu: contextMenuState.handleContainerContextMenu,
     organizationNamesById: sidebarOrganizationNamesById,
     primaryOrganizationId,
+    recoveryCount,
     folderState: params.folderState,
     selectedId: selection.selectedId,
     setSelectedId: routeState.selectExplorerItem,
@@ -248,8 +248,6 @@ export function useExplorerPanelState(params: {
     toggleCollapsed: selection.toggleCollapsed,
     treeEntries,
   });
-  // The banner setter comes from the modal controller built below; the ref
-  // keeps this callback stable across renders.
   const backgroundErrorRef = useRef<(message: string | null) => void>(
     () => undefined,
   );
@@ -257,8 +255,6 @@ export function useExplorerPanelState(params: {
     (message: string | null) => backgroundErrorRef.current(message),
     [],
   );
-  // The container trash lifecycle: move-to-trash plus the long-running "Delete
-  // Forever" / "Empty Trash" purge run (its own progress + cancel modal).
   const { moveContainerToTrash, purgeRun, startContainerPurge } =
     useExplorerContainerTrashActions({
       appData,
@@ -267,7 +263,27 @@ export function useExplorerPanelState(params: {
       onSettled: bumpDocumentListRevision,
       reportBackgroundError,
     });
+  const recoveryActions = useExplorerRecoveryDocumentActions({
+    bumpDocumentListRevision,
+    cancelContainerMove: explorer.cancelContainerMove,
+    discardBlockedContainerCreate: explorer.discardBlockedContainerCreate,
+    documentLinks: explorerDocumentLinks,
+    documentQueries,
+    domainScope: appData.state.domainScope,
+    expandNode: selection.expandNode,
+    logError: appData.util.logError,
+    mergeDocumentSummary,
+    nodes: explorer.nodes,
+    onDocumentLinksChanged,
+    reportBackgroundError,
+    selectedDocumentId: selection.selectedDocument?.id ?? null,
+    selectExplorerDocument: routeState.selectExplorerDocument,
+    selectExplorerItem: routeState.selectExplorerItem,
+    setLinkedContainerIdsForDocument,
+  });
   const modalState = useExplorerDocumentModalState({
+    copyDocument: recoveryActions.copyDocument,
+    discardLocalDocument: recoveryActions.discardLocalDocument,
     explorer,
     linkDocument: selectedNoteStructuralState.linkDocument,
     logError: appData.util.logError,
@@ -350,116 +366,15 @@ export function useExplorerPanelState(params: {
     domainScope: appData.state.domainScope,
     mergeDocumentSummary,
   });
-  const deleteDocument = useCallback(
-    async (documentId: string, currentContainerId: string) => {
-      const selectSource = beginSelectionFollowUp();
-      try {
-        // Resolve the Trash for the document's OWN organization, not a single
-        // global one. A document under another org's shared root must land in
-        // that org's Trash — never the viewer's personal Trash.
-        const trashContainerId = await resolveExplorerTrashDestination({
-          containerId: currentContainerId,
-          currentOrganizationId: appData.auth.organizationId,
-          explorer,
-        });
-        // No-op when the document already lives anywhere under trash (the root
-        // or a user-created subfolder of it). Without the subtree check, deleting
-        // a document inside a trash subfolder would re-home it to the trash root
-        // instead of leaving it in place for the user to purge there.
-        if (
-          !trashContainerId ||
-          isExplorerContainerUnderTrash(
-            explorer.nodes,
-            currentContainerId,
-            trashContainerId,
-          )
-        ) {
-          return null;
-        }
-
-        const deletedDocument = await selectedNoteStructuralState.moveDocument(
-          documentId,
-          trashContainerId,
-          {
-            replaceLinkedContainers: true,
-            sourceContainerId: currentContainerId,
-          },
-        );
-        if (deletedDocument) {
-          selectSource(currentContainerId);
-        }
-
-        return deletedDocument;
-      } catch (error) {
-        appData.util.logError("Failed to delete explorer document", error);
-        return null;
-      }
-    },
-    [
-      appData.auth.organizationId,
-      appData.util.logError,
-      beginSelectionFollowUp,
-      explorer,
-      selectedNoteStructuralState.moveDocument,
-    ],
-  );
-  const purgeDocument = useCallback(
-    async (documentId: string, currentContainerId: string) => {
-      const selectSource = beginSelectionFollowUp();
-      try {
-        // Purge is the inverse of "move to trash": it only permanently destroys
-        // a document that is already in trash — the root or any subfolder of it.
-        // Resolve the document's OWN org Trash (not the single global viewer one)
-        // so an item under a foreign shared org's Trash is still recognized as
-        // purgeable. The server enforces the cardinality/authorization gate; this
-        // is the usability guard.
-        const { trashContainerId } = resolveExplorerDeleteTrashTarget({
-          containerId: currentContainerId,
-          currentOrganizationId: appData.auth.organizationId,
-          nodes: explorer.nodes,
-          trashSystemSlot: explorer.trashSystemSlot,
-        });
-        if (
-          !isExplorerContainerUnderTrash(
-            explorer.nodes,
-            currentContainerId,
-            trashContainerId,
-          )
-        ) {
-          return null;
-        }
-
-        const purgedDocument = await selectedNoteStructuralState.purgeDocument(
-          documentId,
-          currentContainerId,
-        );
-        if (purgedDocument) {
-          // The purged document's local row is gone. Bump the document list
-          // revision so the open container listing re-queries SQLite and the
-          // destroyed row drops out, and signal a link change so the linked-container
-          // map refreshes too.
-          bumpDocumentListRevision();
-          onDocumentLinksChanged([currentContainerId]);
-          selectSource(currentContainerId);
-        }
-
-        return purgedDocument;
-      } catch (error) {
-        appData.util.logError("Failed to purge explorer document", error);
-        return null;
-      }
-    },
-    [
-      appData.auth.organizationId,
-      appData.util.logError,
-      beginSelectionFollowUp,
-      bumpDocumentListRevision,
-      explorer.nodes,
-      explorer.trashSystemSlot,
-      onDocumentLinksChanged,
-      selectedNoteStructuralState.purgeDocument,
-    ],
-  );
+  const { deleteDocument, purgeDocument } = useExplorerDocumentTrashActions({
+    appData,
+    beginSelectionFollowUp,
+    bumpDocumentListRevision,
+    explorer,
+    moveDocument: selectedNoteStructuralState.moveDocument,
+    onDocumentLinksChanged,
+    purgeDocument: selectedNoteStructuralState.purgeDocument,
+  });
   return {
     activateLinkedContainer: selectedNoteStructuralState.activateLinkedDocument,
     canMutateDocumentLinks: explorerDocumentLinks.canMutateDocumentLinks,
@@ -482,6 +397,7 @@ export function useExplorerPanelState(params: {
       initialDocumentEditing.markDocumentStartsInEditMode,
     purgeDocument,
     organizationNamesById,
+    recoveryActions,
     routeState,
     selectDocumentProjection,
     selectedDocumentLinkedContainerIds:

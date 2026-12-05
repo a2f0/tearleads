@@ -22,6 +22,7 @@ import {
   handleOrganizationReadModelHint,
   handleOrganizationReadModelInterestAcknowledgement,
 } from "./organizationReadModelRealtime";
+import { recordScopeOrganizationMemberships } from "./scopeOrganizationMemberships";
 import { startServerEventsConnectionLoop } from "./serverEventsConnectionLoop";
 import { routeIncomingWsMessage } from "./serverEventsRouting";
 
@@ -250,8 +251,14 @@ function refreshOrganizationMemberships(
   tearleads: Tearleads,
   log: (message: string) => void,
 ): void {
+  const domainScope = tearleads.runtime?.input().state.domainScope;
   void tearleads.organizations.memberships
     .refresh()
+    .then((memberships) => {
+      if (memberships && domainScope) {
+        recordScopeOrganizationMemberships(domainScope, memberships);
+      }
+    })
     .catch(() => log("WebSocket: organization memberships unavailable"));
 }
 

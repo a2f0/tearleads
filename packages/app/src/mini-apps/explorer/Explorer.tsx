@@ -14,6 +14,7 @@ import {
   MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
 import { useOrganizationBilling } from "../../providers/billing/BillingProvider";
+import { useBillingBlockedOrganizationIds } from "../../providers/billing/useBillingBlockedOrganizationIds";
 import { useAppFeatureFlags } from "../../providers/feature-flags/AppFeatureFlagsProvider";
 import { useAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import {
@@ -77,10 +78,8 @@ function useOpenGrantInOrgManager() {
           subjectType: grant.subjectType,
           type: "open-grant",
         },
-        // org-manager derives (and URL-syncs) the grant detail route from this
-        // message via openGrantRoute, so we deliberately send no pathSegments —
-        // that keeps Explorer from importing org-manager's route formatter and
-        // reaching across the mini-app boundary.
+        // org-manager derives the grant route from this message, keeping
+        // Explorer free of org-manager's route formatter.
         ...(position ? { position } : {}),
       });
     },
@@ -89,11 +88,11 @@ function useOpenGrantInOrgManager() {
 }
 
 type ExplorerModel = ReturnType<typeof useExplorerModel>;
-type ExplorerBlobPickState = ReturnType<typeof useBlobPick>;
 
 interface BlobPickPanelProps {
   appData: RuntimeSnapshot;
   billingBlockedOrganizationId: string | null;
+  billingBlockedOrganizationIds: ReadonlySet<string>;
   model: ExplorerModel;
   readModelProjection: OrganizationDirectoryAndGroups | null;
   readModelRevision: number;
@@ -106,43 +105,52 @@ interface BlobPickPanelProps {
   ) => void;
 }
 
-// The detail panel's flag-gated surfaces, grouped so the render below forwards
-// them as one spread rather than a growing column of parallel booleans. The
-// panel's own props stay flat — this shape exists only for the hand-off.
-interface ExplorerDetailPanelFeatureFlags {
-  showDocumentEditRanges: boolean;
-  showHeaderSyncIndicator: boolean;
-  showLinkedDocumentActivationControls: boolean;
-}
-
-interface BlobPickPanelRenderParams extends BlobPickPanelProps {
-  blobPick: ExplorerBlobPickState;
-  featureFlags: ExplorerDetailPanelFeatureFlags;
-}
-
-function explorerQueueRoutes(model: BlobPickPanelRenderParams["model"]) {
+function explorerDetailRouteAndRecoveryProps(model: ExplorerModel) {
+  const { modalState, routeState } = model;
   return {
-    openIncomingRoute: model.routeState.openIncomingRoute,
-    openOutgoingRoute: model.routeState.openOutgoingRoute,
-    openWriteQueueEntryRoute: model.routeState.openWriteQueueEntryRoute,
+    accessibleOrganizationIds: model.accessibleOrganizationIds,
+    bannerControls: {
+      canMove: model.canMoveSelectedDocument,
+      canSaveCopy: model.canCopySelectedDocument,
+      openCopyDocumentModal: modalState.openCopyDocumentModal,
+      openDiscardLocalDocumentModal: modalState.openDiscardLocalDocumentModal,
+      openMoveDocumentModal: modalState.openMoveDocumentModal,
+      openRestoreDocumentModal: modalState.openRestoreDocumentModal,
+      openWriteQueueEntryRoute: routeState.openWriteQueueEntryRoute,
+      recoveryActions: model.recoveryActions,
+    },
+    onOpenSyncLaneDetailRoute: routeState.openSyncLaneDetailRoute,
+    openBlobBrowserRoute: routeState.openBlobBrowserRoute,
+    openContainerInfoRoute: routeState.openContainerInfoRoute,
+    openDocumentInfoRoute: routeState.openDocumentInfoRoute,
+    openIncomingRoute: routeState.openIncomingRoute,
+    openOutgoingRoute: routeState.openOutgoingRoute,
+    openSyncLanesRoute: routeState.openSyncLanesRoute,
+    openWriteQueueEntryRoute: routeState.openWriteQueueEntryRoute,
+    hasDetachedRecoveryItems: model.hasDetachedRecoveryItems,
+    recoveryActions: model.recoveryActions,
+    recoveryCount: model.recoveryCount,
+    route: routeState.route,
+    setSelectedId: routeState.selectExplorerItem,
   };
 }
 
-function renderExplorerDetailPanelWithBlobPick(
-  params: BlobPickPanelRenderParams,
-) {
-  const { appData, blobPick, model } = params;
-  const { routeState } = model;
+function ExplorerDetailPanelWithBlobPick(params: BlobPickPanelProps) {
+  const blobPick = useBlobPick();
+  const { isEnabled } = useAppFeatureFlags();
+  const { appData, model } = params;
   const dbReady = appData.infra.dbStatus === "ready";
 
   return (
     <ExplorerDetailPanel
+      {...explorerDetailRouteAndRecoveryProps(model)}
       onRecoveryChanged={model.onRecoveryChanged}
       activateLinkedContainer={model.activateLinkedContainer}
       attributionUserLabelResolver={params.resolveAttributionUserLabel}
       blobPickTarget={blobPick.pickTarget}
       blobStore={appData.infra.blobStore}
       billingBlockedOrganizationId={params.billingBlockedOrganizationId}
+      billingBlockedOrganizationIds={params.billingBlockedOrganizationIds}
       canActivateLinkedContainer={dbReady}
       dbReady={dbReady}
       canMutateDocumentLinks={model.canMutateDocumentLinks}
@@ -179,22 +187,15 @@ function renderExplorerDetailPanelWithBlobPick(
       onCancelBlobPick={blobPick.cancelBlobPick}
       onContainerContextMenu={model.contextMenuState.handleContainerContextMenu}
       onItemContextMenu={model.contextMenuState.handleItemContextMenu}
-      openSyncLanesRoute={routeState.openSyncLanesRoute}
       onOpenGrant={params.onOpenGrant}
-      onOpenSyncLaneDetailRoute={routeState.openSyncLaneDetailRoute}
       onPickBlob={blobPick.resolveBlobPick}
       openInlineDocument={model.openInlineDocument}
       onInitialEditingSelectedDocumentConsumed={
         model.consumeInitialDocumentEditing
       }
-      openBlobBrowserRoute={routeState.openBlobBrowserRoute}
-      openContainerInfoRoute={routeState.openContainerInfoRoute}
-      openDocumentInfoRoute={routeState.openDocumentInfoRoute}
-      {...explorerQueueRoutes(model)}
       peerUserId={model.peerUserId}
       folderState={model.folderState}
       refreshError={model.refreshError}
-      route={routeState.route}
       selectDocumentProjection={model.selectDocumentProjection}
       selectedNode={model.selection.selectedNode}
       selectedDocument={model.selection.selectedDocument}
@@ -202,8 +203,11 @@ function renderExplorerDetailPanelWithBlobPick(
       setContainerPrimaryDocument={model.explorer.setContainerPrimaryDocument}
       setDocumentIcon={model.setDocumentIcon}
       trashSystemSlot={model.explorer.trashSystemSlot}
-      setSelectedId={routeState.selectExplorerItem}
-      {...params.featureFlags}
+      showDocumentEditRanges={isEnabled("document-edit-ranges")}
+      showHeaderSyncIndicator={isEnabled("explorer-header-sync-indicator")}
+      showLinkedDocumentActivationControls={isEnabled(
+        "linked-document-activation-controls",
+      )}
       shareWithGroup={model.explorer.shareWithGroup}
       shareWithUser={model.explorer.shareWithUser}
       unlinkDocument={model.unlinkDocument}
@@ -211,26 +215,6 @@ function renderExplorerDetailPanelWithBlobPick(
       visibleSystemSlots={model.explorer.visibleSystemSlots}
     />
   );
-}
-
-// Reads the blob-pick context (so it lives below BlobPickProvider) and renders
-// the detail panel with the pick target + resolve/cancel handlers. The document
-// rendered inside the panel reads the same context to request a pick.
-function ExplorerDetailPanelWithBlobPick(params: BlobPickPanelProps) {
-  const blobPick = useBlobPick();
-  const { isEnabled } = useAppFeatureFlags();
-
-  return renderExplorerDetailPanelWithBlobPick({
-    ...params,
-    blobPick,
-    featureFlags: {
-      showDocumentEditRanges: isEnabled("document-edit-ranges"),
-      showHeaderSyncIndicator: isEnabled("explorer-header-sync-indicator"),
-      showLinkedDocumentActivationControls: isEnabled(
-        "linked-document-activation-controls",
-      ),
-    },
-  });
 }
 
 export function Explorer() {
@@ -257,6 +241,11 @@ function ExplorerContent() {
     billing.view && !billing.view.canSync
       ? (billing.billing?.organizationId ?? null)
       : null;
+  const billingBlockedOrganizationIds = useBillingBlockedOrganizationIds({
+    activeBillingBlockedOrganizationId: billingBlockedOrganizationId,
+    activeOrganizationId: appData.auth.organizationId ?? null,
+    identityKey: appData.auth.isAuthenticated ? appData.auth.userId : null,
+  });
   const model = useExplorerModel(
     appData,
     explorer,
@@ -264,7 +253,7 @@ function ExplorerContent() {
     hostConfig.profile.features.explorerPeerSharing,
     peerUserId,
   );
-  const { routeState } = model;
+  const { modalState, routeState } = model;
   const organizationPresentation = useExplorerOrganizationPresentation({
     appData,
     view: routeState.route.view,
@@ -319,14 +308,11 @@ function ExplorerContent() {
   ]);
   const returnToDocumentFromBlobPick = useCallback(
     (localId: string, containerId: string) => {
-      // The blob picker navigates away and remounts the document, discarding its
-      // local edit-mode state. "Choose Blob" is only reachable from edit mode, so
-      // re-arm edit mode for the returning document — otherwise attaching a blob
-      // silently drops the user back to read mode mid-attach.
+      // Re-arm edit mode before returning from the blob picker so remounting
+      // the document does not drop the user out of edit mode mid-attach.
       model.markDocumentStartsInEditMode(localId);
-      // The picker was pushed on top of the document, so step back to that
-      // entry instead of pushing the document again: Back from the document
-      // then leaves it, rather than reopening the blob browser.
+      // Step back over the picker entry when history allows so Back leaves the
+      // document instead of reopening the blob browser.
       if (historyCanGoBack) {
         historyGoBack();
         return;
@@ -400,9 +386,9 @@ function ExplorerContent() {
         model.documentLinkProjectionVersion
       }
     >
-      {model.modalState.backgroundActionError && (
+      {modalState.backgroundActionError && (
         <MiniAppStatus role="alert" tone="error">
-          {model.modalState.backgroundActionError}
+          {modalState.backgroundActionError}
         </MiniAppStatus>
       )}
       {toolbarUpload.input}
@@ -416,6 +402,7 @@ function ExplorerContent() {
           <ExplorerDetailPanelWithBlobPick
             appData={appData}
             billingBlockedOrganizationId={billingBlockedOrganizationId}
+            billingBlockedOrganizationIds={billingBlockedOrganizationIds}
             model={model}
             readModelProjection={organizationPresentation.projection}
             readModelRevision={organizationPresentation.revision}
@@ -431,6 +418,8 @@ function ExplorerContent() {
         </ExplorerItemViewProvider>
       </BlobPickProvider>
       <ExplorerContextMenuLayer
+        canCopySelectedDocument={model.canCopyContextMenuDocument}
+        canDiscardSelectedDocument={model.canDiscardContextMenuDocument}
         canEditContextMenuContact={model.canEditContextMenuContact}
         editContact={(localId, containerId) => {
           model.markDocumentStartsInEditMode(localId);
@@ -447,37 +436,40 @@ function ExplorerContent() {
         downloadDocument={downloadDocument}
         moveContainerToTrash={model.moveContainerToTrash}
         openContainerInfoRoute={routeState.openContainerInfoRoute}
-        openCreateChildModal={model.modalState.openCreateChildModal}
+        openCopyDocumentModal={modalState.openCopyDocumentModal}
+        openCreateChildModal={modalState.openCreateChildModal}
+        openDiscardLocalDocumentModal={modalState.openDiscardLocalDocumentModal}
+        openDocument={model.selectDocumentProjection}
         openDocumentInfoRoute={routeState.openDocumentInfoRoute}
-        openEmptyTrashModal={model.modalState.openEmptyTrashModal}
-        openLinkDocumentModal={model.modalState.openLinkDocumentModal}
-        openMoveDocumentModal={model.modalState.openMoveDocumentModal}
-        openMoveModal={model.modalState.openMoveModal}
+        openEmptyTrashModal={modalState.openEmptyTrashModal}
+        openLinkDocumentModal={modalState.openLinkDocumentModal}
+        openMoveDocumentModal={modalState.openMoveDocumentModal}
+        openMoveModal={modalState.openMoveModal}
         openNewContactDocument={openNewContactDocument}
         openNewStructuredDocumentRoute={
           routeState.openNewStructuredDocumentRoute
         }
-        openPurgeModal={model.modalState.openPurgeModal}
-        openRenameModal={model.modalState.openRenameModal}
+        openPurgeModal={modalState.openPurgeModal}
+        openRenameModal={modalState.openRenameModal}
         openSearchInContainer={openSearchInContainer}
         purgeDocument={model.purgeDocument}
         triggerUpload={toolbarUpload.triggerUpload}
       />
       <ExplorerModalLayer
-        closeModal={model.modalState.closeModal}
-        draftName={model.modalState.draftName}
-        draftTargetContainerId={model.modalState.draftTargetContainerId}
-        handleModalSubmit={model.modalState.handleModalSubmit}
-        isSubmittingModal={model.modalState.isSubmittingModal}
-        modalError={model.modalState.modalError}
-        modalState={model.modalState.modalState}
-        moveTargetOptions={model.modalState.moveTargetOptions}
-        nameInputRef={model.modalState.nameInputRef}
+        closeModal={modalState.closeModal}
+        draftName={modalState.draftName}
+        draftTargetContainerId={modalState.draftTargetContainerId}
+        handleModalSubmit={modalState.handleModalSubmit}
+        isSubmittingModal={modalState.isSubmittingModal}
+        modalError={modalState.modalError}
+        modalState={modalState.modalState}
+        moveTargetOptions={modalState.moveTargetOptions}
+        nameInputRef={modalState.nameInputRef}
         peerUserId={model.peerUserId}
-        setDraftName={model.modalState.setDraftName}
-        setModalError={model.modalState.setModalError}
-        setDraftTargetContainerId={model.modalState.setDraftTargetContainerId}
-        targetSelectRef={model.modalState.targetSelectRef}
+        setDraftName={modalState.setDraftName}
+        setModalError={modalState.setModalError}
+        setDraftTargetContainerId={modalState.setDraftTargetContainerId}
+        targetSelectRef={modalState.targetSelectRef}
       />
       <ExplorerPurgeProgressModal
         run={model.purgeRun.run}

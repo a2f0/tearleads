@@ -68,7 +68,8 @@
   color: var(--sync-glyph-error-color);
 }
 
-.sync-glyph--billing {
+.sync-glyph--billing,
+.sync-glyph--blocked {
   color: var(--sync-glyph-warning-color);
 }
 

@@ -10,6 +10,11 @@ import type {
 const DETAIL_LABELS = {
   changesToUpload: "Changes to upload:",
   none: "none",
+  blocked: ["change blocked", "changes blocked"],
+  failed: ["change failed", "changes failed"],
+  twoFactorRequired: "Two-factor authentication required to sync",
+  recoveryItem: ["item in Recovery", "items in Recovery"],
+  recoveryNotice: ["sync notice", "sync notices"],
   downloadsLoading: "Downloads: checking…",
   downloadsUnreadable: "Downloads: unable to check",
   downloadsNone: "Downloads: none waiting",
@@ -40,6 +45,11 @@ interface SyncStatusDetailsInput {
   /** Why nothing on this device can sync until the user acts, if so. */
   readonly unavailableReason: SyncUnavailableReason | null;
   readonly pendingWriteCount: number;
+  readonly blockedWriteCount?: number | undefined;
+  readonly failedWriteCount?: number | undefined;
+  readonly twoFactorRequiredCount?: number | undefined;
+  readonly recoveryItemCount?: number | undefined;
+  readonly recoveryNoticeCount?: number | undefined;
   readonly downloads: DownloadQueueSummary;
   readonly lanes: SyncLaneSummary;
   /** Files imported into the Explorer that have not finished uploading. */
@@ -71,14 +81,49 @@ function describeDownloads(downloads: DownloadQueueSummary): string[] {
   }
 }
 
+function describeFailedAndBlockedWrites(
+  failedWriteCount: number,
+  blockedWriteCount: number,
+): string | null {
+  const parts: string[] = [];
+  if (failedWriteCount > 0) {
+    parts.push(counted(failedWriteCount, DETAIL_LABELS.failed));
+  }
+  if (blockedWriteCount > 0) {
+    parts.push(counted(blockedWriteCount, DETAIL_LABELS.blocked));
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+function describeWriteAndRecoveryAttention(
+  input: SyncStatusDetailsInput,
+): ReadonlyArray<string> {
+  const lines: string[] = [];
+  const breakdown = describeFailedAndBlockedWrites(
+    input.failedWriteCount ?? 0,
+    input.blockedWriteCount ?? 0,
+  );
+  if (breakdown) lines.push(breakdown);
+  if ((input.twoFactorRequiredCount ?? 0) > 0) {
+    lines.push(DETAIL_LABELS.twoFactorRequired);
+  }
+  if ((input.recoveryItemCount ?? 0) > 0) {
+    lines.push(
+      counted(input.recoveryItemCount ?? 0, DETAIL_LABELS.recoveryItem),
+    );
+  }
+  if ((input.recoveryNoticeCount ?? 0) > 0) {
+    lines.push(
+      counted(input.recoveryNoticeCount ?? 0, DETAIL_LABELS.recoveryNotice),
+    );
+  }
+  return lines;
+}
+
 /**
- * The popover's lines below the status, one direction each: local changes
- * waiting to upload, content waiting to download (and why it failed), files
- * the Explorer is still uploading, sync tasks running, and organizations
- * whose sync is paused (the status line names a pause only where it holds
- * the queued writes). Failed sync tasks are named by the status line itself.
- * While this device's data cannot be read, one line says what would let it
- * sync instead.
+ * The popover's lines below the status, covering outgoing writes (with
+ * blocked/failed breakdown and 2FA holds), Recovery items & local sync
+ * notices, downloads, active uploads, running sync tasks, and paused orgs.
  */
 export function describeSyncStatusDetails(
   input: SyncStatusDetailsInput,
@@ -92,6 +137,7 @@ export function describeSyncStatusDetails(
         ? DETAIL_LABELS.none
         : String(input.pendingWriteCount)
     }`,
+    ...describeWriteAndRecoveryAttention(input),
     ...describeDownloads(input.downloads),
   ];
   if (input.uploadingFileCount > 0) {
@@ -114,9 +160,10 @@ export function describeSyncStatusDetails(
 export type SyncStatusActionId =
   | "sync-now"
   | "billing"
-  | "write-queue"
+  | "two-factor"
+  | "recovery"
+  | "outgoing"
   | "downloads"
-  | "uploads"
   | "sync-lanes";
 
 interface SyncStatusActionsInput {
@@ -127,6 +174,8 @@ interface SyncStatusActionsInput {
   /** Whose billing paused sync, if any organization's did. */
   readonly billingBlock: BillingBlockScope | null;
   readonly pendingWriteCount: number;
+  readonly twoFactorRequiredCount?: number | undefined;
+  readonly recoveryTotalCount?: number | undefined;
   readonly queueReadFailed: boolean;
   readonly downloads: DownloadQueueSummary;
   readonly lanes: SyncLaneSummary;
@@ -134,13 +183,10 @@ interface SyncStatusActionsInput {
 }
 
 /**
- * The popover's actions: Sync now while a request can run and the active
- * organization's billing allows it (another organization's block leaves the
- * rest to sync), Update billing when billing paused sync, and a link into each Explorer
- * view that explains a line above it (the write queue when it holds or could
- * not read changes, Downloads when content waits or could not be read,
- * Uploads while files are uploading, and Sync Lanes while tasks run or fail).
- * None while this device's data cannot be read.
+ * The popover's actions: Sync now, Update billing, Enable 2FA (when blocked by
+ * organization 2FA policy), Open Recovery (when orphans/retained folders/local
+ * notices exist), Open Outgoing (deduplicating write queue and uploads), View
+ * downloads, and View sync lanes. None while this device's data cannot be read.
  */
 export function listSyncStatusActions(
   input: SyncStatusActionsInput,
@@ -151,14 +197,19 @@ export function listSyncStatusActions(
   if (input.canSync && input.billingBlock !== "active")
     actions.push("sync-now");
   if (input.billingBlock !== null) actions.push("billing");
-  if (input.pendingWriteCount > 0 || input.queueReadFailed)
-    actions.push("write-queue");
+  if ((input.twoFactorRequiredCount ?? 0) > 0) actions.push("two-factor");
+  if ((input.recoveryTotalCount ?? 0) > 0) actions.push("recovery");
+  if (
+    input.pendingWriteCount > 0 ||
+    input.queueReadFailed ||
+    input.uploadingFileCount > 0
+  )
+    actions.push("outgoing");
   if (
     input.downloads.status === "unreadable" ||
     (input.downloads.status === "read" && input.downloads.pending > 0)
   )
     actions.push("downloads");
-  if (input.uploadingFileCount > 0) actions.push("uploads");
   if (input.lanes.running > 0 || input.lanes.failed > 0)
     actions.push("sync-lanes");
   return actions;

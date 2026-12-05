@@ -1,19 +1,40 @@
 import type {
   DomainSyncSnapshot,
   PendingWriteQueueItem,
+  RecoverySummary,
 } from "@tearleads/client-sdk";
 import { useMemo } from "react";
 import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
+import { useAccessibleOrganizationIds } from "../../../providers/sdk/useAccessibleOrganizationIds";
 import { useDomainDocumentQueries } from "../../../providers/sdk/useDomainDocumentQueries";
 import { useDomainSyncSnapshot } from "../../../providers/sdk/useDomainSyncSnapshot";
 import type { QueueReadState } from "../../../stores/sync-queues/queueReadMachine";
 import { getOrCreatePendingWriteQueueStore } from "../../../stores/sync-queues/syncQueueStores";
 import { useQueueRead } from "../../../stores/sync-queues/useQueueRead";
-import type { SystemMonitorWriteQueueReport } from "./systemMonitorReport";
+import { useRecoverySummary } from "../../../stores/sync-queues/useRecoverySummary";
+import type {
+  SystemMonitorRecoveryReport,
+  SystemMonitorWriteQueueReport,
+} from "./systemMonitorReport";
 
 interface SystemMonitorQueueMetadata {
+  readonly recovery: SystemMonitorRecoveryReport;
   readonly writeQueue: SystemMonitorWriteQueueReport;
   readonly syncLanes: DomainSyncSnapshot | null;
+}
+
+const UNAVAILABLE_RECOVERY: SystemMonitorRecoveryReport = {
+  status: "unavailable",
+};
+
+function selectSystemMonitorRecovery(input: {
+  readonly dbReady: boolean;
+  readonly loaded: boolean;
+  readonly summary: RecoverySummary;
+}): SystemMonitorRecoveryReport {
+  return input.dbReady && input.loaded
+    ? { status: "available", summary: input.summary }
+    : UNAVAILABLE_RECOVERY;
 }
 
 const UNAVAILABLE_WRITE_QUEUE: SystemMonitorWriteQueueReport = {
@@ -60,13 +81,31 @@ export function useSystemMonitorQueueMetadata(): SystemMonitorQueueMetadata {
   const domainScope = runtime.state.domainScope;
   const dbReady = runtime.infra.dbStatus === "ready";
   const documentQueries = useDomainDocumentQueries(runtime);
+  const accessibleOrganizationIds = useAccessibleOrganizationIds();
   const state = useQueueRead(
     getOrCreatePendingWriteQueueStore(domainScope),
     dbReady ? documentQueries : null,
   );
+  const recoveryState = useRecoverySummary({
+    accessibleOrganizationIds,
+    currentOrganizationId: runtime.auth.organizationId ?? null,
+    dbReady,
+    defaultOrganizationId: runtime.auth.defaultOrganizationId ?? null,
+    documentQueries,
+    domainScope,
+  });
   const writeQueue = useMemo(
     () => selectSystemMonitorWriteQueue({ dbReady, state }),
     [dbReady, state],
+  );
+  const recovery = useMemo(
+    () =>
+      selectSystemMonitorRecovery({
+        dbReady,
+        loaded: recoveryState.loaded,
+        summary: recoveryState.summary,
+      }),
+    [dbReady, recoveryState.loaded, recoveryState.summary],
   );
   const syncSnapshot = useDomainSyncSnapshot(domainScope);
 
@@ -75,5 +114,5 @@ export function useSystemMonitorQueueMetadata(): SystemMonitorQueueMetadata {
   // coordinator.
   const syncLanes = dbReady ? syncSnapshot : null;
 
-  return { writeQueue, syncLanes };
+  return { recovery, writeQueue, syncLanes };
 }

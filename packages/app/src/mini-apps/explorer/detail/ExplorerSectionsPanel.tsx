@@ -17,6 +17,7 @@ import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../labels";
 import type { ExplorerRoute } from "../routes";
 import { ExplorerBlobBrowserPanel } from "./blob/ExplorerBlobBrowserPanel";
+import type { ExplorerRecoveryActions } from "./recovery/useExplorerRecoveryDocumentActions";
 import { ExplorerSyncLanesPanel } from "./sync/ExplorerSyncLanesPanel";
 import {
   type ExplorerDownloadDestinations,
@@ -40,11 +41,13 @@ const EXPLORER_SECTION_TABS: ReadonlyArray<
 interface ExplorerSectionsPanelProps {
   route: ExplorerRoute;
   billingBlockedOrganizationId: string | null;
+  billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
   dbReady: boolean;
   domainScope: DomainScope;
   documentQueries: ContainerDocumentQueries;
   isAuthenticated: boolean;
   onOpenSyncLaneDetailRoute: (laneKey: string) => void;
+  openCopyDocumentModal?: ((localId: string) => void) | undefined;
   openSyncLanesRoute: () => void;
   blobStore: BlobStore;
   loadBlobInfo: ExplorerBlobInfoLoader;
@@ -60,6 +63,8 @@ interface ExplorerSectionsPanelProps {
   openIncomingRoute: () => void;
   openOutgoingRoute: () => void;
   openWriteQueueEntryRoute: (entryKey: string) => void;
+  recoveryActions?: ExplorerRecoveryActions | undefined;
+  recoveryCount?: number | undefined;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
   blobPickTarget: BlobPickTarget | null;
   onCancelBlobPick: () => void;
@@ -110,6 +115,7 @@ function ExplorerSectionsActivePanel(params: ExplorerSectionsPanelProps) {
     return (
       <ExplorerOutgoingPanel
         billingBlockedOrganizationId={params.billingBlockedOrganizationId}
+        billingBlockedOrganizationIds={params.billingBlockedOrganizationIds}
         dbReady={params.dbReady}
         documentQueries={params.documentQueries}
         domainScope={params.domainScope}
@@ -117,9 +123,12 @@ function ExplorerSectionsActivePanel(params: ExplorerSectionsPanelProps) {
         nodes={params.nodes}
         online={params.online}
         openContainerInfoRoute={params.openContainerInfoRoute}
+        openCopyDocumentModal={params.openCopyDocumentModal}
         openDocument={params.selectDocumentProjection}
         openWriteQueueEntryRoute={params.openWriteQueueEntryRoute}
         organizationNamesById={params.organizationNamesById}
+        recoveryActions={params.recoveryActions}
+        recoveryCount={params.recoveryCount}
         selectedEntryKey={
           route.view === "write-queue-entry" ? route.entryKey : null
         }

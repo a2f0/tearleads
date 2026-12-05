@@ -9,6 +9,10 @@ import { useKeyboardGridNavigation } from "../../../../components/mini-app/keybo
 import { MiniAppTableFrame } from "../../../../components/mini-app/MiniAppTable";
 import { getMiniAppVirtualFrameStyle } from "../../../../components/mini-app/virtual/MiniAppVirtual";
 import { classNames } from "../../../../components/shared/classNames";
+import {
+  isAttentionSyncStatus,
+  ObjectSyncStateBadge,
+} from "../../../shared/explorer-items/ObjectSyncStateBadge";
 import { getExplorerItemTableLabel } from "../../labels";
 import { ExplorerCompactSortHeader } from "../ExplorerCompactSortHeader";
 import {
@@ -40,10 +44,14 @@ function ExplorerContainerItemTile(
   },
 ) {
   const { keyboardProps, row } = params;
+  const badge = isAttentionSyncStatus(row.syncState.status) ? (
+    <ObjectSyncStateBadge online={params.online} syncState={row.syncState} />
+  ) : undefined;
 
   return (
     <MiniAppItemTile
       {...keyboardProps}
+      badge={badge}
       data-document-local-id={
         row.itemKind === "document" ? row.localId : undefined
       }

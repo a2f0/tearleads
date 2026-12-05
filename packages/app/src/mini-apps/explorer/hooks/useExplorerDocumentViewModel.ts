@@ -2,14 +2,16 @@ import type {
   ContainerDocumentQueries,
   ContainerNode,
   DocumentSummary,
+  RecoverySummary,
 } from "@tearleads/client-sdk";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
+import { useAccessibleOrganizationIds } from "../../../providers/sdk/useAccessibleOrganizationIds";
 import {
   type ExplorerRouteDocumentSummaryResult,
   useExplorerDocumentSummaryState,
 } from "../../../stores/explorer/useExplorerDocumentSummaryState";
 import { useDocumentLinkedContainerIdsByDocumentId } from "./useDocumentLinkedContainerIdsByDocumentId";
-import { useExplorerNodesWithOrphanedDocuments } from "./useExplorerOrphanedDocuments";
+import { useExplorerRecoveryNodes } from "./useExplorerOrphanedDocuments";
 import {
   type ExplorerSelectionState,
   useExplorerSelection,
@@ -22,6 +24,7 @@ export function useExplorerDocumentViewModel(params: {
   nodes: ReadonlyArray<ContainerNode>;
   ready: boolean;
 }): {
+  accessibleOrganizationIds: ReadonlyArray<string> | undefined;
   bumpDocumentListRevision: () => void;
   documentListRevision: number;
   documentSummaries: ReadonlyArray<DocumentSummary>;
@@ -42,6 +45,8 @@ export function useExplorerDocumentViewModel(params: {
   ) => void;
   mergeDocumentSummary: (nextDocument: DocumentSummary) => void;
   nodes: ReadonlyArray<ContainerNode>;
+  recoveryCount: number;
+  recoverySummary: RecoverySummary;
   selection: ExplorerSelectionState;
   setLinkedContainerIdsForDocument: (
     documentId: string,
@@ -50,6 +55,8 @@ export function useExplorerDocumentViewModel(params: {
 } {
   const { appData, documentQueries, documentLinkProjectionVersion, ready } =
     params;
+  const dbReady = appData.infra.dbStatus === "ready";
+  const accessibleOrganizationIds = useAccessibleOrganizationIds({ ready });
   const {
     bumpDocumentListRevision,
     documentListRevision,
@@ -65,9 +72,11 @@ export function useExplorerDocumentViewModel(params: {
     appData.state.containerId,
     appData.auth.organizationId ?? null,
     documentQueries,
+    accessibleOrganizationIds,
   );
-  const nodes = useExplorerNodesWithOrphanedDocuments({
-    dbReady: appData.infra.dbStatus === "ready",
+  const { nodes, recoveryCount, recoverySummary } = useExplorerRecoveryNodes({
+    accessibleOrganizationIds,
+    dbReady,
     documentLinkProjectionVersion,
     documentListRevision,
     documentQueries,
@@ -87,6 +96,7 @@ export function useExplorerDocumentViewModel(params: {
   const selection = useExplorerSelection(nodes, documentSummaries);
 
   return {
+    accessibleOrganizationIds,
     bumpDocumentListRevision,
     documentListRevision,
     linkedContainerIdsByDocumentId,
@@ -97,6 +107,8 @@ export function useExplorerDocumentViewModel(params: {
     mergeDocumentSummary,
     nodes,
     documentSummaries,
+    recoveryCount,
+    recoverySummary,
     selection,
     setLinkedContainerIdsForDocument,
   };

@@ -253,15 +253,125 @@ function submitExplorerMoveDocumentModal(params: {
   clearModal();
 }
 
+async function submitExplorerCopyDocumentModal(params: {
+  clearModal: () => void;
+  copyDocument: ExplorerModalMutationParams["copyDocument"];
+  modalState: { mode: "copy-document"; documentLocalId: string };
+  setBackgroundActionError: (error: string | null) => void;
+  setModalError: (error: string | null) => void;
+  targetContainerId: string;
+}) {
+  if (!params.targetContainerId) {
+    params.setModalError("Choose a destination container.");
+    return;
+  }
+  if (!params.copyDocument) {
+    params.setModalError(getExplorerModalError("copy-document"));
+    return;
+  }
+  const copied = await params.copyDocument(
+    params.modalState.documentLocalId,
+    params.targetContainerId,
+  );
+  if (!copied) {
+    params.setModalError(getExplorerModalError("copy-document"));
+    return;
+  }
+  if (copied.skippedAttachmentNames.length > 0) {
+    params.setBackgroundActionError(
+      `Saved a copy, but ${copied.skippedAttachmentNames.length} attachment${copied.skippedAttachmentNames.length === 1 ? "" : "s"} could not be copied: ${copied.skippedAttachmentNames.join(", ")}.`,
+    );
+  }
+  params.clearModal();
+}
+
+async function submitExplorerDiscardLocalDocumentModal(params: {
+  clearModal: () => void;
+  discardLocalDocument: ExplorerModalMutationParams["discardLocalDocument"];
+  modalState: {
+    discardKind: "local-edits" | "local-copy";
+    mode: "discard-local-document";
+    documentLocalId: string;
+  };
+  setModalError: (error: string | null) => void;
+}) {
+  if (!params.discardLocalDocument) {
+    params.setModalError(getExplorerModalError("discard-local-document"));
+    return;
+  }
+  const discarded = await params.discardLocalDocument(
+    params.modalState.documentLocalId,
+    params.modalState.discardKind,
+  );
+  if (!discarded) {
+    params.setModalError(getExplorerModalError("discard-local-document"));
+    return;
+  }
+  params.clearModal();
+}
+
+async function submitExplorerDocumentModalAction(
+  params: ExplorerModalSubmitParams,
+  modalState: Extract<
+    NonNullable<ExplorerModalSubmitParams["modalState"]>,
+    {
+      mode:
+        | "copy-document"
+        | "discard-local-document"
+        | "link-document"
+        | "move-document";
+    }
+  >,
+) {
+  switch (modalState.mode) {
+    case "copy-document":
+      await submitExplorerCopyDocumentModal({
+        clearModal: params.clearModal,
+        copyDocument: params.copyDocument,
+        modalState,
+        setBackgroundActionError: params.setBackgroundActionError,
+        setModalError: params.setModalError,
+        targetContainerId: params.draftTargetContainerId,
+      });
+      return;
+    case "discard-local-document":
+      await submitExplorerDiscardLocalDocumentModal({
+        clearModal: params.clearModal,
+        discardLocalDocument: params.discardLocalDocument,
+        modalState,
+        setModalError: params.setModalError,
+      });
+      return;
+    case "link-document":
+    case "move-document":
+      submitExplorerMoveDocumentModal({
+        clearModal: params.clearModal,
+        linkDocument: params.linkDocument,
+        logError: params.logError,
+        modalState,
+        moveDocument: params.moveDocument,
+        setBackgroundActionError: params.setBackgroundActionError,
+        setModalError: params.setModalError,
+        setSelectedId: params.setSelectedId,
+        targetContainerId: params.draftTargetContainerId,
+      });
+      return;
+  }
+}
+
 export async function submitExplorerModalAction(
   params: ExplorerModalSubmitParams,
 ) {
   const { modalState } = params;
-  if (!modalState) {
-    return;
-  }
+  if (!modalState) return;
 
   switch (modalState.mode) {
+    case "copy-document":
+    case "discard-local-document":
+    case "link-document":
+    case "move-document":
+      await submitExplorerDocumentModalAction(params, modalState);
+      return;
     case "create-child":
     case "rename":
       await submitExplorerNameModal({
@@ -300,20 +410,6 @@ export async function submitExplorerModalAction(
         clearModal: params.clearModal,
         modalState,
         moveContainer: params.moveContainer,
-        setModalError: params.setModalError,
-        setSelectedId: params.setSelectedId,
-        targetContainerId: params.draftTargetContainerId,
-      });
-      return;
-    case "link-document":
-    case "move-document":
-      submitExplorerMoveDocumentModal({
-        clearModal: params.clearModal,
-        linkDocument: params.linkDocument,
-        logError: params.logError,
-        modalState,
-        moveDocument: params.moveDocument,
-        setBackgroundActionError: params.setBackgroundActionError,
         setModalError: params.setModalError,
         setSelectedId: params.setSelectedId,
         targetContainerId: params.draftTargetContainerId,

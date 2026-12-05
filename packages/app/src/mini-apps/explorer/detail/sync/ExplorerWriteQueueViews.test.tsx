@@ -164,3 +164,119 @@ test("write queue discard dialog focuses cancel, closes on Escape, and restores 
     opener.remove();
   }
 });
+
+test("entry detail exposes direct recovery actions matching typed refusal capabilities", () => {
+  const invoked: string[] = [];
+  const actions = {
+    cancelMove: () => invoked.push("cancel-move"),
+    canDiscardRecoveryObjects: true,
+    openBilling: () => invoked.push("billing"),
+    openCopyDocumentModal: () => invoked.push("save-copy"),
+    openDocument: () => invoked.push("open-doc"),
+    openTwoFactor: () => invoked.push("2fa"),
+    requestDiscard: (_entry: unknown, mode: string) =>
+      invoked.push(`discard:${mode}`),
+    retryPendingWrites: () => invoked.push("retry"),
+  };
+
+  const view = renderEntry({
+    actions,
+    billingBlockedOrganizationIds: new Set(["personal-org"]),
+    items: [
+      item({
+        operations: [
+          operation({
+            category: "waiting",
+            kind: "update",
+            refusalCode: "two_factor_required",
+            status: "blocked",
+          }),
+          operation({
+            category: "access-lost",
+            kind: "move",
+            refusalCode: "move_access_denied",
+            status: "blocked",
+            targetContainerId: ARCHIVE_NODE.id,
+          }),
+        ],
+        primaryRefusalCode: "two_factor_required",
+        status: "error",
+      }),
+    ],
+  });
+
+  fireEvent.click(
+    view.getByRole("button", {
+      name: EXPLORER_LABELS.writeQueueEnableTwoFactorAction,
+    }),
+  );
+  fireEvent.click(
+    view.getByRole("button", {
+      name: EXPLORER_LABELS.writeQueueOpenBillingAction,
+    }),
+  );
+  fireEvent.click(
+    view.getByRole("button", {
+      name: EXPLORER_LABELS.writeQueueCancelMoveAction,
+    }),
+  );
+  fireEvent.click(
+    view.getByRole("button", {
+      name: EXPLORER_LABELS.writeQueueSaveCopyAction,
+    }),
+  );
+
+  expect(invoked).toEqual(["2fa", "billing", "cancel-move", "save-copy"]);
+
+  cleanup();
+  const purgedView = renderEntry({
+    actions,
+    items: [
+      item({
+        containerId: null,
+        operations: [
+          operation({
+            category: "lifecycle",
+            kind: "update",
+            refusalCode: "remotely_purged",
+            status: "blocked",
+          }),
+        ],
+        primaryRefusalCode: "remotely_purged",
+        status: "error",
+      }),
+    ],
+  });
+  expect(
+    purgedView.queryByRole("button", {
+      name: EXPLORER_LABELS.writeQueueRetryAction,
+    }),
+  ).toBeNull();
+  expect(
+    purgedView.getByRole("button", {
+      name: EXPLORER_LABELS.writeQueueOpenInRecoveryAction,
+    }),
+  ).toBeTruthy();
+  expect(
+    purgedView.getByRole("button", {
+      name: EXPLORER_LABELS.writeQueueDiscardLocalCopyAction,
+    }),
+  ).toBeTruthy();
+
+  cleanup();
+  const withoutRecoveryHandlers = renderEntry({
+    actions: { ...actions, canDiscardRecoveryObjects: false },
+    items: [
+      item({
+        containerId: null,
+        primaryRefusalCode: "remotely_purged",
+        status: "error",
+      }),
+    ],
+  });
+  expect(
+    withoutRecoveryHandlers.queryByRole("button", {
+      name: EXPLORER_LABELS.writeQueueDiscardLocalCopyAction,
+    }),
+  ).toBeNull();
+});

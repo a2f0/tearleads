@@ -3,6 +3,13 @@
    MiniAppItemView.css; only the type subtitle shared by Explorer and Favorites
    stays here. */
 
+.explorer-item-summary-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
 .explorer-item-summary-type {
   min-width: 0;
   overflow: hidden;

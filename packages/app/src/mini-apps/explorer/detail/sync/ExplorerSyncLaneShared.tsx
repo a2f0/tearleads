@@ -84,15 +84,21 @@ export function ExplorerSyncLaneOverview(params: {
   );
 }
 
+export type ExplorerSyncBadgeStatus = SyncLaneStatus | "blocked";
+
 /**
  * A status in the Sync Lanes tone for `status`. A transfer tab passes its own
  * wording as `label`; the tone, and so the emphasis, stays shared.
  */
 export function ExplorerSyncLaneStatusBadge(params: {
   label?: string | undefined;
-  status: SyncLaneStatus;
+  status: ExplorerSyncBadgeStatus;
 }) {
-  const label = params.label ?? getExplorerSyncLaneStatusLabel(params.status);
+  const label =
+    params.label ??
+    (params.status === "blocked"
+      ? EXPLORER_LABELS.writeQueueBlockedStatus
+      : getExplorerSyncLaneStatusLabel(params.status));
 
   return (
     <span
@@ -112,7 +118,7 @@ export function ExplorerSyncLaneStatusBadge(params: {
 export function ExplorerSyncProgressBar(params: {
   label: string;
   percent: number;
-  status: SyncLaneStatus;
+  status: ExplorerSyncBadgeStatus;
 }) {
   return (
     <span

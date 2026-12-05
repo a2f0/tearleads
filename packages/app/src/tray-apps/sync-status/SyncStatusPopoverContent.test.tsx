@@ -86,7 +86,7 @@ test("Sync now requests every lane of the runtime's scope, and links open their 
   await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
   expect(close).toHaveBeenCalledTimes(1);
 
-  fireEvent.click(view.getByRole("button", { name: "View write queue" }));
+  fireEvent.click(view.getByRole("button", { name: "Open Outgoing" }));
   expect(openMiniApp).toHaveBeenCalledWith({
     appId: "explorer",
     pathSegments: ["outgoing"],
@@ -106,6 +106,6 @@ for (const [label, blocked] of [
       ...blocked,
     });
     expect(view.queryByRole("button", { name: "Sync now" })).toBeNull();
-    expect(view.getByRole("button", { name: "View write queue" })).toBeTruthy();
+    expect(view.getByRole("button", { name: "Open Outgoing" })).toBeTruthy();
   });
 }

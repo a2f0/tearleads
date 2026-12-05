@@ -4,26 +4,41 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueBillingPaused: "Billing paused",
   writeQueueBillingPausedMessage: "Billing is pausing sync for",
   writeQueueBlockedStatus: "Blocked",
+  writeQueueCancelMoveAction: "Cancel move",
+  writeQueueCancelMoveFailedStatus:
+    "Could not cancel the queued move. Its state may have changed; try again.",
   writeQueueContainerType: "Folder",
   writeQueueCopyAction: "Copy",
+  writeQueueCopyDiagnosticsAction: "Copy diagnostics",
   writeQueueCreateOperation: "remote create",
   writeQueueDeferredUpdateOperation: "deferred Loro update",
   writeQueueRevalidationOperation: "remote refresh refused",
   writeQueueDiscardAction: "Discard local edits",
+  writeQueueDiscardBlockedFolderAction: "Discard blocked folder",
+  writeQueueDiscardBlockedFolderConfirmBody:
+    "This permanently removes this unsynced folder from this device. This cannot be undone.",
+  writeQueueDiscardBlockedFolderConfirmTitle: "Discard blocked folder?",
   writeQueueDiscardConfirmBody:
     "The queued local changes for this document are permanently deleted and the server copy is downloaded again. This cannot be undone.",
   writeQueueDiscardConfirmTitle: "Discard local edits?",
   writeQueueDiscardFailedStatus:
     "Discarding local edits failed. The queued changes are unchanged; try again.",
+  writeQueueDiscardLocalCopyAction: "Discard local copy",
+  writeQueueDiscardLocalCopyConfirmBody:
+    "This permanently removes this local copy from this device. This cannot be undone.",
+  writeQueueDiscardLocalCopyConfirmTitle: "Discard local copy?",
   writeQueueDiscardRefusedStatus:
     "Local edits were not discarded because the document's state changed. Try again.",
   writeQueueDocumentType: "Document",
+  writeQueueEnableTwoFactorAction: "Enable 2FA",
+  writeQueueEntryActionsHeading: "Actions",
   writeQueueEntryContainerRow: "Container",
   writeQueueEntryCreatedRow: "First Queued",
   writeQueueEntryDetailTitle: "Write Queue Entry",
   writeQueueEntryGeneralHeading: "Entry Details",
   writeQueueEntryInfoAction: "Entry info",
   writeQueueRetryAction: "Retry sync",
+  writeQueueRetryFailedStatus: "Could not retry sync. Try again.",
   writeQueueEntryLastAttemptRow: "Last Attempt",
   writeQueueEntryLastErrorRow: "Last Error",
   writeQueueEntryLocalIdRow: "Local ID",
@@ -52,6 +67,7 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueEntryUpdatedRow: "Last Updated",
   writeQueueErrorStatus: "Error",
   writeQueueFailedToLoad: "Couldn't load pending writes.",
+  writeQueueInspectOutgoingAction: "Inspect in Outgoing",
   writeQueueLoading: "Loading pending writes...",
   writeQueueMetadataUpdateCountOne: "metadata update",
   writeQueueMetadataUpdateCountOther: "metadata updates",
@@ -59,12 +75,59 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueObjectColumn: "Object",
   writeQueueObjectCountOne: "object",
   writeQueueObjectCountOther: "objects",
+  writeQueueOpenBillingAction: "Open Billing",
+  writeQueueOpenInRecoveryAction: "Open in Recovery",
   writeQueueOpenObjectAction: "Open object",
+  writeQueueOpenRecoveryAction: "Open Recovery",
   writeQueueOperationsColumn: "Pending Writes",
   writeQueueOrganizationColumn: "Organization",
   writeQueuePendingStatus: "Queued",
   writeQueueQueuedColumn: "Oldest Write",
+  writeQueueRecoveryBannerDescription:
+    "Unsynced items or sync notices need your review in Recovery.",
+  writeQueueRecoveryBannerTitle: "Items in Recovery",
+  writeQueueRefusalAncestorRepairInaccessible:
+    "Sync cannot verify an inaccessible parent folder.",
+  writeQueueRefusalAttachmentUploadFailed:
+    "An attachment upload was rejected by the server.",
+  writeQueueRefusalBillingPaused:
+    "Sync is paused until this organization's billing is active.",
+  writeQueueRefusalCarriedRekeyLimitReached:
+    "This move carries too many items to rekey in one step.",
+  writeQueueRefusalDestinationDeleted:
+    "The target folder was deleted on the server.",
+  writeQueueRefusalForeignContainerCreate:
+    "This folder's remote identity belongs to another account.",
+  writeQueueRefusalIncomingUpdateQuarantined:
+    "An incoming remote update failed verification and was quarantined.",
+  writeQueueRefusalKeyEpochLimit:
+    "This object reached the maximum key rotation limit.",
+  writeQueueRefusalMissingLocalContainer:
+    "Waiting for its destination folder to finish hydrating.",
+  writeQueueRefusalMoveAccessDenied:
+    "You no longer have permission to complete this move.",
+  writeQueueRefusalMovePartiallyApplied:
+    "This move linked the new folder, but removing the previous link was refused.",
+  writeQueueRefusalParentNotSynced:
+    "Waiting for its parent folder to sync first.",
+  writeQueueRefusalPeerOwnershipTerminal:
+    "Another device owns this pending sync state.",
+  writeQueueRefusalRekeyAttemptsExhausted:
+    "Sync could not complete key rotation.",
+  writeQueueRefusalRemoteNotFoundUncoded:
+    "The remote object could not be found.",
+  writeQueueRefusalRemotelyPurged:
+    "This item was permanently deleted on the server.",
+  writeQueueRefusalRequestTooLarge:
+    "Pending edits exceed the single-request sync size limit.",
+  writeQueueRefusalRevalidationRefused:
+    "Remote refresh for this item was refused.",
+  writeQueueRefusalTwoFactorRequired:
+    "This organization requires two-factor authentication before syncing.",
+  writeQueueRefusalWriteAccessDenied:
+    "You no longer have write access to this item.",
   writeQueueRowActionsLabel: "Write queue actions",
+  writeQueueSaveCopyAction: "Save a copy to…",
   writeQueueSignedOut: "Sign in to send these writes.",
   writeQueueStatusColumn: "Status",
   writeQueueSummaryLoading: "Counts loading...",

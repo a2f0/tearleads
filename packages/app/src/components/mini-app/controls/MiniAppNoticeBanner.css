@@ -1,0 +1,103 @@
+/* Inline notice banner for actionable status, warnings, and sync refusals
+   inside mini-apps. Reuses the same scoped amber warning hue as SyncGlyph so
+   the monochrome design system stays consistent. */
+.mini-app-notice-banner {
+  --mini-app-notice-warning-color: #9a6700;
+
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  border: var(--border);
+  border-inline-start: 3px solid var(--tearleads-accent);
+  border-radius: var(--app-radius-control);
+  background: var(--color-muted);
+  font-size: var(--font-size-sm);
+  min-width: 0;
+}
+
+:root[data-theme-scheme="dark"] .mini-app-notice-banner {
+  --mini-app-notice-warning-color: #e3b341;
+}
+
+.mini-app-notice-banner--warning {
+  border-color: color-mix(
+    in srgb,
+    var(--mini-app-notice-warning-color) 45%,
+    transparent
+  );
+  border-inline-start-color: var(--mini-app-notice-warning-color);
+}
+
+.mini-app-notice-banner--error {
+  border-color: color-mix(in srgb, var(--color-danger) 45%, transparent);
+  border-inline-start-color: var(--color-danger);
+}
+
+.mini-app-notice-banner-main {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.mini-app-notice-banner-icon {
+  flex: 0 0 auto;
+  margin-top: 0.1rem;
+}
+
+.mini-app-notice-banner--warning .mini-app-notice-banner-icon {
+  color: var(--mini-app-notice-warning-color);
+}
+
+.mini-app-notice-banner--error .mini-app-notice-banner-icon {
+  color: var(--color-danger);
+}
+
+.mini-app-notice-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+
+.mini-app-notice-banner-title {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.mini-app-notice-banner-description {
+  opacity: var(--opacity-muted);
+  overflow-wrap: anywhere;
+}
+
+.mini-app-notice-banner-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  flex: 0 0 auto;
+}
+
+.mini-app-notice-banner-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  padding: 0;
+  border: none;
+  border-radius: var(--app-radius-control);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .mini-app-notice-banner-dismiss:hover {
+    opacity: var(--opacity-subtle);
+  }
+}

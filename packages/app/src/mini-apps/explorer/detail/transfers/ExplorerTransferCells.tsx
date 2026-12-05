@@ -1,4 +1,3 @@
-import type { SyncLaneStatus } from "@tearleads/client-sdk";
 import type { ReactNode } from "react";
 import type { KeyboardRovingItemProps } from "../../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
@@ -7,6 +6,7 @@ import {
   MiniAppTableText,
 } from "../../../../components/mini-app/MiniAppTable";
 import {
+  type ExplorerSyncBadgeStatus,
   ExplorerSyncLaneStatusBadge,
   ExplorerSyncProgressBar,
 } from "../sync/ExplorerSyncLaneShared";
@@ -22,17 +22,19 @@ export interface ExplorerTransferProgress {
   detail: string | null;
   label: string;
   percent: number;
-  status: SyncLaneStatus;
+  status: ExplorerSyncBadgeStatus;
 }
 
 /**
- * The Sync Lanes fill for a transfer without byte counts. A failed transfer
- * keeps the queued fill, so only a Complete one reaches 100%.
+ * The Sync Lanes fill for a transfer without byte counts. A failed or blocked
+ * transfer keeps the queued fill, so only a Complete one reaches 100%.
  */
 export function getExplorerTransferStatusPercent(
-  status: SyncLaneStatus,
+  status: ExplorerSyncBadgeStatus,
 ): number {
-  return getExplorerSyncLaneProgress(status === "error" ? "queued" : status);
+  return getExplorerSyncLaneProgress(
+    status === "error" || status === "blocked" ? "queued" : status,
+  );
 }
 
 /** Where a finished transfer's row leads, and the accessible name for it. */

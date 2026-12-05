@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import { cleanup, render } from "@testing-library/react";
 import { renderSharedItemVisual } from "./itemVisual";
+import {
+  isAttentionSyncStatus,
+  ObjectSyncStateBadge,
+} from "./ObjectSyncStateBadge";
 
 afterEach(cleanup);
 
@@ -118,5 +123,48 @@ describe("renderSharedItemVisual", () => {
     expect(icon?.getAttribute("data-container-icon")).toBe(
       "phosphor:rocket-launch",
     );
+  });
+});
+
+describe("ObjectSyncStateBadge", () => {
+  test("renders warning glyph for blocked status and danger glyph for error status", () => {
+    const blocked = render(
+      <ObjectSyncStateBadge
+        online
+        syncState={{
+          ...syncedContainerDocumentObjectSyncState,
+          category: "waiting",
+          refusalCode: "two_factor_required",
+          status: "blocked",
+        }}
+      />,
+    );
+    expect(
+      blocked.container.querySelector(".sync-glyph--blocked"),
+    ).toBeTruthy();
+    expect(blocked.getByRole("img").getAttribute("title")).toContain(
+      "Two-factor authentication required",
+    );
+
+    cleanup();
+    const errored = render(
+      <ObjectSyncStateBadge
+        online
+        syncState={{
+          ...syncedContainerDocumentObjectSyncState,
+          category: "access-lost",
+          refusalCode: "write_access_denied",
+          status: "error",
+        }}
+      />,
+    );
+    expect(errored.container.querySelector(".sync-glyph--error")).toBeTruthy();
+    expect(errored.getByRole("img").getAttribute("title")).toContain(
+      "Write access revoked",
+    );
+    expect(isAttentionSyncStatus("blocked")).toBe(true);
+    expect(isAttentionSyncStatus("error")).toBe(true);
+    expect(isAttentionSyncStatus("synced")).toBe(false);
+    expect(isAttentionSyncStatus("pending")).toBe(false);
   });
 });

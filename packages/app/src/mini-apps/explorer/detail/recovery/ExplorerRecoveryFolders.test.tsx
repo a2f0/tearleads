@@ -180,3 +180,105 @@ test("recovery shows a queued move without listing an ordinary shared folder", a
   expect(view.queryByText("Shared folder")).toBeNull();
   expect(view.getByText("Pending folder move")).toBeTruthy();
 });
+
+test("recovery renders dismissible local sync notices and hides retained folders when empty", async () => {
+  const dismissed: string[] = [];
+  let changed = 0;
+  const notices = [
+    {
+      createdAt: "2026-07-17T12:00:00.000Z",
+      id: "notice-1",
+      kind: "container_move_reverted" as const,
+      message: "",
+      objectId: "folder-1",
+      organizationId: "org",
+      refusalCode: "destination_deleted" as const,
+    },
+  ];
+  const view = render(
+    <ExplorerRecoveryFolders
+      containerNodes={[]}
+      currentOrganizationId="org"
+      documentQueries={
+        {
+          dismissLocalSyncNotice: async (noticeId: string) => {
+            dismissed.push(noticeId);
+            return true;
+          },
+          listLocalSyncNotices: async () => notices,
+          listRecoveryFolderMoveIds: async () => [],
+          listRecoveryFolders: async () => [],
+        } as unknown as ContainerDocumentQueries
+      }
+      documentListRevision={0}
+      onContainerContextMenu={() => {}}
+      onRecoveryChanged={() => {
+        changed += 1;
+      }}
+      setSelectedId={() => {}}
+    />,
+  );
+
+  await view.findByText("Folder move reverted");
+  expect(view.queryByLabelText("Retained folders")).toBeNull();
+  fireEvent.click(view.getByRole("button", { name: "Dismiss" }));
+  await waitFor(() => expect(dismissed).toEqual(["notice-1"]));
+  await waitFor(() =>
+    expect(view.queryByText("Folder move reverted")).toBeNull(),
+  );
+  expect(changed).toBe(1);
+});
+
+test("recovery groups detached organization folders and warns when detached documents exist", async () => {
+  const detachedRetained = {
+    ...retained,
+    containerId: "detached-folder",
+    name: "Former team notes",
+    organizationId: "removed-org",
+  };
+  const view = render(
+    <ExplorerRecoveryFolders
+      accessibleOrganizationIds={["org"]}
+      containerNodes={[]}
+      currentOrganizationId="org"
+      documentQueries={
+        {
+          listRecoveryFolderMoveIds: async () => [],
+          listRecoveryFolders: async () => [detachedRetained],
+        } as unknown as ContainerDocumentQueries
+      }
+      documentListRevision={0}
+      onContainerContextMenu={() => {}}
+      onRecoveryChanged={() => {}}
+      organizationNamesById={new Map([["removed-org", "Former Org"]])}
+      setSelectedId={() => {}}
+    />,
+  );
+
+  await view.findByText("Former team notes");
+  expect(view.getByText("Detached organizations")).toBeTruthy();
+  expect(view.getByText(/Former Org/)).toBeTruthy();
+
+  cleanup();
+  const docOnly = render(
+    <ExplorerRecoveryFolders
+      accessibleOrganizationIds={["org"]}
+      containerNodes={[]}
+      currentOrganizationId="org"
+      documentQueries={
+        {
+          listRecoveryFolderMoveIds: async () => [],
+          listRecoveryFolders: async () => [],
+        } as unknown as ContainerDocumentQueries
+      }
+      documentListRevision={0}
+      hasDetachedRecoveryItems
+      onContainerContextMenu={() => {}}
+      onRecoveryChanged={() => {}}
+      setSelectedId={() => {}}
+    />,
+  );
+
+  await docOnly.findByText("Detached organizations");
+  expect(docOnly.queryByLabelText("Retained folders")).toBeNull();
+});

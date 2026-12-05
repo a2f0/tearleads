@@ -31,6 +31,7 @@ const EMPTY_PENDING_WRITE_COUNT: PendingWriteCount = {
   firstError: null,
   organizationIds: [],
   readError: null,
+  twoFactorRequiredCount: 0,
 };
 
 /**

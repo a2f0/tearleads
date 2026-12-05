@@ -234,6 +234,7 @@ export type ExplorerRouteDocumentSummaryResult =
   | { documentSummary: DocumentSummary; status: "loaded" };
 
 export async function loadExplorerRouteSummary(input: {
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
   documentQueries: ContainerDocumentQueries;
   localId: string;
   orphanedRoute: boolean;
@@ -250,8 +251,12 @@ export async function loadExplorerRouteSummary(input: {
     if (documentSummary.containerId === null) return { status: "rejected" };
     return { status: "loaded", documentSummary };
   }
+  const accessibleScope = input.accessibleOrganizationIds
+    ? { accessibleOrganizationIds: input.accessibleOrganizationIds }
+    : {};
   const identity = await documentQueries.loadOrphanedDocumentSummary({
     currentOrganizationId: input.currentOrganizationId,
+    ...accessibleScope,
     localId,
   });
   if (!identity) {
@@ -260,6 +265,7 @@ export async function loadExplorerRouteSummary(input: {
   }
   const documentSummary = await documentQueries.loadOrphanedDocumentSummary({
     currentOrganizationId: input.currentOrganizationId,
+    ...accessibleScope,
     localId,
     requireHydrated: true,
   });

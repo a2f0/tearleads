@@ -10,12 +10,16 @@ import type { BuiltInSystemContainer } from "../../../stores/systemContainers";
 
 export interface ExplorerModelExplorer {
   builtInSystemContainers: ReadonlyArray<BuiltInSystemContainer>;
+  cancelContainerMove?: ((containerId: string) => Promise<boolean>) | undefined;
   canResolveTrashContainer: boolean;
   contactsSystemSlot: NonNullable<ContainerNode["systemSlot"]> | null;
   createChild: (
     parentId: string,
     name: string,
   ) => Promise<ContainerNode | null>;
+  discardBlockedContainerCreate?:
+    | ((containerId: string) => Promise<boolean>)
+    | undefined;
   ensureTrashContainer: () => Promise<ContainerNode | null>;
   ensureSystemContainer: (
     systemSlot: NonNullable<ContainerNode["systemSlot"]>,

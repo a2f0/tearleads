@@ -2,7 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import type { ContainerDocumentQueries } from "@tearleads/client-sdk";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../../stores/explorer/orphanedDocuments";
-import { useExplorerNodesWithOrphanedDocuments } from "./useExplorerOrphanedDocuments";
+import {
+  useExplorerNodesWithOrphanedDocuments,
+  useExplorerRecoveryNodes,
+} from "./useExplorerOrphanedDocuments";
 
 afterEach(() => cleanup());
 
@@ -112,4 +115,39 @@ test("a local folder with a missing parent makes Recovery reachable", async () =
     EXPLORER_ORPHANED_DOCUMENTS_ID,
   );
   await waitFor(() => expect(view.result.current).toHaveLength(2));
+});
+
+test("useExplorerRecoveryNodes reports the maximum of summary totalCount and local orphan folder count", async () => {
+  const documentQueries = {
+    getRecoverySummary: async () => ({
+      activeOrgItemCount: 2,
+      detachedOrgItemCount: 1,
+      noticeCount: 1,
+      orphanedDocumentCount: 2,
+      pendingFolderMoveCount: 0,
+      retainedFolderCount: 1,
+      totalCount: 4,
+    }),
+    hasOrphanedDocuments: async () => true,
+  } as unknown as ContainerDocumentQueries;
+
+  const { result } = renderHook(() =>
+    useExplorerRecoveryNodes({
+      accessibleOrganizationIds: ["org-1"],
+      dbReady: true,
+      documentLinkProjectionVersion: 0,
+      documentListRevision: 0,
+      documentQueries,
+      logError: () => undefined,
+      nodes: [],
+      organizationId: "org-1",
+      ready: true,
+    }),
+  );
+
+  await waitFor(() => expect(result.current.recoveryCount).toBe(4));
+  expect(result.current.recoverySummary.detachedOrgItemCount).toBe(1);
+  expect(result.current.nodes.map((n) => n.id)).toContain(
+    EXPLORER_ORPHANED_DOCUMENTS_ID,
+  );
 });

@@ -307,7 +307,7 @@ test("a deep-linked window's fallback Back does not stack a loop", async ({
   await expect(syncIndicator).toBeVisible({ timeout: 30_000 });
   await syncIndicator.click();
   // Opens an Explorer window directly on the write-queue route.
-  await page.getByRole("button", { name: "View write queue" }).click();
+  await page.getByRole("button", { name: "Open Outgoing" }).click();
 
   const explorerWindow = page.locator(".window").first();
   const toolbar = explorerWindow.locator(".window-toolbar");

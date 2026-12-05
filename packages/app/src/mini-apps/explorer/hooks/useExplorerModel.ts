@@ -27,6 +27,7 @@ import {
   createExplorerContainerRulesContext,
   hasContainerRules,
 } from "../model/containerRules";
+import { getDocumentCopyTargetOptions } from "../model/targetOptions";
 import {
   type ExplorerFolderState,
   resolveExplorerFolderState,
@@ -47,12 +48,16 @@ import { useExplorerPrimarySystemContainers } from "./useExplorerPrimarySystemCo
 import type { ExplorerSelectionState } from "./useExplorerSelection";
 
 interface ExplorerModel {
+  accessibleOrganizationIds: ReadonlyArray<string> | undefined;
   folderState: ExplorerFolderState;
   activeContainerHasRules: boolean;
   activateLinkedContainer: ExplorerPanelState["activateLinkedContainer"];
+  canCopyContextMenuDocument: boolean;
+  canCopySelectedDocument: boolean;
   canCreateChildInActiveContainer: boolean;
   canCreateContactInActiveContainer: boolean;
   canCreateStructuredDocumentInActiveContainer: boolean;
+  canDiscardContextMenuDocument: boolean;
   canUploadToActiveContainer: boolean;
   canDeleteContextMenuDocument: boolean;
   canDeleteSelectedDocument: boolean;
@@ -101,6 +106,9 @@ interface ExplorerModel {
   openInlineDocument: ExplorerPanelState["openInlineDocument"];
   peerUserId: string | null;
   currentSelfContactLocalId: string | null;
+  hasDetachedRecoveryItems: boolean;
+  recoveryActions: ExplorerPanelState["recoveryActions"];
+  recoveryCount: number;
   refreshError: string | null;
   routeState: ExplorerPanelState["routeState"];
   selectDocumentProjection: ExplorerPanelState["selectDocumentProjection"];
@@ -123,6 +131,7 @@ export function useExplorerModel(
   const documentQueries = useDomainDocumentQueries(appData);
   const selfContactIdentity = useCurrentSelfContactIdentity();
   const {
+    accessibleOrganizationIds,
     bumpDocumentListRevision,
     documentListRevision,
     linkedContainerIdsByDocumentId,
@@ -133,6 +142,8 @@ export function useExplorerModel(
     mergeDocumentSummary,
     nodes,
     documentSummaries,
+    recoveryCount,
+    recoverySummary,
     selection,
     setLinkedContainerIdsForDocument,
   } = useExplorerDocumentViewModel({
@@ -238,6 +249,7 @@ export function useExplorerModel(
     organizationNamesById,
     openInlineDocument,
     purgeDocument,
+    recoveryActions,
     routeState,
     selectDocumentProjection,
     selectedDocumentStartsInEditMode,
@@ -262,6 +274,7 @@ export function useExplorerModel(
     canShareWithPeer,
     peerUserId,
     primaryOrganizationId,
+    recoveryCount,
     rulesContext,
     selection,
     setLinkedContainerIdsForDocument,
@@ -288,6 +301,7 @@ export function useExplorerModel(
     trashSystemSlot: explorer.trashSystemSlot,
   });
   const contextMenuDocumentState = useExplorerContextMenuDocumentState({
+    accessibleOrganizationIds,
     appData,
     documentListRevision,
     canResolveTrashContainer: explorer.canResolveTrashContainer,
@@ -368,8 +382,38 @@ export function useExplorerModel(
     activeContainerNode !== undefined &&
     canWriteContainerNode(activeContainerNode);
 
+  const nodesById = useMemo(
+    () => new Map(explorer.nodes.map((node) => [node.id, node])),
+    [explorer.nodes],
+  );
+  const documentSummariesById = useMemo(
+    () => new Map(documentSummaries.map((doc) => [doc.id, doc])),
+    [documentSummaries],
+  );
+  const canCopySelectedDocument = useMemo(() => {
+    const selectedDoc = selection.selectedDocument;
+    if (!selectedDoc || appData.infra.dbStatus !== "ready") return false;
+    return (
+      getDocumentCopyTargetOptions(
+        explorer.nodes,
+        selectedDoc.id,
+        { documentSummariesById, nodesById },
+        rulesContext,
+      ).length > 0
+    );
+  }, [
+    appData.infra.dbStatus,
+    documentSummariesById,
+    explorer.nodes,
+    nodesById,
+    rulesContext,
+    selection.selectedDocument,
+  ]);
+
   return {
     ...selectedDocumentMutationState,
+    accessibleOrganizationIds,
+    canCopySelectedDocument,
     folderState,
     onRecoveryChanged: bumpDocumentListRevision,
     activeContainerHasRules,
@@ -413,6 +457,9 @@ export function useExplorerModel(
     organizationNamesById,
     openInlineDocument,
     peerUserId,
+    hasDetachedRecoveryItems: recoverySummary.detachedOrgItemCount > 0,
+    recoveryActions,
+    recoveryCount,
     refreshError,
     routeState,
     selectDocumentProjection,
