@@ -124,8 +124,9 @@ to an ordinary regression after its fix. See the
 restore or tamper with the API's database and check what every device does
 next: refuse with a security incident, or converge once the API is honest
 again. It pins each way the fleet falls short by asserting today's behavior,
-so a fix fails the pin. Run it with `bun run --cwd packages/chaos-monkey test`;
-see its [README](../../packages/chaos-monkey/README.md).
+so a fix fails the pin. Run it with
+`bun run check:package @tearleads/chaos-monkey`; see its
+[README](../../packages/chaos-monkey/README.md).
 
 ## Prerequisites
 

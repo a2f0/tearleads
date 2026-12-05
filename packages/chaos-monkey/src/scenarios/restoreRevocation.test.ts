@@ -11,6 +11,8 @@ afterEach(() => {
 });
 
 const STALE_MANIFEST = "access manifest is older than the local checkpoint";
+const CONFLICTING_MANIFEST =
+  "access manifest conflicts with the local checkpoint";
 const STALE_PRINCIPAL =
   "Requested principal history predates the local checkpoint";
 
@@ -83,9 +85,12 @@ test("gap (#3625): a restore that undoes a group removal strands the removing de
 }, 120_000);
 
 // A fresh install holds no checkpoint, so it can re-apply a revocation the
-// restore undid. This is the only recovery today: the original device stays
-// stranded.
-test("a fresh install re-applies a revocation a restore undid", async () => {
+// restore undid, and the revoked reader is excluded again. Gap (#3625): the
+// re-applied revocation is a different history from the one the original
+// device checkpointed, so that device now records equivocation, the signal of
+// a server forking history, and stays stranded until its local database is
+// purged.
+test("gap (#3625): a fresh install re-applies an undone revocation and the original device sees a fork", async () => {
   world = await World.create();
   const { alice, bob, folder, document, aliceDevice, bobDevice } =
     await sharedFolder(world);
@@ -99,6 +104,6 @@ test("a fresh install re-applies a revocation a restore undid", async () => {
   expect(await readText(bobDevice, world.documentRef(document))).toBe("seed\n");
   await expect(
     world.editDocument(alice, document, "seed\nfrom the old device\n"),
-  ).rejects.toThrow();
-  expect(incidentCodes(aliceDevice).length).toBeGreaterThan(0);
+  ).rejects.toThrow(CONFLICTING_MANIFEST);
+  expect(incidentCodes(aliceDevice)).toContain("equivocation document.sync");
 }, 120_000);

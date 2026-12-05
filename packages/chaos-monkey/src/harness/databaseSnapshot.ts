@@ -18,6 +18,7 @@ interface SnapshotSequence {
   readonly name: string;
   /** Null for a sequence that has not handed out a value yet. */
   readonly lastValue: string | null;
+  readonly startValue: string;
 }
 
 /**
@@ -30,8 +31,6 @@ export interface DatabaseSnapshot {
   readonly tables: readonly SnapshotTable[];
   readonly sequences: readonly SnapshotSequence[];
 }
-
-let snapshots = 0;
 
 function identifier(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
@@ -55,31 +54,41 @@ async function rows<Column extends string>(
 
 const schemaList = RESTORED_SCHEMAS.map((schema) => `'${schema}'`).join(", ");
 
-/** Copies every table and sequence position the API database holds now. */
+/**
+ * Copies every table and sequence position the API database holds now, from
+ * one transaction snapshot so a write in flight cannot tear it. The schema
+ * name is unique, so snapshots never collide in a database that outlives
+ * the process.
+ */
 export async function snapshotDatabase(): Promise<DatabaseSnapshot> {
-  snapshots += 1;
-  const schema = `chaos_snapshot_${snapshots}`;
-  const listed = await rows<"schema" | "name">(
-    `SELECT table_schema AS schema, table_name AS name
-       FROM information_schema.tables
-      WHERE table_type = 'BASE TABLE' AND table_schema IN (${schemaList})
-      ORDER BY table_schema, table_name`,
-  );
-  await db.execute(`CREATE SCHEMA ${identifier(schema)}`);
+  const schema = `chaos_snapshot_${crypto.randomUUID().replaceAll("-", "")}`;
   const tables: SnapshotTable[] = [];
-  for (const row of listed) {
-    const source = text(row.schema, "table schema");
-    const table = text(row.name, "table name");
-    const copy = `${source}__${table}`;
-    await db.execute(
-      `CREATE TABLE ${qualified(schema, copy)} AS TABLE ${qualified(source, table)}`,
-    );
-    tables.push({ schema: source, table, copy });
-  }
+  await db.transaction(
+    async (tx) => {
+      const listed: { rows: Row<"schema" | "name">[] } = await tx.execute(
+        `SELECT table_schema AS schema, table_name AS name
+           FROM information_schema.tables
+          WHERE table_type = 'BASE TABLE' AND table_schema IN (${schemaList})
+          ORDER BY table_schema, table_name`,
+      );
+      await tx.execute(`CREATE SCHEMA ${identifier(schema)}`);
+      for (const row of listed.rows) {
+        const source = text(row.schema, "table schema");
+        const table = text(row.name, "table name");
+        const copy = `${source}__${table}`;
+        await tx.execute(
+          `CREATE TABLE ${qualified(schema, copy)} AS TABLE ${qualified(source, table)}`,
+        );
+        tables.push({ schema: source, table, copy });
+      }
+    },
+    { isolationLevel: "repeatable read" },
+  );
   const sequences = (
-    await rows<"schema" | "name" | "lastValue">(
+    await rows<"schema" | "name" | "lastValue" | "startValue">(
       `SELECT schemaname AS schema, sequencename AS name,
-              last_value::text AS "lastValue"
+              last_value::text AS "lastValue",
+              start_value::text AS "startValue"
          FROM pg_sequences WHERE schemaname IN (${schemaList})`,
     )
   ).map((row) => ({
@@ -87,6 +96,7 @@ export async function snapshotDatabase(): Promise<DatabaseSnapshot> {
     name: text(row.name, "sequence name"),
     lastValue:
       row.lastValue === null ? null : text(row.lastValue, "last value"),
+    startValue: text(row.startValue, "start value"),
   }));
   return { schema, tables, sequences };
 }
@@ -114,12 +124,15 @@ export async function restoreDatabase(
            SELECT * FROM ${qualified(snapshot.schema, copy)}`,
       );
     }
-    for (const { schema, name, lastValue } of snapshot.sequences) {
-      const sequence = `'${qualified(schema, name).replaceAll("'", "''")}'`;
+    for (const sequence of snapshot.sequences) {
+      const name = qualified(sequence.schema, sequence.name);
+      // A sequence that had handed out nothing hands out its start next.
+      const [value, called] =
+        sequence.lastValue === null
+          ? [sequence.startValue, false]
+          : [sequence.lastValue, true];
       await tx.execute(
-        lastValue === null
-          ? `SELECT setval(${sequence}, 1, false)`
-          : `SELECT setval(${sequence}, ${BigInt(lastValue)}, true)`,
+        `SELECT setval('${name.replaceAll("'", "''")}', ${BigInt(value)}, ${called})`,
       );
     }
   });

@@ -47,9 +47,10 @@ Postgres alike. Like a restore of the production database, it leaves the
 API process, its key-value store (sessions and tickets), its blob store, and its
 realtime hub as they were.
 
-A restore replaces the whole database of the test process, so every scenario
-in one file runs in sequence; Bun runs each file in its own process with its own
-API, so files run in parallel.
+A restore replaces the whole database, so the harness must own it: every
+scenario in one file runs in sequence, and Bun runs each file in its own
+process with its own in-memory database, so files run in parallel. Against a
+shared Postgres database, run one file at a time.
 
 [`src/harness/sharedFolder.ts`](src/harness/sharedFolder.ts) sets up the usual
 starting point (Alice shares a folder with one document with Bob, who has read
@@ -60,17 +61,17 @@ it) and reads each device's incident and refusal codes.
 | Scenario | Establishes |
 | --- | --- |
 | `restoreLostWrite` | A restore that drops a committed edit: the writer's next edit is refused with `document_sync_dependency_uncommitted` and sends the lost operations again, so every device converges. Gap: a restart does not send them, and another writer who read them is refused with `document_sync_peer_owned` until the original writer edits. |
-| `restoreRevocation` | Gaps: a restore that undoes a revocation leaves the revoking device with `rollback` incidents, unable to write the folder or revoke again; any device that never saw the revocation writes to the restored grant, and the revoked reader reads it. Undoing a group removal leaves the removing device unable to load its organization's groups. A fresh install re-applies the revocation. |
+| `restoreRevocation` | Gaps: a restore that undoes a revocation leaves the revoking device with `rollback` incidents, unable to write the folder or revoke again; any device that never saw the revocation writes to the restored grant, and the revoked reader reads it. Undoing a group removal leaves the removing device unable to load its organization's groups. A fresh install re-applies the revocation, after which the original device records `equivocation` and stays stranded. |
 | `restoreDiscovery` | Gaps: discovery positions rewind with the database, so an existing reader never lists documents published at positions it already passed, even after a restart; a document created after the backup point is gone, and its creator cannot write it back without a signed purge proof. |
 | `restoreAccount` | Gap: an account registered after the backup point cannot sign in again. |
 
 ## Running
 
 ```sh
-bun run --filter='@tearleads/client-sdk' build
-bun run --cwd packages/chaos-monkey test
+bun run check:package @tearleads/chaos-monkey
 ```
 
-The SDK resolves from `packages/client-sdk/dist`, so rebuild it after an SDK
-edit. Set `HARNESS_TRACE=1` to print each operation and every request the API
-refuses, as in bob-and-alice.
+The SDK resolves from `packages/client-sdk/dist`; `check:package` builds it
+first. After a build, `bun run --cwd packages/chaos-monkey test` runs the
+scenarios alone. Set `HARNESS_TRACE=1` to print each operation and every
+request the API refuses, as in bob-and-alice.
