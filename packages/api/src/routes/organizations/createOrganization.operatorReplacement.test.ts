@@ -65,5 +65,11 @@ test("a replacement designated as the operator organization cannot be finalized 
     await db
       .update(operatorOrganization)
       .set({ organizationId: designated.organizationId });
+    await db
+      .update(organizationBilling)
+      .set({ status: "local" })
+      .where(
+        eq(organizationBilling.organizationId, replacement.organizationId),
+      );
   }
 });

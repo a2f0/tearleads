@@ -74,7 +74,7 @@ async function insertGroupState(
 }
 
 /**
- * An organization that has not started a trial, with groups at their current
+ * An organization outside any trial, with groups at their current
  * signed states: `adminIds` administer it (and are members), `memberIds` are
  * members only, and `formerAdminIds` were administrators at an earlier state.
  */

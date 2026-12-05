@@ -165,7 +165,7 @@ export async function assertBillingDesignatable(
     openSeat !== undefined
   ) {
     throw new Error(
-      `Organization ${organizationId} has a trial or sync seats; designate an organization that has not started a trial`,
+      `Organization ${organizationId} has a trial or sync seats; designate an organization before starting its trial`,
     );
   }
   if (!(DESIGNATABLE_STATUSES as readonly string[]).includes(billing.status)) {

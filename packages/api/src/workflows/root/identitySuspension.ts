@@ -16,9 +16,11 @@ type RootSuspensionResult =
 /**
  * Marks a non-root identity suspended: one that is not an administrator of
  * the operator organization. The root check rides in the update's own
- * predicate, so an identity granted root by a committed Admins change is never
- * suspended. An identity that is already suspended keeps its original
- * timestamp.
+ * predicate, so an identity whose root grant committed before the update began
+ * is never suspended. A grant committing while it runs, or after, can still
+ * name a suspended identity an administrator; that identity cannot sign in,
+ * so the root it holds stays unusable until its suspension is lifted. An
+ * identity that is already suspended keeps its original timestamp.
  */
 export async function suspendRootIdentity(
   executor: DatabaseSession,
