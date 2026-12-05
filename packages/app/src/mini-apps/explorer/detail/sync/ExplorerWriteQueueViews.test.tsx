@@ -169,6 +169,7 @@ test("entry detail exposes direct recovery actions matching typed refusal capabi
   const invoked: string[] = [];
   const actions = {
     cancelMove: () => invoked.push("cancel-move"),
+    canDiscardRecoveryObjects: true,
     openBilling: () => invoked.push("billing"),
     openCopyDocumentModal: () => invoked.push("save-copy"),
     openDocument: () => invoked.push("open-doc"),
@@ -261,4 +262,21 @@ test("entry detail exposes direct recovery actions matching typed refusal capabi
       name: EXPLORER_LABELS.writeQueueDiscardLocalCopyAction,
     }),
   ).toBeTruthy();
+
+  cleanup();
+  const withoutRecoveryHandlers = renderEntry({
+    actions: { ...actions, canDiscardRecoveryObjects: false },
+    items: [
+      item({
+        containerId: null,
+        primaryRefusalCode: "remotely_purged",
+        status: "error",
+      }),
+    ],
+  });
+  expect(
+    withoutRecoveryHandlers.queryByRole("button", {
+      name: EXPLORER_LABELS.writeQueueDiscardLocalCopyAction,
+    }),
+  ).toBeNull();
 });

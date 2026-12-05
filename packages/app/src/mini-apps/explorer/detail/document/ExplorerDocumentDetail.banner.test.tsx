@@ -102,6 +102,7 @@ function makeSummary(
 function renderDetail(params: {
   accessibleOrganizationIds?: ReadonlyArray<string>;
   controls?: ExplorerDocumentBannerControls;
+  inTrash?: boolean;
   loadOrphanedDocumentSummary?: ContainerDocumentQueries["loadOrphanedDocumentSummary"];
   readOnly?: boolean;
   selectedDocument: DocumentSummary;
@@ -122,6 +123,7 @@ function renderDetail(params: {
       currentUserId="user-1"
       documentListRevision={0}
       documentQueries={documentQueries}
+      inTrash={params.inTrash}
       initialEditing
       logError={mock(() => undefined)}
       nodes={[]}
@@ -247,11 +249,12 @@ test("orphaned document distinguishes active-org orphan from detached-org orphan
   ).toBeTruthy();
 });
 
-test("trashed document renders read-only with Restore action", async () => {
+test("trashed document renders read-only with Restore action while non-trash readOnly does not show In Trash", async () => {
   stubDocumentViewer();
   const { calls, controls } = makeControls();
   const view = renderDetail({
     controls,
+    inTrash: true,
     readOnly: true,
     selectedDocument: makeSummary({ containerId: "trash-container" }),
     syncState: syncedContainerDocumentObjectSyncState,
@@ -265,6 +268,16 @@ test("trashed document renders read-only with Restore action", async () => {
     view.getByRole("button", { name: EXPLORER_LABELS.documentRestoreAction }),
   );
   expect(calls).toEqual(["restore:doc-1"]);
+
+  cleanup();
+  const nonTrashReadOnly = renderDetail({
+    controls,
+    inTrash: false,
+    readOnly: true,
+    selectedDocument: makeSummary({ containerId: "folder-1" }),
+    syncState: syncedContainerDocumentObjectSyncState,
+  });
+  expect(nonTrashReadOnly.queryByText("In Trash")).toBeNull();
 });
 
 test("errored document with zero pending edits does not offer Discard local edits", async () => {

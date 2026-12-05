@@ -148,6 +148,7 @@ export function WriteQueueRowActionsCell(params: {
 
 export interface WriteQueueEntryDetailActions {
   readonly cancelMove?: ((item: PendingWriteQueueItem) => void) | undefined;
+  readonly canDiscardRecoveryObjects?: boolean | undefined;
   readonly openBilling?: (() => void) | undefined;
   readonly openContainerInfoRoute?: ((containerId: string) => void) | undefined;
   readonly openCopyDocumentModal?: ((localId: string) => void) | undefined;
@@ -228,7 +229,7 @@ function buildDiscardEntryActions(
       variant: "danger",
     });
   }
-  if (caps.canDiscardLocalCopy) {
+  if (caps.canDiscardLocalCopy && actions.canDiscardRecoveryObjects) {
     list.push({
       id: "discard-copy",
       label: EXPLORER_LABELS.writeQueueDiscardLocalCopyAction,
@@ -236,7 +237,10 @@ function buildDiscardEntryActions(
       variant: "danger",
     });
   }
-  if (caps.canDiscardBlockedContainerCreate) {
+  if (
+    caps.canDiscardBlockedContainerCreate &&
+    actions.canDiscardRecoveryObjects
+  ) {
     list.push({
       id: "discard-folder",
       label: EXPLORER_LABELS.writeQueueDiscardBlockedFolderAction,

@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import type { ContainerNode } from "@tearleads/client-sdk";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
+import {
+  createExplorerOrphanedDocumentsNode,
+  EXPLORER_ORPHANED_DOCUMENTS_ID,
+} from "../../../stores/explorer/orphanedDocuments";
 import { EXPLORER_LABELS } from "../labels";
 import { buildExplorerSidebarRows } from "./ExplorerSidebarRows";
 import { buildExplorerTree } from "./explorerTreeModel";
@@ -191,4 +195,38 @@ test("explorer sidebar does not show shared section for bootstrap nodes without 
   expect(
     renderSidebarLabels({ nodes, primaryOrganizationId: "org-1" }),
   ).toEqual(["Loading Root"]);
+});
+
+test("explorer sidebar pins Recovery after organization folders", () => {
+  const nodes = [
+    rootContainer({
+      id: "personal-root",
+      name: "Personal",
+      organizationId: "org-1",
+    }),
+    rootContainer({
+      id: "acme-root",
+      name: "Acme Files",
+      organizationId: "org-2",
+    }),
+    createExplorerOrphanedDocumentsNode(
+      "org-1",
+      EXPLORER_LABELS.orphanedDocumentsName,
+    ),
+  ];
+
+  const rows = buildExplorerSidebarRows({
+    collapsedIds: new Set(),
+    entries: buildExplorerTree(nodes),
+    organizationNamesById: new Map([["org-2", "Acme Corp"]]),
+    primaryOrganizationId: "org-1",
+  });
+  const containerIds = rows
+    .filter((row) => row.kind === "container")
+    .map((row) => row.entry.node.id);
+  expect(containerIds).toEqual([
+    "personal-root",
+    "acme-root",
+    EXPLORER_ORPHANED_DOCUMENTS_ID,
+  ]);
 });

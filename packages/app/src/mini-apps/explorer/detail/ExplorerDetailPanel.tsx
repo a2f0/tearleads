@@ -190,17 +190,10 @@ interface ExplorerDetailPanelProps {
   // Edit ranges are raw attribution trace data, so the Get Info section stays
   // behind the developer feature flag rather than shipping to every viewer.
   showDocumentEditRanges: boolean;
-  // The per-object sync dot beside the detail header's title. The footer tray
-  // already reports sync for the whole write queue, so this one — which speaks
-  // only for the selected object — stays behind a flag rather than sitting in
-  // every viewer's header.
+  // Per-object header sync indicator behind a developer flag.
   showHeaderSyncIndicator: boolean;
   showLinkedDocumentActivationControls: boolean;
-  // The viewer's derived Trash system slot, used with currentOrganizationId to
-  // detect whether the selected object is trashed and should render read-only (no
-  // edit button, no editing, no blob attach/detach). Rules-based detection also
-  // catches a peer's shared Trash under a foreign org's root. UI-only; the API
-  // does not enforce this.
+  // Derived Trash slot for UI read-only gating (including shared foreign Trash).
   trashSystemSlot: ContainerSystemSlot | null;
   shareWithGroup: (
     containerId: string,
@@ -399,6 +392,10 @@ function renderExplorerRouteDetail(
   if (selectedDocument) {
     // A document living anywhere under Trash renders read-only: no edit button,
     // no note edit mode, no blob attach/detach. Enforced in the UI only.
+    const selectedDocumentInTrash = isContainerReadOnly(
+      params,
+      selectedDocument.containerId,
+    );
     return (
       <ExplorerDocumentDetail
         accessibleOrganizationIds={params.accessibleOrganizationIds}
@@ -409,6 +406,7 @@ function renderExplorerRouteDetail(
         currentUserId={params.currentUserId}
         documentListRevision={params.documentListRevision}
         documentQueries={params.documentQueries}
+        inTrash={selectedDocumentInTrash}
         logError={params.logError}
         nodes={params.nodes}
         online={params.online}
@@ -416,7 +414,7 @@ function renderExplorerRouteDetail(
         onInitialEditingConsumed={
           params.onInitialEditingSelectedDocumentConsumed
         }
-        readOnly={isContainerReadOnly(params, selectedDocument.containerId)}
+        readOnly={selectedDocumentInTrash}
         refreshError={params.refreshError}
         selectedDocument={selectedDocument}
         showHeaderSyncIndicator={params.showHeaderSyncIndicator}

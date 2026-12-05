@@ -278,3 +278,57 @@ test("a refused document move logs its label without an error", async () => {
 
   expect(logged).toEqual([["Failed to move document.", undefined]]);
 });
+
+test("copy-document modal reports skipped attachments and clears on success", async () => {
+  const backgroundErrors: Array<string | null> = [];
+  let cleared = 0;
+
+  await submitExplorerModalAction(
+    createSubmitParams({
+      clearModal: () => {
+        cleared += 1;
+      },
+      copyDocument: async () => ({
+        skippedAttachmentNames: ["diagram.png", "budget.pdf"],
+        summary: {
+          containerId: "target-container",
+          documentId: null,
+          documentKind: "note",
+          id: "copied-doc",
+          title: "Copied note",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+      }),
+      draftTargetContainerId: "target-container",
+      modalState: { documentLocalId: "note-1", mode: "copy-document" },
+      setBackgroundActionError: (error) => {
+        backgroundErrors.push(error);
+      },
+    }),
+  );
+
+  expect(cleared).toBe(1);
+  expect(backgroundErrors).toEqual([
+    "Saved a copy, but 2 attachments could not be copied: diagram.png, budget.pdf.",
+  ]);
+});
+
+test("discard-local-document modal passes its discardKind through to discardLocalDocument", async () => {
+  const calls: Array<[string, string | undefined]> = [];
+
+  await submitExplorerModalAction(
+    createSubmitParams({
+      discardLocalDocument: async (id, kind) => {
+        calls.push([id, kind]);
+        return true;
+      },
+      modalState: {
+        discardKind: "local-edits",
+        documentLocalId: "note-1",
+        mode: "discard-local-document",
+      },
+    }),
+  );
+
+  expect(calls).toEqual([["note-1", "local-edits"]]);
+});

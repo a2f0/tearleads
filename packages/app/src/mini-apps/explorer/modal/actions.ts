@@ -288,7 +288,11 @@ async function submitExplorerCopyDocumentModal(params: {
 async function submitExplorerDiscardLocalDocumentModal(params: {
   clearModal: () => void;
   discardLocalDocument: ExplorerModalMutationParams["discardLocalDocument"];
-  modalState: { mode: "discard-local-document"; documentLocalId: string };
+  modalState: {
+    discardKind: "local-edits" | "local-copy";
+    mode: "discard-local-document";
+    documentLocalId: string;
+  };
   setModalError: (error: string | null) => void;
 }) {
   if (!params.discardLocalDocument) {
@@ -297,6 +301,7 @@ async function submitExplorerDiscardLocalDocumentModal(params: {
   }
   const discarded = await params.discardLocalDocument(
     params.modalState.documentLocalId,
+    params.modalState.discardKind,
   );
   if (!discarded) {
     params.setModalError(getExplorerModalError("discard-local-document"));

@@ -287,6 +287,7 @@ export function ExplorerOutgoingView(params: ExplorerOutgoingViewProps) {
         <ExplorerWriteQueueEntryView
           actions={{
             cancelMove: params.recoveryActions ? cancelMove : undefined,
+            canDiscardRecoveryObjects: Boolean(params.recoveryActions),
             openBilling: params.recoveryActions?.openBillingSettings,
             openContainerInfoRoute: params.openContainerInfoRoute,
             openCopyDocumentModal: params.openCopyDocumentModal,

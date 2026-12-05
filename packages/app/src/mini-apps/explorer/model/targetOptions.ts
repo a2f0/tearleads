@@ -199,9 +199,11 @@ export function getDocumentMoveTargetOptions(
 }
 
 /**
- * Writable destination folders for "Save a copy to…". Unlike Move, saving a
- * copy can target any writable non-Trash folder across accessible organizations
- * so edits on a detached-org, revoked, trashed, or purged copy can be salvaged.
+ * Writable destination folders for "Save a copy to…". Placed documents stay
+ * within their own organization whenever a writable non-Trash folder exists
+ * there; cross-organization salvage targets are offered only for orphaned,
+ * detached, or foreign read-only documents that have no writable folder in
+ * their source organization.
  */
 export function getDocumentCopyTargetOptions(
   nodes: ReadonlyArray<ContainerNode>,
@@ -210,21 +212,32 @@ export function getDocumentCopyTargetOptions(
   rulesContext: ExplorerContainerRulesContext,
 ): ReadonlyArray<MoveTargetOption> {
   const sourceDocument = lookups.documentSummariesById.get(documentLocalId);
-  return getSortedTargetOptions(
-    nodes.filter(
-      (candidateNode) =>
-        !isExplorerOrphanedDocumentsId(candidateNode.id) &&
-        !isContainerUnderTrash(nodes, candidateNode.id, {
-          currentOrganizationId: rulesContext.currentOrganizationId,
-          trashSystemSlot: rulesContext.trashSystemSlot,
-        }) &&
-        canLinkDocumentIntoContainerByRules(
-          rulesContext,
-          candidateNode,
-          sourceDocument,
-        ),
-    ),
+  const allTargets = nodes.filter(
+    (candidateNode) =>
+      !isExplorerOrphanedDocumentsId(candidateNode.id) &&
+      !isContainerUnderTrash(nodes, candidateNode.id, {
+        currentOrganizationId: rulesContext.currentOrganizationId,
+        trashSystemSlot: rulesContext.trashSystemSlot,
+      }) &&
+      canLinkDocumentIntoContainerByRules(
+        rulesContext,
+        candidateNode,
+        sourceDocument,
+      ),
   );
+  const sourceContainer = sourceDocument?.containerId
+    ? lookups.nodesById.get(sourceDocument.containerId)
+    : undefined;
+  if (sourceContainer) {
+    const sameOrgTargets = allTargets.filter(
+      (candidateNode) =>
+        candidateNode.organizationId === sourceContainer.organizationId,
+    );
+    if (sameOrgTargets.length > 0) {
+      return getSortedTargetOptions(sameOrgTargets);
+    }
+  }
+  return getSortedTargetOptions(allTargets);
 }
 
 export function getDocumentLinkTargetOptions(

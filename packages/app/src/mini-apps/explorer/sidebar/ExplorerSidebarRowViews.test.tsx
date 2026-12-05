@@ -100,3 +100,37 @@ test("the recovery collection suppresses the native context menu", () => {
     ),
   ).toBe(false);
 });
+
+test("the recovery row displays its item count badge when recoveryCount > 0", () => {
+  const node: ContainerNode = {
+    id: EXPLORER_ORPHANED_DOCUMENTS_ID,
+    kind: "container",
+    name: "Recovery",
+    organizationId: "org-1",
+    parentId: null,
+    syncState: syncedState,
+  };
+  const view = render(
+    <ExplorerSidebarVirtualTree
+      activeContainerId={null}
+      offset={0}
+      onContextMenu={() => undefined}
+      onSelectContainer={() => undefined}
+      onToggleCollapsed={() => undefined}
+      recoveryCount={5}
+      rows={[
+        {
+          depth: 0,
+          entry: { children: [], node },
+          isCollapsed: false,
+          key: node.id,
+          kind: "container",
+        },
+      ]}
+      selectedId={null}
+      totalRows={1}
+    />,
+  );
+
+  expect(view.getByText("5")).toBeTruthy();
+});

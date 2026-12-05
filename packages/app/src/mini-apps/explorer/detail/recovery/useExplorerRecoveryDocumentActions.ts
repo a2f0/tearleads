@@ -10,8 +10,12 @@ import {
 } from "@tearleads/client-sdk";
 import { useCallback, useMemo } from "react";
 import { useAppNavigationActions } from "../../../../navigation/AppNavigationProvider";
-import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../../../stores/explorer/orphanedDocuments";
+import {
+  EXPLORER_ORPHANED_DOCUMENTS_ID,
+  isExplorerOrphanedDocumentsId,
+} from "../../../../stores/explorer/orphanedDocuments";
 import { EXPLORER_LABELS } from "../../labels";
+import { canWriteContainerNode } from "../../model/containerRules";
 
 export interface ExplorerRecoveryActions {
   readonly cancelContainerMove: (containerId: string) => Promise<boolean>;
@@ -30,7 +34,10 @@ export interface ExplorerRecoveryActions {
     localId: string,
     remoteId: string,
   ) => Promise<boolean>;
-  readonly discardLocalDocument: (localId: string) => Promise<boolean>;
+  readonly discardLocalDocument: (
+    localId: string,
+    expectedKind?: "local-edits" | "local-copy",
+  ) => Promise<boolean>;
   readonly openBillingSettings: () => void;
   readonly openRecovery: () => void;
   readonly openTwoFactorSettings: () => void;
@@ -64,10 +71,18 @@ interface ExplorerRecoveryDocumentActionsParams {
 async function discardLocalDocumentByState(params: {
   documentLinks: ContainerDocumentLinks;
   domainScope: DomainScope;
+  expectedKind?: "local-edits" | "local-copy" | undefined;
   localId: string;
   summary: DocumentSummary | null;
 }): Promise<boolean> {
-  const { documentLinks, domainScope, localId, summary } = params;
+  const { documentLinks, domainScope, expectedKind, localId, summary } = params;
+  const isRegisteredPlaced =
+    summary !== null &&
+    summary.documentId !== null &&
+    summary.containerId !== null;
+  if (expectedKind === "local-edits" && !isRegisteredPlaced) return false;
+  if (expectedKind === "local-copy" && isRegisteredPlaced) return false;
+
   if (!summary || summary.documentId === null) {
     return documentLinks.discardLocalOnlyDocument(localId);
   }
@@ -83,21 +98,47 @@ async function discardLocalDocumentByState(params: {
   return discarded;
 }
 
+function shouldAllowCrossOrganizationCopy(params: {
+  nodes: ReadonlyArray<ContainerNode>;
+  sourceSummary: DocumentSummary | null;
+}): boolean {
+  const { nodes, sourceSummary } = params;
+  if (!sourceSummary || sourceSummary.containerId === null) return true;
+  const sourceContainer = nodes.find(
+    (node) => node.id === sourceSummary.containerId,
+  );
+  if (!sourceContainer) return true;
+  return !nodes.some(
+    (node) =>
+      node.organizationId === sourceContainer.organizationId &&
+      !isExplorerOrphanedDocumentsId(node.id) &&
+      canWriteContainerNode(node),
+  );
+}
+
 function useDocumentCopyAction(params: ExplorerRecoveryDocumentActionsParams) {
   const {
     bumpDocumentListRevision,
     documentLinks,
+    documentQueries,
     expandNode,
     logError,
     mergeDocumentSummary,
+    nodes,
     onDocumentLinksChanged,
     selectExplorerDocument,
   } = params;
   return useCallback<ExplorerRecoveryActions["copyDocument"]>(
     async (sourceLocalId, targetContainerId) => {
       try {
+        const sourceSummary =
+          await documentQueries.loadDocumentSummary(sourceLocalId);
+        const allowCrossOrganizationCopy = shouldAllowCrossOrganizationCopy({
+          nodes,
+          sourceSummary,
+        });
         const result = await documentLinks.copyDocumentToContainer({
-          allowCrossOrganizationCopy: true,
+          allowCrossOrganizationCopy,
           sourceLocalId,
           targetContainerId,
         });
@@ -119,9 +160,11 @@ function useDocumentCopyAction(params: ExplorerRecoveryDocumentActionsParams) {
     [
       bumpDocumentListRevision,
       documentLinks,
+      documentQueries,
       expandNode,
       logError,
       mergeDocumentSummary,
+      nodes,
       onDocumentLinksChanged,
       selectExplorerDocument,
     ],
@@ -146,12 +189,13 @@ function useDocumentDiscardActions(
   const discardLocalDocument = useCallback<
     ExplorerRecoveryActions["discardLocalDocument"]
   >(
-    async (localId) => {
+    async (localId, expectedKind) => {
       try {
         const summary = await documentQueries.loadDocumentSummary(localId);
         const discarded = await discardLocalDocumentByState({
           documentLinks,
           domainScope,
+          expectedKind,
           localId,
           summary,
         });
@@ -274,7 +318,10 @@ function useMoveCancelActions(params: ExplorerRecoveryDocumentActionsParams) {
     ExplorerRecoveryActions["cancelContainerMove"]
   >(
     async (containerId) => {
-      if (!storeCancelContainerMove) return false;
+      if (!storeCancelContainerMove) {
+        reportBackgroundError(EXPLORER_LABELS.writeQueueCancelMoveFailedStatus);
+        return false;
+      }
       try {
         const cancelled = await storeCancelContainerMove(containerId);
         if (!cancelled) {
@@ -316,7 +363,10 @@ function useDiscardBlockedContainerCreateAction(
   } = params;
   return useCallback<ExplorerRecoveryActions["discardBlockedContainerCreate"]>(
     async (containerId) => {
-      if (!storeDiscardBlockedContainerCreate) return false;
+      if (!storeDiscardBlockedContainerCreate) {
+        reportBackgroundError(EXPLORER_LABELS.writeQueueDiscardFailedStatus);
+        return false;
+      }
       try {
         const discarded = await storeDiscardBlockedContainerCreate(containerId);
         if (discarded) {

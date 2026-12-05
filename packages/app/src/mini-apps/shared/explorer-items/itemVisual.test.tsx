@@ -143,7 +143,7 @@ describe("ObjectSyncStateBadge", () => {
       blocked.container.querySelector(".sync-glyph--blocked"),
     ).toBeTruthy();
     expect(blocked.getByRole("img").getAttribute("title")).toContain(
-      "two factor required",
+      "Two-factor authentication required",
     );
 
     cleanup();
@@ -159,6 +159,9 @@ describe("ObjectSyncStateBadge", () => {
       />,
     );
     expect(errored.container.querySelector(".sync-glyph--error")).toBeTruthy();
+    expect(errored.getByRole("img").getAttribute("title")).toContain(
+      "Write access revoked",
+    );
     expect(isAttentionSyncStatus("blocked")).toBe(true);
     expect(isAttentionSyncStatus("error")).toBe(true);
     expect(isAttentionSyncStatus("synced")).toBe(false);

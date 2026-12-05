@@ -168,7 +168,7 @@ function getChildContainerSignature(
 ): string {
   return containerNodes
     .filter((node) => node.parentId === selectedNodeId)
-    .map((node) => `${node.id} ${node.name} ${node.syncState}`)
+    .map((node) => `${node.id} ${node.name} ${node.syncState.status}`)
     .join("|");
 }
 

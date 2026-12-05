@@ -2,8 +2,10 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import {
   type ContainerDocumentLinks,
   type ContainerDocumentQueries,
+  type ContainerNode,
   createDomainScope,
   type DocumentSummary,
+  syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import * as AppNavigationProvider from "../../../../navigation/AppNavigationProvider";
@@ -41,6 +43,7 @@ function setupActions(
     discardOrphanedDocument?: ContainerDocumentLinks["discardOrphanedDocument"];
     cancelDocumentMove?: ContainerDocumentLinks["cancelDocumentMove"];
     loadDocumentSummary?: ContainerDocumentQueries["loadDocumentSummary"];
+    nodes?: ReadonlyArray<ContainerNode>;
     retryPendingWriteItem?: ContainerDocumentQueries["retryPendingWriteItem"];
     selectedDocumentId?: string | null;
   } = {},
@@ -105,7 +108,7 @@ function setupActions(
       expandNode,
       logError,
       mergeDocumentSummary,
-      nodes: [],
+      nodes: overrides.nodes ?? [],
       onDocumentLinksChanged,
       reportBackgroundError,
       selectedDocumentId: overrides.selectedDocumentId ?? null,
@@ -134,26 +137,53 @@ function setupActions(
   };
 }
 
-test("copyDocument salvages across organizations and opens the copied document", async () => {
-  const ctx = setupActions();
+test("copyDocument salvages orphaned docs cross-org but restricts placed docs to same-org when writable folders exist", async () => {
+  const orphanCtx = setupActions({
+    loadDocumentSummary: async () =>
+      makeSummary({ containerId: null, id: "detached-doc" }),
+  });
   const copied = await act(() =>
-    ctx.actions().copyDocument("detached-doc", "target-folder"),
+    orphanCtx.actions().copyDocument("detached-doc", "target-folder"),
   );
 
   expect(copied?.summary.id).toBe("copied-doc");
-  expect(ctx.copyDocumentToContainer).toHaveBeenCalledWith({
+  expect(orphanCtx.copyDocumentToContainer).toHaveBeenCalledWith({
     allowCrossOrganizationCopy: true,
     sourceLocalId: "detached-doc",
     targetContainerId: "target-folder",
   });
-  expect(ctx.mergeDocumentSummary).toHaveBeenCalledTimes(1);
-  expect(ctx.bumpDocumentListRevision).toHaveBeenCalledTimes(1);
-  expect(ctx.onDocumentLinksChanged).toHaveBeenCalledWith(["target-folder"]);
-  expect(ctx.expandNode).toHaveBeenCalledWith("target-folder");
-  expect(ctx.selectExplorerDocument).toHaveBeenCalledWith(
+  expect(orphanCtx.mergeDocumentSummary).toHaveBeenCalledTimes(1);
+  expect(orphanCtx.bumpDocumentListRevision).toHaveBeenCalledTimes(1);
+  expect(orphanCtx.onDocumentLinksChanged).toHaveBeenCalledWith([
+    "target-folder",
+  ]);
+  expect(orphanCtx.expandNode).toHaveBeenCalledWith("target-folder");
+  expect(orphanCtx.selectExplorerDocument).toHaveBeenCalledWith(
     "copied-doc",
     "target-folder",
   );
+
+  const placedCtx = setupActions({
+    loadDocumentSummary: async () =>
+      makeSummary({ containerId: "folder-1", id: "placed-doc" }),
+    nodes: [
+      {
+        effectiveAccessLevel: "admin",
+        id: "folder-1",
+        kind: "container",
+        name: "Team Folder",
+        organizationId: "org-team",
+        parentId: null,
+        syncState: syncedContainerDocumentObjectSyncState,
+      },
+    ],
+  });
+  await act(() => placedCtx.actions().copyDocument("placed-doc", "folder-1"));
+  expect(placedCtx.copyDocumentToContainer).toHaveBeenCalledWith({
+    allowCrossOrganizationCopy: false,
+    sourceLocalId: "placed-doc",
+    targetContainerId: "folder-1",
+  });
 });
 
 test("discardLocalDocument routes local-only and orphaned documents to the matching SDK method and navigates off deleted selection", async () => {
@@ -298,4 +328,37 @@ test("retryDocumentSync logs and surfaces background error when retry fails", as
     EXPLORER_LABELS.writeQueueRetryFailedStatus,
   );
   expect(ctx.bumpDocumentListRevision).toHaveBeenCalledTimes(1);
+});
+
+test("discardLocalDocument refuses mismatched expectedKind and missing container callbacks report background errors", async () => {
+  const placedCtx = setupActions({
+    loadDocumentSummary: async () =>
+      makeSummary({ containerId: "folder-1", documentId: "remote-1" }),
+  });
+  expect(
+    await act(() =>
+      placedCtx.actions().discardLocalDocument("local-doc-1", "local-copy"),
+    ),
+  ).toBe(false);
+  expect(placedCtx.reportBackgroundError).toHaveBeenCalledWith(
+    EXPLORER_LABELS.writeQueueDiscardRefusedStatus,
+  );
+  expect(placedCtx.discardOrphanedDocument).not.toHaveBeenCalled();
+
+  const missingCallbacksCtx = setupActions();
+  expect(
+    await act(() => missingCallbacksCtx.actions().cancelContainerMove("c-1")),
+  ).toBe(false);
+  expect(missingCallbacksCtx.reportBackgroundError).toHaveBeenCalledWith(
+    EXPLORER_LABELS.writeQueueCancelMoveFailedStatus,
+  );
+
+  expect(
+    await act(() =>
+      missingCallbacksCtx.actions().discardBlockedContainerCreate("c-2"),
+    ),
+  ).toBe(false);
+  expect(missingCallbacksCtx.reportBackgroundError).toHaveBeenCalledWith(
+    EXPLORER_LABELS.writeQueueDiscardFailedStatus,
+  );
 });

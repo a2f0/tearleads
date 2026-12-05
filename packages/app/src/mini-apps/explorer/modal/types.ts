@@ -46,7 +46,12 @@ export interface ExplorerModalMutationParams {
     parentId: string,
     name: string,
   ) => Promise<ContainerNode | null>;
-  discardLocalDocument?: ((documentId: string) => Promise<boolean>) | undefined;
+  discardLocalDocument?:
+    | ((
+        documentId: string,
+        expectedKind?: "local-edits" | "local-copy",
+      ) => Promise<boolean>)
+    | undefined;
   expandNode: (nodeId: string) => void;
   linkDocument: (
     documentId: string,

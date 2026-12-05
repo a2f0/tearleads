@@ -336,6 +336,7 @@ export function ExplorerDocumentDetail(params: {
   currentUserId: string | null | undefined;
   documentListRevision: number;
   documentQueries: ContainerDocumentQueries;
+  inTrash?: boolean | undefined;
   initialEditing: boolean;
   logError: (message: string | Error, cause?: unknown) => void;
   nodes: ReadonlyArray<ContainerNode>;
@@ -375,7 +376,7 @@ export function ExplorerDocumentDetail(params: {
   });
   const banner = buildDocumentAttentionBanner({
     bannerControls: params.bannerControls,
-    inTrash: params.readOnly,
+    inTrash: params.inTrash ?? false,
     isDetachedOrganization,
     selectedDocument: params.selectedDocument,
     syncState: selectedDocumentSyncState,
