@@ -62,36 +62,30 @@ function measurement(
   };
 }
 
-test("summarizes inline and staged baseline phases and formats Markdown", () => {
+test("summarizes keyring unlink-rotation phases and formats Markdown", () => {
   const rows = [
     measurement({
       sizeMiB: 1,
       wallMs: 300,
       sample: 1,
-      baselineMode: "inline",
-      stagedSegments: 0,
-      stageResumes: 0,
+      baselineMode: "keyring",
     }),
     measurement({
       sizeMiB: 1,
       wallMs: 200,
       sample: 2,
-      baselineMode: "inline",
-      stagedSegments: 0,
-      stageResumes: 0,
+      baselineMode: "keyring",
     }),
     measurement({
       sizeMiB: 13,
       race: true,
-      baselineMode: "staged",
-      stagedSegments: 4,
-      stageResumes: 1,
-      wallMs: 4200,
+      baselineMode: "keyring",
+      wallMs: 420,
       http: {
         ...emptyHttpTraffic(),
-        requests: 22,
-        conflicts: 1,
-        requestBytes: 18_000_000,
+        requests: 4,
+        conflicts: 0,
+        requestBytes: 18_000,
         responseBytes: 20_000,
       },
     }),
@@ -110,17 +104,13 @@ test("summarizes inline and staged baseline phases and formats Markdown", () => 
   ]);
   expect(summary[0]?.medianWallMs).toBe(250);
   expect(summary[0]?.maxPlanWarnings).toBe(1);
-  expect(summary[1]?.baselineMode).toBe("staged");
-  expect(summary[1]?.maxStagedSegments).toBe(4);
-  expect(summary[1]?.maxStageResumes).toBe(1);
+  expect(summary[1]?.baselineMode).toBe("keyring");
 
   expect(formatBaselineLine(rows[2] ?? measurement())).toContain(
-    "13MiB+race #1, first-unlink-rotate [staged, 4 segs, 1 resume], 22 reqs (1 409s)",
+    "13MiB+race #1, first-unlink-rotate [keyring], 4 reqs",
   );
   const md = formatBaselinesMarkdown(summary, "Database `probe`.");
-  expect(md).toContain("# Rotation baseline scaling");
-  expect(md).toContain(
-    "| `first-unlink-rotate` | 13 | yes | staged | 4 (+1r) |",
-  );
-  expect(md).toContain("| `fresh-reader-sync` | 13 | yes | — | — |");
+  expect(md).toContain("# Unlink rotation scaling");
+  expect(md).toContain("| `first-unlink-rotate` | 13 | yes | keyring |");
+  expect(md).toContain("| `fresh-reader-sync` | 13 | yes | — |");
 });

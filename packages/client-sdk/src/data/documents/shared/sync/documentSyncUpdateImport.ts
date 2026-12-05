@@ -9,10 +9,8 @@ import {
 type SyncDocument = Awaited<ReturnType<typeof createDocument>>;
 
 /**
- * Applies updates in one import. A rotation baseline's segments are updates
- * like any other, and Loro pays for each import against the state it already
- * holds, so a page's updates go in together: the 13 segments of a 51 MiB
- * history took 7.7 s imported one at a time and about 0.5 s in one call.
+ * Applies updates in one import. Loro pays for each import against the state it
+ * already holds, so a page's updates go in together rather than one at a time.
  */
 export function importDecryptedDocumentSyncUpdates(
   document: SyncDocument,

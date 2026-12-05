@@ -1,8 +1,8 @@
 # Multi-party scenario profiler and protocol probes
 
 Companion reference to [`packages/performance/README.md`](README.md) for
-profiling multi-party keying, revocation, and baseline workflows inspired by
-[`packages/bob-and-alice`](../bob-and-alice/README.md), and a new device's
+profiling multi-party keying, revocation, and unlink-rotation workflows inspired
+by [`packages/bob-and-alice`](../bob-and-alice/README.md), and a new device's
 first pull of an account's folder tree.
 
 ## Multi-party bob-and-alice scenarios (`perf:scenarios`)
@@ -23,8 +23,7 @@ bun run perf:scenarios --compare <before.json> <after.json>
 budgets, `perf:scenarios` covers the full multi-party keying protocol: group
 shrinks and carry batches, direct and group revocations, multi-rotation
 keyrings, stale-path rehydration, concurrent 409 conflict retries, transitive
-roster-vouched shares, offline revocation, false-span voiding, and multi-segment
-or staged rotation baselines.
+roster-vouched shares, offline revocation, and false-span voiding.
 
 An opt-in observer preload (`src/scenarios/scenarioHttpPreload.ts`) hooks the
 bob-and-alice in-process API server (`src/harness/apiServer.ts`) and trace sink
@@ -78,7 +77,7 @@ calls/mutation-lock holds/`EXPLAIN QUERY PLAN` flags, and process CPU/memory
 peaks. Reports are saved under `.test_files/performance/rotations-<run>.json`
 and `.md`.
 
-## Rotation baseline scaling (`perf:baselines`)
+## Unlink rotation scaling (`perf:baselines`)
 
 ```sh
 createdb tearleads_baselines_probe
@@ -89,32 +88,27 @@ DATABASE_URL="postgres://$USER@localhost:5432/tearleads_baselines_probe" \
   bun run perf:baselines --sizes-mb 13 --race --samples 1
 ```
 
-Measures how multi-linked document unlink rotation baselines scale with
-incompressible history size (`--sizes-mb`, default `1,5,13` MiB) across inline
-single-segment baselines (`1 MiB`), multi-segment inline baselines (`5 MiB`),
-and staged `/baseline-stages` uploads (`13 MiB`, past the 16 MiB base64/envelope
-single-request ceiling), against local PostgreSQL through both wire-counting
-proxies.
+Measures how multi-linked document unlink DEK-keyring rotations and cold-reader
+sync scale with incompressible history size (`--sizes-mb`, default `1,5,13` MiB)
+against local PostgreSQL through both wire-counting proxies.
 
 Pass `--race` to pause Bob's first `POST /documents/:id/unlink` at the HTTP
-proxy after baseline preparation/staging, have Alice commit a racing edit, and
-release the unlink so Bob receives `409 document_unlink_rotation_baseline_stale`,
-resumes the stage via `GET /baseline-stages/:id`, uploads a tail segment, and
-commits. (The racing peer's single sync request is included inside the
-`first-unlink-rotate` window.)
+proxy, have Alice commit a racing edit, and release the unlink so Bob finishes
+his DEK-keyring unlink concurrently with Alice's edit. (The racing peer's single
+sync request is included inside the `first-unlink-rotate` window.)
 
 | Phase | What it exercises |
 | --- | --- |
 | `seed-history` | Chunked creation and editing of incompressible random hex text up to `sizeMiB` |
-| `first-unlink-rotate` | Unlinking the second folder (`inline` or `/baseline-stages`), plus `409` tail retry when `--race` is enabled |
-| `fresh-reader-sync` | Freshly logged-in empty-DB install discovers, syncs across baseline pages, and decrypts the full document |
-| `second-unlink-rotate` | Re-linking into the second folder, appending one edit, and unlinking again across an existing baseline group |
+| `first-unlink-rotate` | Unlinking the second folder via DEK-keyring rotation, plus a racing peer edit when `--race` is enabled |
+| `fresh-reader-sync` | Freshly logged-in empty-DB install discovers, syncs across history pages, and decrypts the full document |
+| `second-unlink-rotate` | Re-linking into the second folder, appending one edit, and unlinking again across existing DEK epochs |
 
-Each phase records wall time, baseline mode (`inline` vs. `staged`), staged
-segment upload and stage-resume counts, HTTP requests/`409`s/wire bytes,
-PostgreSQL statements/round trips/rows/bytes, actor local SQLite attribution and
-`EXPLAIN QUERY PLAN` flags, and process CPU/peak RSS delta. Reports are saved
-under `.test_files/performance/baselines-<run>.json` and `.md`.
+Each phase records wall time, rotation mode (`keyring`), HTTP requests/`409`s/wire
+bytes, PostgreSQL statements/round trips/rows/bytes, actor local SQLite
+attribution and `EXPLAIN QUERY PLAN` flags, and process CPU/peak RSS delta.
+Reports are saved under `.test_files/performance/baselines-<run>.json` and
+`.md`.
 
 ## New-device folder pull (`perf:hydration`)
 

@@ -15,7 +15,7 @@ are of two kinds:
 The [Loro runtime](#loro-runtime) bounds are counts and waits inside the SDK,
 not wire bounds. No limit here trades away write liveness;
 [the last section](#limits-that-trade-write-liveness) summarizes why the
-no-bricked-device invariant holds unconditionally.
+no-bricked-device invariant holds under an honest server.
 For shared terminology, see [glossary.md](./glossary.md).
 
 Values are quoted from the constants named in each table; the constants, not

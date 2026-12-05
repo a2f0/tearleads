@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { normalizeScenarioRoute } from "./routeNormalize";
 
-test("normalizes keying, revocation, and baseline staging routes", () => {
+test("normalizes keying, revocation, and DEK-log routes", () => {
   expect(
     normalizeScenarioRoute(
       "put",
@@ -16,24 +16,10 @@ test("normalizes keying, revocation, and baseline staging routes", () => {
   ).toBe("POST /containers/:containerId/revoke");
   expect(
     normalizeScenarioRoute(
-      "PUT",
-      "http://127.0.0.1:4123/documents/doc-1/baseline-stages/stg-9/segments/2/write-header",
-    ),
-  ).toBe(
-    "PUT /documents/:documentId/baseline-stages/:stageId/segments/:index/write-header",
-  );
-  expect(
-    normalizeScenarioRoute(
-      "PUT",
-      "http://127.0.0.1:4123/documents/doc-1/baseline-stages/stg-9/segments/2",
-    ),
-  ).toBe("PUT /documents/:documentId/baseline-stages/:stageId/segments/:index");
-  expect(
-    normalizeScenarioRoute(
       "GET",
-      "http://127.0.0.1:4123/documents/doc-1/baseline-stages/stg-9?raw=1",
+      "http://127.0.0.1:4123/documents/doc-1/dek-log?afterKeyEpoch=1",
     ),
-  ).toBe("GET /documents/:documentId/baseline-stages/:stageId");
+  ).toBe("GET /documents/:documentId/dek-log");
   expect(
     normalizeScenarioRoute(
       "GET",

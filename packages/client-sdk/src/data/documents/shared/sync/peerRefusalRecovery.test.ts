@@ -117,9 +117,9 @@ describe("planPeerRefusalRecovery", () => {
     if (recovery.kind === "rebase") recovery.fork.free();
   });
 
-  // A relay, a rotation baseline, and a republished history each queue the
-  // whole peer from counter zero. The record says those operations are
-  // committed, so the queue's start does not lower what the device knows.
+  // A relay and a republished history each queue the whole peer from counter
+  // zero. The record says those operations are committed, so the queue's start
+  // does not lower what the device knows.
   const fromZero: readonly {
     readonly expected: PeerRefusalRecovery["kind"];
     readonly frontier: number;

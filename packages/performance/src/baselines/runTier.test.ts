@@ -14,8 +14,6 @@ import {
 } from "./runTier";
 
 interface FakeBaselineOptions {
-  readonly staged?: boolean;
-  readonly conflictOnRace?: boolean;
   readonly badFreshText?: boolean;
   readonly failBeforeUnlink?: boolean;
   readonly failRacingEdit?: boolean;
@@ -176,16 +174,7 @@ function createFakeBaselineHarness(options: FakeBaselineOptions = {}) {
     },
     async unlinkDocument(_actor, document, folderId) {
       if (options.failBeforeUnlink) {
-        throw new Error("stage upload boom");
-      }
-      if (options.staged) {
-        bumpRoute("POST /documents/:documentId/baseline-stages");
-        bumpRoute(
-          "PUT /documents/:documentId/baseline-stages/:stageId/segments/:index",
-        );
-        bumpRoute(
-          "PUT /documents/:documentId/baseline-stages/:stageId/segments/:index",
-        );
+        throw new Error("unlink setup boom");
       }
       const gate = pendingGate;
       if (
@@ -199,15 +188,6 @@ function createFakeBaselineHarness(options: FakeBaselineOptions = {}) {
         pendingGate = null;
         gate.arrived();
         await gate.released;
-        if (options.conflictOnRace !== false) {
-          bumpRoute("POST /documents/:documentId/unlink", true);
-          if (options.staged) {
-            bumpRoute("GET /documents/:documentId/baseline-stages/:stageId");
-            bumpRoute(
-              "PUT /documents/:documentId/baseline-stages/:stageId/segments/:index",
-            );
-          }
-        }
       }
       bumpRoute("POST /documents/:documentId/unlink");
       const idx = document.containerIds.indexOf(folderId);
@@ -223,78 +203,53 @@ function createFakeBaselineHarness(options: FakeBaselineOptions = {}) {
   return { world, http, holdBeforeRequest, events, isDisposed: () => disposed };
 }
 
-test("records inline and staged+race baseline phases with attribution and cleanup", async () => {
-  const inline = createFakeBaselineHarness({ staged: false });
-  const inlineRows: BaselinePhaseMeasurement[] = [];
-  await runBaselineTierWithWorld(inline.world, {
+test("records keyring unlink-rotation and race phases with attribution and cleanup", async () => {
+  const standard = createFakeBaselineHarness();
+  const standardRows: BaselinePhaseMeasurement[] = [];
+  await runBaselineTierWithWorld(standard.world, {
     sizeMiB: 1,
     chunkMiB: 6,
     race: false,
     sample: 1,
-    http: inline.http,
+    http: standard.http,
     traffic: emptyTraffic,
-    holdBeforeRequest: inline.holdBeforeRequest,
+    holdBeforeRequest: standard.holdBeforeRequest,
     measured: async (m) => {
-      inlineRows.push(m);
+      standardRows.push(m);
     },
     generateChunks: () => ["chunkA\n"],
   });
-  expect(inline.isDisposed()).toBe(true);
-  expect(inlineRows.map((r) => r.phase)).toEqual([
+  expect(standard.isDisposed()).toBe(true);
+  expect(standardRows.map((r) => r.phase)).toEqual([
     "seed-history",
     "first-unlink-rotate",
     "fresh-reader-sync",
     "second-unlink-rotate",
   ]);
-  expect(inlineRows[1]?.baselineMode).toBe("inline");
-  expect(inlineRows[1]?.stagedSegments).toBe(0);
-  expect(inlineRows[2]?.localSql?.attribution).toBeDefined();
+  expect(standardRows[1]?.baselineMode).toBe("keyring");
+  expect(standardRows[2]?.localSql?.attribution).toBeDefined();
 
-  const stagedRace = createFakeBaselineHarness({
-    staged: true,
-    conflictOnRace: true,
-  });
+  const raced = createFakeBaselineHarness();
   const raceRows: BaselinePhaseMeasurement[] = [];
-  await runBaselineTierWithWorld(stagedRace.world, {
+  await runBaselineTierWithWorld(raced.world, {
     sizeMiB: 13,
     chunkMiB: 6,
     race: true,
     sample: 1,
-    http: stagedRace.http,
+    http: raced.http,
     traffic: emptyTraffic,
-    holdBeforeRequest: stagedRace.holdBeforeRequest,
+    holdBeforeRequest: raced.holdBeforeRequest,
     measured: async (m) => {
       raceRows.push(m);
     },
     generateChunks: () => ["chunk1\n", "chunk2\n"],
   });
-  expect(stagedRace.isDisposed()).toBe(true);
-  expect(raceRows[1]?.baselineMode).toBe("staged");
-  expect(raceRows[1]?.stagedSegments).toBe(3);
-  expect(raceRows[1]?.stageResumes).toBe(1);
-  expect(raceRows[1]?.http.conflicts).toBe(1);
+  expect(raced.isDisposed()).toBe(true);
+  expect(raceRows[1]?.baselineMode).toBe("keyring");
+  expect(raceRows[1]?.http.conflicts).toBe(0);
 });
 
-test("fails cleanly and disposes world on missing 409, early throw, or text mismatch", async () => {
-  const noConflict = createFakeBaselineHarness({
-    staged: true,
-    conflictOnRace: false,
-  });
-  await expect(
-    runBaselineTierWithWorld(noConflict.world, {
-      sizeMiB: 13,
-      chunkMiB: 6,
-      race: true,
-      sample: 1,
-      http: noConflict.http,
-      traffic: emptyTraffic,
-      holdBeforeRequest: noConflict.holdBeforeRequest,
-      measured: async () => undefined,
-      generateChunks: () => ["chunk1\n"],
-    }),
-  ).rejects.toThrow(/at least one 409/u);
-  expect(noConflict.isDisposed()).toBe(true);
-
+test("fails cleanly and disposes world on early throw, text mismatch, or racing edit failure", async () => {
   const earlyFail = createFakeBaselineHarness({ failBeforeUnlink: true });
   await expect(
     runBaselineTierWithWorld(earlyFail.world, {
@@ -308,7 +263,7 @@ test("fails cleanly and disposes world on missing 409, early throw, or text mism
       measured: async () => undefined,
       generateChunks: () => ["chunk1\n"],
     }),
-  ).rejects.toThrow("stage upload boom");
+  ).rejects.toThrow("unlink setup boom");
   expect(earlyFail.isDisposed()).toBe(true);
 
   const badText = createFakeBaselineHarness({ badFreshText: true });
@@ -328,7 +283,6 @@ test("fails cleanly and disposes world on missing 409, early throw, or text mism
   expect(badText.isDisposed()).toBe(true);
 
   const racingEditFail = createFakeBaselineHarness({
-    staged: true,
     failRacingEdit: true,
   });
   await expect(
