@@ -26,10 +26,7 @@ import {
 } from "../../../../components/mini-app/MiniAppTable";
 import { useMiniAppVirtualWindow } from "../../../../components/mini-app/virtual/MiniAppVirtual";
 import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
-import {
-  isDetachedOrganizationId,
-  isExplorerOrphanedDocumentsId,
-} from "../../../../stores/explorer/orphanedDocuments";
+import { isExplorerOrphanedDocumentsId } from "../../../../stores/explorer/orphanedDocuments";
 import { isAttentionSyncStatus } from "../../../shared/explorer-items/ObjectSyncStateBadge";
 import { SearchQueryInput } from "../../../shared/search/SearchQueryInput";
 import type { ExplorerContextMenuTarget } from "../../context-menu/ExplorerContextMenu";
@@ -167,6 +164,7 @@ interface ExplorerContainerDetailProps {
   documentListRevision: number;
   onRecoveryChanged: () => void;
   documentQueries: ContainerDocumentQueries;
+  hasDetachedRecoveryItems?: boolean | undefined;
   organizationNamesById?: ReadonlyMap<string, string> | undefined;
   uploadManager: ExplorerUploadManager;
   online: boolean;
@@ -443,12 +441,7 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
         <ExplorerRecoveryFolders
           {...params}
           currentOrganizationId={params.currentOrganizationId ?? null}
-          hasDetachedDocumentRows={itemWindow.rows.some((row) =>
-            isDetachedOrganizationId(
-              row.organizationId,
-              params.accessibleOrganizationIds,
-            ),
-          )}
+          hasDetachedRecoveryItems={params.hasDetachedRecoveryItems}
         />
       ) : null}
       <ExplorerContainerImportStatus fileDropTarget={fileDropTarget} />

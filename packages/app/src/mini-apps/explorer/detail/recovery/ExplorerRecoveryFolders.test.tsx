@@ -272,7 +272,7 @@ test("recovery groups detached organization folders and warns when detached docu
         } as unknown as ContainerDocumentQueries
       }
       documentListRevision={0}
-      hasDetachedDocumentRows
+      hasDetachedRecoveryItems
       onContainerContextMenu={() => {}}
       onRecoveryChanged={() => {}}
       setSelectedId={() => {}}

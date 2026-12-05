@@ -10,6 +10,7 @@ import { isFileBackedDocumentKind } from "../../../document-types/registry";
 import { loadExplorerPlacementSummary } from "../../../stores/explorer/documentPlacementSummary";
 import { isContainerUnderTrash } from "../../../stores/explorer/ExplorerSystemContainers";
 import { isExplorerOrphanedDocumentsId } from "../../../stores/explorer/orphanedDocuments";
+import { useStableOrganizationIds } from "../../../stores/sync-queues/useRecoverySummary";
 import type { ExplorerContextMenuState } from "../context-menu/ExplorerContextMenu";
 import {
   canWriteDocumentSummary,
@@ -51,21 +52,21 @@ function useMenuPlacement(
   accessibleOrganizationIds: ReadonlyArray<string> | undefined,
   revision: number,
 ): LoadedMenuPlacement | undefined {
-  const accessibleKey = (accessibleOrganizationIds ?? []).join("\u0000");
+  const stableAccessibleIds = useStableOrganizationIds(
+    accessibleOrganizationIds,
+  );
   const load = useCallback(async (): Promise<LoadedMenuPlacement | null> => {
     if (target?.kind !== "document") return null;
     const summary = await queries.loadDocumentSummary(target.localId, {
       requireHydrated: true,
     });
     if (!summary) return null;
-    const resolvedAccessible =
-      accessibleKey.length > 0 ? accessibleKey.split("\u0000") : undefined;
     const placement = await loadExplorerPlacementSummary(
       queries,
       summary,
       target.containerId,
       currentOrganizationId,
-      resolvedAccessible,
+      stableAccessibleIds,
     );
     if (!placement) return null;
     const syncState =
@@ -76,7 +77,7 @@ function useMenuPlacement(
       isRemotelyPurged: syncState?.refusalCode === "remotely_purged",
       summary: placement,
     };
-  }, [queries, target, currentOrganizationId, accessibleKey, revision]);
+  }, [queries, target, currentOrganizationId, stableAccessibleIds, revision]);
   const resource = useContainerViewResource(load);
   return resource.status === "ready"
     ? (resource.value ?? undefined)

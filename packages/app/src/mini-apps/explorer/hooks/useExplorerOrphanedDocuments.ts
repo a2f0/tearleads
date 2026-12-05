@@ -11,30 +11,19 @@ import {
   EXPLORER_ORPHANED_DOCUMENTS_ID,
   listLocalOrphanFolders,
 } from "../../../stores/explorer/orphanedDocuments";
-import { EMPTY_RECOVERY_SUMMARY } from "../../../stores/sync-queues/useRecoverySummary";
+import {
+  areRecoverySummariesEqual,
+  EMPTY_RECOVERY_SUMMARY,
+  useStableOrganizationIds,
+} from "../../../stores/sync-queues/useRecoverySummary";
 import { EXPLORER_LABELS } from "../labels";
 
 interface OrphanedDocumentsVisibility {
-  accessibleKey: string;
+  accessibleOrganizationIds: ReadonlyArray<string> | undefined;
   documentQueries: ContainerDocumentQueries;
   organizationId: string | null;
   summary: RecoverySummary;
   visible: boolean;
-}
-
-function areSummariesEqual(
-  left: RecoverySummary,
-  right: RecoverySummary,
-): boolean {
-  return (
-    left.activeOrgItemCount === right.activeOrgItemCount &&
-    left.detachedOrgItemCount === right.detachedOrgItemCount &&
-    left.noticeCount === right.noticeCount &&
-    left.orphanedDocumentCount === right.orphanedDocumentCount &&
-    left.pendingFolderMoveCount === right.pendingFolderMoveCount &&
-    left.retainedFolderCount === right.retainedFolderCount &&
-    left.totalCount === right.totalCount
-  );
 }
 
 function retainEqualVisibility(
@@ -43,9 +32,9 @@ function retainEqualVisibility(
 ): OrphanedDocumentsVisibility {
   return current?.documentQueries === next.documentQueries &&
     current.organizationId === next.organizationId &&
-    current.accessibleKey === next.accessibleKey &&
+    current.accessibleOrganizationIds === next.accessibleOrganizationIds &&
     current.visible === next.visible &&
-    areSummariesEqual(current.summary, next.summary)
+    areRecoverySummariesEqual(current.summary, next.summary)
     ? current
     : next;
 }
@@ -57,18 +46,14 @@ export interface ExplorerOrphanedDocumentsState {
 }
 
 async function queryRecoveryVisibility(params: {
-  accessibleKey: string;
+  accessibleOrganizationIds: ReadonlyArray<string> | undefined;
   documentQueries: ContainerDocumentQueries;
   organizationId: string | null;
 }): Promise<{ summary: RecoverySummary; visible: boolean }> {
-  const resolvedAccessible =
-    params.accessibleKey.length > 0
-      ? params.accessibleKey.split("\u0000")
-      : undefined;
   const scopeInput = {
     currentOrganizationId: params.organizationId,
-    ...(resolvedAccessible
-      ? { accessibleOrganizationIds: resolvedAccessible }
+    ...(params.accessibleOrganizationIds
+      ? { accessibleOrganizationIds: params.accessibleOrganizationIds }
       : {}),
   };
   if (typeof params.documentQueries.getRecoverySummary === "function") {
@@ -80,7 +65,7 @@ async function queryRecoveryVisibility(params: {
 }
 
 function useRecoveryVisibilityState(params: {
-  accessibleKey: string;
+  accessibleOrganizationIds: ReadonlyArray<string> | undefined;
   dbReady: boolean;
   documentLinkProjectionVersion: number;
   documentListRevision: number;
@@ -93,7 +78,7 @@ function useRecoveryVisibilityState(params: {
   const [visibility, setVisibility] =
     useState<OrphanedDocumentsVisibility | null>(null);
   const {
-    accessibleKey,
+    accessibleOrganizationIds,
     dbReady,
     documentLinkProjectionVersion,
     documentListRevision,
@@ -111,7 +96,7 @@ function useRecoveryVisibilityState(params: {
 
     let current = true;
     void queryRecoveryVisibility({
-      accessibleKey,
+      accessibleOrganizationIds,
       documentQueries,
       organizationId,
     }).then(
@@ -119,7 +104,7 @@ function useRecoveryVisibilityState(params: {
         if (!current) return;
         setVisibility((previous) =>
           retainEqualVisibility(previous, {
-            accessibleKey,
+            accessibleOrganizationIds,
             documentQueries,
             organizationId,
             summary,
@@ -134,7 +119,7 @@ function useRecoveryVisibilityState(params: {
         }
         setVisibility((previous) =>
           retainEqualVisibility(previous, {
-            accessibleKey,
+            accessibleOrganizationIds,
             documentQueries,
             organizationId,
             summary: EMPTY_RECOVERY_SUMMARY,
@@ -148,7 +133,7 @@ function useRecoveryVisibilityState(params: {
       current = false;
     };
   }, [
-    accessibleKey,
+    accessibleOrganizationIds,
     dbReady,
     documentLinkProjectionVersion,
     documentListRevision,
@@ -181,13 +166,12 @@ export function useExplorerRecoveryNodes(params: {
     ready,
   } = params;
   const nodeIdsKey = containerTopologyKey(nodes);
-  const accessibleKey = useMemo(
-    () => (accessibleOrganizationIds ?? []).join("\u0000"),
-    [accessibleOrganizationIds],
+  const stableAccessibleIds = useStableOrganizationIds(
+    accessibleOrganizationIds,
   );
   const visibility = useRecoveryVisibilityState({
     ...params,
-    accessibleKey,
+    accessibleOrganizationIds: stableAccessibleIds,
     nodeIdsKey,
   });
 
@@ -195,12 +179,12 @@ export function useExplorerRecoveryNodes(params: {
     nodes,
     organizationId,
     new Set(),
-    accessibleOrganizationIds,
+    stableAccessibleIds,
   ).length;
   const matchesCurrentScope =
     visibility?.documentQueries === documentQueries &&
     visibility.organizationId === organizationId &&
-    visibility.accessibleKey === accessibleKey;
+    visibility.accessibleOrganizationIds === stableAccessibleIds;
   const summary = matchesCurrentScope
     ? visibility.summary
     : EMPTY_RECOVERY_SUMMARY;

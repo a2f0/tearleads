@@ -1,0 +1,267 @@
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import {
+  type ContainerDocumentObjectSyncState,
+  type ContainerDocumentQueries,
+  type DocumentSummary,
+  syncedContainerDocumentObjectSyncState,
+} from "@tearleads/client-sdk";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import * as DocumentTypeRegistry from "../../../../document-types/registry";
+import { EXPLORER_LABELS } from "../../labels";
+import {
+  type ExplorerDocumentBannerControls,
+  ExplorerDocumentDetail,
+} from "./ExplorerDocumentDetail";
+
+const spies: Array<{ mockRestore: () => void }> = [];
+
+afterEach(() => {
+  for (const spy of spies.splice(0)) spy.mockRestore();
+  cleanup();
+});
+
+function stubDocumentViewer() {
+  const seenProps: Array<{
+    initialEditing?: boolean;
+    localId: string;
+    readOnly?: boolean;
+  }> = [];
+  const StubApp = (props: {
+    initialEditing?: boolean;
+    localId: string;
+    readOnly?: boolean;
+  }) => {
+    seenProps.push(props);
+    return (
+      <div
+        data-initial-editing={String(Boolean(props.initialEditing))}
+        data-readonly={String(Boolean(props.readOnly))}
+        data-testid="stub-doc-app"
+      />
+    );
+  };
+  spies.push(
+    spyOn(DocumentTypeRegistry, "getDocumentTypeDefinition").mockReturnValue({
+      App: StubApp,
+    } as unknown as ReturnType<
+      typeof DocumentTypeRegistry.getDocumentTypeDefinition
+    >),
+  );
+  return { seenProps };
+}
+
+function makeControls(): {
+  controls: ExplorerDocumentBannerControls;
+  calls: string[];
+} {
+  const calls: string[] = [];
+  const controls: ExplorerDocumentBannerControls = {
+    canMove: true,
+    canSaveCopy: true,
+    openCopyDocumentModal: (id) => calls.push(`copy:${id}`),
+    openDiscardLocalDocumentModal: (id) => calls.push(`discard:${id}`),
+    openMoveDocumentModal: (id) => calls.push(`move:${id}`),
+    openRestoreDocumentModal: (id) => calls.push(`restore:${id}`),
+    openWriteQueueEntryRoute: (key) => calls.push(`outgoing:${key}`),
+    recoveryActions: {
+      cancelContainerMove: async () => true,
+      cancelDocumentMove: async (id) => {
+        calls.push(`cancel-move:${id}`);
+        return true;
+      },
+      copyDocument: async () => null,
+      discardBlockedContainerCreate: async () => true,
+      discardDocumentEdits: async () => true,
+      discardLocalDocument: async () => true,
+      openBillingSettings: () => calls.push("billing"),
+      openRecovery: () => calls.push("recovery"),
+      openTwoFactorSettings: () => calls.push("2fa"),
+      retryDocumentSync: async (id) => {
+        calls.push(`retry:${id}`);
+      },
+    },
+  };
+  return { calls, controls };
+}
+
+function makeSummary(
+  overrides: Partial<DocumentSummary> = {},
+): DocumentSummary {
+  return {
+    containerId: "folder-1",
+    documentId: "remote-doc-1",
+    documentKind: "note",
+    id: "doc-1",
+    title: "Project Plan",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function renderDetail(params: {
+  accessibleOrganizationIds?: ReadonlyArray<string>;
+  controls?: ExplorerDocumentBannerControls;
+  loadOrphanedDocumentSummary?: ContainerDocumentQueries["loadOrphanedDocumentSummary"];
+  readOnly?: boolean;
+  selectedDocument: DocumentSummary;
+  syncState: ContainerDocumentObjectSyncState;
+}) {
+  const documentQueries = {
+    loadDocumentSyncState: async () => params.syncState,
+    loadOrphanedDocumentSummary:
+      params.loadOrphanedDocumentSummary ?? (async () => null),
+  } as unknown as ContainerDocumentQueries;
+  return render(
+    <ExplorerDocumentDetail
+      accessibleOrganizationIds={params.accessibleOrganizationIds}
+      bannerControls={params.controls}
+      currentOrganizationId="org-1"
+      currentSelfContactLocalId={null}
+      currentSigningFingerprint={null}
+      currentUserId="user-1"
+      documentListRevision={0}
+      documentQueries={documentQueries}
+      initialEditing
+      logError={mock(() => undefined)}
+      nodes={[]}
+      onInitialEditingConsumed={() => undefined}
+      online
+      readOnly={params.readOnly ?? false}
+      refreshError={null}
+      selectedDocument={params.selectedDocument}
+      showHeaderSyncIndicator={false}
+    />,
+  );
+}
+
+test("remotely_purged document renders read-only with Save a copy and Discard local copy actions", async () => {
+  stubDocumentViewer();
+  const { calls, controls } = makeControls();
+  const view = renderDetail({
+    controls,
+    selectedDocument: makeSummary({ containerId: null }),
+    syncState: {
+      ...syncedContainerDocumentObjectSyncState,
+      category: "lifecycle",
+      pendingUpdateCount: 2,
+      refusalCode: "remotely_purged",
+      status: "error",
+    },
+  });
+
+  await waitFor(() =>
+    expect(view.getByText("Permanently deleted remotely")).toBeTruthy(),
+  );
+  const viewer = view.getByTestId("stub-doc-app");
+  expect(viewer.getAttribute("data-readonly")).toBe("true");
+  expect(viewer.getAttribute("data-initial-editing")).toBe("false");
+
+  fireEvent.click(
+    view.getByRole("button", { name: EXPLORER_LABELS.documentSaveCopyAction }),
+  );
+  fireEvent.click(
+    view.getByRole("button", {
+      name: EXPLORER_LABELS.documentDiscardLocalCopyAction,
+    }),
+  );
+  expect(calls).toEqual(["copy:doc-1", "discard:doc-1"]);
+});
+
+test("write_access_denied locks editing and exposes Save a copy, Discard local edits, and Inspect Outgoing", async () => {
+  stubDocumentViewer();
+  const { calls, controls } = makeControls();
+  const view = renderDetail({
+    controls,
+    selectedDocument: makeSummary(),
+    syncState: {
+      ...syncedContainerDocumentObjectSyncState,
+      category: "access-lost",
+      pendingUpdateCount: 1,
+      refusalCode: "write_access_denied",
+      status: "error",
+    },
+  });
+
+  await waitFor(() =>
+    expect(view.getByText("Write access revoked")).toBeTruthy(),
+  );
+  expect(view.getByTestId("stub-doc-app").getAttribute("data-readonly")).toBe(
+    "true",
+  );
+
+  fireEvent.click(
+    view.getByRole("button", {
+      name: EXPLORER_LABELS.writeQueueInspectOutgoingAction,
+    }),
+  );
+  expect(calls).toEqual(["outgoing:document::doc-1"]);
+});
+
+test("orphaned document distinguishes active-org orphan from detached-org orphan via loadOrphanedDocumentSummary", async () => {
+  stubDocumentViewer();
+  const { controls } = makeControls();
+  const orphanSummary = makeSummary({ containerId: null });
+
+  const activeOrphan = renderDetail({
+    accessibleOrganizationIds: ["org-1"],
+    controls,
+    loadOrphanedDocumentSummary: async () => orphanSummary,
+    selectedDocument: orphanSummary,
+    syncState: syncedContainerDocumentObjectSyncState,
+  });
+  await waitFor(() =>
+    expect(activeOrphan.getByText("Saved only on this device")).toBeTruthy(),
+  );
+  expect(
+    activeOrphan.getByTestId("stub-doc-app").getAttribute("data-readonly"),
+  ).toBe("true");
+  expect(
+    activeOrphan.getByRole("button", {
+      name: EXPLORER_LABELS.documentMoveToFolderAction,
+    }),
+  ).toBeTruthy();
+
+  cleanup();
+  const detachedOrphan = renderDetail({
+    accessibleOrganizationIds: ["org-1"],
+    controls,
+    loadOrphanedDocumentSummary: async () => null,
+    selectedDocument: orphanSummary,
+    syncState: syncedContainerDocumentObjectSyncState,
+  });
+  await waitFor(() =>
+    expect(
+      detachedOrphan.getByText("Organization no longer accessible"),
+    ).toBeTruthy(),
+  );
+  expect(
+    detachedOrphan.queryByRole("button", {
+      name: EXPLORER_LABELS.documentMoveToFolderAction,
+    }),
+  ).toBeNull();
+  expect(
+    detachedOrphan.getByRole("button", {
+      name: EXPLORER_LABELS.documentSaveCopyAction,
+    }),
+  ).toBeTruthy();
+});
+
+test("trashed document renders read-only with Restore action", async () => {
+  stubDocumentViewer();
+  const { calls, controls } = makeControls();
+  const view = renderDetail({
+    controls,
+    readOnly: true,
+    selectedDocument: makeSummary({ containerId: "trash-container" }),
+    syncState: syncedContainerDocumentObjectSyncState,
+  });
+
+  await waitFor(() => expect(view.getByText("In Trash")).toBeTruthy());
+  expect(view.getByTestId("stub-doc-app").getAttribute("data-readonly")).toBe(
+    "true",
+  );
+  fireEvent.click(
+    view.getByRole("button", { name: EXPLORER_LABELS.documentRestoreAction }),
+  );
+  expect(calls).toEqual(["restore:doc-1"]);
+});

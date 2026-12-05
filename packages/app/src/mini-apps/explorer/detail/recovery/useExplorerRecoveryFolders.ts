@@ -4,12 +4,13 @@ import type {
   LocalSyncNotice,
   RecoveryFolder,
 } from "@tearleads/client-sdk";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   containerTopologyKey,
   isDetachedOrganizationId,
   listLocalOrphanFolders,
 } from "../../../../stores/explorer/orphanedDocuments";
+import { useStableOrganizationIds } from "../../../../stores/sync-queues/useRecoverySummary";
 
 export interface UseExplorerRecoveryFoldersParams {
   accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
@@ -50,15 +51,11 @@ function useRecoveryDiscard(input: {
 function fetchRecoveryFolderSnapshot(
   documentQueries: ContainerDocumentQueries,
   currentOrganizationId: string | null,
-  accessibleKey: string,
+  accessibleOrganizationIds: ReadonlyArray<string> | undefined,
 ) {
-  const resolvedAccessible =
-    accessibleKey.length > 0 ? accessibleKey.split("\u0000") : undefined;
   const scopeInput = {
     currentOrganizationId,
-    ...(resolvedAccessible
-      ? { accessibleOrganizationIds: resolvedAccessible }
-      : {}),
+    ...(accessibleOrganizationIds ? { accessibleOrganizationIds } : {}),
   };
   const noticesPromise =
     typeof documentQueries.listLocalSyncNotices === "function"
@@ -72,7 +69,7 @@ function fetchRecoveryFolderSnapshot(
 }
 
 function useRecoveryFolderSnapshotState(params: {
-  accessibleKey: string;
+  accessibleOrganizationIds: ReadonlyArray<string> | undefined;
   currentOrganizationId: string | null;
   documentListRevision: number;
   documentQueries: ContainerDocumentQueries;
@@ -87,7 +84,7 @@ function useRecoveryFolderSnapshotState(params: {
     new Set(),
   );
   const {
-    accessibleKey,
+    accessibleOrganizationIds,
     currentOrganizationId,
     documentListRevision,
     documentQueries,
@@ -103,7 +100,7 @@ function useRecoveryFolderSnapshotState(params: {
     setConfirm(null);
     setError(null);
   }, [
-    accessibleKey,
+    accessibleOrganizationIds,
     currentOrganizationId,
     documentQueries,
     setConfirm,
@@ -114,7 +111,7 @@ function useRecoveryFolderSnapshotState(params: {
     void fetchRecoveryFolderSnapshot(
       documentQueries,
       currentOrganizationId,
-      accessibleKey,
+      accessibleOrganizationIds,
     ).then(
       ([next, moves, nextNotices]) => {
         if (!current) return;
@@ -135,7 +132,7 @@ function useRecoveryFolderSnapshotState(params: {
       current = false;
     };
   }, [
-    accessibleKey,
+    accessibleOrganizationIds,
     nodeIdsKey,
     currentOrganizationId,
     documentQueries,
@@ -190,13 +187,12 @@ export function useExplorerRecoveryFolders(
     documentListRevision,
   } = params;
   const nodeIdsKey = containerTopologyKey(containerNodes);
-  const accessibleKey = useMemo(
-    () => (accessibleOrganizationIds ?? []).join("\u0000"),
-    [accessibleOrganizationIds],
+  const stableAccessibleIds = useStableOrganizationIds(
+    accessibleOrganizationIds,
   );
   const { folders, notices, pendingMoveIds, setFolders, setNotices } =
     useRecoveryFolderSnapshotState({
-      accessibleKey,
+      accessibleOrganizationIds: stableAccessibleIds,
       currentOrganizationId,
       documentListRevision,
       documentQueries,
@@ -209,7 +205,7 @@ export function useExplorerRecoveryFolders(
     containerNodes,
     currentOrganizationId,
     pendingMoveIds,
-    accessibleOrganizationIds,
+    stableAccessibleIds,
   );
   const { busy, discard } = useRecoveryDiscard({
     confirm,

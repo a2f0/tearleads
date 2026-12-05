@@ -23,7 +23,7 @@ import {
 } from "./useExplorerRecoveryFolders";
 
 interface RecoveryFoldersProps extends UseExplorerRecoveryFoldersParams {
-  hasDetachedDocumentRows?: boolean | undefined;
+  hasDetachedRecoveryItems?: boolean | undefined;
   onContainerContextMenu: (event: MouseEvent<HTMLElement>, id: string) => void;
   organizationNamesById?: ReadonlyMap<string, string> | undefined;
   setSelectedId: (id: string | null) => void;
@@ -224,7 +224,7 @@ export function ExplorerRecoveryFolders(params: RecoveryFoldersProps) {
     localFolders: state.localFolders,
   });
   const showDetachedDocumentBanner =
-    Boolean(params.hasDetachedDocumentRows) && !groups.hasDetachedFolders;
+    Boolean(params.hasDetachedRecoveryItems) && !groups.hasDetachedFolders;
   const showRetainedSection = groups.hasAnyFolders || Boolean(state.error);
 
   if (

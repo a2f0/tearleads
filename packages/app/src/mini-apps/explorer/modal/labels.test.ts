@@ -175,3 +175,25 @@ test("a path-length refusal names the reason instead of the generic failure", ()
     "Failed to move container.",
   );
 });
+
+test("discard-local-document modal distinguishes local edits from local copy", () => {
+  const localEdits: ExplorerModalState = {
+    discardKind: "local-edits",
+    documentLocalId: "doc-1",
+    mode: "discard-local-document",
+  };
+  const localCopy: ExplorerModalState = {
+    discardKind: "local-copy",
+    documentLocalId: "doc-2",
+    mode: "discard-local-document",
+  };
+
+  expect(getExplorerModalTitle(localEdits)).toBe("Discard local edits?");
+  expect(getExplorerModalSubmitLabel(localEdits, false)).toBe(
+    "Discard local edits",
+  );
+  expect(getExplorerModalTitle(localCopy)).toBe("Discard local copy?");
+  expect(getExplorerModalSubmitLabel(localCopy, false)).toBe(
+    "Discard local copy",
+  );
+});

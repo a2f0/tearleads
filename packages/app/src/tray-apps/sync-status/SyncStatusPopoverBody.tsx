@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../stores/explorer/orphanedDocuments";
 import {
   SyncStatusPopover,
   type SyncStatusPopoverAction,
@@ -43,7 +44,7 @@ const VIEW_DESTINATIONS: Record<SyncStatusViewActionId, SyncStatusViewRequest> =
     outgoing: { appId: "explorer", pathSegments: ["outgoing"] },
     recovery: {
       appId: "explorer",
-      pathSegments: ["containers", "explorer:orphaned-documents"],
+      pathSegments: ["containers", EXPLORER_ORPHANED_DOCUMENTS_ID],
     },
     "sync-lanes": { appId: "explorer", pathSegments: ["sync"] },
     "two-factor": { appId: "identity-manager", pathSegments: ["two-factor"] },

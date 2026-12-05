@@ -106,6 +106,7 @@ interface ExplorerModel {
   openInlineDocument: ExplorerPanelState["openInlineDocument"];
   peerUserId: string | null;
   currentSelfContactLocalId: string | null;
+  hasDetachedRecoveryItems: boolean;
   recoveryActions: ExplorerPanelState["recoveryActions"];
   recoveryCount: number;
   refreshError: string | null;
@@ -142,6 +143,7 @@ export function useExplorerModel(
     nodes,
     documentSummaries,
     recoveryCount,
+    recoverySummary,
     selection,
     setLinkedContainerIdsForDocument,
   } = useExplorerDocumentViewModel({
@@ -451,6 +453,7 @@ export function useExplorerModel(
     organizationNamesById,
     openInlineDocument,
     peerUserId,
+    hasDetachedRecoveryItems: recoverySummary.detachedOrgItemCount > 0,
     recoveryActions,
     recoveryCount,
     refreshError,

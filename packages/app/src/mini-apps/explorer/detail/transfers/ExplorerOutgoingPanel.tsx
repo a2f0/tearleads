@@ -19,13 +19,13 @@ import { getQueueItems } from "../../../../stores/sync-queues/queueReadMachine";
 import { getOrCreatePendingWriteQueueStore } from "../../../../stores/sync-queues/syncQueueStores";
 import { useQueueRead } from "../../../../stores/sync-queues/useQueueRead";
 import { getExplorerUploadStatusText } from "../../hooks/explorerUploadState";
-import type { ExplorerRecoveryActions } from "../../hooks/useExplorerRecoveryDocumentActions";
 import type { ExplorerUploadManager } from "../../hooks/useExplorerUploadManager";
 import {
   EXPLORER_LABELS,
   getExplorerUploadsSummaryLabel,
   getExplorerWriteQueueSummaryLabel,
 } from "../../labels";
+import type { ExplorerRecoveryActions } from "../recovery/useExplorerRecoveryDocumentActions";
 import {
   ExplorerWriteQueueEntryView,
   WriteQueueBlockers,
@@ -125,11 +125,13 @@ function useOutgoingDiscardExecution(params: ExplorerOutgoingViewProps) {
   const { discardPendingWrites, recoveryActions } = params;
   return useCallback(
     (request: DiscardRequest) => {
-      if (request.mode === "local-copy" && recoveryActions) {
+      if (request.mode === "local-copy") {
+        if (!recoveryActions) return;
         void recoveryActions.discardLocalDocument(request.item.localId);
         return;
       }
-      if (request.mode === "blocked-folder" && recoveryActions) {
+      if (request.mode === "blocked-folder") {
+        if (!recoveryActions) return;
         void recoveryActions.discardBlockedContainerCreate(
           request.item.localId,
         );
@@ -239,6 +241,7 @@ function ExplorerOutgoingList(
           billingBlockedOrganizationId: params.billingBlockedOrganizationId,
           billingBlockedOrganizationIds: params.billingBlockedOrganizationIds,
           cancelMove: params.onCancelMove,
+          canDiscardRecoveryObjects: Boolean(params.recoveryActions),
           containerNamesById,
           openContainerInfoRoute: params.openContainerInfoRoute,
           openDocument: params.openDocument,

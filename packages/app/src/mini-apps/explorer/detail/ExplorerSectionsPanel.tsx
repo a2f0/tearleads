@@ -13,11 +13,11 @@ import {
 } from "../../../components/mini-app/MiniAppLayout";
 import type { ExplorerBlobInfoLoader } from "../../../stores/explorer/blobInfo";
 import type { BlobPickTarget } from "../../shared/blob-pick/BlobPickProvider";
-import type { ExplorerRecoveryActions } from "../hooks/useExplorerRecoveryDocumentActions";
 import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../labels";
 import type { ExplorerRoute } from "../routes";
 import { ExplorerBlobBrowserPanel } from "./blob/ExplorerBlobBrowserPanel";
+import type { ExplorerRecoveryActions } from "./recovery/useExplorerRecoveryDocumentActions";
 import { ExplorerSyncLanesPanel } from "./sync/ExplorerSyncLanesPanel";
 import {
   type ExplorerDownloadDestinations,

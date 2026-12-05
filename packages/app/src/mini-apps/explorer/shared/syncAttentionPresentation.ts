@@ -349,6 +349,14 @@ const NON_RETRYABLE_REFUSALS: ReadonlySet<SyncRefusalCode> = new Set([
   "remotely_purged",
 ]);
 
+const TRANSIENT_CREATE_HOLDS: ReadonlySet<SyncRefusalCode> = new Set([
+  "awaiting_parent_listing",
+  "billing_paused",
+  "parent_not_synced",
+  "slot_taken",
+  "two_factor_required",
+]);
+
 function hasTerminalOrRefusedMoveOperation(
   item: PendingWriteQueueItem,
 ): boolean {
@@ -358,6 +366,16 @@ function hasTerminalOrRefusedMoveOperation(
       (operation.status === "blocked" ||
         operation.refusalCode !== null ||
         operation.lastError !== null),
+  );
+}
+
+function hasTerminalCreateFailure(item: PendingWriteQueueItem): boolean {
+  return item.operations.some(
+    (operation) =>
+      operation.kind === "create" &&
+      ((operation.refusalCode !== null &&
+        !TRANSIENT_CREATE_HOLDS.has(operation.refusalCode)) ||
+        (operation.status === "blocked" && operation.lastError !== null)),
   );
 }
 
@@ -386,7 +404,8 @@ export function resolveWriteQueueEntryCapabilities(params: {
     item.operations.some((op) => op.kind !== "revalidation");
   const canDiscardLocalCopy =
     item.objectKind === "document" &&
-    (item.containerId === null || item.remoteId === null);
+    (item.containerId === null ||
+      (item.remoteId === null && hasTerminalCreateFailure(item)));
   const canCancelDocumentMove =
     item.objectKind === "document" && hasTerminalOrRefusedMoveOperation(item);
   const canCancelContainerMove =
@@ -394,15 +413,7 @@ export function resolveWriteQueueEntryCapabilities(params: {
   const canDiscardBlockedContainerCreate =
     item.objectKind === "container" &&
     item.remoteId === null &&
-    item.operations.some(
-      (op) =>
-        op.kind === "create" &&
-        ((op.refusalCode !== null &&
-          op.refusalCode !== "awaiting_parent_listing" &&
-          op.refusalCode !== "slot_taken" &&
-          op.refusalCode !== "parent_not_synced") ||
-          (op.status === "blocked" && op.lastError !== null)),
-    );
+    hasTerminalCreateFailure(item);
 
   return {
     canCancelContainerMove,

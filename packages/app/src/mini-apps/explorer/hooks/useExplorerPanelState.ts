@@ -26,6 +26,7 @@ import { useBlobOrganizationNames } from "../../shared/blob-pick/blob-list/useBl
 import { useOrganizationNames } from "../../shared/organizations/useOrganizationNames";
 import { useExplorerContextMenu } from "../context-menu/ExplorerContextMenu";
 import { useExplorerDocumentVersionCopy } from "../detail/history/useExplorerDocumentVersionCopy";
+import { useExplorerRecoveryDocumentActions } from "../detail/recovery/useExplorerRecoveryDocumentActions";
 import {
   EXPLORER_LABELS,
   getExplorerDroppedFileImportFailureLog,
@@ -46,7 +47,6 @@ import {
   useExplorerSelectionFollowUp,
 } from "./useExplorerContainerTrashActions";
 import { useExplorerDocumentModalState } from "./useExplorerDocumentModalState";
-import { useExplorerRecoveryDocumentActions } from "./useExplorerRecoveryDocumentActions";
 import { useExplorerRoute } from "./useExplorerRoute";
 import type { ExplorerSelectionState } from "./useExplorerSelection";
 import { useExplorerUploadManager } from "./useExplorerUploadManager";

@@ -146,11 +146,23 @@ const buildExplorerCopyDocumentModal: ExplorerModalBuilder = (
   );
 
 const buildExplorerDiscardLocalDocumentModal: ExplorerModalBuilder = (
-  _params,
+  params,
   documentLocalId,
-) => ({
-  nextModalState: { documentLocalId, mode: "discard-local-document" },
-});
+) => {
+  const summary =
+    params.targetLookups.documentSummariesById.get(documentLocalId);
+  const discardKind =
+    summary && summary.documentId !== null && summary.containerId !== null
+      ? "local-edits"
+      : "local-copy";
+  return {
+    nextModalState: {
+      discardKind,
+      documentLocalId,
+      mode: "discard-local-document",
+    },
+  };
+};
 
 const buildExplorerLinkDocumentModal: ExplorerModalBuilder = (
   params,

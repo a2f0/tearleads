@@ -35,7 +35,9 @@ export function getExplorerModalTitle(modalState: ExplorerModalState): string {
     case "copy-document":
       return "Save a Copy";
     case "discard-local-document":
-      return EXPLORER_LABELS.writeQueueDiscardLocalCopyConfirmTitle;
+      return modalState.discardKind === "local-edits"
+        ? EXPLORER_LABELS.writeQueueDiscardConfirmTitle
+        : EXPLORER_LABELS.writeQueueDiscardLocalCopyConfirmTitle;
     case "empty-trash":
       return "Empty Trash";
     case "link-document":
@@ -64,7 +66,9 @@ export function getExplorerModalSubmitLabel(
       case "copy-document":
         return "Save Copy";
       case "discard-local-document":
-        return EXPLORER_LABELS.documentDiscardLocalCopyAction;
+        return modalState.discardKind === "local-edits"
+          ? EXPLORER_LABELS.writeQueueDiscardAction
+          : EXPLORER_LABELS.documentDiscardLocalCopyAction;
       case "empty-trash":
         return EXPLORER_LABELS.containerEmptyTrashAction;
       case "link-document":

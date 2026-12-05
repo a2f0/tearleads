@@ -10,7 +10,11 @@ import type { MoveTargetOption } from "../model/targetOptions";
 export type ExplorerModalState =
   | { mode: "copy-document"; documentLocalId: string }
   | { mode: "create-child"; nodeId: string }
-  | { mode: "discard-local-document"; documentLocalId: string }
+  | {
+      mode: "discard-local-document";
+      documentLocalId: string;
+      discardKind: "local-edits" | "local-copy";
+    }
   | { mode: "empty-trash"; nodeId: string }
   | { mode: "link-document"; documentLocalId: string }
   | { mode: "move"; nodeId: string }

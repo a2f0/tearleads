@@ -78,10 +78,8 @@ function useOpenGrantInOrgManager() {
           subjectType: grant.subjectType,
           type: "open-grant",
         },
-        // org-manager derives (and URL-syncs) the grant detail route from this
-        // message via openGrantRoute, so we deliberately send no pathSegments —
-        // that keeps Explorer from importing org-manager's route formatter and
-        // reaching across the mini-app boundary.
+        // org-manager derives the grant route from this message, keeping
+        // Explorer free of org-manager's route formatter.
         ...(position ? { position } : {}),
       });
     },
@@ -129,6 +127,7 @@ function explorerDetailRouteAndRecoveryProps(model: ExplorerModel) {
     openOutgoingRoute: routeState.openOutgoingRoute,
     openSyncLanesRoute: routeState.openSyncLanesRoute,
     openWriteQueueEntryRoute: routeState.openWriteQueueEntryRoute,
+    hasDetachedRecoveryItems: model.hasDetachedRecoveryItems,
     recoveryActions: model.recoveryActions,
     recoveryCount: model.recoveryCount,
     route: routeState.route,
@@ -309,14 +308,11 @@ function ExplorerContent() {
   ]);
   const returnToDocumentFromBlobPick = useCallback(
     (localId: string, containerId: string) => {
-      // The blob picker navigates away and remounts the document, discarding its
-      // local edit-mode state. "Choose Blob" is only reachable from edit mode, so
-      // re-arm edit mode for the returning document — otherwise attaching a blob
-      // silently drops the user back to read mode mid-attach.
+      // Re-arm edit mode before returning from the blob picker so remounting
+      // the document does not drop the user out of edit mode mid-attach.
       model.markDocumentStartsInEditMode(localId);
-      // The picker was pushed on top of the document, so step back to that
-      // entry instead of pushing the document again: Back from the document
-      // then leaves it, rather than reopening the blob browser.
+      // Step back over the picker entry when history allows so Back leaves the
+      // document instead of reopening the blob browser.
       if (historyCanGoBack) {
         historyGoBack();
         return;

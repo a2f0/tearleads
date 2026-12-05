@@ -13,11 +13,11 @@ import type {
   ExplorerContextMenuState,
 } from "../context-menu/ExplorerContextMenu";
 import type { ExplorerDocumentVersionCopy } from "../detail/history/useExplorerDocumentVersionCopy";
+import type { ExplorerRecoveryActions } from "../detail/recovery/useExplorerRecoveryDocumentActions";
 import type { MoveTargetOption } from "../model/targetOptions";
 import type { ExplorerPurgeRun } from "../purge-progress/useExplorerPurgeRun";
 import type { ExplorerDocumentMutationAction } from "./explorerModelTypes";
 import type { ExplorerDocumentModalState } from "./useExplorerDocumentModalState";
-import type { ExplorerRecoveryActions } from "./useExplorerRecoveryDocumentActions";
 import type { ExplorerRouteState } from "./useExplorerRoute";
 import type { ExplorerUploadManager } from "./useExplorerUploadManager";
 import type { OpenInlineDocument } from "./useInlineDocumentAction";

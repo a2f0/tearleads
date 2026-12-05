@@ -23,15 +23,18 @@ import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../../document-types/p
 import { getDocumentTypeDefinition } from "../../../../document-types/registry";
 import { getViewerRelativeContactDocumentLabel } from "../../../../stores/contacts/contactLabels";
 import { isIgnorableDatabaseWorkerError } from "../../../../stores/explorer/documentRuntime";
+import { useStableOrganizationIds } from "../../../../stores/sync-queues/useRecoverySummary";
 import { isAttentionSyncStatus } from "../../../shared/explorer-items/ObjectSyncStateBadge";
-import type { ExplorerRecoveryActions } from "../../hooks/useExplorerRecoveryDocumentActions";
 import { getExplorerDocumentSubtitle } from "../../labels";
 import { ExplorerSyncStateBadge } from "../../shared/ExplorerSyncStateBadge";
 import {
+  type DocumentAttentionBanner,
   type DocumentBannerActionId,
   getDocumentAttentionActionLabel,
   resolveDocumentAttentionBanner,
 } from "../../shared/syncAttentionPresentation";
+import type { ExplorerRecoveryActions } from "../recovery/useExplorerRecoveryDocumentActions";
+import { getDocumentWriteQueueEntryKey } from "../sync/writeQueueItems";
 
 export { getLinkedContainerDetails } from "./ExplorerLinkedContainers";
 
@@ -141,7 +144,9 @@ function runDocumentBannerAction(
       controls.recoveryActions.openBillingSettings();
       return;
     case "inspect-outgoing":
-      controls.openWriteQueueEntryRoute(`document::${documentId}`);
+      controls.openWriteQueueEntryRoute(
+        getDocumentWriteQueueEntryKey(documentId),
+      );
       return;
     case "discard-local-edits":
     case "discard-local-copy":
@@ -151,40 +156,11 @@ function runDocumentBannerAction(
 }
 
 function DocumentAttentionBannerView(params: {
+  banner: DocumentAttentionBanner | null;
   controls?: ExplorerDocumentBannerControls | undefined;
-  selectedDocument: DocumentSummary;
-  syncState: ContainerDocumentObjectSyncState;
-  inTrash: boolean;
-  isDetachedOrganization: boolean;
+  documentId: string;
 }) {
-  const {
-    controls,
-    inTrash,
-    isDetachedOrganization,
-    selectedDocument,
-    syncState,
-  } = params;
-  const hasPendingMove =
-    syncState.refusalCode === "move_access_denied" ||
-    syncState.refusalCode === "move_partially_applied" ||
-    syncState.refusalCode === "destination_deleted";
-  const hasDiscardableLocalEdits =
-    selectedDocument.documentId !== null &&
-    selectedDocument.containerId !== null &&
-    !hasPendingMove &&
-    (syncState.pendingUpdateCount > 0 ||
-      syncState.pendingAttachmentCount > 0 ||
-      syncState.status === "error");
-  const banner = resolveDocumentAttentionBanner({
-    canMove: controls?.canMove ?? false,
-    canSaveCopy: controls?.canSaveCopy ?? false,
-    hasDiscardableLocalEdits,
-    hasPendingMove,
-    inTrash,
-    isDetachedOrganization,
-    isOrphaned: selectedDocument.containerId === null,
-    syncState,
-  });
+  const { banner, controls, documentId } = params;
   if (!banner) return null;
 
   const renderedActions =
@@ -193,7 +169,7 @@ function DocumentAttentionBannerView(params: {
           <MiniAppButton
             key={actionId}
             onClick={() =>
-              runDocumentBannerAction(actionId, controls, selectedDocument.id)
+              runDocumentBannerAction(actionId, controls, documentId)
             }
             variant={
               actionId === "discard-local-copy" ||
@@ -232,12 +208,14 @@ function useIsDetachedOrphanedDocument(params: {
     selectedDocument,
   } = params;
   const [detached, setDetached] = useState(false);
-  const accessibleKey = (accessibleOrganizationIds ?? []).join("\u0000");
+  const stableAccessibleIds = useStableOrganizationIds(
+    accessibleOrganizationIds,
+  );
 
   useEffect(() => {
     if (
       selectedDocument.containerId !== null ||
-      accessibleKey.length === 0 ||
+      !stableAccessibleIds?.length ||
       typeof documentQueries.loadOrphanedDocumentSummary !== "function"
     ) {
       setDetached(false);
@@ -261,12 +239,12 @@ function useIsDetachedOrphanedDocument(params: {
       cancelled = true;
     };
   }, [
-    accessibleKey,
     currentOrganizationId,
     documentListRevision,
     documentQueries,
     selectedDocument.containerId,
     selectedDocument.id,
+    stableAccessibleIds,
   ]);
 
   return detached;
@@ -305,6 +283,37 @@ function ExplorerDocumentHeader(params: {
       ) : null}
     </MiniAppHeader>
   );
+}
+
+function buildDocumentAttentionBanner(params: {
+  bannerControls?: ExplorerDocumentBannerControls | undefined;
+  inTrash: boolean;
+  isDetachedOrganization: boolean;
+  selectedDocument: DocumentSummary;
+  syncState: ContainerDocumentObjectSyncState;
+}): DocumentAttentionBanner | null {
+  const { bannerControls, selectedDocument, syncState } = params;
+  const hasPendingMove =
+    syncState.refusalCode === "move_access_denied" ||
+    syncState.refusalCode === "move_partially_applied" ||
+    syncState.refusalCode === "destination_deleted";
+  const hasDiscardableLocalEdits =
+    selectedDocument.documentId !== null &&
+    selectedDocument.containerId !== null &&
+    !hasPendingMove &&
+    (syncState.pendingUpdateCount > 0 ||
+      syncState.pendingAttachmentCount > 0 ||
+      syncState.status === "error");
+  return resolveDocumentAttentionBanner({
+    canMove: bannerControls?.canMove ?? false,
+    canSaveCopy: bannerControls?.canSaveCopy ?? false,
+    hasDiscardableLocalEdits,
+    hasPendingMove,
+    inTrash: params.inTrash,
+    isDetachedOrganization: params.isDetachedOrganization,
+    isOrphaned: selectedDocument.containerId === null,
+    syncState,
+  });
 }
 
 export function ExplorerDocumentDetail(params: {
@@ -353,14 +362,11 @@ export function ExplorerDocumentDetail(params: {
     documentQueries: params.documentQueries,
     selectedDocument: params.selectedDocument,
   });
-  const banner = resolveDocumentAttentionBanner({
-    canMove: params.bannerControls?.canMove ?? false,
-    canSaveCopy: params.bannerControls?.canSaveCopy ?? false,
-    hasDiscardableLocalEdits: false,
-    hasPendingMove: false,
+  const banner = buildDocumentAttentionBanner({
+    bannerControls: params.bannerControls,
     inTrash: params.readOnly,
     isDetachedOrganization,
-    isOrphaned: params.selectedDocument.containerId === null,
+    selectedDocument: params.selectedDocument,
     syncState: selectedDocumentSyncState,
   });
   const effectiveReadOnly = params.readOnly || (banner?.readOnly ?? false);
@@ -395,11 +401,9 @@ export function ExplorerDocumentDetail(params: {
         </MiniAppStatus>
       ) : null}
       <DocumentAttentionBannerView
+        banner={banner}
         controls={params.bannerControls}
-        inTrash={params.readOnly}
-        isDetachedOrganization={isDetachedOrganization}
-        selectedDocument={params.selectedDocument}
-        syncState={selectedDocumentSyncState}
+        documentId={params.selectedDocument.id}
       />
       <div className="explorer-inline-note">
         <SelectedDocumentApp

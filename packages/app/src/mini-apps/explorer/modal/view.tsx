@@ -60,7 +60,9 @@ function ExplorerModalBody(params: {
   if (modalState.mode === "discard-local-document") {
     return (
       <MiniAppStatus>
-        {EXPLORER_LABELS.writeQueueDiscardLocalCopyConfirmBody}
+        {modalState.discardKind === "local-edits"
+          ? EXPLORER_LABELS.writeQueueDiscardConfirmBody
+          : EXPLORER_LABELS.writeQueueDiscardLocalCopyConfirmBody}
       </MiniAppStatus>
     );
   }

@@ -9,9 +9,9 @@ import {
   requestContainerContentsDocumentPriming,
 } from "@tearleads/client-sdk";
 import { useCallback, useMemo } from "react";
-import { useAppNavigationActions } from "../../../navigation/AppNavigationProvider";
-import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../../stores/explorer/orphanedDocuments";
-import { EXPLORER_LABELS } from "../labels";
+import { useAppNavigationActions } from "../../../../navigation/AppNavigationProvider";
+import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../../../stores/explorer/orphanedDocuments";
+import { EXPLORER_LABELS } from "../../labels";
 
 export interface ExplorerRecoveryActions {
   readonly cancelContainerMove: (containerId: string) => Promise<boolean>;
@@ -155,7 +155,10 @@ function useDocumentDiscardActions(
           localId,
           summary,
         });
-        if (!discarded) return false;
+        if (!discarded) {
+          reportBackgroundError(EXPLORER_LABELS.writeQueueDiscardRefusedStatus);
+          return false;
+        }
         bumpDocumentListRevision();
         if (summary?.containerId) onDocumentLinksChanged([summary.containerId]);
         requestAllDomainSyncLanes(domainScope);
@@ -167,6 +170,7 @@ function useDocumentDiscardActions(
         return true;
       } catch (error) {
         logError("Failed to discard local explorer document", error);
+        reportBackgroundError(EXPLORER_LABELS.writeQueueDiscardFailedStatus);
         return false;
       }
     },
@@ -177,6 +181,7 @@ function useDocumentDiscardActions(
       domainScope,
       logError,
       onDocumentLinksChanged,
+      reportBackgroundError,
       selectedDocumentId,
       selectExplorerItem,
     ],
@@ -307,6 +312,7 @@ function useDiscardBlockedContainerCreateAction(
     discardBlockedContainerCreate: storeDiscardBlockedContainerCreate,
     domainScope,
     logError,
+    reportBackgroundError,
   } = params;
   return useCallback<ExplorerRecoveryActions["discardBlockedContainerCreate"]>(
     async (containerId) => {
@@ -316,10 +322,13 @@ function useDiscardBlockedContainerCreateAction(
         if (discarded) {
           bumpDocumentListRevision();
           requestAllDomainSyncLanes(domainScope);
+        } else {
+          reportBackgroundError(EXPLORER_LABELS.writeQueueDiscardRefusedStatus);
         }
         return discarded;
       } catch (error) {
         logError("Failed to discard blocked folder create", error);
+        reportBackgroundError(EXPLORER_LABELS.writeQueueDiscardFailedStatus);
         return false;
       }
     },
@@ -327,6 +336,7 @@ function useDiscardBlockedContainerCreateAction(
       bumpDocumentListRevision,
       domainScope,
       logError,
+      reportBackgroundError,
       storeDiscardBlockedContainerCreate,
     ],
   );

@@ -1,22 +1,81 @@
-import type {
-  ContainerDocumentQueries,
-  ContainerNode,
-  DocumentSummary,
-  RecoverySummary,
+import {
+  type ContainerDocumentQueries,
+  type ContainerNode,
+  type DocumentSummary,
+  type DomainScope,
+  type RecoverySummary,
+  subscribeToDomainSyncCoordinator,
 } from "@tearleads/client-sdk";
-import { useMemo } from "react";
-import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
-import { collectExplorerAccessibleOrganizationIds } from "../../../stores/explorer/orphanedDocuments";
+import { useEffect, useState } from "react";
+import {
+  type RuntimeSnapshot,
+  useTearleads,
+} from "../../../providers/sdk/TearleadsProvider";
+import {
+  collectExplorerAccessibleOrganizationIds,
+  containerTopologyKey,
+} from "../../../stores/explorer/orphanedDocuments";
 import {
   type ExplorerRouteDocumentSummaryResult,
   useExplorerDocumentSummaryState,
 } from "../../../stores/explorer/useExplorerDocumentSummaryState";
+import {
+  buildAccessibleOrganizationIds,
+  useStableOrganizationIds,
+} from "../../../stores/sync-queues/useRecoverySummary";
 import { useDocumentLinkedContainerIdsByDocumentId } from "./useDocumentLinkedContainerIdsByDocumentId";
 import { useExplorerRecoveryNodes } from "./useExplorerOrphanedDocuments";
 import {
   type ExplorerSelectionState,
   useExplorerSelection,
 } from "./useExplorerSelection";
+
+function usePersistedLocalOrganizationIds(params: {
+  dbReady: boolean;
+  domainScope: DomainScope;
+  nodeIdsKey: string;
+  ready: boolean;
+}): ReadonlyArray<string> {
+  const tearleads = useTearleads();
+  const [organizationIds, setOrganizationIds] = useState<ReadonlyArray<string>>(
+    [],
+  );
+  const { dbReady, domainScope, nodeIdsKey, ready } = params;
+
+  useEffect(() => {
+    const listOrganizations = tearleads.organizations?.listLocalOrganizations;
+    if (!dbReady || !ready || typeof listOrganizations !== "function") {
+      setOrganizationIds([]);
+      return;
+    }
+
+    let cancelled = false;
+    const refresh = () => {
+      void tearleads.organizations
+        .listLocalOrganizations()
+        .then((organizations) => {
+          if (cancelled) return;
+          const next = organizations.map((org) => org.organizationId).sort();
+          setOrganizationIds((current) =>
+            current.length === next.length &&
+            current.every((id, index) => id === next[index])
+              ? current
+              : next,
+          );
+        })
+        .catch(() => undefined);
+    };
+
+    refresh();
+    const unsubSync = subscribeToDomainSyncCoordinator(domainScope, refresh);
+    return () => {
+      cancelled = true;
+      unsubSync();
+    };
+  }, [dbReady, domainScope, nodeIdsKey, ready, tearleads]);
+
+  return organizationIds;
+}
 
 export function useExplorerDocumentViewModel(params: {
   appData: Pick<RuntimeSnapshot, "auth" | "infra" | "state" | "util">;
@@ -56,21 +115,28 @@ export function useExplorerDocumentViewModel(params: {
 } {
   const { appData, documentQueries, documentLinkProjectionVersion, ready } =
     params;
-  const accessibleOrganizationIdsKey = ready
-    ? (
-        collectExplorerAccessibleOrganizationIds({
+  const dbReady = appData.infra.dbStatus === "ready";
+  const persistedOrganizationIds = usePersistedLocalOrganizationIds({
+    dbReady,
+    domainScope: appData.state.domainScope,
+    nodeIdsKey: containerTopologyKey(params.nodes),
+    ready,
+  });
+  const accessibleOrganizationIds = useStableOrganizationIds(
+    ready
+      ? buildAccessibleOrganizationIds({
           currentOrganizationId: appData.auth.organizationId ?? null,
           defaultOrganizationId: appData.auth.defaultOrganizationId ?? null,
-          nodes: params.nodes,
-        }) ?? []
-      ).join("\u0000")
-    : "";
-  const accessibleOrganizationIds = useMemo(
-    () =>
-      accessibleOrganizationIdsKey.length > 0
-        ? accessibleOrganizationIdsKey.split("\u0000")
-        : undefined,
-    [accessibleOrganizationIdsKey],
+          knownOrganizationIds: [
+            ...(collectExplorerAccessibleOrganizationIds({
+              currentOrganizationId: appData.auth.organizationId ?? null,
+              defaultOrganizationId: appData.auth.defaultOrganizationId ?? null,
+              nodes: params.nodes,
+            }) ?? []),
+            ...persistedOrganizationIds,
+          ],
+        })
+      : undefined,
   );
   const {
     bumpDocumentListRevision,
@@ -91,7 +157,7 @@ export function useExplorerDocumentViewModel(params: {
   );
   const { nodes, recoveryCount, recoverySummary } = useExplorerRecoveryNodes({
     accessibleOrganizationIds,
-    dbReady: appData.infra.dbStatus === "ready",
+    dbReady,
     documentLinkProjectionVersion,
     documentListRevision,
     documentQueries,

@@ -331,6 +331,59 @@ describe("resolveWriteQueueEntryCapabilities", () => {
     expect(moveAndAuth.canOpenBilling).toBe(true);
     expect(moveAndAuth.canRetry).toBe(true);
   });
+
+  test("does not offer Discard local copy for a normal pending document create in a folder", () => {
+    const pendingCreate = resolveWriteQueueEntryCapabilities({
+      billingBlocked: false,
+      item: item({
+        containerId: "documents-container",
+        operations: [operation({ kind: "create", status: "pending" })],
+        primaryRefusalCode: null,
+        remoteId: null,
+        status: "pending",
+      }),
+    });
+    expect(pendingCreate.canDiscardLocalCopy).toBe(false);
+    expect(pendingCreate.canDiscardLocalEdits).toBe(false);
+
+    const waitingCreate = resolveWriteQueueEntryCapabilities({
+      billingBlocked: false,
+      item: item({
+        containerId: "documents-container",
+        operations: [
+          operation({
+            category: "waiting",
+            kind: "create",
+            refusalCode: "two_factor_required",
+            status: "blocked",
+          }),
+        ],
+        primaryRefusalCode: "two_factor_required",
+        remoteId: null,
+        status: "blocked",
+      }),
+    });
+    expect(waitingCreate.canDiscardLocalCopy).toBe(false);
+
+    const refusedCreate = resolveWriteQueueEntryCapabilities({
+      billingBlocked: false,
+      item: item({
+        containerId: "documents-container",
+        operations: [
+          operation({
+            category: "access-lost",
+            kind: "create",
+            refusalCode: "write_access_denied",
+            status: "blocked",
+          }),
+        ],
+        primaryRefusalCode: "write_access_denied",
+        remoteId: null,
+        status: "error",
+      }),
+    });
+    expect(refusedCreate.canDiscardLocalCopy).toBe(true);
+  });
 });
 
 describe("labels and local sync notices", () => {

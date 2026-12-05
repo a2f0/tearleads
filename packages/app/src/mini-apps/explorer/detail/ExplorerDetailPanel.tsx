@@ -23,7 +23,6 @@ import type { SetExplorerDocumentIcon } from "../../../stores/explorer/useSetExp
 import type { BlobPickTarget } from "../../shared/blob-pick/BlobPickProvider";
 import type { ExplorerContextMenuTarget } from "../context-menu/ExplorerContextMenu";
 import type { ExplorerAttributionProfileHydrationRequester } from "../hooks/explorerAttributionReadModel";
-import type { ExplorerRecoveryActions } from "../hooks/useExplorerRecoveryDocumentActions";
 import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import type { OpenInlineDocument } from "../hooks/useInlineDocumentAction";
 import {
@@ -50,6 +49,7 @@ import {
 } from "./ExplorerDocumentRouteDetail";
 import { ExplorerSectionsPanel } from "./ExplorerSectionsPanel";
 import type { ExplorerDocumentVersionCopy } from "./history/useExplorerDocumentVersionCopy";
+import type { ExplorerRecoveryActions } from "./recovery/useExplorerRecoveryDocumentActions";
 import { useExplorerDetailAutoFocus } from "./useExplorerDetailAutoFocus";
 
 type ExplorerNewStructuredDocumentRouteState = Extract<
@@ -169,6 +169,7 @@ interface ExplorerDetailPanelProps {
   openWriteQueueEntryRoute: (entryKey: string) => void;
   peerUserId: string | null;
   folderState: ExplorerFolderState;
+  hasDetachedRecoveryItems?: boolean | undefined;
   recoveryActions?: ExplorerRecoveryActions | undefined;
   recoveryCount?: number | undefined;
   refreshError: string | null;
@@ -445,6 +446,7 @@ function renderExplorerRouteDetail(
           currentUserId={params.currentUserId}
           documentListRevision={params.documentListRevision}
           documentQueries={params.documentQueries}
+          hasDetachedRecoveryItems={params.hasDetachedRecoveryItems}
           organizationNamesById={params.organizationNamesById}
           uploadManager={params.uploadManager}
           online={params.online}

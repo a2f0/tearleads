@@ -140,6 +140,17 @@ export function countWriteQueueWrites(
 // two unrecognized namespaces). This same key backs the row key, the detail
 // route, and the detail lookup so they can never disagree about which entry is
 // meant.
-export function getWriteQueueItemKey(item: PendingWriteQueueItem): string {
+export function getWriteQueueItemKey(
+  item: Pick<PendingWriteQueueItem, "localId" | "namespace" | "objectKind">,
+): string {
   return `${item.objectKind}:${item.namespace ?? ""}:${item.localId}`;
+}
+
+/** Canonical Outgoing route key for a persisted Explorer document. */
+export function getDocumentWriteQueueEntryKey(localId: string): string {
+  return getWriteQueueItemKey({
+    localId,
+    namespace: null,
+    objectKind: "document",
+  });
 }

@@ -20,6 +20,7 @@ import {
   getSyncRefusalReasonLabel,
 } from "../../shared/syncAttentionPresentation";
 import { ExplorerInfoIdRow } from "../ExplorerInfoIdRow";
+import { getDocumentWriteQueueEntryKey } from "../sync/writeQueueItems";
 
 function resolveRefusalLabel(
   local: DocumentInfo["local"] | undefined,
@@ -75,7 +76,11 @@ export function ExplorerDocumentInfoSyncRows(params: {
             <>
               {" "}
               <MiniAppButton
-                onClick={() => openWriteQueueEntryRoute(`document::${localId}`)}
+                onClick={() =>
+                  openWriteQueueEntryRoute(
+                    getDocumentWriteQueueEntryKey(localId),
+                  )
+                }
                 variant="ghost"
               >
                 {EXPLORER_LABELS.writeQueueInspectOutgoingAction}

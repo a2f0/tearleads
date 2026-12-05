@@ -19,8 +19,9 @@ export const EMPTY_RECOVERY_SUMMARY: RecoverySummary = {
 };
 
 const RECOVERY_SUMMARY_COALESCE_MS = 350;
+const ORGANIZATION_ID_KEY_SEPARATOR = "\u0000";
 
-function areRecoverySummariesEqual(
+export function areRecoverySummariesEqual(
   left: RecoverySummary,
   right: RecoverySummary,
 ): boolean {
@@ -36,11 +37,31 @@ function areRecoverySummariesEqual(
 }
 
 /**
+ * Memoizes a deduplicated, sorted array of organization ids so hooks can use
+ * it directly in effect/callback dependencies without churning references on
+ * unrelated renders.
+ */
+export function useStableOrganizationIds(
+  organizationIds: ReadonlyArray<string> | undefined,
+): ReadonlyArray<string> | undefined {
+  const key = organizationIds?.length
+    ? Array.from(new Set(organizationIds.filter(Boolean)))
+        .sort()
+        .join(ORGANIZATION_ID_KEY_SEPARATOR)
+    : "";
+  return useMemo(
+    () =>
+      key.length > 0 ? key.split(ORGANIZATION_ID_KEY_SEPARATOR) : undefined,
+    [key],
+  );
+}
+
+/**
  * Deduplicated, sorted accessible organization ids from the active session and
  * locally persisted container roots. Returns `undefined` when empty so the SDK
  * fails closed to the active organization while the database is still booting.
  */
-function buildAccessibleOrganizationIds(input: {
+export function buildAccessibleOrganizationIds(input: {
   readonly currentOrganizationId: string | null | undefined;
   readonly defaultOrganizationId?: string | null | undefined;
   readonly knownOrganizationIds?: ReadonlyArray<string> | undefined;
@@ -66,7 +87,7 @@ const INITIAL_RECOVERY_SUMMARY_STATE: RecoverySummaryReadState = {
 };
 
 async function fetchRecoverySummaryForScope(params: {
-  accessibleKey: string;
+  accessibleOrganizationIds: ReadonlyArray<string> | undefined;
   currentOrganizationId: string | null;
   defaultOrganizationId: string | null | undefined;
   documentQueries: Pick<ContainerDocumentQueries, "getRecoverySummary">;
@@ -74,10 +95,7 @@ async function fetchRecoverySummaryForScope(params: {
     | (() => Promise<ReadonlyArray<LocalOrganizationSummary>>)
     | undefined;
 }): Promise<RecoverySummary> {
-  let knownIds: ReadonlyArray<string> | undefined =
-    params.accessibleKey.length > 0
-      ? params.accessibleKey.split("\u0000")
-      : undefined;
+  let knownIds = params.accessibleOrganizationIds;
   if (knownIds === undefined && params.listLocalOrganizations) {
     const organizations = await params.listLocalOrganizations().catch(() => []);
     knownIds = organizations.map((org) => org.organizationId);
@@ -128,9 +146,8 @@ export function useRecoverySummary(params: {
   const [state, setState] = useState<RecoverySummaryReadState>(
     INITIAL_RECOVERY_SUMMARY_STATE,
   );
-  const accessibleKey = useMemo(
-    () => (accessibleOrganizationIds ?? []).join("\u0000"),
-    [accessibleOrganizationIds],
+  const stableAccessibleIds = useStableOrganizationIds(
+    accessibleOrganizationIds,
   );
   const listOrganizationsRef = useRef(listLocalOrganizations);
   listOrganizationsRef.current = listLocalOrganizations;
@@ -148,7 +165,7 @@ export function useRecoverySummary(params: {
     const loadSummary = () => {
       const version = ++requestVersion;
       void fetchRecoverySummaryForScope({
-        accessibleKey,
+        accessibleOrganizationIds: stableAccessibleIds,
         currentOrganizationId,
         defaultOrganizationId,
         documentQueries,
@@ -195,13 +212,13 @@ export function useRecoverySummary(params: {
       unsubDocs();
     };
   }, [
-    accessibleKey,
     currentOrganizationId,
     dbReady,
     defaultOrganizationId,
     documentQueries,
     domainScope,
     revision,
+    stableAccessibleIds,
   ]);
 
   return dbReady ? state : INITIAL_RECOVERY_SUMMARY_STATE;

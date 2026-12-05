@@ -8,6 +8,7 @@ import type {
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { useEffect, useMemo, useState } from "react";
 import { explorerDocumentQueryContainerId } from "../../../../stores/explorer/orphanedDocuments";
+import { useStableOrganizationIds } from "../../../../stores/sync-queues/useRecoverySummary";
 import { CONTACTS_CONTAINER_NAME } from "../../../../stores/systemContainers";
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
 
@@ -136,7 +137,7 @@ function serializeVisibleSlots(
 }
 
 function buildContainerItemWindowQuery(params: {
-  accessibleKey: string;
+  accessibleOrganizationIds: ReadonlyArray<string> | undefined;
   containerId: string;
   currentOrganizationId: string | null | undefined;
   limit: number;
@@ -145,13 +146,9 @@ function buildContainerItemWindowQuery(params: {
   sortDirection: ContainerItemSort["direction"];
   sortKey: ContainerItemSort["key"];
 }) {
-  const resolvedAccessible =
-    params.accessibleKey.length > 0
-      ? params.accessibleKey.split("\u0000")
-      : undefined;
   return {
-    ...(resolvedAccessible
-      ? { accessibleOrganizationIds: resolvedAccessible }
+    ...(params.accessibleOrganizationIds
+      ? { accessibleOrganizationIds: params.accessibleOrganizationIds }
       : {}),
     containerId: explorerDocumentQueryContainerId(params.containerId),
     currentOrganizationId: params.currentOrganizationId,
@@ -215,9 +212,8 @@ export function useExplorerContainerItemWindow(
     () => getChildContainerSignature(containerNodes, selectedNode.id),
     [containerNodes, selectedNode.id],
   );
-  const accessibleKey = useMemo(
-    () => (params.accessibleOrganizationIds ?? []).join("\u0000"),
-    [params.accessibleOrganizationIds],
+  const stableAccessibleIds = useStableOrganizationIds(
+    params.accessibleOrganizationIds,
   );
   const { direction: sortDirection, key: sortKey } = sort;
 
@@ -234,7 +230,7 @@ export function useExplorerContainerItemWindow(
     void documentQueries
       .listContainerItemWindow(
         buildContainerItemWindowQuery({
-          accessibleKey,
+          accessibleOrganizationIds: stableAccessibleIds,
           containerId,
           currentOrganizationId: params.currentOrganizationId,
           limit,
@@ -263,7 +259,7 @@ export function useExplorerContainerItemWindow(
       cancelled = true;
     };
   }, [
-    accessibleKey,
+    stableAccessibleIds,
     childContainerSignature,
     params.currentOrganizationId,
     documentListRevision,

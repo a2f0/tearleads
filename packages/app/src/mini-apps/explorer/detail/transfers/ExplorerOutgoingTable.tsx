@@ -84,6 +84,7 @@ export interface OutgoingRowActions {
   billingBlockedOrganizationId: string | null;
   billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
   cancelMove?: ((item: PendingWriteQueueItem) => void) | undefined;
+  canDiscardRecoveryObjects?: boolean | undefined;
   containerNamesById: ReadonlyMap<string, string>;
   openContainerInfoRoute: (containerId: string) => void;
   openDocument: (localId: string, containerId: string) => void;
@@ -196,12 +197,13 @@ function WriteActionsCell(params: {
           : null
       }
       onDiscardBlockedFolder={
+        actions.canDiscardRecoveryObjects &&
         caps.canDiscardBlockedContainerCreate
           ? () => actions.requestDiscardPendingWrites(write, "blocked-folder")
           : null
       }
       onDiscardLocalCopy={
-        caps.canDiscardLocalCopy
+        actions.canDiscardRecoveryObjects && caps.canDiscardLocalCopy
           ? () => actions.requestDiscardPendingWrites(write, "local-copy")
           : null
       }

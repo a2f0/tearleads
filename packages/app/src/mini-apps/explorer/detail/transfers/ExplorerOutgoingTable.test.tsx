@@ -467,3 +467,21 @@ test("orphaned documents and dormant containers route to Recovery and offer esca
   ]);
   expect(cancelledMoves).toEqual(["moving-doc-1"]);
 });
+
+test("omits recovery discard menu actions when recoveryActions is not provided", () => {
+  const orphanedDoc = item({
+    containerId: null,
+    localId: "orphan-no-handler",
+    name: "Orphaned without handler",
+    primaryRefusalCode: "remotely_purged",
+    status: "error",
+  });
+  const view = renderOutgoingView({ writes: [orphanedDoc] });
+
+  fireEvent.click(view.getByRole("button", kebab("Orphaned without handler")));
+  expect(
+    view.queryByRole("button", {
+      name: EXPLORER_LABELS.writeQueueDiscardLocalCopyAction,
+    }),
+  ).toBeNull();
+});
