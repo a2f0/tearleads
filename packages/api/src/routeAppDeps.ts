@@ -22,8 +22,8 @@ export interface RouteAppOverrides {
   readonly publish?: (event: PublishedRealtimeEvent) => Promise<void>;
   readonly requireAuth?: MiddlewareHandler<SessionEnv>;
   /**
-   * Gate for the `/root` operator routes. Defaults to a lookup of the session
-   * user's membership of the operator organization through the resolved
+   * Gate for the `/root` operator routes. Defaults to a lookup of whether the
+   * session user administers the operator organization, through the resolved
    * runtime's database.
    */
   readonly requireRoot?: MiddlewareHandler<SessionEnv>;

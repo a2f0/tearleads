@@ -7,10 +7,96 @@ import {
   organizationBillingStripeSeats,
   organizationSeatPeriodKey,
 } from "@tearleads/api-shared/schema";
-import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 
 /** Billing states `assertBillingDesignatable` admits. */
 const DESIGNATABLE_STATUSES = ["disabled", "local"] as const;
+
+/**
+ * How long after a checkout attempt starts Stripe may still settle it. An
+ * inline attempt expires locally after 22 hours, but Stripe keeps its
+ * subscription payable for 23, and the webhook can arrive later still.
+ */
+const CHECKOUT_SETTLEMENT_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+interface CheckoutAttempt {
+  readonly checkoutAttemptExpiresAt: Date | null;
+  readonly checkoutAttemptId: string | null;
+  readonly checkoutAttemptStartedAt: Date | null;
+}
+
+/**
+ * Whether a checkout could still be paid. An attempt with no expiry is still
+ * settling, as checkout treats it, and one that expired locally may still be
+ * paid at Stripe until the settlement window closes.
+ */
+function checkoutMaySettle(attempt: CheckoutAttempt, now: Date): boolean {
+  if (
+    attempt.checkoutAttemptExpiresAt !== null &&
+    attempt.checkoutAttemptExpiresAt > now
+  ) {
+    return true;
+  }
+  if (attempt.checkoutAttemptId === null) {
+    return false;
+  }
+  return (
+    attempt.checkoutAttemptExpiresAt === null ||
+    attempt.checkoutAttemptStartedAt === null ||
+    now.getTime() - attempt.checkoutAttemptStartedAt.getTime() <
+      CHECKOUT_SETTLEMENT_WINDOW_MS
+  );
+}
+
+/**
+ * Refuses an organization funded by a payment provider, bound to a Stripe
+ * subscription, or with a checkout that could still be paid: any of them
+ * could replace the entitlement designation grants with one that lapses.
+ */
+async function assertNotProviderFunded(
+  executor: DatabaseSession,
+  organizationId: string,
+  billing: CheckoutAttempt & {
+    readonly entitlementId: string | null;
+    readonly provider: string | null;
+    readonly providerCustomerId: string | null;
+    readonly providerProductId: string | null;
+    readonly providerSubscriptionId: string | null;
+    readonly providerTransactionId: string | null;
+  },
+  now: Date,
+): Promise<void> {
+  const [stripeSubscription] = await executor
+    .select({ id: organizationBillingStripeSeats.id })
+    .from(organizationBillingStripeSeats)
+    .where(
+      and(
+        eq(organizationBillingStripeSeats.organizationId, organizationId),
+        or(
+          isNotNull(organizationBillingStripeSeats.subscriptionId),
+          isNotNull(organizationBillingStripeSeats.subscriptionItemId),
+        ),
+      ),
+    )
+    .limit(1);
+  const providerIdentity = [
+    billing.entitlementId,
+    billing.provider,
+    billing.providerCustomerId,
+    billing.providerProductId,
+    billing.providerSubscriptionId,
+    billing.providerTransactionId,
+  ];
+  if (
+    providerIdentity.some((value) => value !== null) ||
+    stripeSubscription !== undefined ||
+    checkoutMaySettle(billing, now)
+  ) {
+    throw new Error(
+      `Organization ${organizationId} has a payment provider subscription or checkout; cancel it before designating the organization`,
+    );
+  }
+}
 
 /**
  * Refuses an organization whose billing cannot become the operator
@@ -31,9 +117,13 @@ export async function assertBillingDesignatable(
     .select({
       checkoutAttemptExpiresAt: organizationBilling.checkoutAttemptExpiresAt,
       checkoutAttemptId: organizationBilling.checkoutAttemptId,
+      checkoutAttemptStartedAt: organizationBilling.checkoutAttemptStartedAt,
+      entitlementId: organizationBilling.entitlementId,
       provider: organizationBilling.provider,
       providerCustomerId: organizationBilling.providerCustomerId,
+      providerProductId: organizationBilling.providerProductId,
       providerSubscriptionId: organizationBilling.providerSubscriptionId,
+      providerTransactionId: organizationBilling.providerTransactionId,
       purgeAfter: organizationBilling.purgeAfter,
       seatCount: organizationBilling.seatCount,
       status: organizationBilling.status,
@@ -58,30 +148,7 @@ export async function assertBillingDesignatable(
       `Organization ${organizationId} is past its purge date; designate a live organization`,
     );
   }
-  const [stripeSubscription] = await executor
-    .select({ id: organizationBillingStripeSeats.id })
-    .from(organizationBillingStripeSeats)
-    .where(
-      and(
-        eq(organizationBillingStripeSeats.organizationId, organizationId),
-        isNotNull(organizationBillingStripeSeats.subscriptionId),
-      ),
-    )
-    .limit(1);
-  if (
-    billing.provider !== null ||
-    billing.providerCustomerId !== null ||
-    billing.providerSubscriptionId !== null ||
-    stripeSubscription !== undefined ||
-    // An attempt with no expiry is still settling, as checkout treats it.
-    (billing.checkoutAttemptExpiresAt === null
-      ? billing.checkoutAttemptId !== null
-      : billing.checkoutAttemptExpiresAt > now)
-  ) {
-    throw new Error(
-      `Organization ${organizationId} has a payment provider subscription or checkout; cancel it before designating the organization`,
-    );
-  }
+  await assertNotProviderFunded(executor, organizationId, billing, now);
   const [openSeat] = await executor
     .select({ id: organizationBillingSeatAssignments.id })
     .from(organizationBillingSeatAssignments)

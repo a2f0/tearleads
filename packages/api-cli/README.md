@@ -132,8 +132,8 @@ connection variables from the environment). In one transaction it:
 
 - refuses an unknown organization, anyone's personal organization, one being or
   already purged or past its purge date, one funded by a payment provider or
-  with a checkout in flight, and one that has started a trial or holds sync
-  seats;
+  with a checkout Stripe could still settle (one started within the last day),
+  and one that has started a trial or holds sync seats;
 - refuses to replace a designated organization unless `--replace` is given;
 - locks both organizations as group commits do, so a concurrent Admins or
   Members commit lands either before the designation reads the groups or after

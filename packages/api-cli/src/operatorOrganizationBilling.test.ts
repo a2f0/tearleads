@@ -54,6 +54,8 @@ function readSeatEvents(db: ApiDatabase, organizationId: string) {
     );
 }
 
+const HOUR_MS = 60 * 60 * 1000;
+
 function designate(db: ApiDatabase, organizationId: string, replace = false) {
   return designateOperatorOrganization(db, { organizationId, replace }, NOW);
 }
@@ -199,6 +201,15 @@ test("designation refuses organizations whose billing cannot carry root", async 
           { checkoutAttemptExpiresAt: soon },
           // An attempt with no expiry is still settling.
           { checkoutAttemptId: crypto.randomUUID() },
+          // Expired here an hour ago, but Stripe can still take payment.
+          {
+            checkoutAttemptExpiresAt: past,
+            checkoutAttemptId: crypto.randomUUID(),
+            checkoutAttemptStartedAt: new Date(NOW.getTime() - 23 * HOUR_MS),
+          },
+          { providerProductId: "promotional:sync" },
+          { providerTransactionId: "transaction" },
+          { entitlementId: "sync" },
         ].map(
           async (billing): Promise<[string, string]> => [
             await insertOrganization(db, { billing }),
@@ -218,15 +229,19 @@ test("designation refuses organizations whose billing cannot carry root", async 
         ),
       )),
     ];
-    const stripeBound = await insertOrganization(db);
-    await db.insert(organizationBillingStripeSeats).values({
-      organizationId: stripeBound,
-      subscriptionId: "sub_fixture",
-    });
-    refusals.push([
-      stripeBound,
-      "has a payment provider subscription or checkout",
-    ]);
+    for (const binding of [
+      { subscriptionId: "sub_fixture" },
+      { subscriptionItemId: "si_fixture" },
+    ]) {
+      const stripeBound = await insertOrganization(db);
+      await db
+        .insert(organizationBillingStripeSeats)
+        .values({ organizationId: stripeBound, ...binding });
+      refusals.push([
+        stripeBound,
+        "has a payment provider subscription or checkout",
+      ]);
+    }
     const seated = await insertOrganization(db);
     await db.insert(organizationBillingSeatAssignments).values({
       assignedAt: past,
@@ -245,11 +260,21 @@ test("designation refuses organizations whose billing cannot carry root", async 
     expect(await readDesignatedId(db)).toEqual([]);
     expect(await readAudit(db)).toEqual([]);
 
-    // A lapsed organization still within its grace can be designated.
+    // A lapsed organization still within its grace can be designated, as can
+    // one whose checkout Stripe can no longer settle.
     const lapsed = await insertOrganization(db, {
       billing: { purgeAfter: soon, status: "disabled" },
     });
     await designate(db, lapsed);
     expect((await readBilling(db, lapsed))?.status).toBe("active");
+    const abandoned = await insertOrganization(db, {
+      billing: {
+        checkoutAttemptExpiresAt: new Date(NOW.getTime() - 26 * HOUR_MS),
+        checkoutAttemptId: crypto.randomUUID(),
+        checkoutAttemptStartedAt: new Date(NOW.getTime() - 48 * HOUR_MS),
+      },
+    });
+    await designate(db, abandoned, true);
+    expect((await readBilling(db, abandoned))?.status).toBe("active");
   });
 }, 15_000);

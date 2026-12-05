@@ -5,6 +5,7 @@ import {
 import {
   operatorOrganization,
   organizationBilling,
+  organizationBillingSeatAssignments,
   organizationReadModelHeads,
   organizations,
   principalMembershipProjection,
@@ -12,7 +13,7 @@ import {
   rootAuditEvents,
   users,
 } from "@tearleads/api-shared/schema";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 
 export const NOW = new Date("2026-12-05T12:00:00.000Z");
 
@@ -195,4 +196,20 @@ export async function readDesignatedId(db: ApiDatabase) {
     .select({ organizationId: operatorOrganization.organizationId })
     .from(operatorOrganization);
   return rows.map((row) => row.organizationId);
+}
+
+export async function readOpenSeatUserIds(
+  db: ApiDatabase,
+  organizationId: string,
+): Promise<string[]> {
+  const rows = await db
+    .select({ userId: organizationBillingSeatAssignments.userId })
+    .from(organizationBillingSeatAssignments)
+    .where(
+      and(
+        eq(organizationBillingSeatAssignments.organizationId, organizationId),
+        isNull(organizationBillingSeatAssignments.releasedAt),
+      ),
+    );
+  return rows.map((row) => row.userId).sort();
 }

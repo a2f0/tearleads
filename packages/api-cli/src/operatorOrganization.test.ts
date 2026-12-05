@@ -3,6 +3,7 @@ import type { ApiDatabase } from "@tearleads/api-shared/postgres";
 import {
   operatorOrganization,
   organizations,
+  rootAuditEvents,
 } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
 import {
@@ -17,17 +18,27 @@ import {
   readAudit,
   readBilling,
   readDesignatedId,
+  readOpenSeatUserIds,
   withDatabase,
 } from "./operatorOrganization.testUtils";
 
-/** `db`, except that every insert inside a transaction throws. */
-function withFailingTransactionInserts(db: ApiDatabase): ApiDatabase {
+/**
+ * `db`, except that inserting root audit rows inside a transaction throws,
+ * after every other write of the designation has run.
+ */
+function withFailingAuditInserts(db: ApiDatabase): ApiDatabase {
   const failInserts = <T extends object>(tx: T): T =>
     new Proxy(tx, {
       get(target, property) {
         if (property === "insert") {
-          return () => {
-            throw new Error("audit store unavailable");
+          const insert = Reflect.get(target, property) as (
+            table: unknown,
+          ) => unknown;
+          return (table: unknown) => {
+            if (table === rootAuditEvents) {
+              throw new Error("audit store unavailable");
+            }
+            return insert.call(target, table);
           };
         }
         const value: unknown = Reflect.get(target, property);
@@ -219,18 +230,38 @@ test("designation refuses an unknown organization and anyone's personal one", as
 
 test("a designation whose audit rows cannot be written is rolled back", async () => {
   await withDatabase(async (db) => {
-    const organizationId = await insertOrganization(db, {
+    const first = await insertOrganization(db, {
       adminIds: [crypto.randomUUID()],
     });
+    const second = await insertOrganization(db, {
+      adminIds: [crypto.randomUUID()],
+      memberIds: [crypto.randomUUID()],
+    });
+    await designateOperatorOrganization(
+      db,
+      { organizationId: first, replace: false },
+      NOW,
+    );
+    const before = {
+      first: await readBilling(db, first),
+      firstSeats: await readOpenSeatUserIds(db, first),
+      second: await readBilling(db, second),
+    };
 
     await expect(
-      designateOperatorOrganization(withFailingTransactionInserts(db), {
-        organizationId,
-        replace: false,
+      designateOperatorOrganization(withFailingAuditInserts(db), {
+        organizationId: second,
+        replace: true,
       }),
     ).rejects.toThrow("audit store unavailable");
-    expect(await readDesignatedId(db)).toEqual([]);
-    expect((await readBilling(db, organizationId))?.status).toBe("local");
+    expect(await readDesignatedId(db)).toEqual([first]);
+    expect({
+      first: await readBilling(db, first),
+      firstSeats: await readOpenSeatUserIds(db, first),
+      second: await readBilling(db, second),
+    }).toEqual(before);
+    expect(before.second?.status).toBe("local");
+    expect(await readOpenSeatUserIds(db, second)).toEqual([]);
   });
 }, 15_000);
 

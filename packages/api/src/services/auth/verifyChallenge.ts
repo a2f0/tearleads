@@ -38,7 +38,7 @@ interface VerifyChallengeInput {
 }
 
 interface VerifyChallengeResult {
-  /** Membership of the operator organization; gates the root console. */
+  /** Administration of the operator organization; gates the root console. */
   isRoot: boolean;
   organizationId: string;
   rootContainerId: string | null;

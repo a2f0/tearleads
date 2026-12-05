@@ -89,8 +89,9 @@ The API CLI's `designate-operator-org` command (wrapped by
 makes the designation; replacing a designated organization needs `--replace`.
 It refuses anyone's personal organization, an organization being or already
 purged or past its purge date, one funded by a payment provider or with a
-checkout in flight, and one that has started a trial or holds sync seats, so
-designate an organization before starting its trial. It then gives the
+checkout Stripe could still settle (one started within the last day), and one
+that has started a trial or holds sync seats, so designate an organization
+before starting its trial. It then gives the
 organization a sync entitlement that never lapses (`active`, with no provider,
 period, or trial; checkout, trials, and native purchases all refuse an active
 organization) and a sync seat for every current member. From then on the
@@ -99,8 +100,9 @@ rather than a plan's fixed seats. A replaced organization's entitlement lapses
 as a revoked subscription's does: its seats are released in the seat ledger,
 and it may be purged after the usual grace. Purge never claims the designated
 organization, even if its billing lapsed anyway, since purging it would delete
-the membership every root check reads. See the
-[API CLI](../../../packages/api-cli/README.md#designate-operator-org).
+the membership every root check reads. RevenueCat and Stripe events for it are
+ignored, so no provider can replace its entitlement with one that lapses. See
+the [API CLI](../../../packages/api-cli/README.md#designate-operator-org).
 
 `users.last_active_at` is written by the session middleware's throttled
 activity path so operators can see when an identity was last seen.
