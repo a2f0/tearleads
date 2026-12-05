@@ -61,6 +61,12 @@ losing the `KeyValueStore` Durable Object would, and deletes
 the bytes of every blob from its blob store, as losing the R2 bucket's objects
 would. Each leaves the database as it was.
 
+[`src/harness/tampering.ts`](src/harness/tampering.ts) changes one row below
+the API, as a compromised database or a broken migration would, and returns a
+repair that puts it back: it flips a character of the ciphertext inside a
+committed update's encrypted envelope, or adds a field to the newest stored
+access manifest's signed state.
+
 [`src/harness/sharedFolder.ts`](src/harness/sharedFolder.ts) sets up the usual
 starting point (Alice shares a folder with one document with Bob, who has read
 it) and reads each device's incident and refusal codes.
@@ -75,6 +81,7 @@ it) and reads each device's incident and refusal codes.
 | `restoreAccount` | Gap: an account registered after the backup point cannot sign in again. |
 | `keyValueStoreLoss` | Every session is gone: each device's next request is refused with `session_refresh_required`, and the device signs in again with its own keys and continues, with no incident. Remembered two-factor devices are gone too, so a two-factor user is signed out (`two_factor_required`) until they enter a code; edits made meanwhile land once they do. |
 | `blobLoss` | Gap: devices that downloaded an attachment keep it, but none uploads it again; a fresh install is refused with `409 Blob bytes not found` and never shows it, while the document's text keeps syncing. |
+| `rowTampering` | A corrupted update's ciphertext or a tampered access manifest: devices that already hold the content are unaffected; a fresh install records `invalid_shape` or `hash_mismatch`, shows none of the damaged state, and converges without a restart once the row is repaired. |
 
 ## Running
 
