@@ -26,6 +26,7 @@ export function parseCliArgs(argv: readonly string[]) {
       offline: { type: "boolean", default: false },
       org: { type: "string" },
       roster: { type: "boolean", default: false },
+      "skip-remote": { type: "boolean", default: false },
       trace: { type: "boolean", default: false },
     },
     strict: true,
@@ -42,6 +43,7 @@ export type CommandOperands = Pick<
   | "keepass"
   | "localRestore"
   | "matrixSecrets"
+  | "seedSyncRefusals"
   | "storageAction"
 >;
 
@@ -82,6 +84,7 @@ const NO_LOCAL_DATA_COMMANDS: ReadonlySet<string> = new Set([
   "logout",
   "register",
   "restore",
+  "seed-sync-refusals",
   "storage",
   "switch",
   "verify-seed",
@@ -179,22 +182,51 @@ function misappliedBackupRestoreFlag(
   commandName: string,
   values: ParsedValues,
 ): string | null {
+  if ((values.offline || values["no-blobs"]) && commandName !== "backup") {
+    return "--offline and --no-blobs apply to backup.";
+  }
   if (
-    (values.offline || values["no-blobs"] || values["no-password"]) &&
-    commandName !== "backup"
+    values["no-password"] &&
+    commandName !== "backup" &&
+    commandName !== "seed-sync-refusals"
   ) {
-    return "--offline, --no-blobs, and --no-password apply to backup.";
+    return "--no-password applies to backup and seed-sync-refusals.";
   }
   if (values.inspect && commandName !== "restore") {
     return "--inspect applies to restore.";
   }
-  if (values.force && commandName !== "backup" && commandName !== "restore") {
-    return "--force applies to backup and restore.";
+  if (
+    values.force &&
+    commandName !== "backup" &&
+    commandName !== "restore" &&
+    commandName !== "seed-sync-refusals"
+  ) {
+    return "--force applies to backup, restore, and seed-sync-refusals.";
+  }
+  if (values["skip-remote"] && commandName !== "seed-sync-refusals") {
+    return "--skip-remote applies to seed-sync-refusals.";
   }
   if (commandName === "restore" && values.org !== undefined) {
     return "--org does not apply to restore.";
   }
   return misappliedOfflineFlag(values) ?? misappliedInspectFlag(values);
+}
+
+function misappliedTermsFlag(
+  commandName: string,
+  values: ParsedValues,
+): string | null {
+  if (!values["accept-terms"]) return null;
+  if (commandName === "seed-sync-refusals" && values["skip-remote"]) {
+    return "--accept-terms cannot be combined with --skip-remote.";
+  }
+  const createsAccounts =
+    commandName === "register" ||
+    (commandName === "seed" && values.roster) ||
+    commandName === "seed-sync-refusals";
+  return createsAccounts
+    ? null
+    : "--accept-terms applies to register, seed --roster, and seed-sync-refusals.";
 }
 
 /** A flag given to a command it does not apply to, or null. */
@@ -208,11 +240,8 @@ function misappliedFlag(
   if (values.roster && commandName !== "seed") {
     return "--roster applies to seed.";
   }
-  const createsAccounts =
-    commandName === "register" || (commandName === "seed" && values.roster);
-  if (values["accept-terms"] && !createsAccounts) {
-    return "--accept-terms applies to register and seed --roster.";
-  }
+  const termsError = misappliedTermsFlag(commandName, values);
+  if (termsError !== null) return termsError;
   if (values["key-stdin"] && NO_KEY_STDIN_COMMANDS.has(commandName)) {
     return "--key-stdin applies to commands that sign in, not login, logout, identities, switch, restore, or storage.";
   }
@@ -287,6 +316,24 @@ function backupOperands(
   };
 }
 
+function seedSyncRefusalsOperands(
+  operands: readonly string[],
+  values: ParsedValues,
+): CommandOperands | string {
+  const [outputPath, ...extra] = operands;
+  if (extra.length > 0) {
+    return "seed-sync-refusals takes at most one output file or directory; quote a path that has spaces.";
+  }
+  return {
+    seedSyncRefusals: {
+      force: values.force,
+      noPassword: values["no-password"],
+      outputPath,
+      skipRemote: values["skip-remote"],
+    },
+  };
+}
+
 function localRestoreOperands(
   operands: readonly string[],
   values: ParsedValues,
@@ -315,6 +362,9 @@ export function commandOperands(
 ): CommandOperands | string {
   if (commandName === "backup") {
     return backupOperands(operands, values);
+  }
+  if (commandName === "seed-sync-refusals") {
+    return seedSyncRefusalsOperands(operands, values);
   }
   if (commandName === "restore") {
     return localRestoreOperands(operands, values);

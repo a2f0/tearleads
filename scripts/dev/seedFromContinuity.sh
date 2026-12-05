@@ -31,61 +31,34 @@ saved and neither the macOS Keychain nor a Linux desktop keyring is needed
 EOF
 }
 
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
+# shellcheck source=scripts/dev/seedLauncherLib.sh
+. "$SCRIPT_DIR/seedLauncherLib.sh"
+
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
   usage
   exit 0
 fi
-if [ "$#" -lt 1 ]; then
+if [ "$#" -lt 1 ] || ! seed_resolve_tier "$1"; then
   usage >&2
   exit 1
 fi
-
-case "$1" in
-  dev) target=development ;;
-  staging) target=staging ;;
-  prod) target=production ;;
-  *)
-    usage >&2
-    exit 1
-    ;;
-esac
 shift
-
-identity_arg=""
-set_identity() {
-  if [ -n "$identity_arg" ]; then
-    echo "Use --identity only once." >&2
-    exit 1
-  fi
-  if [ -z "$(printf '%s' "$1" | tr -d '[:space:]')" ]; then
-    echo "--identity needs a value." >&2
-    exit 1
-  fi
-  identity_arg="--identity=$1"
-}
 
 while [ "$#" -gt 0 ]; do
   option=$1
   shift
   case "$option" in
     --identity)
-      if [ "$#" -eq 0 ]; then
-        echo "--identity needs a value." >&2
-        exit 1
-      fi
-      set_identity "$1"
+      seed_needs_value "$option" "$#"
+      seed_set_identity "$1"
       shift
       ;;
     --identity=*)
-      set_identity "${option#--identity=}"
+      seed_set_identity "${option#--identity=}"
       ;;
-    --env | --env=* | --api-url | --api-url=*)
-      echo "$option does not apply: the tier picks the API." >&2
-      exit 1
-      ;;
-    --key-stdin)
-      echo "--key-stdin does not apply: it is the default unless --identity is given." >&2
-      exit 1
+    --env | --env=* | --api-url | --api-url=* | --key-stdin)
+      seed_reject_managed_flag "$option"
       ;;
     *)
       echo "Unknown option $option; the script takes --identity." >&2
@@ -94,13 +67,4 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
-cd "$SCRIPT_DIR/../.." || exit 1
-
-bun install
-bun run build:runtime
-if [ -n "$identity_arg" ]; then
-  bun run tearleads seed --env "$target" "$identity_arg" --roster --accept-terms --trace
-else
-  bun run tearleads seed --env "$target" --key-stdin --roster --accept-terms --trace
-fi
+seed_run_tearleads "$SCRIPT_DIR" seed --roster --accept-terms

@@ -49,7 +49,8 @@ const commandName = commandNameFromArgv(argv);
 const longRunningLabel =
   commandName === "backup" ||
   commandName === "restore-keepass" ||
-  commandName === "restore-matrix-secrets"
+  commandName === "restore-matrix-secrets" ||
+  commandName === "seed-sync-refusals"
     ? commandName
     : undefined;
 const exitCode =
