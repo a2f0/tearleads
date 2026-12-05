@@ -12,7 +12,7 @@ import {
   rootAuditEvents,
   users,
 } from "@tearleads/api-shared/schema";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import {
   assertBillingDesignatable,
   grantOperatorEntitlement,
@@ -83,11 +83,13 @@ async function loadGroups(
 
 /**
  * Refuses anyone's personal organization, which billing may replace and
- * which holds its owner's own data, and the replacement provisioned for a
- * purged one, which its owner can make personal by finalizing it. An owner
- * cannot be removed from their personal organization's Admins, so either
- * would give its owner root nobody could revoke. Called once the billing row
- * is locked: finalizing a replacement locks it too, so the two serialize.
+ * which holds its owner's own data; the replacement provisioned for a purged
+ * one, which its owner can make personal by finalizing it; and an unclaimed
+ * native-subscription restore organization provisioned for a user's store
+ * restore. An owner cannot be removed from their personal organization's
+ * Admins, so a personal organization or its replacement would give its owner
+ * root nobody could revoke. Called once the billing row is locked: finalizing
+ * a replacement and claiming a restore lock it too, so they serialize.
  */
 async function assertNotPersonalOrganization(
   executor: DatabaseSession,
@@ -111,6 +113,22 @@ async function assertNotPersonalOrganization(
   if (replaced) {
     throw new Error(
       `Organization ${organizationId} replaces the personal organization ${replaced.organizationId}; designate an organization created for operators`,
+    );
+  }
+  const [restore] = await executor
+    .select({ userId: organizationBilling.nativeRestoreUserId })
+    .from(organizationBilling)
+    .where(
+      and(
+        eq(organizationBilling.organizationId, organizationId),
+        isNotNull(organizationBilling.nativeRestoreUserId),
+        isNull(organizationBilling.nativeRestoreClaimedAt),
+      ),
+    )
+    .limit(1);
+  if (restore?.userId) {
+    throw new Error(
+      `Organization ${organizationId} is an unclaimed native-subscription restore organization for user ${restore.userId}; designate an organization created for operators`,
     );
   }
 }
