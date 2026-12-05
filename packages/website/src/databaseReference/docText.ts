@@ -16,7 +16,11 @@ function inline(render: TextRenderer, text: string): Paragraph {
   return render(text).flat();
 }
 
-/** One blank-line-separated chunk: leading prose, then any list items. */
+/**
+ * One blank-line-separated chunk: prose, then list items. An indented line
+ * continues the item above it; an unindented one ends the list and starts
+ * prose again, as the generator's `Columns:` parser reads it.
+ */
 function chunkBlocks(
   render: TextRenderer,
   lines: readonly string[],
@@ -33,15 +37,20 @@ function chunkBlocks(
     });
   }
   const items: string[] = [];
+  let end = firstItem;
   for (const line of lines.slice(firstItem)) {
     if (line.startsWith("- ")) items.push(line.slice(2));
-    else items[items.length - 1] += ` ${line.trim()}`;
+    else if (/^\s+\S/.test(line)) items[items.length - 1] += ` ${line.trim()}`;
+    else break;
+    end += 1;
   }
   blocks.push({
     kind: "list",
     items: items.map((item) => inline(render, item)),
   });
-  return blocks;
+  return end < lines.length
+    ? [...blocks, ...chunkBlocks(render, lines.slice(end))]
+    : blocks;
 }
 
 export function docText(

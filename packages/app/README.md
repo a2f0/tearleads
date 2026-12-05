@@ -83,16 +83,15 @@ databases, blobs, and desktop state), IndexedDB (the local keyring),
 localStorage, and sessionStorage
 ([storage layout](../../docs/storage-layout.md#on-the-device) maps them).
 Capacitor also stages decrypted share and preview copies in its native cache
-directory, which it clears through the
-`clearNativeCache` host hook. Confirming records a request and restarts the
-page at the home route, so the fresh device sets up its identity on Explorer's
-root rather than wherever the reset was asked for;
-[`DeviceResetGate`](src/providers/device-reset/DeviceResetGate.tsx) then wipes
-all of it before the app renders, so nothing on the page holds or rewrites the
-data being removed, and the restart brings the SDK up from nothing. WKWebView
-(iOS and the macOS desktop) has no OPFS on the main thread, so there the first
-database boot has the SQLite worker wipe OPFS before it opens anything.
-[Soft limits](../../docs/limits-soft.md#browser-storage) gives each
+directory, which it clears through the `clearNativeCache` host hook. Confirming
+records a request and restarts the page at the home route, so the fresh device
+sets up its identity on Explorer's root rather than wherever the reset was asked
+for; [`DeviceResetGate`](src/providers/device-reset/DeviceResetGate.tsx) then
+wipes all of it before the app renders, so nothing on the page holds or rewrites
+the data being removed, and the restart brings the SDK up from nothing.
+WKWebView (iOS and the macOS desktop) has no OPFS on the main thread, so there
+the first database boot has the SQLite worker wipe OPFS before it opens
+anything. [Soft limits](../../docs/limits-soft.md#browser-storage) gives each
 platform's storage quota and eviction rules.
 
 On the web, the app's other tabs reload when a reset starts and come back to a
