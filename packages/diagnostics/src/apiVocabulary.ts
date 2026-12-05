@@ -22,6 +22,9 @@ export const API_OPERATIONS = {
   "billing.seat-sync": "Stripe seat synchronization",
   "blob.maintenance": "blob maintenance",
   "document.maintenance": "document maintenance",
+  "jobs.prepare": "scheduled job step preparation",
+  "jobs.record": "scheduled job run recording",
+  "jobs.retention": "scheduled job run retention",
 } as const;
 
 export type ApiDiagnosticOperation = keyof typeof API_OPERATIONS;

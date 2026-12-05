@@ -11,6 +11,17 @@ The SDK exposes read-only root and organization-admin queues through
 [pending-deletion SDK queries](../../sync/attachment-retention.md#sdk-queries)
 for arguments, exported types, pagination, and outcome handling.
 
+## Root scheduled jobs
+
+`tearleads.root.listJobs`, `listJobRuns(jobId, query?)`, and
+`loadJobRun(jobId, runId)` read the API's scheduled jobs, their run history,
+and one run's steps and captured output for a root session. The root entry
+exports the same reads as the
+[`listRootJobs`, `listRootJobRuns`, and `loadRootJobRun`](../../../packages/client-sdk/src/workflows/root/jobs.ts)
+workflows with their `RootJob*` types. See
+[scheduled jobs](../operations/root-operator-api.md#scheduled-jobs) for
+recording, health, and retention.
+
 ## Container primary documents
 
 `ContainerContentsStore.setContainerPrimaryDocument(containerId, documentId)`

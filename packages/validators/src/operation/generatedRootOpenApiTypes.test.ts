@@ -7,6 +7,9 @@ import type {
   RootIdentityDetailResponse,
   RootIdentityOrganizationsResponse,
   RootIdentitySuspensionResponse,
+  RootJobRunResponse,
+  RootJobRunsResponse,
+  RootJobsResponse,
   RootOpsHealthReportResponse,
   RootOrganizationDetailResponse,
   RootOrganizationIdentitiesResponse,
@@ -185,6 +188,48 @@ test("generated root ops-health operation matches its wire contract", () => {
         operations["root.reports.opsHealth.get"]["responses"][200]["content"]["application/json"]
       >,
       NormalizeWireType<RootOpsHealthReportResponse>
+    >
+  >();
+});
+
+test("generated root job operations match their wire contracts", () => {
+  assertType<
+    IsEqual<paths["/root/jobs"]["get"], operations["root.jobs.list"]>
+  >();
+  assertType<
+    IsEqual<
+      NormalizeWireType<
+        operations["root.jobs.list"]["responses"][200]["content"]["application/json"]
+      >,
+      NormalizeWireType<RootJobsResponse>
+    >
+  >();
+  assertType<
+    IsEqual<
+      paths["/root/jobs/{jobId}/runs"]["get"],
+      operations["root.jobs.runs.list"]
+    >
+  >();
+  assertType<
+    IsEqual<
+      NormalizeWireType<
+        operations["root.jobs.runs.list"]["responses"][200]["content"]["application/json"]
+      >,
+      NormalizeWireType<RootJobRunsResponse>
+    >
+  >();
+  assertType<
+    IsEqual<
+      paths["/root/jobs/{jobId}/runs/{runId}"]["get"],
+      operations["root.jobs.runs.get"]
+    >
+  >();
+  assertType<
+    IsEqual<
+      NormalizeWireType<
+        operations["root.jobs.runs.get"]["responses"][200]["content"]["application/json"]
+      >,
+      NormalizeWireType<RootJobRunResponse>
     >
   >();
 });

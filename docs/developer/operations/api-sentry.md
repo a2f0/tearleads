@@ -94,17 +94,22 @@ integration.
 The hourly [blob-GC](../../sync/attachment-retention.md#operations)
 (`blob.maintenance`) and expired [rotation-baseline
 stage](../../sync/document-rotation-baselines.md) cleanup
-(`document.maintenance`) phases, together with the per-minute [billing
+(`document.maintenance`) steps, together with the per-minute [billing
 maintenance](../billing/revenuecat-billing.md#billing-maintenance-worker) runs
 scheduled by the Worker's Cron Triggers, use the same diagnostics configuration
-and report their own swallowed maintenance failures independently so one phase
+and report their own swallowed maintenance failures independently so one step
 does not hide the others: blob reclamation reports the aggregate carrying every
-per-object failure, and each billing phase reports on its own. Per-item
+per-object failure, and each billing step reports on its own. Per-item
 failures, which the sweeps count and drop rather than raise, report too;
 free-trial expiry reports at the attention threshold its backoff already defines
 rather than on every retryable attempt. An aggregate reports a bounded number of
 constituents rather than itself, because its own stack is its construction site
-and each constituent needs its own cause chain. Maintenance drains pending
+and each constituent needs its own cause chain. Each invocation runs as a
+recorded [scheduled job](root-operator-api.md#scheduled-jobs), which reports
+its own failures apart from the steps': `jobs.prepare` when the job's steps
+cannot be built (the run then records as failed), `jobs.record` when its
+`job_runs` row cannot be written (the job still runs), and `jobs.retention` when
+the storage job's last step cannot prune old runs. Maintenance drains pending
 reports before its scheduled event completes. HTTP requests use `waitUntil` to
 finish reporting after the response. Reporting never changes the operation's
 outcome.

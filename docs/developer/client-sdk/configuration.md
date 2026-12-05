@@ -28,7 +28,7 @@ Client capabilities:
 | `tearleads.containerContents` | container tree, document queries/links, discovery, diagnostics, and runtime composition |
 | `tearleads.deviceFirst` | shared locally durable container mutation store, instant container/document projection, and background reconciler |
 | `tearleads.organizations` | strict local-first organization and durable data-usage projections, exact-head history from verified policy storage, server-authoritative billing eligibility, and the user's own memberships with per-organization sync pauses (`memberships`; see [organization memberships](../../principals/organization-memberships.md)) |
-| `tearleads.root` | platform-operator identity and organization lookups (paged directories and rosters, sessions, billing with the latest 50 billing events, data usage), pending blob deletions, the ops-health report, RevenueCat webhook deliveries, the root audit trail, and identity suspension, offered only when the session is root |
+| `tearleads.root` | platform-operator identity and organization lookups (paged directories and rosters, sessions, billing with the latest 50 billing events, data usage), pending blob deletions, the ops-health report, scheduled job schedules and run history with captured output, RevenueCat webhook deliveries, the root audit trail, and identity suspension, offered only when the session is root |
 | `tearleads.userIdentities` | identity-link `createLink` / `verifyLink`; `resolveVerified` and `createLinkFor` (link- or self-established pins only); independent anchors for direct or Members-chain admission |
 | `tearleads.securityIncidents` | durable local records of terminal trust-boundary verification failures |
 

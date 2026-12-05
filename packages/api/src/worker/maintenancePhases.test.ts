@@ -1,108 +1,23 @@
 import { expect, spyOn, test } from "bun:test";
-import type { ApiDiagnosticOperation } from "@tearleads/diagnostics/server";
-import {
-  hourlyMaintenancePhases,
-  MaintenanceFailedError,
-  runMaintenancePhases,
-} from "./maintenancePhases";
+import { runScheduledJob } from "../jobs/runJob";
+import { storageMaintenanceSteps } from "./maintenancePhases";
 
-function silenced() {
-  const log = spyOn(console, "log").mockImplementation(() => {});
-  const error = spyOn(console, "error").mockImplementation(() => {});
-  return () => {
-    log.mockRestore();
-    error.mockRestore();
-  };
-}
-
-test("a successful run returns every phase's summary", async () => {
-  const restore = silenced();
-  try {
-    const summary = await runMaintenancePhases(
-      [
-        { name: "a", operation: "billing.purge", run: async () => ({ n: 1 }) },
-        { name: "b", operation: "billing.seat-sync", run: async () => "ok" },
-      ],
-      () => {},
-    );
-    expect(summary).toEqual({ a: { n: 1 }, b: "ok" });
-  } finally {
-    restore();
-  }
-});
-
-test("a throwing phase is reported, later phases still run, and the run rejects", async () => {
-  const restore = silenced();
-  const reported: [string, ApiDiagnosticOperation][] = [];
-  const ran: string[] = [];
-  try {
-    const run = runMaintenancePhases(
-      [
-        {
-          name: "first",
-          operation: "billing.trial-expiry",
-          run: async () => {
-            ran.push("first");
-            throw new Error("trial expiry broke");
-          },
-        },
-        {
-          name: "second",
-          operation: "billing.purge",
-          run: async () => {
-            ran.push("second");
-            return { done: true };
-          },
-        },
-      ],
-      (error, operation) => {
-        reported.push([String(error), operation]);
-      },
-    );
-    await expect(run).rejects.toBeInstanceOf(MaintenanceFailedError);
-    await expect(run).rejects.toMatchObject({ failedPhases: ["first"] });
-    expect(ran).toEqual(["first", "second"]);
-    expect(reported).toEqual([
-      ["Error: trial expiry broke", "billing.trial-expiry"],
-    ]);
-  } finally {
-    restore();
-  }
-});
-
-test("a phase whose summary counts failed items fails the run", async () => {
-  const restore = silenced();
-  try {
-    await expect(
-      runMaintenancePhases(
-        [
-          {
-            name: "seat-sync",
-            operation: "billing.seat-sync",
-            run: async () => ({ attempted: 3, failed: 1, synced: 2 }),
-          },
-          {
-            name: "purge",
-            operation: "billing.purge",
-            run: async () => ({ stages: { failed: 0 } }),
-          },
-        ],
-        () => {},
-      ),
-    ).rejects.toMatchObject({ failedPhases: ["seat-sync"] });
-  } finally {
-    restore();
-  }
-});
+const unrecorded = {
+  async start() {
+    return "run";
+  },
+  async finish() {},
+};
 
 // The sweep of expired baseline stages may run for its whole time budget.
 // Blob garbage collection ran every hour before the sweep existed, so it
-// runs first, and neither keeps the other from running.
-test("the hourly run collects blob garbage before it sweeps baseline stages", async () => {
-  const restore = silenced();
+// runs first, and no step keeps another from running.
+test("the storage job collects blob garbage before it sweeps baseline stages", async () => {
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const error = spyOn(console, "error").mockImplementation(() => {});
   const ran: string[] = [];
-  const phases = (failing?: string) =>
-    hourlyMaintenancePhases({
+  const steps = (failing?: string) =>
+    storageMaintenanceSteps({
       blobGarbageCollection: async () => {
         ran.push("blobs");
         if (failing === "blobs") throw new Error("gc broke");
@@ -113,25 +28,41 @@ test("the hourly run collects blob garbage before it sweeps baseline stages", as
         if (failing === "stages") throw new Error("sweep broke");
         return { failed: 0 };
       },
+      jobRunRetention: async () => {
+        ran.push("retention");
+        if (failing === "retention") throw new Error("prune broke");
+        return { deleted: 0 };
+      },
+    });
+  const run = (failing?: string) =>
+    runScheduledJob({
+      job: { id: "storage-maintenance" },
+      report: () => {},
+      scheduledAt: new Date(0),
+      steps: async () => steps(failing),
+      store: unrecorded,
     });
   try {
-    expect(phases().map((phase) => [phase.name, phase.operation])).toEqual([
+    expect(steps().map((step) => [step.name, step.operation])).toEqual([
       ["blobGarbageCollection", "blob.maintenance"],
       ["documentBaselineStageCleanup", "document.maintenance"],
+      ["jobRunRetention", "jobs.retention"],
     ]);
-    await runMaintenancePhases(phases(), () => {});
-    expect(ran).toEqual(["blobs", "stages"]);
+    await run();
+    expect(ran).toEqual(["blobs", "stages", "retention"]);
     for (const [failing, failed] of [
       ["blobs", "blobGarbageCollection"],
       ["stages", "documentBaselineStageCleanup"],
+      ["retention", "jobRunRetention"],
     ]) {
       ran.length = 0;
-      await expect(
-        runMaintenancePhases(phases(failing), () => {}),
-      ).rejects.toMatchObject({ failedPhases: [failed] });
-      expect(ran).toEqual(["blobs", "stages"]);
+      await expect(run(failing)).rejects.toMatchObject({
+        failedSteps: [failed],
+      });
+      expect(ran).toEqual(["blobs", "stages", "retention"]);
     }
   } finally {
-    restore();
+    log.mockRestore();
+    error.mockRestore();
   }
 });

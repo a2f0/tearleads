@@ -22,6 +22,7 @@ export type RootView =
   | "identities"
   | "organizations"
   | "reports"
+  | "jobs"
   | "audit";
 type RootReportsRoute = {
   readonly reportId: RootReportId | null;
@@ -30,6 +31,12 @@ type RootReportsRoute = {
 type RootAuditRoute = {
   readonly subjectId: string | null;
   readonly view: "audit";
+};
+/** The jobs list, one job's runs, or one run of that job. */
+export type RootJobsRoute = {
+  readonly jobId: string | null;
+  readonly runId: string | null;
+  readonly view: "jobs";
 };
 /**
  * A view a detail can return to: a report (or the Reports list), or the audit
@@ -43,6 +50,7 @@ interface RootReturn {
 export type RootRoute =
   | { readonly view: "menu" }
   | RootReturnRoute
+  | RootJobsRoute
   | ({
       readonly userId: string | null;
       readonly view: "identities";
@@ -69,6 +77,11 @@ export const REPORTS_ROOT_ROUTE: RootRoute = {
   view: "reports",
 };
 const AUDIT_ROOT_ROUTE: RootRoute = { subjectId: null, view: "audit" };
+export const JOBS_ROOT_ROUTE: RootRoute = {
+  jobId: null,
+  runId: null,
+  view: "jobs",
+};
 
 function parseRootReturnRoute(
   view: string | undefined,
@@ -113,6 +126,14 @@ export function parseRootRouteSegments(
 ): RootRoute {
   const [view, id, ...rest] = pathSegments;
   if (view === "identities") return parseIdentitiesRoute(id, rest);
+  if (view === "jobs") {
+    const [runs, runId] = rest;
+    return {
+      jobId: id || null,
+      runId: id && runs === "runs" && runId ? runId : null,
+      view,
+    };
+  }
   const returnRoute = parseRootReturnRoute(view, id);
   if (returnRoute) return returnRoute;
   if (view === "organizations") {
@@ -135,6 +156,18 @@ function formatListRoute(
 ): ReadonlyArray<string> {
   return id === null ? [view] : [view, id];
 }
+function formatJobsRoute(route: RootJobsRoute): ReadonlyArray<string> {
+  return route.jobId !== null && route.runId !== null
+    ? [route.view, route.jobId, "runs", route.runId]
+    : formatListRoute(route.view, route.jobId);
+}
+/** A job run returns to its job, and a job to the jobs list. */
+export function jobsParentRoute(route: RootJobsRoute): RootRoute | null {
+  if (route.jobId === null) return null;
+  return route.runId === null
+    ? JOBS_ROOT_ROUTE
+    : { jobId: route.jobId, runId: null, view: "jobs" };
+}
 export function formatRootRouteSegments(
   route: RootRoute,
 ): ReadonlyArray<string> {
@@ -143,6 +176,7 @@ export function formatRootRouteSegments(
     return formatListRoute(route.view, route.reportId);
   if (route.view === "audit")
     return formatListRoute(route.view, route.subjectId);
+  if (route.view === "jobs") return formatJobsRoute(route);
   if (route.view === "organizations")
     return route.organizationId === null
       ? [route.view]
@@ -178,6 +212,7 @@ function formatReturnOrganization(route: {
 export function rootRouteForView(view: RootView): RootRoute {
   if (view === "reports") return REPORTS_ROOT_ROUTE;
   if (view === "audit") return AUDIT_ROOT_ROUTE;
+  if (view === "jobs") return JOBS_ROOT_ROUTE;
   if (view === "organizations") return ORGANIZATIONS_ROOT_ROUTE;
   return view === "identities" ? IDENTITIES_ROOT_ROUTE : MENU_ROOT_ROUTE;
 }

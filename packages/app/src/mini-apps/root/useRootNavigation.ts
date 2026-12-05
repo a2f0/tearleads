@@ -2,6 +2,7 @@ import type { MiniAppRouteSetOptions } from "@tearleads/windowing";
 import { useCallback } from "react";
 import {
   IDENTITIES_ROOT_ROUTE,
+  jobsParentRoute,
   ORGANIZATIONS_ROOT_ROUTE,
   REPORTS_ROOT_ROUTE,
   type RootOrganizationTab,
@@ -37,6 +38,7 @@ function returnFrom(route: RootRoute): { readonly returnTo?: RootReturnRoute } {
 export function rootDetailParentRoute(route: RootRoute): RootRoute | null {
   if (route.view === "reports")
     return route.reportId === null ? null : REPORTS_ROOT_ROUTE;
+  if (route.view === "jobs") return jobsParentRoute(route);
   if (route.view === "organizations")
     return route.organizationId === null
       ? null
@@ -93,10 +95,20 @@ export function useRootNavigation(
     (subjectId: string) => setRoute({ subjectId, view: "audit" }),
     [setRoute],
   );
+  const openJob = useCallback(
+    (jobId: string) => setRoute({ jobId, runId: null, view: "jobs" }),
+    [setRoute],
+  );
+  const openJobRun = useCallback(
+    (jobId: string, runId: string) => setRoute({ jobId, runId, view: "jobs" }),
+    [setRoute],
+  );
 
   return {
     openAudit,
     openIdentity,
+    openJob,
+    openJobRun,
     openOrganization,
     openReport,
     setView,

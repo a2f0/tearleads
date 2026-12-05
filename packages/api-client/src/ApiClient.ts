@@ -114,6 +114,9 @@ export class ApiClient extends ApiClientAreas {
   listRootPendingBlobDeletionsResult =
     this.root.listRootPendingBlobDeletionsResult;
   getRootOpsHealthReportResult = this.root.getRootOpsHealthReportResult;
+  listRootJobsResult = this.root.listRootJobsResult;
+  listRootJobRunsResult = this.root.listRootJobRunsResult;
+  getRootJobRunResult = this.root.getRootJobRunResult;
   listRootRevenuecatEventsReportResult =
     this.root.listRootRevenuecatEventsReportResult;
   listRootDataUsageReportResult = this.root.listRootDataUsageReportResult;

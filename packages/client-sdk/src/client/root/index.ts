@@ -5,12 +5,15 @@ import {
   listRootDataUsageReport,
   listRootIdentities,
   listRootIdentityOrganizations,
+  listRootJobRuns,
+  listRootJobs,
   listRootOrganizationIdentities,
   listRootOrganizationRevenuecatEvents,
   listRootOrganizations,
   listRootPendingBlobDeletions,
   listRootRevenuecatEventsReport,
   loadRootIdentity,
+  loadRootJobRun,
   loadRootOpsHealthReport,
   loadRootOrganization,
   loadRootOrganizationDataUsage,
@@ -26,6 +29,11 @@ import {
   type RootIdentity,
   type RootIdentityDetail,
   type RootIdentityOrganization,
+  type RootJobRun,
+  type RootJobRunsPage,
+  type RootJobRunsQueryInput,
+  type RootJobs,
+  type RootJobsApi,
   type RootOpsHealthApi,
   type RootOpsHealthReport,
   type RootOrganizationDetail,
@@ -61,6 +69,7 @@ type RootApi = RootIdentitiesApi &
   RootOrganizationsApi &
   RootDataUsageApi &
   RootOpsHealthApi &
+  RootJobsApi &
   RootRevenuecatApi &
   RootAuditApi &
   RootPendingBlobDeletionsApi &
@@ -82,6 +91,18 @@ export interface Root {
   ): Promise<RootRequestOutcome<RootDataUsageReportPage>>;
   /** Seat-sync, trial-expiry and purge trouble across every organization. */
   loadOpsHealthReport(): Promise<RootRequestOutcome<RootOpsHealthReport>>;
+  /** Scheduled jobs with their schedules, latest runs, and health. */
+  listJobs(): Promise<RootRequestOutcome<RootJobs>>;
+  /** A job's recorded runs, newest first. */
+  listJobRuns(
+    jobId: string,
+    query?: RootJobRunsQueryInput,
+  ): Promise<RootRequestOutcome<RootJobRunsPage>>;
+  /** One run with its steps and captured console output. */
+  loadJobRun(
+    jobId: string,
+    runId: string,
+  ): Promise<RootRequestOutcome<RootJobRun>>;
   /** RevenueCat deliveries that resolved to no organization or were ignored. */
   listRevenuecatEventsReport(
     query?: RootRevenuecatEventsReportQueryInput,
@@ -263,6 +284,11 @@ function guardedRootCalls(
     listDataUsageReport: (query) =>
       guarded((api) => listRootDataUsageReport(api, query)),
     loadOpsHealthReport: () => guarded((api) => loadRootOpsHealthReport(api)),
+    listJobs: () => guarded((api) => listRootJobs(api)),
+    listJobRuns: (jobId, query) =>
+      guarded((api) => listRootJobRuns(api, jobId, query)),
+    loadJobRun: (jobId, runId) =>
+      guarded((api) => loadRootJobRun(api, jobId, runId)),
     listRevenuecatEventsReport: (query) =>
       guarded((api) => listRootRevenuecatEventsReport(api, query)),
     listOrganizationRevenuecatEvents: (organizationId, query) =>

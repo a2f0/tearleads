@@ -334,6 +334,12 @@ export {
   listRootAuditEventsOperation,
   type RootAuditEventsQuery,
 } from "./rootAudit";
+export {
+  getRootJobRunOperation,
+  listRootJobRunsOperation,
+  listRootJobsOperation,
+  type RootJobRunsQuery,
+} from "./rootJobs";
 export { getRootOpsHealthReportOperation } from "./rootOpsHealth";
 export {
   getRootOrganizationDataUsageOperation,
