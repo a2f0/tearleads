@@ -41,6 +41,14 @@ test("gap (#3625): lost attachment bytes stay lost though devices still hold the
   ).toBe("attachment bytes");
 
   expect(await loseEveryBlob()).toBeGreaterThan(0);
+  // Both devices that hold the bytes sync after the loss, so either could
+  // send them again before the fresh install asks.
+  await world.editDocument(alice, document, "seed\nafter blob loss\n");
+  expect(await readText(bobDevice, world.documentRef(document))).toBe(
+    "seed\nafter blob loss\n",
+  );
+  await aliceDevice.idle();
+  await bobDevice.idle();
   expect(
     await readAttachmentText(bobDevice, world, document, "notes.txt"),
   ).toBe("attachment bytes");
@@ -58,9 +66,9 @@ test("gap (#3625): lost attachment bytes stay lost though devices still hold the
     ),
   ).toBe(true);
 
-  await world.editDocument(alice, document, "seed\nafter blob loss\n");
+  await world.editDocument(alice, document, "seed\nafter blob loss\nmore\n");
   expect(await readText(fresh, world.documentRef(document))).toBe(
-    "seed\nafter blob loss\n",
+    "seed\nafter blob loss\nmore\n",
   );
   expectNoSecurityIncidents(world);
 }, 120_000);

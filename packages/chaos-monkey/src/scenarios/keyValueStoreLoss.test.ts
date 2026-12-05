@@ -8,6 +8,7 @@ import {
   expectNoSecurityIncidents,
 } from "@tearleads/bob-and-alice/harness/expectations";
 import { currentTotpCode } from "@tearleads/bob-and-alice/harness/totp";
+import { until } from "@tearleads/bob-and-alice/harness/until";
 import { World } from "@tearleads/bob-and-alice/harness/world";
 import { refusalCodes, sharedFolder } from "../harness/sharedFolder";
 import { wipeKeyValueStore } from "../harness/storageLoss";
@@ -39,13 +40,11 @@ test("devices sign in again after the key-value store is wiped", async () => {
   expectNoSecurityIncidents(world);
 }, 120_000);
 
-// Gap (#3625): remembered two-factor devices live in the same store. After a
-// wipe, a user with two-factor turned on is signed out on every device:
-// signing in again is refused with `two_factor_required` until the user enters
-// a code. An edit made while signed out shows in the open document but is
-// never saved or sent, so once the user signs in no other device receives it,
-// and the device that made it loses it when it restarts.
-test("gap (#3625): a key-value store wipe signs out a two-factor user, and edits made meanwhile are lost", async () => {
+// Remembered two-factor devices live in the same store. After a wipe, a user
+// with two-factor turned on is signed out on every device: signing in again is
+// refused with `two_factor_required` until the user enters a code. Edits made
+// meanwhile are kept on the device and land once the user signs in.
+test("a key-value store wipe signs out a two-factor user until they enter a code", async () => {
   world = await World.create();
   const { alice, bob, document, aliceDevice, bobDevice } =
     await sharedFolder(world);
@@ -58,14 +57,17 @@ test("gap (#3625): a key-value store wipe signs out a two-factor user, and edits
   if (!recoveryCode) throw new Error("Expected a recovery code");
   wipeKeyValueStore();
 
-  const store = await readDocument(bobDevice, ref);
-  if (!store) throw bobDevice.failure("cannot open the document");
+  expect(await readText(bobDevice, ref)).toBe("seed\n");
   await bobDevice.idle();
   expect(refusalCodes(bobDevice)).toContain("two_factor_required");
   expect(bobDevice.sdk.session.isAuthenticated).toBe(false);
-  await store.setText("seed\nheld\n");
+  // A harness store keeps the runtime it was opened with, while the app's
+  // provider moves its stores to each new one, so open the document again
+  // now that the device is signed out.
+  const signedOut = await readDocument(bobDevice, ref);
+  if (!signedOut) throw bobDevice.failure("cannot open the document");
+  await signedOut.setText("seed\nheld\n");
   await bobDevice.idle();
-  expect(store.getSnapshot().text).toBe("seed\nheld\n");
 
   expect(
     await bobDevice.sdk.session.login(undefined, {
@@ -74,16 +76,15 @@ test("gap (#3625): a key-value store wipe signs out a two-factor user, and edits
       rememberDevice: true,
     }),
   ).toBe(true);
-  await store
-    .requestRemoteSyncAndWait(new AbortController().signal)
-    .catch(() => false);
+  expect(await readText(bobDevice, ref)).toBe("seed\nheld\n");
   await bobDevice.idle();
-  expect(await readText(aliceDevice, ref)).toBe("seed\n");
-  const restarted = await world.restartDevice(bob, bobDevice);
-  expect(await readText(restarted, ref)).toBe("seed\n");
-
-  await world.editDocument(bob, document, "seed\nafter sign-in\n", restarted);
-  await world.editDocument(alice, document, "seed\nafter sign-in\nalice\n");
+  await until(
+    async () => (await readText(aliceDevice, ref)) === "seed\nheld\n",
+    "Bob's edit made while signed out to reach Alice",
+  );
+  world.model.edit(document.documentId, bob.userId, "seed\nheld\n");
+  await world.restartDevice(bob, bobDevice);
+  await world.editDocument(alice, document, "seed\nheld\nalice\n");
   await expectAccess(world, document);
   expectNoSecurityIncidents(world);
 }, 120_000);
