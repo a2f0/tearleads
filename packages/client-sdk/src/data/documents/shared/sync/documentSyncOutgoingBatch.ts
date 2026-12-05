@@ -115,8 +115,8 @@ function startsWithUpdates(
 /**
  * Trim a request's outgoing updates to what fits its byte ceiling.
  * `requiredOutgoingUpdateIds` names the updates the request cannot go
- * without, a heal's rotation baseline, which lead it in order: a request
- * that cannot carry them all throws `DocumentSyncRequestLimitError`.
+ * without, which lead it in order: a request that cannot carry them all
+ * throws `DocumentSyncRequestLimitError`.
  */
 export function limitDocumentSyncRequestBytes(
   request: DocumentSyncRequest,

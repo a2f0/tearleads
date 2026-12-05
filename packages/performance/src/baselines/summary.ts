@@ -14,8 +14,6 @@ export interface BaselineSummaryRow {
   readonly race: boolean;
   readonly samples: number;
   readonly baselineMode: BaselineMode | null;
-  readonly maxStagedSegments: number;
-  readonly maxStageResumes: number;
   readonly medianWallMs: number;
   readonly medianRequests: number;
   readonly maxConflicts: number;
@@ -40,12 +38,9 @@ function countPlanWarnings(measurement: BaselinePhaseMeasurement): number {
   return top.reduce((sum, entry) => sum + (entry.planFlags?.length ?? 0), 0);
 }
 
-/** One compact terminal progress line per measured baseline phase. */
+/** One compact terminal progress line per measured unlink-rotation phase. */
 export function formatBaselineLine(m: BaselinePhaseMeasurement): string {
-  const modeNote =
-    m.baselineMode !== undefined
-      ? ` [${m.baselineMode}${m.stagedSegments ? `, ${m.stagedSegments} segs` : ""}${m.stageResumes ? `, ${m.stageResumes} resume` : ""}]`
-      : "";
+  const modeNote = m.baselineMode !== undefined ? ` [${m.baselineMode}]` : "";
   const parts = [
     `${m.sizeMiB}MiB${m.race ? "+race" : ""} #${m.sample}`,
     `${m.phase}${modeNote}`,
@@ -72,9 +67,7 @@ export function summarizeBaselines(
     .flatMap((group) => {
       const [first] = group;
       if (!first) return [];
-      const mode = group.some((m) => m.baselineMode === "staged")
-        ? "staged"
-        : (first.baselineMode ?? null);
+      const mode = first.baselineMode ?? null;
       return [
         {
           phase: first.phase,
@@ -82,14 +75,6 @@ export function summarizeBaselines(
           race: first.race,
           samples: group.length,
           baselineMode: mode,
-          maxStagedSegments: Math.max(
-            0,
-            ...group.map((m) => m.stagedSegments ?? 0),
-          ),
-          maxStageResumes: Math.max(
-            0,
-            ...group.map((m) => m.stageResumes ?? 0),
-          ),
           medianWallMs: median(group.map((m) => m.wallMs)),
           medianRequests: median(group.map((m) => m.http.requests)),
           maxConflicts: Math.max(...group.map((m) => m.http.conflicts)),
@@ -119,19 +104,15 @@ export function formatBaselinesMarkdown(
   intro: string,
 ): string {
   const lines = [
-    "# Rotation baseline scaling",
+    "# Unlink rotation scaling",
     "",
     intro,
     "",
-    "| Phase | Size MiB | Race | Mode | Staged segs | Wall ms | Reqs | 409s | Req B | Resp B | PG stmts | Local SQL | Peak RSS MiB | Plan flags |",
-    "| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    "| Phase | Size MiB | Race | Mode | Wall ms | Reqs | 409s | Req B | Resp B | PG stmts | Local SQL | Peak RSS MiB | Plan flags |",
+    "| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ...summary.map((row) => {
       const modeCell = row.baselineMode ?? "—";
-      const segsCell =
-        row.baselineMode !== null
-          ? `${integers.format(row.maxStagedSegments)}${row.maxStageResumes > 0 ? ` (+${row.maxStageResumes}r)` : ""}`
-          : "—";
-      return `| \`${row.phase}\` | ${row.sizeMiB} | ${row.race ? "yes" : "no"} | ${modeCell} | ${segsCell} | ${integers.format(row.medianWallMs)} | ${integers.format(row.medianRequests)} | ${integers.format(row.maxConflicts)} | ${integers.format(row.medianRequestBytes)} | ${integers.format(row.medianResponseBytes)} | ${integers.format(row.medianPgStatements)} | ${integers.format(row.medianLocalSqlCalls)} | ${row.peakRssDeltaMiB.toFixed(1)} | ${row.maxPlanWarnings} |`;
+      return `| \`${row.phase}\` | ${row.sizeMiB} | ${row.race ? "yes" : "no"} | ${modeCell} | ${integers.format(row.medianWallMs)} | ${integers.format(row.medianRequests)} | ${integers.format(row.maxConflicts)} | ${integers.format(row.medianRequestBytes)} | ${integers.format(row.medianResponseBytes)} | ${integers.format(row.medianPgStatements)} | ${integers.format(row.medianLocalSqlCalls)} | ${row.peakRssDeltaMiB.toFixed(1)} | ${row.maxPlanWarnings} |`;
     }),
   ];
   return `${lines.join("\n")}\n`;

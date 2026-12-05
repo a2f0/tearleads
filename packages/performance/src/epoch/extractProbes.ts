@@ -261,7 +261,7 @@ export async function extractRotationMetrics(
   }));
 }
 
-/** Extracts baseline staging scaling summary rows from `perf:baselines`. */
+/** Extracts unlink-rotation scaling summary rows from `perf:baselines`. */
 export async function extractBaselineMetrics(
   path: string,
 ): Promise<readonly EpochBaselineRow[]> {

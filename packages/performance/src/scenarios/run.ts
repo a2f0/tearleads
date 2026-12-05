@@ -29,7 +29,7 @@ import type {
   ScenarioRunStatus,
 } from "./report";
 
-/** Large scenarios like `stagedBaseline` or `manyRotations` can take several minutes. */
+/** Large scenarios like `manyRotations` can take several minutes. */
 const scenarioTimeoutMs = 15 * 60_000;
 
 const scenarioHttpPreload = resolve(import.meta.dir, "scenarioHttpPreload.ts");

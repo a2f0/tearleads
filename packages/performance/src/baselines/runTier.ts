@@ -22,7 +22,12 @@ export type BaselinePhaseName =
   | "fresh-reader-sync"
   | "second-unlink-rotate";
 
-export type BaselineMode = "inline" | "staged";
+/**
+ * Kept as a constant `"keyring"` mode so `perf:epoch` rows remain schema-
+ * compatible and directly comparable with historical `"inline"` / `"staged"`
+ * snapshots.
+ */
+export type BaselineMode = "keyring";
 
 export interface BaselinePhaseMeasurement extends MeasuredPhaseStats {
   readonly sizeMiB: number;
@@ -30,12 +35,8 @@ export interface BaselinePhaseMeasurement extends MeasuredPhaseStats {
   readonly race: boolean;
   readonly sample: number;
   readonly phase: BaselinePhaseName;
-  /** Whether a rotation unlink used `/baseline-stages` or inline segments. */
+  /** Content-key rotation mode recorded on unlink-rotation phases. */
   readonly baselineMode?: BaselineMode;
-  /** Count of `PUT .../baseline-stages/:stageId/segments/:index` uploads. */
-  readonly stagedSegments?: number;
-  /** Count of `GET .../baseline-stages/:stageId` stage resumes after 409. */
-  readonly stageResumes?: number;
 }
 
 /** Structural device contract so `runBaselineTierWithWorld` is cleanly testable. */
@@ -103,27 +104,6 @@ export type HoldBeforeRequest = (
   }) => boolean,
 ) => RequestGate;
 
-const STAGE_CREATE_ROUTE = "POST /documents/:documentId/baseline-stages";
-const STAGE_SEGMENT_ROUTE =
-  "PUT /documents/:documentId/baseline-stages/:stageId/segments/:index";
-const STAGE_RESUME_ROUTE =
-  "GET /documents/:documentId/baseline-stages/:stageId";
-
-function inspectRotationMetadata(http: HttpWireTraffic): {
-  readonly baselineMode: BaselineMode;
-  readonly stagedSegments: number;
-  readonly stageResumes: number;
-} {
-  const createdStages = http.byRoute[STAGE_CREATE_ROUTE]?.count ?? 0;
-  const stagedSegments = http.byRoute[STAGE_SEGMENT_ROUTE]?.count ?? 0;
-  const stageResumes = http.byRoute[STAGE_RESUME_ROUTE]?.count ?? 0;
-  return {
-    baselineMode: createdStages > 0 || stagedSegments > 0 ? "staged" : "inline",
-    stagedSegments,
-    stageResumes,
-  };
-}
-
 /**
  * Waits until either `gate` captures the target request or `work` settles
  * early (avoiding deadlocks if an unlink fails before hitting `POST /unlink`).
@@ -185,6 +165,11 @@ async function runFirstUnlink<TDevice extends BaselineTierDevice>(input: {
       gate.release();
     }
     await unlinking;
+    if (outcome !== "held") {
+      throw new Error(
+        "Expected --race to pause POST /unlink before running the racing edit.",
+      );
+    }
     return racedText;
   } finally {
     gate.cancel();
@@ -198,7 +183,6 @@ interface BaselinePhaseRecorder {
     run: () => Promise<T>,
     options?: {
       readonly isRotation?: boolean;
-      readonly requireConflict?: boolean;
     },
   ): Promise<T>;
 }
@@ -220,13 +204,8 @@ function createBaselineRecorder(input: {
         device,
         run,
       });
-      if (options.requireConflict && stats.http.conflicts < 1) {
-        throw new Error(
-          `Expected --race to provoke at least one 409 stale-baseline retry in ${phase}.`,
-        );
-      }
       const meta = options.isRotation
-        ? inspectRotationMetadata(stats.http)
+        ? ({ baselineMode: "keyring" } as const)
         : {};
       await input.measured({
         sizeMiB: input.sizeMiB,
@@ -312,7 +291,7 @@ async function runFreshReaderAndSecondUnlink<
   const { world, recorder, alice, document, handoffId, expectedAfterFirst } =
     input;
   // Log in the fresh empty-DB reader before measuring so `captureSqlWindow()`
-  // attributes cold discovery, paged baseline sync, and decrypt SQLite calls.
+  // attributes cold discovery, paged history sync, and decrypt SQLite calls.
   const freshReader = await world.newDevice(alice);
   await recorder.record(
     "fresh-reader-sync",
@@ -333,8 +312,7 @@ async function runFreshReaderAndSecondUnlink<
   );
 
   // Sync Alice to the post-first-unlink text, re-link into handoff, append one
-  // edit, and have Alice unlink handoff so she must pull raw history across
-  // Bob's prior baseline group and rebuild.
+  // edit, and have Alice unlink handoff so she rotates the DEK keyring again.
   await world
     .primaryDevice(alice)
     .readDocumentUntilText(
@@ -355,7 +333,7 @@ async function runFreshReaderAndSecondUnlink<
 }
 
 /**
- * Runs all four rotation-baseline scaling phases (`seed-history`,
+ * Runs all four unlink-rotation scaling phases (`seed-history`,
  * `first-unlink-rotate`, `fresh-reader-sync`, `second-unlink-rotate`) against
  * the supplied world coordinator.
  */
@@ -400,7 +378,7 @@ export async function runBaselineTierWithWorld<
           race: input.race,
           holdBeforeRequest: input.holdBeforeRequest,
         }),
-      { isRotation: true, requireConflict: input.race },
+      { isRotation: true },
     );
     await runFreshReaderAndSecondUnlink({
       world,
@@ -416,7 +394,7 @@ export async function runBaselineTierWithWorld<
 }
 
 /**
- * Runs one `(sizeMiB, race, sample)` rotation-baseline scaling tier using a
+ * Runs one `(sizeMiB, race, sample)` unlink-rotation scaling tier using a
  * fresh `MultiUserWorld`.
  */
 export async function runBaselineTier(input: {

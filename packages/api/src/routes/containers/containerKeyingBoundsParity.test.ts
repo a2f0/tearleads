@@ -11,6 +11,10 @@ import {
   deriveOrganizationMetadataContainerSystemSlot,
   deriveOrganizationTrashSystemSlot,
 } from "@tearleads/validators/containerSystemSlot";
+import {
+  MAX_CONTAINER_KEY_EPOCH,
+  MAX_DOCUMENT_CONTENT_KEY_EPOCH,
+} from "@tearleads/validators/util";
 import { and, eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
 import {
@@ -324,7 +328,7 @@ test("POST /containers/:id/move refuses an unrotated move reusing the prior KEK 
   });
 });
 
-test("canonical lowercase UUIDs and int4 bounds return HTTP 400 across container and document routes", async () => {
+test("canonical lowercase UUIDs and key-epoch bounds return HTTP 400 across container and document routes", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
@@ -401,16 +405,23 @@ test("canonical lowercase UUIDs and int4 bounds return HTTP 400 across container
   });
   expect(badDeleteRes.status).toBe(400);
 
-  const int4DekLogRes = await routeApp.request(
-    `/documents/${doc.id}/dek-log?afterKeyEpoch=2147483648`,
-    {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-      },
-    },
-  );
-  expect(int4DekLogRes.status).toBe(400);
+  const authHeaders = { Authorization: `Bearer ${owner.token}` };
+  for (const [base, max] of [
+    [`/documents/${doc.id}/dek-log`, MAX_DOCUMENT_CONTENT_KEY_EPOCH],
+    [
+      `/containers/${root.kekState.containerId}/kek-log`,
+      MAX_CONTAINER_KEY_EPOCH,
+    ],
+  ] as const) {
+    const ok = await routeApp.request(`${base}?afterKeyEpoch=${max}`, {
+      headers: authHeaders,
+    });
+    expect(ok.status).toBe(200);
+    const over = await routeApp.request(`${base}?afterKeyEpoch=${max + 1}`, {
+      headers: authHeaders,
+    });
+    expect(over.status).toBe(400);
+  }
 });
 
 test("verifyContainerKekFromRequest refuses unrotated container grants once same-epoch manifest depth reaches MAX_SAME_EPOCH_MANIFEST_HISTORY", async () => {

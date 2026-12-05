@@ -5,8 +5,7 @@ const BYTES_PER_SLAB = LINES_PER_SLAB * LINE_BYTES;
 
 /**
  * Generates `byteCount` bytes (rounded up to 64-byte lines) of incompressible
- * random hex text, matching `packages/bob-and-alice`'s `largeText` shape so
- * compression cannot collapse multi-segment rotation baselines.
+ * random hex text so Loro compression cannot collapse large document histories.
  */
 export function incompressibleText(byteCount: number): string {
   const slab = new Uint8Array(LINES_PER_SLAB * 32);

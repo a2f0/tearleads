@@ -39,7 +39,10 @@ test("selectScenarios filters case-insensitively and rejects unmatched filters",
   };
   const list = [
     rotations,
-    { name: "stagedBaseline", file: "src/scenarios/stagedBaseline.test.ts" },
+    {
+      name: "multiLinkDocument",
+      file: "src/scenarios/multiLinkDocument.test.ts",
+    },
   ];
   expect(selectScenarios(list, [])).toEqual(list);
   expect(selectScenarios(list, ["ROTATION"])).toEqual([rotations]);

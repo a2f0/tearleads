@@ -97,8 +97,7 @@ export const documentVoidUpdates = sqliteTable(
  * - `updateId`: The update that reused this device's operation ids.
  * - `peerId`: This device's peer id it reused.
  * - `writerUserId`, `authorFingerprint`: Who signed that update, when the
- *   served write header said. For a rotation baseline this is the writer
- *   that relayed the operations, not necessarily the one that forged them.
+ *   served write header said.
  * - `noticedAt`: When this device first voided it.
  */
 export const documentPeerPreemptions = sqliteTable(

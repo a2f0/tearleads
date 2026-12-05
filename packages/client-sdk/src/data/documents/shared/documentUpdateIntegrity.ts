@@ -36,8 +36,7 @@ export function assertDecryptedDocumentUpdateMetadata(
   ) {
     throw new Error("Document decrypted update dependency mismatch");
   }
-  // Every served update is an update blob, a rotation baseline's segments
-  // included: a baseline is its history cut into updates, never a snapshot.
+  // Every served update is an update blob, never a snapshot.
   if (decodedMetadata.mode !== "update") {
     throw new Error("Document update payload is not an update blob");
   }

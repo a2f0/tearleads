@@ -1,6 +1,6 @@
 /**
  * Normalizes API URL paths into stable route templates for multi-party
- * scenario profiling, covering keying, revocation, baseline staging,
+ * scenario profiling, covering keying, revocation, DEK keyrings,
  * principal history, container, document, organization, and blob routes.
  */
 
@@ -81,22 +81,7 @@ const routeRules: readonly [RegExp, string][] = [
     "/containers/with-metadata-document",
   ],
   [/^\/containers\/[^/]+$/u, "/containers/:containerId"],
-  [
-    /^\/documents\/[^/]+\/baseline-stages\/[^/]+\/segments\/\d+\/write-header$/u,
-    "/documents/:documentId/baseline-stages/:stageId/segments/:index/write-header",
-  ],
-  [
-    /^\/documents\/[^/]+\/baseline-stages\/[^/]+\/segments\/\d+$/u,
-    "/documents/:documentId/baseline-stages/:stageId/segments/:index",
-  ],
-  [
-    /^\/documents\/[^/]+\/baseline-stages\/[^/]+$/u,
-    "/documents/:documentId/baseline-stages/:stageId",
-  ],
-  [
-    /^\/documents\/[^/]+\/baseline-stages$/u,
-    "/documents/:documentId/baseline-stages",
-  ],
+  [/^\/documents\/[^/]+\/dek-log$/u, "/documents/:documentId/dek-log"],
   [
     /^\/documents\/[^/]+\/writer-projection$/u,
     "/documents/:documentId/writer-projection",

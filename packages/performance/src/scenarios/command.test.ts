@@ -26,7 +26,10 @@ async function fakeHost(
   const host: ScenarioHost = {
     discover: async () => [
       { name: "manyRotations", file: "src/scenarios/manyRotations.test.ts" },
-      { name: "stagedBaseline", file: "src/scenarios/stagedBaseline.test.ts" },
+      {
+        name: "multiLinkDocument",
+        file: "src/scenarios/multiLinkDocument.test.ts",
+      },
     ],
     runScenario: async (input) => {
       inputs.push(input);
@@ -120,7 +123,7 @@ test("runs selected scenarios, saves reports, and compares with --baseline", asy
 test("exits 1 when a scenario run fails", async () => {
   const failed = await fakeHost({ status: "failed" });
   expect(
-    await runScenarioCommand(["--scenario", "baseline"], failed.host),
+    await runScenarioCommand(["--scenario", "multilink"], failed.host),
   ).toBe(1);
 });
 
