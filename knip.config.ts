@@ -133,6 +133,10 @@ const baseConfig = {
       entry: ["src/**/*.test.ts"],
       project: ["src/**/*.ts"],
     },
+    "packages/chaos-monkey": {
+      entry: ["src/**/*.test.ts"],
+      project: ["src/**/*.ts"],
+    },
     "packages/client-sdk": {
       // Package exports point at dist, so list the source facades that feed the
       // build and public API contract explicitly.
@@ -308,8 +312,11 @@ const productionConfig = {
       ],
       project: productionProject,
     },
-    // Test-only: its harness is scenario support, never shipped.
+    // Test-only: their harnesses are scenario support, never shipped.
     "packages/bob-and-alice": {
+      project: [...productionProject, "!src/harness/**"],
+    },
+    "packages/chaos-monkey": {
       project: [...productionProject, "!src/harness/**"],
     },
     "packages/client-sdk": {

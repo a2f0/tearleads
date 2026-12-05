@@ -257,20 +257,71 @@ async function folderRecoverySnapshot(
   };
 }
 
+function normalizeAccessibleOrgs(
+  ids: ReadonlyArray<string> | undefined,
+): string[] | undefined {
+  if (ids === undefined) return undefined;
+  const normalized = Array.from(
+    new Set(ids.map((id) => id.trim()).filter((id) => id.length > 0)),
+  );
+  return normalized.length > 0 ? normalized : undefined;
+}
+
 /**
- * `recoverySnapshot` for every retained folder of an organization, one read
+ * Organization predicate for folder recovery rows (`dormant_container_metadata`
+ * and `containers`). When `accessibleOrganizationIds` is omitted or empty,
+ * requires an active `organizationId`; when non-empty, also includes detached
+ * organizations whose id is no longer in `accessibleOrganizationIds`.
+ */
+export function buildRecoveryFolderOrganizationFilter(
+  columnSql: string,
+  organizationId: string | null,
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined,
+): { bind: string[]; sql: string } | null {
+  const accessible = normalizeAccessibleOrgs(accessibleOrganizationIds);
+  const activeOrgId = organizationId?.trim() || null;
+  if (accessible === undefined) {
+    return activeOrgId
+      ? { bind: [activeOrgId], sql: `${columnSql} = ?` }
+      : null;
+  }
+  const placeholders = accessible.map(() => "?").join(", ");
+  if (activeOrgId) {
+    return {
+      bind: [activeOrgId, ...accessible],
+      sql: `(${columnSql} = ? OR ${columnSql} NOT IN (${placeholders}))`,
+    };
+  }
+  return {
+    bind: [...accessible],
+    sql: `${columnSql} NOT IN (${placeholders})`,
+  };
+}
+
+/**
+ * `recoverySnapshot` for every retained folder in scope, one read
  * per table for each batch of folders. Each folder's rows are grouped in the
  * per-folder order (`local_id, rowid` for metadata; `subject_id, id` for
  * folder intents), so its revision is byte-identical to `recoverySnapshot`'s,
  * which a later discard compares.
  */
-async function recoverySnapshots(execSql: ExecSql, organizationId: string) {
+async function recoverySnapshots(
+  execSql: ExecSql,
+  organizationId: string | null,
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined,
+) {
+  const orgFilter = buildRecoveryFolderOrganizationFilter(
+    "d.organization_id",
+    organizationId,
+    accessibleOrganizationIds,
+  );
+  if (!orgFilter) return [];
   const dormantRows = await execSql(
     `SELECT container_id, organization_id FROM dormant_container_metadata d
-    WHERE organization_id = ?
+    WHERE ${orgFilter.sql}
     AND NOT EXISTS (SELECT 1 FROM containers WHERE id = d.container_id)
     ORDER BY container_id`,
-    [organizationId],
+    orgFilter.bind,
   );
   const result = [];
   for (
@@ -286,14 +337,15 @@ async function recoverySnapshots(execSql: ExecSql, organizationId: string) {
     const rows = await readRecoveryBatchRows(execSql, ids);
     const placements = indexPlacementRows(rows);
     for (const [index, dormant] of batch.entries()) {
-      result.push(
-        await folderRecoverySnapshot(
+      result.push({
+        ...(await folderRecoverySnapshot(
           rows,
           placements,
           ids[index] ?? "",
           dormant,
-        ),
-      );
+        )),
+        organizationId: String(Reflect.get(dormant, "organization_id") ?? ""),
+      });
     }
   }
   return result;
@@ -302,16 +354,28 @@ async function recoverySnapshots(execSql: ExecSql, organizationId: string) {
 export async function listRetainedContainerMetadata(
   execSql: ExecSql,
   organizationId: string | null,
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined,
 ) {
-  if (!organizationId) return [];
+  if (!organizationId && accessibleOrganizationIds === undefined) return [];
   await sqlContainerContentsPersistence.ensureSchema(execSql);
   await ensureSqlTables(execSql, documentPlacementIntentTables);
   return runSerializedSqlMutation(execSql, async (locked) =>
     getClientSQLitePersistenceRuntime(locked).transaction(async () =>
-      (await recoverySnapshots(locked, organizationId)).map(
-        ({ containerId, metadataUpdates, snapshot }) => ({
-          containerId,
+      (
+        await recoverySnapshots(
+          locked,
           organizationId,
+          accessibleOrganizationIds,
+        )
+      ).map(
+        ({
+          containerId,
+          metadataUpdates,
+          organizationId: orgId,
+          snapshot,
+        }) => ({
+          containerId,
+          organizationId: orgId,
           ...snapshot,
           metadataUpdates,
         }),
@@ -383,29 +447,41 @@ export async function discardRetainedContainerMetadata(
   );
 }
 
-/** Retained metadata of an organization's absent folders; binds the org. */
-export const RETAINED_CONTAINER_METADATA_SQL = `SELECT 1 FROM dormant_container_metadata d
-    WHERE d.organization_id = ? AND NOT EXISTS (SELECT 1 FROM containers c WHERE c.id = d.container_id)`;
+/** Retained metadata of absent folders matching the caller's organization scope. */
+export function getRetainedContainerMetadataSql(
+  orgPredicateSql: string,
+): string {
+  return `SELECT 1 FROM dormant_container_metadata d
+    WHERE ${orgPredicateSql} AND NOT EXISTS (SELECT 1 FROM containers c WHERE c.id = d.container_id)`;
+}
 
 /**
- * An organization's local folders whose queued move points at an unavailable
- * parent; binds the move lane, then the organization.
+ * Local folders whose queued move points at an unavailable parent matching the
+ * caller's organization scope; binds the move lane, then `orgPredicateSql` binds.
  */
-export const RECOVERY_FOLDER_MOVES_SQL = `SELECT c.id FROM containers c JOIN local_intents i
+export function getRecoveryFolderMovesSql(orgPredicateSql: string): string {
+  return `SELECT c.id FROM containers c JOIN local_intents i
     ON i.lane = ? AND i.subject_id = c.id AND i.target_container_id = c.parent_id
-    WHERE c.organization_id = ? AND i.sync_status IN ('pending', 'blocked')
+    WHERE ${orgPredicateSql} AND i.sync_status IN ('pending', 'blocked')
     AND NOT EXISTS (SELECT 1 FROM containers p WHERE p.id = c.parent_id)`;
+}
 
 /** Existing local folders whose queued move points at an unavailable parent. */
 export async function listRecoveryFolderMoveIds(
   execSql: ExecSql,
   organizationId: string | null,
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined,
 ): Promise<string[]> {
-  if (!organizationId) return [];
-  await sqlContainerContentsPersistence.ensureSchema(execSql);
-  const rows = await execSql(`${RECOVERY_FOLDER_MOVES_SQL} ORDER BY c.id`, [
-    LOCAL_INTENT_LANES.containerMove,
+  const orgFilter = buildRecoveryFolderOrganizationFilter(
+    "c.organization_id",
     organizationId,
-  ]);
+    accessibleOrganizationIds,
+  );
+  if (!orgFilter) return [];
+  await sqlContainerContentsPersistence.ensureSchema(execSql);
+  const rows = await execSql(
+    `${getRecoveryFolderMovesSql(orgFilter.sql)} ORDER BY c.id`,
+    [LOCAL_INTENT_LANES.containerMove, ...orgFilter.bind],
+  );
   return rows.map((row) => String(Reflect.get(row, "id")));
 }

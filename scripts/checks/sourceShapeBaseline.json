@@ -57,11 +57,11 @@
   "fileSizes": {
     "dependency-cruiser.config.ts": {
       "lines": 515,
-      "bytes": 16248
+      "bytes": 16219
     },
     "docs/developer/client-sdk/public-api.md": {
-      "lines": 835,
-      "bytes": 60781
+      "lines": 839,
+      "bytes": 61070
     },
     "docs/limits-hard.md": {
       "lines": 300,
@@ -92,12 +92,12 @@
       "bytes": 31883
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 850,
-      "bytes": 24836
+      "lines": 858,
+      "bytes": 25051
     },
     "packages/client-sdk/src/workflows/README.md": {
-      "lines": 614,
-      "bytes": 46464
+      "lines": 618,
+      "bytes": 46728
     },
     "packages/crypto/src/index.ts": {
       "lines": 575,

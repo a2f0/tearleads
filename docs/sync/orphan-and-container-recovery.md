@@ -25,21 +25,41 @@ scoped to the active [organization](../glossary/principals.md#organization):
   dormant retained folder metadata (below), folders with pending or blocked
   moves to absent parents, and local orphan folders.
 
+- **Remotely purged copies with unsynced offline edits**: when a
+  cryptographically verified remote purge arrives for a document holding
+  unsynced local updates, pending attachments, or a deferred tail, the client
+  atomically pins `document_purge_checkpoints`, drops container links and
+  placement intents, detaches the document read-only into Recovery with
+  `sync_failure_code = "remotely_purged"`, and skips future remote sync passes
+  against that purged id. Clean cached copies with zero unsynced work still
+  wipe immediately on verified purge.
+- **Local sync notices**: device-local `local_sync_notices` rows record
+  automatic actions that leave no queued write behind (such as reverting a
+  queued container move that hit `path_too_deep` or
+  `carried_rekey_limit_reached`) until dismissed.
+
 Classification is projection-based over non-hidden document kinds. Explorer
 listings also require a hydrated document projection, so unhydrated remote
 shells stay hidden from the Recovery UI even while they are primed for sync.
 
-Users can open a preserved document from Recovery and move it into a writable
-container. The collection itself is read-only: it rejects child container
-creates, structured document creates, uploads, folder header mutations, and
-being chosen as a move or link target. Queued edits remain visible in Explorer's
-**Outgoing** write queue, and startup/loaded-root priming routes orphans with a
-null container scope so their own sync passes resolve them against the server.
+Users can open a preserved document from Recovery, move recoverable documents
+into a writable container, salvage any readable copy into a writable folder
+(`copyDocumentToContainer`), cancel blocked or partially applied document/folder
+moves (`cancelDocumentMove`, `cancelContainerMove`), or explicitly discard an
+orphaned, local-only, or blocked local folder copy (`discardOrphanedDocument`,
+`discardLocalOnlyDocument`, `discardBlockedContainerCreate`). The collection
+itself is read-only: it rejects child container creates, structured document
+creates, uploads, folder header mutations, and being chosen as a move or link
+target. Queued edits remain visible in Explorer's **Outgoing** write queue, and
+startup/loaded-root priming routes orphans with a null container scope so their
+own sync passes resolve them against the server.
 
-Orphans attributed to an organization with no active scope (for example, after
-the whole organization's access was revoked) stay preserved-but-dormant: without
-that organization's auth context no pass can resolve them. Attributed rows never
-cross organization scopes; unattributed
+When callers pass `accessibleOrganizationIds` to Recovery queries
+(`getRecoverySummary`, `hasOrphanedDocuments`, `listContainerItemWindow`,
+`listRecoveryFolders`, `listRecoveryFolderMoveIds`), orphans and retained
+folders attributed to a detached organization (not in
+`accessibleOrganizationIds`, such as after whole-organization revocation) also
+surface in Recovery instead of remaining hidden. Unattributed
 [device-first](../developer/client-sdk/device-first.md) rows appear in the
 active scope, matching priming, and adopt that organization when created
 remotely.

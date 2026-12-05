@@ -7,6 +7,7 @@ import { and, eq } from "drizzle-orm";
 import { requestChallenge, submitVerify } from "../../../test/helpers/api";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { registerUser } from "../../../test/helpers/registerUser";
+import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
 import { get, setKeepTtl } from "../../adapters/keyValueStore";
 import { isLiveUserSession, listUserSessions } from "../../middleware/session";
 import { createRouteApp, routeApp } from "../../routeApp";
@@ -70,11 +71,8 @@ beforeAll(async () => {
     await registerUser(user);
     await authenticate(user);
   }
-  await db.update(users).set({ isRoot: true }).where(eq(users.id, root.userId));
-  await db
-    .update(users)
-    .set({ isRoot: true })
-    .where(eq(users.id, otherRoot.userId));
+  await grantTestRootAccess(root);
+  await grantTestRootAccess(otherRoot);
 });
 
 test("suspension signs out every device and refuses sign-in until lifted", async () => {
@@ -136,7 +134,7 @@ test("root identities, the operator's own included, cannot be suspended", async 
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({
       error:
-        "Root identities cannot be suspended; revoke root with the API CLI first",
+        "Root identities cannot be suspended; remove them from the operator organization's Admins first",
     });
     expect(await suspendedAt(target.userId)).toBeNull();
     // The refused attempt is still on the trail.

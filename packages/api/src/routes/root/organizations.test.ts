@@ -7,7 +7,6 @@ import {
   organizationBillingStripeSeats,
   organizationRosterEntries,
   organizations,
-  users,
 } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import {
@@ -23,6 +22,7 @@ import {
   insertSeatEvent,
 } from "../../../test/helpers/organizationBillingHistory";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
+import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
 import { routeApp } from "../../routeApp";
 
 const root = createTestUser();
@@ -37,7 +37,7 @@ const request = (path: string) =>
 beforeAll(async () => {
   rootOrganizationId = await registerAndAuthenticateWithOrganization(root);
   organizationId = await registerAndAuthenticateWithOrganization(member);
-  await db.update(users).set({ isRoot: true }).where(eq(users.id, root.userId));
+  await grantTestRootAccess(root);
   await db
     .update(organizationBilling)
     .set({

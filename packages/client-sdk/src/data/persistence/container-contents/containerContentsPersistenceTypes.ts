@@ -28,6 +28,7 @@ import {
 import type { ContainerMetadataRevalidationPersistence } from "./containerMetadataRevalidations";
 import type { ContainerRecord } from "./containerPersistence";
 import type { DormantMetadataSweepPersistence } from "./dormantMetadataSweep";
+import type { RecordLocalSyncNoticeInput } from "./localSyncNoticePersistence";
 
 export {
   CONTAINER_MOVE_INTENT_TYPE,
@@ -450,6 +451,7 @@ export interface ContainerContentsPersistence
   abandonMoveIntentRevision: (
     execSql: ExecSql,
     input: ContainerMoveIntentRevisionInput & {
+      notice?: RecordLocalSyncNoticeInput | undefined;
       previousParentContainerId: string;
     },
   ) => Promise<boolean>;

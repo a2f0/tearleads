@@ -1,0 +1,15 @@
+{
+  "name": "@tearleads/chaos-monkey",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "test": "bun test src --parallel=4"
+  },
+  "devDependencies": {
+    "@tearleads/api": "workspace:*",
+    "@tearleads/bob-and-alice": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

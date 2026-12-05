@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, notInArray, or, type SQL } from "drizzle-orm";
 import {
+  containerDocumentTombstoneHolds,
   documentPlacementIntentTables,
   inLocalIntentLane,
   LOCAL_INTENT_LANES,
@@ -62,6 +63,32 @@ export async function deleteDocumentPlacementRowsByDocumentIds(
     .where(inArray(documentContainerProjection.documentId, documentIds))
     .run();
   await deleteContainerDocumentTombstoneHoldsForDocuments(tx, documentIds);
+}
+
+/**
+ * Whether `documentId` still has at least one container link that is not hidden
+ * under a tombstone hold. Used inside orphan teardown transactions.
+ */
+export async function hasActiveDocumentLinksInTransaction(
+  tx: ClientSQLiteTransactionScope,
+  documentId: string,
+): Promise<boolean> {
+  const links = await tx
+    .select({ containerId: documentContainerProjection.containerId })
+    .from(documentContainerProjection)
+    .where(eq(documentContainerProjection.documentId, documentId));
+  if (links.length === 0) return false;
+  const hiddenHolds = await tx
+    .select({ containerId: containerDocumentTombstoneHolds.containerId })
+    .from(containerDocumentTombstoneHolds)
+    .where(
+      and(
+        eq(containerDocumentTombstoneHolds.documentId, documentId),
+        eq(containerDocumentTombstoneHolds.hidden, true),
+      ),
+    );
+  const hiddenSet = new Set(hiddenHolds.map((hold) => hold.containerId));
+  return links.some((link) => !hiddenSet.has(link.containerId));
 }
 
 /**

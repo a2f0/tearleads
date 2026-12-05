@@ -30,17 +30,17 @@ import {
 } from "./containerMutationRotations";
 import { buildRootContainerRekeyMutation } from "./containerRekey";
 import { loadVerifiedPrincipalPolicy } from "./principalPolicy";
+import { projectionContainerQueryRequest } from "./projectionRouteHistory";
 import { recoverRegisteredRootKek } from "./registeredRootKek";
-import {
-  decodeServedContainerProjection,
-  queryContainerWriterProjectionRequest,
-} from "./servedWriterProjection";
+import { decodeServedContainerProjection } from "./servedWriterProjection";
 
 async function loadDecryptableGroupRoot(input: {
   actor: TestUser;
   containerId: string;
 }) {
-  const response = await queryContainerWriterProjectionRequest(
+  // The projection may answer 202 while principal history is prepared;
+  // follow the progress token as clients do.
+  const response = await projectionContainerQueryRequest(
     input.containerId,
     input.actor.token,
   );

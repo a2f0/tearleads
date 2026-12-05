@@ -78,7 +78,7 @@ test("runtime dependency policy covers every lane and preserves test/type import
       })) {
         await Bun.write(join(fixture, workspacePath, "src", file), source);
       }
-      if (!["bob-and-alice", "test-utils"].includes(workspace.directory)) {
+      if (workspace.role !== "test-support") {
         expected.push(
           `${workspacePath}/src/runtime.ts`,
           `${workspacePath}/src/dynamic.ts`,

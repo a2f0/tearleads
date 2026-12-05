@@ -148,6 +148,7 @@
     "packages/app-capacitor",
     "packages/app-electrobun",
     "packages/bob-and-alice",
+    "packages/chaos-monkey",
     "packages/cli",
     "packages/client-sdk",
     "packages/crypto",

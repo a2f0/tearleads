@@ -36,7 +36,13 @@ import {
 } from "./attachments";
 import { removeAttachmentFromDocumentStore } from "./attachments/attachmentRemoval";
 import { checkHeldAttachmentCopies } from "./attachments/heldCopyCheckRun";
-import { discardDocumentStoreLocalState } from "./discard";
+import {
+  discardDocumentStoreLocalState,
+  flushDocumentStoreWrites,
+  forwardDocumentStoreLocalCopyHooks,
+  registerDocumentStoreLocalCopyHooks,
+  teardownDocumentStoreLocalCopy,
+} from "./discard";
 import { restoreDocumentStoreContent } from "./history/restoreContent";
 import { setDocumentStoreIcon } from "./icon/iconMutation";
 import {
@@ -192,6 +198,11 @@ function registerBackingStoreHooks(input: {
   registerDocumentStoreLoadedRecord(input.store, () =>
     describeLoadedDocumentRecord(input.state),
   );
+  registerDocumentStoreLocalCopyHooks(input.store, {
+    discardLocalCopy: (target) =>
+      teardownDocumentStoreLocalCopy(input.state, target),
+    flushWrites: () => flushDocumentStoreWrites(input.state),
+  });
   registerInternalDocumentRelink(input.store, (relinkInput, commitSideEffect) =>
     input.withLiveSyncLane(() =>
       relinkDocumentStore(
@@ -343,6 +354,7 @@ export function createDocumentStore(
   const facade = createDocumentStoreFacade(backingStore);
   forwardDocumentStoreOpenJoin(facade, backingStore);
   forwardDocumentStoreLoadedRecord(facade, backingStore);
+  forwardDocumentStoreLocalCopyHooks(facade, backingStore);
   return facade;
 }
 

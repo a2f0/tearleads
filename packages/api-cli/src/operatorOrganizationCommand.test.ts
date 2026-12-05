@@ -24,25 +24,21 @@ async function runCli(
 // throws under NODE_ENV=production when API_DATABASE is unset. The command
 // must apply its postgres default before that import, so a malformed
 // argument is reported as such rather than as a missing API_DATABASE.
-test("make-admin defaults API_DATABASE before loading the schema", async () => {
-  const result = await runCli(["make-admin", "not-a-fingerprint"], {
+test("designate-operator-org defaults API_DATABASE before loading the schema", async () => {
+  const result = await runCli(["designate-operator-org", "not-a-uuid"], {
     API_DATABASE: undefined,
     NODE_ENV: "production",
   });
 
   expect(result.exitCode).toBe(1);
   expect(result.stderr).not.toContain("API_DATABASE is required");
-  expect(result.stderr).toContain(
-    "Expected the 64-character lowercase hex signing key fingerprint or a complete identity link",
-  );
+  expect(result.stderr).toContain("Expected a lowercase organization UUID");
 }, 30_000);
 
-test("make-admin and revoke-admin require a fingerprint or link argument", async () => {
-  for (const command of ["make-admin", "revoke-admin"]) {
-    const result = await runCli([command], { API_DATABASE: "memory" });
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr).toContain(
-      "A signing key fingerprint or identity link is required",
-    );
-  }
+test("designate-operator-org requires an organization ID", async () => {
+  const result = await runCli(["designate-operator-org"], {
+    API_DATABASE: "memory",
+  });
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toContain("An organization ID is required");
 }, 30_000);

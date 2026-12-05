@@ -72,8 +72,10 @@ type ExplorerContextStoreFacade = Pick<
 
 const explorerContextStoreKeys = defineFacadeKeys<ExplorerContextStoreFacade>()(
   [
+    "cancelContainerMove",
     "createChild",
     "deleteContainer",
+    "discardBlockedContainerCreate",
     "emptyTrash",
     "ensureSystemContainer",
     "moveContainer",

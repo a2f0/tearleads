@@ -1,11 +1,12 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { users } from "@tearleads/api-shared/schema";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, not } from "drizzle-orm";
 import {
   type RootIdentitySummary,
   rootIdentitySelection,
   toRootIdentitySummary,
 } from "./identitySummary";
+import { holdsRootSql } from "./operatorOrganization";
 
 type RootSuspensionResult =
   | { readonly identity: RootIdentitySummary; readonly kind: "suspended" }
@@ -13,9 +14,13 @@ type RootSuspensionResult =
   | { readonly kind: "root" };
 
 /**
- * Marks a non-root identity suspended. The root check rides in the update's
- * own predicate, so an identity granted root concurrently is never suspended.
- * An identity that is already suspended keeps its original timestamp.
+ * Marks a non-root identity suspended: one that is not an administrator of
+ * the operator organization. The root check rides in the update's own
+ * predicate, so an identity whose root grant committed before the update began
+ * is never suspended. A grant committing while it runs, or after, can still
+ * name a suspended identity an administrator; that identity cannot sign in,
+ * so the root it holds stays unusable until its suspension is lifted. An
+ * identity that is already suspended keeps its original timestamp.
  */
 export async function suspendRootIdentity(
   executor: DatabaseSession,
@@ -27,7 +32,7 @@ export async function suspendRootIdentity(
     .where(
       and(
         eq(users.id, input.userId),
-        eq(users.isRoot, false),
+        not(holdsRootSql(users.id)),
         isNull(users.suspendedAt),
       ),
     )

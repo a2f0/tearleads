@@ -83,25 +83,33 @@ export async function settleRefusedContainerMove(
 export async function abandonStructuralRefusalMove(
   syncInput: ContainerMoveIntentSyncInput,
   reason: string,
+  refusalCode: "path_too_deep" | "carried_rekey_limit_reached",
 ): Promise<"abandoned" | "failed"> {
   const { host, intent, state } = syncInput;
   const previousParentId = intent.previousParentContainerId;
   if (previousParentId === null) {
     throw new Error("A queued container move must name its previous parent");
   }
+  const containerState = state.containersById.get(intent.containerId);
   const abandoned = await state.persistence.abandonMoveIntentRevision(
     state.runtime.infra.execSql,
     {
       containerId: intent.containerId,
       expectedIntentId: intent.id,
       expectedUpdatedAt: intent.updatedAt,
+      notice: {
+        kind: "container_move_reverted",
+        message: `Folder move was reverted because ${reason}.`,
+        objectId: intent.containerId,
+        organizationId: containerState?.container.organizationId ?? null,
+        refusalCode,
+      },
       previousParentContainerId: previousParentId,
       stillCurrent: syncInput.isCurrent,
     },
   );
   if (!syncInput.isCurrent()) return "abandoned";
   if (!abandoned) return "failed";
-  const containerState = state.containersById.get(intent.containerId);
   if (containerState) {
     containerState.container = {
       ...containerState.container,

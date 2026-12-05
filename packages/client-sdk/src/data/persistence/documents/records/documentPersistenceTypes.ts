@@ -1,5 +1,6 @@
 import type { ContainerAccessLevel } from "@tearleads/crypto";
 import type { DocumentSyncPullContinuation } from "../../../documents/shared/sync/pullContinuation";
+import type { SyncRefusalCode } from "../../../sync/syncAttention";
 
 export interface DocumentRecord {
   id: string;
@@ -51,6 +52,8 @@ export interface DocumentRecord {
    * malformed value; ordinary local saves must preserve that recovery signal.
    */
   pullContinuationRecoveryRequired?: true;
+  /** Durable typed refusal code recorded on `documents.sync_failure_code`. */
+  syncFailureCode?: SyncRefusalCode | null;
 }
 
 export interface PendingUpdateFields {
@@ -103,6 +106,7 @@ export interface SelectedDocumentRecordRow {
   peerSalt: string | null;
   committedVersion: string | null;
   pullContinuation: string | null;
+  syncFailureCode: string | null;
 }
 
 export interface SelectedPendingUpdateRow {

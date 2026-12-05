@@ -19,8 +19,12 @@ import {
   ensureSqlTables,
   runSerializedSqlMutation,
 } from "../../../sqlite/sqlSchema";
-import type { DocumentPlacementCleanup } from "../documentDeletionPort";
+import type {
+  DocumentPlacementCleanup,
+  SettleVerifiedRemotePurgeOutcome,
+} from "../documentDeletionPort";
 import { DocumentRecordRepository } from "../records";
+import { hasQueuedDocumentUpdates } from "../records/documentPendingUpdatePersistence";
 import type { StoredDocumentRecord } from "../types";
 import { deleteDocumentCalendarIndexInTransaction } from "./documentCalendarIndexPersistence";
 import { sameCanonicalDocumentSecurityIdentity } from "./documentRecordIdentity";
@@ -28,7 +32,7 @@ import { getDocumentScope } from "./documentRows";
 import { deleteDocumentSearchIndexInTransaction } from "./documentSearchIndexPersistence";
 import { queueDocumentAttachmentBlobReclaims } from "./orphanSideRows";
 
-async function deleteStoredDocumentRows(input: {
+export async function deleteStoredDocumentRows(input: {
   deleteDocumentPlacements: DocumentPlacementCleanup;
   existingDocumentId: string | null;
   localId: string;
@@ -173,6 +177,168 @@ export async function deleteStoredDocumentIfMatches(
         });
         await deleteClientProjection(lockedExecSql);
         return true;
+      },
+      { behavior: "immediate" },
+    );
+  });
+}
+
+const REMOTELY_PURGED_PRESERVED_MESSAGE =
+  "This document was permanently deleted remotely. Your offline edits were kept on this device.";
+
+async function hasUnsyncedLocalDocumentWork(input: {
+  existingDocument: {
+    pendingBaseVersion?: string | null | undefined;
+    snapshotEndVersion: string;
+  };
+  localId: string;
+  tx: ClientSQLiteTransactionScope;
+}): Promise<boolean> {
+  if (
+    input.existingDocument.pendingBaseVersion &&
+    input.existingDocument.pendingBaseVersion.length > 0 &&
+    input.existingDocument.snapshotEndVersion.length > 0 &&
+    input.existingDocument.pendingBaseVersion !==
+      input.existingDocument.snapshotEndVersion
+  ) {
+    return true;
+  }
+  if (
+    await hasQueuedDocumentUpdates(input.tx, getDocumentScope(input.localId))
+  ) {
+    return true;
+  }
+  const pendingAttachmentRows = await input.tx
+    .select({ localId: documentPendingAttachments.localId })
+    .from(documentPendingAttachments)
+    .where(eq(documentPendingAttachments.localId, input.localId))
+    .limit(1);
+  return pendingAttachmentRows.length > 0;
+}
+
+async function loadMatchedDocumentForRemotePurge(input: {
+  expectedRecord: StoredDocumentRecord;
+  lockedExecSql: ExecSql;
+  tx: ClientSQLiteTransactionScope;
+}) {
+  const existingDocument = await new DocumentRecordRepository(
+    input.lockedExecSql,
+  ).loadDocumentRecord({
+    appKind: DOCUMENTS_APP_KIND,
+    localId: input.expectedRecord.id,
+  });
+  if (
+    !existingDocument ||
+    !sameCanonicalDocumentSecurityIdentity(
+      existingDocument,
+      input.expectedRecord,
+    )
+  ) {
+    return null;
+  }
+  const [placement] = await input.tx
+    .select({ containerId: documentProjection.containerId })
+    .from(documentProjection)
+    .where(eq(documentProjection.localId, input.expectedRecord.id))
+    .limit(1);
+  if ((placement?.containerId ?? null) !== input.expectedRecord.containerId) {
+    return null;
+  }
+  if (
+    existingDocument.documentId &&
+    (await hasAnotherDocumentAlias({
+      documentId: existingDocument.documentId,
+      localId: input.expectedRecord.id,
+      tx: input.tx,
+    }))
+  ) {
+    return null;
+  }
+  return existingDocument;
+}
+
+export async function settleVerifiedRemoteDocumentPurge(
+  execSql: ExecSql,
+  expectedRecord: StoredDocumentRecord,
+  deleteClientProjection: (transactionExecSql: ExecSql) => Promise<void>,
+  deleteDocumentPlacements: DocumentPlacementCleanup,
+  beforeCommitInTransaction?: (transactionExecSql: ExecSql) => Promise<void>,
+): Promise<SettleVerifiedRemotePurgeOutcome> {
+  return runSerializedSqlMutation(execSql, async (lockedExecSql) => {
+    await ensureDocumentDeletionTables(lockedExecSql);
+    return getClientSQLitePersistenceRuntime(lockedExecSql).transaction(
+      async (tx) => {
+        const existingDocument = await loadMatchedDocumentForRemotePurge({
+          expectedRecord,
+          lockedExecSql,
+          tx,
+        });
+        if (!existingDocument) {
+          return { outcome: "mismatch" };
+        }
+
+        const hasUnsyncedWork = await hasUnsyncedLocalDocumentWork({
+          existingDocument,
+          localId: expectedRecord.id,
+          tx,
+        });
+        if (!hasUnsyncedWork) {
+          await deleteStoredDocumentRows({
+            deleteDocumentPlacements,
+            existingDocumentId: existingDocument.documentId ?? null,
+            localId: expectedRecord.id,
+            lockedExecSql,
+            tx,
+          });
+          await deleteClientProjection(lockedExecSql);
+          await beforeCommitInTransaction?.(lockedExecSql);
+          return { outcome: "deleted" };
+        }
+
+        // Verified remote purge without unsynced local work wipes immediately.
+        // When unsynced offline edits or pending attachments exist, pin the
+        // purge checkpoint, strip search/calendar projections and placements,
+        // and detach the copy read-only into Recovery (#3623 tracks explicit
+        // opt-in administrative remote wipe).
+        await deleteClientProjection(lockedExecSql);
+        await deleteDocumentCalendarIndexInTransaction(
+          lockedExecSql,
+          expectedRecord.id,
+        );
+        await deleteDocumentSearchIndexInTransaction(
+          lockedExecSql,
+          expectedRecord.id,
+        );
+        if (existingDocument.documentId) {
+          await deleteDocumentPlacements(tx, existingDocument.documentId);
+        }
+        const attemptedAt = new Date().toISOString();
+        await tx
+          .update(documentProjection)
+          .set({ containerId: null })
+          .where(eq(documentProjection.localId, expectedRecord.id))
+          .run();
+        await tx
+          .update(documents)
+          .set({
+            syncFailureAttemptedAt: attemptedAt,
+            syncFailureCode: "remotely_purged",
+            syncFailureMessage: REMOTELY_PURGED_PRESERVED_MESSAGE,
+            updatedAt: attemptedAt,
+          })
+          .where(
+            and(
+              eq(documents.appKind, DOCUMENTS_APP_KIND),
+              eq(documents.localId, expectedRecord.id),
+            ),
+          )
+          .run();
+        await beforeCommitInTransaction?.(lockedExecSql);
+        return {
+          attemptedAt,
+          message: REMOTELY_PURGED_PRESERVED_MESSAGE,
+          outcome: "preserved",
+        };
       },
       { behavior: "immediate" },
     );

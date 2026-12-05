@@ -86,14 +86,16 @@ test("a traced bucket listing never prints the storage secret", async () => {
   expect(run.stdout).not.toContain(S3_SECRET);
 });
 
-test("a traced root grant never prints the migration password", async () => {
-  const fingerprint = "a".repeat(64);
-  const run = await tracedRun("scripts/admin/makeRoot.sh", [
+test("a traced operator designation never prints the migration password", async () => {
+  const organizationId = "0b3c5d7e-1f2a-4b3c-8d4e-5f6a7b8c9d0e";
+  const run = await tracedRun("scripts/admin/designateOperatorOrg.sh", [
     "prod",
-    fingerprint,
+    organizationId,
   ]);
   expect(run.exitCode, run.stderr).toBe(0);
-  expect(run.calls).toEqual([`bun src/index.ts make-admin ${fingerprint}`]);
+  expect(run.calls).toEqual([
+    `bun src/index.ts designate-operator-org ${organizationId}`,
+  ]);
   expect(run.stderr).toContain("+ ");
   expect(run.stderr).not.toContain(MIGRATION_PASSWORD);
   expect(run.stdout).not.toContain(MIGRATION_PASSWORD);

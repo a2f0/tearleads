@@ -12041,6 +12041,7 @@
               "root.jobs.list",
               "root.jobs.runs.get",
               "root.jobs.runs.list",
+              "root.operatorOrganization.designate",
               "root.organizations.dataUsage.get",
               "root.organizations.get",
               "root.organizations.identities.list",

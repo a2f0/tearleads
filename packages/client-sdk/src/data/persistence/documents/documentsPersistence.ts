@@ -25,6 +25,7 @@ import {
   deleteStoredDocument,
   deleteStoredDocumentIfMatches,
   deleteStoredDocumentSideRowsIfAbsent,
+  settleVerifiedRemoteDocumentPurge,
 } from "./internal/documentDeletionPersistence";
 import { loadStoredDocumentWithHistoryRestoreState } from "./internal/documentHistoryStatePersistence";
 import {
@@ -72,7 +73,10 @@ import type {
 } from "./types";
 
 export { DOCUMENTS_APP_KIND } from "../../documents/documentConstants";
-export type { DocumentPlacementCleanup } from "./documentDeletionPort";
+export type {
+  DocumentPlacementCleanup,
+  SettleVerifiedRemotePurgeOutcome,
+} from "./documentDeletionPort";
 export type { UpsertedDiscoveredDocuments } from "./internal/discoveredDocumentUpsert";
 export type { PendingUpdateRecord, QueuedPendingUpdateRecord } from "./records";
 export type {
@@ -397,6 +401,7 @@ export const sqlDocumentsPersistence: DocumentsPersistence = {
   },
   deleteDocument: deleteStoredDocument,
   deleteDocumentIfMatches: deleteStoredDocumentIfMatches,
+  settleVerifiedRemotePurge: settleVerifiedRemoteDocumentPurge,
   deleteDocumentSideRowsIfAbsent: deleteStoredDocumentSideRowsIfAbsent,
   async discardDocumentToShell(
     execSql,

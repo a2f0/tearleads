@@ -15,6 +15,10 @@ import {
   normalizeRevenueCatOptionalString,
   type RevenueCatBillingTransition,
 } from "../../billing/revenuecatWebhook";
+import {
+  isOperatorOrganization,
+  OPERATOR_ORGANIZATION_BILLING_REASON,
+} from "./operatorOrganizationBilling";
 import { resolveRevenueCatBuyerIgnoredReason } from "./revenuecatBuyerPolicy";
 import { preserveContinuationPeriodBounds } from "./revenuecatGrantCapacity";
 import type { VerifiedPlayReplacement } from "./revenuecatPlayReplacement";
@@ -276,6 +280,9 @@ export async function resolveRevenueCatIgnoredReason(input: {
     input.billing.status === "purged"
   ) {
     return TERMINAL_ORGANIZATION_BILLING_REASON;
+  }
+  if (await isOperatorOrganization(input.executor, input.organizationId)) {
+    return OPERATOR_ORGANIZATION_BILLING_REASON;
   }
   if (
     input.transition.kind === "revoke" &&

@@ -1,11 +1,12 @@
 import { beforeAll, expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { rootAuditEvents, users } from "@tearleads/api-shared/schema";
+import { rootAuditEvents } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { RootOpsHealthReportResponseSchema } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { registerUser } from "../../../test/helpers/registerUser";
+import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
 import { createRouteApp, routeApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 
@@ -40,7 +41,7 @@ beforeAll(async () => {
   await registerUser(member);
   await authenticate(root);
   await authenticate(member);
-  await db.update(users).set({ isRoot: true }).where(eq(users.id, root.userId));
+  await grantTestRootAccess(root);
 });
 
 test("the ops-health report needs a session", async () => {

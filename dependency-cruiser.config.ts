@@ -9,6 +9,7 @@ import {
   deploymentTargetSourceRoots,
   packageSourceRoot as sourceRoot,
   testFilePattern,
+  testSupportSourceRoots,
 } from "./scripts/architecture/dependencySourceRoots";
 
 type ForbiddenRules = NonNullable<IConfiguration["forbidden"]>;
@@ -420,13 +421,12 @@ const corePackageRules = [
       "Test support packages are dev-only helpers and must not be imported by production source files.",
     from: {
       path: allPackageSourceRoots.filter(
-        (root) =>
-          root !== sourceRoot.bobAndAlice && root !== sourceRoot.testUtils,
+        (root) => !testSupportSourceRoots.includes(root),
       ),
       pathNot: testFilesPattern,
     },
     to: {
-      path: [sourceRoot.bobAndAlice, sourceRoot.testUtils],
+      path: [...testSupportSourceRoots],
     },
   },
   {

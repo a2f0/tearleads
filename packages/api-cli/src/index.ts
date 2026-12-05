@@ -11,9 +11,8 @@ function usage(): string {
     "",
     "Commands:",
     "  blob-store:list-keys [--prefix <prefix>] [--with-size]    List configured S3 blob store keys",
-    "  make-admin <fingerprint|identity-link>      Grant root (global admin) access to the identity with this signing key fingerprint or verified identity link",
+    "  designate-operator-org <organization-id> [--replace]    Make this organization the operator organization, whose administrators hold root",
     "  migrate    Apply pending API database migrations",
-    "  revoke-admin <fingerprint|identity-link>    Revoke root (global admin) access from the identity with this signing key fingerprint or verified identity link",
   ].join("\n");
 }
 
@@ -126,46 +125,36 @@ async function listBlobStoreKeys(args: readonly string[]): Promise<void> {
   await listS3BlobStoreKeys(parseListBlobStoreKeysArgs(args));
 }
 
-async function setRootAccess(
+async function designateOperatorOrganization(
   args: readonly string[],
-  isRoot: boolean,
 ): Promise<void> {
   // The schema module resolves the database dialect when it is imported, and
   // it throws under NODE_ENV=production without API_DATABASE, so the default
   // must be in place before anything that imports the schema loads.
   process.env[apiDatabaseEnvKey] ??= "postgres";
   const {
-    formatRootAccessOutcome,
-    parseRootAccessArgs,
-    resolveIdentityLinkFingerprint,
-    setIdentityRootAccess,
-  } = await import("./rootAccess");
-  const target = parseRootAccessArgs(args);
+    designateOperatorOrganization: designate,
+    formatDesignationOutcome,
+    parseDesignateOperatorOrganizationArgs,
+  } = await import("./operatorOrganization");
+  const request = parseDesignateOperatorOrganizationArgs(args);
 
   const { closeApiDatabase, db } = await import(
     "@tearleads/api-shared/postgres"
   );
 
   try {
-    const fingerprint =
-      target.kind === "fingerprint"
-        ? target.fingerprint
-        : await resolveIdentityLinkFingerprint(db, target.link);
-    const result = await setIdentityRootAccess(db, { fingerprint, isRoot });
-    console.log(formatRootAccessOutcome(fingerprint, isRoot, result));
+    console.log(formatDesignationOutcome(await designate(db, request)));
   } finally {
     await closeApiDatabase();
   }
 }
 
-// Operators run these by hand over SSH; a usage or lookup failure is an
+// Operators run this by hand over SSH; a usage or lookup failure is an
 // expected outcome, so report the message alone rather than a stack trace.
-async function runRootAccessCommand(
-  args: readonly string[],
-  isRoot: boolean,
-): Promise<void> {
+async function runDesignationCommand(args: readonly string[]): Promise<void> {
   try {
-    await setRootAccess(args, isRoot);
+    await designateOperatorOrganization(args);
   } catch (error) {
     console.error(
       `Error: ${error instanceof Error ? error.message : String(error)}`,
@@ -180,12 +169,10 @@ if (isHelpArg(command)) {
   console.log(usage());
 } else if (command === "blob-store:list-keys") {
   await listBlobStoreKeys(process.argv.slice(3));
-} else if (command === "make-admin") {
-  await runRootAccessCommand(process.argv.slice(3), true);
+} else if (command === "designate-operator-org") {
+  await runDesignationCommand(process.argv.slice(3));
 } else if (command === "migrate") {
   await runMigrations();
-} else if (command === "revoke-admin") {
-  await runRootAccessCommand(process.argv.slice(3), false);
 } else {
   if (command) {
     console.error(`Unknown command: ${command}`);

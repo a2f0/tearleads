@@ -4,9 +4,10 @@ import type {
 } from "@tearleads/api-shared/postgres";
 import {
   type OrganizationBillingStatus,
+  operatorOrganization,
   organizationBilling,
 } from "@tearleads/api-shared/schema";
-import { and, asc, eq, isNull, lte, or } from "drizzle-orm";
+import { and, asc, eq, isNull, lte, or, sql } from "drizzle-orm";
 
 const DEFAULT_PURGE_LIMIT = 25;
 const MAX_PURGE_LIMIT = 250;
@@ -47,24 +48,37 @@ export function normalizeOrganizationPurgeLimit(
   return Math.min(limit, MAX_PURGE_LIMIT);
 }
 
+/**
+ * Purge is never available for the operator organization, whose Admins
+ * group confers root: purging it would delete the signed membership every
+ * root check reads. Its designation gives it a billing entitlement that never
+ * lapses; this keeps a lapse that happened anyway from destroying it.
+ */
 function availablePurgePredicate(now: Date) {
   const leaseExpiredAt = new Date(
     now.getTime() - ORGANIZATION_PURGE_CLAIM_LEASE_MS,
   );
-  return or(
-    and(
-      eq(organizationBilling.status, "disabled"),
-      lte(organizationBilling.purgeAfter, now),
-      or(
-        isNull(organizationBilling.checkoutAttemptExpiresAt),
-        lte(organizationBilling.checkoutAttemptExpiresAt, now),
+  const isNotOperatorOrganization = sql`not exists (
+    select 1 from ${operatorOrganization}
+    where ${operatorOrganization.organizationId} = ${organizationBilling.organizationId}
+  )`;
+  return and(
+    isNotOperatorOrganization,
+    or(
+      and(
+        eq(organizationBilling.status, "disabled"),
+        lte(organizationBilling.purgeAfter, now),
+        or(
+          isNull(organizationBilling.checkoutAttemptExpiresAt),
+          lte(organizationBilling.checkoutAttemptExpiresAt, now),
+        ),
       ),
-    ),
-    and(
-      eq(organizationBilling.status, "deleting"),
-      or(
-        isNull(organizationBilling.purgeStartedAt),
-        lte(organizationBilling.purgeStartedAt, leaseExpiredAt),
+      and(
+        eq(organizationBilling.status, "deleting"),
+        or(
+          isNull(organizationBilling.purgeStartedAt),
+          lte(organizationBilling.purgeStartedAt, leaseExpiredAt),
+        ),
       ),
     ),
   );

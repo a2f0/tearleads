@@ -49,7 +49,7 @@ instead of a fresh hook install. The API keeps its data in memory by default;
 | [`packages/crypto`](packages/crypto/README.md), [`packages/encoding`](packages/encoding/README.md), [`packages/validators`](packages/validators/README.md) | Cryptography, encoding, and validation support |
 | [`packages/sqlite-instance`](packages/sqlite-instance/README.md), [`packages/sqlite-worker`](packages/sqlite-worker/README.md) | SQLite WASM build and worker runtime |
 | [`packages/diagnostics`](packages/diagnostics/README.md), [`packages/loro`](packages/loro/README.md) | Error diagnostics and Loro build support |
-| [`packages/bob-and-alice`](packages/bob-and-alice/README.md), [`packages/test-utils`](packages/test-utils/README.md) | Multi-party keying scenarios and shared test helpers |
+| [`packages/bob-and-alice`](packages/bob-and-alice/README.md), [`packages/chaos-monkey`](packages/chaos-monkey/README.md), [`packages/test-utils`](packages/test-utils/README.md) | Multi-party keying scenarios, fault and restore scenarios, and shared test helpers |
 | [`packages/performance`](packages/performance/README.md) | SDK and database performance experiments |
 | [`packages/cli`](packages/cli/README.md) | `tearleads` command line built on the client SDK |
 | [`packages/keepass`](packages/keepass/README.md) | KeePass (`.kdbx`) reader behind the CLI's `restore-keepass` |

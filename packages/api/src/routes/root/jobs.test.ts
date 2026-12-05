@@ -5,7 +5,6 @@ import {
   jobRuns,
   type RootAuditAction,
   rootAuditEvents,
-  users,
 } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import {
@@ -16,6 +15,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { registerUser } from "../../../test/helpers/registerUser";
+import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
 import { routeApp } from "../../routeApp";
 
 const root = createTestUser();
@@ -66,7 +66,7 @@ beforeAll(async () => {
   await registerUser(member);
   await authenticate(root);
   await authenticate(member);
-  await db.update(users).set({ isRoot: true }).where(eq(users.id, root.userId));
+  await grantTestRootAccess(root);
 
   const [abandoned] = await db
     .insert(jobRuns)

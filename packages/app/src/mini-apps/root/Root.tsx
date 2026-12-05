@@ -50,8 +50,8 @@ function RootAccessGate({ isAuthenticated }: { isAuthenticated: boolean }) {
         <h2>Root</h2>
       </MiniAppSectionHeading>
       <MiniAppStatus>
-        This identity is not a platform operator. Root access is granted on the
-        server with the API CLI.
+        This identity is not a platform operator. Root access belongs to the
+        administrators of the operator organization.
       </MiniAppStatus>
     </MiniAppSection>
   );

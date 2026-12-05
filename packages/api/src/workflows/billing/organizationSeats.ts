@@ -17,6 +17,7 @@ import {
 import { listUsersReachableFromCurrentGroup } from "../organizations/principalReachability";
 import {
   licensedSeatCountChangeEventType,
+  operatorOrganizationSql,
   requiredLicensedSeatCount,
 } from "./organizationSeatCapacity";
 import { prioritizeSeatUserIds } from "./organizationSeatPriority";
@@ -37,6 +38,7 @@ interface BillingSeatSource {
 interface BillingSeatState {
   readonly adminGroupId: string;
   readonly hasStripeSubscription: boolean;
+  readonly isOperator: boolean;
   readonly organizationId: string;
   readonly memberGroupId: string;
   readonly status: OrganizationBillingStatus;
@@ -90,6 +92,7 @@ async function loadBillingSeatState(input: {
         organizationBillingStripeSeats.subscriptionItemId,
       stripePriceId: organizationBillingStripeSeats.priceId,
       adminGroupId: organizations.adminGroupId,
+      isOperator: operatorOrganizationSql(organizationBilling.organizationId),
       organizationId: organizationBilling.organizationId,
       memberGroupId: organizations.memberGroupId,
       status: organizationBilling.status,
@@ -484,6 +487,7 @@ export async function reconcileOrganizationBillingSeats(input: {
     await reconcileOrganizationStripeSeatState({
       executor: input.executor,
       hasStripeSubscription: billing.hasStripeSubscription,
+      isOperator: billing.isOperator,
       licensedSeatCount: requiredSeatCount,
       now,
       organizationId: input.organizationId,

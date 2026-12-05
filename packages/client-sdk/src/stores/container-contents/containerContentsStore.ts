@@ -22,6 +22,7 @@ import {
 } from "./operations/groupRewrapOperation";
 import { purgeContainer } from "./operations/purgeContainerOperation";
 import { chainPurgeAfterScopeMoves } from "./operations/purgeMoveSettlementOperation";
+import { createContainerRecoveryMethods } from "./operations/recoveryOperations";
 import { setContainerIcon } from "./operations/setContainerIconOperation";
 import { setContainerPrimaryDocument } from "./operations/setContainerPrimaryDocumentOperation";
 import {
@@ -414,6 +415,7 @@ function createContainerContentsStoreEntry(
     },
     store: {
       ...writeMethods,
+      ...createContainerRecoveryMethods(state),
       ...createTreeRefreshMethods(state, syncAgent),
       // Force an on-demand local SQLite re-read (see the interface doc): arm the
       // gate refreshLocalContainerStates otherwise requires, which the runtime

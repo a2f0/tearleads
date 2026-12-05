@@ -5,6 +5,7 @@ import {
   documentHistoryUpdates,
   documents,
 } from "../../../sqlite/schema/documentRecordSchema";
+import { parseSyncRefusalCode } from "../../../sync/syncAttention";
 import type {
   DocumentRecord,
   SelectedDocumentRecordRow,
@@ -32,6 +33,7 @@ export const documentRecordSelection = {
   peerSalt: documents.peerSalt,
   committedVersion: documents.committedVersion,
   pullContinuation: documents.pullContinuation,
+  syncFailureCode: documents.syncFailureCode,
 };
 
 export function mapSelectedDocumentRecord(
@@ -72,6 +74,11 @@ export function mapSelectedDocumentRecord(
 
   if (row.committedVersion !== null) {
     record.committedVersion = row.committedVersion;
+  }
+
+  const syncFailureCode = parseSyncRefusalCode(row.syncFailureCode);
+  if (syncFailureCode !== null) {
+    record.syncFailureCode = syncFailureCode;
   }
 
   const pullContinuation = deserializeDocumentSyncPullContinuation(

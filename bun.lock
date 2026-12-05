@@ -55,8 +55,6 @@
       "dependencies": {
         "@aws-sdk/client-s3": "3.1161.0",
         "@tearleads/api-shared": "workspace:*",
-        "@tearleads/crypto": "workspace:*",
-        "@tearleads/encoding": "workspace:*",
         "drizzle-orm": "0.45.4",
       },
       "devDependencies": {
@@ -218,6 +216,15 @@
         "@tearleads/crypto": "workspace:*",
         "@tearleads/loro": "workspace:*",
         "@tearleads/test-utils": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
+    "packages/chaos-monkey": {
+      "name": "@tearleads/chaos-monkey",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@tearleads/api": "workspace:*",
+        "@tearleads/bob-and-alice": "workspace:*",
         "@types/bun": "catalog:",
       },
     },
@@ -1140,6 +1147,8 @@
     "@tearleads/api-shared": ["@tearleads/api-shared@workspace:packages/api-shared"],
 
     "@tearleads/bob-and-alice": ["@tearleads/bob-and-alice@workspace:packages/bob-and-alice"],
+
+    "@tearleads/chaos-monkey": ["@tearleads/chaos-monkey@workspace:packages/chaos-monkey"],
 
     "@tearleads/cli": ["@tearleads/cli@workspace:packages/cli"],
 
