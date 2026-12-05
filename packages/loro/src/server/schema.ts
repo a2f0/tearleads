@@ -1,7 +1,6 @@
 import { type InferSelectModel, sql } from "drizzle-orm";
 import {
   bigint,
-  check,
   index,
   integer,
   pgTable,
@@ -44,11 +43,7 @@ export const documentUpdates = pgTable(
     documentId: uuid("document_id").notNull(),
     accessEpoch: integer("access_epoch").notNull(),
     authorFingerprint: text("author_fingerprint").notNull(),
-    // Null only on a baseline segment that was staged before the request
-    // that committed it: its ciphertext stays in the row it was staged to
-    // (`document_baseline_segments`, keyed by this id), so committing a
-    // large baseline copies no payload under the document head lock.
-    encryptedData: text("encrypted_data"),
+    encryptedData: text("encrypted_data").notNull(),
     byteLength: integer("byte_length").notNull(),
     partialStartVersionVector: text("partial_start_version_vector").notNull(),
     partialEndVersionVector: text("partial_end_version_vector").notNull(),
@@ -57,41 +52,12 @@ export const documentUpdates = pgTable(
     // payload's own dependencies against.
     dependencyVersionVector: text("dependency_version_vector").notNull(),
     plaintextHash: text("plaintext_hash").notNull(),
-    // Set only on a segment of a rotation baseline, an ordered group of
-    // updates committed together that carry the document's whole history at
-    // the epoch a rotation opened: the group it belongs to and its place in
-    // it, as its writer signed them. What the group covers is read from its
-    // segments' spans, so no vector is stored.
-    baselineId: uuid("baseline_id"),
-    baselineSegmentIndex: integer("baseline_segment_index"),
-    // Set only on a baseline's final segment: how many segments the group
-    // has, and the signed digest of the ones before it.
-    baselineSegmentCount: integer("baseline_segment_count"),
-    baselineSegmentsDigest: text("baseline_segments_digest"),
-    // Set only on a baseline's final segment that signed one: its author's
-    // processed cursor. Updates committed at or before it need no coverage
-    // by the group.
-    baselineCoversThroughUpdateId: uuid("baseline_covers_through_update_id"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [
     index("document_updates_document_sequence_idx").on(
       table.documentId,
       table.sequence,
-    ),
-    // A document's baseline segments in commit order: what the redirect
-    // reads to find the latest whole group.
-    index("document_updates_baseline_idx")
-      .on(table.documentId, table.sequence)
-      .where(sql`${table.baselineId} is not null`),
-    // A group's segments by index; no two share a place. A baseline id is
-    // its writer's choice, so it names a group only within its document.
-    uniqueIndex("document_updates_baseline_segment_idx")
-      .on(table.documentId, table.baselineId, table.baselineSegmentIndex)
-      .where(sql`${table.baselineId} is not null`),
-    check(
-      "document_updates_payload_by_reference",
-      sql`${table.encryptedData} is not null or ${table.baselineId} is not null`,
     ),
   ],
 );

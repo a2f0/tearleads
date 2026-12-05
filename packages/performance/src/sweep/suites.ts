@@ -36,7 +36,6 @@ export const coreScenarios = [
   "nestedTree",
   "realtimeHints",
   "rotationHistory",
-  "stagedBaseline",
 ] as const;
 
 /** The scratch PostgreSQL database each probe measures against. */

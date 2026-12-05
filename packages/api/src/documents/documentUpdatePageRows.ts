@@ -8,12 +8,7 @@ import type { DocumentUpdateRecord } from "@tearleads/loro/server";
 import { eq, getTableColumns, inArray } from "drizzle-orm";
 
 /** A committed document update row with its encrypted payload. */
-export type StoredDocumentUpdate = Omit<
-  DocumentUpdateRecord,
-  "encryptedData"
-> & {
-  encryptedData: string;
-};
+export type StoredDocumentUpdate = DocumentUpdateRecord;
 
 /** Only call after selecting the prefix bounded by response byte floors. */
 export async function loadDocumentUpdatePageRows(
@@ -42,28 +37,6 @@ export type DocumentUpdatePageWriteHeader = NonNullable<
   Awaited<ReturnType<typeof loadDocumentUpdatePageRows>>[number]["writeHeader"]
 >;
 
-type LoadedDocumentUpdatePageRow = Awaited<
-  ReturnType<typeof loadDocumentUpdatePageRows>
->[number];
-
-function requireLoadedPageUpdate(
-  row: LoadedDocumentUpdatePageRow | undefined,
-  expectedSequence: number,
-  createConflictError: (message: string) => Error,
-): StoredDocumentUpdate {
-  if (!row || row.update.sequence !== expectedSequence) {
-    throw createConflictError(
-      "Document update changed while loading page; retry",
-    );
-  }
-  if (row.update.encryptedData === null) {
-    throw createConflictError(
-      "Document update payload is missing; run baseline retirement migration",
-    );
-  }
-  return { ...row.update, encryptedData: row.update.encryptedData };
-}
-
 export function selectLoadedPageUpdatesWithinBytes(input: {
   readonly afterSequence: number;
   readonly candidates: ReadonlyArray<{
@@ -76,19 +49,22 @@ export function selectLoadedPageUpdatesWithinBytes(input: {
     readonly sequence: number;
   }>;
   readonly maxSerializedBytes: number;
-  readonly rowsById: ReadonlyMap<string, LoadedDocumentUpdatePageRow>;
+  readonly rowsById: ReadonlyMap<
+    string,
+    Awaited<ReturnType<typeof loadDocumentUpdatePageRows>>[number]
+  >;
 }) {
   const writeHeaders = new Map<string, DocumentUpdatePageWriteHeader>();
   const loaded: StoredDocumentUpdate[] = [];
   for (const candidate of input.loadable) {
     const row = input.rowsById.get(candidate.id);
-    const update = requireLoadedPageUpdate(
-      row,
-      candidate.sequence,
-      input.createConflictError,
-    );
-    if (row?.writeHeader) writeHeaders.set(update.id, row.writeHeader);
-    loaded.push(update);
+    if (!row || row.update.sequence !== candidate.sequence) {
+      throw input.createConflictError(
+        "Document update changed while loading page; retry",
+      );
+    }
+    if (row.writeHeader) writeHeaders.set(row.update.id, row.writeHeader);
+    loaded.push(row.update);
   }
   const selected: StoredDocumentUpdate[] = [];
   let selectedBytes = 2; // JSON array brackets.

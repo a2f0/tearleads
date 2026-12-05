@@ -241,14 +241,15 @@ size or aggregate load across API replicas.
 ## Limits that trade write liveness
 
 The no-bricked-device invariant says no device may be unable to read or write
-because another device must write first. **No write-liveness exceptions
-remain.** No limit above makes a reader or writer wait on another device: a
-reader resolves a retired parent pin through retained history, and an update
-the reader's own Loro runtime cannot read holds back later updates only until
-the reader's own retries and restarts settle it
+because another device must write first. **Under an honest server, no
+write-liveness exceptions remain.** No limit above makes a reader or writer
+wait on another device: a reader resolves a retired parent pin through retained
+history, and an update the reader's own Loro runtime cannot read holds back
+later updates only until the reader's own retries and restarts settle it
 ([runtime attempts](#loro-runtime)).
 
-The invariant holds unconditionally across every mechanism in the protocol:
+Against an honest server, the invariant holds across every mechanism in the
+protocol:
 
 - **Carried descendant rekeys.** Every reachable organization tree fits the
   carried-rekey bound structurally. For single-path carried descendant rekeys,

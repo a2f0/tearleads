@@ -122,7 +122,9 @@ every remaining linked container's verified current KEK public key
 ([DocumentKeyringReachability](../../formal/document-sync/DocumentKeyringReachability.md)).
 No rotation baseline or empty-frontier proof is required. A link adds a
 container at the current `contentKeyEpoch` (wrapping the active DEK to the new
-target's KEK public key) without advancing the epoch.
+target's KEK public key) without advancing the epoch; the API unconditionally
+refuses any `document.link` request that attempts to advance `contentKeyEpoch`
+with `409`.
 
 Encrypted [Loro sync](./loro-e2ee-sync-protocol.md) uses
 `POST /documents/:documentId/sync`.
