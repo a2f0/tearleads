@@ -230,6 +230,7 @@ function buildDeviceApproverInput(
     identityTrustDomain,
     isCurrent: () =>
       signedIn() &&
+      database.status === "ready" &&
       database.execSql === execSql &&
       identity.snapshot === identitySnapshot,
     rootIdentity: {

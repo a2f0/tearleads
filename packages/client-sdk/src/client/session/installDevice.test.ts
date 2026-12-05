@@ -377,3 +377,81 @@ test("an unenrolled install removing another device still triggers personal-org 
     user.close();
   }
 });
+
+test("enrollDevice stops when database status leaves ready without replacing execSql", async () => {
+  for (const failedStatus of ["error", "terminated"] as const) {
+    const user = await createUser();
+    try {
+      const laptop = await user.install(`status-${failedStatus}`);
+      const rootSigningKeyPair = laptop.input.rootSigningKeyPair;
+      const rootRecoveryKeyPair = laptop.input.rootRecoveryKeyPair;
+      if (!rootSigningKeyPair || !rootRecoveryKeyPair) {
+        throw new Error("missing root keys");
+      }
+      const dbState = {
+        status: "ready" as "idle" | "ready" | "error" | "terminated",
+      };
+      let deferredCalls = 0;
+      let keyUpdates = 0;
+      const session = {} as Session;
+      const hooks = createInstallDeviceHooks({
+        api: {
+          ...user.server.api,
+          getUserDeviceChainResult: async (
+            chainUserId: string,
+            afterVersion?: number,
+            options?: {
+              readonly reportErrors?: boolean;
+              readonly signal?: AbortSignal;
+            },
+          ) => {
+            const page = await user.server.api.getUserDeviceChainResult(
+              chainUserId,
+              afterVersion,
+              options,
+            );
+            // Move database status out of `ready` while keeping the exact same
+            // `execSql` reference.
+            dbState.status = failedStatus;
+            return page;
+          },
+        } as unknown as ApiClient,
+        boundUserId: async () => laptop.input.userId,
+        database: {
+          execSql: laptop.input.execSql,
+          id: `status-${failedStatus}`,
+          get status() {
+            return dbState.status;
+          },
+        },
+        identityTrustDomain,
+        log: () => undefined,
+        onEnrollmentDeferred: () => {
+          deferredCalls += 1;
+        },
+        onUserEncryptionKeysChanged: () => {
+          keyUpdates += 1;
+        },
+        session: () => session,
+      });
+
+      await hooks.enrollDevice({
+        isCurrent: () => true,
+        rootIdentity: {
+          rootRecoveryPublicKey: rootRecoveryKeyPair.publicKey,
+          rootSigningPublicKey: rootSigningKeyPair.signingPublicKey,
+        },
+        rootRecoveryKeyPair,
+        rootSigningKeyPair,
+        userId: laptop.input.userId,
+      });
+
+      expect(user.server.commits).toBe(0);
+      expect(await laptop.stored()).toBeNull();
+      expect(deferredCalls).toBe(0);
+      expect(keyUpdates).toBe(0);
+    } finally {
+      user.close();
+    }
+  }
+});

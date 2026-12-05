@@ -92,14 +92,17 @@ export function createInstallDeviceHooks(
       };
     },
     /**
-     * Enrollment never decides a sign-in: an unreachable server is only
-     * logged, and a chain that fails verification is thrown to the session,
-     * which logs it as an error.
+     * Enrollment never decides a sign-in: an unreachable server or transient
+     * local database failure is only logged, and a chain that fails
+     * verification is thrown to the session, which records it as a security
+     * incident and logs it as an error.
      */
     async enrollDevice(input) {
       const ready = store();
       if (!ready) return;
       const { execSql } = ready;
+      const isDatabaseReady = () =>
+        database.status === "ready" && database.execSql === execSql;
       let enrolledKeyEpochSecrets: readonly Uint8Array[] | null = null;
       const outcome = await enrollUserDevice({
         ...input,
@@ -107,7 +110,7 @@ export function createInstallDeviceHooks(
         // Bound to this sign-in: a statement after it ends is refused.
         execSql: sessionLifetime(dependencies.session()).bind(execSql),
         identityTrustDomain: ready.identityTrustDomain,
-        isCurrent: () => input.isCurrent() && database.execSql === execSql,
+        isCurrent: () => input.isCurrent() && isDatabaseReady(),
         onEnrolledKeyEpochSecrets: (secrets) => {
           enrolledKeyEpochSecrets = secrets;
         },
@@ -116,7 +119,7 @@ export function createInstallDeviceHooks(
         const rootFingerprint = await toFingerprint(
           input.rootIdentity.rootSigningPublicKey,
         );
-        if (!input.isCurrent() || database.execSql !== execSql) return;
+        if (!input.isCurrent() || !isDatabaseReady()) return;
         dependencies.onUserEncryptionKeysChanged?.(
           { databaseId: database.id, rootFingerprint, userId: input.userId },
           secretKeys,
@@ -131,7 +134,7 @@ export function createInstallDeviceHooks(
         const rootFingerprint = await toFingerprint(
           input.rootIdentity.rootSigningPublicKey,
         );
-        if (input.isCurrent() && database.execSql === execSql) {
+        if (input.isCurrent() && isDatabaseReady()) {
           dependencies.onEnrollmentDeferred?.({
             databaseId: database.id,
             rootFingerprint,

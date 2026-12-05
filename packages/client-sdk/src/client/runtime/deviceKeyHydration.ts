@@ -150,6 +150,7 @@ async function hydrateEnrollmentKeys(input: {
   });
   if (
     input.isDisposed?.() ||
+    input.database.status !== "ready" ||
     input.database.execSql !== input.execSql ||
     !sameHydrationScope(input.currentScope(), input.scope)
   ) {

@@ -157,7 +157,7 @@ async function restoreIdentitySnapshot(
 
 export async function persistEnrolledDeviceIdentity(input: {
   readonly allowRecoveryReplacement?: boolean | undefined;
-  readonly database: Pick<Database, "execSql">;
+  readonly database: Pick<Database, "execSql" | "status">;
   readonly deviceKeys: UserDeviceKeys;
   readonly execSql: NonNullable<Database["execSql"]>;
   readonly identityTrustDomain: string;
@@ -180,7 +180,10 @@ export async function persistEnrolledDeviceIdentity(input: {
     signingPublicKey: input.rootSigningPublicKey,
   });
   const assertDbCurrent = () => {
-    if (input.database.execSql !== input.execSql) {
+    if (
+      input.database.status !== "ready" ||
+      input.database.execSql !== input.execSql
+    ) {
       throw new Unavailable("local database changed during enrollment");
     }
   };

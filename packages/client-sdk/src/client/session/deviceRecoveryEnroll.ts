@@ -21,7 +21,7 @@ const RECOVERY_TIMEOUT_MS = 30_000;
 
 export interface EnrollRecoveredDeviceInput {
   readonly api: ApiClient;
-  readonly database: Pick<Database, "execSql">;
+  readonly database: Pick<Database, "execSql" | "status">;
   readonly execSql: NonNullable<Database["execSql"]>;
   readonly identityTrustDomain: string;
   readonly label: string | null;
@@ -97,7 +97,10 @@ async function persistPendingRecoveredDevice(input: {
     userId: enrollmentInput.userId,
   };
   const assertDbCurrent = () => {
-    if (enrollmentInput.database.execSql !== enrollmentInput.execSql) {
+    if (
+      enrollmentInput.database.status !== "ready" ||
+      enrollmentInput.database.execSql !== enrollmentInput.execSql
+    ) {
       throw new Unavailable("local database changed during recovery");
     }
   };
@@ -359,7 +362,10 @@ export async function enrollRecoveredDeviceOnChain(
     api: input.api,
     execSql: input.execSql,
     identityTrustDomain: input.identityTrustDomain,
-    isCurrent: () => !signal.aborted,
+    isCurrent: () =>
+      !signal.aborted &&
+      input.database.status === "ready" &&
+      input.database.execSql === input.execSql,
     request: { reportErrors: false, signal },
     rootRecoveryKeyPair: input.rootRecoveryKeyPair,
     rootSigningKeyPair: input.rootSigningKeyPair,

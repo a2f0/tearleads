@@ -54,6 +54,7 @@ export async function retryInstallEnrollment(input: {
   const signedIn = input.session.captureSignIn();
   const isCurrent = () =>
     signedIn() &&
+    input.database.status === "ready" &&
     input.database.execSql === execSql &&
     input.identity.snapshot === identitySnapshot;
   const captured: { secrets: readonly Uint8Array[] | null } = { secrets: null };

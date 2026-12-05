@@ -3,12 +3,16 @@ import {
   generateSigningSeedAndKeyPair,
   KeyingVerificationError,
 } from "@tearleads/crypto";
+import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
 import {
   ChainServer,
   createUser,
   failure,
   identityTrustDomain,
 } from "../../../test/helpers/client/deviceEnrollmentFixtures";
+import { DatabaseUnavailableError } from "../../data/sqlite/availability/databaseUnavailable";
+import { createExecSql } from "../../data/sqlite/sqlExec";
+import { LocalSchemaMigrationLockTimeoutError } from "../../data/sqlite/sqlSchema";
 import {
   mayReplaceUserDeviceEnrollment,
   saveUserDeviceEnrollment,
@@ -355,6 +359,73 @@ test("work abandoned at the deadline cannot reject unobserved", async () => {
     expect(unhandled).toEqual([]);
   } finally {
     process.off("unhandledRejection", record);
+    user.close();
+  }
+});
+
+test("transient local SQLite errors defer enrollment without throwing", async () => {
+  const user = await createUser();
+  try {
+    const laptop = await user.install("sqlite-transient");
+    const transientErrors = [
+      new DatabaseUnavailableError("DB has been closed."),
+      new Error("Failed query: SELECT enrollment", {
+        cause: new Error(DATABASE_TRANSACTION_BUSY_MESSAGE),
+      }),
+      new LocalSchemaMigrationLockTimeoutError(5_000),
+    ];
+
+    for (const transientError of transientErrors) {
+      const failingExecSql = createExecSql({
+        exec: async () => {
+          throw transientError;
+        },
+      });
+      expect(
+        await enrollUserDevice({
+          ...laptop.input,
+          execSql: failingExecSql,
+        }),
+      ).toEqual({
+        status: "unavailable",
+        reason: transientError.message,
+      });
+    }
+
+    // If the sign-in ended before classification, a transient DB error still
+    // resolves as superseded rather than unavailable.
+    let current = true;
+    const endedExecSql = createExecSql({
+      exec: async () => {
+        current = false;
+        throw new DatabaseUnavailableError("Sign-in generation expired");
+      },
+    });
+    expect(
+      await enrollUserDevice({
+        ...laptop.input,
+        execSql: endedExecSql,
+        isCurrent: () => current,
+      }),
+    ).toEqual({ status: "superseded" });
+
+    // Non-transient local errors still throw rather than being masked.
+    const unexpectedError = new Error("SQLITE_CORRUPT: malformed database");
+    const corruptExecSql = createExecSql({
+      exec: async () => {
+        throw unexpectedError;
+      },
+    });
+    await expect(
+      enrollUserDevice({
+        ...laptop.input,
+        execSql: corruptExecSql,
+      }),
+    ).rejects.toBe(unexpectedError);
+
+    // Once the transient lock clears, the next sign-in enrolls normally.
+    expect((await laptop.enroll()).status).toBe("enrolled");
+  } finally {
     user.close();
   }
 });

@@ -62,6 +62,7 @@ export async function recoverAdvancedEpochKeys(input: {
   assertUserDeviceChainExtendsCheckpoint(input.progress, enrollment.checkpoint);
   const scopeCurrent = () =>
     !input.isDisposed?.() &&
+    input.database.status === "ready" &&
     input.database.execSql === execSql &&
     sameHydrationScope(input.currentScope(), input.scope);
   const assertScopeCurrent = () => {

@@ -13,7 +13,15 @@ import {
   userDeviceStateCheckpoint,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import type { ExecSql } from "../../data/sqlite/sqlSchema";
+import { isKeyingVerificationError } from "../../data/shared/securityIncidents";
+import {
+  isDatabaseTransactionBusyError,
+  isDatabaseUnavailableError,
+} from "../../data/sqlite/availability/databaseUnavailable";
+import {
+  type ExecSql,
+  isLocalSchemaMigrationLockTimeoutError,
+} from "../../data/sqlite/sqlSchema";
 import {
   type HeldUserDeviceEnrollment,
   loadUserDeviceEnrollment,
@@ -353,8 +361,9 @@ async function attemptOrReload(
 
 /**
  * Runs enrollment for one sign-in. It throws only for a chain that fails
- * verification, which the caller reports; an unreachable server or a sign-in
- * that ended is an outcome, not an error.
+ * verification, which the caller reports; an unreachable server, a transient
+ * local database lock/unavailability, or a sign-in that ended is an outcome,
+ * not an error.
  */
 export async function enrollUserDevice(
   caller: DeviceEnrollmentInput,
@@ -400,15 +409,29 @@ function resolveEnrollmentRootIdentity(
   };
 }
 
+function isTransientLocalDatabaseError(error: unknown): boolean {
+  return (
+    isDatabaseUnavailableError(error) ||
+    isDatabaseTransactionBusyError(error) ||
+    isLocalSchemaMigrationLockTimeoutError(error)
+  );
+}
+
 function classifyEnrollmentError(
   error: unknown,
   caller: DeviceEnrollmentInput,
 ): DeviceEnrollmentOutcome {
   // A chain that failed verification is evidence, whenever it surfaces.
-  if (error instanceof KeyingVerificationError) throw error;
+  if (isKeyingVerificationError(error)) throw error;
   if (!caller.isCurrent()) return SUPERSEDED;
-  if (error instanceof Unavailable) {
-    return { status: "unavailable", reason: error.message };
+  if (error instanceof Unavailable || isTransientLocalDatabaseError(error)) {
+    return {
+      status: "unavailable",
+      reason:
+        error instanceof Error && error.message.length > 0
+          ? error.message
+          : "local database is temporarily unavailable",
+    };
   }
   throw error;
 }
