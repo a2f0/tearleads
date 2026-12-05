@@ -2326,6 +2326,7 @@ export type components = {
                         addedAt: string;
                         deviceId: string;
                         encapsulationKeyFingerprint: string;
+                        encryptedDescriptor: string | null;
                         encryptedLabel: string | null;
                         signingKeyFingerprint: string;
                     } & {
@@ -2916,6 +2917,8 @@ export type components = {
             deviceId: string;
             /** @description Base64 ML-KEM-1024 public key of the new device. */
             encapsulationPublicKey: string;
+            /** @description The new device's platform and operating system, sealed under a key derived from the out-of-band pairing nonce, or null. The server cannot read it. */
+            sealedDescriptor: string | null;
             /** @description Base64 ML-DSA-87 signature by the new device proving possession of its signing private key. */
             selfSignature: string;
             /** @description Base64 ML-DSA-87 public key of the new device. */
@@ -3704,6 +3707,8 @@ export type components = {
             expiresAt: string;
             /** @description 128-bit hex identifier of the rendezvous. */
             pairingId: string;
+            /** @description The new device's sealed platform and operating system as it submitted them, or null. */
+            sealedDescriptor: string | null;
             /** @description Base64 ML-DSA-87 proof-of-possession signature. */
             selfSignature: string;
             /** @description Base64 ML-DSA-87 public key of the new device. */
@@ -5276,6 +5281,8 @@ export type components = {
             events: components["schemas"]["RootAuditEventResponse"][];
             /** @description Opaque cursor for the next page, or null at the end. */
             nextCursor: string | null;
+            /** @description The designated operator organization, whose roster profiles name its administrators (the operators); null when none is designated. */
+            operatorOrganizationId: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -6108,6 +6115,7 @@ export type components = {
                         addedAt: string;
                         deviceId: string;
                         encapsulationKeyFingerprint: string;
+                        encryptedDescriptor: string | null;
                         encryptedLabel: string | null;
                         signingKeyFingerprint: string;
                     } & {

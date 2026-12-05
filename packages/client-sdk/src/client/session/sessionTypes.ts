@@ -3,6 +3,7 @@ import type {
   EncapsulationKeyPair,
   SigningKeyPair,
   UserDeviceChainProgress,
+  UserDeviceDescriptor,
 } from "@tearleads/crypto";
 import type { DocumentProjectorRegistryInput } from "../../data/documents/documentKinds";
 import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
@@ -228,6 +229,13 @@ export interface RegisterIdentityOptions {
    * self name ("Peer 1 (You)").
    */
   readonly rosterProfileNickname?: string | undefined;
+  /**
+   * What this install is (platform and operating system), sealed into its
+   * genesis device entry for the user's own devices to read. Omitted or null
+   * records nothing. The operating system is trimmed; a descriptor that still
+   * cannot be sealed rejects with a RangeError before any request.
+   */
+  readonly deviceDescriptor?: UserDeviceDescriptor | null | undefined;
 }
 
 export interface UserSession {

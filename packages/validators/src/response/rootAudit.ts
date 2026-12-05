@@ -78,6 +78,12 @@ export const RootAuditEventsResponseSchema = loosePlainObject({
   events: arraySchema(RootAuditEventResponseSchema),
   /** Opaque cursor for the next page; null when the listing is exhausted. */
   nextCursor: z.string().nullable(),
+  /**
+   * The designated operator organization; null when none is designated. Its
+   * administrators hold root, so a client signed in to it can name operators
+   * from its roster profiles, which the server cannot read.
+   */
+  operatorOrganizationId: nonEmptyStringSchema.nullable(),
 });
 
 export type RootAuditEventsResponse = z.infer<

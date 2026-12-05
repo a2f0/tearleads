@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import {
   applyHighEntropyHints,
   formatIdentity,
-  parseBrowserFromUserAgent,
   parseOsFromUserAgent,
   resolveWindowsVersion,
   UNKNOWN_ENVIRONMENT_VALUE,
-} from "./environment";
+} from "../../../utils/userAgentOs";
+import { parseBrowserFromUserAgent } from "./environment";
 
 const USER_AGENTS = {
   androidChrome:

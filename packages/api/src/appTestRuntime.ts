@@ -5,6 +5,7 @@ import { runOrganizationPurgeMaintenance } from "./services/billing/organization
 import { getDefaultApiServiceRuntime } from "./services/runtime";
 
 export { initializeApiDatabase } from "@tearleads/api-shared/postgres";
+export { resetKeyValueStore } from "./adapters/keyValueStore";
 export { createSignedMemoryBlobObjectStore } from "./adapters/signedMemoryBlobObjectStore";
 export {
   createDestroySession,

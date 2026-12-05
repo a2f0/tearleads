@@ -1,101 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
-import type { DocumentStore } from "@tearleads/client-sdk";
-import type { Device } from "../harness/device";
+import { attachAndBind, readAttachmentText } from "../harness/attachments";
 import { readDocument } from "../harness/documentReads";
 import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
-import { until } from "../harness/until";
-import { type SharedDocument, World } from "../harness/world";
+import { World } from "../harness/world";
 
 let world: World | null = null;
 afterEach(() => {
   world?.dispose();
   world = null;
 });
-
-function bytesOf(text: string): Uint8Array<ArrayBuffer> {
-  return new Uint8Array(new TextEncoder().encode(text));
-}
-
-function decodeUtf8(bytes: Uint8Array | null): string | null {
-  return bytes ? new TextDecoder().decode(bytes) : null;
-}
-
-async function listServerAttachmentSlotIds(
-  device: Device,
-  documentId: string,
-): Promise<string[]> {
-  const bindings = await device.sdk.documents
-    .workflowRuntime()
-    .apiClient.listDocumentAttachments(documentId, { refresh: true });
-  return (bindings ?? []).map(({ slotId }) => slotId);
-}
-
-async function attachAndBind(
-  device: Device,
-  store: DocumentStore,
-  documentId: string,
-  name: string,
-  content: string,
-): Promise<string> {
-  store.attachFiles([
-    {
-      bytes: bytesOf(content),
-      mimeType: "text/plain",
-      name,
-    },
-  ]);
-  let slotId: string | undefined;
-  await until(() => {
-    slotId = store
-      .getSnapshot()
-      .attachments.find((item) => item.name === name)?.slotId;
-    return slotId !== undefined;
-  }, `${device.label} attachment slot ${name}`);
-  if (!slotId) throw device.failure(`missing slot for ${name}`);
-  const boundSlotId = slotId;
-  await until(
-    async () =>
-      (await listServerAttachmentSlotIds(device, documentId)).includes(
-        boundSlotId,
-      ),
-    `${device.label} binding for ${name}`,
-  );
-  await device.idle();
-  expect(store.getSnapshot().attachmentStatusBySlotId[boundSlotId]).toBe(
-    undefined,
-  );
-  return boundSlotId;
-}
-
-async function readAttachmentText(
-  device: Device,
-  worldRef: World,
-  document: SharedDocument,
-  name: string,
-): Promise<string> {
-  const store = await readDocument(device, worldRef.documentRef(document));
-  if (!store) throw device.failure("cannot open the document");
-  let storageKey: string | undefined;
-  await until(async () => {
-    const snapshot = store.getSnapshot();
-    const slot = snapshot.attachments.find((item) => item.name === name);
-    storageKey = slot
-      ? snapshot.attachmentStorageKeyBySlotId[slot.slotId]
-      : undefined;
-    if (storageKey) return true;
-    await store
-      .requestRemoteSyncAndWait(new AbortController().signal)
-      .catch(() => false);
-    return false;
-  }, `${device.label} attachment ${name} to hydrate`);
-  if (!storageKey) throw device.failure(`missing storage key for ${name}`);
-  const text = decodeUtf8(await device.sdk.blobs.store.readBytes(storageKey));
-  if (text === null) throw device.failure(`missing bytes for ${name}`);
-  return text;
-}
 
 // #3588 Option 2B + B1 end-to-end:
 // A document is linked across two folders with disjoint membership (Alice has

@@ -2,19 +2,34 @@ import type { RootRequestOutcome } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { describeRootFailure, describeThrown } from "../identities/rootDisplay";
 
-interface Page<Item> {
+interface Page<Item, Context> {
   readonly items: ReadonlyArray<Item>;
   readonly nextCursor: string | null;
+  /**
+   * Data about the whole listing that a page reports, such as the audit
+   * trail's operator organization. It lands only with the latest request's
+   * page, and a refresh, which clears the rows, keeps it until the next page.
+   */
+  readonly context?: Context;
 }
-export function useRootPage<Item>(
-  request: (cursor: string | null) => Promise<RootRequestOutcome<Page<Item>>>,
+export function useRootPage<Item, Context = never>(
+  request: (
+    cursor: string | null,
+  ) => Promise<RootRequestOutcome<Page<Item, Context>>>,
 ) {
   const [state, setState] = useState<{
     items: ReadonlyArray<Item>;
     nextCursor: string | null;
     loading: boolean;
     error: string | null;
-  }>({ items: [], nextCursor: null, loading: true, error: null });
+    context: Context | undefined;
+  }>({
+    items: [],
+    nextCursor: null,
+    loading: true,
+    error: null,
+    context: undefined,
+  });
   const sequence = useRef(0);
   const load = useCallback(
     async (cursor: string | null) => {
@@ -25,7 +40,7 @@ export function useRootPage<Item>(
         loading: true,
         error: null,
       }));
-      let result: RootRequestOutcome<Page<Item>>;
+      let result: RootRequestOutcome<Page<Item, Context>>;
       try {
         result = await request(cursor);
       } catch (error) {
@@ -46,6 +61,7 @@ export function useRootPage<Item>(
         nextCursor: page.nextCursor,
         loading: false,
         error: null,
+        context: page.context === undefined ? current.context : page.context,
       }));
     },
     [request],

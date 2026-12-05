@@ -8,6 +8,7 @@ import {
   insertRootAuditEvent,
   listRootAuditEvents,
 } from "../../workflows/root/auditEvents";
+import { loadOperatorOrganizationId } from "../../workflows/root/operatorOrganization";
 import { createDatabaseWorkflowService } from "../databaseWorkflowService";
 import type { ApiServiceRuntime } from "../runtime";
 
@@ -78,19 +79,23 @@ export async function listAuditEvents(
           parseRootAuditCursor,
           () => new RootAuditError("Invalid cursor", 400),
         );
-  const result = await listRootAuditEvents(runtime.db, {
-    afterEventId: cursor?.afterEventId,
-    limit: Math.min(
-      input.limit ?? DEFAULT_ROOT_AUDIT_PAGE_SIZE,
-      MAX_ROOT_AUDIT_PAGE_SIZE,
-    ),
-    subjectId: input.subjectId,
-  });
+  const [result, operatorOrganizationId] = await Promise.all([
+    listRootAuditEvents(runtime.db, {
+      afterEventId: cursor?.afterEventId,
+      limit: Math.min(
+        input.limit ?? DEFAULT_ROOT_AUDIT_PAGE_SIZE,
+        MAX_ROOT_AUDIT_PAGE_SIZE,
+      ),
+      subjectId: input.subjectId,
+    }),
+    loadOperatorOrganizationId(runtime.db),
+  ]);
   return {
     events: result.events,
     nextCursor:
       result.nextAfterEventId === null
         ? null
         : encodeCursor({ afterEventId: result.nextAfterEventId }),
+    operatorOrganizationId,
   };
 }

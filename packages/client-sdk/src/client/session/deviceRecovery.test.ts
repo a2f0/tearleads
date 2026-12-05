@@ -111,6 +111,7 @@ describe("recoverUserDeviceWithSeedPhrase", () => {
           {
             deviceId: oldDevice.deviceId,
             encapsulationPublicKey: oldDevice.encapsulationKeyPair.publicKey,
+            descriptor: null,
             label: null,
             signingPublicKey: oldDevice.signingKeyPair.signingPublicKey,
           },
@@ -357,6 +358,7 @@ describe("recoverUserDeviceWithSeedPhrase", () => {
           {
             deviceId: chainDevice.deviceId,
             encapsulationPublicKey: chainDevice.encapsulationKeyPair.publicKey,
+            descriptor: null,
             label: null,
             signingPublicKey: chainDevice.signingKeyPair.signingPublicKey,
           },

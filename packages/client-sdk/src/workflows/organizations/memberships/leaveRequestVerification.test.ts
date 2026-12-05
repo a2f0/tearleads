@@ -128,12 +128,14 @@ test("device-signed leave requests require a matching active device on the membe
       {
         deviceId: activeDevice.deviceId,
         encapsulationPublicKey: activeDevice.encapsulationKeyPair.publicKey,
+        descriptor: null,
         label: "Laptop",
         signingPublicKey: activeDevice.signingKeyPair.signingPublicKey,
       },
       {
         deviceId: removedDevice.deviceId,
         encapsulationPublicKey: removedDevice.encapsulationKeyPair.publicKey,
+        descriptor: null,
         label: "Old Phone",
         signingPublicKey: removedDevice.signingKeyPair.signingPublicKey,
       },

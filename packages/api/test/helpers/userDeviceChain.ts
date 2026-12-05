@@ -51,6 +51,7 @@ export async function commitDeviceChange(
             signingPublicKey: change.add.signingKeyPair.signingPublicKey,
             encapsulationPublicKey: change.add.encapsulationKeyPair.publicKey,
             label: "Secondary",
+            descriptor: null,
           },
         ]
       : [],

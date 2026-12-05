@@ -1,5 +1,6 @@
 import { createMemoryBlobStore, Tearleads } from "@tearleads/client-sdk";
 import { PROVISIONED_SYSTEM_CONTAINER_SPECS } from "app/host/provisionedSystemContainers";
+import { cliDeviceDescriptor } from "./cliDeviceDescriptor";
 import type { LegalTermsAgreement } from "./legalTerms";
 import { openLocalDatabase } from "./localDatabase";
 import { type CliSession, LoginRefusedError, withSession } from "./session";
@@ -62,7 +63,10 @@ async function createAccount(input: RegisterInput): Promise<void> {
     );
     await sdk.session.bootstrapLocalRootContainer();
     const registered = await tracer.span("register", () =>
-      sdk.session.registerIdentity({ acceptedLegalTermsVersion }),
+      sdk.session.registerIdentity({
+        acceptedLegalTermsVersion,
+        deviceDescriptor: cliDeviceDescriptor(),
+      }),
     );
     if (!registered || "status" in registered) {
       throw new Error("The API did not register this recovery key.");

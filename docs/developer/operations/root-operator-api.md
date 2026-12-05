@@ -26,7 +26,7 @@ the client.
 | Page a scheduled job's runs newest first (optional `status`: `running`, `succeeded`, or `failed`, which includes abandoned runs) | `GET /root/jobs/:jobId/runs` |
 | Read one run with each step's status, duration, counts, and error, and the console output its steps wrote | `GET /root/jobs/:jobId/runs/:runId` |
 | Page pending blob deletion lifecycle metadata across organizations, ordered by blob ID (optional filters: `cursor`, `limit` default 50 / max 100, and exact `organizationId`) | `GET /root/blobs/pending-deletion` |
-| Page recorded operator actions newest first, optionally only those involving one identity or organization (`subjectId`) | `GET /root/audit-events` |
+| Page recorded operator actions newest first, optionally only those involving one identity or organization (`subjectId`); each page also names the designated operator organization (`operatorOrganizationId`) | `GET /root/audit-events` |
 | Suspend a non-root identity: refuse its sign-in and revoke every live session (409 for an administrator of the operator organization) | `PUT /root/identities/:userId/suspension` |
 | Lift a suspension so the identity's devices can sign in again | `DELETE /root/identities/:userId/suspension` |
 
@@ -75,7 +75,13 @@ organization's reserved Admins group at the group's current signed state, so:
   member without being an administrator confers nothing, nothing else confers
   root, and with no designated organization no identity holds it.
 - Every operator is on one roster and, as an administrator, can read its
-  roster profiles, so the root console can label operators from them.
+  roster profiles. Roster profiles are end-to-end encrypted, so the server
+  cannot name anyone; instead each audit page names the operator
+  organization, and while that is the signed-in organization the root
+  console's audit view names operators, and any other member an event
+  targets, from the profiles on the device. People choose their own profile
+  names, so each name is shown beside the key or ID it belongs to. Signed in
+  elsewhere, the view shows only keys and says where the names come from.
 - `requireRoot`, which runs after `requireAuth` on every route here, also
   applies the operator organization's per-member two-factor requirement: a
   session the organization requires a second factor of, and that did not pass

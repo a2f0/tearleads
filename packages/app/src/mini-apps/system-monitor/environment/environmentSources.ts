@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { ReadNativeBuildNumberFn } from "../../../host/AppHostConfig";
 import { useTearleadsExternalValue } from "../../../providers/sdk/useTearleadsSubscription";
 import { formatByteSize } from "../../../utils/formatByteSize";
-import { UNKNOWN_ENVIRONMENT_VALUE } from "./environment";
+import { UNKNOWN_ENVIRONMENT_VALUE } from "../../../utils/userAgentOs";
 
 /**
  * Reads of the live browser environment for the System Monitor.
@@ -14,7 +14,8 @@ import { UNKNOWN_ENVIRONMENT_VALUE } from "./environment";
  */
 
 /**
- * Navigator APIs lib.dom does not declare yet.
+ * Navigator APIs lib.dom does not declare yet (UA-CH lives with the parser in
+ * utils/userAgentOs.ts).
  *
  * Declared rather than cast at the call site, so these reads stay free of type
  * assertions (see scripts/checks/lintPackageAssertions.ts). It lives here, inside an
@@ -25,28 +26,12 @@ import { UNKNOWN_ENVIRONMENT_VALUE } from "./environment";
  * app-electrobun to fail on the very same file.
  */
 declare global {
-  /** User-Agent Client Hints returned by `getHighEntropyValues`. */
-  interface NavigatorUAHighEntropyValues {
-    readonly platformVersion?: string;
-  }
-
-  interface NavigatorUAData {
-    getHighEntropyValues(
-      hints: ReadonlyArray<string>,
-    ): Promise<NavigatorUAHighEntropyValues>;
-  }
-
   interface Navigator {
     /**
      * Approximate device RAM in GB. Chromium-only, and deliberately coarse: a
      * power of two, capped at 8.
      */
     readonly deviceMemory?: number;
-    /**
-     * Chromium-only. Carries the true OS version that Chromium freezes out of
-     * the user-agent string.
-     */
-    readonly userAgentData?: NavigatorUAData;
   }
 }
 

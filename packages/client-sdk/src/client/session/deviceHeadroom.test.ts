@@ -159,6 +159,7 @@ describe("device chain root-reserved headroom (#3619)", () => {
         new DataView(kemSeed.buffer).setUint32(0, retiredCounter);
         return {
           deviceId: crypto.randomUUID(),
+          descriptor: null,
           encapsulationPublicKey: generateKemKeyPair(kemSeed).publicKey,
           label: null,
           signingPublicKey,
@@ -177,6 +178,7 @@ describe("device chain root-reserved headroom (#3619)", () => {
           {
             deviceId: keeper.deviceId,
             encapsulationPublicKey: keeper.encapsulationKeyPair.publicKey,
+            descriptor: null,
             label: null,
             signingPublicKey: keeper.signingKeyPair.signingPublicKey,
           },
@@ -301,6 +303,7 @@ describe("device chain root-reserved headroom (#3619)", () => {
             encapsulationPublicKey,
             expiresAt,
             pairingId,
+            sealedDescriptor: null,
             selfSignature,
             signingPublicKey,
           },
@@ -346,6 +349,7 @@ describe("device chain root-reserved headroom (#3619)", () => {
           expiresAt,
           pairingId,
           pairingNonceHex,
+          reportedDescriptor: null,
           sasCode: formatDevicePairingSasCode(commitmentHex),
           signingPublicKey,
         },

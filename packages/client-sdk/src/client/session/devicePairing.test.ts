@@ -7,6 +7,7 @@ import {
   formatDevicePairingToken,
   generateUserDeviceKeys,
   KeyingVerificationError,
+  sealDevicePairingDescriptor,
   signDevicePairingRequest,
   verifyDevicePairingApprovalTag,
 } from "@tearleads/crypto";
@@ -27,6 +28,7 @@ interface PairingServerRecord {
   encapsulationPublicKey: string;
   expiresAt: string;
   pairingId: string;
+  sealedDescriptor: string | null;
   selfSignature: string;
   signingPublicKey: string;
   completed?: {
@@ -79,6 +81,7 @@ function createInMemoryPairingRendezvous(
       encapsulationPublicKey,
       expiresAt,
       pairingId,
+      sealedDescriptor: null,
       selfSignature,
       signingPublicKey,
     });
@@ -116,6 +119,7 @@ function createInMemoryPairingRendezvous(
           encapsulationPublicKey: record.encapsulationPublicKey,
           expiresAt: record.expiresAt,
           pairingId: record.pairingId,
+          sealedDescriptor: record.sealedDescriptor,
           selfSignature: record.selfSignature,
           signingPublicKey: record.signingPublicKey,
         },
@@ -227,6 +231,64 @@ describe("client-sdk device rename and public-key pairing", () => {
           pairingNonceHex: session.pairingNonceHex,
         }),
       ).toBe(true);
+    } finally {
+      user.close();
+    }
+  });
+
+  test("the approver opens the reported descriptor and seals the confirmed one", async () => {
+    const user = await createUser();
+    const laptop = await user.install("descriptor-laptop");
+    try {
+      await laptop.enroll();
+      const { api, openNewDeviceSession, records } =
+        createInMemoryPairingRendezvous(laptop.input.api);
+      const laptopInput = { ...laptop.input, api };
+      const session = openNewDeviceSession();
+      const record = records.get(session.pairingId);
+      if (!record) throw new Error("expected pending record");
+      const seal = (pairingNonceHex: string) =>
+        sealDevicePairingDescriptor({
+          descriptor: { os: "iOS 19.1", platform: "ios" },
+          deviceId: session.device.deviceId,
+          pairingNonceHex,
+        });
+
+      // Sealed under any nonce but the scanned one, only the server wrote it.
+      record.sealedDescriptor = await seal(createDevicePairingNonceHex());
+      await expect(
+        inspectDevicePairing(laptopInput, session.token),
+      ).rejects.toBeInstanceOf(KeyingVerificationError);
+
+      record.sealedDescriptor = await seal(session.pairingNonceHex);
+      const inspected = await inspectDevicePairing(laptopInput, session.token);
+      if (inspected.status !== "ready") throw new Error("expected candidate");
+      expect(inspected.candidate.reportedDescriptor).toEqual({
+        os: "iOS 19.1",
+        platform: "ios",
+      });
+
+      expect(
+        await approveDevicePairing(laptopInput, inspected.candidate, {
+          descriptor: { os: "x".repeat(65), platform: "ios" },
+        }),
+      ).toMatchObject({ status: "unavailable" });
+      expect(
+        await approveDevicePairing(laptopInput, inspected.candidate, {
+          descriptor: { os: "  iPadOS 19.2 ", platform: "ios" },
+          label: "Tablet",
+        }),
+      ).toEqual({ deviceId: session.device.deviceId, status: "approved" });
+      expect(await listUserDevices(laptopInput)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ descriptor: null, isThisInstall: true }),
+          expect.objectContaining({
+            descriptor: { os: "iPadOS 19.2", platform: "ios" },
+            deviceId: session.device.deviceId,
+            label: "Tablet",
+          }),
+        ]),
+      );
     } finally {
       user.close();
     }

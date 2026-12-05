@@ -5,7 +5,11 @@ import { join } from "node:path";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { continuityDocuments, loadContinuityAssets } from "app/continuity";
 import { runCli } from "./cli";
-import { saveTestIdentity, testContext } from "./cli.testUtils";
+import {
+  saveTestIdentity,
+  serveCliTestApi,
+  testContext,
+} from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 
 let apiBaseUrl = "";
@@ -14,14 +18,10 @@ const created: string[] = [];
 
 beforeAll(async () => {
   await initializeApiDatabase();
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: (request) => {
-      const { pathname } = new URL(request.url);
-      requests.push(`${request.method} ${pathname}`);
-      return routeApp.fetch(request);
-    },
+  const server = serveCliTestApi((request) => {
+    const { pathname } = new URL(request.url);
+    requests.push(`${request.method} ${pathname}`);
+    return routeApp.fetch(request);
   });
   apiBaseUrl = server.url.origin;
 });

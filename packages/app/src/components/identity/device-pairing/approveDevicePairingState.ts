@@ -1,4 +1,8 @@
 import type { DevicePairingCandidate } from "@tearleads/client-sdk";
+import {
+  type DeviceDescriptorDraft,
+  draftFromDescriptor,
+} from "../device-descriptor/deviceDescriptorText";
 
 export type ApproveDevicePairingState =
   | { readonly status: "entering"; readonly error: string | null }
@@ -6,11 +10,14 @@ export type ApproveDevicePairingState =
   | {
       readonly status: "confirming";
       readonly candidate: DevicePairingCandidate;
+      /** What the user confirms: the candidate's report until they edit it. */
+      readonly descriptor: DeviceDescriptorDraft;
       readonly error: string | null;
     }
   | {
       readonly status: "approving";
       readonly candidate: DevicePairingCandidate;
+      readonly descriptor: DeviceDescriptorDraft;
       readonly request: symbol;
     }
   | { readonly status: "approved"; readonly deviceId: string };
@@ -27,6 +34,10 @@ export type ApproveDevicePairingEvent =
       readonly type: "inspect-failed";
       readonly request: symbol;
       readonly message: string;
+    }
+  | {
+      readonly type: "edit-descriptor";
+      readonly descriptor: DeviceDescriptorDraft;
     }
   | { readonly type: "approve"; readonly request: symbol }
   | {
@@ -50,7 +61,12 @@ function transitionFetching(
   event: ApproveDevicePairingEvent,
 ): ApproveDevicePairingState {
   if (event.type === "inspected" && state.request === event.request) {
-    return { candidate: event.candidate, error: null, status: "confirming" };
+    return {
+      candidate: event.candidate,
+      descriptor: draftFromDescriptor(event.candidate.reportedDescriptor),
+      error: null,
+      status: "confirming",
+    };
   }
   if (event.type === "inspect-failed" && state.request === event.request) {
     return { error: event.message, status: "entering" };
@@ -68,6 +84,7 @@ function transitionApproving(
   if (event.type === "approve-failed" && state.request === event.request) {
     return {
       candidate: state.candidate,
+      descriptor: state.descriptor,
       error: event.message,
       status: "confirming",
     };
@@ -84,9 +101,13 @@ export function transitionApproveDevicePairing(
     return { request: event.request, status: "fetching" };
   }
   if (state.status === "fetching") return transitionFetching(state, event);
+  if (state.status === "confirming" && event.type === "edit-descriptor") {
+    return { ...state, descriptor: event.descriptor };
+  }
   if (state.status === "confirming" && event.type === "approve") {
     return {
       candidate: state.candidate,
+      descriptor: state.descriptor,
       request: event.request,
       status: "approving",
     };

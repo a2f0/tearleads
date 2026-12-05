@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { formatDeviceDescriptor } from "../../../components/identity/device-descriptor/deviceDescriptorText";
 import { ApproveDevicePairingDialog } from "../../../components/identity/device-pairing/ApproveDevicePairingDialog";
 import {
   MiniAppActions,
@@ -215,6 +216,11 @@ function DeviceListItem({
           </MiniAppButton>
         </MiniAppActions>
       </div>
+      {device.descriptor && (
+        <div className="identity-manager-device-meta">
+          {formatDeviceDescriptor(device.descriptor)}
+        </div>
+      )}
       <div className="identity-manager-device-meta">
         ID: {shortDeviceId(device.deviceId)} · Added{" "}
         {formatAddedAt(device.addedAt)}

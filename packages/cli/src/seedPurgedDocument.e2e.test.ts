@@ -3,7 +3,11 @@ import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { getOrCreateDomainSyncCoordinator } from "@tearleads/client-sdk";
 import { continuityDocuments, loadContinuityAssets } from "app/continuity";
 import { runCli } from "./cli";
-import { saveTestIdentity, testContext } from "./cli.testUtils";
+import {
+  saveTestIdentity,
+  serveCliTestApi,
+  testContext,
+} from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
 import { withSession } from "./session";
@@ -18,49 +22,44 @@ test("verified purges and moves to newly created folders survive a seed retry", 
   let additionalFolderId = "";
   let invalidateProof = false;
   let beforeMissingHead: (() => Promise<void>) | undefined;
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: async (req) => {
-      const path = new URL(req.url).pathname;
-      if (limitUploads && path === "/blobs/stages/multipart" && ++uploads > 1)
-        return new Response(null, { status: 503 });
-      if (req.method === "POST" && path === "/documents") creates++;
-      const response = await routeApp.fetch(req);
-      if (
-        response.ok &&
-        purgedId.length > 0 &&
-        path === "/documents/writer-projections/query"
-      ) {
-        const body = (await response
-          .clone()
-          .json()
-          .catch(() => null)) as {
-          results?: Array<{
-            documentId?: string;
-            failure?: { status?: number };
-          }>;
-        } | null;
-        const missed = (body?.results ?? []).some(
-          (item) =>
-            item.documentId === purgedId && item.failure?.status === 404,
-        );
-        if (missed) {
-          const move = beforeMissingHead;
-          beforeMissingHead = undefined;
-          await move?.();
-        }
+  const server = serveCliTestApi(async (req) => {
+    const path = new URL(req.url).pathname;
+    if (limitUploads && path === "/blobs/stages/multipart" && ++uploads > 1)
+      return new Response(null, { status: 503 });
+    if (req.method === "POST" && path === "/documents") creates++;
+    const response = await routeApp.fetch(req);
+    if (
+      response.ok &&
+      purgedId.length > 0 &&
+      path === "/documents/writer-projections/query"
+    ) {
+      const body = (await response
+        .clone()
+        .json()
+        .catch(() => null)) as {
+        results?: Array<{
+          documentId?: string;
+          failure?: { status?: number };
+        }>;
+      } | null;
+      const missed = (body?.results ?? []).some(
+        (item) => item.documentId === purgedId && item.failure?.status === 404,
+      );
+      if (missed) {
+        const move = beforeMissingHead;
+        beforeMissingHead = undefined;
+        await move?.();
       }
-      if (
-        invalidateProof &&
-        response.ok &&
-        path === `/documents/${purgedId}/purge`
-      ) {
-        const proof = await response.json();
-        return Response.json({ ...proof, documentId: crypto.randomUUID() });
-      }
-      return response;
-    },
+    }
+    if (
+      invalidateProof &&
+      response.ok &&
+      path === `/documents/${purgedId}/purge`
+    ) {
+      const proof = await response.json();
+      return Response.json({ ...proof, documentId: crypto.randomUUID() });
+    }
+    return response;
   });
   try {
     const apiBaseUrl = server.url.origin;

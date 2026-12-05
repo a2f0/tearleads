@@ -6,6 +6,7 @@ import {
   continuityGroups,
   loadContinuityAssets,
 } from "app/continuity";
+import { serveCliTestApi } from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { memberRecoveryKey, seedRoster } from "./seedRoster";
 import { type CliSession, withSession } from "./session";
@@ -14,11 +15,7 @@ let apiBaseUrl = "";
 
 beforeAll(async () => {
   await initializeApiDatabase();
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: (request) => routeApp.fetch(request),
-  });
+  const server = serveCliTestApi((request) => routeApp.fetch(request));
   apiBaseUrl = server.url.origin;
 });
 

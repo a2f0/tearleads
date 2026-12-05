@@ -15,7 +15,10 @@ import {
 import { and, desc, eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
+import {
+  grantTestRootAccess,
+  testOperatorOrganization,
+} from "../../../test/helpers/rootOperator";
 import { createRouteApp, routeApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 
@@ -350,6 +353,15 @@ test("audit events page newest first and narrow to one subject", async () => {
       actorUserId: null,
     }),
   );
+});
+
+test("every audit page names the operator organization, whose roster names operators", async () => {
+  const { organizationId } = await testOperatorOrganization();
+  const response = await rootRequest("/root/audit-events?limit=1");
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    operatorOrganizationId: organizationId,
+  });
 });
 
 test("an invalid audit cursor is a bad request", async () => {

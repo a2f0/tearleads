@@ -49,12 +49,14 @@ async function createChainFixture() {
       {
         deviceId: phone.deviceId,
         encapsulationPublicKey: phone.encapsulationKeyPair.publicKey,
+        descriptor: null,
         label: "Phone",
         signingPublicKey: phone.signingKeyPair.signingPublicKey,
       },
       {
         deviceId: laptop.deviceId,
         encapsulationPublicKey: laptop.encapsulationKeyPair.publicKey,
+        descriptor: null,
         label: "Laptop",
         signingPublicKey: laptop.signingKeyPair.signingPublicKey,
       },

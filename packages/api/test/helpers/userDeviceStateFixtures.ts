@@ -53,6 +53,7 @@ export async function seedGenesisUserDeviceState(
         signingPublicKey: device.signingKeyPair.signingPublicKey,
         encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
         label: null,
+        descriptor: null,
       },
     ],
     removeDeviceIds: [],

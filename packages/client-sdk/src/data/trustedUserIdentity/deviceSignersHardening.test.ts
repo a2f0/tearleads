@@ -114,6 +114,7 @@ test("persisted peer device-chain checkpoints refuse rollback, erasure, and equi
         {
           deviceId: spareB.deviceId,
           encapsulationPublicKey: spareB.encapsulationKeyPair.publicKey,
+          descriptor: null,
           label: "fork-device",
           signingPublicKey: spareB.signingKeyPair.signingPublicKey,
         },

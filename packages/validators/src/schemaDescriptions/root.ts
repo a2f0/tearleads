@@ -177,7 +177,11 @@ describeSchema(RootAuditEventResponseSchema, "One recorded operator action.", {
 describeSchema(
   RootAuditEventsResponseSchema,
   "A page of recorded operator actions, newest first.",
-  { nextCursor: "Opaque cursor for the next page, or null at the end." },
+  {
+    nextCursor: "Opaque cursor for the next page, or null at the end.",
+    operatorOrganizationId:
+      "The designated operator organization, whose roster profiles name its administrators (the operators); null when none is designated.",
+  },
 );
 
 describeSchema(

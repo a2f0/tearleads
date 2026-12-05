@@ -4,6 +4,7 @@ import {
   computeDevicePairingCommitment,
   createDevicePairingNonceHex,
   generateUserDeviceKeys,
+  sealDevicePairingDescriptor,
   signDevicePairingRequest,
   verifyDevicePairingApprovalTag,
 } from "@tearleads/crypto";
@@ -26,7 +27,10 @@ beforeAll(async () => {
   await registerAndAuthenticate(carol);
 });
 
-function buildPairingRequest(device = generateUserDeviceKeys()) {
+function buildPairingRequest(
+  device = generateUserDeviceKeys(),
+  sealedDescriptor: string | null = null,
+) {
   const signingPublicKey = bytesToBase64(
     device.signingKeyPair.signingPublicKey,
   );
@@ -44,6 +48,7 @@ function buildPairingRequest(device = generateUserDeviceKeys()) {
     body: {
       deviceId: device.deviceId,
       encapsulationPublicKey,
+      sealedDescriptor,
       selfSignature,
       signingPublicKey,
     },
@@ -82,7 +87,13 @@ function postCompletePairing(
 
 describe("auth device pairing rendezvous routes", () => {
   test("full mutually-authenticated pairing flow succeeds and is single-use", async () => {
-    const { device, body } = buildPairingRequest();
+    const newDevice = generateUserDeviceKeys();
+    const sealedDescriptor = await sealDevicePairingDescriptor({
+      deviceId: newDevice.deviceId,
+      descriptor: { os: "iOS 19.1", platform: "ios" },
+      pairingNonceHex: createDevicePairingNonceHex(),
+    });
+    const { device, body } = buildPairingRequest(newDevice, sealedDescriptor);
     const createRes = await createPairingRequest(body, "198.51.100.1");
     expect(createRes.status).toBe(200);
     expect(createRes.headers.get("cache-control")).toBe("private, no-store");
@@ -124,10 +135,13 @@ describe("auth device pairing rendezvous routes", () => {
       encapsulationPublicKey: string;
       expiresAt: string;
       pairingId: string;
+      sealedDescriptor: string | null;
       selfSignature: string;
       signingPublicKey: string;
     };
     expect(fetched.deviceId).toBe(device.deviceId);
+    // The server relays the sealed descriptor verbatim; it cannot open it.
+    expect(fetched.sealedDescriptor).toBe(sealedDescriptor);
     expect(
       computeDevicePairingCommitment({
         deviceId: fetched.deviceId,
@@ -269,6 +283,10 @@ describe("auth device pairing rendezvous routes", () => {
       "198.51.100.2",
     );
     expect(badCreateRes.status).toBe(400);
+    const { sealedDescriptor: _omitted, ...withoutDescriptor } = badBody;
+    expect(
+      (await createPairingRequest(withoutDescriptor, "198.51.100.2")).status,
+    ).toBe(400);
 
     // Create a legitimate pending session for negative authorization checks.
     const { device, body } = buildPairingRequest();

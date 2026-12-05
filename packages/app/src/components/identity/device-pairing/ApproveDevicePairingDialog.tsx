@@ -29,6 +29,11 @@ import {
   useModalEscapeAndFocusRestore,
 } from "../../mini-app/MiniAppLayout";
 import { QrScanControl, type QrScanCopy } from "../../shared/QrScanControl";
+import { DeviceDescriptorFields } from "../device-descriptor/DeviceDescriptorFields";
+import {
+  type DeviceDescriptorDraft,
+  descriptorFromDraft,
+} from "../device-descriptor/deviceDescriptorText";
 import {
   type ApproveDevicePairingEvent,
   INITIAL_APPROVE_DEVICE_PAIRING_STATE,
@@ -127,11 +132,15 @@ function useApproveDevicePairingActions(
   );
 
   const runApprove = useCallback(
-    async (candidate: DevicePairingCandidate) => {
+    async (
+      candidate: DevicePairingCandidate,
+      descriptor: DeviceDescriptorDraft,
+    ) => {
       const request = Symbol("approve-pairing");
       dispatch({ request, type: "approve" });
       try {
         const outcome = await tearleads.devices.approvePairing(candidate, {
+          descriptor: descriptorFromDraft(descriptor),
           label: label.trim() || null,
         });
         if (outcome.status === "approved") {
@@ -246,20 +255,24 @@ function ConfirmDeviceForm({
   approving,
   cancelRef,
   candidate,
+  descriptorDraft,
   error,
   label,
   onApprove,
   onBack,
+  onDescriptorChange,
   onLabelChange,
   titleId,
 }: {
   readonly approving: boolean;
   readonly cancelRef: RefObject<HTMLButtonElement | null>;
   readonly candidate: DevicePairingCandidate;
+  readonly descriptorDraft: DeviceDescriptorDraft;
   readonly error: string | null;
   readonly label: string;
   readonly onApprove: () => void;
   readonly onBack: () => void;
+  readonly onDescriptorChange: (draft: DeviceDescriptorDraft) => void;
   readonly onLabelChange: (value: string) => void;
   readonly titleId: string;
 }) {
@@ -292,6 +305,12 @@ function ConfirmDeviceForm({
           value={label}
         />
       </MiniAppField>
+      <DeviceDescriptorFields
+        disabled={approving}
+        draft={descriptorDraft}
+        onChange={onDescriptorChange}
+        reported={candidate.reportedDescriptor !== null}
+      />
       {error && (
         <MiniAppStatus role="alert" tone="error">
           {error}
@@ -367,13 +386,17 @@ function ApproveDevicePairingDialogContent({
             approving={state.status === "approving"}
             cancelRef={cancelRef}
             candidate={state.candidate}
+            descriptorDraft={state.descriptor}
             error={state.status === "confirming" ? state.error : null}
             label={label}
-            onApprove={() => void runApprove(state.candidate)}
+            onApprove={() => void runApprove(state.candidate, state.descriptor)}
             onBack={() => {
               dispatch({ type: "reset" });
               setLabel("");
             }}
+            onDescriptorChange={(descriptor) =>
+              dispatch({ descriptor, type: "edit-descriptor" })
+            }
             onLabelChange={setLabel}
             titleId={titleId}
           />

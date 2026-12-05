@@ -16,6 +16,7 @@ import {
   ML_KEM1024_PUBLIC_KEY_BYTES,
 } from "./util/protocol";
 import {
+  MAX_USER_DEVICE_DESCRIPTOR_BYTES,
   MAX_USER_DEVICE_LABEL_BYTES,
   MAX_USER_DEVICE_STATE_VERSION,
   MAX_USER_DEVICES,
@@ -38,10 +39,21 @@ const AES_GCM_IV_BYTES = 12;
 const AES_GCM_TAG_BYTES = 16;
 const SIGNED_AT_LENGTH = 24;
 
+/**
+ * A device's platform and operating system, sealed for the user's devices (in
+ * a state) or for the approving device (in a pairing rendezvous), or null.
+ */
+export const sealedUserDeviceDescriptorSchema = boundedStringSchema(
+  base64Length(
+    SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES + MAX_USER_DEVICE_DESCRIPTOR_BYTES,
+  ),
+).nullable();
+
 const UserDeviceEntrySchema = loosePlainObject({
   addedAt: boundedStringSchema(SIGNED_AT_LENGTH),
   deviceId: uuidV4StringSchema,
   encapsulationKeyFingerprint: sha256HexStringSchema,
+  encryptedDescriptor: sealedUserDeviceDescriptorSchema,
   encryptedLabel: boundedStringSchema(
     base64Length(
       SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES + MAX_USER_DEVICE_LABEL_BYTES,

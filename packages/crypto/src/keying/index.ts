@@ -265,6 +265,10 @@ export {
   verifyDevicePairingRequest,
 } from "./userDeviceState/devicePairing";
 export {
+  openDevicePairingDescriptor,
+  sealDevicePairingDescriptor,
+} from "./userDeviceState/devicePairingDescriptor";
+export {
   advanceUserDeviceChain,
   assertUserDeviceChainExtendsCheckpoint,
   resolveUserDeviceSigner,
@@ -272,6 +276,13 @@ export {
   userDeviceStateCheckpoint,
   verifyUserDeviceChain,
 } from "./userDeviceState/userDeviceChain";
+export {
+  normalizeUserDeviceDescriptor,
+  openUserDeviceDescriptor,
+  USER_DEVICE_PLATFORMS,
+  type UserDeviceDescriptor,
+  type UserDevicePlatform,
+} from "./userDeviceState/userDeviceDescriptor";
 export {
   deriveUserRecipientKeyEpochId,
   normalizeReferencedUserDeviceHead,
