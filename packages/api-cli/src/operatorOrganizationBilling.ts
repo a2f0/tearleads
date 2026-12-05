@@ -168,7 +168,7 @@ export async function assertBillingDesignatable(
       `Organization ${organizationId} has a trial or sync seats; designate an organization before starting its trial`,
     );
   }
-  if (!(DESIGNATABLE_STATUSES as readonly string[]).includes(billing.status)) {
+  if (!DESIGNATABLE_STATUSES.some((status) => status === billing.status)) {
     throw new Error(
       `Organization ${organizationId} is ${billing.status}; designate an organization that has not been funded`,
     );
