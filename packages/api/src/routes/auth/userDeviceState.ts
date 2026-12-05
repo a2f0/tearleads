@@ -68,7 +68,7 @@ export function createUserDeviceStateRoute({
           runtime,
           sessions,
           {
-            sessionDeviceId: c.get("session").deviceId,
+            sessionDeviceId: c.get("session").deviceId ?? null,
             sessionToken: c.get("sessionToken"),
             userId: c.get("session").userId,
           },

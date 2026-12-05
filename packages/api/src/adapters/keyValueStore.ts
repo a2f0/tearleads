@@ -9,6 +9,7 @@ import {
   inMemoryExpire,
   inMemoryGet,
   inMemoryGetDel,
+  inMemoryIncrementWindow,
   inMemorySadd,
   inMemorySet,
   inMemorySetKeepTtl,
@@ -53,6 +54,16 @@ export async function getdel(key: string): Promise<string | null> {
     return keyValueStoreStub().getdel(key);
   }
   return inMemoryGetDel(key);
+}
+
+export async function incrementWindow(
+  key: string,
+  windowSeconds: number,
+): Promise<number> {
+  if (isWorkerEnvironment()) {
+    return keyValueStoreStub().incrementWindow(key, windowSeconds);
+  }
+  return inMemoryIncrementWindow(key, windowSeconds);
 }
 
 export async function del(key: string): Promise<void> {

@@ -40,7 +40,11 @@ export async function enrolledUser() {
   chain.secrets[0] = user.userKeyEpochSecret;
   const laptop = user.device;
   const phone = generateUserDeviceKeys();
-  const caller = { sessionToken: "caller-token", userId };
+  const caller = {
+    sessionDeviceId: null,
+    sessionToken: "caller-token",
+    userId,
+  };
   const noSessions: UserDeviceSessionStore = {
     destroyUserSession: async () => true,
     listUserSessions: async () => [],

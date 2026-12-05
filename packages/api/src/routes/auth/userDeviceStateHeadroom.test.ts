@@ -6,6 +6,7 @@ import {
   authorUserDeviceState,
   createUserKeyEpochSecret,
   generateUserDeviceKeys,
+  serializeKeyingCanonicalJson,
   sign,
   toFingerprint,
   type UserDeviceChainProgress,
@@ -194,6 +195,60 @@ test("API refuses device-signed commits past soft caps and allows root recovery 
     ),
   };
 
+  // First, prove version headroom independently of lifetime-device headroom:
+  // build a genuinely device-signed self-removal at version 7169 (adds 0
+  // devices, keyEpoch 2 <= 3584) so only the version headroom check can refuse
+  // it with 403.
+  const rootSelfRemoval = await authorUserDeviceState({
+    addDevices: [],
+    identity,
+    keyEpochSecrets: [alice.userKeyEpochSecret, createUserKeyEpochSecret()],
+    progress: progressAtCaps,
+    removeDeviceIds: [alice.device.deviceId],
+    signedAt: new Date().toISOString(),
+    signer: {
+      kind: "root",
+      signingPrivateKey: alice.signing.signingPrivateKey,
+    },
+  });
+  const { signature: _selfRemovalSig, ...selfRemovalUnsigned } =
+    rootSelfRemoval.bundle.link.state;
+  const deviceUnsignedAtCap = {
+    ...selfRemovalUnsigned,
+    signerDeviceId: alice.device.deviceId,
+    signerKeyFingerprint: activeDevice.signingKeyFingerprint,
+    signerKind: "device" as const,
+  };
+  const deviceSigningPayload = new TextEncoder().encode(
+    serializeKeyingCanonicalJson({
+      domain: "tearleads.keying.user-device-state-signing",
+      payload: {
+        ...deviceUnsignedAtCap,
+        devices: deviceUnsignedAtCap.devices.map((device) => ({ ...device })),
+      },
+    }),
+  );
+  const deviceSignedAtCap = {
+    ...deviceUnsignedAtCap,
+    signature: bytesToBase64(
+      sign(deviceSigningPayload, alice.device.signingKeyPair.signingPrivateKey),
+    ),
+  };
+  const refusedVersion = await commitUserDeviceState(
+    {
+      ...rootSelfRemoval.bundle,
+      link: {
+        ...rootSelfRemoval.bundle.link,
+        state: deviceSignedAtCap,
+      },
+    },
+    alice.token,
+  );
+  expect(refusedVersion.status).toBe(403);
+  expect(await refusedVersion.json()).toMatchObject({
+    code: "user_device_state_unauthorized",
+  });
+
   // Root recovery revokes the active device and enrolls a replacement into the
   // root-only headroom in a single state.
   const recovered = await authorUserDeviceState({
@@ -216,29 +271,6 @@ test("API refuses device-signed commits past soft caps and allows root recovery 
     },
   });
 
-  // A forged device-signed variant at MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION + 1
-  // is refused with 403 before accepting the root recovery.
-  const deviceHeader = {
-    ...recovered.bundle.link.state,
-    signerDeviceId: alice.device.deviceId,
-    signerKeyFingerprint: activeDevice.signingKeyFingerprint,
-    signerKind: "device" as const,
-  };
-  const refusedVersion = await commitUserDeviceState(
-    {
-      ...recovered.bundle,
-      link: {
-        ...recovered.bundle.link,
-        state: deviceHeader,
-      },
-    },
-    alice.token,
-  );
-  expect(refusedVersion.status).toBe(403);
-  expect(await refusedVersion.json()).toMatchObject({
-    code: "user_device_state_unauthorized",
-  });
-
   // The root-signed recovery succeeds inside the reserved headroom.
   const commitRes = await commitUserDeviceState(recovered.bundle, alice.token);
   expect(commitRes.status).toBe(200);
@@ -251,27 +283,57 @@ test("API refuses device-signed commits past soft caps and allows root recovery 
   });
 });
 
-test("device commit rate limit is isolated from root-session recovery", async () => {
+test("device commit rate limit isolates each device session from honest devices and root recovery", async () => {
   const bob = createTestUser();
   await registerAndAuthenticate(bob);
   const genesis = await loadVerifiedChain(bob);
-  const deviceToken = await signInAsDevice(bob.device);
 
   const identity = {
     userId: bob.userId,
     rootSigningPublicKey: bob.signing.signingPublicKey,
     rootRecoveryPublicKey: bob.kem.publicKey,
   };
+  const honestPhone = generateUserDeviceKeys();
   const replacement = generateUserDeviceKeys();
 
-  // Build one stale-head bundle and one forged root-signed bundle from the
-  // compromised device session to fill the device rate-limit bucket.
-  const staleBundle = (
+  // Pair an honest second device (`honestPhone`) alongside `bob.device`, then
+  // open separate device sessions for both.
+  const paired = await authorUserDeviceState({
+    addDevices: [
+      {
+        deviceId: honestPhone.deviceId,
+        encapsulationPublicKey: honestPhone.encapsulationKeyPair.publicKey,
+        label: null,
+        signingPublicKey: honestPhone.signingKeyPair.signingPublicKey,
+      },
+    ],
+    identity,
+    keyEpochSecrets: [bob.userKeyEpochSecret],
+    progress: genesis,
+    removeDeviceIds: [],
+    signedAt: new Date().toISOString(),
+    signer: {
+      deviceId: bob.device.deviceId,
+      kind: "device",
+      signingPrivateKey: bob.device.signingKeyPair.signingPrivateKey,
+    },
+  });
+  expect((await commitUserDeviceState(paired.bundle, bob.token)).status).toBe(
+    200,
+  );
+  const compromisedDeviceToken = await signInAsDevice(bob.device);
+  const honestPhoneToken = await signInAsDevice(honestPhone);
+  const afterPair = paired.progress;
+
+  // Build tampered device, forged root, and forged honest-phone payloads sent
+  // from the compromised device session: all must charge only the compromised
+  // device's own bucket.
+  const baseDeviceBundle = (
     await authorUserDeviceState({
       addDevices: [],
       identity,
       keyEpochSecrets: [bob.userKeyEpochSecret],
-      progress: genesis,
+      progress: afterPair,
       removeDeviceIds: [],
       signedAt: new Date().toISOString(),
       signer: {
@@ -282,22 +344,42 @@ test("device commit rate limit is isolated from root-session recovery", async ()
     })
   ).bundle;
   const tamperedDeviceBundle = {
-    ...staleBundle,
-    keyEnvelopes: staleBundle.keyEnvelopes.slice(1),
+    ...baseDeviceBundle,
+    keyEnvelopes: baseDeviceBundle.keyEnvelopes.slice(1),
   };
-  const { signature: _sig, ...unsigned } = staleBundle.link.state;
-  const forgedRootState = await signUserDeviceState(
-    {
-      ...unsigned,
-      signerDeviceId: null,
-      signerKeyFingerprint: genesis.rootSigningKeyFingerprint,
-      signerKind: "root",
-    },
-    bob.device.signingKeyPair.signingPrivateKey,
-  );
+  const { signature: _sig, ...unsigned } = baseDeviceBundle.link.state;
   const forgedRootBundle = {
-    ...staleBundle,
-    link: { ...staleBundle.link, state: forgedRootState },
+    ...baseDeviceBundle,
+    link: {
+      ...baseDeviceBundle.link,
+      state: await signUserDeviceState(
+        {
+          ...unsigned,
+          signerDeviceId: null,
+          signerKeyFingerprint: afterPair.rootSigningKeyFingerprint,
+          signerKind: "root",
+        },
+        bob.device.signingKeyPair.signingPrivateKey,
+      ),
+    },
+  };
+  const honestPhoneFp = await toFingerprint(
+    honestPhone.signingKeyPair.signingPublicKey,
+  );
+  const forgedPhoneBundle = {
+    ...baseDeviceBundle,
+    link: {
+      ...baseDeviceBundle.link,
+      state: await signUserDeviceState(
+        {
+          ...unsigned,
+          signerDeviceId: honestPhone.deviceId,
+          signerKeyFingerprint: honestPhoneFp,
+          signerKind: "device",
+        },
+        bob.device.signingKeyPair.signingPrivateKey,
+      ),
+    },
   };
 
   for (
@@ -305,25 +387,57 @@ test("device commit rate limit is isolated from root-session recovery", async ()
     attempt < USER_DEVICE_STATE_COMMIT_RATE_LIMIT_MAX_REQUESTS;
     attempt += 1
   ) {
-    // Alternate normal device commits and forged root commits from the device
-    // session: both must count against the device bucket, never the root bucket.
-    const payload = attempt % 2 === 0 ? tamperedDeviceBundle : forgedRootBundle;
-    const res = await commitUserDeviceState(payload, deviceToken);
+    const payload =
+      attempt % 3 === 0
+        ? tamperedDeviceBundle
+        : attempt % 3 === 1
+          ? forgedRootBundle
+          : forgedPhoneBundle;
+    const res = await commitUserDeviceState(payload, compromisedDeviceToken);
     expect(res.status).not.toBe(429);
   }
 
   // The compromised device session is now throttled.
   const throttled = await commitUserDeviceState(
     tamperedDeviceBundle,
-    deviceToken,
+    compromisedDeviceToken,
   );
   expect(throttled.status).toBe(429);
   expect(await throttled.json()).toEqual({
     error: "Too many device state updates; try again shortly",
   });
 
-  // A root session (deviceId === null) submitting a root-signed recovery state
-  // still succeeds immediately and revokes the compromised device.
+  // The honest second device's own session is unaffected and can revoke the
+  // compromised device immediately without needing the recovery phrase.
+  const epoch2 = createUserKeyEpochSecret();
+  const honestRevocation = await authorUserDeviceState({
+    addDevices: [],
+    identity,
+    keyEpochSecrets: [bob.userKeyEpochSecret, epoch2],
+    progress: afterPair,
+    removeDeviceIds: [bob.device.deviceId],
+    signedAt: new Date().toISOString(),
+    signer: {
+      deviceId: honestPhone.deviceId,
+      kind: "device",
+      signingPrivateKey: honestPhone.signingKeyPair.signingPrivateKey,
+    },
+  });
+  const revokedRes = await commitUserDeviceState(
+    honestRevocation.bundle,
+    honestPhoneToken,
+  );
+  expect(revokedRes.status).toBe(200);
+  expect(await revokedRes.json()).toEqual({
+    head: {
+      stateHash: honestRevocation.progress.stateHashes.at(-1),
+      userId: bob.userId,
+      version: 3,
+    },
+  });
+
+  // Root recovery in a root session (deviceId === null) is also isolated and
+  // succeeds immediately.
   const recovery = await authorUserDeviceState({
     addDevices: [
       {
@@ -334,9 +448,9 @@ test("device commit rate limit is isolated from root-session recovery", async ()
       },
     ],
     identity,
-    keyEpochSecrets: [bob.userKeyEpochSecret, createUserKeyEpochSecret()],
-    progress: genesis,
-    removeDeviceIds: [bob.device.deviceId],
+    keyEpochSecrets: [bob.userKeyEpochSecret, epoch2],
+    progress: honestRevocation.progress,
+    removeDeviceIds: [],
     signedAt: new Date().toISOString(),
     signer: {
       kind: "root",
@@ -349,7 +463,7 @@ test("device commit rate limit is isolated from root-session recovery", async ()
     head: {
       stateHash: recovery.progress.stateHashes.at(-1),
       userId: bob.userId,
-      version: 2,
+      version: 4,
     },
   });
 
@@ -364,7 +478,4 @@ test("device commit rate limit is isolated from root-session recovery", async ()
   }
   const rootThrottled = await commitUserDeviceState(recovery.bundle, bob.token);
   expect(rootThrottled.status).toBe(429);
-  expect(
-    bytesToBase64(replacement.signingKeyPair.signingPublicKey).length,
-  ).toBeGreaterThan(0);
 });

@@ -1,7 +1,13 @@
 import { db } from "@tearleads/api-shared/postgres";
 import type { BlobObjectStore } from "../adapters/blobObjectStore";
 import { createDefaultBlobObjectStore } from "../adapters/defaultBlobObjectStore";
-import { del, get, getdel, set } from "../adapters/keyValueStore";
+import {
+  del,
+  get,
+  getdel,
+  incrementWindow,
+  set,
+} from "../adapters/keyValueStore";
 import { publish } from "../adapters/pubSub";
 import { readApiIdentityTrustDomain } from "../apiIdentityTrustDomain";
 import {
@@ -17,6 +23,7 @@ export interface KeyValueStore {
   del: (key: string) => Promise<void>;
   get: (key: string) => Promise<string | null>;
   getdel: (key: string) => Promise<string | null>;
+  incrementWindow: (key: string, windowSeconds: number) => Promise<number>;
   set: (key: string, value: string, ttlSeconds?: number) => Promise<void>;
 }
 
@@ -50,7 +57,7 @@ function buildDefaultApiServiceRuntime(): ApiServiceRuntime {
     db,
     documentSyncCursorHmacKey: readDocumentSyncCursorHmacKey(),
     eventPublisher: { publish },
-    keyValueStore: { del, get, getdel, set },
+    keyValueStore: { del, get, getdel, incrementWindow, set },
     sessionTokenIssuer: { createSession, revokeSession: destroyUserSession },
   };
 }

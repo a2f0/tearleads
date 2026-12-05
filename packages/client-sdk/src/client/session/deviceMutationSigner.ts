@@ -58,7 +58,7 @@ export function resolveRecoveryTarget(
 export function resolveChainMutationSigner(
   input: DeviceEnrollmentInput,
   activeOwnDevice: EnrolledDeviceRecord | null,
-  planned?: PlannedDeviceChainMutation,
+  planned: PlannedDeviceChainMutation,
 ):
   | {
       readonly kind: "device";
@@ -69,9 +69,7 @@ export function resolveChainMutationSigner(
       readonly kind: "root";
       readonly signingPrivateKey: Uint8Array;
     } {
-  const requiresRoot = planned
-    ? requiresRootForDeviceChainMutation(planned)
-    : false;
+  const requiresRoot = requiresRootForDeviceChainMutation(planned);
   if (activeOwnDevice && !requiresRoot) {
     return {
       kind: "device",

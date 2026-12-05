@@ -243,9 +243,10 @@ Three routes, all behind a session
   what authorizes the change. A state that does not extend the head is 409,
   one its signer may not make (including a device-signed state inside the
   root-reserved headroom) is 403, rapid commits are rate-limited with 429
-  (with root-session root-signed recovery isolated in its own per-user bucket
-  so a compromised device cannot starve recovery), anything else invalid is
-  400, and the stored head sent again succeeds without change, so a lost
+  (with atomic fixed-window buckets isolated per device session and separately
+  for root-session root-signed recovery so a compromised device cannot starve
+  either an honest device revoking it or root recovery), anything else invalid
+  is 400, and the stored head sent again succeeds without change, so a lost
   response is retried safely.
 - `GET /auth/device-states/{userId}` serves any signed-in user a page of
   links, oldest first, and the head. `afterVersion` resumes after a version the

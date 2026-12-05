@@ -5,7 +5,6 @@ import type {
   UserDeviceKeysResponse,
 } from "@tearleads/validators/response";
 import { USER_DEVICE_CHAIN_PAGE_LIMIT } from "@tearleads/validators/util";
-import { z } from "zod";
 import {
   runCommitUserDeviceStateWorkflow,
   UserDeviceStateNotFoundError,
@@ -16,6 +15,7 @@ import {
   userExists,
 } from "../../workflows/auth/userDevices/store";
 import type { ApiServiceRuntime } from "../runtime";
+import { consumeFixedWindowQuota } from "./fixedWindowRateLimit";
 
 export {
   UserDeviceStateNotFoundError,
@@ -26,11 +26,6 @@ const USER_DEVICE_STATE_COMMIT_RATE_LIMIT_WINDOW_SECONDS = 60;
 export const USER_DEVICE_STATE_COMMIT_RATE_LIMIT_MAX_REQUESTS = 30;
 const USER_DEVICE_STATE_RATE_LIMIT_KEY_PREFIX = "user-device-state:rate:";
 
-const RateLimitBucketSchema = z.object({
-  count: z.number(),
-  resetAtMs: z.number(),
-});
-
 export class UserDeviceStateRateLimitError extends Error {
   readonly status = 429;
 
@@ -40,77 +35,47 @@ export class UserDeviceStateRateLimitError extends Error {
   }
 }
 
-const commitRateLimitQueues = new Map<string, Promise<void>>();
-
-async function serializeCommitRateLimitBucket<T>(
-  key: string,
-  operation: () => Promise<T>,
-): Promise<T> {
-  const previous = commitRateLimitQueues.get(key) ?? Promise.resolve();
-  let release: () => void = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const chained = previous.then(() => gate);
-  commitRateLimitQueues.set(key, chained);
-  await previous;
-  try {
-    return await operation();
-  } finally {
-    release();
-    if (commitRateLimitQueues.get(key) === chained) {
-      commitRateLimitQueues.delete(key);
-    }
+/**
+ * Isolates each device session (`device:<userId>:<sessionDeviceId>`) from
+ * every other active device and from root-session root-signed commits
+ * (`root:<userId>`), so a compromised active device cannot rate-limit-starve
+ * either an honest device revoking it or root recovery (#3619).
+ */
+function commitRateLimitKey(
+  caller: {
+    readonly sessionDeviceId: string | null;
+    readonly userId: string;
+  },
+  request: CommitUserDeviceStateRequest,
+): string {
+  if (caller.sessionDeviceId !== null) {
+    return `${USER_DEVICE_STATE_RATE_LIMIT_KEY_PREFIX}device:${caller.userId}:${caller.sessionDeviceId}`;
   }
+  if (request.link.state.signerKind === "root") {
+    return `${USER_DEVICE_STATE_RATE_LIMIT_KEY_PREFIX}root:${caller.userId}`;
+  }
+  const signerDevice = request.link.state.signerDeviceId ?? "unknown";
+  return `${USER_DEVICE_STATE_RATE_LIMIT_KEY_PREFIX}device-via-root:${caller.userId}:${signerDevice}`;
 }
 
-/**
- * Isolates root-session root-signed commits (such as cold recovery) from
- * device sessions and device-signed commits so a compromised active device
- * cannot rate-limit-starve recovery (#3619).
- */
 async function enforceCommitRateLimit(
   runtime: ApiServiceRuntime,
   caller: {
-    readonly sessionDeviceId?: string | null | undefined;
+    readonly sessionDeviceId: string | null;
     readonly userId: string;
   },
   request: CommitUserDeviceStateRequest,
 ): Promise<void> {
-  const lane =
-    caller.sessionDeviceId === null && request.link.state.signerKind === "root"
-      ? "root"
-      : "device";
-  const key = `${USER_DEVICE_STATE_RATE_LIMIT_KEY_PREFIX}${lane}:${caller.userId}`;
-  await serializeCommitRateLimitBucket(key, async () => {
-    const nowMs = Date.now();
-    const windowMs = USER_DEVICE_STATE_COMMIT_RATE_LIMIT_WINDOW_SECONDS * 1000;
-    const raw = await runtime.keyValueStore.get(key);
-    let count = 0;
-    let resetAtMs = nowMs + windowMs;
-    if (raw) {
-      try {
-        const parsed = RateLimitBucketSchema.safeParse(JSON.parse(raw));
-        if (parsed.success && parsed.data.resetAtMs > nowMs) {
-          count = parsed.data.count;
-          resetAtMs = parsed.data.resetAtMs;
-        }
-      } catch {
-        // Malformed bucket resets cleanly.
-      }
-    }
-    if (count >= USER_DEVICE_STATE_COMMIT_RATE_LIMIT_MAX_REQUESTS) {
-      throw new UserDeviceStateRateLimitError(
-        "Too many device state updates; try again shortly",
-      );
-    }
-    const ttlSeconds = Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000));
-    await runtime.keyValueStore.set(
-      key,
-      JSON.stringify({ count: count + 1, resetAtMs }),
-      ttlSeconds,
-    );
+  const allowed = await consumeFixedWindowQuota(runtime.keyValueStore, {
+    key: commitRateLimitKey(caller, request),
+    maxRequests: USER_DEVICE_STATE_COMMIT_RATE_LIMIT_MAX_REQUESTS,
+    windowSeconds: USER_DEVICE_STATE_COMMIT_RATE_LIMIT_WINDOW_SECONDS,
   });
+  if (!allowed) {
+    throw new UserDeviceStateRateLimitError(
+      "Too many device state updates; try again shortly",
+    );
+  }
 }
 
 /** The session operations a device removal needs. */
@@ -136,7 +101,7 @@ export async function commitUserDeviceState(
   runtime: ApiServiceRuntime,
   sessions: UserDeviceSessionStore,
   caller: {
-    readonly sessionDeviceId?: string | null | undefined;
+    readonly sessionDeviceId: string | null;
     readonly sessionToken: string;
     readonly userId: string;
   },
