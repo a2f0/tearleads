@@ -51,16 +51,14 @@ test("tablet launcher can move between side rail and bottom sheet", () => {
     expect(view.container.querySelector(".routed-pane-rail")).toBeNull();
 
     const menuButton = view.getByRole("button", { name: "Menu" });
-    expect(menuButton.getAttribute("aria-controls")).toBe("routed-pane-sheet");
+    const sheet = view.container.querySelector(".routed-pane-sheet");
+    expect(sheet?.id).toBeTruthy();
+    expect(menuButton.getAttribute("aria-controls")).toBe(sheet?.id ?? null);
     expect(menuButton.getAttribute("aria-expanded")).toBe("true");
     expect(
       document.activeElement?.classList.contains("routed-pane-sheet-tile"),
     ).toBe(true);
-    expect(
-      view.container
-        .querySelector(".routed-pane-sheet")
-        ?.getAttribute("data-open"),
-    ).toBe("true");
+    expect(sheet?.getAttribute("data-open")).toBe("true");
     expect(
       view.container.querySelector(
         ".routed-pane-sheet .routed-pane-placement-button",
@@ -118,9 +116,11 @@ test("mobile launcher stays at the bottom without a placement control", () => {
 
   try {
     expect(view.queryByRole("button", { name: /Move launcher to/ })).toBeNull();
+    const sheet = view.container.querySelector(".routed-pane-sheet");
+    expect(sheet?.id).toBeTruthy();
     expect(
       view.getByRole("button", { name: "Menu" }).getAttribute("aria-controls"),
-    ).toBe("routed-pane-sheet");
+    ).toBe(sheet?.id ?? null);
   } finally {
     view.unmount();
     restoreMatchMedia();

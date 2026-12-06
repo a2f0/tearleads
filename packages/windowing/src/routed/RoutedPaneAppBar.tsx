@@ -13,7 +13,6 @@ import {
   useWindowTitleBarActions,
 } from "../window/WindowMenuContext";
 import { WindowRefreshButton } from "../window/WindowRefreshButton";
-import { ROUTED_PANE_SIDEBAR_ID } from "./RoutedPaneSidebar";
 
 export function RoutedPaneAppBar({
   activeAppId,
@@ -21,6 +20,7 @@ export function RoutedPaneAppBar({
   onToggleSidebar,
   sidebarButtonRef,
   sidebarExpanded,
+  sidebarId,
   tier,
 }: {
   activeAppId: string;
@@ -28,6 +28,7 @@ export function RoutedPaneAppBar({
   onToggleSidebar: () => void;
   sidebarButtonRef?: RefObject<HTMLButtonElement | null> | undefined;
   sidebarExpanded: boolean;
+  sidebarId?: string | undefined;
   tier: RoutedLayoutTier;
 }) {
   const {
@@ -75,7 +76,7 @@ export function RoutedPaneAppBar({
         {hasSidebar && (
           <button
             ref={sidebarButtonRef}
-            aria-controls={ROUTED_PANE_SIDEBAR_ID}
+            aria-controls={sidebarId}
             aria-expanded={sidebarExpanded}
             aria-label={sidebarLabel}
             className="routed-pane-iconbutton"
