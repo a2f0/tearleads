@@ -1,0 +1,285 @@
+import { useId, useState } from "react";
+import {
+  MiniAppActions,
+  MiniAppButton,
+  MiniAppCheckbox,
+  MiniAppNoticeBanner,
+  MiniAppProgressBar,
+  MiniAppSection,
+  MiniAppSectionHeading,
+} from "../../../components/mini-app/MiniAppLayout";
+import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
+import { useSeedRunner } from "../../../providers/seed/SeedRunnerProvider";
+import {
+  isSeedRunnerBusy,
+  type SeedRunnerState,
+} from "../../../providers/seed/seedRunnerMachine";
+import { peerPaneLabel, usePaneSide } from "../../../shell/pane/dual-pane";
+
+function ActiveSeedRunBanner({
+  onCancel,
+  state,
+}: {
+  readonly onCancel: () => void;
+  readonly state: Extract<
+    SeedRunnerState,
+    { status: "running" | "cancelling" }
+  >;
+}) {
+  const label =
+    state.kind === "continuity"
+      ? "Seeding Continuity dataset"
+      : "Seeding Sync Refusals fixtures";
+  const hasProgress =
+    state.completed !== undefined &&
+    state.total !== undefined &&
+    state.total > 0;
+  const percent = hasProgress
+    ? Math.round(((state.completed ?? 0) / (state.total ?? 1)) * 100)
+    : 0;
+  const progressText = hasProgress
+    ? `${state.step} (${state.completed}/${state.total})`
+    : state.step;
+
+  return (
+    <div className="system-monitor-seed-status" role="status">
+      <MiniAppNoticeBanner
+        actions={
+          <MiniAppButton
+            disabled={state.status === "cancelling"}
+            onClick={onCancel}
+          >
+            {state.status === "cancelling" ? "Cancelling..." : "Cancel"}
+          </MiniAppButton>
+        }
+        description={progressText}
+        title={label}
+        tone="info"
+      />
+      <MiniAppProgressBar
+        label={label}
+        percent={percent}
+        tone={
+          state.status === "cancelling" || !hasProgress ? "muted" : "default"
+        }
+      />
+    </div>
+  );
+}
+
+function SeedRunStatusBanner({
+  onCancel,
+  onReset,
+  state,
+}: {
+  readonly onCancel: () => void;
+  readonly onReset: () => void;
+  readonly state: SeedRunnerState;
+}) {
+  switch (state.status) {
+    case "idle":
+    case "settling":
+      return null;
+    case "running":
+    case "cancelling":
+      return <ActiveSeedRunBanner onCancel={onCancel} state={state} />;
+    case "completed":
+      return (
+        <div className="system-monitor-seed-status">
+          <MiniAppNoticeBanner
+            description={state.details.join(" ")}
+            onDismiss={onReset}
+            title={state.summary}
+            tone="info"
+          />
+        </div>
+      );
+    case "cancelled":
+      return (
+        <div className="system-monitor-seed-status">
+          <MiniAppNoticeBanner
+            description={state.summary}
+            onDismiss={onReset}
+            title="Seeding cancelled"
+            tone="warning"
+          />
+        </div>
+      );
+    case "failed":
+      return (
+        <div className="system-monitor-seed-status">
+          <MiniAppNoticeBanner
+            description={state.error}
+            onDismiss={onReset}
+            title="Seeding failed"
+            tone="error"
+          />
+        </div>
+      );
+  }
+}
+
+function SyncRefusalsSeedSection({
+  canRunLocalOnly,
+  canRunRemote,
+  isRunning,
+  localBlockedReason,
+  onStart,
+  remoteBlockedReason,
+  requiresConfirmation,
+}: {
+  readonly canRunLocalOnly: boolean;
+  readonly canRunRemote: boolean;
+  readonly isRunning: boolean;
+  readonly localBlockedReason: string | null;
+  readonly onStart: (includeRemote: boolean) => void;
+  readonly remoteBlockedReason: string | null;
+  readonly requiresConfirmation: boolean;
+}) {
+  const [confirmed, setConfirmed] = useState(false);
+  const confirmCheckboxId = useId();
+  const allowed = !requiresConfirmation || confirmed;
+
+  return (
+    <MiniAppSection className="system-monitor-seed-section">
+      <MiniAppSectionHeading>
+        <h2>Sync Refusals &amp; Recovery Fixtures</h2>
+      </MiniAppSectionHeading>
+      <p className="system-monitor-seed-description">
+        Seeds live remote Trash and guide fixtures plus 15 inert local SQLite
+        refusal and recovery fixtures (and a device-local sync notice) so
+        Explorer, Outgoing, Recovery, Document Info, and Sync Status can be
+        inspected directly in this pane.
+      </p>
+      {requiresConfirmation ? (
+        <label
+          className="system-monitor-seed-option"
+          htmlFor={confirmCheckboxId}
+        >
+          <MiniAppCheckbox
+            checked={confirmed}
+            disabled={isRunning}
+            id={confirmCheckboxId}
+            onChange={(event) => setConfirmed(event.currentTarget.checked)}
+          />
+          <span>
+            I understand these developer fixtures modify this account&apos;s
+            local database and synced workspace.
+          </span>
+        </label>
+      ) : null}
+      {remoteBlockedReason ? (
+        <p className="system-monitor-seed-note">{remoteBlockedReason}</p>
+      ) : null}
+      {localBlockedReason && localBlockedReason !== remoteBlockedReason ? (
+        <p className="system-monitor-seed-note">{localBlockedReason}</p>
+      ) : null}
+      <MiniAppActions>
+        <MiniAppButton
+          disabled={!canRunRemote || !allowed}
+          onClick={() => onStart(true)}
+        >
+          Seed Sync Refusals
+        </MiniAppButton>
+        <MiniAppButton
+          disabled={!canRunLocalOnly || !allowed}
+          onClick={() => onStart(false)}
+        >
+          Seed Local Fixtures Only
+        </MiniAppButton>
+      </MiniAppActions>
+    </MiniAppSection>
+  );
+}
+
+export function SystemMonitorSeed() {
+  const hostConfig = useAppHostConfig();
+  const side = usePaneSide();
+  const peerLabel = peerPaneLabel(side);
+  const requiresConfirmation = !hostConfig.profile.features.manualSeeding;
+  const [shareWithPeer, setShareWithPeer] = useState(true);
+  const shareCheckboxId = useId();
+  const {
+    canRunContinuity,
+    canRunSyncRefusalsLocalOnly,
+    canRunSyncRefusalsRemote,
+    cancel,
+    continuityAssetsAvailable,
+    continuityBlockedReason,
+    peerSharingSupported,
+    reset,
+    startContinuitySeed,
+    startSyncRefusalsSeed,
+    state,
+    syncRefusalsLocalBlockedReason,
+    syncRefusalsRemoteBlockedReason,
+    verifiedPeerUserId: peerUserId,
+  } = useSeedRunner();
+
+  const isRunning = isSeedRunnerBusy(state);
+
+  return (
+    <div className="system-monitor-seed">
+      <SeedRunStatusBanner onCancel={cancel} onReset={reset} state={state} />
+
+      <MiniAppSection className="system-monitor-seed-section">
+        <MiniAppSectionHeading>
+          <h2>Continuity Dataset</h2>
+        </MiniAppSectionHeading>
+        <p className="system-monitor-seed-description">
+          Populates this pane with the pinned Continuity fixtures (8 contacts
+          with avatars, 5 notes, 16 structured files with attachments, and the
+          Family and Family Photos folders with a shared calendar). Runs are
+          idempotent and safe to resume after cancelling.
+        </p>
+        {peerSharingSupported && continuityAssetsAvailable ? (
+          <label
+            className="system-monitor-seed-option"
+            htmlFor={shareCheckboxId}
+          >
+            <MiniAppCheckbox
+              checked={shareWithPeer}
+              disabled={isRunning || !peerUserId}
+              id={shareCheckboxId}
+              onChange={(event) =>
+                setShareWithPeer(event.currentTarget.checked)
+              }
+            />
+            <span>
+              Share Family folders with {peerLabel} (adds {peerLabel} to Members
+              if needed)
+              {!peerUserId ? ` — waiting for ${peerLabel} to sign in` : ""}
+            </span>
+          </label>
+        ) : null}
+        {continuityBlockedReason ? (
+          <p className="system-monitor-seed-note">{continuityBlockedReason}</p>
+        ) : null}
+        <MiniAppActions>
+          <MiniAppButton
+            disabled={!canRunContinuity}
+            onClick={() =>
+              startContinuitySeed({
+                peerLabel,
+                shareFoldersWithUserId:
+                  peerSharingSupported && shareWithPeer ? peerUserId : null,
+              })
+            }
+          >
+            Seed Continuity Dataset
+          </MiniAppButton>
+        </MiniAppActions>
+      </MiniAppSection>
+
+      <SyncRefusalsSeedSection
+        canRunLocalOnly={canRunSyncRefusalsLocalOnly}
+        canRunRemote={canRunSyncRefusalsRemote}
+        isRunning={isRunning}
+        localBlockedReason={syncRefusalsLocalBlockedReason}
+        onStart={(includeRemote) => startSyncRefusalsSeed({ includeRemote })}
+        remoteBlockedReason={syncRefusalsRemoteBlockedReason}
+        requiresConfirmation={requiresConfirmation}
+      />
+    </div>
+  );
+}

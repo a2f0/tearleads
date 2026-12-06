@@ -30,6 +30,9 @@ async function createDistFixture(files: Record<string, string>): Promise<{
 
 test("buildServiceWorker generates the offline precache contract", async () => {
   const { cleanup, distUrl } = await createDistFixture({
+    "continuity/manifest.json": '{"files":[]}',
+    "continuity/tearleads/avatar-rosa-reyes.png": "png",
+    "continuity/tearleads/seed.json": "{}",
     "index-abc123.css": "body{}",
     "index-abc123.js": "console.log('app');",
     "index-abc123.js.map": "{}",
@@ -77,6 +80,7 @@ test("buildServiceWorker generates the offline precache contract", async () => {
     );
     expect(result.serviceWorkerSource).toContain('request.mode === "navigate"');
     expect(result.serviceWorkerSource).not.toContain("index-abc123.js.map");
+    expect(result.serviceWorkerSource).not.toContain("/continuity/");
     expect(result.precacheUrls).toContain(
       `${pdfRoot}/cmaps/UniJIS-UCS2-H.bcmap`,
     );

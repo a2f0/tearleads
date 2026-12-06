@@ -2,7 +2,11 @@ import {
   type ContainerNode,
   getOrCreateDomainSyncCoordinator,
 } from "@tearleads/client-sdk";
-import type { CliSession } from "./session";
+import {
+  type SeedSession,
+  throwIfSeedAborted,
+  waitForIdleWithAbort,
+} from "./seedSession";
 
 const FOLDER_SYNC_TIMEOUT_MS = 120_000;
 
@@ -25,16 +29,20 @@ export function unsyncedFoldersReason(
 
 /** Waits until the API holds every one of `folderIds`. */
 export async function waitForFoldersSynced(
-  session: CliSession,
+  session: SeedSession,
   nodes: () => readonly ContainerNode[],
   folderIds: readonly string[],
 ): Promise<void> {
+  throwIfSeedAborted(session.signal);
   const coordinator = getOrCreateDomainSyncCoordinator(
     session.sdk.runtime.input().state.domainScope,
   );
-  const idle = await coordinator.waitForIdle({
-    timeoutMs: FOLDER_SYNC_TIMEOUT_MS,
-  });
+  const idle = await waitForIdleWithAbort(
+    (options) => coordinator.waitForIdle(options),
+    FOLDER_SYNC_TIMEOUT_MS,
+    session.signal,
+  );
+  throwIfSeedAborted(session.signal);
   session.assertNoFailures();
   const reason = unsyncedFoldersReason(idle, nodes(), folderIds);
   if (reason !== null) {

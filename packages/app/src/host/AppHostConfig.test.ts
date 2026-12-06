@@ -54,11 +54,15 @@ test("app and demo profiles auto-provision identities", () => {
   }
 });
 
-test("only the demo profile seeds friendly peer identities", () => {
+test("only the demo profile seeds friendly peer identities and exposes manual seeding", () => {
   // The friendly peer bootstrap (auto-imported peer contact, "Peer N" self /
-  // org names) is demo-only sugar; the regular app keeps the neutral defaults.
+  // org names) and out-of-the-box manual seeding are demo-only sugar; the
+  // regular app keeps neutral defaults and gates seeding behind Developer Mode.
   expect(APP_HOST_PROFILES.app.features.seedPeerIdentities).toBe(false);
   expect(APP_HOST_PROFILES.demo.features.seedPeerIdentities).toBe(true);
+  expect(APP_HOST_PROFILES.app.features.manualSeeding).toBe(false);
+  expect(APP_HOST_PROFILES.demo.features.manualSeeding).toBe(true);
+  expect(APP_HOST_PROFILES.screenshot.features.manualSeeding).toBe(false);
 });
 
 test("screenshot profile defers registration until its fixture is restored", () => {

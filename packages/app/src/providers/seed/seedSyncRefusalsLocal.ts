@@ -5,16 +5,22 @@ import {
   ensureLocalSchemaMigrated,
   ensureSqlTables,
 } from "@tearleads/client-sdk/sqlite";
-import { captureContinuityScope, openReadyContainerTree } from "app/continuity";
+import { openReadyContainerTree } from "../../document-types/continuity/contactsContainer";
+import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
 import { deriveSeedUuid } from "./seedAccount";
+import { type SeedSession, throwIfSeedAborted } from "./seedSession";
 import {
-  REFUSAL_SCHEMA_COLUMNS as C,
   createOfflineLoroNote,
   type SeedSyncRefusalsLocalInput,
+  seedLocalSyncNotice,
   seedRecoveryFixtures,
 } from "./seedSyncRefusalsRecovery";
 import { SYNC_REFUSALS_NAMESPACE } from "./seedSyncRefusalsRemote";
-import type { CliSession } from "./session";
+import {
+  REFUSAL_SCHEMA_COLUMNS as C,
+  OUTBOUND_DOCUMENT_REFUSALS,
+  REFUSED_DOCUMENT_MOVES,
+} from "./seedSyncRefusalsSpecs";
 
 export interface SeedSyncRefusalsLocalResult {
   readonly blockedContainerCreateIds: {
@@ -38,89 +44,8 @@ export interface SeedSyncRefusalsLocalResult {
     readonly writeAccessDenied: string;
   };
   readonly fixtureCount: number;
+  readonly noticeId: string | null;
 }
-
-interface DocumentRefusalSpec {
-  readonly body: string;
-  readonly code: string;
-  readonly key: string;
-  readonly message: string;
-  readonly title: string;
-}
-
-const OUTBOUND_DOCUMENT_REFUSALS: readonly DocumentRefusalSpec[] = [
-  {
-    body: "Queued offline edit rejected because write access on this folder was revoked (403).",
-    code: "write_access_denied",
-    key: "write-access-denied",
-    message:
-      "Write access was revoked on this folder (403). Save a copy to a writable folder or discard local changes.",
-    title: "Refusal: Write Access Denied",
-  },
-  {
-    body: "Queued offline edit waiting until two-factor authentication is completed for this organization.",
-    code: "two_factor_required",
-    key: "two-factor-required",
-    message:
-      "This organization requires two-factor authentication before accepting edits (403).",
-    title: "Refusal: Two-Factor Required",
-  },
-  {
-    body: "Queued edit rejected with HTTP 413 because the encrypted update exceeded the server payload limit.",
-    code: "request_too_large",
-    key: "request-too-large",
-    message:
-      "Update payload exceeded the server size limit (413). Split the edit or save a trimmed copy.",
-    title: "Refusal: Request Too Large",
-  },
-  {
-    body: "Queued edit paused after repeated update-ID rekey attempts failed following lost acknowledgements.",
-    code: "rekey_attempts_exhausted",
-    key: "rekey-attempts-exhausted",
-    message:
-      "Repeated update ID rekey attempts were exhausted after lost acknowledgements.",
-    title: "Refusal: Rekey Attempts Exhausted",
-  },
-];
-
-interface RefusedMoveSpec {
-  readonly body: string;
-  readonly failureCode: string;
-  readonly key: string;
-  readonly lastError: string;
-  readonly title: string;
-}
-
-// Stored with sync_status = 'unavailable' so background move replay never
-// issues doomed network writes or overwrites the refusal code online while
-// still surfacing each typed refusal code in Explorer, Document Info, and
-// Outgoing (and remaining cancellable via Cancel move).
-const REFUSED_DOCUMENT_MOVES: readonly RefusedMoveSpec[] = [
-  {
-    body: "Move intent denied by the server because the destination folder is read-only or inaccessible.",
-    failureCode: "move_access_denied",
-    key: "move-access-denied",
-    lastError:
-      "Destination folder no longer grants write access for moving this document (403).",
-    title: "Refused Move: Access Denied",
-  },
-  {
-    body: "Move linked the destination folder but unlinking the source folder failed; cancel or retry from Explorer/Outgoing.",
-    failureCode: "move_partially_applied",
-    key: "move-partially-applied",
-    lastError:
-      "Document was linked to the destination, but unlinking the source folder failed.",
-    title: "Refused Move: Partially Applied",
-  },
-  {
-    body: "Target folder was deleted on the server before this offline move replayed.",
-    failureCode: "destination_deleted",
-    key: "move-destination-deleted",
-    lastError:
-      "Target folder was deleted on the server before this move could sync.",
-    title: "Refused Move: Destination Deleted",
-  },
-];
 
 async function ensureRefusalTables(execSql: ExecSql): Promise<void> {
   await ensureLocalSchemaMigrated(execSql);
@@ -131,11 +56,12 @@ async function ensureRefusalTables(execSql: ExecSql): Promise<void> {
     defineSqlTableSchema(clientSQLiteSchema.documentProjection),
     defineSqlTableSchema(clientSQLiteSchema.documentContainerProjection),
     defineSqlTableSchema(clientSQLiteSchema.localIntents),
+    defineSqlTableSchema(clientSQLiteSchema.localSyncNotices),
   ]);
 }
 
 async function seedQuarantinedDocument(
-  session: CliSession,
+  session: SeedSession,
   execSql: ExecSql,
   input: {
     readonly heldContainerId: string;
@@ -219,17 +145,19 @@ async function seedQuarantinedDocument(
 }
 
 async function seedDocumentSyncRefusals(
-  session: CliSession,
+  session: SeedSession,
   execSql: ExecSql,
   input: {
+    readonly assertActive: () => void;
     readonly heldContainerId: string;
     readonly signingPrivateKey: Uint8Array;
     readonly timestamp: string;
   },
 ) {
-  const { heldContainerId, signingPrivateKey, timestamp } = input;
+  const { assertActive, heldContainerId, signingPrivateKey, timestamp } = input;
   const localIds = new Map<string, string>();
   for (const spec of OUTBOUND_DOCUMENT_REFUSALS) {
+    assertActive();
     // Stored under the held path_too_deep folder with document_id = NULL so
     // remoteCreateGate defers online sync without creating server documents
     // or clearing these refusal codes.
@@ -243,6 +171,7 @@ async function seedDocumentSyncRefusals(
       timestamp,
       title: spec.title,
     });
+    assertActive();
     await execSql(
       `UPDATE documents
        SET ${C.docSyncCode} = ?,
@@ -253,6 +182,7 @@ async function seedDocumentSyncRefusals(
     );
     localIds.set(spec.code, note.localId);
   }
+  assertActive();
   const incomingQuarantinedLocalId = await seedQuarantinedDocument(
     session,
     execSql,
@@ -269,14 +199,16 @@ async function seedDocumentSyncRefusals(
 }
 
 async function seedRefusedDocumentMoves(
-  session: CliSession,
+  session: SeedSession,
   execSql: ExecSql,
   input: SeedSyncRefusalsLocalInput,
   timestamp: string,
+  assertActive: () => void,
 ) {
   const { signingPrivateKey, targetFolderId } = input;
   const localIds = new Map<string, string>();
   for (const spec of REFUSED_DOCUMENT_MOVES) {
+    assertActive();
     const documentId = deriveSeedUuid(
       signingPrivateKey,
       SYNC_REFUSALS_NAMESPACE,
@@ -292,6 +224,7 @@ async function seedRefusedDocumentMoves(
       timestamp,
       title: spec.title,
     });
+    assertActive();
     await execSql(
       `INSERT OR REPLACE INTO local_intents (
          ${C.intentId}, ${C.intentLane}, ${C.intentType}, ${C.intentSubjectId},
@@ -332,22 +265,29 @@ async function seedRefusedDocumentMoves(
 }
 
 async function seedBlockedFolderCreates(
-  session: CliSession,
+  session: SeedSession,
   execSql: ExecSql,
   input: SeedSyncRefusalsLocalInput,
   timestamp: string,
+  assertActive: () => void,
 ) {
   const { signingPrivateKey, targetFolderId } = input;
   const tree = await openReadyContainerTree(
     session.sdk,
     captureContinuityScope(session.sdk),
   );
+  assertActive();
   const foreignParentId = deriveSeedUuid(
     signingPrivateKey,
     SYNC_REFUSALS_NAMESPACE,
     "folder/blocked-foreign-parent",
   );
+  const [existingForeign] = await execSql(
+    `SELECT ${C.containerPk} FROM containers WHERE ${C.containerPk} = ? LIMIT 1`,
+    [foreignParentId],
+  );
   if (
+    !existingForeign &&
     !(await tree.createChild(targetFolderId, "Blocked Folder: Foreign Parent", {
       id: foreignParentId,
     }))
@@ -394,7 +334,13 @@ async function seedBlockedFolderCreates(
     SYNC_REFUSALS_NAMESPACE,
     "folder/blocked-path-too-deep",
   );
+  assertActive();
+  const [existingPathTooDeep] = await execSql(
+    `SELECT ${C.containerPk} FROM containers WHERE ${C.containerPk} = ? LIMIT 1`,
+    [pathTooDeepId],
+  );
   if (
+    !existingPathTooDeep &&
     !(await tree.createChild(targetFolderId, "Blocked Folder: Path Too Deep", {
       id: pathTooDeepId,
     }))
@@ -424,17 +370,46 @@ async function seedBlockedFolderCreates(
   };
 }
 
+function createLocalSeedContext(session: SeedSession): {
+  readonly assertActive: () => void;
+  readonly execSql: ExecSql;
+} {
+  const scope = captureContinuityScope(session.sdk);
+  const initialFingerprint = session.sdk.identity.signingFingerprint;
+  const assertActive = () => {
+    throwIfSeedAborted(session.signal);
+    if (
+      initialFingerprint !== null &&
+      session.sdk.identity.signingFingerprint !== initialFingerprint
+    ) {
+      throw new Error("The active signing identity changed during seeding.");
+    }
+    scope.assertCurrent();
+  };
+  assertActive();
+  const rawExecSql = session.sdk.database.requireExecSql("seed-sync-refusals");
+  // Proxy preserves ExecSql's rowMode overloads while enforcing assertActive
+  // immediately before every SQLite statement.
+  const execSql: ExecSql = new Proxy(rawExecSql, {
+    apply(target, thisArg, args) {
+      assertActive();
+      return Reflect.apply(target, thisArg, args);
+    },
+  });
+  return { assertActive, execSql };
+}
+
 /**
  * Populates 15 representative local SQLite sync refusal and recovery fixtures
- * inside an ephemeral offline session (after `sdk.session.setSyncEnabled(false)`).
- * Every seeded fixture is structured to remain inert during subsequent online
- * sync passes after `.tbu` restore.
+ * (+1 device-local `local_sync_notices` row when `includeLocalSyncNotice` is
+ * true) while offline (`sdk.session.setSyncEnabled(false)`). Every seeded
+ * fixture is structured to remain inert during subsequent online sync passes.
  */
 export async function seedSyncRefusalsLocalState(
-  session: CliSession,
+  session: SeedSession,
   input: SeedSyncRefusalsLocalInput,
 ): Promise<SeedSyncRefusalsLocalResult> {
-  const execSql = session.sdk.database.requireExecSql("seed-sync-refusals");
+  const { assertActive, execSql } = createLocalSeedContext(session);
   const timestamp = new Date().toISOString();
   const detachedOrganizationId = deriveSeedUuid(
     input.signingPrivateKey,
@@ -443,31 +418,48 @@ export async function seedSyncRefusalsLocalState(
   );
 
   await ensureRefusalTables(execSql);
+  assertActive();
 
   const blockedCreates = await seedBlockedFolderCreates(
     session,
     execSql,
     input,
     timestamp,
+    assertActive,
   );
+  assertActive();
   const recovery = await seedRecoveryFixtures(
     session,
     execSql,
     input,
     detachedOrganizationId,
     timestamp,
+    assertActive,
   );
+  assertActive();
   const docRefusals = await seedDocumentSyncRefusals(session, execSql, {
+    assertActive,
     heldContainerId: blockedCreates.pathTooDeep,
     signingPrivateKey: input.signingPrivateKey,
     timestamp,
   });
+  assertActive();
   const moves = await seedRefusedDocumentMoves(
     session,
     execSql,
     input,
     timestamp,
+    assertActive,
   );
+  assertActive();
+  const noticeId = input.includeLocalSyncNotice
+    ? await seedLocalSyncNotice(execSql, {
+        objectId: blockedCreates.pathTooDeep,
+        organizationId: input.organizationId,
+        signingPrivateKey: input.signingPrivateKey,
+        timestamp,
+      })
+    : null;
 
   return {
     blockedContainerCreateIds: {
@@ -491,6 +483,11 @@ export async function seedSyncRefusalsLocalState(
       writeAccessDenied: docRefusals.writeAccessDeniedLocalId,
     },
     fixtureCount:
-      blockedCreates.count + recovery.count + docRefusals.count + moves.count,
+      blockedCreates.count +
+      recovery.count +
+      docRefusals.count +
+      moves.count +
+      (noticeId ? 1 : 0),
+    noticeId,
   };
 }

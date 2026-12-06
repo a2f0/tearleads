@@ -113,3 +113,47 @@
 .system-monitor-request-table code {
   overflow-wrap: anywhere;
 }
+
+.system-monitor-seed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  padding-block: var(--space-md);
+  font-size: var(--font-size-sm);
+}
+
+.system-monitor-seed-status {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.system-monitor-seed-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding-bottom: var(--space-md);
+  border-bottom: var(--border-width) solid var(--color-hairline);
+}
+
+.system-monitor-seed-section:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.system-monitor-seed-description,
+.system-monitor-seed-note {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.system-monitor-seed-note {
+  opacity: var(--opacity-subtle);
+}
+
+.system-monitor-seed-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  cursor: pointer;
+}

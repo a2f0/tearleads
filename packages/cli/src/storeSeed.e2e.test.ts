@@ -3,7 +3,8 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
-import { continuityDocuments, loadContinuityAssets } from "app/continuity";
+import { continuityDocuments } from "app/continuity";
+import { loadContinuityAssets } from "app/continuity/node";
 import { runCli } from "./cli";
 import {
   saveTestIdentity,

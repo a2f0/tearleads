@@ -4,8 +4,8 @@ import { LEGAL_TERMS_VERSION } from "@tearleads/client-sdk";
 import {
   APP_DOCUMENT_PROJECTOR_DEFINITIONS,
   continuityGroups,
-  loadContinuityAssets,
 } from "app/continuity";
+import { loadContinuityAssets } from "app/continuity/node";
 import { serveCliTestApi } from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { memberRecoveryKey, seedRoster } from "./seedRoster";

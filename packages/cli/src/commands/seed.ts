@@ -5,13 +5,16 @@ import {
   continuityFolders,
   continuityGroups,
   ensureContactsContainer,
-  loadContinuityAssets,
 } from "app/continuity";
+import { loadContinuityAssets } from "app/continuity/node";
+import {
+  createSeedRun,
+  resolveSeedAccount,
+  seedContinuityDocument,
+} from "app/seed";
 import type { CommandInput } from "../cliContext";
 import { legalTermsAgreement } from "../legalTerms";
 import { plural } from "../plural";
-import { resolveSeedAccount } from "../seedAccount";
-import { createSeedRun, seedContinuityDocument } from "../seedDocument";
 import { type SeededFolders, seedFolders } from "../seedFolders";
 import { memberRecoveryKey, seedRoster } from "../seedRoster";
 import type { CliSession } from "../session";

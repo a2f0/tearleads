@@ -32,6 +32,10 @@ export const apiTransportEntryPoints = [
  */
 export const nonApiNetworkSourceFiles: ReadonlyMap<string, string> = new Map([
   [
+    `${packageSourcePath.app}/providers/seed/continuityAssetFetcher.ts`,
+    "fetches same-origin Continuity seed assets from the static host",
+  ],
+  [
     `${packageSourcePath.appCapacitor}/device/capacitorScanner.ts`,
     "reads the captured photo from the WebView's local file URL",
   ],

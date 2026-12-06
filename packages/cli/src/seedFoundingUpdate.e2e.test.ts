@@ -11,9 +11,10 @@ import {
   continuityDocuments,
   continuitySeedTag,
   ensureContactsContainer,
-  loadContinuityAssets,
   prepareContinuityAttachments,
 } from "app/continuity";
+import { loadContinuityAssets } from "app/continuity/node";
+import { resolveSeedAccount, seedLocalId } from "app/seed";
 import { runCli } from "./cli";
 import {
   saveTestIdentity,
@@ -22,7 +23,6 @@ import {
 } from "./cli.testUtils";
 import { loadFolderTree } from "./folderTree";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
-import { resolveSeedAccount, seedLocalId } from "./seedAccount";
 import { publishSeedEdit } from "./seedAttachmentMetadata.testUtils";
 import { type CliSession, withSession } from "./session";
 

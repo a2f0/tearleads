@@ -2,7 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadContinuityAssets, seedDigest } from "./continuityAssets";
+import { loadContinuityAssetsFromReader, seedDigest } from "./continuityAssets";
+import { loadContinuityAssets } from "./continuityAssetsNode";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -101,3 +102,44 @@ for (const corruption of ["missing", "duplicate", "size", "hash"] as const) {
     );
   });
 }
+
+test("loadContinuityAssetsFromReader verifies bytes without filesystem access", async () => {
+  const encoder = new TextEncoder();
+  const raw: Record<string, Uint8Array<ArrayBuffer>> = {
+    "tearleads/seed.json": encoder.encode(
+      JSON.stringify({
+        schemaVersion: 7,
+        identitySeedPhrase: "fixture",
+        contacts: [
+          {
+            id: "fixture",
+            fields: { firstName: "Fixture" },
+            avatar: { file: "photo.jpg", mimeType: "image/jpeg" },
+          },
+        ],
+      }),
+    ),
+    "tearleads/expectations.json": encoder.encode("{}"),
+    "tearleads/photo.jpg": encoder.encode("memory photo"),
+  };
+  raw["manifest.json"] = encoder.encode(
+    JSON.stringify({
+      files: Object.entries(raw).map(([path, bytes]) => ({
+        path,
+        bytes: bytes.length,
+        sha256: seedDigest(bytes),
+      })),
+    }),
+  );
+
+  const assets = await loadContinuityAssetsFromReader(async (relativePath) => {
+    const bytes = raw[relativePath];
+    if (!bytes) throw new Error(`Missing ${relativePath}`);
+    return bytes;
+  });
+
+  expect(assets.spec.contacts?.[0]?.id).toBe("fixture");
+  expect(
+    new TextDecoder().decode(await assets.readAttachment("photo.jpg")),
+  ).toBe("memory photo");
+});

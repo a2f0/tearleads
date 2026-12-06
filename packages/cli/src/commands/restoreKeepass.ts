@@ -6,13 +6,13 @@ import {
   readKeepassDatabase,
 } from "@tearleads/keepass";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
+import { resolveSeedAccount } from "app/seed";
 import type { CommandInput, KeepassRestoreOptions } from "../cliContext";
 import { uniqueFolderName } from "../folderTree";
 import { createRestoredPasscodes } from "../keepass/restorePasscodes";
 import { plural } from "../plural";
 import { printable } from "../printable";
 import { createRestoreFolders, partialRestoreError } from "../restoreFolders";
-import { resolveSeedAccount } from "../seedAccount";
 import { apiLabel, requireCredential, withCredential } from "./account";
 
 // KeePass key files are small (XML, 32 or 64 bytes, or any file hashed whole).

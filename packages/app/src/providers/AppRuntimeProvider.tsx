@@ -18,6 +18,7 @@ import { DiagnosticsIdentityReset } from "./logging/DiagnosticsIdentityReset";
 import { LogProvider } from "./logging/LogProvider";
 import { PurchasesProvider } from "./purchases/PurchasesProvider";
 import { TearleadsProvider } from "./sdk/TearleadsProvider";
+import { SeedRunnerProvider } from "./seed/SeedRunnerProvider";
 import { SyncModeProvider } from "./sync-mode/SyncModeProvider";
 import { SystemBootstrapProvider } from "./system-bootstrap/SystemBootstrapProvider";
 import { UserSystemContainersProvider } from "./system-bootstrap/UserSystemContainersProvider";
@@ -68,7 +69,9 @@ export function AppRuntimeProvider({
                                       )}
                                       <BillingProvider>
                                         <IdentityLinkResolverProvider>
-                                          {children}
+                                          <SeedRunnerProvider>
+                                            {children}
+                                          </SeedRunnerProvider>
                                         </IdentityLinkResolverProvider>
                                       </BillingProvider>
                                     </IdentityAutopilot>
