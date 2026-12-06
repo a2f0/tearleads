@@ -146,7 +146,7 @@ Each authorized run creates a mode-0700 directory under
 that same location. All clones using the same OS home share that lock; do not
 change `HOME` to evade it. `timings.json` records the pinned source, each
 started phase's status/elapsed milliseconds, and total runtime. The terminal
-prints it with `15m30.204s` durations on success, failure, SIGINT, SIGTERM, or
+prints it with `1m05.204s` durations on success, failure, SIGINT, SIGTERM, or
 SIGHUP. Cancellation exits with the first signal's code: 130 for SIGINT, 143 for
 SIGTERM, and 129 for SIGHUP. Later operator signals do not accelerate teardown
 or change that code, including when automatic cleanup began first. An operator
@@ -347,17 +347,17 @@ deploy:
 Wrangler prints `Deleted: KeyValueStore` and `Deleted: RealtimeHub` under
 "Durable Object exports reconciliation"; a rerun reports stale tombstones and
 changes nothing. The script waits until the hostname serves maintenance, then
-drains for 60 seconds (edge propagation, 30-second `waitUntil` work, and
-Hyperdrive's 60-second statement cap). Longer in-flight HTTP or Cron invocations
-(up to 15 minutes) are fenced by teardown: `DROP OWNED` waits on open
-transactions and leaves no tables (the runtime role cannot create any), deleting
-Hyperdrive, roles, and the database ends DB access, aborting R2 multipart
-uploads invalidates client upload URLs, R2 refuses non-empty bucket deletion,
-and destroying the storage stack revokes the old bucket token before recreating
-it (cutting off an active Cron only risks Sentry/Healthchecks noise). Confirm
-the DO deletions, maintenance response, and public `dig +short` answers for the
-API, app, and demo hostnames before touching data. The app and demo Workers keep
-serving their old bundles, whose API calls now receive the 503.
+drains for 60 seconds (edge propagation, 30-second `waitUntil` work, and typical
+requests). Longer in-flight HTTP or Cron invocations (up to 15 minutes) are
+fenced by teardown: `DROP OWNED` waits on open transactions and leaves no tables
+(the runtime role cannot create any), deleting Hyperdrive, roles, and the
+database ends DB access, aborting R2 multipart uploads invalidates client upload
+URLs, R2 refuses non-empty bucket deletion, and destroying storage revokes the
+old bucket token before recreating it. Cutting off an active Cron risks only
+Sentry/Healthchecks noise or pre-reset Stripe calls (external billing outlives
+resets). Confirm the DO deletions, maintenance response, and public `dig +short`
+answers for API, app, and demo before touching data. The app and demo Workers
+keep serving their old bundles, whose API calls now receive the 503.
 
 ### 2. Remove the application database
 

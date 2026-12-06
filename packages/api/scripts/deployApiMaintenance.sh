@@ -56,9 +56,9 @@ fi
 # The old version keeps running invocations that started before the deploy.
 # Wait 60 seconds after the probe sees maintenance: enough for edge propagation
 # past this PoP, Cloudflare's 30-second `waitUntil` post-response window, and
-# ordinary requests (Hyperdrive also caps statements at 60 seconds). Any HTTP
-# request or Cron invocation (bounded at 15 minutes) that outlives this drain is
-# fenced by the data phases (see docs/developer/operations/greenfield-reset.md).
+# typical requests. Longer HTTP requests or Cron invocations (bounded at 15
+# minutes) are fenced by the data phases (see
+# docs/developer/operations/greenfield-reset.md).
 DRAIN_SECONDS=60
 echo "Maintenance is serving; draining old invocations for ${DRAIN_SECONDS}s..."
 sleep "$DRAIN_SECONDS"
