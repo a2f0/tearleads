@@ -23,7 +23,6 @@ import {
 } from "../../organizations/rosterProfileBindingInvariant";
 import { markStoredDocumentManifest } from "../markStoredDocumentManifest";
 import { DocumentMutationError, toMutationError } from "./errors";
-import { assertLinkKeepsCommittedContentKeyEpoch } from "./linkContentKeyEpoch";
 import {
   applyDocumentLinkBlobRewraps,
   prepareDocumentLinkBlobRewraps,
@@ -129,16 +128,11 @@ async function advanceDocumentLinkSet(input: {
     );
   }
   await markStoredDocumentManifest(input.executor, input.manifest.manifestHash);
-  if (input.eventType === "document.link") {
-    await assertLinkKeepsCommittedContentKeyEpoch({
-      contentKeyEpoch: input.request.contentKeyBundle.contentKeyEpoch,
-      documentId: input.documentId,
-      executor: input.executor,
-    });
-  }
-  // Under Option C1 (#3588), unlinks always rotate the content-key epoch with
-  // a verified signedBundle + predecessorBridge + sealedKeyring, enforced by
-  // storeDocumentContentKeyBundleInTransaction below.
+  // Under Option C1 (#3588), unlinks always rotate the content-key epoch, and
+  // links rotate only when healing a stale content-key bundle whose stored
+  // targets no longer match current container KEKs. Healthy links cannot burn
+  // epochs (`forbidRotationWhenTargetsCurrent`), and every rotation must carry
+  // a verified signedBundle + predecessorBridge + sealedKeyring.
   const contentKeyBundle = await storeDocumentContentKeyBundleInTransaction(
     toStoredContentKeyBundleInput(
       input.documentId,
@@ -150,6 +144,7 @@ async function advanceDocumentLinkSet(input: {
           input.request.authorizingContainerPathRefs.flatMap((path) =>
             path.map((ref) => ref.manifestHash),
           ),
+        forbidRotationWhenTargetsCurrent: input.eventType === "document.link",
       },
     ),
     input.executor,

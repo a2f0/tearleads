@@ -306,10 +306,17 @@ export function verifiedDocumentWrapTargets(input: {
 
 export function currentDocumentTargets(
   writerProjection: DocumentWriterProjectionResponse,
+  options?: { readonly allowStaleContentKeyBundle?: boolean | undefined },
 ): DocumentContentKeyTarget[] {
   const targets = normalizeDocumentKekTargetResponse(
     writerProjection.documentKekTargets,
   );
+  if (
+    options?.allowStaleContentKeyBundle &&
+    writerProjection.contentKeyBundleStale === true
+  ) {
+    return targets;
+  }
   const bundleTargets = sortDocumentTargets(
     writerProjection.contentKeyBundle.targets.map(targetEnvelopeReference),
   );

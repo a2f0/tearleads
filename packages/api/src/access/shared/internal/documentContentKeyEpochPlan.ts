@@ -16,6 +16,12 @@ export type DocumentContentKeyEpochPlan =
 
 export function planDocumentContentKeyEpoch(input: {
   readonly contentKeyEpoch: number;
+  /**
+   * When true (`document.link`), refuse advancing the epoch while the stored
+   * bundle's targets are still current — preventing epoch-burn on healthy
+   * links while allowing stale-bundle heals after target KEK rotation.
+   */
+  readonly forbidRotationWhenTargetsCurrent?: boolean | undefined;
   readonly latestContentKeyEpoch: number | null;
   readonly latestTargetsStillCurrent: () => boolean;
 }): DocumentContentKeyEpochPlan {
@@ -46,6 +52,15 @@ export function planDocumentContentKeyEpoch(input: {
       throw new DocumentContentKeyBundleError(
         "Document content key epoch must advance by 1",
         400,
+      );
+    }
+    if (
+      input.forbidRotationWhenTargetsCurrent &&
+      input.latestTargetsStillCurrent()
+    ) {
+      throw new DocumentContentKeyBundleError(
+        "Document link cannot rotate the content key",
+        409,
       );
     }
     return { kind: "rotate" };

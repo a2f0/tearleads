@@ -39,6 +39,7 @@ export async function resolveLinkSetBundleArtifacts(input: {
   readonly contentKey?: Uint8Array | undefined;
   readonly contentKeyCommitment: string;
   readonly contentKeyEpoch: number;
+  readonly contentKeyRotated: boolean;
   readonly manifestHash: string;
   readonly operation: DocumentLinkSetMutationOperation;
   readonly organizationId: string;
@@ -53,7 +54,7 @@ export async function resolveLinkSetBundleArtifacts(input: {
   readonly contentKeyArtifacts: DocumentContentKeyBundleArtifacts;
   readonly contentKeyCommitment: string;
 }> {
-  if (input.operation !== "unlink") {
+  if (!input.contentKeyRotated) {
     return {
       contentKeyArtifacts:
         input.providedArtifacts ??
@@ -69,7 +70,7 @@ export async function resolveLinkSetBundleArtifacts(input: {
   }
   if (!input.contentKey || !input.priorEntries) {
     throw new Error(
-      "Document unlink requires rotated content key and verified predecessor entries",
+      `Document ${input.operation} rotation requires rotated content key and verified predecessor entries`,
     );
   }
   const sealed = await sealRotatedDocumentContentKeyBundleArtifacts({
@@ -102,8 +103,8 @@ export function linkSetContentKeyBundleRequest(input: {
   readonly contentKeyArtifacts: DocumentContentKeyBundleArtifacts;
   readonly contentKeyCommitment: string;
   readonly contentKeyEpoch: number;
+  readonly contentKeyRotated: boolean;
   readonly manifestHash: string;
-  readonly operation: DocumentLinkSetMutationOperation;
   readonly targetEnvelopes: ReturnType<typeof mergeTargetEnvelopes>;
   readonly targetHash: string;
 }) {
@@ -111,7 +112,7 @@ export function linkSetContentKeyBundleRequest(input: {
     contentKeyCommitment: input.contentKeyCommitment,
     contentKeyEpoch: input.contentKeyEpoch,
     linkSetManifestHash: input.manifestHash,
-    ...(input.operation === "unlink"
+    ...(input.contentKeyRotated
       ? {
           predecessorBridge: input.contentKeyArtifacts.predecessorBridge,
           sealedKeyring: input.contentKeyArtifacts.sealedKeyring,

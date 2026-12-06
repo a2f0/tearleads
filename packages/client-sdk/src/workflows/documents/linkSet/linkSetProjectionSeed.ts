@@ -90,10 +90,11 @@ function documentProjectionContainerHistory(input: {
  * The response carries the fresh manifest, content-key bundle, and KEK targets;
  * the authorizing container paths change by exactly one entry — link appends
  * the target container's projection, unlink drops it (keyed by containerId).
- * Link does not rotate the content key (only unlink does), but either way the
- * bundle/targets the next write needs come straight from the response. The
- * caller verifies this projection for internal consistency before seeding it,
- * so a wrong reconstruction is discarded rather than cached.
+ * Healthy links carry the existing content key (unlinks and stale-bundle
+ * healing links rotate it), and either way the fresh non-stale bundle/targets
+ * the next write needs come straight from the response. The caller verifies
+ * this projection for internal consistency before seeding it, so a wrong
+ * reconstruction is discarded rather than cached.
  */
 function linkSetWriterProjectionFromResponse(input: {
   operation: DocumentLinkSetMutationOperation;
