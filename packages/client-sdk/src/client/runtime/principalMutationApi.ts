@@ -103,6 +103,17 @@ export interface PrincipalMutationRuntimeScope {
   readonly userId: string;
 }
 
+function sameDeviceSigner(
+  current: PrincipalMutationRuntimeScope["deviceSigner"],
+  bound: PrincipalMutationRuntimeScope["deviceSigner"],
+): boolean {
+  if (!current || !bound) return (current ?? null) === (bound ?? null);
+  return (
+    current.deviceId === bound.deviceId &&
+    current.fingerprint === bound.fingerprint
+  );
+}
+
 function sameScope(
   current: PrincipalMutationRuntimeScope | null,
   bound: PrincipalMutationRuntimeScope | null,
@@ -110,6 +121,7 @@ function sameScope(
   if (!current || !bound) return current === bound;
   return (
     current.database === bound.database &&
+    sameDeviceSigner(current.deviceSigner, bound.deviceSigner) &&
     current.execSql === bound.execSql &&
     current.generation === bound.generation &&
     current.identityTrustDomain === bound.identityTrustDomain &&
