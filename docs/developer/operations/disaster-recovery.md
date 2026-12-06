@@ -106,22 +106,62 @@ record a typed incident. They do not detect denial of service, omission, split
 views between devices, replay to a device without a checkpoint, or identity
 keys substituted on first contact
 ([security guarantees](../../security-guarantees/overview.md#short-answer)).
-Rows changed below the API behave this way, as
+Rows and objects changed below the API behave this way, as
 [`rowTampering`](../../../packages/chaos-monkey/src/scenarios/rowTampering.test.ts)
-establishes:
+and
+[`ransomwareStorageAndTampering`](../../../packages/chaos-monkey/src/scenarios/ransomwareStorageAndTampering.test.ts)
+establish:
 
-| Tampered row | Result |
-| --- | --- |
-| A committed update's ciphertext | Devices that already hold the update are unaffected. A fresh install records `invalid_shape` and shows the document empty. Once the row is repaired, it converges without a restart. |
-| A stored access manifest's signed state | Devices that already verified the manifest are unaffected. A fresh install records `hash_mismatch` and cannot open the document. Once the row is repaired, it converges without a restart. |
+| Tampered store or row | Result | Scenario |
+| --- | --- | --- |
+| A committed update's ciphertext | Devices that already hold the update are unaffected. A fresh install records `invalid_shape` and shows the document empty. Once the row is repaired, it converges without a restart. | [`rowTampering`](../../../packages/chaos-monkey/src/scenarios/rowTampering.test.ts) |
+| A stored access manifest's signed state | Devices that already verified the manifest are unaffected. A fresh install records `hash_mismatch` and cannot open the document. Once the row is repaired, it converges without a restart. | [`rowTampering`](../../../packages/chaos-monkey/src/scenarios/rowTampering.test.ts) |
+| Overwritten blob objects in R2 (server-side blob ransomware) | Devices that already downloaded the attachment keep their local bytes. A fresh install refuses overwritten bytes while document text keeps syncing: an R2-only overwrite stops at the transfer digest check with no incident, while a coordinated overwrite that also rewrites `blobs.byte_length` and `sha256` over a tampered envelope records `hash_mismatch hydrate_attachment`. Once the original objects (and rows) are restored, the fresh install hydrates without a restart. | [`ransomwareStorageAndTampering`](../../../packages/chaos-monkey/src/scenarios/ransomwareStorageAndTampering.test.ts) |
+| A stored principal policy state | The honest API catches the mismatch before serving it (`409 Principal policy failed integrity verification` on the container parent lane), blocking fresh installs from opening the group-shared folder. Once the row is repaired, they converge without a restart. | [`ransomwareStorageAndTampering`](../../../packages/chaos-monkey/src/scenarios/ransomwareStorageAndTampering.test.ts) |
+| A stored user device-chain state | A fresh install verifying device-signed edits records `invalid_shape` and refuses the writer's updates. Once the row is repaired, it converges without a restart. | [`ransomwareStorageAndTampering`](../../../packages/chaos-monkey/src/scenarios/ransomwareStorageAndTampering.test.ts) |
+| A forged direct grant with discovery publication and a fake ML-KEM key wrap | The honest API ignores unsigned grant projections, omits the folder from the unauthorized member's discovery, refuses direct projection reads with `403`, and fails closed for the folder owner with `409 container_projection_state_invalid`. Even if a compromised API relays the forged listing and wrap directly to the target's client, the SDK refuses writes with `invalid_shape document.sync` and discloses no plaintext. Removing the injected rows restores normal reads without a restart. | [`ransomwareStorageAndTampering`](../../../packages/chaos-monkey/src/scenarios/ransomwareStorageAndTampering.test.ts) |
 
-Putting the original rows back recovers every device without the restore gaps
-above, so prefer it to a restore when the damaged rows are known and their
-originals are available, for example from a backup. A device keeps each
-incident on its ledger after the repair.
+Putting the original rows and objects back recovers every device without the
+restore gaps above, so prefer it to a restore when the damaged rows or blobs
+are known and their originals are available, for example from a backup. A
+device keeps each incident on its ledger after the repair.
 
 Recovering a compromised tier whose damage is unknown usually means restoring
 a backup from before the compromise, which meets every restore gap above, so
 treat each revocation made during the compromise window as undone. Rotate the
 database logins. Rotating `TWO_FACTOR_SECRET_KEY` disables every enrolled
 second factor, so weigh it against what the compromise exposed.
+
+## Ransomware from a compromised device or collaborator
+
+End-to-end encryption prevents a compromised server from reading plaintext,
+but an infected device or collaborator holds valid signing and decryption keys
+for everything it can reach. Today's fleet behavior under endpoint ransomware:
+
+| Attack | Result | Scenario |
+| --- | --- | --- |
+| 2FA hostage from a compromised seedless device | **Open gap (`#3625`):** if the user has not turned on two-factor yet, a stolen paired device holding no recovery phrase can call `twoFactor.beginSetup` and `enable` under an attacker secret, immediately revoking every other device session and locking out cold recovery with the 24-word recovery phrase (`two_factor_required`). When the user already turned on their own two-factor, the stolen device cannot disable it or rotate recovery codes, and root recovery with that second factor evicts the stolen device even after it removes honest devices. | [`ransomwareAccountHostage`](../../../packages/chaos-monkey/src/scenarios/ransomwareAccountHostage.test.ts) |
+| Authenticated mass purge ("wiper") by a `write` collaborator | **Open gap (`#3625`):** `POST /documents/{id}/purge` requires only `write` access and single-container cardinality, not Trash ancestry or `admin` authority. Valid signed purge proofs from one compromised writer cause every clean honest device to wipe its local copy on sync; only devices with unsynced offline edits keep a read-only copy in Recovery (`remotely_purged`). Restoring a pre-ransomware `.tbu` backup onto a fresh online device re-wipes those documents on sync; restoring onto a device that already observed the purge keeps `document_purge_checkpoints` and silently stops syncing those documents until copied into new ones. | [`ransomwareMassPurge`](../../../packages/chaos-monkey/src/scenarios/ransomwareMassPurge.test.ts) |
+| CRDT content encryption ("crypto-locker") and attachment detach | Text, structured fields, and rows survive in every device's full Loro operation log: after revoking the compromised writer, `documents.verifyHistory` attributes their uploads and `openHistory` plus `restoreContent` recovers every document forward across the fleet. **Open gap (`#3625`):** attachments detached during the attack become unavailable from the API immediately even during the 24-hour GC grace period ([attachment retention](../../sync/attachment-retention.md)) and are not restored by `restoreContent`. | [`ransomwareCryptoLocker`](../../../packages/chaos-monkey/src/scenarios/ransomwareCryptoLocker.test.ts) |
+
+### Responding to an endpoint ransomware attack
+
+1. **Evict first:** revoke the compromised collaborator's folder/group grants
+   or remove the infected device from the user's device chain before restoring
+   content, so the attacker cannot overwrite or re-purge recovered data. If
+   the victim had no two-factor and an attacker enrolled one, an operator must
+   remove the attacker's `user_two_factor` rows after out-of-band verification
+   before the victim can complete root recovery.
+2. **Isolate clean backups before restoring purged documents:** if the attacker
+   issued signed purges, disconnect the restoring device from the network
+   before restoring a pre-attack `.tbu` [local backup](../../backup-and-restore.md),
+   copy or export the rescued content into brand-new documents (new document
+   IDs), and reconnect only after the copies exist.
+3. **Restore overwritten documents from CRDT history:** for documents
+   encrypted in place rather than purged, inspect `documents.verifyHistory`
+   and `documents.openHistory` to identify the stop before the compromised
+   device's edits and apply `restoreContent` forward.
+4. **Recover detached attachments from offline devices or `.tbu` backups:**
+   re-attach files from a `.tbu` backup or a device that held the bytes before
+   the attack; the API does not serve detached blobs back even while they sit
+   in the 24-hour GC grace period.
