@@ -114,34 +114,6 @@ function resolveDemoRoutedMode({
   return splitEligible ? "split" : "switcher";
 }
 
-function renderRoutedTaskbarStart({
-  activePeerSide,
-  demoRoutedMode,
-  onSelectPeerSide,
-  side,
-}: {
-  activePeerSide: PaneSide;
-  demoRoutedMode: DemoRoutedMode;
-  onSelectPeerSide: (side: PaneSide) => void;
-  side: PaneSide;
-}): ReactNode {
-  switch (demoRoutedMode) {
-    case "split":
-      return (
-        <span className="routed-pane-peer-label">{selfPaneLabel(side)}</span>
-      );
-    case "switcher":
-      return (
-        <PeerSwitcher
-          activePeerSide={activePeerSide}
-          onSelectPeerSide={onSelectPeerSide}
-        />
-      );
-    case "none":
-      return undefined;
-  }
-}
-
 function buildIsolatedPaneProps({
   active,
   activePeerSide,
@@ -162,24 +134,55 @@ function buildIsolatedPaneProps({
   split: boolean;
 }): Omit<WorkspacePaneProps, "side" | "split"> {
   const isLeft = side === "left";
-  const isActiveSide =
-    demoRoutedMode === "switcher" ? activePeerSide === side : isLeft;
+  // Peer demo panes stay memory-routed in both modes: neither peer owns the
+  // browser URL, and keeping `routing` stable preserves each peer's in-memory
+  // navigation stack across windowed ↔ routed toggles.
+  const routing: LauncherRoutingMode = isPeerDemo ? "memory" : "browser";
+  const label =
+    isPeerDemo && split && !routed ? selfPaneLabel(side) : undefined;
 
-  return {
-    active,
-    activeLauncher: active && isActiveSide,
-    label: isPeerDemo && split && !routed ? selfPaneLabel(side) : undefined,
-    routedHidden: demoRoutedMode === "switcher" && activePeerSide !== side,
-    routedLauncherPlacement: demoRoutedMode === "split" ? "bottom" : undefined,
-    routedTaskbarStart: renderRoutedTaskbarStart({
-      activePeerSide,
-      demoRoutedMode,
-      onSelectPeerSide,
-      side,
-    }),
-    routedVisible: active && (demoRoutedMode !== "none" || isLeft),
-    routing: isPeerDemo ? "memory" : "browser",
-  };
+  switch (demoRoutedMode) {
+    case "split":
+      return {
+        active,
+        activeLauncher: active && isLeft,
+        label,
+        routedHidden: false,
+        routedLauncherPlacement: "bottom",
+        routedTaskbarStart: (
+          <span className="routed-pane-peer-label">{selfPaneLabel(side)}</span>
+        ),
+        routedVisible: active,
+        routing,
+      };
+    case "switcher":
+      return {
+        active,
+        activeLauncher: active && activePeerSide === side,
+        label,
+        routedHidden: activePeerSide !== side,
+        routedLauncherPlacement: undefined,
+        routedTaskbarStart: (
+          <PeerSwitcher
+            activePeerSide={activePeerSide}
+            onSelectPeerSide={onSelectPeerSide}
+          />
+        ),
+        routedVisible: active,
+        routing,
+      };
+    case "none":
+      return {
+        active,
+        activeLauncher: active && isLeft,
+        label,
+        routedHidden: false,
+        routedLauncherPlacement: undefined,
+        routedTaskbarStart: undefined,
+        routedVisible: active && isLeft,
+        routing,
+      };
+  }
 }
 
 function IsolatedWorkspacePanes(props: WorkspacePanesProps) {

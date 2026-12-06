@@ -16,10 +16,15 @@ function readDemoSplitEligible(): boolean {
  * routed peer at a time with a taskbar peer switcher while keeping both peer
  * runtimes mounted.
  */
-export function useDemoSplitEligible(): boolean {
-  const [eligible, setEligible] = useState(readDemoSplitEligible);
+export function useDemoSplitEligible(enabled: boolean): boolean {
+  const [eligible, setEligible] = useState(() =>
+    enabled ? readDemoSplitEligible() : false,
+  );
 
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
     const narrowQuery = window.matchMedia(DEMO_SPLIT_NARROW_QUERY);
     const update = () => setEligible(readDemoSplitEligible());
     update();
@@ -29,7 +34,7 @@ export function useDemoSplitEligible(): boolean {
       narrowQuery.removeEventListener("change", update);
       window.removeEventListener("resize", update);
     };
-  }, []);
+  }, [enabled]);
 
-  return eligible;
+  return enabled && eligible;
 }

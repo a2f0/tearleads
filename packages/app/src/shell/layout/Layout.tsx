@@ -91,12 +91,11 @@ function LayoutInner({ hostConfig }: LayoutProps) {
   const { mode: navigationMode } = useWindowingApp();
   const split = hostConfig.profile.defaultSplit;
   const { activeWorkspace, workspaceIds } = useWorkspace();
-  const demoSplitEligible = useDemoSplitEligible();
-
   // Only peer profiles (the demo) use their configured split: the second pane
   // is the peer. In routed mode the split shows side by side at >= 1024px and
   // collapses to a single pane with a peer switcher on narrower screens.
   const peerPanes = hostConfig.profile.features.panePeerUserIds;
+  const demoSplitEligible = useDemoSplitEligible(peerPanes && split);
   const routed = navigationMode === "routed";
   const demoPeerSplit = peerPanes && split && (!routed || demoSplitEligible);
   const splitActive = split && (!routed || demoPeerSplit);
