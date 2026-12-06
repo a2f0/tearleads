@@ -21,7 +21,6 @@ export type SeedRunnerState =
   | {
       readonly details: readonly string[];
       readonly kind: SeedActionKind;
-      readonly reloadRecommended: boolean;
       readonly status: "completed";
       readonly summary: string;
     }
@@ -53,7 +52,6 @@ export type SeedRunnerEvent =
   | { readonly type: "cancel" }
   | {
       readonly details: readonly string[];
-      readonly reloadRecommended: boolean;
       readonly runId: number;
       readonly summary: string;
       readonly type: "complete";
@@ -127,7 +125,6 @@ export function transitionSeedRunner(
       return {
         details: event.details,
         kind: state.kind,
-        reloadRecommended: event.reloadRecommended,
         status: "completed",
         summary: event.summary,
       };

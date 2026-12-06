@@ -23,33 +23,60 @@ async function clickWindowViewMenuItem(
   fireEvent.click(await view.findByRole("menuitem", { name }));
 }
 
-test("seed tab is hidden on default app profile until Developer Mode is enabled", async () => {
-  const view = renderPane({ pinSystemMonitor: false });
+test(
+  "seed tab is hidden on default app profile until Developer Mode is enabled and gates sync refusals behind confirmation",
+  async () => {
+    const hostConfig = createTestHostConfig({
+      autoProvisionIdentity: true,
+    });
+    const view = renderPane({ hostConfig, pinSystemMonitor: false });
 
-  openSystemMonitor(view);
-  await view.findByRole("tab", { name: "Logs" });
-  expect(view.queryByRole("tab", { name: "Seed" })).toBeNull();
+    openSystemMonitor(view);
+    await view.findByRole("tab", { name: "Logs" });
+    expect(view.queryByRole("tab", { name: "Seed" })).toBeNull();
 
-  await clickWindowViewMenuItem(view, "Enable Developer Mode");
+    await clickWindowViewMenuItem(view, "Enable Developer Mode");
 
-  const seedTab = await view.findByRole("tab", { name: "Seed" });
-  fireEvent.click(seedTab);
+    const seedTab = await view.findByRole("tab", { name: "Seed" });
+    fireEvent.click(seedTab);
 
-  expect(view.getByText("Continuity Dataset")).toBeTruthy();
-  expect(
-    view.getByText("Continuity dataset assets are not packaged on this host."),
-  ).toBeTruthy();
-  expect(
-    (
-      view.getByRole("button", {
-        name: "Seed Continuity Dataset",
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
-  expect(view.getByText("Sync Refusals & Recovery Fixtures")).toBeTruthy();
+    expect(view.getByText("Continuity Dataset")).toBeTruthy();
+    expect(
+      view.getByText(
+        "Continuity dataset assets are not packaged on this host.",
+      ),
+    ).toBeTruthy();
+    expect(
+      (
+        view.getByRole("button", {
+          name: "Seed Continuity Dataset",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(view.getByText("Sync Refusals & Recovery Fixtures")).toBeTruthy();
 
-  view.unmount();
-});
+    const confirmCheckbox = view.getByRole("checkbox", {
+      name: /I understand these developer fixtures modify this account/i,
+    }) as HTMLInputElement;
+    const localButton = view.getByRole("button", {
+      name: "Seed Local Fixtures Only",
+    }) as HTMLButtonElement;
+
+    expect(confirmCheckbox.checked).toBe(false);
+    expect(localButton.disabled).toBe(true);
+
+    fireEvent.click(confirmCheckbox);
+    await waitFor(
+      () => {
+        expect(localButton.disabled).toBe(false);
+      },
+      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+    );
+
+    view.unmount();
+  },
+  PANE_ASYNC_TEST_TIMEOUT_MS,
+);
 
 test(
   "demo profile exposes Seed tab directly without auto-seeding and runs local refusals on click",
@@ -71,6 +98,12 @@ test(
 
     // Peer sharing option is rendered in the dual-pane demo profile.
     expect(view.getByText(/Share Family folders with Peer 2/)).toBeTruthy();
+    // Demo profile does not require the non-demo Developer Mode confirmation gate.
+    expect(
+      view.queryByRole("checkbox", {
+        name: /I understand these developer fixtures modify this account/i,
+      }),
+    ).toBeNull();
     // Nothing ran automatically during bootstrap.
     expect(
       view.container.querySelector(".system-monitor-seed-status"),
@@ -98,6 +131,48 @@ test(
     );
 
     fireEvent.click(view.getByRole("button", { name: "Dismiss" }));
+    expect(
+      view.queryByText(/Seeded sync-refusal fixtures \(16 local fixtures\)/),
+    ).toBeNull();
+
+    view.unmount();
+  },
+  PANE_ASYNC_TEST_TIMEOUT_MS,
+);
+
+test(
+  "clicking Cancel aborts an in-flight seed run and transitions to the cancelled banner",
+  async () => {
+    const hostConfig = createTestHostConfig({
+      autoProvisionIdentity: true,
+      profile: APP_HOST_PROFILES.demo,
+    });
+
+    const view = renderPane({ hostConfig, pinSystemMonitor: false });
+
+    openSystemMonitor(view);
+    fireEvent.click(await view.findByRole("tab", { name: "Seed" }));
+
+    const localButton = view.getByRole("button", {
+      name: "Seed Local Fixtures Only",
+    }) as HTMLButtonElement;
+    await waitFor(
+      () => {
+        expect(localButton.disabled).toBe(false);
+      },
+      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+    );
+
+    fireEvent.click(localButton);
+    const cancelButton = view.getByRole("button", { name: "Cancel" });
+    fireEvent.click(cancelButton);
+
+    await waitFor(
+      () => {
+        expect(view.getByText("Seeding cancelled")).toBeTruthy();
+      },
+      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+    );
     expect(
       view.queryByText(/Seeded sync-refusal fixtures \(16 local fixtures\)/),
     ).toBeNull();

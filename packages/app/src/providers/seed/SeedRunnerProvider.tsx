@@ -150,19 +150,37 @@ function useSeedPreconditions(state: SeedRunnerState) {
     hasRoot: Boolean(runtime.auth.rootContainerId ?? sdk.session.containerId),
   });
   const isBusy = state.status === "running" || state.status === "cancelling";
+  const signingFingerprint = runtime.crypto.signingFingerprint;
 
-  return {
-    canRunContinuity: !isBusy && continuityBlockedReason === null,
-    canRunSyncRefusalsLocalOnly:
-      !isBusy && syncRefusalsLocalBlockedReason === null,
-    canRunSyncRefusalsRemote: !isBusy && onlineBlockReason === null,
-    continuityAssetsAvailable,
-    continuityAssetsUrl,
-    continuityBlockedReason,
-    signingFingerprint: runtime.crypto.signingFingerprint,
-    syncRefusalsLocalBlockedReason,
-    syncRefusalsRemoteBlockedReason: onlineBlockReason,
-  };
+  return useMemo(
+    () => ({
+      canRunContinuity: !isBusy && continuityBlockedReason === null,
+      canRunSyncRefusalsLocalOnly:
+        !isBusy && syncRefusalsLocalBlockedReason === null,
+      canRunSyncRefusalsRemote: !isBusy && onlineBlockReason === null,
+      continuityAssetsAvailable,
+      continuityAssetsUrl,
+      continuityBlockedReason,
+      signingFingerprint,
+      syncRefusalsLocalBlockedReason,
+      syncRefusalsRemoteBlockedReason: onlineBlockReason,
+    }),
+    [
+      continuityAssetsAvailable,
+      continuityAssetsUrl,
+      continuityBlockedReason,
+      isBusy,
+      onlineBlockReason,
+      signingFingerprint,
+      syncRefusalsLocalBlockedReason,
+    ],
+  );
+}
+
+function formatCancelledSummary(kind: SeedActionKind): string {
+  return kind === "continuity"
+    ? "Continuity seeding cancelled. Re-run to resume idempotently."
+    : "Sync-refusal seeding cancelled.";
 }
 
 function useSeedRunLauncher(
@@ -188,32 +206,34 @@ function useSeedRunLauncher(
       dispatch({ kind, runId, step: initialStep, type: "start" });
       log(`Seed started (${kind})`);
 
+      const releaseRun = () => {
+        if (activeRunRef.current?.runId === runId) {
+          activeRunRef.current = null;
+        }
+      };
+
       void execute(runId, controller.signal)
         .then((outcome) => {
-          if (activeRunRef.current?.runId === runId) {
-            activeRunRef.current = null;
-          }
+          releaseRun();
           log(`Seed completed (${kind}): ${outcome.summary}`);
           dispatch({
             details: outcome.details,
-            reloadRecommended: outcome.reloadRecommended,
             runId,
             summary: outcome.summary,
             type: "complete",
           });
         })
         .catch((error: unknown) => {
-          if (activeRunRef.current?.runId === runId) {
-            activeRunRef.current = null;
-          }
-          if (isSeedAbortError(error) || controller.signal.aborted) {
+          releaseRun();
+          const aborted = isSeedAbortError(error) || controller.signal.aborted;
+          if (aborted) {
+            if (!isSeedAbortError(error)) {
+              logError(`Seed error during cancel (${kind})`, error);
+            }
             log(`Seed cancelled (${kind})`);
             dispatch({
               runId,
-              summary:
-                kind === "continuity"
-                  ? "Continuity seeding cancelled. Re-run to resume idempotently."
-                  : "Sync-refusal seeding cancelled.",
+              summary: formatCancelledSummary(kind),
               type: "cancelled",
             });
             return;
@@ -233,6 +253,9 @@ function useSeedActions(
 ) {
   const database = useDatabase();
   const sdk = useTearleads();
+  const { syncEnabled } = useSyncMode();
+  const syncEnabledRef = useRef(syncEnabled);
+  syncEnabledRef.current = syncEnabled;
   const { log } = useLog();
   const startRun = useSeedRunLauncher(activeRunRef, dispatch);
 
@@ -274,6 +297,7 @@ function useSeedActions(
         (runId, signal) =>
           runBrowserSyncRefusalsSeed({
             database,
+            getConfiguredSyncEnabled: () => syncEnabledRef.current,
             includeRemote,
             log,
             onProgress: (update) =>

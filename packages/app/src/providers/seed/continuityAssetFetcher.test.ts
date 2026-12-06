@@ -7,7 +7,7 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-test("createContinuityAssetFetcher caches responses per run and normalizes URLs", async () => {
+test("createContinuityAssetFetcher caches defensive copies per run and normalizes URLs", async () => {
   const requestedUrls: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     requestedUrls.push(String(input));
@@ -16,11 +16,12 @@ test("createContinuityAssetFetcher caches responses per run and normalizes URLs"
 
   const reader = createContinuityAssetFetcher("/continuity/");
   const first = await reader("manifest.json");
+  first[0] = 99;
   const second = await reader("manifest.json");
   const nested = await reader("/tearleads/seed.json");
 
-  expect(Array.from(first)).toEqual([1, 2, 3]);
-  expect(second).toBe(first);
+  expect(second).not.toBe(first);
+  expect(Array.from(second)).toEqual([1, 2, 3]);
   expect(Array.from(nested)).toEqual([1, 2, 3]);
   expect(requestedUrls).toEqual([
     "/continuity/manifest.json",

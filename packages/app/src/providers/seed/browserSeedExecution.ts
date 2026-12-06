@@ -49,7 +49,6 @@ const BROWSER_SYNC_REFUSALS_GUIDE_TEXT = [
 
 export interface BrowserSeedOutcome {
   readonly details: readonly string[];
-  readonly reloadRecommended: boolean;
   readonly summary: string;
 }
 
@@ -101,6 +100,7 @@ export async function runBrowserContinuitySeed(
     onProgress,
     shareFoldersWithUserId: input.shareFoldersWithUserId,
   });
+  throwIfSeedAborted(signal);
 
   const details: string[] = [
     `Synced ${plural(result.synced, "root document")} (contacts, notes, and files).`,
@@ -134,13 +134,14 @@ export async function runBrowserContinuitySeed(
 
   return {
     details,
-    reloadRecommended: false,
     summary: `Seeded Continuity dataset (${plural(result.synced, "document")}, ${plural(result.folders, "folder")}).`,
   };
 }
 
 export interface RunBrowserSyncRefusalsSeedInput {
   readonly database: BrowserDatabaseReopener;
+  /** Live sync-mode reader so restoring after the offline write respects mid-run toggles. */
+  readonly getConfiguredSyncEnabled?: (() => boolean) | undefined;
   /** When false, skip server-side Trash/Guide fixtures and write local SQLite fixtures only. */
   readonly includeRemote?: boolean | undefined;
   readonly log?: ((message: string) => void) | undefined;
@@ -149,8 +150,35 @@ export interface RunBrowserSyncRefusalsSeedInput {
   readonly signal: AbortSignal;
 }
 
+type CapturedSeedScope = ReturnType<typeof captureContinuityScope>;
+
+function isSameRunScope(
+  sdk: Tearleads,
+  signingFingerprint: string,
+  scope: CapturedSeedScope,
+): boolean {
+  return (
+    sdk.identity.signingFingerprint === signingFingerprint &&
+    scope.stillCurrent()
+  );
+}
+
+function assertRunStillActive(
+  sdk: Tearleads,
+  signingFingerprint: string,
+  scope: CapturedSeedScope,
+  signal: AbortSignal,
+): void {
+  throwIfSeedAborted(signal);
+  if (sdk.identity.signingFingerprint !== signingFingerprint) {
+    throw new Error("The active signing identity changed during seeding.");
+  }
+  scope.assertCurrent();
+}
+
 async function resolveLocalOnlyTarget(
   sdk: Tearleads,
+  scope: CapturedSeedScope,
 ): Promise<ResolvedLocalRefusalTarget> {
   const runtime = sdk.runtime.input();
   const rootId = runtime.auth.rootContainerId ?? sdk.session.containerId;
@@ -160,7 +188,7 @@ async function resolveLocalOnlyTarget(
       "Could not resolve the active account's personal root and signing identity.",
     );
   }
-  const tree = await openReadyContainerTree(sdk, captureContinuityScope(sdk));
+  const tree = await openReadyContainerTree(sdk, scope);
   const nodes = tree.getSnapshot().nodes;
   const rootNode = nodes.find((node) => node.id === rootId);
   const organizationId =
@@ -192,6 +220,7 @@ async function prepareSyncRefusalsTarget(input: {
   readonly includeRemote: boolean;
   readonly log?: ((message: string) => void) | undefined;
   readonly onProgress?: SeedProgressCallback | undefined;
+  readonly scope: CapturedSeedScope;
   readonly sdk: Tearleads;
   readonly signal: AbortSignal;
   readonly signingFingerprint: string;
@@ -225,7 +254,7 @@ async function prepareSyncRefusalsTarget(input: {
     step: "Resolving local personal root",
     total: 3,
   });
-  const target = await resolveLocalOnlyTarget(input.sdk);
+  const target = await resolveLocalOnlyTarget(input.sdk, input.scope);
   const session: SeedSession = {
     assertNoFailures() {},
     recordExpectedSeedFailure() {},
@@ -241,16 +270,31 @@ async function prepareSyncRefusalsTarget(input: {
 }
 
 async function writeLocalRefusalsOffline(input: {
+  readonly getConfiguredSyncEnabled?: (() => boolean) | undefined;
   readonly includeRemote: boolean;
   readonly onProgress?: SeedProgressCallback | undefined;
+  readonly scope: CapturedSeedScope;
   readonly sdk: Tearleads;
   readonly session: SeedSession;
   readonly signal: AbortSignal;
+  readonly signingFingerprint: string;
   readonly target: ResolvedLocalRefusalTarget;
 }): Promise<number> {
-  const { includeRemote, onProgress, sdk, session, signal, target } = input;
+  const {
+    getConfiguredSyncEnabled,
+    includeRemote,
+    onProgress,
+    scope,
+    sdk,
+    session,
+    signal,
+    signingFingerprint,
+    target,
+  } = input;
+  assertRunStillActive(sdk, signingFingerprint, scope, signal);
   const wasSyncEnabled = sdk.session.syncEnabled;
   const previousOrgId = sdk.session.organizationId;
+  const switchedOrg = target.organizationId !== previousOrgId;
   const coordinator = getOrCreateDomainSyncCoordinator(
     sdk.runtime.input().state.domainScope,
   );
@@ -263,8 +307,10 @@ async function writeLocalRefusalsOffline(input: {
   sdk.session.setSyncEnabled(false);
   try {
     await coordinator.waitForIdle({ timeoutMs: SYNC_DRAIN_TIMEOUT_MS });
-    throwIfSeedAborted(signal);
-    sdk.session.setOrganizationId(target.organizationId);
+    assertRunStillActive(sdk, signingFingerprint, scope, signal);
+    if (switchedOrg) {
+      sdk.session.setOrganizationId(target.organizationId);
+    }
     const local = await seedSyncRefusalsLocalState(session, {
       includeLocalSyncNotice: true,
       organizationId: target.organizationId,
@@ -272,12 +318,17 @@ async function writeLocalRefusalsOffline(input: {
       signingPrivateKey: target.signingPrivateKey,
       targetFolderId: target.targetFolderId,
     });
+    assertRunStillActive(sdk, signingFingerprint, scope, signal);
     return local.fixtureCount;
   } finally {
-    if (previousOrgId !== sdk.session.organizationId) {
-      sdk.session.setOrganizationId(previousOrgId);
+    if (isSameRunScope(sdk, signingFingerprint, scope)) {
+      if (switchedOrg && sdk.session.organizationId === target.organizationId) {
+        sdk.session.setOrganizationId(previousOrgId);
+      }
+      sdk.session.setSyncEnabled(
+        getConfiguredSyncEnabled ? getConfiguredSyncEnabled() : wasSyncEnabled,
+      );
     }
-    sdk.session.setSyncEnabled(wasSyncEnabled);
   }
 }
 
@@ -285,22 +336,34 @@ async function refreshViewsAfterLocalRefusals(input: {
   readonly database: BrowserDatabaseReopener;
   readonly includeRemote: boolean;
   readonly onProgress?: SeedProgressCallback | undefined;
+  readonly scope: CapturedSeedScope;
   readonly sdk: Tearleads;
+  readonly signal: AbortSignal;
   readonly signingFingerprint: string;
 }): Promise<void> {
-  const { database, includeRemote, onProgress, sdk, signingFingerprint } =
-    input;
+  const {
+    database,
+    includeRemote,
+    onProgress,
+    scope,
+    sdk,
+    signal,
+    signingFingerprint,
+  } = input;
+  assertRunStillActive(sdk, signingFingerprint, scope, signal);
   onProgress?.({
     completed: includeRemote ? 7 : 2,
     step: "Refreshing local views",
     total: includeRemote ? 8 : 3,
   });
+  assertRunStillActive(sdk, signingFingerprint, scope, signal);
   if (database.persistenceMode === "opfs-sahpool") {
     database.clearWorker();
     await database.ensureIdentityReady(signingFingerprint);
     return;
   }
-  const tree = await openReadyContainerTree(sdk, captureContinuityScope(sdk));
+  const tree = await openReadyContainerTree(sdk, scope);
+  assertRunStillActive(sdk, signingFingerprint, scope, signal);
   await tree.refreshLocalContainers();
 }
 
@@ -319,7 +382,6 @@ function formatSyncRefusalsOutcome(
       remoteLine,
       `Wrote ${plural(localFixtureCount, "local refusal, notice, and recovery fixture")} directly to SQLite.`,
     ],
-    reloadRecommended: false,
     summary: `Seeded sync-refusal fixtures (${plural(localFixtureCount, "local fixture")}).`,
   };
 }
@@ -327,7 +389,8 @@ function formatSyncRefusalsOutcome(
 export async function runBrowserSyncRefusalsSeed(
   input: RunBrowserSyncRefusalsSeedInput,
 ): Promise<BrowserSeedOutcome> {
-  const { database, log, onProgress, sdk, signal } = input;
+  const { database, getConfiguredSyncEnabled, log, onProgress, sdk, signal } =
+    input;
   const includeRemote = input.includeRemote ?? true;
   throwIfSeedAborted(signal);
 
@@ -335,32 +398,40 @@ export async function runBrowserSyncRefusalsSeed(
   if (!signingFingerprint) {
     throw new Error("Local identity is not ready for seeding.");
   }
+  const scope = captureContinuityScope(sdk);
 
   const { session, target } = await prepareSyncRefusalsTarget({
     includeRemote,
     log,
     onProgress,
+    scope,
     sdk,
     signal,
     signingFingerprint,
   });
-  throwIfSeedAborted(signal);
+  assertRunStillActive(sdk, signingFingerprint, scope, signal);
 
   const localFixtureCount = await writeLocalRefusalsOffline({
+    getConfiguredSyncEnabled,
     includeRemote,
     onProgress,
+    scope,
     sdk,
     session,
     signal,
+    signingFingerprint,
     target,
   });
   await refreshViewsAfterLocalRefusals({
     database,
     includeRemote,
     onProgress,
+    scope,
     sdk,
+    signal,
     signingFingerprint,
   });
+  throwIfSeedAborted(signal);
 
   return formatSyncRefusalsOutcome(
     includeRemote,

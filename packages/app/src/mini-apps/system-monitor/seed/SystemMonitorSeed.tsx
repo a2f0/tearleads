@@ -114,11 +114,85 @@ function SeedRunStatusBanner({
   }
 }
 
+function SyncRefusalsSeedSection({
+  canRunLocalOnly,
+  canRunRemote,
+  isRunning,
+  localBlockedReason,
+  onStart,
+  remoteBlockedReason,
+  requiresConfirmation,
+}: {
+  readonly canRunLocalOnly: boolean;
+  readonly canRunRemote: boolean;
+  readonly isRunning: boolean;
+  readonly localBlockedReason: string | null;
+  readonly onStart: (includeRemote: boolean) => void;
+  readonly remoteBlockedReason: string | null;
+  readonly requiresConfirmation: boolean;
+}) {
+  const [confirmed, setConfirmed] = useState(false);
+  const confirmCheckboxId = useId();
+  const allowed = !requiresConfirmation || confirmed;
+
+  return (
+    <MiniAppSection className="system-monitor-seed-section">
+      <MiniAppSectionHeading>
+        <h2>Sync Refusals &amp; Recovery Fixtures</h2>
+      </MiniAppSectionHeading>
+      <p className="system-monitor-seed-description">
+        Seeds live remote Trash and guide fixtures plus 15 inert local SQLite
+        refusal and recovery fixtures (and a device-local sync notice) so
+        Explorer, Outgoing, Recovery, Document Info, and Sync Status can be
+        inspected directly in this pane.
+      </p>
+      {requiresConfirmation ? (
+        <label
+          className="system-monitor-seed-option"
+          htmlFor={confirmCheckboxId}
+        >
+          <MiniAppCheckbox
+            checked={confirmed}
+            disabled={isRunning}
+            id={confirmCheckboxId}
+            onChange={(event) => setConfirmed(event.currentTarget.checked)}
+          />
+          <span>
+            I understand these developer fixtures modify this account&apos;s
+            local database and synced workspace.
+          </span>
+        </label>
+      ) : null}
+      {remoteBlockedReason ? (
+        <p className="system-monitor-seed-note">{remoteBlockedReason}</p>
+      ) : null}
+      {localBlockedReason && localBlockedReason !== remoteBlockedReason ? (
+        <p className="system-monitor-seed-note">{localBlockedReason}</p>
+      ) : null}
+      <MiniAppActions>
+        <MiniAppButton
+          disabled={!canRunRemote || !allowed}
+          onClick={() => onStart(true)}
+        >
+          Seed Sync Refusals
+        </MiniAppButton>
+        <MiniAppButton
+          disabled={!canRunLocalOnly || !allowed}
+          onClick={() => onStart(false)}
+        >
+          Seed Local Fixtures Only
+        </MiniAppButton>
+      </MiniAppActions>
+    </MiniAppSection>
+  );
+}
+
 export function SystemMonitorSeed() {
   const hostConfig = useAppHostConfig();
   const side = usePaneSide();
   const peerLabel = peerPaneLabel(side);
   const peerSharingSupported = hostConfig.profile.features.panePeerUserIds;
+  const requiresConfirmation = !hostConfig.profile.features.manualSeeding;
   const peerUserId = useVerifiedPeerUserId(peerSharingSupported);
   const [shareWithPeer, setShareWithPeer] = useState(true);
   const shareCheckboxId = useId();
@@ -191,42 +265,15 @@ export function SystemMonitorSeed() {
         </MiniAppActions>
       </MiniAppSection>
 
-      <MiniAppSection className="system-monitor-seed-section">
-        <MiniAppSectionHeading>
-          <h2>Sync Refusals &amp; Recovery Fixtures</h2>
-        </MiniAppSectionHeading>
-        <p className="system-monitor-seed-description">
-          Seeds live remote Trash and guide fixtures plus 15 inert local SQLite
-          refusal and recovery fixtures (and a device-local sync notice) so
-          Explorer, Outgoing, Recovery, Document Info, and Sync Status can be
-          inspected directly in this pane.
-        </p>
-        {syncRefusalsRemoteBlockedReason ? (
-          <p className="system-monitor-seed-note">
-            {syncRefusalsRemoteBlockedReason}
-          </p>
-        ) : null}
-        {syncRefusalsLocalBlockedReason &&
-        syncRefusalsLocalBlockedReason !== syncRefusalsRemoteBlockedReason ? (
-          <p className="system-monitor-seed-note">
-            {syncRefusalsLocalBlockedReason}
-          </p>
-        ) : null}
-        <MiniAppActions>
-          <MiniAppButton
-            disabled={!canRunSyncRefusalsRemote}
-            onClick={() => startSyncRefusalsSeed({ includeRemote: true })}
-          >
-            Seed Sync Refusals
-          </MiniAppButton>
-          <MiniAppButton
-            disabled={!canRunSyncRefusalsLocalOnly}
-            onClick={() => startSyncRefusalsSeed({ includeRemote: false })}
-          >
-            Seed Local Fixtures Only
-          </MiniAppButton>
-        </MiniAppActions>
-      </MiniAppSection>
+      <SyncRefusalsSeedSection
+        canRunLocalOnly={canRunSyncRefusalsLocalOnly}
+        canRunRemote={canRunSyncRefusalsRemote}
+        isRunning={isRunning}
+        localBlockedReason={syncRefusalsLocalBlockedReason}
+        onStart={(includeRemote) => startSyncRefusalsSeed({ includeRemote })}
+        remoteBlockedReason={syncRefusalsRemoteBlockedReason}
+        requiresConfirmation={requiresConfirmation}
+      />
     </div>
   );
 }

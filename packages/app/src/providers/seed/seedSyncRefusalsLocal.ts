@@ -8,10 +8,11 @@ import {
 import { openReadyContainerTree } from "../../document-types/continuity/contactsContainer";
 import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
 import { deriveSeedUuid } from "./seedAccount";
-import type { SeedSession } from "./seedSession";
+import { type SeedSession, throwIfSeedAborted } from "./seedSession";
 import {
   createOfflineLoroNote,
   type SeedSyncRefusalsLocalInput,
+  seedLocalSyncNotice,
   seedRecoveryFixtures,
 } from "./seedSyncRefusalsRecovery";
 import { SYNC_REFUSALS_NAMESPACE } from "./seedSyncRefusalsRemote";
@@ -147,14 +148,16 @@ async function seedDocumentSyncRefusals(
   session: SeedSession,
   execSql: ExecSql,
   input: {
+    readonly assertActive: () => void;
     readonly heldContainerId: string;
     readonly signingPrivateKey: Uint8Array;
     readonly timestamp: string;
   },
 ) {
-  const { heldContainerId, signingPrivateKey, timestamp } = input;
+  const { assertActive, heldContainerId, signingPrivateKey, timestamp } = input;
   const localIds = new Map<string, string>();
   for (const spec of OUTBOUND_DOCUMENT_REFUSALS) {
+    assertActive();
     // Stored under the held path_too_deep folder with document_id = NULL so
     // remoteCreateGate defers online sync without creating server documents
     // or clearing these refusal codes.
@@ -168,6 +171,7 @@ async function seedDocumentSyncRefusals(
       timestamp,
       title: spec.title,
     });
+    assertActive();
     await execSql(
       `UPDATE documents
        SET ${C.docSyncCode} = ?,
@@ -178,6 +182,7 @@ async function seedDocumentSyncRefusals(
     );
     localIds.set(spec.code, note.localId);
   }
+  assertActive();
   const incomingQuarantinedLocalId = await seedQuarantinedDocument(
     session,
     execSql,
@@ -198,10 +203,12 @@ async function seedRefusedDocumentMoves(
   execSql: ExecSql,
   input: SeedSyncRefusalsLocalInput,
   timestamp: string,
+  assertActive: () => void,
 ) {
   const { signingPrivateKey, targetFolderId } = input;
   const localIds = new Map<string, string>();
   for (const spec of REFUSED_DOCUMENT_MOVES) {
+    assertActive();
     const documentId = deriveSeedUuid(
       signingPrivateKey,
       SYNC_REFUSALS_NAMESPACE,
@@ -217,6 +224,7 @@ async function seedRefusedDocumentMoves(
       timestamp,
       title: spec.title,
     });
+    assertActive();
     await execSql(
       `INSERT OR REPLACE INTO local_intents (
          ${C.intentId}, ${C.intentLane}, ${C.intentType}, ${C.intentSubjectId},
@@ -261,12 +269,14 @@ async function seedBlockedFolderCreates(
   execSql: ExecSql,
   input: SeedSyncRefusalsLocalInput,
   timestamp: string,
+  assertActive: () => void,
 ) {
   const { signingPrivateKey, targetFolderId } = input;
   const tree = await openReadyContainerTree(
     session.sdk,
     captureContinuityScope(session.sdk),
   );
+  assertActive();
   const foreignParentId = deriveSeedUuid(
     signingPrivateKey,
     SYNC_REFUSALS_NAMESPACE,
@@ -324,6 +334,7 @@ async function seedBlockedFolderCreates(
     SYNC_REFUSALS_NAMESPACE,
     "folder/blocked-path-too-deep",
   );
+  assertActive();
   const [existingPathTooDeep] = await execSql(
     `SELECT id FROM containers WHERE id = ? LIMIT 1`,
     [pathTooDeepId],
@@ -359,34 +370,19 @@ async function seedBlockedFolderCreates(
   };
 }
 
-async function seedLocalSyncNotice(
-  execSql: ExecSql,
-  input: {
-    readonly objectId: string;
-    readonly organizationId: string;
-    readonly signingPrivateKey: Uint8Array;
-    readonly timestamp: string;
-  },
-): Promise<string> {
-  const noticeId = deriveSeedUuid(
-    input.signingPrivateKey,
-    SYNC_REFUSALS_NAMESPACE,
-    "notice/container-move-reverted",
-  );
-  await execSql(
-    `INSERT OR REPLACE INTO local_sync_notices (
-       ${C.noticeId}, ${C.noticeKind}, ${C.noticeOrgId}, ${C.noticeObjectId},
-       ${C.noticeRefusalCode}, ${C.noticeMessage}, ${C.noticeCreatedAt}
-     ) VALUES (?, 'container_move_reverted', ?, ?, 'path_too_deep', ?, ?)`,
-    [
-      noticeId,
-      input.organizationId,
-      input.objectId,
-      "Folder move was reverted because nesting exceeded the maximum container path depth.",
-      input.timestamp,
-    ],
-  );
-  return noticeId;
+function createLocalSeedGuard(session: SeedSession): () => void {
+  const scope = captureContinuityScope(session.sdk);
+  const initialFingerprint = session.sdk.identity.signingFingerprint;
+  return () => {
+    throwIfSeedAborted(session.signal);
+    if (
+      initialFingerprint !== null &&
+      session.sdk.identity.signingFingerprint !== initialFingerprint
+    ) {
+      throw new Error("The active signing identity changed during seeding.");
+    }
+    scope.assertCurrent();
+  };
 }
 
 /**
@@ -400,6 +396,8 @@ export async function seedSyncRefusalsLocalState(
   session: SeedSession,
   input: SeedSyncRefusalsLocalInput,
 ): Promise<SeedSyncRefusalsLocalResult> {
+  const assertActive = createLocalSeedGuard(session);
+  assertActive();
   const execSql = session.sdk.database.requireExecSql("seed-sync-refusals");
   const timestamp = new Date().toISOString();
   const detachedOrganizationId = deriveSeedUuid(
@@ -409,31 +407,40 @@ export async function seedSyncRefusalsLocalState(
   );
 
   await ensureRefusalTables(execSql);
+  assertActive();
 
   const blockedCreates = await seedBlockedFolderCreates(
     session,
     execSql,
     input,
     timestamp,
+    assertActive,
   );
+  assertActive();
   const recovery = await seedRecoveryFixtures(
     session,
     execSql,
     input,
     detachedOrganizationId,
     timestamp,
+    assertActive,
   );
+  assertActive();
   const docRefusals = await seedDocumentSyncRefusals(session, execSql, {
+    assertActive,
     heldContainerId: blockedCreates.pathTooDeep,
     signingPrivateKey: input.signingPrivateKey,
     timestamp,
   });
+  assertActive();
   const moves = await seedRefusedDocumentMoves(
     session,
     execSql,
     input,
     timestamp,
+    assertActive,
   );
+  assertActive();
   const noticeId = input.includeLocalSyncNotice
     ? await seedLocalSyncNotice(execSql, {
         objectId: blockedCreates.pathTooDeep,

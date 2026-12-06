@@ -36,7 +36,6 @@ test("transitions through running, progress, and completed states", () => {
 
   const completed = transitionSeedRunner(progressed, {
     details: ["Synced 29 documents."],
-    reloadRecommended: false,
     runId: 1,
     summary: "Continuity dataset seeded.",
     type: "complete",
@@ -44,7 +43,6 @@ test("transitions through running, progress, and completed states", () => {
   expect(completed).toEqual({
     details: ["Synced 29 documents."],
     kind: "continuity",
-    reloadRecommended: false,
     status: "completed",
     summary: "Continuity dataset seeded.",
   });

@@ -2,7 +2,7 @@ import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import { openReadyContainerTree } from "../../document-types/continuity/contactsContainer";
 import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
 import { deriveSeedLocalId, deriveSeedUuid } from "./seedAccount";
-import type { SeedSession } from "./seedSession";
+import { type SeedSession, throwIfSeedAborted } from "./seedSession";
 import { SYNC_REFUSALS_NAMESPACE } from "./seedSyncRefusalsRemote";
 import { REFUSAL_SCHEMA_COLUMNS as C } from "./seedSyncRefusalsSpecs";
 
@@ -275,64 +275,27 @@ async function seedDetachedPendingFolderMove(
   return folderId;
 }
 
-/** Seeds the 5 Recovery fixtures (active/detached orphans, retained folder, pending move, remotely_purged). */
-export async function seedRecoveryFixtures(
+async function seedRemotelyPurgedFixture(
   session: SeedSession,
   execSql: ExecSql,
-  input: SeedSyncRefusalsLocalInput,
-  detachedOrganizationId: string,
-  timestamp: string,
-) {
-  const { organizationId, rootId, signingPrivateKey, targetFolderId } = input;
-
-  const activeOrphan = await createOfflineLoroNote(session, execSql, {
-    body: "Orphaned local copy inside your personal organization. Use Save a copy to... or Discard from Recovery.",
-    containerId: targetFolderId,
-    keepQueuedUpdate: false,
-    key: "active-orphan",
-    remoteDocumentId: deriveSeedUuid(
-      signingPrivateKey,
-      SYNC_REFUSALS_NAMESPACE,
-      "doc-id/active-orphan",
-    ),
+  input: {
+    readonly assertActive: () => void;
+    readonly detachedOrganizationId: string;
+    readonly signingPrivateKey: Uint8Array;
+    readonly targetFolderId: string;
+    readonly timestamp: string;
+  },
+): Promise<string> {
+  const {
+    assertActive,
+    detachedOrganizationId,
     signingPrivateKey,
+    targetFolderId,
     timestamp,
-    title: "Orphaned Note (Active Org)",
-  });
-  await unlinkToOrphan(execSql, { ...activeOrphan, organizationId });
-
-  const detachedOrphan = await createOfflineLoroNote(session, execSql, {
-    body: "Preserved document from an organization whose membership was revoked. Cross-org Save a copy to... is enabled in Recovery.",
-    containerId: targetFolderId,
-    keepQueuedUpdate: false,
-    key: "detached-orphan",
-    remoteDocumentId: deriveSeedUuid(
-      signingPrivateKey,
-      SYNC_REFUSALS_NAMESPACE,
-      "doc-id/detached-orphan",
-    ),
-    signingPrivateKey,
-    timestamp,
-    title: "Former Team Runbook (Detached Org)",
-  });
-  await unlinkToOrphan(execSql, {
-    ...detachedOrphan,
-    organizationId: detachedOrganizationId,
-  });
-
-  const detachedRetainedFolderId = await seedDetachedRetainedFolder(
-    session,
-    execSql,
-    { detachedOrganizationId, rootId, signingPrivateKey, timestamp },
-  );
-  const detachedPendingFolderMoveId = await seedDetachedPendingFolderMove(
-    session,
-    execSql,
-    { detachedOrganizationId, rootId, signingPrivateKey, timestamp },
-  );
-
+  } = input;
   // Scoped to the detached organization so online orphan priming for the
   // active personal organization never issues server requests for this fixture.
+  assertActive();
   const remotelyPurged = await createOfflineLoroNote(session, execSql, {
     body: "Offline edits preserved locally after another device permanently purged this document from Trash.",
     containerId: targetFolderId,
@@ -347,10 +310,12 @@ export async function seedRecoveryFixtures(
     timestamp,
     title: "Purged Spec (Preserved Offline Edits)",
   });
+  assertActive();
   await unlinkToOrphan(execSql, {
     ...remotelyPurged,
     organizationId: detachedOrganizationId,
   });
+  assertActive();
   await execSql(
     `UPDATE documents
      SET ${C.docSyncCode} = 'remotely_purged',
@@ -363,6 +328,82 @@ export async function seedRecoveryFixtures(
       remotelyPurged.localId,
     ],
   );
+  return remotelyPurged.localId;
+}
+
+/** Seeds the 5 Recovery fixtures (active/detached orphans, retained folder, pending move, remotely_purged). */
+export async function seedRecoveryFixtures(
+  session: SeedSession,
+  execSql: ExecSql,
+  input: SeedSyncRefusalsLocalInput,
+  detachedOrganizationId: string,
+  timestamp: string,
+  assertActive: () => void = () => throwIfSeedAborted(session.signal),
+) {
+  const { organizationId, rootId, signingPrivateKey, targetFolderId } = input;
+
+  assertActive();
+  const activeOrphan = await createOfflineLoroNote(session, execSql, {
+    body: "Orphaned local copy inside your personal organization. Use Save a copy to... or Discard from Recovery.",
+    containerId: targetFolderId,
+    keepQueuedUpdate: false,
+    key: "active-orphan",
+    remoteDocumentId: deriveSeedUuid(
+      signingPrivateKey,
+      SYNC_REFUSALS_NAMESPACE,
+      "doc-id/active-orphan",
+    ),
+    signingPrivateKey,
+    timestamp,
+    title: "Orphaned Note (Active Org)",
+  });
+  assertActive();
+  await unlinkToOrphan(execSql, { ...activeOrphan, organizationId });
+
+  assertActive();
+  const detachedOrphan = await createOfflineLoroNote(session, execSql, {
+    body: "Preserved document from an organization whose membership was revoked. Cross-org Save a copy to... is enabled in Recovery.",
+    containerId: targetFolderId,
+    keepQueuedUpdate: false,
+    key: "detached-orphan",
+    remoteDocumentId: deriveSeedUuid(
+      signingPrivateKey,
+      SYNC_REFUSALS_NAMESPACE,
+      "doc-id/detached-orphan",
+    ),
+    signingPrivateKey,
+    timestamp,
+    title: "Former Team Runbook (Detached Org)",
+  });
+  assertActive();
+  await unlinkToOrphan(execSql, {
+    ...detachedOrphan,
+    organizationId: detachedOrganizationId,
+  });
+
+  assertActive();
+  const detachedRetainedFolderId = await seedDetachedRetainedFolder(
+    session,
+    execSql,
+    { detachedOrganizationId, rootId, signingPrivateKey, timestamp },
+  );
+  assertActive();
+  const detachedPendingFolderMoveId = await seedDetachedPendingFolderMove(
+    session,
+    execSql,
+    { detachedOrganizationId, rootId, signingPrivateKey, timestamp },
+  );
+  const remotelyPurgedLocalId = await seedRemotelyPurgedFixture(
+    session,
+    execSql,
+    {
+      assertActive,
+      detachedOrganizationId,
+      signingPrivateKey,
+      targetFolderId,
+      timestamp,
+    },
+  );
 
   return {
     activeOrphanLocalId: activeOrphan.localId,
@@ -370,6 +411,37 @@ export async function seedRecoveryFixtures(
     detachedOrphanLocalId: detachedOrphan.localId,
     detachedPendingFolderMoveId,
     detachedRetainedFolderId,
-    remotelyPurgedLocalId: remotelyPurged.localId,
+    remotelyPurgedLocalId,
   };
+}
+
+/** Inserts the deterministic device-local `local_sync_notices` fixture for browser seeding. */
+export async function seedLocalSyncNotice(
+  execSql: ExecSql,
+  input: {
+    readonly objectId: string;
+    readonly organizationId: string;
+    readonly signingPrivateKey: Uint8Array;
+    readonly timestamp: string;
+  },
+): Promise<string> {
+  const noticeId = deriveSeedUuid(
+    input.signingPrivateKey,
+    SYNC_REFUSALS_NAMESPACE,
+    "notice/container-move-reverted",
+  );
+  await execSql(
+    `INSERT OR REPLACE INTO local_sync_notices (
+       ${C.noticeId}, ${C.noticeKind}, ${C.noticeOrgId}, ${C.noticeObjectId},
+       ${C.noticeRefusalCode}, ${C.noticeMessage}, ${C.noticeCreatedAt}
+     ) VALUES (?, 'container_move_reverted', ?, ?, 'path_too_deep', ?, ?)`,
+    [
+      noticeId,
+      input.organizationId,
+      input.objectId,
+      "Folder move was reverted because nesting exceeded the maximum container path depth.",
+      input.timestamp,
+    ],
+  );
+  return noticeId;
 }

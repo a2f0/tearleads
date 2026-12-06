@@ -19,7 +19,7 @@ export function createContinuityAssetFetcher(
     throwIfSeedAborted(signal);
     const cached = cache.get(relativePath);
     if (cached) {
-      return cached;
+      return new Uint8Array(cached);
     }
     const url = `${normalizedBase}/${relativePath.replace(/^\/+/u, "")}`;
     const response = await fetch(url, signal ? { signal } : undefined);
@@ -30,6 +30,6 @@ export function createContinuityAssetFetcher(
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
     cache.set(relativePath, bytes);
-    return bytes;
+    return new Uint8Array(bytes);
   };
 }

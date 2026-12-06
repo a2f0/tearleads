@@ -47,11 +47,17 @@ const continuityAssetRoutes: Record<string, Response> = {
     headers: { "Content-Type": "application/json" },
   }),
 };
-for (const name of readdirSync(join(continuityGenesisRoot, "tearleads"))) {
-  const file = Bun.file(join(continuityGenesisRoot, "tearleads", name));
-  continuityAssetRoutes[`/continuity/tearleads/${name}`] = new Response(file, {
-    headers: { "Content-Type": file.type || "application/octet-stream" },
-  });
+for (const entry of readdirSync(join(continuityGenesisRoot, "tearleads"), {
+  withFileTypes: true,
+})) {
+  if (!entry.isFile()) continue;
+  const file = Bun.file(join(continuityGenesisRoot, "tearleads", entry.name));
+  continuityAssetRoutes[`/continuity/tearleads/${entry.name}`] = new Response(
+    file,
+    {
+      headers: { "Content-Type": file.type || "application/octet-stream" },
+    },
+  );
 }
 
 export const coreRoutes = {
