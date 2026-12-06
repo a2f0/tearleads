@@ -111,7 +111,7 @@ These builds do not guarantee that a later provider upload will succeed.
 The explicit data/deploy sequence is:
 
 1. Record `plan-summary.json`, then publish `deployApiMaintenance.sh` in place,
-   retiring old Durable Objects/crons and waiting out its **930-second** drain.
+   retiring old Durable Objects/crons and waiting out its **60-second** drain.
 2. Recheck inventory, verify API still answers `503` (`x-tearleads-maintenance:
    reset`) and app/demo/website answer `200`, drop owned objects, assert no
    relations remain in `public`/`drizzle`, and apply the PostgreSQL destroy plan.
@@ -346,18 +346,18 @@ deploy:
 
 Wrangler prints `Deleted: KeyValueStore` and `Deleted: RealtimeHub` under
 "Durable Object exports reconciliation"; a rerun reports stale tombstones and
-changes nothing. The script then waits until the public hostname serves the
-maintenance response, and drains for 15.5 minutes: invocations the old version
-started keep running, a Cron invocation for up to 15 minutes and `waitUntil`
-work for 30 seconds past its response. HTTP requests have no duration limit, so
-the data phases fence any that outlive the drain: `DROP OWNED` waits for their
-open transactions and leaves nothing for later ones to write to, deleting the
-runtime role and Hyperdrive configuration ends their database access, and R2
-refuses to delete a bucket a straggler wrote into, which stops the teardown
-visibly. Confirm both, and that `dig +short` for the API, app, and
-demo hostnames through a public resolver still answers, before touching the
-database or blob storage. The app and demo Workers keep serving their old
-bundles, whose API calls now receive the 503.
+changes nothing. The script waits until the hostname serves maintenance, then
+drains for 60 seconds (edge propagation, 30-second `waitUntil` work, and
+Hyperdrive's 60-second statement cap). Longer in-flight HTTP or Cron invocations
+(up to 15 minutes) are fenced by teardown: `DROP OWNED` waits on open
+transactions and leaves no tables (the runtime role cannot create any), deleting
+Hyperdrive, roles, and the database ends DB access, aborting R2 multipart
+uploads invalidates client upload URLs, R2 refuses non-empty bucket deletion,
+and destroying the storage stack revokes the old bucket token before recreating
+it (cutting off an active Cron only risks Sentry/Healthchecks noise). Confirm
+the DO deletions, maintenance response, and public `dig +short` answers for the
+API, app, and demo hostnames before touching data. The app and demo Workers keep
+serving their old bundles, whose API calls now receive the 503.
 
 ### 2. Remove the application database
 

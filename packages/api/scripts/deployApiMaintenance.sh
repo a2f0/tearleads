@@ -53,12 +53,13 @@ if [[ "$serving" != true ]]; then
   exit 1
 fi
 
-# The old version keeps running invocations that started before the deploy. A
-# Cron invocation may last 15 minutes and `waitUntil` work 30 seconds past its
-# response, so wait out both before any data phase. HTTP requests have no
-# duration limit; the data phases fence any that outlive this wait (see
-# docs/developer/operations/greenfield-reset.md).
-DRAIN_SECONDS=930
+# The old version keeps running invocations that started before the deploy.
+# Wait 60 seconds after the probe sees maintenance: enough for edge propagation
+# past this PoP, Cloudflare's 30-second `waitUntil` post-response window, and
+# ordinary requests (Hyperdrive also caps statements at 60 seconds). Any HTTP
+# request or Cron invocation (bounded at 15 minutes) that outlives this drain is
+# fenced by the data phases (see docs/developer/operations/greenfield-reset.md).
+DRAIN_SECONDS=60
 echo "Maintenance is serving; draining old invocations for ${DRAIN_SECONDS}s..."
 sleep "$DRAIN_SECONDS"
 echo "API maintenance is live ($TIER); its hostname is unchanged."

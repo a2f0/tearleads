@@ -335,7 +335,7 @@ if (tool.startsWith("run-")) {
       console.log("HTTP/2 503\r\n\r\n\n503");
     } else {
       console.log(
-        "HTTP/2 503\r\nretry-after: 930\r\nx-tearleads-maintenance: reset\r\n\r\n\n503",
+        "HTTP/2 503\r\nretry-after: 120\r\nx-tearleads-maintenance: reset\r\n\r\n\n503",
       );
     }
   } else if (

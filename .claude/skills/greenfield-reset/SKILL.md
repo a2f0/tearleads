@@ -135,7 +135,7 @@ reviewing this skill does not request a reset.
    and merged-`origin/main` checks in `credentials`, inspected byte-bound
    Terraform destroy/create plans with scoped temporary `soft_reset_override.tf`
    files, in-place `packages/api/scripts/deployApiMaintenance.sh <tier>` with
-   its 930-second drain and post-drain HTTP `503` (`x-tearleads-maintenance:
+   its 60-second drain and post-drain HTTP `503` (`x-tearleads-maintenance:
    reset`) + hostname verification (never `wrangler delete`, which detaches
    custom domains and caches NXDOMAIN), Postgres and blob R2 replacement, API
    migration and zero-row schema verification against the full journal, web and

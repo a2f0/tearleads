@@ -115,8 +115,9 @@ for (const authorization of ["", "staging"]) {
 
 const probe =
   "curl|-sS --max-time 10 -o /dev/null -D - https://api.example.test/";
-// A Cron invocation may run 15 minutes, plus 30 s of waitUntil work.
-const drain = "sleep|930";
+// Covers global edge propagation, 30 s waitUntil work, and ordinary requests;
+// data phases fence longer HTTP or Cron invocations.
+const drain = "sleep|60";
 
 test("publishes the maintenance Worker, waits for it, then drains old invocations", async () => {
   const result = await runMaintenance("prod", {

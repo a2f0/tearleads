@@ -180,7 +180,7 @@ test("default preview and help cannot invoke credentials or providers", () => {
     });
     expect(result.exitCode).toBe(0);
     expect(result.stdout.toString()).toContain("PREVIEW");
-    expect(result.stdout.toString()).toContain("930");
+    expect(result.stdout.toString()).toContain("60-second drain");
     expect(result.stdout.toString()).toContain("No native");
     expect(result.stderr.toString()).toBe("");
   }
