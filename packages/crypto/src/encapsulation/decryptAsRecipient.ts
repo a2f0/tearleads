@@ -1,5 +1,5 @@
-import { ml_kem1024 } from "@noble/post-quantum/ml-kem.js";
 import { toFingerprint } from "../primitives/fingerprint";
+import { pqcClient } from "../primitives/pqcClient";
 import {
   AES_256_KEY_BYTES,
   AES_GCM_IV_BYTES,
@@ -55,7 +55,10 @@ export async function decryptAsRecipient(
     throw new Error("Wrapped payload key ciphertext is too short");
   }
 
-  const sharedSecret = ml_kem1024.decapsulate(kemCipherText, secretKey);
+  const { sharedSecret } = pqcClient.mlKem1024Decapsulate({
+    ciphertext: kemCipherText,
+    secretKey,
+  });
 
   const wrappingKey = await crypto.subtle.importKey(
     "raw",

@@ -23,6 +23,7 @@
   // alias stubs the development-only database driver the shared database
   // module imports statically; the Worker only ever selects Postgres.
   "alias": {
+    "@tearleads/core/wasm": "./src/worker/core/index.ts",
     "loro-crdt": "./src/worker/loro/index.ts",
     "@aws-sdk/xml-builder": "./src/worker/stubs/awsXmlBuilder.ts",
     "@electric-sql/pglite": "./src/worker/stubs/pglite.ts"

@@ -9,11 +9,11 @@ const healthyGraph = {
         {
           dependencyTypes: ["npm", "import"],
           matchesDoNotFollow: true,
-          module: "@noble/post-quantum/ml-kem.js",
-          resolved: "node_modules/@noble/post-quantum/ml-kem.js",
+          module: "@noble/hashes/sha2.js",
+          resolved: "node_modules/@noble/hashes/sha2.js",
         },
       ],
-      source: "packages/crypto/src/encapsulation/generateKeyPair.ts",
+      source: "packages/crypto/src/identity/identitySeedPhrase.ts",
     },
     {
       dependencies: [
@@ -57,7 +57,7 @@ describe("findDependencyCruiserGraphHealthViolations", () => {
       ]),
     ).toEqual([
       "packages/crypto/src: no modules were cruised",
-      "packages/crypto/src/encapsulation/generateKeyPair.ts: expected terminal npm edge to @noble/post-quantum/ml-kem.js",
+      "packages/crypto/src/identity/identitySeedPhrase.ts: expected terminal npm edge to @noble/hashes/sha2.js",
       "packages/crypto/src/keying/access/accessEvent.ts: expected workspace edge to packages/encoding/src/index.ts",
     ]);
   });
@@ -65,7 +65,7 @@ describe("findDependencyCruiserGraphHealthViolations", () => {
   test("requires npm dependencies to remain terminal graph nodes", () => {
     const nonTerminalGraph = {
       modules: healthyGraph.modules.map((module) =>
-        module.source === "packages/crypto/src/encapsulation/generateKeyPair.ts"
+        module.source === "packages/crypto/src/identity/identitySeedPhrase.ts"
           ? {
               ...module,
               dependencies: module.dependencies.map((dependency) => ({
@@ -83,7 +83,7 @@ describe("findDependencyCruiserGraphHealthViolations", () => {
         "packages/encoding/src",
       ]),
     ).toContain(
-      "packages/crypto/src/encapsulation/generateKeyPair.ts: expected terminal npm edge to @noble/post-quantum/ml-kem.js",
+      "packages/crypto/src/identity/identitySeedPhrase.ts: expected terminal npm edge to @noble/hashes/sha2.js",
     );
   });
 

@@ -95,6 +95,20 @@ jobs:
         id: decide
         run: bun run agent-tool release plan packages/client-sdk/package.json --allow-private-source --github-output
 
+      - name: Set up Rust and WASM tooling
+        if: steps.decide.outputs.publish == 'true'
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        with:
+          version: 2026.11.8
+          install_args: rust aqua:WebAssembly/binaryen aqua:rustwasm/wasm-pack
+          cache: false
+
+      - name: Build @tearleads/core WASM
+        if: steps.decide.outputs.publish == 'true'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          bun run --cwd packages/core build
+
       # Installs the packed package outside the workspace and imports,
       # typechecks, and bundles it before anything reaches npm.
       - name: Smoke test the package

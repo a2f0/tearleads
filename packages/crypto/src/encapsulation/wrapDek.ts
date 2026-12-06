@@ -1,5 +1,5 @@
-import { ml_kem1024 } from "@noble/post-quantum/ml-kem.js";
 import { toFingerprint } from "../primitives/fingerprint";
+import { pqcClient } from "../primitives/pqcClient";
 import { AES_GCM_IV_BYTES } from "../primitives/symmetric";
 import { ML_KEM1024_PUBLIC_KEY_BYTES } from "./generateKeyPair";
 import type { RecipientEntry } from "./types";
@@ -34,8 +34,8 @@ export async function wrapDekForRecipients(
 
   return Promise.all(
     recipientPublicKeys.map(async (publicKey, index) => {
-      const { cipherText: kemCipherText, sharedSecret } =
-        ml_kem1024.encapsulate(publicKey);
+      const { ciphertext: kemCipherText, sharedSecret } =
+        pqcClient.mlKem1024Encapsulate({ publicKey });
 
       const wrappingKey = await crypto.subtle.importKey(
         "raw",

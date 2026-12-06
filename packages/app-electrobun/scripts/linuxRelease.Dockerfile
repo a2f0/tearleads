@@ -17,6 +17,7 @@ ARG BUILD_GIT_SHA
 # The DSNs are public renderer configuration; no upload credentials enter Docker.
 ARG SENTRY_ELECTROBUN_PRODUCTION_DSN
 ARG SENTRY_ELECTROBUN_STAGING_DSN
+ENV TEARLEADS_CORE_USE_PREBUILT_WASM=1
 RUN --mount=type=cache,id=tearleads-linux-x64-hutch,target=/root/.hutch \
     bash packages/app-electrobun/scripts/buildLinuxNative.sh "$RELEASE_TIER"
 CMD ["bash"]

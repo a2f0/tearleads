@@ -34,6 +34,7 @@ const baseConfig = {
       // scripts, so they must be declared explicitly; the Worker entry comes
       // from wrangler.jsonc.
       entry: [
+        "src/worker/core/index.ts",
         "src/worker/loro/index.ts",
         "src/worker/stubs/*.ts",
         "src/**/*.test.ts",
@@ -226,7 +227,8 @@ const baseConfig = {
       project: ["src/**/*.ts", "tests/**/*.ts"],
     },
     "packages/core": {
-      entry: ["src/**/*.test.ts"],
+      // scripts/emitInlineWasm.ts is invoked by scripts/buildWasm.sh.
+      entry: ["src/**/*.test.ts", "scripts/emitInlineWasm.ts"],
       project: ["src/**/*.ts", "scripts/**/*.ts"],
       ignore: ["src/generated/**"],
       ignoreBinaries: ["buf", "cargo-deny"],
@@ -264,6 +266,7 @@ const productionConfig = {
     "packages/api": {
       entry: [
         "src/index.ts!",
+        "src/worker/core/index.ts!",
         "src/worker/loro/index.ts!",
         "src/worker/stubs/*.ts!",
         // Published by scripts/deployApiMaintenance.sh from its own config.

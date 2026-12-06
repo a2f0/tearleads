@@ -1,5 +1,5 @@
-import { ml_dsa87 } from "@noble/post-quantum/ml-dsa.js";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import { pqcClient } from "../primitives/pqcClient";
 import {
   ML_DSA87_PUBLIC_KEY_BYTES,
   ML_DSA87_SIGNATURE_BYTES,
@@ -39,7 +39,7 @@ export function verify(
   }
 
   try {
-    return ml_dsa87.verify(signature, message, publicKey);
+    return pqcClient.mlDsa87Verify({ signature, message, publicKey }).valid;
   } catch {
     return false;
   }

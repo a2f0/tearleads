@@ -1,5 +1,5 @@
-import { ml_dsa87 } from "@noble/post-quantum/ml-dsa.js";
-import { randomBytes } from "@noble/post-quantum/utils.js";
+import { pqcClient } from "../primitives/pqcClient";
+import { randomBytes } from "../primitives/randomBytes";
 
 export interface SigningKeyPair {
   readonly signingPublicKey: Uint8Array;
@@ -16,7 +16,7 @@ export function generateSigningKeyPair(seed: Uint8Array): SigningKeyPair {
     throw new Error("ML-DSA-87 signing seed must be 32 bytes");
   }
 
-  const { publicKey, secretKey } = ml_dsa87.keygen(seed);
+  const { publicKey, secretKey } = pqcClient.mlDsa87Keygen({ seed });
   return { signingPublicKey: publicKey, signingPrivateKey: secretKey };
 }
 

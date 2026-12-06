@@ -8,11 +8,11 @@ The ruleset is repository configuration; editing a workflow alone does not
 make a check required.
 
 `CI gate` runs on every pull request and main-branch push. On every PR it
-requires lint, the protocol models, workspace builds, TypeScript, package
-tests, the web build, the web E2E suite, Postgres concurrency, and Windows CEF
-persistence to pass. It also waits for
-native purchase bridge compiles, Lean proofs, Rust/WASM core checks, and
-Terraform checks when their paths change.
+requires the `@tearleads/core` WASM build (`Build core WASM`), lint, the
+protocol models, workspace builds, TypeScript, package tests, the web build,
+the web E2E suite, Postgres concurrency, and Windows CEF persistence to pass.
+It also waits for native purchase bridge compiles, Lean proofs, Rust/WASM core
+checks, and Terraform checks when their paths change.
 The platform workflows are reusable and keep their standalone manual dispatch
 entry points. `Lint` passes pull-request names to
 `agent-tool branch check --pre-push` as stdin ref tuples, so the policy also

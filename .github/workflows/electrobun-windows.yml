@@ -7,6 +7,10 @@ on:
         description: Execute checks without reading Turbo cache entries
         type: boolean
         default: false
+      core_wasm_artifact:
+        description: Optional prebuilt @tearleads/core WASM artifact uploaded by caller CI
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       tier:
@@ -30,8 +34,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  core-wasm:
+    if: inputs.core_wasm_artifact == ''
+    uses: ./.github/workflows/core-wasm.yml
+    with:
+      force: ${{ inputs.force || github.event_name == 'workflow_dispatch' }}
+
   persistence:
     name: Windows CEF persistence
+    needs: core-wasm
+    if: always() && (needs.core-wasm.result == 'success' || needs.core-wasm.result == 'skipped')
     runs-on: windows-2025
     timeout-minutes: 20
 
@@ -60,6 +72,11 @@ jobs:
       - name: Install dependencies
         shell: bash
         run: sh scripts/lib/installDependencies.sh
+
+      - name: Restore @tearleads/core WASM
+        uses: ./.github/actions/use-core-wasm
+        with:
+          artifact: ${{ inputs.core_wasm_artifact || 'tearleads-core-wasm' }}
 
       - name: Build and reopen CEF with a port conflict
         run: bun scripts/testing/runVerifiedTurbo.ts test:windows-ci
@@ -98,6 +115,12 @@ jobs:
           release_root="$(cygpath -u "$RUNNER_TEMP")/windows-release"
           mkdir -p "$release_root"
           git archive HEAD | tar -x -C "$release_root"
+
+      - name: Restore @tearleads/core WASM into source export
+        uses: ./.github/actions/use-core-wasm
+        with:
+          artifact: ${{ inputs.core_wasm_artifact || 'tearleads-core-wasm' }}
+          path: ${{ runner.temp }}/windows-release/packages/core/pkg
 
       - name: Build and verify installer
         env:

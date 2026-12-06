@@ -187,7 +187,11 @@ test.each([
   ],
   ["bunfig.toml", [windows], [models, negative]],
   ["test/preload.ts", [windows], [models, negative]],
-  ["mise.lock", [models, negative, android], [postgres, windows, ios]],
+  [
+    "mise.lock",
+    [models, negative, android, postgres, "@tearleads/core#build"],
+    [windows, ios],
+  ],
   [
     "packages/app-capacitor/ios/App/App.swift",
     native,

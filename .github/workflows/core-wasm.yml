@@ -1,0 +1,62 @@
+name: Core WASM
+
+on:
+  workflow_call:
+    inputs:
+      force:
+        description: Execute checks without reading Turbo cache entries
+        type: boolean
+        default: false
+  workflow_dispatch:
+
+env:
+  TURBO_FORCE: ${{ inputs.force || github.event_name == 'workflow_dispatch' }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-wasm-${{ github.run_id }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build core WASM
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust and WASM tooling
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        with:
+          version: 2026.11.8
+          install_args: bun rust aqua:WebAssembly/binaryen aqua:rustwasm/wasm-pack
+          cache: true
+
+      - name: Ensure wasm32 target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Key the Turbo cache to this runtime
+        run: echo "CI_TOOLCHAIN=core-wasm-${RUNNER_OS}-${RUNNER_ARCH}" >> "$GITHUB_ENV"
+
+      - name: Serve the Turbo remote cache from the Actions cache
+        uses: rharkor/caching-for-turbo@760158c05c47e7a764f78e9a22ca3b5a6ed8c52e # v2.5.2
+        with:
+          server-port: 0
+
+      - name: Install dependencies
+        run: sh scripts/lib/installDependencies.sh
+
+      - name: Build @tearleads/core WASM
+        run: bun scripts/testing/runVerifiedTurbo.ts build --filter=@tearleads/core
+
+      - name: Upload @tearleads/core WASM artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tearleads-core-wasm
+          path: packages/core/pkg
+          if-no-files-found: error
+          retention-days: 1

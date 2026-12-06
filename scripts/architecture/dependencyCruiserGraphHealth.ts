@@ -1,6 +1,6 @@
 const knownNpmEdge = {
-  module: "@noble/post-quantum/ml-kem.js",
-  source: "packages/crypto/src/encapsulation/generateKeyPair.ts",
+  module: "@noble/hashes/sha2.js",
+  source: "packages/crypto/src/identity/identitySeedPhrase.ts",
 } as const;
 
 const knownWorkspaceEdge = {

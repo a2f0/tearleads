@@ -23,6 +23,7 @@
     "@aws-sdk/s3-request-presigner": "3.1161.0",
     "@aws-sdk/xml-builder": "3.972.42",
     "@tearleads/api-shared": "workspace:*",
+    "@tearleads/core": "workspace:*",
     "@tearleads/crypto": "workspace:*",
     "@tearleads/diagnostics": "workspace:*",
     "@tearleads/encoding": "workspace:*",
