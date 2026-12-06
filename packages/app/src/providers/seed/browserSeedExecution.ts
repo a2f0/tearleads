@@ -106,6 +106,10 @@ export async function runBrowserContinuitySeed(
       `Seeded ${plural(result.folders, "folder")} with ${contents.join(", ")}.`,
     );
   }
+  if (result.admittedPeerToMembers) {
+    const peerName = input.peerLabel ?? "peer";
+    details.push(`Added ${peerName} to this workspace's Members group.`);
+  }
   if (result.sharedFolders > 0) {
     const peerName = input.peerLabel ?? "peer";
     details.push(
@@ -253,7 +257,7 @@ async function prepareSyncRefusalsTarget(input: {
       event: (message) => input.log?.(`Seed: ${message}`),
       span: (_name, work) => work(),
     },
-    userId: input.sdk.session.userId ?? input.signingFingerprint,
+    userId: input.sdk.session.userId ?? undefined,
   };
   return { session, target };
 }
@@ -317,14 +321,19 @@ async function writeLocalRefusalsOffline(input: {
     assertRunStillActive(sdk, signingFingerprint, scope, signal);
     return local.fixtureCount;
   } finally {
-    if (isSameRunScope(sdk, signingFingerprint, scope)) {
-      if (switchedOrg && sdk.session.organizationId === target.organizationId) {
-        sdk.session.setOrganizationId(previousOrgId);
-      }
-      sdk.session.setSyncEnabled(
-        getConfiguredSyncEnabled ? getConfiguredSyncEnabled() : wasSyncEnabled,
-      );
+    if (
+      isSameRunScope(sdk, signingFingerprint, scope) &&
+      switchedOrg &&
+      sdk.session.organizationId === target.organizationId
+    ) {
+      sdk.session.setOrganizationId(previousOrgId);
     }
+    // Sync mode is a pane-wide preference mirrored onto the SDK only when it
+    // changes; always restore it so a mid-run scope or identity transition
+    // never leaves the pane stuck offline.
+    sdk.session.setSyncEnabled(
+      getConfiguredSyncEnabled ? getConfiguredSyncEnabled() : wasSyncEnabled,
+    );
   }
 }
 

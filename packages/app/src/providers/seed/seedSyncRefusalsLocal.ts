@@ -387,10 +387,9 @@ function createLocalSeedGuard(session: SeedSession): () => void {
 
 /**
  * Populates 15 representative local SQLite sync refusal and recovery fixtures
- * while offline (`sdk.session.setSyncEnabled(false)`). Every seeded fixture is
- * structured to remain inert during subsequent online sync passes. When
- * `includeLocalSyncNotice` is true (browser direct-DB seeding), also inserts a
- * deterministic `local_sync_notices` row.
+ * (+1 device-local `local_sync_notices` row when `includeLocalSyncNotice` is
+ * true) while offline (`sdk.session.setSyncEnabled(false)`). Every seeded
+ * fixture is structured to remain inert during subsequent online sync passes.
  */
 export async function seedSyncRefusalsLocalState(
   session: SeedSession,

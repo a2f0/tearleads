@@ -241,8 +241,9 @@ export function SystemMonitorSeed() {
               }
             />
             <span>
-              Share Family folders with {peerLabel}
-              {!peerUserId ? ` (waiting for ${peerLabel} to sign in)` : ""}
+              Share Family folders with {peerLabel} (adds {peerLabel} to Members
+              if needed)
+              {!peerUserId ? ` — waiting for ${peerLabel} to sign in` : ""}
             </span>
           </label>
         ) : null}

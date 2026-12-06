@@ -37,7 +37,7 @@ export interface SeedSession {
   readonly traceSync?:
     | ((sdk: Tearleads, tracer: SeedTracer) => () => void)
     | undefined;
-  readonly userId: string;
+  readonly userId?: string | undefined;
 }
 
 export interface SeedProgressUpdate {

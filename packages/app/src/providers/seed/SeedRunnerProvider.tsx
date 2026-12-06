@@ -263,7 +263,9 @@ function useSeedActions(
   const sdk = useTearleads();
   const { syncEnabled } = useSyncMode();
   const syncEnabledRef = useRef(syncEnabled);
-  syncEnabledRef.current = syncEnabled;
+  useEffect(() => {
+    syncEnabledRef.current = syncEnabled;
+  }, [syncEnabled]);
   const { log } = useLog();
   const startRun = useSeedRunLauncher(activeRunRef, dispatch);
 

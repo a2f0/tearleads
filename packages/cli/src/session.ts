@@ -19,6 +19,7 @@ import { disabledTracer, type Tracer } from "./trace";
 
 export interface CliSession extends SeedSession {
   readonly tracer: Tracer;
+  readonly userId: string;
 }
 
 export interface SessionOptions {

@@ -110,6 +110,9 @@ test("runBrowserContinuitySeed seeds documents and folders, shares with peer ide
       "Synced 2 root documents (contacts, notes, and files).",
     );
     expect(first.details).toContain("Seeded 2 folders with 2 notes, 0 files.");
+    expect(first.details).toContain(
+      "Added Peer 2 to this workspace's Members group.",
+    );
     expect(first.details).toContain("Shared 2 folders with Peer 2.");
 
     const numericProgress = progressUpdates.filter(
@@ -171,6 +174,9 @@ test("runBrowserContinuitySeed seeds documents and folders, shares with peer ide
     });
     expect(second.summary).toBe(
       "Seeded Continuity dataset (2 documents, 2 folders).",
+    );
+    expect(second.details.some((line) => line.startsWith("Added "))).toBe(
+      false,
     );
     expect(second.details.some((line) => line.startsWith("Shared "))).toBe(
       false,

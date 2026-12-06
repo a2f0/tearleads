@@ -40,6 +40,7 @@ export interface SeedContinuityOwnerInput {
 }
 
 export interface SeedContinuityOwnerResult {
+  readonly admittedPeerToMembers: boolean;
   readonly calendars: number;
   readonly files: number;
   readonly folders: number;
@@ -76,7 +77,7 @@ function desiredPeerAccessLevel(
 async function ensurePeerInMembersGroup(
   session: SeedSession,
   targetUserId: string,
-): Promise<void> {
+): Promise<boolean> {
   const { sdk } = session;
   throwIfSeedAborted(session.signal);
   const directoryAndGroups = await sdk.organizations.loadDirectoryAndGroups();
@@ -102,7 +103,9 @@ async function ensurePeerInMembersGroup(
       targetUserId: plan.userId,
     });
     session.assertNoFailures();
+    return true;
   }
+  return false;
 }
 
 async function shareFolderWithUser(
@@ -301,15 +304,20 @@ export async function seedContinuityOwner(
   assertCurrent();
   session.assertNoFailures();
 
+  let admittedPeerToMembers = false;
   const needsPeerSharing =
     Boolean(input.shareFoldersWithUserId) &&
     datasetFolders.some((folder) => desiredPeerAccessLevel(folder) !== null);
   if (input.shareFoldersWithUserId && needsPeerSharing) {
     reportStep(progress, "Ensuring peer membership in organization");
-    await ensurePeerInMembersGroup(session, input.shareFoldersWithUserId);
+    admittedPeerToMembers = await ensurePeerInMembersGroup(
+      session,
+      input.shareFoldersWithUserId,
+    );
   }
 
   const totals = {
+    admittedPeerToMembers,
     calendars: 0,
     files: 0,
     folders: 0,

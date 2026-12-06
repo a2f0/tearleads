@@ -191,7 +191,7 @@ test("runBrowserSyncRefusalsSeed aborts mid-run without finishing later writes",
   }
 });
 
-test("runBrowserSyncRefusalsSeed stops on identity change without clobbering the new session", async () => {
+test("runBrowserSyncRefusalsSeed stops on identity change, preserves new org, and restores pane sync preference", async () => {
   let switchedIdentity = false;
   let sdkRef: Tearleads | null = null;
   const { db, sdk } = await createInMemorySdk(
@@ -205,7 +205,6 @@ test("runBrowserSyncRefusalsSeed stops on identity change without clobbering the
         switchedIdentity = true;
         await sdkRef.identity.importSeedPhrase(createIdentitySeedPhrase());
         sdkRef.session.setOrganizationId("org-next-identity");
-        sdkRef.session.setSyncEnabled(false);
       }
     },
   );
@@ -216,6 +215,7 @@ test("runBrowserSyncRefusalsSeed stops on identity change without clobbering the
 
     await expect(
       runBrowserSyncRefusalsSeed({
+        getConfiguredSyncEnabled: () => true,
         includeRemote: false,
         sdk,
         signal: new AbortController().signal,
@@ -224,7 +224,9 @@ test("runBrowserSyncRefusalsSeed stops on identity change without clobbering the
 
     expect(switchedIdentity).toBe(true);
     expect(sdk.session.organizationId).toBe("org-next-identity");
-    expect(sdk.session.syncEnabled).toBe(false);
+    // Pane-wide sync preference stayed enabled, so finally must re-enable sync
+    // instead of stranding the new identity offline.
+    expect(sdk.session.syncEnabled).toBe(true);
 
     const noticeRows = await db.execSql(`SELECT id FROM local_sync_notices`);
     expect(noticeRows).toEqual([]);
