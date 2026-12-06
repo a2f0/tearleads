@@ -1,0 +1,19 @@
+.peer-switcher {
+  display: flex;
+  gap: var(--space-xs);
+}
+
+/* Match WorkspaceSwitcher's emphasis chip so Light, Dark, and Dusk draw a
+   high-contrast active peer button over the muted routed taskbar. */
+.peer-switcher-button.peer-switcher-button--active,
+.peer-switcher-button:focus-visible {
+  background: var(--emphasis-surface);
+  color: var(--emphasis-text);
+}
+
+@media (hover: hover) {
+  .peer-switcher-button:hover {
+    background: var(--emphasis-surface);
+    color: var(--emphasis-text);
+  }
+}

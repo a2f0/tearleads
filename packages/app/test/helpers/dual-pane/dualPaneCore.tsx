@@ -1,4 +1,5 @@
 import { expect } from "bun:test";
+import type { NavigationMode } from "@tearleads/windowing";
 import {
   act,
   fireEvent,
@@ -7,18 +8,14 @@ import {
   within,
 } from "@testing-library/react";
 import invariant from "invariant";
-import { type ReactNode, useEffect, useRef } from "react";
+import type { ReactNode } from "react";
 import { RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE } from "../../../src/components/identity/recovery-key/recoveryKeyDisclosure";
 import { APP_HOST_PROFILES } from "../../../src/host/AppHostConfig";
-import { useRegisterCurrentIdentity } from "../../../src/identity/useRegisterCurrentIdentity";
 import {
   saveSystemMonitorMode,
   systemMonitorModeStorageKey,
 } from "../../../src/mini-apps/system-monitor/systemMonitorMode";
-import { useCryptoSession } from "../../../src/providers/crypto/CryptoSessionProvider";
-import { useDatabase } from "../../../src/providers/db/DatabaseProvider";
 import { saveDeveloperMode } from "../../../src/providers/developer-mode/DeveloperModeProvider";
-import { useIdentity } from "../../../src/providers/identity/IdentityProvider";
 import {
   DualPaneProvider,
   PaneSideProvider,
@@ -31,8 +28,8 @@ import { truncateText } from "../dualPaneRequestSummary";
 import { createTestHostConfig, flattenPaneStatusText } from "../paneTestUtils";
 import { renderEmptyDesktop } from "../renderEmptyDesktop";
 import { waitForCondition } from "../waitForCondition";
-
 import { restorePaneRecoveryKey } from "./dualPaneRecoveryKeyActions";
+import { PaneAutoProvisioner } from "./PaneAutoProvisioner";
 
 export const DUAL_PANE_TEST_TIMEOUT_MS = 20_000;
 export const DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS = 60_000;
@@ -132,58 +129,20 @@ export async function openIdentityManagerForPane(
   return identityManagerWindow;
 }
 
-function PaneAutoProvisioner() {
-  const { status } = useDatabase();
-  const { containerId, userId } = useCryptoSession();
-  const { generateKey, signingKeyPair } = useIdentity();
-  const { canRegisterCurrentIdentity, registerCurrentIdentity } =
-    useRegisterCurrentIdentity();
-  const registrationInFlight = useRef(false);
-
-  useEffect(() => {
-    if (signingKeyPair === null) {
-      generateKey();
-    }
-  }, [generateKey, signingKeyPair]);
-
-  useEffect(() => {
-    if (
-      status !== "ready" ||
-      containerId === null ||
-      userId !== null ||
-      !canRegisterCurrentIdentity ||
-      registrationInFlight.current
-    ) {
-      return;
-    }
-
-    registrationInFlight.current = true;
-    void registerCurrentIdentity().finally(() => {
-      registrationInFlight.current = false;
-    });
-  }, [
-    canRegisterCurrentIdentity,
-    containerId,
-    registerCurrentIdentity,
-    status,
-    userId,
-  ]);
-
-  return null;
-}
-
 // Most sharing tests omit background demo imports. Mini-app write regressions
 // opt into seeding to exercise the complete cold-cache demo flow.
 export function renderDualPane({
   autoProvisionLeft = true,
   autoProvisionRight = true,
   children,
+  navigationMode = "windowed",
   rightPaneProvider: RightPaneProvider = PaneProvider,
   seedPeerIdentities = false,
 }: {
   autoProvisionLeft?: boolean;
   autoProvisionRight?: boolean;
   children?: ReactNode;
+  navigationMode?: NavigationMode;
   rightPaneProvider?: typeof PaneProvider;
   seedPeerIdentities?: boolean;
 } = {}): ReturnType<typeof render> {
@@ -195,16 +154,28 @@ export function renderDualPane({
   });
   saveSystemMonitorMode(systemMonitorModeStorageKey("left"), "pinned");
   saveSystemMonitorMode(systemMonitorModeStorageKey("right"), "pinned");
+  const routedProps =
+    navigationMode === "routed"
+      ? ({
+          routedLauncherPlacement: "bottom",
+          routedVisible: true,
+          routing: "memory",
+        } as const)
+      : {};
 
   return renderEmptyDesktop(
-    <AppLayoutTestProviders>
+    <AppLayoutTestProviders navigationMode={navigationMode}>
       <DualPaneProvider>
         <PaneSideProvider side="left">
           <PaneProvider hostConfig={hostConfig}>
             <AppTestRuntimeScopeProbe />
             {autoProvisionLeft && <PaneAutoProvisioner />}
             {children}
-            <Pane className="pane pane-left" />
+            <Pane
+              className="pane pane-left"
+              routedClassName="pane-left"
+              {...routedProps}
+            />
           </PaneProvider>
         </PaneSideProvider>
         <PaneSideProvider side="right">
@@ -212,7 +183,11 @@ export function renderDualPane({
             <AppTestRuntimeScopeProbe />
             {autoProvisionRight && <PaneAutoProvisioner />}
             {children}
-            <Pane className="pane pane-right" />
+            <Pane
+              className="pane pane-right"
+              routedClassName="pane-right"
+              {...routedProps}
+            />
           </RightPaneProvider>
         </PaneSideProvider>
       </DualPaneProvider>

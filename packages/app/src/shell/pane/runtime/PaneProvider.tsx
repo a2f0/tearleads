@@ -2,12 +2,27 @@ import type { PropsWithChildren } from "react";
 import { useMemo } from "react";
 import type { AppHostConfig } from "../../../host/AppHostConfig";
 import { AppRuntimeProvider } from "../../../providers/AppRuntimeProvider";
-import { usePaneSide } from "../dual-pane";
+import { useCryptoSession } from "../../../providers/crypto/CryptoSessionProvider";
+import {
+  usePaneSide,
+  usePublishIdentityLink,
+  useRegisterUserId,
+} from "../dual-pane";
 
 interface PaneProviderProps extends PropsWithChildren {
   hostConfig: AppHostConfig;
   /** Forwarded to the runtime's identity autopilot; see AppRuntimeProvider. */
   autoProvisionEnabled?: boolean | undefined;
+}
+
+// Publishes this pane's user ID and verified identity link into DualPaneProvider
+// from the runtime layer so switching between windowed and routed layouts (or
+// hiding a peer on narrow screens) never clears or re-verifies the peer link.
+function PanePeerIdentityBridge() {
+  const { userId } = useCryptoSession();
+  useRegisterUserId(userId);
+  usePublishIdentityLink();
+  return null;
 }
 
 export function PaneProvider({
@@ -34,6 +49,7 @@ export function PaneProvider({
       autoProvisionEnabled={autoProvisionEnabled}
       hostConfig={paneHostConfig}
     >
+      <PanePeerIdentityBridge />
       {children}
     </AppRuntimeProvider>
   );

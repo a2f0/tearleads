@@ -4,8 +4,22 @@
  * layout, and how the app's chrome inside it looks.
  */
 
-.routed-pane {
+/* Pane.css defines `.pane-right { grid-area: right }` at (0,1,0) and loads
+   after this stylesheet in Pane.tsx, so narrow single-column routed panes need
+   higher specificity to keep Peer 2 in the single `left` track. */
+.routed-pane,
+.layout--routed:not(.layout--split) .routed-pane.pane-right {
   grid-area: left;
+}
+
+.layout--split .routed-pane.pane-right {
+  grid-area: right;
+}
+
+/* Matches PaneFooter's peer label on the windowed demo taskbar. */
+.routed-pane-peer-label {
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .routed-pane-sidebar .mini-app-sidebar {

@@ -1,6 +1,7 @@
 import { TearleadsFrame } from "@tearleads/ui";
 import { useWindowingApp, WindowingAppProvider } from "@tearleads/windowing";
 import { type PropsWithChildren, useMemo } from "react";
+import { classNames } from "../../components/shared/classNames";
 import type { AppHostConfig } from "../../host/AppHostConfig";
 import { MiniAppLauncherProvider } from "../../mini-apps/shared/launcher/miniAppLauncher";
 import { StartScreenProvider } from "../../navigation/StartScreenProvider";
@@ -19,6 +20,7 @@ import { RuntimeRestartNotice } from "./RuntimeRestartNotice";
 import "./Layout.css";
 import "./AppChrome.css";
 import { useTableDividerLinesDocumentAttribute } from "./useTableDividerLinesDocumentAttribute";
+import { useDemoSplitEligible } from "./workspace/useDemoSplitEligible";
 import { Workspace } from "./workspace/Workspace";
 import {
   SINGLE_WORKSPACE_IDS,
@@ -89,12 +91,14 @@ function LayoutInner({ hostConfig }: LayoutProps) {
   const { mode: navigationMode } = useWindowingApp();
   const split = hostConfig.profile.defaultSplit;
   const { activeWorkspace, workspaceIds } = useWorkspace();
-
   // Only peer profiles (the demo) use their configured split: the second pane
-  // is the peer. The regular app is single-pane.
+  // is the peer. In routed mode the split shows side by side at >= 1024px and
+  // collapses to a single pane with a peer switcher on narrower screens.
   const peerPanes = hostConfig.profile.features.panePeerUserIds;
+  const demoSplitEligible = useDemoSplitEligible(peerPanes && split);
   const routed = navigationMode === "routed";
-  const demoPeerSplit = peerPanes && split && !routed;
+  const demoPeerSplit = peerPanes && split && (!routed || demoSplitEligible);
+  const splitActive = split && (!routed || demoPeerSplit);
 
   // One tree for both modes. The windowed↔routed switch only changes the frame
   // chrome and each pane's leaf surface — never the runtime-owning PaneProvider
@@ -102,15 +106,12 @@ function LayoutInner({ hostConfig }: LayoutProps) {
   // websocket / keyring session survive the toggle instead of rebooting.
   return (
     <TearleadsFrame
-      className={
-        routed
-          ? "layout layout--routed"
-          : demoPeerSplit
-            ? "layout layout--split layout--demo-peer-split"
-            : split
-              ? "layout layout--split"
-              : "layout"
-      }
+      className={classNames(
+        "layout",
+        routed && "layout--routed",
+        splitActive && "layout--split",
+        demoPeerSplit && "layout--demo-peer-split",
+      )}
       showHeader={false}
     >
       {/* One realm runs every pane's documents, so one notice serves both
@@ -124,6 +125,7 @@ function LayoutInner({ hostConfig }: LayoutProps) {
             active={activeWorkspace === id}
             navigationMode={navigationMode}
             split={split}
+            splitEligible={demoSplitEligible}
             workspaceId={id}
           />
         ))}
