@@ -30,7 +30,8 @@
     "0025_job_runs",
     "0026_document_content_key_bundles",
     "0027_drop_document_rotation_baselines",
-    "0028_operator_organization"
+    "0028_operator_organization",
+    "0029_widen_blob_byte_length"
   ],
   "tables": [
     {
@@ -1128,7 +1129,7 @@
         },
         {
           "name": "byte_length",
-          "type": "integer",
+          "type": "bigint",
           "notNull": true,
           "default": null,
           "primaryKey": false,
@@ -1234,7 +1235,13 @@
         }
       ],
       "foreignKeys": [],
-      "checks": []
+      "checks": [
+        {
+          "name": "blob_audit_objects_byte_length_range",
+          "expression": "\"byte_length\" >= 1 AND \"byte_length\" <= 52429025563",
+          "description": null
+        }
+      ]
     },
     {
       "name": "blob_content_key_epochs",
@@ -1690,7 +1697,7 @@
         },
         {
           "name": "byte_length",
-          "type": "integer",
+          "type": "bigint",
           "notNull": true,
           "default": null,
           "primaryKey": false,
@@ -1758,7 +1765,13 @@
         }
       ],
       "foreignKeys": [],
-      "checks": []
+      "checks": [
+        {
+          "name": "blob_stages_byte_length_range",
+          "expression": "\"byte_length\" >= 1 AND \"byte_length\" <= 52429025563",
+          "description": null
+        }
+      ]
     },
     {
       "name": "blobs",
@@ -1798,7 +1811,7 @@
         },
         {
           "name": "byte_length",
-          "type": "integer",
+          "type": "bigint",
           "notNull": true,
           "default": null,
           "primaryKey": false,
@@ -1874,7 +1887,13 @@
         }
       ],
       "foreignKeys": [],
-      "checks": []
+      "checks": [
+        {
+          "name": "blobs_byte_length_range",
+          "expression": "\"byte_length\" >= 1 AND \"byte_length\" <= 52429025563",
+          "description": null
+        }
+      ]
     },
     {
       "name": "container_document_sync_tombstones",
@@ -2027,7 +2046,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Epoch this rotation replaced. With the\nfour bridge columns below it forms the predecessor bridge, the\nappend-only link from a successor epoch to its immediate predecessor that\nthe sealed keyring is rebuilt from. All seven rotation columns are `null`\non a container's first epoch and set on every later one."
+          "description": "Epoch this rotation replaced. With the\nfour bridge columns below it forms the append-only predecessor bridge log,\nwritten once at rotation and never rewritten. It is the ground truth the\nsealed keyring snapshot is rebuilt from; hot reads never walk it. All\nseven rotation columns are `null` on a container's first epoch and set on\nevery later one."
         },
         {
           "name": "predecessor_bridge_version",
@@ -2037,7 +2056,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Bridge format\nversion and wrapping suite, currently `1` and\n`tearleads.container-kek-wrap.aes-256-gcm-predecessor-kek`."
+          "description": "Bridge format\nversion and wrapping suite, currently `1` and\n`tearleads.container-kek-wrap.aes-256-gcm-predecessor-kek`. Persisted per\nrow so a future suite rotation is representable."
         },
         {
           "name": "predecessor_bridge_suite",
@@ -2047,7 +2066,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Bridge format\nversion and wrapping suite, currently `1` and\n`tearleads.container-kek-wrap.aes-256-gcm-predecessor-kek`."
+          "description": "Bridge format\nversion and wrapping suite, currently `1` and\n`tearleads.container-kek-wrap.aes-256-gcm-predecessor-kek`. Persisted per\nrow so a future suite rotation is representable."
         },
         {
           "name": "predecessor_bridge_iv",
@@ -2077,7 +2096,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Base64 AES-GCM IV and ciphertext of the\ncontainer's complete predecessor key history, one entry per earlier\nepoch, sealed under this epoch's KEK. Written once per epoch; epoch\nlookups leave `sealedKeyring` unread unless they need the keyring."
+          "description": "Base64 AES-GCM IV and ciphertext of the\ncontainer's complete predecessor key history, one entry per earlier\nepoch, sealed under this epoch's KEK. Immutable per epoch; historical rows\nretain their keyrings as the fallback ladder during rebuild, and epoch\nlookups leave `sealedKeyring` unread unless they need the keyring."
         },
         {
           "name": "sealed_keyring",
@@ -2087,7 +2106,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Base64 AES-GCM IV and ciphertext of the\ncontainer's complete predecessor key history, one entry per earlier\nepoch, sealed under this epoch's KEK. Written once per epoch; epoch\nlookups leave `sealedKeyring` unread unless they need the keyring."
+          "description": "Base64 AES-GCM IV and ciphertext of the\ncontainer's complete predecessor key history, one entry per earlier\nepoch, sealed under this epoch's KEK. Immutable per epoch; historical rows\nretain their keyrings as the fallback ladder during rebuild, and epoch\nlookups leave `sealedKeyring` unread unless they need the keyring."
         },
         {
           "name": "created_by_event_hash",
@@ -2409,7 +2428,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Whether the user's root discovery lane also lists\nthe removal, for a container the user could discover from root through a\ngrant on it. A later removal of the same container never clears it."
+          "description": "Whether the user's root discovery lane also lists\nthe removal. Set to `true` for revoked container grants and\nprincipal-policy access loss, `false` for move-induced access loss, and on\ndelete `true` only for users granted directly on the container (via a\ndirect user or managed-principal grant); upserts OR with the existing\nvalue so `true` is never cleared."
         },
         {
           "name": "discovery_order",
@@ -3198,7 +3217,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "The Loro peer id, as in `document_update_spans.peer_id`."
+          "description": "The Loro peer id: an unsigned 64-bit integer encoded as an ASCII decimal\ndigit string, as in `document_update_spans.peer_id`."
         },
         {
           "name": "owner_user_id",
@@ -3270,7 +3289,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "The Loro peer id."
+          "description": "The Loro peer id: an unsigned 64-bit integer encoded as an ASCII\ndecimal digit string."
         },
         {
           "name": "start_counter",
@@ -5977,7 +5996,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Hex SHA-256 naming the server key, rule revisions, and verification\nkind that sealed `progress`. Lookups use the current value, so rows\nsealed under another key or revision are never read."
+          "description": "Hex SHA-256 naming the server key, rule revisions, and verification\nkind that sealed `progress`. Lookups use the current value, so rows\nsealed under another key, process-ephemeral key, or revision are never\nread."
         },
         {
           "name": "input_hash",
@@ -6037,7 +6056,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Sealed verifier snapshot, `v3.<iv>.<ciphertext>` with base64 parts:\nAES-GCM under a key derived from a server secret. A restored snapshot\nmust match this row's head columns before it is used."
+          "description": "Sealed verifier snapshot, `v3.<iv>.<ciphertext>` with base64 parts:\nAES-GCM under a key derived via HKDF-SHA256 from\n`DOCUMENT_SYNC_CURSOR_HMAC_KEY` (required in production), or a random\n32-byte per-process key when no server secret is configured outside\nproduction. A restored snapshot must match this row's head columns\nbefore it is used."
         },
         {
           "name": "updated_at",
@@ -6654,7 +6673,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "The encrypted principal policy payload (AES-256-GCM, the only\nsuite). The server stores and returns it opaquely; clients with the\nappropriate principal/member key material decrypt it. Its hash is the\nsigned `principalStates.payloadCiphertextHash`, recomputed on write and by\nevery reader, so the record keeps no copy of it (#2903 P23)."
+          "description": "The encrypted principal policy payload (AES-256-GCM, the only\nsuite). The server stores and returns it opaquely; clients with the\nappropriate principal/member key material decrypt it. Its hash is the\nsigned `principalStates.payloadCiphertextHash`, recomputed on write and by\nevery reader, so the record keeps no separate hash or cipher-suite column."
         },
         {
           "name": "created_at",
@@ -7511,7 +7530,7 @@
       "name": "user_device_states",
       "kind": "table",
       "source": "packages/api-shared/src/schema/userDeviceStates.ts",
-      "description": "A user's signed device chain (#3503): one row per state, append-only.\n\nThe API verifies every state against the user's registered root identity\nand the stored predecessor before inserting it, so a stored row is a state\nthe chain rules accepted. Clients still verify what they are served.",
+      "description": "A user's signed device chain (per-device keys and user key epochs): one row\nper state, append-only.\n\nThe API verifies every state against the user's registered root identity\nand the stored predecessor before inserting it, so a stored row is a state\nthe chain rules accepted. Clients still verify what they are served.",
       "columns": [
         {
           "name": "user_id",

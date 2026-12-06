@@ -105,7 +105,8 @@ const storageLayout = docPath(docForSlug("storage-layout"));
               <a href={`${storageLayout}#the-sqlite-pool`}>origin private file system</a>.
               Host apps add their own projection tables beside these: the
               Tearleads app adds{" "}
-              <a href={sourceUrl("packages/app/src/document-projectors/contactClientProjection.ts")}><code>contact_projection</code></a>.
+              <a href={tablePath(database, "contact_projection")}><code>contact_projection</code></a>,
+              included below.
             </p>
           </>
         )}

@@ -330,7 +330,8 @@ joins that with the doc comments beside each table. The check also fails when:
 - a `Columns:` item names a column the table lacks;
 - an `Indexes:` item's opening code span names no key the table declares: it
   gives a primary key, unique constraint, or index's columns in order, with a
-  `where` predicate exactly when the index is partial, or the key's SQL name;
+  matching `where` predicate when the index is partial (and none otherwise), or
+  the key's SQL name (including custom column-level `.unique("name")` names);
 - a comment above an index or constraint names none the table declares;
 - a schema module declares a table the generator does not see.
 

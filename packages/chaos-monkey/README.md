@@ -58,15 +58,24 @@ shared Postgres database, run one file at a time.
 
 [`src/harness/storageLoss.ts`](src/harness/storageLoss.ts) empties the API's
 key-value store (sessions, tickets, and remembered two-factor devices), as
-losing the `KeyValueStore` Durable Object would, and deletes
-the bytes of every blob from its blob store, as losing the R2 bucket's objects
-would. Each leaves the database as it was.
+losing the `KeyValueStore` Durable Object would, deletes the bytes of every
+blob from its blob store, as losing the R2 bucket's objects would, and
+overwrites every blob object in place (optionally rewriting `public.blobs`
+size and digest metadata too), as server-side ransomware would, returning a
+repair that puts back the original bytes.
 
-[`src/harness/tampering.ts`](src/harness/tampering.ts) changes one row below
-the API, as a compromised database or a broken migration would, and returns a
-repair that puts it back: it flips a character of the ciphertext inside a
-committed update's encrypted envelope, or adds a field to the newest stored
-access manifest's signed state.
+[`src/harness/tampering.ts`](src/harness/tampering.ts) changes rows below the
+API, as a compromised database or a broken migration would, and returns a
+repair that puts them back: it flips a character of the ciphertext inside a
+committed update's encrypted envelope, adds a field to the newest stored access
+manifest or user device state, flips `membership_root` on the newest principal
+policy state, or injects a forged direct grant projection together with an
+ML-KEM-1024 container key wrap and a discovery publication bump.
+
+[`src/harness/deviceLifecycle.ts`](src/harness/deviceLifecycle.ts) pairs a
+seedless device without root private keys, looks up held document summaries,
+and exports or restores encrypted `.tbu` v19 local backups through the public
+SDK surface.
 
 [`src/harness/sharedFolder.ts`](src/harness/sharedFolder.ts) sets up the usual
 starting point (Alice shares a folder with one document with Bob, who has read
@@ -103,6 +112,10 @@ edits, restarts, and recoverable faults against `AccessModel`.
 | `keyValueStoreLoss` | Every session is gone: each device's next request is refused with `session_refresh_required`, and the device signs in again with its own keys and continues, with no incident. Remembered two-factor devices are gone too, so a two-factor user is signed out (`two_factor_required`) until they enter a code; edits made meanwhile land once they do. |
 | `blobLoss` | Gap: devices that downloaded an attachment keep it, but none uploads it again; a fresh install is refused with `409 Blob bytes not found` and never shows it, while the document's text keeps syncing. |
 | `rowTampering` | A corrupted update's ciphertext or a tampered access manifest: devices that already hold the content are unaffected; a fresh install records `invalid_shape` or `hash_mismatch`, shows none of the damaged state, and converges without a restart once the row is repaired. |
+| `ransomwareAccountHostage` | Gap: a compromised seedless paired device of a user without two-factor can turn on two-factor under an attacker secret, revoking every other session and locking out cold recovery with the 24-word recovery phrase (`two_factor_required`). When the user already enabled their own two-factor, the stolen device cannot disable it or rotate recovery codes, and root recovery with that second factor evicts the stolen device even after it removes honest devices. |
+| `ransomwareMassPurge` | Gaps: a compromised `write` collaborator can purge live single-linked shared documents directly without Trash, issuing valid signed purge proofs that make every clean honest device auto-wipe its local copy on sync (only dirty offline copies detach into read-only Recovery). Restoring a pre-ransomware `.tbu` backup onto a fresh online device re-wipes it on sync; restoring onto a device holding purge pins preserves local text but silently stops sync until copied into a new document. |
+| `ransomwareCryptoLocker` | When a compromised writer overwrites shared documents with ransom notes, revoking the writer and restoring pre-attack history stops (`openHistory` + `restoreContent`) converges every honest device and attributes the attack via `verifyHistory`. Gap: attachments detached during the attack become unavailable from the API immediately even during the 24-hour GC grace period and are not restored by history. |
+| `ransomwareStorageAndTampering` | Overwritten R2 blob objects fail closed on fresh installs (at the transfer digest check with no incident for R2-only overwrites, or with `hash_mismatch hydrate_attachment` when `public.blobs` metadata is also rewritten) and converge without a restart on repair. A tampered principal policy state fails closed at the API (`409 Principal policy failed integrity verification`); a tampered user device state trips `invalid_shape` on fresh readers; both converge on repair. A forged direct grant with discovery publication and a fake ML-KEM wrap fails closed at both the API (`403` to the target, `409 container_projection_state_invalid` to the owner) and the client (`invalid_shape document.sync` on write). |
 | `realtimeHubLoss` | Dropping `RealtimeHub` closes every open WebSocket (`1012`) and wipes interest state: devices keep syncing by pull while offline, then mint a fresh ticket, reconnect, re-declare interest (excluding folders revoked during the outage), and resume live hints with no incident. Combined with a key-value store wipe, devices renew sessions (`session_refresh_required`) and reconnect cleanly. |
 | `cursorHmacRotation` | Rotating `DOCUMENT_SYNC_CURSOR_HMAC_KEY` mid-pull fails the next page with `409 document_sync_state_stale`, restarts pagination under the new key without a restart or incident, and transparently re-verifies and re-stamps `access_manifests.verification_mac` markers. Rotating `drizzle.discovery_cursor_key` right after a database restore recovers existing readers from discovery rewind without fresh installs. |
 | `splitView` | Per-device update omission corrupts no local plaintext, records no false incident, and converges on CRDT merge once honest serving resumes. Per-device pre-revocation manifest replay is caught with `rollback` by a checkpointed device (refusing to write to the rolled-back grant and recovering without a restart once honest); an uncheckpointed fresh install cannot detect replay by design, corrupts nothing, and converges once honest. |

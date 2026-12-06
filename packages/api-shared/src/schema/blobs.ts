@@ -1,7 +1,8 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
+  check,
   index,
-  integer,
   pgTable,
   text,
   timestamp,
@@ -38,7 +39,7 @@ export const blobs = pgTable(
     id: uuid("id").defaultRandom().primaryKey(),
     storageKey: text("storage_key").notNull(),
     sha256: text("sha256").notNull(),
-    byteLength: integer("byte_length").notNull(),
+    byteLength: bigint("byte_length", { mode: "number" }).notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     dereferencedAt: timestamp("dereferenced_at"),
     reclaimAttemptedAt: timestamp("reclaim_attempted_at"),
@@ -58,6 +59,10 @@ export const blobs = pgTable(
       .where(
         sql`${table.reclaimAttemptedAt} is not null and ${table.dereferencedAt} is not null`,
       ),
+    check(
+      "blobs_byte_length_range",
+      sql`${table.byteLength} >= 1 AND ${table.byteLength} <= 52429025563`,
+    ),
   ],
 );
 
@@ -91,7 +96,7 @@ export const blobStages = pgTable(
     uploadId: text("upload_id").notNull(),
     completedAt: timestamp("completed_at"),
     sha256: text("sha256").notNull(),
-    byteLength: integer("byte_length").notNull(),
+    byteLength: bigint("byte_length", { mode: "number" }).notNull(),
     expiresAt: timestamp("expires_at").notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
@@ -105,6 +110,10 @@ export const blobStages = pgTable(
     index("blob_stages_owner_expires_at_idx").on(
       table.ownerUserId,
       table.expiresAt,
+    ),
+    check(
+      "blob_stages_byte_length_range",
+      sql`${table.byteLength} >= 1 AND ${table.byteLength} <= 52429025563`,
     ),
   ],
 );

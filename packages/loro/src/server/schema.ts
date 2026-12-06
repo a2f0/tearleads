@@ -112,7 +112,8 @@ export const documentUpdates = pgTable(
  * Columns:
  * - `documentId`: The document the update belongs to.
  * - `updateId`: The update (`document_updates.id`).
- * - `peerId`: The Loro peer id.
+ * - `peerId`: The Loro peer id: an unsigned 64-bit integer encoded as an ASCII
+ *   decimal digit string.
  * - `startCounter` / `endCounter`: The half-open counter range the update
  *   covers for that peer.
  */

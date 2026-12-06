@@ -10,6 +10,8 @@
  */
 import { Database } from "bun:sqlite";
 import { readdirSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { getTableColumns, is, SQL } from "drizzle-orm";
 import {
   getTableConfig,
@@ -72,6 +74,7 @@ function describeTable(exportName: string, table: SQLiteTable) {
       default: renderDefault(column),
       primaryKey: column.primary,
       unique: column.isUnique,
+      uniqueName: column.isUnique ? (column.uniqueName ?? null) : null,
       enumValues: column.enumValues ?? null,
     })),
     primaryKeys: config.primaryKeys.map((key) => ({
@@ -133,6 +136,7 @@ function describeRawTable(exportName: string, ddl: string) {
         default: column.dflt_value,
         primaryKey: column.pk === 1,
         unique: false,
+        uniqueName: null,
         enumValues: null,
       })),
       primaryKeys: [],
@@ -148,13 +152,15 @@ function describeRawTable(exportName: string, ddl: string) {
 }
 
 const tables = new Map<unknown, ReturnType<typeof describeTable>>();
-const moduleFiles = readdirSync(schemaDirectory)
-  .filter((file) => file.endsWith(".ts") && !/\.test(Utils)?\.ts$/.test(file))
-  .sort();
-for (const file of moduleFiles) {
-  const module: Record<string, unknown> = await import(
-    new URL(file, schemaDirectory).href
-  );
+const moduleUrls = [
+  ...readdirSync(schemaDirectory)
+    .filter((file) => file.endsWith(".ts") && !/\.test(Utils)?\.ts$/.test(file))
+    .sort()
+    .map((file) => new URL(file, schemaDirectory).href),
+  ...process.argv.slice(2).map((file) => pathToFileURL(resolve(file)).href),
+];
+for (const moduleUrl of moduleUrls) {
+  const module: Record<string, unknown> = await import(moduleUrl);
   for (const [exportName, value] of Object.entries(module)) {
     if (tables.has(value)) continue;
     if (is(value, SQLiteTable)) {

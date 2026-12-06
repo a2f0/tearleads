@@ -61,6 +61,7 @@ function describeTable(exportName: string, table: PgTable) {
       default: renderDefault(column),
       primaryKey: column.primary,
       unique: column.isUnique,
+      uniqueName: column.isUnique ? (column.uniqueName ?? null) : null,
       enumValues: column.enumValues ?? null,
     })),
     primaryKeys: config.primaryKeys.map((key) => ({

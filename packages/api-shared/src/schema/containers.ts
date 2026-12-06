@@ -102,8 +102,11 @@ export const containers = pgTable(
  * - `depth`: The container's depth in that position, as in `containers.depth`.
  * - `reason`: Why the container left the view: `deleted` or `access_revoked`.
  * - `rootDiscoveryVisible`: Whether the user's root discovery lane also lists
- *   the removal, for a container the user could discover from root through a
- *   grant on it. A later removal of the same container never clears it.
+ *   the removal. Set to `true` for revoked container grants and
+ *   principal-policy access loss, `false` for move-induced access loss, and on
+ *   delete `true` only for users granted directly on the container (via a
+ *   direct user or managed-principal grant); upserts OR with the existing
+ *   value so `true` is never cleared.
  * - `discoveryOrder`: Publication position stamped as the removal commits,
  *   from the counter `containers` uses. Lanes page tombstones in
  *   `(discoveryOrder, containerId)` order.

@@ -115,6 +115,144 @@
       ]
     },
     {
+      "name": "contact_projection",
+      "kind": "table",
+      "source": "packages/app/src/document-projectors/contactProjectionSchema.ts",
+      "description": "App-owned SQLite projection of contact documents for fast Contacts listing.\n\n`contactClientProjection` upserts one row per contact document on save and\ndeletes it when the document is removed. `loadProjectedContacts` joins it\nwith `documents` to compute write access for each listed contact.\n\nIndexes:\n- `containerId` serves container-scoped contact listing in\n  `loadProjectedContacts`.",
+      "columns": [
+        {
+          "name": "local_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": true,
+          "unique": false,
+          "enumValues": null,
+          "description": "Local document id matching `documents.local_id`."
+        },
+        {
+          "name": "document_id",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server document id once synced, or `null` while local-only."
+        },
+        {
+          "name": "container_id",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Container holding the contact document, or `null` when\nunplaced."
+        },
+        {
+          "name": "first_name",
+          "type": "text",
+          "notNull": true,
+          "default": "''",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Projected contact name\nand birthday fields from the document's structured fields; empty string\nwhen unset."
+        },
+        {
+          "name": "last_name",
+          "type": "text",
+          "notNull": true,
+          "default": "''",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Projected contact name\nand birthday fields from the document's structured fields; empty string\nwhen unset."
+        },
+        {
+          "name": "nickname",
+          "type": "text",
+          "notNull": true,
+          "default": "''",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Projected contact name\nand birthday fields from the document's structured fields; empty string\nwhen unset."
+        },
+        {
+          "name": "birthday",
+          "type": "text",
+          "notNull": true,
+          "default": "''",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Projected contact name\nand birthday fields from the document's structured fields; empty string\nwhen unset."
+        },
+        {
+          "name": "user_id",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Tearleads user id for a linked contact, or `null` for an\nexternal contact."
+        },
+        {
+          "name": "encapsulation_public_key",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Contact's ML-KEM encapsulation public key when\nrecorded on the contact document, or `null`."
+        },
+        {
+          "name": "is_self",
+          "type": "integer",
+          "notNull": true,
+          "default": "0",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "`1` when the contact represents the signed-in user's own self\ncontact, `0` otherwise."
+        },
+        {
+          "name": "updated_at",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "ISO-8601 timestamp of the document save that last updated the\nprojected row."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [
+        {
+          "name": "contact_projection_container_idx",
+          "unique": false,
+          "columns": [
+            "container_id"
+          ],
+          "where": null,
+          "method": null,
+          "description": null
+        }
+      ],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"contact_projection\" (\n  \"local_id\" TEXT NOT NULL PRIMARY KEY,\n  \"document_id\" TEXT,\n  \"container_id\" TEXT,\n  \"first_name\" TEXT NOT NULL DEFAULT '',\n  \"last_name\" TEXT NOT NULL DEFAULT '',\n  \"nickname\" TEXT NOT NULL DEFAULT '',\n  \"birthday\" TEXT NOT NULL DEFAULT '',\n  \"user_id\" TEXT,\n  \"encapsulation_public_key\" TEXT,\n  \"is_self\" INTEGER NOT NULL DEFAULT 0,\n  \"updated_at\" TEXT NOT NULL\n)",
+        "CREATE INDEX IF NOT EXISTS \"contact_projection_container_idx\" ON \"contact_projection\" (\"container_id\")"
+      ]
+    },
+    {
       "name": "container_document_tombstone_holds",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/containerDocumentTombstoneHoldSchema.ts",
@@ -1890,7 +2028,7 @@
       "name": "document_loro_windows",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/documentLoroWindowSchema.ts",
-      "description": "A lifetime reading served updates with Loro. The row is committed once\nthe reader's history is built, before the page's first update is read,\nand deleted when the page's save commits, so a row whose lifetime has\nended was left by a process that died inside it (#3194). One row per\ndocument scope and lifetime: a second pass reading the scope at once\nreplaces it, and each pass deletes only the row it wrote.",
+      "description": "A lifetime reading served updates with Loro. The row is committed once\nthe reader's history is built, before the page's first update is read,\nand deleted when the page's save commits, so a row whose lifetime has\nended was left by a process that crashed or was killed mid-import, and the\nnext sync pass attributes or isolates its updates. One row per\ndocument scope and lifetime: a second pass reading the scope at once\nreplaces it, and each pass deletes only the row it wrote.",
       "columns": [
         {
           "name": "app_kind",
@@ -6826,7 +6964,7 @@
       "name": "user_device_chain_checkpoints",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/trustedUserIdentityPinSchema.ts",
-      "description": "Durable anti-rollback checkpoints for verified peer (and self) user device\nchains (#3580). Keyed by the full trusted root identity\n`(identityTrustDomain, userId, rootSigningKeyFingerprint, rootRecoveryKeyFingerprint)`\nso an unpinned or substituted candidate during staged admission can never\npoison the honest identity's checkpoint, while preventing a dishonest server\nfrom rolling back or equivocating on a verified chain across restarts or LRU\nevictions.",
+      "description": "Durable anti-rollback checkpoints for verified peer (and self) user device\nchains. Keyed by the full trusted root identity\n`(identityTrustDomain, userId, rootSigningKeyFingerprint, rootRecoveryKeyFingerprint)`\nso an unpinned or substituted candidate during staged admission can never\npoison the honest identity's checkpoint, while preventing a dishonest server\nfrom rolling back or equivocating on a verified chain across restarts or LRU\nevictions.",
       "columns": [
         {
           "name": "identity_trust_domain",
@@ -6923,7 +7061,7 @@
       "name": "user_device_enrollments",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/userDeviceEnrollmentSchema.ts",
-      "description": "This install's enrollment in a user's signed device chain (#3503).\n\nIt holds the device's own private keys and the key epoch secrets it has\nunwrapped, so it is device-local in the strict sense: the keys are random,\nexist nowhere else, and must never leave this database. A backup neither\nexports this table nor replaces it on restore.\n\n`chainVersion` and `chainStateHash` are the device's checkpoint of its own\nuser's chain: a served chain that is older, or that differs at that version,\nis refused.",
+      "description": "This install's enrollment in a user's signed device chain (per-device keys\nand user key epochs).\n\nIt holds the device's own private keys and the key epoch secrets it has\nunwrapped, so it is device-local in the strict sense: the keys are random,\nexist nowhere else, and must never leave this database. A backup neither\nexports this table nor replaces it on restore.\n\n`chainVersion` and `chainStateHash` are the device's checkpoint of its own\nuser's chain: a served chain that is older, or that differs at that version,\nis refused.",
       "columns": [
         {
           "name": "identity_trust_domain",

@@ -1,12 +1,16 @@
 import { z } from "zod";
 import {
   arraySchema,
+  boundedPositiveIntegerSchema,
   loosePlainObject,
   nonEmptyStringSchema,
   plainObjectSchema,
   positiveIntegerSchema,
 } from "../schema";
-import { AccessEventBundleWireResponseSchema } from "../util";
+import {
+  AccessEventBundleWireResponseSchema,
+  MAX_BLOB_ENCRYPTED_BYTES,
+} from "../util";
 import { MultipartBlobPartUploadSchema } from "../util/blobTransferSchemas";
 import { DocumentCreateSeedResponseSchema } from "./documentMutation";
 
@@ -22,7 +26,7 @@ export type MultipartBlobStagePart = z.infer<
 
 export const InitiateMultipartBlobStageResponseSchema = loosePlainObject({
   organizationId: nonEmptyStringSchema,
-  byteLength: positiveIntegerSchema,
+  byteLength: boundedPositiveIntegerSchema(MAX_BLOB_ENCRYPTED_BYTES),
   expiresAt: z.string(),
   // One upload source per requested first part, in request order.
   partUploads: arraySchema(MultipartBlobPartUploadSchema),
@@ -38,7 +42,7 @@ export type InitiateMultipartBlobStageResponse = z.infer<
 
 export const MultipartBlobStageStatusResponseSchema = loosePlainObject({
   organizationId: nonEmptyStringSchema,
-  byteLength: positiveIntegerSchema,
+  byteLength: boundedPositiveIntegerSchema(MAX_BLOB_ENCRYPTED_BYTES),
   completed: z.boolean(),
   expiresAt: z.string(),
   sha256: nonEmptyStringSchema,

@@ -1,9 +1,13 @@
 import { expect, test } from "bun:test";
 import { bytesToBase64 } from "@tearleads/encoding";
+import { MAX_BLOB_ENCRYPTED_BYTES } from "@tearleads/validators/util";
 import { CONTENT_RECORD_ENCRYPTION_SUITE } from "../keying/writeHeader/writeHeaderTypes";
 import { AES_GCM_IV_BYTES } from "../primitives/symmetric";
 import { BlobEnvelopeError } from "./blobEnvelopeError";
-import { parseBlobEnvelopeV2Header } from "./blobEnvelopeReader";
+import {
+  MAX_BLOB_ENVELOPE_HEADER_BYTES,
+  parseBlobEnvelopeV2Header,
+} from "./blobEnvelopeReader";
 import {
   BLOB_CHUNK_SIZE_BYTES,
   BLOB_ENCRYPTED_BYTES_FORMAT,
@@ -11,7 +15,9 @@ import {
   BLOB_ENVELOPE_MAGIC_BYTES,
   BLOB_ENVELOPE_PREFIX_BYTES,
   type BlobEnvelopeV2Header,
+  computeBlobEncryptedByteLength,
   encodeBlobEnvelopeV2Header,
+  MAX_BLOB_CHUNK_COUNT,
 } from "./blobEnvelopeV2";
 
 const IV = new Uint8Array(AES_GCM_IV_BYTES).fill(7);
@@ -145,4 +151,15 @@ test("an unexpected-key rejection names a bounded number of keys", () => {
   expect(message).toContain("and 2 more");
   expect(message).not.toContain("x".repeat(40));
   expect(message.length).toBeLessThan(300);
+});
+
+test("MAX_BLOB_ENCRYPTED_BYTES matches the largest valid v2 envelope", () => {
+  expect(MAX_BLOB_ENCRYPTED_BYTES).toBe(
+    computeBlobEncryptedByteLength({
+      chunkCount: MAX_BLOB_CHUNK_COUNT,
+      headerByteLength:
+        BLOB_ENVELOPE_PREFIX_BYTES + MAX_BLOB_ENVELOPE_HEADER_BYTES,
+      plaintextByteLength: MAX_BLOB_CHUNK_COUNT * BLOB_CHUNK_SIZE_BYTES,
+    }),
+  );
 });

@@ -7,7 +7,8 @@ import {
 import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
 
 /**
- * This install's enrollment in a user's signed device chain (#3503).
+ * This install's enrollment in a user's signed device chain (per-device keys
+ * and user key epochs).
  *
  * It holds the device's own private keys and the key epoch secrets it has
  * unwrapped, so it is device-local in the strict sense: the keys are random,

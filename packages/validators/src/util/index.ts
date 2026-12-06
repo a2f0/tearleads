@@ -12,6 +12,7 @@ export {
   isOptionalAccessManifestBundleWireArray,
 } from "./accessManifestBundle";
 export {
+  MAX_BLOB_ENCRYPTED_BYTES,
   MAX_INITIATE_PART_UPLOADS,
   MAX_MULTIPART_BLOB_PART_BYTES,
 } from "./blob";

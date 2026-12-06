@@ -10,7 +10,7 @@ import {
   getSQLitePersistenceRuntime,
 } from "@tearleads/client-sdk/sqlite";
 import { and, eq } from "drizzle-orm";
-import { contactProjection } from "../../document-projectors/contactClientProjection";
+import { contactProjection } from "../../document-projectors/contactProjectionSchema";
 import type { ContactEntry } from "../../document-types/contact/contactDocumentModel";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
 
