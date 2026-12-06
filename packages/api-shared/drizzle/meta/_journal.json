@@ -204,6 +204,13 @@
       "when": 1796481041343,
       "tag": "0028_operator_organization",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796521315603,
+      "tag": "0029_widen_blob_byte_length",
+      "breakpoints": true
     }
   ]
 }

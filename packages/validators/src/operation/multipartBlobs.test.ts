@@ -10,6 +10,7 @@ import {
   PaymentRequiredErrorResponseSchema,
   SessionFailureResponseSchema,
 } from "../response";
+import { MAX_BLOB_ENCRYPTED_BYTES } from "../util";
 import { operationRequestPath, operationRoutePath } from "./definition";
 import {
   getMultipartBlobStageOperation,
@@ -170,4 +171,39 @@ test("multipart control OpenAPI documents shared inputs and responses", () => {
   for (const operation of [initiate, status]) {
     expect(operation.security).toEqual([{ bearerAuth: [] }]);
   }
+});
+
+test("multipart stage responses enforce MAX_BLOB_ENCRYPTED_BYTES", () => {
+  const base = {
+    organizationId: "fd48148f-2bb0-420d-925a-7007d5c1c40f",
+    byteLength: MAX_BLOB_ENCRYPTED_BYTES,
+    expiresAt: "2026-05-12T12:00:00.000Z",
+    partUploads: [],
+    sha256: "a".repeat(64),
+    stageId,
+    uploadedParts: [],
+    uploadId: "upload-1",
+  };
+  expect(InitiateMultipartBlobStageResponseSchema.safeParse(base).success).toBe(
+    true,
+  );
+  expect(
+    InitiateMultipartBlobStageResponseSchema.safeParse({
+      ...base,
+      byteLength: MAX_BLOB_ENCRYPTED_BYTES + 1,
+    }).success,
+  ).toBe(false);
+  expect(
+    MultipartBlobStageStatusResponseSchema.safeParse({
+      ...base,
+      completed: false,
+    }).success,
+  ).toBe(true);
+  expect(
+    MultipartBlobStageStatusResponseSchema.safeParse({
+      ...base,
+      byteLength: MAX_BLOB_ENCRYPTED_BYTES + 1,
+      completed: false,
+    }).success,
+  ).toBe(false);
 });

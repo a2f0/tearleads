@@ -1,8 +1,9 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
+  check,
   index,
-  integer,
   pgTable,
   text,
   timestamp,
@@ -47,7 +48,7 @@ export const blobAuditObjects = pgTable(
     blobId: uuid("blob_id").primaryKey(),
     organizationId: uuid("organization_id").notNull(),
     sha256: text("sha256").notNull(),
-    byteLength: integer("byte_length").notNull(),
+    byteLength: bigint("byte_length", { mode: "number" }).notNull(),
     liveStorageKey: text("live_storage_key"),
     retentionMode: text("retention_mode")
       .$type<BlobAuditRetentionMode>()
@@ -65,5 +66,9 @@ export const blobAuditObjects = pgTable(
       .where(
         sql`${table.prunedAt} is not null and ${table.objectDeletedAt} is null and ${table.liveStorageKey} is not null`,
       ),
+    check(
+      "blob_audit_objects_byte_length_range",
+      sql`${table.byteLength} >= 1 AND ${table.byteLength} <= 52429025563`,
+    ),
   ],
 );
