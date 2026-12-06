@@ -1,6 +1,8 @@
 import {
   DesktopWallpaper,
   type LauncherDefinition,
+  type LauncherPlacement,
+  type LauncherRoutingMode,
   type MenuPosition,
   MiniAppWindow,
   useActiveLauncherRoute,
@@ -30,12 +32,10 @@ import { SystemMonitorProvider } from "../../../mini-apps/system-monitor/SystemM
 import type { MiniAppId } from "../../../mini-apps/types";
 import { useAppNavigationActions } from "../../../navigation/AppNavigationProvider";
 import { useStartScreen } from "../../../navigation/StartScreenProvider";
-import { useCryptoSession } from "../../../providers/crypto/CryptoSessionProvider";
 import { AppFeatureFlagsProvider } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
 import { AppSystemTray } from "../../../tray-apps/AppSystemTray";
 import { AppRoutedPane } from "../../layout/routed/AppRoutedPane";
 import { TestSystemBanner } from "../../layout/TestSystemBanner";
-import { usePublishIdentityLink, useRegisterUserId } from "../dual-pane";
 import { PaneFooter } from "../footer/PaneFooter";
 import "./Pane.css";
 import { PaneDesktopIcons } from "./PaneDesktopIcons";
@@ -66,9 +66,6 @@ function PaneInner({
   className: string;
   label?: string | undefined;
 }) {
-  const { userId } = useCryptoSession();
-  useRegisterUserId(userId);
-  usePublishIdentityLink();
   const { openMiniApp } = useAppNavigationActions();
   const { windows } = useWindowStateData();
   const [contextMenu, setContextMenu] = useState<MenuPosition | null>(null);
@@ -86,37 +83,35 @@ function PaneInner({
       className={className}
       onContextMenu={handleContextMenu}
     >
-      <SystemMonitorProvider>
-        <div className="pane-main">
-          <DesktopWallpaper />
-          <PaneDesktopContents empty={windows.length === 0} />
-          {windows.map((w) => (
-            <MiniAppWindow
-              key={w.id}
-              AppBoundary={LauncherMiniAppBoundary}
-              windowId={w.id}
-            />
-          ))}
-        </div>
-        <TestSystemBanner />
-        <PaneFooter
-          onOpenStartMenuSettings={() =>
-            openMiniApp({
-              appId: "display-properties",
-              pathSegments: ["start-menu"],
-            })
-          }
-          label={label}
-          tray={<AppSystemTray />}
-        />
-        {contextMenu && (
-          <PaneMenu
-            surface="desktop"
-            position={contextMenu}
-            onClose={closeContextMenu}
+      <div className="pane-main">
+        <DesktopWallpaper />
+        <PaneDesktopContents empty={windows.length === 0} />
+        {windows.map((w) => (
+          <MiniAppWindow
+            key={w.id}
+            AppBoundary={LauncherMiniAppBoundary}
+            windowId={w.id}
           />
-        )}
-      </SystemMonitorProvider>
+        ))}
+      </div>
+      <TestSystemBanner />
+      <PaneFooter
+        onOpenStartMenuSettings={() =>
+          openMiniApp({
+            appId: "display-properties",
+            pathSegments: ["start-menu"],
+          })
+        }
+        label={label}
+        tray={<AppSystemTray />}
+      />
+      {contextMenu && (
+        <PaneMenu
+          surface="desktop"
+          position={contextMenu}
+          onClose={closeContextMenu}
+        />
+      )}
     </section>
   );
 }
@@ -142,15 +137,30 @@ export function Pane({
   active = false,
   className,
   label,
+  routedClassName,
+  routedHidden = false,
+  routedLauncherPlacement,
+  routedTaskbarStart,
   routedVisible = false,
+  routing = "browser",
   windowedVisible = true,
 }: {
   active?: boolean | undefined;
   className: string;
   label?: string | undefined;
-  // In routed mode only the single active pane shows the routed shell; the
-  // other (always-mounted, runtime-bearing) panes render no surface.
+  /** Host grid-placement class for the routed shell (never `.pane` flex styling). */
+  routedClassName?: string | undefined;
+  /** Hides a mounted routed shell (e.g. inactive peer on narrow screens). */
+  routedHidden?: boolean | undefined;
+  /** Fixes the routed tablet launcher placement (e.g. `"bottom"` in splits). */
+  routedLauncherPlacement?: LauncherPlacement | undefined;
+  /** Leading taskbar slot in routed mode (peer label or peer switcher). */
+  routedTaskbarStart?: ReactNode;
+  // In routed mode only mounted routed panes render the routed shell; inactive
+  // browser-routed workspaces render no surface.
   routedVisible?: boolean | undefined;
+  /** Where the launcher keeps routed history (`"memory"` for dual-pane demo). */
+  routing?: LauncherRoutingMode | undefined;
   // Defers the default window until the workspace or split peer is visible.
   windowedVisible?: boolean | undefined;
 }) {
@@ -161,30 +171,37 @@ export function Pane({
     () => createMiniAppLauncher(startAppId),
     [startAppId],
   );
-  // Swap only the leaf surface by mode; the provider stack above stays mounted
-  // so the pane's runtime is never torn down when the layout toggles.
+  // Swap only the leaf surface by mode; the provider stack above (including
+  // SystemMonitorProvider and the pane's runtime) stays mounted so switching
+  // layouts never tears down in-flight work.
   let surface: ReactNode = <PaneInner className={className} label={label} />;
   if (navigationMode === "routed") {
     surface = routedVisible ? (
-      <SystemMonitorProvider>
-        <AppRoutedPane />
-      </SystemMonitorProvider>
+      <AppRoutedPane
+        className={routedClassName}
+        hidden={routedHidden}
+        launcherPlacement={routedLauncherPlacement}
+        taskbarStart={routedTaskbarStart}
+      />
     ) : null;
   }
 
   // The app's launcher opens this pane's windows as the host profile says
-  // (see AppHostProfile.windows). Only the active pane opens the app the URL
-  // names, such as an incoming identity link, and only once it is shown.
+  // (see AppHostProfile.windows). Only the active browser-routed pane opens
+  // the app the URL names, such as an incoming identity link, once shown.
   return (
     <AppFeatureFlagsProvider>
       <WindowingAppLauncher
         defaultWindowEnabled={windowedVisible}
         definition={launcher}
-        routeWindowEnabled={windowedVisible && active}
+        routeWindowEnabled={
+          routing === "memory" ? false : windowedVisible && active
+        }
+        routing={routing}
       >
         <MiniAppBusProvider>
           <PaneMiniAppLauncherBridge active={active} launcher={launcher} />
-          {surface}
+          <SystemMonitorProvider>{surface}</SystemMonitorProvider>
         </MiniAppBusProvider>
       </WindowingAppLauncher>
     </AppFeatureFlagsProvider>

@@ -20,8 +20,10 @@ from the host profile's `preferredNavigationMode`:
   ([`packages/windowing/src/routed/`](../packages/windowing/src/routed/))
   dressed with the app's chrome in
   [`shell/layout/routed/AppRoutedPane.tsx`](../packages/app/src/shell/layout/routed/AppRoutedPane.tsx).
-  The default on desktop, iPad, and phone. The two-peer demo prefers windowed,
-  keeping its split on wide desktop screens.
+  The default on desktop, iPad, and phone. The two-peer demo prefers windowed
+  on desktop and can switch at runtime into a side-by-side tablet layout (each
+  peer using the bottom launcher) at or above 1024px, or a single routed pane
+  with a Peer 1 / Peer 2 taskbar switcher below 1024px.
 
 Inside the routed shell there are two tiers, split at 760px:
 

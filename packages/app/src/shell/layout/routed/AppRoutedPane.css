@@ -4,8 +4,19 @@
  * layout, and how the app's chrome inside it looks.
  */
 
-.routed-pane {
+.routed-pane,
+.layout--routed:not(.layout--split) .routed-pane.pane-right {
   grid-area: left;
+}
+
+.layout--split .routed-pane.pane-right {
+  grid-area: right;
+}
+
+/* Matches PaneFooter's peer label on the windowed demo taskbar. */
+.routed-pane-peer-label {
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .routed-pane-sidebar .mini-app-sidebar {
