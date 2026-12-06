@@ -66,6 +66,11 @@ const accessLevelColumn = "effective_access_level";
  *   rebase, or rotation lowers it. A remote reset and a discard clear it.
  *   `null` until the first settlement. A peer refusal is judged against it
  *   and against where the queue starts (`knownCommittedOf`).
+ * - `restoredFromBackup`: `1` for remote-backed documents just restored from a
+ *   `.tbu` local backup until the first verified live discovery or document
+ *   sync confirms the document still exists on the server (clearing it to `0`).
+ *   While `1`, a verified remote purge detaches the restored copy read-only
+ *   into Recovery (`remotely_purged`) instead of wiping it.
  * - `syncFailureCode`: Closed `SyncRefusalCode` of the recorded failure, or
  *   null when it has none. `remotely_purged` marks a copy with unsynced edits
  *   that a verified remote purge moved into Recovery; it is terminal: no
