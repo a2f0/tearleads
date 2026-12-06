@@ -99,6 +99,16 @@ test("gap (#3625): a restore that drops a content-key-rotating edit wedges the w
   ).rejects.toThrow(
     "Opening a document content-key epoch requires a signed content-key bundle",
   );
+  const syncFailures = aliceDevice.transport.history
+    .filter(
+      (exchange) =>
+        exchange.path === `/documents/${document.documentId}/sync` &&
+        exchange.status !== undefined &&
+        exchange.status >= 400,
+    )
+    .map((exchange) => exchange.status);
+  expect(syncFailures).toEqual(expect.arrayContaining([409, 400]));
+  expect(refusalCodes(aliceDevice)).toContain("document_sync_state_stale");
   const freshAlice = await world.newDevice(alice);
   expect(await readText(freshAlice, world.documentRef(document))).toBe(
     "seed\n",

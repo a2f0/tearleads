@@ -296,14 +296,10 @@ test("pre-revocation manifest replay split view is detected by a checkpointed de
   expect(incidentCodes(carolFresh)).toEqual([]);
 
   // End the split view on both devices: honest serving resumes. Both devices
-  // converge without a restart; `carolCheckpointed` keeps its rollback incident.
+  // converge without a restart or manual cache eviction; `carolCheckpointed`
+  // keeps its rollback incident.
   carolReplay.active = false;
   freshReplay.active = false;
-  for (const device of [carolCheckpointed, carolFresh]) {
-    const apiClient = device.sdk.containerContents.workflowRuntime().apiClient;
-    apiClient.evictDocumentWriterProjection(document.documentId);
-    apiClient.evictContainerWriterProjection(folder.id);
-  }
 
   await world.editDocument(
     carol,

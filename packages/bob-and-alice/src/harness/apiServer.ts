@@ -201,7 +201,7 @@ export function startApiServer(): Promise<string> {
           realtimeGateway.websocket.open(ws);
         },
         message(ws, message) {
-          realtimeGateway.websocket.message(ws, message);
+          return realtimeGateway.websocket.message(ws, message);
         },
         close(ws) {
           openSockets.delete(ws);

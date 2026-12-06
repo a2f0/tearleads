@@ -46,6 +46,8 @@ export interface ChaosRunState {
   readonly allUsers: readonly User[];
   readonly rootContainerIds: ReadonlyMap<string, string>;
   readonly folders: Folder[];
+  /** Parent folder ID for each tracked folder (null for top-level under root). */
+  readonly folderParents: Map<string, string | null>;
   readonly groups: TrackedGroup[];
   readonly documents: SharedDocument[];
   readonly directGrants: Set<string>;
@@ -81,9 +83,40 @@ export function nextEditText(
   return `step-${state.stepIndex}-rev-${state.editCounter}-${actor.name}-${tag}\n`;
 }
 
-function markAllDocsStale(state: ChaosRunState): void {
+function isInSubtree(
+  folderParents: ReadonlyMap<string, string | null>,
+  candidateFolderId: string,
+  rootFolderId: string,
+): boolean {
+  let current: string | null | undefined = candidateFolderId;
+  while (current !== null && current !== undefined) {
+    if (current === rootFolderId) return true;
+    current = folderParents.get(current);
+  }
+  return false;
+}
+
+function markSubtreeDocsStale(
+  state: ChaosRunState,
+  revokedFolderId: string,
+): void {
   for (const doc of state.documents) {
-    state.staleBundleDocs.add(doc.documentId);
+    const linked = state.world.model.documentContainers(doc.documentId);
+    if (
+      linked.some((folderId) =>
+        isInSubtree(state.folderParents, folderId, revokedFolderId),
+      )
+    ) {
+      state.staleBundleDocs.add(doc.documentId);
+    }
+  }
+}
+
+function markGroupDocsStale(state: ChaosRunState, groupId: string): void {
+  for (const folder of state.folders) {
+    if (state.groupGrants.has(grantKey(folder.id, groupId))) {
+      markSubtreeDocsStale(state, folder.id);
+    }
   }
 }
 
@@ -103,6 +136,7 @@ export function pushFolderAndDocumentCandidates(
           name,
         );
         state.folders.push(created);
+        state.folderParents.set(created.id, parent.id);
         return `createFolder(${name} under ${parent.name})`;
       },
     });
@@ -196,7 +230,7 @@ export function pushDirectShareCandidates(
         const { folder, user } = state.rng.pick(revocable);
         await state.world.revoke(state.alice, folder, user);
         state.directGrants.delete(grantKey(folder.id, user.userId));
-        markAllDocsStale(state);
+        markSubtreeDocsStale(state, folder.id);
         return `revokeUser(${folder.name} -x ${user.name})`;
       },
     });
@@ -236,7 +270,7 @@ function pushGroupMembershipCandidates(
         const { tracked, user } = state.rng.pick(removable);
         await state.world.removeFromGroup(state.alice, tracked.group, user);
         tracked.members.delete(user.userId);
-        markAllDocsStale(state);
+        markGroupDocsStale(state, tracked.group.id);
         return `removeFromGroup(${tracked.group.name} - ${user.name})`;
       },
     });
@@ -282,7 +316,7 @@ function pushGroupGrantCandidates(
         const { folder, tracked } = state.rng.pick(revocableGroups);
         await state.world.revoke(state.alice, folder, tracked.group);
         state.groupGrants.delete(grantKey(folder.id, tracked.group.id));
-        markAllDocsStale(state);
+        markSubtreeDocsStale(state, folder.id);
         return `revokeGroup(${folder.name} -x ${tracked.group.name})`;
       },
     });

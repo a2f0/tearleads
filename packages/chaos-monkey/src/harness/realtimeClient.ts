@@ -10,7 +10,12 @@ export interface WsFrame {
 }
 
 function parseWsFrame(raw: unknown): WsFrame | null {
-  const parsed: unknown = JSON.parse(String(raw));
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(String(raw));
+  } catch {
+    return null;
+  }
   if (typeof parsed !== "object" || parsed === null) return null;
   return {
     type: Reflect.get(parsed, "type"),

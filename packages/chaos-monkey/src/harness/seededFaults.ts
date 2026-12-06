@@ -34,10 +34,24 @@ import { corruptNewestUpdate } from "./tampering";
 async function runWipeKeyValueStoreFault(
   state: ChaosRunState,
 ): Promise<string> {
+  const beforeCounts = new Map<
+    (typeof state.allUsers)[number]["devices"][number],
+    number
+  >();
+  for (const user of state.allUsers) {
+    for (const device of user.devices) {
+      beforeCounts.set(
+        device,
+        refusalCodes(device).filter(
+          (code) => code === "session_refresh_required",
+        ).length,
+      );
+    }
+  }
   wipeKeyValueStore();
-  // Let each device observe `session_refresh_required` and finish silent
-  // key-based re-authentication so a single-shot `discover()` doesn't race
-  // the 401 -> renew cycle.
+  // Let each device observe a fresh `session_refresh_required` refusal and
+  // finish silent key-based re-authentication so a single-shot `discover()`
+  // doesn't race the 401 -> renew cycle.
   for (const user of state.allUsers) {
     for (const device of user.devices) {
       await (await device.tree()).refresh().catch(() => false);
@@ -46,7 +60,10 @@ async function runWipeKeyValueStoreFault(
         `${device.label} silent session renewal after KV wipe`,
       );
       await device.idle();
-      expect(refusalCodes(device)).toContain("session_refresh_required");
+      const afterCount = refusalCodes(device).filter(
+        (code) => code === "session_refresh_required",
+      ).length;
+      expect(afterCount).toBeGreaterThan(beforeCounts.get(device) ?? 0);
     }
   }
   return "fault:wipeKeyValueStore()";
@@ -219,6 +236,10 @@ export async function runSeededChaosSequence(
     allUsers: [alice, bob, carol],
     rootContainerIds,
     folders: [shared, aux],
+    folderParents: new Map<string, string | null>([
+      [shared.id, null],
+      [aux.id, null],
+    ]),
     groups: [],
     documents: [initialDoc],
     directGrants: new Set([grantKey(shared.id, bob.userId)]),

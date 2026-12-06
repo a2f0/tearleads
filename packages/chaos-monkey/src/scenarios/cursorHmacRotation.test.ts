@@ -13,6 +13,7 @@ import {
   rotateDocumentSyncCursorHmacKey,
 } from "../harness/serverFaults";
 import { refusalCodes, sharedFolder } from "../harness/sharedFolder";
+import { field } from "../harness/splitViewProxy";
 
 let world: World | null = null;
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -56,14 +57,7 @@ test("rotating the document sync cursor HMAC key mid-pull recovers without a res
     ({ method, path }) =>
       method === "POST" && path === `/documents/${document.documentId}/sync`,
     (body) => {
-      if (
-        !rotated &&
-        typeof body === "object" &&
-        body !== null &&
-        typeof Reflect.get(body, "pullPage") === "object" &&
-        Reflect.get(body, "pullPage") !== null &&
-        Reflect.get(Reflect.get(body, "pullPage") as object, "hasMore") === true
-      ) {
+      if (!rotated && field(field(body, "pullPage"), "hasMore") === true) {
         rotated = true;
         cleanups.push(rotateDocumentSyncCursorHmacKey());
       }
@@ -71,23 +65,13 @@ test("rotating the document sync cursor HMAC key mid-pull recovers without a res
     },
   );
 
-  // First pull hits `409 document_sync_state_stale` on page 2 after rotation;
-  // subsequent sync restarts cleanly under the new HMAC key.
-  await readText(fresh, ref);
+  // A single pull hits `409 document_sync_state_stale` on page 2 after
+  // rotation, drops the stale cursor, restarts pagination under the new key,
+  // and drains every remaining single-update page without a restart.
+  expect(await readText(fresh, ref)).toBe("seed\nstep 2\nstep 3\nstep 4\n");
   expect(rotated).toBe(true);
-  expect(syncCalls).toBeGreaterThanOrEqual(2);
+  expect(syncCalls).toBeGreaterThanOrEqual(5);
   expect(refusalCodes(fresh)).toContain("document_sync_state_stale");
-
-  // Keep pulling until every remaining single-update page lands without restart.
-  let text = await readText(fresh, ref);
-  for (
-    let pass = 0;
-    pass < 8 && text !== "seed\nstep 2\nstep 3\nstep 4\n";
-    pass += 1
-  ) {
-    text = await readText(fresh, ref);
-  }
-  expect(text).toBe("seed\nstep 2\nstep 3\nstep 4\n");
   await world.editDocument(
     bob,
     document,
