@@ -107,6 +107,8 @@ export async function* readPrincipalPolicyPages(
     firstPath,
     options,
     identity,
+    undefined,
+    getPrincipalPolicyOperation,
   );
   let pinned = resume?.current;
   let pinnedBytes = resume?.bytes;
@@ -269,6 +271,7 @@ function pageFailure(
     kind: "shape",
     message,
     method: "GET",
+    operation: getPrincipalPolicyOperation,
     options,
     path,
     status,

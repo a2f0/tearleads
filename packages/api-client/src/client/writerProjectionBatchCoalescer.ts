@@ -1,3 +1,8 @@
+import {
+  type HttpOperation,
+  queryContainerWriterProjectionsOperation,
+  queryDocumentWriterProjectionsOperation,
+} from "@tearleads/validators/operation";
 import { MAX_WRITER_PROJECTION_BATCH_ITEMS } from "@tearleads/validators/request";
 import type {
   ContainerWriterProjectionResponse,
@@ -27,6 +32,7 @@ const MAX_CONCURRENT_CONTAINER_QUERY_SLICES = 2;
 const FALLBACK_SINGLE_CONCURRENCY = 4;
 
 interface QueuedRead<T> {
+  readonly batchOperation: Pick<HttpOperation, "method" | "path">;
   readonly batchPath: string;
   readonly fallbackSingle: () => Promise<RequestResult<T>>;
   readonly id: string;
@@ -82,6 +88,7 @@ export class WriterProjectionBatchCoalescer {
   ): Promise<RequestResult<ContainerWriterProjectionResponse>> {
     return new Promise((resolve) => {
       this.containerQueue.push({
+        batchOperation: queryContainerWriterProjectionsOperation,
         batchPath: containerWriterProjectionsBatch.path,
         fallbackSingle,
         id: containerId,
@@ -117,6 +124,7 @@ export class WriterProjectionBatchCoalescer {
   ): Promise<RequestResult<DocumentWriterProjectionResponse>> {
     return new Promise((resolve) => {
       this.documentQueue.push({
+        batchOperation: queryDocumentWriterProjectionsOperation,
         batchPath: documentWriterProjectionsBatch.path,
         fallbackSingle,
         id: documentId,
@@ -379,6 +387,7 @@ export class WriterProjectionBatchCoalescer {
       kind: batchResult.kind,
       message: batchResult.message,
       method: "POST",
+      operation: entry.batchOperation,
       options: { reportErrors: false },
       path: entry.batchPath,
       status: batchResult.status,
@@ -409,6 +418,7 @@ export class WriterProjectionBatchCoalescer {
             kind: "http",
             message: `POST ${entry.batchPath}: ${item.failure.status} (${item.failure.error})`,
             method: "POST",
+            operation: entry.batchOperation,
             options: { reportErrors: false },
             path: entry.batchPath,
             status: item.failure.status,

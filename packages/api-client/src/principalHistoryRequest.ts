@@ -18,6 +18,7 @@ function requestContext(
   input: {
     readonly path: string;
     readonly method: HttpMethod;
+    readonly operation: JsonOperation;
     readonly options?: RequestResultOptions;
     readonly context?: PrincipalHistoryRequestContext;
   },
@@ -29,6 +30,9 @@ function requestContext(
       input.method,
       input.path,
       input.options,
+      undefined,
+      undefined,
+      input.operation,
     )
   );
 }
@@ -65,6 +69,7 @@ export async function principalHistoryRequest<T>(
         return runtime.responseRequest.reportFailure({
           ...failure,
           method,
+          operation: input.operation,
           options,
           path,
           status: 202,
@@ -82,7 +87,11 @@ export async function principalHistoryRequest<T>(
 function invalidResponseFailure(
   runtime: ApiRequestRuntime,
   context: PrincipalHistoryRequestContext,
-  input: { readonly path: string; readonly method: HttpMethod },
+  input: {
+    readonly path: string;
+    readonly method: HttpMethod;
+    readonly operation: JsonOperation;
+  },
   response: { readonly status: number; readonly statusText: string },
 ): RequestFailure {
   const { path, method } = input;
@@ -91,6 +100,7 @@ function invalidResponseFailure(
     kind: "shape",
     message: `Invalid principal policy response for ${path}`,
     method,
+    operation: input.operation,
     options: context.readOnly ? options : { ...options, reportErrors: false },
     path,
     status: response.status,

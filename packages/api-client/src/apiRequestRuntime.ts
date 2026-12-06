@@ -1,15 +1,16 @@
+import type { HttpOperation } from "@tearleads/validators/operation";
 import type { ApiRequestInstrumentation } from "./apiRequestMetrics";
 import { createSessionMetadataReader } from "./boundedMetadataResponse";
-import {
-  type RequestFailureHints,
-  requestFailureHints,
-} from "./failureResponseHints";
 import { measureApiRequest } from "./measureApiRequest";
 import {
   type ApiNetworkError,
   networkFailureMessage,
   settleNetworkFailure,
 } from "./networkFailure";
+import {
+  type CreateRequestFailureInput,
+  createRequestFailure,
+} from "./requestFailureFactory";
 import {
   bindPrototypeMethods,
   describeErrorResponse,
@@ -44,7 +45,6 @@ import type {
   OperationResponseRequestFn,
   RequestBody,
   RequestFailure,
-  RequestFailureKind,
   RequestResult,
   RequestResultOptions,
   ResponseRequestValidationFailureInput,
@@ -103,7 +103,16 @@ export class ApiRequestRuntime {
   }
 
   /** Reports a failure carried inside a successful batched response. */
-  reportError(message: string): void {
+  reportError(
+    message: string,
+    operation?: Pick<HttpOperation, "method" | "path">,
+  ): void {
+    if (operation && this.instrumentation) {
+      this.instrumentation.metrics.recordReportedFailure(
+        this.instrumentation.getIdentity(),
+        operation,
+      );
+    }
     this.onError?.(message);
   }
 
@@ -176,44 +185,23 @@ export class ApiRequestRuntime {
     return result.ok ? result.data : null;
   }
 
-  private requestFailure(input: {
-    code?: string | undefined;
-    isolated?: boolean | undefined;
-    kind: RequestFailureKind;
-    message: string;
-    method: HttpMethod;
-    networkError?: ApiNetworkError | undefined;
-    path: string;
-    reportErrors: boolean;
-    status: number | null;
-    statusText: string;
-    hints?: RequestFailureHints | undefined;
-  }): RequestFailure {
-    const failure: RequestFailure = {
-      ...(input.code === undefined ? {} : { code: input.code }),
-      kind: input.kind,
-      message: input.message,
-      method: input.method,
-      ...(input.networkError ? { networkError: input.networkError } : {}),
-      ok: false,
-      path: input.path,
-      report: () => {
-        if (input.kind !== "cancelled") this.onError?.(input.message);
-      },
-      status: input.status,
-      statusText: input.statusText,
-      ...requestFailureHints(input.hints ?? {}),
-    };
+  private requestFailure(
+    input: Omit<CreateRequestFailureInput, "instrumentation" | "onError"> & {
+      readonly isolated?: boolean | undefined;
+      readonly reportErrors: boolean;
+    },
+  ): RequestFailure {
+    const failure = createRequestFailure({
+      ...input,
+      instrumentation: this.instrumentation,
+      onError: () => this.onError,
+    });
     if (!input.isolated)
       this.requestFailuresByKey.set(
         requestFailureKey({ method: input.method, path: input.path }),
         failure,
       );
-
-    if (input.reportErrors) {
-      failure.report();
-    }
-
+    if (input.reportErrors) failure.report();
     return failure;
   }
 
@@ -252,6 +240,7 @@ export class ApiRequestRuntime {
       path,
       options ?? {},
       session,
+      failureOperation,
     );
     if (requestRetired(session, options)) return retiredRequest(method, path);
     if (!decoded.ok) return decoded;
@@ -261,6 +250,7 @@ export class ApiRequestRuntime {
         kind: "shape",
         message: `Invalid response shape for ${path}`,
         method,
+        operation: failureOperation,
         path,
         reportErrors,
         status: response.status,
@@ -417,6 +407,7 @@ export class ApiRequestRuntime {
         message: `${method} ${path}: ${networkFailureMessage(error, networkError)}`,
         method,
         networkError,
+        operation,
         path,
         reportErrors: !cancelled && (options.reportErrors ?? true),
         status: null,
@@ -468,6 +459,7 @@ export class ApiRequestRuntime {
       kind: cancelled ? "cancelled" : "http",
       message: `${input.method} ${input.path}: ${input.response.status} ${input.response.statusText}${input.errorDescription.detail}`,
       method: input.method,
+      operation: input.failureOperation,
       path: input.path,
       reportErrors: !cancelled && reportErrors,
       hints: input.errorDescription,

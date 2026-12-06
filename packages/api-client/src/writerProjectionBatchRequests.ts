@@ -74,6 +74,7 @@ async function runCitedBatchRead<T>(
     options,
     undefined,
     true,
+    spec.operation,
   );
   const held =
     options.headers !== undefined
@@ -207,6 +208,7 @@ type SingleBatchItem<T> =
 
 function unwrapSingleBatchItem<T>(
   runtime: ApiRequestRuntime,
+  operation: Pick<JsonOperation, "method" | "path">,
   path: string,
   id: string,
   result: RequestResult<readonly SingleBatchItem<T>[]>,
@@ -219,6 +221,7 @@ function unwrapSingleBatchItem<T>(
       kind: "shape",
       message: `POST ${path}: Missing projection result for ${id}`,
       method: "POST",
+      operation,
       options,
       path,
       status: 200,
@@ -231,6 +234,7 @@ function unwrapSingleBatchItem<T>(
     kind: "http",
     message: `POST ${path}: ${item.failure.status} (${item.failure.error})`,
     method: "POST",
+    operation,
     options,
     path,
     status: item.failure.status,
@@ -252,6 +256,7 @@ export async function singleContainerProjectionRead(
   );
   return unwrapSingleBatchItem(
     runtime,
+    queryContainerWriterProjectionsOperation,
     containerWriterProjectionsBatch.path,
     target.id,
     result,
@@ -273,6 +278,7 @@ export async function singleDocumentProjectionRead(
   );
   return unwrapSingleBatchItem(
     runtime,
+    queryDocumentWriterProjectionsOperation,
     documentWriterProjectionsBatch.path,
     documentId,
     result,

@@ -1,3 +1,4 @@
+import type { HttpOperation } from "@tearleads/validators/operation";
 import type { ApiRequestRuntime } from "./apiRequestRuntime";
 import { renewalUnlessAborted } from "./sessionRefresh";
 import { retiredRequest } from "./sessionResponse";
@@ -28,6 +29,7 @@ export class PrincipalHistoryRequestContext {
       runtime,
     ),
     readOnly = method === "GET",
+    private readonly operation?: Pick<HttpOperation, "method" | "path">,
   ) {
     this.readOnly = readOnly;
     this.options = {
@@ -55,6 +57,7 @@ export class PrincipalHistoryRequestContext {
       options,
       this.identity,
       this.readOnly,
+      this.operation,
     );
   }
 
@@ -124,6 +127,7 @@ export class PrincipalHistoryRequestContext {
           ? "Principal history request timed out"
           : "Principal history request was cancelled",
       method: this.method,
+      operation: this.operation,
       options: {
         ...this.options,
         reportErrors:

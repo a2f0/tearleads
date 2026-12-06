@@ -206,6 +206,9 @@ reads and WebSocket messages are excluded. Success/failure describes HTTP and
 connection outcomes, not later body parsing or cryptographic verification.
 Response headers end the in-flight measurement; bodies are never consumed by
 instrumentation. No request URLs, queries, bodies, or tokens are retained.
+`getReportedFailures(identity)` separately counts failures that a workflow
+surfaced as unrecovered (via `failure.report()` or batched `reportError`),
+excluding conflicts and renewals that the SDK handled and retried cleanly.
 
 Rows also time attempts until headers, failure, or cancellation: `duration` has
 p50/p95 over the latest 256 plus count, total, and max since reset.

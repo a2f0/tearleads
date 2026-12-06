@@ -85,17 +85,17 @@ function failedRequests(
   sdk: Tearleads,
   expected: ReadonlyMap<string, number>,
 ): string[] {
-  const snapshot = sdk.apiRequests.getSnapshot(sdk.identity.signingFingerprint);
-  return snapshot.endpoints
-    .map((endpoint) => {
-      const allowed = expected.get(`${endpoint.method} ${endpoint.path}`) ?? 0;
-      return { ...endpoint, failed: endpoint.failed - allowed };
-    })
-    .filter((endpoint) => endpoint.failed > 0)
-    .map(
-      (endpoint) =>
-        `${endpoint.method} ${endpoint.path} failed ${endpoint.failed} time(s)`,
-    );
+  const reported = sdk.apiRequests.getReportedFailures(
+    sdk.identity.signingFingerprint,
+  );
+  return [...reported.entries()]
+    .map(([endpoint, count]) => ({
+      endpoint,
+      failed: count - (expected.get(endpoint) ?? 0),
+    }))
+    .filter((entry) => entry.failed > 0)
+    .sort((left, right) => left.endpoint.localeCompare(right.endpoint, "en"))
+    .map((entry) => `${entry.endpoint} failed ${entry.failed} time(s)`);
 }
 
 async function revoke(sdk: Tearleads): Promise<boolean> {

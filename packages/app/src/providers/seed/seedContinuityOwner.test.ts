@@ -209,3 +209,75 @@ test("runBrowserContinuitySeed seeds documents and folders, shares with peer ide
     peerDb.close();
   }
 }, 30_000);
+
+test("runBrowserContinuitySeed succeeds when document sync retries a 409 document_sync_state_stale conflict", async () => {
+  useTestApiAppHandlers();
+  const ownerDb = await createTestExecSql("continuity-seed-stale-sync");
+  const owner = await createHeadlessApiClient(
+    ownerDb.execSql,
+    "continuity-seed-stale-sync",
+  );
+  const originalFetch = globalThis.fetch;
+  let injectedStaleSync = false;
+  globalThis.fetch = (async (input, init) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    const method = (
+      init?.method ?? (input instanceof Request ? input.method : "GET")
+    ).toUpperCase();
+    if (
+      !injectedStaleSync &&
+      method === "POST" &&
+      /\/documents\/[^/]+\/sync$/u.test(new URL(url).pathname)
+    ) {
+      injectedStaleSync = true;
+      return new Response(
+        JSON.stringify({
+          code: "document_sync_state_stale",
+          error: "Document access state is stale",
+        }),
+        {
+          headers: { "Content-Type": "application/json" },
+          status: 409,
+        },
+      );
+    }
+    return originalFetch(input, init);
+  }) as typeof fetch;
+
+  try {
+    const outcome = await runBrowserContinuitySeed({
+      assetReader: createSyntheticContinuityReader(),
+      continuityAssetsUrl: "/continuity",
+      sdk: owner,
+      signal: new AbortController().signal,
+    });
+    expect(outcome.summary).toBe(
+      "Seeded Continuity dataset (2 documents, 2 folders).",
+    );
+    expect(injectedStaleSync).toBe(true);
+    const fingerprint = owner.identity.signingFingerprint;
+    const syncEndpoint = owner.apiRequests
+      .getSnapshot(fingerprint)
+      .endpoints.find(
+        (row) =>
+          row.method === "POST" && row.path === "/documents/{documentId}/sync",
+      );
+    // Raw HTTP telemetry still records the 409 attempt, while reported
+    // failures stay empty because the SDK handled and retried it cleanly.
+    expect(syncEndpoint?.failed).toBeGreaterThanOrEqual(1);
+    expect(
+      owner.apiRequests
+        .getReportedFailures(fingerprint)
+        .get("POST /documents/{documentId}/sync"),
+    ).toBeUndefined();
+  } finally {
+    globalThis.fetch = originalFetch;
+    owner.dispose();
+    ownerDb.close();
+  }
+}, 30_000);

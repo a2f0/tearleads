@@ -2,9 +2,11 @@ import { expect, spyOn, test } from "bun:test";
 import {
   documentSyncOperation,
   getBlobBytesOperation,
+  listContainerDocumentLanesOperation,
   listSessionsOperation,
 } from "@tearleads/validators/operation";
 import { ApiRequestMetrics } from "./apiRequestMetrics";
+import { ApiRequestRuntime } from "./apiRequestRuntime";
 import { measureApiRequest } from "./measureApiRequest";
 
 test("aggregates concurrent attempts by endpoint and identity with immutable snapshots", () => {
@@ -204,3 +206,103 @@ for (const failure of ["identity", "begin", "finish"] as const) {
     }
   });
 }
+
+test("reported failures are tracked per identity separately from raw HTTP attempts and cleared on reset", () => {
+  const metrics = new ApiRequestMetrics();
+  metrics.begin("alice", documentSyncOperation)("failed");
+  expect(metrics.getSnapshot("alice").failed).toBe(1);
+  expect(metrics.getReportedFailures("alice").size).toBe(0);
+
+  metrics.recordReportedFailure("alice", documentSyncOperation);
+  metrics.recordReportedFailure("alice", documentSyncOperation);
+  metrics.recordReportedFailure("bob", listSessionsOperation);
+
+  const aliceCopy = metrics.getReportedFailures("alice");
+  expect(aliceCopy.get("POST /documents/{documentId}/sync")).toBe(2);
+  expect(metrics.getReportedFailures("bob").get("GET /auth/sessions")).toBe(1);
+
+  metrics.reset("alice");
+  expect(metrics.getReportedFailures("alice").size).toBe(0);
+  expect(metrics.getReportedFailures("bob").get("GET /auth/sessions")).toBe(1);
+});
+
+test("ApiRequestRuntime records reported failures only when failure.report or reportError runs", async () => {
+  const metrics = new ApiRequestMetrics();
+  const runtime = new ApiRequestRuntime("https://api.example.test", {
+    getIdentity: () => "alice",
+    metrics,
+  });
+  const reportedMessages: string[] = [];
+  runtime.setOnError((message) => reportedMessages.push(message));
+
+  const originalFetch = globalThis.fetch;
+  let nextStatus = 409;
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        code: "document_sync_state_stale",
+        error: "Stale state",
+      }),
+      {
+        headers: { "Content-Type": "application/json" },
+        status: nextStatus,
+      },
+    )) as unknown as typeof fetch;
+
+  try {
+    // Handled conflict with reportErrors: false counts as a raw HTTP failure
+    // but NOT a reported failure unless the caller invokes failure.report().
+    const silent = await runtime.requestResult(
+      "/documents/00000000-0000-4000-8000-000000000001/sync",
+      (_value): _value is Record<string, never> => true,
+      "POST",
+      "{}",
+      { reportErrors: false },
+      documentSyncOperation,
+    );
+    expect(silent.ok).toBe(false);
+    expect(metrics.getSnapshot("alice").failed).toBe(1);
+    expect(metrics.getReportedFailures("alice").size).toBe(0);
+    expect(reportedMessages).toEqual([]);
+
+    // Reporting a deferred failure records it once under the template path
+    // (never the concrete document UUID), even if report() is invoked twice.
+    if (!silent.ok) {
+      silent.report();
+      silent.report();
+    }
+    expect(
+      metrics
+        .getReportedFailures("alice")
+        .get("POST /documents/{documentId}/sync"),
+    ).toBe(1);
+
+    // Default reportErrors: true records immediately.
+    nextStatus = 503;
+    const immediate = await runtime.requestResult(
+      "/auth/sessions",
+      (_value): _value is Record<string, never> => true,
+      "GET",
+      undefined,
+      undefined,
+      listSessionsOperation,
+    );
+    expect(immediate.ok).toBe(false);
+    expect(metrics.getReportedFailures("alice").get("GET /auth/sessions")).toBe(
+      1,
+    );
+
+    // Batched per-lane errors reported via reportError record under the template.
+    runtime.reportError(
+      "POST /containers/documents/query: 500 failed",
+      listContainerDocumentLanesOperation,
+    );
+    expect(
+      metrics
+        .getReportedFailures("alice")
+        .get("POST /containers/documents/query"),
+    ).toBe(1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

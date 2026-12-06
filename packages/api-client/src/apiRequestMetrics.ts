@@ -99,6 +99,10 @@ export class ApiRequestMetrics {
   // Resource IDs live only for the duration of an HTTP attempt and never
   // enter the endpoint snapshots used by System Monitor and support reports.
   private readonly activeResources = new Map<string, number>();
+  private readonly reportedFailures = new Map<
+    string | null,
+    Map<string, number>
+  >();
   private readonly listeners = new Set<() => void>();
   private readonly generations = new Map<string | null, number>();
 
@@ -123,7 +127,31 @@ export class ApiRequestMetrics {
     this.generations.set(identity, (this.generations.get(identity) ?? 0) + 1);
     this.scopes.set(identity, emptySnapshot());
     this.durations.delete(identity);
+    this.reportedFailures.delete(identity);
     this.notify();
+  }
+
+  /**
+   * Records an unrecovered failure surfaced via `failure.report()` or
+   * `reportError()`. Keyed by operation template only: never URLs or IDs.
+   */
+  recordReportedFailure(
+    identity: string | null,
+    operation: Pick<HttpOperation, "method" | "path">,
+  ): void {
+    let byEndpoint = this.reportedFailures.get(identity);
+    if (!byEndpoint) {
+      byEndpoint = new Map();
+      this.reportedFailures.set(identity, byEndpoint);
+    }
+    const key = endpointKey(operation);
+    byEndpoint.set(key, (byEndpoint.get(key) ?? 0) + 1);
+  }
+
+  /** Copy of reported (unrecovered) failure counts by `METHOD /template`. */
+  getReportedFailures(identity: string | null): ReadonlyMap<string, number> {
+    const byEndpoint = this.reportedFailures.get(identity);
+    return byEndpoint ? new Map(byEndpoint) : new Map();
   }
 
   isResourceInFlight(
