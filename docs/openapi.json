@@ -5781,8 +5781,8 @@
             "description": "Organization the blob will belong to; it must match the destination document's organization at bind time."
           },
           "byteLength": {
-            "exclusiveMinimum": 0,
-            "maximum": 1.7976931348623157e+308,
+            "maximum": 52429025563,
+            "minimum": 1,
             "type": "integer",
             "description": "Exact size of the complete encrypted object."
           },
@@ -5818,8 +5818,8 @@
             "minLength": 1
           },
           "byteLength": {
-            "exclusiveMinimum": 0,
-            "maximum": 1.7976931348623157e+308,
+            "maximum": 52429025563,
+            "minimum": 1,
             "type": "integer"
           },
           "expiresAt": {
@@ -6599,8 +6599,8 @@
             "minLength": 1
           },
           "byteLength": {
-            "exclusiveMinimum": 0,
-            "maximum": 1.7976931348623157e+308,
+            "maximum": 52429025563,
+            "minimum": 1,
             "type": "integer"
           },
           "completed": {

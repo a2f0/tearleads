@@ -5,6 +5,7 @@ import {
   arraySchema,
   boundedNonEmptyArraySchema,
   boundedNonEmptyStringSchema,
+  boundedPositiveIntegerSchema,
   loosePlainObject,
   nonEmptyStringSchema,
   plainObjectSchema,
@@ -13,6 +14,7 @@ import {
   uuidV4StringSchema,
 } from "../schema";
 import {
+  MAX_BLOB_ENCRYPTED_BYTES,
   MAX_DOCUMENT_SYNC_REQUEST_BYTES,
   MAX_INITIATE_PART_UPLOADS,
   MAX_INLINE_CONTAINER_REKEYS,
@@ -32,7 +34,7 @@ import { DocumentSyncRequestSchema } from "./documentSyncSchema";
 
 export const InitiateMultipartBlobStageRequestSchema = loosePlainObject({
   organizationId: uuidV4StringSchema,
-  byteLength: positiveIntegerSchema,
+  byteLength: boundedPositiveIntegerSchema(MAX_BLOB_ENCRYPTED_BYTES),
   // The parts the client sends first, so the stage response can carry their
   // upload sources and spare one authorization request per part.
   firstParts: boundedNonEmptyArraySchema(

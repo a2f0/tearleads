@@ -30,7 +30,8 @@
     "0025_job_runs",
     "0026_document_content_key_bundles",
     "0027_drop_document_rotation_baselines",
-    "0028_operator_organization"
+    "0028_operator_organization",
+    "0029_widen_blob_byte_length"
   ],
   "tables": [
     {
@@ -1128,7 +1129,7 @@
         },
         {
           "name": "byte_length",
-          "type": "integer",
+          "type": "bigint",
           "notNull": true,
           "default": null,
           "primaryKey": false,
@@ -1234,7 +1235,13 @@
         }
       ],
       "foreignKeys": [],
-      "checks": []
+      "checks": [
+        {
+          "name": "blob_audit_objects_byte_length_range",
+          "expression": "\"byte_length\" >= 1 AND \"byte_length\" <= 52429025563",
+          "description": null
+        }
+      ]
     },
     {
       "name": "blob_content_key_epochs",
@@ -1690,7 +1697,7 @@
         },
         {
           "name": "byte_length",
-          "type": "integer",
+          "type": "bigint",
           "notNull": true,
           "default": null,
           "primaryKey": false,
@@ -1758,7 +1765,13 @@
         }
       ],
       "foreignKeys": [],
-      "checks": []
+      "checks": [
+        {
+          "name": "blob_stages_byte_length_range",
+          "expression": "\"byte_length\" >= 1 AND \"byte_length\" <= 52429025563",
+          "description": null
+        }
+      ]
     },
     {
       "name": "blobs",
@@ -1798,7 +1811,7 @@
         },
         {
           "name": "byte_length",
-          "type": "integer",
+          "type": "bigint",
           "notNull": true,
           "default": null,
           "primaryKey": false,
@@ -1874,7 +1887,13 @@
         }
       ],
       "foreignKeys": [],
-      "checks": []
+      "checks": [
+        {
+          "name": "blobs_byte_length_range",
+          "expression": "\"byte_length\" >= 1 AND \"byte_length\" <= 52429025563",
+          "description": null
+        }
+      ]
     },
     {
       "name": "container_document_sync_tombstones",

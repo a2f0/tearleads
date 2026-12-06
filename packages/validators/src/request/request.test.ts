@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { MAX_INITIATE_PART_UPLOADS, ML_DSA87_SIGNATURE_BYTES } from "../util";
+import {
+  MAX_BLOB_ENCRYPTED_BYTES,
+  MAX_INITIATE_PART_UPLOADS,
+  ML_DSA87_SIGNATURE_BYTES,
+} from "../util";
 import {
   ChallengeRequestSchema,
   isChallengeRequest,
@@ -118,6 +122,24 @@ test("isInitiateMultipartBlobStageRequest", () => {
     sha256: "sha256-1",
   };
   expect(isInitiateMultipartBlobStageRequest(request)).toBe(true);
+  expect(
+    isInitiateMultipartBlobStageRequest({
+      ...request,
+      byteLength: 2_147_483_648,
+    }),
+  ).toBe(true);
+  expect(
+    isInitiateMultipartBlobStageRequest({
+      ...request,
+      byteLength: MAX_BLOB_ENCRYPTED_BYTES,
+    }),
+  ).toBe(true);
+  expect(
+    isInitiateMultipartBlobStageRequest({
+      ...request,
+      byteLength: MAX_BLOB_ENCRYPTED_BYTES + 1,
+    }),
+  ).toBe(false);
   expect(
     isInitiateMultipartBlobStageRequest({ ...request, byteLength: 0 }),
   ).toBe(false);
