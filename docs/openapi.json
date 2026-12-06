@@ -15001,14 +15001,30 @@
           "rememberDevice": {
             "type": "boolean",
             "description": "True to also receive a device token for this device's later sign-ins."
+          },
+          "rootSignature": {
+            "maxLength": 6172,
+            "minLength": 6172,
+            "pattern": "^(?:[A-Za-z0-9+/]{4}){1542}[A-Za-z0-9+/][AQgw]==$",
+            "type": "string",
+            "description": "Canonical base64 ML-DSA-87 signature from the identity's root signing key over `tearleads.auth.two-factor-enable.v1` binding `setupChallenge`."
+          },
+          "setupChallenge": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "The `setupChallenge` returned by `POST /auth/two-factor/setup` that `rootSignature` binds."
           }
         },
         "required": [
           "code",
-          "rememberDevice"
+          "rememberDevice",
+          "rootSignature",
+          "setupChallenge"
         ],
         "additionalProperties": {},
-        "description": "Confirms a pending authenticator with its current code, turning two-factor on."
+        "description": "Confirms a pending authenticator with its current code and root-key proof, turning two-factor on."
       },
       "TwoFactorEnableResponse": {
         "type": "object",
@@ -15111,6 +15127,43 @@
         "additionalProperties": {},
         "description": "New recovery codes, shown once; the previous codes no longer work."
       },
+      "TwoFactorRootKeyRequiredResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "two_factor_root_key_required",
+            "description": "Always `two_factor_root_key_required`."
+          },
+          "error": {
+            "type": "string",
+            "description": "Human-readable refusal summary."
+          }
+        },
+        "required": [
+          "code",
+          "error"
+        ],
+        "additionalProperties": {},
+        "description": "Refusal when starting or confirming two-factor setup lacks a valid signature from the identity's root signing key."
+      },
+      "TwoFactorSetupRequest": {
+        "type": "object",
+        "properties": {
+          "rootSignature": {
+            "maxLength": 6172,
+            "minLength": 6172,
+            "pattern": "^(?:[A-Za-z0-9+/]{4}){1542}[A-Za-z0-9+/][AQgw]==$",
+            "type": "string",
+            "description": "Canonical base64 ML-DSA-87 signature from the identity's root signing key over `tearleads.auth.two-factor-setup.v1` for a fresh `POST /auth/challenge` issued for the root fingerprint."
+          }
+        },
+        "required": [
+          "rootSignature"
+        ],
+        "additionalProperties": {},
+        "description": "Proves possession of the identity's root signing key before starting authenticator setup."
+      },
       "TwoFactorSetupResponse": {
         "type": "object",
         "properties": {
@@ -15121,14 +15174,22 @@
           "secret": {
             "type": "string",
             "minLength": 1
+          },
+          "setupChallenge": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "Lowercase SHA-256 hex digest binding this pending secret; signed by the root signing key on `POST /auth/two-factor/enable`."
           }
         },
         "required": [
           "otpauthUri",
-          "secret"
+          "secret",
+          "setupChallenge"
         ],
         "additionalProperties": {},
-        "description": "A new authenticator secret, pending until a code confirms it."
+        "description": "A new authenticator secret, pending until a code and root-key signature confirm it."
       },
       "TwoFactorStatusResponse": {
         "type": "object",
@@ -17323,7 +17384,7 @@
       "post": {
         "operationId": "auth.twoFactor.enable",
         "summary": "Turn on two-factor authentication",
-        "description": "Confirms the pending authenticator with its current code and turns on two-factor authentication. The response carries ten single-use recovery codes, shown only once. The calling session counts as having passed a second factor; the identity's other sessions are revoked, so each device signs in again with a code. A wrong code returns 400 and repeated wrong codes lock code entry for a while with 429.",
+        "description": "Confirms the pending authenticator with its current code and an ML-DSA-87 signature from the identity's root signing key over the pending `setupChallenge` (`tearleads.auth.two-factor-enable.v1`), turning on two-factor authentication. Missing or invalid root-key proofs return 403 `two_factor_root_key_required` before checking the authenticator code or advancing lockout counters. The response carries ten single-use recovery codes, shown only once. The calling session counts as having passed a second factor; the identity's other sessions are revoked, so each device signs in again with a code. A wrong code returns 400 and repeated wrong codes lock code entry for a while with 429.",
         "tags": [
           "Auth"
         ],
@@ -17368,6 +17429,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoFactorRootKeyRequiredResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "409": {
             "content": {
@@ -17519,11 +17590,21 @@
       "post": {
         "operationId": "auth.twoFactor.setup",
         "summary": "Start authenticator setup",
-        "description": "Creates a new authenticator secret for the signed-in identity and returns it as an `otpauth://` URI and in base32. Nothing changes at sign-in until `POST /auth/two-factor/enable` confirms a code from it; starting again replaces an unconfirmed secret. An identity that already has two-factor authentication turned on gets 409.",
+        "description": "Creates a new authenticator secret for the signed-in identity and returns it as an `otpauth://` URI, in base32, and with a `setupChallenge` binding the pending secret. Requires an ML-DSA-87 signature from the identity's root signing key over a fresh `POST /auth/challenge` value for the root fingerprint (`tearleads.auth.two-factor-setup.v1`); paired device keys and missing or invalid proofs get 403 `two_factor_root_key_required`. Nothing changes at sign-in until `POST /auth/two-factor/enable` confirms a code from it; starting again replaces an unconfirmed secret. An identity that already has two-factor authentication turned on gets 409.",
         "tags": [
           "Auth"
         ],
         "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFactorSetupRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -17535,6 +17616,16 @@
             },
             "description": "OK"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -17544,6 +17635,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoFactorRootKeyRequiredResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "409": {
             "content": {

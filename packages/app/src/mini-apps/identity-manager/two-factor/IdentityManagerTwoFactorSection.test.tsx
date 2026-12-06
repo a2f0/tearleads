@@ -13,7 +13,14 @@ import { IdentityManagerTwoFactorSection } from "./IdentityManagerTwoFactorSecti
 afterEach(cleanup);
 
 type Model = Parameters<typeof IdentityManagerTwoFactorSection>[0]["model"];
-const SIGNED_IN = { canManageSessions: true } as unknown as Model;
+const SIGNED_IN = {
+  canManageSessions: true,
+  identity: { signingKeyPair: {} },
+} as unknown as Model;
+const SIGNED_IN_SEEDLESS = {
+  canManageSessions: true,
+  identity: { signingKeyPair: null },
+} as unknown as Model;
 
 function fakeTwoFactor(initial: TwoFactorStatus) {
   let current = initial;
@@ -47,11 +54,14 @@ function fakeTwoFactor(initial: TwoFactorStatus) {
   };
 }
 
-function renderSection(fake: ReturnType<typeof fakeTwoFactor>) {
+function renderSection(
+  fake: ReturnType<typeof fakeTwoFactor>,
+  model: Model = SIGNED_IN,
+) {
   const spy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
     twoFactor: fake.twoFactor,
   } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>);
-  render(<IdentityManagerTwoFactorSection model={SIGNED_IN} />);
+  render(<IdentityManagerTwoFactorSection model={model} />);
   return spy;
 }
 
@@ -117,6 +127,29 @@ test("a wrong code keeps the setup and says why", async () => {
       await screen.findByText("That code did not match. Try again."),
     ).toBeTruthy();
     expect(screen.getByAltText("Authenticator setup QR code")).toBeTruthy();
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("a seedless install explains that setup needs a device with the recovery phrase", async () => {
+  const fake = fakeTwoFactor({
+    enabled: false,
+    recoveryCodesRemaining: 0,
+    requiredByOrganizationIds: [],
+    sessionVerified: false,
+  });
+  const spy = renderSection(fake, SIGNED_IN_SEEDLESS);
+  try {
+    expect(
+      await screen.findByText(
+        "Turning on two-factor authentication requires a device with your recovery phrase.",
+      ),
+    ).toBeTruthy();
+    const button = screen.getByRole("button", { name: "Set up" });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(button);
+    expect(fake.calls).toEqual([]);
   } finally {
     spy.mockRestore();
   }

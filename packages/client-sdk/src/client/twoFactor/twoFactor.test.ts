@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import type { RequestResult } from "@tearleads/api-client";
+import { generateSigningKeyPair, toFingerprint } from "@tearleads/crypto";
 import type { SessionContext, SessionSnapshot } from "../session/sessionTypes";
 import { createTwoFactor, type TwoFactorStatus } from "./index";
+
+const API_ORIGIN = "https://api.example.test";
+const CHALLENGE_HEX = "a".repeat(64);
+const SETUP_CHALLENGE = "b".repeat(64);
 
 const UNVERIFIED: TwoFactorStatus = {
   enabled: false,
@@ -12,6 +17,14 @@ const UNVERIFIED: TwoFactorStatus = {
 
 function ok<T>(data: T): RequestResult<T> {
   return { data, ok: true } as RequestResult<T>;
+}
+
+async function rootIdentity() {
+  const signingKeyPair = generateSigningKeyPair(new Uint8Array(32).fill(7));
+  return {
+    signingFingerprint: await toFingerprint(signingKeyPair.signingPublicKey),
+    signingKeyPair,
+  };
 }
 
 function fakeSession(authToken: string) {
@@ -48,14 +61,20 @@ function fakeSession(authToken: string) {
 function fakeApi(status: () => Promise<RequestResult<TwoFactorStatus>>) {
   return {
     beginTwoFactorSetupResult: async () =>
-      ok({ otpauthUri: "otpauth://totp/x", secret: "SECRET" }),
+      ok({
+        otpauthUri: "otpauth://totp/x",
+        secret: "SECRET",
+        setupChallenge: SETUP_CHALLENGE,
+      }),
     disableTwoFactorResult: async () =>
       ok({ ...UNVERIFIED, requiredByOrganizationIds: [] }),
     enableTwoFactorResult: async () =>
       ok({ deviceToken: "device-1", enabled: true, recoveryCodes: ["a", "b"] }),
+    getAuthOrigin: () => API_ORIGIN,
     getTwoFactorStatusResult: status,
     regenerateTwoFactorRecoveryCodesResult: async () =>
       ok({ recoveryCodes: ["c"] }),
+    requestAuthChallengeResult: async () => ok({ challenge: CHALLENGE_HEX }),
   } as unknown as Parameters<typeof createTwoFactor>[0];
 }
 
@@ -64,7 +83,7 @@ test("status and changes publish the session's standing", async () => {
   const twoFactor = createTwoFactor(
     fakeApi(async () => ok(UNVERIFIED)),
     session,
-    { onSessionVerified: () => {} },
+    { identity: await rootIdentity(), onSessionVerified: () => {} },
   );
   let notified = 0;
   twoFactor.subscribe(() => {
@@ -75,6 +94,7 @@ test("status and changes publish the session's standing", async () => {
   await twoFactor.status();
   expect(twoFactor.snapshot).toEqual(UNVERIFIED);
 
+  await twoFactor.beginSetup();
   expect(await twoFactor.enable("123456", { rememberDevice: true })).toEqual([
     "a",
     "b",
@@ -97,7 +117,7 @@ test("a new session token forgets the standing", async () => {
   const twoFactor = createTwoFactor(
     fakeApi(async () => ok(UNVERIFIED)),
     session,
-    { onSessionVerified: () => {} },
+    { identity: await rootIdentity(), onSessionVerified: () => {} },
   );
   await twoFactor.status();
 
@@ -118,7 +138,7 @@ test("coalesces concurrent status reads per session token", async () => {
         }),
     ),
     session,
-    { onSessionVerified: () => {} },
+    { identity: await rootIdentity(), onSessionVerified: () => {} },
   );
 
   const first = twoFactor.status();
@@ -154,12 +174,14 @@ test("a mutation during an in-flight status read detaches coalescing and preserv
     ),
     session,
     {
+      identity: await rootIdentity(),
       onSessionVerified: () => {
         hookStatuses.push(twoFactor.status());
       },
     },
   );
 
+  await twoFactor.beginSetup();
   // Start a pre-mutation status read that remains in flight.
   const preMutationStatus = twoFactor.status();
   expect(calls).toBe(1);
@@ -200,7 +222,7 @@ test("an answer for an earlier session token is not published", async () => {
         }),
     ),
     session,
-    { onSessionVerified: () => {} },
+    { identity: await rootIdentity(), onSessionVerified: () => {} },
   );
 
   const pending = twoFactor.status();
@@ -215,14 +237,17 @@ test("enabling reports the verified session, not one that replaced it", async ()
   let verified = 0;
   const api = fakeApi(async () => ok(UNVERIFIED));
   const twoFactor = createTwoFactor(api, session, {
+    identity: await rootIdentity(),
     onSessionVerified: () => {
       verified += 1;
     },
   });
 
+  await twoFactor.beginSetup();
   await twoFactor.enable("123456");
   expect(verified).toBe(1);
 
+  await twoFactor.beginSetup();
   const enable = api.enableTwoFactorResult;
   api.enableTwoFactorResult = async (body) => {
     session.signIn("token-2");
@@ -236,10 +261,12 @@ test("in-flight enable and disable protect another identity's device token while
   const session = fakeSession("token-1");
   const api = fakeApi(async () => ok(UNVERIFIED));
   const twoFactor = createTwoFactor(api, session, {
+    identity: await rootIdentity(),
     onSessionVerified: () => {},
   });
 
   // Same-sign-in token renewal preserves device-token updates.
+  await twoFactor.beginSetup();
   const enable = api.enableTwoFactorResult;
   api.enableTwoFactorResult = async (body) => {
     session.renew("token-1-refreshed");
@@ -261,6 +288,7 @@ test("in-flight enable and disable protect another identity's device token while
 
   // Switching to another sign-in never overwrites or clears its device token.
   session.contexts.length = 0;
+  await twoFactor.beginSetup();
   api.enableTwoFactorResult = async (body) => {
     session.signIn("token-2");
     return enable(body);

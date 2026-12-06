@@ -34,11 +34,12 @@ export function canonicalAuthOrigin(value: string): string {
   return url.origin;
 }
 
-export function authChallengeSigningBytes(input: {
+function assertCanonicalSigningContext(input: {
   apiOrigin: string;
   challengeHex: string;
+  challengeLabel: string;
   fingerprint: string;
-}): Uint8Array {
+}): void {
   if (canonicalAuthOrigin(input.apiOrigin) !== input.apiOrigin) {
     throw new Error("Authentication origin must be canonical");
   }
@@ -50,8 +51,19 @@ export function authChallengeSigningBytes(input: {
     input.challengeHex.length !== AUTH_CHALLENGE_HEX_LENGTH ||
     !/^[0-9a-f]+$/.test(input.challengeHex)
   ) {
-    throw new Error("Authentication challenge must be canonical hex");
+    throw new Error(`${input.challengeLabel} must be canonical hex`);
   }
+}
+
+export function authChallengeSigningBytes(input: {
+  apiOrigin: string;
+  challengeHex: string;
+  fingerprint: string;
+}): Uint8Array {
+  assertCanonicalSigningContext({
+    ...input,
+    challengeLabel: "Authentication challenge",
+  });
 
   return TEXT_ENCODER.encode(
     serializeKeyingCanonicalJson({
@@ -60,6 +72,61 @@ export function authChallengeSigningBytes(input: {
         apiOrigin: input.apiOrigin,
         challenge: input.challengeHex,
         fingerprint: input.fingerprint,
+      },
+    }),
+  );
+}
+
+/**
+ * Domain-separated bytes the identity's root signing key signs before starting
+ * two-factor authenticator setup, proving possession of the root key rather
+ * than a paired device's session key.
+ */
+export function twoFactorSetupSigningBytes(input: {
+  apiOrigin: string;
+  challengeHex: string;
+  fingerprint: string;
+}): Uint8Array {
+  assertCanonicalSigningContext({
+    ...input,
+    challengeLabel: "Two-factor setup challenge",
+  });
+
+  return TEXT_ENCODER.encode(
+    serializeKeyingCanonicalJson({
+      domain: "tearleads.auth.two-factor-setup.v1",
+      payload: {
+        apiOrigin: input.apiOrigin,
+        challenge: input.challengeHex,
+        fingerprint: input.fingerprint,
+      },
+    }),
+  );
+}
+
+/**
+ * Domain-separated bytes the identity's root signing key signs to confirm a
+ * specific pending two-factor secret on `POST /auth/two-factor/enable`.
+ */
+export function twoFactorEnableSigningBytes(input: {
+  apiOrigin: string;
+  fingerprint: string;
+  setupChallenge: string;
+}): Uint8Array {
+  assertCanonicalSigningContext({
+    apiOrigin: input.apiOrigin,
+    challengeHex: input.setupChallenge,
+    challengeLabel: "Two-factor setup challenge",
+    fingerprint: input.fingerprint,
+  });
+
+  return TEXT_ENCODER.encode(
+    serializeKeyingCanonicalJson({
+      domain: "tearleads.auth.two-factor-enable.v1",
+      payload: {
+        apiOrigin: input.apiOrigin,
+        fingerprint: input.fingerprint,
+        setupChallenge: input.setupChallenge,
       },
     }),
   );

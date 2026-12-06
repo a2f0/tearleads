@@ -16,6 +16,7 @@ export {
 export {
   isTwoFactorConfirmationRequest,
   isTwoFactorEnableRequest,
+  isTwoFactorSetupRequest,
   type TwoFactorConfirmationRequest,
   TwoFactorConfirmationRequestSchema,
   TwoFactorDeviceTokenSchema,
@@ -25,6 +26,8 @@ export {
   TwoFactorLoginCodeSchema,
   type TwoFactorMethod,
   TwoFactorMethodSchema,
+  type TwoFactorSetupRequest,
+  TwoFactorSetupRequestSchema,
 } from "./twoFactor";
 export {
   type CommitUserDeviceStateRequest,

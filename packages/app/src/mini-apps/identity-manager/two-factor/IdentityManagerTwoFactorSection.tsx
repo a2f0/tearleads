@@ -21,7 +21,13 @@ function requiredByMessage(count: number): string {
     : `${count} organizations you belong to require two-factor authentication. Set it up to use them again.`;
 }
 
-function TwoFactorPanelBody({ panel }: { readonly panel: TwoFactorPanel }) {
+function TwoFactorPanelBody({
+  canEnable,
+  panel,
+}: {
+  readonly canEnable: boolean;
+  readonly panel: TwoFactorPanel;
+}) {
   const { busy, state } = panel;
   switch (state.status) {
     case "loading":
@@ -51,8 +57,15 @@ function TwoFactorPanelBody({ panel }: { readonly panel: TwoFactorPanel }) {
             Two-factor authentication asks for a code from an authenticator app
             each time this identity signs in on a new device.
           </MiniAppStatus>
+          {!canEnable && (
+            <MiniAppStatus>
+              Turning on two-factor authentication requires a device with your
+              recovery phrase.
+            </MiniAppStatus>
+          )}
           <MiniAppToolbar wrap>
             <MiniAppButton
+              disabled={!canEnable}
               loading={busy === "setup"}
               onClick={() => void panel.beginSetup()}
               type="button"
@@ -92,7 +105,11 @@ function TwoFactorPanelBody({ panel }: { readonly panel: TwoFactorPanel }) {
   }
 }
 
-function SignedInTwoFactorSection() {
+function SignedInTwoFactorSection({
+  canEnable,
+}: {
+  readonly canEnable: boolean;
+}) {
   const panel = useTwoFactorPanel();
   return (
     <MiniAppSection>
@@ -104,7 +121,7 @@ function SignedInTwoFactorSection() {
           {panel.error}
         </MiniAppStatus>
       )}
-      <TwoFactorPanelBody panel={panel} />
+      <TwoFactorPanelBody canEnable={canEnable} panel={panel} />
     </MiniAppSection>
   );
 }
@@ -123,5 +140,9 @@ export function IdentityManagerTwoFactorSection({
       />
     );
   }
-  return <SignedInTwoFactorSection />;
+  return (
+    <SignedInTwoFactorSection
+      canEnable={model.identity.signingKeyPair !== null}
+    />
+  );
 }

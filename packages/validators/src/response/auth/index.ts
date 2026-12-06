@@ -62,6 +62,8 @@ export {
   TwoFactorErrorResponseSchema,
   type TwoFactorRecoveryCodesResponse,
   TwoFactorRecoveryCodesResponseSchema,
+  type TwoFactorRootKeyRequiredResponse,
+  TwoFactorRootKeyRequiredResponseSchema,
   type TwoFactorSetupResponse,
   TwoFactorSetupResponseSchema,
   type TwoFactorStatusResponse,

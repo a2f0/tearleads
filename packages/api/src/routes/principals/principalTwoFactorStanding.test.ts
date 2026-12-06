@@ -191,8 +191,8 @@ test("principal policy reads, writes, envelopes, and history enforce organizatio
   }
 
   // Positive control: once two-factor is enabled, all of these succeed.
-  await enableTwoFactorForTest(member.token);
-  await enableTwoFactorForTest(admin.token);
+  await enableTwoFactorForTest(member);
+  await enableTwoFactorForTest(admin);
 
   expect(
     (

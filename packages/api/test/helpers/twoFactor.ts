@@ -1,4 +1,9 @@
-import { authChallengeSigningBytes, sign } from "@tearleads/crypto";
+import {
+  authChallengeSigningBytes,
+  sign,
+  twoFactorEnableSigningBytes,
+  twoFactorSetupSigningBytes,
+} from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { TestUser } from "@tearleads/test-utils";
 import invariant from "invariant";
@@ -86,10 +91,56 @@ export async function verifyWithSecondFactor(
   });
 }
 
+export async function signedTwoFactorSetupBody(
+  user: TestUser,
+  options: {
+    readonly apiOrigin?: string;
+    readonly signingPrivateKey?: Uint8Array;
+  } = {},
+): Promise<{ readonly rootSignature: string }> {
+  const challengeResponse = await requestChallenge(user.fingerprint);
+  invariant(
+    challengeResponse.status === 200,
+    `challenge failed with ${challengeResponse.status}`,
+  );
+  const { challenge } = await challengeResponse.json();
+  invariant(typeof challenge === "string", "expected challenge string");
+  const signature = sign(
+    twoFactorSetupSigningBytes({
+      apiOrigin: options.apiOrigin ?? "http://localhost",
+      challengeHex: challenge,
+      fingerprint: user.fingerprint,
+    }),
+    options.signingPrivateKey ?? user.signing.signingPrivateKey,
+  );
+  return { rootSignature: bytesToBase64(signature) };
+}
+
+export function signedTwoFactorEnableSignature(
+  user: TestUser,
+  setupChallenge: string,
+  options: {
+    readonly apiOrigin?: string;
+    readonly signingPrivateKey?: Uint8Array;
+  } = {},
+): string {
+  return bytesToBase64(
+    sign(
+      twoFactorEnableSigningBytes({
+        apiOrigin: options.apiOrigin ?? "http://localhost",
+        fingerprint: user.fingerprint,
+        setupChallenge,
+      }),
+      options.signingPrivateKey ?? user.signing.signingPrivateKey,
+    ),
+  );
+}
+
 /** Turns two-factor on for the session's identity; returns its setup key. */
 export async function enableTwoFactorForTest(
-  token: string,
+  user: TestUser,
   rememberDevice = false,
+  token = user.token,
 ): Promise<{
   readonly deviceToken?: string;
   /** The code that turned it on, whose step is now spent. */
@@ -97,14 +148,21 @@ export async function enableTwoFactorForTest(
   readonly recoveryCodes: readonly string[];
   readonly secret: string;
 }> {
-  const setup = await twoFactorRequest(token, "/setup");
+  const setup = await twoFactorRequest(
+    token,
+    "/setup",
+    await signedTwoFactorSetupBody(user),
+  );
   invariant(setup.status === 200, `setup failed with ${setup.status}`);
-  const { secret } = await setup.json();
+  const { secret, setupChallenge } = await setup.json();
   invariant(typeof secret === "string", "expected setup key");
+  invariant(typeof setupChallenge === "string", "expected setup challenge");
   const enablingCode = authenticatorCode(secret);
   const enable = await twoFactorRequest(token, "/enable", {
     code: enablingCode,
     rememberDevice,
+    rootSignature: signedTwoFactorEnableSignature(user, setupChallenge),
+    setupChallenge,
   });
   invariant(enable.status === 200, `enable failed with ${enable.status}`);
   const body = await enable.json();

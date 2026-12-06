@@ -1,9 +1,11 @@
 import { z } from "zod";
 import {
   boundedNonEmptyStringSchema,
+  fixedLengthBase64BytesSchema,
   loosePlainObject,
   sha256HexStringSchema,
 } from "../../schema";
+import { ML_DSA87_SIGNATURE_BYTES } from "../../util";
 
 /**
  * How a second factor is answered: the current code from an authenticator
@@ -19,6 +21,11 @@ const TwoFactorCodeSchema = boundedNonEmptyStringSchema(32);
 /** A device trust token: 32 random bytes as lowercase hex. */
 export const TwoFactorDeviceTokenSchema = sha256HexStringSchema;
 
+/** Canonical base64 ML-DSA-87 signature from the identity's root signing key. */
+const TwoFactorRootSignatureSchema = fixedLengthBase64BytesSchema(
+  ML_DSA87_SIGNATURE_BYTES,
+);
+
 /**
  * A second factor sent with `POST /auth/verify`. `rememberDevice` asks for a
  * device trust token so this device's later sign-ins, including silent
@@ -33,10 +40,19 @@ export const TwoFactorLoginCodeSchema = loosePlainObject({
 
 export type TwoFactorLoginCode = z.infer<typeof TwoFactorLoginCodeSchema>;
 
-/** Confirms a pending authenticator with its current code. */
+/** Proves possession of the root signing key before starting authenticator setup. */
+export const TwoFactorSetupRequestSchema = loosePlainObject({
+  rootSignature: TwoFactorRootSignatureSchema,
+});
+
+export type TwoFactorSetupRequest = z.infer<typeof TwoFactorSetupRequestSchema>;
+
+/** Confirms a pending authenticator with its current code and root-key proof. */
 export const TwoFactorEnableRequestSchema = loosePlainObject({
   code: TwoFactorCodeSchema,
   rememberDevice: z.boolean(),
+  rootSignature: TwoFactorRootSignatureSchema,
+  setupChallenge: sha256HexStringSchema,
 });
 
 export type TwoFactorEnableRequest = z.infer<
@@ -52,6 +68,12 @@ export const TwoFactorConfirmationRequestSchema = loosePlainObject({
 export type TwoFactorConfirmationRequest = z.infer<
   typeof TwoFactorConfirmationRequestSchema
 >;
+
+export function isTwoFactorSetupRequest(
+  value: unknown,
+): value is TwoFactorSetupRequest {
+  return TwoFactorSetupRequestSchema.safeParse(value).success;
+}
 
 export function isTwoFactorEnableRequest(
   value: unknown,

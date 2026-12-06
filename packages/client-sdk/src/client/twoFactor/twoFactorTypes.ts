@@ -52,13 +52,17 @@ export interface TwoFactor {
   /** Calls `listener` whenever `snapshot` changes. Returns an unsubscribe. */
   subscribe(listener: () => void): () => void;
   status(): Promise<TwoFactorStatus>;
-  /** Starts setup with a new secret, replacing any setup not yet finished. */
+  /**
+   * Starts setup with a new secret, replacing any setup not yet finished.
+   * Requires the identity's root signing key; seedless installs are refused
+   * with `two_factor_root_key_required`.
+   */
   beginSetup(): Promise<TwoFactorSetup>;
   /**
-   * Confirms setup with an authenticator code and turns two-factor on. This
-   * session stays signed in; the identity's other sessions are signed out.
-   * Returns the recovery codes, shown once. With `rememberDevice`, this
-   * device signs in without a code for 30 days.
+   * Confirms setup with an authenticator code and a root-key proof and turns
+   * two-factor on. This session stays signed in; the identity's other sessions
+   * are signed out. Returns the recovery codes, shown once. With
+   * `rememberDevice`, this device signs in without a code for 30 days.
    */
   enable(
     code: string,

@@ -15,8 +15,9 @@ import {
   createOperationTransport,
   type OperationTransport,
 } from "../operationTransportFactory";
-import { bindPrototypeMethods } from "../requestInternals";
+import { bindPrototypeMethods, normalizeApiBaseUrl } from "../requestInternals";
 import { DocumentAttributionRequests } from "../routes/documents/attributionRequests";
+import { sessionAuthOrigin } from "../sessionRenewal";
 import type { SharedRequestScope } from "../sharedRequestScope";
 import type {
   HttpMethod,
@@ -61,6 +62,7 @@ const jsonBody = (body: unknown) =>
  * cache an auth change or a mutation invalidates.
  */
 export class ApiClientContext {
+  readonly authOrigin: () => string;
   readonly runtime: ApiRequestRuntime;
   readonly transport: OperationTransport;
   readonly request: OperationRequestFn;
@@ -122,6 +124,8 @@ export class ApiClientContext {
     this.requestPolicy = instrumentation;
     this.streamingDownloads = instrumentation?.streamingDownloads === true;
     bindPrototypeMethods(this, ApiClientContext.prototype);
+    const normalizedBaseUrl = normalizeApiBaseUrl(baseUrl);
+    this.authOrigin = () => sessionAuthOrigin(normalizedBaseUrl);
     this.runtime = new ApiRequestRuntime(baseUrl, sessionPolicy);
     this.request = this.runtime.request;
     this.requestResult = this.runtime.requestResult;

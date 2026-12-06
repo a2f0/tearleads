@@ -10,7 +10,10 @@ import {
   verifyOperation,
 } from "@tearleads/validators/operation";
 import type { RegistrationRequest } from "@tearleads/validators/request";
-import type { VerifySuccessResponse } from "@tearleads/validators/response";
+import type {
+  ChallengeResponse,
+  VerifySuccessResponse,
+} from "@tearleads/validators/response";
 import { verifiedLogin } from "../accountSuspension";
 import type { ApiNetworkError } from "../networkFailure";
 import { bindPrototypeMethods } from "../requestInternals";
@@ -21,7 +24,7 @@ import {
 } from "../routes/auth/session";
 import type { SessionBoundary } from "../sessionRenewal";
 import type { LoginSecondFactor } from "../twoFactorLogin";
-import type { HttpMethod } from "../types";
+import type { HttpMethod, RequestResult } from "../types";
 import type { VerifiedManifestCitations } from "../verifiedManifestCitations";
 import { WebSocketTickets } from "../webSocketTickets";
 import type { ApiClientContext } from "./apiClientContext";
@@ -104,8 +107,22 @@ export class SessionArea {
     return this.context.runtime.getAuthToken();
   }
 
+  getAuthOrigin(): string {
+    return this.context.authOrigin();
+  }
+
   getRequestFailure(input: { method: HttpMethod; path: string }) {
     return this.context.runtime.getRequestFailure(input);
+  }
+
+  requestAuthChallengeResult(
+    fingerprint: string,
+  ): Promise<RequestResult<ChallengeResponse>> {
+    return this.context.transport.requestResult(
+      challengeOperation,
+      { body: { fingerprint }, params: {} },
+      { retryOnSessionExpired: false },
+    );
   }
 
   requestWebSocketTicket(): Promise<string | null> {

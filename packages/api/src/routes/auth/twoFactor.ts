@@ -6,7 +6,11 @@ import {
   operationRoutePath,
   regenerateTwoFactorRecoveryCodesOperation,
 } from "@tearleads/validators/operation";
-import type { TwoFactorErrorResponse } from "@tearleads/validators/response";
+import {
+  TWO_FACTOR_ERROR_CODES,
+  type TwoFactorErrorResponse,
+  type TwoFactorRootKeyRequiredResponse,
+} from "@tearleads/validators/response";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
@@ -24,14 +28,19 @@ import type { ApiServiceRuntime } from "../../services/runtime";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
 
 export interface TwoFactorRouteDeps {
+  readonly publicOrigin: string | null;
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
   readonly runtime: ApiServiceRuntime;
   readonly sessions: TwoFactorSessionStore;
 }
 
-function twoFactorCaller(c: Context<SessionEnv>): TwoFactorCaller {
+function twoFactorCaller(
+  c: Context<SessionEnv>,
+  publicOrigin: string | null,
+): TwoFactorCaller {
   const session = c.get("session");
   return {
+    apiOrigin: publicOrigin ?? new URL(c.req.url).origin,
     fingerprint: session.fingerprint,
     requiredOrganizationIds: session.twoFactorRequiredOrganizationIds,
     sessionId: session.id,
@@ -49,6 +58,18 @@ async function answer(
     return c.json(await work());
   } catch (error) {
     if (error instanceof TwoFactorRequestError) {
+      if (
+        error.status === 403 ||
+        error.code === TWO_FACTOR_ERROR_CODES.rootKeyRequired
+      ) {
+        return c.json<TwoFactorRootKeyRequiredResponse>(
+          {
+            code: TWO_FACTOR_ERROR_CODES.rootKeyRequired,
+            error: error.message,
+          },
+          403,
+        );
+      }
       return c.json<TwoFactorErrorResponse>(
         { code: error.code, error: error.message },
         error.status,
@@ -60,6 +81,7 @@ async function answer(
 
 /** The signed-in identity's own authenticator: status, setup, and changes. */
 export function createTwoFactorRoute({
+  publicOrigin,
   requireAuth,
   runtime,
   sessions,
@@ -70,14 +92,25 @@ export function createTwoFactorRoute({
     getTwoFactorStatusOperation.method,
     operationRoutePath(getTwoFactorStatusOperation),
     requireAuth,
-    (c) => answer(c, () => getTwoFactorStatus(runtime, twoFactorCaller(c))),
+    (c) =>
+      answer(c, () =>
+        getTwoFactorStatus(runtime, twoFactorCaller(c, publicOrigin)),
+      ),
   );
 
   route.on(
     beginTwoFactorSetupOperation.method,
     operationRoutePath(beginTwoFactorSetupOperation),
     requireAuth,
-    (c) => answer(c, () => beginTwoFactorSetup(runtime, twoFactorCaller(c))),
+    jsonRequestValidator(beginTwoFactorSetupOperation.body),
+    (c) =>
+      answer(c, () =>
+        beginTwoFactorSetup(
+          runtime,
+          twoFactorCaller(c, publicOrigin),
+          c.req.valid("json"),
+        ),
+      ),
   );
 
   route.on(
@@ -90,7 +123,7 @@ export function createTwoFactorRoute({
         enableTwoFactor(
           runtime,
           sessions,
-          twoFactorCaller(c),
+          twoFactorCaller(c, publicOrigin),
           c.req.valid("json"),
         ),
       ),
@@ -106,7 +139,7 @@ export function createTwoFactorRoute({
         disableTwoFactor(
           runtime,
           sessions,
-          twoFactorCaller(c),
+          twoFactorCaller(c, publicOrigin),
           c.req.valid("json"),
         ),
       ),
@@ -121,7 +154,7 @@ export function createTwoFactorRoute({
       answer(c, () =>
         regenerateTwoFactorRecoveryCodes(
           runtime,
-          twoFactorCaller(c),
+          twoFactorCaller(c, publicOrigin),
           c.req.valid("json"),
         ),
       ),

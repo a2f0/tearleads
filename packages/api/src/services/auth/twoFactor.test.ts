@@ -3,6 +3,10 @@ import { db } from "@tearleads/api-shared/postgres";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { TWO_FACTOR_ERROR_CODES } from "@tearleads/validators/response";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
+import {
+  signedTwoFactorEnableSignature,
+  signedTwoFactorSetupBody,
+} from "../../../test/helpers/twoFactor";
 import { readTwoFactorSecretKey } from "../../utils/serverSecrets";
 import { checkSecondFactorCode } from "../../workflows/auth/twoFactor/codeCheck";
 import {
@@ -37,6 +41,7 @@ function createTestSessions(): TwoFactorSessionStore {
 
 function callerFor(user: TestUser): TwoFactorCaller {
   return {
+    apiOrigin: "http://localhost",
     fingerprint: user.fingerprint,
     requiredOrganizationIds: [],
     sessionId: "sess-1",
@@ -90,13 +95,25 @@ test("enableTwoFactor refuses an interleaved secret replacement without incremen
   const runtime = getDefaultApiServiceRuntime();
   const caller = callerFor(user);
 
-  await beginTwoFactorSetup(runtime, caller);
+  const firstSetup = await beginTwoFactorSetup(
+    runtime,
+    caller,
+    await signedTwoFactorSetupBody(user),
+  );
   const firstRecord = await loadTwoFactorRecord(db, user.userId);
   if (!firstRecord) throw new Error("expected first pending record");
   const codeForFirst = await currentTotpCodeForRecord(firstRecord);
+  const firstRootSignature = signedTwoFactorEnableSignature(
+    user,
+    firstSetup.setupChallenge,
+  );
 
   const racingDb = racingTransaction(async () => {
-    await beginTwoFactorSetup(runtime, caller);
+    await beginTwoFactorSetup(
+      runtime,
+      caller,
+      await signedTwoFactorSetupBody(user),
+    );
   });
 
   await expect(
@@ -107,6 +124,8 @@ test("enableTwoFactor refuses an interleaved secret replacement without incremen
       {
         code: codeForFirst,
         rememberDevice: false,
+        rootSignature: firstRootSignature,
+        setupChallenge: firstSetup.setupChallenge,
       },
     ),
   ).rejects.toMatchObject({
@@ -127,15 +146,25 @@ test("enableTwoFactor returns 409 already_enabled when a concurrent enrollment w
   const runtime = getDefaultApiServiceRuntime();
   const caller = callerFor(user);
 
-  await beginTwoFactorSetup(runtime, caller);
+  const setup = await beginTwoFactorSetup(
+    runtime,
+    caller,
+    await signedTwoFactorSetupBody(user),
+  );
   const pending = await loadTwoFactorRecord(db, user.userId);
   if (!pending) throw new Error("expected pending record");
   const validCode = await currentTotpCodeForRecord(pending);
+  const rootSignature = signedTwoFactorEnableSignature(
+    user,
+    setup.setupChallenge,
+  );
 
   const racingDb = racingTransaction(async () => {
     await enableTwoFactor(runtime, createTestSessions(), caller, {
       code: validCode,
       rememberDevice: false,
+      rootSignature,
+      setupChallenge: setup.setupChallenge,
     });
   });
 
@@ -147,6 +176,8 @@ test("enableTwoFactor returns 409 already_enabled when a concurrent enrollment w
       {
         code: validCode,
         rememberDevice: false,
+        rootSignature,
+        setupChallenge: setup.setupChallenge,
       },
     ),
   ).rejects.toMatchObject({
@@ -165,12 +196,18 @@ test("checkSecondFactorCode against a stale secret record does not penalize a ne
   const runtime = getDefaultApiServiceRuntime();
   const caller = callerFor(user);
 
-  await beginTwoFactorSetup(runtime, caller);
+  const setup = await beginTwoFactorSetup(
+    runtime,
+    caller,
+    await signedTwoFactorSetupBody(user),
+  );
   const pending = await loadTwoFactorRecord(db, user.userId);
   if (!pending) throw new Error("expected pending record");
   await enableTwoFactor(runtime, createTestSessions(), caller, {
     code: await currentTotpCodeForRecord(pending),
     rememberDevice: false,
+    rootSignature: signedTwoFactorEnableSignature(user, setup.setupChallenge),
+    setupChallenge: setup.setupChallenge,
   });
   const active = await loadTwoFactorRecord(db, user.userId);
   if (!active) throw new Error("expected active record");

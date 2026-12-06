@@ -4,20 +4,26 @@ import {
 } from "@tearleads/crypto";
 import type { RequestResultOptions } from "./types";
 
-export function sessionAuthChallengeBytes(
-  baseUrl: string,
-  challengeHex: string,
-  fingerprint: string,
-): Uint8Array {
-  let apiOrigin: string;
+export function sessionAuthOrigin(baseUrl: string): string {
   try {
-    apiOrigin = canonicalAuthOrigin(
+    return canonicalAuthOrigin(
       new URL(baseUrl || "/", globalThis.location?.href).href,
     );
   } catch {
     throw new Error("The API origin is unavailable for authentication");
   }
-  return authChallengeSigningBytes({ apiOrigin, challengeHex, fingerprint });
+}
+
+export function sessionAuthChallengeBytes(
+  baseUrl: string,
+  challengeHex: string,
+  fingerprint: string,
+): Uint8Array {
+  return authChallengeSigningBytes({
+    apiOrigin: sessionAuthOrigin(baseUrl),
+    challengeHex,
+    fingerprint,
+  });
 }
 
 export type SessionBoundary = "replacement" | "renewal-refused";

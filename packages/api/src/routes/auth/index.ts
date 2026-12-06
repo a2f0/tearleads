@@ -56,6 +56,7 @@ export function createAuthRouter({
   auth.route(
     "/",
     createTwoFactorRoute({
+      publicOrigin,
       requireAuth,
       runtime,
       sessions: {

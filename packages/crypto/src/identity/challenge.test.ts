@@ -3,6 +3,8 @@ import {
   authChallengeSigningBytes,
   canonicalAuthOrigin,
   generateChallenge,
+  twoFactorEnableSigningBytes,
+  twoFactorSetupSigningBytes,
 } from "./challenge";
 
 test("generates 32 bytes by default", () => {
@@ -75,4 +77,68 @@ test("the authentication origin is the scheme, host and port alone", () => {
   expect(() => canonicalAuthOrigin("ftp://api.a.test")).toThrow(
     "http or https",
   );
+});
+
+test("two-factor root-key signing bytes are domain- and origin-separated from login", () => {
+  const apiOrigin = "https://api.example.test";
+  const challengeHex = "a".repeat(64);
+  const fingerprint = "b".repeat(64);
+  const loginBytes = authChallengeSigningBytes({
+    apiOrigin,
+    challengeHex,
+    fingerprint,
+  });
+  const setupBytes = twoFactorSetupSigningBytes({
+    apiOrigin,
+    challengeHex,
+    fingerprint,
+  });
+  const enableBytes = twoFactorEnableSigningBytes({
+    apiOrigin,
+    fingerprint,
+    setupChallenge: challengeHex,
+  });
+
+  expect(new TextDecoder().decode(setupBytes)).toBe(
+    `{"domain":"tearleads.auth.two-factor-setup.v1","payload":{"apiOrigin":"${apiOrigin}","challenge":"${challengeHex}","fingerprint":"${fingerprint}"}}`,
+  );
+  expect(new TextDecoder().decode(enableBytes)).toBe(
+    `{"domain":"tearleads.auth.two-factor-enable.v1","payload":{"apiOrigin":"${apiOrigin}","fingerprint":"${fingerprint}","setupChallenge":"${challengeHex}"}}`,
+  );
+  expect(setupBytes).not.toEqual(loginBytes);
+  expect(enableBytes).not.toEqual(loginBytes);
+  expect(setupBytes).not.toEqual(enableBytes);
+  expect(
+    twoFactorSetupSigningBytes({
+      apiOrigin: "https://api.a.test",
+      challengeHex,
+      fingerprint,
+    }),
+  ).not.toEqual(
+    twoFactorSetupSigningBytes({
+      apiOrigin: "https://api.b.test",
+      challengeHex,
+      fingerprint,
+    }),
+  );
+  expect(
+    twoFactorEnableSigningBytes({
+      apiOrigin: "https://api.a.test",
+      fingerprint,
+      setupChallenge: challengeHex,
+    }),
+  ).not.toEqual(
+    twoFactorEnableSigningBytes({
+      apiOrigin: "https://api.b.test",
+      fingerprint,
+      setupChallenge: challengeHex,
+    }),
+  );
+  expect(() =>
+    twoFactorEnableSigningBytes({
+      apiOrigin,
+      fingerprint,
+      setupChallenge: "not-hex",
+    }),
+  ).toThrow("Two-factor setup challenge must be canonical hex");
 });
