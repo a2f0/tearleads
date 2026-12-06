@@ -155,3 +155,44 @@ test("an already-open document store recovers from a restore-dropped DEK rotatio
   );
   expectNoSecurityIncidents(world);
 }, 120_000);
+
+// Gap (#3625): if a second device already pulled the restore-dropped epoch-2
+// edit before the restore, its persisted state still expects the dropped
+// epoch-2 content-key commitment. Once the writer re-heals epoch 2 with a
+// newly minted DEK, that peer quarantines the newly encrypted epoch-2 updates
+// (with no security incident) and stays at the pre-restore text, while the
+// writer and devices that did not pull the dropped epoch-2 edit converge.
+test("gap (#3625): a peer that already pulled a restore-dropped epoch-2 edit quarantines re-minted epoch-2 updates", async () => {
+  world = await World.create();
+  const { alice, bob, folder, document } = await sharedFolder(world);
+  const aliceSecond = await world.newDevice(alice);
+  expect(await readText(aliceSecond, world.documentRef(document))).toBe(
+    "seed\n",
+  );
+
+  await world.revoke(alice, folder, bob);
+  const backup = await snapshotDatabase();
+
+  // Alice rotates DEK to epoch 2, and aliceSecond pulls that epoch-2 edit before restore.
+  await world.editDocument(alice, document, "seed\nrekeyed lost\n");
+  expect(await readText(aliceSecond, world.documentRef(document))).toBe(
+    "seed\nrekeyed lost\n",
+  );
+  await restoreDatabase(backup);
+
+  // Alice edits again, re-healing epoch 2 with a fresh DEK and relaying the lost edit.
+  await world.editDocument(
+    alice,
+    document,
+    "seed\nrekeyed lost\nafter restore\n",
+  );
+
+  const freshAlice = await world.newDevice(alice);
+  expect(await readText(freshAlice, world.documentRef(document))).toBe(
+    "seed\nrekeyed lost\nafter restore\n",
+  );
+  expect(await readText(aliceSecond, world.documentRef(document))).toBe(
+    "seed\nrekeyed lost\n",
+  );
+  expectNoSecurityIncidents(world);
+}, 120_000);

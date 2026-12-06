@@ -1,11 +1,11 @@
-import {
-  DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE,
-  type DocumentMutationFailureResponse,
-  type DocumentSyncErrorResponse,
+import type {
+  DocumentMutationFailureResponse,
+  DocumentSyncErrorResponse,
 } from "@tearleads/validators/response";
 import {
   buildDocumentSyncErrorBody,
   DocumentMutationError,
+  toDocumentMutationFailureCode,
 } from "../../services/documents/documentMutations";
 
 export function handleDocumentMutationError(error: unknown) {
@@ -24,11 +24,9 @@ export function handleDocumentMutationError(error: unknown) {
 export function documentMutationErrorBody(
   error: ReturnType<typeof handleDocumentMutationError>,
 ): DocumentMutationFailureResponse {
+  const code = toDocumentMutationFailureCode(error.code);
   return {
-    ...(error.code === undefined ||
-    error.code === DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE
-      ? {}
-      : { code: error.code }),
+    ...(code === undefined ? {} : { code }),
     error: error.error,
   };
 }

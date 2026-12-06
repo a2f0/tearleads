@@ -65,7 +65,6 @@ export async function tryRecoverStaleCarriedEpochRejection(input: {
     return null;
   }
 
-  input.onWriterProjectionEvicted?.();
   input.apiClient.evictDocumentWriterProjection?.(input.documentId);
   const fresh = await input.apiClient.getDocumentWriterProjectionResult(
     input.documentId,
@@ -83,6 +82,7 @@ export async function tryRecoverStaleCarriedEpochRejection(input: {
     return null;
   }
   if (fresh.data.contentKeyBundle.contentKeyEpoch < expectedServerEpoch) {
+    input.onWriterProjectionEvicted?.();
     traceSubmitFailed(input.onSyncTrace, {
       action: "retry",
       code: input.failure.code,

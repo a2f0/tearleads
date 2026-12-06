@@ -72,6 +72,8 @@ export async function verifyNewDocumentContentKeyEpochBundle(input: {
   readonly signedBundle?: SignedDocumentContentKeyBundle | undefined;
 }): Promise<PreparedNewDocumentContentKeyEpoch> {
   if (!input.signedBundle) {
+    // Only `rotate` can stem from a cached higher-epoch projection after a
+    // database restore; a `first` (epoch 1) 400 cannot recover by refetching.
     throw new DocumentContentKeyBundleError(
       "Opening a document content-key epoch requires a signed content-key bundle",
       400,

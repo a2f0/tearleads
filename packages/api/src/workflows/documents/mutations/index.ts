@@ -4,7 +4,11 @@ export {
   runCreateDocumentWorkflow,
 } from "./createDocument";
 export { runDocumentPurgeProofWorkflow } from "./documentPurgeProof";
-export { buildDocumentSyncErrorBody, DocumentMutationError } from "./errors";
+export {
+  buildDocumentSyncErrorBody,
+  DocumentMutationError,
+  toDocumentMutationFailureCode,
+} from "./errors";
 export {
   type DocumentLinkSetMutationWorkflowResult,
   runDocumentLinkSetMutationWorkflow,

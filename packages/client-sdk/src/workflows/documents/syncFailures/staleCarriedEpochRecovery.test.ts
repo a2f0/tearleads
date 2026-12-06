@@ -1,14 +1,24 @@
 import { beforeAll, expect, test } from "bun:test";
-import { createMockApiClient } from "@tearleads/test-utils";
-import type { DocumentContentKeyBundleRequest } from "@tearleads/validators/request";
+import { createMockApiClient, createTestExecSql } from "@tearleads/test-utils";
+import type {
+  DocumentContentKeyBundleRequest,
+  DocumentSyncRequest,
+} from "@tearleads/validators/request";
 import {
   DOCUMENT_PROJECTION_ERROR_CODES,
   DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE,
   type DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
+import { sealContentKeyBundle } from "../../../../test/helpers/data/contentKeyBundleSealing";
+import {
+  createPendingUpdateRecord,
+  writerKeyResolver,
+} from "../../../../test/helpers/data/documentFixtures";
+import { syncRemoteDocumentWithoutImportValidationForTest as syncRemoteDocument } from "../../../../test/helpers/workflows/documentSync";
 import { createMaterializedSyncFixture } from "../../../../test/helpers/workflows/materializedSyncFixture";
 import type { DocumentSyncPlan } from "../../../data/documents/shared/sync/documentSyncTypes";
 import type { DocumentSyncSubmitFailure } from "../../../data/documents/shared/sync/syncSubmitFailure";
+import { ensureDocumentTables } from "../../../data/persistence/documents/records";
 import { transitionRemoteDocumentSyncAttemptState } from "../sync/syncAttemptState";
 import { DOCUMENT_SYNC_TRACE_PATTERN } from "../sync/syncTrace";
 import { tryRecoverStaleCarriedEpochRejection } from "./staleCarriedEpochRecovery";
@@ -136,6 +146,7 @@ test("negative controls: uncoded 400s never evict or fetch, and coded 400s never
   // 1. Coded 400 where the fresh server projection is STILL at the expected
   // epoch (whether stale or fresh) -> no rewind, so fail terminally without retrying.
   let fetches = 0;
+  let evictedStore = 0;
   const sameEpochApi = createMockApiClient({
     evictDocumentWriterProjection: () => undefined,
     getDocumentWriterProjectionResult: async () => {
@@ -162,11 +173,15 @@ test("negative controls: uncoded 400s never evict or fetch, and coded 400s never
         documentId: baseProjection.documentId,
         failure: makeFailure(400),
         maxAttempts: 3,
+        onWriterProjectionEvicted: () => {
+          evictedStore += 1;
+        },
         plan,
       }),
     ).toBeNull();
   }
   expect(fetches).toBe(3);
+  expect(evictedStore).toBe(0);
 
   // 2. Uncoded 400, wrong code, epoch 1, epoch-2 opening, read-only (no
   // bundle), non-400, spent budget, or final attempt must neither evict nor fetch.
@@ -350,4 +365,95 @@ test("transitionRemoteDocumentSyncAttemptState spends staleEpochRetry once and n
   );
   expect(afterSubsequentRetry.staleEpochRetry).toBe("spent");
   expect(afterSubsequentRetry.reusableWriterProjection).toBeNull();
+});
+
+test("syncRemoteDocument retries once on coded epoch-ahead 400 and stops terminally if the retry also gets coded 400", async () => {
+  const { close, execSql } = await createTestExecSql("stale-epoch-retry-loop");
+  try {
+    await ensureDocumentTables(execSql);
+    const fixture = await createMaterializedSyncFixture();
+    const epoch2Bundle = await sealContentKeyBundle({
+      author: fixture.author,
+      bundle: fixture.writerProjection.contentKeyBundle,
+      contentKey: fixture.contentKey,
+      contentKeyEpoch: 2,
+      projection: fixture.projection,
+      secretKey: fixture.secretKey,
+    });
+    const epoch3Bundle = await sealContentKeyBundle({
+      author: fixture.author,
+      bundle: epoch2Bundle,
+      contentKey: fixture.contentKey,
+      contentKeyEpoch: 3,
+      projection: fixture.projection,
+      secretKey: fixture.secretKey,
+    });
+    const epoch2Projection: DocumentWriterProjectionResponse = {
+      ...fixture.writerProjection,
+      contentKeyBundle: epoch2Bundle,
+    };
+    const epoch3Projection: DocumentWriterProjectionResponse = {
+      ...fixture.writerProjection,
+      contentKeyBundle: epoch3Bundle,
+    };
+
+    const submittedRequests: DocumentSyncRequest[] = [];
+    let projectionFetches = 0;
+    let evictedStore = 0;
+    let terminalFailures = 0;
+
+    const synced = await syncRemoteDocument({
+      apiClient: createMockApiClient({
+        evictDocumentWriterProjection: () => undefined,
+        getDocumentWriterProjectionResult: async () => {
+          projectionFetches += 1;
+          return { data: epoch2Projection, ok: true };
+        },
+        syncDocument: async () => {
+          throw new Error("Expected syncDocumentResult");
+        },
+        syncDocumentResult: async (_documentId, request) => {
+          submittedRequests.push(request);
+          return {
+            code: DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE,
+            kind: "http",
+            message:
+              "Opening a document content-key epoch requires a signed content-key bundle",
+            method: "POST",
+            ok: false,
+            path: `/documents/${fixture.writerProjection.documentId}/sync`,
+            report: () => undefined,
+            status: 400,
+            statusText: "Bad Request",
+          };
+        },
+      }),
+      author: fixture.author,
+      documentId: fixture.writerProjection.documentId,
+      execSql,
+      localVersionVector: null,
+      onTerminalSubmitFailure: () => {
+        terminalFailures += 1;
+      },
+      onWriterProjectionEvicted: () => {
+        evictedStore += 1;
+      },
+      pendingUpdates: [createPendingUpdateRecord()],
+      resolveProjectionUserKey: fixture.resolveProjectionUserKey,
+      resolveWriterPublicKey: writerKeyResolver({
+        author: fixture.author,
+        signingPublicKey: fixture.signingPublicKey,
+      }),
+      targetSecretKey: fixture.secretKey,
+      writerProjection: epoch3Projection,
+    });
+
+    expect(synced).toBeNull();
+    expect(submittedRequests.map((r) => r.contentKeyEpoch)).toEqual([3, 2]);
+    expect(projectionFetches).toBe(1);
+    expect(evictedStore).toBe(1);
+    expect(terminalFailures).toBe(1);
+  } finally {
+    close();
+  }
 });

@@ -117,6 +117,9 @@ async function runCorruptUpdateFault(state: ChaosRunState): Promise<string> {
   return `fault:corruptNewestUpdate+repair(${doc.documentId.slice(0, 8)})`;
 }
 
+// Runs the pre-restore edit and `restoreDatabase(backup)` back-to-back with no
+// other device pulling in between (devices in `World` only sync when explicitly
+// driven), so no peer caches a dropped content-key epoch before the restore.
 async function runSnapshotRestoreLostEditFault(
   state: ChaosRunState,
 ): Promise<string> {

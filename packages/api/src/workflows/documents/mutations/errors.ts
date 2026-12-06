@@ -4,6 +4,7 @@ import {
   CONTAINER_UNAVAILABLE_ERROR_CODE,
   DOCUMENT_MUTATION_ERROR_CODES,
   DOCUMENT_NOT_FOUND_ERROR_CODE,
+  DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE,
   DOCUMENT_SYNC_ERROR_CODES,
   type DocumentMutationErrorCode,
   type DocumentPeerFrontier,
@@ -31,6 +32,19 @@ type DocumentMutationStatus = 400 | 403 | 404 | 409 | 503;
 export type DocumentRouteErrorCode =
   | DocumentMutationErrorCode
   | DocumentSyncContentKeyEpochAheadErrorCode;
+
+/**
+ * Strips sync-only 400 codes before encoding a non-sync document or container
+ * mutation error body so those routes stay within `DocumentMutationErrorCode`.
+ */
+export function toDocumentMutationFailureCode(
+  code: DocumentRouteErrorCode | undefined,
+): DocumentMutationErrorCode | undefined {
+  return code === undefined ||
+    code === DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE
+    ? undefined
+    : code;
+}
 
 export class DocumentMutationError extends Error {
   constructor(
