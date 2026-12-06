@@ -12,6 +12,7 @@ import type {
   CreateOrganizationResponse,
   DestroySessionResponse,
   DocumentNotFoundErrorResponse,
+  DocumentSyncBadRequestErrorResponse,
   DocumentSyncErrorResponse,
   DocumentSyncResponse,
   ErrorResponse,
@@ -102,8 +103,10 @@ type FixtureResponse = ReturnType<typeof createSyncResponse>;
 type GeneratedFailureStatus = Exclude<keyof GeneratedResponses, 200>;
 type DeclaredFailureStatus =
   (typeof documentSyncOperation.failureStatuses)[number];
-type GeneratedGenericFailureResponse =
+type GeneratedBadRequestResponse =
   GeneratedResponses[400]["content"]["application/json"];
+type GeneratedGenericFailureResponse =
+  GeneratedResponses[403]["content"]["application/json"];
 type GeneratedPaymentRequiredResponse =
   GeneratedResponses[402]["content"]["application/json"];
 type GeneratedChallengeOperation = operations["auth.challenge"];
@@ -239,6 +242,12 @@ test("generated OpenAPI types match the document sync structural contract", () =
   assertType<IsAssignable<FixtureResponse, GeneratedResponse>>();
   assertType<IsAssignable<GeneratedFailureStatus, DeclaredFailureStatus>>();
   assertType<IsAssignable<DeclaredFailureStatus, GeneratedFailureStatus>>();
+  assertType<
+    IsEqual<
+      NormalizeWireType<GeneratedBadRequestResponse>,
+      NormalizeWireType<DocumentSyncBadRequestErrorResponse>
+    >
+  >();
   assertType<
     IsEqual<
       NormalizeWireType<GeneratedGenericFailureResponse>,

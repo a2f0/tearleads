@@ -7,6 +7,7 @@ import {
   DOCUMENT_SYNC_ERROR_CODES,
   type DocumentMutationErrorCode,
   type DocumentPeerFrontier,
+  type DocumentSyncContentKeyEpochAheadErrorCode,
   type DocumentSyncErrorResponse,
   isDocumentSyncErrorCode,
   isPrincipalPolicyStaleErrorResponse,
@@ -27,11 +28,15 @@ import { StoredDocumentManifestError } from "../storedDocumentManifestVerificati
 
 type DocumentMutationStatus = 400 | 403 | 404 | 409 | 503;
 
+export type DocumentRouteErrorCode =
+  | DocumentMutationErrorCode
+  | DocumentSyncContentKeyEpochAheadErrorCode;
+
 export class DocumentMutationError extends Error {
   constructor(
     message: string,
     readonly status: DocumentMutationStatus,
-    readonly code?: DocumentMutationErrorCode | undefined,
+    readonly code?: DocumentRouteErrorCode | undefined,
     readonly details?:
       | {
           /** With `document_sync_peer_owned`: each refused peer's frontier. */
@@ -272,7 +277,7 @@ export function toMutationError(error: unknown): DocumentMutationError | null {
 }
 
 export function buildDocumentSyncErrorBody(input: {
-  readonly code?: DocumentMutationErrorCode | undefined;
+  readonly code?: DocumentRouteErrorCode | undefined;
   readonly details?: DocumentMutationError["details"];
   readonly error: string;
 }): DocumentSyncErrorResponse {

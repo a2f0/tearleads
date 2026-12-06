@@ -79,6 +79,7 @@ export {
 export {
   DOCUMENT_NOT_FOUND_ERROR_CODE,
   DOCUMENT_PROJECTION_ERROR_CODES,
+  DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE,
   DOCUMENT_SYNC_ERROR_CODES,
   type DocumentNotFoundErrorCode,
   type DocumentNotFoundErrorResponse,
@@ -88,6 +89,9 @@ export {
   type DocumentPeerRebaseErrorCode,
   type DocumentProjectionErrorCode,
   DocumentProjectionErrorCodeSchema,
+  type DocumentSyncBadRequestErrorResponse,
+  DocumentSyncBadRequestErrorResponseSchema,
+  type DocumentSyncContentKeyEpochAheadErrorCode,
   type DocumentSyncErrorCode,
   DocumentSyncErrorCodeSchema,
   type DocumentSyncErrorResponse,

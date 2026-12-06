@@ -1,6 +1,7 @@
-import type {
-  DocumentMutationFailureResponse,
-  DocumentSyncErrorResponse,
+import {
+  DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE,
+  type DocumentMutationFailureResponse,
+  type DocumentSyncErrorResponse,
 } from "@tearleads/validators/response";
 import {
   buildDocumentSyncErrorBody,
@@ -24,7 +25,10 @@ export function documentMutationErrorBody(
   error: ReturnType<typeof handleDocumentMutationError>,
 ): DocumentMutationFailureResponse {
   return {
-    ...(error.code === undefined ? {} : { code: error.code }),
+    ...(error.code === undefined ||
+    error.code === DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE
+      ? {}
+      : { code: error.code }),
     error: error.error,
   };
 }

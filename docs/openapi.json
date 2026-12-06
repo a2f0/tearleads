@@ -4878,6 +4878,23 @@
         "additionalProperties": {},
         "description": "The purge proof. Blobs only this document referenced are soft-deleted and reclaimed later by garbage collection."
       },
+      "DocumentSyncBadRequestErrorResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "document_sync_content_key_epoch_ahead"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "additionalProperties": {},
+        "description": "A malformed sync request, or a carried/opening content-key bundle whose epoch is ahead of the server's latest stored epoch (`document_sync_content_key_epoch_ahead`)."
+      },
       "DocumentSyncErrorResponse": {
         "type": "object",
         "properties": {
@@ -22637,7 +22654,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/DocumentSyncBadRequestErrorResponse"
                 }
               }
             },

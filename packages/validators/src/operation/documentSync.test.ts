@@ -6,6 +6,7 @@ import {
   QueryDocumentPullsRequestSchema,
 } from "../request";
 import {
+  DocumentSyncBadRequestErrorResponseSchema,
   DocumentSyncErrorResponseSchema,
   DocumentSyncResponseSchema,
   ErrorResponseSchema,
@@ -40,13 +41,16 @@ test("document sync operation owns its HTTP contract metadata", () => {
   expect(
     Object.keys(documentSyncOperation.failureResponses).map(Number),
   ).toEqual([...documentSyncOperation.failureStatuses]);
+  expect(documentSyncOperation.failureResponses?.[400]).toBe(
+    DocumentSyncBadRequestErrorResponseSchema,
+  );
   expect(documentSyncOperation.failureResponses?.[409]).toBe(
     DocumentSyncErrorResponseSchema,
   );
   expect(documentSyncOperation.failureResponses?.[413]).toBe(
     ErrorResponseSchema,
   );
-  for (const status of [400, 403, 500, 503] as const) {
+  for (const status of [403, 500, 503] as const) {
     expect(documentSyncOperation.failureResponses[status]).toBe(
       ErrorResponseSchema,
     );

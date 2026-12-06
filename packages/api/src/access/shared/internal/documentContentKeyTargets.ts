@@ -6,7 +6,10 @@ import {
   type KeyingCanonicalJson,
   type SignedDocumentContentKeyBundle,
 } from "@tearleads/crypto";
-import type { DocumentSyncErrorCode } from "@tearleads/validators/response";
+import type {
+  DocumentSyncContentKeyEpochAheadErrorCode,
+  DocumentSyncErrorCode,
+} from "@tearleads/validators/response";
 import { MAX_DOCUMENT_CONTENT_KEY_EPOCH } from "@tearleads/validators/util";
 import { createContentKeyTargetPolicy } from "./contentKeyTargetPolicy";
 import type { resolveCurrentDocumentKekTargets } from "./documentKekTargets";
@@ -47,7 +50,10 @@ export class DocumentContentKeyBundleError extends Error {
   constructor(
     message: string,
     readonly status: 400 | 403 | 404 | 409,
-    readonly code?: DocumentSyncErrorCode | undefined,
+    readonly code?:
+      | DocumentSyncContentKeyEpochAheadErrorCode
+      | DocumentSyncErrorCode
+      | undefined,
   ) {
     super(message);
     this.name = "DocumentContentKeyBundleError";

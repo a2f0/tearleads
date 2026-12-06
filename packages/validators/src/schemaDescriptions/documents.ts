@@ -23,6 +23,7 @@ import {
   DocumentPeerFrontierSchema,
   DocumentPurgeProofResponseSchema,
   DocumentPurgeResponseSchema,
+  DocumentSyncBadRequestErrorResponseSchema,
   DocumentSyncErrorResponseSchema,
   DocumentSyncPullPageResponseSchema,
   DocumentSyncResponseSchema,
@@ -226,6 +227,11 @@ describeSchema(
 describeSchema(
   DocumentNotFoundErrorResponseSchema,
   "The document does not exist; clients treat only this coded 404 as deletion.",
+);
+
+describeSchema(
+  DocumentSyncBadRequestErrorResponseSchema,
+  "A malformed sync request, or a carried/opening content-key bundle whose epoch is ahead of the server's latest stored epoch (`document_sync_content_key_epoch_ahead`).",
 );
 
 describeSchema(

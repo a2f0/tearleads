@@ -33,6 +33,7 @@ import {
   markDocumentStoreRemoved,
   refreshAttachabilitySnapshot,
 } from "../state";
+import { installDocumentWriterProjection } from "../writerProjectionGeneration";
 import { documentStorePeerRebaser } from "./peerRebase";
 import { invalidateDocumentStorePullContinuation } from "./pullContinuationInvalidation";
 import {
@@ -312,7 +313,11 @@ function runRemoteDocumentSync(
     ),
     onWriterProjectionEvicted: () => {
       if (isDocumentStoreSyncGenerationCurrent(state, generation)) {
-        state.writerProjection = null;
+        installDocumentWriterProjection(
+          state,
+          null,
+          writerProjectionGenerationAtStart,
+        );
       }
     },
     pendingUpdates,

@@ -1,4 +1,7 @@
-import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
+import {
+  DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE,
+  type DocumentWriterProjectionResponse,
+} from "@tearleads/validators/response";
 import type {
   DocumentSyncApi,
   DocumentSyncPlan,
@@ -6,6 +9,7 @@ import type {
 import type { DocumentSyncSubmitFailure } from "../../../data/documents/shared/sync/syncSubmitFailure";
 import {
   type DocumentSyncTraceEmitter,
+  traceProjectionFailed,
   traceSubmitFailed,
 } from "../sync/syncTrace";
 
@@ -21,15 +25,18 @@ export type StaleCarriedEpochRecoveryResult =
  * When a write-bearing sync attempt was planned against a cached writer
  * projection at `expectedServerEpoch > 1` (either carrying that epoch without
  * a `signedBundle`, or opening `expectedServerEpoch + 1` from a cached stale
- * projection) and the server answered `400`, a database restore may have
- * rewound the server to an older content-key epoch. Evict the cached
- * projection and fetch the server's current projection once: retry only if the
- * server actually reports a lower epoch (or a stale bundle on a carried
- * write), otherwise return `null` so the original `400` fails terminally
- * without resending the doomed sync request.
+ * projection) and the server answered `400` with
+ * `document_sync_content_key_epoch_ahead`, a database restore may have rewound
+ * the server to an older content-key epoch. Evict the cached projection and
+ * fetch the server's current projection once: retry only if the server
+ * actually reports a lower epoch, otherwise return `null` so the original
+ * `400` fails terminally without resending the doomed sync request.
  */
 export async function tryRecoverStaleCarriedEpochRejection(input: {
-  readonly apiClient: DocumentSyncApi;
+  readonly apiClient: Pick<
+    DocumentSyncApi,
+    "evictDocumentWriterProjection" | "getDocumentWriterProjectionResult"
+  >;
   readonly attempt: number;
   readonly canRetryStaleCarriedEpoch?: boolean | undefined;
   readonly documentId: string;
@@ -37,7 +44,9 @@ export async function tryRecoverStaleCarriedEpochRejection(input: {
   readonly maxAttempts: number;
   readonly onSyncTrace?: DocumentSyncTraceEmitter | undefined;
   readonly onWriterProjectionEvicted?: (() => void) | undefined;
-  readonly plan: DocumentSyncPlan;
+  readonly plan: Pick<DocumentSyncPlan, "contentKeyEpoch"> & {
+    readonly request: Pick<DocumentSyncPlan["request"], "contentKeyBundle">;
+  };
   readonly stillCurrent?: (() => boolean) | undefined;
 }): Promise<StaleCarriedEpochRecoveryResult> {
   const bundle = input.plan.request.contentKeyBundle;
@@ -49,6 +58,7 @@ export async function tryRecoverStaleCarriedEpochRejection(input: {
     input.canRetryStaleCarriedEpoch !== true ||
     input.attempt >= input.maxAttempts ||
     input.failure.status !== 400 ||
+    input.failure.code !== DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE ||
     bundle === undefined ||
     expectedServerEpoch <= 1
   ) {
@@ -65,13 +75,14 @@ export async function tryRecoverStaleCarriedEpochRejection(input: {
     return "cancelled";
   }
   if (!fresh.ok) {
+    traceProjectionFailed(input.onSyncTrace, {
+      code: fresh.code ?? undefined,
+      documentId: input.documentId,
+      status: fresh.status,
+    });
     return null;
   }
-  const serverEpoch = fresh.data.contentKeyBundle.contentKeyEpoch;
-  if (
-    serverEpoch < expectedServerEpoch ||
-    (isCarried && fresh.data.contentKeyBundleStale === true)
-  ) {
+  if (fresh.data.contentKeyBundle.contentKeyEpoch < expectedServerEpoch) {
     traceSubmitFailed(input.onSyncTrace, {
       action: "retry",
       code: input.failure.code,

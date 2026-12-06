@@ -3528,6 +3528,14 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
+        /** @description A malformed sync request, or a carried/opening content-key bundle whose epoch is ahead of the server's latest stored epoch (`document_sync_content_key_epoch_ahead`). */
+        DocumentSyncBadRequestErrorResponse: {
+            /** @constant */
+            code?: "document_sync_content_key_epoch_ahead";
+            error: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** @description A refused sync. The code tells the client what to do: commit rekeys first, replan, recover update ids, move ops off another user's peer or off uncommitted dependencies, or stop. */
         DocumentSyncErrorResponse: {
             /** @enum {string} */
@@ -10799,7 +10807,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["DocumentSyncBadRequestErrorResponse"];
                 };
             };
             /** @description Unauthorized */

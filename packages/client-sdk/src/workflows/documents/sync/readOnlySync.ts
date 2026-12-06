@@ -399,6 +399,8 @@ async function syncReadOnlyRemoteDocumentFromPersistedState(
         input.historyVerification,
         input.pullContinuation,
       );
+      // The cached writerProjection was captured alongside the now-stale
+      // persisted state, so reusing it on attempt 1 would hit the same conflict.
       return { kind: "not_completed", staleProjection: true };
     }
 

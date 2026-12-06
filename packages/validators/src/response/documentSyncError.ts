@@ -158,6 +158,29 @@ export type DocumentNotFoundErrorResponse = z.infer<
 >;
 
 /**
+ * Behavior-bearing 400 code emitted by `POST /documents/{documentId}/sync`
+ * when a write's content-key bundle targets an epoch ahead of the server's
+ * latest stored epoch (advancing without a signed opening bundle or skipping
+ * past `latest + 1`). An already-open client whose cached projection predates
+ * a database restore sees this code, refreshes its projection once, and
+ * retries only if the server actually reports an older epoch.
+ */
+export const DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE =
+  "document_sync_content_key_epoch_ahead";
+
+export type DocumentSyncContentKeyEpochAheadErrorCode =
+  typeof DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE;
+
+export const DocumentSyncBadRequestErrorResponseSchema = z.looseObject({
+  code: z.literal(DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE).optional(),
+  error: z.string(),
+});
+
+export type DocumentSyncBadRequestErrorResponse = z.infer<
+  typeof DocumentSyncBadRequestErrorResponseSchema
+>;
+
+/**
  * Stable codes for document writer-projection failures that surface as 409s.
  * The route deliberately remaps container-level and dependency 404s to 409
  * (a document-route 404 triggers a destructive client wipe), which used to

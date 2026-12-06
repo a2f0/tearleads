@@ -16,7 +16,11 @@ import {
   DOCUMENT_MUTATION_ERROR_CODES,
   DocumentMutationFailureResponseSchema,
 } from "./documentMutationError";
-import { DOCUMENT_SYNC_ERROR_CODES } from "./documentSyncError";
+import {
+  DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE,
+  DOCUMENT_SYNC_ERROR_CODES,
+  DocumentSyncBadRequestErrorResponseSchema,
+} from "./documentSyncError";
 import {
   MULTIPART_BLOB_STAGE_ERROR_CODES,
   MultipartBlobStageConflictErrorResponseSchema,
@@ -114,6 +118,12 @@ test("behavior-bearing failure schemas accept every registered code", () => {
       }).success,
     ).toBe(true);
   }
+  expect(
+    DocumentSyncBadRequestErrorResponseSchema.safeParse({
+      code: DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE,
+      error: "Diagnostic",
+    }).success,
+  ).toBe(true);
 });
 
 test("terminal uncoded failures remain valid but carry no behavior", () => {
@@ -128,6 +138,9 @@ test("terminal uncoded failures remain valid but carry no behavior", () => {
   ).toBe(true);
   expect(
     OrganizationReadModelFailureResponseSchema.safeParse(terminal).success,
+  ).toBe(true);
+  expect(
+    DocumentSyncBadRequestErrorResponseSchema.safeParse(terminal).success,
   ).toBe(true);
   expect(isSessionRefreshRequiredFailure(terminal)).toBe(false);
 });
@@ -190,6 +203,9 @@ test("malformed and unknown behavior tags fail schema validation", () => {
     ).toBe(false);
     expect(
       ContainerMutationFailureResponseSchema.safeParse(failure).success,
+    ).toBe(false);
+    expect(
+      DocumentSyncBadRequestErrorResponseSchema.safeParse(failure).success,
     ).toBe(false);
     expect(isSessionRefreshRequiredFailure(failure)).toBe(false);
   }
