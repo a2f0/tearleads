@@ -24,7 +24,7 @@ interface Step {
 }
 
 // The deploy wrappers' minutes/seconds shape (scripts/lib/stepTimings.sh) plus
-// milliseconds: 930204 prints as 15m30.204s. timings.json keeps raw ms.
+// milliseconds: 65204 prints as 1m05.204s. timings.json keeps raw ms.
 function formatElapsed(ms: number) {
   const seconds = String(Math.floor(ms / 1000) % 60).padStart(2, "0");
   const millis = String(ms % 1000).padStart(3, "0");

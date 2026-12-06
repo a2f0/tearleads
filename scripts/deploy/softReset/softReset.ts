@@ -145,7 +145,7 @@ async function replaceDataStacks(
   storage: Awaited<ReturnType<typeof savedPlan>>,
 ) {
   const { helper, teardown } = commandHelpers(run);
-  // This existing helper retires DOs/crons and drains for 930s. Never replace
+  // This existing helper retires DOs/crons and drains for 60s. Never replace
   // it with wrangler delete (which also detaches the custom domain).
   await run.step("maintenance", () =>
     teardown("bounded-command", "packages/api/scripts/deployApiMaintenance.sh"),
@@ -377,7 +377,7 @@ Usage: bun run soft-reset [prod|staging|both] [--preview]
 
 Audit heuristic compatibility hygiene, journaled API/SQLite migrations, and overrides.
 Require a clean merged revision when origin is configured; verify identities/plans.
-Deploy API maintenance in place, enforce its 930-second drain, and verify 503/DNS.
+Deploy API maintenance in place, enforce its 60-second drain, and verify 503/DNS.
 Drop owned application objects; recreate PostgreSQL and application blob R2.
 Deploy API (migrations), verify schema/empty data, deploy app/demo and website.
 Verify public health without creating accounts. Record step, plan, and reset summaries.

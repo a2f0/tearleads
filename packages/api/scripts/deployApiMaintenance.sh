@@ -8,9 +8,10 @@
 # KeyValueStore and RealtimeHub Durable Object namespaces with all their
 # storage. The custom domain stays attached to the Worker name, so DNS never
 # changes; deployApi.sh later republishes the API and recreates both namespaces
-# empty. Once the hostname serves the maintenance response, it waits out the
-# invocations the old version started before returning. Rerunning it is
-# harmless: an already deleted class is a stale tombstone.
+# empty. Once the hostname serves the maintenance response, it drains briefly
+# for edge propagation and `waitUntil` work; the data phases fence any longer
+# in-flight invocations. Rerunning it is harmless: an already deleted class is a
+# stale tombstone.
 #
 # Unlike `wrangler delete`, which also removes the Worker's custom domain and
 # its DNS record, nothing here detaches a hostname.
@@ -53,12 +54,13 @@ if [[ "$serving" != true ]]; then
   exit 1
 fi
 
-# The old version keeps running invocations that started before the deploy. A
-# Cron invocation may last 15 minutes and `waitUntil` work 30 seconds past its
-# response, so wait out both before any data phase. HTTP requests have no
-# duration limit; the data phases fence any that outlive this wait (see
+# The old version keeps running invocations that started before the deploy.
+# Wait 60 seconds after the probe sees maintenance: enough for edge propagation
+# past this PoP, Cloudflare's 30-second `waitUntil` post-response window, and
+# typical requests. Longer HTTP requests or Cron invocations (bounded at 15
+# minutes) are fenced by the data phases (see
 # docs/developer/operations/greenfield-reset.md).
-DRAIN_SECONDS=930
+DRAIN_SECONDS=60
 echo "Maintenance is serving; draining old invocations for ${DRAIN_SECONDS}s..."
 sleep "$DRAIN_SECONDS"
 echo "API maintenance is live ($TIER); its hostname is unchanged."

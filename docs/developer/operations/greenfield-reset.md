@@ -111,7 +111,7 @@ These builds do not guarantee that a later provider upload will succeed.
 The explicit data/deploy sequence is:
 
 1. Record `plan-summary.json`, then publish `deployApiMaintenance.sh` in place,
-   retiring old Durable Objects/crons and waiting out its **930-second** drain.
+   retiring old Durable Objects/crons and waiting out its **60-second** drain.
 2. Recheck inventory, verify API still answers `503` (`x-tearleads-maintenance:
    reset`) and app/demo/website answer `200`, drop owned objects, assert no
    relations remain in `public`/`drizzle`, and apply the PostgreSQL destroy plan.
@@ -146,8 +146,8 @@ Each authorized run creates a mode-0700 directory under
 that same location. All clones using the same OS home share that lock; do not
 change `HOME` to evade it. `timings.json` records the pinned source, each
 started phase's status/elapsed milliseconds, and total runtime. The terminal
-prints it with `15m30.204s` durations on success, failure, SIGINT, SIGTERM, or
-SIGHUP. Cancellation exits with the first signal's code: 130 for SIGINT, 143 for
+prints `MmSS.MMMs` durations on success, failure, SIGINT, SIGTERM, or SIGHUP.
+Cancellation exits with the first signal's code: 130 for SIGINT, 143 for
 SIGTERM, and 129 for SIGHUP. Later operator signals do not accelerate teardown
 or change that code, including when automatic cleanup began first. An operator
 signal during natural-exit observation starts the full policy grace; signals
@@ -346,18 +346,18 @@ deploy:
 
 Wrangler prints `Deleted: KeyValueStore` and `Deleted: RealtimeHub` under
 "Durable Object exports reconciliation"; a rerun reports stale tombstones and
-changes nothing. The script then waits until the public hostname serves the
-maintenance response, and drains for 15.5 minutes: invocations the old version
-started keep running, a Cron invocation for up to 15 minutes and `waitUntil`
-work for 30 seconds past its response. HTTP requests have no duration limit, so
-the data phases fence any that outlive the drain: `DROP OWNED` waits for their
-open transactions and leaves nothing for later ones to write to, deleting the
-runtime role and Hyperdrive configuration ends their database access, and R2
-refuses to delete a bucket a straggler wrote into, which stops the teardown
-visibly. Confirm both, and that `dig +short` for the API, app, and
-demo hostnames through a public resolver still answers, before touching the
-database or blob storage. The app and demo Workers keep serving their old
-bundles, whose API calls now receive the 503.
+changes nothing. The script waits until the hostname serves maintenance, then
+drains for 60 seconds (edge propagation, 30-second `waitUntil` work, and typical
+requests). Longer in-flight HTTP or Cron invocations (up to 15 minutes) are
+fenced by teardown: `DROP OWNED` waits on open transactions and leaves no tables
+(the runtime role cannot create any), deleting Hyperdrive, roles, and the
+database ends DB access, aborting R2 multipart uploads invalidates client upload
+URLs, R2 refuses non-empty bucket deletion, and destroying storage revokes the
+old bucket token before recreating it. Cutting off an active Cron risks only
+Sentry/Healthchecks noise or pre-reset Stripe calls (external billing outlives
+resets). Confirm the DO deletions, maintenance response, and public `dig +short`
+answers for API, app, and demo before touching data. The app and demo Workers
+keep serving their old bundles, whose API calls now receive the 503.
 
 ### 2. Remove the application database
 
@@ -407,8 +407,8 @@ terraform/scripts/run-storage-stack.sh "$TIER" apply \
 
 Production needs the temporary bucket override described above. R2 refuses
 nonempty bucket deletion in either tier; `empty-r2-bucket.sh "$TIER" storage`
-empties the bucket once the maintenance Worker has stopped its writers. Verify
-removal of the bucket and account token, then remove any storage override. The
+empties the bucket after maintenance and database teardown (fenced as above).
+Verify removal of the bucket and token, then remove any storage override. The
 tier teardown scripts are a complete teardown, not a reset: they also detach the
 hostnames, delete the Workers, the desktop downloads bucket (emptied first by
 `empty-r2-bucket.sh "$TIER" downloads`), and the independently hosted website.
