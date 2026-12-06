@@ -316,7 +316,7 @@ export type paths = {
         put?: never;
         /**
          * Turn on two-factor authentication
-         * @description Confirms the pending authenticator with its current code and turns on two-factor authentication. The response carries ten single-use recovery codes, shown only once. The calling session counts as having passed a second factor; the identity's other sessions are revoked, so each device signs in again with a code. A wrong code returns 400 and repeated wrong codes lock code entry for a while with 429.
+         * @description Confirms the pending authenticator with its current code and an ML-DSA-87 signature from the identity's root signing key over the pending `setupChallenge` (`tearleads.auth.two-factor-enable.v1`), turning on two-factor authentication. Missing or invalid root-key proofs return 403 `two_factor_root_key_required` before checking the authenticator code or advancing lockout counters. The response carries ten single-use recovery codes, shown only once. The calling session counts as having passed a second factor; the identity's other sessions are revoked, so each device signs in again with a code. A wrong code returns 400 and repeated wrong codes lock code entry for a while with 429.
          */
         post: operations["auth.twoFactor.enable"];
         delete?: never;
@@ -356,7 +356,7 @@ export type paths = {
         put?: never;
         /**
          * Start authenticator setup
-         * @description Creates a new authenticator secret for the signed-in identity and returns it as an `otpauth://` URI and in base32. Nothing changes at sign-in until `POST /auth/two-factor/enable` confirms a code from it; starting again replaces an unconfirmed secret. An identity that already has two-factor authentication turned on gets 409.
+         * @description Creates a new authenticator secret for the signed-in identity and returns it as an `otpauth://` URI, in base32, and with a `setupChallenge` binding the pending secret. Requires an ML-DSA-87 signature from the identity's root signing key over a fresh `POST /auth/challenge` value for the root fingerprint (`tearleads.auth.two-factor-setup.v1`); paired device keys and missing or invalid proofs get 403 `two_factor_root_key_required`. Nothing changes at sign-in until `POST /auth/two-factor/enable` confirms a code from it; starting again replaces an unconfirmed secret. An identity that already has two-factor authentication turned on gets 409.
          */
         post: operations["auth.twoFactor.setup"];
         delete?: never;
@@ -5997,12 +5997,14 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
-        /** @description Confirms a pending authenticator with its current code, turning two-factor on. */
+        /** @description Confirms a pending authenticator with its current code and root-key proof, turning two-factor on. */
         TwoFactorEnableRequest: {
             /** @description The authenticator's current six-digit code. */
             code: string;
             /** @description True to also receive a device token for this device's later sign-ins. */
             rememberDevice: boolean;
+            /** @description Canonical base64 ML-DSA-87 signature from the identity's root signing key over `tearleads.auth.two-factor-enable.v1` binding the pending setup's `setupChallenge`. */
+            rootSignature: string;
         } & {
             [key: string]: unknown;
         };
@@ -6048,10 +6050,31 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
-        /** @description A new authenticator secret, pending until a code confirms it. */
+        /** @description Refusal when starting or confirming two-factor setup lacks a valid signature from the identity's root signing key. */
+        TwoFactorRootKeyRequiredResponse: {
+            /**
+             * @description Always `two_factor_root_key_required`.
+             * @constant
+             */
+            code: "two_factor_root_key_required";
+            /** @description Human-readable refusal summary. */
+            error: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Proves possession of the identity's root signing key before starting authenticator setup. */
+        TwoFactorSetupRequest: {
+            /** @description Canonical base64 ML-DSA-87 signature from the identity's root signing key over `tearleads.auth.two-factor-setup.v1` for a fresh `POST /auth/challenge` issued for the root fingerprint. */
+            rootSignature: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A new authenticator secret, pending until a code and root-key signature confirm it. */
         TwoFactorSetupResponse: {
             otpauthUri: string;
             secret: string;
+            /** @description Lowercase SHA-256 hex digest binding this pending secret; signed by the root signing key on `POST /auth/two-factor/enable`. */
+            setupChallenge: string;
         } & {
             [key: string]: unknown;
         };
@@ -7406,6 +7429,15 @@ export interface operations {
                     "application/json": components["schemas"]["SessionFailureResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwoFactorRootKeyRequiredResponse"];
+                };
+            };
             /** @description Conflict */
             409: {
                 headers: {
@@ -7529,7 +7561,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TwoFactorSetupRequest"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -7540,6 +7576,15 @@ export interface operations {
                     "application/json": components["schemas"]["TwoFactorSetupResponse"];
                 };
             };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Unauthorized */
             401: {
                 headers: {
@@ -7547,6 +7592,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwoFactorRootKeyRequiredResponse"];
                 };
             };
             /** @description Conflict */

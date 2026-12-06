@@ -18,7 +18,9 @@ export class ApiClient extends ApiClientAreas {
   setVerifiedManifestCitations = this.session.setVerifiedManifestCitations;
   setAuthToken = this.session.setAuthToken;
   getAuthToken = this.session.getAuthToken;
+  getAuthOrigin = this.session.getAuthOrigin;
   getRequestFailure = this.session.getRequestFailure;
+  requestAuthChallengeResult = this.session.requestAuthChallengeResult;
   requestWebSocketTicket = this.session.requestWebSocketTicket;
   getHealth = this.session.getHealth;
   registerUser = this.session.registerUser;

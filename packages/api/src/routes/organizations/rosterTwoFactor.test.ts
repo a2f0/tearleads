@@ -135,13 +135,13 @@ test("a required member is refused the organization until two-factor is on", asy
     200,
   );
 
-  await enableTwoFactorForTest(member.token);
+  await enableTwoFactorForTest(member);
   expect((await readModel(organizationId, member.token)).status).toBe(200);
 });
 
 test("lifting a requirement keeps sessions that passed a second factor", async () => {
   const { actor, member, organizationId } = await organizationWithMember();
-  await enableTwoFactorForTest(member.token);
+  await enableTwoFactorForTest(member);
   await setRequirement({
     organizationId,
     required: true,

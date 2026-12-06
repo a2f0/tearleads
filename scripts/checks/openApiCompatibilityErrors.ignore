@@ -1,0 +1,10 @@
+# Issue #3625 (greenfield flag day): starting and confirming two-factor
+# authentication now require an ML-DSA-87 signature from the identity's root
+# signing key so a compromised seedless paired device cannot turn on 2FA and
+# lock out the 24-word recovery phrase. Remove these exact diagnostics as soon
+# as main contains the new contract.
+POST /auth/two-factor/setup added required request body
+
+# Issue #3625: see above.
+# Remove this exact diagnostic as soon as main contains the new contract.
+POST /auth/two-factor/enable added the new required request property `rootSignature`

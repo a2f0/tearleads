@@ -1,4 +1,17 @@
 import type { ApiClient, RequestResult } from "@tearleads/api-client";
+import {
+  type SigningKeyPair,
+  sign,
+  toFingerprint,
+  twoFactorEnableSigningBytes,
+  twoFactorSetupSigningBytes,
+} from "@tearleads/crypto";
+import { bytesToBase64 } from "@tearleads/encoding";
+import {
+  TWO_FACTOR_ERROR_CODES,
+  type TwoFactorSetupResponse,
+} from "@tearleads/validators/response";
+import type { Identity } from "../identity";
 import type { Session } from "../session/sessionTypes";
 import {
   type TwoFactor,
@@ -16,19 +29,40 @@ export {
   type TwoFactorStatus,
 } from "./twoFactorTypes";
 
+const ROOT_KEY_REQUIRED_MESSAGE =
+  "Turning on two-factor authentication requires a device with your recovery phrase.";
+
 type TwoFactorApi = Pick<
   ApiClient,
   | "beginTwoFactorSetupResult"
   | "disableTwoFactorResult"
   | "enableTwoFactorResult"
+  | "getAuthOrigin"
   | "getTwoFactorStatusResult"
   | "regenerateTwoFactorRecoveryCodesResult"
+  | "requestAuthChallengeResult"
+>;
+
+type TwoFactorIdentity = Pick<
+  Identity,
+  "signingFingerprint" | "signingKeyPair"
 >;
 
 type TwoFactorSession = Pick<
   Session,
   "captureSignIn" | "setContext" | "snapshot" | "subscribe"
 >;
+
+interface RootSigningIdentity {
+  readonly fingerprint: string;
+  readonly signingKeyPair: SigningKeyPair;
+}
+
+interface PendingTwoFactorSetup {
+  readonly challenge: string;
+  readonly rootFingerprint: string;
+  readonly stillSignedIn: () => boolean;
+}
 
 function dataOrThrow<T>(result: RequestResult<T>): T {
   if (result.ok) return result.data;
@@ -37,6 +71,66 @@ function dataOrThrow<T>(result: RequestResult<T>): T {
     result.code ?? null,
     result.status,
   );
+}
+
+async function requireRootSigningIdentity(
+  identity: TwoFactorIdentity,
+): Promise<RootSigningIdentity> {
+  const signingKeyPair = identity.signingKeyPair;
+  if (!signingKeyPair) {
+    throw new TwoFactorRequestError(
+      ROOT_KEY_REQUIRED_MESSAGE,
+      TWO_FACTOR_ERROR_CODES.rootKeyRequired,
+      403,
+    );
+  }
+  const fingerprint =
+    identity.signingFingerprint ??
+    (await toFingerprint(signingKeyPair.signingPublicKey));
+  return { fingerprint, signingKeyPair };
+}
+
+/**
+ * Fetches a fresh root-key challenge and submits `POST /auth/two-factor/setup`.
+ * If the bearer session expired and renewed silently (which on a root-key
+ * session consumes the prior challenge), retries once with a fresh challenge.
+ */
+async function requestSignedSetup(
+  api: TwoFactorApi,
+  session: TwoFactorSession,
+  root: RootSigningIdentity,
+  allowRenewalRetry: boolean,
+): Promise<TwoFactorSetupResponse> {
+  const startedToken = session.snapshot.authToken;
+  const stillSignedIn = session.captureSignIn();
+  const { challenge } = dataOrThrow(
+    await api.requestAuthChallengeResult(root.fingerprint),
+  );
+  const rootSignature = bytesToBase64(
+    sign(
+      twoFactorSetupSigningBytes({
+        apiOrigin: api.getAuthOrigin(),
+        challengeHex: challenge,
+        fingerprint: root.fingerprint,
+      }),
+      root.signingKeyPair.signingPrivateKey,
+    ),
+  );
+  const result = await api.beginTwoFactorSetupResult(
+    { rootSignature },
+    { retryOnSessionExpired: allowRenewalRetry ? "renew-only" : false },
+  );
+  if (
+    !result.ok &&
+    result.status === 401 &&
+    allowRenewalRetry &&
+    stillSignedIn() &&
+    session.snapshot.authToken !== null &&
+    session.snapshot.authToken !== startedToken
+  ) {
+    return requestSignedSetup(api, session, root, false);
+  }
+  return dataOrThrow(result);
 }
 
 /**
@@ -103,6 +197,102 @@ function createTwoFactorStatusStore(session: TwoFactorSession) {
   };
 }
 
+type TwoFactorStatusStore = ReturnType<typeof createTwoFactorStatusStore>;
+
+function createPendingSetupActions(input: {
+  readonly api: TwoFactorApi;
+  readonly hooks: { readonly onSessionVerified: () => void };
+  readonly identity: TwoFactorIdentity;
+  readonly session: TwoFactorSession;
+  readonly store: TwoFactorStatusStore;
+}): Pick<TwoFactor, "beginSetup" | "enable"> {
+  const { api, hooks, identity, session, store } = input;
+  let pending: PendingTwoFactorSetup | null = null;
+  session.subscribe(() => {
+    if (pending && !pending.stillSignedIn()) pending = null;
+  });
+
+  const requirePending = (rootFingerprint: string): PendingTwoFactorSetup => {
+    if (
+      !pending?.stillSignedIn() ||
+      pending.rootFingerprint !== rootFingerprint
+    ) {
+      pending = null;
+      throw new TwoFactorRequestError(
+        "Start authenticator setup first",
+        TWO_FACTOR_ERROR_CODES.setupMissing,
+        409,
+      );
+    }
+    return pending;
+  };
+
+  return {
+    async beginSetup(): Promise<TwoFactorSetup> {
+      const root = await requireRootSigningIdentity(identity);
+      const stillSignedIn = session.captureSignIn();
+      const setup = await requestSignedSetup(api, session, root, true);
+      if (stillSignedIn()) {
+        pending = {
+          challenge: setup.setupChallenge,
+          rootFingerprint: root.fingerprint,
+          stillSignedIn,
+        };
+      }
+      return { otpauthUri: setup.otpauthUri, secret: setup.secret };
+    },
+    async enable(code, options = {}) {
+      const root = await requireRootSigningIdentity(identity);
+      const setup = requirePending(root.fingerprint);
+      const stillSignedIn = session.captureSignIn();
+      const startedWith = session.snapshot.authToken;
+      const rootSignature = bytesToBase64(
+        sign(
+          twoFactorEnableSigningBytes({
+            apiOrigin: api.getAuthOrigin(),
+            fingerprint: root.fingerprint,
+            setupChallenge: setup.challenge,
+          }),
+          root.signingKeyPair.signingPrivateKey,
+        ),
+      );
+      const enabled = await store.trackMutation(
+        async () => {
+          const result = await api.enableTwoFactorResult({
+            code,
+            rememberDevice: options.rememberDevice ?? false,
+            rootSignature,
+          });
+          if (
+            !result.ok &&
+            (result.code === TWO_FACTOR_ERROR_CODES.alreadyEnabled ||
+              result.code === TWO_FACTOR_ERROR_CODES.setupMissing) &&
+            pending === setup
+          ) {
+            pending = null;
+          }
+          const data = dataOrThrow(result);
+          if (pending === setup) pending = null;
+          return data;
+        },
+        ({ recoveryCodes }) => ({
+          enabled: true,
+          recoveryCodesRemaining: recoveryCodes.length,
+          requiredByOrganizationIds: [],
+          sessionVerified: true,
+        }),
+      );
+      if (enabled.deviceToken && stillSignedIn()) {
+        session.setContext({ twoFactorDeviceToken: enabled.deviceToken });
+      }
+      if (session.snapshot.authToken === startedWith) {
+        hooks.onSessionVerified();
+      }
+      return enabled.recoveryCodes;
+    },
+  };
+}
+
 /**
  * The remembered-device token lives with the session the host persists.
  * `onSessionVerified` runs once `enable` makes this session pass a second
@@ -111,9 +301,19 @@ function createTwoFactorStatusStore(session: TwoFactorSession) {
 export function createTwoFactor(
   api: TwoFactorApi,
   session: TwoFactorSession,
-  hooks: { readonly onSessionVerified: () => void },
+  deps: {
+    readonly identity: TwoFactorIdentity;
+    readonly onSessionVerified: () => void;
+  },
 ): TwoFactor {
   const store = createTwoFactorStatusStore(session);
+  const enrollment = createPendingSetupActions({
+    api,
+    hooks: { onSessionVerified: deps.onSessionVerified },
+    identity: deps.identity,
+    session,
+    store,
+  });
   let inFlightStatus: {
     readonly generation: number;
     readonly promise: Promise<TwoFactorStatus>;
@@ -150,35 +350,7 @@ export function createTwoFactor(
       };
       return promise;
     },
-    async beginSetup(): Promise<TwoFactorSetup> {
-      return dataOrThrow(await api.beginTwoFactorSetupResult());
-    },
-    async enable(code, options = {}) {
-      const stillSignedIn = session.captureSignIn();
-      const startedWith = session.snapshot.authToken;
-      const enabled = await store.trackMutation(
-        async () =>
-          dataOrThrow(
-            await api.enableTwoFactorResult({
-              code,
-              rememberDevice: options.rememberDevice ?? false,
-            }),
-          ),
-        ({ recoveryCodes }) => ({
-          enabled: true,
-          recoveryCodesRemaining: recoveryCodes.length,
-          requiredByOrganizationIds: [],
-          sessionVerified: true,
-        }),
-      );
-      if (enabled.deviceToken && stillSignedIn()) {
-        session.setContext({ twoFactorDeviceToken: enabled.deviceToken });
-      }
-      if (session.snapshot.authToken === startedWith) {
-        hooks.onSessionVerified();
-      }
-      return enabled.recoveryCodes;
-    },
+    ...enrollment,
     async disable(answer: TwoFactorAnswer) {
       const stillSignedIn = session.captureSignIn();
       // The server signs this session out too; its renewal starts afresh.

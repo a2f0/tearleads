@@ -4,6 +4,13 @@ import { expectNoSecurityIncidents } from "@tearleads/bob-and-alice/harness/expe
 import { currentTotpCode } from "@tearleads/bob-and-alice/harness/totp";
 import { until } from "@tearleads/bob-and-alice/harness/until";
 import { World } from "@tearleads/bob-and-alice/harness/world";
+import { TwoFactorRequestError } from "@tearleads/client-sdk";
+import {
+  generateSigningKeyPair,
+  ML_DSA87_SIGNATURE_BYTES,
+  sign,
+  twoFactorSetupSigningBytes,
+} from "@tearleads/crypto";
 import {
   currentDeviceId,
   pairSeedlessDevice,
@@ -16,57 +23,138 @@ afterEach(() => {
   world = null;
 });
 
-// Gap (#3625): `beginTwoFactorSetup` and `enableTwoFactor` require only an
-// authenticated session, not root-key proof. When a user without two-factor
-// has a seedless paired device compromised by ransomware, that device turns on
-// two-factor under an attacker-held TOTP secret, revokes every other device's
-// session, and locks out even cold recovery with the 24-word recovery phrase
-// (`two_factor_required`), defeating the seedless-device recovery guarantee.
-test("gap (#3625): a compromised seedless device can turn on two-factor and lock out the recovery phrase", async () => {
+async function attemptRawTwoFactorHostage(input: {
+  readonly apiOrigin: string;
+  readonly attackerToken: string;
+  readonly rootFingerprint: string;
+  readonly pendingTotpCode: string;
+}): Promise<void> {
+  const challengeRes = await fetch(`${input.apiOrigin}/auth/challenge`, {
+    body: JSON.stringify({ fingerprint: input.rootFingerprint }),
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+  });
+  expect(challengeRes.status).toBe(200);
+  const { challenge } = (await challengeRes.json()) as { challenge: string };
+
+  // A forged signature from a non-root signing key cannot start setup.
+  const attackerKeys = generateSigningKeyPair(new Uint8Array(32).fill(9));
+  const forgedSetupSignature = Buffer.from(
+    sign(
+      twoFactorSetupSigningBytes({
+        apiOrigin: input.apiOrigin,
+        challengeHex: challenge,
+        fingerprint: input.rootFingerprint,
+      }),
+      attackerKeys.signingPrivateKey,
+    ),
+  ).toString("base64");
+  const rawSetup = await fetch(`${input.apiOrigin}/auth/two-factor/setup`, {
+    body: JSON.stringify({ rootSignature: forgedSetupSignature }),
+    headers: {
+      Authorization: `Bearer ${input.attackerToken}`,
+      "Content-Type": "application/json",
+    },
+    method: "POST",
+  });
+  expect(rawSetup.status).toBe(403);
+  expect(await rawSetup.json()).toMatchObject({
+    code: "two_factor_root_key_required",
+  });
+
+  // Even when a pending setup already exists on the account, a forged enable
+  // request is refused with 403 and does not advance the lockout counter.
+  const bogusEnableSignature = Buffer.from(
+    new Uint8Array(ML_DSA87_SIGNATURE_BYTES),
+  ).toString("base64");
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const rawEnable = await fetch(`${input.apiOrigin}/auth/two-factor/enable`, {
+      body: JSON.stringify({
+        code: input.pendingTotpCode,
+        rememberDevice: true,
+        rootSignature: bogusEnableSignature,
+      }),
+      headers: {
+        Authorization: `Bearer ${input.attackerToken}`,
+        "Content-Type": "application/json",
+      },
+      method: "POST",
+    });
+    expect(rawEnable.status).toBe(403);
+    expect(await rawEnable.json()).toMatchObject({
+      code: "two_factor_root_key_required",
+    });
+  }
+}
+
+// Turning two-factor on requires cryptographic proof of possession of the
+// user's root signing key on both setup and enable. A compromised seedless
+// paired device cannot enroll attacker-controlled two-factor (neither through
+// the SDK nor through raw API calls), cannot lock out an in-flight setup, and
+// cannot block cold recovery with the 24-word recovery phrase.
+test("a compromised seedless device cannot turn on two-factor or lock out the recovery phrase", async () => {
   world = await World.create();
   const { alice, document } = await sharedFolder(world);
+  const ref = world.documentRef(document);
   const laptop = await world.restartDevice(alice);
-  const { device: stolenTablet } = await pairSeedlessDevice(
-    world,
-    alice,
-    laptop,
-    "alice-tablet",
-  );
-  // Confirm the paired tablet truly holds neither seed phrase nor root keys.
+  const { device: stolenTablet, deviceId: stolenTabletId } =
+    await pairSeedlessDevice(world, alice, laptop, "alice-tablet");
+  // Confirm the paired tablet truly holds neither seed phrase nor root keys,
+  // and currently has live synced access to Alice's document.
   expect(stolenTablet.sdk.identity.seedPhrase).toBeNull();
   expect(stolenTablet.sdk.identity.signingKeyPair).toBeNull();
   expect(stolenTablet.sdk.identity.encapsulationKeyPair).toBeNull();
+  expect(await readText(stolenTablet, ref)).toBe("seed\n");
 
-  // Ransomware on the seedless tablet enrolls attacker-controlled 2FA.
-  const attackerSetup = await stolenTablet.sdk.twoFactor.beginSetup();
-  const attackerRecoveryCodes = await stolenTablet.sdk.twoFactor.enable(
-    currentTotpCode(attackerSetup.secret),
-    { rememberDevice: true },
-  );
-  expect(attackerRecoveryCodes.length).toBeGreaterThan(0);
+  // SDK refuses setup immediately on a seedless install.
+  const sdkRefusal = await stolenTablet.sdk.twoFactor
+    .beginSetup()
+    .catch((error: unknown) => error);
+  expect(sdkRefusal).toBeInstanceOf(TwoFactorRequestError);
+  expect(sdkRefusal).toMatchObject({
+    code: "two_factor_root_key_required",
+    status: 403,
+  });
 
-  // Alice's honest laptop loses its session and is locked out with
-  // `two_factor_required`.
-  await laptop.idle();
-  await readText(laptop, world.documentRef(document));
-  await laptop.idle();
-  expect(refusalCodes(laptop)).toContain("two_factor_required");
-  expect(laptop.sdk.session.isAuthenticated).toBe(false);
-
-  // Alice attempts cold recovery on a clean install using her root identity
-  // keys (24-word recovery phrase) to evict the stolen tablet, and is refused
-  // by the attacker's second factor.
-  const recoveryInstall = await world.openBlankDevice("alice-recovery");
-  try {
-    await recoveryInstall.sdk.identity.setKeyPairs(alice.keys);
-    await expect(recoveryInstall.sdk.session.login()).rejects.toThrow(
-      "A two-factor code is required.",
-    );
-    expect(refusalCodes(recoveryInstall)).toContain("two_factor_required");
-    expect(recoveryInstall.sdk.session.isAuthenticated).toBe(false);
-  } finally {
-    recoveryInstall.dispose();
+  // Even if Alice has an unconfirmed setup in flight on her honest laptop,
+  // raw HTTP calls from the stolen tablet fail with 403 without locking out.
+  const alicePendingSetup = await laptop.sdk.twoFactor.beginSetup();
+  const attackerToken = stolenTablet.sdk.session.authToken;
+  const rootFingerprint = laptop.sdk.identity.signingFingerprint;
+  if (!attackerToken || !rootFingerprint) {
+    throw new Error("Expected stolen tablet auth token and root fingerprint");
   }
+  await attemptRawTwoFactorHostage({
+    apiOrigin: stolenTablet.apiOrigin,
+    attackerToken,
+    pendingTotpCode: currentTotpCode(alicePendingSetup.secret),
+    rootFingerprint,
+  });
+
+  // Alice's honest laptop remains signed in and two-factor stays off.
+  expect((await laptop.sdk.twoFactor.status()).enabled).toBe(false);
+  expect(laptop.sdk.session.isAuthenticated).toBe(true);
+
+  // Alice recovers cleanly on a blank install with her root keys (no second
+  // factor blocking her) and evicts the stolen tablet.
+  const recoveryInstall = await world.openBlankDevice("alice-recovery");
+  await recoveryInstall.sdk.identity.setKeyPairs(alice.keys);
+  expect(await recoveryInstall.sdk.session.login()).toBe(true);
+  world.attachDevice(alice, recoveryInstall);
+  expect(
+    await recoveryInstall.sdk.devices.remove(stolenTabletId),
+  ).toMatchObject({ status: "removed", thisInstall: false });
+  await world.editDocument(
+    alice,
+    document,
+    "seed\nafter evicting stolen tablet\n",
+    recoveryInstall,
+  );
+  expect(await readText(recoveryInstall, ref)).toBe(
+    "seed\nafter evicting stolen tablet\n",
+  );
+  expect(await readText(stolenTablet, ref)).toBe("seed\n");
+  expectNoSecurityIncidents(world);
 }, 120_000);
 
 // When two-factor is already enabled under Alice's own authenticator, a
@@ -82,8 +170,9 @@ test("root recovery evicts a compromised seedless device that removed honest dev
   const laptopDeviceId = await currentDeviceId(laptop);
   if (!laptopDeviceId) throw laptop.failure("expected enrolled laptop id");
 
-  // Alice pairs a seedless tablet, turns on her own authenticator, and signs
-  // the tablet back in with a remembered second factor.
+  // Alice pairs a seedless tablet, turns on her own authenticator from her
+  // seed-backed laptop (signed in with its device key), and signs the tablet
+  // back in with a remembered second factor.
   const { device: stolenTablet, deviceId: stolenTabletId } =
     await pairSeedlessDevice(world, alice, laptop, "alice-stolen-tablet");
   const aliceSetup = await laptop.sdk.twoFactor.beginSetup();

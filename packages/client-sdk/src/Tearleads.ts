@@ -204,6 +204,7 @@ export class Tearleads {
     // Writes and moves an organization refused for a missing second factor
     // stayed queued; retry them once this session passes one.
     this.twoFactor = createTwoFactor(this.apiClient, this.session, {
+      identity: this.identity,
       onSessionVerified: () => requestAllDomainSyncLanes(this.domainScope),
     });
     this.devices = deviceSupport.createDevices(runtime, security.report);

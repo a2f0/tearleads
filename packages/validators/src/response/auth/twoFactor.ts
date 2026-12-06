@@ -4,6 +4,7 @@ import {
   loosePlainObject,
   nonEmptyStringSchema,
   nonNegativeIntegerSchema,
+  sha256HexStringSchema,
 } from "../../schema";
 
 /** Codes on refused two-factor management requests. */
@@ -16,6 +17,8 @@ export const TWO_FACTOR_ERROR_CODES = {
   locked: "two_factor_locked",
   /** The request needs an authenticator that is turned on, and none is. */
   notEnabled: "two_factor_not_enabled",
+  /** Turning two-factor on requires a valid signature from the root signing key. */
+  rootKeyRequired: "two_factor_root_key_required",
   /** Enabling needs a pending setup from `POST /auth/two-factor/setup`. */
   setupMissing: "two_factor_setup_missing",
 } as const;
@@ -37,6 +40,15 @@ export const TwoFactorErrorResponseSchema = loosePlainObject({
 
 export type TwoFactorErrorResponse = z.infer<
   typeof TwoFactorErrorResponseSchema
+>;
+
+export const TwoFactorRootKeyRequiredResponseSchema = loosePlainObject({
+  code: z.literal(TWO_FACTOR_ERROR_CODES.rootKeyRequired),
+  error: z.string(),
+});
+
+export type TwoFactorRootKeyRequiredResponse = z.infer<
+  typeof TwoFactorRootKeyRequiredResponseSchema
 >;
 
 export const TwoFactorStatusResponseSchema = loosePlainObject({
@@ -62,6 +74,8 @@ export const TwoFactorSetupResponseSchema = loosePlainObject({
   otpauthUri: nonEmptyStringSchema,
   /** The same secret in base32, for typing into an authenticator by hand. */
   secret: nonEmptyStringSchema,
+  /** Lowercase SHA-256 hex digest binding this pending secret for enable proof. */
+  setupChallenge: sha256HexStringSchema,
 });
 
 export type TwoFactorSetupResponse = z.infer<

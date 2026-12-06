@@ -1,6 +1,7 @@
 import type {
   TwoFactorConfirmationRequest,
   TwoFactorEnableRequest,
+  TwoFactorSetupRequest,
 } from "@tearleads/validators/request";
 import {
   TWO_FACTOR_ERROR_CODES,
@@ -14,6 +15,11 @@ import { readTwoFactorSecretKey } from "../../utils/serverSecrets";
 import { checkSecondFactorCode } from "../../workflows/auth/twoFactor/codeCheck";
 import { issueTwoFactorDeviceToken } from "../../workflows/auth/twoFactor/deviceTrust";
 import { generateRecoveryCodes } from "../../workflows/auth/twoFactor/recoveryCodes";
+import {
+  twoFactorSetupChallenge,
+  verifyTwoFactorEnableRootProof,
+  verifyTwoFactorSetupRootProof,
+} from "../../workflows/auth/twoFactor/rootProof";
 import {
   openTwoFactorSecret,
   sealTwoFactorSecret,
@@ -41,11 +47,16 @@ const TOTP_ISSUER = "Tearleads";
 /** Enough of the signing fingerprint to tell identities apart in an app. */
 const ACCOUNT_NAME_FINGERPRINT_CHARS = 8;
 
+type TwoFactorRequestErrorStatus = 400 | 403 | 409 | 429;
+type TwoFactorRequestErrorCode =
+  | TwoFactorErrorCode
+  | typeof TWO_FACTOR_ERROR_CODES.rootKeyRequired;
+
 export class TwoFactorRequestError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 409 | 429,
-    readonly code: TwoFactorErrorCode,
+    readonly status: TwoFactorRequestErrorStatus,
+    readonly code: TwoFactorRequestErrorCode,
   ) {
     super(message);
   }
@@ -56,6 +67,14 @@ function invalidCode(): TwoFactorRequestError {
     "That code did not match",
     400,
     TWO_FACTOR_ERROR_CODES.invalidCode,
+  );
+}
+
+function rootKeyRequired(): TwoFactorRequestError {
+  return new TwoFactorRequestError(
+    "Turning on two-factor authentication requires proof of the identity's root signing key",
+    403,
+    TWO_FACTOR_ERROR_CODES.rootKeyRequired,
   );
 }
 
@@ -95,6 +114,8 @@ export interface TwoFactorSessionStore {
 }
 
 export interface TwoFactorCaller {
+  /** The canonical API origin root-key proofs must be signed for. */
+  readonly apiOrigin: string;
   readonly fingerprint: string;
   /** Organizations whose requirement this session's standing records. */
   readonly requiredOrganizationIds: readonly string[];
@@ -140,15 +161,26 @@ export async function getTwoFactorStatus(
 export async function beginTwoFactorSetup(
   runtime: ApiServiceRuntime,
   caller: TwoFactorCaller,
+  request: TwoFactorSetupRequest,
 ): Promise<TwoFactorSetupResponse> {
+  const verified = await verifyTwoFactorSetupRootProof({
+    apiOrigin: caller.apiOrigin,
+    challengeStore: runtime.keyValueStore,
+    executor: runtime.db,
+    rootSignature: request.rootSignature,
+    userId: caller.userId,
+  });
+  if (!verified) throw rootKeyRequired();
+
   const secret = generateTotpSecret();
+  const secretCiphertext = await sealTwoFactorSecret({
+    secret,
+    serverSecret: readTwoFactorSecretKey(),
+    userId: caller.userId,
+  });
   const saved = await savePendingTwoFactorSecret(runtime.db, {
     now: new Date(),
-    secretCiphertext: await sealTwoFactorSecret({
-      secret,
-      serverSecret: readTwoFactorSecretKey(),
-      userId: caller.userId,
-    }),
+    secretCiphertext,
     userId: caller.userId,
   });
   if (!saved) {
@@ -165,15 +197,20 @@ export async function beginTwoFactorSetup(
       secret,
     }),
     secret: encodeBase32(secret),
+    setupChallenge: twoFactorSetupChallenge({
+      secretCiphertext,
+      userId: caller.userId,
+    }),
   };
 }
 
 async function requirePendingRecord(
   runtime: ApiServiceRuntime,
-  userId: string,
+  caller: TwoFactorCaller,
+  rootSignature: string,
   now: Date,
 ): Promise<TwoFactorRecord> {
-  const record = await loadTwoFactorRecord(runtime.db, userId);
+  const record = await loadTwoFactorRecord(runtime.db, caller.userId);
   if (!record) {
     throw new TwoFactorRequestError(
       "Start authenticator setup first",
@@ -188,6 +225,16 @@ async function requirePendingRecord(
       TWO_FACTOR_ERROR_CODES.alreadyEnabled,
     );
   }
+  // Verify root-key proof before checking lockouts or TOTP codes, so a device
+  // without the root key can neither finish setup nor advance failure counts.
+  const verified = await verifyTwoFactorEnableRootProof({
+    apiOrigin: caller.apiOrigin,
+    executor: runtime.db,
+    rootSignature,
+    secretCiphertext: record.secretCiphertext,
+    userId: caller.userId,
+  });
+  if (!verified) throw rootKeyRequired();
   if (record.lockedUntil && record.lockedUntil > now) throw lockedOut();
   return record;
 }
@@ -228,7 +275,12 @@ export async function enableTwoFactor(
 ): Promise<TwoFactorEnableResponse> {
   const now = new Date();
   const serverSecret = readTwoFactorSecretKey();
-  const record = await requirePendingRecord(runtime, caller.userId, now);
+  const record = await requirePendingRecord(
+    runtime,
+    caller,
+    request.rootSignature,
+    now,
+  );
   const code = normalizeTotpCode(request.code);
   const step =
     code === null

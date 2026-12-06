@@ -3,6 +3,7 @@ import {
   TwoFactorConfirmationRequestSchema,
   TwoFactorEnableRequestSchema,
   TwoFactorLoginCodeSchema,
+  TwoFactorSetupRequestSchema,
   UpdateOrganizationRosterTwoFactorRequestSchema,
 } from "../request";
 import {
@@ -10,6 +11,7 @@ import {
   TwoFactorEnableResponseSchema,
   TwoFactorErrorResponseSchema,
   TwoFactorRecoveryCodesResponseSchema,
+  TwoFactorRootKeyRequiredResponseSchema,
   TwoFactorSetupResponseSchema,
   TwoFactorStatusResponseSchema,
 } from "../response";
@@ -29,12 +31,23 @@ describeSchema(
 );
 
 describeSchema(
+  TwoFactorSetupRequestSchema,
+  "Proves possession of the identity's root signing key before starting authenticator setup.",
+  {
+    rootSignature:
+      "Canonical base64 ML-DSA-87 signature from the identity's root signing key over `tearleads.auth.two-factor-setup.v1` for a fresh `POST /auth/challenge` issued for the root fingerprint.",
+  },
+);
+
+describeSchema(
   TwoFactorEnableRequestSchema,
-  "Confirms a pending authenticator with its current code, turning two-factor on.",
+  "Confirms a pending authenticator with its current code and root-key proof, turning two-factor on.",
   {
     code: "The authenticator's current six-digit code.",
     rememberDevice:
       "True to also receive a device token for this device's later sign-ins.",
+    rootSignature:
+      "Canonical base64 ML-DSA-87 signature from the identity's root signing key over `tearleads.auth.two-factor-enable.v1` binding the pending setup's `setupChallenge`.",
   },
 );
 
@@ -55,7 +68,11 @@ describeSchema(
 
 describeSchema(
   TwoFactorSetupResponseSchema,
-  "A new authenticator secret, pending until a code confirms it.",
+  "A new authenticator secret, pending until a code and root-key signature confirm it.",
+  {
+    setupChallenge:
+      "Lowercase SHA-256 hex digest binding this pending secret; signed by the root signing key on `POST /auth/two-factor/enable`.",
+  },
 );
 
 describeSchema(
@@ -73,6 +90,15 @@ describeSchema(
   "A refused two-factor management request.",
   {
     code: "Why it was refused, such as `two_factor_invalid` for a code that did not match.",
+  },
+);
+
+describeSchema(
+  TwoFactorRootKeyRequiredResponseSchema,
+  "Refusal when starting or confirming two-factor setup lacks a valid signature from the identity's root signing key.",
+  {
+    code: "Always `two_factor_root_key_required`.",
+    error: "Human-readable refusal summary.",
   },
 );
 

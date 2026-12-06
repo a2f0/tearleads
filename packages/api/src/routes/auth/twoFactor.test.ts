@@ -10,6 +10,8 @@ import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import {
   authenticatorCode,
   enableTwoFactorForTest,
+  signedTwoFactorEnableSignature,
+  signedTwoFactorSetupBody,
   twoFactorRequest,
   verifyWithSecondFactor,
 } from "../../../test/helpers/twoFactor";
@@ -49,15 +51,22 @@ test("turning two-factor on verifies this session and revokes the others", async
     sessionVerified: false,
   });
 
-  const setup = await twoFactorRequest(first, "/setup");
+  const setup = await twoFactorRequest(
+    first,
+    "/setup",
+    await signedTwoFactorSetupBody(user),
+  );
   expect(setup.status).toBe(200);
-  const { otpauthUri, secret } = await setup.json();
+  const { otpauthUri, secret, setupChallenge } = await setup.json();
   expect(otpauthUri).toStartWith("otpauth://totp/Tearleads:");
   expect(secret).toMatch(/^[A-Z2-7]{32}$/);
+  expect(setupChallenge).toMatch(/^[0-9a-f]{64}$/);
 
+  const rootSignature = signedTwoFactorEnableSignature(user, setupChallenge);
   const wrong = await twoFactorRequest(first, "/enable", {
     code: "000000" === authenticatorCode(secret) ? "111111" : "000000",
     rememberDevice: false,
+    rootSignature,
   });
   expect(wrong.status).toBe(400);
   expect(await wrong.json()).toMatchObject({
@@ -67,6 +76,7 @@ test("turning two-factor on verifies this session and revokes the others", async
   const enable = await twoFactorRequest(first, "/enable", {
     code: authenticatorCode(secret),
     rememberDevice: false,
+    rootSignature,
   });
   expect(enable.status).toBe(200);
   const enabled = await enable.json();
@@ -81,7 +91,11 @@ test("turning two-factor on verifies this session and revokes the others", async
     requiredByOrganizationIds: [],
     sessionVerified: true,
   });
-  const again = await twoFactorRequest(first, "/setup");
+  const again = await twoFactorRequest(
+    first,
+    "/setup",
+    await signedTwoFactorSetupBody(user),
+  );
   expect(again.status).toBe(409);
   expect(await again.json()).toMatchObject({
     code: TWO_FACTOR_ERROR_CODES.alreadyEnabled,
@@ -90,7 +104,7 @@ test("turning two-factor on verifies this session and revokes the others", async
 
 test("sign-in asks for a code, refuses a replayed one, and remembers a device", async () => {
   const user = await signedInUser();
-  const { enablingCode, secret } = await enableTwoFactorForTest(user.token);
+  const { enablingCode, secret } = await enableTwoFactorForTest(user);
 
   const missing = await verifyWithSecondFactor(user);
   expect(missing.status).toBe(401);
@@ -129,7 +143,7 @@ test("sign-in asks for a code, refuses a replayed one, and remembers a device", 
 
 test("each recovery code signs in once", async () => {
   const user = await signedInUser();
-  const { recoveryCodes } = await enableTwoFactorForTest(user.token);
+  const { recoveryCodes } = await enableTwoFactorForTest(user);
   const [code] = recoveryCodes;
   invariant(code, "expected a recovery code");
   const answer = {
@@ -150,7 +164,7 @@ test("each recovery code signs in once", async () => {
 
 test("five wrong codes lock code entry, even for a correct code", async () => {
   const user = await signedInUser();
-  const { secret } = await enableTwoFactorForTest(user.token);
+  const { secret } = await enableTwoFactorForTest(user);
   const wrong = authenticatorCode(secret, 1) === "000000" ? "111111" : "000000";
 
   for (let attempt = 1; attempt <= 4; attempt += 1) {
@@ -172,7 +186,7 @@ test("five wrong codes lock code entry, even for a correct code", async () => {
 
 test("new recovery codes replace the old ones", async () => {
   const user = await signedInUser();
-  const { recoveryCodes, secret } = await enableTwoFactorForTest(user.token);
+  const { recoveryCodes, secret } = await enableTwoFactorForTest(user);
 
   const response = await twoFactorRequest(user.token, "/recovery-codes", {
     code: authenticatorCode(secret, 1),
@@ -192,10 +206,7 @@ test("new recovery codes replace the old ones", async () => {
 
 test("turning two-factor off revokes every session and forgets devices", async () => {
   const user = await signedInUser();
-  const { deviceToken, secret } = await enableTwoFactorForTest(
-    user.token,
-    true,
-  );
+  const { deviceToken, secret } = await enableTwoFactorForTest(user, true);
   invariant(deviceToken, "expected a device token");
 
   const disabled = await twoFactorRequest(user.token, "/disable", {
@@ -212,7 +223,7 @@ test("turning two-factor off revokes every session and forgets devices", async (
   expect((await twoFactorRequest(user.token, "")).status).toBe(401);
 
   const { token } = await signedInToken(user, {});
-  const { secret: next } = await enableTwoFactorForTest(token);
+  const { secret: next } = await enableTwoFactorForTest(user, false, token);
   // The device was remembered for the earlier enrollment only.
   const stale = await verifyWithSecondFactor(user, {
     twoFactorDeviceToken: deviceToken,
@@ -237,7 +248,7 @@ test("disabling and new codes need two-factor to be on", async () => {
 
 test("singleUseDeviceToken with rememberDevice=false works once and is rejected on replay", async () => {
   const user = await signedInUser();
-  const { secret } = await enableTwoFactorForTest(user.token, false);
+  const { secret } = await enableTwoFactorForTest(user, false);
 
   const first = await verifyWithSecondFactor(user, {
     twoFactor: {
@@ -255,7 +266,7 @@ test("singleUseDeviceToken with rememberDevice=false works once and is rejected 
   // consuming the token for its owner.
   const otherUser = await signedInUser();
   const { secret: otherSecret } = await enableTwoFactorForTest(
-    otherUser.token,
+    otherUser,
     false,
   );
   const wrongUser = await verifyWithSecondFactor(otherUser, {
