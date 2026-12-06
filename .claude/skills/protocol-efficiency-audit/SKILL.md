@@ -151,9 +151,9 @@ inspect bounded excerpts with `bun run agent:logs <path>`.
 5. Build the inventories from `references/measurement.md`: routes, API tables,
    SDK tables, and the mechanism list. Record counts; the issue reports them.
    The schema reference (`docs/database/postgres.json` and
-   `docs/database/sqlite.json`) gives each table's purpose and each column's
-   writer and readers; use it to map tables to mechanisms, then confirm in
-   source.
+   `docs/database/sqlite.json`) summarizes each table's purpose and free-form
+   column notes; use it as orientation when mapping tables to mechanisms, then
+   trace actual writers and readers in source.
 6. Build a compact known-dispositions index from project memory, the design
    decisions in `docs/sync/request-budgets.md` (the September closeout document
    is gone; its decisions live there), the issues behind them (#1281, #1512,

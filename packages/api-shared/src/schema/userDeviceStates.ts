@@ -18,7 +18,8 @@ import {
 import { users } from "./users";
 
 /**
- * A user's signed device chain (#3503): one row per state, append-only.
+ * A user's signed device chain (per-device keys and user key epochs): one row
+ * per state, append-only.
  *
  * The API verifies every state against the user's registered root identity
  * and the stored predecessor before inserting it, so a stored row is a state

@@ -22,7 +22,10 @@ export const documentPeerOwners = pgTable(
   {
     /** Document whose Loro peer this row assigns. */
     documentId: uuid("document_id").notNull(),
-    /** The Loro peer id, as in `document_update_spans.peer_id`. */
+    /**
+     * The Loro peer id: an unsigned 64-bit integer encoded as an ASCII decimal
+     * digit string, as in `document_update_spans.peer_id`.
+     */
     peerId: text("peer_id").notNull(),
     /**
      * User whose accepted write claimed the peer while it had no owner; only

@@ -81,7 +81,7 @@ export const trustedUserIdentityPins = sqliteTable(
 
 /**
  * Durable anti-rollback checkpoints for verified peer (and self) user device
- * chains (#3580). Keyed by the full trusted root identity
+ * chains. Keyed by the full trusted root identity
  * `(identityTrustDomain, userId, rootSigningKeyFingerprint, rootRecoveryKeyFingerprint)`
  * so an unpinned or substituted candidate during staged admission can never
  * poison the honest identity's checkpoint, while preventing a dishonest server
