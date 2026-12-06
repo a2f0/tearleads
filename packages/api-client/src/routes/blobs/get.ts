@@ -2,6 +2,8 @@ import {
   blobWireHeaderKeys,
   getBlobBytesOperation,
   getBlobDownloadOperation,
+  getRecoverableDocumentAttachmentBytesOperation,
+  getRecoverableDocumentAttachmentDownloadOperation,
 } from "@tearleads/validators/operation";
 import type { MultipartBlobPartUploadSource } from "@tearleads/validators/util";
 import type { BinaryResponseOperationTransport } from "../../binaryResponseOperationTransport";
@@ -50,16 +52,65 @@ function metadataOptions(
     : { ...options, [boundedMetadata]: mode };
 }
 
+type BlobDownloadRequestSpec =
+  | {
+      readonly bytesOperation: typeof getBlobBytesOperation;
+      readonly downloadOperation: typeof getBlobDownloadOperation;
+      readonly params: { readonly blobId: string };
+    }
+  | {
+      readonly bytesOperation: typeof getRecoverableDocumentAttachmentBytesOperation;
+      readonly downloadOperation: typeof getRecoverableDocumentAttachmentDownloadOperation;
+      readonly params: { readonly blobId: string; readonly documentId: string };
+    };
+
 export async function getBlobBytes(
   transport: BlobDownloadTransport,
   blobId: string,
   downloadFetch: DownloadFetch = (url, init) => fetch(url, init),
   options: BlobDownloadOptions = {},
 ): Promise<BlobBytesResponse | null> {
+  return getBlobBytesForSpec(
+    transport,
+    {
+      bytesOperation: getBlobBytesOperation,
+      downloadOperation: getBlobDownloadOperation,
+      params: { blobId },
+    },
+    downloadFetch,
+    options,
+  );
+}
+
+export async function getRecoverableDocumentAttachmentBytes(
+  transport: BlobDownloadTransport,
+  documentId: string,
+  blobId: string,
+  downloadFetch: DownloadFetch = (url, init) => fetch(url, init),
+  options: BlobDownloadOptions = {},
+): Promise<BlobBytesResponse | null> {
+  return getBlobBytesForSpec(
+    transport,
+    {
+      bytesOperation: getRecoverableDocumentAttachmentBytesOperation,
+      downloadOperation: getRecoverableDocumentAttachmentDownloadOperation,
+      params: { blobId, documentId },
+    },
+    downloadFetch,
+    options,
+  );
+}
+
+async function getBlobBytesForSpec(
+  transport: BlobDownloadTransport,
+  spec: BlobDownloadRequestSpec,
+  downloadFetch: DownloadFetch,
+  options: BlobDownloadOptions,
+): Promise<BlobBytesResponse | null> {
   const limit = options.maxEncryptedByteLength;
   if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0))
     return null;
-  const blob = await downloadBlob(transport, blobId, downloadFetch, options);
+  const blob = await downloadBlob(transport, spec, downloadFetch, options);
   // A stream opened for a caller that retired meanwhile is never returned.
   if (blob && downloadRetired(options)) {
     void blob.encryptedBytes.cancel().catch(() => {});
@@ -73,20 +124,50 @@ function downloadRetired(options: BlobDownloadOptions): boolean {
   return options.signal?.aborted === true || options.stillCurrent?.() === false;
 }
 
+async function requestBlobDownloadDescriptor(
+  transport: BlobDownloadTransport,
+  spec: BlobDownloadRequestSpec,
+  options: BlobDownloadOptions,
+) {
+  const { blobId } = spec.params;
+  const requestOptions = {
+    ...metadataOptions(options, "all"),
+    reportErrors: false,
+  };
+  if (spec.downloadOperation === getBlobDownloadOperation) {
+    return transport.requestResult(
+      {
+        ...spec.downloadOperation,
+        responses: {
+          200: spec.downloadOperation.responses[200].refine(
+            (descriptor) => descriptor.blobId === blobId,
+          ),
+        },
+      },
+      { params: spec.params },
+      requestOptions,
+    );
+  }
+  return transport.requestResult(
+    {
+      ...spec.downloadOperation,
+      responses: {
+        200: spec.downloadOperation.responses[200].refine(
+          (descriptor) => descriptor.blobId === blobId,
+        ),
+      },
+    },
+    { params: spec.params },
+    requestOptions,
+  );
+}
+
 async function downloadBlob(
   transport: BlobDownloadTransport,
-  blobId: string,
+  spec: BlobDownloadRequestSpec,
   downloadFetch: DownloadFetch,
   options: BlobDownloadOptions,
 ): Promise<BlobBytesResponse | null> {
-  const operation = {
-    ...getBlobDownloadOperation,
-    responses: {
-      200: getBlobDownloadOperation.responses[200].refine(
-        (descriptor) => descriptor.blobId === blobId,
-      ),
-    },
-  };
   const limit = options.maxEncryptedByteLength ?? Infinity;
   // Refresh at most once. R2 expiration errors can appear as CORS/network
   // failures in browsers, so both rejected fetches and 403s need a fresh URL.
@@ -95,10 +176,10 @@ async function downloadBlob(
     attempt < 2 && !downloadRetired(options);
     attempt += 1
   ) {
-    const result = await transport.requestResult(
-      operation,
-      { params: { blobId } },
-      { ...metadataOptions(options, "all"), reportErrors: false },
+    const result = await requestBlobDownloadDescriptor(
+      transport,
+      spec,
+      options,
     );
     if (downloadRetired(options)) return null;
     if (!result.ok) {
@@ -108,7 +189,7 @@ async function downloadBlob(
     const descriptor = result.data;
     if (descriptor.byteLength > limit) return null;
     if (descriptor.source.kind === "api") {
-      return getBlobStream(transport, blobId, options);
+      return getBlobStream(transport, spec, options);
     }
     const outcome = await fetchSignedBlob(
       descriptor,
@@ -122,7 +203,7 @@ async function downloadBlob(
   // Preserve downloads when storage is unreachable or a native HTTP bridge
   // cannot use the signed URL. This endpoint checks current access again.
   // A storage failure alone must not signal that the API is offline.
-  return getBlobStream(transport, blobId, options);
+  return getBlobStream(transport, spec, options);
 }
 
 /**
@@ -181,17 +262,23 @@ async function signedBlobResponse(
 
 async function getBlobStream(
   transport: Pick<BinaryResponseOperationTransport, "requestBinaryResponse">,
-  blobId: string,
+  spec: BlobDownloadRequestSpec,
   options: BlobDownloadOptions,
 ): Promise<BlobBytesResponse | null> {
   if (downloadRetired(options)) return null;
-  const result = await transport.requestBinaryResponse(
-    getBlobBytesOperation,
-    {
-      params: { blobId },
-    },
-    metadataOptions(options, "errors"),
-  );
+  const requestOptions = metadataOptions(options, "errors");
+  const result =
+    spec.bytesOperation === getBlobBytesOperation
+      ? await transport.requestBinaryResponse(
+          spec.bytesOperation,
+          { params: spec.params },
+          requestOptions,
+        )
+      : await transport.requestBinaryResponse(
+          spec.bytesOperation,
+          { params: spec.params },
+          requestOptions,
+        );
   if (!result) {
     return null;
   }

@@ -155,7 +155,7 @@ for everything it can reach. Today's fleet behavior under endpoint ransomware:
 | --- | --- | --- |
 | 2FA hostage from a compromised seedless device | **Prevented:** `POST /auth/two-factor/setup` and `POST /auth/two-factor/enable` require an ML-DSA-87 signature from the identity's root signing key (`users.signing_public_key`), rejecting paired device keys and forged proofs with `403 two_factor_root_key_required` before checking authenticator codes or advancing lockouts. A compromised seedless device cannot enroll attacker-controlled two-factor or block cold recovery with the 24-word recovery phrase. When the user already enabled their own two-factor from a seed-backed device, the stolen device cannot disable it or rotate recovery codes, and root recovery with that second factor evicts the stolen device even after it removes honest devices. | [`ransomwareAccountHostage`](../../../packages/chaos-monkey/src/scenarios/ransomwareAccountHostage.test.ts) |
 | Authenticated mass purge ("wiper") by a `write` collaborator | **Mitigated:** `POST /documents/{id}/purge` and cryptographic purge-proof verification (`verifyDocumentPurgeEvent`) both require `admin` access on the sole linked container, so a compromised `write` collaborator cannot purge shared documents or issue signed purge proofs. If an admin credential itself purges documents, dirty offline devices keep read-only Recovery copies (`remotely_purged`), and restoring a pre-attack `.tbu` backup onto either a fresh online install or a device holding immutable `document_purge_checkpoints` preserves purged documents read-only in Recovery instead of re-wiping or silently wedging them, while living documents resume syncing normally. | [`ransomwareMassPurge`](../../../packages/chaos-monkey/src/scenarios/ransomwareMassPurge.test.ts) |
-| CRDT content encryption ("crypto-locker") and attachment detach | Text, structured fields, and rows survive in every device's full Loro operation log: after revoking the compromised writer, `documents.verifyHistory` attributes their uploads and `openHistory` plus `restoreContent` recovers every document forward across the fleet. **Open gap (`#3625`):** attachments detached during the attack become unavailable from the API immediately even during the 24-hour GC grace period ([attachment retention](../../sync/attachment-retention.md)) and are not restored by `restoreContent`. | [`ransomwareCryptoLocker`](../../../packages/chaos-monkey/src/scenarios/ransomwareCryptoLocker.test.ts) |
+| CRDT content encryption ("crypto-locker") and attachment detach | **Recoverable within the 24-hour GC grace period:** text, structured fields, and rows survive in every device's full Loro operation log, and detached bindings whose blobs still survive on the server (in the 24-hour grace period or while referenced elsewhere) remain recoverable to document writers via slot-filtered, keyset-paginated `/documents/{id}/attachments/recoverable` until blob GC prunes them ([attachment retention](../../sync/attachment-retention.md)). After revoking the compromised writer, `documents.verifyHistory` attributes their uploads and `openHistory` plus `restoreContent` restores text, fields, rows, and missing attachments forward — verifying each detached blob through the rotated container KEK keyring and target plaintext SHA-256 and re-uploading it under a fresh DEK wrapped strictly to post-revocation targets. Read-only and revoked users are refused with `403`, and after 24-hour GC pruning only local caches or `.tbu` backups hold detached bytes. | [`ransomwareCryptoLocker`](../../../packages/chaos-monkey/src/scenarios/ransomwareCryptoLocker.test.ts) |
 
 ### Responding to an endpoint ransomware attack
 
@@ -171,11 +171,14 @@ for everything it can reach. Today's fleet behavior under endpoint ransomware:
    Recovery (`remotely_purged`) instead of being re-wiped or silently stuck,
    and living documents resume syncing; copy rescued documents into new
    document IDs to share them back to the fleet.
-3. **Restore overwritten documents from CRDT history:** for documents
-   encrypted in place rather than purged, inspect `documents.verifyHistory`
-   and `documents.openHistory` to identify the stop before the compromised
-   device's edits and apply `restoreContent` forward.
-4. **Recover detached attachments from offline devices or `.tbu` backups:**
-   re-attach files from a `.tbu` backup or a device that held the bytes before
-   the attack; the API does not serve detached blobs back even while they sit
-   in the 24-hour GC grace period.
+3. **Restore overwritten documents and detached attachments from CRDT history:**
+   for documents encrypted in place or stripped of attachments rather than
+   purged, inspect `documents.verifyHistory` and `documents.openHistory` to
+   identify the stop before the compromised device's edits and apply
+   `restoreContent` forward. Within the 24-hour blob GC grace period,
+   `restoreContent` also recovers detached attachments from the API (even on a
+   fresh install), verifies them against the history stop's SHA-256 digest, and
+   re-uploads them with fresh post-revocation DEKs.
+4. **After the 24-hour GC grace period:** once dereferenced blobs have been
+   pruned, re-attach files from a `.tbu` backup or an offline device that still
+   holds local bytes.

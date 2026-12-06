@@ -1,4 +1,5 @@
 import { type createDocument, getTextValue, updateText } from "@tearleads/loro";
+import type { DocumentAttachment } from "./documentContent";
 import {
   type DocumentProjectorRegistryInput,
   readStoredDocumentState,
@@ -16,10 +17,13 @@ import {
 
 /**
  * The content of a document that a restore writes back: its text, structured
- * fields, and rows. Attachments are not part of it. Their bytes are not kept
- * once detached, so a restore leaves the document's attachments as they are.
+ * fields, rows, and optional attachment inventory. `restoreDocumentContent`
+ * writes text, fields, and rows synchronously; `DocumentStore.restoreContent`
+ * also restores missing attachments listed in `attachments` from local storage
+ * or the API's retention grace period without deleting unrelated live files.
  */
 export interface DocumentRestoreContent {
+  readonly attachments?: ReadonlyArray<DocumentAttachment> | undefined;
   readonly rows: ReadonlyArray<{
     readonly fields: Readonly<Record<string, string>>;
     readonly id: string;

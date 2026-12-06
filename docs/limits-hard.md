@@ -206,6 +206,7 @@ the Worker. The Worker carries an `aws:us-east-1` placement hint.
 | Chunk size | 5 MiB, fixed (`BLOB_CHUNK_SIZE_BYTES`, [`crypto/src/envelopes/blobEnvelopeV2.ts`](../packages/crypto/src/envelopes/blobEnvelopeV2.ts)) | Crypto envelope format. | Not a tunable. |
 | Chunks per blob | 10,000 ([`MAX_BLOB_CHUNK_COUNT`](../packages/crypto/src/envelopes/blobEnvelopeV2.ts)): ~48.8 GiB plaintext, 52,429,025,563 encrypted bytes ([`MAX_BLOB_ENCRYPTED_BYTES`](../packages/validators/src/util/blob.ts)) | Crypto parser, SDK [`multipartUpload.ts`](../packages/client-sdk/src/workflows/blobs/upload/multipartUpload.ts), API validator ([`request/blob.ts`](../packages/validators/src/request/blob.ts)), and PostgreSQL `bigint` checks on `blob_stages`, `blobs`, and `blob_audit_objects`. | Refusal (400 at stage initiation). |
 | Envelope header | 64 KiB (`MAX_BLOB_ENVELOPE_HEADER_BYTES`, [`crypto/src/envelopes/blobEnvelopeReader.ts`](../packages/crypto/src/envelopes/blobEnvelopeReader.ts)) | Crypto reader, before parsing. | Refusal. |
+| Recoverable detached attachment page | 100 rows per page (`MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE`, [`validators/src/operation/recoverableAttachments.ts`](../packages/validators/src/operation/recoverableAttachments.ts)); SDK walks up to 50 pages (5,000 rows) per slot | API `GET /documents/{documentId}/attachments/recoverable` with `slotId`, `afterBindingId`, `beforeDetachedAt`, and `limit` (1-100), ordered newest detachment first. | Pagination; invalid `limit` returns 400. |
 
 ## Realtime
 

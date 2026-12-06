@@ -299,6 +299,15 @@ export {
   type ProjectionPolicyHistoryQuery,
   ProjectionPolicyHistoryQuerySchema,
 } from "./projectionPolicyHistory";
+export {
+  getRecoverableDocumentAttachmentBytesOperation,
+  getRecoverableDocumentAttachmentDownloadOperation,
+  isListRecoverableDocumentAttachmentsOperationResponse,
+  isRecoverableBeforeDetachedAt,
+  type ListRecoverableDocumentAttachmentsQuery,
+  listRecoverableDocumentAttachmentsOperation,
+  MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE,
+} from "./recoverableAttachments";
 export { protocolOperations } from "./registry";
 export {
   getRootIdentityOperation,

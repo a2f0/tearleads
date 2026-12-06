@@ -4,7 +4,9 @@ import {
   detachBlobAttachmentOperation,
   getMultipartBlobStageOperation,
   initiateMultipartBlobStageOperation,
+  type ListRecoverableDocumentAttachmentsQuery,
   listDocumentAttachmentsOperation,
+  listRecoverableDocumentAttachmentsOperation,
 } from "@tearleads/validators/operation";
 import type {
   BlobAttachmentBindRequest,
@@ -26,6 +28,7 @@ import {
 import {
   type BlobDownloadOptions,
   getBlobBytes,
+  getRecoverableDocumentAttachmentBytes,
   type UploadMultipartBlobPartBytesRequest,
 } from "../routes/blobs/get";
 import {
@@ -33,7 +36,10 @@ import {
   initiateMultipartBlobStage as multipartInitiate,
 } from "../routes/blobs/multipart";
 import { uploadMultipartBlobPartBytes } from "../routes/blobs/multipartUpload";
-import { listDocumentAttachments as documentAttachmentsList } from "../routes/documents/attachments";
+import {
+  listDocumentAttachments as documentAttachmentsList,
+  listRecoverableDocumentAttachments as recoverableDocumentAttachmentsList,
+} from "../routes/documents/attachments";
 import { verificationRequestOptions } from "../sessionRequestInit";
 import type { RequestResultOptions } from "../types";
 import { privateRead } from "../types";
@@ -229,6 +235,33 @@ export class BlobArea {
     );
   }
 
+  getRecoverableDocumentAttachmentBytes(
+    documentId: string,
+    blobId: string,
+    options: BlobDownloadOptions = {},
+  ) {
+    if (
+      options.maxEncryptedByteLength !== undefined &&
+      !this.context.streamingDownloads
+    )
+      return Promise.resolve(null);
+    return this.transfer(options, (scoped) =>
+      getRecoverableDocumentAttachmentBytes(
+        this.context.transport,
+        documentId,
+        blobId,
+        undefined,
+        {
+          ...scoped,
+          [privateRead]:
+            options.maxEncryptedByteLength !== undefined &&
+            Boolean(options.signal),
+          maxEncryptedByteLength: options.maxEncryptedByteLength,
+        },
+      ),
+    );
+  }
+
   private async transfer<T>(
     options: RequestResultOptions,
     run: (scoped: RequestResultOptions) => Promise<T | null>,
@@ -319,6 +352,34 @@ export class BlobArea {
         documentAttachmentsList.path(documentId),
         listDocumentAttachmentsOperation,
       ),
+    );
+  }
+
+  listRecoverableDocumentAttachments(
+    documentId: string,
+    options: RequestResultOptions &
+      ListRecoverableDocumentAttachmentsQuery = {},
+  ) {
+    const { afterBindingId, beforeDetachedAt, limit, slotId, ...requestOpts } =
+      options;
+    const query: ListRecoverableDocumentAttachmentsQuery = {
+      ...(afterBindingId !== undefined ? { afterBindingId } : {}),
+      ...(beforeDetachedAt !== undefined ? { beforeDetachedAt } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+      ...(slotId !== undefined ? { slotId } : {}),
+    };
+    return this.context.send(
+      recoverableDocumentAttachmentsList,
+      recoverableDocumentAttachmentsList.path(documentId, query),
+      listRecoverableDocumentAttachmentsOperation,
+      undefined,
+      {
+        ...requestOpts,
+        [boundedMetadata]: this.context.streamingDownloads
+          ? "attachment-list"
+          : undefined,
+        [privateRead]: true,
+      },
     );
   }
 }

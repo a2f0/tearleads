@@ -865,6 +865,66 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/documents/{documentId}/attachments/recoverable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List recoverable detached document attachments
+         * @description Pages a document's detached attachment bindings whose encrypted blobs remain on the server (during the retention grace period or while referenced elsewhere), newest detachment first, optionally filtered by `slotId` and paginated with `afterBindingId` / `beforeDetachedAt` and `limit` (1-100). Returns each blob's signed binding event, signed write header, key targets, and blob content-key bundle. Requires write access through a linked container path.
+         */
+        get: operations["documents.attachments.recoverable.list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documents/{documentId}/attachments/recoverable/{blobId}/bytes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get recoverable detached attachment bytes
+         * @description Streams a detached attachment blob's encrypted bytes for a document while the blob remains within the retention grace period, with its byte length and SHA-256 digest in response headers. Requires write access through a linked container path on the document.
+         */
+        get: operations["documents.attachments.recoverable.bytes.get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documents/{documentId}/attachments/recoverable/{blobId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a recoverable detached attachment download source
+         * @description Returns a detached attachment blob's byte length, SHA-256 digest, and where to fetch its encrypted bytes while the blob remains within the retention grace period: a five-minute signed object-store URL, or this API's `/bytes` route when the store cannot sign. Requires write access through a linked container path on the document.
+         */
+        get: operations["documents.attachments.recoverable.download.get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/documents/{documentId}/attribution": {
         parameters: {
             query?: never;
@@ -3872,6 +3932,8 @@ export type components = {
         } & {
             [key: string]: unknown;
         });
+        /** @description A document's detached attachment bindings whose encrypted blobs remain recoverable within the retention grace period, newest detachment first. */
+        ListRecoverableDocumentAttachmentsResponse: components["schemas"]["RecoverableBlobAttachmentSummary"][];
         /** @description The signed-in user's live sessions. */
         ListSessionsResponse: {
             sessions: components["schemas"]["UserSessionResponse"][];
@@ -5098,6 +5160,44 @@ export type components = {
                 documentId: string;
                 failure: components["schemas"]["DocumentWriterProjectionBatchFailure"];
             })[];
+        };
+        /** @description One detached attachment binding whose encrypted blob remains within the retention grace period, with everything a writer needs to verify and decrypt it. */
+        RecoverableBlobAttachmentSummary: {
+            /** @description The signed `attachment.bind` event. */
+            bindingEvent: components["schemas"]["AccessEventBundleWireResponse"];
+            bindingId: string;
+            blobId: string;
+            blobKekTargets: components["schemas"]["BlobKekTargetsResponse"];
+            contentKeyBundle: components["schemas"]["BlobContentKeyBundleResponse"];
+            /** @description ISO-8601 timestamp when the attachment binding was detached. */
+            detachedAt: string;
+            /** @description Document link-set manifest head the binding was made under. */
+            documentManifestHash: string;
+            /** @description Binding this one replaced, or null. */
+            previousBindingId: string | null;
+            slotId: string;
+            /** @description Key targets the blob's write was authorized against. Its `targets` are omitted when its `blobKeyTargetHash` equals `blobKekTargets.blobKeyTargetHash`; the reader refills them from `blobKekTargets.targets` and re-hashes them. */
+            writeAuthorization: {
+                activeBindingIds: string[];
+                blobAccessManifestHash: string;
+                blobId: string;
+                blobKeyTargetHash: string;
+                documentManifestHashes: string[];
+                linkedContainerKeyEpochIds: string[];
+                linkedContainerManifestHashes: string[];
+                organizationId: string;
+                targets?: {
+                    [key: string]: unknown;
+                }[];
+            } & {
+                [key: string]: unknown;
+            };
+            /** @description The blob's signed write header. */
+            writeHeader: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
         };
         /** @description Identifies one principal policy head by version, state hash, and key epoch. */
         ReferencedPrincipalStateResponse: {
@@ -9726,6 +9826,286 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListDocumentAttachmentsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "documents.attachments.recoverable.list": {
+        parameters: {
+            query?: {
+                afterBindingId?: string;
+                beforeDetachedAt?: string;
+                limit?: number;
+                slotId?: string;
+            };
+            header?: never;
+            path: {
+                documentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListRecoverableDocumentAttachmentsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "documents.attachments.recoverable.bytes.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                blobId: string;
+                documentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "content-length"?: string;
+                    "x-tearleads-blob-byte-length": string;
+                    "x-tearleads-blob-id": string;
+                    "x-tearleads-blob-sha256": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "documents.attachments.recoverable.download.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                blobId: string;
+                documentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        blobId: string;
+                        byteLength: number;
+                        sha256: string;
+                        source: {
+                            /** @constant */
+                            kind: "api";
+                        } | {
+                            /** Format: date-time */
+                            expiresAt: string;
+                            /** @constant */
+                            kind: "signed-url";
+                            url: string;
+                        };
+                    };
                 };
             };
             /** @description Bad Request */

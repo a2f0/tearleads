@@ -432,8 +432,10 @@ export {
   updateContainerContentsStoreRuntime,
 } from "./stores/container-contents";
 export type {
+  DocumentAttachmentRestoreResult,
   DocumentMutationGuard,
   DocumentMutationOptions,
+  DocumentRestoreOptions,
   DocumentSnapshot,
   DocumentStoreFacade,
   DocumentStoreOpenOptions,

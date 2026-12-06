@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type {
   DocumentHistoryView,
-  DocumentMutationGuard,
+  DocumentRestoreOptions,
   DocumentSnapshot,
   DocumentStore,
 } from "@tearleads/client-sdk";
@@ -51,12 +51,12 @@ const SNAPSHOT: DocumentSnapshot = {
 function liveDocument(snapshot: DocumentSnapshot = SNAPSHOT) {
   const calls: Array<{
     content: unknown;
-    guard: DocumentMutationGuard | undefined;
+    guard: DocumentRestoreOptions | undefined;
     settle: (restored: boolean) => void;
   }> = [];
   const store = {
     getSnapshot: () => snapshot,
-    restoreContent: (content: unknown, guard?: DocumentMutationGuard) =>
+    restoreContent: (content: unknown, guard?: DocumentRestoreOptions) =>
       new Promise<boolean>((settle) => {
         calls.push({ content, guard, settle });
       }),
@@ -252,7 +252,7 @@ test("a queued restore is refused once the write scope changes", async () => {
   expect(guard?.stillCurrent?.()).toBe(false);
 });
 
-test("a queued restore is refused once the control is gone", async () => {
+test("a queued restore is refused once the control is gone, while attachment recovery continues", async () => {
   const live = liveDocument();
   const view = mount(live.store);
   await confirmRestore(view);
@@ -261,6 +261,60 @@ test("a queued restore is refused once the control is gone", async () => {
   view.unmount();
 
   expect(guard?.stillCurrent?.()).toBe(false);
+  // Once the text restore commits, unmounting the history drawer must not
+  // silently abort detached attachment recovery.
+  expect(guard?.attachmentStillCurrent?.()).toBe(true);
+});
+
+test("attachment recovery stops if the document turns read-only or write scope changes", async () => {
+  const liveReadOnly = liveDocument();
+  const readOnlyView = mount(liveReadOnly.store);
+  await confirmRestore(readOnlyView);
+  expect(liveReadOnly.calls[0]?.guard?.attachmentStillCurrent?.()).toBe(true);
+  readOnlyView.update({ readOnly: true });
+  expect(liveReadOnly.calls[0]?.guard?.attachmentStillCurrent?.()).toBe(false);
+  readOnlyView.unmount();
+
+  const liveScope = liveDocument();
+  const scopeView = mount(liveScope.store);
+  await confirmRestore(scopeView);
+  expect(liveScope.calls[0]?.guard?.attachmentStillCurrent?.()).toBe(true);
+  scopeView.update({ newScope: true });
+  expect(liveScope.calls[0]?.guard?.attachmentStillCurrent?.()).toBe(false);
+});
+
+test("partial attachment recovery shows a warning instead of closing as full success", async () => {
+  const live = liveDocument();
+  let restoredCalls = 0;
+  const view = mount(live.store, {
+    onRestored: () => {
+      restoredCalls += 1;
+    },
+  });
+  await confirmRestore(view);
+
+  await act(async () => {
+    live.calls[0]?.guard?.onAttachmentsRestored?.({
+      failedCount: 1,
+      missingCount: 2,
+      recoveredCount: 1,
+    });
+    live.calls[0]?.settle(true);
+  });
+
+  expect(restoredCalls).toBe(0);
+  expect(
+    view.getByText(EXPLORER_LABELS.documentHistoryRestoreAttachmentsPartial(1)),
+  ).toBeTruthy();
+
+  view.update({ index: 1 });
+  await waitFor(() =>
+    expect(
+      view.queryByText(
+        EXPLORER_LABELS.documentHistoryRestoreAttachmentsPartial(1),
+      ),
+    ).toBeNull(),
+  );
 });
 
 test("a restore that did not persist is reported, and moving on clears it", async () => {

@@ -49,9 +49,13 @@ test("every registered operation resolves to exactly one transport surface", () 
       .filter(({ surfaces }) => surfaces.length !== 1),
   ).toEqual([]);
 
-  expect(registeredOperationIds("binaryResponse")).toEqual(["blobs.bytes.get"]);
+  const binaryIds = registeredOperationIds("binaryResponse");
+  expect(binaryIds).toEqual([
+    "blobs.bytes.get",
+    "documents.attachments.recoverable.bytes.get",
+  ]);
   expect(registeredOperationIds("json")).toHaveLength(
-    protocolOperations.length - 1,
+    protocolOperations.length - binaryIds.length,
   );
 });
 

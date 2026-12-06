@@ -1,5 +1,6 @@
 import type { BlobDownloadResponse } from "@tearleads/validators/operation";
 import type { BlobObjectReadStream } from "../../adapters/blobObjectStore";
+import { resolveRecoverableDocumentBlobAccess } from "../../workflows/blobs/recoverableAttachmentAccess";
 import {
   KeyingReadAccessError,
   type ReadableBlobRow,
@@ -9,6 +10,12 @@ import type { ApiServiceRuntime } from "../runtime";
 
 interface GetBlobInput {
   blobId: string;
+  userId: string;
+}
+
+interface GetRecoverableDocumentBlobInput {
+  blobId: string;
+  documentId: string;
   userId: string;
 }
 
@@ -54,11 +61,29 @@ async function loadReadableBlobRow(
   return row;
 }
 
-export async function getBlobBytes(
+async function loadRecoverableDocumentBlobRow(
   runtime: ApiServiceRuntime,
-  input: GetBlobInput,
+  input: GetRecoverableDocumentBlobInput,
+): Promise<ReadableBlobRow> {
+  try {
+    return await resolveRecoverableDocumentBlobAccess({
+      blobId: input.blobId,
+      documentId: input.documentId,
+      executor: runtime.db,
+      userId: input.userId,
+    });
+  } catch (error) {
+    if (error instanceof KeyingReadAccessError) {
+      throw new GetBlobError(error.message, error.status);
+    }
+    throw error;
+  }
+}
+
+async function loadBlobBytesForRow(
+  runtime: ApiServiceRuntime,
+  row: ReadableBlobRow,
 ): Promise<BlobBytesResponse> {
-  const row = await loadReadableBlobRow(runtime, input);
   const encryptedBytes = await runtime.blobObjectStore.getObjectStream(
     row.storageKey,
   );
@@ -74,12 +99,10 @@ export async function getBlobBytes(
   };
 }
 
-export async function getBlobDownload(
+async function buildBlobDownloadForRow(
   runtime: ApiServiceRuntime,
-  input: GetBlobInput,
+  row: ReadableBlobRow,
 ): Promise<BlobDownloadResponse> {
-  // Resolve access before signing, and take the object key only from storage.
-  const row = await loadReadableBlobRow(runtime, input);
   const createDownloadUrl = runtime.blobObjectStore.createDownloadUrl;
   const source: BlobDownloadResponse["source"] = createDownloadUrl
     ? {
@@ -93,4 +116,45 @@ export async function getBlobDownload(
     sha256: row.sha256,
     source,
   };
+}
+
+export async function getBlobBytes(
+  runtime: ApiServiceRuntime,
+  input: GetBlobInput,
+): Promise<BlobBytesResponse> {
+  return loadBlobBytesForRow(
+    runtime,
+    await loadReadableBlobRow(runtime, input),
+  );
+}
+
+export async function getBlobDownload(
+  runtime: ApiServiceRuntime,
+  input: GetBlobInput,
+): Promise<BlobDownloadResponse> {
+  // Resolve access before signing, and take the object key only from storage.
+  return buildBlobDownloadForRow(
+    runtime,
+    await loadReadableBlobRow(runtime, input),
+  );
+}
+
+export async function getRecoverableDocumentAttachmentBytes(
+  runtime: ApiServiceRuntime,
+  input: GetRecoverableDocumentBlobInput,
+): Promise<BlobBytesResponse> {
+  return loadBlobBytesForRow(
+    runtime,
+    await loadRecoverableDocumentBlobRow(runtime, input),
+  );
+}
+
+export async function getRecoverableDocumentAttachmentDownload(
+  runtime: ApiServiceRuntime,
+  input: GetRecoverableDocumentBlobInput,
+): Promise<BlobDownloadResponse> {
+  return buildBlobDownloadForRow(
+    runtime,
+    await loadRecoverableDocumentBlobRow(runtime, input),
+  );
 }

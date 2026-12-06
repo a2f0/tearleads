@@ -52,8 +52,17 @@ When a signed attachment mutation deactivates an
 
 ![A bind promotes a multipart stage into a live blob, and an unbound stage expires. Removing the last active binding dereferences the blob; a rebind revives it, and otherwise GC prunes it after the grace period while the registry keeps its organization and drives deletion of the stored bytes.](../diagrams/blob-lifecycle.svg)
 
-Detached attachment bindings are transient replacement metadata. They are not a
-historical attachment log, tombstone store, history manifest, or recovery index.
+Detached attachment bindings are transient replacement metadata kept only until
+garbage collection prunes their blobs after the retention grace period. While
+the underlying blob still survives on the server (either dereferenced in the
+24-hour grace period or still retained by another active binding), a writer with
+current write access to the document can recover it through the document-scoped
+recovery endpoints (`GET /documents/:documentId/attachments/recoverable`,
+`GET /documents/:documentId/attachments/recoverable/:blobId/download`, and
+`GET /documents/:documentId/attachments/recoverable/:blobId/bytes`) and
+re-attach it with a fresh DEK wrapped to current container KEKs. Once GC prunes
+the blob after the grace period, no historical attachment log or recovery index
+remains.
 
 ## Product Semantics
 
@@ -64,12 +73,17 @@ Consequences:
 
 - current document attachments remain downloadable while active bindings
   reference their blobs
-- replacing or detaching an attachment can make the old blob bytes unavailable
-  from the API immediately once no active binding references them; physical
-  object deletion follows after the GC grace period
-- historical document updates may still contain encrypted metadata that once
-  referenced an old attachment slot, but the system does not guarantee that the
-  old blob bytes remain fetchable for historical replay
+- replacing or detaching an attachment removes it from active listing and
+  live-only `GET /blobs/:blobId/(download|bytes)` immediately; while the
+  dereferenced blob remains in the 24-hour GC grace period, writers on the
+  document (never read-only or revoked users) can recover and re-attach it via
+  `DocumentStore.restoreContent` and the document-scoped
+  `/documents/:documentId/attachments/recoverable` routes before physical object
+  deletion runs
+- after the GC grace period, historical document updates may still contain
+  encrypted metadata that once referenced an old attachment slot, but the system
+  does not guarantee that old blob bytes remain fetchable beyond the grace
+  period
 - retained clients may still have local blob bytes in their local cache, but
   that is not a server retention guarantee
 - fresh-client bootstrap replays retained document updates and live attachments,

@@ -11,6 +11,7 @@ import type {
   BlobEnvelopeRecord,
   WriteHeader,
 } from "@tearleads/crypto";
+import type { ListRecoverableDocumentAttachmentsQuery } from "@tearleads/validators/operation";
 import type {
   BlobAttachmentBindRequest,
   BlobAttachmentDetachRequest,
@@ -25,6 +26,7 @@ import type {
   DocumentWriterProjectionResponse,
   InitiateMultipartBlobStageResponse,
   ListDocumentAttachmentsResponse,
+  ListRecoverableDocumentAttachmentsResponse,
   MultipartBlobStageStatusResponse,
   UploadMultipartBlobPartResponse,
 } from "@tearleads/validators/response";
@@ -113,6 +115,11 @@ export interface DocumentAttachmentHydrationApi {
     blobId: string,
     options?: BlobDownloadOptions,
   ): Promise<BlobBytesResponse | null>;
+  getRecoverableDocumentAttachmentBytes?(
+    documentId: string,
+    blobId: string,
+    options?: BlobDownloadOptions,
+  ): Promise<BlobBytesResponse | null>;
   getDocumentWriterProjection(
     documentId: string,
     options?: {
@@ -128,6 +135,10 @@ export interface DocumentAttachmentHydrationApi {
       signal?: AbortSignal | undefined;
     },
   ): Promise<ListDocumentAttachmentsResponse | null>;
+  listRecoverableDocumentAttachments?(
+    documentId: string,
+    options?: RequestResultOptions & ListRecoverableDocumentAttachmentsQuery,
+  ): Promise<ListRecoverableDocumentAttachmentsResponse | null>;
 }
 
 export type { BlobContentKeyTarget };

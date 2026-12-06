@@ -34,6 +34,31 @@ export interface DocumentMutationOptions extends DocumentMutationGuard {
   deferRemoteSync?: boolean | undefined;
 }
 
+/** Outcome of best-effort attachment recovery during `DocumentStore.restoreContent`. */
+export interface DocumentAttachmentRestoreResult {
+  readonly failedCount: number;
+  readonly missingCount: number;
+  readonly recoveredCount: number;
+}
+
+export interface DocumentRestoreOptions extends DocumentMutationGuard {
+  /**
+   * Guard checked while recovering and re-attaching missing attachments after
+   * the text/fields restore has already committed. Defaults to `stillCurrent`
+   * when omitted; UI callers whose `stillCurrent` tracks panel mount state can
+   * pass a document-scope-only guard so closing the history panel does not
+   * silently abort attachment recovery.
+   */
+  attachmentStillCurrent?: (() => boolean) | undefined;
+  /**
+   * Invoked once attachment recovery settles when `content.attachments` had
+   * missing or replaced slots, allowing callers to report partial recovery.
+   */
+  onAttachmentsRestored?:
+    | ((result: DocumentAttachmentRestoreResult) => void)
+    | undefined;
+}
+
 export interface DocumentStoreOpenOptions {
   /**
    * The caller attaches a file immediately after creating the document. The
@@ -191,14 +216,17 @@ export interface DocumentStore {
   ) => Promise<void>;
   /**
    * Write a past version's text, structured fields, and rows back as one
-   * ordinary local edit; attachments are left as they are. Nothing is rewound:
+   * ordinary local edit, and when `content.attachments` is provided also
+   * best-effort recover any missing or replaced attachments from verified
+   * local bytes or (while online) the API's retention grace period before
+   * resolving, leaving unrelated live attachments intact. Nothing is rewound:
    * the restore is new operations that sync and merge like any other write.
-   * Resolves true when the document durably holds the content, false when
-   * the restore was refused or did not persist.
+   * Resolves true when the document durably holds the restored text/fields,
+   * false when the restore was refused or did not persist.
    */
   restoreContent: (
     content: DocumentRestoreContent,
-    options?: DocumentMutationGuard | undefined,
+    options?: DocumentRestoreOptions | undefined,
   ) => Promise<boolean>;
   /** Pull remote document updates even when no websocket event marked it dirty. */
   requestRemoteSync: () => void;

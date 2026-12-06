@@ -223,12 +223,13 @@ export async function resolveReadableContainerAccessBatch(input: {
   /** Policies this request already verified, reused instead of reloaded. */
   readonly evidence?: readonly PrincipalPolicyAuthorization[];
   readonly executor: DatabaseSession;
+  readonly minimumAccessLevel?: "read" | "write";
   readonly userId: string;
 }): Promise<Map<string, ReadableContainerAccessResult>> {
   const results = await resolveContainerAccessProjectionBatch({
     containerIds: input.containerIds,
     executor: input.executor,
-    minimumAccessLevel: "read",
+    minimumAccessLevel: input.minimumAccessLevel ?? "read",
     userId: input.userId,
     ...(input.context ? { context: input.context } : {}),
     ...(input.evidence ? { evidence: input.evidence } : {}),
@@ -246,6 +247,7 @@ export async function resolveReadableDocumentAccess(input: {
   readonly context?: ContainerWriterProjectionContext;
   readonly documentId: string;
   readonly executor: DatabaseSession;
+  readonly minimumAccessLevel?: "read" | "write";
   readonly userId: string;
 }): Promise<DocumentReadAccess> {
   const context =
@@ -261,6 +263,7 @@ export async function resolveReadableDocumentAccess(input: {
     containerIds: linkSet.state.linkedContainerIds,
     context,
     executor: input.executor,
+    minimumAccessLevel: input.minimumAccessLevel ?? "read",
     userId: input.userId,
   });
   const accessPaths: ContainerAccessProjection[] = [];
@@ -290,6 +293,18 @@ export async function resolveReadableDocumentAccess(input: {
     referencedPrincipals:
       collectReferencedPrincipalsFromContainerAccess(accessPaths),
   };
+}
+
+export function resolveWritableDocumentAccess(input: {
+  readonly context?: ContainerWriterProjectionContext;
+  readonly documentId: string;
+  readonly executor: DatabaseSession;
+  readonly userId: string;
+}): Promise<DocumentReadAccess> {
+  return resolveReadableDocumentAccess({
+    ...input,
+    minimumAccessLevel: "write",
+  });
 }
 
 /** The blob row each binding names, read with the bindings in one query. */

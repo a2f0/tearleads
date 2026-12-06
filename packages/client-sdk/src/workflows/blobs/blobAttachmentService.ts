@@ -30,6 +30,11 @@ import {
   hydrateDocumentAttachmentBlobs,
 } from "./hydration/hydrate";
 import {
+  type RecoverDetachedDocumentAttachmentBlobsRequest,
+  type RecoveredDetachedDocumentAttachmentBlob,
+  recoverDetachedDocumentAttachmentBlobs,
+} from "./hydration/recoverDetached";
+import {
   type PreparedUploadDocumentAttachmentRequest,
   uploadPreparedDocumentAttachment,
 } from "./upload";
@@ -284,4 +289,22 @@ export function uploadInspectedDocumentAttachment(
   request: PreparedUploadDocumentAttachmentRequest,
 ): Promise<UploadDocumentAttachmentResult | null> {
   return uploadPreparedDocumentAttachment(collaboratorsOf(service), request);
+}
+
+/**
+ * Recovers detached attachment bytes from the API's retention grace period
+ * through a service's collaborators. Kept off the root-exported service class
+ * because only `DocumentStore.restoreContent` orchestrates re-attachment.
+ */
+export function recoverDetachedDocumentAttachmentBlobsFromService(
+  service: BlobAttachmentService,
+  request: RecoverDetachedDocumentAttachmentBlobsRequest,
+): Promise<RecoveredDetachedDocumentAttachmentBlob[]> {
+  if (!(service instanceof BlobAttachmentService)) {
+    return Promise.resolve([]);
+  }
+  return recoverDetachedDocumentAttachmentBlobs(
+    collaboratorsOf(service),
+    request,
+  );
 }

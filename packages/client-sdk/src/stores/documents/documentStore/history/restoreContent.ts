@@ -6,7 +6,10 @@ import {
 import { createPendingUpdateFields } from "../../../../data/documents/documentSync";
 import type { DocumentRecord } from "../../../../workflows/documents";
 import { requestDocumentStoreSync } from "../../registry";
-import type { DocumentMutationGuard } from "../../types";
+import type {
+  DocumentMutationGuard,
+  DocumentRestoreOptions,
+} from "../../types";
 import { ensureDocumentStoreReady } from "../initialization";
 import { chainQueuedWrite } from "../localWriteQueue";
 import { settleDocumentLocalWrite } from "../mutations";
@@ -30,9 +33,12 @@ import {
   type DocumentStoreSyncGeneration,
   isDocumentStoreSyncGenerationCurrent,
 } from "../sync/syncGeneration";
+import { restoreMissingDocumentAttachments } from "./restoreAttachments";
 
-// Fixed literal: a reported message must never carry document content.
+// Fixed literals: reported messages must never carry document or file content.
 const RESTORE_FAILURE_MESSAGE = "Documents: content restore failed";
+const ATTACHMENT_RESTORE_FAILURE_MESSAGE =
+  "Documents: attachment restore failed";
 
 /**
  * Leads the commit message of every restore. The rest of the message is
@@ -154,15 +160,18 @@ function isPersistedAndCurrent(
 
 /**
  * Restore the document to `content` as one ordinary local write, queued
- * behind the writes already in flight. Resolves false when the restore was
- * refused or did not persist: the store is not ready, the document cannot be
- * written, the caller's guard expired, or the save failed.
+ * behind the writes already in flight. When `content.attachments` is present,
+ * awaits best-effort recovery of missing or replaced attachments from verified
+ * local bytes or the API's retention grace period before resolving so callers
+ * observe restored attachments immediately. Resolves false when the restore
+ * was refused or did not persist: the store is not ready, the document cannot
+ * be written, the caller's guard expired, or the save failed.
  */
 export async function restoreDocumentStoreContent(
   state: DocumentStoreState,
   scheduleSync: () => void,
   content: DocumentRestoreContent,
-  options: DocumentMutationGuard = {},
+  options: DocumentRestoreOptions = {},
 ): Promise<boolean> {
   let ready: boolean;
   try {
@@ -202,5 +211,30 @@ export async function restoreDocumentStoreContent(
         settleDocumentLocalWrite(state, writeGeneration);
       }),
   );
+  if (restored && content.attachments && content.attachments.length > 0) {
+    try {
+      const attachmentResult = await restoreMissingDocumentAttachments(
+        state,
+        scheduleSync,
+        content.attachments,
+        writeGeneration,
+        options,
+      );
+      if (attachmentResult.missingCount > 0) {
+        options.onAttachmentsRestored?.(attachmentResult);
+      }
+    } catch (error) {
+      reportDocumentStoreWriteFailure(
+        state,
+        ATTACHMENT_RESTORE_FAILURE_MESSAGE,
+        error,
+      );
+      options.onAttachmentsRestored?.({
+        failedCount: content.attachments.length,
+        missingCount: content.attachments.length,
+        recoveredCount: 0,
+      });
+    }
+  }
   return restored;
 }

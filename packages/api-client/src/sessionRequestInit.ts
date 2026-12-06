@@ -1,6 +1,7 @@
 import {
   documentSyncOperation,
   getBlobBytesOperation,
+  getRecoverableDocumentAttachmentBytesOperation,
   type HttpOperation,
   logoutOperation,
   queryContainerWriterProjectionsOperation,
@@ -49,6 +50,7 @@ const verificationLimits = new Map<HttpOperation, MetadataLimit>([
   [documentSyncOperation, "document-sync"],
   [queryDocumentPullsOperation, "document-sync"],
   [getBlobBytesOperation, "errors"],
+  [getRecoverableDocumentAttachmentBytesOperation, "errors"],
   [verifyOperation, "all"],
 ]);
 

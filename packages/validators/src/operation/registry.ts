@@ -98,6 +98,11 @@ import {
 } from "./principals";
 import { getProjectionPolicyHistoryOperation } from "./projectionPolicyHistory";
 import {
+  getRecoverableDocumentAttachmentBytesOperation,
+  getRecoverableDocumentAttachmentDownloadOperation,
+  listRecoverableDocumentAttachmentsOperation,
+} from "./recoverableAttachments";
+import {
   getRootIdentityOperation,
   listRootIdentitiesOperation,
   listRootIdentityOrganizationsOperation,
@@ -183,6 +188,9 @@ export const protocolOperations: readonly [
   typeof getMultipartBlobStageOperation,
   typeof authorizeMultipartBlobPartUploadOperation,
   typeof listDocumentAttachmentsOperation,
+  typeof listRecoverableDocumentAttachmentsOperation,
+  typeof getRecoverableDocumentAttachmentDownloadOperation,
+  typeof getRecoverableDocumentAttachmentBytesOperation,
   typeof getDocumentAttributionOperation,
   typeof listDocumentAttributionRangesOperation,
   typeof createDocumentOperation,
@@ -285,6 +293,9 @@ export const protocolOperations: readonly [
   getMultipartBlobStageOperation,
   authorizeMultipartBlobPartUploadOperation,
   listDocumentAttachmentsOperation,
+  listRecoverableDocumentAttachmentsOperation,
+  getRecoverableDocumentAttachmentDownloadOperation,
+  getRecoverableDocumentAttachmentBytesOperation,
   getDocumentAttributionOperation,
   listDocumentAttributionRangesOperation,
   createDocumentOperation,

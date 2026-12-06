@@ -112,13 +112,13 @@ test("CRDT history recovers text after a compromised writer encrypts shared docu
   expectNoSecurityIncidents(world);
 }, 180_000);
 
-// Gap (#3625): attachment retention is live-only. When a compromised writer
-// detaches attachments alongside encrypting text, the old blob bytes stop
-// being downloadable from the API immediately even though the dereferenced
-// `blobs` row stays in the 24-hour GC grace period, and `restoreContent` leaves
-// attachments out — so a fresh install cannot recover the attachment from the
-// server even right after revoking the attacker.
-test("gap (#3625): ransomware-detached attachments become unavailable from the API immediately and are not restored by history", async () => {
+// Within the 24-hour blob GC grace period, a writer who revokes the attacker
+// and restores a pre-attack history stop (`restoreContent(history.viewAt(...))`)
+// recovers BOTH text and detached attachments — even on a brand-new device that
+// never cached the attachment locally — by verifying and decrypting the
+// detached blob through the rotated container KEK keyring and re-uploading it
+// with a fresh DEK wrapped strictly to current post-revocation targets.
+test("history restore recovers ransomware-detached attachments during the retention grace period", async () => {
   world = await World.create();
   const { alice, bob, folder, document, aliceDevice, bobDevice } =
     await sharedFolder(world);
@@ -132,6 +132,16 @@ test("gap (#3625): ransomware-detached attachments become unavailable from the A
     "contract.txt",
     "signed contract bytes",
   );
+  const aliceApi = aliceDevice.sdk.documents.workflowRuntime().apiClient;
+  const bobApi = bobDevice.sdk.documents.workflowRuntime().apiClient;
+  const beforeAttachments = await aliceApi.listDocumentAttachments(
+    document.documentId,
+    { refresh: true },
+  );
+  const originalBlobId = beforeAttachments?.find(
+    (entry) => entry.slotId === slotId,
+  )?.blobId;
+  expect(originalBlobId).toBeTruthy();
   expect(
     await readAttachmentText(bobDevice, world, document, "contract.txt"),
   ).toBe("signed contract bytes");
@@ -150,37 +160,13 @@ test("gap (#3625): ransomware-detached attachments become unavailable from the A
   );
   await bobDevice.idle();
 
-  // Alice syncs the attack, revokes Bob, and restores the pre-attack history
-  // stop: text returns, but the attachment does not.
-  expect(await readText(aliceDevice, ref)).toBe(RANSOM_NOTE);
-  await world.revoke(alice, folder, bob);
-  const localId = await aliceDevice.sdk.documents.findLocalIdByDocumentId(
-    document.documentId,
-  );
-  if (!localId) throw aliceDevice.failure("missing localId");
-  const history = await aliceDevice.sdk.documents.openHistory(localId);
-  if (!history) throw aliceDevice.failure("missing history");
-  try {
-    const preAttackIndex = history.stops.findLastIndex(
-      (_stop, index) => history.viewAt(index).attachments.length > 0,
-    );
-    expect(preAttackIndex).toBeGreaterThanOrEqual(0);
-    expect(history.viewAt(preAttackIndex).text).toBe("seed\n");
-    const liveStore = await readDocument(aliceDevice, ref);
-    if (!liveStore) throw aliceDevice.failure("cannot reopen document");
-    expect(await liveStore.restoreContent(history.viewAt(preAttackIndex))).toBe(
-      true,
-    );
-    await aliceDevice.idle();
-    expect(liveStore.getSnapshot().text).toBe("seed\n");
-    expect(liveStore.getSnapshot().attachments).toEqual([]);
-  } finally {
-    history.close();
-  }
-
-  // The dereferenced blob row is still sitting in its GC grace period on the
-  // server (`dereferenced_at IS NOT NULL`), yet no active binding remains and
-  // a fresh install gets no attachment back.
+  // The live-only blob download endpoint still rejects detached blobs (404),
+  // while the dereferenced `blobs` row survives in its GC grace period.
+  expect(
+    await aliceApi.getBlobBytes(originalBlobId ?? "", {
+      reportErrors: false,
+    }),
+  ).toBeNull();
   expect(
     Number(
       await selectValue(
@@ -188,12 +174,91 @@ test("gap (#3625): ransomware-detached attachments become unavailable from the A
       ),
     ),
   ).toBeGreaterThan(0);
+
+  // Alice syncs the attack and revokes Bob; revoked Bob cannot list
+  // recoverable detached attachments (403).
+  expect(await readText(aliceDevice, ref)).toBe(RANSOM_NOTE);
+  await world.revoke(alice, folder, bob);
   expect(
-    await listServerAttachmentSlotIds(aliceDevice, document.documentId),
-  ).toEqual([]);
-  const fresh = await world.newDevice(alice);
-  expect(await readText(fresh, ref)).toBe("seed\n");
-  const freshStore = await readDocument(fresh, ref);
-  expect(freshStore?.getSnapshot().attachments).toEqual([]);
+    await bobApi.listRecoverableDocumentAttachments(document.documentId, {
+      reportErrors: false,
+    }),
+  ).toBeNull();
+  expect(
+    bobDevice.transport.history.some(
+      (exchange) =>
+        exchange.path ===
+          `/documents/${document.documentId}/attachments/recoverable` &&
+        exchange.status === 403,
+    ),
+  ).toBe(true);
+
+  // Restore from a fresh device that ONLY synced after the attack and never
+  // held `contract.txt` locally, proving recovery works purely from the API's
+  // retention grace period through the post-revocation container KEK keyring.
+  const aliceFresh = await world.newDevice(alice);
+  expect(await readText(aliceFresh, ref)).toBe(RANSOM_NOTE);
+  const freshLocalId = await aliceFresh.sdk.documents.findLocalIdByDocumentId(
+    document.documentId,
+  );
+  if (!freshLocalId) throw aliceFresh.failure("missing localId on aliceFresh");
+  const history = await aliceFresh.sdk.documents.openHistory(freshLocalId);
+  if (!history) throw aliceFresh.failure("missing history on aliceFresh");
+  try {
+    const preAttackIndex = history.stops.findLastIndex(
+      (_stop, index) => history.viewAt(index).attachments.length > 0,
+    );
+    expect(preAttackIndex).toBeGreaterThanOrEqual(0);
+    expect(history.viewAt(preAttackIndex).text).toBe("seed\n");
+    const liveStore = await readDocument(aliceFresh, ref);
+    if (!liveStore) throw aliceFresh.failure("cannot reopen document");
+    expect(await liveStore.restoreContent(history.viewAt(preAttackIndex))).toBe(
+      true,
+    );
+    await aliceFresh.idle();
+    expect(liveStore.getSnapshot().text).toBe("seed\n");
+    expect(liveStore.getSnapshot().attachments.map((a) => a.name)).toEqual([
+      "contract.txt",
+    ]);
+  } finally {
+    history.close();
+  }
+
+  // Wait for the recovered attachment to upload and bind under a fresh blobId.
+  await until(
+    async () =>
+      (
+        await listServerAttachmentSlotIds(aliceFresh, document.documentId)
+      ).includes(slotId),
+    "recovered attachment to re-bind on the server",
+  );
+  const afterAttachments = await aliceFresh.sdk.documents
+    .workflowRuntime()
+    .apiClient.listDocumentAttachments(document.documentId, { refresh: true });
+  const recoveredBlobId = afterAttachments?.find(
+    (entry) => entry.slotId === slotId,
+  )?.blobId;
+  expect(recoveredBlobId).toBeTruthy();
+  expect(recoveredBlobId).not.toBe(originalBlobId);
+  expect(
+    aliceFresh.transport.history.some(
+      (exchange) =>
+        exchange.path ===
+          `/documents/${document.documentId}/attachments/recoverable` &&
+        exchange.status === 200,
+    ),
+  ).toBe(true);
+
+  // Every honest device — including an older device and a brand-new install
+  // enrolled after recovery — converges on both text and recovered file bytes.
+  expect(await readText(aliceDevice, ref)).toBe("seed\n");
+  expect(
+    await readAttachmentText(aliceDevice, world, document, "contract.txt"),
+  ).toBe("signed contract bytes");
+  const afterRecovery = await world.newDevice(alice);
+  expect(await readText(afterRecovery, ref)).toBe("seed\n");
+  expect(
+    await readAttachmentText(afterRecovery, world, document, "contract.txt"),
+  ).toBe("signed contract bytes");
   expectNoSecurityIncidents(world);
 }, 180_000);

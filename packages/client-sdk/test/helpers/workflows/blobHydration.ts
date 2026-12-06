@@ -18,8 +18,10 @@ afterEach(() => {
   });
 });
 
-export async function createUploadedAttachmentFixture() {
-  const fixture = await createFixture();
+export async function createUploadedAttachmentFixture(
+  input?: Parameters<typeof createFixture>[0],
+) {
+  const fixture = await createFixture(input);
   closeTestDatabases.push(fixture.close);
   return fixture;
 }
