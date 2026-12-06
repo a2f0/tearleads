@@ -1,3 +1,4 @@
+import type { HttpOperation } from "@tearleads/validators/operation";
 import { errorMessage } from "./requestInternals";
 import { responseBodyFailure } from "./responseBodyFailure";
 import type {
@@ -45,6 +46,7 @@ export async function readSessionJson(
   path: string,
   options: RequestResultOptions,
   session: AbortSignal | undefined,
+  operation: Pick<HttpOperation, "method" | "path">,
 ): Promise<RequestResult<unknown>> {
   try {
     const data: unknown = await response.json();
@@ -61,6 +63,7 @@ export async function readSessionJson(
       ...failure,
       message: `${method} ${path}: ${failure.message}`,
       method,
+      operation,
       options,
       path,
       status: response.status,

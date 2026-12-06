@@ -72,7 +72,11 @@ export class ContainerReadArea {
           }),
       ),
       options.reportErrors ?? true,
-      (message) => this.context.runtime.reportError(message),
+      (message) =>
+        this.context.runtime.reportError(
+          message,
+          listContainerParentLanesOperation,
+        ),
     );
   }
 
@@ -97,7 +101,11 @@ export class ContainerReadArea {
           }),
       ),
       options.reportErrors ?? true,
-      (message) => this.context.runtime.reportError(message),
+      (message) =>
+        this.context.runtime.reportError(
+          message,
+          listContainerDocumentLanesOperation,
+        ),
     );
   }
 }

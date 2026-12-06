@@ -21,6 +21,7 @@ function invalidPart(transport: OperationTransport, path: string) {
   transport.reportFailure({
     kind: "shape",
     method: authorizeMultipartBlobPartUploadOperation.method,
+    operation: authorizeMultipartBlobPartUploadOperation,
     path,
     status: null,
     statusText: "",
@@ -126,6 +127,7 @@ async function authorizePart(
     context.transport.reportFailure({
       kind: "shape",
       method: operation.method,
+      operation,
       path: context.path,
       status: 200,
       statusText: "",
@@ -295,6 +297,7 @@ function reportStorageFailure(
   transport.reportFailure({
     kind: "storage",
     method: authorizeMultipartBlobPartUploadOperation.method,
+    operation: authorizeMultipartBlobPartUploadOperation,
     path,
     status,
     statusText: "",

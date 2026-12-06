@@ -101,6 +101,7 @@ export function operationResponseFailure(
     kind: "shape",
     message,
     method: operation.method,
+    operation,
     options,
     path,
     status: response.status,
@@ -177,6 +178,7 @@ export async function decodeJsonOperationResponse(
       path,
       options,
       session,
+      operation,
     );
     if (requestRetired(session, options))
       return retiredRequest(operation.method, path);

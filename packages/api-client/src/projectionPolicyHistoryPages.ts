@@ -31,6 +31,24 @@ export interface ProjectionPolicyHistoryReadOptions
   readonly knownCurrentState?: PrincipalStateResponse | undefined;
 }
 
+function invalidProjectionHistoryFailure(
+  runtime: ApiRequestRuntime,
+  options: ProjectionPolicyHistoryReadOptions,
+  message: string,
+  status: number | null = null,
+) {
+  return runtime.responseRequest.reportFailure({
+    kind: "shape",
+    message,
+    method: "GET",
+    operation: getProjectionPolicyHistoryOperation,
+    options,
+    path: "/principals/history",
+    status,
+    statusText: "",
+  });
+}
+
 /** One bounded public page at a time. Only the caller authenticates its contents. */
 export async function* readProjectionPolicyHistoryPages(
   runtime: ApiRequestRuntime,
@@ -40,15 +58,7 @@ export async function* readProjectionPolicyHistoryPages(
   identity = PrincipalHistoryRequestContext.captureIdentity(runtime),
 ): AsyncGenerator<RequestResult<PrincipalPolicySnapshotPage>, void> {
   const invalid = (message: string, status: number | null = null) =>
-    runtime.responseRequest.reportFailure({
-      kind: "shape",
-      message,
-      method: "GET",
-      options,
-      path: "/principals/history",
-      status,
-      statusText: "",
-    });
+    invalidProjectionHistoryFailure(runtime, options, message, status);
   const start = readProjectionHistoryStart(input, options);
   if (!start) {
     yield invalid("Invalid projection history source or cursor");
@@ -62,6 +72,7 @@ export async function* readProjectionPolicyHistoryPages(
     "GET",
     "/principals/history",
     options,
+    getProjectionPolicyHistoryOperation,
     identity,
   );
   let pinnedBytes: string | undefined;

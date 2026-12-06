@@ -129,6 +129,8 @@ export interface ResponseRequestValidationFailureInput {
   readonly kind: RequestFailureKind;
   readonly message: string;
   readonly method: HttpMethod;
+  /** Operation template (`method` + template `path`, never concrete IDs) for metrics. */
+  readonly operation: Pick<HttpOperation, "method" | "path">;
   readonly options?: RequestResultOptions | undefined;
   readonly path: string;
   readonly paymentRequiredOrganizationId?: string | undefined;

@@ -19,10 +19,7 @@ export {
   seedDocumentIds,
 } from "./seedDocument";
 export { resolveSeedFolder } from "./seedFolderTarget";
-export {
-  EXPECTED_SEED_FAILURE_ENDPOINTS,
-  type SeedSession,
-} from "./seedSession";
+export type { SeedSession } from "./seedSession";
 export { seedSyncRefusalsLocalState } from "./seedSyncRefusalsLocal";
 export type { SeedSyncRefusalsLocalInput } from "./seedSyncRefusalsRecovery";
 export {

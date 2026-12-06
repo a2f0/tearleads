@@ -7,7 +7,10 @@ import {
 import type { SQLiteRuntime } from "@tearleads/client-sdk/sqlite";
 import { createIdentitySeedPhrase } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { createDocumentOperation } from "@tearleads/validators/operation";
+import {
+  createDocumentOperation,
+  documentSyncOperation,
+} from "@tearleads/validators/operation";
 import { openReadyContainerTree } from "../../document-types/continuity/contactsContainer";
 import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
@@ -52,15 +55,16 @@ async function createInMemorySdk(
   return { db, metrics, sdk };
 }
 
-test("createLiveSeedSession diffs failures against a run-start baseline", async () => {
+test("createLiveSeedSession ignores handled retries and diffs reported failures against a run-start baseline", async () => {
   const { db, metrics, sdk } = await createInMemorySdk("live-seed-session");
   try {
     const fingerprint = sdk.identity.signingFingerprint;
     if (!fingerprint) throw new Error("Missing signing fingerprint.");
     sdk.session.setUserId("user-1");
 
-    // Prior cumulative failure before the run begins must not fail a later run.
+    // Prior cumulative reported failure before the run begins must not fail a later run.
     metrics.begin(fingerprint, createDocumentOperation)("failed");
+    metrics.recordReportedFailure(fingerprint, createDocumentOperation);
 
     const controller = new AbortController();
     const recordedExpected: string[] = [];
@@ -71,14 +75,21 @@ test("createLiveSeedSession diffs failures against a run-start baseline", async 
     });
     expect(() => session.assertNoFailures()).not.toThrow();
 
-    // Expected seed failure during the run is tolerated once recorded.
+    // A handled retry (e.g., 409 document_sync_state_stale retried silently by
+    // the SDK) increments raw HTTP `failed` without reporting a failure and
+    // must not abort the seed run.
+    metrics.begin(fingerprint, documentSyncOperation)("failed");
+    expect(() => session.assertNoFailures()).not.toThrow();
+
+    // Recording an expected handled conflict or verified purge emits the trace
+    // callback without creating an allowance that could mask a real failure.
     metrics.begin(fingerprint, createDocumentOperation)("failed");
     session.recordExpectedSeedFailure("verified purge");
     expect(recordedExpected).toEqual(["verified purge"]);
     expect(() => session.assertNoFailures()).not.toThrow();
 
-    // An additional unexpected failure during the run throws.
-    metrics.begin(fingerprint, createDocumentOperation)("failed");
+    // A later unrecovered reported failure on the same endpoint must still throw.
+    metrics.recordReportedFailure(fingerprint, createDocumentOperation);
     expect(() => session.assertNoFailures()).toThrow(
       "POST /documents failed 1 time(s)",
     );

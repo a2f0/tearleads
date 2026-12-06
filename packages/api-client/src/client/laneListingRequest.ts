@@ -59,6 +59,7 @@ export async function laneListingRequest<T>(
     kind: "network",
     message: `${method} ${path}: no response within ${CONTAINER_LANE_LISTING_TIMEOUT_MS} ms`,
     method,
+    operation: input.operation,
     options: { reportErrors },
     path,
     status: null,

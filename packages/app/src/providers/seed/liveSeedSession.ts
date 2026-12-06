@@ -1,9 +1,8 @@
 import type { Tearleads } from "@tearleads/client-sdk";
-import {
-  EXPECTED_SEED_FAILURE_ENDPOINTS,
-  type ExpectedSeedFailure,
-  type SeedSession,
-  type SeedTracer,
+import type {
+  ExpectedSeedFailure,
+  SeedSession,
+  SeedTracer,
 } from "./seedSession";
 
 export interface LiveSeedSessionOptions {
@@ -15,13 +14,10 @@ export interface LiveSeedSessionOptions {
   readonly signal: AbortSignal;
 }
 
-function captureFailedCounts(sdk: Tearleads): Map<string, number> {
-  const snapshot = sdk.apiRequests.getSnapshot(sdk.identity.signingFingerprint);
-  const counts = new Map<string, number>();
-  for (const endpoint of snapshot.endpoints) {
-    counts.set(`${endpoint.method} ${endpoint.path}`, endpoint.failed);
-  }
-  return counts;
+function captureReportedFailureCounts(sdk: Tearleads): Map<string, number> {
+  return new Map(
+    sdk.apiRequests.getReportedFailures(sdk.identity.signingFingerprint),
+  );
 }
 
 function createLogTracer(
@@ -48,8 +44,11 @@ function createLogTracer(
 
 /**
  * Builds a `SeedSession` over a long-lived browser `Tearleads` SDK instance.
- * Tracks API failures relative to a run-start baseline rather than cumulative
- * session totals so prior transient network failures do not poison a later run.
+ * Tracks reported (unrecovered) API failures relative to a run-start baseline
+ * rather than raw HTTP 4xx/5xx attempts, so handled SDK retries (such as a
+ * `409 document_sync_state_stale` or `409 attachment_access_state_stale`
+ * caused by concurrent group/container changes, or transparent `401` renewals)
+ * and prior session failures do not abort a healthy run.
  */
 export function createLiveSeedSession(
   options: LiveSeedSessionOptions,
@@ -59,22 +58,21 @@ export function createLiveSeedSession(
   if (!userId) {
     throw new Error("Seeding requires a signed-in account.");
   }
-  const baselineFailed = captureFailedCounts(sdk);
-  const expectedFailures = new Map<string, number>();
+  const baselineFailed = captureReportedFailureCounts(sdk);
 
+  // Handled seed conflicts/purges submit with `reportErrors: false` and never
+  // enter `getReportedFailures`, so this only emits diagnostics and never
+  // builds an allowance that could mask a later real reported failure.
   const recordExpectedSeedFailure = (reason: ExpectedSeedFailure): void => {
-    const endpoint = EXPECTED_SEED_FAILURE_ENDPOINTS[reason];
-    expectedFailures.set(endpoint, (expectedFailures.get(endpoint) ?? 0) + 1);
     onExpectedFailure?.(reason);
   };
 
   const assertNoFailures = (): void => {
-    const current = captureFailedCounts(sdk);
+    const current = captureReportedFailureCounts(sdk);
     const problems: string[] = [];
     for (const [endpoint, failed] of current) {
       const baseline = baselineFailed.get(endpoint) ?? 0;
-      const expected = expectedFailures.get(endpoint) ?? 0;
-      const unexpected = failed - baseline - expected;
+      const unexpected = failed - baseline;
       if (unexpected > 0) {
         problems.push(`${endpoint} failed ${unexpected} time(s)`);
       }

@@ -1,3 +1,4 @@
+import type { HttpOperation } from "@tearleads/validators/operation";
 import type { ApiRequestRuntime } from "./apiRequestRuntime";
 import { renewalUnlessAborted } from "./sessionRefresh";
 import { retiredRequest } from "./sessionResponse";
@@ -23,6 +24,7 @@ export class PrincipalHistoryRequestContext {
     private readonly method: HttpMethod,
     private readonly path: string,
     options: RequestResultOptions | undefined,
+    private readonly operation: Pick<HttpOperation, "method" | "path">,
     // Requests of one operation share the identity they started under.
     private readonly identity = PrincipalHistoryRequestContext.captureIdentity(
       runtime,
@@ -53,6 +55,7 @@ export class PrincipalHistoryRequestContext {
       this.method,
       this.path,
       options,
+      this.operation,
       this.identity,
       this.readOnly,
     );
@@ -124,6 +127,7 @@ export class PrincipalHistoryRequestContext {
           ? "Principal history request timed out"
           : "Principal history request was cancelled",
       method: this.method,
+      operation: this.operation,
       options: {
         ...this.options,
         reportErrors:
