@@ -30,6 +30,7 @@ import {
   type DocumentStoreSyncGeneration,
   isDocumentStoreSyncGenerationCurrent,
 } from "../sync/syncGeneration";
+import { restoreMissingDocumentAttachments } from "./restoreAttachments";
 
 // Fixed literal: a reported message must never carry document content.
 const RESTORE_FAILURE_MESSAGE = "Documents: content restore failed";
@@ -202,5 +203,18 @@ export async function restoreDocumentStoreContent(
         settleDocumentLocalWrite(state, writeGeneration);
       }),
   );
+  if (restored && content.attachments && content.attachments.length > 0) {
+    try {
+      await restoreMissingDocumentAttachments(
+        state,
+        scheduleSync,
+        content.attachments,
+        writeGeneration,
+        options,
+      );
+    } catch (error) {
+      reportDocumentStoreWriteFailure(state, RESTORE_FAILURE_MESSAGE, error);
+    }
+  }
   return restored;
 }

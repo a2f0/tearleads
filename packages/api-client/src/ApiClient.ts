@@ -187,9 +187,13 @@ export class ApiClient extends ApiClientAreas {
   uploadMultipartBlobPartBytes = this.blobs.uploadMultipartBlobPartBytes;
   readonly supportsBoundedAttachmentReads = this.context.streamingDownloads;
   getBlobBytes = this.blobs.getBlobBytes;
+  getRecoverableDocumentAttachmentBytes =
+    this.blobs.getRecoverableDocumentAttachmentBytes;
   bindBlobAttachment = this.blobs.bindBlobAttachment;
   detachBlobAttachment = this.blobs.detachBlobAttachment;
   listDocumentAttachments = this.blobs.listDocumentAttachments;
+  listRecoverableDocumentAttachments =
+    this.blobs.listRecoverableDocumentAttachments;
 
   // Writer projections and their cache invalidation.
   getContainerWriterProjection = this.projections.getContainerWriterProjection;

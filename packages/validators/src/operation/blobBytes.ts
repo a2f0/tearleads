@@ -71,7 +71,7 @@ const NonNegativeIntegerHeaderViewSchema = registerJsonSchemaFragment(
   { maxLength: 16, pattern: "^[0-9]+$", type: "string" },
 );
 
-const safeIntegerHeaderRuntimeRefinement = {
+export const safeIntegerHeaderRuntimeRefinement = {
   description: "Blob byte length headers decode to JavaScript safe integers",
   id: "blobs.bytes.safeIntegerHeader",
 } as const;

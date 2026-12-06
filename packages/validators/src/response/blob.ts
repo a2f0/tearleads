@@ -120,7 +120,7 @@ const BlobWriteAuthorizationResponseSchema = loosePlainObject({
   targets: arraySchema(plainObjectSchema).optional(),
 });
 
-export const BlobAttachmentSummarySchema = loosePlainObject({
+const blobAttachmentSummaryShape = {
   bindingEvent: AccessEventBundleWireResponseSchema,
   bindingId: z.string(),
   blobId: z.string(),
@@ -131,7 +131,11 @@ export const BlobAttachmentSummarySchema = loosePlainObject({
   slotId: z.string(),
   writeAuthorization: BlobWriteAuthorizationResponseSchema,
   writeHeader: plainObjectSchema,
-});
+};
+
+export const BlobAttachmentSummarySchema = loosePlainObject(
+  blobAttachmentSummaryShape,
+);
 
 export type BlobAttachmentSummary = z.infer<typeof BlobAttachmentSummarySchema>;
 
@@ -141,6 +145,23 @@ export const ListDocumentAttachmentsResponseSchema = arraySchema(
 
 export type ListDocumentAttachmentsResponse = z.infer<
   typeof ListDocumentAttachmentsResponseSchema
+>;
+
+export const RecoverableBlobAttachmentSummarySchema = loosePlainObject({
+  ...blobAttachmentSummaryShape,
+  detachedAt: nonEmptyStringSchema,
+});
+
+export type RecoverableBlobAttachmentSummary = z.infer<
+  typeof RecoverableBlobAttachmentSummarySchema
+>;
+
+export const ListRecoverableDocumentAttachmentsResponseSchema = arraySchema(
+  RecoverableBlobAttachmentSummarySchema,
+);
+
+export type ListRecoverableDocumentAttachmentsResponse = z.infer<
+  typeof ListRecoverableDocumentAttachmentsResponseSchema
 >;
 
 /**

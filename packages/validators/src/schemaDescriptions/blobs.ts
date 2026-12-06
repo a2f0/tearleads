@@ -21,10 +21,12 @@ import {
   BlobMutationFailureResponseSchema,
   InitiateMultipartBlobStageResponseSchema,
   ListDocumentAttachmentsResponseSchema,
+  ListRecoverableDocumentAttachmentsResponseSchema,
   MultipartBlobStageConflictErrorResponseSchema,
   MultipartBlobStageNotFoundErrorResponseSchema,
   MultipartBlobStagePartSchema,
   MultipartBlobStageStatusResponseSchema,
+  RecoverableBlobAttachmentSummarySchema,
   SyncWatermarkSchema,
 } from "../response";
 import {
@@ -301,6 +303,26 @@ describeSchema(
 describeSchema(
   ListDocumentAttachmentsResponseSchema,
   "A document's active attachment bindings.",
+);
+
+describeSchema(
+  RecoverableBlobAttachmentSummarySchema,
+  "One detached attachment binding whose encrypted blob remains within the retention grace period, with everything a writer needs to verify and decrypt it.",
+  {
+    bindingEvent: "The signed `attachment.bind` event.",
+    detachedAt: "ISO-8601 timestamp when the attachment binding was detached.",
+    documentManifestHash:
+      "Document link-set manifest head the binding was made under.",
+    previousBindingId: "Binding this one replaced, or null.",
+    writeAuthorization:
+      "Key targets the blob's write was authorized against. Its `targets` are omitted when its `blobKeyTargetHash` equals `blobKekTargets.blobKeyTargetHash`; the reader refills them from `blobKekTargets.targets` and re-hashes them.",
+    writeHeader: "The blob's signed write header.",
+  },
+);
+
+describeSchema(
+  ListRecoverableDocumentAttachmentsResponseSchema,
+  "A document's detached attachment bindings whose encrypted blobs remain recoverable within the retention grace period, newest detachment first.",
 );
 
 describeSchema(

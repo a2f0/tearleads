@@ -25,6 +25,7 @@ import type {
   DocumentWriterProjectionResponse,
   InitiateMultipartBlobStageResponse,
   ListDocumentAttachmentsResponse,
+  ListRecoverableDocumentAttachmentsResponse,
   MultipartBlobStageStatusResponse,
   UploadMultipartBlobPartResponse,
 } from "@tearleads/validators/response";
@@ -113,6 +114,11 @@ export interface DocumentAttachmentHydrationApi {
     blobId: string,
     options?: BlobDownloadOptions,
   ): Promise<BlobBytesResponse | null>;
+  getRecoverableDocumentAttachmentBytes?(
+    documentId: string,
+    blobId: string,
+    options?: BlobDownloadOptions,
+  ): Promise<BlobBytesResponse | null>;
   getDocumentWriterProjection(
     documentId: string,
     options?: {
@@ -128,6 +134,10 @@ export interface DocumentAttachmentHydrationApi {
       signal?: AbortSignal | undefined;
     },
   ): Promise<ListDocumentAttachmentsResponse | null>;
+  listRecoverableDocumentAttachments?(
+    documentId: string,
+    options?: RequestResultOptions,
+  ): Promise<ListRecoverableDocumentAttachmentsResponse | null>;
 }
 
 export type { BlobContentKeyTarget };

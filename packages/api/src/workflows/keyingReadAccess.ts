@@ -7,7 +7,7 @@ import {
   type ReferencedPrincipalHead,
 } from "@tearleads/crypto";
 import type { ReferencedPrincipalStateResponse } from "@tearleads/validators/response";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import {
   getAccessManifestBundle,
   getCurrentAccessManifestHead,
@@ -223,12 +223,13 @@ export async function resolveReadableContainerAccessBatch(input: {
   /** Policies this request already verified, reused instead of reloaded. */
   readonly evidence?: readonly PrincipalPolicyAuthorization[];
   readonly executor: DatabaseSession;
+  readonly minimumAccessLevel?: "read" | "write";
   readonly userId: string;
 }): Promise<Map<string, ReadableContainerAccessResult>> {
   const results = await resolveContainerAccessProjectionBatch({
     containerIds: input.containerIds,
     executor: input.executor,
-    minimumAccessLevel: "read",
+    minimumAccessLevel: input.minimumAccessLevel ?? "read",
     userId: input.userId,
     ...(input.context ? { context: input.context } : {}),
     ...(input.evidence ? { evidence: input.evidence } : {}),
@@ -246,6 +247,7 @@ export async function resolveReadableDocumentAccess(input: {
   readonly context?: ContainerWriterProjectionContext;
   readonly documentId: string;
   readonly executor: DatabaseSession;
+  readonly minimumAccessLevel?: "read" | "write";
   readonly userId: string;
 }): Promise<DocumentReadAccess> {
   const context =
@@ -261,6 +263,7 @@ export async function resolveReadableDocumentAccess(input: {
     containerIds: linkSet.state.linkedContainerIds,
     context,
     executor: input.executor,
+    minimumAccessLevel: input.minimumAccessLevel ?? "read",
     userId: input.userId,
   });
   const accessPaths: ContainerAccessProjection[] = [];
@@ -290,6 +293,60 @@ export async function resolveReadableDocumentAccess(input: {
     referencedPrincipals:
       collectReferencedPrincipalsFromContainerAccess(accessPaths),
   };
+}
+
+export function resolveWritableDocumentAccess(input: {
+  readonly context?: ContainerWriterProjectionContext;
+  readonly documentId: string;
+  readonly executor: DatabaseSession;
+  readonly userId: string;
+}): Promise<DocumentReadAccess> {
+  return resolveReadableDocumentAccess({
+    ...input,
+    minimumAccessLevel: "write",
+  });
+}
+
+/**
+ * Resolves write access on `documentId` first, then verifies that `blobId`
+ * has a detached attachment binding on that document whose `blobs` row still
+ * survives in the retention grace period.
+ */
+export async function resolveRecoverableDocumentBlobAccess(input: {
+  readonly blobId: string;
+  readonly documentId: string;
+  readonly executor: DatabaseSession;
+  readonly userId: string;
+}): Promise<ReadableBlobRow> {
+  await resolveWritableDocumentAccess({
+    documentId: input.documentId,
+    executor: input.executor,
+    userId: input.userId,
+  });
+
+  const [row] = await input.executor
+    .select({
+      blobId: blobs.id,
+      byteLength: blobs.byteLength,
+      sha256: blobs.sha256,
+      storageKey: blobs.storageKey,
+    })
+    .from(attachmentBindings)
+    .innerJoin(blobs, eq(blobs.id, attachmentBindings.blobId))
+    .where(
+      and(
+        eq(attachmentBindings.documentId, input.documentId),
+        eq(attachmentBindings.blobId, input.blobId),
+        isNotNull(attachmentBindings.detachedAt),
+      ),
+    )
+    .limit(1);
+
+  if (!row) {
+    throw new KeyingReadAccessError("Blob not found", 404);
+  }
+
+  return row;
 }
 
 /** The blob row each binding names, read with the bindings in one query. */
