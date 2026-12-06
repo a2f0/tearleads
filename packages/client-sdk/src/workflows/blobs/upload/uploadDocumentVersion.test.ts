@@ -17,6 +17,7 @@ import { documentVerdictJudge } from "../../../data/documents/shared/sync/docume
 import { ensureDocumentTables } from "../../../data/persistence/documents/records";
 import { readProcessedCursorForVersion } from "../../documents/sync/processedCursor";
 import { MAX_DOCUMENT_VERSION_REFRESHES } from "./bindAtDocumentVersion";
+import { BLOB_BIND_TRACE_PATTERN } from "./bindTrace";
 
 // Only its presence on the wire matters here; the API validates the content.
 const documentSync = {
@@ -64,6 +65,7 @@ async function uploadAtDocumentVersions(input: {
   const { getAssembledBytes: _bytes, ...multipartApi } = multipart;
   const binds: BlobAttachmentBindRequest[] = [];
   const checks: boolean[] = [];
+  const logs: string[] = [];
   const reported: string[] = [];
   let recordedFailure:
     | ((typeof documentChanged | typeof bindingChanged) & {
@@ -114,6 +116,7 @@ async function uploadAtDocumentVersions(input: {
       },
       encapsulationSecretKey: secretKey,
       execSql,
+      log: (message) => logs.push(message),
       processedCursorFor: (cursorInput) =>
         readProcessedCursorForVersion(execSql, cursorInput),
     }).uploadDocumentAttachment({
@@ -131,7 +134,15 @@ async function uploadAtDocumentVersions(input: {
         return input.versions[checks.length - 1] ?? null;
       },
     });
-    return { binds, checks, reported, uploaded };
+    return {
+      binds,
+      blobId,
+      checks,
+      documentId: writerProjection.documentId,
+      logs,
+      reported,
+      uploaded,
+    };
   } finally {
     close();
   }
@@ -263,4 +274,42 @@ test("each bind carries the processed cursor its version covers, and only that o
     throughUpdateId,
   ]);
   expect(uploaded?.request.processedThroughUpdateId).toBe(throughUpdateId);
+});
+
+test("failed binds emit anchored clipboard-safe trace lines with their recovery action", async () => {
+  const retried = await uploadAtDocumentVersions({
+    refusals: 1,
+    versions: ["checked", "pulled"],
+  });
+  expect(retried.logs).toEqual([
+    `Documents: blob bind failed document=${retried.documentId} blob=${retried.blobId} status=409 code=attachment_document_changed carried=false action=retry`,
+  ]);
+  expect(retried.logs[0]?.replace(/^Documents: /u, "")).toMatch(
+    BLOB_BIND_TRACE_PATTERN,
+  );
+
+  const carriedRefused = await uploadAtDocumentVersions({
+    carry: true,
+    refusal: bindingChanged,
+    refusals: 2,
+    versions: ["checked"],
+  });
+  expect(carriedRefused.logs).toEqual([
+    `Documents: blob bind failed document=${carriedRefused.documentId} blob=${carriedRefused.blobId} status=409 code=none carried=true action=retry-without-sync`,
+    `Documents: blob bind failed document=${carriedRefused.documentId} blob=${carriedRefused.blobId} status=409 code=none carried=false action=stop`,
+  ]);
+  for (const entry of carriedRefused.logs) {
+    expect(entry.replace(/^Documents: /u, "")).toMatch(BLOB_BIND_TRACE_PATTERN);
+  }
+
+  const exhausted = await uploadAtDocumentVersions({
+    refusals: MAX_DOCUMENT_VERSION_REFRESHES + 1,
+    versions: Array.from(
+      { length: MAX_DOCUMENT_VERSION_REFRESHES + 1 },
+      (_, index) => `v-${index}`,
+    ),
+  });
+  expect(exhausted.logs.at(-1)).toBe(
+    `Documents: blob bind failed document=${exhausted.documentId} blob=${exhausted.blobId} status=409 code=attachment_document_changed carried=false action=stop`,
+  );
 });
