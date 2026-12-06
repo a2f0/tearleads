@@ -34,6 +34,31 @@ export interface DocumentMutationOptions extends DocumentMutationGuard {
   deferRemoteSync?: boolean | undefined;
 }
 
+/** Outcome of best-effort attachment recovery during `DocumentStore.restoreContent`. */
+export interface DocumentAttachmentRestoreResult {
+  readonly failedCount: number;
+  readonly missingCount: number;
+  readonly recoveredCount: number;
+}
+
+export interface DocumentRestoreOptions extends DocumentMutationGuard {
+  /**
+   * Guard checked while recovering and re-attaching missing attachments after
+   * the text/fields restore has already committed. Defaults to `stillCurrent`
+   * when omitted; UI callers whose `stillCurrent` tracks panel mount state can
+   * pass a document-scope-only guard so closing the history panel does not
+   * silently abort attachment recovery.
+   */
+  attachmentStillCurrent?: (() => boolean) | undefined;
+  /**
+   * Invoked once attachment recovery settles when `content.attachments` had
+   * missing or replaced slots, allowing callers to report partial recovery.
+   */
+  onAttachmentsRestored?:
+    | ((result: DocumentAttachmentRestoreResult) => void)
+    | undefined;
+}
+
 export interface DocumentStoreOpenOptions {
   /**
    * The caller attaches a file immediately after creating the document. The
@@ -201,7 +226,7 @@ export interface DocumentStore {
    */
   restoreContent: (
     content: DocumentRestoreContent,
-    options?: DocumentMutationGuard | undefined,
+    options?: DocumentRestoreOptions | undefined,
   ) => Promise<boolean>;
   /** Pull remote document updates even when no websocket event marked it dirty. */
   requestRemoteSync: () => void;

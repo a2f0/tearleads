@@ -41,11 +41,15 @@ export const EXPLORER_DOCUMENT_HISTORY_LABELS = {
   documentHistoryPreviousAction: "Previous change",
   documentHistoryReloadAction: "Load newer edits",
   documentHistoryRestoreAction: "Restore this version",
+  documentHistoryRestoreAttachmentsPartial: (failedCount: number) =>
+    failedCount === 1
+      ? "Restored this version, but 1 attachment could not be recovered."
+      : `Restored this version, but ${failedCount} attachments could not be recovered.`,
   documentHistoryRestoreCancel: "Cancel",
   documentHistoryRestoreConfirm: "Restore",
   /** Null while the version's time is not known yet. */
   documentHistoryRestoreMessage: (versionTime: string | null) =>
-    `The document's text, fields, and rows go back to how they were ${versionTime === null ? "in this version" : `at ${versionTime}`}. Attachments are not changed. Today's version stays in History, so this can be undone.`,
+    `The document's text, fields, and rows go back to how they were ${versionTime === null ? "in this version" : `at ${versionTime}`}. Missing attachments from this version are restored when still available; other attachments are kept. Today's version stays in History, so this can be undone.`,
   documentHistoryRestoreRefused: "This version could not be restored.",
   documentHistoryRestoreTitle: "Restore this version?",
   documentHistoryRowsAddedOne: "Added a row",

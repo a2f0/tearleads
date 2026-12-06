@@ -6,7 +6,10 @@ import {
 import { createPendingUpdateFields } from "../../../../data/documents/documentSync";
 import type { DocumentRecord } from "../../../../workflows/documents";
 import { requestDocumentStoreSync } from "../../registry";
-import type { DocumentMutationGuard } from "../../types";
+import type {
+  DocumentMutationGuard,
+  DocumentRestoreOptions,
+} from "../../types";
 import { ensureDocumentStoreReady } from "../initialization";
 import { chainQueuedWrite } from "../localWriteQueue";
 import { settleDocumentLocalWrite } from "../mutations";
@@ -32,8 +35,10 @@ import {
 } from "../sync/syncGeneration";
 import { restoreMissingDocumentAttachments } from "./restoreAttachments";
 
-// Fixed literal: a reported message must never carry document content.
+// Fixed literals: reported messages must never carry document or file content.
 const RESTORE_FAILURE_MESSAGE = "Documents: content restore failed";
+const ATTACHMENT_RESTORE_FAILURE_MESSAGE =
+  "Documents: attachment restore failed";
 
 /**
  * Leads the commit message of every restore. The rest of the message is
@@ -166,7 +171,7 @@ export async function restoreDocumentStoreContent(
   state: DocumentStoreState,
   scheduleSync: () => void,
   content: DocumentRestoreContent,
-  options: DocumentMutationGuard = {},
+  options: DocumentRestoreOptions = {},
 ): Promise<boolean> {
   let ready: boolean;
   try {
@@ -208,15 +213,27 @@ export async function restoreDocumentStoreContent(
   );
   if (restored && content.attachments && content.attachments.length > 0) {
     try {
-      await restoreMissingDocumentAttachments(
+      const attachmentResult = await restoreMissingDocumentAttachments(
         state,
         scheduleSync,
         content.attachments,
         writeGeneration,
         options,
       );
+      if (attachmentResult.missingCount > 0) {
+        options.onAttachmentsRestored?.(attachmentResult);
+      }
     } catch (error) {
-      reportDocumentStoreWriteFailure(state, RESTORE_FAILURE_MESSAGE, error);
+      reportDocumentStoreWriteFailure(
+        state,
+        ATTACHMENT_RESTORE_FAILURE_MESSAGE,
+        error,
+      );
+      options.onAttachmentsRestored?.({
+        failedCount: content.attachments.length,
+        missingCount: content.attachments.length,
+        recoveredCount: 0,
+      });
     }
   }
   return restored;

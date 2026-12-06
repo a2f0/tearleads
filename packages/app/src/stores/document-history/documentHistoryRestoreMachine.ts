@@ -8,6 +8,8 @@
  * - `restoring`: the write is in flight.
  * - `refused`: the last restore did not persist (the document could not be
  *   written, or the request was superseded).
+ * - `attachments_partial`: text/fields restored, but one or more missing
+ *   attachments from that stop could not be recovered.
  */
 export type DocumentHistoryRestoreState =
   | { readonly status: "idle" }
@@ -22,7 +24,11 @@ export type DocumentHistoryRestoreState =
       readonly run: number;
       readonly status: "restoring";
     }
-  | { readonly status: "refused" };
+  | { readonly status: "refused" }
+  | {
+      readonly failedCount: number;
+      readonly status: "attachments_partial";
+    };
 
 export type DocumentHistoryRestoreEvent =
   | {
@@ -33,11 +39,12 @@ export type DocumentHistoryRestoreEvent =
   | { readonly type: "cancelled" }
   | { readonly run: number; readonly type: "confirmed" }
   | {
+      readonly failedAttachments?: number;
       readonly restored: boolean;
       readonly run: number;
       readonly type: "finished";
     }
-  /** The user moved to another stop: a refusal no longer describes it. */
+  /** The user moved to another stop: a refusal or warning no longer describes it. */
   | { readonly type: "stop-changed" };
 
 export const IDLE_DOCUMENT_HISTORY_RESTORE: DocumentHistoryRestoreState = {
@@ -62,9 +69,14 @@ export function transitionDocumentHistoryRestore(
 ): DocumentHistoryRestoreState {
   if (state.status === "restoring") {
     if (event.type !== "finished" || event.run !== state.run) return state;
-    return event.restored
-      ? IDLE_DOCUMENT_HISTORY_RESTORE
-      : { status: "refused" };
+    if (!event.restored) return { status: "refused" };
+    if (event.failedAttachments && event.failedAttachments > 0) {
+      return {
+        failedCount: event.failedAttachments,
+        status: "attachments_partial",
+      };
+    }
+    return IDLE_DOCUMENT_HISTORY_RESTORE;
   }
   switch (event.type) {
     case "requested":

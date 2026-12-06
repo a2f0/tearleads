@@ -255,9 +255,9 @@ function nextRecoverablePageCursor(
   page: ReadonlyArray<RecoverableBlobAttachmentSummary>,
   previous: RecoverablePageCursor | null,
 ): RecoverablePageCursor | null {
-  if (page.length < MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE) {
-    return null;
-  }
+  // Continue paging until an empty page or a non-advancing cursor rather than
+  // stopping on `page.length < pageLimit`, so a racing GC/rewrap drop inside a
+  // page never hides older recoverable bindings behind a short page.
   const last = page.at(-1);
   if (!last || last.bindingId === previous?.afterBindingId) return null;
   return { afterBindingId: last.bindingId, beforeDetachedAt: last.detachedAt };

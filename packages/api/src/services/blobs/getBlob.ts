@@ -1,10 +1,10 @@
 import type { BlobDownloadResponse } from "@tearleads/validators/operation";
 import type { BlobObjectReadStream } from "../../adapters/blobObjectStore";
+import { resolveRecoverableDocumentBlobAccess } from "../../workflows/blobs/recoverableAttachmentAccess";
 import {
   KeyingReadAccessError,
   type ReadableBlobRow,
   resolveReadableBlobAccess,
-  resolveRecoverableDocumentBlobAccess,
 } from "../../workflows/keyingReadAccess";
 import type { ApiServiceRuntime } from "../runtime";
 

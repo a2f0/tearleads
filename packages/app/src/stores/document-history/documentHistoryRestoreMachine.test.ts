@@ -39,6 +39,22 @@ test("a restore that did not persist is reported as refused", () => {
   );
 });
 
+test("a restore with unrecovered attachments reports partial recovery and clears on stop change", () => {
+  const partial = run(RESTORING, {
+    failedAttachments: 2,
+    restored: true,
+    run: 1,
+    type: "finished",
+  });
+  expect(partial).toEqual({ failedCount: 2, status: "attachments_partial" });
+  expect(run(partial, { type: "stop-changed" })).toBe(
+    IDLE_DOCUMENT_HISTORY_RESTORE,
+  );
+  expect(
+    run(partial, { index: 1, type: "requested", versionTime: null }),
+  ).toEqual({ index: 1, status: "confirming", versionTime: null });
+});
+
 test("cancelling or moving to another stop abandons a confirmation", () => {
   expect(run(CONFIRMING, { type: "cancelled" })).toBe(
     IDLE_DOCUMENT_HISTORY_RESTORE,

@@ -287,4 +287,41 @@ test("recoverDetachedDocumentAttachmentBlobs paginates past >500 junk detached b
   expect(Array.from(recovered[0]?.bytes ?? [])).toEqual(
     Array.from(fixture.bytes),
   );
+
+  // Also prove a short page (< 100 rows, e.g. due to concurrent GC dropping
+  // rows mid-request) does NOT stop pagination prematurely.
+  let shortPageCalls = 0;
+  const shortPageService = createBlobAttachmentServiceFixture({
+    api: {
+      getDocumentWriterProjection: async () => fixture.writerProjection,
+      getRecoverableDocumentAttachmentBytes: async (_documentId, blobId) =>
+        createBlobBytesResponse({
+          blobId,
+          encryptedBytes: fixture.stagedBlob.encryptedBytes,
+          sha256: fixture.stagedBlob.sha256,
+        }),
+      listRecoverableDocumentAttachments: async (_documentId, options) => {
+        shortPageCalls += 1;
+        if (!options?.afterBindingId) {
+          // Page 1 returns just 1 mismatched row (< 100).
+          return allBindings.slice(0, 1);
+        }
+        if (options.afterBindingId === allBindings[0]?.bindingId) {
+          // Page 2 returns the genuine match behind the short page.
+          return [genuine];
+        }
+        return [];
+      },
+    },
+    encapsulationSecretKey: fixture.secretKey,
+    execSql: fixture.execSql,
+  });
+  const shortRecovered =
+    await recoverDetachedDocumentAttachmentBlobsFromService(shortPageService, {
+      attachments: [fixture.attachment],
+      documentId: fixture.writerProjection.documentId,
+      resolveProjectionUserKey: fixture.resolveProjectionUserKey,
+    });
+  expect(shortPageCalls).toBe(2);
+  expect(shortRecovered).toHaveLength(1);
 });

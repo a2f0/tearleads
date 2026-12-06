@@ -265,20 +265,36 @@ test("restoreContent performs partial remote recovery and aborts cleanly if stil
   expect(liveAttachments(aborted.state)).toEqual([]);
 
   // 2. Partial recovery on the same store: available attachment restores while
-  // pruned one skips without breaking text restore.
+  // pruned one skips without breaking text restore, and onAttachmentsRestored
+  // reports the exact partial outcome.
   expireDuringDownload = false;
   current = true;
+  const attachmentOutcomes: Array<{
+    readonly failedCount: number;
+    readonly missingCount: number;
+    readonly recoveredCount: number;
+  }> = [];
   expect(
-    await restoreDocumentStoreContent(aborted.state, noop, {
-      attachments: [fixture.attachment, prunedTarget],
-      rows: [],
-      structuredFields: {},
-      text: "partial restored",
-    }),
+    await restoreDocumentStoreContent(
+      aborted.state,
+      noop,
+      {
+        attachments: [fixture.attachment, prunedTarget],
+        rows: [],
+        structuredFields: {},
+        text: "partial restored",
+      },
+      {
+        onAttachmentsRestored: (result) => attachmentOutcomes.push(result),
+      },
+    ),
   ).toBe(true);
   expect(aborted.state.snapshot.text).toBe("partial restored");
   expect(liveAttachments(aborted.state).map((item) => item.slotId)).toEqual([
     fixture.attachment.slotId,
+  ]);
+  expect(attachmentOutcomes).toEqual([
+    { failedCount: 1, missingCount: 2, recoveredCount: 1 },
   ]);
 });
 

@@ -89,7 +89,17 @@ export function DocumentHistoryRestore(params: {
     const run = currentRun.current;
     send({ run, type: "confirmed" });
     const confirmedScope = writeScope;
+    let failedAttachments = 0;
     restoreContent(view, {
+      // Once the text restore has committed, closing the history panel must
+      // not silently cancel attachment recovery; only a read-only transition
+      // or document write-scope change revokes attachment recovery authority.
+      attachmentStillCurrent: () =>
+        admission.current.canWrite &&
+        admission.current.writeScope === confirmedScope,
+      onAttachmentsRestored: (result) => {
+        failedAttachments = result.failedCount;
+      },
       // The write waits behind others. By the time it runs, the user may have
       // left, the document may have become read-only (moved to the Trash), or
       // the database, account, or keys may have changed: none may land it.
@@ -101,8 +111,8 @@ export function DocumentHistoryRestore(params: {
     }).then(
       (restored) => {
         if (!mounted.current) return;
-        send({ restored, run, type: "finished" });
-        if (restored) onRestored();
+        send({ failedAttachments, restored, run, type: "finished" });
+        if (restored && failedAttachments === 0) onRestored();
       },
       () => {
         if (mounted.current) send({ restored: false, run, type: "finished" });
@@ -124,6 +134,13 @@ export function DocumentHistoryRestore(params: {
       {state.status === "refused" ? (
         <MiniAppStatus as="span" tone="error">
           {EXPLORER_LABELS.documentHistoryRestoreRefused}
+        </MiniAppStatus>
+      ) : null}
+      {state.status === "attachments_partial" ? (
+        <MiniAppStatus as="span" tone="error">
+          {EXPLORER_LABELS.documentHistoryRestoreAttachmentsPartial(
+            state.failedCount,
+          )}
         </MiniAppStatus>
       ) : null}
       {state.status === "confirming" ? (
