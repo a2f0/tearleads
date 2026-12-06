@@ -8,13 +8,16 @@ import {
   computeBlobAccessManifestHash,
   type WriteHeader,
 } from "@tearleads/crypto";
-import { MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE } from "@tearleads/validators/operation";
+import {
+  isRecoverableBeforeDetachedAt,
+  MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE,
+} from "@tearleads/validators/operation";
 import type {
   BlobKekTargetsResponse,
   ListRecoverableDocumentAttachmentsResponse,
   RecoverableBlobAttachmentSummary,
 } from "@tearleads/validators/response";
-import { and, asc, desc, eq, gt, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, lt, or, sql } from "drizzle-orm";
 import { getStoredAccessEvents } from "../../access/read/accessManifestStore";
 import {
   getLatestBlobContentKeyBundles,
@@ -28,6 +31,7 @@ import {
 } from "../blobs/mutations/records";
 import {
   KeyingReadAccessError,
+  recoverableAttachmentBindingHasMaterialSql,
   resolveWritableDocumentAccess,
 } from "../keyingReadAccess";
 import { ListDocumentAttachmentsError } from "./listDocumentAttachments";
@@ -117,16 +121,15 @@ async function resolveRecoverableBlobKekTargets(input: {
   };
 }
 
-function parseBeforeDetachedAt(value: string | undefined): Date | null {
+function parseBeforeDetachedAt(value: string | undefined): string | null {
   if (value === undefined) return null;
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
+  if (!isRecoverableBeforeDetachedAt(value)) {
     throw new ListDocumentAttachmentsError(
       "Invalid beforeDetachedAt timestamp",
       400,
     );
   }
-  return parsed;
+  return value;
 }
 
 function buildCursorPredicate(input: {
@@ -135,17 +138,24 @@ function buildCursorPredicate(input: {
   readonly documentId: string;
 }) {
   const { afterBindingId, documentId } = input;
-  const fallbackDetachedAt = parseBeforeDetachedAt(input.beforeDetachedAt);
+  const fallbackIso = parseBeforeDetachedAt(input.beforeDetachedAt);
+  // Convert ISO-8601 (with up to microsecond precision and explicit offset) to
+  // a UTC `timestamp without time zone` so comparisons against `detached_at`
+  // preserve microseconds and never depend on the session TimeZone.
+  const fallbackTimestamp =
+    fallbackIso === null
+      ? null
+      : sql`(${fallbackIso}::timestamptz AT TIME ZONE 'UTC')`;
   if (afterBindingId === undefined) {
-    return fallbackDetachedAt === null
+    return fallbackTimestamp === null
       ? undefined
-      : lt(attachmentBindings.detachedAt, fallbackDetachedAt);
+      : lt(attachmentBindings.detachedAt, fallbackTimestamp);
   }
   const anchorSubquery = sql`(SELECT ab."detached_at" FROM "attachment_bindings" AS ab WHERE ab."document_id" = ${documentId} AND ab."id" = ${afterBindingId} AND ab."detached_at" IS NOT NULL LIMIT 1)`;
   const anchorTime =
-    fallbackDetachedAt === null
+    fallbackTimestamp === null
       ? anchorSubquery
-      : sql`COALESCE(${anchorSubquery}, ${fallbackDetachedAt.toISOString()}::timestamptz)`;
+      : sql`COALESCE(${anchorSubquery}, ${fallbackTimestamp})`;
   return or(
     lt(attachmentBindings.detachedAt, anchorTime),
     and(
@@ -172,6 +182,7 @@ function loadRecoverableAttachmentRows(
       bindingId: attachmentBindings.id,
       blobId: attachmentBindings.blobId,
       detachedAt: attachmentBindings.detachedAt,
+      detachedAtIso: sql<string>`to_char(${attachmentBindings.detachedAt}, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
       documentManifestHash: attachmentBindings.documentManifestHash,
       previousBindingId: attachmentBindings.previousBindingId,
       slotId: attachmentBindings.slotId,
@@ -181,7 +192,7 @@ function loadRecoverableAttachmentRows(
     .where(
       and(
         eq(attachmentBindings.documentId, input.documentId),
-        isNotNull(attachmentBindings.detachedAt),
+        recoverableAttachmentBindingHasMaterialSql(executor),
         input.slotId === undefined
           ? undefined
           : eq(attachmentBindings.slotId, input.slotId),
@@ -251,7 +262,7 @@ async function buildRecoverableAttachmentSummary(input: {
     blobId: row.blobId,
     blobKekTargets,
     contentKeyBundle: toContentKeyBundleResponse(contentKeyBundle),
-    detachedAt: row.detachedAt.toISOString(),
+    detachedAt: row.detachedAtIso,
     documentManifestHash: row.documentManifestHash,
     previousBindingId: row.previousBindingId,
     slotId: row.slotId,

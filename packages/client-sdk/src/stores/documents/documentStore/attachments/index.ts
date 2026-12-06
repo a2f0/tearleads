@@ -155,6 +155,63 @@ function isSlotAttachmentWriteCurrent(
   );
 }
 
+async function rollbackStagedSlotAttachment(input: {
+  readonly generation: NonNullable<
+    ReturnType<typeof captureDocumentStoreSyncGeneration>
+  >;
+  readonly pendingAttachments: ReadonlyArray<PendingAttachmentRecord>;
+  readonly rollbackSnapshot: Uint8Array;
+  readonly state: DocumentStoreState;
+  readonly restoreDoc?: boolean;
+}) {
+  await deleteUnreferencedStagedAttachmentBytes({
+    generation: input.generation,
+    pendingAttachments: input.pendingAttachments,
+    state: input.state,
+  });
+  if (input.restoreDoc !== false) {
+    await restoreFailedAttachmentMutation({
+      generation: input.generation,
+      rollbackSnapshot: input.rollbackSnapshot,
+      state: input.state,
+    });
+  }
+}
+
+async function stageSlotAttachmentOrRollback(input: {
+  readonly file: DocumentAttachmentUpload;
+  readonly generation: NonNullable<
+    ReturnType<typeof captureDocumentStoreSyncGeneration>
+  >;
+  readonly pendingAttachment: PendingAttachmentRecord;
+  readonly rollbackSnapshot: Uint8Array;
+  readonly state: DocumentStoreState;
+}) {
+  try {
+    const staged = await stagePendingAttachments({
+      files: [input.file],
+      generation: input.generation,
+      pendingAttachments: [input.pendingAttachment],
+      state: input.state,
+    });
+    if (!staged) {
+      await restoreFailedAttachmentMutation({
+        generation: input.generation,
+        rollbackSnapshot: input.rollbackSnapshot,
+        state: input.state,
+      });
+    }
+    return staged;
+  } catch (error) {
+    await restoreFailedAttachmentMutation({
+      generation: input.generation,
+      rollbackSnapshot: input.rollbackSnapshot,
+      state: input.state,
+    });
+    throw error;
+  }
+}
+
 async function persistSlotAttachmentFile(
   state: DocumentStoreState,
   slotId: string,
@@ -185,7 +242,6 @@ async function persistSlotAttachmentFile(
   const attachmentUpdate = pendingDeltaSinceBase(state, currentDoc);
   const coveredVersion = encodeVersionVector(currentDoc);
 
-  const storageKey = `${state.localId}-${slotId}-${crypto.randomUUID()}`;
   const pendingAttachment: PendingAttachmentRecord = {
     byteLength: replacementAttachment.byteLength,
     contentSha256: replacementAttachment.contentSha256,
@@ -193,27 +249,23 @@ async function persistSlotAttachmentFile(
     mimeType: replacementAttachment.mimeType,
     name: replacementAttachment.name,
     slotId,
-    storageKey,
+    storageKey: `${state.localId}-${slotId}-${crypto.randomUUID()}`,
   };
-  let staged: Awaited<ReturnType<typeof stagePendingAttachments>>;
-  try {
-    staged = await stagePendingAttachments({
-      files: [file],
+  const staged = await stageSlotAttachmentOrRollback({
+    file,
+    generation,
+    pendingAttachment,
+    rollbackSnapshot,
+    state,
+  });
+  if (!staged) return;
+  if (
+    !isSlotAttachmentWriteCurrent(state, writeGeneration, options) ||
+    state.doc !== currentDoc
+  ) {
+    await rollbackStagedSlotAttachment({
       generation,
-      pendingAttachments: [pendingAttachment],
-      state,
-    });
-  } catch (error) {
-    await restoreFailedAttachmentMutation({
-      generation,
-      rollbackSnapshot,
-      state,
-    });
-    throw error;
-  }
-  if (!staged) {
-    await restoreFailedAttachmentMutation({
-      generation,
+      pendingAttachments: staged.pendingAttachments,
       rollbackSnapshot,
       state,
     });
@@ -229,6 +281,7 @@ async function persistSlotAttachmentFile(
     rollbackSnapshot,
     staged,
     state,
+    stillCurrent: options.stillCurrent,
     writeGeneration,
   });
   if (
@@ -239,9 +292,11 @@ async function persistSlotAttachmentFile(
       persisted,
     )
   ) {
-    await deleteUnreferencedStagedAttachmentBytes({
+    await rollbackStagedSlotAttachment({
       generation,
       pendingAttachments: staged.pendingAttachments,
+      restoreDoc: !persisted,
+      rollbackSnapshot,
       state,
     });
     return;

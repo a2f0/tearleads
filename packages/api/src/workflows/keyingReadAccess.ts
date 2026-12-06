@@ -1,5 +1,10 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
-import { attachmentBindings, blobs } from "@tearleads/api-shared/schema";
+import {
+  accessEvents,
+  attachmentBindings,
+  blobContentWriteHeaders,
+  blobs,
+} from "@tearleads/api-shared/schema";
 import {
   compareCanonicalStrings,
   type DocumentLinkSetManifestState,
@@ -7,7 +12,7 @@ import {
   type ReferencedPrincipalHead,
 } from "@tearleads/crypto";
 import type { ReferencedPrincipalStateResponse } from "@tearleads/validators/response";
-import { and, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, exists, isNotNull, isNull, sql } from "drizzle-orm";
 import {
   getAccessManifestBundle,
   getCurrentAccessManifestHead,
@@ -308,9 +313,61 @@ export function resolveWritableDocumentAccess(input: {
 }
 
 /**
+ * SQL predicate identifying detached `attachment_bindings` rows that hold
+ * complete client-verifiable recovery material (signed binding event, signed
+ * write header, and a wrap target for this binding on the blob's latest
+ * content-key epoch). Shared across the recoverable list, download, and bytes
+ * routes so pagination never truncates behind unrecoverable rows and download
+ * scope matches list scope.
+ */
+export function recoverableAttachmentBindingHasMaterialSql(
+  executor: DatabaseSession,
+) {
+  const hasStoredBindingEvent = exists(
+    executor
+      .select({ one: sql`1` })
+      .from(accessEvents)
+      .where(
+        eq(accessEvents.eventHash, attachmentBindings.attachmentEventHash),
+      ),
+  );
+  const hasStoredWriteHeader = exists(
+    executor
+      .select({ one: sql`1` })
+      .from(blobContentWriteHeaders)
+      .where(eq(blobContentWriteHeaders.recordId, attachmentBindings.blobId)),
+  );
+  const hasLatestEpochBindingTarget = sql`EXISTS (
+    SELECT 1
+    FROM "blob_content_key_epochs" AS bcke
+    INNER JOIN "blob_content_key_targets" AS bckt
+      ON bckt."blob_content_key_epoch_id" = bcke."id"
+      AND bckt."bundle_target_hash" = bcke."target_hash"
+    WHERE bcke."id" = (
+      SELECT latest."id"
+      FROM "blob_content_key_epochs" AS latest
+      WHERE latest."blob_id" = ${attachmentBindings.blobId}
+      ORDER BY latest."content_key_epoch" DESC
+      LIMIT 1
+    )
+      AND bckt."binding_id" = ${attachmentBindings.id}
+      AND bckt."document_id" = ${attachmentBindings.documentId}
+  )`;
+  return and(
+    isNotNull(attachmentBindings.detachedAt),
+    isNotNull(attachmentBindings.attachmentEventHash),
+    isNotNull(attachmentBindings.documentManifestHash),
+    hasStoredBindingEvent,
+    hasStoredWriteHeader,
+    hasLatestEpochBindingTarget,
+  );
+}
+
+/**
  * Resolves write access on `documentId` first, then verifies that `blobId`
  * has a detached attachment binding on that document whose `blobs` row still
- * survives in the retention grace period.
+ * survives and still holds complete recovery material (including a target on
+ * the blob's latest content-key epoch).
  */
 export async function resolveRecoverableDocumentBlobAccess(input: {
   readonly blobId: string;
@@ -337,7 +394,7 @@ export async function resolveRecoverableDocumentBlobAccess(input: {
       and(
         eq(attachmentBindings.documentId, input.documentId),
         eq(attachmentBindings.blobId, input.blobId),
-        isNotNull(attachmentBindings.detachedAt),
+        recoverableAttachmentBindingHasMaterialSql(input.executor),
       ),
     )
     .limit(1);

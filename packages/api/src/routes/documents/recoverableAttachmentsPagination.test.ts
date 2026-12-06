@@ -21,7 +21,7 @@ import {
 } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import { ListRecoverableDocumentAttachmentsResponseSchema } from "@tearleads/validators/response";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import {
   asVerifiedContainerManifest,
@@ -192,18 +192,64 @@ test("recoverable attachment listing paginates past >500 detached rows and filte
     recordId: blob.id,
   });
 
-  // 1. Invalid limit > 100 is rejected with 400.
-  expect(
-    (
-      await route.request(
-        `/documents/${document.id}/attachments/recoverable?limit=101`,
-        { headers },
-      )
-    ).status,
-  ).toBe(400);
+  // Seed 105 NEWER unrecoverable detached bindings (pointing at a blob whose
+  // latest epoch has no target for these bindings, simulating superseded wraps
+  // on a deduplicated blob) so a post-LIMIT filter would return an empty page 1.
+  const [unrecoverableBlob] = await db
+    .insert(blobs)
+    .values({
+      byteLength: 10,
+      sha256: "d".repeat(64),
+      storageKey: `organizations/${organizationId}/blob-stages/${crypto.randomUUID()}`,
+    })
+    .returning({ id: blobs.id });
+  if (!unrecoverableBlob) {
+    throw new Error("Failed to insert unrecoverable fixture blob");
+  }
+  await db.insert(attachmentBindings).values(
+    Array.from({ length: 105 }, (_, index) => ({
+      attachmentEventHash: eventHash,
+      blobId: unrecoverableBlob.id,
+      detachedAt: new Date(baseMs + (index + 60) * 1000),
+      documentId: document.id,
+      documentManifestHash: document.manifestHash,
+      id: crypto.randomUUID(),
+      slotId: "slot-target",
+    })),
+  );
 
-  // 2. Filtering by `slotId=slot-target` finds the oldest binding in 1 query
-  // despite 519 newer flood bindings in `slot-flood`.
+  // 1. Invalid limit > 100 and loose beforeDetachedAt values are rejected 400.
+  for (const invalidQuery of [
+    "limit=101",
+    "beforeDetachedAt=2026",
+    "beforeDetachedAt=1",
+  ]) {
+    expect(
+      (
+        await route.request(
+          `/documents/${document.id}/attachments/recoverable?${invalidQuery}`,
+          { headers },
+        )
+      ).status,
+    ).toBe(400);
+  }
+
+  // 1b. Download and bytes endpoints also return 404 for unrecoverable rows
+  // lacking latest-epoch targets, matching the list route scope.
+  for (const suffix of ["download", "bytes"]) {
+    expect(
+      (
+        await route.request(
+          `/documents/${document.id}/attachments/recoverable/${unrecoverableBlob.id}/${suffix}`,
+          { headers },
+        )
+      ).status,
+    ).toBe(404);
+  }
+
+  // 2. Filtering by `slotId=slot-target` skips all 105 newer unrecoverable rows
+  // in SQL and finds the oldest recoverable binding in 1 query despite 519
+  // newer flood bindings in `slot-flood`.
   const filteredRes = await route.request(
     `/documents/${document.id}/attachments/recoverable?slotId=slot-target`,
     { headers },
@@ -214,8 +260,9 @@ test("recoverable attachment listing paginates past >500 detached rows and filte
   );
   expect(filtered.map((item) => item.bindingId)).toEqual([targetBindingId]);
 
-  // 3. Keyset pagination across all 520 rows returns every binding in strict
-  // descending `detachedAt` order with zero duplicates and reaches #520.
+  // 3. Keyset pagination across all 520 recoverable rows skips the 105 newer
+  // unrecoverable rows in SQL, returns full 100-row pages until the tail, and
+  // reaches #520 with zero duplicates.
   const collectedIds: string[] = [];
   let afterBindingId: string | undefined;
   let beforeDetachedAt: string | undefined;
@@ -244,4 +291,72 @@ test("recoverable attachment listing paginates past >500 detached rows and filte
   expect(collectedIds).toHaveLength(520);
   expect(new Set(collectedIds).size).toBe(520);
   expect(collectedIds.at(-1)).toBe(targetBindingId);
+
+  // 4. Microsecond-precision fallback when the anchor row is deleted by GC
+  // between pages: two rows inside the SAME millisecond must not lose the
+  // older sibling when the newer anchor disappears.
+  const newerMicroId = crypto.randomUUID();
+  const olderMicroId = crypto.randomUUID();
+  await db.insert(attachmentBindings).values([
+    {
+      attachmentEventHash: eventHash,
+      blobId: blob.id,
+      detachedAt: sql`'2026-06-01 12:00:05.123900'::timestamp`,
+      documentId: document.id,
+      documentManifestHash: document.manifestHash,
+      id: newerMicroId,
+      slotId: "slot-micro",
+    },
+    {
+      attachmentEventHash: eventHash,
+      blobId: blob.id,
+      detachedAt: sql`'2026-06-01 12:00:05.123200'::timestamp`,
+      documentId: document.id,
+      documentManifestHash: document.manifestHash,
+      id: olderMicroId,
+      slotId: "slot-micro",
+    },
+  ]);
+  await db.insert(blobContentKeyTargets).values(
+    [newerMicroId, olderMicroId].map((bindingId) => ({
+      ...templateTarget,
+      ...contentKeyEnvelopeFixture("Blob", `wrapped:${bindingId}`),
+      bindingId,
+      blobContentKeyEpochId: epoch.id,
+      bundleTargetHash: currentTargets.blobKeyTargetHash,
+    })),
+  );
+
+  const microPage1Res = await route.request(
+    `/documents/${document.id}/attachments/recoverable?slotId=slot-micro&limit=1`,
+    { headers },
+  );
+  expect(microPage1Res.status).toBe(200);
+  const microPage1 = ListRecoverableDocumentAttachmentsResponseSchema.parse(
+    await microPage1Res.json(),
+  );
+  expect(microPage1).toHaveLength(1);
+  expect(microPage1[0]?.bindingId).toBe(newerMicroId);
+  expect(microPage1[0]?.detachedAt).toBe("2026-06-01T12:00:05.123900Z");
+
+  // Delete the anchor row (simulating GC) before requesting page 2.
+  await db
+    .delete(attachmentBindings)
+    .where(eq(attachmentBindings.id, newerMicroId));
+
+  const microPage2Params = new URLSearchParams({
+    afterBindingId: newerMicroId,
+    beforeDetachedAt: microPage1[0]?.detachedAt ?? "",
+    limit: "1",
+    slotId: "slot-micro",
+  });
+  const microPage2Res = await route.request(
+    `/documents/${document.id}/attachments/recoverable?${microPage2Params.toString()}`,
+    { headers },
+  );
+  expect(microPage2Res.status).toBe(200);
+  const microPage2 = ListRecoverableDocumentAttachmentsResponseSchema.parse(
+    await microPage2Res.json(),
+  );
+  expect(microPage2.map((item) => item.bindingId)).toEqual([olderMicroId]);
 }, 30_000);

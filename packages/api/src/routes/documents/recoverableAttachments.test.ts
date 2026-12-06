@@ -338,7 +338,7 @@ test("recoverable detached attachment routes require write access and serve only
     detachedNewer.blobId,
     detachedOlder.blobId,
   ]);
-  expect(listed[0]?.detachedAt).toBe("2026-06-01T02:00:00.000Z");
+  expect(listed[0]?.detachedAt).toBe("2026-06-01T02:00:00.000000Z");
 
   // Active (non-detached) blobs and blobs detached from another document return 404.
   const otherDoc = await createDocument({ owner, root: sharedRoot });

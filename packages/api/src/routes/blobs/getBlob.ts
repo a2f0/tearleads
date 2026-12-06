@@ -16,6 +16,27 @@ interface GetBlobRouteDeps {
   readonly runtime: ApiServiceRuntime;
 }
 
+export function buildBlobBytesHeaders(blob: {
+  readonly blobId: string;
+  readonly byteLength: number;
+  readonly sha256: string;
+}): HeadersInit {
+  return {
+    "Access-Control-Expose-Headers": [
+      "Content-Length",
+      blobWireHeaderNames.blobByteLength,
+      blobWireHeaderNames.blobId,
+      blobWireHeaderNames.blobSha256,
+    ].join(", "),
+    "Cache-Control": "no-store",
+    "Content-Length": blob.byteLength.toString(),
+    "Content-Type": "application/octet-stream",
+    [blobWireHeaderNames.blobByteLength]: blob.byteLength.toString(),
+    [blobWireHeaderNames.blobId]: blob.blobId,
+    [blobWireHeaderNames.blobSha256]: blob.sha256,
+  };
+}
+
 export function createGetBlobRoute({ requireAuth, runtime }: GetBlobRouteDeps) {
   const getBlobRoute = new Hono();
 
@@ -35,20 +56,7 @@ export function createGetBlobRoute({ requireAuth, runtime }: GetBlobRouteDeps) {
         });
 
         return new Response(blob.encryptedBytes, {
-          headers: {
-            "Access-Control-Expose-Headers": [
-              "Content-Length",
-              blobWireHeaderNames.blobByteLength,
-              blobWireHeaderNames.blobId,
-              blobWireHeaderNames.blobSha256,
-            ].join(", "),
-            "Cache-Control": "no-store",
-            "Content-Length": blob.byteLength.toString(),
-            "Content-Type": "application/octet-stream",
-            [blobWireHeaderNames.blobByteLength]: blob.byteLength.toString(),
-            [blobWireHeaderNames.blobId]: blob.blobId,
-            [blobWireHeaderNames.blobSha256]: blob.sha256,
-          },
+          headers: buildBlobBytesHeaders(blob),
         });
       } catch (error) {
         return respondToStatusError(c, error, GetBlobError);

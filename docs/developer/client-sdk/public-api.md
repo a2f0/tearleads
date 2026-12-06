@@ -69,12 +69,13 @@ for the recipient's active user encryption key epoch instead of the removed
 accepts an optional `attachments` inventory (as returned by
 `DocumentHistory.viewAt(index)`). `restoreDocumentContent` writes text,
 structured fields, and rows synchronously, while `DocumentStore.restoreContent`
-also restores missing or replaced attachments from `content.attachments` using
-verified local blob bytes first and otherwise the API's document-scoped
-retention grace-period recovery endpoints
-(`/documents/:documentId/attachments/recoverable`), re-attaching verified
+also awaits best-effort recovery of missing or replaced attachments from
+`content.attachments` before resolving (using verified local blob bytes first
+and, while online, the API's document-scoped retention grace-period endpoints
+`/documents/:documentId/attachments/recoverable`), re-attaching verified
 plaintext under fresh post-revocation DEKs without deleting unrelated live
-attachments.
+attachments. Callers that want text-only restore without waiting on network
+recovery can omit `attachments`.
 
 ## Document icons
 

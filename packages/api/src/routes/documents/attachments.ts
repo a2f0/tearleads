@@ -1,5 +1,4 @@
 import {
-  blobWireHeaderNames,
   getRecoverableDocumentAttachmentBytesOperation,
   getRecoverableDocumentAttachmentDownloadOperation,
   listDocumentAttachmentsOperation,
@@ -26,32 +25,12 @@ import {
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
+import { buildBlobBytesHeaders } from "../blobs/getBlob";
 import { respondToStatusError } from "../errorResponse";
 
 interface DocumentAttachmentsRouteDeps {
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
   readonly runtime: ApiServiceRuntime;
-}
-
-function recoverableBlobBytesHeaders(blob: {
-  readonly blobId: string;
-  readonly byteLength: number;
-  readonly sha256: string;
-}): HeadersInit {
-  return {
-    "Access-Control-Expose-Headers": [
-      "Content-Length",
-      blobWireHeaderNames.blobByteLength,
-      blobWireHeaderNames.blobId,
-      blobWireHeaderNames.blobSha256,
-    ].join(", "),
-    "Cache-Control": "no-store",
-    "Content-Length": blob.byteLength.toString(),
-    "Content-Type": "application/octet-stream",
-    [blobWireHeaderNames.blobByteLength]: blob.byteLength.toString(),
-    [blobWireHeaderNames.blobId]: blob.blobId,
-    [blobWireHeaderNames.blobSha256]: blob.sha256,
-  };
 }
 
 function registerRecoverableListRoute(
@@ -136,7 +115,7 @@ function registerRecoverableAttachmentRoutes(
           userId: c.get("session").userId,
         });
         return new Response(blob.encryptedBytes, {
-          headers: recoverableBlobBytesHeaders(blob),
+          headers: buildBlobBytesHeaders(blob),
         });
       } catch (error) {
         return respondToStatusError(c, error, GetBlobError);

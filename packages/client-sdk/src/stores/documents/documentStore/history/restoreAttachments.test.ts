@@ -379,3 +379,70 @@ test("restoreContent recovers two missing remote attachments in sequence under o
   expect(await blobStore.readBytes(firstKey ?? "")).toEqual(first.bytes);
   expect(await blobStore.readBytes(secondKey ?? "")).toEqual(second.bytes);
 });
+
+test("restoreContent rolls back cleanly if stillCurrent expires mid-staging during re-attach", async () => {
+  const { close, execSql } = await createTestExecSql("restore-att-mid-stage");
+  try {
+    await sqlDocumentsPersistence.ensureSchema(execSql);
+    const innerBlobStore = createMemoryBlobStore();
+    let current = true;
+    const stagedKeys: string[] = [];
+    const blobStore: ReturnType<typeof createMemoryBlobStore> = {
+      deleteBytes: (key, assertCurrent) =>
+        innerBlobStore.deleteBytes(key, assertCurrent),
+      openByteSource: (key) => innerBlobStore.openByteSource(key),
+      readBytes: (key) => innerBlobStore.readBytes(key),
+      writeBytes: (key, bytes, assertCurrent) =>
+        innerBlobStore.writeBytes(key, bytes, assertCurrent),
+      writeByteSource: async (key, source, assertCurrent) => {
+        await innerBlobStore.writeByteSource(key, source, assertCurrent);
+        stagedKeys.push(key);
+        // Expire the caller's guard after staging bytes, before SQLite persist.
+        current = false;
+      },
+    };
+    const { state } = await openAttachmentRestoreStore({
+      blobStore,
+      execSql,
+      localId: "doc-mid-stage-abort",
+    });
+
+    const missingBytes = utf8("cached locally before abort");
+    const missingTarget: DocumentAttachment = {
+      byteLength: missingBytes.byteLength,
+      contentSha256: await attachmentContentSha256(missingBytes),
+      mimeType: "text/plain",
+      name: "aborted.txt",
+      slotId: "slot-aborted",
+    };
+    await innerBlobStore.writeBytes("local-cache-key", missingBytes);
+    state.attachmentStorageKeyBySlotId["slot-aborted"] = "local-cache-key";
+
+    expect(
+      await restoreDocumentStoreContent(
+        state,
+        noop,
+        {
+          attachments: [missingTarget],
+          rows: [],
+          structuredFields: {},
+          text: "text committed before re-attach aborted",
+        },
+        { stillCurrent: () => current },
+      ),
+    ).toBe(true);
+
+    expect(stagedKeys).toHaveLength(1);
+    expect(liveAttachments(state)).toEqual([]);
+    // Staged bytes were cleaned up and no pending attachment row persisted.
+    expect(await innerBlobStore.readBytes(stagedKeys[0] ?? "")).toBeNull();
+    expect(
+      await sqlDocumentsPersistence.listPendingAttachments(
+        execSql,
+        "doc-mid-stage-abort",
+      ),
+    ).toEqual([]);
+  } finally {
+    close();
+  }
+});

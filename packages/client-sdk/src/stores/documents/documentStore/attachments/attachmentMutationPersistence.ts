@@ -59,6 +59,7 @@ export async function persistStagedAttachmentMutation(input: {
   rollbackSnapshot: Uint8Array;
   staged: NonNullable<Awaited<ReturnType<typeof stagePendingAttachments>>>;
   state: DocumentStoreState;
+  stillCurrent?: (() => boolean) | undefined;
   writeGeneration: AttachmentWriteGeneration;
 }) {
   const { staged, state } = input;
@@ -87,7 +88,8 @@ export async function persistStagedAttachmentMutation(input: {
         busyMessage: ATTACHMENT_FAILURE_MESSAGE,
         isCurrent: () =>
           isAttachmentWriteGenerationCurrent(state, input.writeGeneration) &&
-          isDocumentStoreSyncGenerationCurrent(state, input.generation),
+          isDocumentStoreSyncGenerationCurrent(state, input.generation) &&
+          input.stillCurrent?.() !== false,
       },
     );
   } catch (error) {

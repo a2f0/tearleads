@@ -46,9 +46,21 @@ const recoverableAttachmentsPageLimitSchema = registerJsonSchemaFragment(
   },
 );
 
+const recoverableBeforeDetachedAtSchema = registerJsonSchemaFragment(
+  z.iso.datetime({ offset: true }),
+  {
+    format: "date-time",
+    type: "string",
+  },
+);
+
+export function isRecoverableBeforeDetachedAt(value: string): boolean {
+  return recoverableBeforeDetachedAtSchema.safeParse(value).success;
+}
+
 const ListRecoverableDocumentAttachmentsQuerySchema = loosePlainObject({
   afterBindingId: uuidStringSchema.optional(),
-  beforeDetachedAt: nonEmptyStringSchema.optional(),
+  beforeDetachedAt: recoverableBeforeDetachedAtSchema.optional(),
   limit: recoverableAttachmentsPageLimitSchema.optional(),
   slotId: nonEmptyStringSchema.optional(),
 });

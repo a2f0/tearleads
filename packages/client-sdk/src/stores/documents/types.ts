@@ -191,10 +191,13 @@ export interface DocumentStore {
   ) => Promise<void>;
   /**
    * Write a past version's text, structured fields, and rows back as one
-   * ordinary local edit; attachments are left as they are. Nothing is rewound:
+   * ordinary local edit, and when `content.attachments` is provided also
+   * best-effort recover any missing or replaced attachments from verified
+   * local bytes or (while online) the API's retention grace period before
+   * resolving, leaving unrelated live attachments intact. Nothing is rewound:
    * the restore is new operations that sync and merge like any other write.
-   * Resolves true when the document durably holds the content, false when
-   * the restore was refused or did not persist.
+   * Resolves true when the document durably holds the restored text/fields,
+   * false when the restore was refused or did not persist.
    */
   restoreContent: (
     content: DocumentRestoreContent,

@@ -21415,8 +21415,8 @@
             "name": "beforeDetachedAt",
             "required": false,
             "schema": {
-              "type": "string",
-              "minLength": 1
+              "format": "date-time",
+              "type": "string"
             },
             "style": "form"
           },
