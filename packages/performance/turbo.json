@@ -66,6 +66,9 @@
     "epoch": {
       "cache": false
     },
+    "rust-core": {
+      "cache": false
+    },
     "sweep": {
       "cache": false
     }

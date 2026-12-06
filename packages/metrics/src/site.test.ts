@@ -10,6 +10,7 @@ import {
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
 import { loadEpochLedger } from "./epochs";
 import { largestDaysChart, sumSelectedSeries } from "./pageLogic";
+import { loadRustCoreBenchmarks } from "./rustCore";
 import { renderSite } from "./site";
 import {
   formatNumber,
@@ -20,20 +21,27 @@ import {
 
 const srcDir = dirname(fileURLToPath(import.meta.url));
 const resultsDir = resolve(srcDir, "..", "..", "performance", "results");
+const rustCoreBenchmarksPath = resolve(
+  resultsDir,
+  "rust-core",
+  "benchmarks.json",
+);
 const codebaseLinesPath = resolve(srcDir, "..", "data", "codebaseLines.json");
 const apiSurfacePath = resolve(srcDir, "..", "data", "apiSurface.json");
 
 describe("renderSite", () => {
   test("renders production metadata, sitemap, and cache headers without noindex", async () => {
-    const [epochs, codebase, apiSurface] = await Promise.all([
+    const [epochs, codebase, apiSurface, rustCore] = await Promise.all([
       loadEpochLedger(resultsDir),
       loadCodebaseLinesHistory(codebaseLinesPath),
       loadApiSurfaceHistory(apiSurfacePath),
+      loadRustCoreBenchmarks(rustCoreBenchmarksPath),
     ]);
     const files = renderSite({
       epochs,
       codebase,
       apiSurface,
+      rustCore,
       environment: "production",
     });
 
@@ -44,6 +52,9 @@ describe("renderSite", () => {
     expect(html).toContain(`content="${PRODUCTION_ORIGIN}/og-image.png"`);
     expect(html).not.toContain('name="robots" content="noindex');
     expect(html).toContain("Performance Epochs");
+    expect(html).toContain("Rust / WASM Core");
+    expect(html).toContain('id="tab-core"');
+    expect(html).toContain('id="core-before-after"');
     expect(html).toContain("Codebase Lines");
     expect(html).not.toContain('id="epochs-data"');
     expect(html.match(/data-insp-cp="/g)).toHaveLength(
@@ -77,15 +88,17 @@ describe("renderSite", () => {
   });
 
   test("renders staging with noindex meta, X-Robots-Tag header, and no canonical or sitemap", async () => {
-    const [epochs, codebase, apiSurface] = await Promise.all([
+    const [epochs, codebase, apiSurface, rustCore] = await Promise.all([
       loadEpochLedger(resultsDir),
       loadCodebaseLinesHistory(codebaseLinesPath),
       loadApiSurfaceHistory(apiSurfacePath),
+      loadRustCoreBenchmarks(rustCoreBenchmarksPath),
     ]);
     const files = renderSite({
       epochs,
       codebase,
       apiSurface,
+      rustCore,
       environment: "staging",
     });
 

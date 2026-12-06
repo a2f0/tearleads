@@ -10,6 +10,8 @@ import type { CodebaseLinesHistory } from "./codebaseLines";
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
 import type { EpochLedger } from "./epochs";
 import { renderEpochsView } from "./epochsView";
+import type { RustCoreBenchmarkLedger } from "./rustCore";
+import { renderRustCoreView, rustCoreTabLabel } from "./rustCoreView";
 import { renderStyles } from "./styles";
 import { DARK, FONT_SANS, LIGHT, themeCssVariables } from "./theme";
 import {
@@ -36,6 +38,7 @@ export interface RenderSiteInput {
   readonly epochs: EpochLedger;
   readonly codebase: CodebaseLinesHistory;
   readonly apiSurface: ApiSurfaceHistory;
+  readonly rustCore: RustCoreBenchmarkLedger;
   readonly environment: DeployEnvironment;
 }
 
@@ -102,6 +105,7 @@ function renderIndexPage(input: RenderSiteInput): string {
   const latestEpoch = input.epochs.epochs.at(-1);
   const latestDay = input.codebase.days.at(-1);
   const latestApiDay = input.apiSurface.days.at(-1);
+  const latestRustCore = input.rustCore.runs.at(-1);
   const epochClause = [
     `${input.epochs.checkpoints.length} performance checkpoints across ${input.epochs.epochs.length} epochs`,
     latestEpoch
@@ -112,6 +116,9 @@ function renderIndexPage(input: RenderSiteInput): string {
     .join(" ");
   const clauses = [
     epochClause,
+    latestRustCore
+      ? `${latestRustCore.geoMeanSpeedup.toFixed(2)}× Rust/WASM crypto speedup across ${latestRustCore.operations.length} PQC ops`
+      : "",
     latestDay
       ? `${input.codebase.days.length} commit days of codebase lines through ${formatIsoDate(latestDay.date)}`
       : "",
@@ -128,6 +135,7 @@ ${renderHead(input.environment, styles)}
 </head>
 <body>
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-epochs" checked>
+<input type="radio" class="tab-radio" name="primary-tab" id="tab-core">
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-codebase">
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-api">
 ${epochsRendered.radios}
@@ -148,10 +156,12 @@ ${epochsRendered.radios}
 </section>
 <nav class="primary-tabs" aria-label="Metric sections">
 <label for="tab-epochs" class="primary-tab">Performance Epochs (${input.epochs.checkpoints.length})</label>
+<label for="tab-core" class="primary-tab">${escapeHtml(rustCoreTabLabel(input.rustCore))}</label>
 <label for="tab-codebase" class="primary-tab">Codebase Lines (${input.codebase.days.length} days)</label>
 <label for="tab-api" class="primary-tab">${escapeHtml(apiSurfaceTabLabel(input.apiSurface))}</label>
 </nav>
 ${epochsRendered.html}
+${renderRustCoreView(input.rustCore)}
 ${codebaseHtml}
 ${renderApiSurfaceView(input.apiSurface)}
 </main>
@@ -198,6 +208,7 @@ export function renderSite(input: RenderSiteInput): Map<string, string> {
     input.epochs.latestRecordedAt,
     input.codebase.generatedAt,
     input.apiSurface.generatedAt,
+    input.rustCore.updatedAt,
   ].reduce((latest, value) => (value > latest ? value : latest));
   const files = new Map<string, string>([
     ["index.html", renderIndexPage(input)],

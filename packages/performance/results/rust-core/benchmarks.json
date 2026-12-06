@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-06T22:35:08.398Z",
+  "runs": [
+    {
+      "id": "000-pqc-core-baseline",
+      "label": "PQC baseline: JS (@noble/post-quantum) vs @tearleads/core Rust/WASM",
+      "recordedAt": "2026-12-06T22:35:08.398Z",
+      "revision": "0babdbf26abd4dce759cb40bcbf1a05e90eb5168",
+      "pr": 3674,
+      "runtime": {
+        "bun": "1.4.3",
+        "platform": "darwin",
+        "arch": "arm64",
+        "cpu": "Apple M2 Pro"
+      },
+      "wasm": {
+        "rawBytes": 111813,
+        "gzipBytes": 48851
+      },
+      "geoMeanSpeedup": 7.76,
+      "activeGeoMeanSpeedup": 1,
+      "totalJsMs": 102.7011,
+      "totalRustWasmMs": 10.614,
+      "totalActiveMs": 102.7011,
+      "operations": [
+        {
+          "id": "ml-dsa-87.keygen",
+          "slice": "ML-DSA-87",
+          "label": "ML-DSA-87 keygen",
+          "unit": "ms",
+          "iterationsPerSample": 15,
+          "samples": 7,
+          "jsBaselineMs": 2.8984,
+          "rustWasmMs": 0.5055,
+          "activeCryptoMs": 2.8984,
+          "speedup": 5.73,
+          "activeSpeedup": 1,
+          "activeBackend": "js"
+        },
+        {
+          "id": "ml-dsa-87.sign",
+          "slice": "ML-DSA-87",
+          "label": "ML-DSA-87 sign (1 KB payload)",
+          "unit": "ms",
+          "iterationsPerSample": 10,
+          "samples": 7,
+          "jsBaselineMs": 18.3469,
+          "rustWasmMs": 2.0594,
+          "activeCryptoMs": 18.3469,
+          "speedup": 8.91,
+          "activeSpeedup": 1,
+          "activeBackend": "js"
+        },
+        {
+          "id": "ml-dsa-87.verify",
+          "slice": "ML-DSA-87",
+          "label": "ML-DSA-87 verify (1 KB payload)",
+          "unit": "ms",
+          "iterationsPerSample": 15,
+          "samples": 7,
+          "jsBaselineMs": 3.698,
+          "rustWasmMs": 0.3667,
+          "activeCryptoMs": 3.698,
+          "speedup": 10.08,
+          "activeSpeedup": 1,
+          "activeBackend": "js"
+        },
+        {
+          "id": "ml-dsa-87.verify-batch-20",
+          "slice": "ML-DSA-87",
+          "label": "ML-DSA-87 verify batch (×20)",
+          "unit": "ms",
+          "iterationsPerSample": 2,
+          "samples": 7,
+          "jsBaselineMs": 74.9386,
+          "rustWasmMs": 7.2699,
+          "activeCryptoMs": 74.9386,
+          "speedup": 10.31,
+          "activeSpeedup": 1,
+          "activeBackend": "js"
+        },
+        {
+          "id": "ml-kem-1024.keygen",
+          "slice": "ML-KEM-1024",
+          "label": "ML-KEM-1024 keygen",
+          "unit": "ms",
+          "iterationsPerSample": 30,
+          "samples": 7,
+          "jsBaselineMs": 0.7436,
+          "rustWasmMs": 0.1062,
+          "activeCryptoMs": 0.7436,
+          "speedup": 7,
+          "activeSpeedup": 1,
+          "activeBackend": "js"
+        },
+        {
+          "id": "ml-kem-1024.wrap-dek",
+          "slice": "ML-KEM-1024",
+          "label": "ML-KEM-1024 DEK wrap (encaps + AES-GCM)",
+          "unit": "ms",
+          "iterationsPerSample": 25,
+          "samples": 7,
+          "jsBaselineMs": 0.9099,
+          "rustWasmMs": 0.1407,
+          "activeCryptoMs": 0.9099,
+          "speedup": 6.47,
+          "activeSpeedup": 1,
+          "activeBackend": "js"
+        },
+        {
+          "id": "ml-kem-1024.unwrap-dek",
+          "slice": "ML-KEM-1024",
+          "label": "ML-KEM-1024 DEK unwrap (decaps + AES-GCM)",
+          "unit": "ms",
+          "iterationsPerSample": 25,
+          "samples": 7,
+          "jsBaselineMs": 1.1657,
+          "rustWasmMs": 0.1656,
+          "activeCryptoMs": 1.1657,
+          "speedup": 7.04,
+          "activeSpeedup": 1,
+          "activeBackend": "js"
+        }
+      ]
+    }
+  ]
+}

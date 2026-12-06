@@ -375,6 +375,7 @@ const productionConfig = {
         "src/plans/index.ts!",
         "src/inventory/index.ts!",
         "src/epoch/index.ts!",
+        "src/rustCore/index.ts!",
         "src/sweep/index.ts!",
         "src/statements/capturePreload.ts!",
         "src/statements/clientSqlPreload.ts!",
