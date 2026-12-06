@@ -21,5 +21,9 @@ export type RemoteDocumentSyncAttemptOutcome =
   | { kind: "recover"; updates: Map<string, PendingUpdateRecord> }
   | {
       kind: "retry";
+      nextWriterProjection?:
+        | DocumentWriterProjectionResponse
+        | null
+        | undefined;
       pullContinuation: DocumentSyncPullContinuation | undefined;
     };

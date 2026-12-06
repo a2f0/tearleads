@@ -119,9 +119,8 @@ async function runCorruptUpdateFault(state: ChaosRunState): Promise<string> {
 
 async function runSnapshotRestoreLostEditFault(
   state: ChaosRunState,
-  freshBundleDocs: readonly ChaosRunState["documents"][number][],
 ): Promise<string> {
-  const doc = state.rng.pick(freshBundleDocs);
+  const doc = state.rng.pick(state.documents);
   const backup = await snapshotDatabase();
   const lostText = nextEditText(state, state.alice, "lost-before-restore");
   await state.world.editDocument(state.alice, doc, lostText);
@@ -132,7 +131,6 @@ async function runSnapshotRestoreLostEditFault(
     "resent-after-restore",
   );
   await state.world.editDocument(state.alice, doc, recoveredText);
-  state.staleBundleDocs.delete(doc.documentId);
   return `fault:snapshotRestoreLostEdit(${doc.documentId.slice(0, 8)})`;
 }
 
@@ -153,15 +151,10 @@ function pushChaosFaultCandidates(
     { weight: 2, run: () => runCorruptUpdateFault(state) },
   );
 
-  // Gap (#3625) pinned in `restoreLostWrite`: dropping a content-key-rotating
-  // edit wedges the writer, so only pick documents with a current bundle here.
-  const freshBundleDocs = state.documents.filter(
-    (doc) => !state.staleBundleDocs.has(doc.documentId),
-  );
-  if (freshBundleDocs.length > 0) {
+  if (state.documents.length > 0) {
     candidates.push({
       weight: 2,
-      run: () => runSnapshotRestoreLostEditFault(state, freshBundleDocs),
+      run: () => runSnapshotRestoreLostEditFault(state),
     });
   }
 }
@@ -236,15 +229,10 @@ export async function runSeededChaosSequence(
     allUsers: [alice, bob, carol],
     rootContainerIds,
     folders: [shared, aux],
-    folderParents: new Map<string, string | null>([
-      [shared.id, null],
-      [aux.id, null],
-    ]),
     groups: [],
     documents: [initialDoc],
     directGrants: new Set([grantKey(shared.id, bob.userId)]),
     groupGrants: new Set(),
-    staleBundleDocs: new Set(),
     cleanups,
     transcript: [
       `setup: org(alice,bob,carol), folders(Shared,Aux), doc#${initialDoc.documentId.slice(0, 8)}, share(Shared->bob)`,

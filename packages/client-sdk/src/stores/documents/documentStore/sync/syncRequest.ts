@@ -310,6 +310,11 @@ function runRemoteDocumentSync(
       state,
       generation,
     ),
+    onWriterProjectionEvicted: () => {
+      if (isDocumentStoreSyncGenerationCurrent(state, generation)) {
+        state.writerProjection = null;
+      }
+    },
     pendingUpdates,
     persistedState: currentRecord,
     rebaseOntoFreshPeer: documentStorePeerRebaser(input),

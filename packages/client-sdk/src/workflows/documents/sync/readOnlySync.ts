@@ -205,6 +205,7 @@ type PersistedReadOnlyDocumentSyncResult =
     }
   | {
       kind: "not_completed";
+      staleProjection?: true | undefined;
     };
 
 interface ReadOnlyDocumentSyncCompletionInput {
@@ -398,7 +399,7 @@ async function syncReadOnlyRemoteDocumentFromPersistedState(
         input.historyVerification,
         input.pullContinuation,
       );
-      return { kind: "not_completed" };
+      return { kind: "not_completed", staleProjection: true };
     }
 
     traceSubmitFailed(input.onSyncTrace, {

@@ -1,5 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { readText } from "@tearleads/bob-and-alice/harness/documentReads";
+import {
+  readDocument,
+  readText,
+} from "@tearleads/bob-and-alice/harness/documentReads";
 import {
   expectAccess,
   expectNoSecurityIncidents,
@@ -75,14 +78,12 @@ test("gap (#3625): a restore-lost edit blocks other writers until its writer edi
   expect(merged).toContain("bob");
 }, 120_000);
 
-// Gap (#3625) discovered by seeded chaos run (seed=7777): when the edit lost
-// to a restore also rotated the document's content-key epoch (for example the
-// first write after a revocation), the writer's local state is already at the
-// new epoch while the restored API only holds the older epoch. The writer's
-// next edit hits `409 Document content-key bundle missing`, resends without
-// the opening signed content-key bundle, and is refused with `400`, wedging
-// the writer on that document.
-test("gap (#3625): a restore that drops a content-key-rotating edit wedges the writer", async () => {
+// When the edit lost to a database restore also rotated the document's
+// content-key epoch (the first write after a revocation), the writer's next
+// edit refreshes its rewound projection, re-heals the stale bundle (`epoch
+// 1 -> 2`), relays the lost operations on `document_sync_dependency_uncommitted`,
+// and converges every device with zero security incidents.
+test("a restore that drops a content-key-rotating edit recovers cleanly on the writer's next edit", async () => {
   world = await World.create();
   const { alice, bob, folder, document, aliceDevice } =
     await sharedFolder(world);
@@ -94,24 +95,63 @@ test("gap (#3625): a restore that drops a content-key-rotating edit wedges the w
   expect(await world.contentKeyEpoch(alice, document)).toBe(2);
   await restoreDatabase(backup);
 
-  await expect(
-    world.editDocument(alice, document, "seed\nrekeyed lost\nafter restore\n"),
-  ).rejects.toThrow(
-    "Opening a document content-key epoch requires a signed content-key bundle",
+  await world.editDocument(
+    alice,
+    document,
+    "seed\nrekeyed lost\nafter restore\n",
   );
-  const syncFailures = aliceDevice.transport.history
-    .filter(
-      (exchange) =>
-        exchange.path === `/documents/${document.documentId}/sync` &&
-        exchange.status !== undefined &&
-        exchange.status >= 400,
-    )
-    .map((exchange) => exchange.status);
-  expect(syncFailures).toEqual(expect.arrayContaining([409, 400]));
-  expect(refusalCodes(aliceDevice)).toContain("document_sync_state_stale");
+  expect(await world.contentKeyEpoch(alice, document)).toBe(2);
+  expect(refusalCodes(aliceDevice)).toContain(
+    "document_sync_dependency_uncommitted",
+  );
+  const sync400s = aliceDevice.transport.history.filter(
+    (exchange) =>
+      exchange.path === `/documents/${document.documentId}/sync` &&
+      exchange.status === 400,
+  );
+  expect(sync400s).toEqual([]);
+
   const freshAlice = await world.newDevice(alice);
   expect(await readText(freshAlice, world.documentRef(document))).toBe(
-    "seed\n",
+    "seed\nrekeyed lost\nafter restore\n",
   );
-  expect(aliceDevice.incidents).toEqual([]);
+  await expectAccess(world, document);
+  expectNoSecurityIncidents(world);
+}, 120_000);
+
+// Even when the writer already holds an open document store (cached epoch-2
+// writer projection in memory) and edits directly after a restore without a
+// preceding read-only pull, the cached non-opening carry `400` triggers a
+// single fresh-projection check, heals epoch 1 -> 2, relays the lost edit, and
+// converges every device with zero security incidents.
+test("an already-open document store recovers from a restore-dropped DEK rotation without a read-only pull", async () => {
+  world = await World.create();
+  const { alice, bob, folder, document, aliceDevice } =
+    await sharedFolder(world);
+  await world.revoke(alice, folder, bob);
+  const backup = await snapshotDatabase();
+
+  // First write rotates the DEK to epoch 2 and installs the epoch-2 projection
+  // on the open DocumentStore.
+  const store = await readDocument(aliceDevice, world.documentRef(document));
+  if (!store) throw aliceDevice.failure("cannot open document");
+  await store.setText("seed\nrekeyed lost\n");
+  await aliceDevice.idle();
+  expect(await world.contentKeyEpoch(alice, document)).toBe(2);
+
+  await restoreDatabase(backup);
+
+  // Edit directly on the already-open store (no readDocument / read-only pull).
+  await store.setText("seed\nrekeyed lost\ndirect after restore\n");
+  await aliceDevice.idle();
+
+  expect(await world.contentKeyEpoch(alice, document)).toBe(2);
+  const freshAlice = await world.newDevice(alice);
+  expect(await readText(freshAlice, world.documentRef(document))).toBe(
+    "seed\nrekeyed lost\ndirect after restore\n",
+  );
+  expect(refusalCodes(aliceDevice)).toContain(
+    "document_sync_dependency_uncommitted",
+  );
+  expectNoSecurityIncidents(world);
 }, 120_000);
