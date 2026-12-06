@@ -5,7 +5,7 @@ import {
 } from "@tearleads/client-sdk";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../projectors";
 import { trackerGraphTimestamp } from "../shared/timeSeriesGraphData";
-import { loadContinuityAssets } from "./continuityAssets";
+import { loadContinuityAssets } from "./continuityAssetsNode";
 import { appendNoteAddition, continuityFolders } from "./continuityFolders";
 import { continuityGroups } from "./continuityRoster";
 import { continuityDocuments, type SeedDocument } from "./seedDocuments";

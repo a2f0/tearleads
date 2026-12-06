@@ -132,6 +132,9 @@ check,
 lists each file that legitimately uses the network for something other than
 the API, with its reason:
 
+- same-origin static Continuity seed assets loaded on demand by the demo and
+  developer seeding tools
+  ([`continuityAssetFetcher.ts`](../../../packages/app/src/providers/seed/continuityAssetFetcher.ts));
 - Sentry envelopes and the packaged `sentry-assets.json`
   ([`packages/diagnostics`](../../../packages/diagnostics/));
 - the Capacitor scanner reading a captured photo from a local file URL;

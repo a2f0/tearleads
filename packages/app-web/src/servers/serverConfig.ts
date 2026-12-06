@@ -1,7 +1,11 @@
 import { readdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { version as pdfjsVersion } from "pdfjs-dist/legacy/build/pdf.mjs";
 import index from "../index.html";
+
+const require = createRequire(import.meta.url);
 
 // The SDK's SQLite worker files, built with the SDK.
 function sqliteAsset(name: string) {
@@ -32,8 +36,27 @@ for (const directory of ["cmaps", "wasm", "standard_fonts"]) {
   }
 }
 
+const continuityGenesisRoot = dirname(
+  require.resolve("@a2f0/continuity/genesis/manifest.json"),
+);
+const continuityManifest = Bun.file(
+  join(continuityGenesisRoot, "manifest.json"),
+);
+const continuityAssetRoutes: Record<string, Response> = {
+  "/continuity/manifest.json": new Response(continuityManifest, {
+    headers: { "Content-Type": "application/json" },
+  }),
+};
+for (const name of readdirSync(join(continuityGenesisRoot, "tearleads"))) {
+  const file = Bun.file(join(continuityGenesisRoot, "tearleads", name));
+  continuityAssetRoutes[`/continuity/tearleads/${name}`] = new Response(file, {
+    headers: { "Content-Type": file.type || "application/octet-stream" },
+  });
+}
+
 export const coreRoutes = {
   ...pdfAssetRoutes,
+  ...continuityAssetRoutes,
   "/worker.js": new Response(sqliteAsset("worker.js"), {
     headers: { "Content-Type": "application/javascript" },
   }),

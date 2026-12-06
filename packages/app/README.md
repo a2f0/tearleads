@@ -115,11 +115,17 @@ The test preload refuses to start when `packages/client-sdk/dist` is older
 than the SDK source; `check:package` rebuilds it first. The suite also boots
 the API in-process for its request mocks.
 
-## Headless Continuity import
+## Headless Continuity and seed orchestration
 
-The `app/continuity` entry point exposes the app document projectors, pinned
-dataset loader, Contacts folder resolver, seed writer, and the roster and group
-seeders (the Org Manager's own writes, built for a headless host) used by the
+The `app/continuity` entry point exposes the browser-safe app document
+projectors, Contacts folder resolver, seed writer, and roster/group seeders
+(the Org Manager's own writes, built for a headless host). The Node/Bun
+filesystem loader for the pinned dataset lives separately at
+`app/continuity/node` so browser bundles never pull in Node builtins.
+
+The `app/seed` entry point exposes the shared browser-safe seeding primitives
+and Continuity / sync-refusal orchestration consumed by both the in-browser
+System Monitor Seed tab and the
 [CLI](../cli/README.md#seed-an-account-with-continuity), which also seeds the
 shared screenshots.
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ContainerNode } from "@tearleads/client-sdk";
-import { unsyncedFoldersReason } from "./folderSync";
+import { unsyncedFoldersReason } from "app/seed";
 
 type FolderState = Pick<ContainerNode, "id" | "syncState">;
 

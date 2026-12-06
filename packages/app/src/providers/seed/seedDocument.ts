@@ -4,36 +4,32 @@ import {
   deriveStableDocumentId,
   getOrCreateDomainSyncCoordinator,
 } from "@tearleads/client-sdk";
-import {
-  captureContinuityScope,
-  type loadContinuityAssets,
-  writeContinuityDocument,
-} from "app/continuity";
+import type { ContinuityAssets } from "../../document-types/continuity/continuityAssets";
+import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
+import { writeContinuityDocument } from "../../document-types/continuity/writeContinuityDocument";
 import { loadFolderTree } from "./folderTree";
 import { seedLocalId } from "./seedAccount";
-import type { CliSession } from "./session";
+import { type SeedSession, throwIfSeedAborted } from "./seedSession";
 
 type SeedDocument = Parameters<typeof writeContinuityDocument>[0]["document"];
 
 /** What every seeded document of one run shares. */
-export interface SeedRun {
-  readonly session: CliSession;
-  readonly rootId: string;
-  readonly signingPrivateKey: Uint8Array;
+export interface SeedRun<TSession extends SeedSession = SeedSession> {
+  readonly assertCurrent: () => void;
   readonly datasetSha256: string;
-  readonly readAttachment: Awaited<
-    ReturnType<typeof loadContinuityAssets>
-  >["readAttachment"];
   /** Folders a seeded document may already sit in; grows as folders load. */
   readonly folders: Set<string>;
   readonly lookup: ReturnType<typeof createDocumentHeadLinkSetLoader>;
-  readonly assertCurrent: () => void;
+  readonly readAttachment: ContinuityAssets["readAttachment"];
+  readonly rootId: string;
+  readonly session: TSession;
+  readonly signingPrivateKey: Uint8Array;
 }
 
-export function createSeedRun(
-  session: CliSession,
-  input: Omit<SeedRun, "session" | "lookup" | "assertCurrent">,
-): SeedRun {
+export function createSeedRun<TSession extends SeedSession>(
+  session: TSession,
+  input: Omit<SeedRun<TSession>, "session" | "lookup" | "assertCurrent">,
+): SeedRun<TSession> {
   const { sdk } = session;
   return {
     ...input,
@@ -97,22 +93,25 @@ async function findSeedPlacement(run: SeedRun, documentId: string) {
       ],
       assertCurrent,
     );
-  if (!summary || summary.documentId !== documentId)
+  if (!summary || summary.documentId !== documentId) {
     throw new Error("Could not open the verified seed document.");
+  }
   return { localId: summary.id, documentId, containerId };
 }
 
 /** Waits until the API holds every local edit of the document. */
 export async function confirmDocumentSynced(
-  session: CliSession,
+  session: SeedSession,
   store: DocumentStore,
   documentId: string,
   key: string,
 ) {
+  throwIfSeedAborted(session.signal);
   const coordinator = getOrCreateDomainSyncCoordinator(
     session.sdk.runtime.input().state.domainScope,
   );
   const idle = await coordinator.waitForIdle({ timeoutMs: 120_000 });
+  throwIfSeedAborted(session.signal);
   session.assertNoFailures();
   const localId =
     await session.sdk.documents.findLocalIdByDocumentId(documentId);
@@ -134,8 +133,8 @@ export async function confirmDocumentSynced(
 
 /** A seeded document's store, holding what the API holds, and its folder. */
 export interface SeededDocument {
-  readonly store: DocumentStore;
   readonly containerId: string;
+  readonly store: DocumentStore;
 }
 
 /**
@@ -151,11 +150,13 @@ export async function seedContinuityDocument(
 ): Promise<SeededDocument | "purged"> {
   const { session, assertCurrent } = run;
   const { tracer } = session;
+  throwIfSeedAborted(session.signal);
   return tracer.span(`seed ${document.key}`, async () => {
     const ids = await seedDocumentIds(run, document.key);
     const { documentId } = ids;
     const existing = await findSeedPlacement(run, documentId);
     const placement = existing?.containerId ?? containerId;
+    throwIfSeedAborted(session.signal);
     assertCurrent();
     const store = await writeContinuityDocument({
       traceAttachment: (event) => tracer.event(`seed ${document.key} ${event}`),

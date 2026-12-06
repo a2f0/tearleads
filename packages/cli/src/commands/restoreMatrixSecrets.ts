@@ -5,6 +5,7 @@ import {
   readMatrixSecrets,
 } from "@tearleads/matrix-secrets";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
+import { resolveSeedAccount } from "app/seed";
 import type { CommandInput, MatrixSecretsRestoreOptions } from "../cliContext";
 import { uniqueFolderName } from "../folderTree";
 import {
@@ -15,7 +16,6 @@ import { plural } from "../plural";
 import { printable } from "../printable";
 import { createRestoredDocuments } from "../restoreDocuments";
 import { createRestoreFolders, partialRestoreError } from "../restoreFolders";
-import { resolveSeedAccount } from "../seedAccount";
 import { apiLabel, requireCredential, withCredential } from "./account";
 
 // The root of `/` has no name, and a directory's can be all spaces.

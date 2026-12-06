@@ -1,0 +1,108 @@
+import { afterEach, expect, test } from "bun:test";
+import { fireEvent, waitFor } from "@testing-library/react";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+import { openSystemMonitor } from "../../../../test/helpers/openSystemMonitor";
+import {
+  cleanupPaneTestEnvironment,
+  createTestHostConfig,
+  PANE_ASYNC_TEST_TIMEOUT_MS,
+  renderPane,
+} from "../../../../test/helpers/paneTestUtils";
+import { APP_HOST_PROFILES } from "../../../host/AppHostConfig";
+
+afterEach(async () => {
+  await cleanupPaneTestEnvironment();
+  window.history.replaceState(null, "", "/");
+}, MOCK_SERVER_RESET_TIMEOUT_MS);
+
+async function clickWindowViewMenuItem(
+  view: ReturnType<typeof renderPane>,
+  name: string,
+) {
+  fireEvent.click(view.getByRole("menuitem", { name: "View" }));
+  fireEvent.click(await view.findByRole("menuitem", { name }));
+}
+
+test("seed tab is hidden on default app profile until Developer Mode is enabled", async () => {
+  const view = renderPane({ pinSystemMonitor: false });
+
+  openSystemMonitor(view);
+  await view.findByRole("tab", { name: "Logs" });
+  expect(view.queryByRole("tab", { name: "Seed" })).toBeNull();
+
+  await clickWindowViewMenuItem(view, "Enable Developer Mode");
+
+  const seedTab = await view.findByRole("tab", { name: "Seed" });
+  fireEvent.click(seedTab);
+
+  expect(view.getByText("Continuity Dataset")).toBeTruthy();
+  expect(
+    view.getByText("Continuity dataset assets are not packaged on this host."),
+  ).toBeTruthy();
+  expect(
+    (
+      view.getByRole("button", {
+        name: "Seed Continuity Dataset",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  expect(view.getByText("Sync Refusals & Recovery Fixtures")).toBeTruthy();
+
+  view.unmount();
+});
+
+test(
+  "demo profile exposes Seed tab directly without auto-seeding and runs local refusals on click",
+  async () => {
+    const hostConfig = createTestHostConfig({
+      autoProvisionIdentity: true,
+      profile: APP_HOST_PROFILES.demo,
+    }).withOverrides({
+      continuityAssetsUrl: "/continuity",
+    });
+
+    const view = renderPane({ hostConfig, pinSystemMonitor: false });
+
+    openSystemMonitor(view);
+    const seedTab = await view.findByRole("tab", { name: "Seed" });
+    expect(view.queryByRole("tab", { name: "Feature Flags" })).toBeNull();
+
+    fireEvent.click(seedTab);
+
+    // Peer sharing option is rendered in the dual-pane demo profile.
+    expect(view.getByText(/Share Family folders with Peer 2/)).toBeTruthy();
+    // Nothing ran automatically during bootstrap.
+    expect(
+      view.container.querySelector(".system-monitor-seed-status"),
+    ).toBeNull();
+
+    const localButton = view.getByRole("button", {
+      name: "Seed Local Fixtures Only",
+    }) as HTMLButtonElement;
+    await waitFor(
+      () => {
+        expect(localButton.disabled).toBe(false);
+      },
+      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+    );
+
+    fireEvent.click(localButton);
+
+    await waitFor(
+      () => {
+        expect(
+          view.getByText(/Seeded sync-refusal fixtures \(16 local fixtures\)/),
+        ).toBeTruthy();
+      },
+      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+    );
+
+    fireEvent.click(view.getByRole("button", { name: "Dismiss" }));
+    expect(
+      view.queryByText(/Seeded sync-refusal fixtures \(16 local fixtures\)/),
+    ).toBeNull();
+
+    view.unmount();
+  },
+  PANE_ASYNC_TEST_TIMEOUT_MS,
+);

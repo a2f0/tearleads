@@ -1,6 +1,13 @@
 import type { BackupSummary } from "@tearleads/client-sdk";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
 import {
+  deriveSeedUuid,
+  resolveSeedAccount,
+  type SeedSyncRefusalsLocalInput,
+  SYNC_REFUSALS_NAMESPACE,
+  seedSyncRefusalsLocalState,
+} from "app/seed";
+import {
   assertBackupPasswordStdinCompatible,
   resolveBackupPassword,
   runBackupExport,
@@ -12,12 +19,8 @@ import {
 import type { CommandInput, SeedSyncRefusalsOptions } from "../cliContext";
 import { legalTermsAgreement } from "../legalTerms";
 import { printable } from "../printable";
-import { deriveSeedUuid, resolveSeedAccount } from "../seedAccount";
-import { seedSyncRefusalsLocalState } from "../seedSyncRefusalsLocal";
-import type { SeedSyncRefusalsLocalInput } from "../seedSyncRefusalsRecovery";
 import {
   type SeedSyncRefusalsRemoteResult,
-  SYNC_REFUSALS_NAMESPACE,
   seedSyncRefusalsRemote,
 } from "../seedSyncRefusalsRemote";
 import type { CliSession } from "../session";

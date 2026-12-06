@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { getOrCreateDomainSyncCoordinator } from "@tearleads/client-sdk";
-import { continuityDocuments, loadContinuityAssets } from "app/continuity";
+import { continuityDocuments } from "app/continuity";
+import { loadContinuityAssets } from "app/continuity/node";
 import { runCli } from "./cli";
 import {
   saveTestIdentity,

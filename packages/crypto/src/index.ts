@@ -506,6 +506,11 @@ export {
   createIncrementalSha256,
   type IncrementalSha256,
 } from "./primitives/incrementalSha256";
+export {
+  hkdfSha256,
+  hmacSha256,
+  sha256Hex,
+} from "./primitives/seedDerivation";
 export type { SymmetricCiphertext } from "./primitives/symmetric";
 export {
   AES_256_KEY_BYTES,

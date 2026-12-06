@@ -4,9 +4,9 @@ import {
   createGroupMembersSeed,
   seedRosterEntry,
 } from "app/continuity";
+import { deriveSeedRecoveryKey, settleSeedStep } from "app/seed";
 import type { LegalTermsAgreement } from "./legalTerms";
 import { registerAccount } from "./registerAccount";
-import { deriveSeedRecoveryKey, settleSeedStep } from "./seedAccount";
 import { type CliSession, withSession } from "./session";
 
 // HKDF's own salt keeps member keys apart from the container system slots,

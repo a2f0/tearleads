@@ -37,6 +37,7 @@ type SQLiteRuntimeStatus = DatabaseStatus;
 export interface DatabaseContextValue {
   id: string | null;
   client: DatabaseSnapshot["client"];
+  persistenceMode?: DatabasePersistenceMode | undefined;
   status: SQLiteRuntimeStatus;
   /**
    * Clear the current database (→ idle). A reusable host closes it and renews
@@ -391,6 +392,7 @@ export function useManagedSQLiteRuntime(
   return {
     id: snapshot.id,
     client: snapshot.client,
+    persistenceMode: persistencePolicy.databasePersistence,
     status: snapshot.status,
     waitingForAnotherTab: waitingForAnotherTab && snapshot.status === "idle",
     ...controls,

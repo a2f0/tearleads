@@ -1,7 +1,15 @@
-import { createHmac, hkdfSync } from "node:crypto";
-import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
+import {
+  bytesToHex,
+  createIdentitySeedPhraseFromEntropy,
+  hkdfSha256,
+  hmacSha256,
+} from "@tearleads/crypto";
 import { loadFolderTree } from "./folderTree";
-import type { CliSession } from "./session";
+import {
+  type SeedSession,
+  sleepWithAbort,
+  throwIfSeedAborted,
+} from "./seedSession";
 
 // Roster and organization membership writes settle as the read model catches up,
 // which takes a few round trips.
@@ -16,9 +24,7 @@ export function deriveSeedLocalId(
   namespace: string,
   key: string,
 ): string {
-  return createHmac("sha256", signingPrivateKey)
-    .update(`${namespace}/${key}`)
-    .digest("hex");
+  return bytesToHex(hmacSha256(signingPrivateKey, `${namespace}/${key}`));
 }
 
 /**
@@ -31,13 +37,13 @@ export function deriveSeedUuid(
   namespace: string,
   key: string,
 ): string {
-  const bytes = createHmac("sha256", signingPrivateKey)
-    .update(`${namespace}/${key}`)
-    .digest()
-    .subarray(0, 16);
+  const bytes = hmacSha256(signingPrivateKey, `${namespace}/${key}`).subarray(
+    0,
+    16,
+  );
   bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
   bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
-  const hex = bytes.toString("hex");
+  const hex = bytesToHex(bytes);
   return [
     hex.slice(0, 8),
     hex.slice(8, 12),
@@ -56,24 +62,20 @@ export function deriveSeedRecoveryKey(
   salt: string,
   subjectId: string,
 ): string {
-  const entropy = hkdfSync(
-    "sha256",
-    ownerSigningPrivateKey,
-    salt,
-    subjectId,
-    32,
-  );
-  return createIdentitySeedPhraseFromEntropy(new Uint8Array(entropy));
+  const entropy = hkdfSha256(ownerSigningPrivateKey, salt, subjectId, 32);
+  return createIdentitySeedPhraseFromEntropy(entropy);
 }
 
 /** Polls an asynchronous seed convergence step until it succeeds or exhausts attempts. */
 export async function settleSeedStep(
   step: () => Promise<boolean>,
   failure: string,
+  signal?: AbortSignal | undefined,
 ): Promise<void> {
   for (let attempt = 0; attempt < SETTLE_ATTEMPTS; attempt += 1) {
+    throwIfSeedAborted(signal);
     if (await step()) return;
-    await Bun.sleep(SETTLE_DELAY_MS);
+    await sleepWithAbort(SETTLE_DELAY_MS, signal);
   }
   throw new Error(failure);
 }
@@ -97,7 +99,7 @@ export function seedLocalId(
  * organization is active.
  */
 export async function resolveSeedAccount(
-  session: CliSession,
+  session: SeedSession,
   organizationId: string | undefined,
   command = "Seed",
 ) {
@@ -125,10 +127,11 @@ export async function resolveSeedAccount(
       node.parentId === null,
   );
   const keys = sdk.identity.signingKeyPair;
-  if (!root || !keys)
+  if (!root || !keys) {
     throw new Error(
       "Could not resolve the account's root and signing identity.",
     );
+  }
   return {
     organizationId: org.organizationId,
     rootId: root.id,

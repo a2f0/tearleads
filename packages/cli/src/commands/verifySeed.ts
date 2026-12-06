@@ -10,12 +10,12 @@ import {
   continuityContactsDefinition,
   continuityDocuments,
   continuitySeedTag,
-  loadContinuityAssets,
   prepareContinuityAttachments,
   withContinuityAvatar,
 } from "app/continuity";
+import { loadContinuityAssets } from "app/continuity/node";
+import { resolveSeedAccount, seedLocalId } from "app/seed";
 import type { CommandInput } from "../cliContext";
-import { resolveSeedAccount, seedLocalId } from "../seedAccount";
 import type { CliSession } from "../session";
 import {
   checkDocument,

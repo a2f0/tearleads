@@ -48,6 +48,12 @@ if (import.meta.hot)
     void diagnostics?.dispose();
   });
 
+const appVariant = process.env.BUN_PUBLIC_APP_VARIANT;
+const continuityAssetsUrl =
+  appVariant === "demo" || process.env.NODE_ENV !== "production"
+    ? "/continuity"
+    : undefined;
+
 const hostConfig = createAppHostConfig({
   diagnostics,
   apiBaseUrl,
@@ -58,6 +64,7 @@ const hostConfig = createAppHostConfig({
     target: "web",
     version: process.env.BUN_PUBLIC_APP_VERSION,
   }),
+  continuityAssetsUrl,
   createDirectCheckout: createWebDirectCheckout,
   // Chromium browsers can save a recovery key to their password manager when
   // the user asks, and fill it back in on restore; others have no
@@ -69,7 +76,7 @@ const hostConfig = createAppHostConfig({
       : undefined,
   probeApiNetworkFailures: true,
   wsUrl,
-  profile: resolveAppHostProfile(process.env.BUN_PUBLIC_APP_VARIANT),
+  profile: resolveAppHostProfile(appVariant),
   telemetryConsent,
 });
 

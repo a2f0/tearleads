@@ -118,6 +118,8 @@ stage_assets() {
   Cache-Control: no-cache
 /pdfjs/*
   Cache-Control: no-cache
+/continuity/*
+  Cache-Control: no-cache
 /chunk-*
   Cache-Control: public, max-age=31536000, immutable
 /bundled-icons-*.json

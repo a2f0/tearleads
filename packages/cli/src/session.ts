@@ -9,29 +9,16 @@ import {
   generateIdentityKeyPairsFromSeedPhrase,
   toFingerprint,
 } from "@tearleads/crypto";
+import { EXPECTED_SEED_FAILURE_ENDPOINTS, type SeedSession } from "app/seed";
 import { isOpfsInstallWarning, openLocalDatabase } from "./localDatabase";
-import { TracingApiRequestMetrics } from "./sdkTracing";
+import { TracingApiRequestMetrics, traceSyncLanes } from "./sdkTracing";
 import type { RegisterSeedShutdown } from "./seedCommandLifetime";
 import { commandLoginLifetime } from "./sessionLoginState";
 import { openStore, type StoreRequest } from "./storage/openStore";
 import { disabledTracer, type Tracer } from "./trace";
 
-type ExpectedSeedFailure =
-  | "verified purge"
-  | "recovered stale target"
-  | "refused stale bind";
-
-export interface CliSession {
-  /**
-   * Throws when, so far in this command, the SDK logged an error or an API
-   * request failed or got no response: a listing read then may be partial.
-   */
-  assertNoFailures(): void;
-  recordExpectedSeedFailure(reason: ExpectedSeedFailure): void;
-  readonly signal: AbortSignal;
-  readonly sdk: Tearleads;
+export interface CliSession extends SeedSession {
   readonly tracer: Tracer;
-  readonly userId: string;
 }
 
 export interface SessionOptions {
@@ -92,17 +79,6 @@ function describeLoggedError(message: string | Error, cause: unknown): string {
   const text = message instanceof Error ? message.message : message;
   return cause instanceof Error ? `${text}: ${cause.message}` : text;
 }
-
-/**
- * The endpoint each expected HTTP failure is counted against: verified purges,
- * successful stale-target retries, and binds refused for a newer document that
- * the importer pulled for and retried.
- */
-const EXPECTED_SEED_FAILURE_ENDPOINTS: Record<ExpectedSeedFailure, string> = {
-  "recovered stale target": "POST /documents",
-  "refused stale bind": "POST /blobs/{blobId}/attachment-bindings",
-  "verified purge": "POST /documents",
-};
 
 function failedRequests(
   sdk: Tearleads,
@@ -377,6 +353,7 @@ async function runWithLocalData<T>(
       signal: lifetime.signal,
       sdk,
       tracer,
+      traceSync: (targetSdk) => traceSyncLanes(targetSdk, tracer),
       userId,
     });
     signedIn = false;

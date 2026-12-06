@@ -3,6 +3,7 @@ export type SystemMonitorTabId =
   | "feature-flags"
   | "logs"
   | "requests"
+  | "seed"
   | "status";
 
 export const DEFAULT_SYSTEM_MONITOR_TAB: SystemMonitorTabId = "logs";
@@ -14,6 +15,7 @@ export function parseSystemMonitorRouteSegments(
   return firstSegment === "environment" ||
     firstSegment === "requests" ||
     firstSegment === "feature-flags" ||
+    firstSegment === "seed" ||
     firstSegment === "status" ||
     firstSegment === "logs"
     ? firstSegment
