@@ -33,7 +33,7 @@ function lockfiles(from: string, to: string): CiLockfiles {
   };
 }
 
-let scopes = { native: true, proofs: true, terraform: true };
+let scopes = { core: true, native: true, proofs: true, terraform: true };
 const range = ciDiffRange(base, head);
 if (range && base && head) {
   const paths = execFileSync(

@@ -31,7 +31,12 @@ function assertCiSuccess(needs: unknown) {
 const successful = () => ({
   changes: {
     result: "success",
-    outputs: { native: "false", proofs: "false", terraform: "false" },
+    outputs: {
+      core: "false",
+      native: "false",
+      proofs: "false",
+      terraform: "false",
+    },
   },
   lint: { result: "success" },
   models: { result: "success" },
@@ -40,13 +45,14 @@ const successful = () => ({
   e2e: { result: "success" },
   "postgres-concurrency": { result: "success" },
   windows: { result: "success" },
+  core: { result: "skipped" },
   native: { result: "skipped" },
   proofs: { result: "skipped" },
   terraform: { result: "skipped" },
 });
 
-test("required native, Lean proof, and Terraform jobs must succeed, never skip", () => {
-  for (const job of ["native", "proofs", "terraform"]) {
+test("required core, native, Lean proof, and Terraform jobs must succeed, never skip", () => {
+  for (const job of ["core", "native", "proofs", "terraform"]) {
     const needs = successful();
     needs.changes.outputs = { ...needs.changes.outputs, [job]: "true" };
     expect(() => assertCiSuccess(needs)).toThrow(
@@ -116,10 +122,14 @@ test("requires every applicable check and permits only explicitly irrelevant ski
 
 test("selects native, proof, and infrastructure checks without skipping their dependencies", () => {
   expect(ciScopes(["docs/example.md"])).toEqual({
+    core: false,
     native: false,
     proofs: false,
     terraform: false,
   });
+  expect(
+    ciScopes(["packages/tearleads-core/crates/tearleads-core/src/lib.rs"]).core,
+  ).toBe(true);
   expect(ciScopes(["packages/app-capacitor/ios/App/App.swift"]).native).toBe(
     true,
   );
@@ -170,6 +180,7 @@ test("selects native, proof, and infrastructure checks without skipping their de
     "scripts/checks/ciPolicy.ts",
   ]) {
     expect(ciScopes([path])).toEqual({
+      core: true,
       native: true,
       proofs: true,
       terraform: true,

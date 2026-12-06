@@ -225,6 +225,12 @@ const baseConfig = {
       entry: ["tests/**/*.test.ts"],
       project: ["src/**/*.ts", "tests/**/*.ts"],
     },
+    "packages/tearleads-core": {
+      entry: ["src/**/*.test.ts"],
+      project: ["src/**/*.ts"],
+      ignore: ["src/generated/**"],
+      ignoreBinaries: ["buf", "cargo-deny"],
+    },
     "packages/test-utils": {
       // Public package exports plus the package's executable test entries.
       entry: ["src/**/*.test.ts"],
@@ -416,6 +422,10 @@ const productionConfig = {
     },
     "packages/sqlite-instance": { project: productionProject },
     "packages/sqlite-worker": { project: productionProject },
+    "packages/tearleads-core": {
+      project: [...productionProject, "!src/generated/**"],
+      ignoreBinaries: ["protoc-gen-es"],
+    },
     "packages/test-utils": { project: productionProject },
     "packages/windowing": { project: productionProject },
   },

@@ -147,6 +147,7 @@ test("Node pins and suite wiring invalidate Turbo and CI inputs", async () => {
     "$TURBO_ROOT$/.github/workflows/uncached-tests.yml",
   ]);
   expect(ciScopes([".nvmrc"])).toEqual({
+    core: true,
     native: true,
     proofs: true,
     terraform: true,

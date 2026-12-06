@@ -90,6 +90,8 @@ const scanExtensions = new Set([
 
 const ignoredPathPatterns = [
   /^bun\.lock$/,
+  /^mise\.lock$/,
+  /^packages\/tearleads-core\/Cargo\.lock$/,
   /^\.codex\//,
   /^\.serena\//,
   /^\.turbo\//,
@@ -101,6 +103,7 @@ const ignoredPathPatterns = [
   /^packages\/[^/]+\/dist\//,
   /^packages\/[^/]+\/build\//,
   /^packages\/[^/]+\/pkg\//,
+  /^packages\/[^/]+\/target\//,
   /^packages\/[^/]+\/test-results\//,
   /^packages\/api-shared\/drizzle\/[^/]+\.sql$/,
   /^packages\/api-shared\/drizzle\/meta\/[^/]+\.json$/,
@@ -111,6 +114,7 @@ const ignoredPathPatterns = [
   // `bun run generate:database-reference` writes the schema references.
   /^docs\/database\/(?:postgres|sqlite)\.json$/,
   /^packages\/validators\/src\/operation\/generatedOpenApi\.ts$/,
+  /^packages\/tearleads-core\/src\/generated\//,
   /^formal\/lean\/vectors\/[^/]+\.json$/,
   // `bun run generate:test-timings` rewrites these Bun --timings tables.
   /^packages\/[^/]+\/test-timings\.json$/,
