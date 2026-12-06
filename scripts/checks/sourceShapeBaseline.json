@@ -61,7 +61,7 @@
     },
     "docs/developer/client-sdk/public-api.md": {
       "lines": 839,
-      "bytes": 61070
+      "bytes": 61138
     },
     "docs/limits-hard.md": {
       "lines": 300,
@@ -69,7 +69,7 @@
     },
     "docs/subsystems.md": {
       "lines": 140,
-      "bytes": 40693
+      "bytes": 40735
     },
     "formal/blob-attachments/StagePromotion.tla": {
       "lines": 503,
@@ -97,7 +97,7 @@
     },
     "packages/client-sdk/src/workflows/README.md": {
       "lines": 618,
-      "bytes": 46728
+      "bytes": 46741
     },
     "packages/crypto/src/index.ts": {
       "lines": 575,

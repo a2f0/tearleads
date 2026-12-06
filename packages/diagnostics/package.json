@@ -5,16 +5,16 @@
   "license": "UNLICENSED",
   "type": "module",
   "exports": {
-    "./activity": "./src/activity.ts",
-    "./api": "./src/api.ts",
-    "./browser": "./src/browser.ts",
-    "./config": "./src/config.ts",
-    "./fetch": "./src/fetch.ts",
-    "./network": "./src/apiNetworkFailure.ts",
-    "./privacy": "./src/privacy.ts",
-    "./redaction": "./src/redaction.ts",
-    "./server": "./src/server.ts",
-    "./transport": "./src/transport.ts"
+    "./activity": "./src/client/activity.ts",
+    "./api": "./src/server/api/api.ts",
+    "./browser": "./src/client/browser.ts",
+    "./config": "./src/core/config.ts",
+    "./fetch": "./src/core/fetch.ts",
+    "./network": "./src/client/apiNetworkFailure.ts",
+    "./privacy": "./src/combined/privacy.ts",
+    "./redaction": "./src/server/api/redaction.ts",
+    "./server": "./src/server/server.ts",
+    "./transport": "./src/combined/transport.ts"
   },
   "scripts": {
     "test": "bun test src"

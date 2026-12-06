@@ -61,6 +61,11 @@ import {
  * - `referencedPrincipalHeads`: Principal policy heads that were verified and
  *   committed while deriving this manifest. These heads are expanded into
  *   `accessManifestPrincipalHeadProjection`.
+ * - `referencedUserDeviceHeads`: User device-chain states the manifest's
+ *   direct user grants and user KEK wraps cite, one per user: the user id,
+ *   the cited `userDeviceStates.stateHash`, its user key epoch, and its user
+ *   encryption key fingerprint. Document link-set manifests commit an empty
+ *   list.
  * - `keyTargetHash`: Hash commitment for access-key target state. Container
  *   manifests commit the container key epoch; document link-set manifests
  *   commit the "current linked container KEKs" target mode.
@@ -89,9 +94,9 @@ import {
  * - `eventHash` is unique because one verified access event produces one
  *   accepted manifest.
  * - `(objectKind, objectId, epoch)` is unique so an object cannot fork at the
- *   same epoch.
- * - `(objectKind, objectId)` supports object-history and current-head
- *   validation queries.
+ *   same epoch. It also serves object-history and current-head validation
+ *   queries.
+ * - `organizationId` supports organization purge.
  */
 export const accessManifests = pgTable(
   "access_manifests",
@@ -186,6 +191,13 @@ export const accessManifestHeads = pgTable(
  * permits full purge-proof history; an explicit earlier checkpoint additionally
  * requires this caller's observation of that exact hash. Path access alone only
  * permits a terminal snapshot. These rows survive signed document purge.
+ *
+ * Columns:
+ * - `id`: Surrogate database primary key.
+ * - `userId`: User who was served the manifest, or whose write produced it.
+ * - `documentId`: Document the manifest describes.
+ * - `manifestHash`: Document link-set manifest the user observed. Joins to
+ *   `accessManifests.manifestHash`.
  */
 export const documentManifestObservations = pgTable(
   "document_manifest_observations",
@@ -227,10 +239,10 @@ export const documentManifestObservations = pgTable(
  * - `keyFingerprint`: Principal key fingerprint committed by the manifest.
  *
  * Indexes:
- * - `manifestHash` supports loading all principal heads for a manifest.
  * - `(principalType, principalId)` supports principal-oriented lookup.
  * - `(manifestHash, principalType, principalId)` is unique because a manifest
- *   references one current head per principal.
+ *   references one current head per principal. It also serves loading all
+ *   principal heads for a manifest.
  */
 export const accessManifestPrincipalHeadProjection = pgTable(
   "access_manifest_principal_head_projection",
@@ -288,11 +300,12 @@ export const accessManifestPrincipalHeadProjection = pgTable(
  * - `containerId`: Linked container id from the manifest state.
  *
  * Indexes:
- * - `manifestHash` supports loading the full link set for a manifest.
  * - `documentId` supports document-oriented link queries.
- * - `containerId` supports listing manifest-linked documents in a container.
+ * - `(containerId, manifestHash, documentId)` supports listing
+ *   manifest-linked documents in a container.
  * - `(manifestHash, containerId)` is unique because one manifest links a
- *   container at most once.
+ *   container at most once. It also serves loading the full link set for a
+ *   manifest.
  */
 export const accessManifestDocumentLinkProjection = pgTable(
   "access_manifest_document_link_projection",
@@ -322,6 +335,15 @@ export const accessManifestDocumentLinkProjection = pgTable(
  * The signed manifest remains the source of truth. This projection gives sync
  * and read paths an indexed way to discover current direct access seeds without
  * scanning JSON manifest state.
+ *
+ * Columns:
+ * - `id`: Surrogate database primary key.
+ * - `manifestHash`: Container access manifest whose direct grant set this row
+ *   expands. Joined to `accessManifestHeads` it gives the current grants.
+ * - `containerId`: Container the manifest describes.
+ * - `accessLevel`: Granted access level: `read`, `write`, or `admin`.
+ * - `subjectType`: Kind of grantee: `user` or `group`.
+ * - `subjectId`: Id of the granted user or group.
  */
 export const accessManifestContainerGrantProjection = pgTable(
   "access_manifest_container_grant_projection",

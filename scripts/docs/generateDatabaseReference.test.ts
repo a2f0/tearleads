@@ -119,9 +119,26 @@ describe("buildReference", () => {
     expect(() =>
       build(description, [
         declared("blobs", "", {
+          columns: new Map([
+            ["storageKey", "Where."],
+            ["sha256", "Digest."],
+          ]),
           constraints: new Map([["blobs_gone_idx", "Stale."]]),
         }),
-        declared("stages", "Stages.\n\nColumns:\n- `missing`: Gone."),
+        declared(
+          "stages",
+          [
+            "Stages.",
+            "",
+            "Columns:",
+            "- `missing`: Gone.",
+            "- `storageKey`: Where.",
+            "",
+            "Indexes:",
+            "- `storageKey` is unique.",
+            "- `sha256` supports digest lookups.",
+          ].join("\n"),
+        ),
         declared("LEDGER_DDL", "A raw table nothing described."),
       ]),
     ).toThrow(
@@ -130,16 +147,113 @@ describe("buildReference", () => {
         "schema/blobs.ts: blobs needs a doc comment",
         "schema/blobs.ts: blobs comments name no index or constraint: blobs_gone_idx",
         "schema/stages.ts: stages documents unknown columns: missing",
+        "schema/stages.ts: stages leaves columns undocumented: sha256",
+        "schema/stages.ts: stages Indexes: items name no declared key: `sha256`",
         "undeclared is not declared in schema/*.ts",
         "schema/LEDGER_DDL.ts: LEDGER_DDL is not in the schema",
       ].join("\n"),
     );
   });
 
+  describe("Indexes: items", () => {
+    // One of every kind of key: a column-level primary key and unique key, a
+    // table-level unique constraint, a partial index, and (on `pairs`) a
+    // table-level primary key.
+    const description = {
+      migrations: [],
+      tables: [
+        {
+          ...described("keys"),
+          columns: [
+            { ...column("id", "id"), primaryKey: true },
+            { ...column("email", "email"), unique: true },
+            column("orgId", "org_id"),
+            column("slot", "slot"),
+          ],
+          uniqueConstraints: [
+            { name: "keys_org_slot_unique", columns: ["org_id", "slot"] },
+          ],
+          indexes: [
+            {
+              name: "keys_slot_idx",
+              unique: false,
+              columns: ["slot"],
+              where: "slot is not null",
+              method: "btree",
+            },
+          ],
+        },
+        {
+          ...described("pairs"),
+          columns: [column("a", "a"), column("b", "b")],
+          primaryKeys: [{ name: "pairs_pkey", columns: ["a", "b"] }],
+          indexes: [],
+        },
+      ],
+    };
+
+    function buildWith(keysItems: string[], pairsItems: string[]) {
+      return build(description, [
+        declared(
+          "keys",
+          [
+            "Keys.",
+            "",
+            "Columns:",
+            "- `id` / `email` / `orgId` / `slot`: Fields.",
+            "",
+            "Indexes:",
+            ...keysItems,
+          ].join("\n"),
+        ),
+        declared(
+          "pairs",
+          ["Pairs.", "", "Columns:", "- `a` / `b`: Fields.", "", "Indexes:"]
+            .concat(pairsItems)
+            .join("\n"),
+        ),
+      ]);
+    }
+
+    test("match every kind of declared key", () => {
+      expect(() =>
+        buildWith(
+          [
+            "- `id` is the primary key.",
+            "- `email` is unique.",
+            "- `keys_email_unique` names it by Drizzle's default name.",
+            "- `(orgId, slot)` is unique.",
+            "- `slot where slot is not null` serves slot scans.",
+          ],
+          ["- `(a, b)` is the primary key."],
+        ),
+      ).not.toThrow();
+    });
+
+    test("report a partial index named without its predicate", () => {
+      expect(() =>
+        buildWith(
+          ["- `slot` serves slot scans.", "- `(slot, orgId)` is unique."],
+          ["- `(b, a)` is the primary key."],
+        ),
+      ).toThrow(
+        [
+          "schema/keys.ts: keys Indexes: items name no declared key: `slot`, `(slot, orgId)`",
+          "schema/pairs.ts: pairs Indexes: items name no declared key: `(b, a)`",
+        ].join("\n"),
+      );
+    });
+  });
+
   test("matches a raw DDL table by its export name", () => {
     const reference = build(
       { migrations: [], tables: [described("ledger", "LEDGER_DDL")] },
-      [declared("LEDGER_DDL", "The ledger.")],
+      [
+        declared(
+          "LEDGER_DDL",
+          "The ledger.\n\nColumns:\n- `storage_key` / `sha256`: Its keys.",
+        ),
+      ],
     );
     expect(reference.tables[0]).toMatchObject({
       name: "ledger",

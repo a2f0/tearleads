@@ -163,7 +163,23 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
     source: "docs/security-guarantees/properties.md",
     title: "Security guarantees: security properties",
     summary:
-      "Each security property the protocol enforces and what it protects.",
+      "Index of the identity, policy, access, and content security properties.",
+    parent: "security-guarantees",
+  },
+  {
+    slug: "security-guarantees/identity-and-policy",
+    source: "docs/security-guarantees/identity-and-policy.md",
+    title: "Security guarantees: identity and policy",
+    summary:
+      "Principal policy integrity, login challenges, signed timestamps, admin authorization, and revocation.",
+    parent: "security-guarantees",
+  },
+  {
+    slug: "security-guarantees/access-and-content",
+    source: "docs/security-guarantees/access-and-content.md",
+    title: "Security guarantees: access and content",
+    summary:
+      "Signed access manifests, held descendant re-citation, content confidentiality, and local at-rest key wrapping.",
     parent: "security-guarantees",
   },
   {

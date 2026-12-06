@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-03T02:58:10.712Z",
+  "generatedAt": "2026-12-05T22:00:42.507Z",
   "days": [
     {"date":"2026-03-21","revision":"ae9d6cd0c356e8aef1c664766046f77e4d73011d","endpoints":0},
     {"date":"2026-03-22","revision":"6e6203b00b116444b476537db2a66ff8b58f5fb2","endpoints":0},
@@ -238,6 +238,9 @@
     {"date":"2026-11-29","revision":"f70f367053052014fbe10e001c96a25fca3fa3f4","endpoints":100},
     {"date":"2026-11-30","revision":"0131d4c4487c59ad629a184211dae828e50b669a","endpoints":100},
     {"date":"2026-12-01","revision":"ea684f1ef02979ca5ff9ce7e06c1462cdda844f4","endpoints":103,"added":["POST /containers/writer-projections/query","POST /documents/pulls/query","POST /documents/writer-projections/query"]},
-    {"date":"2026-12-02","revision":"cc872db123985264b99641492110ada36f544a5b","endpoints":100,"added":["PUT /auth/device-state","GET /auth/device-state/keys","GET /auth/device-states/{userId}"],"removed":["POST /containers","GET /containers/{containerId}/writer-projection","GET /documents/{documentId}/writer-projection","POST /organizations/{organizationId}/billing/stripe/portal","GET /organizations/{organizationId}/groups/{groupId}/members","PUT /principals/{principalType}/{principalId}/policy"]}
+    {"date":"2026-12-02","revision":"06157b70d59a7d2b6f8899de7954b4ad6b3d241e","endpoints":100,"added":["PUT /auth/device-state","GET /auth/device-state/keys","GET /auth/device-states/{userId}"],"removed":["POST /containers","GET /containers/{containerId}/writer-projection","GET /documents/{documentId}/writer-projection","POST /organizations/{organizationId}/billing/stripe/portal","GET /organizations/{organizationId}/groups/{groupId}/members","PUT /principals/{principalType}/{principalId}/policy"]},
+    {"date":"2026-12-03","revision":"9b66cf6792cf449496877fca8ac80e5efa46e30a","endpoints":99,"removed":["PUT /blobs/stages/multipart/{stageId}/parts/{partNumber}/bytes"]},
+    {"date":"2026-12-04","revision":"84c5c5252e328dbd257b375e24f24804afcd5eaa","endpoints":106,"added":["POST /auth/device-pairing","GET /auth/device-pairing/{pairingId}","DELETE /auth/device-pairing/{pairingId}","POST /auth/device-pairing/{pairingId}/complete","GET /auth/device-pairing/{pairingId}/status","GET /documents/{documentId}/dek-log","GET /root/jobs","GET /root/jobs/{jobId}/runs","GET /root/jobs/{jobId}/runs/{runId}"],"removed":["GET /containers/{containerId}/replacement-authorizations/{replacesOrganizationId}","POST /documents/{documentId}/peer-owners/allow-restore"]},
+    {"date":"2026-12-05","revision":"789013ffa1d9bc5daf41ee56cdcd92fde043bf14","endpoints":101,"removed":["POST /documents/{documentId}/baseline-stages","GET /documents/{documentId}/baseline-stages/{baselineId}","DELETE /documents/{documentId}/baseline-stages/{baselineId}","PUT /documents/{documentId}/baseline-stages/{baselineId}/segments/{segmentIndex}","PUT /documents/{documentId}/baseline-stages/{baselineId}/segments/{segmentIndex}/write-header"]}
   ]
 }

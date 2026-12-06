@@ -7,14 +7,14 @@ strings. Every sink follows an allowlist-first policy:
 1. **Prefer a fixed message or reviewed summary over raw `error.message`.**
    Expected domain errors use explicit error classes with fixed messages.
    Unexpected server failures that must persist a summary call
-   [`formatSafeApiError`](../../../packages/diagnostics/src/api.ts), which
-   constructs operator-readable text strictly from the reviewed API vocabulary
-   in [`apiVocabulary.ts`](../../../packages/diagnostics/src/apiVocabulary.ts)
+   [`formatSafeApiError`](../../../packages/diagnostics/src/server/api/api.ts),
+   which constructs operator-readable text strictly from the reviewed API
+   vocabulary in [`apiVocabulary.ts`](../../../packages/diagnostics/src/server/api/apiVocabulary.ts)
    (operation label, recognized driver or network error code, and HTTP status).
 2. **Redact with the shared helper wherever operator text is kept.** Surfaces
    that retain operator output or need defense-in-depth scrubbing use
-   [`createSecretRedactor`](../../../packages/diagnostics/src/redaction.ts) and
-   the API's Worker secret registry
+   [`createSecretRedactor`](../../../packages/diagnostics/src/server/api/redaction.ts)
+   and the API's Worker secret registry
    [`API_SECRET_ENV_KEYS`](../../../packages/api/src/diagnostics/secretRedaction.ts),
    which a test holds against every secret uploaded by
    [`deployApi.sh`](../../../packages/api/scripts/deployApi.sh).
@@ -64,8 +64,8 @@ Every fixed sink carries a regression test that injects a seeded secret into a
 thrown failure or malformed payload and asserts that the secret never appears in
 persisted columns, root operator views, or HTTP error responses:
 
-- [`redaction.test.ts`](../../../packages/diagnostics/src/redaction.test.ts)
-  and [`api.test.ts`](../../../packages/diagnostics/src/api.test.ts)
+- [`redaction.test.ts`](../../../packages/diagnostics/src/server/api/redaction.test.ts)
+  and [`api.test.ts`](../../../packages/diagnostics/src/server/api/api.test.ts)
 - [`secretRedaction.test.ts`](../../../packages/api/src/diagnostics/secretRedaction.test.ts)
 - [`runJob.test.ts`](../../../packages/api/src/jobs/runJob.test.ts)
 - [`billingErrorPrivacy.test.ts`](../../../packages/api/src/services/billing/billingErrorPrivacy.test.ts)

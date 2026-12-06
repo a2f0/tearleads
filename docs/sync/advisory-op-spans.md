@@ -3,7 +3,7 @@
 Each [encrypted document update](../glossary/content.md#loro-update) declares, in
 visible [version-vector](../glossary/content.md#version-vector) spans its writer
 signs, the operations it carries. The server indexes and filters pulls by those
-spans (see [the Loro sync protocol](./loro-e2ee-sync-protocol.md#protocol-shape)),
+spans (see [the Loro sync protocol](./loro-e2ee-sync-protocol/protocol-and-planes.md#protocol-shape)),
 but only a reader can check them against the payload. This page describes what
 readers and the server do when a span is false (#3135).
 
@@ -198,7 +198,7 @@ the reader stores both as its
 reached and its judge (the void-rules version and the Loro decoder version).
 The count includes the updates the reader voided, so a container listing's
 `metadataUpdateCount` at or below it owes no read
-([container metadata under lost hints](./client-sync-ordering.md#container-metadata-under-lost-hints)).
+([container metadata under lost hints](./client-sync-ordering/structural-phase.md#container-metadata-under-lost-hints)).
 A create or registration that commits a container's metadata seed stores the
 cursor that seed stands for
 ([`recordCommittedSeedProgressInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/committedSeedProgress.ts)):

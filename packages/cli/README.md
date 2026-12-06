@@ -60,6 +60,7 @@ Commands:
   verify-seed  Read back the original fixture contents and attachment bytes.
   seed       Sync the Continuity screenshot dataset to your personal organization.
              With --roster, also seed its groups and their members.
+  seed-sync-refusals  Seed live/local sync refusal fixtures into a .tbu archive.
   ls         List the folders of your organization, or of --org <id>.
   backup     Sync your account and export a streamed .tbu v19 backup archive.
   restore    Restore a .tbu v19 backup archive into the saved identity's local
@@ -236,9 +237,9 @@ Verification honors the SDK retry delay for deferred documents and gives the
 verification session one hour, including discovery continuation requests.
 Each CLI process has a 65-minute limit and attempts logout on interruption.
 An edit, removal or missing download fails the check and identifies the fixture.
-It reads the root and Contacts fixtures only: a folder note is meant to change
-as members add to it, so its text is not an original to compare.
-Add `--trace` to `seed` for per-file staging, confirmation and skip messages.
+It reads root/Contacts fixtures only (folder notes change as members add to
+them). Add `--trace` to `seed` for upload timing, or run
+`scripts/dev/seedSyncRefusals.sh` to seed sync-refusal inspection fixtures.
 
 ## Restore a KeePass database
 
@@ -372,8 +373,7 @@ Some runs start from an empty database in memory and leave nothing behind:
 
 - `--ephemeral`, on any of the commands above.
 - `--key-stdin` and `--api-url`, whose key or origin is for that run only.
-- `verify-seed`, which proves a device with nothing saved can read the
-  dataset back.
+- `verify-seed` and `seed-sync-refusals`, which always run in memory.
 - The member accounts `seed --roster` signs in as.
 - `login` and `register`, which only check that the key signs in.
 

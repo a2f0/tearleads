@@ -35,17 +35,31 @@ import {
  *   was verified against.
  * - `parentContainerKeyEpochId`: Parent container KEK epoch inherited by this
  *   container, or `null` for root containers.
+ * - `predecessorContainerKeyEpochId`: Epoch this rotation replaced. With the
+ *   four bridge columns below it forms the predecessor bridge, the
+ *   append-only link from a successor epoch to its immediate predecessor that
+ *   the sealed keyring is rebuilt from. All seven rotation columns are `null`
+ *   on a container's first epoch and set on every later one.
+ * - `predecessorBridgeVersion` / `predecessorBridgeSuite`: Bridge format
+ *   version and wrapping suite, currently `1` and
+ *   `tearleads.container-kek-wrap.aes-256-gcm-predecessor-kek`.
+ * - `predecessorBridgeIv` / `wrappedPredecessorKey`: Base64 AES-GCM IV and
+ *   ciphertext of the predecessor's KEK encrypted under this epoch's KEK,
+ *   authenticated with the container id and both epoch ids.
+ * - `keyringIv` / `sealedKeyring`: Base64 AES-GCM IV and ciphertext of the
+ *   container's complete predecessor key history, one entry per earlier
+ *   epoch, sealed under this epoch's KEK. Written once per epoch; epoch
+ *   lookups leave `sealedKeyring` unread unless they need the keyring.
  * - `createdByEventHash`: Access event hash that introduced this KEK state.
  * - `createdByManifestHash`: Access manifest hash produced by that event.
  * - `createdAt`: Server-side insertion timestamp.
  *
  * Indexes:
  * - `(containerId, keyEpoch)` is unique because a container can have one
- *   accepted KEK row per epoch.
- * - `containerId` supports current epoch lookup by ordering `keyEpoch`
- *   descending.
- * - `accessManifestHash` supports loading the KEK state for a manifest.
- * - `parentContainerKeyEpochId` supports inherited-key edge validation.
+ *   accepted KEK row per epoch. It also serves current epoch lookup by
+ *   ordering `keyEpoch` descending.
+ * - `predecessorContainerKeyEpochId` is unique so an epoch has at most one
+ *   successor.
  */
 export const containerKeyEpochs = pgTable(
   "container_key_epochs",
@@ -123,10 +137,8 @@ export const containerKeyEpochs = pgTable(
  * Indexes:
  * - `(containerKeyEpochId, recipientKind, recipientId,
  *   recipientKeyEpochId)` is unique so one recipient key has one wrap for an
- *   epoch.
- * - `containerKeyEpochId` supports loading the full wrap set for an epoch.
+ *   epoch. It also serves loading the full wrap set for an epoch.
  * - `(recipientKind, recipientId)` supports recipient-oriented lookup.
- * - `wrapManifestHash` supports diagnostics and manifest-based queries.
  */
 export const containerKeyWraps = pgTable(
   "container_key_wraps",

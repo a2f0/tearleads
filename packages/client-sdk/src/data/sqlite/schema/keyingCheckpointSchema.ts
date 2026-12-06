@@ -50,6 +50,16 @@ export const accessManifestCheckpoints = sqliteTable(
  * Durable terminal pins for documents whose signed purge proof was verified.
  * These survive remote-state resets so a dishonest API cannot later replay the
  * pre-purge writer projection and resurrect locally deleted content.
+ *
+ * Columns:
+ * - `documentId`: Purged document id. A later pin for it with a different
+ *   organization or hash is rejected as equivocation.
+ * - `organizationId`: Organization of the purged document's manifest.
+ * - `documentManifestHash`: Hex SHA-256 hash of the document manifest head
+ *   the signed purge event binds.
+ * - `purgeEventHash`: Hex SHA-256 hash of the verified purge event.
+ * - `updatedAt`: ISO-8601 time the pin was first stored; repeating the same
+ *   pin leaves it unchanged.
  */
 export const documentPurgeCheckpoints = sqliteTable(
   "document_purge_checkpoints",

@@ -15,6 +15,24 @@ import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
  * Rows are stamped with `(index_version, snapshot_end_version)` so incremental
  * backfill skips already-indexed documents (including calendars with zero
  * events or dated document types whose date fields are currently blank).
+ *
+ * Columns:
+ * - `localId`: Local document id, matching `documents.localId` for rows
+ *   whose `appKind` is `documents`.
+ * - `indexVersion`: Projection format version the row was built with.
+ *   Backfill re-indexes a document whose version differs from the current
+ *   one.
+ * - `snapshotEndVersion`: The document's `snapshotEndVersion` when it was
+ *   indexed. Backfill re-indexes a document whose current value differs.
+ * - `isCalendarSource`: 1 when the document is a calendar (its projection
+ *   supplies calendar metadata), otherwise 0. The calendar list reads only
+ *   rows with 1.
+ * - `calendarColor`: Calendar color as the document's projector supplies it,
+ *   such as `blue`; null for documents that are not calendars.
+ * - `calendarDescription`: Calendar description on one line, at most 1,024
+ *   characters; null when empty or not a calendar.
+ * - `calendarTimeZone`: The calendar's default time zone name; null when
+ *   unset or not a calendar.
  */
 export const documentCalendarIndex = sqliteTable(
   "document_calendar_index",
@@ -42,6 +60,43 @@ export const documentCalendarIndex = sqliteTable(
  * external-content FTS5 virtual tables (`document_calendar_items_fts_word` with
  * `unicode61` and `document_calendar_items_fts_trigram` with `trigram`) so
  * SQLite `VACUUM` never renumbers rowids under FTS5.
+ *
+ * Re-indexing a document deletes its items and inserts the new projection.
+ * Text fields are trimmed, dates are `YYYY-MM-DD`, and clock times are 24-hour
+ * `HH:MM`.
+ *
+ * Columns:
+ * - `calendarItemRowId`: Rowid assigned by SQLite on insert; the FTS5 tables
+ *   key their entries by it.
+ * - `localId`: Local document id the item was projected from.
+ * - `itemKey`: Item key, unique within the document, that the document's
+ *   projector supplies, such as `event:<row id>` or `field:<field key>`.
+ * - `category`: `event`, `expiration`, `birthday`, or `todo_due`.
+ * - `title`: Title on one line, at most 512 characters.
+ * - `allDay`: 1 for an all-day item, 0 for a timed one. An item without a
+ *   valid start time is all-day.
+ * - `startDate`: First date of the item.
+ * - `startTime`: Start time; null for an all-day item.
+ * - `endDate`: Last date of the item; never before `startDate`, and equal to
+ *   it when the source gives none.
+ * - `endTime`: End time; null for an all-day item, when unset, or when it
+ *   falls before the start time on a single-day item.
+ * - `timeZone`: Time zone name for the item's times; null when none is set.
+ * - `location`: Location on one line, at most 512 characters; empty when
+ *   none.
+ * - `notes`: Notes, which keep line breaks, at most 4,096 characters; empty
+ *   when none.
+ * - `repeat`: Recurrence: empty for none, or `daily`, `weekdays`, `weekly`,
+ *   `monthly`, or `yearly`.
+ * - `repeatInterval`: Repeat every this many periods, 1 to 999; 1 when the
+ *   item does not repeat.
+ * - `repeatUntil`: Last date an occurrence may start on, never before
+ *   `startDate`; null when the recurrence has no end or the item does not
+ *   repeat.
+ * - `exdates`: Comma-separated, sorted, distinct dates the recurrence skips;
+ *   empty when none.
+ * - `rowId`: Id of the document row the item came from, such as an event or
+ *   to-do row; null for items taken from a document field.
  */
 export const documentCalendarItems = sqliteTable(
   "document_calendar_items",
@@ -97,6 +152,10 @@ export const DOCUMENT_CALENDAR_ITEMS_FTS_TABLES = [
  * an external-content FTS5 table keyed by `calendar_item_rowid`, tokenized with
  * `unicode61` (diacritics removed). It keeps no copy of the text and is rebuilt
  * when it is created over existing rows.
+ *
+ * Columns:
+ * - `title` / `location` / `notes`: The item's title, location, and notes,
+ *   indexed by word; the text is read from `document_calendar_items`.
  */
 export const DOCUMENT_CALENDAR_ITEMS_FTS_WORD_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "${DOCUMENT_CALENDAR_ITEMS_FTS_WORD_TABLE}" USING fts5(
   title,
@@ -110,6 +169,11 @@ export const DOCUMENT_CALENDAR_ITEMS_FTS_WORD_DDL = `CREATE VIRTUAL TABLE IF NOT
 /**
  * Substring index over `document_calendar_items`: the word index's shape with
  * the `trigram` tokenizer, so a query can match inside words.
+ *
+ * Columns:
+ * - `title` / `location` / `notes`: The item's title, location, and notes,
+ *   indexed by three-character sequences; the text is read from
+ *   `document_calendar_items`.
  */
 export const DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "${DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE}" USING fts5(
   title,

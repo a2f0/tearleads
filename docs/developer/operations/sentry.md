@@ -27,7 +27,7 @@ Each shell creates the store with
 [`createTelemetryConsent()`](../../../packages/app/src/host/telemetryConsent.ts)
 (from `app/host/telemetryConsent`) before its collectors and passes it to them
 and to the app's host config. The private browser client takes it as a required
-[`CollectionConsent`](../../../packages/diagnostics/src/browser.ts):
+[`CollectionConsent`](../../../packages/diagnostics/src/client/browser.ts):
 
 - While it is off, the client records no breadcrumbs, network failures never
   reach the reporter (so none uses up its once-per-class event), and
@@ -252,7 +252,8 @@ id appear only in that local log line. Both pass the update's isolation `Error`,
 which is reported as a void report's is.
 
 Failed local document writes and failed
-[sync-lane](../../sync/edge-cases.md#the-failure-isolation-model) runs
+[sync-lane](../../sync/edge-cases/model-and-statuses.md#the-failure-isolation-model)
+runs
 report the same way. The document write chain deliberately swallows its errors
 so an un-awaited edit cannot reject; a failed content, row, or attachment write
 still reaches the logger with the original `Error`. [Sync

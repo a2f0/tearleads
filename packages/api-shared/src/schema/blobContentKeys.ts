@@ -45,9 +45,8 @@ export interface BlobWriteAuthorization {
  *
  * Indexes:
  * - `(blobId, contentKeyEpoch)` is unique because a blob can have one accepted
- *   bundle per epoch.
- * - `blobId` supports latest-bundle lookup by ordering epochs descending.
- * - `targetHash` supports target-hash based validation and diagnostics.
+ *   bundle per epoch. It also serves the latest-bundle lookup, which orders a
+ *   blob's epochs descending.
  */
 export const blobContentKeyEpochs = pgTable(
   "blob_content_key_epochs",
@@ -100,13 +99,9 @@ export const blobContentKeyEpochs = pgTable(
  *   the key.
  *
  * Indexes:
- * - `blobContentKeyEpochId` supports loading the full target set for an epoch.
- * - `bindingId` supports attachment-binding oriented fanout and diagnostics.
- * - `containerKeyEpochId` supports reverse lookups by container KEK material.
  * - `(blobContentKeyEpochId, bundleTargetHash, bindingId, documentId, containerId)`
- *   is unique so
- *   an epoch has at most one envelope for each binding/document/container
- *   target.
+ *   is unique so an epoch has at most one envelope for each
+ *   binding/document/container target.
  */
 export const blobContentKeyTargets = pgTable(
   "blob_content_key_targets",
@@ -164,8 +159,8 @@ export const blobContentKeyTargets = pgTable(
  * - `createdAt`: Server-side insertion timestamp.
  *
  * Indexes:
- * - `(blobId, contentKeyEpoch)` supports epoch-scoped blob lookup and
- *   diagnostics.
+ * - `(organizationId, blobId)` lists an organization's blobs, for data usage
+ *   and for scoping an organization purge.
  * - `headerHash` is unique because it content-addresses the write header.
  * - `(blobId, contentKeyEpoch, contentRecordId)` prevents duplicate content
  *   record ids for an epoch.

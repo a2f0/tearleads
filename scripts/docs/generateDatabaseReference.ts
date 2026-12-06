@@ -10,6 +10,7 @@
  */
 import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
+import { type DeclaredKey, unmatchedIndexItems } from "./indexDocs";
 import { schemaComments, type TableComments } from "./schemaComments";
 import { tableDocs } from "./tableDocs";
 
@@ -184,6 +185,30 @@ function withNote<T extends NamedConstraint>(
   return { ...constraint, description: note ?? null };
 }
 
+/** Every key the table declares, for checking its `Indexes:` prose. */
+function declaredKeys(table: DescribedTable): DeclaredKey[] {
+  return [
+    // A column-level `.unique()` takes Drizzle's default constraint name.
+    ...table.columns
+      .filter((column) => column.primaryKey || column.unique)
+      .map((column) => ({
+        name: column.unique ? `${table.name}_${column.name}_unique` : null,
+        columns: [column.name],
+        partial: false,
+      })),
+    ...[...table.primaryKeys, ...table.uniqueConstraints].map((key) => ({
+      name: key.name,
+      columns: key.columns,
+      partial: false,
+    })),
+    ...table.indexes.map((index) => ({
+      name: index.name,
+      columns: index.columns,
+      partial: index.where !== null,
+    })),
+  ];
+}
+
 /** One table of the reference: its definition, comments, and source file. */
 function referenceTable(
   table: DescribedTable,
@@ -205,6 +230,24 @@ function referenceTable(
     description:
       docs.columns.get(column.name) ?? declared.columns.get(key) ?? null,
   }));
+  const undocumented = columns
+    .filter((column) => column.description === null)
+    .map((column) => column.name);
+  if (undocumented.length > 0) {
+    problems.push(
+      `${where} leaves columns undocumented: ${undocumented.join(", ")}`,
+    );
+  }
+  const unmatched = unmatchedIndexItems(
+    declared.comment,
+    table.columns,
+    declaredKeys(table),
+  );
+  if (unmatched.length > 0) {
+    problems.push(
+      `${where} Indexes: items name no declared key: ${unmatched.join(", ")}`,
+    );
+  }
   const used = new Set<string>();
   const constraints = declared.constraints;
   const reference = {
@@ -287,6 +330,25 @@ function renderReference(source: DatabaseSource): string {
   return buildReference(source, describe(source), declaredTables(source));
 }
 
+/**
+ * Writes one source's reference, or in check mode reports whether the
+ * committed one is current. Returns the output path when it is stale.
+ */
+async function syncReference(
+  source: DatabaseSource,
+  check: boolean,
+): Promise<string | null> {
+  const expected = renderReference(source);
+  const file = Bun.file(resolve(repositoryRoot, source.output));
+  if (!check) {
+    await Bun.write(file, expected);
+    console.log(`Generated ${relative(repositoryRoot, file.name ?? "")}`);
+    return null;
+  }
+  const actual = (await file.exists()) ? await file.text() : undefined;
+  return actual === expected ? null : source.output;
+}
+
 async function main(argumentsList: readonly string[]): Promise<void> {
   const check = argumentsList[0] === "--check";
   if (argumentsList.length > 1 || (argumentsList.length === 1 && !check)) {
@@ -295,17 +357,18 @@ async function main(argumentsList: readonly string[]): Promise<void> {
     );
   }
   const stale: string[] = [];
+  const failures: string[] = [];
+  // Every source is rendered before failing, so one run reports the problems
+  // of both databases.
   for (const source of databaseSources) {
-    const expected = renderReference(source);
-    const file = Bun.file(resolve(repositoryRoot, source.output));
-    if (check) {
-      const actual = (await file.exists()) ? await file.text() : undefined;
-      if (actual !== expected) stale.push(source.output);
-    } else {
-      await Bun.write(file, expected);
-      console.log(`Generated ${relative(repositoryRoot, file.name ?? "")}`);
+    try {
+      const output = await syncReference(source, check);
+      if (output !== null) stale.push(output);
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : String(error));
     }
   }
+  if (failures.length > 0) throw new Error(failures.join("\n\n"));
   if (stale.length > 0) {
     console.error(
       `${stale.join(", ")} stale; run \`bun run generate:database-reference\` and commit the result.`,

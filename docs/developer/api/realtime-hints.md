@@ -19,7 +19,7 @@ the same session, receives no container hint until its own declaration is
 installed. Hints published before a root is installed are still recovered by the
 client: `known_containers_ack` follows installation, and the client reconciles
 over HTTP after that acknowledgement (see
-[client sync ordering](../../sync/client-sync-ordering.md#remote-pull-eligibility)).
+[client sync ordering](../../sync/client-sync-ordering/document-and-blob-phases.md#remote-pull-eligibility)).
 
 - A socket can receive a frame naming a container its client has not listed yet
   when that container sits under a declared root. Access only grows going down a

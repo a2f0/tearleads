@@ -28,10 +28,10 @@ axes.
 - The `subsystem-registry-matches-docs` check keeps the table below in lockstep
   with the manifest.
 - `subsystem-imports-use-declared-surface` enforces surfaces; see
-  [SDK seams](developer/client-sdk/client-sdk-seams.md#subsystem-surfaces).
+  [SDK seams](developer/client-sdk/client-sdk-seams/boundaries-and-tests.md#subsystem-surfaces).
 - `subsystem-imports-follow-layer-order` keeps client SDK runtime imports
   pointing down the subsystem layers; see
-  [SDK seams](developer/client-sdk/client-sdk-seams.md#subsystem-layers).
+  [SDK seams](developer/client-sdk/client-sdk-seams/boundaries-and-tests.md#subsystem-layers).
 
 Registered packages: [`packages/api`](../packages/api/),
 [`packages/client-sdk`](../packages/client-sdk/), and

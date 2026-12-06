@@ -249,7 +249,7 @@ checkpoint advancement, and an offline prefix behind a local pin. A held
 citation to a group absent from the current signed directory is also
 unavailable, including after group deletion. An online server head behind that
 pin remains a
-[rollback incident](../../security-guarantees/properties.md#local-security-incident-detection).
+[rollback incident](../../security-guarantees/identity-and-policy.md#local-security-incident-detection).
 Invalid signed predecessors remain verification errors, distinct from local
 races.
 

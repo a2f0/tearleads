@@ -31,7 +31,7 @@ replica-safe read-after-write behavior.
 
 Related docs:
 
-- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md#protocol-shape)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol/protocol-and-planes.md#protocol-shape)
 
 ## Dependency Frontier
 
@@ -66,7 +66,7 @@ Related docs:
 - [access-plane.md](../access-plane.md#authority)
 - [keying-design.md](../keying-design/access-manifests.md#container-access-manifests)
 - [protocol-specification.md](../protocol-specification/container-access.md#container-access-and-kek-protocol)
-- [security-guarantees.md](../security-guarantees/properties.md#held-descendant-re-citation)
+- [security-guarantees.md](../security-guarantees/access-and-content.md#held-descendant-re-citation)
 
 ## Loro Read Window
 
@@ -151,7 +151,7 @@ kind of hint for declared `known_organizations` interest.
 Related docs:
 
 - [realtime-hints.md](../developer/api/realtime-hints.md)
-- [client-sync-ordering.md](../sync/client-sync-ordering.md#remote-pull-eligibility)
+- [client-sync-ordering.md](../sync/client-sync-ordering/document-and-blob-phases.md#remote-pull-eligibility)
 - [organization-read-model-sync.md](../sync/organization-read-model-sync.md#realtime-behavior)
 
 ## Sync Lane
@@ -172,8 +172,8 @@ request and feed units, not coordinator lanes.
 Related docs:
 
 - [client-sync-ordering.md](../sync/client-sync-ordering.md)
-- [client-sync-ordering.md](../sync/client-sync-ordering.md#document-phase)
-- [device-first.md](../developer/client-sdk/device-first.md#layer-b--reconciliationservice)
+- [client-sync-ordering.md](../sync/client-sync-ordering/document-and-blob-phases.md#document-phase)
+- [device-first.md](../developer/client-sdk/device-first/architecture.md#layer-b--reconciliationservice)
 
 ## Writer Projection
 

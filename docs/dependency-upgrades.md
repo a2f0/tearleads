@@ -159,7 +159,7 @@ upgrading these dependencies:
   phrases and complete identity key hashes in the deterministic test vectors.
 - Sentry uses explicit `dataCollection` exclusions and server-only exports;
   preserve diagnostics allowlists and the
-  [privacy regressions](../packages/diagnostics/src/collectionPolicy.test.ts).
+  [privacy regressions](../packages/diagnostics/src/core/collectionPolicy.test.ts).
 - Loro cursor attribution uses each code point's first UTF-16 unit; retain
   the [astral-character and snapshot checks](../packages/loro/src/loro.test.ts)
   of operation identity.

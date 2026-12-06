@@ -322,13 +322,21 @@ its own schema (`schema:describe` in
 [`packages/client-sdk`](../../packages/client-sdk/scripts/describeSchema.ts)),
 and
 [`scripts/docs/generateDatabaseReference.ts`](../../scripts/docs/generateDatabaseReference.ts)
-joins that with the doc comments beside each table. The check also fails when a
-table has no doc comment, when a `Columns:` item names a column the table lacks,
-when a comment above an index or constraint names none the table declares, or
-when a schema module declares a table the generator does not see. Other prose,
-such as a comment's `Indexes:` list, is published as written, and a column with
-no note is published without one.
-`bun run test:database-reference` covers the comment parsing.
+joins that with the doc comments beside each table. The check also fails when:
+
+- a table has no doc comment;
+- a column has no note, from a `Columns:` item or a comment on its property (a
+  raw DDL table lists its columns by SQL name);
+- a `Columns:` item names a column the table lacks;
+- an `Indexes:` item's opening code span names no key the table declares: it
+  gives a primary key, unique constraint, or index's columns in order, with a
+  `where` predicate exactly when the index is partial, or the key's SQL name;
+- a comment above an index or constraint names none the table declares;
+- a schema module declares a table the generator does not see.
+
+The rest of the prose is published as written. Each run reports every problem
+in both databases. `bun run test:database-reference` covers the comment
+parsing and these checks.
 
 ## Shell scripts
 

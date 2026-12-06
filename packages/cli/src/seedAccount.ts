@@ -1,6 +1,82 @@
-import { createHmac } from "node:crypto";
+import { createHmac, hkdfSync } from "node:crypto";
+import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import { loadFolderTree } from "./folderTree";
 import type { CliSession } from "./session";
+
+// Roster and organization membership writes settle as the read model catches up,
+// which takes a few round trips.
+const SETTLE_ATTEMPTS = 40;
+const SETTLE_DELAY_MS = 250;
+
+/**
+ * Deterministic HMAC-SHA256 hex id scoped to a signing key, namespace, and key.
+ */
+export function deriveSeedLocalId(
+  signingPrivateKey: Uint8Array,
+  namespace: string,
+  key: string,
+): string {
+  return createHmac("sha256", signingPrivateKey)
+    .update(`${namespace}/${key}`)
+    .digest("hex");
+}
+
+/**
+ * Deterministic RFC 4122 UUID v4 derived from the signing key, namespace, and
+ * key so repeated runs reach the exact same server folder/document IDs without
+ * colliding with user-created objects.
+ */
+export function deriveSeedUuid(
+  signingPrivateKey: Uint8Array,
+  namespace: string,
+  key: string,
+): string {
+  const bytes = createHmac("sha256", signingPrivateKey)
+    .update(`${namespace}/${key}`)
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-");
+}
+
+/**
+ * Deterministic recovery key derived via HKDF-SHA256 from an owner's signing
+ * private key, an explicit domain-separation salt, and a subject identifier.
+ */
+export function deriveSeedRecoveryKey(
+  ownerSigningPrivateKey: Uint8Array,
+  salt: string,
+  subjectId: string,
+): string {
+  const entropy = hkdfSync(
+    "sha256",
+    ownerSigningPrivateKey,
+    salt,
+    subjectId,
+    32,
+  );
+  return createIdentitySeedPhraseFromEntropy(new Uint8Array(entropy));
+}
+
+/** Polls an asynchronous seed convergence step until it succeeds or exhausts attempts. */
+export async function settleSeedStep(
+  step: () => Promise<boolean>,
+  failure: string,
+): Promise<void> {
+  for (let attempt = 0; attempt < SETTLE_ATTEMPTS; attempt += 1) {
+    if (await step()) return;
+    await Bun.sleep(SETTLE_DELAY_MS);
+  }
+  throw new Error(failure);
+}
 
 export function seedLocalId(
   signingPrivateKey: Uint8Array,
@@ -8,14 +84,17 @@ export function seedLocalId(
   datasetSha256: string,
   key: string,
 ) {
-  return createHmac("sha256", signingPrivateKey)
-    .update(`tearleads.continuity/${rootId}/${datasetSha256}/${key}`)
-    .digest("hex");
+  return deriveSeedLocalId(
+    signingPrivateKey,
+    "tearleads.continuity",
+    `${rootId}/${datasetSha256}/${key}`,
+  );
 }
 
 /**
- * The signed-in account's personal root, signing key, and folders. `command`
- * names the command in the refusal when another organization is active.
+ * The signed-in account's personal root, organization, signing key, and
+ * folders. `command` names the command in the refusal when another
+ * organization is active.
  */
 export async function resolveSeedAccount(
   session: CliSession,
@@ -51,6 +130,7 @@ export async function resolveSeedAccount(
       "Could not resolve the account's root and signing identity.",
     );
   return {
+    organizationId: org.organizationId,
     rootId: root.id,
     signingPrivateKey: keys.signingPrivateKey,
     folders: nodes.filter((node) => node.organizationId === org.organizationId),

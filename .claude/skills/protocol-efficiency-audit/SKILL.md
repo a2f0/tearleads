@@ -34,6 +34,10 @@ Three rules frame every proposal:
   the coordinated reset in `docs/developer/api/api-persistence.md`. The design
   decisions in `docs/sync/request-budgets.md#design-decisions` are candidates for
   change, provided the proposal answers the constraints each decision names.
+  A proposal that adds, retires, or reshapes a table or column names the
+  [schema reference](../../../docs/developer/static-analysis.md#database-schema-reference)
+  entries it changes; its implementation updates the doc comments and
+  regenerates `docs/database/*.json` in the same PR.
 
 Waste is measured in five units: requests per operation, bytes per operation,
 SQL statements per request, tables, and mechanisms (distinct ways of doing one
@@ -146,6 +150,10 @@ inspect bounded excerpts with `bun run agent:logs <path>`.
    regression cannot hide under it.
 5. Build the inventories from `references/measurement.md`: routes, API tables,
    SDK tables, and the mechanism list. Record counts; the issue reports them.
+   The schema reference (`docs/database/postgres.json` and
+   `docs/database/sqlite.json`) gives each table's purpose and each column's
+   writer and readers; use it to map tables to mechanisms, then confirm in
+   source.
 6. Build a compact known-dispositions index from project memory, the design
    decisions in `docs/sync/request-budgets.md` (the September closeout document
    is gone; its decisions live there), the issues behind them (#1281, #1512,

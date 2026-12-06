@@ -131,6 +131,16 @@ describe("tableDocs", () => {
     expect(docs.columns.get("locked_until")).toBe("Lockout.");
   });
 
+  test("keeps a kept item's wrapped lines indented under it", () => {
+    const docs = tableDocs(
+      "Columns:\n- A note naming no column,\n  wrapped onto a second line.",
+      columns,
+    );
+    expect(docs.description).toBe(
+      "Columns:\n- A note naming no column,\n  wrapped onto a second line.",
+    );
+  });
+
   test("leaves a comment without a column list whole", () => {
     expect(tableDocs("Prose only.", columns)).toEqual({
       description: "Prose only.",

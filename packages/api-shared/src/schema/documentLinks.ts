@@ -14,6 +14,16 @@ import {
  * A row means the document is no longer currently linked to the container as of
  * `updatedAt`. If the document is linked again later, the current document row
  * will carry a newer sync timestamp and wins in client application order.
+ *
+ * Columns:
+ * - `id`: Surrogate database primary key.
+ * - `containerId`: Container whose document lane lists the removal.
+ * - `documentId`: Document unlinked from the container or purged.
+ * - `discoveryOrder`: Publication position stamped as the removal commits,
+ *   from the counter `documents` and `containers` share. The container's
+ *   document lane pages tombstones in `(discoveryOrder, documentId)` order.
+ * - `updatedAt`: Server-side timestamp of the latest unlink or purge for this
+ *   container and document. Rewriting it publishes the row again.
  */
 export const containerDocumentSyncTombstones = pgTable(
   "container_document_sync_tombstones",

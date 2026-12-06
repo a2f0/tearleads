@@ -59,6 +59,8 @@ export interface JobRunOutputRecord {
  * rows (`job_runs_started_at_idx`).
  *
  * Columns:
+ * - `id`: Run id. The root console reads one run by it and pages a job's
+ *   history newest first by `(startedAt, id)`.
  * - `jobId`: The catalog id of the job, such as `billing-maintenance`.
  * - `status`: `running`, `succeeded`, or `failed` (see `JobRunStatus`).
  * - `scheduledAt`: The Cron time the platform invoked the run for.

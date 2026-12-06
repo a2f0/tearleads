@@ -51,6 +51,18 @@ export interface BackupOptions {
   readonly outputPath?: string | undefined;
 }
 
+/** `seed-sync-refusals [output-file]` and its options. */
+export interface SeedSyncRefusalsOptions {
+  /** `--force`: overwrite an existing output file. */
+  readonly force: boolean;
+  /** `--no-password`: export an unencrypted `.tbu` archive. */
+  readonly noPassword: boolean;
+  /** Destination file or directory path; defaults to the current directory. */
+  readonly outputPath?: string | undefined;
+  /** `--skip-remote`: skip remote Trash and collaborator fixtures; only export local refusal states. */
+  readonly skipRemote: boolean;
+}
+
 /** `restore <file.tbu>` and its options. */
 export interface LocalRestoreOptions {
   /** The `.tbu` backup archive to restore or inspect. */
@@ -104,6 +116,7 @@ export interface CommandInput {
   readonly organizationId: string | undefined;
   /** `seed --roster`: also seed the dataset's groups and their members. */
   readonly roster?: boolean;
+  readonly seedSyncRefusals?: SeedSyncRefusalsOptions | undefined;
   /** `storage <action>`: what to do with the target's local data. */
   readonly storageAction?: StorageAction | undefined;
   readonly target: TargetName;

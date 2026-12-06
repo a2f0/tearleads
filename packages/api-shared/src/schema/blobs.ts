@@ -140,8 +140,6 @@ export const blobStages = pgTable(
  * Indexes:
  * - `documentId` supports document attachment listing.
  * - `blobId` supports resolving documents that currently expose a blob.
- * - `previousBindingId` supports slot-chain diagnostics.
- * - `attachmentEventHash` supports access-event correlation.
  * - `(documentId, slotId) where detachedAt is null` is unique so one document
  *   slot has at most one active binding.
  */

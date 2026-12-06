@@ -54,15 +54,17 @@ If `main` gains a migration while your branch has one, delete yours (its SQL
 file, snapshot, and journal entry), merge, and generate it again, so it sorts
 last. `bun run lint:api-migrations` and the drift test in
 [`src/migrationDrift.test.ts`](src/migrationDrift.test.ts) catch both mistakes.
-Every table carries a doc comment. Describe each column under its `Columns:`
-heading or in a comment on the property, and keep any `Indexes:` prose true to
-the indexes the table declares, since the reference publishes it as written. Run
-`bun run generate:database-reference` from the root and commit
+Every table carries a doc comment, and every column a note, under the table's
+`Columns:` heading or in a comment on the property. Each `Indexes:` item opens
+with the columns of a key the table declares, in order, with its `where`
+predicate when the index is partial; delete the item when you drop its index.
+Run `bun run generate:database-reference` from the root and commit
 [`docs/database/postgres.json`](../../docs/database/postgres.json), which the
 website renders as the
-[Postgres schema reference](https://tearleads.com/docs/database/postgres/);
-`bun run lint:database-reference` fails when it is stale, when a table has no
-comment, or when the comment names a column the table lacks.
+[Postgres schema reference](https://tearleads.com/docs/database/postgres/), in
+the same change; `bun run lint:database-reference` fails when it is stale or
+when a table, column, or `Indexes:` item breaks these rules (see
+[static analysis](../../docs/developer/static-analysis.md#database-schema-reference)).
 Update the table-count pins in
 [`src/schemaBootstrap.test.ts`](src/schemaBootstrap.test.ts) and
 [`packages/api-cli/src/compiledMigrations.test.ts`][file-1] when tables are
