@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { accessManifestHeads } from "@tearleads/api-shared/schema";
+import { BLOB_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import {
   lockAccessManifestHeadsForShare,
   lockAccessManifestHeadsForUpdate,
@@ -46,8 +47,15 @@ test("attachment locks reject client-selected target heads", () => {
         { containerId: "unrelated-container", documentId: "document" },
       ],
     }),
-  ).toThrow("Blob content-key target heads are stale");
-  expect(() =>
+  ).toThrow(
+    expect.objectContaining({
+      code: BLOB_MUTATION_ERROR_CODES.attachmentAccessStateStale,
+      message: "Blob content-key target heads are stale",
+      status: 409,
+    }),
+  );
+  let duplicateError: unknown;
+  try {
     assertRequestedBlobTargetHeadsAreKnown({
       documentId: "document",
       linkedContainerIds: ["linked-container"],
@@ -55,20 +63,35 @@ test("attachment locks reject client-selected target heads", () => {
         { containerId: "linked-container", documentId: "document" },
         { containerId: "linked-container", documentId: "document" },
       ],
-    }),
-  ).toThrow("Blob content-key target heads are stale");
+    });
+  } catch (error) {
+    duplicateError = error;
+  }
+  expect(duplicateError).toMatchObject({
+    code: undefined,
+    message: "Blob content-key target heads are stale",
+    status: 409,
+  });
 });
 
 test("attachment locks refuse another document even at a linked container", () => {
-  expect(() =>
+  let foreignDocumentError: unknown;
+  try {
     assertRequestedBlobTargetHeadsAreKnown({
       documentId: "document",
       linkedContainerIds: ["linked-container"],
       requestedTargets: [
         { containerId: "linked-container", documentId: "other-document" },
       ],
-    }),
-  ).toThrow("Blob content-key target heads are stale");
+    });
+  } catch (error) {
+    foreignDocumentError = error;
+  }
+  expect(foreignDocumentError).toMatchObject({
+    code: undefined,
+    message: "Blob content-key target heads are stale",
+    status: 409,
+  });
 });
 
 test("attachment locks hide cross-organization blob ids", () => {

@@ -1,8 +1,7 @@
-import {
-  type AccessEvent,
-  type AttachmentBindAccessEventBody,
-  KeyingVerificationError,
-  type WriteHeader,
+import type {
+  AccessEvent,
+  AttachmentBindAccessEventBody,
+  WriteHeader,
 } from "@tearleads/crypto";
 import type {
   BlobAttachmentBindRequest,
@@ -181,12 +180,6 @@ async function refreshMaterialForStagedBind(
   const refreshed = await input.refreshAccessMaterial(stagedOrganizationId);
   if (!refreshed || input.stillCurrent?.() === false) {
     return null;
-  }
-  if (refreshed.manifestIdentity.organizationId !== stagedOrganizationId) {
-    throw new KeyingVerificationError(
-      "object_mismatch",
-      "Blob attachment upload document organization changed across projection refresh",
-    );
   }
   return { ...refreshed, encrypted };
 }

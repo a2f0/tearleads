@@ -305,14 +305,19 @@ export function assertRequestedBlobTargetHeadsAreKnown(input: {
 }): void {
   const linked = new Set(input.linkedContainerIds);
   if (
-    input.requestedTargets.length > linked.size ||
     input.requestedTargets.some(
-      (target) =>
-        target.documentId !== input.documentId ||
-        !linked.has(target.containerId),
+      (target) => target.documentId !== input.documentId,
     )
   ) {
+    throw new BlobMutationError("Blob content-key target heads are stale", 409);
+  }
+  if (
+    input.requestedTargets.some((target) => !linked.has(target.containerId))
+  ) {
     throw staleAccessStateError("Blob content-key target heads are stale");
+  }
+  if (input.requestedTargets.length > linked.size) {
+    throw new BlobMutationError("Blob content-key target heads are stale", 409);
   }
 }
 

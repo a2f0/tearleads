@@ -1,3 +1,4 @@
+import { KeyingVerificationError } from "@tearleads/crypto";
 import type { BlobAttachmentDetachRequest } from "@tearleads/validators/request";
 import {
   type BlobAttachmentCollaborators,
@@ -145,17 +146,17 @@ export class BlobAttachmentService {
     return { manifestIdentity, request, writerProjection };
   }
 
-  private shouldRetryDetachAccessState(input: {
+  private handleDetachFailure(input: {
     readonly accessRefreshes: number;
     readonly failure: ReturnType<
       NonNullable<BlobAttachmentCollaborators["api"]["getRequestFailure"]>
     >;
     readonly organizationId: string;
     readonly request: DetachDocumentAttachmentRequest;
-  }): boolean {
+  }): "retry" | "stop" {
     if (isAttachmentDocumentChanged(input.failure)) {
       input.request.onDocumentChanged?.();
-      return false;
+      return "stop";
     }
     const canRetry =
       isAttachmentAccessStateStale(input.failure) &&
@@ -164,10 +165,10 @@ export class BlobAttachmentService {
       !input.request.isRemoteSyncBlocked?.(input.organizationId);
     if (canRetry) {
       this.blobs.api.evictDocumentWriterProjection?.(input.request.documentId);
-      return true;
+      return "retry";
     }
     input.failure?.report?.();
-    return false;
+    return "stop";
   }
 
   async detachDocumentAttachment(
@@ -184,6 +185,7 @@ export class BlobAttachmentService {
       path: `/blobs/${encodeURIComponent(input.blobId)}/attachment-bindings/${encodeURIComponent(input.bindingId)}/detach`,
     };
     let currentWriterProjection = input.writerProjection;
+    let initialOrganizationId: string | undefined;
     for (let accessRefreshes = 0; ; accessRefreshes += 1) {
       const prepared = await this.buildSignedDetachRequest({
         ...input,
@@ -193,6 +195,14 @@ export class BlobAttachmentService {
         writerProjection: currentWriterProjection,
       });
       if (!prepared) return null;
+      const organizationId = prepared.manifestIdentity.organizationId;
+      initialOrganizationId ??= organizationId;
+      if (organizationId !== initialOrganizationId) {
+        throw new KeyingVerificationError(
+          "object_mismatch",
+          "Blob attachment detach document organization changed across projection refresh",
+        );
+      }
       assertProjectionVerificationCurrent(input.stillCurrent);
       // The client records each failure as a new object, so an unchanged
       // record means this request recorded none.
@@ -202,8 +212,7 @@ export class BlobAttachmentService {
         input.bindingId,
         prepared.request,
         {
-          expectedPaymentRequiredOrganizationId:
-            prepared.manifestIdentity.organizationId,
+          expectedPaymentRequiredOrganizationId: organizationId,
           reportErrors: false,
           stillCurrent: input.stillCurrent,
         },
@@ -225,16 +234,13 @@ export class BlobAttachmentService {
       }
       const recorded = this.blobs.api.getRequestFailure?.(failurePath) ?? null;
       const failure = recorded === earlier ? null : recorded;
-      if (
-        !this.shouldRetryDetachAccessState({
-          accessRefreshes,
-          failure,
-          organizationId: prepared.manifestIdentity.organizationId,
-          request: input,
-        })
-      ) {
-        return null;
-      }
+      const outcome = this.handleDetachFailure({
+        accessRefreshes,
+        failure,
+        organizationId,
+        request: input,
+      });
+      if (outcome !== "retry") return null;
       currentWriterProjection = undefined;
     }
   }

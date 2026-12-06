@@ -335,3 +335,71 @@ test("detachDocumentAttachment retries on 409 attachment_access_state_stale afte
     close();
   }
 });
+
+test("detachDocumentAttachment fails closed if a stale-access projection refresh switches organizations", async () => {
+  const first = await createMaterializedSyncFixture({
+    organizationId: "org-1",
+    userId: "user-1",
+  });
+  const second = await createMaterializedSyncFixture({
+    documentId: first.writerProjection.documentId,
+    organizationId: "org-2",
+    userId: "user-2",
+  });
+  const blobId = crypto.randomUUID();
+  const bindingId = crypto.randomUUID();
+  let detachAttempts = 0;
+  let recordedFailure:
+    | (typeof STALE_ACCESS_FAILURE & { readonly report: () => void })
+    | null = null;
+  const { close, execSql } = await createTestExecSql(
+    `detach-stale-org-${blobId}`,
+  );
+  const resolveProjectionUserKey = createTestTrustedUserIdentityLookupResolver(
+    async (userId: string) =>
+      userId === first.author.signerUserId
+        ? first.resolveProjectionUserKey(userId)
+        : second.resolveProjectionUserKey(userId),
+  );
+
+  try {
+    await expect(
+      createBlobAttachmentServiceFixture({
+        api: {
+          ...createMultipartBlobStageFixture(),
+          bindBlobAttachment: async () => null,
+          detachBlobAttachment: async () => {
+            detachAttempts += 1;
+            recordedFailure = { ...STALE_ACCESS_FAILURE, report: () => {} };
+            return null;
+          },
+          getDocumentWriterProjection: async () => second.writerProjection,
+          getRequestFailure: ({ method, path }) =>
+            method === "POST" &&
+            path === `/blobs/${blobId}/attachment-bindings/${bindingId}/detach`
+              ? recordedFailure
+              : null,
+        },
+        encapsulationSecretKey: first.secretKey,
+        execSql,
+      }).detachDocumentAttachment({
+        author: first.author,
+        bindingId,
+        blobId,
+        documentId: first.writerProjection.documentId,
+        documentVersionVector: "checked",
+        resolveProjectionUserKey,
+        slotId: "photo",
+        writerProjection: first.writerProjection,
+      }),
+    ).rejects.toMatchObject({
+      code: "object_mismatch",
+      message:
+        "Blob attachment detach document organization changed across projection refresh",
+      name: "KeyingVerificationError",
+    });
+    expect(detachAttempts).toBe(1);
+  } finally {
+    close();
+  }
+});
