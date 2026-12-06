@@ -1,7 +1,7 @@
 /**
  * Generates the database schema references the website renders:
  * docs/database/postgres.json (the API's Postgres tables) and
- * docs/database/sqlite.json (the client SDK's SQLite tables).
+ * docs/database/sqlite.json (the client SDK's and host app's SQLite tables).
  *
  * Each owning package describes its tables from their Drizzle definitions
  * (`bun run schema:describe`); this joins that with the comments the schema
@@ -22,6 +22,7 @@ interface DescribedColumn {
   readonly default: string | null;
   readonly primaryKey: boolean;
   readonly unique: boolean;
+  readonly uniqueName?: string | null;
   readonly enumValues: readonly string[] | null;
 }
 
@@ -70,6 +71,12 @@ interface DatabaseSource {
   readonly packageDirectory: string;
   /** Repository-relative globs of the modules that declare the tables. */
   readonly sources: readonly string[];
+  /**
+   * Optional repository-relative globs of host-defined schema modules outside
+   * `packageDirectory`, passed to `schema:describe` on the command line so
+   * lower packages never import upper ones.
+   */
+  readonly extraSchemaSources?: readonly string[];
   readonly output: string;
 }
 
@@ -94,6 +101,7 @@ export const databaseSources: readonly DatabaseSource[] = [
       "packages/client-sdk/src/data/sqlite/schema/*.ts",
       "packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts",
     ],
+    extraSchemaSources: ["packages/app/src/document-projectors/*Schema.ts"],
     output: "docs/database/sqlite.json",
   },
 ];
@@ -138,9 +146,30 @@ export function parseDescription(text: string, origin: string): Description {
   throw new Error(`${origin} schema:describe printed an unexpected shape`);
 }
 
+function scanSourceFiles(patterns: readonly string[]): string[] {
+  const files: string[] = [];
+  for (const pattern of patterns) {
+    files.push(
+      ...[...new Bun.Glob(pattern).scanSync(repositoryRoot)]
+        .filter((file) => !/\.test(Utils)?\.ts$/.test(file))
+        .sort(),
+    );
+  }
+  return files;
+}
+
 function describe(source: DatabaseSource): Description {
+  const extraFiles = scanSourceFiles(source.extraSchemaSources ?? []).map(
+    (file) => resolve(repositoryRoot, file),
+  );
   const result = Bun.spawnSync({
-    cmd: [process.execPath, "run", "--silent", "schema:describe"],
+    cmd: [
+      process.execPath,
+      "run",
+      "--silent",
+      "schema:describe",
+      ...extraFiles,
+    ],
     cwd: resolve(repositoryRoot, source.packageDirectory),
     stderr: "inherit",
     stdout: "pipe",
@@ -155,20 +184,21 @@ export interface DeclaredTable extends TableComments {
   readonly file: string;
 }
 
+function allSourcePatterns(
+  source: Pick<DatabaseSource, "sources" | "extraSchemaSources">,
+): readonly string[] {
+  return [...source.sources, ...(source.extraSchemaSources ?? [])];
+}
+
 function declaredTables(source: DatabaseSource): Map<string, DeclaredTable> {
   const declared = new Map<string, DeclaredTable>();
-  for (const pattern of source.sources) {
-    const files = [...new Bun.Glob(pattern).scanSync(repositoryRoot)]
-      .filter((file) => !/\.test(Utils)?\.ts$/.test(file))
-      .sort();
-    for (const file of files) {
-      const text = readFileSync(resolve(repositoryRoot, file), "utf8");
-      for (const table of schemaComments(file, text)) {
-        if (declared.has(table.key)) {
-          throw new Error(`${table.key} is declared twice (${file})`);
-        }
-        declared.set(table.key, { ...table, file });
+  for (const file of scanSourceFiles(allSourcePatterns(source))) {
+    const text = readFileSync(resolve(repositoryRoot, file), "utf8");
+    for (const table of schemaComments(file, text)) {
+      if (declared.has(table.key)) {
+        throw new Error(`${table.key} is declared twice (${file})`);
       }
+      declared.set(table.key, { ...table, file });
     }
   }
   return declared;
@@ -188,23 +218,24 @@ function withNote<T extends NamedConstraint>(
 /** Every key the table declares, for checking its `Indexes:` prose. */
 function declaredKeys(table: DescribedTable): DeclaredKey[] {
   return [
-    // A column-level `.unique()` takes Drizzle's default constraint name.
     ...table.columns
       .filter((column) => column.primaryKey || column.unique)
       .map((column) => ({
-        name: column.unique ? `${table.name}_${column.name}_unique` : null,
+        name: column.unique
+          ? (column.uniqueName ?? `${table.name}_${column.name}_unique`)
+          : null,
         columns: [column.name],
-        partial: false,
+        where: null,
       })),
     ...[...table.primaryKeys, ...table.uniqueConstraints].map((key) => ({
       name: key.name,
       columns: key.columns,
-      partial: false,
+      where: null,
     })),
     ...table.indexes.map((index) => ({
       name: index.name,
       columns: index.columns,
-      partial: index.where !== null,
+      where: index.where,
     })),
   ];
 }
@@ -225,11 +256,13 @@ function referenceTable(
   }
   // A column the table's `Columns:` list documents keeps that note; a comment
   // on its property is then a maintainer's aside, not more documentation.
-  const columns = table.columns.map(({ key, ...column }) => ({
-    ...column,
-    description:
-      docs.columns.get(column.name) ?? declared.columns.get(key) ?? null,
-  }));
+  const columns = table.columns.map(
+    ({ key, uniqueName: _uniqueName, ...column }) => ({
+      ...column,
+      description:
+        docs.columns.get(column.name) ?? declared.columns.get(key) ?? null,
+    }),
+  );
   const undocumented = columns
     .filter((column) => column.description === null)
     .map((column) => column.name);
@@ -285,7 +318,10 @@ function referenceTable(
  * constraint the table lacks, and a table on only one side.
  */
 export function buildReference(
-  source: Pick<DatabaseSource, "id" | "title" | "sources" | "output">,
+  source: Pick<
+    DatabaseSource,
+    "id" | "title" | "sources" | "extraSchemaSources" | "output"
+  >,
   description: Description,
   declared: ReadonlyMap<string, DeclaredTable>,
 ): string {
@@ -298,7 +334,7 @@ export function buildReference(
     const declaration = declared.get(key);
     if (declaration === undefined) {
       problems.push(
-        `${table.name} is not declared in ${source.sources.join(", ")}`,
+        `${table.name} is not declared in ${allSourcePatterns(source).join(", ")}`,
       );
       return [];
     }

@@ -22,6 +22,7 @@ function column(key: string, name: string) {
     default: null,
     primaryKey: false,
     unique: false,
+    uniqueName: null as string | null,
     enumValues: null,
   };
 }
@@ -105,6 +106,7 @@ describe("buildReference", () => {
       ],
     });
     expect(reference.tables[0].columns[0]).not.toHaveProperty("key");
+    expect(reference.tables[0].columns[0]).not.toHaveProperty("uniqueName");
   });
 
   test("reports every problem at once", () => {
@@ -167,6 +169,11 @@ describe("buildReference", () => {
           columns: [
             { ...column("id", "id"), primaryKey: true },
             { ...column("email", "email"), unique: true },
+            {
+              ...column("handle", "handle"),
+              unique: true,
+              uniqueName: "keys_custom_handle_key",
+            },
             column("orgId", "org_id"),
             column("slot", "slot"),
           ],
@@ -200,7 +207,7 @@ describe("buildReference", () => {
             "Keys.",
             "",
             "Columns:",
-            "- `id` / `email` / `orgId` / `slot`: Fields.",
+            "- `id` / `email` / `handle` / `orgId` / `slot`: Fields.",
             "",
             "Indexes:",
             ...keysItems,
@@ -222,6 +229,7 @@ describe("buildReference", () => {
             "- `id` is the primary key.",
             "- `email` is unique.",
             "- `keys_email_unique` names it by Drizzle's default name.",
+            "- `keys_custom_handle_key` names a custom column unique key.",
             "- `(orgId, slot)` is unique.",
             "- `slot where slot is not null` serves slot scans.",
           ],
@@ -230,15 +238,21 @@ describe("buildReference", () => {
       ).not.toThrow();
     });
 
-    test("report a partial index named without its predicate", () => {
+    test("report missing, wrong, or extra predicates, wrong column order, and wrong unique names", () => {
       expect(() =>
         buildWith(
-          ["- `slot` serves slot scans.", "- `(slot, orgId)` is unique."],
+          [
+            "- `slot` serves slot scans.",
+            "- `slot where slot is null` inverts the predicate.",
+            "- `email where email is not null` adds a predicate to a non-partial key.",
+            "- `keys_handle_unique` guesses the default name for a custom unique key.",
+            "- `(slot, orgId)` is unique.",
+          ],
           ["- `(b, a)` is the primary key."],
         ),
       ).toThrow(
         [
-          "schema/keys.ts: keys Indexes: items name no declared key: `slot`, `(slot, orgId)`",
+          "schema/keys.ts: keys Indexes: items name no declared key: `slot`, `slot where slot is null`, `email where email is not null`, `keys_handle_unique`, `(slot, orgId)`",
           "schema/pairs.ts: pairs Indexes: items name no declared key: `(b, a)`",
         ].join("\n"),
       );

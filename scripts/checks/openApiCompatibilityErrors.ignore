@@ -1,8 +1,0 @@
-# Issue #3654: enforce MAX_BLOB_ENCRYPTED_BYTES (52,429,025,563) on multipart
-# blob stage byteLength using boundedPositiveIntegerSchema (minimum: 1 instead
-# of exclusiveMinimum: 0). Remove these exact diagnostics as soon as main
-# contains the new contract.
-POST /blobs/stages/multipart the `byteLength` request property's max was decreased to `52429025563.00`
-POST /blobs/stages/multipart the `byteLength` request property's min was set to `1.00`
-POST /blobs/stages/multipart the `byteLength` response property's exclusiveMinimum was unset from `0.00` for the response status `200`
-GET /blobs/stages/multipart/{stageId} the `byteLength` response property's exclusiveMinimum was unset from `0.00` for the response status `200`

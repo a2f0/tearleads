@@ -115,6 +115,144 @@
       ]
     },
     {
+      "name": "contact_projection",
+      "kind": "table",
+      "source": "packages/app/src/document-projectors/contactProjectionSchema.ts",
+      "description": "App-owned SQLite projection of contact documents for fast Contacts listing.\n\n`contactClientProjection` upserts one row per contact document on save and\ndeletes it when the document is removed. `loadProjectedContacts` joins it\nwith `documents` to compute write access for each listed contact.\n\nIndexes:\n- `containerId` serves container-scoped contact listing in\n  `loadProjectedContacts`.",
+      "columns": [
+        {
+          "name": "local_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": true,
+          "unique": false,
+          "enumValues": null,
+          "description": "Local document id matching `documents.local_id`."
+        },
+        {
+          "name": "document_id",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server document id once synced, or `null` while local-only."
+        },
+        {
+          "name": "container_id",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Container holding the contact document, or `null` when\nunplaced."
+        },
+        {
+          "name": "first_name",
+          "type": "text",
+          "notNull": true,
+          "default": "''",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Projected contact name\nand birthday fields from the document's structured fields; empty string\nwhen unset."
+        },
+        {
+          "name": "last_name",
+          "type": "text",
+          "notNull": true,
+          "default": "''",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Projected contact name\nand birthday fields from the document's structured fields; empty string\nwhen unset."
+        },
+        {
+          "name": "nickname",
+          "type": "text",
+          "notNull": true,
+          "default": "''",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Projected contact name\nand birthday fields from the document's structured fields; empty string\nwhen unset."
+        },
+        {
+          "name": "birthday",
+          "type": "text",
+          "notNull": true,
+          "default": "''",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Projected contact name\nand birthday fields from the document's structured fields; empty string\nwhen unset."
+        },
+        {
+          "name": "user_id",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Tearleads user id for a linked contact, or `null` for an\nexternal contact."
+        },
+        {
+          "name": "encapsulation_public_key",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Contact's ML-KEM encapsulation public key when\nrecorded on the contact document, or `null`."
+        },
+        {
+          "name": "is_self",
+          "type": "integer",
+          "notNull": true,
+          "default": "0",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "`1` when the contact represents the signed-in user's own self\ncontact, `0` otherwise."
+        },
+        {
+          "name": "updated_at",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "ISO-8601 timestamp of the document save that last updated the\nprojected row."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [
+        {
+          "name": "contact_projection_container_idx",
+          "unique": false,
+          "columns": [
+            "container_id"
+          ],
+          "where": null,
+          "method": null,
+          "description": null
+        }
+      ],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"contact_projection\" (\n  \"local_id\" TEXT NOT NULL PRIMARY KEY,\n  \"document_id\" TEXT,\n  \"container_id\" TEXT,\n  \"first_name\" TEXT NOT NULL DEFAULT '',\n  \"last_name\" TEXT NOT NULL DEFAULT '',\n  \"nickname\" TEXT NOT NULL DEFAULT '',\n  \"birthday\" TEXT NOT NULL DEFAULT '',\n  \"user_id\" TEXT,\n  \"encapsulation_public_key\" TEXT,\n  \"is_self\" INTEGER NOT NULL DEFAULT 0,\n  \"updated_at\" TEXT NOT NULL\n)",
+        "CREATE INDEX IF NOT EXISTS \"contact_projection_container_idx\" ON \"contact_projection\" (\"container_id\")"
+      ]
+    },
+    {
       "name": "container_document_tombstone_holds",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/containerDocumentTombstoneHoldSchema.ts",
