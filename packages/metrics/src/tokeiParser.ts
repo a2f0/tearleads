@@ -36,6 +36,7 @@ const DRIZZLE_SNAPSHOT_PATTERN =
 const GENERATED_DATA_PATTERNS = [
   /^docs\/openapi\.json$/u,
   /^docs\/database\/(?:postgres|sqlite)\.json$/u,
+  /^packages\/core\/src\/generated\//u,
   /^packages\/metrics\/data\/[^/]+\.json$/u,
   /^packages\/performance\/results\/.+\.json$/u,
   /^formal\/.+\.json$/u,

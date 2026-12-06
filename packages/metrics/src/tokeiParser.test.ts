@@ -88,6 +88,12 @@ describe("tokeiParser", () => {
         "/repo",
       ),
     ).toBe(true);
+    expect(
+      isGeneratedDataPath(
+        "/repo/packages/core/src/generated/tearleads/core/v1/core_pb.ts",
+        "/repo",
+      ),
+    ).toBe(true);
     expect(isGeneratedDataPath("/repo/package.json", "/repo")).toBe(false);
   });
 

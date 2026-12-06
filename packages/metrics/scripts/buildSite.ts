@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { loadApiSurfaceHistory } from "../src/apiSurface";
 import { loadCodebaseLinesHistory } from "../src/codebaseLines";
 import { loadEpochLedger } from "../src/epochs";
+import { loadRustCoreBenchmarks } from "../src/rustCore";
 import { renderSite } from "../src/site";
 import { parseDeployEnvironment } from "../src/web";
 
@@ -20,6 +21,7 @@ const packageDir = resolve(scriptDir, "..");
 const repoRoot = resolve(packageDir, "..", "..");
 const outDir = join(packageDir, "dist");
 const resultsDir = join(repoRoot, "packages", "performance", "results");
+const rustCoreBenchmarksPath = join(resultsDir, "rust-core", "benchmarks.json");
 const codebaseLinesPath = join(packageDir, "data", "codebaseLines.json");
 const apiSurfacePath = join(packageDir, "data", "apiSurface.json");
 
@@ -49,12 +51,19 @@ export async function buildSite(): Promise<{
 }> {
   const { PUBLIC_ENVIRONMENT } = process.env;
   const environment = parseDeployEnvironment(PUBLIC_ENVIRONMENT);
-  const [epochs, codebase, apiSurface] = await Promise.all([
+  const [epochs, codebase, apiSurface, rustCore] = await Promise.all([
     loadEpochLedger(resultsDir),
     loadCodebaseLinesHistory(codebaseLinesPath),
     loadApiSurfaceHistory(apiSurfacePath),
+    loadRustCoreBenchmarks(rustCoreBenchmarksPath),
   ]);
-  const rendered = renderSite({ epochs, codebase, apiSurface, environment });
+  const rendered = renderSite({
+    epochs,
+    codebase,
+    apiSurface,
+    rustCore,
+    environment,
+  });
 
   await rm(outDir, { recursive: true, force: true });
   await mkdir(outDir, { recursive: true });

@@ -22,12 +22,15 @@
     "plans": "bun src/plans/index.ts",
     "inventory": "bun src/inventory/index.ts",
     "epoch": "bun src/epoch/index.ts",
+    "rust-core": "bun src/rustCore/index.ts",
     "sweep": "bun src/sweep/index.ts"
   },
   "dependencies": {
     "@tearleads/api": "workspace:*",
     "@tearleads/api-shared": "workspace:*",
     "@tearleads/client-sdk": "workspace:*",
+    "@tearleads/core": "workspace:*",
+    "@tearleads/crypto": "workspace:*",
     "@tearleads/sqlite-worker": "workspace:*"
   },
   "devDependencies": {

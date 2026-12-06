@@ -15,7 +15,9 @@
         "$TURBO_ROOT$/packages/bob-and-alice/src/harness/trace.ts"
       ],
       "dependsOn": [
-        "$TURBO_EXTENDS$",
+        "@tearleads/client-sdk#build",
+        "@tearleads/core#runtime-sources",
+        "@tearleads/crypto#runtime-sources",
         "@tearleads/sqlite-worker#runtime-sources",
         "@tearleads/api-shared#runtime-sources",
         "@tearleads/api#runtime-sources"
@@ -64,6 +66,9 @@
       "cache": false
     },
     "epoch": {
+      "cache": false
+    },
+    "rust-core": {
       "cache": false
     },
     "sweep": {

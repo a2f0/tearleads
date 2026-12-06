@@ -138,6 +138,7 @@
     "perf:plans": "bun run --cwd packages/performance plans",
     "perf:inventory": "bun run --cwd packages/performance inventory",
     "perf:epoch": "bun run --cwd packages/performance epoch",
+    "perf:rust-core": "bun run --cwd packages/performance rust-core",
     "perf:sweep": "bun run --cwd packages/performance sweep",
     "tearleads": "bun run --cwd packages/cli start"
   },

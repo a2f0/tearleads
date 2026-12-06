@@ -22,6 +22,8 @@ export const hostDependencyRules = [
             packageSourceRoot.api,
             packageSourceRoot.apiShared,
             packageSourceRoot.clientSdk,
+            packageSourceRoot.core,
+            packageSourceRoot.crypto,
             packageSourceRoot.sqliteWorker,
           ].includes(root),
       ),

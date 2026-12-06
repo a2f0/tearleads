@@ -355,6 +355,8 @@
         "@tearleads/api": "workspace:*",
         "@tearleads/api-shared": "workspace:*",
         "@tearleads/client-sdk": "workspace:*",
+        "@tearleads/core": "workspace:*",
+        "@tearleads/crypto": "workspace:*",
         "@tearleads/sqlite-worker": "workspace:*",
       },
       "devDependencies": {
