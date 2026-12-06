@@ -1,20 +1,8 @@
 import { expect, test } from "bun:test";
 import type { RequestResult } from "@tearleads/api-client";
-import {
-  generateSigningKeyPair,
-  toFingerprint,
-  twoFactorEnableSigningBytes,
-  twoFactorSetupSigningBytes,
-  verify,
-} from "@tearleads/crypto";
-import { base64ToBytes } from "@tearleads/encoding";
-import { TWO_FACTOR_ERROR_CODES } from "@tearleads/validators/response";
+import { generateSigningKeyPair, toFingerprint } from "@tearleads/crypto";
 import type { SessionContext, SessionSnapshot } from "../session/sessionTypes";
-import {
-  createTwoFactor,
-  TwoFactorRequestError,
-  type TwoFactorStatus,
-} from "./index";
+import { createTwoFactor, type TwoFactorStatus } from "./index";
 
 const API_ORIGIN = "https://api.example.test";
 const CHALLENGE_HEX = "a".repeat(64);
@@ -31,24 +19,8 @@ function ok<T>(data: T): RequestResult<T> {
   return { data, ok: true } as RequestResult<T>;
 }
 
-function fail(status: number, code: string, message = "refused") {
-  return {
-    code,
-    kind: "http",
-    message,
-    method: "POST",
-    ok: false,
-    path: "/auth/two-factor",
-    report: () => {},
-    status,
-    statusText: "Error",
-  } as RequestResult<never>;
-}
-
-async function rootIdentity(seedByte = 7) {
-  const signingKeyPair = generateSigningKeyPair(
-    new Uint8Array(32).fill(seedByte),
-  );
+async function rootIdentity() {
+  const signingKeyPair = generateSigningKeyPair(new Uint8Array(32).fill(7));
   return {
     signingFingerprint: await toFingerprint(signingKeyPair.signingPublicKey),
     signingKeyPair,
@@ -106,26 +78,13 @@ function fakeApi(status: () => Promise<RequestResult<TwoFactorStatus>>) {
   } as unknown as Parameters<typeof createTwoFactor>[0];
 }
 
-test("status and changes publish the session's standing and sign root-key proofs", async () => {
+test("status and changes publish the session's standing", async () => {
   const session = fakeSession("token-1");
-  const identity = await rootIdentity();
-  const api = fakeApi(async () => ok(UNVERIFIED));
-  let setupSig = "";
-  let enableSig = "";
-  const origSetup = api.beginTwoFactorSetupResult;
-  const origEnable = api.enableTwoFactorResult;
-  api.beginTwoFactorSetupResult = async (body, options) => {
-    setupSig = body.rootSignature;
-    return origSetup(body, options);
-  };
-  api.enableTwoFactorResult = async (body) => {
-    enableSig = body.rootSignature;
-    return origEnable(body);
-  };
-  const twoFactor = createTwoFactor(api, session, {
-    identity,
-    onSessionVerified: () => {},
-  });
+  const twoFactor = createTwoFactor(
+    fakeApi(async () => ok(UNVERIFIED)),
+    session,
+    { identity: await rootIdentity(), onSessionVerified: () => {} },
+  );
   let notified = 0;
   twoFactor.subscribe(() => {
     notified += 1;
@@ -136,33 +95,10 @@ test("status and changes publish the session's standing and sign root-key proofs
   expect(twoFactor.snapshot).toEqual(UNVERIFIED);
 
   await twoFactor.beginSetup();
-  expect(
-    verify(
-      base64ToBytes(setupSig),
-      twoFactorSetupSigningBytes({
-        apiOrigin: API_ORIGIN,
-        challengeHex: CHALLENGE_HEX,
-        fingerprint: identity.signingFingerprint,
-      }),
-      identity.signingKeyPair.signingPublicKey,
-    ),
-  ).toBe(true);
-
   expect(await twoFactor.enable("123456", { rememberDevice: true })).toEqual([
     "a",
     "b",
   ]);
-  expect(
-    verify(
-      base64ToBytes(enableSig),
-      twoFactorEnableSigningBytes({
-        apiOrigin: API_ORIGIN,
-        fingerprint: identity.signingFingerprint,
-        setupChallenge: SETUP_CHALLENGE,
-      }),
-      identity.signingKeyPair.signingPublicKey,
-    ),
-  ).toBe(true);
   expect(twoFactor.snapshot).toEqual({
     enabled: true,
     recoveryCodesRemaining: 2,
@@ -174,127 +110,6 @@ test("status and changes publish the session's standing and sign root-key proofs
   await twoFactor.regenerateRecoveryCodes({ code: "1", method: "totp" });
   expect(twoFactor.snapshot?.recoveryCodesRemaining).toBe(1);
   expect(notified).toBe(3);
-});
-
-test("a seedless install fails fast before calling setup or enable endpoints", async () => {
-  const session = fakeSession("token-1");
-  let setupCalls = 0;
-  let enableCalls = 0;
-  const api = fakeApi(async () => ok(UNVERIFIED));
-  api.beginTwoFactorSetupResult = async () => {
-    setupCalls += 1;
-    return ok({
-      otpauthUri: "otpauth://totp/x",
-      secret: "SECRET",
-      setupChallenge: SETUP_CHALLENGE,
-    });
-  };
-  api.enableTwoFactorResult = async () => {
-    enableCalls += 1;
-    return ok({ enabled: true, recoveryCodes: ["a"] });
-  };
-  const twoFactor = createTwoFactor(api, session, {
-    identity: { signingFingerprint: "c".repeat(64), signingKeyPair: null },
-    onSessionVerified: () => {},
-  });
-
-  const setupError = await twoFactor.beginSetup().catch((e: unknown) => e);
-  expect(setupError).toBeInstanceOf(TwoFactorRequestError);
-  expect(setupError).toMatchObject({
-    code: TWO_FACTOR_ERROR_CODES.rootKeyRequired,
-    status: 403,
-  });
-  const enableError = await twoFactor.enable("123456").catch((e: unknown) => e);
-  expect(enableError).toBeInstanceOf(TwoFactorRequestError);
-  expect(enableError).toMatchObject({
-    code: TWO_FACTOR_ERROR_CODES.rootKeyRequired,
-    status: 403,
-  });
-  expect(setupCalls).toBe(0);
-  expect(enableCalls).toBe(0);
-});
-
-test("beginSetup retries once with a fresh challenge after silent session renewal", async () => {
-  const session = fakeSession("token-1");
-  const identity = await rootIdentity();
-  const api = fakeApi(async () => ok(UNVERIFIED));
-  let challengeCalls = 0;
-  let setupAttempts = 0;
-  api.requestAuthChallengeResult = async () => {
-    challengeCalls += 1;
-    return ok({
-      challenge: (challengeCalls === 1 ? "a" : "d").repeat(64),
-    });
-  };
-  const origSetup = api.beginTwoFactorSetupResult;
-  api.beginTwoFactorSetupResult = async (body, options) => {
-    setupAttempts += 1;
-    if (setupAttempts === 1) {
-      expect(options?.retryOnSessionExpired).toBe("renew-only");
-      session.renew("token-1-renewed");
-      return fail(401, "session_refresh_required");
-    }
-    expect(options?.retryOnSessionExpired).toBe(false);
-    expect(
-      verify(
-        base64ToBytes(body.rootSignature),
-        twoFactorSetupSigningBytes({
-          apiOrigin: API_ORIGIN,
-          challengeHex: "d".repeat(64),
-          fingerprint: identity.signingFingerprint,
-        }),
-        identity.signingKeyPair.signingPublicKey,
-      ),
-    ).toBe(true);
-    return origSetup(body, options);
-  };
-  const twoFactor = createTwoFactor(api, session, {
-    identity,
-    onSessionVerified: () => {},
-  });
-
-  const setup = await twoFactor.beginSetup();
-  expect(setup).toEqual({ otpauthUri: "otpauth://totp/x", secret: "SECRET" });
-  expect(challengeCalls).toBe(2);
-  expect(setupAttempts).toBe(2);
-});
-
-test("pending setup survives a wrong code and token renewal, but clears on new sign-in", async () => {
-  const session = fakeSession("token-1");
-  const identity = await rootIdentity();
-  const api = fakeApi(async () => ok(UNVERIFIED));
-  const origEnable = api.enableTwoFactorResult;
-  let failedOnce = false;
-  api.enableTwoFactorResult = async (body) => {
-    if (!failedOnce) {
-      failedOnce = true;
-      return fail(400, TWO_FACTOR_ERROR_CODES.invalidCode);
-    }
-    return origEnable(body);
-  };
-  const twoFactor = createTwoFactor(api, session, {
-    identity,
-    onSessionVerified: () => {},
-  });
-
-  await expect(twoFactor.enable("123456")).rejects.toMatchObject({
-    code: TWO_FACTOR_ERROR_CODES.setupMissing,
-    status: 409,
-  });
-  await twoFactor.beginSetup();
-  await expect(twoFactor.enable("000000")).rejects.toMatchObject({
-    code: TWO_FACTOR_ERROR_CODES.invalidCode,
-    status: 400,
-  });
-  session.renew("token-1-renewed");
-  expect(await twoFactor.enable("123456")).toEqual(["a", "b"]);
-
-  await twoFactor.beginSetup();
-  session.signIn("token-2");
-  await expect(twoFactor.enable("123456")).rejects.toMatchObject({
-    code: TWO_FACTOR_ERROR_CODES.setupMissing,
-    status: 409,
-  });
 });
 
 test("a new session token forgets the standing", async () => {

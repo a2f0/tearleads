@@ -67,6 +67,7 @@ test("turning two-factor on verifies this session and revokes the others", async
     code: "000000" === authenticatorCode(secret) ? "111111" : "000000",
     rememberDevice: false,
     rootSignature,
+    setupChallenge,
   });
   expect(wrong.status).toBe(400);
   expect(await wrong.json()).toMatchObject({
@@ -77,6 +78,7 @@ test("turning two-factor on verifies this session and revokes the others", async
     code: authenticatorCode(secret),
     rememberDevice: false,
     rootSignature,
+    setupChallenge,
   });
   expect(enable.status).toBe(200);
   const enabled = await enable.json();

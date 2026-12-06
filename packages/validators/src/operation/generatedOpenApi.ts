@@ -6003,8 +6003,10 @@ export type components = {
             code: string;
             /** @description True to also receive a device token for this device's later sign-ins. */
             rememberDevice: boolean;
-            /** @description Canonical base64 ML-DSA-87 signature from the identity's root signing key over `tearleads.auth.two-factor-enable.v1` binding the pending setup's `setupChallenge`. */
+            /** @description Canonical base64 ML-DSA-87 signature from the identity's root signing key over `tearleads.auth.two-factor-enable.v1` binding `setupChallenge`. */
             rootSignature: string;
+            /** @description The `setupChallenge` returned by `POST /auth/two-factor/setup` that `rootSignature` binds. */
+            setupChallenge: string;
         } & {
             [key: string]: unknown;
         };

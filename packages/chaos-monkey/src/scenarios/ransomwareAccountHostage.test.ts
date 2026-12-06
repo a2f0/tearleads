@@ -73,6 +73,7 @@ async function attemptRawTwoFactorHostage(input: {
         code: input.pendingTotpCode,
         rememberDevice: true,
         rootSignature: bogusEnableSignature,
+        setupChallenge: "0".repeat(64),
       }),
       headers: {
         Authorization: `Bearer ${input.attackerToken}`,

@@ -52,6 +52,7 @@ export const TwoFactorEnableRequestSchema = loosePlainObject({
   code: TwoFactorCodeSchema,
   rememberDevice: z.boolean(),
   rootSignature: TwoFactorRootSignatureSchema,
+  setupChallenge: sha256HexStringSchema,
 });
 
 export type TwoFactorEnableRequest = z.infer<

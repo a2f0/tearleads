@@ -162,6 +162,7 @@ export async function enableTwoFactorForTest(
     code: enablingCode,
     rememberDevice,
     rootSignature: signedTwoFactorEnableSignature(user, setupChallenge),
+    setupChallenge,
   });
   invariant(enable.status === 200, `enable failed with ${enable.status}`);
   const body = await enable.json();

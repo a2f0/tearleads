@@ -125,6 +125,7 @@ test("enableTwoFactor refuses an interleaved secret replacement without incremen
         code: codeForFirst,
         rememberDevice: false,
         rootSignature: firstRootSignature,
+        setupChallenge: firstSetup.setupChallenge,
       },
     ),
   ).rejects.toMatchObject({
@@ -163,6 +164,7 @@ test("enableTwoFactor returns 409 already_enabled when a concurrent enrollment w
       code: validCode,
       rememberDevice: false,
       rootSignature,
+      setupChallenge: setup.setupChallenge,
     });
   });
 
@@ -175,6 +177,7 @@ test("enableTwoFactor returns 409 already_enabled when a concurrent enrollment w
         code: validCode,
         rememberDevice: false,
         rootSignature,
+        setupChallenge: setup.setupChallenge,
       },
     ),
   ).rejects.toMatchObject({
@@ -204,6 +207,7 @@ test("checkSecondFactorCode against a stale secret record does not penalize a ne
     code: await currentTotpCodeForRecord(pending),
     rememberDevice: false,
     rootSignature: signedTwoFactorEnableSignature(user, setup.setupChallenge),
+    setupChallenge: setup.setupChallenge,
   });
   const active = await loadTwoFactorRecord(db, user.userId);
   if (!active) throw new Error("expected active record");

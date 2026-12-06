@@ -60,7 +60,7 @@ export class ApiRequestRuntime {
   private readonly sessionRenewals = new SessionRenewalTracker(
     () => this.authToken,
   );
-  readonly baseUrl: string;
+  private readonly baseUrl: string;
   private onError: ((message: string) => void) | null = null;
   private onNetworkError: (() => void) | null = null;
   private onNetworkSuccess: (() => void) | null = null;

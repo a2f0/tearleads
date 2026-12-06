@@ -8,3 +8,7 @@ POST /auth/two-factor/setup added required request body
 # Issue #3625: see above.
 # Remove this exact diagnostic as soon as main contains the new contract.
 POST /auth/two-factor/enable added the new required request property `rootSignature`
+
+# Issue #3625: see above.
+# Remove this exact diagnostic as soon as main contains the new contract.
+POST /auth/two-factor/enable added the new required request property `setupChallenge`

@@ -47,7 +47,9 @@ describeSchema(
     rememberDevice:
       "True to also receive a device token for this device's later sign-ins.",
     rootSignature:
-      "Canonical base64 ML-DSA-87 signature from the identity's root signing key over `tearleads.auth.two-factor-enable.v1` binding the pending setup's `setupChallenge`.",
+      "Canonical base64 ML-DSA-87 signature from the identity's root signing key over `tearleads.auth.two-factor-enable.v1` binding `setupChallenge`.",
+    setupChallenge:
+      "The `setupChallenge` returned by `POST /auth/two-factor/setup` that `rootSignature` binds.",
   },
 );
 

@@ -15007,13 +15007,21 @@
             "minLength": 6172,
             "pattern": "^(?:[A-Za-z0-9+/]{4}){1542}[A-Za-z0-9+/][AQgw]==$",
             "type": "string",
-            "description": "Canonical base64 ML-DSA-87 signature from the identity's root signing key over `tearleads.auth.two-factor-enable.v1` binding the pending setup's `setupChallenge`."
+            "description": "Canonical base64 ML-DSA-87 signature from the identity's root signing key over `tearleads.auth.two-factor-enable.v1` binding `setupChallenge`."
+          },
+          "setupChallenge": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "The `setupChallenge` returned by `POST /auth/two-factor/setup` that `rootSignature` binds."
           }
         },
         "required": [
           "code",
           "rememberDevice",
-          "rootSignature"
+          "rootSignature",
+          "setupChallenge"
         ],
         "additionalProperties": {},
         "description": "Confirms a pending authenticator with its current code and root-key proof, turning two-factor on."

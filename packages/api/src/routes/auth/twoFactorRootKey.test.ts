@@ -159,6 +159,7 @@ test("device-signed and stale enable proofs fail without advancing lockout", asy
         code: authenticatorCode(secret),
         rememberDevice: true,
         rootSignature: deviceEnableSig,
+        setupChallenge,
       }),
     );
   }
@@ -167,7 +168,8 @@ test("device-signed and stale enable proofs fail without advancing lockout", asy
   expect(pending?.failedAttempts).toBe(0);
   expect(pending?.lockedUntil).toBeNull();
 
-  // Replacing the pending secret invalidates root proofs over the older setupChallenge.
+  // Replacing the pending secret invalidates root proofs over the older
+  // setupChallenge with 409 setup_missing (distinct from 403 non-root).
   const secondSetup = await twoFactorRequest(
     deviceToken,
     "/setup",
@@ -180,11 +182,25 @@ test("device-signed and stale enable proofs fail without advancing lockout", asy
       setupChallenge: string;
     };
   expect(secondChallenge).not.toBe(setupChallenge);
+  const staleProof = await twoFactorRequest(deviceToken, "/enable", {
+    code: authenticatorCode(secondSecret),
+    rememberDevice: false,
+    rootSignature: signedTwoFactorEnableSignature(user, setupChallenge),
+    setupChallenge,
+  });
+  expect(staleProof.status).toBe(409);
+  expect(await staleProof.json()).toMatchObject({
+    code: TWO_FACTOR_ERROR_CODES.setupMissing,
+  });
+
+  // Replaying an older root signature against the newer setupChallenge fails
+  // signature verification with 403 rootKeyRequired.
   await expectRootKeyRequired(
     await twoFactorRequest(deviceToken, "/enable", {
       code: authenticatorCode(secondSecret),
       rememberDevice: false,
       rootSignature: signedTwoFactorEnableSignature(user, setupChallenge),
+      setupChallenge: secondChallenge,
     }),
   );
 
@@ -193,6 +209,7 @@ test("device-signed and stale enable proofs fail without advancing lockout", asy
     code: authenticatorCode(secondSecret),
     rememberDevice: false,
     rootSignature: signedTwoFactorEnableSignature(user, secondChallenge),
+    setupChallenge: secondChallenge,
   });
   expect(completed.status).toBe(200);
 });
@@ -252,6 +269,7 @@ test("two-factor root-key proofs are bound to the configured publicOrigin", asyn
       code: authenticatorCode(secret),
       rememberDevice: false,
       rootSignature: signEnable("http://localhost", setupChallenge),
+      setupChallenge,
     }),
   );
   const rightOriginEnable = await postOriginTwoFactor(
@@ -262,6 +280,7 @@ test("two-factor root-key proofs are bound to the configured publicOrigin", asyn
       code: authenticatorCode(secret),
       rememberDevice: false,
       rootSignature: signEnable(publicOrigin, setupChallenge),
+      setupChallenge,
     },
   );
   expect(rightOriginEnable.status).toBe(200);

@@ -99,9 +99,10 @@ testApiClient(
           code: string;
           rememberDevice: boolean;
           rootSignature: string;
+          setupChallenge: string;
         };
         calls.push(
-          `enable:${body.code}:${body.rememberDevice}:${body.rootSignature === sampleRootSignature}`,
+          `enable:${body.code}:${body.rememberDevice}:${body.rootSignature === sampleRootSignature}:${body.setupChallenge === sampleSetupChallenge}`,
         );
         return HttpResponse.json({
           enabled: true,
@@ -139,6 +140,7 @@ testApiClient(
         code: "123456",
         rememberDevice: false,
         rootSignature: sampleRootSignature,
+        setupChallenge: sampleSetupChallenge,
       }),
     ).toEqual({
       data: { enabled: true, recoveryCodes: ["aaaaa-bbbbb"] },
@@ -153,7 +155,7 @@ testApiClient(
     expect(calls).toEqual([
       "status",
       "setup:true",
-      "enable:123456:false:true",
+      "enable:123456:false:true:true",
       'roster:{"required":true}',
     ]);
   },

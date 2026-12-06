@@ -79,27 +79,41 @@ export async function verifyTwoFactorSetupRootProof(input: {
   return verify(base64ToBytes(input.rootSignature), payload, rootKey.publicKey);
 }
 
+export type TwoFactorEnableRootProofOutcome =
+  | "invalid_root_signature"
+  | "setup_mismatch"
+  | "verified";
+
 /**
  * Verifies a confirmation signature strictly against the user's root signing
- * key over the exact pending secret's `setupChallenge`.
+ * key over `setupChallenge`, then confirms `setupChallenge` still matches the
+ * current pending secret. Returning `"setup_mismatch"` only after a valid root
+ * signature prevents non-root callers from probing pending setup state while
+ * giving root-holding devices an actionable expired-setup refusal (`409`).
  */
 export async function verifyTwoFactorEnableRootProof(input: {
   readonly apiOrigin: string;
   readonly executor: DatabaseSession;
   readonly rootSignature: string;
   readonly secretCiphertext: string;
+  readonly setupChallenge: string;
   readonly userId: string;
-}): Promise<boolean> {
+}): Promise<TwoFactorEnableRootProofOutcome> {
   const rootKey = await loadUserRootSigningKey(input.executor, input.userId);
-  if (!rootKey) return false;
-  const setupChallenge = twoFactorSetupChallenge({
-    secretCiphertext: input.secretCiphertext,
-    userId: input.userId,
-  });
+  if (!rootKey) return "invalid_root_signature";
   const payload = twoFactorEnableSigningBytes({
     apiOrigin: input.apiOrigin,
     fingerprint: rootKey.fingerprint,
-    setupChallenge,
+    setupChallenge: input.setupChallenge,
   });
-  return verify(base64ToBytes(input.rootSignature), payload, rootKey.publicKey);
+  if (!verify(base64ToBytes(input.rootSignature), payload, rootKey.publicKey)) {
+    return "invalid_root_signature";
+  }
+  const expectedSetupChallenge = twoFactorSetupChallenge({
+    secretCiphertext: input.secretCiphertext,
+    userId: input.userId,
+  });
+  return input.setupChallenge === expectedSetupChallenge
+    ? "verified"
+    : "setup_mismatch";
 }

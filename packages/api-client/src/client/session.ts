@@ -22,7 +22,7 @@ import {
   listSessions as authListSessions,
   logout as authLogout,
 } from "../routes/auth/session";
-import { type SessionBoundary, sessionAuthOrigin } from "../sessionRenewal";
+import type { SessionBoundary } from "../sessionRenewal";
 import type { LoginSecondFactor } from "../twoFactorLogin";
 import type { HttpMethod, RequestResult } from "../types";
 import type { VerifiedManifestCitations } from "../verifiedManifestCitations";
@@ -108,7 +108,7 @@ export class SessionArea {
   }
 
   getAuthOrigin(): string {
-    return sessionAuthOrigin(this.context.runtime.baseUrl);
+    return this.context.authOrigin();
   }
 
   getRequestFailure(input: { method: HttpMethod; path: string }) {

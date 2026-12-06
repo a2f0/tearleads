@@ -92,14 +92,16 @@ async function requireRootSigningIdentity(
 
 /**
  * Fetches a fresh root-key challenge and submits `POST /auth/two-factor/setup`.
- * If the bearer session expired and renewed silently (which on a root-key
- * session consumes the prior challenge), retries once with a fresh challenge.
+ * Retries once with a fresh challenge when either (a) the bearer session
+ * expired and renewed silently (consuming a root-key challenge) or (b) a
+ * concurrent login/challenge overwrote the single-use `challenge:<fingerprint>`
+ * slot (returning a transient 403 `two_factor_root_key_required`).
  */
 async function requestSignedSetup(
   api: TwoFactorApi,
   session: TwoFactorSession,
   root: RootSigningIdentity,
-  allowRenewalRetry: boolean,
+  allowRetry: boolean,
 ): Promise<TwoFactorSetupResponse> {
   const startedToken = session.snapshot.authToken;
   const stillSignedIn = session.captureSignIn();
@@ -118,16 +120,20 @@ async function requestSignedSetup(
   );
   const result = await api.beginTwoFactorSetupResult(
     { rootSignature },
-    { retryOnSessionExpired: allowRenewalRetry ? "renew-only" : false },
+    { retryOnSessionExpired: allowRetry ? "renew-only" : false },
   );
-  if (
+  const renewedSession =
     !result.ok &&
     result.status === 401 &&
-    allowRenewalRetry &&
     stillSignedIn() &&
     session.snapshot.authToken !== null &&
-    session.snapshot.authToken !== startedToken
-  ) {
+    session.snapshot.authToken !== startedToken;
+  const challengeRaced =
+    !result.ok &&
+    result.status === 403 &&
+    result.code === TWO_FACTOR_ERROR_CODES.rootKeyRequired &&
+    stillSignedIn();
+  if (allowRetry && (renewedSession || challengeRaced)) {
     return requestSignedSetup(api, session, root, false);
   }
   return dataOrThrow(result);
@@ -208,6 +214,7 @@ function createPendingSetupActions(input: {
 }): Pick<TwoFactor, "beginSetup" | "enable"> {
   const { api, hooks, identity, session, store } = input;
   let pending: PendingTwoFactorSetup | null = null;
+  let setupTag = 0;
   session.subscribe(() => {
     if (pending && !pending.stillSignedIn()) pending = null;
   });
@@ -231,8 +238,9 @@ function createPendingSetupActions(input: {
     async beginSetup(): Promise<TwoFactorSetup> {
       const root = await requireRootSigningIdentity(identity);
       const stillSignedIn = session.captureSignIn();
+      const tag = ++setupTag;
       const setup = await requestSignedSetup(api, session, root, true);
-      if (stillSignedIn()) {
+      if (stillSignedIn() && tag === setupTag) {
         pending = {
           challenge: setup.setupChallenge,
           rootFingerprint: root.fingerprint,
@@ -262,10 +270,12 @@ function createPendingSetupActions(input: {
             code,
             rememberDevice: options.rememberDevice ?? false,
             rootSignature,
+            setupChallenge: setup.challenge,
           });
           if (
             !result.ok &&
             (result.code === TWO_FACTOR_ERROR_CODES.alreadyEnabled ||
+              result.code === TWO_FACTOR_ERROR_CODES.rootKeyRequired ||
               result.code === TWO_FACTOR_ERROR_CODES.setupMissing) &&
             pending === setup
           ) {
