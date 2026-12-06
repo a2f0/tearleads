@@ -80,7 +80,8 @@ pub fn encode_lower_hex(bytes: &[u8]) -> String {
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::InvalidArgument`] if `domain` is empty or exceeds `u32::MAX` bytes.
+/// Returns [`CoreError::InvalidArgument`] if `domain` is empty, `version` is 0,
+/// or `domain` exceeds `u32::MAX` bytes.
 pub fn canonical_envelope_hash(
     domain: &str,
     version: u32,
@@ -89,6 +90,11 @@ pub fn canonical_envelope_hash(
     if domain.is_empty() {
         return Err(CoreError::InvalidArgument(
             "canonical envelope domain must not be empty".to_owned(),
+        ));
+    }
+    if version == 0 {
+        return Err(CoreError::InvalidArgument(
+            "canonical envelope version must be at least 1".to_owned(),
         ));
     }
 
@@ -353,11 +359,16 @@ mod tests {
     }
 
     #[test]
-    fn canonical_envelope_hash_rejects_empty_domain() {
+    fn canonical_envelope_hash_rejects_empty_domain_and_zero_version() {
         let err = canonical_envelope_hash("", 1, b"hello").unwrap_err();
         assert_eq!(
             err,
             CoreError::InvalidArgument("canonical envelope domain must not be empty".to_owned())
+        );
+        let err_ver = canonical_envelope_hash("tearleads.envelope", 0, b"hello").unwrap_err();
+        assert_eq!(
+            err_ver,
+            CoreError::InvalidArgument("canonical envelope version must be at least 1".to_owned())
         );
     }
 
@@ -407,6 +418,23 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code, i32::from(ErrorCode::Unimplemented));
+    }
+
+    #[test]
+    fn dispatch_bytes_returns_decode_error_for_malformed_method_payload() {
+        let envelope = RpcRequest {
+            method: "tearleads.core.v1.CoreService/Ping".to_owned(),
+            payload: vec![0xff, 0xff, 0xff, 0xff, 0xff],
+        };
+        let encoded_resp = dispatch_bytes(&envelope.encode_to_vec());
+        let resp = RpcResponse::decode(encoded_resp.as_slice()).unwrap();
+        match resp.result {
+            Some(rpc_response::Result::Error(err)) => {
+                assert_eq!(err.code, i32::from(ErrorCode::DecodeError));
+                assert!(err.message.contains("failed to decode request"));
+            }
+            other => panic!("expected decode error response, got {other:?}"),
+        }
     }
 
     #[test]

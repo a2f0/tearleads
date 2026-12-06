@@ -1,15 +1,18 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { create, toBinary } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { loadLocalWasmTransport } from "./bunLoader";
 import {
+  MlDsa87VerifyBatchResponseSchema,
   PingRequestSchema,
   PingResponseSchema,
+  RpcRequestSchema,
   RpcResponseSchema,
 } from "./generated/tearleads/core/v1/core_pb";
 import {
   type CoreServiceClient,
   callCoreRpc,
   createCoreServiceClient,
+  createPqcClient,
   createPqcServiceClient,
   ErrorCode,
   type PqcServiceClient,
@@ -101,6 +104,33 @@ describe("Generated CoreServiceClient & PqcServiceClient over Rust WASM", () => 
         }),
       ErrorCode.INVALID_ARGUMENT,
     );
+
+    expectCoreError(
+      () =>
+        core.canonicalEnvelopeHash({
+          domain: "tearleads.envelope",
+          payload: new Uint8Array([1, 2, 3]),
+        }),
+      ErrorCode.INVALID_ARGUMENT,
+    );
+
+    // Valid method name with corrupt payload bytes returns DECODE_ERROR.
+    const corruptPayloadResp = fromBinary(
+      RpcResponseSchema,
+      transport.dispatch(
+        toBinary(
+          RpcRequestSchema,
+          create(RpcRequestSchema, {
+            method: "tearleads.core.v1.CoreService/Ping",
+            payload: new Uint8Array([0xff, 0xff, 0xff, 0xff, 0xff]),
+          }),
+        ),
+      ),
+    );
+    expect(corruptPayloadResp.result.case).toBe("error");
+    if (corruptPayloadResp.result.case === "error") {
+      expect(corruptPayloadResp.result.value.code).toBe(ErrorCode.DECODE_ERROR);
+    }
 
     expectCoreError(
       () =>
@@ -310,5 +340,106 @@ describe("Generated CoreServiceClient & PqcServiceClient over Rust WASM", () => 
       secretKey,
     });
     expect(decapsulated).toEqual(sharedSecret);
+  });
+
+  test("createPqcClient provides CSPRNG defaults and validates batch consistency", async () => {
+    const transport = await loadLocalWasmTransport();
+    const safePqc = createPqcClient(transport);
+
+    const dsaPair = safePqc.mlDsa87Keygen({
+      seed: new Uint8Array(32).map((_, i) => i),
+    });
+    const message = new TextEncoder().encode("hedged default");
+    const sigA = safePqc.mlDsa87Sign({
+      message,
+      secretKey: dsaPair.secretKey,
+    }).signature;
+    const sigB = safePqc.mlDsa87Sign({
+      message,
+      secretKey: dsaPair.secretKey,
+    }).signature;
+    expect(sigA).not.toEqual(sigB);
+    expect(
+      safePqc.mlDsa87Verify({
+        signature: sigA,
+        message,
+        publicKey: dsaPair.publicKey,
+      }).valid,
+    ).toBe(true);
+    expect(
+      safePqc.mlDsa87Verify({
+        signature: sigB,
+        message,
+        publicKey: dsaPair.publicKey,
+      }).valid,
+    ).toBe(true);
+
+    const kemPair = safePqc.mlKem1024Keygen({
+      seed: new Uint8Array(64).map((_, i) => i),
+    });
+    const encA = safePqc.mlKem1024Encapsulate({ publicKey: kemPair.publicKey });
+    const encB = safePqc.mlKem1024Encapsulate({ publicKey: kemPair.publicKey });
+    expect(encA.ciphertext).not.toEqual(encB.ciphertext);
+    expect(
+      safePqc.mlKem1024Decapsulate({
+        ciphertext: encA.ciphertext,
+        secretKey: kemPair.secretKey,
+      }).sharedSecret,
+    ).toEqual(encA.sharedSecret);
+
+    const sampleItem = {
+      signature: new Uint8Array(1),
+      message: new Uint8Array(1),
+      publicKey: new Uint8Array(1),
+    };
+    const makeFaultyPqc = (allValid: boolean, results: boolean[]) =>
+      createPqcClient({
+        coreVersion: () => "0.0.0-test",
+        dispatch: () =>
+          toBinary(
+            RpcResponseSchema,
+            create(RpcResponseSchema, {
+              result: {
+                case: "payload",
+                value: toBinary(
+                  MlDsa87VerifyBatchResponseSchema,
+                  create(MlDsa87VerifyBatchResponseSchema, {
+                    allValid,
+                    results,
+                  }),
+                ),
+              },
+            }),
+          ),
+      });
+
+    const expectInternal = (fn: () => unknown) => {
+      let caught: unknown;
+      try {
+        fn();
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(TearleadsCoreError);
+      if (caught instanceof TearleadsCoreError) {
+        expect(caught.code).toBe(ErrorCode.INTERNAL);
+      }
+    };
+
+    expectInternal(() =>
+      makeFaultyPqc(true, [true]).mlDsa87VerifyBatch({
+        items: [sampleItem, sampleItem],
+      }),
+    );
+    expectInternal(() =>
+      makeFaultyPqc(true, [true, false]).mlDsa87VerifyBatch({
+        items: [sampleItem, sampleItem],
+      }),
+    );
+    expectInternal(() =>
+      makeFaultyPqc(false, [true, true]).mlDsa87VerifyBatch({
+        items: [sampleItem, sampleItem],
+      }),
+    );
   });
 });

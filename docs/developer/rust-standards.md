@@ -82,7 +82,9 @@ and every member crate opts in via `[lints] workspace = true`:
   [protocGenTearleads.ts](../../packages/core/scripts/protocGenTearleads.ts)
   generates synchronous TypeScript clients under
   [generated](../../packages/core/src/generated/). Avoid hand-rolled per-method
-  client wrappers.
+  boilerplate; layer thin helpers (such as
+  [pqcClient.ts](../../packages/core/src/pqcClient.ts)) only for host CSPRNG
+  defaults or transport-boundary response invariants.
 - **Schema governance**: `buf lint` enforces Protobuf style;
   [checkProtoGenerated.sh](../../packages/core/scripts/checkProtoGenerated.sh)
   verifies committed TypeScript bindings under

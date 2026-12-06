@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { resolve } from "node:path";
-import { createPqcServiceClient, type PqcServiceClient } from "@tearleads/core";
+import { createPqcClient, type PqcServiceClient } from "@tearleads/core";
 import { loadLocalWasmTransport } from "@tearleads/core/bun";
 import {
   generateKemKeyPair,
@@ -99,10 +99,7 @@ async function wrapDekWithCore(
     throw new Error("Recipient public key has invalid length");
   }
   const keyFingerprint = await toSha256Hex(publicKey);
-  const { ciphertext, sharedSecret } = pqc.mlKem1024Encapsulate({
-    publicKey,
-    seed: crypto.getRandomValues(new Uint8Array(32)),
-  });
+  const { ciphertext, sharedSecret } = pqc.mlKem1024Encapsulate({ publicKey });
   const wrappingKey = await crypto.subtle.importKey(
     "raw",
     sharedSecret.slice(),
@@ -193,7 +190,7 @@ interface BenchFixtures {
   readonly dsaPublicKey: Uint8Array;
   readonly dsaSecretKey: Uint8Array;
   readonly signature: Uint8Array;
-  readonly batchItems: readonly {
+  readonly batchItems: {
     readonly signature: Uint8Array;
     readonly message: Uint8Array;
     readonly publicKey: Uint8Array;
@@ -310,7 +307,6 @@ function buildDsaSpecs(
         pqc.mlDsa87Sign({
           message: fx.message,
           secretKey: fx.dsaSecretKey,
-          randomness: crypto.getRandomValues(new Uint8Array(32)),
         });
       },
     },
@@ -349,7 +345,7 @@ function buildDsaSpecs(
         }
       },
       runWasm: () => {
-        if (!pqc.mlDsa87VerifyBatch({ items: [...fx.batchItems] }).allValid) {
+        if (!pqc.mlDsa87VerifyBatch({ items: fx.batchItems }).allValid) {
           throw new Error("core batch verify failed");
         }
       },
@@ -439,7 +435,7 @@ export async function runRustCoreBenchmarks(
   options: RunRustCoreBenchmarksOptions,
 ): Promise<RustCoreRunEntry> {
   const transport = await loadLocalWasmTransport();
-  const pqc = createPqcServiceClient(transport);
+  const pqc = createPqcClient(transport);
   const [wasm, fixtures] = await Promise.all([
     readWasmSize(),
     prepareFixtures(pqc),

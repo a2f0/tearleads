@@ -1,10 +1,5 @@
 import { createEcmaScriptPlugin, runNodeJs } from "@bufbuild/protoplugin";
 
-function toCamelCase(name: string): string {
-  if (name.length === 0) return name;
-  return name.charAt(0).toLowerCase() + name.slice(1);
-}
-
 const plugin = createEcmaScriptPlugin({
   name: "protoc-gen-tearleads-core",
   version: "0.1.0",
@@ -41,10 +36,9 @@ const plugin = createEcmaScriptPlugin({
           }
           const reqSchema = f.importSchema(method.input, true);
           const respShape = f.importShape(method.output);
-          const methodName = toCamelCase(method.name);
           f.print(
             "  readonly ",
-            methodName,
+            method.localName,
             ": (request?: ",
             messageInitShape,
             "<typeof ",
@@ -69,9 +63,8 @@ const plugin = createEcmaScriptPlugin({
         for (const method of service.methods) {
           const reqSchema = f.importSchema(method.input);
           const respSchema = f.importSchema(method.output);
-          const methodName = toCamelCase(method.name);
           const fullMethod = `${service.typeName}/${method.name}`;
-          f.print("    ", methodName, "(request) {");
+          f.print("    ", method.localName, "(request) {");
           f.print(
             "      return ",
             rpcImport,
