@@ -131,12 +131,14 @@ and inspect bounded excerpts with `bun run agent:logs <path>`.
    statement-budget and query-plan tests with their ceilings. Record counts;
    the issue reports them. Read the schema reference beside them
    (`docs/database/postgres.json` and `docs/database/sqlite.json`, rendered at
-   `https://tearleads.com/docs/database/`): its column notes say what each
-   column holds and who writes it, and each `Indexes:` item says which query
-   an index serves. An index whose stated query no longer exists, or now
-   plans onto another index, is an unused-index lead to confirm with a plan.
-   The app's projection tables under `packages/app/src/document-projectors`
-   are not in the reference; read their source.
+   `https://tearleads.com/docs/database/`): its free-form column notes describe
+   what each column holds (confirm actual writers and readers in source), and
+   each `Indexes:` item says which query an index serves. An index whose stated
+   query no longer exists, or now plans onto another index, is an unused-index
+   lead to confirm with a plan. App-defined projection tables under
+   `packages/app/src/document-projectors/*Schema.ts` (such as
+   `contact_projection`) are included in `sqlite.json`; read their projector
+   implementations for writer paths.
 4. Capture the statement baseline once per audited revision: run the
    scenario set in `references/measurement.md` through `perf:statements` and
    `perf:canaries --statements`, and save per-scenario statement counts and

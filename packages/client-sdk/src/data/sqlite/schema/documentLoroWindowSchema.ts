@@ -10,7 +10,8 @@ import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
  * A lifetime reading served updates with Loro. The row is committed once
  * the reader's history is built, before the page's first update is read,
  * and deleted when the page's save commits, so a row whose lifetime has
- * ended was left by a process that died inside it (#3194). One row per
+ * ended was left by a process that crashed or was killed mid-import, and the
+ * next sync pass attributes or isolates its updates. One row per
  * document scope and lifetime: a second pass reading the scope at once
  * replaces it, and each pass deletes only the row it wrote.
  *

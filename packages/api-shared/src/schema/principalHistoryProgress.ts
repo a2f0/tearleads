@@ -40,7 +40,8 @@ export const principalHistoryProgress = pgTable(
     /**
      * Hex SHA-256 naming the server key, rule revisions, and verification
      * kind that sealed `progress`. Lookups use the current value, so rows
-     * sealed under another key or revision are never read.
+     * sealed under another key, process-ephemeral key, or revision are never
+     * read.
      */
     protectionId: text("protection_id").notNull(),
     /**
@@ -61,8 +62,11 @@ export const principalHistoryProgress = pgTable(
     keyFingerprint: text("key_fingerprint").notNull(),
     /**
      * Sealed verifier snapshot, `v3.<iv>.<ciphertext>` with base64 parts:
-     * AES-GCM under a key derived from a server secret. A restored snapshot
-     * must match this row's head columns before it is used.
+     * AES-GCM under a key derived via HKDF-SHA256 from
+     * `DOCUMENT_SYNC_CURSOR_HMAC_KEY` (required in production), or a random
+     * 32-byte per-process key when no server secret is configured outside
+     * production. A restored snapshot must match this row's head columns
+     * before it is used.
      */
     progress: text("progress").notNull(),
     /** Server-side timestamp of the latest write of this row. */

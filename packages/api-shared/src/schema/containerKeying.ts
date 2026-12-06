@@ -36,19 +36,22 @@ import {
  * - `parentContainerKeyEpochId`: Parent container KEK epoch inherited by this
  *   container, or `null` for root containers.
  * - `predecessorContainerKeyEpochId`: Epoch this rotation replaced. With the
- *   four bridge columns below it forms the predecessor bridge, the
- *   append-only link from a successor epoch to its immediate predecessor that
- *   the sealed keyring is rebuilt from. All seven rotation columns are `null`
- *   on a container's first epoch and set on every later one.
+ *   four bridge columns below it forms the append-only predecessor bridge log,
+ *   written once at rotation and never rewritten. It is the ground truth the
+ *   sealed keyring snapshot is rebuilt from; hot reads never walk it. All
+ *   seven rotation columns are `null` on a container's first epoch and set on
+ *   every later one.
  * - `predecessorBridgeVersion` / `predecessorBridgeSuite`: Bridge format
  *   version and wrapping suite, currently `1` and
- *   `tearleads.container-kek-wrap.aes-256-gcm-predecessor-kek`.
+ *   `tearleads.container-kek-wrap.aes-256-gcm-predecessor-kek`. Persisted per
+ *   row so a future suite rotation is representable.
  * - `predecessorBridgeIv` / `wrappedPredecessorKey`: Base64 AES-GCM IV and
  *   ciphertext of the predecessor's KEK encrypted under this epoch's KEK,
  *   authenticated with the container id and both epoch ids.
  * - `keyringIv` / `sealedKeyring`: Base64 AES-GCM IV and ciphertext of the
  *   container's complete predecessor key history, one entry per earlier
- *   epoch, sealed under this epoch's KEK. Written once per epoch; epoch
+ *   epoch, sealed under this epoch's KEK. Immutable per epoch; historical rows
+ *   retain their keyrings as the fallback ladder during rebuild, and epoch
  *   lookups leave `sealedKeyring` unread unless they need the keyring.
  * - `createdByEventHash`: Access event hash that introduced this KEK state.
  * - `createdByManifestHash`: Access manifest hash produced by that event.
@@ -69,19 +72,11 @@ export const containerKeyEpochs = pgTable(
     keyEpoch: integer("key_epoch").notNull(),
     accessManifestHash: text("access_manifest_hash").notNull(),
     parentContainerKeyEpochId: text("parent_container_key_epoch_id"),
-    // The append-only bridge log: a successor epoch authenticates and
-    // encrypts its immediate predecessor, written once at rotation and never
-    // rewritten. This is the ground truth the sealed keyring snapshot is
-    // rebuilt from; hot reads never walk it. Suite and version are persisted
-    // per row so a future suite rotation is representable.
     predecessorContainerKeyEpochId: text("predecessor_container_key_epoch_id"),
     predecessorBridgeVersion: integer("predecessor_bridge_version"),
     predecessorBridgeSuite: text("predecessor_bridge_suite"),
     predecessorBridgeIv: text("predecessor_bridge_iv"),
     wrappedPredecessorKey: text("wrapped_predecessor_key"),
-    // The snapshot: the container's complete predecessor key history sealed
-    // under this epoch's KEK. Immutable per epoch; historical rows retain
-    // their keyrings as the fallback ladder during rebuild.
     keyringIv: text("keyring_iv"),
     sealedKeyring: text("sealed_keyring"),
     createdByEventHash: text("created_by_event_hash").notNull(),

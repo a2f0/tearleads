@@ -2028,7 +2028,7 @@
       "name": "document_loro_windows",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/documentLoroWindowSchema.ts",
-      "description": "A lifetime reading served updates with Loro. The row is committed once\nthe reader's history is built, before the page's first update is read,\nand deleted when the page's save commits, so a row whose lifetime has\nended was left by a process that died inside it (#3194). One row per\ndocument scope and lifetime: a second pass reading the scope at once\nreplaces it, and each pass deletes only the row it wrote.",
+      "description": "A lifetime reading served updates with Loro. The row is committed once\nthe reader's history is built, before the page's first update is read,\nand deleted when the page's save commits, so a row whose lifetime has\nended was left by a process that crashed or was killed mid-import, and the\nnext sync pass attributes or isolates its updates. One row per\ndocument scope and lifetime: a second pass reading the scope at once\nreplaces it, and each pass deletes only the row it wrote.",
       "columns": [
         {
           "name": "app_kind",
@@ -6964,7 +6964,7 @@
       "name": "user_device_chain_checkpoints",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/trustedUserIdentityPinSchema.ts",
-      "description": "Durable anti-rollback checkpoints for verified peer (and self) user device\nchains (#3580). Keyed by the full trusted root identity\n`(identityTrustDomain, userId, rootSigningKeyFingerprint, rootRecoveryKeyFingerprint)`\nso an unpinned or substituted candidate during staged admission can never\npoison the honest identity's checkpoint, while preventing a dishonest server\nfrom rolling back or equivocating on a verified chain across restarts or LRU\nevictions.",
+      "description": "Durable anti-rollback checkpoints for verified peer (and self) user device\nchains. Keyed by the full trusted root identity\n`(identityTrustDomain, userId, rootSigningKeyFingerprint, rootRecoveryKeyFingerprint)`\nso an unpinned or substituted candidate during staged admission can never\npoison the honest identity's checkpoint, while preventing a dishonest server\nfrom rolling back or equivocating on a verified chain across restarts or LRU\nevictions.",
       "columns": [
         {
           "name": "identity_trust_domain",
@@ -7061,7 +7061,7 @@
       "name": "user_device_enrollments",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/userDeviceEnrollmentSchema.ts",
-      "description": "This install's enrollment in a user's signed device chain (#3503).\n\nIt holds the device's own private keys and the key epoch secrets it has\nunwrapped, so it is device-local in the strict sense: the keys are random,\nexist nowhere else, and must never leave this database. A backup neither\nexports this table nor replaces it on restore.\n\n`chainVersion` and `chainStateHash` are the device's checkpoint of its own\nuser's chain: a served chain that is older, or that differs at that version,\nis refused.",
+      "description": "This install's enrollment in a user's signed device chain (per-device keys\nand user key epochs).\n\nIt holds the device's own private keys and the key epoch secrets it has\nunwrapped, so it is device-local in the strict sense: the keys are random,\nexist nowhere else, and must never leave this database. A backup neither\nexports this table nor replaces it on restore.\n\n`chainVersion` and `chainStateHash` are the device's checkpoint of its own\nuser's chain: a served chain that is older, or that differs at that version,\nis refused.",
       "columns": [
         {
           "name": "identity_trust_domain",

@@ -14,9 +14,11 @@ on the device under keys the server never sees, and the database pages and blob
 files in OPFS are encrypted under keys from the device's
 [local keyring](./glossary/keys.md#local-keyring).
 [Cipher suites](./cipher-suites.md#opfs-local-storage) gives the primitives.
-What stays in plaintext is structure: object keys, envelope headers, each pool
-slot's 4096-byte header, and the public desktop installers in the downloads
-bucket.
+What stays in plaintext is structure and public release artifacts: object keys,
+envelope headers, each pool slot's 4096-byte header, the device's IndexedDB
+keyring manifests (and raw wrapping keys on WKWebView) plus local and session
+storage preferences, and the public desktop installers, checksums, update
+archives, and release manifests in the downloads bucket.
 
 ## On the device
 

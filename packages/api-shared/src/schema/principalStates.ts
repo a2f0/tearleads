@@ -179,7 +179,7 @@ export const principalStates = pgTable(
  *   suite). The server stores and returns it opaquely; clients with the
  *   appropriate principal/member key material decrypt it. Its hash is the
  *   signed `principalStates.payloadCiphertextHash`, recomputed on write and by
- *   every reader, so the record keeps no copy of it (#2903 P23).
+ *   every reader, so the record keeps no separate hash or cipher-suite column.
  * - `createdAt`: Server-side insertion timestamp. It is not part of the signed
  *   principal state header or payload hash.
  *
@@ -197,8 +197,6 @@ export const principalStatePayloads = pgTable(
       .notNull(),
     principalId: uuid("principal_id").notNull(),
     stateHash: text("state_hash").notNull(),
-    // Only the ciphertext: its hash is the signed state's
-    // payloadCiphertextHash, and the cipher suite is fixed (#2903 P23).
     ciphertext: text("ciphertext").notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
