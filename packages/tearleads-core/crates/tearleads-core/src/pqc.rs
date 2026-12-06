@@ -8,6 +8,7 @@ use fips203::ml_kem_1024;
 use fips203::traits::{Decaps as _, Encaps as _, KeyGen as _, SerDes as _};
 use fips204::ml_dsa_87;
 use fips204::traits::{KeyGen as _, SerDes as _, Signer as _, Verifier as _};
+use zeroize::Zeroizing;
 
 use crate::CoreError;
 
@@ -41,31 +42,33 @@ pub const ML_KEM1024_SHARED_SECRET_BYTES: usize = 32;
 ///
 /// Returns [`CoreError::InvalidArgument`] if `seed` is not 32 bytes.
 pub fn ml_dsa87_keygen(seed: &[u8]) -> Result<(Vec<u8>, Vec<u8>), CoreError> {
-    let seed_arr: [u8; ML_DSA87_SEED_BYTES] = seed.try_into().map_err(|_| {
+    let seed_arr = Zeroizing::new(<[u8; ML_DSA87_SEED_BYTES]>::try_from(seed).map_err(|_| {
         CoreError::InvalidArgument(format!(
             "ML-DSA-87 signing seed must be {ML_DSA87_SEED_BYTES} bytes"
         ))
-    })?;
+    })?);
 
     let (pk, sk) = ml_dsa_87::KG::keygen_from_seed(&seed_arr);
-    Ok((pk.into_bytes().to_vec(), sk.into_bytes().to_vec()))
+    let sk_bytes = Zeroizing::new(sk.into_bytes());
+    Ok((pk.into_bytes().to_vec(), sk_bytes.to_vec()))
 }
 
 /// Signs `message` with an ML-DSA-87 secret key.
 ///
-/// Passing an empty `randomness` slice produces a deterministic FIPS 204
-/// signature (`rnd = [0; 32]`); passing 32 random bytes produces a hedged
-/// signature.
+/// Hedged signing (`deterministic = false` with 32 random bytes) is the default.
+/// Deterministic signing (`rnd = [0; 32]`) requires `deterministic = true` and
+/// an empty `randomness` slice.
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::InvalidArgument`] if `secret_key`, `randomness`, or
-/// `context` fail FIPS 204 validation.
+/// Returns [`CoreError::InvalidArgument`] if `secret_key`, `randomness`,
+/// `deterministic`, or `context` fail FIPS 204 validation.
 pub fn ml_dsa87_sign(
     message: &[u8],
     secret_key: &[u8],
     randomness: &[u8],
     context: &[u8],
+    deterministic: bool,
 ) -> Result<Vec<u8>, CoreError> {
     if context.len() > ML_DSA87_MAX_CONTEXT_BYTES {
         return Err(CoreError::InvalidArgument(format!(
@@ -73,24 +76,32 @@ pub fn ml_dsa87_sign(
         )));
     }
 
-    let sk_arr: [u8; ML_DSA87_SECRET_KEY_BYTES] = secret_key.try_into().map_err(|_| {
-        CoreError::InvalidArgument(format!(
-            "ML-DSA-87 signing requires a {ML_DSA87_SECRET_KEY_BYTES}-byte secret key"
-        ))
-    })?;
-    let sk = ml_dsa_87::PrivateKey::try_from_bytes(sk_arr).map_err(|msg| {
+    let sk_arr = Zeroizing::new(
+        <[u8; ML_DSA87_SECRET_KEY_BYTES]>::try_from(secret_key).map_err(|_| {
+            CoreError::InvalidArgument(format!(
+                "ML-DSA-87 signing requires a {ML_DSA87_SECRET_KEY_BYTES}-byte secret key"
+            ))
+        })?,
+    );
+    let sk = ml_dsa_87::PrivateKey::try_from_bytes(*sk_arr).map_err(|msg| {
         CoreError::InvalidArgument(format!("invalid ML-DSA-87 secret key: {msg}"))
     })?;
 
-    let rnd: [u8; ML_DSA87_SEED_BYTES] = if randomness.is_empty() {
-        [0u8; ML_DSA87_SEED_BYTES]
-    } else {
-        randomness.try_into().map_err(|_| {
+    let rnd =
+        if deterministic {
+            if !randomness.is_empty() {
+                return Err(CoreError::InvalidArgument(
+                    "ML-DSA-87 deterministic signing must not include randomness".to_owned(),
+                ));
+            }
+            Zeroizing::new([0u8; ML_DSA87_SEED_BYTES])
+        } else {
+            Zeroizing::new(<[u8; ML_DSA87_SEED_BYTES]>::try_from(randomness).map_err(|_| {
             CoreError::InvalidArgument(format!(
-                "ML-DSA-87 randomness must be empty or {ML_DSA87_SEED_BYTES} bytes"
+                "ML-DSA-87 hedged signing requires {ML_DSA87_SEED_BYTES} bytes of randomness"
             ))
-        })?
-    };
+        })?)
+        };
 
     let sig = sk
         .try_sign_with_seed(&rnd, message, context)
@@ -132,28 +143,20 @@ pub fn ml_dsa87_verify(
 ///
 /// Returns [`CoreError::InvalidArgument`] if `seed` is not 64 bytes.
 pub fn ml_kem1024_keygen(seed: &[u8]) -> Result<(Vec<u8>, Vec<u8>), CoreError> {
-    let (d_slice, z_slice) = seed
-        .split_at_checked(32)
-        .filter(|(_, z)| z.len() == 32)
-        .ok_or_else(|| {
-            CoreError::InvalidArgument(format!(
-                "ML-KEM-1024 seed must be {ML_KEM1024_SEED_BYTES} bytes"
-            ))
-        })?;
-
-    let d: [u8; 32] = d_slice.try_into().map_err(|_| {
+    let seed_arr = Zeroizing::new(<[u8; ML_KEM1024_SEED_BYTES]>::try_from(seed).map_err(|_| {
         CoreError::InvalidArgument(format!(
             "ML-KEM-1024 seed must be {ML_KEM1024_SEED_BYTES} bytes"
         ))
-    })?;
-    let z: [u8; 32] = z_slice.try_into().map_err(|_| {
-        CoreError::InvalidArgument(format!(
+    })?);
+    let ([d, z], []) = seed_arr.as_chunks::<32>() else {
+        return Err(CoreError::InvalidArgument(format!(
             "ML-KEM-1024 seed must be {ML_KEM1024_SEED_BYTES} bytes"
-        ))
-    })?;
+        )));
+    };
 
-    let (ek, dk) = ml_kem_1024::KG::keygen_from_seed(d, z);
-    Ok((ek.into_bytes().to_vec(), dk.into_bytes().to_vec()))
+    let (ek, dk) = ml_kem_1024::KG::keygen_from_seed(*d, *z);
+    let dk_bytes = Zeroizing::new(dk.into_bytes());
+    Ok((ek.into_bytes().to_vec(), dk_bytes.to_vec()))
 }
 
 /// Checks whether `public_key` satisfies FIPS 203 section 7.2 encapsulation-key
@@ -187,14 +190,17 @@ pub fn ml_kem1024_encapsulate(
         CoreError::InvalidArgument(format!("invalid ML-KEM-1024 public key: {msg}"))
     })?;
 
-    let seed_arr: [u8; ML_KEM1024_ENCAPS_SEED_BYTES] = seed.try_into().map_err(|_| {
-        CoreError::InvalidArgument(format!(
-            "ML-KEM-1024 encapsulation seed must be {ML_KEM1024_ENCAPS_SEED_BYTES} bytes"
-        ))
-    })?;
+    let seed_arr = Zeroizing::new(
+        <[u8; ML_KEM1024_ENCAPS_SEED_BYTES]>::try_from(seed).map_err(|_| {
+            CoreError::InvalidArgument(format!(
+                "ML-KEM-1024 encapsulation seed must be {ML_KEM1024_ENCAPS_SEED_BYTES} bytes"
+            ))
+        })?,
+    );
 
     let (ss, ct) = ek.encaps_from_seed(&seed_arr);
-    Ok((ct.into_bytes().to_vec(), ss.into_bytes().to_vec()))
+    let ss_bytes = Zeroizing::new(ss.into_bytes());
+    Ok((ct.into_bytes().to_vec(), ss_bytes.to_vec()))
 }
 
 /// Decapsulates `ciphertext` using `secret_key`, returning the 32-byte shared secret.
@@ -213,19 +219,22 @@ pub fn ml_kem1024_decapsulate(ciphertext: &[u8], secret_key: &[u8]) -> Result<Ve
         CoreError::InvalidArgument(format!("invalid ML-KEM-1024 ciphertext: {msg}"))
     })?;
 
-    let dk_arr: [u8; ML_KEM1024_SECRET_KEY_BYTES] = secret_key.try_into().map_err(|_| {
-        CoreError::InvalidArgument(format!(
-            "ML-KEM-1024 secret key must be {ML_KEM1024_SECRET_KEY_BYTES} bytes"
-        ))
-    })?;
-    let dk = ml_kem_1024::DecapsKey::try_from_bytes(dk_arr).map_err(|msg| {
+    let dk_arr = Zeroizing::new(
+        <[u8; ML_KEM1024_SECRET_KEY_BYTES]>::try_from(secret_key).map_err(|_| {
+            CoreError::InvalidArgument(format!(
+                "ML-KEM-1024 secret key must be {ML_KEM1024_SECRET_KEY_BYTES} bytes"
+            ))
+        })?,
+    );
+    let dk = ml_kem_1024::DecapsKey::try_from_bytes(*dk_arr).map_err(|msg| {
         CoreError::InvalidArgument(format!("invalid ML-KEM-1024 secret key: {msg}"))
     })?;
 
     let ss = dk.try_decaps(&ct).map_err(|msg| {
         CoreError::InvalidArgument(format!("ML-KEM-1024 decapsulation failed: {msg}"))
     })?;
-    Ok(ss.into_bytes().to_vec())
+    let ss_bytes = Zeroizing::new(ss.into_bytes());
+    Ok(ss_bytes.to_vec())
 }
 
 #[cfg(test)]
@@ -249,7 +258,7 @@ mod tests {
         );
 
         let message = b"tearleads fips204 test vector";
-        let sig_det = ml_dsa87_sign(message, &sk, &[], &[]).unwrap();
+        let sig_det = ml_dsa87_sign(message, &sk, &[], &[], true).unwrap();
         assert_eq!(sig_det.len(), 4627);
         assert_eq!(
             encode_lower_hex(&sha256_bytes(&sig_det)),
@@ -259,13 +268,57 @@ mod tests {
         assert!(!ml_dsa87_verify(&sig_det, b"tampered", &pk, &[]));
 
         let rand: Vec<u8> = (200u8..232).collect();
-        let sig_hedged = ml_dsa87_sign(message, &sk, &rand, &[]).unwrap();
+        let sig_hedged = ml_dsa87_sign(message, &sk, &rand, &[], false).unwrap();
         assert_eq!(sig_hedged.len(), 4627);
         assert_eq!(
             encode_lower_hex(&sha256_bytes(&sig_hedged)),
             "930638af6913c596a57f55fe1b8c5cf0c3fee04094dc95a6a81d793a3e46b1f0"
         );
         assert!(ml_dsa87_verify(&sig_hedged, message, &pk, &[]));
+    }
+
+    #[test]
+    fn ml_dsa87_rejects_invalid_inputs_and_enforces_context_and_mode() {
+        assert!(matches!(
+            ml_dsa87_keygen(&[0u8; 31]),
+            Err(CoreError::InvalidArgument(_))
+        ));
+
+        let seed: Vec<u8> = (0u8..32).collect();
+        let (pk, sk) = ml_dsa87_keygen(&seed).unwrap();
+        let message = b"context check";
+        let rand: Vec<u8> = (10u8..42).collect();
+
+        // Hedged mode requires 32-byte randomness.
+        assert!(matches!(
+            ml_dsa87_sign(message, &sk, &[], &[], false),
+            Err(CoreError::InvalidArgument(_))
+        ));
+        // Deterministic mode rejects non-empty randomness.
+        assert!(matches!(
+            ml_dsa87_sign(message, &sk, &rand, &[], true),
+            Err(CoreError::InvalidArgument(_))
+        ));
+        // Wrong secret key length is rejected.
+        assert!(matches!(
+            ml_dsa87_sign(message, &sk[..16], &rand, &[], false),
+            Err(CoreError::InvalidArgument(_))
+        ));
+        // Context > 255 bytes is rejected on sign and returns false on verify.
+        let overlong_ctx = vec![0x42u8; ML_DSA87_MAX_CONTEXT_BYTES + 1];
+        assert!(matches!(
+            ml_dsa87_sign(message, &sk, &rand, &overlong_ctx, false),
+            Err(CoreError::InvalidArgument(_))
+        ));
+
+        let ctx = b"tearleads.ctx.v1";
+        let sig = ml_dsa87_sign(message, &sk, &rand, ctx, false).unwrap();
+        assert!(ml_dsa87_verify(&sig, message, &pk, ctx));
+        assert!(!ml_dsa87_verify(&sig, message, &pk, b"wrong.ctx"));
+        assert!(!ml_dsa87_verify(&sig, message, &pk, &[]));
+        assert!(!ml_dsa87_verify(&sig, message, &pk, &overlong_ctx));
+        assert!(!ml_dsa87_verify(&sig[..10], message, &pk, ctx));
+        assert!(!ml_dsa87_verify(&sig, message, &pk[..10], ctx));
     }
 
     #[test]
@@ -305,7 +358,23 @@ mod tests {
     fn ml_kem1024_rejects_out_of_range_public_key_coefficients() {
         let mut bad_pk = vec![0xffu8; ML_KEM1024_PUBLIC_KEY_BYTES];
         assert!(!ml_kem1024_is_valid_public_key(&bad_pk));
+        assert!(matches!(
+            ml_kem1024_encapsulate(&bad_pk, &[0u8; 32]),
+            Err(CoreError::InvalidArgument(_))
+        ));
         bad_pk.truncate(10);
         assert!(!ml_kem1024_is_valid_public_key(&bad_pk));
+        assert!(matches!(
+            ml_kem1024_keygen(&[0u8; 63]),
+            Err(CoreError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            ml_kem1024_decapsulate(&[0u8; 10], &[0u8; ML_KEM1024_SECRET_KEY_BYTES]),
+            Err(CoreError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            ml_kem1024_decapsulate(&[0u8; ML_KEM1024_CIPHERTEXT_BYTES], &[0u8; 10]),
+            Err(CoreError::InvalidArgument(_))
+        ));
     }
 }

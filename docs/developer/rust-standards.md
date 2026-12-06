@@ -65,8 +65,9 @@ and every member crate opts in via `[lints] workspace = true`:
   stays portable to native targets, and remains clean for formal verification
   (such as Lean 4 extraction).
 - **Narrow Protobuf FFI**: `crates/tearleads-wasm` exposes a minimal
-  bytes-in / bytes-out `dispatch` entrypoint. Untrusted input never panics
-  across the boundary; all errors return structured `ErrorResponse` payloads.
+  bytes-in / bytes-out `dispatch` entrypoint. Untrusted input returns
+  structured `ErrorResponse` payloads instead of panicking; out-of-memory traps
+  under `panic = "abort"` still require the host to re-instantiate the module.
 - **Canonical signing rule**: Protobuf wire encoding is not canonical. Never
   hash or sign raw Protobuf bytes; always compute cryptographic digests and
   signatures over explicit domain-separated, length-prefixed canonical frames.

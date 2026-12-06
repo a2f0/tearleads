@@ -600,6 +600,7 @@ dependencies = [
  "sha2",
  "tearleads-proto",
  "thiserror",
+ "zeroize",
 ]
 
 [[package]]

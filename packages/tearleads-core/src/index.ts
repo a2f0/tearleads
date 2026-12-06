@@ -1,4 +1,3 @@
-export { loadLocalWasmTransport } from "./bunLoader";
 export {
   type DigestResult,
   type KeyPairBytes,

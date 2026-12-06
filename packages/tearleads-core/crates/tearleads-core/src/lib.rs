@@ -165,7 +165,7 @@ fn handle_request(request: CoreRequest) -> Result<core_response::Payload, CoreEr
         core_request::Payload::MlDsa87Keygen(req) => handle_ml_dsa87_keygen(req),
         core_request::Payload::MlDsa87Sign(req) => handle_ml_dsa87_sign(req),
         core_request::Payload::MlDsa87Verify(req) => Ok(handle_ml_dsa87_verify(req)),
-        core_request::Payload::MlDsa87VerifyBatch(req) => Ok(handle_ml_dsa87_verify_batch(req)),
+        core_request::Payload::MlDsa87VerifyBatch(req) => handle_ml_dsa87_verify_batch(req),
         core_request::Payload::MlKem1024Keygen(req) => handle_ml_kem1024_keygen(req),
         core_request::Payload::MlKem1024Encapsulate(req) => handle_ml_kem1024_encapsulate(req),
         core_request::Payload::MlKem1024Decapsulate(req) => handle_ml_kem1024_decapsulate(req),
@@ -193,9 +193,11 @@ fn handle_ml_dsa87_sign(
         secret_key,
         randomness,
         context,
+        deterministic,
     }: MlDsa87SignRequest,
 ) -> Result<core_response::Payload, CoreError> {
-    let signature = pqc::ml_dsa87_sign(&message, &secret_key, &randomness, &context)?;
+    let signature =
+        pqc::ml_dsa87_sign(&message, &secret_key, &randomness, &context, deterministic)?;
     Ok(core_response::Payload::MlDsa87Sign(MlDsa87SignResponse {
         signature,
     }))
@@ -216,7 +218,13 @@ fn handle_ml_dsa87_verify(
 
 fn handle_ml_dsa87_verify_batch(
     MlDsa87VerifyBatchRequest { items }: MlDsa87VerifyBatchRequest,
-) -> core_response::Payload {
+) -> Result<core_response::Payload, CoreError> {
+    if items.is_empty() {
+        return Err(CoreError::InvalidArgument(
+            "ML-DSA-87 batch verification requires at least one item".to_owned(),
+        ));
+    }
+
     let mut results = Vec::with_capacity(items.len());
     let mut all_valid = true;
     for item in items {
@@ -231,7 +239,9 @@ fn handle_ml_dsa87_verify_batch(
         }
         results.push(valid);
     }
-    core_response::Payload::MlDsa87VerifyBatch(MlDsa87VerifyBatchResponse { all_valid, results })
+    Ok(core_response::Payload::MlDsa87VerifyBatch(
+        MlDsa87VerifyBatchResponse { all_valid, results },
+    ))
 }
 
 fn handle_ml_kem1024_keygen(
@@ -358,6 +368,24 @@ mod tests {
             Some(core_response::Payload::Error(err)) => {
                 assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument));
                 assert!(err.message.contains("request payload must be set"));
+            }
+            other => panic!("expected invalid argument response, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn dispatch_bytes_rejects_empty_ml_dsa87_verify_batch() {
+        let req = CoreRequest {
+            payload: Some(core_request::Payload::MlDsa87VerifyBatch(
+                MlDsa87VerifyBatchRequest { items: Vec::new() },
+            )),
+        };
+        let encoded_resp = dispatch_bytes(&req.encode_to_vec());
+        let resp = CoreResponse::decode(encoded_resp.as_slice()).unwrap();
+        match resp.payload {
+            Some(core_response::Payload::Error(err)) => {
+                assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument));
+                assert!(err.message.contains("at least one item"));
             }
             other => panic!("expected invalid argument response, got {other:?}"),
         }

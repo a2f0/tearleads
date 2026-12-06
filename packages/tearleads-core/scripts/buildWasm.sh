@@ -19,9 +19,11 @@ wasm-pack build crates/tearleads-wasm \
   --no-pack
 
 WASM_FILE="$OUT_DIR/tearleads_wasm_bg.wasm"
-if command -v wasm-opt >/dev/null 2>&1; then
-  wasm-opt -Oz --enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int "$WASM_FILE" -o "$WASM_FILE"
+if ! command -v wasm-opt >/dev/null 2>&1; then
+  echo "error: wasm-opt (binaryen) is required to build tearleads-core WASM" >&2
+  exit 1
 fi
+wasm-opt -Oz --enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int "$WASM_FILE" -o "$WASM_FILE"
 
 raw_bytes=$(wc -c < "$WASM_FILE" | tr -d ' ')
 gzip_bytes=$(gzip -c "$WASM_FILE" | wc -c | tr -d ' ')

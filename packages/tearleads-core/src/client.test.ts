@@ -1,10 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import {
-  ErrorCode,
-  loadLocalWasmTransport,
-  TearleadsCoreClient,
-  TearleadsCoreError,
-} from "./index";
+import { loadLocalWasmTransport } from "./bunLoader";
+import { ErrorCode, TearleadsCoreClient, TearleadsCoreError } from "./index";
 
 describe("TearleadsCoreClient over Rust WASM + Protobuf", () => {
   let client: TearleadsCoreClient;
@@ -69,7 +65,9 @@ describe("TearleadsCoreClient over Rust WASM + Protobuf", () => {
     );
 
     const message = new TextEncoder().encode("tearleads fips204 test vector");
-    const sigDet = client.mlDsa87Sign(message, secretKey);
+    const sigDet = client.mlDsa87Sign(message, secretKey, {
+      deterministic: true,
+    });
     expect(sigDet.length).toBe(4627);
     expect(client.sha256(sigDet).hex).toBe(
       "e0ae199f5752baa7e15038df2a6a174f17947a4f66d105c25f21ad18be3a4a1a",
@@ -82,6 +80,13 @@ describe("TearleadsCoreClient over Rust WASM + Protobuf", () => {
         publicKey,
       ),
     ).toBe(false);
+
+    // Default signing is hedged using fresh randomness each call.
+    const sigDefaultA = client.mlDsa87Sign(message, secretKey);
+    const sigDefaultB = client.mlDsa87Sign(message, secretKey);
+    expect(client.mlDsa87Verify(sigDefaultA, message, publicKey)).toBe(true);
+    expect(client.mlDsa87Verify(sigDefaultB, message, publicKey)).toBe(true);
+    expect(sigDefaultA).not.toEqual(sigDefaultB);
 
     const randomness = new Uint8Array(32).map((_, i) => 200 + i);
     const sigHedged = client.mlDsa87Sign(message, secretKey, { randomness });
@@ -100,6 +105,70 @@ describe("TearleadsCoreClient over Rust WASM + Protobuf", () => {
     ]);
     expect(batch.allValid).toBe(false);
     expect(batch.results).toEqual([true, true, false]);
+  });
+
+  test("rejects empty ML-DSA-87 batches and invalid signing/KEM arguments", () => {
+    const expectInvalidArgument = (fn: () => unknown) => {
+      let caught: unknown;
+      try {
+        fn();
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(TearleadsCoreError);
+      if (caught instanceof TearleadsCoreError) {
+        expect(caught.code).toBe(ErrorCode.INVALID_ARGUMENT);
+      }
+    };
+
+    expectInvalidArgument(() => client.mlDsa87VerifyBatch([]));
+    expectInvalidArgument(() => client.mlDsa87Keygen(new Uint8Array(31)));
+    expectInvalidArgument(() => client.mlKem1024Keygen(new Uint8Array(63)));
+
+    const seed = new Uint8Array(32).map((_, i) => i);
+    const { publicKey, secretKey } = client.mlDsa87Keygen(seed);
+    const message = new TextEncoder().encode("negative test");
+
+    expectInvalidArgument(() =>
+      client.mlDsa87Sign(message, secretKey, {
+        deterministic: true,
+        randomness: new Uint8Array(32),
+      }),
+    );
+    expectInvalidArgument(() =>
+      client.mlDsa87Sign(message, secretKey, {
+        randomness: new Uint8Array(16),
+      }),
+    );
+    expectInvalidArgument(() =>
+      client.mlDsa87Sign(message, secretKey, {
+        deterministic: true,
+        context: new Uint8Array(256),
+      }),
+    );
+
+    const context = new TextEncoder().encode("tearleads.test.ctx");
+    const sigCtx = client.mlDsa87Sign(message, secretKey, {
+      deterministic: true,
+      context,
+    });
+    expect(client.mlDsa87Verify(sigCtx, message, publicKey, context)).toBe(
+      true,
+    );
+    expect(client.mlDsa87Verify(sigCtx, message, publicKey)).toBe(false);
+    expect(
+      client.mlDsa87Verify(sigCtx, message, publicKey, new Uint8Array(256)),
+    ).toBe(false);
+
+    expectInvalidArgument(() =>
+      client.mlKem1024Encapsulate(
+        new Uint8Array(1568).fill(0xff),
+        new Uint8Array(32),
+      ),
+    );
+    expectInvalidArgument(() =>
+      client.mlKem1024Decapsulate(new Uint8Array(10), new Uint8Array(3168)),
+    );
   });
 
   test("ML-KEM-1024 keygen, validate, encapsulate, and decapsulate match Noble FIPS 203 vectors", () => {

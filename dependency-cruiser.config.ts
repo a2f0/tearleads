@@ -31,7 +31,7 @@ const noOrphanPathExemptionPattern = [
   "^packages/app/src/test/",
   "^packages/sqlite-instance/src/(assets|index)\\.ts$",
   "^packages/sqlite-worker/src/assets\\.ts$",
-  "^packages/tearleads-core/src/index\\.ts$",
+  "^packages/tearleads-core/src/(bunLoader|index)\\.ts$",
   "^packages/website/src/",
 ]
   .map((pattern) => `(?:${pattern})`)

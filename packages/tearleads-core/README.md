@@ -23,7 +23,7 @@ bun run --cwd packages/tearleads-core lint:proto:fresh
 bun run --cwd packages/tearleads-core lint:rust
 bun run --cwd packages/tearleads-core lint:rust:deny
 bun run --cwd packages/tearleads-core build
-bun run --cwd packages/tearleads-core test
+bun run --cwd packages/tearleads-core test:all
 ```
 
 See [Rust repository standards](../../docs/developer/rust-standards.md) for the

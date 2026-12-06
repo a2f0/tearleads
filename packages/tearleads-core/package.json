@@ -5,7 +5,8 @@
   "license": "UNLICENSED",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./bun": "./src/bunLoader.ts"
   },
   "scripts": {
     "build": "bash ./scripts/buildWasm.sh",

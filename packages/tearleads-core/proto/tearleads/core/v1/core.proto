@@ -93,13 +93,15 @@ message MlDsa87KeygenResponse {
 }
 
 // FIPS 204 ML-DSA-87 signing.
-// `randomness` must be empty (deterministic) or 32 bytes (hedged).
+// Hedged signing (`deterministic = false` with 32-byte `randomness`) is the default.
+// Deterministic signing requires `deterministic = true` with empty `randomness`.
 // `context` is optional (empty by default, max 255 bytes per FIPS 204).
 message MlDsa87SignRequest {
   bytes message = 1;
   bytes secret_key = 2;
   bytes randomness = 3;
   bytes context = 4;
+  bool deterministic = 5;
 }
 
 message MlDsa87SignResponse {

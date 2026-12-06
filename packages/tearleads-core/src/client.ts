@@ -45,8 +45,13 @@ export interface KeyPairBytes {
 }
 
 export interface MlDsa87SignOptions {
-  /** Empty (default) for deterministic FIPS 204 signing, or 32 random bytes for hedged signing. */
+  /**
+   * Explicit 32-byte hedge randomness. When omitted and `deterministic` is not
+   * `true`, 32 random bytes are generated via `crypto.getRandomValues`.
+   */
   readonly randomness?: Uint8Array | undefined;
+  /** Opt in to deterministic FIPS 204 signing (`rnd = 0^32`). */
+  readonly deterministic?: boolean | undefined;
   /** Optional FIPS 204 context bytes (max 255 bytes). */
   readonly context?: Uint8Array | undefined;
 }
@@ -177,6 +182,22 @@ export class TearleadsCoreClient {
     secretKey: Uint8Array,
     options?: MlDsa87SignOptions,
   ): Uint8Array {
+    const deterministic = options?.deterministic === true;
+    let randomness: Uint8Array;
+    if (deterministic) {
+      if (options?.randomness !== undefined && options.randomness.length > 0) {
+        throw new TearleadsCoreError(
+          ErrorCode.INVALID_ARGUMENT,
+          "ML-DSA-87 deterministic signing must not include randomness",
+        );
+      }
+      randomness = EMPTY_BYTES;
+    } else if (options?.randomness !== undefined) {
+      randomness = options.randomness;
+    } else {
+      randomness = crypto.getRandomValues(new Uint8Array(32));
+    }
+
     const response = this.#call(
       create(CoreRequestSchema, {
         payload: {
@@ -184,8 +205,9 @@ export class TearleadsCoreClient {
           value: create(MlDsa87SignRequestSchema, {
             message,
             secretKey,
-            randomness: options?.randomness ?? EMPTY_BYTES,
+            randomness,
             context: options?.context ?? EMPTY_BYTES,
+            deterministic,
           }),
         },
       }),
@@ -248,6 +270,13 @@ export class TearleadsCoreClient {
 
     if (response.payload.case !== "mlDsa87VerifyBatch") {
       throw unexpectedPayloadError(response);
+    }
+
+    if (response.payload.value.results.length !== items.length) {
+      throw new TearleadsCoreError(
+        ErrorCode.INTERNAL,
+        `batch verification returned ${response.payload.value.results.length} results for ${items.length} items`,
+      );
     }
 
     return {
