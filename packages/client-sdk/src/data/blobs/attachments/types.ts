@@ -11,6 +11,7 @@ import type {
   BlobEnvelopeRecord,
   WriteHeader,
 } from "@tearleads/crypto";
+import type { ListRecoverableDocumentAttachmentsQuery } from "@tearleads/validators/operation";
 import type {
   BlobAttachmentBindRequest,
   BlobAttachmentDetachRequest,
@@ -136,7 +137,7 @@ export interface DocumentAttachmentHydrationApi {
   ): Promise<ListDocumentAttachmentsResponse | null>;
   listRecoverableDocumentAttachments?(
     documentId: string,
-    options?: RequestResultOptions,
+    options?: RequestResultOptions & ListRecoverableDocumentAttachmentsQuery,
   ): Promise<ListRecoverableDocumentAttachmentsResponse | null>;
 }
 

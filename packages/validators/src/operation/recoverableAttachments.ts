@@ -1,10 +1,16 @@
 import { z } from "zod";
+import { registerJsonSchemaFragment } from "../jsonSchema";
 import {
   ErrorResponseSchema,
+  type ListRecoverableDocumentAttachmentsResponse,
   ListRecoverableDocumentAttachmentsResponseSchema,
   SessionFailureResponseSchema,
 } from "../response";
-import { uuidStringSchema } from "../schema";
+import {
+  loosePlainObject,
+  nonEmptyStringSchema,
+  uuidStringSchema,
+} from "../schema";
 import { DocumentAttachmentsPathParamsSchema } from "./attachments";
 import {
   BinaryBodySchema,
@@ -13,6 +19,50 @@ import {
 } from "./blobBytes";
 import { BlobDownloadResponseSchema } from "./blobDownloads";
 import { defineHttpOperation, defineJsonOperation } from "./definition";
+
+export const MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE = 100;
+
+const DIGITS_PATTERN = /^\d+$/u;
+
+const recoverableAttachmentsPageLimitSchema = registerJsonSchemaFragment(
+  z.union([z.number(), z.string()]).superRefine((value, context) => {
+    if (typeof value === "string" && !DIGITS_PATTERN.test(value)) {
+      context.addIssue({ code: "custom", message: "Invalid limit" });
+      return;
+    }
+    const parsed = Number(value);
+    if (
+      !Number.isSafeInteger(parsed) ||
+      parsed < 1 ||
+      parsed > MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE
+    ) {
+      context.addIssue({ code: "custom", message: "Invalid limit" });
+    }
+  }),
+  {
+    maximum: MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE,
+    minimum: 1,
+    type: "integer",
+  },
+);
+
+const ListRecoverableDocumentAttachmentsQuerySchema = loosePlainObject({
+  afterBindingId: uuidStringSchema.optional(),
+  beforeDetachedAt: nonEmptyStringSchema.optional(),
+  limit: recoverableAttachmentsPageLimitSchema.optional(),
+  slotId: nonEmptyStringSchema.optional(),
+});
+
+export type ListRecoverableDocumentAttachmentsQuery = z.infer<
+  typeof ListRecoverableDocumentAttachmentsQuerySchema
+>;
+
+export function isListRecoverableDocumentAttachmentsOperationResponse(
+  value: unknown,
+): value is ListRecoverableDocumentAttachmentsResponse {
+  return ListRecoverableDocumentAttachmentsResponseSchema.safeParse(value)
+    .success;
+}
 
 const RecoverableDocumentAttachmentPathParamsSchema = z.strictObject({
   blobId: uuidStringSchema,
@@ -33,10 +83,11 @@ export const listRecoverableDocumentAttachmentsOperation = defineJsonOperation({
   id: "documents.attachments.recoverable.list",
   summary: "List recoverable detached document attachments",
   description:
-    "Lists a document's detached attachment bindings whose encrypted blobs remain within the retention grace period before garbage collection, newest detachment first, with each blob's signed binding event, signed write header, write-time key targets, and blob content-key bundle. Requires write access through a linked container path.",
+    "Pages a document's detached attachment bindings whose encrypted blobs remain on the server (during the retention grace period or while referenced elsewhere), newest detachment first, optionally filtered by `slotId` and paginated with `afterBindingId` / `beforeDetachedAt` and `limit` (1-100). Returns each blob's signed binding event, signed write header, key targets, and blob content-key bundle. Requires write access through a linked container path.",
   method: "GET",
   params: DocumentAttachmentsPathParamsSchema,
   path: "/documents/{documentId}/attachments/recoverable",
+  query: ListRecoverableDocumentAttachmentsQuerySchema,
   responses: {
     200: ListRecoverableDocumentAttachmentsResponseSchema,
   },

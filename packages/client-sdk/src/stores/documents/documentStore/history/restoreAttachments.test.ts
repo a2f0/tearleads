@@ -6,6 +6,7 @@ import {
   createFixtureBinding,
   createUploadedAttachmentFixture,
 } from "../../../../../test/helpers/workflows/blobHydration";
+import { createMaterializedSyncFixture } from "../../../../../test/helpers/workflows/materializedSyncFixture";
 import {
   type DocumentAttachment,
   getDocumentAttachments,
@@ -279,4 +280,102 @@ test("restoreContent performs partial remote recovery and aborts cleanly if stil
   expect(liveAttachments(aborted.state).map((item) => item.slotId)).toEqual([
     fixture.attachment.slotId,
   ]);
+});
+
+test("restoreContent recovers two missing remote attachments in sequence under one restore call", async () => {
+  const documentFixture = await createMaterializedSyncFixture();
+  const first = await createUploadedAttachmentFixture({
+    bindingId: "550e8400-e29b-41d4-a716-446655440571",
+    blobId: "550e8400-e29b-41d4-a716-446655440570",
+    bytes: utf8("first recovered payload"),
+    documentFixture,
+    slotId: "slot-first",
+  });
+  const second = await createUploadedAttachmentFixture({
+    bindingId: "550e8400-e29b-41d4-a716-446655440581",
+    blobId: "550e8400-e29b-41d4-a716-446655440580",
+    bytes: utf8("second recovered payload"),
+    documentFixture,
+    slotId: "slot-second",
+  });
+  await sqlDocumentsPersistence.ensureSchema(first.execSql);
+  const firstRecoverable = {
+    ...createFixtureBinding(first),
+    detachedAt: "2026-06-01T01:00:00.000Z",
+  };
+  const secondRecoverable = {
+    ...createFixtureBinding(second),
+    detachedAt: "2026-06-01T02:00:00.000Z",
+  };
+
+  const firstAttachment = first.attachment;
+  const secondAttachment: DocumentAttachment = {
+    ...second.attachment,
+    name: "second.txt",
+  };
+  const service = createBlobAttachmentServiceFixture({
+    api: {
+      getDocumentWriterProjection: async () => documentFixture.writerProjection,
+      getRecoverableDocumentAttachmentBytes: async (_documentId, blobId) => {
+        if (blobId === first.blobId) {
+          return createBlobBytesResponse({
+            blobId,
+            encryptedBytes: first.stagedBlob.encryptedBytes,
+            sha256: first.stagedBlob.sha256,
+          });
+        }
+        return createBlobBytesResponse({
+          blobId,
+          encryptedBytes: second.stagedBlob.encryptedBytes,
+          sha256: second.stagedBlob.sha256,
+        });
+      },
+      listRecoverableDocumentAttachments: async (_documentId, options) => {
+        if (options?.slotId === firstAttachment.slotId) {
+          return [firstRecoverable];
+        }
+        if (options?.slotId === secondAttachment.slotId) {
+          return [secondRecoverable];
+        }
+        return [];
+      },
+    },
+    encapsulationSecretKey: documentFixture.secretKey,
+    execSql: first.execSql,
+  });
+
+  // Restore two missing slots in one call, both recovered remotely via the
+  // detached-recovery API and committed in sequence without clobbering.
+  const { blobStore, state } = await openAttachmentRestoreStore({
+    blobAttachments: service,
+    documentId: documentFixture.writerProjection.documentId,
+    encapsulationKeyPair: {
+      publicKey: documentFixture.publicKey,
+      secretKey: documentFixture.secretKey,
+    },
+    execSql: first.execSql,
+    localId: "doc-multi-restore",
+    online: true,
+  });
+  state.resolveProjectionUserKey = documentFixture.resolveProjectionUserKey;
+
+  expect(
+    await restoreDocumentStoreContent(state, noop, {
+      attachments: [firstAttachment, secondAttachment],
+      rows: [],
+      structuredFields: {},
+      text: "two attachments restored",
+    }),
+  ).toBe(true);
+  expect(
+    liveAttachments(state)
+      .map((item) => item.slotId)
+      .sort(),
+  ).toEqual(["slot-first", "slot-second"]);
+  const firstKey = state.attachmentStorageKeyBySlotId["slot-first"];
+  const secondKey = state.attachmentStorageKeyBySlotId["slot-second"];
+  expect(firstKey).toBeDefined();
+  expect(secondKey).toBeDefined();
+  expect(await blobStore.readBytes(firstKey ?? "")).toEqual(first.bytes);
+  expect(await blobStore.readBytes(secondKey ?? "")).toEqual(second.bytes);
 });

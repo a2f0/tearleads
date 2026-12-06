@@ -302,7 +302,10 @@ export {
 export {
   getRecoverableDocumentAttachmentBytesOperation,
   getRecoverableDocumentAttachmentDownloadOperation,
+  isListRecoverableDocumentAttachmentsOperationResponse,
+  type ListRecoverableDocumentAttachmentsQuery,
   listRecoverableDocumentAttachmentsOperation,
+  MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE,
 } from "./recoverableAttachments";
 export { protocolOperations } from "./registry";
 export {

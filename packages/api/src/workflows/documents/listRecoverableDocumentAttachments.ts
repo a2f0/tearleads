@@ -8,12 +8,13 @@ import {
   computeBlobAccessManifestHash,
   type WriteHeader,
 } from "@tearleads/crypto";
+import { MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE } from "@tearleads/validators/operation";
 import type {
   BlobKekTargetsResponse,
   ListRecoverableDocumentAttachmentsResponse,
   RecoverableBlobAttachmentSummary,
 } from "@tearleads/validators/response";
-import { and, asc, desc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNotNull, lt, or, sql } from "drizzle-orm";
 import { getStoredAccessEvents } from "../../access/read/accessManifestStore";
 import {
   getLatestBlobContentKeyBundles,
@@ -32,7 +33,11 @@ import {
 import { ListDocumentAttachmentsError } from "./listDocumentAttachments";
 
 interface ListRecoverableDocumentAttachmentsWorkflowInput {
+  readonly afterBindingId?: string | undefined;
+  readonly beforeDetachedAt?: string | undefined;
   readonly documentId: string;
+  readonly limit?: number | undefined;
+  readonly slotId?: string | undefined;
   readonly userId: string;
 }
 
@@ -112,12 +117,55 @@ async function resolveRecoverableBlobKekTargets(input: {
   };
 }
 
-const MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS = 500;
+function parseBeforeDetachedAt(value: string | undefined): Date | null {
+  if (value === undefined) return null;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new ListDocumentAttachmentsError(
+      "Invalid beforeDetachedAt timestamp",
+      400,
+    );
+  }
+  return parsed;
+}
+
+function buildCursorPredicate(input: {
+  readonly afterBindingId?: string | undefined;
+  readonly beforeDetachedAt?: string | undefined;
+  readonly documentId: string;
+}) {
+  const { afterBindingId, documentId } = input;
+  const fallbackDetachedAt = parseBeforeDetachedAt(input.beforeDetachedAt);
+  if (afterBindingId === undefined) {
+    return fallbackDetachedAt === null
+      ? undefined
+      : lt(attachmentBindings.detachedAt, fallbackDetachedAt);
+  }
+  const anchorSubquery = sql`(SELECT ab."detached_at" FROM "attachment_bindings" AS ab WHERE ab."document_id" = ${documentId} AND ab."id" = ${afterBindingId} AND ab."detached_at" IS NOT NULL LIMIT 1)`;
+  const anchorTime =
+    fallbackDetachedAt === null
+      ? anchorSubquery
+      : sql`COALESCE(${anchorSubquery}, ${fallbackDetachedAt.toISOString()}::timestamptz)`;
+  return or(
+    lt(attachmentBindings.detachedAt, anchorTime),
+    and(
+      eq(attachmentBindings.detachedAt, anchorTime),
+      gt(attachmentBindings.id, afterBindingId),
+    ),
+  );
+}
 
 function loadRecoverableAttachmentRows(
-  documentId: string,
+  input: ListRecoverableDocumentAttachmentsWorkflowInput,
   executor: DatabaseSession,
 ) {
+  const pageLimit = Math.min(
+    MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE,
+    Math.max(
+      1,
+      Math.trunc(input.limit ?? MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE),
+    ),
+  );
   return executor
     .select({
       attachmentEventHash: attachmentBindings.attachmentEventHash,
@@ -132,12 +180,16 @@ function loadRecoverableAttachmentRows(
     .innerJoin(blobs, eq(blobs.id, attachmentBindings.blobId))
     .where(
       and(
-        eq(attachmentBindings.documentId, documentId),
+        eq(attachmentBindings.documentId, input.documentId),
         isNotNull(attachmentBindings.detachedAt),
+        input.slotId === undefined
+          ? undefined
+          : eq(attachmentBindings.slotId, input.slotId),
+        buildCursorPredicate(input),
       ),
     )
     .orderBy(desc(attachmentBindings.detachedAt), asc(attachmentBindings.id))
-    .limit(MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS);
+    .limit(pageLimit);
 }
 
 type RecoverableAttachmentRow = Awaited<
@@ -228,7 +280,7 @@ export async function runListRecoverableDocumentAttachmentsWorkflow(
     throw error;
   }
 
-  const rows = await loadRecoverableAttachmentRows(input.documentId, executor);
+  const rows = await loadRecoverableAttachmentRows(input, executor);
   if (rows.length === 0) {
     return [];
   }

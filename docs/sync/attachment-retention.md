@@ -53,10 +53,11 @@ When a signed attachment mutation deactivates an
 ![A bind promotes a multipart stage into a live blob, and an unbound stage expires. Removing the last active binding dereferences the blob; a rebind revives it, and otherwise GC prunes it after the grace period while the registry keeps its organization and drives deletion of the stored bytes.](../diagrams/blob-lifecycle.svg)
 
 Detached attachment bindings are transient replacement metadata kept only until
-garbage collection prunes their blobs after the retention grace period. While a
-detached blob still survives in that grace period, a writer with current write
-access to the document can recover it through the document-scoped recovery
-endpoints (`GET /documents/:documentId/attachments/recoverable`,
+garbage collection prunes their blobs after the retention grace period. While
+the underlying blob still survives on the server (either dereferenced in the
+24-hour grace period or still retained by another active binding), a writer with
+current write access to the document can recover it through the document-scoped
+recovery endpoints (`GET /documents/:documentId/attachments/recoverable`,
 `GET /documents/:documentId/attachments/recoverable/:blobId/download`, and
 `GET /documents/:documentId/attachments/recoverable/:blobId/bytes`) and
 re-attach it with a fresh DEK wrapped to current container KEKs. Once GC prunes

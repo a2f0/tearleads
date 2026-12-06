@@ -21383,7 +21383,7 @@
       "get": {
         "operationId": "documents.attachments.recoverable.list",
         "summary": "List recoverable detached document attachments",
-        "description": "Lists a document's detached attachment bindings whose encrypted blobs remain within the retention grace period before garbage collection, newest detachment first, with each blob's signed binding event, signed write header, write-time key targets, and blob content-key bundle. Requires write access through a linked container path.",
+        "description": "Pages a document's detached attachment bindings whose encrypted blobs remain on the server (during the retention grace period or while referenced elsewhere), newest detachment first, optionally filtered by `slotId` and paginated with `afterBindingId` / `beforeDetachedAt` and `limit` (1-100). Returns each blob's signed binding event, signed write header, key targets, and blob content-key bundle. Requires write access through a linked container path.",
         "tags": [
           "Documents"
         ],
@@ -21397,6 +21397,51 @@
               "type": "string"
             },
             "style": "simple"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "afterBindingId",
+            "required": false,
+            "schema": {
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "beforeDetachedAt",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "slotId",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "style": "form"
           }
         ],
         "responses": {

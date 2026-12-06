@@ -874,7 +874,7 @@ export type paths = {
         };
         /**
          * List recoverable detached document attachments
-         * @description Lists a document's detached attachment bindings whose encrypted blobs remain within the retention grace period before garbage collection, newest detachment first, with each blob's signed binding event, signed write header, write-time key targets, and blob content-key bundle. Requires write access through a linked container path.
+         * @description Pages a document's detached attachment bindings whose encrypted blobs remain on the server (during the retention grace period or while referenced elsewhere), newest detachment first, optionally filtered by `slotId` and paginated with `afterBindingId` / `beforeDetachedAt` and `limit` (1-100). Returns each blob's signed binding event, signed write header, key targets, and blob content-key bundle. Requires write access through a linked container path.
          */
         get: operations["documents.attachments.recoverable.list"];
         put?: never;
@@ -9895,7 +9895,12 @@ export interface operations {
     };
     "documents.attachments.recoverable.list": {
         parameters: {
-            query?: never;
+            query?: {
+                afterBindingId?: string;
+                beforeDetachedAt?: string;
+                limit?: number;
+                slotId?: string;
+            };
             header?: never;
             path: {
                 documentId: string;

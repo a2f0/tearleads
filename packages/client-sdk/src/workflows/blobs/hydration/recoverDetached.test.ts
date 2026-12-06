@@ -1,4 +1,9 @@
 import { expect, test } from "bun:test";
+import {
+  BLOB_CHUNK_SIZE_BYTES,
+  blobContentMetadataHash,
+  computeBlobChunkCount,
+} from "@tearleads/crypto";
 import { createBlobAttachmentServiceFixture } from "../../../../test/helpers/workflows/blobAttachmentServiceFixture";
 import {
   createBlobBytesResponse,
@@ -135,11 +140,25 @@ test("recoverDetachedDocumentAttachmentBlobs skips oversized candidates before b
     detachedAt: "2026-06-01T00:00:00.000Z",
   };
   const oversizedBlobId = "99999999-9999-4999-8999-999999999999";
+  const oversizedMetadataHash = await blobContentMetadataHash({
+    blobId: oversizedBlobId,
+    byteLength: fixture.attachment.byteLength,
+    chunkCount: computeBlobChunkCount(
+      fixture.attachment.byteLength,
+      BLOB_CHUNK_SIZE_BYTES,
+    ),
+    chunkSize: BLOB_CHUNK_SIZE_BYTES,
+    contentKeyEpoch: genuine.contentKeyBundle.contentKeyEpoch,
+  });
   const oversized = {
     ...genuine,
     bindingId: "88888888-8888-4888-8888-888888888888",
     blobId: oversizedBlobId,
     detachedAt: "2026-06-01T01:00:00.000Z",
+    writeHeader: {
+      ...genuine.writeHeader,
+      metadataHash: oversizedMetadataHash,
+    },
   };
   let oversizedStreamPulled = false;
   let oversizedStreamCancelled = false;
@@ -198,4 +217,74 @@ test("recoverDetachedDocumentAttachmentBlobs skips oversized candidates before b
   expect(oversizedStreamCancelled).toBe(true);
   expect(recovered).toHaveLength(1);
   expect(recovered[0]?.binding.blobId).toBe(genuine.blobId);
+});
+
+test("recoverDetachedDocumentAttachmentBlobs paginates past >500 junk detached bindings and skips mismatched metadata without downloading", async () => {
+  const fixture = await createUploadedAttachmentFixture();
+  const genuine = {
+    ...createFixtureBinding(fixture),
+    detachedAt: "2026-06-01T00:00:00.000Z",
+  };
+  const junkCount = 550;
+  const allBindings = [
+    ...Array.from({ length: junkCount }, (_, index) => ({
+      ...genuine,
+      bindingId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+      blobId: `10000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+      detachedAt: new Date(
+        Date.UTC(2026, 5, 1, 12, 0, 0) - index * 1000,
+      ).toISOString(),
+      writeHeader: {
+        ...genuine.writeHeader,
+        metadataHash: "0".repeat(64),
+      },
+    })),
+    genuine,
+  ];
+  const downloadedBlobIds: string[] = [];
+  let pageCalls = 0;
+
+  const service = createBlobAttachmentServiceFixture({
+    api: {
+      getDocumentWriterProjection: async () => fixture.writerProjection,
+      getRecoverableDocumentAttachmentBytes: async (_documentId, blobId) => {
+        downloadedBlobIds.push(blobId);
+        return createBlobBytesResponse({
+          blobId,
+          encryptedBytes: fixture.stagedBlob.encryptedBytes,
+          sha256: fixture.stagedBlob.sha256,
+        });
+      },
+      listRecoverableDocumentAttachments: async (_documentId, options) => {
+        pageCalls += 1;
+        expect(options?.slotId).toBe(fixture.attachment.slotId);
+        const start =
+          options?.afterBindingId === undefined
+            ? 0
+            : allBindings.findIndex(
+                (item) => item.bindingId === options.afterBindingId,
+              ) + 1;
+        const limit = Number(options?.limit ?? 100);
+        return allBindings.slice(start, start + limit);
+      },
+    },
+    encapsulationSecretKey: fixture.secretKey,
+    execSql: fixture.execSql,
+  });
+
+  const recovered = await recoverDetachedDocumentAttachmentBlobsFromService(
+    service,
+    {
+      attachments: [fixture.attachment],
+      documentId: fixture.writerProjection.documentId,
+      resolveProjectionUserKey: fixture.resolveProjectionUserKey,
+    },
+  );
+
+  expect(pageCalls).toBe(6);
+  expect(downloadedBlobIds).toEqual([genuine.blobId]);
+  expect(recovered).toHaveLength(1);
+  expect(Array.from(recovered[0]?.bytes ?? [])).toEqual(
+    Array.from(fixture.bytes),
+  );
 });

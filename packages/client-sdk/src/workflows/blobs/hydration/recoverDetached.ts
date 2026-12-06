@@ -2,11 +2,13 @@ import type { BlobBytesResponse } from "@tearleads/api-client";
 import {
   BLOB_CHUNK_SIZE_BYTES,
   BLOB_ENVELOPE_PREFIX_BYTES,
+  blobContentMetadataHash,
   bytesToHex,
   computeBlobChunkCount,
   computeBlobEncryptedByteLength,
   MAX_BLOB_ENVELOPE_HEADER_BYTES,
 } from "@tearleads/crypto";
+import { MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE } from "@tearleads/validators/operation";
 import type {
   DocumentWriterProjectionResponse,
   RecoverableBlobAttachmentSummary,
@@ -33,6 +35,10 @@ import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import { createAttachmentDecryptor } from "../verification/attachmentDecryptor";
 import { readAttachmentTransfer } from "./readAttachmentTransfer";
 
+// Up to 5,000 detached bindings per target slot (50 pages x 100 rows) while
+// preventing unbounded pagination against a dishonest repeating cursor.
+const MAX_RECOVERY_PAGES_PER_SLOT = 50;
+
 export interface RecoverDetachedDocumentAttachmentBlobsRequest {
   readonly attachments: ReadonlyArray<DocumentAttachment>;
   readonly documentId: string;
@@ -49,16 +55,6 @@ export interface RecoveredDetachedDocumentAttachmentBlob {
   readonly bytes: BlobBytes;
 }
 
-async function hasExpectedCiphertextSha256(
-  blob: BlobBytesResponse,
-  encryptedBytes: Uint8Array<ArrayBuffer>,
-): Promise<boolean> {
-  const digest = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", encryptedBytes),
-  );
-  return bytesToHex(digest) === blob.sha256;
-}
-
 function expectedMaxEncryptedBytes(plaintextByteLength: number): number {
   const chunkCount = computeBlobChunkCount(
     plaintextByteLength,
@@ -70,6 +66,35 @@ function expectedMaxEncryptedBytes(plaintextByteLength: number): number {
       BLOB_ENVELOPE_PREFIX_BYTES + MAX_BLOB_ENVELOPE_HEADER_BYTES,
     plaintextByteLength,
   });
+}
+
+async function candidateMatchesTargetMetadata(
+  attachment: DocumentAttachment,
+  binding: RecoverableBlobAttachmentSummary,
+): Promise<boolean> {
+  const { metadataHash: headerMetadataHash } = binding.writeHeader;
+  if (typeof headerMetadataHash !== "string") return false;
+  const expectedMetadataHash = await blobContentMetadataHash({
+    blobId: binding.blobId,
+    byteLength: attachment.byteLength,
+    chunkCount: computeBlobChunkCount(
+      attachment.byteLength,
+      BLOB_CHUNK_SIZE_BYTES,
+    ),
+    chunkSize: BLOB_CHUNK_SIZE_BYTES,
+    contentKeyEpoch: binding.contentKeyBundle.contentKeyEpoch,
+  });
+  return headerMetadataHash === expectedMetadataHash;
+}
+
+async function hasExpectedCiphertextSha256(
+  blob: BlobBytesResponse,
+  encryptedBytes: Uint8Array<ArrayBuffer>,
+): Promise<boolean> {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", encryptedBytes),
+  );
+  return bytesToHex(digest) === blob.sha256;
 }
 
 async function downloadRecoverableEncryptedBytes(input: {
@@ -177,44 +202,103 @@ async function tryDecryptRecoverableCandidate(input: {
   }
 }
 
-async function recoverSingleAttachment(input: {
-  readonly attachment: DocumentAttachment;
+interface RecoverySession {
   readonly blobs: BlobAttachmentCollaborators;
-  readonly candidates: ReadonlyArray<RecoverableBlobAttachmentSummary>;
   readonly decryptAttachment: ReturnType<typeof createAttachmentDecryptor>;
+  readonly getWriterProjection: () => Promise<DocumentWriterProjectionResponse | null>;
   readonly request: RecoverDetachedDocumentAttachmentBlobsRequest;
   readonly targetSecretKey: UnwrapSecretKey;
-  readonly writerProjection: DocumentWriterProjectionResponse;
-}): Promise<RecoveredDetachedDocumentAttachmentBlob | null> {
-  const triedBlobIds = new Set<string>();
-  for (const binding of input.candidates) {
-    if (input.request.stillCurrent?.() === false) return null;
-    if (triedBlobIds.has(binding.blobId)) continue;
+}
+
+async function tryRecoverAttachmentFromPage(
+  session: RecoverySession,
+  attachment: DocumentAttachment,
+  page: ReadonlyArray<RecoverableBlobAttachmentSummary>,
+  triedBlobIds: Set<string>,
+): Promise<RecoveredDetachedDocumentAttachmentBlob | null> {
+  for (const binding of page) {
+    if (session.request.stillCurrent?.() === false) return null;
+    if (
+      binding.slotId !== attachment.slotId ||
+      triedBlobIds.has(binding.blobId)
+    ) {
+      continue;
+    }
+    if (!(await candidateMatchesTargetMetadata(attachment, binding))) {
+      continue;
+    }
     triedBlobIds.add(binding.blobId);
+    const writerProjection = await session.getWriterProjection();
+    if (!writerProjection || session.request.stillCurrent?.() === false) {
+      return null;
+    }
     const recovered = await tryDecryptRecoverableCandidate({
-      attachment: input.attachment,
+      attachment,
       binding,
-      blobs: input.blobs,
-      decryptAttachment: input.decryptAttachment,
-      request: input.request,
-      targetSecretKey: input.targetSecretKey,
-      writerProjection: input.writerProjection,
+      blobs: session.blobs,
+      decryptAttachment: session.decryptAttachment,
+      request: session.request,
+      targetSecretKey: session.targetSecretKey,
+      writerProjection,
     });
     if (recovered) return recovered;
   }
   return null;
 }
 
-function groupRecoverableBindingsBySlot(
-  bindings: ReadonlyArray<RecoverableBlobAttachmentSummary>,
-): Map<string, RecoverableBlobAttachmentSummary[]> {
-  const bySlot = new Map<string, RecoverableBlobAttachmentSummary[]>();
-  for (const binding of bindings) {
-    const list = bySlot.get(binding.slotId) ?? [];
-    list.push(binding);
-    bySlot.set(binding.slotId, list);
+interface RecoverablePageCursor {
+  readonly afterBindingId: string;
+  readonly beforeDetachedAt: string;
+}
+
+function nextRecoverablePageCursor(
+  page: ReadonlyArray<RecoverableBlobAttachmentSummary>,
+  previous: RecoverablePageCursor | null,
+): RecoverablePageCursor | null {
+  if (page.length < MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE) {
+    return null;
   }
-  return bySlot;
+  const last = page.at(-1);
+  if (!last || last.bindingId === previous?.afterBindingId) return null;
+  return { afterBindingId: last.bindingId, beforeDetachedAt: last.detachedAt };
+}
+
+async function recoverAttachmentBySlotPages(
+  session: RecoverySession,
+  attachment: DocumentAttachment,
+): Promise<RecoveredDetachedDocumentAttachmentBlob | null> {
+  const listRecoverable = session.blobs.api.listRecoverableDocumentAttachments;
+  if (!listRecoverable) return null;
+
+  const triedBlobIds = new Set<string>();
+  let cursor: RecoverablePageCursor | null = null;
+
+  for (
+    let pageIndex = 0;
+    pageIndex < MAX_RECOVERY_PAGES_PER_SLOT;
+    pageIndex += 1
+  ) {
+    if (session.request.stillCurrent?.() === false) return null;
+    const page = await listRecoverable(session.request.documentId, {
+      ...cursor,
+      limit: MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE,
+      slotId: attachment.slotId,
+      stillCurrent: session.request.stillCurrent,
+    });
+    if (!page || page.length === 0) return null;
+
+    const match = await tryRecoverAttachmentFromPage(
+      session,
+      attachment,
+      page,
+      triedBlobIds,
+    );
+    if (match) return match;
+
+    cursor = nextRecoverablePageCursor(page, cursor);
+    if (!cursor) return null;
+  }
+  return null;
 }
 
 async function runDetachedAttachmentRecovery(
@@ -222,56 +306,38 @@ async function runDetachedAttachmentRecovery(
   request: RecoverDetachedDocumentAttachmentBlobsRequest,
   targetSecretKey: UnwrapSecretKey,
 ): Promise<RecoveredDetachedDocumentAttachmentBlob[]> {
-  const listRecoverable = blobs.api.listRecoverableDocumentAttachments;
-  if (!listRecoverable) return [];
-  const recoverableBindings = await listRecoverable(request.documentId, {
-    stillCurrent: request.stillCurrent,
-  });
-  if (
-    !recoverableBindings ||
-    recoverableBindings.length === 0 ||
-    request.stillCurrent?.() === false
-  ) {
-    return [];
-  }
+  let projectionPromise:
+    | Promise<DocumentWriterProjectionResponse | null>
+    | undefined;
+  const session: RecoverySession = {
+    blobs,
+    decryptAttachment: createAttachmentDecryptor(blobs.api, request.documentId),
+    getWriterProjection: () => {
+      projectionPromise ??= blobs.api.getDocumentWriterProjection(
+        request.documentId,
+        { stillCurrent: request.stillCurrent },
+      );
+      return projectionPromise;
+    },
+    request,
+    targetSecretKey,
+  };
 
-  const candidatesBySlot = groupRecoverableBindingsBySlot(recoverableBindings);
-  const relevantAttachments = request.attachments.filter((attachment) =>
-    candidatesBySlot.has(attachment.slotId),
-  );
-  if (relevantAttachments.length === 0) return [];
-
-  const writerProjection = await blobs.api.getDocumentWriterProjection(
-    request.documentId,
-    { stillCurrent: request.stillCurrent },
-  );
-  if (!writerProjection || request.stillCurrent?.() === false) return [];
-
-  const decryptAttachment = createAttachmentDecryptor(
-    blobs.api,
-    request.documentId,
-  );
   const recovered: RecoveredDetachedDocumentAttachmentBlob[] = [];
-  for (const attachment of relevantAttachments) {
-    const match = await recoverSingleAttachment({
-      attachment,
-      blobs,
-      candidates: candidatesBySlot.get(attachment.slotId) ?? [],
-      decryptAttachment,
-      request,
-      targetSecretKey,
-      writerProjection,
-    });
+  for (const attachment of request.attachments) {
+    if (request.stillCurrent?.() === false) break;
+    const match = await recoverAttachmentBySlotPages(session, attachment);
     if (match) recovered.push(match);
   }
   return recovered;
 }
 
 /**
- * Recovers detached attachments that still survive in the API's retention
- * grace period, verifying each candidate's signed binding, signed write
- * header, wrap scope, AEAD ciphertext, and plaintext SHA-256 + byte length
- * against the target history stop before returning plaintext bytes.
+ * Recovers detached attachments that still survive on the server, filtering
+ * and keyset-paginating per target slot, pre-filtering candidates by signed
+ * metadata hash before downloading bounded encrypted bytes, and verifying each
+ * candidate's signed binding, signed write header, wrap scope, AEAD ciphertext,
+ * and plaintext SHA-256 + byte length against the target history stop.
  */
 export async function recoverDetachedDocumentAttachmentBlobs(
   blobs: BlobAttachmentCollaborators,

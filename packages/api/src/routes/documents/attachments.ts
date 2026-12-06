@@ -25,6 +25,7 @@ import {
 } from "../../services/documents/listDocumentAttachments";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { pathParamsValidator } from "../../validators/pathParams";
+import { queryParamsValidator } from "../../validators/queryParams";
 import { respondToStatusError } from "../errorResponse";
 
 interface DocumentAttachmentsRouteDeps {
@@ -53,7 +54,7 @@ function recoverableBlobBytesHeaders(blob: {
   };
 }
 
-function registerRecoverableAttachmentRoutes(
+function registerRecoverableListRoute(
   route: Hono<SessionEnv>,
   { requireAuth, runtime }: DocumentAttachmentsRouteDeps,
 ) {
@@ -65,12 +66,21 @@ function registerRecoverableAttachmentRoutes(
       listRecoverableDocumentAttachmentsOperation.params,
       "Invalid documentId",
     ),
+    queryParamsValidator(
+      listRecoverableDocumentAttachmentsOperation.query,
+      "Invalid query",
+    ),
     async (c) => {
       const { documentId } = c.req.valid("param");
+      const query = c.req.valid("query");
       try {
         return c.json<ListRecoverableDocumentAttachmentsResponse>(
           await listRecoverableDocumentAttachments(runtime, {
+            afterBindingId: query.afterBindingId,
+            beforeDetachedAt: query.beforeDetachedAt,
             documentId,
+            limit: query.limit === undefined ? undefined : Number(query.limit),
+            slotId: query.slotId,
             userId: c.get("session").userId,
           }),
         );
@@ -79,6 +89,14 @@ function registerRecoverableAttachmentRoutes(
       }
     },
   );
+}
+
+function registerRecoverableAttachmentRoutes(
+  route: Hono<SessionEnv>,
+  deps: DocumentAttachmentsRouteDeps,
+) {
+  const { requireAuth, runtime } = deps;
+  registerRecoverableListRoute(route, deps);
 
   route.on(
     getRecoverableDocumentAttachmentDownloadOperation.method,

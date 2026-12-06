@@ -14,6 +14,14 @@ interface ListDocumentAttachmentsInput {
   userId: string;
 }
 
+interface ListRecoverableDocumentAttachmentsInput
+  extends ListDocumentAttachmentsInput {
+  readonly afterBindingId?: string | undefined;
+  readonly beforeDetachedAt?: string | undefined;
+  readonly limit?: number | undefined;
+  readonly slotId?: string | undefined;
+}
+
 export { ListDocumentAttachmentsError };
 
 export const listDocumentAttachments = createDatabaseWorkflowService<
@@ -22,6 +30,6 @@ export const listDocumentAttachments = createDatabaseWorkflowService<
 >(runListDocumentAttachmentsWorkflow);
 
 export const listRecoverableDocumentAttachments = createDatabaseWorkflowService<
-  ListDocumentAttachmentsInput,
+  ListRecoverableDocumentAttachmentsInput,
   ListRecoverableDocumentAttachmentsResponse
 >(runListRecoverableDocumentAttachmentsWorkflow);
