@@ -12,10 +12,11 @@ The static engineering, performance, and API surface metrics site at
   `bun run perf:epoch record` feeds the site automatically without duplicating
   snapshot files.
 - **Rust / WASM core benchmarks**: read directly at build time from
-  `packages/performance/results/rust-core/benchmarks.json`. Running
-  `bun run perf:rust-core --record` benchmarks Tearleads' active
+  `packages/performance/results/rust-core/benchmarks.json`. Build the WASM core
+  first (`bun run --filter @tearleads/core build`), then run
+  `bun run perf:rust-core --record` to benchmark Tearleads' active
   `@tearleads/crypto` exports against `@tearleads/core` (Rust WASM + Protobuf
-  FFI) and records WASM binary size and speedups across migration checkpoints.
+  FFI) and record WASM binary size and speedups across migration checkpoints.
 - **Codebase line counts**: read from `packages/metrics/data/codebaseLines.json`,
   which `bun run metrics:lines` updates incrementally from first-parent git
   history using `tokei`. It mirrors

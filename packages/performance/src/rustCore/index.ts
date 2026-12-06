@@ -7,7 +7,7 @@ import type {
   RustCoreBenchmarkLedger,
   RustCoreRunEntry,
 } from "./schema";
-import { upsertBenchmarkRun } from "./stats";
+import { parseExistingLedger, upsertBenchmarkRun } from "./stats";
 
 const DEFAULT_LEDGER_PATH = resolve(
   repositoryRoot,
@@ -115,24 +115,24 @@ function parseCliArgs(argv: readonly string[]): CliOptions {
   };
 }
 
-function isLedgerObject(value: unknown): value is RustCoreBenchmarkLedger {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "runs" in value &&
-    Array.isArray(value.runs)
-  );
-}
-
 async function readExistingLedger(
   path: string,
 ): Promise<RustCoreBenchmarkLedger | null> {
+  let raw: string;
   try {
-    const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
-    return isLedgerObject(parsed) ? parsed : null;
-  } catch {
-    return null;
+    raw = await readFile(path, "utf8");
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "ENOENT"
+    ) {
+      return null;
+    }
+    throw error;
   }
+  return parseExistingLedger(raw, path);
 }
 
 function formatReportTable(entry: RustCoreRunEntry): string {

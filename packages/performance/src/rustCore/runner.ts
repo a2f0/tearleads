@@ -45,8 +45,23 @@ async function readWasmSize(): Promise<RustCoreWasmSize> {
     repositoryRoot,
     "packages/core/pkg/tearleads_wasm_bg.wasm",
   );
-  const raw = await readFile(wasmPath);
-  const gzipped = Bun.gzipSync(raw);
+  let raw: Buffer;
+  try {
+    raw = await readFile(wasmPath);
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "ENOENT"
+    ) {
+      throw new Error(
+        `Missing built WASM artifact at ${wasmPath}. Run: bun run --filter @tearleads/core build`,
+      );
+    }
+    throw error;
+  }
+  const gzipped = Bun.gzipSync(new Uint8Array(raw));
   return {
     rawBytes: raw.byteLength,
     gzipBytes: gzipped.byteLength,
@@ -60,16 +75,30 @@ async function toSha256Hex(bytes: Uint8Array): Promise<string> {
   return Buffer.from(digest).toString("hex");
 }
 
+const ML_KEM1024_PK_OFFSET = 1536;
+const ML_KEM1024_PUBLIC_KEY_BYTES = 1568;
+const ML_KEM1024_SECRET_KEY_BYTES = 3168;
+const ML_KEM1024_CIPHERTEXT_BYTES = 1568;
+const AES_GCM_TAG_BYTES = 16;
+
+interface WrappedRecipient {
+  readonly keyFingerprint: string;
+  readonly kemCipherText: Uint8Array;
+  readonly wrappedKey: Uint8Array;
+}
+
 async function wrapDekWithCore(
   core: TearleadsCoreClient,
   dek: Uint8Array,
   publicKey: Uint8Array,
-  keyFingerprint: string,
-): Promise<{
-  readonly keyFingerprint: string;
-  readonly kemCipherText: Uint8Array;
-  readonly wrappedKey: Uint8Array;
-}> {
+): Promise<WrappedRecipient[]> {
+  if (dek.length === 0) {
+    throw new Error("Wrapped key material must not be empty");
+  }
+  if (publicKey.length !== ML_KEM1024_PUBLIC_KEY_BYTES) {
+    throw new Error("Recipient public key has invalid length");
+  }
+  const keyFingerprint = await toSha256Hex(publicKey);
   const { ciphertext, sharedSecret } = core.mlKem1024Encapsulate(publicKey);
   const wrappingKey = await crypto.subtle.importKey(
     "raw",
@@ -86,19 +115,39 @@ async function wrapDekWithCore(
       dek.slice(),
     ),
   );
-  return {
-    keyFingerprint,
-    kemCipherText: ciphertext,
-    wrappedKey,
-  };
+  return [
+    {
+      keyFingerprint,
+      kemCipherText: ciphertext,
+      wrappedKey,
+    },
+  ];
 }
 
 async function unwrapDekWithCore(
   core: TearleadsCoreClient,
-  kemCipherText: Uint8Array,
-  wrappedKey: Uint8Array,
+  recipients: readonly WrappedRecipient[],
   secretKey: Uint8Array,
 ): Promise<Uint8Array> {
+  if (secretKey.length !== ML_KEM1024_SECRET_KEY_BYTES) {
+    throw new Error("ML-KEM-1024 secret key has invalid length");
+  }
+  const publicKey = secretKey.slice(
+    ML_KEM1024_PK_OFFSET,
+    ML_KEM1024_PK_OFFSET + ML_KEM1024_PUBLIC_KEY_BYTES,
+  );
+  const keyFingerprint = await toSha256Hex(publicKey);
+  const recipient = recipients.find((r) => r.keyFingerprint === keyFingerprint);
+  if (!recipient) {
+    throw new Error("No matching recipient entry found for this secret key");
+  }
+  const { kemCipherText, wrappedKey } = recipient;
+  if (kemCipherText.length !== ML_KEM1024_CIPHERTEXT_BYTES) {
+    throw new Error("Recipient KEM ciphertext has invalid length");
+  }
+  if (wrappedKey.length < AES_GCM_TAG_BYTES) {
+    throw new Error("Wrapped key ciphertext is too short");
+  }
   const sharedSecret = core.mlKem1024Decapsulate(kemCipherText, secretKey);
   const wrappingKey = await crypto.subtle.importKey(
     "raw",
@@ -108,13 +157,17 @@ async function unwrapDekWithCore(
     ["decrypt"],
   );
   const iv = kemCipherText.slice(0, AES_GCM_IV_BYTES);
-  return new Uint8Array(
+  const dek = new Uint8Array(
     await crypto.subtle.decrypt(
       { name: "AES-GCM", iv },
       wrappingKey,
       wrappedKey.slice(),
     ),
   );
+  if (dek.length === 0) {
+    throw new Error("Wrapped key material is empty");
+  }
+  return dek;
 }
 
 interface OperationSpec {
@@ -141,11 +194,7 @@ interface BenchFixtures {
   }[];
   readonly kemPublicKey: Uint8Array;
   readonly kemSecretKey: Uint8Array;
-  readonly kemFingerprint: string;
   readonly wrappedByCrypto: Awaited<ReturnType<typeof wrapDekForRecipients>>;
-  readonly wrappedEntry: Awaited<
-    ReturnType<typeof wrapDekForRecipients>
-  >[number];
 }
 
 async function prepareFixtures(
@@ -191,16 +240,10 @@ async function prepareFixtures(
     );
   }
 
-  const kemFingerprint = await toSha256Hex(kemPair.publicKey);
   const wrappedByCrypto = await wrapDekForRecipients(dek, [kemPair.publicKey]);
-  const wrappedEntry = wrappedByCrypto[0];
-  if (!wrappedEntry) {
-    throw new Error("wrapDekForRecipients returned no recipient entry");
-  }
   const unwrappedByCore = await unwrapDekWithCore(
     core,
-    wrappedEntry.kemCipherText,
-    wrappedEntry.wrappedKey,
+    wrappedByCrypto,
     kemPair.secretKey,
   );
   if (Buffer.compare(unwrappedByCore, dek) !== 0) {
@@ -224,9 +267,7 @@ async function prepareFixtures(
     })),
     kemPublicKey: kemPair.publicKey,
     kemSecretKey: kemPair.secretKey,
-    kemFingerprint,
     wrappedByCrypto,
-    wrappedEntry,
   };
 }
 
@@ -250,13 +291,13 @@ function buildDsaSpecs(
     {
       id: "ml-dsa-87.sign",
       slice: "ML-DSA-87",
-      label: "ML-DSA-87 sign (1 KB payload)",
+      label: "ML-DSA-87 sign (1 KB payload, hedged)",
       iterationsPerSample: 10,
       runActive: () => {
         sign(fx.message, fx.dsaSecretKey);
       },
       runWasm: () => {
-        core.mlDsa87Sign(fx.message, fx.dsaSecretKey, { deterministic: true });
+        core.mlDsa87Sign(fx.message, fx.dsaSecretKey);
       },
     },
     {
@@ -322,7 +363,7 @@ function buildKemSpecs(
         await wrapDekForRecipients(fx.dek, [fx.kemPublicKey]);
       },
       runWasm: async () => {
-        await wrapDekWithCore(core, fx.dek, fx.kemPublicKey, fx.kemFingerprint);
+        await wrapDekWithCore(core, fx.dek, fx.kemPublicKey);
       },
     },
     {
@@ -334,12 +375,7 @@ function buildKemSpecs(
         await unwrapDek(fx.wrappedByCrypto, fx.kemSecretKey);
       },
       runWasm: async () => {
-        await unwrapDekWithCore(
-          core,
-          fx.wrappedEntry.kemCipherText,
-          fx.wrappedEntry.wrappedKey,
-          fx.kemSecretKey,
-        );
+        await unwrapDekWithCore(core, fx.wrappedByCrypto, fx.kemSecretKey);
       },
     },
   ];

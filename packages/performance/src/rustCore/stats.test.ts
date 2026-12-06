@@ -7,6 +7,7 @@ import {
 import {
   computeGeoMean,
   measureMedianOpMs,
+  parseExistingLedger,
   summarizeRunTotals,
   upsertBenchmarkRun,
 } from "./stats";
@@ -99,5 +100,30 @@ describe("rustCore benchmark stats", () => {
       "000-baseline",
       "001-wired",
     ]);
+
+    const reparsed = parseExistingLedger(
+      JSON.stringify(appended),
+      "benchmarks.json",
+    );
+    expect(reparsed.runs).toHaveLength(2);
+    expect(() =>
+      parseExistingLedger("<<< conflict", "benchmarks.json"),
+    ).toThrow();
+    expect(() =>
+      parseExistingLedger(
+        JSON.stringify({ schemaVersion: 99, updatedAt: "now", runs: [] }),
+        "benchmarks.json",
+      ),
+    ).toThrow("Unsupported rust-core ledger schemaVersion");
+    expect(() =>
+      parseExistingLedger(
+        JSON.stringify({
+          schemaVersion: 1,
+          updatedAt: "now",
+          runs: [{ id: "bad" }],
+        }),
+        "benchmarks.json",
+      ),
+    ).toThrow("Malformed run entry");
   });
 });
