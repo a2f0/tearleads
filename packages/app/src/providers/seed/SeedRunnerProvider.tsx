@@ -85,10 +85,14 @@ function resolveLocalOnlySeedBlockReason(input: {
   readonly hasIdentity: boolean;
   readonly hasOrganization: boolean;
   readonly hasRoot: boolean;
+  readonly inOtherOrganization: boolean;
 }): string | null {
   if (!input.dbReady) return "Waiting for local database to finish loading.";
   if (!input.hasIdentity || !input.hasRoot || !input.hasOrganization) {
     return "Waiting for a registered personal organization and root folder.";
+  }
+  if (input.inOtherOrganization) {
+    return "Switch back to your personal organization before seeding.";
   }
   return null;
 }
@@ -141,6 +145,10 @@ function useSeedPreconditions(state: SeedRunnerState) {
   const continuityBlockedReason = !continuityAssetsAvailable
     ? "Continuity dataset assets are not packaged on this host."
     : onlineBlockReason;
+  const inOtherOrganization =
+    runtime.auth.defaultOrganizationId !== null &&
+    runtime.auth.organizationId !== null &&
+    runtime.auth.organizationId !== runtime.auth.defaultOrganizationId;
   const syncRefusalsLocalBlockedReason = resolveLocalOnlySeedBlockReason({
     dbReady,
     hasIdentity: Boolean(runtime.crypto.signingFingerprint),
@@ -148,6 +156,7 @@ function useSeedPreconditions(state: SeedRunnerState) {
       runtime.auth.defaultOrganizationId ?? runtime.auth.organizationId,
     ),
     hasRoot: Boolean(runtime.auth.rootContainerId ?? sdk.session.containerId),
+    inOtherOrganization,
   });
   const isBusy = state.status === "running" || state.status === "cancelling";
   const signingFingerprint = runtime.crypto.signingFingerprint;
@@ -251,7 +260,6 @@ function useSeedActions(
   dispatch: Dispatch<SeedRunnerEvent>,
   preconditions: ReturnType<typeof useSeedPreconditions>,
 ) {
-  const database = useDatabase();
   const sdk = useTearleads();
   const { syncEnabled } = useSyncMode();
   const syncEnabledRef = useRef(syncEnabled);
@@ -296,7 +304,6 @@ function useSeedActions(
           : "Seeding local sync-refusal fixtures",
         (runId, signal) =>
           runBrowserSyncRefusalsSeed({
-            database,
             getConfiguredSyncEnabled: () => syncEnabledRef.current,
             includeRemote,
             log,
@@ -307,7 +314,7 @@ function useSeedActions(
           }),
       );
     },
-    [database, dispatch, log, preconditions, sdk, startRun],
+    [dispatch, log, preconditions, sdk, startRun],
   );
 
   const cancel = useCallback(() => {

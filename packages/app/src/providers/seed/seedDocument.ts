@@ -9,7 +9,11 @@ import { captureContinuityScope } from "../../document-types/continuity/continui
 import { writeContinuityDocument } from "../../document-types/continuity/writeContinuityDocument";
 import { loadFolderTree } from "./folderTree";
 import { seedLocalId } from "./seedAccount";
-import { type SeedSession, throwIfSeedAborted } from "./seedSession";
+import {
+  type SeedSession,
+  throwIfSeedAborted,
+  waitForIdleWithAbort,
+} from "./seedSession";
 
 type SeedDocument = Parameters<typeof writeContinuityDocument>[0]["document"];
 
@@ -110,7 +114,11 @@ export async function confirmDocumentSynced(
   const coordinator = getOrCreateDomainSyncCoordinator(
     session.sdk.runtime.input().state.domainScope,
   );
-  const idle = await coordinator.waitForIdle({ timeoutMs: 120_000 });
+  const idle = await waitForIdleWithAbort(
+    (options) => coordinator.waitForIdle(options),
+    120_000,
+    session.signal,
+  );
   throwIfSeedAborted(session.signal);
   session.assertNoFailures();
   const localId =

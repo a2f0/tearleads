@@ -129,7 +129,7 @@ async function seedDetachedRetainedFolder(
     "folder/detached-retained",
   );
   const [existingContainer] = await execSql(
-    `SELECT id FROM containers WHERE id = ? LIMIT 1`,
+    `SELECT ${C.containerPk} FROM containers WHERE ${C.containerPk} = ? LIMIT 1`,
     [folderId],
   );
   const [existingDormant] = await execSql(
@@ -190,7 +190,9 @@ async function seedDetachedRetainedFolder(
       );
     }
   }
-  await execSql(`DELETE FROM containers WHERE id = ?`, [folderId]);
+  await execSql(`DELETE FROM containers WHERE ${C.containerPk} = ?`, [
+    folderId,
+  ]);
   await execSql(
     `DELETE FROM local_intents WHERE ${C.intentLane} = 'container.create' AND ${C.intentSubjectId} = ?`,
     [folderId],
@@ -223,7 +225,7 @@ async function seedDetachedPendingFolderMove(
     "folder/missing-detached-parent",
   );
   const [existingContainer] = await execSql(
-    `SELECT id FROM containers WHERE id = ? LIMIT 1`,
+    `SELECT ${C.containerPk} FROM containers WHERE ${C.containerPk} = ? LIMIT 1`,
     [folderId],
   );
   if (!existingContainer) {

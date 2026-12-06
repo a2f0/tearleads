@@ -14,6 +14,7 @@ export const REFUSAL_SCHEMA_COLUMNS = {
   containerMetadataDocId: S.containers.metadataDocumentId.name,
   containerOrgId: S.containers.organizationId.name,
   containerParentId: S.containers.parentId.name,
+  containerPk: S.containers.id.name,
   containerUpdatedAt: S.containers.localUpdatedAt.name,
   docAccessStateHash: S.documents.accessStateHash.name,
   docAppKind: S.documents.appKind.name,

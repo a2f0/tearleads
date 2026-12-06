@@ -85,3 +85,36 @@ export function sleepWithAbort(
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
+
+/**
+ * Awaits a sync-coordinator `waitForIdle` call while racing `signal` so user
+ * cancellation settles immediately instead of waiting for long sync timeouts.
+ */
+export async function waitForIdleWithAbort(
+  waitForIdle: (options: { timeoutMs: number }) => Promise<boolean>,
+  timeoutMs: number,
+  signal?: AbortSignal | undefined,
+): Promise<boolean> {
+  throwIfSeedAborted(signal);
+  if (!signal) {
+    return waitForIdle({ timeoutMs });
+  }
+  return new Promise<boolean>((resolve, reject) => {
+    const onAbort = () => reject(createSeedAbortError());
+    signal.addEventListener("abort", onAbort, { once: true });
+    waitForIdle({ timeoutMs }).then(
+      (idle) => {
+        signal.removeEventListener("abort", onAbort);
+        if (signal.aborted) {
+          reject(createSeedAbortError());
+        } else {
+          resolve(idle);
+        }
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}

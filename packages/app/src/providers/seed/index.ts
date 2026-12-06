@@ -1,4 +1,4 @@
-export { unsyncedFoldersReason, waitForFoldersSynced } from "./folderSync";
+export { waitForFoldersSynced } from "./folderSync";
 export {
   type LoadedFolderTree,
   loadFolderTree,
@@ -18,7 +18,7 @@ export {
   seedContinuityDocument,
   seedDocumentIds,
 } from "./seedDocument";
-export { resolveSeedFolder, seedFolderId } from "./seedFolderTarget";
+export { resolveSeedFolder } from "./seedFolderTarget";
 export {
   EXPECTED_SEED_FAILURE_ENDPOINTS,
   type SeedSession,

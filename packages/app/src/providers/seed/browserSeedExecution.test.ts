@@ -8,13 +8,12 @@ import type { SQLiteRuntime } from "@tearleads/client-sdk/sqlite";
 import { createIdentitySeedPhrase } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { createDocumentOperation } from "@tearleads/validators/operation";
+import { openReadyContainerTree } from "../../document-types/continuity/contactsContainer";
+import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
-import {
-  type BrowserDatabaseReopener,
-  runBrowserSyncRefusalsSeed,
-} from "./browserSeedExecution";
+import { runBrowserSyncRefusalsSeed } from "./browserSeedExecution";
 import { createLiveSeedSession } from "./liveSeedSession";
-import { isSeedAbortError } from "./seedSession";
+import { isSeedAbortError, waitForIdleWithAbort } from "./seedSession";
 
 async function createInMemorySdk(
   name: string,
@@ -82,29 +81,14 @@ test("createLiveSeedSession diffs failures against a run-start baseline", async 
   }
 });
 
-test("runBrowserSyncRefusalsSeed writes 16 local fixtures idempotently and restores sync", async () => {
+test("runBrowserSyncRefusalsSeed writes 16 local fixtures idempotently, refreshes tree, and restores sync", async () => {
   const { db, sdk } = await createInMemorySdk("browser-sync-refusals-local");
   try {
-    const fingerprint = sdk.identity.signingFingerprint;
-    if (!fingerprint) throw new Error("Missing signing fingerprint.");
     sdk.session.setOrganizationId("org-personal");
     sdk.session.setSyncEnabled(true);
 
-    let clearedCount = 0;
-    const reopenedFingerprints: string[] = [];
-    const persistentDatabase: BrowserDatabaseReopener = {
-      clearWorker: () => {
-        clearedCount += 1;
-      },
-      ensureIdentityReady: async (nextFingerprint) => {
-        reopenedFingerprints.push(nextFingerprint);
-      },
-      persistenceMode: "opfs-sahpool",
-    };
-
     const controller = new AbortController();
     const first = await runBrowserSyncRefusalsSeed({
-      database: persistentDatabase,
       includeRemote: false,
       sdk,
       signal: controller.signal,
@@ -112,8 +96,11 @@ test("runBrowserSyncRefusalsSeed writes 16 local fixtures idempotently and resto
 
     expect(first.summary).toContain("16 local fixtures");
     expect(sdk.session.syncEnabled).toBe(true);
-    expect(clearedCount).toBe(1);
-    expect(reopenedFingerprints).toEqual([fingerprint]);
+
+    const tree = await openReadyContainerTree(sdk, captureContinuityScope(sdk));
+    const names = tree.getSnapshot().nodes.map((node) => node.name);
+    expect(names).toContain("Blocked Folder: Foreign Parent");
+    expect(names).toContain("Blocked Folder: Path Too Deep");
 
     const noticeRows = await db.execSql(
       `SELECT kind, refusal_code FROM local_sync_notices`,
@@ -127,22 +114,12 @@ test("runBrowserSyncRefusalsSeed writes 16 local fixtures idempotently and resto
     );
     expect(refusalDocs.length).toBe(6);
 
-    // Re-running on memory persistence stays idempotent and skips clearWorker.
-    const memoryDatabase: BrowserDatabaseReopener = {
-      clearWorker: () => {
-        clearedCount += 1;
-      },
-      ensureIdentityReady: async () => {},
-      persistenceMode: "memory",
-    };
     const second = await runBrowserSyncRefusalsSeed({
-      database: memoryDatabase,
       includeRemote: false,
       sdk,
       signal: controller.signal,
     });
     expect(second.summary).toContain("16 local fixtures");
-    expect(clearedCount).toBe(1);
     expect(sdk.session.syncEnabled).toBe(true);
   } finally {
     sdk.dispose();
@@ -150,7 +127,32 @@ test("runBrowserSyncRefusalsSeed writes 16 local fixtures idempotently and resto
   }
 });
 
-test("runBrowserSyncRefusalsSeed aborts mid-run without reopening worker or finishing writes", async () => {
+test("runBrowserSyncRefusalsSeed rejects local-only seeding when viewing a non-personal organization", async () => {
+  const { db, sdk } = await createInMemorySdk(
+    "browser-sync-refusals-other-org",
+  );
+  try {
+    sdk.session.setContext({
+      defaultOrganizationId: "org-personal",
+      organizationId: "org-team",
+    });
+
+    await expect(
+      runBrowserSyncRefusalsSeed({
+        includeRemote: false,
+        sdk,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toThrow("Switch back to your personal organization");
+
+    expect(sdk.session.organizationId).toBe("org-team");
+  } finally {
+    sdk.dispose();
+    db.close();
+  }
+});
+
+test("runBrowserSyncRefusalsSeed aborts mid-run without finishing later writes", async () => {
   const controller = new AbortController();
   let triggeredAbort = false;
   const { db, sdk } = await createInMemorySdk(
@@ -166,22 +168,9 @@ test("runBrowserSyncRefusalsSeed aborts mid-run without reopening worker or fini
     sdk.session.setOrganizationId("org-personal");
     sdk.session.setSyncEnabled(true);
 
-    let clearedCount = 0;
-    const reopenedFingerprints: string[] = [];
-    const database: BrowserDatabaseReopener = {
-      clearWorker: () => {
-        clearedCount += 1;
-      },
-      ensureIdentityReady: async (nextFingerprint) => {
-        reopenedFingerprints.push(nextFingerprint);
-      },
-      persistenceMode: "opfs-sahpool",
-    };
-
     let caughtError: unknown = null;
     try {
       await runBrowserSyncRefusalsSeed({
-        database,
         includeRemote: false,
         sdk,
         signal: controller.signal,
@@ -192,8 +181,6 @@ test("runBrowserSyncRefusalsSeed aborts mid-run without reopening worker or fini
 
     expect(triggeredAbort).toBe(true);
     expect(isSeedAbortError(caughtError)).toBe(true);
-    expect(clearedCount).toBe(0);
-    expect(reopenedFingerprints).toEqual([]);
     expect(sdk.session.syncEnabled).toBe(true);
 
     const noticeRows = await db.execSql(`SELECT id FROM local_sync_notices`);
@@ -227,21 +214,8 @@ test("runBrowserSyncRefusalsSeed stops on identity change without clobbering the
     sdk.session.setOrganizationId("org-personal");
     sdk.session.setSyncEnabled(true);
 
-    let clearedCount = 0;
-    const reopenedFingerprints: string[] = [];
-    const database: BrowserDatabaseReopener = {
-      clearWorker: () => {
-        clearedCount += 1;
-      },
-      ensureIdentityReady: async (nextFingerprint) => {
-        reopenedFingerprints.push(nextFingerprint);
-      },
-      persistenceMode: "opfs-sahpool",
-    };
-
     await expect(
       runBrowserSyncRefusalsSeed({
-        database,
         includeRemote: false,
         sdk,
         signal: new AbortController().signal,
@@ -249,8 +223,6 @@ test("runBrowserSyncRefusalsSeed stops on identity change without clobbering the
     ).rejects.toThrow("The active signing identity changed during seeding.");
 
     expect(switchedIdentity).toBe(true);
-    expect(clearedCount).toBe(0);
-    expect(reopenedFingerprints).toEqual([]);
     expect(sdk.session.organizationId).toBe("org-next-identity");
     expect(sdk.session.syncEnabled).toBe(false);
 
@@ -276,14 +248,7 @@ test("runBrowserSyncRefusalsSeed respects live sync-mode changes made while seed
     sdk.session.setOrganizationId("org-personal");
     sdk.session.setSyncEnabled(true);
 
-    const database: BrowserDatabaseReopener = {
-      clearWorker: () => {},
-      ensureIdentityReady: async () => {},
-      persistenceMode: "memory",
-    };
-
     await runBrowserSyncRefusalsSeed({
-      database,
       getConfiguredSyncEnabled: () => configuredSyncEnabled,
       includeRemote: false,
       sdk,
@@ -296,4 +261,22 @@ test("runBrowserSyncRefusalsSeed respects live sync-mode changes made while seed
     sdk.dispose();
     db.close();
   }
+});
+
+test("waitForIdleWithAbort rejects immediately when signal aborts", async () => {
+  const controller = new AbortController();
+  const neverResolves = new Promise<boolean>(() => {});
+  const pending = waitForIdleWithAbort(
+    () => neverResolves,
+    60_000,
+    controller.signal,
+  );
+  controller.abort();
+  let caught: unknown = null;
+  try {
+    await pending;
+  } catch (error) {
+    caught = error;
+  }
+  expect(isSeedAbortError(caught)).toBe(true);
 });

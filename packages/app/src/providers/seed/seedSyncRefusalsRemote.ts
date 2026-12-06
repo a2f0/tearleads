@@ -18,6 +18,7 @@ import {
   type SeedProgressCallback,
   type SeedSession,
   throwIfSeedAborted,
+  waitForIdleWithAbort,
 } from "./seedSession";
 
 export const SYNC_REFUSALS_NAMESPACE = "tearleads.sync-refusals";
@@ -26,30 +27,64 @@ const TRASHED_FOLDER_NAME = "Trashed Refusal Folder";
 const CREATE_FOLDER_ENDPOINT = "POST /containers/with-metadata-document";
 const SYNC_IDLE_TIMEOUT_MS = 60_000;
 
-const DEFAULT_SYNC_REFUSALS_GUIDE_TEXT = [
-  "Sync Refusals Guide",
-  "",
-  "This workspace was seeded with scripts/dev/seedSyncRefusals.sh so you can",
-  "inspect every sync refusal, Trash, read-only, and Recovery surface:",
-  "",
-  "1. Live remote fixtures (survive full online sync):",
-  "   - Trash: Trashed Refusal Note and Trashed Refusal Folder -> Archived Trashed Note.",
-  "   - Foreign read-only share: Read-Only Shared Refusals -> Read-Only Shared Spec.",
-  "",
-  "2. Local refusal & recovery fixtures (restored from the .tbu archive; stay inert online):",
-  "   - Recovery: Active-org orphan, detached-org orphan, detached retained folder,",
-  "     detached pending folder move, and remotely_purged with preserved offline edits.",
+const SYNC_REFUSALS_GUIDE_FOLDER_DETAILS = [
   "   - Sync Refusals folder: three refused document moves (move_access_denied,",
   "     move_partially_applied, destination_deleted), empty discardable",
   "     Blocked Folder: Foreign Parent (foreign_container_create), and held",
   "     Blocked Folder: Path Too Deep (path_too_deep) containing write_access_denied,",
   "     two_factor_required, request_too_large, rekey_attempts_exhausted, and",
   "     incoming_update_quarantined (2 voided updates + 1 peer preemption).",
-  "",
-  "Note: local_sync_notices is device-local and omitted from .tbu backups.",
-  "To observe a live notice banner, move a deeply nested folder past the depth",
-  "limit while online.",
-].join("\n");
+] as const;
+
+export function buildSyncRefusalsGuideText(options: {
+  readonly includeForeignReadOnlyShare: boolean;
+  readonly includeLocalSyncNotice: boolean;
+  readonly introLines: readonly string[];
+  readonly localHeading: string;
+  readonly footerLines?: readonly string[] | undefined;
+}): string {
+  const remoteLines = [
+    "1. Live remote fixtures (survive full online sync):",
+    "   - Trash: Trashed Refusal Note and Trashed Refusal Folder -> Archived Trashed Note.",
+    ...(options.includeForeignReadOnlyShare
+      ? [
+          "   - Foreign read-only share: Read-Only Shared Refusals -> Read-Only Shared Spec.",
+        ]
+      : []),
+  ];
+  const recoverySummary = options.includeLocalSyncNotice
+    ? "     detached pending folder move, remotely_purged with preserved offline edits,\n     and a device-local container_move_reverted notice."
+    : "     detached pending folder move, and remotely_purged with preserved offline edits.";
+  return [
+    "Sync Refusals Guide",
+    "",
+    ...options.introLines,
+    "",
+    ...remoteLines,
+    "",
+    options.localHeading,
+    "   - Recovery: Active-org orphan, detached-org orphan, detached retained folder,",
+    recoverySummary,
+    ...SYNC_REFUSALS_GUIDE_FOLDER_DETAILS,
+    ...(options.footerLines ? ["", ...options.footerLines] : []),
+  ].join("\n");
+}
+
+const DEFAULT_SYNC_REFUSALS_GUIDE_TEXT = buildSyncRefusalsGuideText({
+  footerLines: [
+    "Note: local_sync_notices is device-local and omitted from .tbu backups.",
+    "To observe a live notice banner, move a deeply nested folder past the depth",
+    "limit while online.",
+  ],
+  includeForeignReadOnlyShare: true,
+  includeLocalSyncNotice: false,
+  introLines: [
+    "This workspace was seeded with scripts/dev/seedSyncRefusals.sh so you can",
+    "inspect every sync refusal, Trash, read-only, and Recovery surface:",
+  ],
+  localHeading:
+    "2. Local refusal & recovery fixtures (restored from the .tbu archive; stay inert online):",
+});
 
 export interface SeedSyncRefusalsOwnerRemoteInput {
   readonly guideText?: string | undefined;
@@ -179,9 +214,11 @@ export async function waitForSyncIdle(
   const coordinator = getOrCreateDomainSyncCoordinator(
     session.sdk.runtime.input().state.domainScope,
   );
-  const idle = await coordinator.waitForIdle({
-    timeoutMs: SYNC_IDLE_TIMEOUT_MS,
-  });
+  const idle = await waitForIdleWithAbort(
+    (options) => coordinator.waitForIdle(options),
+    SYNC_IDLE_TIMEOUT_MS,
+    session.signal,
+  );
   throwIfSeedAborted(session.signal);
   session.assertNoFailures();
   if (!idle) {

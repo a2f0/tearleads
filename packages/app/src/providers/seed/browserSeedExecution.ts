@@ -2,13 +2,13 @@ import {
   getOrCreateDomainSyncCoordinator,
   type Tearleads,
 } from "@tearleads/client-sdk";
-import type { DatabasePersistenceMode } from "@tearleads/client-sdk/sqlite";
 import { openReadyContainerTree } from "../../document-types/continuity/contactsContainer";
 import {
   type ContinuityAssetReader,
   loadContinuityAssetsFromReader,
 } from "../../document-types/continuity/continuityAssets";
 import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
+import { getOrCreatePendingWriteQueueStore } from "../../stores/sync-queues/syncQueueStores";
 import { createContinuityAssetFetcher } from "./continuityAssetFetcher";
 import { createLiveSeedSession } from "./liveSeedSession";
 import { deriveSeedUuid } from "./seedAccount";
@@ -17,45 +17,31 @@ import {
   type SeedProgressCallback,
   type SeedSession,
   throwIfSeedAborted,
+  waitForIdleWithAbort,
 } from "./seedSession";
 import { seedSyncRefusalsLocalState } from "./seedSyncRefusalsLocal";
 import {
+  buildSyncRefusalsGuideText,
   SYNC_REFUSALS_NAMESPACE,
   seedSyncRefusalsOwnerRemote,
 } from "./seedSyncRefusalsRemote";
 
 const SYNC_DRAIN_TIMEOUT_MS = 30_000;
 
-const BROWSER_SYNC_REFUSALS_GUIDE_TEXT = [
-  "Sync Refusals Guide",
-  "",
-  "This workspace was seeded in the browser so you can inspect every sync",
-  "refusal, Trash, and Recovery surface:",
-  "",
-  "1. Live remote fixtures (survive full online sync):",
-  "   - Trash: Trashed Refusal Note and Trashed Refusal Folder -> Archived Trashed Note.",
-  "",
-  "2. Local refusal, notice, and recovery fixtures (inert online):",
-  "   - Recovery: Active-org orphan, detached-org orphan, detached retained folder,",
-  "     detached pending folder move, remotely_purged with preserved offline edits,",
-  "     and a device-local container_move_reverted notice.",
-  "   - Sync Refusals folder: three refused document moves (move_access_denied,",
-  "     move_partially_applied, destination_deleted), empty discardable",
-  "     Blocked Folder: Foreign Parent (foreign_container_create), and held",
-  "     Blocked Folder: Path Too Deep (path_too_deep) containing write_access_denied,",
-  "     two_factor_required, request_too_large, rekey_attempts_exhausted, and",
-  "     incoming_update_quarantined (2 voided updates + 1 peer preemption).",
-].join("\n");
+const BROWSER_SYNC_REFUSALS_GUIDE_TEXT = buildSyncRefusalsGuideText({
+  includeForeignReadOnlyShare: false,
+  includeLocalSyncNotice: true,
+  introLines: [
+    "This workspace was seeded in the browser so you can inspect every sync",
+    "refusal, Trash, and Recovery surface:",
+  ],
+  localHeading:
+    "2. Local refusal, notice, and recovery fixtures (inert online):",
+});
 
 export interface BrowserSeedOutcome {
   readonly details: readonly string[];
   readonly summary: string;
-}
-
-export interface BrowserDatabaseReopener {
-  readonly clearWorker: () => void;
-  readonly ensureIdentityReady: (signingFingerprint: string) => Promise<void>;
-  readonly persistenceMode?: DatabasePersistenceMode | undefined;
 }
 
 interface ResolvedLocalRefusalTarget {
@@ -139,7 +125,6 @@ export async function runBrowserContinuitySeed(
 }
 
 export interface RunBrowserSyncRefusalsSeedInput {
-  readonly database: BrowserDatabaseReopener;
   /** Live sync-mode reader so restoring after the offline write respects mid-run toggles. */
   readonly getConfiguredSyncEnabled?: (() => boolean) | undefined;
   /** When false, skip server-side Trash/Guide fixtures and write local SQLite fixtures only. */
@@ -188,14 +173,18 @@ async function resolveLocalOnlyTarget(
       "Could not resolve the active account's personal root and signing identity.",
     );
   }
+  const defaultOrgId = sdk.session.defaultOrganizationId;
+  const activeOrgId = sdk.session.organizationId;
+  if (defaultOrgId && activeOrgId && activeOrgId !== defaultOrgId) {
+    throw new Error(
+      "Switch back to your personal organization before seeding.",
+    );
+  }
   const tree = await openReadyContainerTree(sdk, scope);
   const nodes = tree.getSnapshot().nodes;
   const rootNode = nodes.find((node) => node.id === rootId);
   const organizationId =
-    sdk.session.defaultOrganizationId ??
-    sdk.session.organizationId ??
-    rootNode?.organizationId ??
-    null;
+    defaultOrgId ?? activeOrgId ?? rootNode?.organizationId ?? null;
   if (!organizationId) {
     throw new Error(
       "Could not resolve the active account's personal organization.",
@@ -304,9 +293,16 @@ async function writeLocalRefusalsOffline(input: {
     step: "Pausing sync and writing local refusal fixtures",
     total: includeRemote ? 8 : 3,
   });
+  // Pause SDK replication transiently without changing SyncModeProvider's
+  // persisted user preference so a mid-run reload never strands the user in
+  // local-only mode.
   sdk.session.setSyncEnabled(false);
   try {
-    await coordinator.waitForIdle({ timeoutMs: SYNC_DRAIN_TIMEOUT_MS });
+    await waitForIdleWithAbort(
+      (options) => coordinator.waitForIdle(options),
+      SYNC_DRAIN_TIMEOUT_MS,
+      signal,
+    );
     assertRunStillActive(sdk, signingFingerprint, scope, signal);
     if (switchedOrg) {
       sdk.session.setOrganizationId(target.organizationId);
@@ -333,7 +329,6 @@ async function writeLocalRefusalsOffline(input: {
 }
 
 async function refreshViewsAfterLocalRefusals(input: {
-  readonly database: BrowserDatabaseReopener;
   readonly includeRemote: boolean;
   readonly onProgress?: SeedProgressCallback | undefined;
   readonly scope: CapturedSeedScope;
@@ -341,30 +336,21 @@ async function refreshViewsAfterLocalRefusals(input: {
   readonly signal: AbortSignal;
   readonly signingFingerprint: string;
 }): Promise<void> {
-  const {
-    database,
-    includeRemote,
-    onProgress,
-    scope,
-    sdk,
-    signal,
-    signingFingerprint,
-  } = input;
+  const { includeRemote, onProgress, scope, sdk, signal, signingFingerprint } =
+    input;
   assertRunStillActive(sdk, signingFingerprint, scope, signal);
   onProgress?.({
     completed: includeRemote ? 7 : 2,
     step: "Refreshing local views",
     total: includeRemote ? 8 : 3,
   });
-  assertRunStillActive(sdk, signingFingerprint, scope, signal);
-  if (database.persistenceMode === "opfs-sahpool") {
-    database.clearWorker();
-    await database.ensureIdentityReady(signingFingerprint);
-    return;
-  }
   const tree = await openReadyContainerTree(sdk, scope);
   assertRunStillActive(sdk, signingFingerprint, scope, signal);
   await tree.refreshLocalContainers();
+  assertRunStillActive(sdk, signingFingerprint, scope, signal);
+  getOrCreatePendingWriteQueueStore(
+    sdk.runtime.input().state.domainScope,
+  ).readNow();
 }
 
 function formatSyncRefusalsOutcome(
@@ -389,8 +375,7 @@ function formatSyncRefusalsOutcome(
 export async function runBrowserSyncRefusalsSeed(
   input: RunBrowserSyncRefusalsSeedInput,
 ): Promise<BrowserSeedOutcome> {
-  const { database, getConfiguredSyncEnabled, log, onProgress, sdk, signal } =
-    input;
+  const { getConfiguredSyncEnabled, log, onProgress, sdk, signal } = input;
   const includeRemote = input.includeRemote ?? true;
   throwIfSeedAborted(signal);
 
@@ -423,7 +408,6 @@ export async function runBrowserSyncRefusalsSeed(
     target,
   });
   await refreshViewsAfterLocalRefusals({
-    database,
     includeRemote,
     onProgress,
     scope,

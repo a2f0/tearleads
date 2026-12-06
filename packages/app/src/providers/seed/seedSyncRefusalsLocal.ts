@@ -283,7 +283,7 @@ async function seedBlockedFolderCreates(
     "folder/blocked-foreign-parent",
   );
   const [existingForeign] = await execSql(
-    `SELECT id FROM containers WHERE id = ? LIMIT 1`,
+    `SELECT ${C.containerPk} FROM containers WHERE ${C.containerPk} = ? LIMIT 1`,
     [foreignParentId],
   );
   if (
@@ -336,7 +336,7 @@ async function seedBlockedFolderCreates(
   );
   assertActive();
   const [existingPathTooDeep] = await execSql(
-    `SELECT id FROM containers WHERE id = ? LIMIT 1`,
+    `SELECT ${C.containerPk} FROM containers WHERE ${C.containerPk} = ? LIMIT 1`,
     [pathTooDeepId],
   );
   if (

@@ -13,6 +13,8 @@ import {
   continuityDocuments,
   type SeedDocument,
 } from "../../document-types/continuity/seedDocuments";
+import { planRosterAdmission } from "../../stores/org-manager/rosterSeed";
+import { RESERVED_ORGANIZATION_GROUP_NAMES } from "../../utils/organizationGroupNames";
 import { resolveSeedAccount } from "./seedAccount";
 import {
   createSeedRun,
@@ -24,6 +26,7 @@ import {
   type SeedProgressCallback,
   type SeedSession,
   throwIfSeedAborted,
+  waitForIdleWithAbort,
 } from "./seedSession";
 
 const SHARE_SYNC_IDLE_TIMEOUT_MS = 60_000;
@@ -70,6 +73,38 @@ function desiredPeerAccessLevel(
     : "read";
 }
 
+async function ensurePeerInMembersGroup(
+  session: SeedSession,
+  targetUserId: string,
+): Promise<void> {
+  const { sdk } = session;
+  throwIfSeedAborted(session.signal);
+  const directoryAndGroups = await sdk.organizations.loadDirectoryAndGroups();
+  const directory = directoryAndGroups?.directory ?? null;
+  const memberGroupId = directoryAndGroups?.memberGroupId ?? null;
+  if (!directory || !memberGroupId) {
+    throw new Error(
+      "Could not load the personal organization directory to share folders with peer.",
+    );
+  }
+  const members = await sdk.organizations.loadGroupMembers(memberGroupId);
+  const plan = planRosterAdmission({
+    directory,
+    memberGroupId,
+    members,
+    userId: targetUserId,
+  });
+  if (plan.kind === "add-to-member-group") {
+    throwIfSeedAborted(session.signal);
+    await sdk.organizations.addUserToGroup({
+      expectedGroupName: RESERVED_ORGANIZATION_GROUP_NAMES.members,
+      groupId: plan.memberGroupId,
+      targetUserId: plan.userId,
+    });
+    session.assertNoFailures();
+  }
+}
+
 async function shareFolderWithUser(
   session: SeedSession,
   folderId: string,
@@ -101,9 +136,11 @@ async function shareFolderWithUser(
   const coordinator = getOrCreateDomainSyncCoordinator(
     sdk.runtime.input().state.domainScope,
   );
-  const idle = await coordinator.waitForIdle({
-    timeoutMs: SHARE_SYNC_IDLE_TIMEOUT_MS,
-  });
+  const idle = await waitForIdleWithAbort(
+    (options) => coordinator.waitForIdle(options),
+    SHARE_SYNC_IDLE_TIMEOUT_MS,
+    session.signal,
+  );
   throwIfSeedAborted(session.signal);
   session.assertNoFailures();
   if (!idle) {
@@ -172,6 +209,19 @@ async function seedOwnerFolder(
     };
   }
   run.folders.add(folderId);
+  let sharedFolders = 0;
+  const peerAccess = desiredPeerAccessLevel(folder);
+  if (shareFoldersWithUserId && peerAccess) {
+    reportStep(progress, `Sharing ${folder.name} with peer`);
+    const newlyShared = await shareFolderWithUser(
+      run.session,
+      folderId,
+      shareFoldersWithUserId,
+      peerAccess,
+    );
+    if (newlyShared) sharedFolders = 1;
+  }
+
   const inFolder = () => folderId;
   const notes = await seedDocumentBatch(
     run,
@@ -191,19 +241,6 @@ async function seedOwnerFolder(
     inFolder,
     progress,
   );
-
-  let sharedFolders = 0;
-  const peerAccess = desiredPeerAccessLevel(folder);
-  if (shareFoldersWithUserId && peerAccess) {
-    reportStep(progress, `Sharing ${folder.name} with peer`);
-    const newlyShared = await shareFolderWithUser(
-      run.session,
-      folderId,
-      shareFoldersWithUserId,
-      peerAccess,
-    );
-    if (newlyShared) sharedFolders = 1;
-  }
 
   return {
     calendars: calendars.written,
@@ -263,6 +300,14 @@ export async function seedContinuityOwner(
   );
   assertCurrent();
   session.assertNoFailures();
+
+  const needsPeerSharing =
+    Boolean(input.shareFoldersWithUserId) &&
+    datasetFolders.some((folder) => desiredPeerAccessLevel(folder) !== null);
+  if (input.shareFoldersWithUserId && needsPeerSharing) {
+    reportStep(progress, "Ensuring peer membership in organization");
+    await ensurePeerInMembersGroup(session, input.shareFoldersWithUserId);
+  }
 
   const totals = {
     calendars: 0,
