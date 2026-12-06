@@ -213,6 +213,21 @@ AdoptListedCreate ==
           /\ UNCHANGED <<serverClock, pendingMeta,
                           hydrateServerClock, hydratePreScanClock, opsLeft>>
 
+(* Abandoning a structurally refused move deletes the move intent and restores
+   parentId without a server change, clamping localClock when no work remains. *)
+AbandonMove ==
+  /\ pendingMove
+  /\ serverClock > 0
+  /\ LET nextPending == HasPendingWork(pendingMeta, pendingCreate, FALSE)
+     IN /\ pendingMove' = FALSE
+        /\ localClock' =
+             IF ~nextPending /\ ClampOnConflictSettlement
+               THEN serverClock
+               ELSE localClock
+        /\ pendingEditClock' = IF nextPending THEN pendingEditClock ELSE 0
+        /\ UNCHANGED <<serverClock, pendingMeta, pendingCreate,
+                        hydrateServerClock, hydratePreScanClock, opsLeft>>
+
 Idle == UNCHANGED vars
 
 Next ==
@@ -226,6 +241,7 @@ Next ==
   \/ CommitMetadataSync
   \/ SettleMetadataOnConflict
   \/ AdoptListedCreate
+  \/ AbandonMove
   \/ Idle
 
 Spec == Init /\ [][Next]_vars

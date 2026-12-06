@@ -26,6 +26,7 @@ acknowledgement must not overwrite a newer local edit clock.
 | `CommitMetadataSync` | [`prepareContainerMutationWrite`](../../packages/client-sdk/src/data/persistence/container-contents/containerMutationClock.ts) settling outgoing metadata updates without inventing a server container timestamp |
 | `SettleMetadataOnConflict` / `ClampOnConflictSettlement` | [`rejectMetadataMutationConflict`](../../packages/client-sdk/src/data/persistence/container-contents/containerMetadataMutationPersistence.ts) and [`settleStoredMetadataPendingUpdates`](../../packages/client-sdk/src/data/persistence/container-contents/containerMetadataMutationPersistence.ts) calling [`clampSettledContainerLocalUpdatedAt`](../../packages/client-sdk/src/data/persistence/container-contents/containerMutationClock.ts) |
 | `AdoptListedCreate` | [`markCreateIntentRevisionSynced`](../../packages/client-sdk/src/data/persistence/container-contents/containerIntentPersistence.ts) calling [`clampSettledContainerLocalUpdatedAtById`](../../packages/client-sdk/src/data/persistence/container-contents/containerMutationClock.ts) after settling a pending create |
+| `AbandonMove` | [`abandonStoredMoveIntentRevision`](../../packages/client-sdk/src/data/persistence/container-contents/containerMoveAbandonPersistence.ts) calling [`clampSettledContainerLocalUpdatedAtById`](../../packages/client-sdk/src/data/persistence/container-contents/containerMutationClock.ts) after dropping a structurally refused move |
 | `NoPhantomPendingWrite` | the `local_updated_at` and `server_updated_at` drift fallback branch of [`PENDING_WRITE_SOURCE_SQL`](../../packages/client-sdk/src/workflows/container-contents/pendingWrites/sources.ts) |
 
 Five registered negative controls each disable one guard:
@@ -40,13 +41,15 @@ Five registered negative controls each disable one guard:
 - `ProtectNewEditFromPreScanInTx = FALSE` trusts a clean pre-transaction
   hydration scan after a concurrent local edit landed, violating
   `PendingWorkPreservesClock`.
-- `ClampOnConflictSettlement = FALSE` settles the last pending update or create
-  intent on a conflict/adoption path without clamping `local_updated_at`,
-  violating `NoPhantomPendingWrite`.
+- `ClampOnConflictSettlement = FALSE` settles the last pending update, adopted
+  create, or abandoned move without clamping `local_updated_at`, violating
+  `NoPhantomPendingWrite`.
 
 The bounded configuration (`MaxClock = 3`, `MaxPendingMeta = 2`, `MaxOps = 3`)
-explores 9,899 generated states (1,122 distinct states, depth 7). The model
+explores 10,389 generated states (1,122 distinct states, depth 7). The model
 abstracts wall-clock and server timestamps as bounded naturals (`1..MaxClock`)
-with unconstrained skew between client and server clocks, and omits verified
-backwards-clock placement overrides (which replace both clocks together after
-checking the signed checkpoint) and multi-container interactions.
+with unconstrained skew between client and server clocks, assumes local edits
+(`LocalRename` and `LocalMove`) observe a monotonic client wall clock
+(`w >= localClock`), and omits verified backwards-clock placement overrides
+(which replace both clocks together after checking the signed checkpoint) and
+multi-container interactions.

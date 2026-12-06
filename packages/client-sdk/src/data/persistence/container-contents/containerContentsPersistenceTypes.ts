@@ -95,6 +95,12 @@ export interface SaveContainerOptions {
   verifiedPlacement?: AccessManifestCheckpoint | undefined;
   createIntent?: ContainerCreateIntentInput;
   stillCurrent?: (() => boolean) | undefined;
+  /**
+   * Local edit clock for direct saves (`saveContainer`, `commitHydratedContainer`).
+   * On `commitMetadataMutation` with `serverTimestamps` (and no new local write),
+   * the transaction resolves `local_updated_at` atomically against live queued
+   * updates and intents rather than trusting a pre-scanned value.
+   */
   localUpdatedAt?: string;
   moveIntent?: ContainerMoveIntentInput | undefined;
   serverTimestamps?:

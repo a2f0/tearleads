@@ -209,11 +209,12 @@ rules inside its SQLite transaction
   clock or a stale pre-transaction scan. If pending local work survives and
   `local_updated_at` is already newer than `server_updated_at`, that local edit
   clock is preserved.
-- **Metadata-only and conflict settlements never invent a server clock.** A
-  metadata sync pass supplies no container `server_updated_at`, so it preserves
-  `local_updated_at` while work remains and clamps `local_updated_at` back to
-  `server_updated_at` once the last pending metadata update settles (including
-  on CAS-conflict settlement and create adoption when no work remains).
+- **Metadata-only, conflict, and abandon settlements never invent a server
+  clock.** A metadata sync pass supplies no container `server_updated_at`, so
+  it preserves `local_updated_at` while work remains and clamps
+  `local_updated_at` back to `server_updated_at` once the last pending local
+  work clears (including on CAS-conflict settlement, create adoption, and
+  structurally refused move abandonment).
 
 The bounded interleavings are checked by
 [`ContainerClockDiscipline`](../../../formal/local-trust/ContainerClockDiscipline.md).

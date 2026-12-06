@@ -15,7 +15,7 @@ type CommitMetadataMutationInput = Parameters<
   ContainerContentsPersistence["commitMetadataMutation"]
 >[1];
 
-export function hasPendingContainerMetadataUpdates(
+function hasPendingContainerMetadataUpdates(
   tx: ClientSQLiteTransactionScope,
   containerId: string,
 ): Promise<boolean> {
@@ -25,7 +25,7 @@ export function hasPendingContainerMetadataUpdates(
   });
 }
 
-export async function hasPendingContainerStructuralIntent(
+async function hasPendingContainerStructuralIntent(
   tx: ClientSQLiteTransactionScope,
   containerId: string,
 ): Promise<boolean> {
@@ -196,38 +196,49 @@ export async function prepareContainerMutationWrite(input: {
   };
 }
 
-/**
- * When a conflict or adoption path settles the container's last queued work
- * without writing a full container row, clamp `local_updated_at` back to the
- * server clock so no phantom pending write survives.
- */
-export async function clampSettledContainerLocalUpdatedAt(
+async function clampContainerClockIfClean(
   tx: ClientSQLiteTransactionScope,
-  container: ContainerRecord,
-): Promise<ContainerRecord> {
-  const { localUpdatedAt, serverUpdatedAt } = container;
+  row: {
+    id: string;
+    localUpdatedAt?: string | null | undefined;
+    serverUpdatedAt?: string | null | undefined;
+  },
+): Promise<string | null> {
+  const { id, localUpdatedAt, serverUpdatedAt } = row;
   if (
     !serverUpdatedAt ||
     !localUpdatedAt ||
     localUpdatedAt <= serverUpdatedAt
   ) {
-    return container;
+    return null;
   }
   if (
-    (await hasPendingContainerMetadataUpdates(tx, container.id)) ||
-    (await hasPendingContainerStructuralIntent(tx, container.id))
+    (await hasPendingContainerMetadataUpdates(tx, id)) ||
+    (await hasPendingContainerStructuralIntent(tx, id))
   ) {
-    return container;
+    return null;
   }
   await tx
     .update(containers)
     .set({ localUpdatedAt: serverUpdatedAt })
-    .where(eq(containers.id, container.id))
+    .where(eq(containers.id, id))
     .run();
-  return {
-    ...container,
-    localUpdatedAt: serverUpdatedAt,
-  };
+  return serverUpdatedAt;
+}
+
+/**
+ * When a conflict, adoption, or move-abandon path settles the container's last
+ * queued work without writing a full container row, clamp `local_updated_at`
+ * back to the server clock so no phantom pending write survives.
+ */
+export async function clampSettledContainerLocalUpdatedAt(
+  tx: ClientSQLiteTransactionScope,
+  container: ContainerRecord,
+): Promise<ContainerRecord> {
+  const clamped = await clampContainerClockIfClean(tx, container);
+  return clamped === null
+    ? container
+    : { ...container, localUpdatedAt: clamped };
 }
 
 export async function clampSettledContainerLocalUpdatedAtById(
@@ -242,18 +253,10 @@ export async function clampSettledContainerLocalUpdatedAtById(
     .from(containers)
     .where(eq(containers.id, containerId))
     .limit(1);
-  if (!row?.serverUpdatedAt || row.localUpdatedAt <= row.serverUpdatedAt) {
-    return;
-  }
-  if (
-    (await hasPendingContainerMetadataUpdates(tx, containerId)) ||
-    (await hasPendingContainerStructuralIntent(tx, containerId))
-  ) {
-    return;
-  }
-  await tx
-    .update(containers)
-    .set({ localUpdatedAt: row.serverUpdatedAt })
-    .where(eq(containers.id, containerId))
-    .run();
+  if (!row) return;
+  await clampContainerClockIfClean(tx, {
+    id: containerId,
+    localUpdatedAt: row.localUpdatedAt,
+    serverUpdatedAt: row.serverUpdatedAt,
+  });
 }
