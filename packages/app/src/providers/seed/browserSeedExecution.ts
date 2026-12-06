@@ -288,6 +288,9 @@ async function writeLocalRefusalsOffline(input: {
   assertRunStillActive(sdk, signingFingerprint, scope, signal);
   const wasSyncEnabled = sdk.session.syncEnabled;
   const previousOrgId = sdk.session.organizationId;
+  // Remote and signed-in local-only runs require personal org to already be
+  // active; `switchedOrg` only triggers for unsigned local-only sessions where
+  // `organizationId` is null and the org ID was read from the local root node.
   const switchedOrg = target.organizationId !== previousOrgId;
   const coordinator = getOrCreateDomainSyncCoordinator(
     sdk.runtime.input().state.domainScope,

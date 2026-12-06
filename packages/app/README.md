@@ -127,7 +127,9 @@ The `app/seed` entry point exposes the shared browser-safe seeding primitives
 and Continuity / sync-refusal orchestration consumed by both the in-browser
 System Monitor Seed tab and the
 [CLI](../cli/README.md#seed-an-account-with-continuity), which also seeds the
-shared screenshots.
+shared screenshots. In the dual-pane demo profile, enabling peer folder sharing
+in the Seed tab also admits the verified peer to the owner's personal
+organization Members group when not already present.
 
 The `app/passcode` entry point exposes the passcode document kind, its field
 types, and the attribute row names, so the

@@ -10,6 +10,7 @@ import {
   useReducer,
   useRef,
 } from "react";
+import { useVerifiedPeerUserId } from "../../demo/useVerifiedPeerUserId";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import { useDatabase } from "../db/DatabaseProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
@@ -23,6 +24,7 @@ import {
 } from "./browserSeedExecution";
 import {
   INITIAL_SEED_RUNNER_STATE,
+  isSeedRunnerBusy,
   type SeedActionKind,
   type SeedRunnerEvent,
   type SeedRunnerState,
@@ -46,6 +48,7 @@ export interface SeedRunnerContextValue {
   readonly cancel: () => void;
   readonly continuityAssetsAvailable: boolean;
   readonly continuityBlockedReason: string | null;
+  readonly peerSharingSupported: boolean;
   readonly reset: () => void;
   readonly startContinuitySeed: (options?: StartContinuitySeedOptions) => void;
   readonly startSyncRefusalsSeed: (
@@ -54,6 +57,7 @@ export interface SeedRunnerContextValue {
   readonly state: SeedRunnerState;
   readonly syncRefusalsLocalBlockedReason: string | null;
   readonly syncRefusalsRemoteBlockedReason: string | null;
+  readonly verifiedPeerUserId: string | null;
 }
 
 interface ActiveSeedRun {
@@ -109,11 +113,11 @@ function useAbortSeedOnIdentityChange(
       return;
     }
     previousFingerprintRef.current = signingFingerprint;
-    // Abort the in-flight run and clear visible state immediately, while
-    // keeping `activeRunRef` populated until the aborted run's `finally`
-    // finishes settling so a new run cannot overlap its offline sync pause.
+    // Abort any in-flight run and move the machine into `settling` so UI
+    // controls remain disabled until the aborted run's cleanup settles back
+    // into `idle` — keeping state and `activeRunRef` in lockstep.
     activeRunRef.current?.controller.abort();
-    dispatch({ type: "reset" });
+    dispatch({ type: "identity-changed" });
   }, [activeRunRef, dispatch, signingFingerprint]);
 
   useEffect(() => {
@@ -160,8 +164,10 @@ function useSeedPreconditions(state: SeedRunnerState) {
     hasRoot: Boolean(runtime.auth.rootContainerId ?? sdk.session.containerId),
     inOtherOrganization,
   });
-  const isBusy = state.status === "running" || state.status === "cancelling";
+  const isBusy = isSeedRunnerBusy(state);
   const signingFingerprint = runtime.crypto.signingFingerprint;
+  const peerSharingSupported = hostConfig.profile.features.panePeerUserIds;
+  const verifiedPeerUserId = useVerifiedPeerUserId(peerSharingSupported);
 
   return useMemo(
     () => ({
@@ -172,9 +178,11 @@ function useSeedPreconditions(state: SeedRunnerState) {
       continuityAssetsAvailable,
       continuityAssetsUrl,
       continuityBlockedReason,
+      peerSharingSupported,
       signingFingerprint,
       syncRefusalsLocalBlockedReason,
       syncRefusalsRemoteBlockedReason: onlineBlockReason,
+      verifiedPeerUserId,
     }),
     [
       continuityAssetsAvailable,
@@ -182,8 +190,10 @@ function useSeedPreconditions(state: SeedRunnerState) {
       continuityBlockedReason,
       isBusy,
       onlineBlockReason,
+      peerSharingSupported,
       signingFingerprint,
       syncRefusalsLocalBlockedReason,
+      verifiedPeerUserId,
     ],
   );
 }
@@ -322,15 +332,15 @@ function useSeedActions(
   );
 
   const cancel = useCallback(() => {
-    if (!activeRunRef.current) return;
-    dispatch({ type: "cancel" });
-    activeRunRef.current.controller.abort();
+    const active = activeRunRef.current;
+    if (!active) return;
+    dispatch({ runId: active.runId, type: "cancel" });
+    active.controller.abort();
   }, [activeRunRef, dispatch]);
 
   const reset = useCallback(() => {
-    if (activeRunRef.current !== null) return;
     dispatch({ type: "reset" });
-  }, [activeRunRef, dispatch]);
+  }, [dispatch]);
 
   return { cancel, reset, startContinuitySeed, startSyncRefusalsSeed };
 }
@@ -364,6 +374,7 @@ export function SeedRunnerProvider({ children }: PropsWithChildren) {
       cancel,
       continuityAssetsAvailable: preconditions.continuityAssetsAvailable,
       continuityBlockedReason: preconditions.continuityBlockedReason,
+      peerSharingSupported: preconditions.peerSharingSupported,
       reset,
       startContinuitySeed,
       startSyncRefusalsSeed,
@@ -372,6 +383,7 @@ export function SeedRunnerProvider({ children }: PropsWithChildren) {
         preconditions.syncRefusalsLocalBlockedReason,
       syncRefusalsRemoteBlockedReason:
         preconditions.syncRefusalsRemoteBlockedReason,
+      verifiedPeerUserId: preconditions.verifiedPeerUserId,
     }),
     [
       cancel,

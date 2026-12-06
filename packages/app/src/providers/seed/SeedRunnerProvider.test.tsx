@@ -80,25 +80,19 @@ test(
       await probe.createNewIdentity?.();
     });
 
-    // Identity change aborts the active run and resets the machine to idle;
-    // any late settlement from the old runId is ignored.
+    // Identity change aborts the active run (entering `settling`) and returns
+    // to `idle` only once its cleanup finishes — ignoring any stale banner and
+    // restoring sync mode cleanly.
     await waitFor(
       () => {
         expect(probe.sdk?.identity.signingFingerprint).not.toBe(
           firstFingerprint,
         );
         expect(probe.runner?.state.status).toBe("idle");
+        expect(probe.sdk?.session.syncEnabled).toBe(true);
       },
       { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
     );
-
-    // Wait a tick for the aborted first run's rejection to flush and confirm
-    // the stale runId neither transitions state nor strands sync off.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
-    expect(probe.runner?.state.status).toBe("idle");
-    expect(probe.sdk?.session.syncEnabled).toBe(true);
 
     // A new run under the replacement identity starts and completes cleanly.
     await waitFor(

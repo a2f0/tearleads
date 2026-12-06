@@ -388,6 +388,8 @@ function createLocalSeedContext(session: SeedSession): {
   };
   assertActive();
   const rawExecSql = session.sdk.database.requireExecSql("seed-sync-refusals");
+  // Proxy preserves ExecSql's rowMode overloads while enforcing assertActive
+  // immediately before every SQLite statement.
   const execSql: ExecSql = new Proxy(rawExecSql, {
     apply(target, thisArg, args) {
       assertActive();

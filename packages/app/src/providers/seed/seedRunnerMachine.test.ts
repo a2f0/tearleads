@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   INITIAL_SEED_RUNNER_STATE,
+  isSeedRunnerBusy,
   transitionSeedRunner,
 } from "./seedRunnerMachine";
 
@@ -91,8 +92,15 @@ test("handles cancellation and reset transitions cleanly", () => {
     step: "Seeding note/0",
     type: "start",
   });
-  const cancelling = transitionSeedRunner(running, { type: "cancel" });
+  const cancelling = transitionSeedRunner(running, {
+    runId: 4,
+    type: "cancel",
+  });
   expect(cancelling.status).toBe("cancelling");
+  expect(transitionSeedRunner(running, { runId: 99, type: "cancel" })).toBe(
+    running,
+  );
+  expect(transitionSeedRunner(running, { type: "reset" })).toBe(running);
 
   const cancelled = transitionSeedRunner(cancelling, {
     runId: 4,
@@ -108,4 +116,43 @@ test("handles cancellation and reset transitions cleanly", () => {
   expect(transitionSeedRunner(cancelled, { type: "reset" })).toEqual(
     INITIAL_SEED_RUNNER_STATE,
   );
+});
+
+test("enters settling on identity change and stays busy until the aborted run finishes", () => {
+  const running = transitionSeedRunner(INITIAL_SEED_RUNNER_STATE, {
+    kind: "sync-refusals",
+    runId: 7,
+    step: "Writing local fixtures",
+    type: "start",
+  });
+  const settling = transitionSeedRunner(running, { type: "identity-changed" });
+  expect(settling).toEqual({ runId: 7, status: "settling" });
+  expect(isSeedRunnerBusy(settling)).toBe(true);
+
+  // Starting, resetting, or settling a different runId are ignored while settling.
+  expect(
+    transitionSeedRunner(settling, {
+      kind: "continuity",
+      runId: 8,
+      step: "Next run",
+      type: "start",
+    }),
+  ).toBe(settling);
+  expect(transitionSeedRunner(settling, { type: "reset" })).toBe(settling);
+  expect(
+    transitionSeedRunner(settling, {
+      runId: 6,
+      summary: "Stale",
+      type: "cancelled",
+    }),
+  ).toBe(settling);
+
+  // When the aborted run finally settles, state returns cleanly to idle.
+  expect(
+    transitionSeedRunner(settling, {
+      runId: 7,
+      summary: "Cancelled",
+      type: "cancelled",
+    }),
+  ).toEqual(INITIAL_SEED_RUNNER_STATE);
 });

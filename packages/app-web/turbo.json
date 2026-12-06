@@ -24,6 +24,7 @@
     "test": {
       "inputs": [
         "$TURBO_EXTENDS$",
+        "$TURBO_ROOT$/packages/app/package.json",
         "$TURBO_ROOT$/scripts/lib/withBuildInfoEnv.sh",
         "$TURBO_ROOT$/scripts/lib/packageVersions.ts"
       ]

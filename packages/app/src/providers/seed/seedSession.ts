@@ -90,6 +90,8 @@ export function sleepWithAbort(
 /**
  * Awaits a sync-coordinator `waitForIdle` call while racing `signal` so user
  * cancellation settles immediately instead of waiting for long sync timeouts.
+ * The underlying `waitForIdle` promise continues until idle or timeout and
+ * detaches its abort listener on settlement.
  */
 export async function waitForIdleWithAbort(
   waitForIdle: (options: { timeoutMs: number }) => Promise<boolean>,

@@ -8,10 +8,12 @@ import {
   MiniAppSection,
   MiniAppSectionHeading,
 } from "../../../components/mini-app/MiniAppLayout";
-import { useVerifiedPeerUserId } from "../../../demo/useVerifiedPeerUserId";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useSeedRunner } from "../../../providers/seed/SeedRunnerProvider";
-import type { SeedRunnerState } from "../../../providers/seed/seedRunnerMachine";
+import {
+  isSeedRunnerBusy,
+  type SeedRunnerState,
+} from "../../../providers/seed/seedRunnerMachine";
 import { peerPaneLabel, usePaneSide } from "../../../shell/pane/dual-pane";
 
 function ActiveSeedRunBanner({
@@ -76,6 +78,7 @@ function SeedRunStatusBanner({
 }) {
   switch (state.status) {
     case "idle":
+    case "settling":
       return null;
     case "running":
     case "cancelling":
@@ -193,9 +196,7 @@ export function SystemMonitorSeed() {
   const hostConfig = useAppHostConfig();
   const side = usePaneSide();
   const peerLabel = peerPaneLabel(side);
-  const peerSharingSupported = hostConfig.profile.features.panePeerUserIds;
   const requiresConfirmation = !hostConfig.profile.features.manualSeeding;
-  const peerUserId = useVerifiedPeerUserId(peerSharingSupported);
   const [shareWithPeer, setShareWithPeer] = useState(true);
   const shareCheckboxId = useId();
   const {
@@ -205,15 +206,17 @@ export function SystemMonitorSeed() {
     cancel,
     continuityAssetsAvailable,
     continuityBlockedReason,
+    peerSharingSupported,
     reset,
     startContinuitySeed,
     startSyncRefusalsSeed,
     state,
     syncRefusalsLocalBlockedReason,
     syncRefusalsRemoteBlockedReason,
+    verifiedPeerUserId: peerUserId,
   } = useSeedRunner();
 
-  const isRunning = state.status === "running" || state.status === "cancelling";
+  const isRunning = isSeedRunnerBusy(state);
 
   return (
     <div className="system-monitor-seed">

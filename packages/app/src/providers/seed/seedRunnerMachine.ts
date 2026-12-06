@@ -19,6 +19,11 @@ export type SeedRunnerState =
       readonly total?: number | undefined;
     }
   | {
+      /** Aborted by an identity change; stays busy until the old run's cleanup settles. */
+      readonly runId: number;
+      readonly status: "settling";
+    }
+  | {
       readonly details: readonly string[];
       readonly kind: SeedActionKind;
       readonly status: "completed";
@@ -49,7 +54,8 @@ export type SeedRunnerEvent =
       readonly total?: number | undefined;
       readonly type: "progress";
     }
-  | { readonly type: "cancel" }
+  | { readonly runId: number; readonly type: "cancel" }
+  | { readonly type: "identity-changed" }
   | {
       readonly details: readonly string[];
       readonly runId: number;
@@ -70,6 +76,19 @@ export type SeedRunnerEvent =
 
 export const INITIAL_SEED_RUNNER_STATE: SeedRunnerState = { status: "idle" };
 
+export function isSeedRunnerBusy(
+  state: SeedRunnerState,
+): state is Extract<
+  SeedRunnerState,
+  { status: "running" | "cancelling" | "settling" }
+> {
+  return (
+    state.status === "running" ||
+    state.status === "cancelling" ||
+    state.status === "settling"
+  );
+}
+
 function isActiveRun(
   state: SeedRunnerState,
   runId: number,
@@ -78,6 +97,48 @@ function isActiveRun(
     (state.status === "running" || state.status === "cancelling") &&
     state.runId === runId
   );
+}
+
+function isSettlingRun(state: SeedRunnerState, runId: number): boolean {
+  return state.status === "settling" && state.runId === runId;
+}
+
+type SeedSettlementEvent = Extract<
+  SeedRunnerEvent,
+  { type: "complete" | "cancelled" | "fail" }
+>;
+
+function transitionSettlement(
+  state: SeedRunnerState,
+  event: SeedSettlementEvent,
+): SeedRunnerState {
+  if (isSettlingRun(state, event.runId)) {
+    return INITIAL_SEED_RUNNER_STATE;
+  }
+  if (!isActiveRun(state, event.runId)) {
+    return state;
+  }
+  switch (event.type) {
+    case "complete":
+      return {
+        details: event.details,
+        kind: state.kind,
+        status: "completed",
+        summary: event.summary,
+      };
+    case "cancelled":
+      return {
+        kind: state.kind,
+        status: "cancelled",
+        summary: event.summary,
+      };
+    case "fail":
+      return {
+        error: event.error,
+        kind: state.kind,
+        status: "failed",
+      };
+  }
 }
 
 /**
@@ -91,62 +152,36 @@ export function transitionSeedRunner(
 ): SeedRunnerState {
   switch (event.type) {
     case "start":
-      if (state.status === "running" || state.status === "cancelling") {
-        return state;
-      }
-      return {
-        kind: event.kind,
-        runId: event.runId,
-        status: "running",
-        step: event.step,
-      };
+      return isSeedRunnerBusy(state)
+        ? state
+        : {
+            kind: event.kind,
+            runId: event.runId,
+            status: "running",
+            step: event.step,
+          };
     case "progress":
-      if (!isActiveRun(state, event.runId)) {
-        return state;
-      }
-      return {
-        ...state,
-        completed: event.completed,
-        step: event.step,
-        total: event.total,
-      };
+      return isActiveRun(state, event.runId)
+        ? {
+            ...state,
+            completed: event.completed,
+            step: event.step,
+            total: event.total,
+          }
+        : state;
     case "cancel":
-      if (state.status !== "running") {
-        return state;
-      }
-      return {
-        ...state,
-        status: "cancelling",
-      };
+      return state.status === "running" && state.runId === event.runId
+        ? { ...state, status: "cancelling" }
+        : state;
+    case "identity-changed":
+      return isSeedRunnerBusy(state)
+        ? { runId: state.runId, status: "settling" }
+        : INITIAL_SEED_RUNNER_STATE;
     case "complete":
-      if (!isActiveRun(state, event.runId)) {
-        return state;
-      }
-      return {
-        details: event.details,
-        kind: state.kind,
-        status: "completed",
-        summary: event.summary,
-      };
     case "cancelled":
-      if (!isActiveRun(state, event.runId)) {
-        return state;
-      }
-      return {
-        kind: state.kind,
-        status: "cancelled",
-        summary: event.summary,
-      };
     case "fail":
-      if (!isActiveRun(state, event.runId)) {
-        return state;
-      }
-      return {
-        error: event.error,
-        kind: state.kind,
-        status: "failed",
-      };
+      return transitionSettlement(state, event);
     case "reset":
-      return INITIAL_SEED_RUNNER_STATE;
+      return isSeedRunnerBusy(state) ? state : INITIAL_SEED_RUNNER_STATE;
   }
 }
