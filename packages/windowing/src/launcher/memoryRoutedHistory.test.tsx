@@ -30,8 +30,18 @@ const TEST_DEFINITION: LauncherDefinition = {
   order: ["explorer", "contacts", "notes"],
 };
 
+const browser = window as typeof window & {
+  happyDOM: { setURL: (url: string) => void };
+};
+const initialUrl = window.location.href;
+
+function setPath(path: string) {
+  browser.happyDOM.setURL(`http://localhost${path}`);
+}
+
 afterEach(() => {
   cleanup();
+  browser.happyDOM.setURL(initialUrl);
   window.history.replaceState(null, "", "/");
 });
 
@@ -110,6 +120,7 @@ function Probe({ onUpdate }: { onUpdate: (handle: NavigationHandle) => void }) {
 }
 
 test("memory-routed launchers navigate independently without mutating window.history and survive mode toggles", () => {
+  setPath("/app/notes");
   window.history.replaceState({ host: "keep" }, "", "/app/notes");
   const originalPush = window.history.pushState;
   const originalReplace = window.history.replaceState;
@@ -260,7 +271,7 @@ test("memory-routed launchers navigate independently without mutating window.his
 });
 
 test("memory routing defaults routeWindowEnabled to false in windowed mode", () => {
-  window.history.replaceState(null, "", "/app/notes");
+  setPath("/app/notes");
   let windowAppIds: Array<string | undefined> = [];
 
   function WindowProbe() {
