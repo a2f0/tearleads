@@ -94,6 +94,7 @@ export {
   type LauncherNavigationActions,
   LauncherNavigationProvider,
   type LauncherNavigationState,
+  type LauncherRoutingMode,
   useLauncherNavigationActions,
   useLauncherNavigationState,
   useMiniAppRouteSegments,
@@ -173,6 +174,7 @@ export {
   useContextMenuState,
 } from "./menu/useContextMenuState";
 export { useLongPress } from "./menu/useLongPress";
+export type { LauncherPlacement } from "./routed/launcherPlacement";
 export { RoutedPane, type RoutedPaneProps } from "./routed/RoutedPane";
 export {
   RoutedPaneOverlayHostProvider,

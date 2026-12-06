@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+} from "react";
 import type { RoutedLayoutTier } from "../launcher/useRoutedLayoutTier";
 import type { LauncherPlacement } from "./launcherPlacement";
 import {
@@ -12,23 +18,51 @@ export function invertBoolean(value: boolean): boolean {
   return !value;
 }
 
+function belongsToOtherRoutedPane(
+  node: EventTarget | null,
+  surface: HTMLElement | null,
+): boolean {
+  if (!(node instanceof Element)) {
+    return false;
+  }
+  const pane = node.closest(".routed-pane");
+  return pane !== null && pane !== surface;
+}
+
 // Listen on `window` (bubble phase) so any in-app modal or menu listening on
 // `document` handles Escape first and calls `preventDefault()`, preventing a
 // background shell overlay from stealing Escape or focus underneath a dialog.
-function useEscapeToDismissOverlay(open: boolean, onDismiss: () => void) {
+// Ignore events owned by another mounted routed pane or while this pane is
+// hidden, so side-by-side panes dismiss only their own active overlay.
+function useEscapeToDismissOverlay(
+  open: boolean,
+  onDismiss: () => void,
+  surfaceRef: RefObject<HTMLElement | null>,
+) {
   useEffect(() => {
     if (!open) {
       return;
     }
     const dismissOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) {
-        event.preventDefault();
-        onDismiss();
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
       }
+      const surface = surfaceRef.current;
+      if (surface?.hidden) {
+        return;
+      }
+      if (
+        belongsToOtherRoutedPane(event.target, surface) ||
+        belongsToOtherRoutedPane(document.activeElement, surface)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      onDismiss();
     };
     window.addEventListener("keydown", dismissOnEscape);
     return () => window.removeEventListener("keydown", dismissOnEscape);
-  }, [onDismiss, open]);
+  }, [onDismiss, open, surfaceRef]);
 }
 
 /**
@@ -43,6 +77,7 @@ export function useRoutedPaneOverlays({
   launcherPlacement,
   navigationRailExpanded,
   onToggleLauncherPlacement,
+  surfaceRef,
   tier,
 }: {
   hasSidebar: boolean;
@@ -50,6 +85,7 @@ export function useRoutedPaneOverlays({
   launcherPlacement: LauncherPlacement;
   navigationRailExpanded: boolean;
   onToggleLauncherPlacement: (wasOpen: boolean) => void;
+  surfaceRef: RefObject<HTMLElement | null>;
   tier: RoutedLayoutTier;
 }) {
   const [overlayState, dispatch] = useReducer(
@@ -84,10 +120,11 @@ export function useRoutedPaneOverlays({
     menuButtonRef.current?.focus();
   }, []);
 
-  useEscapeToDismissOverlay(drawerOpen, dismissDrawer);
+  useEscapeToDismissOverlay(drawerOpen, dismissDrawer, surfaceRef);
   useEscapeToDismissOverlay(
     tier === "mobile" && hasSidebar && sidebarExpanded,
     dismissSidebar,
+    surfaceRef,
   );
 
   const moveLauncher = () => {

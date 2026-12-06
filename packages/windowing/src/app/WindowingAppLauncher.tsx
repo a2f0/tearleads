@@ -1,5 +1,8 @@
 import { type PropsWithChildren, useMemo } from "react";
-import { LauncherNavigationProvider } from "../launcher/LauncherNavigationProvider";
+import {
+  LauncherNavigationProvider,
+  type LauncherRoutingMode,
+} from "../launcher/LauncherNavigationProvider";
 import type { LauncherDefinition } from "../launcher/launcherDefinition";
 import { WindowStateProvider } from "../window/WindowStateProvider";
 import { useWindowingApp } from "./WindowingAppProvider";
@@ -18,6 +21,11 @@ interface WindowingAppLauncherProps extends PropsWithChildren {
    * true; where several launchers share a page, enable it for one.
    */
   routeWindowEnabled?: boolean | undefined;
+  /**
+   * Where routed mode keeps navigation history (`"browser"` by default). Pass
+   * `"memory"` for side-by-side routed shells.
+   */
+  routing?: LauncherRoutingMode | undefined;
 }
 
 /**
@@ -30,6 +38,7 @@ export function WindowingAppLauncher({
   defaultWindowEnabled,
   definition,
   routeWindowEnabled,
+  routing,
 }: WindowingAppLauncherProps) {
   const { config, mode } = useWindowingApp();
   const placeWindow = useMemo(
@@ -44,6 +53,7 @@ export function WindowingAppLauncher({
         mode={mode}
         placeWindow={placeWindow}
         routeWindowEnabled={routeWindowEnabled}
+        routing={routing}
       >
         {children}
       </LauncherNavigationProvider>

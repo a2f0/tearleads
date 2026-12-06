@@ -2,10 +2,6 @@ import type { ReactNode, RefObject } from "react";
 import type { RoutedLayoutTier } from "../launcher/useRoutedLayoutTier";
 import { StartMenuButton } from "../menu/StartMenuButton";
 import type { LauncherPlacement } from "./launcherPlacement";
-import {
-  ROUTED_PANE_NAV_PANEL_ID,
-  ROUTED_PANE_SHEET_ID,
-} from "./RoutedPaneNav";
 
 interface RoutedPaneTaskBarProps {
   drawerOpen: boolean;
@@ -13,10 +9,13 @@ interface RoutedPaneTaskBarProps {
   launcherPlacement: LauncherPlacement;
   menuButtonRef: RefObject<HTMLButtonElement | null>;
   menuIcon: ReactNode;
+  navPanelId: string;
   onOpenStartMenuSettings?: (() => void) | undefined;
   onToggleDrawer: () => void;
   onToggleRail: () => void;
   railExpanded: boolean;
+  sheetId: string;
+  start?: ReactNode;
   tier: RoutedLayoutTier;
   tray: ReactNode;
 }
@@ -25,8 +24,9 @@ interface RoutedPaneTaskBarProps {
  * The routed shell's bottom taskbar — the routed counterpart of a desktop's
  * taskbar. Present in both tiers: the centered menu icon opens the launcher
  * sheet on mobile or in bottom mode, and reveals the rail in tablet side mode.
- * The corner hosts the tray. On mobile it hides while a text-editing control
- * has focus to leave room for the software keyboard.
+ * The leading slot holds optional host controls (such as a pane label or peer
+ * switcher), and the trailing corner hosts the tray. On mobile it hides while
+ * a text-editing control has focus to leave room for the software keyboard.
  */
 export function RoutedPaneTaskBar({
   drawerOpen,
@@ -34,10 +34,13 @@ export function RoutedPaneTaskBar({
   launcherPlacement,
   menuButtonRef,
   menuIcon,
+  navPanelId,
   onOpenStartMenuSettings,
   onToggleDrawer,
   onToggleRail,
   railExpanded,
+  sheetId,
+  start,
   tier,
   tray,
 }: RoutedPaneTaskBarProps) {
@@ -47,14 +50,13 @@ export function RoutedPaneTaskBar({
   // relationship wired regardless of open state. The tablet rail's
   // nav panel only exists while expanded, so reference it only then (mirroring
   // the rail toggle) rather than pointing aria-controls at an absent element.
-  const controls = usesSheet
-    ? ROUTED_PANE_SHEET_ID
-    : expanded
-      ? ROUTED_PANE_NAV_PANEL_ID
-      : undefined;
+  const controls = usesSheet ? sheetId : expanded ? navPanelId : undefined;
 
   return (
     <footer className="routed-pane-taskbar" hidden={hidden}>
+      {start != null && (
+        <div className="routed-pane-taskbar-start">{start}</div>
+      )}
       <StartMenuButton
         onOpenSettings={onOpenStartMenuSettings}
         aria-controls={controls}

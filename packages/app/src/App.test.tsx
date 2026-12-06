@@ -218,7 +218,7 @@ test("routed App boots from the Explorer home gate and navigates via the rail", 
       ).toBe("page");
       expect(view.getByRole("button", { name: "Hide Sidebar" })).toBeTruthy();
       const sidebar = view.container.querySelector<HTMLElement>(
-        "#routed-pane-sidebar",
+        ".routed-pane-sidebar",
       );
       if (!sidebar) {
         throw new Error("Expected routed pane sidebar to be mounted.");
@@ -227,7 +227,7 @@ test("routed App boots from the Explorer home gate and navigates via the rail", 
     });
 
     fireEvent.click(view.getByRole("button", { name: "Hide Sidebar" }));
-    expect(view.container.querySelector("#routed-pane-sidebar")).toBeNull();
+    expect(view.container.querySelector(".routed-pane-sidebar")).toBeNull();
     expect(
       view
         .getByRole("button", { name: "Show Sidebar" })
@@ -235,7 +235,7 @@ test("routed App boots from the Explorer home gate and navigates via the rail", 
     ).toBe("false");
 
     fireEvent.click(view.getByRole("button", { name: "Show Sidebar" }));
-    expect(view.container.querySelector("#routed-pane-sidebar")).toBeTruthy();
+    expect(view.container.querySelector(".routed-pane-sidebar")).toBeTruthy();
 
     // Key destruction belongs to the Identity Manager app, never the shell.
     expect(view.queryByRole("button", { name: "Destroy Key Pair" })).toBeNull();
