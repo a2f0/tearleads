@@ -67,9 +67,7 @@ export function ciScopes(
         ),
   );
   return {
-    core:
-      common ||
-      paths.some((path) => /^(packages\/tearleads-core\/)/.test(path)),
+    core: common || paths.some((path) => /^(packages\/core\/)/.test(path)),
     native:
       common ||
       paths.some(

@@ -1,7 +1,7 @@
 # Rust, WASM, and Protobuf standards
 
 This document defines the maintenance standards for the Rust, WebAssembly, and
-Protobuf core under [`packages/tearleads-core`](../../packages/tearleads-core/).
+Protobuf core under [`packages/core`](../../packages/core/).
 
 ## 1. Git, binary, and CI policy
 
@@ -10,7 +10,7 @@ Protobuf core under [`packages/tearleads-core`](../../packages/tearleads-core/).
   `*.wasm`) stay gitignored and are built from source in CI or local builds.
 - **Scoped CI (`core` job)**: [ci.yml](../../.github/workflows/ci.yml) runs the
   Rust, WASM, and Protobuf checks in its conditional `core` job whenever
-  [tearleads-core](../../packages/tearleads-core/) or shared toolchain files
+  [core](../../packages/core/) or shared toolchain files
   change, keeping TS-only pull requests free of Rust compilation overhead while
   gating `CI gate` on every core change.
 - **Disk space cleanup**: Rust `target/` and `wasm-pack` `pkg/` directories can
@@ -23,13 +23,13 @@ Protobuf core under [`packages/tearleads-core`](../../packages/tearleads-core/).
 - Pin Rust, `wasm-pack`, `binaryen` (`wasm-opt`), `buf`, and `cargo-deny` in
   root [`.mise.toml`](../../.mise.toml) and lock cross-platform checksums in
   [`mise.lock`](../../mise.lock) (format 4).
-- Commit [Cargo.lock](../../packages/tearleads-core/Cargo.lock) alongside
+- Commit [Cargo.lock](../../packages/core/Cargo.lock) alongside
   `bun.lock` for deterministic builds.
 
 ## 3. Rust linting and safety baseline
 
 Workspace-level lints live in
-[Cargo.toml](../../packages/tearleads-core/Cargo.toml) under `[workspace.lints]`
+[Cargo.toml](../../packages/core/Cargo.toml) under `[workspace.lints]`
 and every member crate opts in via `[lints] workspace = true`:
 
 - **Memory and panic safety**:
@@ -39,7 +39,7 @@ and every member crate opts in via `[lints] workspace = true`:
     `clippy::todo = "deny"`, `clippy::unimplemented = "deny"`,
     `clippy::exit = "deny"`, `clippy::mem_forget = "deny"`.
   - Test code receives ergonomic allowances via
-    [clippy.toml](../../packages/tearleads-core/clippy.toml)
+    [clippy.toml](../../packages/core/clippy.toml)
     (`allow-unwrap-in-tests = true`, etc.), never by weakening library crates.
 - **Pedantic and API hygiene**:
   - `clippy::all = "deny"`, `clippy::pedantic = "warn"` (enforced with
@@ -49,18 +49,18 @@ and every member crate opts in via `[lints] workspace = true`:
   - `clippy::dbg_macro = "deny"`, `clippy::print_stdout = "deny"`,
     `clippy::print_stderr = "deny"`.
 - **Dual-target Clippy**:
-  - Run `bun run --cwd packages/tearleads-core lint:rust` to check `rustfmt`,
+  - Run `bun run --cwd packages/core lint:rust` to check `rustfmt`,
     host `clippy --workspace --all-targets`, and
     `clippy -p tearleads-wasm --target wasm32-unknown-unknown`.
 - **Supply-chain and license hygiene (`deny.toml`)**:
-  - `bun run --cwd packages/tearleads-core lint:rust:deny` checks RustSec
+  - `bun run --cwd packages/core lint:rust:deny` checks RustSec
     advisories, an explicit OSI license allowlist, banned/wildcard dependencies,
     and crates.io-only sources.
 
 ## 4. WASM and Protobuf conventions
 
 - **Sans-I/O core**: keep domain logic in the
-  [tearleads-core crate](../../packages/tearleads-core/crates/tearleads-core/)
+  [tearleads-core crate](../../packages/core/crates/tearleads-core/)
   with zero WASM/JS/OS I/O dependencies so it tests natively at full speed,
   stays portable to native targets, and remains clean for formal verification
   (such as Lean 4 extraction).
@@ -76,7 +76,7 @@ and every member crate opts in via `[lints] workspace = true`:
   static `.wasm` import while web, Capacitor, Electrobun, and Bun hosts load
   from bytes or URL.
 - **Schema governance**: `buf lint` enforces Protobuf style;
-  [checkProtoGenerated.sh](../../packages/tearleads-core/scripts/checkProtoGenerated.sh)
+  [checkProtoGenerated.sh](../../packages/core/scripts/checkProtoGenerated.sh)
   verifies committed TypeScript bindings under
-  [generated](../../packages/tearleads-core/src/generated/) match
-  [proto](../../packages/tearleads-core/proto/).
+  [generated](../../packages/core/src/generated/) match
+  [proto](../../packages/core/proto/).

@@ -87,6 +87,12 @@ export const workspaceRegistry = [
     role: "client-runtime",
   },
   {
+    directory: "core",
+    key: "core",
+    packageName: "@tearleads/core",
+    role: "shared-library",
+  },
+  {
     directory: "crypto",
     key: "crypto",
     packageName: "@tearleads/crypto",
@@ -144,12 +150,6 @@ export const workspaceRegistry = [
     directory: "sqlite-worker",
     key: "sqliteWorker",
     packageName: "@tearleads/sqlite-worker",
-    role: "shared-library",
-  },
-  {
-    directory: "tearleads-core",
-    key: "tearleadsCore",
-    packageName: "@tearleads/tearleads-core",
     role: "shared-library",
   },
   {

@@ -57,7 +57,7 @@
   "fileSizes": {
     "dependency-cruiser.config.ts": {
       "lines": 522,
-      "bytes": 16524
+      "bytes": 16486
     },
     "docs/developer/client-sdk/public-api.md": {
       "lines": 856,

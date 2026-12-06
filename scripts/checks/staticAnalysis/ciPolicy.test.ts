@@ -128,7 +128,7 @@ test("selects native, proof, and infrastructure checks without skipping their de
     terraform: false,
   });
   expect(
-    ciScopes(["packages/tearleads-core/crates/tearleads-core/src/lib.rs"]).core,
+    ciScopes(["packages/core/crates/tearleads-core/src/lib.rs"]).core,
   ).toBe(true);
   expect(ciScopes(["packages/app-capacitor/ios/App/App.swift"]).native).toBe(
     true,

@@ -225,7 +225,7 @@ const baseConfig = {
       entry: ["tests/**/*.test.ts"],
       project: ["src/**/*.ts", "tests/**/*.ts"],
     },
-    "packages/tearleads-core": {
+    "packages/core": {
       entry: ["src/**/*.test.ts"],
       project: ["src/**/*.ts"],
       ignore: ["src/generated/**"],
@@ -422,7 +422,7 @@ const productionConfig = {
     },
     "packages/sqlite-instance": { project: productionProject },
     "packages/sqlite-worker": { project: productionProject },
-    "packages/tearleads-core": {
+    "packages/core": {
       project: [...productionProject, "!src/generated/**"],
       ignoreBinaries: ["protoc-gen-es"],
     },

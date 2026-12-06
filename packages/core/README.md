@@ -1,4 +1,4 @@
-# @tearleads/tearleads-core
+# @tearleads/core
 
 Sans-I/O Rust protocol and cryptography core cross-compiled to WebAssembly with
 Protobuf-generated TypeScript bindings.
@@ -17,13 +17,13 @@ Protobuf-generated TypeScript bindings.
 ## Commands
 
 ```sh
-bun run --cwd packages/tearleads-core generate:proto
-bun run --cwd packages/tearleads-core lint:proto
-bun run --cwd packages/tearleads-core lint:proto:fresh
-bun run --cwd packages/tearleads-core lint:rust
-bun run --cwd packages/tearleads-core lint:rust:deny
-bun run --cwd packages/tearleads-core build
-bun run --cwd packages/tearleads-core test:all
+bun run --cwd packages/core generate:proto
+bun run --cwd packages/core lint:proto
+bun run --cwd packages/core lint:proto:fresh
+bun run --cwd packages/core lint:rust
+bun run --cwd packages/core lint:rust:deny
+bun run --cwd packages/core build
+bun run --cwd packages/core test:all
 ```
 
 See [Rust repository standards](../../docs/developer/rust-standards.md) for the

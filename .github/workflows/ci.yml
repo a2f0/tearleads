@@ -483,10 +483,10 @@ jobs:
 
       - name: Lint Rust, Cargo advisories, and Protobuf
         run: |
-          bun run --cwd packages/tearleads-core lint:rust
-          bun run --cwd packages/tearleads-core lint:rust:deny
-          bun run --cwd packages/tearleads-core lint:proto
-          bun run --cwd packages/tearleads-core lint:proto:fresh
+          bun run --cwd packages/core lint:rust
+          bun run --cwd packages/core lint:rust:deny
+          bun run --cwd packages/core lint:proto
+          bun run --cwd packages/core lint:proto:fresh
 
       - name: Test Rust, build WASM, and run TypeScript bindings tests
-        run: bun run --cwd packages/tearleads-core test:all
+        run: bun run --cwd packages/core test:all
