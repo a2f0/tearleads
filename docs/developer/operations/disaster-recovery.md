@@ -50,10 +50,10 @@ key-value store, blob bucket, and realtime hub keep what they held.
 
 | Lost by the restore | Result | Scenario |
 | --- | --- | --- |
-| A committed edit | The writer's next edit is refused with `document_sync_dependency_uncommitted` and sends the lost operations again, so every device converges. Until then, fresh installs read the backup's text, a restart does not resend, and any other writer whose device read the lost edit is refused with `document_sync_peer_owned`. Those writers stay refused until the original writer edits again. | [`restoreLostWrite`](../../../packages/chaos-monkey/src/scenarios/restoreLostWrite.test.ts) |
+| A committed edit | The writer's next edit is refused with `document_sync_dependency_uncommitted` and sends the lost operations again, so every device converges. Until then, fresh installs read the backup's text, a restart does not resend, and any other writer whose device read the lost edit is refused with `document_sync_peer_owned`. Those writers stay refused until the original writer edits again. If the dropped edit also rotated the document's content-key epoch (such as the first write after a revocation), the writer's next edit hits `409 Document content-key bundle missing` then `400` and wedges that writer on the document. | [`restoreLostWrite`](../../../packages/chaos-monkey/src/scenarios/restoreLostWrite.test.ts) |
 | A revocation | The server grants the revoked reader again. The revoking device records `rollback` incidents and can neither write the folder nor revoke again. Every device that never saw the revocation, including any fresh install, writes to the restored grant, and the revoked reader reads it, with no incident anywhere. A fresh install can revoke again; the original device then records `equivocation` and stays stranded. | [`restoreRevocation`](../../../packages/chaos-monkey/src/scenarios/restoreRevocation.test.ts) |
 | A group member removal | As for a revocation, and the removing device can no longer load its organization's groups. Re-applying the removal from a fresh install is untested. | [`restoreRevocation`](../../../packages/chaos-monkey/src/scenarios/restoreRevocation.test.ts) |
-| Discovery positions | The publication counter rewinds. A reader that listed documents after the backup point never lists documents published at positions it already passed, even after a restart; a fresh install lists them. | [`restoreDiscovery`](../../../packages/chaos-monkey/src/scenarios/restoreDiscovery.test.ts) |
+| Discovery positions | The publication counter rewinds. Without operator action, a reader that listed documents after the backup point never lists documents published at positions it already passed, even after a restart; a fresh install lists them. Rotating `drizzle.discovery_cursor_key` right after the restore invalidates stale cursors so existing readers replay discovery from the start and see newly created documents without a restart or fresh install. | [`restoreDiscovery`](../../../packages/chaos-monkey/src/scenarios/restoreDiscovery.test.ts), [`cursorHmacRotation`](../../../packages/chaos-monkey/src/scenarios/cursorHmacRotation.test.ts) |
 | A document created after the backup point | The document is gone. Its creator keeps a local copy but treats the API's `404` as a deletion without a signed purge proof and cannot write it back. | [`restoreDiscovery`](../../../packages/chaos-monkey/src/scenarios/restoreDiscovery.test.ts) |
 | An account registered after the backup point | The account's device cannot sign in again (`Unknown fingerprint`). | [`restoreAccount`](../../../packages/chaos-monkey/src/scenarios/restoreAccount.test.ts) |
 
@@ -85,8 +85,11 @@ If a restore is unavoidable:
 4. Tell users whose documents were created after the backup point that the
    server no longer holds them. Their local copies cannot be written back; the
    content can only be copied into a new document.
-5. Expect existing readers to miss documents created soon after the restore. A
-   fresh install sees them.
+5. Rotate `drizzle.discovery_cursor_key` immediately after the restore
+   ([`cursorHmacRotation`](../../../packages/chaos-monkey/src/scenarios/cursorHmacRotation.test.ts))
+   so existing readers' rewound cursors fail decryption and replay discovery
+   from the start; without rotating it, existing readers miss documents created
+   soon after the restore until a fresh install.
 
 ## Other losses
 
@@ -94,8 +97,8 @@ If a restore is unavoidable:
 | --- | --- | --- |
 | Key-value store | Every session and remembered two-factor device is gone. Each device's next request is refused with `session_refresh_required`, and a device whose user has no second factor signs in again with its own keys and continues, losing nothing. A user with two-factor turned on is signed out on every device (`two_factor_required`) until they enter a code; edits made meanwhile stay on the device and land once they do. | [`keyValueStoreLoss`](../../../packages/chaos-monkey/src/scenarios/keyValueStoreLoss.test.ts) |
 | Blob bytes | Attachment rows and bindings survive. Devices that downloaded an attachment keep it, but none uploads it again: a fresh install is refused with `409 Blob bytes not found` and never shows it. Document text is unaffected. | [`blobLoss`](../../../packages/chaos-monkey/src/scenarios/blobLoss.test.ts) |
-| Realtime hub | Open WebSockets drop; devices still sync by pulling, as every default bob-and-alice scenario does. *Untested:* reconnection. | None |
-| Document sync cursor HMAC key | *Untested:* what devices do with cursors signed under a key the API no longer holds. | None |
+| Realtime hub | Open WebSockets close (`1012`) and all server-side interest state is wiped. Devices keep syncing by pull while disconnected, then mint a fresh ticket, reconnect, re-declare interest (the fresh hub authorizes only currently readable folders, dropping any revoked during the outage), and resume live hints with no incident. If the key-value store is lost at the same time, devices first renew sessions (`session_refresh_required`) and then reconnect cleanly. | [`realtimeHubLoss`](../../../packages/chaos-monkey/src/scenarios/realtimeHubLoss.test.ts) |
+| Document sync cursor HMAC key | In-flight multi-page pulls fail with `409 document_sync_state_stale`, discard the stale continuation, and restart pagination under the new key without a restart or security incident. Stored `access_manifests.verification_mac` markers are retired and transparently re-verified and re-stamped on demand. | [`cursorHmacRotation`](../../../packages/chaos-monkey/src/scenarios/cursorHmacRotation.test.ts) |
 | `TWO_FACTOR_SECRET_KEY` | It seals authenticator secrets and keys recovery-code hashes. Never rotate it on a live tier: no enrolled user could answer a second factor ([infrastructure](../infrastructure.md#infrastructure-lifecycle)). | None |
 
 ## A compromised API or database
@@ -106,6 +109,15 @@ record a typed incident. They do not detect denial of service, omission, split
 views between devices, replay to a device without a checkpoint, or identity
 keys substituted on first contact
 ([security guarantees](../../security-guarantees/overview.md#short-answer)).
+Per-device transport split views established by
+[`splitView`](../../../packages/chaos-monkey/src/scenarios/splitView.test.ts)
+behave accordingly: update omission corrupts no local plaintext, records no
+false incidents, and converges on CRDT merge once honest serving resumes;
+pre-revocation manifest replay is caught with `rollback` by a checkpointed
+device (which refuses to write to the rolled-back grant and recovers without a
+restart once honest, keeping the incident on its ledger), while an
+uncheckpointed fresh install cannot detect replay by design, corrupts nothing,
+and converges once honest.
 Rows changed below the API behave this way, as
 [`rowTampering`](../../../packages/chaos-monkey/src/scenarios/rowTampering.test.ts)
 establishes:

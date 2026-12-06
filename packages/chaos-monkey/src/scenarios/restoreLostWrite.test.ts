@@ -74,3 +74,34 @@ test("gap (#3625): a restore-lost edit blocks other writers until its writer edi
   expect(merged).toContain("alice");
   expect(merged).toContain("bob");
 }, 120_000);
+
+// Gap (#3625) discovered by seeded chaos run (seed=7777): when the edit lost
+// to a restore also rotated the document's content-key epoch (for example the
+// first write after a revocation), the writer's local state is already at the
+// new epoch while the restored API only holds the older epoch. The writer's
+// next edit hits `409 Document content-key bundle missing`, resends without
+// the opening signed content-key bundle, and is refused with `400`, wedging
+// the writer on that document.
+test("gap (#3625): a restore that drops a content-key-rotating edit wedges the writer", async () => {
+  world = await World.create();
+  const { alice, bob, folder, document, aliceDevice } =
+    await sharedFolder(world);
+  await world.revoke(alice, folder, bob);
+  const backup = await snapshotDatabase();
+
+  // First write after revocation rotates the document DEK to epoch 2.
+  await world.editDocument(alice, document, "seed\nrekeyed lost\n");
+  expect(await world.contentKeyEpoch(alice, document)).toBe(2);
+  await restoreDatabase(backup);
+
+  await expect(
+    world.editDocument(alice, document, "seed\nrekeyed lost\nafter restore\n"),
+  ).rejects.toThrow(
+    "Opening a document content-key epoch requires a signed content-key bundle",
+  );
+  const freshAlice = await world.newDevice(alice);
+  expect(await readText(freshAlice, world.documentRef(document))).toBe(
+    "seed\n",
+  );
+  expect(aliceDevice.incidents).toEqual([]);
+}, 120_000);

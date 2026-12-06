@@ -240,3 +240,51 @@ test("buildPrincipalMutationRuntimeScope falls back to device key and fingerprin
     sqlite.close();
   }
 });
+
+test("runtime API custody rebinds when deviceSigner changes across hydration or session renewal", async () => {
+  const fixture = await principalMutationJournalFixture();
+  const sqlite = await createTestExecSql("principal-scope-device-signer");
+  let scope: PrincipalMutationRuntimeScope = {
+    ...fixture.scope,
+    database: {},
+    deviceSigner: null,
+    generation: 1,
+    execSql: sqlite.execSql,
+    signingKeyPair: fixture.signingKeyPair,
+  };
+  const api = new ApiClient(fixture.scope.identityTrustDomain);
+  const custody = createPrincipalMutationApiCustody({
+    api,
+    readScope: () => scope,
+  });
+  try {
+    const initial = custody.bind();
+    expect(custody.bind()).toBe(initial);
+
+    scope = {
+      ...scope,
+      deviceSigner: {
+        deviceId: "11111111-1111-4111-8111-111111111111",
+        fingerprint: "a".repeat(64),
+      },
+    };
+    const hydrated = custody.bind();
+    expect(hydrated).not.toBe(initial);
+    expect(custody.bind()).toBe(hydrated);
+
+    scope = {
+      ...scope,
+      deviceSigner: {
+        deviceId: "22222222-2222-4222-8222-222222222222",
+        fingerprint: "b".repeat(64),
+      },
+    };
+    const rotated = custody.bind();
+    expect(rotated).not.toBe(hydrated);
+
+    scope = { ...scope, deviceSigner: null };
+    expect(custody.bind()).not.toBe(rotated);
+  } finally {
+    sqlite.close();
+  }
+});

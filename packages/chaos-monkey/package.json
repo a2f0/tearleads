@@ -5,6 +5,7 @@
   "license": "UNLICENSED",
   "type": "module",
   "scripts": {
+    "fuzz": "bun test src/scenarios/seededFaultRunner.test.ts",
     "test": "bun test src --parallel=4"
   },
   "devDependencies": {

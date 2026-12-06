@@ -72,17 +72,41 @@ access manifest's signed state.
 starting point (Alice shares a folder with one document with Bob, who has read
 it) and reads each device's incident and refusal codes.
 
+[`src/harness/serverFaults.ts`](src/harness/serverFaults.ts) restarts the API's
+realtime gateway (`dropRealtimeHub`), rotates `DOCUMENT_SYNC_CURSOR_HMAC_KEY`
+on both the live API runtime and `process.env`, rotates
+`drizzle.discovery_cursor_key`, and inspects stored
+`access_manifests.verification_mac` markers.
+
+[`src/harness/realtimeClient.ts`](src/harness/realtimeClient.ts) opens
+authenticated server-events WebSockets via the SDK's `requestWebSocketTicket`
+and `openServerEventsSocket` APIs for hub-loss and reconnect scenarios.
+
+[`src/harness/splitViewProxy.ts`](src/harness/splitViewProxy.ts) rewrites
+per-device transport responses to withhold document updates or substitute
+captured pre-revocation writer-projection items while preserving wire-schema
+validity.
+
+[`src/harness/seededFaults.ts`](src/harness/seededFaults.ts) and
+[`src/harness/seededFaultActions.ts`](src/harness/seededFaultActions.ts) run
+deterministic PRNG-driven sequences interleaving access-control mutations,
+edits, restarts, and recoverable faults against `AccessModel`.
+
 ## Scenarios
 
 | Scenario | Establishes |
 | --- | --- |
-| `restoreLostWrite` | A restore that drops a committed edit: the writer's next edit is refused with `document_sync_dependency_uncommitted` and sends the lost operations again, so every device converges. Gap: a restart does not send them, and another writer who read them is refused with `document_sync_peer_owned` until the original writer edits. |
+| `restoreLostWrite` | A restore that drops a committed edit: the writer's next edit is refused with `document_sync_dependency_uncommitted` and sends the lost operations again, so every device converges. Gaps: a restart does not send them; another writer who read them is refused with `document_sync_peer_owned` until the original writer edits; and if the dropped edit also rotated the document's content-key epoch, the writer's next edit hits `409 Document content-key bundle missing` then `400` and wedges that writer. |
 | `restoreRevocation` | Gaps: a restore that undoes a revocation leaves the revoking device with `rollback` incidents, unable to write the folder or revoke again; any device that never saw the revocation writes to the restored grant, and the revoked reader reads it. Undoing a group removal leaves the removing device unable to load its organization's groups. A fresh install re-applies the revocation, after which the original device records `equivocation` and stays stranded. |
 | `restoreDiscovery` | Gaps: discovery positions rewind with the database, so an existing reader never lists documents published at positions it already passed, even after a restart; a document created after the backup point is gone, and its creator cannot write it back without a signed purge proof. |
 | `restoreAccount` | Gap: an account registered after the backup point cannot sign in again. |
 | `keyValueStoreLoss` | Every session is gone: each device's next request is refused with `session_refresh_required`, and the device signs in again with its own keys and continues, with no incident. Remembered two-factor devices are gone too, so a two-factor user is signed out (`two_factor_required`) until they enter a code; edits made meanwhile land once they do. |
 | `blobLoss` | Gap: devices that downloaded an attachment keep it, but none uploads it again; a fresh install is refused with `409 Blob bytes not found` and never shows it, while the document's text keeps syncing. |
 | `rowTampering` | A corrupted update's ciphertext or a tampered access manifest: devices that already hold the content are unaffected; a fresh install records `invalid_shape` or `hash_mismatch`, shows none of the damaged state, and converges without a restart once the row is repaired. |
+| `realtimeHubLoss` | Dropping `RealtimeHub` closes every open WebSocket (`1012`) and wipes interest state: devices keep syncing by pull while offline, then mint a fresh ticket, reconnect, re-declare interest (excluding folders revoked during the outage), and resume live hints with no incident. Combined with a key-value store wipe, devices renew sessions (`session_refresh_required`) and reconnect cleanly. |
+| `cursorHmacRotation` | Rotating `DOCUMENT_SYNC_CURSOR_HMAC_KEY` mid-pull fails the next page with `409 document_sync_state_stale`, restarts pagination under the new key without a restart or incident, and transparently re-verifies and re-stamps `access_manifests.verification_mac` markers. Rotating `drizzle.discovery_cursor_key` right after a database restore recovers existing readers from discovery rewind without fresh installs. |
+| `splitView` | Per-device update omission corrupts no local plaintext, records no false incident, and converges on CRDT merge once honest serving resumes. Per-device pre-revocation manifest replay is caught with `rollback` by a checkpointed device (refusing to write to the rolled-back grant and recovering without a restart once honest); an uncheckpointed fresh install cannot detect replay by design, corrupts nothing, and converges once honest. |
+| `seededFaultRunner` | Deterministic seeded fuzzer interleaving random shares, revokes, groups, links, edits, restarts, and recoverable faults (KV wipe, cursor HMAC rotation, hub restart, update tampering + repair, lost-edit DB restore) against `AccessModel`. Also pins a gap discovered by `seed=2026`: linking a document in a revoke-rotated folder before an edit heals its stale content-key bundle fails with a false `invalid_shape document.link` incident. |
 
 ## Running
 
@@ -94,3 +118,9 @@ The SDK resolves from `packages/client-sdk/dist`; `check:package` builds it
 first. After a build, `bun run --cwd packages/chaos-monkey test` runs the
 scenarios alone. Set `HARNESS_TRACE=1` to print each operation and every
 request the API refuses, as in bob-and-alice.
+
+To replay or widen a specific seeded chaos run:
+
+```sh
+CHAOS_SEED=4242 CHAOS_STEPS=20 bun run --cwd packages/chaos-monkey fuzz
+```
