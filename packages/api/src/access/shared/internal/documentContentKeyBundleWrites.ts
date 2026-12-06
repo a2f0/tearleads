@@ -51,6 +51,8 @@ export interface StoreDocumentContentKeyBundleInput {
     | undefined;
   readonly documentId: string;
   readonly contentKeyEpoch: number;
+  /** Refuse rotation when the latest stored targets are still current (`document.link`). */
+  readonly forbidRotationWhenTargetsCurrent?: boolean | undefined;
   readonly linkSetManifestHash: string;
   readonly predecessorBridge?:
     | DocumentContentKeyPredecessorBridge

@@ -118,6 +118,7 @@ function readDocumentLinkSetPreviousEpoch(
 async function buildDocumentLinkSetMutationPlan(
   input: BuildDocumentLinkSetMutationPlanInput & {
     contentKey?: Uint8Array | undefined;
+    contentKeyRotated: boolean;
     priorEntries?:
       | readonly VerifiedDocumentContentKeyKeyringEntry[]
       | undefined;
@@ -152,9 +153,11 @@ async function buildDocumentLinkSetMutationPlan(
   const targetHash = await computeDocumentContentKeyTargetHash(
     targetState.targets,
   );
+  const { contentKeyRotated } = input;
   const resolved = await resolveLinkSetBundleArtifacts({
     ...input,
     authorizingContainerPathRefs: eventPlan.authorizingContainerPathRefs,
+    contentKeyRotated,
     manifestHash,
     organizationId,
     providedArtifacts: input.contentKeyArtifacts,
@@ -180,8 +183,8 @@ async function buildDocumentLinkSetMutationPlan(
       contentKeyBundle: linkSetContentKeyBundleRequest({
         ...resolved,
         contentKeyEpoch: input.contentKeyEpoch,
+        contentKeyRotated,
         manifestHash,
-        operation: input.operation,
         targetEnvelopes: mergeTargetEnvelopes(
           targetState.targets,
           input.targetEnvelopes,
@@ -216,7 +219,12 @@ async function resolveLinkSetContentKeyState(input: {
     input.collectedKeks.predecessorFailuresByEpochId,
     input.collectedKeks.unattributedPredecessorFailuresByContainerId,
   );
-  const contentKeyRotated = input.operation === "unlink";
+  // Unlinks always rotate the content key, and links rotate when healing a
+  // stale content-key bundle whose stored targets predate a container KEK
+  // rotation (for example after a folder revocation before any edit).
+  const contentKeyRotated =
+    input.operation === "unlink" ||
+    input.writerProjection.contentKeyBundleStale === true;
   const contentKey = contentKeyRotated
     ? (input.contentKey ?? crypto.getRandomValues(new Uint8Array(32)))
     : currentContentKey;
@@ -235,8 +243,8 @@ async function resolveLinkSetContentKeyState(input: {
         writerAuthorization: input.writerAuthorization,
       })
     : undefined;
-  // A link carries the existing envelopes forward at the same epoch; an
-  // unlink rotates to a fresh key at the next one.
+  // A healthy link carries existing envelopes forward at the same epoch; an
+  // unlink or a stale-bundle healing link rotates to a fresh key at the next.
   const contentKeyEpoch =
     input.writerProjection.contentKeyBundle.contentKeyEpoch +
     (contentKeyRotated ? 1 : 0);
@@ -290,6 +298,7 @@ async function verifyLinkSetMaterializationInputs(
   const principalPolicyCache: PrincipalPolicyCache = new Map();
   let writerAuthorization: DocumentWriterProjectionAuthorization | undefined;
   await assertDocumentWriterProjectionConsistent(input.writerProjection, {
+    allowStaleContentKeyBundle: true,
     execSql: input.execSql,
     onVerifiedAuthorization: (authorization) => {
       writerAuthorization = authorization;
@@ -358,6 +367,7 @@ export async function buildMaterializedDocumentLinkSetMutationPlan(
   const targetEnvelopes = await buildLinkSetTargetEnvelopes(input, {
     contentKey,
     contentKeyEpoch,
+    contentKeyRotated,
     knownContainerKeks: targetKeks,
     targetState,
   });
@@ -372,6 +382,7 @@ export async function buildMaterializedDocumentLinkSetMutationPlan(
       documentId: input.writerProjection.documentId,
     }),
     contentKeyEpoch,
+    contentKeyRotated,
     eventId: input.eventId,
     operation: input.operation,
     priorEntries,

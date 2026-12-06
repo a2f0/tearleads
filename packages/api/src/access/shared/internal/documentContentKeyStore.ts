@@ -266,6 +266,7 @@ const documentContentKeyStore = createContentKeyStore<
   prepareStore: async ({ currentTargets, input, latestBundle }) => {
     const plan = planDocumentContentKeyEpoch({
       contentKeyEpoch: input.contentKeyEpoch,
+      forbidRotationWhenTargetsCurrent: input.forbidRotationWhenTargetsCurrent,
       latestContentKeyEpoch: latestBundle?.contentKeyEpoch ?? null,
       latestTargetsStillCurrent: () =>
         latestBundle === null ||

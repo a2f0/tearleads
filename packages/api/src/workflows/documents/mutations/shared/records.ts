@@ -125,6 +125,7 @@ export function toStoredContentKeyBundleInput(
     readonly actorUserId: string;
     readonly executor: DatabaseSession;
     readonly expectedAuthorizingManifestHashes?: readonly string[] | undefined;
+    readonly forbidRotationWhenTargetsCurrent?: boolean | undefined;
   },
 ) {
   return {
@@ -136,6 +137,9 @@ export function toStoredContentKeyBundleInput(
                 expectedAuthorizingManifestHashes:
                   context.expectedAuthorizingManifestHashes,
               }
+            : {}),
+          ...(context.forbidRotationWhenTargetsCurrent
+            ? { forbidRotationWhenTargetsCurrent: true }
             : {}),
           resolveSignerPublicKey: (signer: {
             readonly deviceName: string;

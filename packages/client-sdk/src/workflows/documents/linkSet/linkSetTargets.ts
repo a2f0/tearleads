@@ -36,7 +36,9 @@ export function deriveDocumentLinkSetTargetState(input: {
   targetContainerProjection: ContainerWriterProjectionResponse;
   writerProjection: DocumentWriterProjectionResponse;
 }): DocumentLinkSetTargetState {
-  const currentTargets = currentDocumentTargets(input.writerProjection);
+  const currentTargets = currentDocumentTargets(input.writerProjection, {
+    allowStaleContentKeyBundle: true,
+  });
   const currentLinkedContainerIds = readLinkedContainerIdsFromDocumentManifest(
     input.writerProjection,
   );
@@ -164,6 +166,7 @@ export async function buildLinkSetTargetEnvelopes(
   wrap: {
     contentKey: Uint8Array;
     contentKeyEpoch: number;
+    contentKeyRotated: boolean;
     knownContainerKeks: ReadonlyMap<string, Uint8Array>;
     targetState: DocumentLinkSetTargetState;
   },
@@ -174,7 +177,7 @@ export async function buildLinkSetTargetEnvelopes(
     documentId: input.writerProjection.documentId,
     knownContainerKeks: wrap.knownContainerKeks,
   };
-  if (input.operation === "link") {
+  if (input.operation === "link" && !wrap.contentKeyRotated) {
     return [
       ...input.writerProjection.contentKeyBundle.targets,
       ...(await wrapDocumentContentKeyForTargets({
@@ -187,15 +190,30 @@ export async function buildLinkSetTargetEnvelopes(
       })),
     ];
   }
+  const linkedTargets =
+    input.operation === "link"
+      ? [
+          ...verifiedDocumentWrapTargets({
+            linkedContainerIds: readLinkedContainerIdsFromDocumentManifest(
+              input.writerProjection,
+            ),
+            serverTargets: wrap.targetState.currentTargets,
+            writerProjection: input.writerProjection,
+          }),
+          deriveDocumentTargetWithPublicKeyFromProjection(
+            input.targetContainerProjection,
+          ),
+        ]
+      : verifiedDocumentWrapTargets({
+          linkedContainerIds: wrap.targetState.linkedContainerIds,
+          serverTargets: wrap.targetState.targets,
+          writerProjection: input.writerProjection,
+        });
   return wrapDocumentContentKeyForTargets({
     ...sealing,
     // The rotated key is wrapped only to verified current heads of the
-    // remaining linked containers, never to a server-listed epoch.
-    targets: verifiedDocumentWrapTargets({
-      linkedContainerIds: wrap.targetState.linkedContainerIds,
-      serverTargets: wrap.targetState.targets,
-      writerProjection: input.writerProjection,
-    }),
+    // resulting linked containers, never to stale or unverified server epochs.
+    targets: linkedTargets,
   });
 }
 

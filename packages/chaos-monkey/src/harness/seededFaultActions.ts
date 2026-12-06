@@ -162,10 +162,6 @@ export function pushDocumentLinkCandidates(
   const linkable: Array<{ doc: SharedDocument; folder: Folder }> = [];
   const unlinkable: Array<{ doc: SharedDocument; folder: Folder }> = [];
   for (const doc of state.documents) {
-    // Gap (#3625): `linkSet` currently rejects `contentKeyBundleStale: true`
-    // with a false `invalid_shape document.link` incident until a write heals
-    // the document's content-key bundle (pinned separately).
-    if (state.staleBundleDocs.has(doc.documentId)) continue;
     const linked = state.world.model.documentContainers(doc.documentId);
     for (const folder of state.folders) {
       if (!linked.includes(folder.id)) {
@@ -181,6 +177,7 @@ export function pushDocumentLinkCandidates(
       async run() {
         const { doc, folder } = state.rng.pick(linkable);
         await state.world.linkDocument(state.alice, doc, folder);
+        state.staleBundleDocs.delete(doc.documentId);
         return `linkDocument(${doc.documentId.slice(0, 8)} -> ${folder.name})`;
       },
     });
@@ -191,6 +188,7 @@ export function pushDocumentLinkCandidates(
       async run() {
         const { doc, folder } = state.rng.pick(unlinkable);
         await state.world.unlinkDocument(state.alice, doc, folder);
+        state.staleBundleDocs.delete(doc.documentId);
         return `unlinkDocument(${doc.documentId.slice(0, 8)} -x ${folder.name})`;
       },
     });
