@@ -163,8 +163,12 @@ export async function createDocumentRowsIfAbsent(input: {
   return true;
 }
 
+const CLEARED_RESTORED_FROM_BACKUP_SQL = sql<number>`CASE WHEN ${documents.syncFailureCode} = 'remotely_purged' THEN ${documents.restoredFromBackup} ELSE 0 END`;
+
 export async function saveDocumentRows(input: {
   attachmentNames?: string | undefined;
+  /** Clears `restored_from_backup` once the server proves the document is live. */
+  clearRestoredFromBackup?: boolean;
   /** Clears the recorded sync failure in the same guarded upsert. */
   clearSyncFailure?: boolean;
   document: StoredDocumentRecord;
@@ -172,26 +176,32 @@ export async function saveDocumentRows(input: {
   updatedAt: string;
 }): Promise<boolean> {
   const { document, tx, updatedAt } = input;
+  const clearRestored =
+    input.clearRestoredFromBackup === true || input.clearSyncFailure === true;
   const baseRow = toDocumentRecordRow({ document, updatedAt });
   const documentRow = {
     ...baseRow,
     ...(input.clearSyncFailure ? CLEARED_DOCUMENT_SYNC_FAILURE : {}),
   };
-  const conflictSet = input.clearSyncFailure
-    ? {
-        ...baseRow,
-        restoredFromBackup: sql<number>`CASE WHEN ${documents.syncFailureCode} = 'remotely_purged' THEN ${documents.restoredFromBackup} ELSE 0 END`,
-        syncFailureAttemptedAt: sql<
-          string | null
-        >`CASE WHEN ${documents.syncFailureCode} = 'remotely_purged' THEN ${documents.syncFailureAttemptedAt} ELSE NULL END`,
-        syncFailureCode: sql<
-          string | null
-        >`CASE WHEN ${documents.syncFailureCode} = 'remotely_purged' THEN ${documents.syncFailureCode} ELSE NULL END`,
-        syncFailureMessage: sql<
-          string | null
-        >`CASE WHEN ${documents.syncFailureCode} = 'remotely_purged' THEN ${documents.syncFailureMessage} ELSE NULL END`,
-      }
-    : baseRow;
+  const conflictSet = {
+    ...baseRow,
+    ...(clearRestored
+      ? { restoredFromBackup: CLEARED_RESTORED_FROM_BACKUP_SQL }
+      : {}),
+    ...(input.clearSyncFailure
+      ? {
+          syncFailureAttemptedAt: sql<
+            string | null
+          >`CASE WHEN ${documents.syncFailureCode} = 'remotely_purged' THEN ${documents.syncFailureAttemptedAt} ELSE NULL END`,
+          syncFailureCode: sql<
+            string | null
+          >`CASE WHEN ${documents.syncFailureCode} = 'remotely_purged' THEN ${documents.syncFailureCode} ELSE NULL END`,
+          syncFailureMessage: sql<
+            string | null
+          >`CASE WHEN ${documents.syncFailureCode} = 'remotely_purged' THEN ${documents.syncFailureMessage} ELSE NULL END`,
+        }
+      : {}),
+  };
   // The recovery-generation fence rides on the upsert: a stored row from a
   // newer recovery generation is left untouched and returns no row, so a
   // stale writer skips the projection writes without a separate read.
@@ -252,6 +262,17 @@ function documentRowsByColumnShape(
   return shapes;
 }
 
+function batchDocumentConflictSet(
+  columns: Record<string, SQLiteColumn>,
+  row: UpsertRow,
+  clearRestoredFromBackup: boolean | undefined,
+): Record<string, SQL> {
+  const set = excludedSet(columns, row);
+  return clearRestoredFromBackup
+    ? { ...set, restoredFromBackup: CLEARED_RESTORED_FROM_BACKUP_SQL }
+    : set;
+}
+
 /**
  * `saveDocumentRows` for documents with DISTINCT local ids, as multi-row
  * statements: one fenced documents upsert per chunk and row shape, then the
@@ -260,6 +281,7 @@ function documentRowsByColumnShape(
  * exactly as the single-row upsert does.
  */
 export async function saveDocumentRowsBatch(input: {
+  clearRestoredFromBackup?: boolean;
   entries: ReadonlyArray<{ document: StoredDocumentRecord; updatedAt: string }>;
   tx: ClientSQLiteTransactionScope;
 }): Promise<Set<string>> {
@@ -271,7 +293,11 @@ export async function saveDocumentRowsBatch(input: {
   for (const rows of shapes.values()) {
     const [first] = rows;
     if (!first) continue;
-    const set = excludedSet(documentColumns, first);
+    const set = batchDocumentConflictSet(
+      documentColumns,
+      first,
+      input.clearRestoredFromBackup,
+    );
     for (const chunk of chunks(rows, sqliteInsertBatchSize(documents))) {
       const returned = await tx
         .insert(documents)

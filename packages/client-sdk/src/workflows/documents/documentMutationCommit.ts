@@ -60,6 +60,7 @@ export interface PersistDocumentStateInput
       >[1]["attachmentStaging"]
     | undefined;
   canStartDurableMutation?: (() => boolean) | undefined;
+  clearRestoredFromBackup?: boolean | undefined;
   clearSyncFailure?: boolean | undefined;
   commitSideEffect?: (transactionExecSql: ExecSql) => Promise<void>;
   committedVersions?: readonly string[] | undefined;
@@ -427,6 +428,7 @@ async function commitOnePreparedDocumentMutation(input: {
       ),
       attachmentRemoval: persistInput.attachmentRemoval,
       attachmentStaging: persistInput.attachmentStaging,
+      clearRestoredFromBackup: persistInput.clearRestoredFromBackup,
       clearSyncFailure: persistInput.clearSyncFailure,
       committedVersions: persistInput.committedVersions,
       document: record,

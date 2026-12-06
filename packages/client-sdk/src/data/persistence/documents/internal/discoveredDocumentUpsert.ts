@@ -123,7 +123,14 @@ async function upsertDiscoveredDocumentWithExec(
     options: existingDocument ? undefined : { updatedAt: input.createdAt },
     tx,
   });
-  if (!(await saveDocumentRows({ document: nextDocument, tx, updatedAt }))) {
+  if (
+    !(await saveDocumentRows({
+      clearRestoredFromBackup: true,
+      document: nextDocument,
+      tx,
+      updatedAt,
+    }))
+  ) {
     throw fenceSkippedError();
   }
   return toDocumentSummary(nextDocument, updatedAt);
@@ -310,6 +317,7 @@ export async function upsertDiscoveredDocumentsInTransaction(
     ]),
   );
   const saved = await saveDocumentRowsBatch({
+    clearRestoredFromBackup: true,
     entries: [...planned.values()],
     tx,
   });

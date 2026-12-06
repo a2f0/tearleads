@@ -5,7 +5,10 @@ import {
   DocumentContainerProjectionRepository,
   deleteDocumentPlacements,
 } from "../../data/persistence/container-contents/documentContainerProjectionPersistence";
-import { sqlDocumentsPersistence } from "../../data/persistence/documents/documentsPersistence";
+import {
+  sqlDocumentsPersistence,
+  upsertDiscoveredDocuments,
+} from "../../data/persistence/documents/documentsPersistence";
 import { settleVerifiedRemoteDocumentPurge } from "../../data/persistence/documents/internal/documentDeletionPersistence";
 import { DocumentRecordRepository } from "../../data/persistence/documents/records";
 import { KeyingCheckpointRepository } from "../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
@@ -302,6 +305,54 @@ test("restoring a pre-purge backup onto a device holding purge checkpoints detac
       localId: "local-live",
     });
     expect(liveRow?.restoredFromBackup).toBe(true);
+  } finally {
+    source.close();
+    target.close();
+  }
+});
+
+test("verified live container discovery clears restored_from_backup on never-opened documents so later intentional purges wipe cleanly", async () => {
+  const source = await seedSourceDatabase();
+  const target = await createTestExecSql("backup-purge-recovery-never-opened");
+  try {
+    const backup = await readBackupDatabase({ execSql: source.execSql });
+    await restoreBackupDatabase({ execSql: target.execSql, ...backup });
+
+    // Container discovery observes `remote-live` as a verified live document
+    // without the user ever opening or syncing its document store.
+    await upsertDiscoveredDocuments(target.execSql, [
+      {
+        accessEpoch: 1,
+        containerId: "folder-1",
+        createdAt: T0,
+        documentId: "remote-live",
+        effectiveAccessLevel: "admin",
+        linkedContainerIds: ["folder-1"],
+      },
+    ]);
+
+    const liveRow = await new DocumentRecordRepository(
+      target.execSql,
+    ).loadDocumentRecord({
+      appKind: DOCUMENTS_APP_KIND,
+      localId: "local-live",
+    });
+    expect(liveRow?.restoredFromBackup).toBeUndefined();
+
+    // A later intentional purge wipes the clean never-opened copy normally.
+    const liveBefore = await sqlDocumentsPersistence.loadDocument(
+      target.execSql,
+      "local-live",
+    );
+    if (!liveBefore) throw new Error("Expected restored live document");
+    expect(
+      await settleVerifiedRemoteDocumentPurge(
+        target.execSql,
+        liveBefore,
+        async () => undefined,
+        deleteDocumentPlacements,
+      ),
+    ).toEqual({ outcome: "deleted" });
   } finally {
     source.close();
     target.close();

@@ -136,6 +136,7 @@ function documentSyncSaveOptions(
 ): SaveDocumentRecordOptions {
   return {
     acceptedPendingUpdateIds: syncAttempt.synced.settledPendingUpdateIds,
+    clearRestoredFromBackup: true,
     clearSyncFailure: shouldClearDocumentSyncFailureAfterPass(
       syncAttempt.synced,
       syncAttempt.outgoingUpdateCount,

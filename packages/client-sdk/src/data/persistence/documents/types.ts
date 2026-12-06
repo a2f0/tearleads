@@ -161,6 +161,7 @@ export interface DocumentsPersistence
       attachmentNames?: string;
       attachmentRemoval?: AttachmentRemovalRows | undefined;
       attachmentStaging?: AttachmentStagingRows | undefined;
+      clearRestoredFromBackup?: boolean | undefined;
       clearSyncFailure?: boolean | undefined;
       /**
        * Versions this settlement saw the server hold: the spans of the

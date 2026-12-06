@@ -2,8 +2,9 @@ import {
   DOCUMENTS_APP_KIND,
   REMOTELY_PURGED_BACKUP_PRESERVED_MESSAGE,
 } from "../../../documents/documentConstants";
+import { readRowString } from "../../../sqlite/rows/sqlRowReaders";
 import { sqliteRowsPerStatement } from "../../../sqlite/sqliteBindBudget";
-import type { ExecSql, SqlRow } from "../../../sqlite/sqlSchema";
+import type { ExecSql } from "../../../sqlite/sqlSchema";
 
 const REQUIRED_DOCUMENTS_COLUMNS = [
   "app_kind",
@@ -26,11 +27,6 @@ const DOCUMENT_STORE_SIDE_TABLES = [
 
 const IN_CLAUSE_BATCH_SIZE = Math.max(1, sqliteRowsPerStatement(1) - 8);
 
-function readString(row: SqlRow, key: string): string {
-  const value = row[key];
-  return typeof value === "string" ? value : "";
-}
-
 function chunks<T>(values: ReadonlyArray<T>, size: number): T[][] {
   const result: T[][] = [];
   for (let offset = 0; offset < values.length; offset += size) {
@@ -46,7 +42,7 @@ async function readTableColumns(
   const rows = await execSql("SELECT name FROM pragma_table_info(?)", [
     tableName,
   ]);
-  return new Set(rows.map((row) => readString(row, "name")).filter(Boolean));
+  return new Set(rows.map((row) => readRowString(row, "name")).filter(Boolean));
 }
 
 async function listExistingTables(
@@ -60,7 +56,7 @@ async function listExistingTables(
         AND name IN (${placeholders})`,
     [...tableNames],
   );
-  return new Set(rows.map((row) => readString(row, "name")).filter(Boolean));
+  return new Set(rows.map((row) => readRowString(row, "name")).filter(Boolean));
 }
 
 async function deleteRowsByColumn(input: {
@@ -182,8 +178,8 @@ async function detachPurgedBackupDocuments(input: {
     readonly organizationId: string;
   }> = [];
   for (const row of remoteRows) {
-    const localId = readString(row, "local_id");
-    const documentId = readString(row, "document_id");
+    const localId = readRowString(row, "local_id");
+    const documentId = readRowString(row, "document_id");
     const organizationId = input.purgedOrganizationByDocumentId.get(documentId);
     if (localId && documentId && organizationId !== undefined) {
       matched.push({ documentId, localId, organizationId });

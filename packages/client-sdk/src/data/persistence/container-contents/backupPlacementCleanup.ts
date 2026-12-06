@@ -1,6 +1,7 @@
+import { readRowString } from "../../sqlite/rows/sqlRowReaders";
 import { LOCAL_INTENT_LANES } from "../../sqlite/schema/localIntentSchema";
 import { sqliteRowsPerStatement } from "../../sqlite/sqliteBindBudget";
-import type { ExecSql, SqlRow } from "../../sqlite/sqlSchema";
+import type { ExecSql } from "../../sqlite/sqlSchema";
 
 const PLACEMENT_TABLES = [
   "document_container_projection",
@@ -9,11 +10,6 @@ const PLACEMENT_TABLES = [
 ] as const;
 
 const IN_CLAUSE_BATCH_SIZE = Math.max(1, sqliteRowsPerStatement(1) - 4);
-
-function readString(row: SqlRow, key: string): string {
-  const value = row[key];
-  return typeof value === "string" ? value : "";
-}
 
 function chunks<T>(values: ReadonlyArray<T>, size: number): T[][] {
   const result: T[][] = [];
@@ -42,7 +38,7 @@ export async function deleteRestoredPurgedDocumentPlacements(
     [...PLACEMENT_TABLES],
   );
   const tables = new Set(
-    rows.map((row) => readString(row, "name")).filter(Boolean),
+    rows.map((row) => readRowString(row, "name")).filter(Boolean),
   );
   const hasProjections = tables.has("document_container_projection");
   const hasIntents = tables.has("local_intents");
