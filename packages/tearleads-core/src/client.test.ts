@@ -26,6 +26,12 @@ describe("TearleadsCoreClient over Rust WASM + Protobuf", () => {
   });
 
   test("computes domain-separated canonical envelope hashes", () => {
+    const hello = new TextEncoder().encode("hello");
+    const kat = client.canonicalEnvelopeHash("tearleads.envelope", 1, hello);
+    expect(kat.hex).toBe(
+      "1a795630a2278a362a7e9cce2ef47fa0888709c418bd0aa6380249382e1b1662",
+    );
+
     const payload = new TextEncoder().encode("tearleads payload");
     const v1 = client.canonicalEnvelopeHash("tearleads.envelope", 1, payload);
     const v2 = client.canonicalEnvelopeHash("tearleads.envelope", 2, payload);
@@ -203,5 +209,16 @@ describe("TearleadsCoreClient over Rust WASM + Protobuf", () => {
 
     const decapsulated = client.mlKem1024Decapsulate(ciphertext, secretKey);
     expect(decapsulated).toEqual(sharedSecret);
+
+    // Default encapsulation generates fresh 32-byte randomness each call.
+    const encA = client.mlKem1024Encapsulate(publicKey);
+    const encB = client.mlKem1024Encapsulate(publicKey);
+    expect(encA.ciphertext).not.toEqual(encB.ciphertext);
+    expect(client.mlKem1024Decapsulate(encA.ciphertext, secretKey)).toEqual(
+      encA.sharedSecret,
+    );
+    expect(client.mlKem1024Decapsulate(encB.ciphertext, secretKey)).toEqual(
+      encB.sharedSecret,
+    );
   });
 });

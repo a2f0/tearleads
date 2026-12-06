@@ -11,8 +11,8 @@ make a check required.
 requires lint, the protocol models, workspace builds, TypeScript, package
 tests, the web build, the web E2E suite, Postgres concurrency, and Windows CEF
 persistence to pass. It also waits for
-native purchase bridge compiles, Lean proofs, and Terraform checks when their
-paths change.
+native purchase bridge compiles, Lean proofs, Rust/WASM core checks, and
+Terraform checks when their paths change.
 The platform workflows are reusable and keep their standalone manual dispatch
 entry points. `Lint` passes pull-request names to
 `agent-tool branch check --pre-push` as stdin ref tuples, so the policy also

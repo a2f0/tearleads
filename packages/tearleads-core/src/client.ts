@@ -272,16 +272,25 @@ export class TearleadsCoreClient {
       throw unexpectedPayloadError(response);
     }
 
-    if (response.payload.value.results.length !== items.length) {
+    const results = response.payload.value.results;
+    if (results.length !== items.length) {
       throw new TearleadsCoreError(
         ErrorCode.INTERNAL,
-        `batch verification returned ${response.payload.value.results.length} results for ${items.length} items`,
+        `batch verification returned ${results.length} results for ${items.length} items`,
+      );
+    }
+
+    const expectedAllValid = results.every(Boolean);
+    if (response.payload.value.allValid !== expectedAllValid) {
+      throw new TearleadsCoreError(
+        ErrorCode.INTERNAL,
+        "batch verification allValid flag disagreed with per-item results",
       );
     }
 
     return {
       allValid: response.payload.value.allValid,
-      results: response.payload.value.results,
+      results,
     };
   }
 
@@ -307,15 +316,16 @@ export class TearleadsCoreClient {
 
   mlKem1024Encapsulate(
     publicKey: Uint8Array,
-    seed: Uint8Array,
+    seed?: Uint8Array,
   ): MlKem1024EncapsulateResult {
+    const resolvedSeed = seed ?? crypto.getRandomValues(new Uint8Array(32));
     const response = this.#call(
       create(CoreRequestSchema, {
         payload: {
           case: "mlKem1024Encapsulate",
           value: create(MlKem1024EncapsulateRequestSchema, {
             publicKey,
-            seed,
+            seed: resolvedSeed,
           }),
         },
       }),

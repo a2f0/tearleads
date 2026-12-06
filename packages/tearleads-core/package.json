@@ -19,6 +19,7 @@
     "lint:rust:clippy": "cargo clippy --workspace --all-targets -- -D warnings",
     "lint:rust:clippy:wasm": "cargo clippy -p tearleads-wasm --target wasm32-unknown-unknown -- -D warnings",
     "lint:rust:deny": "GIT_CONFIG_GLOBAL=/dev/null cargo-deny check",
+    "lint:rust:deny:offline": "cargo-deny check bans licenses sources",
     "test:rust": "cargo test --workspace",
     "test:ts": "bun test src",
     "test:all": "bun run test:rust && bun run build && bun run test:ts"

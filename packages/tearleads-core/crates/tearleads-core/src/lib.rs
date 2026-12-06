@@ -313,6 +313,10 @@ mod tests {
     #[test]
     fn canonical_envelope_hash_separates_domains_and_versions() {
         let a = canonical_envelope_hash("tearleads.envelope", 1, b"hello").unwrap();
+        assert_eq!(
+            encode_lower_hex(&a),
+            "1a795630a2278a362a7e9cce2ef47fa0888709c418bd0aa6380249382e1b1662"
+        );
         let b = canonical_envelope_hash("tearleads.envelope", 2, b"hello").unwrap();
         let c = canonical_envelope_hash("tearleads.other", 1, b"hello").unwrap();
         assert_ne!(a, b);
