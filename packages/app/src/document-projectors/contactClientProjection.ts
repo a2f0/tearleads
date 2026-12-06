@@ -7,8 +7,6 @@ import {
 import { contactProjection } from "./contactProjectionSchema";
 import { createDocumentSqlProjection } from "./createDocumentSqlProjection";
 
-export { contactProjection };
-
 export const contactClientProjection: DocumentClientProjectionDefinition =
   createDocumentSqlProjection(
     contactProjection,

@@ -93,6 +93,12 @@ function normalizePredicate(
     },
   );
 
+  // Only split and reorder plain conjunctions; predicates with `or` or
+  // `between` compare verbatim after identifier/whitespace normalization.
+  if (/\b(?:or|between)\b/.test(normalized)) {
+    return [normalized];
+  }
+
   return normalized
     .split(/\s+and\s+/)
     .map((conjunct) => unwrapParens(conjunct))
@@ -136,16 +142,9 @@ function matchesKey(
   const itemWhere = match[3];
   return keys.some(
     (key) =>
-      sameColumns(key.columns, resolvedNames) &&
+      sameStrings(key.columns, resolvedNames) &&
       samePredicate(key.where, itemWhere, columns),
   );
-}
-
-function sameColumns(
-  left: readonly string[],
-  right: readonly string[],
-): boolean {
-  return sameStrings(left, right);
 }
 
 /** The opening code span of each `Indexes:` item that names no declared key. */

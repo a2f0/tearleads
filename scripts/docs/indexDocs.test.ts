@@ -25,6 +25,12 @@ const keys: readonly DeclaredKey[] = [
     columns: ["organization_id"],
     where: '"parent_id" is null and "system_slot" is null',
   },
+  {
+    name: "objects_or_idx",
+    columns: ["object_id"],
+    where:
+      '"parent_id" is null or "system_slot" is null and "object_id" is not null',
+  },
 ];
 
 function unmatched(...items: string[]): string[] {
@@ -60,6 +66,7 @@ describe("unmatchedIndexItems", () => {
         "- `(organizationId, systemSlot) where systemSlot is null` inverts the predicate.",
         "- `(organizationId, systemSlot) where parentId is not null` names the wrong column.",
         "- `organizationId where parentId and systemSlot are not null` inverts shorthand.",
+        "- `objectId where objectId is not null and parentId is null or systemSlot is null` misorders `or`.",
         "- `(organizationId, objectId) where objectId is not null` adds one.",
         "- `missingColumn` names no column.",
         "- Prose without a code span.",
@@ -71,6 +78,7 @@ describe("unmatchedIndexItems", () => {
       "`(organizationId, systemSlot) where systemSlot is null`",
       "`(organizationId, systemSlot) where parentId is not null`",
       "`organizationId where parentId and systemSlot are not null`",
+      "`objectId where objectId is not null and parentId is null or systemSlot is null`",
       "`(organizationId, objectId) where objectId is not null`",
       "`missingColumn`",
       "- Prose without a code span.",

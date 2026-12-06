@@ -1,7 +1,7 @@
 /**
  * Generates the database schema references the website renders:
  * docs/database/postgres.json (the API's Postgres tables) and
- * docs/database/sqlite.json (the client SDK's SQLite tables).
+ * docs/database/sqlite.json (the client SDK's and host app's SQLite tables).
  *
  * Each owning package describes its tables from their Drizzle definitions
  * (`bun run schema:describe`); this joins that with the comments the schema
@@ -100,7 +100,6 @@ export const databaseSources: readonly DatabaseSource[] = [
     sources: [
       "packages/client-sdk/src/data/sqlite/schema/*.ts",
       "packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts",
-      "packages/app/src/document-projectors/*Schema.ts",
     ],
     extraSchemaSources: ["packages/app/src/document-projectors/*Schema.ts"],
     output: "docs/database/sqlite.json",
@@ -185,9 +184,15 @@ export interface DeclaredTable extends TableComments {
   readonly file: string;
 }
 
+function allSourcePatterns(
+  source: Pick<DatabaseSource, "sources" | "extraSchemaSources">,
+): readonly string[] {
+  return [...source.sources, ...(source.extraSchemaSources ?? [])];
+}
+
 function declaredTables(source: DatabaseSource): Map<string, DeclaredTable> {
   const declared = new Map<string, DeclaredTable>();
-  for (const file of scanSourceFiles(source.sources)) {
+  for (const file of scanSourceFiles(allSourcePatterns(source))) {
     const text = readFileSync(resolve(repositoryRoot, file), "utf8");
     for (const table of schemaComments(file, text)) {
       if (declared.has(table.key)) {
@@ -313,7 +318,10 @@ function referenceTable(
  * constraint the table lacks, and a table on only one side.
  */
 export function buildReference(
-  source: Pick<DatabaseSource, "id" | "title" | "sources" | "output">,
+  source: Pick<
+    DatabaseSource,
+    "id" | "title" | "sources" | "extraSchemaSources" | "output"
+  >,
   description: Description,
   declared: ReadonlyMap<string, DeclaredTable>,
 ): string {
@@ -326,7 +334,7 @@ export function buildReference(
     const declaration = declared.get(key);
     if (declaration === undefined) {
       problems.push(
-        `${table.name} is not declared in ${source.sources.join(", ")}`,
+        `${table.name} is not declared in ${allSourcePatterns(source).join(", ")}`,
       );
       return [];
     }
