@@ -13,6 +13,10 @@ import { captureContinuityScope } from "../../document-types/continuity/continui
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
 import { runBrowserSyncRefusalsSeed } from "./browserSeedExecution";
 import { createLiveSeedSession } from "./liveSeedSession";
+import {
+  createSeedRunTraceEmitter,
+  SEED_RUN_TRACE_PATTERN,
+} from "./seedRunTrace";
 import { isSeedAbortError, waitForIdleWithAbort } from "./seedSession";
 
 async function createInMemorySdk(
@@ -59,7 +63,9 @@ test("createLiveSeedSession diffs failures against a run-start baseline", async 
     metrics.begin(fingerprint, createDocumentOperation)("failed");
 
     const controller = new AbortController();
+    const recordedExpected: string[] = [];
     const session = createLiveSeedSession({
+      onExpectedFailure: (reason) => recordedExpected.push(reason),
       sdk,
       signal: controller.signal,
     });
@@ -68,6 +74,7 @@ test("createLiveSeedSession diffs failures against a run-start baseline", async 
     // Expected seed failure during the run is tolerated once recorded.
     metrics.begin(fingerprint, createDocumentOperation)("failed");
     session.recordExpectedSeedFailure("verified purge");
+    expect(recordedExpected).toEqual(["verified purge"]);
     expect(() => session.assertNoFailures()).not.toThrow();
 
     // An additional unexpected failure during the run throws.
@@ -88,13 +95,28 @@ test("runBrowserSyncRefusalsSeed writes 16 local fixtures idempotently, refreshe
     sdk.session.setSyncEnabled(true);
 
     const controller = new AbortController();
+    const traceLines: string[] = [];
     const first = await runBrowserSyncRefusalsSeed({
       includeRemote: false,
       sdk,
       signal: controller.signal,
+      trace: createSeedRunTraceEmitter({
+        emit: (line) => traceLines.push(line),
+        kind: "sync-refusals",
+        runId: 1,
+      }),
     });
 
     expect(first.summary).toContain("16 local fixtures");
+    expect(traceLines).toEqual([
+      "seed run=1 kind=sync-refusals phase=account-ready",
+      "seed run=1 kind=sync-refusals phase=local-fixtures-done",
+      "seed run=1 kind=sync-refusals phase=refreshing",
+      "seed run=1 kind=sync-refusals summary remote=false fixtures=16",
+    ]);
+    for (const line of traceLines) {
+      expect(line).toMatch(SEED_RUN_TRACE_PATTERN);
+    }
     expect(sdk.session.syncEnabled).toBe(true);
 
     const tree = await openReadyContainerTree(sdk, captureContinuityScope(sdk));

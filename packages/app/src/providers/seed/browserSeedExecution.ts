@@ -13,6 +13,7 @@ import { createContinuityAssetFetcher } from "./continuityAssetFetcher";
 import { createLiveSeedSession } from "./liveSeedSession";
 import { deriveSeedUuid } from "./seedAccount";
 import { seedContinuityOwner } from "./seedContinuityOwner";
+import type { SeedRunTraceEmitter } from "./seedRunTrace";
 import {
   type SeedProgressCallback,
   type SeedSession,
@@ -66,12 +67,13 @@ export interface RunBrowserContinuitySeedInput {
   readonly sdk: Tearleads;
   readonly shareFoldersWithUserId?: string | null | undefined;
   readonly signal: AbortSignal;
+  readonly trace?: SeedRunTraceEmitter | undefined;
 }
 
 export async function runBrowserContinuitySeed(
   input: RunBrowserContinuitySeedInput,
 ): Promise<BrowserSeedOutcome> {
-  const { log, onProgress, sdk, signal } = input;
+  const { log, onProgress, sdk, signal, trace } = input;
   throwIfSeedAborted(signal);
   onProgress?.({ step: "Downloading and verifying Continuity dataset" });
   const reader =
@@ -79,14 +81,29 @@ export async function runBrowserContinuitySeed(
     createContinuityAssetFetcher(input.continuityAssetsUrl, signal);
   const assets = await loadContinuityAssetsFromReader(reader);
   throwIfSeedAborted(signal);
+  trace?.phase("assets-loaded");
 
-  const session = createLiveSeedSession({ log, sdk, signal });
+  const session = createLiveSeedSession({
+    log,
+    onExpectedFailure: trace?.expectedFailure,
+    sdk,
+    signal,
+  });
   const result = await seedContinuityOwner(session, {
     assets,
+    onPhase: trace?.phase,
     onProgress,
     shareFoldersWithUserId: input.shareFoldersWithUserId,
   });
   throwIfSeedAborted(signal);
+  trace?.summary({
+    folders: result.folders,
+    kind: "continuity",
+    left: result.left,
+    purged: result.purged,
+    shared: result.sharedFolders,
+    synced: result.synced,
+  });
 
   const details: string[] = [
     `Synced ${plural(result.synced, "root document")} (contacts, notes, and files).`,
@@ -137,6 +154,7 @@ export interface RunBrowserSyncRefusalsSeedInput {
   readonly onProgress?: SeedProgressCallback | undefined;
   readonly sdk: Tearleads;
   readonly signal: AbortSignal;
+  readonly trace?: SeedRunTraceEmitter | undefined;
 }
 
 type CapturedSeedScope = ReturnType<typeof captureContinuityScope>;
@@ -217,6 +235,7 @@ async function prepareSyncRefusalsTarget(input: {
   readonly sdk: Tearleads;
   readonly signal: AbortSignal;
   readonly signingFingerprint: string;
+  readonly trace?: SeedRunTraceEmitter | undefined;
 }): Promise<{
   readonly session: SeedSession;
   readonly target: ResolvedLocalRefusalTarget;
@@ -224,6 +243,7 @@ async function prepareSyncRefusalsTarget(input: {
   if (input.includeRemote) {
     const session = createLiveSeedSession({
       log: input.log,
+      onExpectedFailure: input.trace?.expectedFailure,
       sdk: input.sdk,
       signal: input.signal,
     });
@@ -232,6 +252,7 @@ async function prepareSyncRefusalsTarget(input: {
       onProgress: input.onProgress,
       progressTotal: 8,
     });
+    input.trace?.phase("remote-fixtures-done");
     return {
       session,
       target: {
@@ -249,6 +270,7 @@ async function prepareSyncRefusalsTarget(input: {
     total: 3,
   });
   const target = await resolveLocalOnlyTarget(input.sdk, input.scope);
+  input.trace?.phase("account-ready");
   const session: SeedSession = {
     assertNoFailures() {},
     recordExpectedSeedFailure() {},
@@ -388,7 +410,8 @@ function formatSyncRefusalsOutcome(
 export async function runBrowserSyncRefusalsSeed(
   input: RunBrowserSyncRefusalsSeedInput,
 ): Promise<BrowserSeedOutcome> {
-  const { getConfiguredSyncEnabled, log, onProgress, sdk, signal } = input;
+  const { getConfiguredSyncEnabled, log, onProgress, sdk, signal, trace } =
+    input;
   const includeRemote = input.includeRemote ?? true;
   throwIfSeedAborted(signal);
 
@@ -406,6 +429,7 @@ export async function runBrowserSyncRefusalsSeed(
     sdk,
     signal,
     signingFingerprint,
+    trace,
   });
   assertRunStillActive(sdk, signingFingerprint, scope, signal);
 
@@ -420,6 +444,8 @@ export async function runBrowserSyncRefusalsSeed(
     signingFingerprint,
     target,
   });
+  trace?.phase("local-fixtures-done");
+  trace?.phase("refreshing");
   await refreshViewsAfterLocalRefusals({
     includeRemote,
     onProgress,
@@ -429,6 +455,11 @@ export async function runBrowserSyncRefusalsSeed(
     signingFingerprint,
   });
   throwIfSeedAborted(signal);
+  trace?.summary({
+    fixtures: localFixtureCount,
+    kind: "sync-refusals",
+    remote: includeRemote,
+  });
 
   return formatSyncRefusalsOutcome(
     includeRemote,

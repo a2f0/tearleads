@@ -34,6 +34,7 @@ const DIAGNOSTIC_ACTIONS = [
   "import",
   "export",
   "share",
+  "seed",
   "root-view",
   "trash-view",
   "folder-view",

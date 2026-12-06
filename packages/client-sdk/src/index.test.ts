@@ -106,6 +106,8 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "BACKUP_FORMAT_VERSION",
   "BACKUP_HEADER_SIZE",
   "BACKUP_MIME_TYPE",
+  "BLOB_BIND_TRACE_FRAGMENT",
+  "BLOB_BIND_TRACE_PATTERN",
   "BackupRestoreConflictError",
   "BlobAttachmentService",
   "Blobs",
