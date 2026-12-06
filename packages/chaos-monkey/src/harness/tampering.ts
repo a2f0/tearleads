@@ -179,7 +179,9 @@ export interface ForgedContainerKeyWrap {
  * publication bump, so container discovery actually lists `containerId` to
  * `targetUserId` and serves a wrap matching their user encryption key.
  * Returns the forged wrap payload (so a scenario can also test a compromised
- * API serving it past server checks) and a repair that removes both rows.
+ * API serving it past server checks) and a repair that removes both injected
+ * rows and bumps `containers.updated_at` forward again so discovery
+ * republishes past the tampered watermark rather than rewinding it.
  */
 export async function injectForgedGrant(input: {
   readonly containerId: string;

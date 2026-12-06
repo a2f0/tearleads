@@ -17,37 +17,42 @@ export async function pairSeedlessDevice(
   label: string,
 ): Promise<{ readonly device: Device; readonly deviceId: string }> {
   const device = await world.openBlankDevice(label);
-  const started = await device.sdk.devices.startPairing();
-  if (started.status !== "started") {
-    throw device.failure(`pairing start failed: ${started.status}`);
+  try {
+    const started = await device.sdk.devices.startPairing();
+    if (started.status !== "started") {
+      throw device.failure(`pairing start failed: ${started.status}`);
+    }
+    const inspected = await approver.sdk.devices.inspectPairing(
+      started.pairing.token,
+    );
+    if (inspected.status !== "ready") {
+      throw approver.failure(`pairing inspect failed: ${inspected.status}`);
+    }
+    const approved = await approver.sdk.devices.approvePairing(
+      inspected.candidate,
+      { label },
+    );
+    if (approved.status !== "approved") {
+      throw approver.failure(`pairing approve failed: ${approved.status}`);
+    }
+    const polled = await device.sdk.devices.pollPairing(
+      started.pairing.pairingId,
+    );
+    if (polled.status !== "approved") {
+      throw device.failure(`pairing poll failed: ${polled.status}`);
+    }
+    const finished = await device.sdk.devices.finishPairing(
+      started.pairing.pairingId,
+    );
+    if (finished.status !== "paired") {
+      throw device.failure(`pairing finish failed: ${finished.status}`);
+    }
+    world.attachDevice(user, device);
+    return { device, deviceId: finished.deviceId };
+  } catch (error) {
+    device.dispose();
+    throw error;
   }
-  const inspected = await approver.sdk.devices.inspectPairing(
-    started.pairing.token,
-  );
-  if (inspected.status !== "ready") {
-    throw approver.failure(`pairing inspect failed: ${inspected.status}`);
-  }
-  const approved = await approver.sdk.devices.approvePairing(
-    inspected.candidate,
-    { label },
-  );
-  if (approved.status !== "approved") {
-    throw approver.failure(`pairing approve failed: ${approved.status}`);
-  }
-  const polled = await device.sdk.devices.pollPairing(
-    started.pairing.pairingId,
-  );
-  if (polled.status !== "approved") {
-    throw device.failure(`pairing poll failed: ${polled.status}`);
-  }
-  const finished = await device.sdk.devices.finishPairing(
-    started.pairing.pairingId,
-  );
-  if (finished.status !== "paired") {
-    throw device.failure(`pairing finish failed: ${finished.status}`);
-  }
-  world.attachDevice(user, device);
-  return { device, deviceId: finished.deviceId };
 }
 
 /** The enrolled device id of `device`'s current session, or null for root. */

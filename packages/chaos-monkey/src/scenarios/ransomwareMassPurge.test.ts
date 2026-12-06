@@ -69,7 +69,8 @@ test("gap (#3625): a compromised write collaborator can purge live shared docume
   await bobDevice.idle();
 
   // Alice's online laptop syncs, verifies Bob's valid signed purge proof, and
-  // automatically wipes both clean local copies.
+  // automatically wipes both clean local copies (an in-flight sync rejects
+  // once the purge tears down the store).
   const laptopClean = await readDocument(aliceDevice, cleanRef);
   const laptopDirty = await readDocument(aliceDevice, dirtyRef);
   await laptopClean

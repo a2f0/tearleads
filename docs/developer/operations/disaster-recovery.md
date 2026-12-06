@@ -149,9 +149,9 @@ for everything it can reach. Today's fleet behavior under endpoint ransomware:
 1. **Evict first:** revoke the compromised collaborator's folder/group grants
    or remove the infected device from the user's device chain before restoring
    content, so the attacker cannot overwrite or re-purge recovered data. If
-   the victim had no two-factor and an attacker enrolled one, an operator must
-   remove the attacker's `user_two_factor` rows after out-of-band verification
-   before the victim can complete root recovery.
+   the victim had no two-factor and an attacker enrolled one, clearing the
+   attacker's `user_two_factor` rows after out-of-band verification before the
+   victim runs root recovery is *untested* (tracked in `#3625`).
 2. **Isolate clean backups before restoring purged documents:** if the attacker
    issued signed purges, disconnect the restoring device from the network
    before restoring a pre-attack `.tbu` [local backup](../../backup-and-restore.md),

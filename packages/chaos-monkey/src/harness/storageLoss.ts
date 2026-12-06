@@ -204,28 +204,46 @@ export async function overwriteEveryBlob(
     }
     originals.push({ bytes: await readStreamBytes(stream), row });
   }
-  for (const { bytes, row } of originals) {
-    const replacement = replacementBlobBytes(
-      bytes,
-      mode,
-      ransomPayload,
-      row.storageKey,
-    );
-    await putBlobObjectBytes(row.storageKey, replacement);
-    if (rewriteMetadata) {
-      const sha256 = createHash("sha256").update(replacement).digest("hex");
-      await updateBlobMetadata(row.id, replacement.byteLength, sha256);
+  const overwritten: Array<{
+    readonly bytes: Uint8Array;
+    readonly row: StoredBlobRow;
+  }> = [];
+  const restoreEntries = async (
+    entries: readonly {
+      readonly bytes: Uint8Array;
+      readonly row: StoredBlobRow;
+    }[],
+  ) => {
+    for (const { bytes, row } of entries) {
+      await putBlobObjectBytes(row.storageKey, bytes);
+      if (rewriteMetadata) {
+        await updateBlobMetadata(row.id, row.byteLength, row.sha256);
+      }
     }
+  };
+  try {
+    for (const entry of originals) {
+      const replacement = replacementBlobBytes(
+        entry.bytes,
+        mode,
+        ransomPayload,
+        entry.row.storageKey,
+      );
+      await putBlobObjectBytes(entry.row.storageKey, replacement);
+      overwritten.push(entry);
+      if (rewriteMetadata) {
+        const sha256 = createHash("sha256").update(replacement).digest("hex");
+        await updateBlobMetadata(entry.row.id, replacement.byteLength, sha256);
+      }
+    }
+  } catch (error) {
+    await restoreEntries(overwritten).catch(() => undefined);
+    throw error;
   }
   return {
     count: originals.length,
     repair: async () => {
-      for (const { bytes, row } of originals) {
-        await putBlobObjectBytes(row.storageKey, bytes);
-        if (rewriteMetadata) {
-          await updateBlobMetadata(row.id, row.byteLength, row.sha256);
-        }
-      }
+      await restoreEntries(originals);
     },
   };
 }

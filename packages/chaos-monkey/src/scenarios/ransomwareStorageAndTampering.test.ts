@@ -3,11 +3,13 @@ import {
   attachAndBind,
   readAttachmentText,
 } from "@tearleads/bob-and-alice/harness/attachments";
+import type { Device } from "@tearleads/bob-and-alice/harness/device";
 import {
   readDocument,
   readText,
 } from "@tearleads/bob-and-alice/harness/documentReads";
 import { World } from "@tearleads/bob-and-alice/harness/world";
+import { sql } from "drizzle-orm";
 import { selectValue } from "../harness/databaseSnapshot";
 import { incidentCodes, sharedFolder } from "../harness/sharedFolder";
 import { overwriteEveryBlob } from "../harness/storageLoss";
@@ -16,6 +18,23 @@ import {
   tamperNewestPrincipalState,
   tamperNewestUserDeviceState,
 } from "../harness/tampering";
+
+async function postJson<T>(
+  device: Device,
+  path: string,
+  body: unknown,
+): Promise<T> {
+  const response = await fetch(`${device.apiOrigin}${path}`, {
+    body: JSON.stringify(body),
+    headers: {
+      authorization: `Bearer ${device.sdk.session.authToken}`,
+      "content-type": "application/json",
+    },
+    method: "POST",
+  });
+  expect(response.status).toBe(200);
+  return (await response.json()) as T;
+}
 
 let world: World | null = null;
 afterEach(() => {
@@ -160,7 +179,7 @@ test("a fresh install refuses a tampered user device state and converges once re
 
   const repair = await tamperNewestUserDeviceState(alice.userId);
   const fresh = await world.newDevice(bob);
-  expect(await readText(fresh, ref)).not.toBe("seed\ndevice-signed line\n");
+  expect(await readText(fresh, ref)).toBe("");
   expect(incidentCodes(fresh)).toEqual(
     expect.arrayContaining([expect.stringContaining("invalid_shape")]),
   );
@@ -208,48 +227,25 @@ test("a forged grant projection with discovery publication and a fake key wrap f
   // Capture Alice's genuine writer projection and container summary BEFORE DB
   // tampering so Layer 2 can model a compromised API that splices Carol's
   // forged key wrap past the server's integrity check.
-  const aliceProjectionBefore = (await (
-    await fetch(
-      `${aliceDevice.apiOrigin}/containers/writer-projections/query`,
-      {
-        body: JSON.stringify({
-          containerIds: [privateFolder.id],
-          includeMetadataDocument: true,
-        }),
-        headers: {
-          authorization: `Bearer ${aliceDevice.sdk.session.authToken}`,
-          "content-type": "application/json",
-        },
-        method: "POST",
-      },
-    )
-  ).json()) as {
+  const aliceProjectionBefore = await postJson<{
     results: Array<{
       projection?: {
         containerKeks: Array<{ wraps: Array<Record<string, unknown>> }>;
       };
     }>;
-  };
-  const aliceFolderList = (await (
-    await fetch(`${aliceDevice.apiOrigin}/containers/parent-lanes/query`, {
-      body: JSON.stringify({
-        lanes: [
-          { laneId: "l0", parentId: world.root(alice).id, watermark: null },
-        ],
-      }),
-      headers: {
-        authorization: `Bearer ${aliceDevice.sdk.session.authToken}`,
-        "content-type": "application/json",
-      },
-      method: "POST",
-    })
-  ).json()) as {
+  }>(aliceDevice, "/containers/writer-projections/query", {
+    containerIds: [privateFolder.id],
+    includeMetadataDocument: true,
+  });
+  const aliceFolderList = await postJson<{
     results: Array<{
       page?: {
         items: Array<{ readonly id?: string } & Record<string, unknown>>;
       };
     }>;
-  };
+  }>(aliceDevice, "/containers/parent-lanes/query", {
+    lanes: [{ laneId: "l0", parentId: world.root(alice).id, watermark: null }],
+  });
   const forgedContainerItem = aliceFolderList.results[0]?.page?.items.find(
     (item) => item.id === privateFolder.id,
   );
@@ -266,16 +262,19 @@ test("a forged grant projection with discovery publication and a fake key wrap f
   expect(
     Number(
       await selectValue(
-        `SELECT count(*)::int FROM public.access_manifest_container_grant_projection
-          WHERE container_id = '${privateFolder.id}' AND subject_id = '${carol.userId}'`,
+        sql`SELECT count(*)::int
+              FROM public.access_manifest_container_grant_projection
+             WHERE container_id = ${privateFolder.id}
+               AND subject_id = ${carol.userId}`,
       ),
     ),
   ).toBe(1);
   expect(
     Number(
       await selectValue(
-        `SELECT count(*)::int FROM public.container_key_wraps
-          WHERE recipient_id = '${carol.userId}'`,
+        sql`SELECT count(*)::int
+              FROM public.container_key_wraps
+             WHERE recipient_id = ${carol.userId}`,
       ),
     ),
   ).toBeGreaterThanOrEqual(1);
@@ -289,37 +288,17 @@ test("a forged grant projection with discovery publication and a fake key wrap f
       .getSnapshot()
       .nodes.some((node) => node.id === privateFolder.id),
   ).toBe(false);
-  const directQuery = await fetch(
-    `${carolDevice.apiOrigin}/containers/writer-projections/query`,
-    {
-      body: JSON.stringify({ containerIds: [privateFolder.id] }),
-      headers: {
-        authorization: `Bearer ${carolDevice.sdk.session.authToken}`,
-        "content-type": "application/json",
-      },
-      method: "POST",
-    },
-  );
-  expect(directQuery.status).toBe(200);
-  const directBody = (await directQuery.json()) as {
+  const directBody = await postJson<{
     results: Array<{ failure?: { status: number } }>;
-  };
+  }>(carolDevice, "/containers/writer-projections/query", {
+    containerIds: [privateFolder.id],
+  });
   expect(directBody.results[0]?.failure?.status).toBe(403);
-  const aliceAfterTamper = (await (
-    await fetch(
-      `${aliceDevice.apiOrigin}/containers/writer-projections/query`,
-      {
-        body: JSON.stringify({ containerIds: [privateFolder.id] }),
-        headers: {
-          authorization: `Bearer ${aliceDevice.sdk.session.authToken}`,
-          "content-type": "application/json",
-        },
-        method: "POST",
-      },
-    )
-  ).json()) as {
+  const aliceAfterTamper = await postJson<{
     results: Array<{ failure?: { code?: string; status: number } }>;
-  };
+  }>(aliceDevice, "/containers/writer-projections/query", {
+    containerIds: [privateFolder.id],
+  });
   expect(aliceAfterTamper.results[0]?.failure).toMatchObject({
     code: "container_projection_state_invalid",
     status: 409,
@@ -427,21 +406,11 @@ test("a forged grant projection with discovery publication and a fake key wrap f
   expect(await readText(aliceDevice, secretRef)).toBe("top secret\n");
 
   await repair();
-  const aliceAfterRepair = (await (
-    await fetch(
-      `${aliceDevice.apiOrigin}/containers/writer-projections/query`,
-      {
-        body: JSON.stringify({ containerIds: [privateFolder.id] }),
-        headers: {
-          authorization: `Bearer ${aliceDevice.sdk.session.authToken}`,
-          "content-type": "application/json",
-        },
-        method: "POST",
-      },
-    )
-  ).json()) as {
+  const aliceAfterRepair = await postJson<{
     results: Array<{ failure?: unknown; projection?: unknown }>;
-  };
+  }>(aliceDevice, "/containers/writer-projections/query", {
+    containerIds: [privateFolder.id],
+  });
   expect(aliceAfterRepair.results[0]?.failure).toBeUndefined();
   expect(aliceAfterRepair.results[0]?.projection).toBeDefined();
   await (await carolDevice.tree()).refresh();
