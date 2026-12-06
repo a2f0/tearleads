@@ -40,6 +40,84 @@ let collaboratorsOf: (
   service: BlobAttachmentService,
 ) => BlobAttachmentCollaborators;
 
+async function buildSignedDetachRequest(
+  blobs: BlobAttachmentCollaborators,
+  input: DetachDocumentAttachmentRequest & {
+    readonly eventId: string;
+    readonly resolveProjectionUserKey: ReturnType<
+      typeof requireProjectionUserKeyResolver
+    >;
+    readonly signedAt: string;
+  },
+) {
+  const resolved = await resolveBlobMutationWriterProjection({
+    apiClient: blobs.api,
+    documentId: input.documentId,
+    errorLabel: "Blob attachment detach",
+    execSql: blobs.execSql,
+    isRemoteSyncBlocked: input.isRemoteSyncBlocked,
+    stillCurrent: input.stillCurrent,
+    warmReferencedPrincipalPolicies: input.warmReferencedPrincipalPolicies,
+    resolveProjectionUserKey: input.resolveProjectionUserKey,
+    writerProjection: input.writerProjection,
+  });
+  if (!resolved) return null;
+  const { manifestIdentity, writerProjection } = resolved;
+  const pathRefs = authorizingContainerPathRefs(writerProjection);
+  const { body, event } = await signBlobAttachmentDetachEvent({
+    author: input.author,
+    bindingId: input.bindingId,
+    blobId: input.blobId,
+    documentId: input.documentId,
+    eventId: input.eventId,
+    manifestIdentity,
+    signedAt: input.signedAt,
+    slotId: input.slotId,
+    authorizingContainerPathRefs: pathRefs,
+  });
+  // Updates this device voided would refuse the detach at any version.
+  const cursor = await blobs.processedCursorFor?.({
+    documentId: input.documentId,
+    version: input.documentVersionVector,
+  });
+  const request: BlobAttachmentDetachRequest = {
+    event: readCanonicalRecord(event, "Blob attachment detach event"),
+    body: readCanonicalRecord(body, "Blob attachment detach body"),
+    authorizingContainerPathRefs: pathRefs,
+    documentVersionVector: input.documentVersionVector,
+    ...(cursor === undefined ? {} : { processedThroughUpdateId: cursor }),
+  };
+  return { manifestIdentity, request, writerProjection };
+}
+
+function handleDetachFailure(
+  blobs: BlobAttachmentCollaborators,
+  input: {
+    readonly accessRefreshes: number;
+    readonly failure: ReturnType<
+      NonNullable<BlobAttachmentCollaborators["api"]["getRequestFailure"]>
+    >;
+    readonly organizationId: string;
+    readonly request: DetachDocumentAttachmentRequest;
+  },
+): "retry" | "stop" {
+  if (isAttachmentDocumentChanged(input.failure)) {
+    input.request.onDocumentChanged?.();
+    return "stop";
+  }
+  const canRetry =
+    isAttachmentAccessStateStale(input.failure) &&
+    input.accessRefreshes < MAX_ACCESS_STATE_REFRESHES &&
+    input.request.stillCurrent?.() !== false &&
+    !input.request.isRemoteSyncBlocked?.(input.organizationId);
+  if (canRetry) {
+    blobs.api.evictDocumentWriterProjection?.(input.request.documentId);
+    return "retry";
+  }
+  input.failure?.report?.();
+  return "stop";
+}
+
 /**
  * Client Blob Storage: uploads, detaches, hydrates, and decrypts document
  * attachment blobs. One instance binds the API client, executor, and key
@@ -97,80 +175,6 @@ export class BlobAttachmentService {
     });
   }
 
-  private async buildSignedDetachRequest(
-    input: DetachDocumentAttachmentRequest & {
-      readonly eventId: string;
-      readonly resolveProjectionUserKey: ReturnType<
-        typeof requireProjectionUserKeyResolver
-      >;
-      readonly signedAt: string;
-    },
-  ) {
-    const resolved = await resolveBlobMutationWriterProjection({
-      apiClient: this.blobs.api,
-      documentId: input.documentId,
-      errorLabel: "Blob attachment detach",
-      execSql: this.blobs.execSql,
-      isRemoteSyncBlocked: input.isRemoteSyncBlocked,
-      stillCurrent: input.stillCurrent,
-      warmReferencedPrincipalPolicies: input.warmReferencedPrincipalPolicies,
-      resolveProjectionUserKey: input.resolveProjectionUserKey,
-      writerProjection: input.writerProjection,
-    });
-    if (!resolved) return null;
-    const { manifestIdentity, writerProjection } = resolved;
-    const pathRefs = authorizingContainerPathRefs(writerProjection);
-    const { body, event } = await signBlobAttachmentDetachEvent({
-      author: input.author,
-      bindingId: input.bindingId,
-      blobId: input.blobId,
-      documentId: input.documentId,
-      eventId: input.eventId,
-      manifestIdentity,
-      signedAt: input.signedAt,
-      slotId: input.slotId,
-      authorizingContainerPathRefs: pathRefs,
-    });
-    // Updates this device voided would refuse the detach at any version.
-    const cursor = await this.blobs.processedCursorFor?.({
-      documentId: input.documentId,
-      version: input.documentVersionVector,
-    });
-    const request: BlobAttachmentDetachRequest = {
-      event: readCanonicalRecord(event, "Blob attachment detach event"),
-      body: readCanonicalRecord(body, "Blob attachment detach body"),
-      authorizingContainerPathRefs: pathRefs,
-      documentVersionVector: input.documentVersionVector,
-      ...(cursor === undefined ? {} : { processedThroughUpdateId: cursor }),
-    };
-    return { manifestIdentity, request, writerProjection };
-  }
-
-  private handleDetachFailure(input: {
-    readonly accessRefreshes: number;
-    readonly failure: ReturnType<
-      NonNullable<BlobAttachmentCollaborators["api"]["getRequestFailure"]>
-    >;
-    readonly organizationId: string;
-    readonly request: DetachDocumentAttachmentRequest;
-  }): "retry" | "stop" {
-    if (isAttachmentDocumentChanged(input.failure)) {
-      input.request.onDocumentChanged?.();
-      return "stop";
-    }
-    const canRetry =
-      isAttachmentAccessStateStale(input.failure) &&
-      input.accessRefreshes < MAX_ACCESS_STATE_REFRESHES &&
-      input.request.stillCurrent?.() !== false &&
-      !input.request.isRemoteSyncBlocked?.(input.organizationId);
-    if (canRetry) {
-      this.blobs.api.evictDocumentWriterProjection?.(input.request.documentId);
-      return "retry";
-    }
-    input.failure?.report?.();
-    return "stop";
-  }
-
   async detachDocumentAttachment(
     input: DetachDocumentAttachmentRequest,
   ): Promise<DetachDocumentAttachmentResult | null> {
@@ -187,7 +191,7 @@ export class BlobAttachmentService {
     let currentWriterProjection = input.writerProjection;
     let initialOrganizationId: string | undefined;
     for (let accessRefreshes = 0; ; accessRefreshes += 1) {
-      const prepared = await this.buildSignedDetachRequest({
+      const prepared = await buildSignedDetachRequest(this.blobs, {
         ...input,
         eventId,
         resolveProjectionUserKey,
@@ -234,7 +238,7 @@ export class BlobAttachmentService {
       }
       const recorded = this.blobs.api.getRequestFailure?.(failurePath) ?? null;
       const failure = recorded === earlier ? null : recorded;
-      const outcome = this.handleDetachFailure({
+      const outcome = handleDetachFailure(this.blobs, {
         accessRefreshes,
         failure,
         organizationId,

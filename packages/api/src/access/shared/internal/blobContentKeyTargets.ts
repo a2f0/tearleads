@@ -28,13 +28,16 @@ export interface StoredBlobContentKeyBundleWithTargets
 }
 
 export class BlobContentKeyBundleError extends Error {
+  readonly code?: "targets_mismatch";
+
   constructor(
     message: string,
     readonly status: 400 | 404 | 409,
-    readonly code?: "targets_mismatch" | undefined,
+    code?: "targets_mismatch",
   ) {
     super(message);
     this.name = "BlobContentKeyBundleError";
+    if (code !== undefined) this.code = code;
   }
 }
 
