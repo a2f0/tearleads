@@ -212,7 +212,7 @@ attachment binding events plus the linked documents' verified target sets.
 - `document.unlink`: signer must have write access to the document through at
   least one remaining linked container and write or admin access to the
   unlinked container.
-- `document.purge`: signer must have write access on the sole linked container
+- `document.purge`: signer must have admin access on the sole linked container
   path.
 - `attachment.bind` / `attachment.detach`: signer must have write access to the
  document under the current document manifest.

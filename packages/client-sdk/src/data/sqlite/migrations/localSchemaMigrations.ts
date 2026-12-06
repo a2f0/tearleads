@@ -1,27 +1,30 @@
 import {
-  assertLocalSchemaMigrations,
-  LOCAL_SCHEMA_BASELINE,
+  buildLocalSchemaSteps,
   type LocalSchemaMigration,
   type LocalSchemaMigrationContext,
   type LocalSchemaStep,
-  localSchemaSteps,
 } from "./localSchemaMigrationTypes";
+import { migrateAddDocumentProjectionIcon } from "./migrateAddDocumentProjectionIcon";
 import { migrateAddDocumentRestoredFromBackup } from "./migrateAddDocumentRestoredFromBackup";
 import { migrateAddLocalSyncNotices } from "./migrateAddLocalSyncNotices";
 import { migrateAddSyncRefusalCodes } from "./migrateAddSyncRefusalCodes";
 import { migrateCalendarItemsRowId } from "./migrateCalendarItemRowId";
+import { migrateDropDocumentSyncKeyColumns } from "./migrateDropDocumentSyncKeyColumns";
 import { migrateDropLegacyProjectionIndex } from "./migrateDropLegacyProjectionIndex";
 
-export {
-  assertLocalSchemaMigrations,
-  LOCAL_SCHEMA_BASELINE,
-  type LocalSchemaMigration,
-  type LocalSchemaMigrationContext,
-  type LocalSchemaStep,
-  localSchemaSteps,
+export type {
+  LocalSchemaMigration,
+  LocalSchemaMigrationContext,
+  LocalSchemaStep,
+};
+
+export const LOCAL_SCHEMA_BASELINE: LocalSchemaStep = {
+  name: "baseline",
+  version: 1,
 };
 
 const DIRECTORY_USERS_TABLE = "organization_read_model_directory_users";
+const STEP_NAME_PATTERN = /^[a-z0-9_]+$/;
 
 /**
  * Ordered and append-only: version 2 first, each one after the last. Never
@@ -94,28 +97,8 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 6,
   },
   {
-    // Every verdict is reached under the content key its update's signed
-    // envelope commits to, so neither a void row nor a Loro read window
-    // names the key it was read with. None of these columns is indexed or
-    // part of a key. No step creates either table: each one's ensure does,
-    // after migrating. A database at version 6 from before a table (step 6
-    // shipped a day before the void table, two before the window table), a
-    // pre-ledger database, or a backup any of them took lacks it, and
-    // failing here would leave that database unopenable.
     name: "drop_document_sync_key_columns",
-    up: async (execSql) => {
-      for (const table of ["document_void_updates", "document_loro_windows"]) {
-        const columns = new Set(
-          (await execSql(`SELECT name FROM pragma_table_info('${table}')`)).map(
-            ({ name }) => String(name),
-          ),
-        );
-        for (const column of ["content_key_epoch", "key_fingerprint"]) {
-          if (!columns.has(column)) continue;
-          await execSql(`ALTER TABLE "${table}" DROP COLUMN "${column}"`);
-        }
-      }
-    },
+    up: migrateDropDocumentSyncKeyColumns,
     version: 7,
   },
   {
@@ -400,27 +383,8 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 18,
   },
   {
-    // Project each document's optional custom icon slug from its Loro metadata
-    // map so listings, search results, and info panels can render it without
-    // opening every document snapshot. Nullable and unindexed.
     name: "add_document_projection_icon",
-    up: async (execSql, context) => {
-      if (!(await context.hasTable("document_projection"))) return;
-      const columns = new Set(
-        (
-          await execSql(
-            "SELECT name FROM pragma_table_info('document_projection')",
-          )
-        )
-          .map(({ name }) => name)
-          .filter((name): name is string => typeof name === "string"),
-      );
-      if (!columns.has("icon")) {
-        await execSql(
-          'ALTER TABLE "document_projection" ADD COLUMN "icon" TEXT',
-        );
-      }
-    },
+    up: migrateAddDocumentProjectionIcon,
     version: 19,
   },
   {
@@ -473,3 +437,26 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 25,
   },
 ];
+
+export function assertLocalSchemaMigrations(
+  migrations: ReadonlyArray<LocalSchemaMigration>,
+): void {
+  for (const [index, migration] of migrations.entries()) {
+    const expected = LOCAL_SCHEMA_BASELINE.version + index + 1;
+    if (migration.version !== expected) {
+      throw new Error(
+        `Local schema migration ${migration.name} has version ${migration.version}; expected ${expected}`,
+      );
+    }
+    if (!STEP_NAME_PATTERN.test(migration.name)) {
+      throw new Error(
+        `Local schema migration ${migration.version} needs a snake_case name`,
+      );
+    }
+  }
+}
+
+export const localSchemaSteps = (
+  migrations: ReadonlyArray<LocalSchemaMigration>,
+): ReadonlyArray<LocalSchemaStep> =>
+  buildLocalSchemaSteps(LOCAL_SCHEMA_BASELINE, migrations);
