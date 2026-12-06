@@ -340,17 +340,17 @@ test("recoverable detached attachment routes require write access and serve only
   ]);
   expect(listed[0]?.detachedAt).toBe("2026-06-01T02:00:00.000Z");
 
-  // Active (non-detached) blob returns 404 on recoverable download/bytes.
-  expect(
-    await statusOf(
-      route,
-      `${base}/${activeBlob.blobId}/download`,
-      ownerHeaders,
-    ),
-  ).toBe(404);
-  expect(
-    await statusOf(route, `${base}/${activeBlob.blobId}/bytes`, ownerHeaders),
-  ).toBe(404);
+  // Active (non-detached) blobs and blobs detached from another document return 404.
+  const otherDoc = await createDocument({ owner, root: sharedRoot });
+  const otherBase = `/documents/${otherDoc.id}/attachments/recoverable`;
+  for (const path of [
+    `${base}/${activeBlob.blobId}/download`,
+    `${base}/${activeBlob.blobId}/bytes`,
+    `${otherBase}/${detachedNewer.blobId}/download`,
+    `${otherBase}/${detachedNewer.blobId}/bytes`,
+  ]) {
+    expect(await statusOf(route, path, ownerHeaders)).toBe(404);
+  }
 
   // Writer downloads signed metadata and raw encrypted bytes for detached blob.
   const downloadResponse = await route.request(

@@ -155,9 +155,12 @@ function isPersistedAndCurrent(
 
 /**
  * Restore the document to `content` as one ordinary local write, queued
- * behind the writes already in flight. Resolves false when the restore was
- * refused or did not persist: the store is not ready, the document cannot be
- * written, the caller's guard expired, or the save failed.
+ * behind the writes already in flight. When `content.attachments` is present,
+ * awaits best-effort recovery of missing or replaced attachments from verified
+ * local bytes or the API's retention grace period before resolving so callers
+ * observe restored attachments immediately. Resolves false when the restore
+ * was refused or did not persist: the store is not ready, the document cannot
+ * be written, the caller's guard expired, or the save failed.
  */
 export async function restoreDocumentStoreContent(
   state: DocumentStoreState,

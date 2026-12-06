@@ -1,5 +1,12 @@
 import type { BlobBytesResponse } from "@tearleads/api-client";
-import { bytesToHex } from "@tearleads/crypto";
+import {
+  BLOB_CHUNK_SIZE_BYTES,
+  BLOB_ENVELOPE_PREFIX_BYTES,
+  bytesToHex,
+  computeBlobChunkCount,
+  computeBlobEncryptedByteLength,
+  MAX_BLOB_ENVELOPE_HEADER_BYTES,
+} from "@tearleads/crypto";
 import type {
   DocumentWriterProjectionResponse,
   RecoverableBlobAttachmentSummary,
@@ -52,10 +59,24 @@ async function hasExpectedCiphertextSha256(
   return bytesToHex(digest) === blob.sha256;
 }
 
+function expectedMaxEncryptedBytes(plaintextByteLength: number): number {
+  const chunkCount = computeBlobChunkCount(
+    plaintextByteLength,
+    BLOB_CHUNK_SIZE_BYTES,
+  );
+  return computeBlobEncryptedByteLength({
+    chunkCount,
+    headerByteLength:
+      BLOB_ENVELOPE_PREFIX_BYTES + MAX_BLOB_ENVELOPE_HEADER_BYTES,
+    plaintextByteLength,
+  });
+}
+
 async function downloadRecoverableEncryptedBytes(input: {
   readonly blobs: BlobAttachmentCollaborators;
   readonly blobId: string;
   readonly documentId: string;
+  readonly maxEncryptedBytes: number;
   readonly stillCurrent?: (() => boolean) | undefined;
 }): Promise<Uint8Array<ArrayBuffer> | null> {
   const fetchBytes = input.blobs.api.getRecoverableDocumentAttachmentBytes;
@@ -63,11 +84,26 @@ async function downloadRecoverableEncryptedBytes(input: {
   return runBlobTransfer(input.blobs.api, async (signal, progress) => {
     if (input.stillCurrent?.() === false) return null;
     const blob = await fetchBytes(input.documentId, input.blobId, {
+      ...(input.blobs.api.supportsBoundedAttachmentReads
+        ? { maxEncryptedByteLength: input.maxEncryptedBytes }
+        : {}),
       signal,
       stillCurrent: input.stillCurrent,
     });
     if (!blob) return null;
-    const encryptedBytes = await readAttachmentTransfer(blob, signal, progress);
+    if (blob.byteLength > input.maxEncryptedBytes) {
+      void blob.encryptedBytes.cancel().catch(() => {});
+      input.blobs.log?.(
+        "Documents: skipped recoverable attachment exceeding expected encrypted size.",
+      );
+      return null;
+    }
+    const encryptedBytes = await readAttachmentTransfer(
+      blob,
+      signal,
+      progress,
+      input.maxEncryptedBytes,
+    );
     if (
       encryptedBytes.byteLength !== blob.byteLength ||
       !(await hasExpectedCiphertextSha256(blob, encryptedBytes))
@@ -91,11 +127,13 @@ async function tryDecryptRecoverableCandidate(input: {
   readonly writerProjection: DocumentWriterProjectionResponse;
 }): Promise<RecoveredDetachedDocumentAttachmentBlob | null> {
   const { attachment, binding, blobs, request } = input;
+  const maxEncryptedBytes = expectedMaxEncryptedBytes(attachment.byteLength);
   try {
     const encryptedBytes = await downloadRecoverableEncryptedBytes({
       blobs,
       blobId: binding.blobId,
       documentId: request.documentId,
+      maxEncryptedBytes,
       stillCurrent: request.stillCurrent,
     });
     if (!encryptedBytes || request.stillCurrent?.() === false) return null;

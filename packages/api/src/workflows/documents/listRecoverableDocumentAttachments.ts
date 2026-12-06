@@ -112,6 +112,8 @@ async function resolveRecoverableBlobKekTargets(input: {
   };
 }
 
+const MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS = 500;
+
 function loadRecoverableAttachmentRows(
   documentId: string,
   executor: DatabaseSession,
@@ -134,7 +136,8 @@ function loadRecoverableAttachmentRows(
         isNotNull(attachmentBindings.detachedAt),
       ),
     )
-    .orderBy(desc(attachmentBindings.detachedAt), asc(attachmentBindings.id));
+    .orderBy(desc(attachmentBindings.detachedAt), asc(attachmentBindings.id))
+    .limit(MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS);
 }
 
 type RecoverableAttachmentRow = Awaited<
