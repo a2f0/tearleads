@@ -146,8 +146,8 @@ Each authorized run creates a mode-0700 directory under
 that same location. All clones using the same OS home share that lock; do not
 change `HOME` to evade it. `timings.json` records the pinned source, each
 started phase's status/elapsed milliseconds, and total runtime. The terminal
-prints it with `1m05.204s` durations on success, failure, SIGINT, SIGTERM, or
-SIGHUP. Cancellation exits with the first signal's code: 130 for SIGINT, 143 for
+prints `MmSS.MMMs` durations on success, failure, SIGINT, SIGTERM, or SIGHUP.
+Cancellation exits with the first signal's code: 130 for SIGINT, 143 for
 SIGTERM, and 129 for SIGHUP. Later operator signals do not accelerate teardown
 or change that code, including when automatic cleanup began first. An operator
 signal during natural-exit observation starts the full policy grace; signals
@@ -407,8 +407,8 @@ terraform/scripts/run-storage-stack.sh "$TIER" apply \
 
 Production needs the temporary bucket override described above. R2 refuses
 nonempty bucket deletion in either tier; `empty-r2-bucket.sh "$TIER" storage`
-empties the bucket once the maintenance Worker has stopped its writers. Verify
-removal of the bucket and account token, then remove any storage override. The
+empties the bucket after maintenance and database teardown (fenced as above).
+Verify removal of the bucket and token, then remove any storage override. The
 tier teardown scripts are a complete teardown, not a reset: they also detach the
 hostnames, delete the Workers, the desktop downloads bucket (emptied first by
 `empty-r2-bucket.sh "$TIER" downloads`), and the independently hosted website.

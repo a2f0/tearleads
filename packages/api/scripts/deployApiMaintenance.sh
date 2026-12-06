@@ -8,9 +8,10 @@
 # KeyValueStore and RealtimeHub Durable Object namespaces with all their
 # storage. The custom domain stays attached to the Worker name, so DNS never
 # changes; deployApi.sh later republishes the API and recreates both namespaces
-# empty. Once the hostname serves the maintenance response, it waits out the
-# invocations the old version started before returning. Rerunning it is
-# harmless: an already deleted class is a stale tombstone.
+# empty. Once the hostname serves the maintenance response, it drains briefly
+# for edge propagation and `waitUntil` work; the data phases fence any longer
+# in-flight invocations. Rerunning it is harmless: an already deleted class is a
+# stale tombstone.
 #
 # Unlike `wrangler delete`, which also removes the Worker's custom domain and
 # its DNS record, nothing here detaches a hostname.
