@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE } from "@tearleads/validators/response";
 import { MAX_DOCUMENT_CONTENT_KEY_EPOCH } from "@tearleads/validators/util";
 import { planDocumentContentKeyEpoch } from "./documentContentKeyEpochPlan";
 
@@ -16,6 +17,7 @@ function plan(
   targetsStillCurrent: boolean,
   forbidRotationWhenTargetsCurrent = false,
 ): {
+  readonly code: string | undefined;
   readonly outcome: string;
   readonly status: number | null;
   readonly targetChecks: number;
@@ -31,9 +33,16 @@ function plan(
         return targetsStillCurrent;
       },
     });
-    return { outcome: kind, status: null, targetChecks };
+    return { code: undefined, outcome: kind, status: null, targetChecks };
   } catch (error) {
     return {
+      code:
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        typeof error.code === "string"
+          ? error.code
+          : undefined,
       outcome: error instanceof Error ? error.message : String(error),
       status:
         typeof error === "object" && error !== null && "status" in error
@@ -85,6 +94,10 @@ test.each<
         forbidRotationWhenTargetsCurrent,
       ),
     ).toEqual({
+      code:
+        outcome === MUST_ADVANCE_BY_ONE
+          ? DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE
+          : undefined,
       outcome,
       status,
       targetChecks,

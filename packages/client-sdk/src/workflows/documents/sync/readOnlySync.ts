@@ -205,6 +205,7 @@ type PersistedReadOnlyDocumentSyncResult =
     }
   | {
       kind: "not_completed";
+      staleProjection?: true | undefined;
     };
 
 interface ReadOnlyDocumentSyncCompletionInput {
@@ -398,7 +399,9 @@ async function syncReadOnlyRemoteDocumentFromPersistedState(
         input.historyVerification,
         input.pullContinuation,
       );
-      return { kind: "not_completed" };
+      // The cached writerProjection was captured alongside the now-stale
+      // persisted state, so reusing it on attempt 1 would hit the same conflict.
+      return { kind: "not_completed", staleProjection: true };
     }
 
     traceSubmitFailed(input.onSyncTrace, {

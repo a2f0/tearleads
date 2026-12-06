@@ -1,5 +1,8 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
-import { DOCUMENT_PROJECTION_ERROR_CODES } from "@tearleads/validators/response";
+import {
+  DOCUMENT_PROJECTION_ERROR_CODES,
+  isDocumentSyncErrorCode,
+} from "@tearleads/validators/response";
 import {
   DocumentContentKeyBundleError,
   getLatestDocumentContentKeyBundleProjection,
@@ -32,7 +35,11 @@ export async function loadWriterProjectionContentKey(
     return contentKeyBundle;
   } catch (error) {
     if (error instanceof DocumentContentKeyBundleError)
-      throw new DocumentWriterProjectionError(error.message, 409, error.code);
+      throw new DocumentWriterProjectionError(
+        error.message,
+        409,
+        isDocumentSyncErrorCode(error.code) ? error.code : undefined,
+      );
     throw error;
   }
 }

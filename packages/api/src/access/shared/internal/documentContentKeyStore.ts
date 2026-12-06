@@ -421,10 +421,7 @@ export async function requireAndRefreshCurrentDocumentContentKeyBundle(input: {
           executor,
         );
   if (!bundle) {
-    throw new DocumentContentKeyBundleError(
-      "Document content-key bundle missing",
-      409,
-    );
+    throw staleBundle("Document content-key bundle missing");
   }
   if (
     bundle.linkSetManifestHash !== input.expectedLinkSetManifestHash ||

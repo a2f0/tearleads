@@ -1,3 +1,4 @@
+import { DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE } from "@tearleads/validators/response";
 import { MAX_DOCUMENT_CONTENT_KEY_EPOCH } from "@tearleads/validators/util";
 import { DocumentContentKeyBundleError } from "./documentContentKeyTargets";
 
@@ -52,6 +53,7 @@ export function planDocumentContentKeyEpoch(input: {
       throw new DocumentContentKeyBundleError(
         "Document content key epoch must advance by 1",
         400,
+        DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE,
       );
     }
     if (

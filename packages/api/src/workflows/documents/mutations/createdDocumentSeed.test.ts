@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { type DatabaseTransaction, db } from "@tearleads/api-shared/postgres";
 import { createTestUser } from "@tearleads/test-utils";
+import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
 import { authenticate } from "../../../../test/helpers/authenticate";
 import {
   bootstrapRoot,
@@ -96,6 +97,7 @@ test("a created bundle cannot stand in for an unstored epoch", async () => {
     await expect(
       requireBundle(executor, read, { contentKeyEpoch: 2 }),
     ).rejects.toMatchObject({
+      code: DOCUMENT_SYNC_ERROR_CODES.stateStale,
       status: 409,
       message: "Document content-key bundle missing",
     });

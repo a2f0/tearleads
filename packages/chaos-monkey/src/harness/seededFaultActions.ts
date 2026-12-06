@@ -46,14 +46,10 @@ export interface ChaosRunState {
   readonly allUsers: readonly User[];
   readonly rootContainerIds: ReadonlyMap<string, string>;
   readonly folders: Folder[];
-  /** Parent folder ID for each tracked folder (null for top-level under root). */
-  readonly folderParents: Map<string, string | null>;
   readonly groups: TrackedGroup[];
   readonly documents: SharedDocument[];
   readonly directGrants: Set<string>;
   readonly groupGrants: Set<string>;
-  /** Documents whose folder rotated its KEK without a subsequent write. */
-  readonly staleBundleDocs: Set<string>;
   readonly cleanups: Array<() => void | Promise<void>>;
   readonly transcript: string[];
   stepIndex: number;
@@ -83,43 +79,6 @@ export function nextEditText(
   return `step-${state.stepIndex}-rev-${state.editCounter}-${actor.name}-${tag}\n`;
 }
 
-function isInSubtree(
-  folderParents: ReadonlyMap<string, string | null>,
-  candidateFolderId: string,
-  rootFolderId: string,
-): boolean {
-  let current: string | null | undefined = candidateFolderId;
-  while (current !== null && current !== undefined) {
-    if (current === rootFolderId) return true;
-    current = folderParents.get(current);
-  }
-  return false;
-}
-
-function markSubtreeDocsStale(
-  state: ChaosRunState,
-  revokedFolderId: string,
-): void {
-  for (const doc of state.documents) {
-    const linked = state.world.model.documentContainers(doc.documentId);
-    if (
-      linked.some((folderId) =>
-        isInSubtree(state.folderParents, folderId, revokedFolderId),
-      )
-    ) {
-      state.staleBundleDocs.add(doc.documentId);
-    }
-  }
-}
-
-function markGroupDocsStale(state: ChaosRunState, groupId: string): void {
-  for (const folder of state.folders) {
-    if (state.groupGrants.has(grantKey(folder.id, groupId))) {
-      markSubtreeDocsStale(state, folder.id);
-    }
-  }
-}
-
 export function pushFolderAndDocumentCandidates(
   state: ChaosRunState,
   candidates: CandidateAction[],
@@ -136,7 +95,6 @@ export function pushFolderAndDocumentCandidates(
           name,
         );
         state.folders.push(created);
-        state.folderParents.set(created.id, parent.id);
         return `createFolder(${name} under ${parent.name})`;
       },
     });
@@ -177,7 +135,6 @@ export function pushDocumentLinkCandidates(
       async run() {
         const { doc, folder } = state.rng.pick(linkable);
         await state.world.linkDocument(state.alice, doc, folder);
-        state.staleBundleDocs.delete(doc.documentId);
         return `linkDocument(${doc.documentId.slice(0, 8)} -> ${folder.name})`;
       },
     });
@@ -188,7 +145,6 @@ export function pushDocumentLinkCandidates(
       async run() {
         const { doc, folder } = state.rng.pick(unlinkable);
         await state.world.unlinkDocument(state.alice, doc, folder);
-        state.staleBundleDocs.delete(doc.documentId);
         return `unlinkDocument(${doc.documentId.slice(0, 8)} -x ${folder.name})`;
       },
     });
@@ -228,7 +184,6 @@ export function pushDirectShareCandidates(
         const { folder, user } = state.rng.pick(revocable);
         await state.world.revoke(state.alice, folder, user);
         state.directGrants.delete(grantKey(folder.id, user.userId));
-        markSubtreeDocsStale(state, folder.id);
         return `revokeUser(${folder.name} -x ${user.name})`;
       },
     });
@@ -268,7 +223,6 @@ function pushGroupMembershipCandidates(
         const { tracked, user } = state.rng.pick(removable);
         await state.world.removeFromGroup(state.alice, tracked.group, user);
         tracked.members.delete(user.userId);
-        markGroupDocsStale(state, tracked.group.id);
         return `removeFromGroup(${tracked.group.name} - ${user.name})`;
       },
     });
@@ -314,7 +268,6 @@ function pushGroupGrantCandidates(
         const { folder, tracked } = state.rng.pick(revocableGroups);
         await state.world.revoke(state.alice, folder, tracked.group);
         state.groupGrants.delete(grantKey(folder.id, tracked.group.id));
-        markSubtreeDocsStale(state, folder.id);
         return `revokeGroup(${folder.name} -x ${tracked.group.name})`;
       },
     });
@@ -361,7 +314,6 @@ export function pushEditAndDeviceCandidates(
       ) {
         const text = nextEditText(state, state.alice, "edit");
         await state.world.editDocument(state.alice, doc, text);
-        state.staleBundleDocs.delete(doc.documentId);
         return `editDocument(alice fallback on ${doc.documentId.slice(0, 8)})`;
       }
       const text = nextEditText(
@@ -370,7 +322,6 @@ export function pushEditAndDeviceCandidates(
         canWrite ? "edit" : "refused-edit",
       );
       await state.world.editDocument(actor, doc, text, device);
-      if (canWrite) state.staleBundleDocs.delete(doc.documentId);
       return `editDocument(${device.label} ${canWrite ? "authorized" : "unauthorized"} on ${doc.documentId.slice(0, 8)})`;
     },
   });

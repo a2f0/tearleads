@@ -27,6 +27,7 @@ import {
 } from "../response/documentPullQuery";
 import {
   DocumentNotFoundErrorResponseSchema,
+  DocumentSyncBadRequestErrorResponseSchema,
   DocumentSyncErrorResponseSchema,
 } from "../response/documentSyncError";
 import { ErrorResponseSchema } from "../response/error";
@@ -77,7 +78,7 @@ export const documentSyncOperation = defineJsonOperation({
   auth: "session",
   body: DocumentSyncRequestSchema,
   failureResponses: {
-    400: ErrorResponseSchema,
+    400: DocumentSyncBadRequestErrorResponseSchema,
     401: SessionFailureResponseSchema,
     402: PaymentRequiredErrorResponseSchema,
     403: ErrorResponseSchema,

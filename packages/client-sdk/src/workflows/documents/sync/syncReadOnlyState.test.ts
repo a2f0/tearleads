@@ -242,3 +242,89 @@ test("syncRemoteDocument falls back to writer projection when persisted read-onl
   expect(submittedRequests).toHaveLength(2);
   expect(reportedErrors).toEqual([]);
 });
+
+test("syncRemoteDocument evicts a cached writerProjection when persisted read-only state is stale", async () => {
+  const {
+    author,
+    resolveProjectionUserKey,
+    secretKey,
+    signingPublicKey,
+    writerProjection,
+  } = await createMaterializedSyncFixture();
+  const submittedRequests: DocumentSyncRequest[] = [];
+  let projectionRequestCount = 0;
+  let evictedApiCount = 0;
+  let evictedStoreCount = 0;
+
+  const synced = await syncRemoteDocument({
+    apiClient: createMockApiClient({
+      evictDocumentWriterProjection: (documentId) => {
+        if (documentId === writerProjection.documentId) {
+          evictedApiCount += 1;
+        }
+      },
+      getDocumentWriterProjection: async (documentId) => {
+        if (documentId !== writerProjection.documentId) {
+          return null;
+        }
+        projectionRequestCount += 1;
+        return writerProjection;
+      },
+      syncDocument: async () => {
+        throw new Error("Expected syncDocumentResult to handle sync retries");
+      },
+      syncDocumentResult: async (documentId, request) => {
+        submittedRequests.push(request);
+        if (submittedRequests.length === 1) {
+          return {
+            kind: "http",
+            method: "POST",
+            path: "mock-request",
+            statusText: "",
+            code: DOCUMENT_SYNC_ERROR_CODES.stateStale,
+            message: "Document content-key bundle missing",
+            ok: false,
+            report: () => undefined,
+            status: 409,
+          };
+        }
+        const materialized = await buildMaterializedDocumentSyncPlan({
+          author,
+          execSql,
+          localVersionVector: null,
+          pendingUpdates: [],
+          resolveProjectionUserKey,
+          targetSecretKey: secretKey,
+          writerProjection,
+        });
+        return {
+          data: await createSyncResponse({
+            ...materialized.plan,
+            documentId,
+            request,
+          }),
+          ok: true,
+        };
+      },
+    }),
+    author,
+    documentId: writerProjection.documentId,
+    execSql,
+    localVersionVector: null,
+    onWriterProjectionEvicted: () => {
+      evictedStoreCount += 1;
+    },
+    pendingUpdates: [],
+    persistedState: persistedStateFromProjection(writerProjection),
+    resolveProjectionUserKey,
+    resolveWriterPublicKey: writerKeyResolver({ author, signingPublicKey }),
+    targetSecretKey: secretKey,
+    writerProjection,
+  });
+
+  expect(synced?.persistedState.documentId).toBe(writerProjection.documentId);
+  expect(evictedApiCount).toBe(1);
+  expect(evictedStoreCount).toBe(1);
+  expect(projectionRequestCount).toBe(1);
+  expect(submittedRequests).toHaveLength(2);
+});

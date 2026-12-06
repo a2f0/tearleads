@@ -17,12 +17,14 @@ import type {
 } from "@tearleads/validators/request";
 import {
   DOCUMENT_NOT_FOUND_ERROR_CODE,
+  DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE,
   type DocumentCreateResponse,
   type DocumentLinkSetMutationResponse,
   type DocumentMutationFailureResponse,
   type DocumentNotFoundErrorResponse,
   type DocumentPurgeProofResponse,
   type DocumentPurgeResponse,
+  type DocumentSyncBadRequestErrorResponse,
   type DocumentSyncErrorResponse,
   type DocumentSyncResponse,
   type QueryDocumentPullsResponse,
@@ -241,6 +243,15 @@ async function respondWithDocumentSync(
       // client's destructive local teardown. Every other 404 stays code-less
       // and the client fails closed on it.
       return c.json<DocumentNotFoundErrorResponse>(
+        { code: result.code, error: result.error },
+        result.status,
+      );
+    }
+    if (
+      result.status === 400 &&
+      result.code === DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE
+    ) {
+      return c.json<DocumentSyncBadRequestErrorResponse>(
         { code: result.code, error: result.error },
         result.status,
       );

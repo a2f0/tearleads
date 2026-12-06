@@ -5,6 +5,7 @@ import type {
 import {
   buildDocumentSyncErrorBody,
   DocumentMutationError,
+  toDocumentMutationFailureCode,
 } from "../../services/documents/documentMutations";
 
 export function handleDocumentMutationError(error: unknown) {
@@ -23,8 +24,9 @@ export function handleDocumentMutationError(error: unknown) {
 export function documentMutationErrorBody(
   error: ReturnType<typeof handleDocumentMutationError>,
 ): DocumentMutationFailureResponse {
+  const code = toDocumentMutationFailureCode(error.code);
   return {
-    ...(error.code === undefined ? {} : { code: error.code }),
+    ...(code === undefined ? {} : { code }),
     error: error.error,
   };
 }

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import {
+  DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE,
   type DocumentDekLogResponse,
   type DocumentSyncResponse,
   type DocumentWriterProjectionResponse,
@@ -87,6 +88,9 @@ test("a heal that advances the content-key epoch enforces signed bundle, commitm
     },
   });
   expect(unsignedHealResponse.status).toBe(400);
+  expect(await unsignedHealResponse.json()).toMatchObject({
+    code: DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE,
+  });
 
   // An update encrypted under another key than the one the heal's bundle
   // commits to would be unreadable to every reader of the new epoch.
@@ -106,9 +110,11 @@ test("a heal that advances the content-key epoch enforces signed bundle, commitm
     },
   });
   expect(otherKeyResponse.status).toBe(400);
-  expect((await otherKeyResponse.json()).error).toBe(
+  const otherKeyBody = await otherKeyResponse.json();
+  expect(otherKeyBody.error).toBe(
     "Document update envelope does not commit to its epoch's content key",
   );
+  expect(otherKeyBody.code).toBeUndefined();
 
   // The healing writer submits the signed epoch-2 bundle with an update
   // committed to epoch 2's content key.

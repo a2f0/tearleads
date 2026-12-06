@@ -38,9 +38,10 @@ import {
   planDocumentSyncAttempt,
   projectionFailureHandler,
 } from "./syncAttemptPlanning";
-import type {
-  RemoteDocumentSyncAttemptOutcome,
-  RemoteDocumentSyncAttemptState,
+import {
+  type RemoteDocumentSyncAttemptOutcome,
+  type RemoteDocumentSyncAttemptState,
+  transitionRemoteDocumentSyncAttemptState,
 } from "./syncAttemptState";
 import { rebaseAfterPeerRefusal } from "./syncPeerRebase";
 import { resolveSubmittedDocumentSyncResult } from "./syncSubmittedResult";
@@ -50,11 +51,13 @@ import { resolveSubmittedDocumentSyncResult } from "./syncSubmittedResult";
  * the server. Evict only this document so the next attempt re-derives targets.
  */
 function evictStaleProjectionForRetry(input: RemoteDocumentSyncPass): void {
+  input.onWriterProjectionEvicted?.();
   input.apiClient.evictDocumentWriterProjection?.(input.documentId);
 }
 
 async function submitPlannedSyncAttempt(args: {
   attempt: number;
+  canRetryStaleCarriedEpoch: boolean;
   materializedPlan: MaterializedDocumentSyncPlan;
   maxAttempts: number;
   pendingUpdates: readonly PendingUpdateRecord[];
@@ -67,6 +70,7 @@ async function submitPlannedSyncAttempt(args: {
       apiClient: args.sync.apiClient,
       attempt: args.attempt,
       canRebaseOntoFreshPeer: args.sync.rebaseOntoFreshPeer !== undefined,
+      canRetryStaleCarriedEpoch: args.canRetryStaleCarriedEpoch,
       documentId: args.sync.documentId,
       expectedCommitLsnMode: args.pullContinuation?.commitLsnMode,
       isRemoteSyncBlocked: args.sync.isRemoteSyncBlocked,
@@ -76,6 +80,7 @@ async function submitPlannedSyncAttempt(args: {
       onOutgoingUpdatesMaterialized: args.sync.onOutgoingUpdatesMaterialized,
       onSyncTrace: args.sync.onSyncTrace,
       onTerminalSubmitFailure: args.sync.onTerminalSubmitFailure,
+      onWriterProjectionEvicted: args.sync.onWriterProjectionEvicted,
       pendingUpdates: args.pendingUpdates,
       plan: args.materializedPlan.plan,
       pull: {
@@ -147,20 +152,25 @@ async function preparePersistedDocumentSync(
   | {
       readonly kind: "continue";
       pullContinuation: DocumentSyncPullContinuation | undefined;
+      reusableWriterProjection: DocumentWriterProjectionResponse | null;
     }
 > {
   let pullContinuation = input.pullContinuation;
+  let reusableWriterProjection = input.writerProjection ?? null;
   try {
     const persisted = await tryPersistedReadOnlyDocumentSync(
       input,
       resolveProjectionUserKey,
     );
     if (persisted?.kind === "completed") return persisted;
-    if (
-      persisted?.kind === "not_completed" &&
-      input.historyVerification !== true
-    ) {
-      pullContinuation = await invalidatePullCursor(input, pullContinuation);
+    if (persisted?.kind === "not_completed") {
+      if (persisted.staleProjection) {
+        reusableWriterProjection = null;
+        evictStaleProjectionForRetry(input);
+      }
+      if (input.historyVerification !== true) {
+        pullContinuation = await invalidatePullCursor(input, pullContinuation);
+      }
     }
   } catch (error) {
     if (
@@ -172,7 +182,7 @@ async function preparePersistedDocumentSync(
     }
     pullContinuation = await invalidatePullCursor(input, pullContinuation);
   }
-  return { kind: "continue", pullContinuation };
+  return { kind: "continue", pullContinuation, reusableWriterProjection };
 }
 
 function failureBlocksQueuedWrites(input: {
@@ -202,7 +212,9 @@ type SubmittedSyncAttempt = Awaited<
 /** A submit the server answered with a recovery to run instead of a result. */
 type SyncRecoveryRequest = Exclude<
   SubmittedSyncAttempt,
-  string | { readonly kind: "completed" }
+  | string
+  | { readonly kind: "completed" }
+  | { readonly kind: "retry_with_projection" }
 >;
 
 async function recoveryOutcome(
@@ -221,6 +233,66 @@ async function recoveryOutcome(
   // committed successor projection instead of reusing a cached predecessor.
   evictStaleProjectionForRetry(sync);
   return { kind: "recover", updates: request.recoveryPendingUpdatesById };
+}
+
+async function resolveSubmittedAttemptOutcome(input: {
+  materializedPlan: MaterializedDocumentSyncPlan;
+  pendingUpdateIds: readonly string[];
+  resolveProjectionUserKey: ProjectionUserKeyResolver;
+  state: RemoteDocumentSyncAttemptState;
+  submitted: SubmittedSyncAttempt;
+  sync: RemoteDocumentSyncPass;
+}): Promise<RemoteDocumentSyncAttemptOutcome> {
+  const { submitted, sync, state } = input;
+  if (sync.stillCurrent?.() === false || submitted === "cancelled") {
+    return { kind: "complete", result: null };
+  }
+  if (submitted === "retry") {
+    assertRawContinuationCanRetry(
+      sync.historyVerification,
+      state.pullContinuation,
+    );
+    return retryRemoteSyncAttempt(sync, state.pullContinuation);
+  }
+  if (submitted === "blocked") {
+    abandonBlockedSync(sync);
+    return { kind: "complete", result: null };
+  }
+  if (submitted === "stop") {
+    sync.onSyncAbandoned?.("the sync submit failed terminally");
+    return { kind: "complete", result: null };
+  }
+  if (submitted.kind === "retry_with_projection") {
+    assertRawContinuationCanRetry(
+      sync.historyVerification,
+      state.pullContinuation,
+    );
+    return {
+      kind: "retry_with_projection",
+      pullContinuation: await invalidatePullCursor(
+        sync,
+        state.pullContinuation,
+      ),
+      writerProjection: submitted.writerProjection,
+    };
+  }
+  if (submitted.kind !== "completed") {
+    return recoveryOutcome(sync, submitted);
+  }
+  const result = await resolveSubmittedDocumentSyncResult({
+    materializedPlan: input.materializedPlan,
+    pendingUpdateIds: input.pendingUpdateIds,
+    pullComplete: submitted.pullComplete,
+    recoveryPendingUpdatesById: state.recoveryPendingUpdatesById,
+    resolveProjectionUserKey: input.resolveProjectionUserKey,
+    response: submitted.response,
+    sync,
+    writerProjection: input.materializedPlan.writerProjection,
+  });
+  return {
+    kind: "complete",
+    result: sync.stillCurrent?.() === false ? null : result,
+  };
 }
 
 async function runRemoteDocumentSyncAttempt(input: {
@@ -273,6 +345,7 @@ async function runRemoteDocumentSyncAttempt(input: {
   const [materializedPlan] = planned;
   const submitted = await submitPlannedSyncAttempt({
     attempt: input.attempt,
+    canRetryStaleCarriedEpoch: input.state.staleEpochRetry === "available",
     materializedPlan,
     maxAttempts: input.maxAttempts,
     pendingUpdates: recoverablePendingUpdates(
@@ -283,41 +356,14 @@ async function runRemoteDocumentSyncAttempt(input: {
     sync: input.sync,
     failureBlocksQueuedWrites: blocksQueuedWrites,
   });
-  if (input.sync.stillCurrent?.() === false || submitted === "cancelled") {
-    return { kind: "complete", result: null };
-  }
-  if (submitted === "retry") {
-    assertRawContinuationCanRetry(
-      input.sync.historyVerification,
-      input.state.pullContinuation,
-    );
-    return retryRemoteSyncAttempt(input.sync, input.state.pullContinuation);
-  }
-  if (submitted === "blocked") {
-    abandonBlockedSync(input.sync);
-    return { kind: "complete", result: null };
-  }
-  if (submitted === "stop") {
-    input.sync.onSyncAbandoned?.("the sync submit failed terminally");
-    return { kind: "complete", result: null };
-  }
-  if (submitted.kind !== "completed") {
-    return recoveryOutcome(input.sync, submitted);
-  }
-  const result = await resolveSubmittedDocumentSyncResult({
+  return resolveSubmittedAttemptOutcome({
     materializedPlan,
     pendingUpdateIds: input.pendingUpdateIds,
-    pullComplete: submitted.pullComplete,
-    recoveryPendingUpdatesById: input.state.recoveryPendingUpdatesById,
     resolveProjectionUserKey: input.resolveProjectionUserKey,
-    response: submitted.response,
+    state: input.state,
+    submitted,
     sync: input.sync,
-    writerProjection: materializedPlan.writerProjection,
   });
-  return {
-    kind: "complete",
-    result: input.sync.stillCurrent?.() === false ? null : result,
-  };
 }
 
 async function syncRemoteDocumentInternal(
@@ -326,40 +372,38 @@ async function syncRemoteDocumentInternal(
   if (input.stillCurrent?.() === false) return null;
   const resolveProjectionUserKey = resolveRemoteSyncProjectionUserKey(input);
   const maxAttempts = 3;
-  let pendingUpdates = input.pendingUpdates ?? [];
-  const pendingUpdateIds = pendingUpdates.map((update) => update.id);
-  let recoveryPendingUpdatesById = new Map<string, PendingUpdateRecord>();
-  let reusableWriterProjection = input.writerProjection ?? null;
+  const initialPendingUpdates = input.pendingUpdates ?? [];
+  const pendingUpdateIds = initialPendingUpdates.map((update) => update.id);
   const persistedSync = await preparePersistedDocumentSync(
     input,
     resolveProjectionUserKey,
   );
   if (input.stillCurrent?.() === false) return null;
   if (persistedSync.kind === "completed") return persistedSync.result;
-  let pullContinuation = persistedSync.pullContinuation;
+  let state: RemoteDocumentSyncAttemptState = {
+    pendingUpdates: initialPendingUpdates,
+    pullContinuation: persistedSync.pullContinuation,
+    recoveryPendingUpdatesById: new Map<string, PendingUpdateRecord>(),
+    reusableWriterProjection: persistedSync.reusableWriterProjection,
+    staleEpochRetry: "available",
+  };
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const outcome = await runRemoteDocumentSyncAttempt({
       attempt,
       maxAttempts,
       pendingUpdateIds,
       resolveProjectionUserKey,
-      state: {
-        pendingUpdates,
-        pullContinuation,
-        recoveryPendingUpdatesById,
-        reusableWriterProjection,
-      },
+      state,
       sync: input,
     });
-    reusableWriterProjection = null;
     if (outcome.kind === "complete") return outcome.result;
-    if (outcome.kind === "retry") {
-      pullContinuation = outcome.pullContinuation;
-      if (input.stillCurrent?.() === false) return null;
-      continue;
+    state = transitionRemoteDocumentSyncAttemptState(state, outcome);
+    if (
+      (outcome.kind === "retry" || outcome.kind === "retry_with_projection") &&
+      input.stillCurrent?.() === false
+    ) {
+      return null;
     }
-    recoveryPendingUpdatesById = outcome.updates;
-    pendingUpdates = [];
   }
   return abandonAfterRetryableConflicts(input);
 }

@@ -21,6 +21,7 @@ import type { ApiServiceRuntime } from "../runtime";
 export {
   buildDocumentSyncErrorBody,
   DocumentMutationError,
+  toDocumentMutationFailureCode,
 } from "../../workflows/documents/mutations";
 
 export const createDocument = createDatabaseWorkflowService<

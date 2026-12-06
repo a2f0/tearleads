@@ -11,6 +11,7 @@ import {
   type VerifiedDocumentContentKeyBundle,
   verifyDocumentContentKeyBundle,
 } from "@tearleads/crypto";
+import { DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE } from "@tearleads/validators/response";
 import { keyingVerificationHttpStatus } from "../../../keyingProjectionRecords";
 import type { DocumentContentKeyEpochPlan } from "./documentContentKeyEpochPlan";
 import {
@@ -71,9 +72,14 @@ export async function verifyNewDocumentContentKeyEpochBundle(input: {
   readonly signedBundle?: SignedDocumentContentKeyBundle | undefined;
 }): Promise<PreparedNewDocumentContentKeyEpoch> {
   if (!input.signedBundle) {
+    // Only `rotate` can stem from a cached higher-epoch projection after a
+    // database restore; a `first` (epoch 1) 400 cannot recover by refetching.
     throw new DocumentContentKeyBundleError(
       "Opening a document content-key epoch requires a signed content-key bundle",
       400,
+      input.plan.kind === "rotate"
+        ? DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE
+        : undefined,
     );
   }
   if (!input.resolveSignerPublicKey) {

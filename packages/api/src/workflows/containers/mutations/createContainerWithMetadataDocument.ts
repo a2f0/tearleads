@@ -6,7 +6,10 @@ import {
   createDocumentWithExecutor,
   documentCreateSeedResponse,
 } from "../../documents/mutations/createDocument";
-import { DocumentMutationError } from "../../documents/mutations/errors";
+import {
+  DocumentMutationError,
+  toDocumentMutationFailureCode,
+} from "../../documents/mutations/errors";
 import {
   createContainerWriterProjectionContext,
   seedVerifiedContainerManifestsInContext,
@@ -182,8 +185,9 @@ export async function runCreateContainerWithMetadataDocumentWorkflow(
     // surface it as a ContainerMutationError so callers of the container
     // workflow only ever deal with the container error type.
     if (error instanceof DocumentMutationError) {
+      const code = toDocumentMutationFailureCode(error.code);
       throw new ContainerMutationError(error.message, error.status, {
-        ...(error.code === undefined ? {} : { code: error.code }),
+        ...(code === undefined ? {} : { code }),
         error: error.message,
       });
     }

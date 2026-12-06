@@ -30,6 +30,10 @@ import {
   traceProjectionFailed,
   traceSubmitFailed,
 } from "../sync/syncTrace";
+import {
+  type StaleCarriedEpochRecoveryResult,
+  tryRecoverStaleCarriedEpochRejection,
+} from "./staleCarriedEpochRecovery";
 import { isRoutinePullHeld } from "./syncAbandon";
 import {
   canRecoverDocumentUpdateIdConflict,
@@ -84,6 +88,7 @@ type DocumentSyncAttemptSubmission =
       readonly pullComplete: boolean;
       readonly response: DocumentSyncResponse;
     }
+  | Exclude<StaleCarriedEpochRecoveryResult, "cancelled" | null>
   | FailedDocumentSyncAction
   | "cancelled"
   | "blocked";
@@ -184,6 +189,7 @@ async function submitDocumentSyncAttempt(input: {
   apiClient: DocumentSyncApi;
   attempt: number;
   canRebaseOntoFreshPeer?: boolean | undefined;
+  canRetryStaleCarriedEpoch?: boolean | undefined;
   documentId: string;
   expectedCommitLsnMode?: DocumentSyncCommitLsnMode | undefined;
   maxAttempts: number;
@@ -191,6 +197,7 @@ async function submitDocumentSyncAttempt(input: {
   onRemoteDocumentDeleted?: RemoteDocumentDeletionHandler | undefined;
   onSyncTrace?: DocumentSyncTraceEmitter | undefined;
   onTerminalSubmitFailure?: TerminalSubmitFailureHandler | undefined;
+  onWriterProjectionEvicted?: (() => void) | undefined;
   pendingUpdates: readonly PendingUpdateRecord[];
   plan: DocumentSyncPlan;
   stillCurrent?: (() => boolean) | undefined;
@@ -222,6 +229,22 @@ async function submitDocumentSyncAttempt(input: {
     warmReferencedPrincipalPolicies: input.warmReferencedPrincipalPolicies,
   });
   if (input.stillCurrent?.() === false) return "cancelled";
+
+  const carriedEpochRecovery = await tryRecoverStaleCarriedEpochRejection({
+    apiClient: input.apiClient,
+    attempt: input.attempt,
+    canRetryStaleCarriedEpoch: input.canRetryStaleCarriedEpoch,
+    documentId: input.documentId,
+    failure: submitted,
+    maxAttempts: input.maxAttempts,
+    onSyncTrace: input.onSyncTrace,
+    onWriterProjectionEvicted: input.onWriterProjectionEvicted,
+    plan: input.plan,
+    stillCurrent: input.stillCurrent,
+  });
+  if (carriedEpochRecovery !== null) {
+    return carriedEpochRecovery;
+  }
 
   return resolveFailedDocumentSyncAction({
     attempt: input.attempt,

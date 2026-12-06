@@ -116,6 +116,8 @@ export interface SyncRemoteDocumentRequest {
     | ((continuation: DocumentSyncPullContinuation) => void | Promise<void>)
     | undefined;
   onTerminalSubmitFailure?: TerminalSubmitFailureHandler | undefined;
+  /** Fires whenever a stale-projection retry evicts the cached writer projection. */
+  onWriterProjectionEvicted?: (() => void) | undefined;
   pendingUpdates?: readonly PendingUpdateRecord[] | undefined;
   persistedState?: PersistedDocumentSyncState | null | undefined;
   /**
