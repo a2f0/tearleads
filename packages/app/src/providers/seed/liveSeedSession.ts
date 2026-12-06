@@ -1,9 +1,8 @@
 import type { Tearleads } from "@tearleads/client-sdk";
-import {
-  EXPECTED_SEED_FAILURE_ENDPOINTS,
-  type ExpectedSeedFailure,
-  type SeedSession,
-  type SeedTracer,
+import type {
+  ExpectedSeedFailure,
+  SeedSession,
+  SeedTracer,
 } from "./seedSession";
 
 export interface LiveSeedSessionOptions {
@@ -60,11 +59,11 @@ export function createLiveSeedSession(
     throw new Error("Seeding requires a signed-in account.");
   }
   const baselineFailed = captureReportedFailureCounts(sdk);
-  const expectedFailures = new Map<string, number>();
 
+  // Handled seed conflicts/purges submit with `reportErrors: false` and never
+  // enter `getReportedFailures`, so this only emits diagnostics and never
+  // builds an allowance that could mask a later real reported failure.
   const recordExpectedSeedFailure = (reason: ExpectedSeedFailure): void => {
-    const endpoint = EXPECTED_SEED_FAILURE_ENDPOINTS[reason];
-    expectedFailures.set(endpoint, (expectedFailures.get(endpoint) ?? 0) + 1);
     onExpectedFailure?.(reason);
   };
 
@@ -73,8 +72,7 @@ export function createLiveSeedSession(
     const problems: string[] = [];
     for (const [endpoint, failed] of current) {
       const baseline = baselineFailed.get(endpoint) ?? 0;
-      const expected = expectedFailures.get(endpoint) ?? 0;
-      const unexpected = failed - baseline - expected;
+      const unexpected = failed - baseline;
       if (unexpected > 0) {
         problems.push(`${endpoint} failed ${unexpected} time(s)`);
       }

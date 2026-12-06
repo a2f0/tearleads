@@ -81,13 +81,14 @@ test("createLiveSeedSession ignores handled retries and diffs reported failures 
     metrics.begin(fingerprint, documentSyncOperation)("failed");
     expect(() => session.assertNoFailures()).not.toThrow();
 
-    // Expected seed failure during the run is tolerated once recorded.
-    metrics.recordReportedFailure(fingerprint, createDocumentOperation);
+    // Recording an expected handled conflict or verified purge emits the trace
+    // callback without creating an allowance that could mask a real failure.
+    metrics.begin(fingerprint, createDocumentOperation)("failed");
     session.recordExpectedSeedFailure("verified purge");
     expect(recordedExpected).toEqual(["verified purge"]);
     expect(() => session.assertNoFailures()).not.toThrow();
 
-    // An additional unrecovered reported failure during the run throws.
+    // A later unrecovered reported failure on the same endpoint must still throw.
     metrics.recordReportedFailure(fingerprint, createDocumentOperation);
     expect(() => session.assertNoFailures()).toThrow(
       "POST /documents failed 1 time(s)",

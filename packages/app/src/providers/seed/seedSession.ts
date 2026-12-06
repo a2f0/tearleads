@@ -5,19 +5,6 @@ export type ExpectedSeedFailure =
   | "recovered stale target"
   | "refused stale bind";
 
-/**
- * The endpoint each expected HTTP failure is counted against: verified purges,
- * successful stale-target retries, and binds refused for a newer document or
- * stale container/document access state that the uploader refreshed and retried.
- */
-export const EXPECTED_SEED_FAILURE_ENDPOINTS: Readonly<
-  Record<ExpectedSeedFailure, string>
-> = {
-  "recovered stale target": "POST /documents",
-  "refused stale bind": "POST /blobs/{blobId}/attachment-bindings",
-  "verified purge": "POST /documents",
-};
-
 export interface SeedTracer {
   event(message: string): void;
   span<T>(name: string, work: () => Promise<T>): Promise<T>;
@@ -25,11 +12,12 @@ export interface SeedTracer {
 
 export interface SeedSession {
   /**
-   * Throws when an unexpected API failure occurred during this run (CLI
-   * sessions also fail on logged SDK errors): a listing read then may be
+   * Throws when an unrecovered (reported) API failure occurred during this run
+   * (CLI sessions also fail on logged SDK errors): a listing read then may be
    * partial.
    */
   assertNoFailures(): void;
+  /** Records an expected handled conflict or verified purge for seed tracing. */
   recordExpectedSeedFailure(reason: ExpectedSeedFailure): void;
   readonly sdk: Tearleads;
   readonly signal: AbortSignal;

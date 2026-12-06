@@ -153,6 +153,7 @@ export class ApiRequestMetrics {
   /**
    * Records an unrecovered failure surfaced via `failure.report()` or
    * `reportError()`. Keyed by operation template only: never URLs or IDs.
+   * Deliberately omits `notify()` because `getSnapshot()` is unchanged.
    */
   recordReportedFailure(
     identity: string | null,

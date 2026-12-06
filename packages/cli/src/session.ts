@@ -9,7 +9,7 @@ import {
   generateIdentityKeyPairsFromSeedPhrase,
   toFingerprint,
 } from "@tearleads/crypto";
-import { EXPECTED_SEED_FAILURE_ENDPOINTS, type SeedSession } from "app/seed";
+import type { SeedSession } from "app/seed";
 import { isOpfsInstallWarning, openLocalDatabase } from "./localDatabase";
 import { TracingApiRequestMetrics, traceSyncLanes } from "./sdkTracing";
 import type { RegisterSeedShutdown } from "./seedCommandLifetime";
@@ -81,21 +81,14 @@ function describeLoggedError(message: string | Error, cause: unknown): string {
   return cause instanceof Error ? `${text}: ${cause.message}` : text;
 }
 
-function failedRequests(
-  sdk: Tearleads,
-  expected: ReadonlyMap<string, number>,
-): string[] {
+function failedRequests(sdk: Tearleads): string[] {
   const reported = sdk.apiRequests.getReportedFailures(
     sdk.identity.signingFingerprint,
   );
   return [...reported.entries()]
-    .map(([endpoint, count]) => ({
-      endpoint,
-      failed: count - (expected.get(endpoint) ?? 0),
-    }))
-    .filter((entry) => entry.failed > 0)
-    .sort((left, right) => left.endpoint.localeCompare(right.endpoint, "en"))
-    .map((entry) => `${entry.endpoint} failed ${entry.failed} time(s)`);
+    .filter(([, count]) => count > 0)
+    .sort(([left], [right]) => left.localeCompare(right, "en"))
+    .map(([endpoint, count]) => `${endpoint} failed ${count} time(s)`);
 }
 
 async function revoke(sdk: Tearleads): Promise<boolean> {
@@ -311,18 +304,13 @@ async function runWithLocalData<T>(
       },
     },
   });
-  const expectedFailures = new Map<string, number>();
   const recordExpectedSeedFailure: CliSession["recordExpectedSeedFailure"] = (
     reason,
   ) => {
-    const endpoint = EXPECTED_SEED_FAILURE_ENDPOINTS[reason];
-    expectedFailures.set(endpoint, (expectedFailures.get(endpoint) ?? 0) + 1);
+    tracer.event(`expected seed failure: ${reason}`);
   };
   const assertNoFailures = () => {
-    const problems = [
-      ...loggedErrors,
-      ...failedRequests(sdk, expectedFailures),
-    ];
+    const problems = [...loggedErrors, ...failedRequests(sdk)];
     if (problems.length > 0) {
       throw new Error(
         `The API did not answer completely, so the result may be partial:\n  ${problems.join("\n  ")}`,
