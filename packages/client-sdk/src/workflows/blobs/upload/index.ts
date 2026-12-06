@@ -62,6 +62,7 @@ import {
   bindAtVerifiedDocumentVersion,
   type DocumentVersionBindStatus,
 } from "./bindAtDocumentVersion";
+import type { BlobBindTraceEmitter } from "./bindTrace";
 
 export type { DocumentVersionBindStatus };
 
@@ -205,6 +206,7 @@ interface StageAndBindInput {
   onMultipartProgress?: MultipartUploadProgressListener | undefined;
   onStageResolved?: MultipartStageResolvedListener | undefined;
   onBindEnded?: PreparedUploadDocumentAttachmentRequest["onBindEnded"];
+  onBindTrace?: BlobBindTraceEmitter | undefined;
   onStageUnavailable?: ((stageId: string) => Promise<void>) | undefined;
   processedCursorFor: BlobAttachmentCollaborators["processedCursorFor"];
   signedAt: string;
@@ -287,7 +289,9 @@ async function stageAndBindBlobAttachment(input: StageAndBindInput): Promise<{
   const bound = await bindAtVerifiedDocumentVersion({
     apiClient: input.apiClient,
     blobId: input.blobId,
+    documentId: input.documentId,
     documentSync: input.documentSync,
+    onBindTrace: input.onBindTrace,
     organizationId: input.material.manifestIdentity.organizationId,
     plainRequest,
     processedCursorFor: async (version) =>
@@ -347,6 +351,39 @@ function isStaleUploadProjection(error: unknown) {
       message.startsWith("Container writer projection KEK") &&
       message.includes("could not be unwrapped"),
   );
+}
+
+function blobBindTraceLogger(
+  log: BlobAttachmentCollaborators["log"],
+): BlobBindTraceEmitter | undefined {
+  return log ? (line) => log(`Documents: ${line}`) : undefined;
+}
+
+async function buildMaterialWithProjectionRetry(input: {
+  readonly apiClient: BlobAttachmentApi;
+  readonly buildMaterial: (
+    freshWriterProjection: UploadDocumentAttachmentRequest["writerProjection"],
+  ) => Promise<BlobAttachmentMaterial | null>;
+  readonly documentId: string;
+  readonly stillCurrent?: (() => boolean) | undefined;
+  readonly writerProjection?: UploadDocumentAttachmentRequest["writerProjection"];
+}): Promise<BlobAttachmentMaterial | null> {
+  try {
+    return await input.buildMaterial(input.writerProjection);
+  } catch (error) {
+    if (
+      input.stillCurrent?.() === false ||
+      !input.apiClient.evictDocumentWriterProjection ||
+      !isStaleUploadProjection(error)
+    ) {
+      throw error;
+    }
+
+    // The attachment binds to this document; only its projection was stale, so
+    // evict just it rather than wiping the whole projection cache.
+    input.apiClient.evictDocumentWriterProjection(input.documentId);
+    return input.buildMaterial(undefined);
+  }
 }
 
 export async function uploadPreparedDocumentAttachment(
@@ -416,23 +453,13 @@ export async function uploadPreparedDocumentAttachment(
       warmReferencedPrincipalPolicies,
       writerProjection: freshWriterProjection,
     });
-  let material: BlobAttachmentMaterial | null;
-  try {
-    material = await buildMaterial(writerProjection);
-  } catch (error) {
-    if (
-      stillCurrent?.() === false ||
-      !apiClient.evictDocumentWriterProjection ||
-      !isStaleUploadProjection(error)
-    ) {
-      throw error;
-    }
-
-    // The attachment binds to this document; only its projection was stale, so
-    // evict just it rather than wiping the whole projection cache.
-    apiClient.evictDocumentWriterProjection(documentId);
-    material = await buildMaterial(undefined);
-  }
+  const material = await buildMaterialWithProjectionRetry({
+    apiClient,
+    buildMaterial,
+    documentId,
+    stillCurrent,
+    writerProjection,
+  });
   if (!material) return null;
   const result = await stageAndBindBlobAttachment({
     apiClient,
@@ -449,6 +476,7 @@ export async function uploadPreparedDocumentAttachment(
     isRemoteSyncBlocked,
     multipart: resolvedMultipart,
     onBindEnded,
+    onBindTrace: blobBindTraceLogger(blobs.log),
     onMultipartProgress,
     onStageResolved,
     onStageUnavailable,

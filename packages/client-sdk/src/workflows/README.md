@@ -362,7 +362,9 @@ keyring providers. Stores implement
 [`BlobByteSource`](../data/blobs/blobContracts.ts) through `openByteSource` and
 `writeByteSource` for replayable range reads and multipart uploads bounded by
 the 5 MiB chunk size. Pass an abort signal to `withExpectedDownloads` to cancel
-the verification transfers.
+the verification transfers. Failed attachment binds emit closed-vocabulary trace
+lines matching [`BLOB_BIND_TRACE_PATTERN`](blobs/upload/bindTrace.ts) (composed
+via `BLOB_BIND_TRACE_FRAGMENT`) through `BlobAttachmentCollaborators.log`.
 
 Local keyring variants, including WebView and PIN-code wrapping helpers, are
 client-facade exports rather than workflow facades. Keep platform keychain

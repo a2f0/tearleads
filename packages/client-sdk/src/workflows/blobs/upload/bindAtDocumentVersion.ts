@@ -8,6 +8,11 @@ import type {
   BlobAttachmentApi,
   UploadDocumentAttachmentRequest,
 } from "../../../data/blobs/attachments/types";
+import {
+  type BlobBindTraceAction,
+  type BlobBindTraceEmitter,
+  traceBlobBindFailed,
+} from "./bindTrace";
 
 /**
  * Pulls one upload call makes after binds the API refused for a newer
@@ -48,10 +53,29 @@ function classifyBindRefusal(
   return [400, 403, 404, 409].includes(failure.status) ? "refused" : "other";
 }
 
+function resolveBindFailureAction(input: {
+  readonly canBind: boolean;
+  readonly canRetryDocumentChanged: boolean;
+  readonly carried: boolean;
+  readonly refusal: BindRefusal;
+}): BlobBindTraceAction {
+  if (!input.canBind) return "stop";
+  if (input.refusal === "documentChanged") {
+    return input.canRetryDocumentChanged ? "retry" : "stop";
+  }
+  if (input.carried && input.refusal === "refused") {
+    return "retry-without-sync";
+  }
+  return "stop";
+}
+
 interface BindInput {
   readonly apiClient: BlobAttachmentApi;
   readonly blobId: string;
+  readonly canRetryDocumentChanged: boolean;
+  readonly documentId: string;
   readonly documentSync: DocumentSyncRequest | undefined;
+  readonly onBindTrace?: BlobBindTraceEmitter | undefined;
   readonly organizationId: string;
   readonly plainRequest: BlobAttachmentBindRequest;
   readonly stillCurrent?: (() => boolean) | undefined;
@@ -116,16 +140,33 @@ async function bindCarryingDocumentSync(
     );
     const recorded = bindFailure(input.apiClient, input.blobId);
     const failure = response || recorded === earlier ? null : recorded;
+    const classified = failure ? classifyBindRefusal(failure) : null;
+    const stillActive = canBind();
+    if (failure && classified) {
+      traceBlobBindFailed(input.onBindTrace, {
+        action: resolveBindFailureAction({
+          canBind: stillActive,
+          canRetryDocumentChanged: input.canRetryDocumentChanged,
+          carried: request.documentSync !== undefined,
+          refusal: classified,
+        }),
+        blobId: input.blobId,
+        carried: request.documentSync !== undefined,
+        code: failure.code,
+        documentId: input.documentId,
+        status: failure.status,
+      });
+    }
     // A refusal for a newer document is routine on a busy document and is
     // retried; every other recorded failure is still reported. Turning the
     // client's reporting off also drops its own "Session refresh failed"
     // diagnostic for a renewal that fails during a bind, which `report`
     // does not replay.
-    if (failure && classifyBindRefusal(failure) !== "documentChanged") {
+    if (failure && classified !== "documentChanged") {
       failure.report?.();
     }
     return {
-      refusal: failure && canBind() ? classifyBindRefusal(failure) : null,
+      refusal: stillActive ? classified : null,
       request,
       response,
     };
@@ -151,7 +192,7 @@ async function bindCarryingDocumentSync(
  * does not refuse it forever.
  */
 export async function bindAtVerifiedDocumentVersion(
-  input: Omit<BindInput, "plainRequest"> & {
+  input: Omit<BindInput, "canRetryDocumentChanged" | "plainRequest"> & {
     readonly plainRequest: PlainBindRequest;
     /** The processed cursor a bind citing `version` may carry. */
     readonly processedCursorFor: (
@@ -168,6 +209,7 @@ export async function bindAtVerifiedDocumentVersion(
     const cursor = await input.processedCursorFor(documentVersionVector);
     const { refusal, request, response } = await bindCarryingDocumentSync({
       ...input,
+      canRetryDocumentChanged: refreshes < MAX_DOCUMENT_VERSION_REFRESHES,
       plainRequest: {
         ...input.plainRequest,
         documentVersionVector,

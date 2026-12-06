@@ -14,6 +14,7 @@ import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import { useDatabase } from "../db/DatabaseProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useLog } from "../logging/LogProvider";
+import { useDiagnosticBreadcrumb } from "../logging/useDiagnosticBreadcrumb";
 import { useTearleads, useTearleadsRuntime } from "../sdk/TearleadsProvider";
 import { useSyncMode } from "../sync-mode/SyncModeProvider";
 import {
@@ -29,6 +30,11 @@ import {
   type SeedRunnerState,
   transitionSeedRunner,
 } from "./seedRunnerMachine";
+import {
+  classifySeedFailureReason,
+  createSeedRunTraceEmitter,
+  type SeedRunTraceEmitter,
+} from "./seedRunTrace";
 import { isSeedAbortError } from "./seedSession";
 
 export interface StartContinuitySeedOptions {
@@ -205,6 +211,7 @@ function useSeedRunLauncher(
   dispatch: Dispatch<SeedRunnerEvent>,
 ) {
   const { log, logError } = useLog();
+  const recordSeedBreadcrumb = useDiagnosticBreadcrumb("system-monitor");
   const nextRunIdRef = useRef(0);
 
   return useCallback(
@@ -214,14 +221,22 @@ function useSeedRunLauncher(
       execute: (
         runId: number,
         signal: AbortSignal,
+        trace: SeedRunTraceEmitter,
       ) => Promise<BrowserSeedOutcome>,
     ) => {
       if (activeRunRef.current !== null) return;
       const runId = ++nextRunIdRef.current;
+      const startedAt = Date.now();
       const controller = new AbortController();
+      const trace = createSeedRunTraceEmitter({
+        emit: (line) => log(`Seed: ${line}`),
+        kind,
+        runId,
+      });
       activeRunRef.current = { controller, runId };
       dispatch({ kind, runId, step: initialStep, type: "start" });
-      log(`Seed started (${kind})`);
+      recordSeedBreadcrumb("seed");
+      trace.phase("started");
 
       const releaseRun = () => {
         if (activeRunRef.current?.runId === runId) {
@@ -229,10 +244,13 @@ function useSeedRunLauncher(
         }
       };
 
-      void execute(runId, controller.signal)
+      void execute(runId, controller.signal, trace)
         .then((outcome) => {
           releaseRun();
-          log(`Seed completed (${kind}): ${outcome.summary}`);
+          trace.result({
+            durationMs: Date.now() - startedAt,
+            status: "completed",
+          });
           dispatch({
             details: outcome.details,
             runId,
@@ -242,12 +260,13 @@ function useSeedRunLauncher(
         })
         .catch((error: unknown) => {
           releaseRun();
+          const durationMs = Date.now() - startedAt;
           const aborted = isSeedAbortError(error) || controller.signal.aborted;
           if (aborted) {
             if (!isSeedAbortError(error)) {
               logError(`Seed error during cancel (${kind})`, error);
             }
-            log(`Seed cancelled (${kind})`);
+            trace.result({ durationMs, status: "cancelled" });
             dispatch({
               runId,
               summary: formatCancelledSummary(kind),
@@ -256,10 +275,15 @@ function useSeedRunLauncher(
             return;
           }
           logError(`Seed failed (${kind})`, error);
+          trace.result({
+            durationMs,
+            reason: classifySeedFailureReason(error),
+            status: "failed",
+          });
           dispatch({ error: unknownErrorMessage(error), runId, type: "fail" });
         });
     },
-    [activeRunRef, dispatch, log, logError],
+    [activeRunRef, dispatch, log, logError, recordSeedBreadcrumb],
   );
 }
 
@@ -284,7 +308,7 @@ function useSeedActions(
       startRun(
         "continuity",
         "Downloading Continuity dataset",
-        (runId, signal) =>
+        (runId, signal, trace) =>
           runBrowserContinuitySeed({
             continuityAssetsUrl,
             log,
@@ -294,6 +318,7 @@ function useSeedActions(
             sdk,
             shareFoldersWithUserId: options.shareFoldersWithUserId,
             signal,
+            trace,
           }),
       );
     },
@@ -312,7 +337,7 @@ function useSeedActions(
         includeRemote
           ? "Seeding remote sync-refusal fixtures"
           : "Seeding local sync-refusal fixtures",
-        (runId, signal) =>
+        (runId, signal, trace) =>
           runBrowserSyncRefusalsSeed({
             getConfiguredSyncEnabled: () => syncEnabledRef.current,
             includeRemote,
@@ -321,6 +346,7 @@ function useSeedActions(
               dispatch({ ...update, runId, type: "progress" }),
             sdk,
             signal,
+            trace,
           }),
       );
     },

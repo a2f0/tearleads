@@ -51,3 +51,7 @@ export type {
   HydrateDocumentAttachmentBlobsRequest,
   HydratedDocumentAttachmentBlob,
 } from "./hydration/hydrate";
+export {
+  BLOB_BIND_TRACE_FRAGMENT,
+  BLOB_BIND_TRACE_PATTERN,
+} from "./upload/bindTrace";

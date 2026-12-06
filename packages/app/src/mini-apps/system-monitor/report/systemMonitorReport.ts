@@ -4,12 +4,16 @@ import type {
   PendingWriteQueueItem,
   SyncLaneSnapshot,
 } from "@tearleads/client-sdk";
-import { DOCUMENT_SYNC_TRACE_FRAGMENT } from "@tearleads/client-sdk";
+import {
+  BLOB_BIND_TRACE_FRAGMENT,
+  DOCUMENT_SYNC_TRACE_FRAGMENT,
+} from "@tearleads/client-sdk";
 import {
   isDiagnosticAction,
   isDiagnosticArea,
 } from "../../../host/AppDiagnostics";
 import { IDENTITY_TRANSITION_TRACE_FRAGMENT } from "../../../providers/identity/identityTransitionTrace";
+import { SEED_RUN_TRACE_FRAGMENT } from "../../../providers/seed/seedRunTrace";
 import {
   formatPaneLogLine,
   type PaneLogEntry,
@@ -112,7 +116,7 @@ let clipboardSafeLogPattern: RegExp | null = null;
 
 function getClipboardSafeLogPattern(): RegExp {
   clipboardSafeLogPattern ??= new RegExp(
-    `(?:^|: )((?:document priming candidates=\\d+ roots=\\d+ primed=\\d+ unroutable=\\d+)|(?:stale root recovery status=(?:already-adopted|ambiguous|context-changed|reassigned|unsupported) candidates=\\d+(?: occurrences=\\d+)?)|(?:interest declaration acknowledged)|(?:remote revalidation scheduled reason=(?:reconnect|startup))|(?:remote revalidation result=(?:applied incomingUpdates=\\d+ attachmentSlots=\\d+|unavailable))|(?:${DOCUMENT_SYNC_TRACE_FRAGMENT})|(?:${IDENTITY_TRANSITION_TRACE_FRAGMENT})|(?:${BILLING_PURCHASE_TRACE_FRAGMENT}))$`,
+    `(?:^|: )((?:document priming candidates=\\d+ roots=\\d+ primed=\\d+ unroutable=\\d+)|(?:stale root recovery status=(?:already-adopted|ambiguous|context-changed|reassigned|unsupported) candidates=\\d+(?: occurrences=\\d+)?)|(?:interest declaration acknowledged)|(?:remote revalidation scheduled reason=(?:reconnect|startup))|(?:remote revalidation result=(?:applied incomingUpdates=\\d+ attachmentSlots=\\d+|unavailable))|(?:${DOCUMENT_SYNC_TRACE_FRAGMENT})|(?:${BLOB_BIND_TRACE_FRAGMENT})|(?:${IDENTITY_TRANSITION_TRACE_FRAGMENT})|(?:${SEED_RUN_TRACE_FRAGMENT})|(?:${BILLING_PURCHASE_TRACE_FRAGMENT}))$`,
     "u",
   );
   return clipboardSafeLogPattern;
