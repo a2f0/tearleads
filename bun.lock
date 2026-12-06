@@ -265,6 +265,17 @@
         "@types/bun": "catalog:",
       },
     },
+    "packages/core": {
+      "name": "@tearleads/core",
+      "version": "0.1.0",
+      "dependencies": {
+        "@bufbuild/protobuf": "2.17.0",
+      },
+      "devDependencies": {
+        "@bufbuild/protoc-gen-es": "2.17.0",
+        "@types/bun": "catalog:",
+      },
+    },
     "packages/crypto": {
       "name": "@tearleads/crypto",
       "version": "0.1.49",
@@ -365,17 +376,6 @@
         "@tearleads/sqlite-instance": "workspace:*",
       },
       "devDependencies": {
-        "@types/bun": "catalog:",
-      },
-    },
-    "packages/tearleads-core": {
-      "name": "@tearleads/tearleads-core",
-      "version": "0.1.0",
-      "dependencies": {
-        "@bufbuild/protobuf": "2.17.0",
-      },
-      "devDependencies": {
-        "@bufbuild/protoc-gen-es": "2.17.0",
         "@types/bun": "catalog:",
       },
     },
@@ -1174,6 +1174,8 @@
 
     "@tearleads/client-sdk": ["@tearleads/client-sdk@workspace:packages/client-sdk"],
 
+    "@tearleads/core": ["@tearleads/core@workspace:packages/core"],
+
     "@tearleads/crypto": ["@tearleads/crypto@workspace:packages/crypto"],
 
     "@tearleads/diagnostics": ["@tearleads/diagnostics@workspace:packages/diagnostics"],
@@ -1191,8 +1193,6 @@
     "@tearleads/sqlite-instance": ["@tearleads/sqlite-instance@workspace:packages/sqlite-instance"],
 
     "@tearleads/sqlite-worker": ["@tearleads/sqlite-worker@workspace:packages/sqlite-worker"],
-
-    "@tearleads/tearleads-core": ["@tearleads/tearleads-core@workspace:packages/tearleads-core"],
 
     "@tearleads/test-utils": ["@tearleads/test-utils@workspace:packages/test-utils"],
 

@@ -11,6 +11,6 @@ trap 'rm -rf "$tmp_dir"' EXIT
 buf generate --output "$tmp_dir"
 
 if ! diff -ru "$PKG_ROOT/src/generated" "$tmp_dir/src/generated"; then
-  echo "Generated Protobuf TypeScript bindings are out of date. Run: bun run --cwd packages/tearleads-core generate:proto" >&2
+  echo "Generated Protobuf TypeScript bindings are out of date. Run: bun run --cwd packages/core generate:proto" >&2
   exit 1
 fi

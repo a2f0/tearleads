@@ -25,7 +25,7 @@ function isWasmPackWebModule(value: unknown): value is WasmPackWebModule {
 }
 
 /**
- * Loads the locally built `packages/tearleads-core/pkg/tearleads_wasm` bundle
+ * Loads the locally built `packages/core/pkg/tearleads_wasm` bundle
  * synchronously via `initSync` for Bun hosts and tests.
  */
 export async function loadLocalWasmTransport(
