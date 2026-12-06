@@ -104,7 +104,11 @@ test.each([
       });
       expect(discovered).toMatchObject({
         committed: true,
-        container: { parentId: pending === "move" ? "parent" : "new-parent" },
+        container: {
+          localUpdatedAt: LOCAL_TIME,
+          parentId: pending === "move" ? "parent" : "new-parent",
+          serverUpdatedAt: LOCAL_TIME,
+        },
       });
     } finally {
       close();

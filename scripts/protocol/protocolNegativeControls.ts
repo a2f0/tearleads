@@ -4,6 +4,7 @@ import { ATTACHMENT_ACCESS_NEGATIVE_CONTROLS } from "./protocolAttachmentAccessN
 import { ATTACHMENT_NEGATIVE_CONTROLS } from "./protocolAttachmentNegativeControls";
 import { CONTACT_PROFILE_NEGATIVE_CONTROLS } from "./protocolContactProfileNegativeControls";
 import { CONTAINER_ADOPTION_NEGATIVE_CONTROLS } from "./protocolContainerAdoptionNegativeControls";
+import { CONTAINER_CLOCK_NEGATIVE_CONTROLS } from "./protocolContainerClockNegativeControls";
 import { CONTAINER_DEPTH_NEGATIVE_CONTROLS } from "./protocolContainerDepthNegativeControls";
 import { CONTAINER_GRANT_SCOPE_NEGATIVE_CONTROLS } from "./protocolContainerGrantScopeNegativeControls";
 import { CONTAINER_INTEREST_NEGATIVE_CONTROLS } from "./protocolContainerInterestNegativeControls";
@@ -80,6 +81,7 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   ...RECOVERY_NEGATIVE_CONTROLS,
   ...RESTART_PROBE_NEGATIVE_CONTROLS,
   ...CONTAINER_ADOPTION_NEGATIVE_CONTROLS,
+  ...CONTAINER_CLOCK_NEGATIVE_CONTROLS,
   ...CONTAINER_MOVE_REPLAY_NEGATIVE_CONTROLS,
   ...ORGANIZATION_DIRECTORY_KEY_NEGATIVE_CONTROLS,
   ...READ_MODEL_STAMP_NEGATIVE_CONTROLS,

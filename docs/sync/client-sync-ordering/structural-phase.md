@@ -185,3 +185,35 @@ independent of any clock. Recovery compares it with what the client processed:
   a hint-forced read does, and never waits on another device.
 
 Ordinary documents carry [the same debt](../document-listing-coverage.md).
+
+### Container clock discipline
+
+Each row in the local `containers` table keeps `local_updated_at` alongside
+`server_updated_at`. The write queue's fallback branch
+([`PENDING_WRITE_SOURCE_SQL`](../../../packages/client-sdk/src/workflows/container-contents/pendingWrites/sources.ts))
+treats `local_updated_at > server_updated_at` as an uncovered pending container
+update when no queued row in `document_history_updates` or `local_intents`
+already covers the container. Because the structural lane drives work strictly
+from `local_intents`, `document_history_updates`, and owed metadata
+revalidations — never from timestamp drift — every persistence path obeys two
+rules inside its SQLite transaction
+([`prepareContainerMutationWrite`](../../../packages/client-sdk/src/data/persistence/container-contents/containerMutationClock.ts)):
+
+- **Server acknowledgements reconcile against live queued work.** Share,
+  duplicate-share, create settlement, move settlement, and remote hydration all
+  carry `serverTimestamps`. Settlement clears any settled `container.create` or
+  `container.move` intent (and any accepted metadata updates) before resolving
+  `local_updated_at`. If neither `document_history_updates` nor `local_intents`
+  still holds pending work for the container, `local_updated_at` resolves to
+  the acknowledged `server_updated_at` — never the post-response client wall
+  clock or a stale pre-transaction scan. If pending local work survives and
+  `local_updated_at` is already newer than `server_updated_at`, that local edit
+  clock is preserved.
+- **Metadata-only and conflict settlements never invent a server clock.** A
+  metadata sync pass supplies no container `server_updated_at`, so it preserves
+  `local_updated_at` while work remains and clamps `local_updated_at` back to
+  `server_updated_at` once the last pending metadata update settles (including
+  on CAS-conflict settlement and create adoption when no work remains).
+
+The bounded interleavings are checked by
+[`ContainerClockDiscipline`](../../../formal/local-trust/ContainerClockDiscipline.md).

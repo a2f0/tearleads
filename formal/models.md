@@ -190,6 +190,13 @@ models a queued folder move whose accepted result is lost: the replay settles
 from the verified head without a second rotation, and the lost result schedules
 that replay itself. See the [mapping](./local-trust/ContainerMoveReplay.md).
 
+[`local-trust/ContainerClockDiscipline.tla`](./local-trust/ContainerClockDiscipline.tla)
+models one container's `local_updated_at` and `server_updated_at` clocks across
+local edits, share/create/move/hydration acknowledgements, and conflict or
+adoption settlement: clean containers never strand a phantom pending write, and
+pending local edits keep their edit clock. See the
+[mapping](./local-trust/ContainerClockDiscipline.md).
+
 [`local-trust/DurableIdentityBinding.tla`](./local-trust/DurableIdentityBinding.tla)
 checks that persistent
 [fingerprint-to-user bindings](../docs/developer/client-sdk/trusted-user-identity.md#pinning)

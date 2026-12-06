@@ -1,10 +1,4 @@
-import { and, eq, or } from "drizzle-orm";
 import { documentSyncPullContinuationsEqual } from "../../documents/shared/sync/pullContinuation";
-import {
-  inLocalIntentLane,
-  LOCAL_INTENT_LANES,
-  localIntents,
-} from "../../sqlite/schema";
 import {
   type ClientSQLiteTransactionScope,
   getClientSQLitePersistenceRuntime,
@@ -15,7 +9,6 @@ import {
   type PendingUpdateFields,
 } from "../documents/records";
 import { settleDocumentSyncResponseInTransaction } from "../documents/records/documentCommittedVersionPersistence";
-import { hasQueuedDocumentUpdates } from "../documents/records/documentPendingUpdatePersistence";
 import { clearDocumentSyncFailureInTransaction } from "../documents/records/documentSyncFailurePersistence";
 import { resetAccessDiscovery } from "./containerAccessDiscovery";
 import {
@@ -38,6 +31,10 @@ import {
   saveContainerContentsContainerRows,
   selectContainerWithMetadataRecord,
 } from "./containerMetadataRows";
+import {
+  clampSettledContainerLocalUpdatedAt,
+  prepareContainerMutationWrite,
+} from "./containerMutationClock";
 import type { ContainerRecord } from "./containerPersistence";
 import { CONTAINER_METADATA_APP_KIND } from "./dormantContainerMetadata";
 import { assertPrimaryDocumentSelection } from "./linkedDocumentSummary";
@@ -156,37 +153,6 @@ function clearMetadataSyncFailure(
   });
 }
 
-async function hasPendingUpdates(
-  tx: ClientSQLiteTransactionScope,
-  containerId: string,
-): Promise<boolean> {
-  return hasQueuedDocumentUpdates(tx, getContainerMetadataScope(containerId));
-}
-
-async function hasPendingStructuralIntent(
-  tx: ClientSQLiteTransactionScope,
-  containerId: string,
-): Promise<boolean> {
-  // A pending create or any surviving (unsynced) move of this container.
-  const structural = await tx
-    .select({ id: localIntents.id })
-    .from(localIntents)
-    .where(
-      and(
-        eq(localIntents.subjectId, containerId),
-        or(
-          and(
-            inLocalIntentLane(LOCAL_INTENT_LANES.containerCreate),
-            eq(localIntents.syncStatus, "pending"),
-          ),
-          inLocalIntentLane(LOCAL_INTENT_LANES.containerMove),
-        ),
-      ),
-    )
-    .limit(1);
-  return structural.length > 0;
-}
-
 async function enqueuePendingUpdate(
   execSql: Parameters<
     ContainerContentsPersistence["commitMetadataMutation"]
@@ -264,54 +230,18 @@ async function rejectMetadataMutationConflict(input: {
     sameMetadataSecurityIdentity(currentState.record, mutation.expectedRecord)
   ) {
     await settleSyncResponse(tx, currentState.record, mutation);
+    if (mutation.acceptedPendingUpdateIds.length > 0) {
+      const container = await clampSettledContainerLocalUpdatedAt(
+        tx,
+        currentState.container,
+      );
+      return {
+        committed: false as const,
+        currentState: { ...currentState, container },
+      };
+    }
   }
   return { committed: false as const, currentState };
-}
-
-async function prepareContainerMutationWrite(input: {
-  currentContainer: ContainerRecord;
-  mutation: CommitMetadataMutationInput;
-  tx: ClientSQLiteTransactionScope;
-}): Promise<{ container: ContainerRecord; localUpdatedAt: string }> {
-  const { currentContainer, mutation, tx } = input;
-  const requestedLocalUpdatedAt =
-    mutation.saveOptions?.localUpdatedAt ??
-    mutation.saveOptions?.updatedAt ??
-    new Date().toISOString();
-  // Nothing below writes local intents, so one read answers both checks.
-  let pendingStructuralIntent: boolean | undefined;
-  const hasStructuralIntent = async () => {
-    pendingStructuralIntent ??= await hasPendingStructuralIntent(
-      tx,
-      mutation.container.id,
-    );
-    return pendingStructuralIntent;
-  };
-  const preserveDurableStructure =
-    mutation.preserveDurableStructureWhenPending === true &&
-    (await hasStructuralIntent());
-  // Syncing metadata is not a local edit. Preserve the durable edit clock,
-  // including an edit another pane made while this request was in flight.
-  const localUpdatedAt =
-    preserveDurableStructure || mutation.settleAcceptedPendingOnConflict
-      ? (currentContainer.localUpdatedAt ?? requestedLocalUpdatedAt)
-      : requestedLocalUpdatedAt;
-  const structurallyRebasedContainer = preserveDurableStructure
-    ? { ...mutation.container, parentId: currentContainer.parentId }
-    : mutation.container;
-  const didSettleOutgoing =
-    mutation.acceptedPendingUpdateIds.length > 0 &&
-    !(await hasPendingUpdates(tx, mutation.container.id)) &&
-    !(await hasStructuralIntent());
-  // Only container responses establish the server's structural clock. A
-  // metadata acknowledgement supplies no such timestamp; marking it with our
-  // wall clock would make later valid listings appear stale forever.
-  return {
-    container: structurallyRebasedContainer,
-    localUpdatedAt: didSettleOutgoing
-      ? (currentContainer.serverUpdatedAt ?? localUpdatedAt)
-      : localUpdatedAt,
-  };
 }
 
 /** Server acknowledgements and listings cannot rebind a held folder. */
@@ -402,6 +332,7 @@ export async function commitStoredMetadataMutation(
         if (input.clearSyncFailure) {
           await clearMetadataSyncFailure(tx, input.container.id);
         }
+        await settleMetadataStructuralIntents(tx, input);
         const { container, localUpdatedAt } =
           await prepareContainerMutationWrite({
             currentContainer: currentState.container,
@@ -419,7 +350,6 @@ export async function commitStoredMetadataMutation(
           tx,
         });
         await resetAccessDiscovery(tx, currentState.container, saved);
-        await settleMetadataStructuralIntents(tx, input);
         await input.commitSideEffect?.(lockedExecSql);
         return committedMetadataMutationResult({
           container: saved,
@@ -471,6 +401,13 @@ export async function settleStoredMetadataPendingUpdates(
             acceptedPendingUpdateIds: input.pendingUpdateIds,
             committedVersions: input.committedVersions,
           });
+          if (input.pendingUpdateIds.length > 0) {
+            const container = await clampSettledContainerLocalUpdatedAt(
+              tx,
+              currentState.container,
+            );
+            return { ...currentState, container };
+          }
         }
         return currentState;
       },
